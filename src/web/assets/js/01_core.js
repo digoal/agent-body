@@ -161,7 +161,21 @@ async function apiGet(url) {
     throw new Error(`${errMsg}（请点击右上角「🔑 Token」填入 ~/.agent-body/config.toml 中的 [web].auth_token）`);
   }
   if (res.status >= 400 || (json.code && json.code !== 200)) throw new Error(errMsg);
-  return json.data;
+  return json.data !== undefined ? json.data : json;
+}
+
+async function apiDelete(url, authToken) {
+  const headers = {};
+  const tok = (authToken || getStoredAuthToken() || "").trim();
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  const res = await fetch(url, { method: "DELETE", headers });
+  const json = await res.json();
+  const errMsg = json.message || json.error || "API Error";
+  if (res.status === 401 || json.code === 401) {
+    throw new Error(`${errMsg}（请点击右上角「🔑 Token」填入 ~/.agent-body/config.toml 中的 [web].auth_token）`);
+  }
+  if (res.status >= 400 || (json.code && json.code !== 200)) throw new Error(errMsg);
+  return json.data !== undefined ? json.data : json;
 }
 
 async function apiPost(url, body, authToken) {
@@ -312,7 +326,7 @@ function bindNavigation() {
     btn.addEventListener("click", () => {
       state.govTab = btn.dataset.sub;
       document.querySelectorAll("#gov-subtabs .subtab").forEach((b) => b.classList.toggle("active", b === btn));
-      ["brief", "memory", "analytics", "gc", "mesh"].forEach((p) => {
+      ["brief", "memory", "analytics", "gc", "mesh", "hooks-ops"].forEach((p) => {
         document.getElementById(`gov-panel-${p}`)?.classList.toggle("hidden", p !== state.govTab);
       });
       if (state.govTab === "analytics") loadAnalytics();

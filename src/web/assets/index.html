@@ -218,6 +218,7 @@
               <button class="subtab" data-sub="repos">Git 工程 (<span id="cnt-repos">0</span>)</button>
               <button class="subtab" data-sub="tools">CLI 工具能力 (<span id="cnt-tools">0</span>)</button>
               <button class="subtab" data-sub="assets">📦 纳管资产与分级扫描</button>
+              <button class="subtab" data-sub="scan-policies">📋 扫描策略 (白名单/黑名单)</button>
             </div>
             <input id="facts-filter" class="input" type="text" placeholder="过滤端口、进程名、路径或工具..." />
           </div>
@@ -340,6 +341,7 @@
               <button class="subtab" data-sub="analytics">🔥 DuckDB 分析与导出</button>
               <button class="subtab" data-sub="gc">🧹 宿主自洁 &amp; 变更流</button>
               <button class="subtab" data-sub="mesh">🌐 Mesh · 预检 · 43/43 对齐矩阵</button>
+              <button class="subtab" data-sub="hooks-ops">🪝 Hooks 令牌审计 &amp; 回放</button>
             </div>
           </div>
           <div id="gov-panel-brief" class="scroll-panel">
@@ -483,6 +485,40 @@
               </div>
             </div>
           </div>
+          <div id="gov-panel-hooks-ops" class="scroll-panel hidden">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-header">
+                  <h3>🪝 Token Guard 归因审计 (token-audit)</h3>
+                  <span class="badge">Hooks</span>
+                </div>
+                <div class="card-body">
+                  <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+                    <input id="hooks-ta-session" class="input flex-1" type="text" placeholder="session_id (选填，留空查最新)" />
+                    <input id="hooks-ta-latest" class="input input-sm" type="number" value="1" min="1" max="20" style="width:68px;" title="latest" />
+                    <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-ta-compact" type="checkbox" /> compact_only</label>
+                    <button id="btn-hooks-token-audit" class="btn btn-primary btn-xs" onclick="runHooksTokenAudit()">🔍 运行 Token Audit</button>
+                  </div>
+                  <div id="hooks-token-audit-box" class="mt-8"><div class="empty">点击按钮分析最近会话的 Tool Output Token 归因</div></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-header">
+                  <h3>🔁 离线 Transcript 回放 A/B 压测 (replay-bench)</h3>
+                  <span class="badge">Hooks A/B</span>
+                </div>
+                <div class="card-body">
+                  <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+                    <input id="hooks-rb-session" class="input flex-1" type="text" placeholder="session_id (选填，留空回放最近)" />
+                    <input id="hooks-rb-latest" class="input input-sm" type="number" value="3" min="1" max="20" style="width:68px;" title="latest" />
+                    <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-rb-compact" type="checkbox" /> compact_only</label>
+                    <button id="btn-hooks-replay-bench" class="btn btn-primary btn-xs" onclick="runHooksReplayBench()">▶ 运行 Replay Bench</button>
+                  </div>
+                  <div id="hooks-replay-bench-box" class="mt-8"><div class="empty">点击按钮对比开启/关闭 Token Guard 的离线回放收益</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- 视图 6: 路演演示剧场 (Phase 25 故事化直观舞台) -->
@@ -569,6 +605,7 @@
                   <option value="all">全部历史</option>
                 </select>
                 <button id="btn-bench-refresh" class="btn btn-ghost btn-xs">🔄 刷新账本</button>
+                <button id="btn-bench-reset" class="btn btn-sm btn-warn btn-xs" onclick="resetBenchmarkLedger()">🗑️ 重置账本</button>
               </div>
               <div class="toolbar-right">
                 <span id="bench-sha-badge" class="badge">SHA-256: 待运行</span>
@@ -681,6 +718,42 @@
             <div class="card mt-12">
               <div class="item-top"><strong>📜 双域行为审计流水（脱敏 `before_after_delta` + SHA-256 存证 · 点击 `trace_id` 钻取）</strong></div>
               <div id="audit-events-box" class="mt-8"><div class="empty">暂无审计流水</div></div>
+            </div>
+
+            <!-- Eagle 鹰眼 / 审计链验签 / Agent Trace — 低成本高收益对齐 -->
+            <div class="card mt-12">
+              <div class="item-top">
+                <strong>🦅 Eagle 鹰眼 — Session / Agent / Diagnose</strong>
+                <div class="toolbar-left">
+                  <button class="btn btn-ghost btn-xs" onclick="loadEagle('session')">📋 Session</button>
+                  <button class="btn btn-ghost btn-xs" onclick="loadEagle('agent')">🤖 Agent</button>
+                  <button class="btn btn-primary btn-xs" onclick="loadEagle('diagnose')">🔍 Diagnose</button>
+                  <input id="eagle-window" class="input" type="text" value="30d" style="width:70px;" placeholder="窗口" />
+                  <input id="eagle-latest" class="input" type="number" value="5" min="1" max="50" style="width:60px;" />
+                </div>
+              </div>
+              <div id="eagle-box" class="mt-8"><div class="empty">点击按钮查看鹰眼诊断结果</div></div>
+            </div>
+
+            <div class="panel-grid-2 mt-12">
+              <div class="card">
+                <div class="item-top">
+                  <strong>🔐 审计链 SHA-256 验签</strong>
+                  <button class="btn btn-primary btn-xs" onclick="loadAuditChainVerify()">🔐 立即验签</button>
+                </div>
+                <div id="audit-chain-box" class="mt-8"><div class="empty">点击按钮校验审计事件哈希链完整性</div></div>
+              </div>
+              <div class="card">
+                <div class="item-top">
+                  <strong>🧵 Agent Trace 行为链钻取</strong>
+                  <div class="toolbar-left">
+                    <input id="agent-trace-id" class="input" type="text" placeholder="agent_id (选填)" style="width:160px;" />
+                    <input id="agent-trace-limit" class="input" type="number" value="50" min="5" max="200" style="width:70px;" />
+                    <button class="btn btn-primary btn-xs" onclick="loadAgentTrace()">🔍 查询</button>
+                  </div>
+                </div>
+                <div id="agent-trace-box" class="mt-8"><div class="empty">输入 agent_id 或留空查询最近行为链</div></div>
+              </div>
             </div>
           </div>
         </section>

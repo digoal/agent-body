@@ -1233,6 +1233,8 @@ function renderFactsTab() {
         <td>${esc(c.description)}</td>
         <td class="mono">${esc(c.best_practice_args || "-")}</td>
       </tr>`).join("") + `</tbody></table>`;
+  } else if (state.factsTab === "scan-policies") {
+    renderScanPoliciesPanel(el);
   } else {
     el.innerHTML = `
       <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
@@ -1507,6 +1509,153 @@ async function runPortCheck() {
     `;
   } catch (e) {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+/* ─── 扫描策略 (白名单/黑名单) CRUD ───────────────────────────────── */
+function renderScanPoliciesPanel(el) {
+  el.innerHTML = `
+    <div class="card" style="margin-bottom:12px;">
+      <div class="card-header">
+        <h3>📋 目录分级扫描策略 (白名单 deep / 浅层 shallow / 黑名单 restricted)</h3>
+        <button id="btn-sp-refresh" class="btn btn-ghost btn-xs" onclick="loadScanPoliciesList()">🔄 刷新列表</button>
+      </div>
+      <div class="card-body">
+        <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+          <input id="sp-id" type="hidden" value="" />
+          <input id="sp-pattern" class="input flex-1" style="min-width:220px;" type="text" placeholder="路径模式 (如 ~/new/src/** 或 */node_modules/*)" />
+          <select id="sp-tier" class="input input-sm" style="width:155px;">
+            <option value="deep">deep (白名单深扫)</option>
+            <option value="shallow" selected>shallow (浅层目录)</option>
+            <option value="restricted">restricted (黑名单禁扫)</option>
+          </select>
+          <input id="sp-depth" class="input input-sm" type="number" value="2" min="0" max="20" style="width:72px;" title="max_depth" />
+          <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="sp-fts" type="checkbox" /> FTS</label>
+          <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="sp-vec" type="checkbox" /> Vec</label>
+          <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="sp-graph" type="checkbox" /> Graph</label>
+          <input id="sp-notes" class="input" style="width:180px;" type="text" placeholder="备注说明..." />
+          <button id="btn-sp-save" class="btn btn-primary btn-xs" onclick="saveScanPolicyFromWeb()">💾 保存策略</button>
+          <button id="btn-sp-reset" class="btn btn-ghost btn-xs" onclick="resetScanPolicyForm()">清空</button>
+        </div>
+        <div id="sp-list-out" class="mt-8"><div class="muted-text">正在加载扫描策略...</div></div>
+      </div>
+    </div>
+  `;
+  loadScanPoliciesList();
+}
+
+function resetScanPolicyForm() {
+  const idEl = document.getElementById("sp-id");
+  const patEl = document.getElementById("sp-pattern");
+  const tierEl = document.getElementById("sp-tier");
+  const depEl = document.getElementById("sp-depth");
+  const ftsEl = document.getElementById("sp-fts");
+  const vecEl = document.getElementById("sp-vec");
+  const grpEl = document.getElementById("sp-graph");
+  const notesEl = document.getElementById("sp-notes");
+  if (idEl) idEl.value = "";
+  if (patEl) patEl.value = "";
+  if (tierEl) tierEl.value = "shallow";
+  if (depEl) depEl.value = "2";
+  if (ftsEl) ftsEl.checked = false;
+  if (vecEl) vecEl.checked = false;
+  if (grpEl) grpEl.checked = false;
+  if (notesEl) notesEl.value = "";
+}
+
+window._scanPoliciesCache = [];
+
+async function loadScanPoliciesList() {
+  const out = document.getElementById("sp-list-out");
+  if (!out) return;
+  try {
+    const res = await apiGet("/api/v1/scan-policies");
+    const rows = res.policies || [];
+    window._scanPoliciesCache = rows;
+    if (!rows.length) {
+      out.innerHTML = '<div class="empty">暂无扫描策略，请在上方表单添加</div>';
+      return;
+    }
+    const tierBadge = (t) => {
+      if (t === "deep") return '<span class="badge badge-ok">deep · 白名单</span>';
+      if (t === "restricted") return '<span class="badge badge-err">restricted · 黑名单</span>';
+      return '<span class="badge badge-warn">shallow · 浅层</span>';
+    };
+    out.innerHTML = `<table class="data-table"><thead><tr><th>级别</th><th>路径模式</th><th>深度</th><th>索引能力</th><th>备注</th><th>操作</th></tr></thead><tbody>` +
+      rows.map((p, idx) => {
+        const caps = [
+          p.enable_fts ? '<span class="badge badge-ok">FTS</span>' : "",
+          p.enable_vec ? '<span class="badge badge-ok">Vec</span>' : "",
+          p.enable_graph ? '<span class="badge badge-ok">Graph</span>' : "",
+        ].filter(Boolean).join(" ") || '<span class="muted-text">-</span>';
+        return `<tr>
+          <td>${tierBadge(p.tier)}</td>
+          <td class="mono">${esc(p.path_pattern)}</td>
+          <td>${p.max_depth}</td>
+          <td>${caps}</td>
+          <td class="muted-text">${esc(p.notes || "-")}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-ghost btn-xs" onclick="editScanPolicyRow(${idx})">✏️ 编辑</button>
+            <button class="btn btn-ghost btn-xs" style="color:var(--err);" onclick="deleteScanPolicyFromWeb(${idx})">🗑️ 删除</button>
+          </td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
+  } catch (e) {
+    out.innerHTML = `<div class="empty">加载扫描策略失败: ${esc(e.message)}</div>`;
+  }
+}
+
+function editScanPolicyRow(idx) {
+  const p = (window._scanPoliciesCache || [])[idx];
+  if (!p) return;
+  document.getElementById("sp-id").value = p.id || "";
+  document.getElementById("sp-pattern").value = p.path_pattern || "";
+  document.getElementById("sp-tier").value = p.tier || "shallow";
+  document.getElementById("sp-depth").value = String(p.max_depth ?? 2);
+  document.getElementById("sp-fts").checked = Boolean(p.enable_fts);
+  document.getElementById("sp-vec").checked = Boolean(p.enable_vec);
+  document.getElementById("sp-graph").checked = Boolean(p.enable_graph);
+  document.getElementById("sp-notes").value = p.notes || "";
+}
+
+async function saveScanPolicyFromWeb() {
+  const id = document.getElementById("sp-id")?.value?.trim() || null;
+  const path_pattern = document.getElementById("sp-pattern")?.value?.trim() || "";
+  if (!path_pattern) {
+    showToast("请填写路径模式 path_pattern", true);
+    return;
+  }
+  const payload = {
+    id,
+    path_pattern,
+    tier: document.getElementById("sp-tier")?.value || "shallow",
+    max_depth: Number(document.getElementById("sp-depth")?.value ?? 2),
+    enable_fts: Boolean(document.getElementById("sp-fts")?.checked),
+    enable_vec: Boolean(document.getElementById("sp-vec")?.checked),
+    enable_graph: Boolean(document.getElementById("sp-graph")?.checked),
+    notes: document.getElementById("sp-notes")?.value?.trim() || null,
+  };
+  try {
+    await apiPost("/api/v1/scan-policies", payload);
+    showToast("扫描策略已保存");
+    resetScanPolicyForm();
+    loadScanPoliciesList();
+  } catch (e) {
+    showToast("保存失败: " + e.message, true);
+  }
+}
+
+async function deleteScanPolicyFromWeb(idx) {
+  const p = (window._scanPoliciesCache || [])[idx];
+  if (!p) return;
+  if (!confirm(`确认删除扫描策略 "${p.path_pattern}" (${p.tier})？`)) return;
+  try {
+    const qs = new URLSearchParams({ id: p.id || "", path_pattern: p.path_pattern || "" });
+    await apiDelete(`/api/v1/scan-policies?${qs.toString()}`);
+    showToast("扫描策略已删除");
+    loadScanPoliciesList();
+  } catch (e) {
+    showToast("删除失败: " + e.message, true);
   }
 }
 

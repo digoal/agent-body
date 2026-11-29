@@ -331,6 +331,10 @@ impl Storage {
         self.provider.upsert_scan_policy(policy)
     }
 
+    pub fn delete_scan_policy(&self, id: &str, path_pattern: &str) -> Result<()> {
+        self.provider.delete_scan_policy(id, path_pattern)
+    }
+
     // ─── Assets ──────────────────────────────────────────────────────
 
     pub fn upsert_asset(&self, asset: &AssetRecord) -> Result<()> {

@@ -237,6 +237,16 @@ impl PgStorageProvider {
     }
 
 
+    pub(super) fn impl_delete_scan_policy(&self, id: &str, path_pattern: &str) -> Result<()> {
+        let mut client = self.lock_client()?;
+        client.execute(
+            "DELETE FROM scan_policies WHERE id = $1 OR path_pattern = $2",
+            &[&id, &path_pattern],
+        )?;
+        Ok(())
+    }
+
+
     pub(super) fn impl_upsert_asset(&self, asset: &AssetRecord) -> Result<()> {
         let mut client = self.lock_client()?;
         let invalidate_embedding = asset

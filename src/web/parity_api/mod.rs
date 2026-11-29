@@ -25,7 +25,9 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 pub mod core_endpoints;
 pub mod gov_body_endpoints;
 pub mod ops_endpoints;
+pub mod scan_policy_endpoints;
 
 pub use core_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use ops_endpoints::*;
+pub use scan_policy_endpoints::*;

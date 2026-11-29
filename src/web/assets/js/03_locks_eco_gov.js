@@ -579,3 +579,60 @@ function initSSE() {
   }
 }
 
+/* ─── Hooks Token Audit & Replay Bench (低成本高收益对齐) ─────────── */
+async function runHooksTokenAudit() {
+  const box = document.getElementById("hooks-token-audit-box");
+  if (!box) return;
+  const session = document.getElementById("hooks-ta-session")?.value?.trim() || "";
+  const latest = document.getElementById("hooks-ta-latest")?.value || "1";
+  const compactOnly = Boolean(document.getElementById("hooks-ta-compact")?.checked);
+  const qs = new URLSearchParams({ latest });
+  if (session) qs.set("session", session);
+  if (compactOnly) qs.set("compact_only", "true");
+  box.innerHTML = '<div class="muted-text">正在执行 Token Guard 归因审计...</div>';
+  mirrorBlackScreen(`agent-body hooks token-audit --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, "body_hooks_token_audit", { session, latest: Number(latest), compact_only: compactOnly });
+  try {
+    const res = await apiGet(`/api/v1/hooks/token-audit?${qs.toString()}`);
+    const reports = res.reports || res.sessions || [];
+    const totalTok = res.total_tokens ?? res.total_tool_tokens ?? "-";
+    const savedTok = res.estimated_saved_tokens ?? res.saved_tokens ?? "-";
+    box.innerHTML = `
+      <div class="summary-kpi-row">
+        <div class="summary-kpi"><span class="sk-label">会话数</span><span class="sk-val">${reports.length || res.session_count || "-"}</span></div>
+        <div class="summary-kpi"><span class="sk-label">Tool Output Token</span><span class="sk-val">${esc(String(totalTok))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">可节省 Token</span><span class="sk-val c-green">${esc(String(savedTok))}</span></div>
+      </div>
+      ${rawJsonDrawer(res, "查看 Token Audit 明细 JSON")}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">Token Audit 失败: ${esc(e.message)}</div>`;
+  }
+}
+
+async function runHooksReplayBench() {
+  const box = document.getElementById("hooks-replay-bench-box");
+  if (!box) return;
+  const session = document.getElementById("hooks-rb-session")?.value?.trim() || "";
+  const latest = document.getElementById("hooks-rb-latest")?.value || "3";
+  const compactOnly = Boolean(document.getElementById("hooks-rb-compact")?.checked);
+  const qs = new URLSearchParams({ latest });
+  if (session) qs.set("session", session);
+  if (compactOnly) qs.set("compact_only", "true");
+  box.innerHTML = '<div class="muted-text">正在回放离线 Transcript 进行 A/B 压测...</div>';
+  mirrorBlackScreen(`agent-body hooks replay-bench --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, "body_hooks_replay_bench", { session, latest: Number(latest), compact_only: compactOnly });
+  try {
+    const res = await apiGet(`/api/v1/hooks/replay-bench?${qs.toString()}`);
+    const runs = res.runs || res.sessions || [];
+    const ratio = res.compression_ratio ?? res.saved_ratio ?? "-";
+    box.innerHTML = `
+      <div class="summary-kpi-row">
+        <div class="summary-kpi"><span class="sk-label">回放样本数</span><span class="sk-val">${runs.length || res.total_sessions || "-"}</span></div>
+        <div class="summary-kpi"><span class="sk-label">压缩/节省比</span><span class="sk-val c-green">${esc(String(ratio))}</span></div>
+      </div>
+      ${rawJsonDrawer(res, "查看 Replay Bench 报告 JSON")}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">Replay Bench 失败: ${esc(e.message)}</div>`;
+  }
+}
+

@@ -823,3 +823,95 @@ async function triggerAuditExport() {
   }
 }
 
+/* ─── Benchmark 重置账本 ─────────────────────────────────────────── */
+async function resetBenchmarkLedger() {
+  if (!confirm("确认重置 Benchmark 效能账本？此操作不可撤销。")) return;
+  try {
+    await apiPost("/api/v1/benchmark/reset", {});
+    showToast("Benchmark 账本已重置");
+    await Promise.all([loadBenchmarkReport(), loadBenchmarkLedger()]);
+  } catch (e) {
+    showToast("重置失败: " + e.message, true);
+  }
+}
+
+/* ─── Eagle 鹰眼 (session / agent / diagnose) ────────────────────── */
+async function loadEagle(kind) {
+  const box = document.getElementById("eagle-box");
+  if (!box) return;
+  const win = document.getElementById("eagle-window")?.value?.trim() || "30d";
+  const latest = document.getElementById("eagle-latest")?.value || "5";
+  const qs = new URLSearchParams({ window: win, latest });
+  box.innerHTML = `<div class="muted-text">正在运行 Eagle (${esc(kind)})...</div>`;
+  mirrorBlackScreen(`agent-body eagle ${kind} --window ${win} --latest ${latest}`, "body_audit_query", { eagle: kind, window: win, latest: Number(latest) });
+  try {
+    const res = await apiGet(`/api/v1/eagle/${encodeURIComponent(kind)}?${qs.toString()}`);
+    if (kind === "diagnose") {
+      const findings = res.findings || res.issues || [];
+      box.innerHTML = `
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">健康评分</span><span class="sk-val c-green">${esc(String(res.health_score ?? res.score ?? "-"))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">诊断发现</span><span class="sk-val c-orange">${findings.length}</span></div>
+          <div class="summary-kpi"><span class="sk-label">事件样本</span><span class="sk-val">${esc(String(res.total_events ?? "-"))}</span></div>
+        </div>
+        ${rawJsonDrawer(res, "查看 Eagle Diagnose 完整 JSON")}
+      `;
+    } else {
+      box.innerHTML = rawJsonDrawer(res, `查看 Eagle ${esc(kind)} 返回 JSON`) || `<pre class="md-pre">${esc(JSON.stringify(res, null, 2))}</pre>`;
+    }
+  } catch (e) {
+    box.innerHTML = `<div class="empty">Eagle 查询失败: ${esc(e.message)}</div>`;
+  }
+}
+
+/* ─── 审计链 SHA-256 验签 ────────────────────────────────────────── */
+async function loadAuditChainVerify() {
+  const box = document.getElementById("audit-chain-box");
+  if (!box) return;
+  box.innerHTML = '<div class="muted-text">正在校验 SHA-256 审计哈希链...</div>';
+  mirrorBlackScreen("agent-body audit chain verify", "body_audit_query", { action: "chain_verify" });
+  try {
+    const res = await apiGet("/api/v1/audit/chain/verify");
+    const ok = Boolean(res.valid ?? res.ok);
+    box.innerHTML = `
+      <div class="item-top">
+        <span class="badge ${ok ? "badge-ok" : "badge-err"}">${ok ? "✅ 哈希链完整有效" : "❌ 检测到链断裂/篡改"}</span>
+        <span class="mono muted-text">entries: ${esc(String(res.checked_entries ?? res.total_entries ?? res.count ?? "-"))}</span>
+      </div>
+      ${rawJsonDrawer(res, "查看验签明细 JSON")}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">验签失败: ${esc(e.message)}</div>`;
+  }
+}
+
+/* ─── Agent Trace 行为链钻取 ─────────────────────────────────────── */
+async function loadAgentTrace() {
+  const box = document.getElementById("agent-trace-box");
+  if (!box) return;
+  const agentId = document.getElementById("agent-trace-id")?.value?.trim() || "";
+  const limit = document.getElementById("agent-trace-limit")?.value || "50";
+  const qs = new URLSearchParams({ limit });
+  if (agentId) qs.set("agent_id", agentId);
+  box.innerHTML = '<div class="muted-text">正在拉取 Agent 行为链...</div>';
+  mirrorBlackScreen(`agent-body audit agent-trace${agentId ? ` --agent-id "${agentId}"` : ""} --limit ${limit}`, "body_audit_query", { action: "agent_trace", agent_id: agentId, limit: Number(limit) });
+  try {
+    const res = await apiGet(`/api/v1/audit/agent-trace?${qs.toString()}`);
+    const entries = res.entries || [];
+    if (!entries.length) {
+      box.innerHTML = '<div class="empty">暂无匹配的行为链记录</div>';
+      return;
+    }
+    box.innerHTML = `<div class="muted-text" style="margin-bottom:6px;">共 ${entries.length} 条记录</div>` +
+      entries.slice(-20).reverse().map((e) => `
+        <div class="event-item" style="padding:6px 8px;">
+          <div class="ev-head"><span class="badge">${esc(e.action || e.event_type || "event")}</span><span class="mono muted-text">${esc(e.agent_id || "-")}</span><span class="ev-time">${esc(e.ts || e.timestamp || "")}</span></div>
+          <div class="mono" style="font-size:11px;color:var(--muted);">${esc((e.hash || "").slice(0, 16))}…</div>
+        </div>
+      `).join("") +
+      rawJsonDrawer(res, "查看 Agent Trace 完整 JSON");
+  } catch (e) {
+    box.innerHTML = `<div class="empty">查询 Agent Trace 失败: ${esc(e.message)}</div>`;
+  }
+}
+

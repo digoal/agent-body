@@ -20,6 +20,9 @@ pub trait StorageProvider: Send + Sync {
     fn upsert_scan_policy(&self, _policy: &ScanPolicy) -> Result<()> {
         Ok(())
     }
+    fn delete_scan_policy(&self, _id: &str, _path_pattern: &str) -> Result<()> {
+        Ok(())
+    }
 
     // ─── Assets ──────────────────────────────────────────────────────
     fn upsert_asset(&self, asset: &AssetRecord) -> Result<()>;
