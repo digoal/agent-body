@@ -119,6 +119,9 @@ impl MemoryManager {
         tags: Vec<String>,
         weight: f32,
     ) -> Result<String> {
+        // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
+        let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+        let source_agent: Option<&str> = source_agent.or(ambient_agent.as_deref());
         let id = format!("mem-{}", uuid::Uuid::new_v4());
         let emb = Self::try_embed_memory(&content, summary.as_deref());
         let record = MemoryRecord {

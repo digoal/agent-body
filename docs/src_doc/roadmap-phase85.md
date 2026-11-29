@@ -131,3 +131,7 @@ echo '{"session_id":"s1","cwd":"/repo","tool_name":"Bash","tool_input":{"command
 ./target/debug/agent-body audit agent --agent-id agt-xxxx --export /root/new/tmp/p85/pack.json
 ./target/debug/agent-body audit verify           # 完整=0，断裂=2
 ```
+
+## 85.3 补充落地(记忆写入)
+- `MemoryStore::insert_sanitized_record`:调用方未显式给 `source_agent` 时,自动取环境身份 `agent_id`(`add` / `add_filtered` 均生效)。显式值保持不变。
+- 仍未做:`changes` 表、Mesh 消息、Web/CLI 写入口的 identity scope(留待后续)。
