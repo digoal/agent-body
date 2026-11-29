@@ -130,6 +130,9 @@ fn main() -> Result<()> {
         _ => {}
     }
 
+    let _identity_scope = agent_body::body::enter_identity_scope(
+        agent_body::body::agent_identity::resolve_for_client(&cfg.identity, "cli"),
+    );
     let storage = Storage::from_config(&cfg)?;
     let audit_storage = storage.clone();
     let cli_t0 = std::time::Instant::now();

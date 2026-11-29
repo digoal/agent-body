@@ -456,6 +456,7 @@ impl WebServer {
         auth_token: &Option<String>,
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
+        let _identity_scope = crate::body::enter_identity_scope(crate::body::agent_identity::web_identity());
         let t0 = Instant::now();
         let (trace_id, traceparent) = resolve_trace_context(
             req.headers.get("traceparent").map(String::as_str),

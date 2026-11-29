@@ -134,4 +134,7 @@ echo '{"session_id":"s1","cwd":"/repo","tool_name":"Bash","tool_input":{"command
 
 ## 85.3 补充落地(记忆写入)
 - `MemoryStore::insert_sanitized_record`:调用方未显式给 `source_agent` 时,自动取环境身份 `agent_id`(`add` / `add_filtered` 均生效)。显式值保持不变。
-- 仍未做:`changes` 表、Mesh 消息、Web/CLI 写入口的 identity scope(留待后续)。
+- `changes`:`Storage::record_change` 将 `agent_id` 写入 `details.agent_id`(不改表结构,已有同名键不覆盖)。
+- Mesh:`MeshEnvelope::build_signed` 在 `from_agent` 为空时回落到环境 `agent_id`。
+- CLI(`main.rs`,client=`cli`)与 Web(`route_request_arc_with_policy`,client=`web`,配置进程级缓存)入口进入 identity scope。实测 CLI 事件的 `agent_id` 为 `agt-…`,不再是通用的 `agent`。
+- 仍未做:ed25519 签名;Mesh 路径无专门单测。

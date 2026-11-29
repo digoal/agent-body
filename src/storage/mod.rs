@@ -454,6 +454,14 @@ impl Storage {
             .as_deref()
             .map(crate::scanner::metadata::SecretRedactor::redact_single_line);
         sanitized.details = crate::scanner::metadata::SecretRedactor::redact_json_value(&change.details);
+        // Phase 85: 变更记录挂上环境身份（details.agent_id），不改表结构
+        if let Some(id) = crate::body::agent_identity::current() {
+            if let Some(obj) = sanitized.details.as_object_mut() {
+                obj.entry("agent_id").or_insert(serde_json::json!(id.agent_id));
+            } else if sanitized.details.is_null() {
+                sanitized.details = serde_json::json!({ "agent_id": id.agent_id });
+            }
+        }
         self.provider.record_change(&sanitized)
     }
 

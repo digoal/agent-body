@@ -144,6 +144,21 @@ pub fn resolve_local(
     )
 }
 
+/// 以当前工作目录与指定 client 解析本机身份（用于 CLI/Web 入口进入作用域）
+pub fn resolve_for_client(cfg: &IdentityConfig, client: &str) -> AgentIdentity {
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    resolve_local(cfg, client, &cwd, "")
+}
+
+/// Web 入口使用的进程级缓存身份配置（避免每请求读配置）
+pub fn web_identity() -> AgentIdentity {
+    static CFG: std::sync::OnceLock<IdentityConfig> = std::sync::OnceLock::new();
+    let cfg = CFG.get_or_init(|| crate::config::Config::load_effective_or_default().identity);
+    resolve_for_client(cfg, "web")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -57,6 +57,13 @@ impl MeshEnvelope {
         payload: Value,
         secret: &str,
     ) -> anyhow::Result<Self> {
+        // Phase 85: 调用方未给出 from_agent 时回落到环境身份 agent_id
+        let ambient = crate::body::agent_identity::current().map(|i| i.agent_id);
+        let from_agent: &str = if from_agent.trim().is_empty() {
+            ambient.as_deref().unwrap_or(from_agent)
+        } else {
+            from_agent
+        };
         let message_id = format!("msg-{}", uuid::Uuid::new_v4());
         let timestamp_ms = chrono::Utc::now().timestamp_millis();
         let nonce = uuid::Uuid::new_v4().to_string();
