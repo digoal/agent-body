@@ -613,6 +613,13 @@ agent-body [OPTIONS] <COMMAND>
   - `audit verify [--path <FILE>] [--json]`: 校验链完整性，断链时退出码 2 并给出首个断点行号。
   - `audit agent [--agent-id <ID>] [--path <FILE>] [--limit N] [--export <FILE>] [--json]`: 按 Agent 追溯行为轨迹，`--export` 导出证据包（交接给外部 IAM/GRC 产品）。
   - Web 只读端点：`GET /api/v1/audit/agent-trace?agent_id=&limit=`、`GET /api/v1/audit/chain/verify`。
+- **鹰眼行为全景诊断 (Phase 86, ISSUE #60)**:
+  - `audit eagle session [--path <FILE>] [--client agy|claude] [--agent-id <ID>] [--json]`: 微观单会话画像（时间线统计、Top 工具、水位曲线、交互边）。
+  - `audit eagle agent [--agent-id <ID>] [--client agy|claude] [--latest 10] [--window 30d] [--json]`: 宏观跨会话聚合（按 `agent_id` 汇总；无归属历史数据归入 `legacy`）。
+  - `audit eagle trend [--agent-id <ID>] [--latest 10] [--window 30d] [--json]`: 按日趋势（calls / failures / out_bytes / est_tokens）。
+  - `audit eagle diagnose [--path <FILE>] [--client ...] [--agent-id <ID>] [--latest 5] [--json]`: 运行 R1~R7 确定性规则并输出 `efficiency` / `stability` / `context_quality` 三项透明评分（公式与扣分项公开）。
+  - `audit eagle export --output <FILE> [...]`: 导出标准化 `EagleEvent` JSON（只含元数据与 `ref_hash`，不含会话正文）。
+  - Web 只读端点：`GET /api/v1/eagle/session`、`GET /api/v1/eagle/agent`、`GET /api/v1/eagle/diagnose`；MCP `body_audit_query` 支持 `view="eagle"`（`mode=session|agent|diagnose`）。
   - **ed25519 签名**：`identity.sign = true`（或环境变量 `AGENT_BODY_AUDIT_SIGN=1`）后，每条链条目的 `hash` 会被签名并附带公钥（`sig`/`pubkey`，不参与哈希，旧账本仍可校验）。私钥为 `~/.agent-body/audit_signing.key`（0600，`AGENT_BODY_AUDIT_KEY` 可改路径，首次使用自动生成；请自行备份、不要入库）。
   - `audit verify --require-signed` 要求每条带有效签名；`audit verify --pubkey <hex>` 钉扎受信公钥（隐含要求签名）。**只有钉扎公钥或带外保存公钥，才能防住“攻击者重算整链并换成自己的密钥”**。
   - 边界：同一 client+profile+workspace 共享一个 `agent_id`，实例以 `session_id` 区分；签名防的是没有私钥的篡改者，私钥与账本同机泄露则无法防；签名只保证条目事后不被伪造，不保证写入前内容真实。

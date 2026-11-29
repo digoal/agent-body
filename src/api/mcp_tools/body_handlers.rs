@@ -198,6 +198,33 @@ impl McpToolRegistry {
                 use crate::storage::duckdb_analytics::{AnalyticsProvider, DuckDbAnalyticsEngine};
                 use crate::storage::models::AuditQueryFilter;
 
+                if args.get("view").and_then(|v| v.as_str()) == Some("eagle") {
+                    use crate::audit::eagle::{
+                        aggregate_agent, aggregate_session, collect_events, diagnose_events,
+                        EagleThresholds,
+                    };
+                    let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("diagnose");
+                    let agent_id = args.get("agent_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+                    let client = args.get("client").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+                    let latest = args.get("latest").and_then(|v| v.as_u64()).unwrap_or(5) as usize;
+                    let window = args.get("window").and_then(|v| v.as_str()).unwrap_or("30d");
+                    let (events, metas) = collect_events(
+                        Some(&self.storage),
+                        None,
+                        client,
+                        agent_id,
+                        latest,
+                        Some(window),
+                    )?;
+                    let th = EagleThresholds::default();
+                    let val = match mode {
+                        "session" => serde_json::json!({ "meta": metas, "session": aggregate_session(&events, th.context_window_tokens) }),
+                        "agent" => serde_json::to_value(aggregate_agent(&events, agent_id))?,
+                        _ => serde_json::to_value(diagnose_events(&events, &th))?,
+                    };
+                    return Ok(serde_json::to_string_pretty(&val)?);
+                }
+
                 let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("query");
                 match action {
                     "summary" => {

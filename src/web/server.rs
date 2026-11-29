@@ -121,6 +121,35 @@ fn handle_audit_chain_verify() -> HttpResponse {
     }
 }
 
+/// 只读鹰眼端点：`/api/v1/eagle/session`, `/api/v1/eagle/agent`, `/api/v1/eagle/diagnose`
+fn handle_eagle_endpoint(req: &HttpRequest, storage: &Arc<dyn StorageProvider>, kind: &str) -> HttpResponse {
+    use crate::audit::eagle::{
+        aggregate_agent, aggregate_session, collect_events, diagnose_events, EagleThresholds,
+    };
+    let path = req.query_params.get("path").map(|s| s.trim()).filter(|s| !s.is_empty()).map(std::path::PathBuf::from);
+    let client = req.query_params.get("client").map(|s| s.trim()).filter(|s| !s.is_empty());
+    let agent_id = req.query_params.get("agent_id").map(|s| s.trim()).filter(|s| !s.is_empty());
+    let latest = req.query_params.get("latest").and_then(|s| s.parse::<usize>().ok()).unwrap_or(5).clamp(1, 50);
+    let window = req.query_params.get("window").map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("30d");
+    let st = crate::storage::Storage::new(storage.clone());
+    let st_opt = if path.is_some() || kind == "session" { None } else { Some(&st) };
+    let lat = if kind == "session" && path.is_none() { 1 } else { latest };
+    match collect_events(st_opt, path.as_deref(), client, agent_id, lat, Some(window)) {
+        Ok((events, metas)) => {
+            let th = EagleThresholds::default();
+            match kind {
+                "session" => HttpResponse::json(StatusCode::OK, &serde_json::json!({
+                    "meta": metas,
+                    "session": aggregate_session(&events, th.context_window_tokens),
+                })),
+                "agent" => HttpResponse::json(StatusCode::OK, &aggregate_agent(&events, agent_id)),
+                _ => HttpResponse::json(StatusCode::OK, &diagnose_events(&events, &th)),
+            }
+        }
+        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
 /// 只读 Webhook/Transcript Token 归因端点 (`GET /api/v1/hooks/token-audit`)
 fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
     let cfg = crate::config::Config::load_effective_or_default();
@@ -579,6 +608,9 @@ impl WebServer {
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => handle_audit_agent_trace(req),
             (Method::Get, "/api/v1/audit/chain/verify") => handle_audit_chain_verify(),
+            (Method::Get, "/api/v1/eagle/session") => handle_eagle_endpoint(req, &storage, "session"),
+            (Method::Get, "/api/v1/eagle/agent") => handle_eagle_endpoint(req, &storage, "agent"),
+            (Method::Get, "/api/v1/eagle/diagnose") => handle_eagle_endpoint(req, &storage, "diagnose"),
             (Method::Get, "/api/v1/hooks/token-audit") => handle_hooks_token_audit(req),
             (Method::Get, "/api/v1/hooks/replay-bench") => handle_hooks_replay_bench(req),
             (Method::Post, "/api/v1/mesh/locks/acquire") => crate::mesh::handle_mesh_lock_acquire(req, storage, auth_token),

@@ -471,12 +471,86 @@ pub(crate) enum AuditCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "鹰眼：Agent 行为宏观/微观诊断与评分 (Phase 86，ISSUE #60)")]
+    Eagle {
+        #[command(subcommand)]
+        subcommand: EagleCommands,
+    },
     #[command(about = "导出 audit_events 审计账本至 Parquet/CSV (安全白名单路径)")]
     Export {
         #[arg(long, help = "导出路径 (缺省导出到 [workspace].temp_dir/audit_events_export.csv)")]
         output_path: Option<String>,
         #[arg(long, default_value_t = false)]
         json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum EagleCommands {
+    #[command(about = "微观单会话画像（时间线、Top 工具、水位曲线、交互边）")]
+    Session {
+        #[arg(long, help = "指定 transcript 文件路径（缺省取最近 1 个会话）")]
+        path: Option<String>,
+        #[arg(long, help = "客户端类型 agy|claude")]
+        client: Option<String>,
+        #[arg(long, help = "归属 Agent ID（缺省归入 legacy）")]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "宏观跨会话汇总（按 agent_id 统计趋势、失败率、交互边）")]
+    Agent {
+        #[arg(long, help = "Agent ID（缺省全量，历史无归属数据归入 legacy）")]
+        agent_id: Option<String>,
+        #[arg(long, help = "客户端过滤 agy|claude")]
+        client: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        latest: usize,
+        #[arg(long, default_value = "30d")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "按日趋势（calls / failures / out_bytes / est_tokens）")]
+    Trend {
+        #[arg(long)]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        latest: usize,
+        #[arg(long, default_value = "30d")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "运行 R1~R7 诊断规则并输出三项透明评分")]
+    Diagnose {
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        client: Option<String>,
+        #[arg(long)]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        latest: usize,
+        #[arg(long, default_value = "30d")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "导出标准化 EagleEvent JSON（供外部评测/可观测产品消费）")]
+    Export {
+        #[arg(long)]
+        output: String,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        client: Option<String>,
+        #[arg(long)]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = 10)]
+        latest: usize,
+        #[arg(long, default_value = "30d")]
+        window: String,
     },
 }
 

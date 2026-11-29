@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod chain;
+pub mod eagle;
 pub mod evolution;
 pub use evolution::{AuditEvolutionAnalyzer, AuditEvolutionReport, FrictionHotspot, LeaseHealthEval};
 

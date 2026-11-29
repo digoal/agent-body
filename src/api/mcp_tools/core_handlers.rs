@@ -349,6 +349,7 @@ impl McpToolRegistry {
             }
 
             "body_memory_search" => {
+                let recall_t0 = std::time::Instant::now();
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
                 let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -374,11 +375,12 @@ impl McpToolRegistry {
                         };
                         let snap = tx_prov.search_tx(query, &opts)?;
                         if !snap.fallback_active || as_of_epoch.is_some() || include_history {
+                            let hit_count = snap.hits.len();
                             let mut out = format!(
                                 "记忆检索结果 (事务快照 {}, snapshot_epoch={}, 共 {} 条):\n",
                                 snap.backend,
                                 snap.snapshot_epoch,
-                                snap.hits.len()
+                                hit_count
                             );
                             for ev in snap.hits {
                                 out.push_str(&format!(
@@ -391,6 +393,14 @@ impl McpToolRegistry {
                                     ev.embedding_status
                                 ));
                             }
+                            crate::audit::eagle::record_memory_recall(
+                                &self.storage,
+                                query,
+                                "pg_tx",
+                                hit_count,
+                                None,
+                                recall_t0.elapsed().as_micros() as i64,
+                            );
                             return Ok(out);
                         }
                     }
@@ -404,20 +414,39 @@ impl McpToolRegistry {
                         rt.block_on(engine.search_hybrid(query, limit))
                     })?;
 
-                    let mut out = format!("记忆检索结果 (混合模式 RRF, 共 {} 条):\n", results.len());
+                    let top_score = results.first().map(|r| r.rrf_score as f64);
+                    let hit_count = results.len();
+                    let mut out = format!("记忆检索结果 (混合模式 RRF, 共 {} 条):\n", hit_count);
                     for r in results {
                         let sim_str = r.cosine_similarity.map(|s| format!(" (语义相似度: {:.2})", s)).unwrap_or_default();
                         out.push_str(&format!("  - [{}] {} [RRF: {:.4}]{} (ID: {})\n",
                             r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, r.memory.id));
                     }
+                    crate::audit::eagle::record_memory_recall(
+                        &self.storage,
+                        query,
+                        "hybrid",
+                        hit_count,
+                        top_score,
+                        recall_t0.elapsed().as_micros() as i64,
+                    );
                     Ok(out)
                 } else {
                     let mm = MemoryManager::new(self.storage.clone());
                     let results = mm.search(query, limit)?;
-                    let mut out = format!("记忆检索结果 (FTS 纯文本, 共 {} 条):\n", results.len());
+                    let hit_count = results.len();
+                    let mut out = format!("记忆检索结果 (FTS 纯文本, 共 {} 条):\n", hit_count);
                     for m in results {
                         out.push_str(&format!("  - [{}] {} (ID: {})\n", m.memory_type, m.content, m.id));
                     }
+                    crate::audit::eagle::record_memory_recall(
+                        &self.storage,
+                        query,
+                        "fts",
+                        hit_count,
+                        None,
+                        recall_t0.elapsed().as_micros() as i64,
+                    );
                     Ok(out)
                 }
             }

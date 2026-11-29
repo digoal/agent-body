@@ -327,6 +327,139 @@ pub fn handle_governance(cmd: Commands, cfg: &Config, storage: Storage) -> Resul
                         }
                     }
                 }
+                AuditCommands::Eagle { subcommand } => {
+                    use agent_body::audit::eagle::{
+                        aggregate_agent, aggregate_session, collect_events, diagnose_events,
+                        EagleThresholds,
+                    };
+                    match subcommand {
+                        EagleCommands::Session { path, client, agent_id, json } => {
+                            let pbuf = path.as_deref().map(std::path::PathBuf::from);
+                            let (events, metas) = collect_events(
+                                None,
+                                pbuf.as_deref(),
+                                client.as_deref(),
+                                agent_id.as_deref(),
+                                1,
+                                None,
+                            )?;
+                            let th = EagleThresholds::default();
+                            let rep = aggregate_session(&events, th.context_window_tokens);
+                            if json {
+                                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "meta": metas, "session": rep }))?);
+                            } else {
+                                println!(
+                                    "🦅 Eagle Session: {} | agent={} | client={} | turns={} | tools={} | peak_ctx={} | out={}B | unknown={}",
+                                    rep.session_id, rep.agent_id, rep.client, rep.llm_turns, rep.tool_calls, rep.peak_context_tokens, rep.total_out_bytes, rep.unknown_events
+                                );
+                                for t in rep.top_tools.iter().take(6) {
+                                    println!("  - {:<22} calls={:<4} fail={:<3} out={}B", t.name, t.calls, t.failures, t.out_bytes);
+                                }
+                            }
+                        }
+                        EagleCommands::Agent { agent_id, client, latest, window, json } => {
+                            let (events, _) = collect_events(
+                                Some(&storage),
+                                None,
+                                client.as_deref(),
+                                agent_id.as_deref(),
+                                latest,
+                                Some(&window),
+                            )?;
+                            let rep = aggregate_agent(&events, agent_id.as_deref());
+                            if json {
+                                println!("{}", serde_json::to_string_pretty(&rep)?);
+                            } else {
+                                println!(
+                                    "🦅 Eagle Agent: {} | sessions={} | events={} | fail_rate={:.1}% | est_tok={}",
+                                    rep.agent_id, rep.sessions, rep.total_events, rep.failure_rate_pct, rep.total_est_tokens
+                                );
+                                for ed in &rep.edges {
+                                    println!(
+                                        "  - edge={:<5} calls={:<5} fail={:<3} ({:.1}%) p50={}us p95={}us bytes={}",
+                                        ed.edge.as_str(), ed.calls, ed.failures, ed.fail_rate_pct, ed.p50_us, ed.p95_us, ed.total_bytes
+                                    );
+                                }
+                            }
+                        }
+                        EagleCommands::Trend { agent_id, latest, window, json } => {
+                            let (events, _) = collect_events(
+                                Some(&storage),
+                                None,
+                                None,
+                                agent_id.as_deref(),
+                                latest,
+                                Some(&window),
+                            )?;
+                            let rep = aggregate_agent(&events, agent_id.as_deref());
+                            if json {
+                                println!("{}", serde_json::to_string_pretty(&rep.daily_trend)?);
+                            } else {
+                                println!("📈 Eagle Trend (agent={}):", rep.agent_id);
+                                for b in &rep.daily_trend {
+                                    println!("  {} | calls={} | fail={} | out={}B | est_tok={}", b.date, b.calls, b.failures, b.out_bytes, b.est_tokens);
+                                }
+                            }
+                        }
+                        EagleCommands::Diagnose { path, client, agent_id, latest, window, json } => {
+                            let pbuf = path.as_deref().map(std::path::PathBuf::from);
+                            let (events, _) = collect_events(
+                                if pbuf.is_some() { None } else { Some(&storage) },
+                                pbuf.as_deref(),
+                                client.as_deref(),
+                                agent_id.as_deref(),
+                                latest,
+                                Some(&window),
+                            )?;
+                            let th = EagleThresholds::default();
+                            let rep = diagnose_events(&events, &th);
+                            if json {
+                                println!("{}", serde_json::to_string_pretty(&rep)?);
+                            } else {
+                                println!(
+                                    "🩺 Eagle Diagnose ({} events) | efficiency={} | stability={} | context_quality={} | recall_used_signal={}",
+                                    rep.total_events,
+                                    rep.scores.efficiency.score,
+                                    rep.scores.stability.score,
+                                    rep.scores.context_quality.score,
+                                    rep.recall_used_weak_signal
+                                );
+                                if rep.findings.is_empty() {
+                                    println!("  ✅ 未命中 R1~R7 异常规则");
+                                } else {
+                                    for f in &rep.findings {
+                                        println!("  [{}][{}] {} — {} | 处方: {}", f.rule_id, f.severity, f.title, f.evidence, f.prescription);
+                                    }
+                                }
+                            }
+                        }
+                        EagleCommands::Export { output, path, client, agent_id, latest, window } => {
+                            let pbuf = path.as_deref().map(std::path::PathBuf::from);
+                            let (events, metas) = collect_events(
+                                if pbuf.is_some() { None } else { Some(&storage) },
+                                pbuf.as_deref(),
+                                client.as_deref(),
+                                agent_id.as_deref(),
+                                latest,
+                                Some(&window),
+                            )?;
+                            let payload = serde_json::json!({
+                                "generated_at": chrono::Utc::now().to_rfc3339(),
+                                "count": events.len(),
+                                "metas": metas,
+                                "events": events,
+                            });
+                            let out_path = std::path::Path::new(&output);
+                            if let Some(parent) = out_path.parent() {
+                                if !parent.as_os_str().is_empty() {
+                                    std::fs::create_dir_all(parent)?;
+                                }
+                            }
+                            std::fs::write(out_path, serde_json::to_string_pretty(&payload)?)?;
+                            println!("📦 Eagle 事件已导出 {} ({} 条)", output, payload["count"]);
+                        }
+                    }
+                }
                 AuditCommands::Summary { window, days, json } => {
                     let summary = storage.audit_domain_summary(&window)?;
                     let olap = DuckDbAnalyticsEngine::from_synced_audit_events(storage.provider().clone())

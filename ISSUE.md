@@ -314,3 +314,7 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
     - **`Phase 85` Agent 唯一标识 + 行为哈希链追溯 `✅ 核心已落地`**（详见 [roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)）：派生式稳定 `agent_id`（`agt-<16hex>`，配置可覆盖）经 Hook/MCP 入口以线程级作用域贯穿审计与锁；`IN_AGENT` 事件追加写入与后端无关的 `audit_chain.jsonl` 哈希链；`audit verify` / `audit agent --export` 与只读 Web 端点提供校验、追溯与证据包导出；明确不做 IAM / 策略引擎 / 合规认定。记忆、变更、Mesh 报文身份接入与 ed25519 签名为后续。  
 
 60. 鹰眼功能（分析Agent的行为，宏观、微观全面细致的了解agent的会话、跨会话等行为。基于数据诊断Agent和LLM、mcp、a2a、hook、tools的交互、各种skill或prompt、或profile、memory的组合能力、召回、上下文质量等）。  
+    - **`Phase 86` 鹰眼 (Agent Eagle-Eye) `✅ 核心已落地`**（详见 [roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)）：
+      - 落地 `src/audit/eagle/`（`EagleEvent` 统一元数据模型、`agy`/`claude` Transcript 适配器 + 游标增量缓存、审计链/表融合、`session`/`agent`/`edges` 三层聚合、R1~R7 确定性规则与三项透明评分）；
+      - `body_memory_search` 接入 `memory_recall` 采集（只存 `query_hash`/`hits`/`top_score`）；暴露 `audit eagle {session,agent,trend,diagnose,export}`、Web `/api/v1/eagle/{session,agent,diagnose}` 与 `body_audit_query` `view="eagle"`；不新增顶层模块/工具/命令/表/依赖。
+
