@@ -137,4 +137,12 @@ echo '{"session_id":"s1","cwd":"/repo","tool_name":"Bash","tool_input":{"command
 - `changes`:`Storage::record_change` 将 `agent_id` 写入 `details.agent_id`(不改表结构,已有同名键不覆盖)。
 - Mesh:`MeshEnvelope::build_signed` 在 `from_agent` 为空时回落到环境 `agent_id`。
 - CLI(`main.rs`,client=`cli`)与 Web(`route_request_arc_with_policy`,client=`web`,配置进程级缓存)入口进入 identity scope。实测 CLI 事件的 `agent_id` 为 `agt-…`,不再是通用的 `agent`。
-- 仍未做:ed25519 签名;Mesh 路径无专门单测。
+- 仍未做:Mesh 路径无专门单测。
+
+## 85.7 ed25519 签名(已落地)
+- 经用户批准的唯一破例依赖:`ed25519-dalek 2`(`default-features=false, features=[std, fast]`)。
+- `ChainEntry` 新增可选 `sig`/`pubkey`(hex,不进 hash),对条目 `hash` 签名;`VerifyReport.signed` 统计有效签名数。
+- 开关:`identity.sign` 或 `AGENT_BODY_AUDIT_SIGN`;密钥 `~/.agent-body/audit_signing.key`(0600,首次自动生成,种子取自 `/dev/urandom`)。
+- `audit verify --require-signed / --pubkey <hex>`;缺签名、公钥不符、签名无效均报断点。
+- 验证:chain 单测 7 个通过(含“重算整链但无私钥→签名失效”、“剥离签名仅在 require 时被抓”);实跑 hook→verify 2/2 签名有效,错误公钥与改行均 exit 2。
+- 局限:`require-signed` 与公钥钉扎需用户主动使用;私钥与账本同机,主机失陷则签名失去意义(需外部锚定,留作后续)。

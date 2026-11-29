@@ -451,6 +451,10 @@ pub(crate) enum AuditCommands {
     Verify {
         #[arg(long, help = "账本路径 (缺省 AGENT_BODY_AUDIT_CHAIN 或 ~/.agent-body/audit_chain.jsonl)")]
         path: Option<String>,
+        #[arg(long, default_value_t = false, help = "要求每条带有效 ed25519 签名")]
+        require_signed: bool,
+        #[arg(long, help = "钉扎受信公钥(hex)；给定即隐含要求签名")]
+        pubkey: Option<String>,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

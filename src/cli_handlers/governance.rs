@@ -267,16 +267,19 @@ pub fn handle_governance(cmd: Commands, cfg: &Config, storage: Storage) -> Resul
                         }
                     }
                 }
-                AuditCommands::Verify { path, json } => {
+                AuditCommands::Verify { path, require_signed, pubkey, json } => {
                     let p = path
                         .map(std::path::PathBuf::from)
                         .or_else(agent_body::audit::chain::default_path)
                         .ok_or_else(|| anyhow::anyhow!("审计链已通过 AGENT_BODY_AUDIT_CHAIN=off 关闭，请用 --path 指定账本"))?;
-                    let rep = agent_body::audit::chain::verify(&p)?;
+                    let rep = agent_body::audit::chain::verify_with(
+                        &p,
+                        &agent_body::audit::chain::VerifyOpts { require_signed, trusted_pubkey: pubkey },
+                    )?;
                     if json {
                         println!("{}", serde_json::to_string_pretty(&rep)?);
                     } else if rep.ok {
-                        println!("✅ 审计链完整: {} 条 ({}) — {}", rep.total, rep.path, rep.reason);
+                        println!("✅ 审计链完整: {} 条, 签名有效 {} 条 ({}) — {}", rep.total, rep.signed, rep.path, rep.reason);
                     } else {
                         println!(
                             "❌ 审计链断裂于第 {} 行: {} ({})",

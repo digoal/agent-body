@@ -35,6 +35,12 @@ pub struct ChainEntry {
     pub evidence_sha256: String,
     pub prev: String,
     pub hash: String,
+    /// ed25519 签名（hex，对 `hash` 的 32 字节摘要签名）；未启用签名时缺省，不参与 `hash` 计算
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig: Option<String>,
+    /// 签名公钥（hex，32 字节）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pubkey: Option<String>,
 }
 
 impl ChainEntry {
@@ -63,6 +69,128 @@ pub struct VerifyReport {
     /// 首个断点的 `seq`（行号从 1 起）；链完整则为 `None`
     pub broken_at: Option<u64>,
     pub reason: String,
+    /// 带有效签名的条目数
+    #[serde(default)]
+    pub signed: u64,
+}
+
+/// 校验选项
+#[derive(Debug, Clone, Default)]
+pub struct VerifyOpts {
+    /// 要求每条都带有效签名（防“重算整链并剥离签名”）
+    pub require_signed: bool,
+    /// 钉住信任公钥（hex）；不钉则只校验“签名与条目内嵌公钥自洽”
+    pub trusted_pubkey: Option<String>,
+}
+
+// ───────── ed25519 签名（Phase 85 · identity.sign）─────────
+
+/// 签名密钥文件：`AGENT_BODY_AUDIT_KEY` > `~/.agent-body/audit_signing.key`（hex 种子，0600）
+pub fn key_path() -> PathBuf {
+    if let Ok(p) = std::env::var("AGENT_BODY_AUDIT_KEY") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home).join(".agent-body").join("audit_signing.key")
+}
+
+fn random_seed() -> [u8; 32] {
+    use std::io::Read;
+    let mut seed = [0u8; 32];
+    if let Ok(mut f) = fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut seed).is_ok() {
+            return seed;
+        }
+    }
+    // 回退：两个 UUIDv4（getrandom 来源）
+    seed[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    seed[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+    seed
+}
+
+fn hex_encode(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{:02x}", x)).collect()
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// 载入签名密钥；`create=true` 时不存在则生成并以 0600 落盘
+pub fn load_signing_key(path: &Path, create: bool) -> Result<Option<ed25519_dalek::SigningKey>> {
+    if path.exists() {
+        let raw = fs::read_to_string(path)?;
+        let bytes = hex_decode(&raw).filter(|b| b.len() == 32);
+        let bytes = bytes.ok_or_else(|| anyhow::anyhow!("签名密钥文件格式无效: {}", path.display()))?;
+        let mut seed = [0u8; 32];
+        seed.copy_from_slice(&bytes);
+        return Ok(Some(ed25519_dalek::SigningKey::from_bytes(&seed)));
+    }
+    if !create {
+        return Ok(None);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let seed = random_seed();
+    {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(path)?;
+        writeln!(f, "{}", hex_encode(&seed))?;
+    }
+    Ok(Some(ed25519_dalek::SigningKey::from_bytes(&seed)))
+}
+
+/// 公钥 hex
+pub fn pubkey_hex(key: &ed25519_dalek::SigningKey) -> String {
+    hex_encode(key.verifying_key().as_bytes())
+}
+
+/// 是否启用签名：环境 `AGENT_BODY_AUDIT_SIGN`(1/0) 优先，否则读 `identity.sign` 配置（进程内缓存）；
+/// 单元测试下未显式设置环境变量则关闭。
+pub fn signing_enabled() -> bool {
+    if let Ok(v) = std::env::var("AGENT_BODY_AUDIT_SIGN") {
+        return matches!(v.trim(), "1" | "true" | "on" | "yes");
+    }
+    if cfg!(test) {
+        return false;
+    }
+    static CFG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CFG.get_or_init(|| crate::config::Config::load_effective_or_default().identity.sign)
+}
+
+fn verify_sig(e: &ChainEntry) -> std::result::Result<bool, &'static str> {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let (Some(sig), Some(pk)) = (&e.sig, &e.pubkey) else {
+        return Ok(false);
+    };
+    let pk_b = hex_decode(pk).filter(|b| b.len() == 32).ok_or("公钥格式无效")?;
+    let sig_b = hex_decode(sig).filter(|b| b.len() == 64).ok_or("签名格式无效")?;
+    let mut pk_a = [0u8; 32];
+    pk_a.copy_from_slice(&pk_b);
+    let mut sig_a = [0u8; 64];
+    sig_a.copy_from_slice(&sig_b);
+    let vk = VerifyingKey::from_bytes(&pk_a).map_err(|_| "公钥无效")?;
+    vk.verify(e.hash.as_bytes(), &Signature::from_bytes(&sig_a))
+        .map_err(|_| "签名校验失败")?;
+    Ok(true)
 }
 
 /// 默认账本路径：`AGENT_BODY_AUDIT_CHAIN` > `~/.agent-body/audit_chain.jsonl`；
@@ -128,6 +256,16 @@ fn last_entry(path: &Path) -> Option<ChainEntry> {
 
 /// 追加一条 `IN_AGENT` 审计事件到账本；非 `IN_AGENT` 域直接忽略
 pub fn append_record(path: &Path, rec: &AuditEventRecord) -> Result<Option<ChainEntry>> {
+    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    append_record_signed(path, rec, key.as_ref())
+}
+
+/// 追加并（可选）用 ed25519 对条目 `hash` 签名
+pub fn append_record_signed(
+    path: &Path,
+    rec: &AuditEventRecord,
+    key: Option<&ed25519_dalek::SigningKey>,
+) -> Result<Option<ChainEntry>> {
     if rec.domain != "IN_AGENT" {
         return Ok(None);
     }
@@ -157,8 +295,15 @@ pub fn append_record(path: &Path, rec: &AuditEventRecord) -> Result<Option<Chain
         evidence_sha256: rec.evidence_sha256.clone(),
         prev,
         hash: String::new(),
+        sig: None,
+        pubkey: None,
     };
     entry.hash = entry.compute_hash();
+    if let Some(k) = key {
+        use ed25519_dalek::Signer;
+        entry.sig = Some(hex_encode(&k.sign(entry.hash.as_bytes()).to_bytes()));
+        entry.pubkey = Some(pubkey_hex(k));
+    }
     let mut f = OpenOptions::new().create(true).append(true).open(path)?;
     writeln!(f, "{}", serde_json::to_string(&entry)?)?;
     Ok(Some(entry))
@@ -175,6 +320,11 @@ pub fn append_best_effort(rec: &AuditEventRecord) {
 
 /// 校验整条链：逐行重算哈希、核对 `prev` 衔接与 `seq` 连续性
 pub fn verify(path: &Path) -> Result<VerifyReport> {
+    verify_with(path, &VerifyOpts::default())
+}
+
+/// 带选项的链校验（签名要求 / 公钥钉扎）
+pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
     let display = path.display().to_string();
     if !path.exists() {
         return Ok(VerifyReport {
@@ -183,12 +333,14 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
             ok: true,
             broken_at: None,
             reason: "账本不存在（尚无记录）".to_string(),
+            signed: 0,
         });
     }
     let f = fs::File::open(path)?;
     let mut prev = GENESIS.to_string();
     let mut expect_seq = 1u64;
     let mut total = 0u64;
+    let mut signed = 0u64;
     for (idx, line) in BufReader::new(f).lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() {
@@ -201,6 +353,7 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
             ok: false,
             broken_at: Some((idx + 1) as u64),
             reason: reason.to_string(),
+            signed,
         };
         let e: ChainEntry = match serde_json::from_str(line.trim()) {
             Ok(e) => e,
@@ -215,6 +368,22 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
         if e.hash != e.compute_hash() {
             return Ok(broken("hash 与内容不符（疑似篡改）"));
         }
+        match verify_sig(&e) {
+            Ok(true) => {
+                if let Some(trusted) = &opts.trusted_pubkey {
+                    if e.pubkey.as_deref().map(|p| !p.eq_ignore_ascii_case(trusted.trim())).unwrap_or(true) {
+                        return Ok(broken("签名公钥不是钉扎的受信公钥"));
+                    }
+                }
+                signed += 1;
+            }
+            Ok(false) => {
+                if opts.require_signed || opts.trusted_pubkey.is_some() {
+                    return Ok(broken("条目缺少签名（要求签名）"));
+                }
+            }
+            Err(msg) => return Ok(broken(msg)),
+        }
         prev = e.hash;
         expect_seq += 1;
     }
@@ -223,7 +392,14 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
         total,
         ok: true,
         broken_at: None,
-        reason: "链完整".to_string(),
+        reason: if signed == total && total > 0 {
+            "链完整，全部条目签名有效".to_string()
+        } else if signed > 0 {
+            format!("链完整，{}/{} 条带有效签名", signed, total)
+        } else {
+            "链完整（无签名）".to_string()
+        },
+        signed,
     })
 }
 
@@ -376,5 +552,68 @@ mod tests {
         }
         let r = verify(&p).unwrap();
         assert!(r.ok && r.total == 30, "{:?}", r);
+    }
+
+    fn key(b: u8) -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[b; 32])
+    }
+
+    #[test]
+    fn signed_chain_verifies_and_detects_forgery() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.jsonl");
+        let k = key(7);
+        for i in 0..3 {
+            append_record_signed(&p, &rec(&format!("e{}", i), true), Some(&k)).unwrap();
+        }
+        let strict = VerifyOpts { require_signed: true, trusted_pubkey: Some(pubkey_hex(&k)) };
+        let r = verify_with(&p, &strict).unwrap();
+        assert!(r.ok && r.signed == 3, "{:?}", r);
+        // 钉扎了别人的公钥 -> 失败
+        let other = VerifyOpts { require_signed: true, trusted_pubkey: Some(pubkey_hex(&key(9))) };
+        assert!(!verify_with(&p, &other).unwrap().ok);
+        // 攻击者改内容并重算整条链哈希，但没有私钥：签名失效
+        let txt = std::fs::read_to_string(&p).unwrap();
+        let mut lines: Vec<ChainEntry> = txt.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        lines[1].outcome = "tampered".into();
+        let mut prev = lines[0].hash.clone();
+        for e in lines.iter_mut().skip(1) {
+            e.prev = prev.clone();
+            e.hash = e.compute_hash();
+            prev = e.hash.clone();
+        }
+        let forged: String = lines.iter().map(|e| serde_json::to_string(e).unwrap() + "\n").collect();
+        std::fs::write(&p, forged).unwrap();
+        let r = verify_with(&p, &VerifyOpts::default()).unwrap();
+        assert!(!r.ok && r.broken_at == Some(2), "{:?}", r);
+    }
+
+    #[test]
+    fn stripped_signatures_caught_only_when_required() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.jsonl");
+        append_record_signed(&p, &rec("a", true), Some(&key(3))).unwrap();
+        let mut e: ChainEntry = serde_json::from_str(std::fs::read_to_string(&p).unwrap().trim()).unwrap();
+        e.sig = None;
+        e.pubkey = None;
+        std::fs::write(&p, serde_json::to_string(&e).unwrap() + "\n").unwrap();
+        assert!(verify(&p).unwrap().ok);
+        let strict = VerifyOpts { require_signed: true, trusted_pubkey: None };
+        assert!(!verify_with(&p, &strict).unwrap().ok);
+    }
+
+    #[test]
+    fn key_is_created_once_with_stable_pubkey() {
+        let dir = tempfile::tempdir().unwrap();
+        let kp = dir.path().join("k.key");
+        assert!(load_signing_key(&kp, false).unwrap().is_none());
+        let a = load_signing_key(&kp, true).unwrap().unwrap();
+        let b = load_signing_key(&kp, true).unwrap().unwrap();
+        assert_eq!(pubkey_hex(&a), pubkey_hex(&b));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&kp).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 }
