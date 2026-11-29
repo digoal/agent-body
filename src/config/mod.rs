@@ -45,6 +45,9 @@ pub struct Config {
     pub knowledge_graph: KnowledgeGraphConfig,
 
     #[serde(default)]
+    pub identity: crate::body::IdentityConfig,
+
+    #[serde(default)]
     pub hooks: Vec<crate::hooks::HookRule>,
 
     #[serde(default)]
@@ -219,6 +222,7 @@ impl Default for Config {
             annotation: AnnotationConfig::default(),
             runtime: RuntimeConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
+            identity: crate::body::IdentityConfig::default(),
             hooks: vec![],
             pipelines: vec![],
         }

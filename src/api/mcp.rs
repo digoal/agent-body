@@ -37,6 +37,9 @@ pub struct McpServer {
     #[allow(dead_code)]
     storage: Storage,
     tools: McpToolRegistry,
+    /// Phase 85：身份配置与 `initialize.clientInfo.name`（用于派生 `agent_id`）
+    identity_cfg: crate::body::IdentityConfig,
+    client_name: std::sync::Arc<std::sync::Mutex<String>>,
 }
 
 impl McpServer {
@@ -46,7 +49,12 @@ impl McpServer {
 
     pub fn with_profile(storage: Storage, profile: crate::config::McpToolProfile) -> Self {
         let tools = McpToolRegistry::with_profile(storage.clone(), profile);
-        Self { storage, tools }
+        Self {
+            storage,
+            tools,
+            identity_cfg: crate::config::Config::load_effective_or_default().identity,
+            client_name: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+        }
     }
 
     /// 处理单行 JSON-RPC 消息
@@ -78,6 +86,15 @@ impl McpServer {
 
         let resp = match req.method.as_str() {
             "initialize" => {
+                if let Some(name) = req
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("clientInfo"))
+                    .and_then(|c| c.get("name"))
+                    .and_then(|n| n.as_str())
+                {
+                    *self.client_name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
+                }
                 let result = serde_json::json!({
                     "protocolVersion": "2024-11-05",
                     "capabilities": {
@@ -126,6 +143,18 @@ impl McpServer {
                 let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
 
+                let client = self.client_name.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let cwd = std::env::current_dir()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let _identity_scope = crate::body::enter_identity_scope(
+                    crate::body::agent_identity::resolve_local(
+                        &self.identity_cfg,
+                        if client.is_empty() { "mcp" } else { &client },
+                        &cwd,
+                        "",
+                    ),
+                );
                 match self.tools.call_tool(tool_name, args) {
                     Ok(text) => {
                         let result = serde_json::json!({

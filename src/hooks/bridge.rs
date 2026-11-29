@@ -15,7 +15,7 @@ use crate::api::hooks::AgentHookEngine;
 use crate::brief::{BriefAssembler, BriefRequest};
 use crate::config::{Config, RuntimeMode};
 use crate::hooks::bridge_clients::{
-    normalize_incoming_payload, render_outgoing_response, BridgeClient,
+    attach_agent_identity, normalize_incoming_payload, render_outgoing_response, BridgeClient,
 };
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
@@ -199,7 +199,14 @@ pub fn handle_bridge_with_storage_for_client(
     let ev = event.trim().to_ascii_lowercase();
     let raw_payload: Value =
         serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
-    let payload = normalize_incoming_payload(client, &ev, &raw_payload);
+    let payload = attach_agent_identity(
+        cfg,
+        client,
+        normalize_incoming_payload(client, &ev, &raw_payload),
+    );
+    let _identity_scope = crate::body::enter_identity_scope(
+        crate::hooks::bridge_clients::payload_agent_identity(&payload),
+    );
     if cfg.effective_runtime_mode() == RuntimeMode::Bypass {
         crate::body::ShadowAbEngine::record_bypass_event(
             storage,
@@ -303,7 +310,14 @@ where
     let ev = event.trim().to_ascii_lowercase();
     let raw_payload: Value =
         serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
-    let payload = normalize_incoming_payload(client, &ev, &raw_payload);
+    let payload = attach_agent_identity(
+        cfg,
+        client,
+        normalize_incoming_payload(client, &ev, &raw_payload),
+    );
+    let _identity_scope = crate::body::enter_identity_scope(
+        crate::hooks::bridge_clients::payload_agent_identity(&payload),
+    );
     if cfg.effective_runtime_mode() == RuntimeMode::Bypass {
         let canonical = bypass_response(&ev);
         return Ok(render_outgoing_response(

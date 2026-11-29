@@ -7,6 +7,7 @@
 //! - `ContinuityCapsule`：`<=300 tok` 脱敏抗投毒跨大脑接力胶囊 (`body_checkpoints`)；
 //! - `HomeostasisVitals`：五维生命体征雷达与 `L1` 可逆稳态自愈反射。
 
+pub mod agent_identity;
 pub mod continuity;
 pub mod envelope;
 pub mod live_search;
@@ -16,6 +17,7 @@ pub mod perf_awr;
 pub mod runtime_ab;
 pub mod vitals;
 
+pub use agent_identity::{derive_agent_id, enter as enter_identity_scope, IdentityScope, AgentIdentity, IdentityConfig, ANONYMOUS_AGENT_ID};
 pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};
 pub use live_search::{LiveSearchHit, LiveSearchRun};

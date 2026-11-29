@@ -267,6 +267,63 @@ pub fn handle_governance(cmd: Commands, cfg: &Config, storage: Storage) -> Resul
                         }
                     }
                 }
+                AuditCommands::Verify { path, json } => {
+                    let p = path
+                        .map(std::path::PathBuf::from)
+                        .or_else(agent_body::audit::chain::default_path)
+                        .ok_or_else(|| anyhow::anyhow!("审计链已通过 AGENT_BODY_AUDIT_CHAIN=off 关闭，请用 --path 指定账本"))?;
+                    let rep = agent_body::audit::chain::verify(&p)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else if rep.ok {
+                        println!("✅ 审计链完整: {} 条 ({}) — {}", rep.total, rep.path, rep.reason);
+                    } else {
+                        println!(
+                            "❌ 审计链断裂于第 {} 行: {} ({})",
+                            rep.broken_at.unwrap_or(0),
+                            rep.reason,
+                            rep.path
+                        );
+                    }
+                    if !rep.ok {
+                        std::process::exit(2);
+                    }
+                }
+                AuditCommands::Agent { agent_id, path, limit, export, json } => {
+                    let p = path
+                        .map(std::path::PathBuf::from)
+                        .or_else(agent_body::audit::chain::default_path)
+                        .ok_or_else(|| anyhow::anyhow!("审计链已通过 AGENT_BODY_AUDIT_CHAIN=off 关闭，请用 --path 指定账本"))?;
+                    if let Some(out) = export {
+                        let pack = agent_body::audit::chain::export_pack(
+                            &p,
+                            agent_id.as_deref(),
+                            std::path::Path::new(&out),
+                        )?;
+                        println!(
+                            "📦 证据包已导出 {} ({} 条, 条目哈希自检={}, 整链完整={})",
+                            out,
+                            pack.entries.len(),
+                            pack.entries_hash_ok,
+                            pack.chain_verify.ok
+                        );
+                    } else {
+                        let mut rows = agent_body::audit::chain::read_entries(&p, agent_id.as_deref())?;
+                        let skip = rows.len().saturating_sub(limit.max(1));
+                        let rows: Vec<_> = rows.drain(skip..).collect();
+                        if json {
+                            println!("{}", serde_json::to_string_pretty(&rows)?);
+                        } else {
+                            println!("🧾 Agent 行为链 (共 {} 条):", rows.len());
+                            for r in &rows {
+                                println!(
+                                    "  #{} [{}] {} | session={} | {} | target={} | {}",
+                                    r.seq, r.ts, r.agent_id, r.session_id, r.action, r.target, r.outcome
+                                );
+                            }
+                        }
+                    }
+                }
                 AuditCommands::Summary { window, days, json } => {
                     let summary = storage.audit_domain_summary(&window)?;
                     let olap = DuckDbAnalyticsEngine::from_synced_audit_events(storage.provider().clone())

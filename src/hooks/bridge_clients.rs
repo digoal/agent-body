@@ -53,6 +53,33 @@ impl BridgeClient {
     }
 }
 
+/// Phase 85：解析调用方 `AgentIdentity` 并以 `agentIdentity` 键注入 canonical payload（仅内部传递，不改变对外协议）。
+/// 工作区取 payload `cwd`，会话取 `conversationId`；零 DB、零 IO（`body_id` 进程内缓存）。
+pub fn attach_agent_identity(
+    cfg: &crate::config::Config,
+    client: BridgeClient,
+    mut payload: Value,
+) -> Value {
+    let cwd = payload.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
+    let sid = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let id = crate::body::agent_identity::resolve_local(&cfg.identity, client.as_str(), cwd, sid);
+    if let (Some(obj), Ok(v)) = (payload.as_object_mut(), serde_json::to_value(&id)) {
+        obj.insert("agentIdentity".to_string(), v);
+    }
+    payload
+}
+
+/// 从 canonical payload 取回身份；缺失视为匿名
+pub fn payload_agent_identity(payload: &Value) -> crate::body::AgentIdentity {
+    payload
+        .get("agentIdentity")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_else(crate::body::AgentIdentity::anonymous)
+}
+
 /// 将任意支持客户端的 Hook stdin JSON 归一化为内部 canonical 结构
 pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value) -> Value {
     if client == BridgeClient::Agy {
@@ -744,5 +771,36 @@ mod tests {
             &json!({}),
         );
         assert_eq!(hermes_sess["additional_context"], "brief ok");
+    }
+
+    #[test]
+    fn attach_identity_is_stable_per_client_and_roundtrips() {
+        let cfg = crate::config::Config::default();
+        let raw = json!({ "session_id": "s-9", "cwd": "/repo", "tool_name": "Read" });
+        let a = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            normalize_incoming_payload(BridgeClient::Claude, "pre_tool", &raw),
+        );
+        let b = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            normalize_incoming_payload(BridgeClient::Claude, "pre_tool", &raw),
+        );
+        let c = attach_agent_identity(
+            &cfg,
+            BridgeClient::Cursor,
+            normalize_incoming_payload(BridgeClient::Cursor, "pre_tool", &raw),
+        );
+        let (ia, ib, ic) = (
+            payload_agent_identity(&a),
+            payload_agent_identity(&b),
+            payload_agent_identity(&c),
+        );
+        assert_eq!(ia, ib);
+        assert_ne!(ia.agent_id, ic.agent_id);
+        assert_eq!(ia.session_id, "s-9");
+        assert_eq!(ia.client, "claude");
+        assert!(payload_agent_identity(&json!({})).is_anonymous());
     }
 }

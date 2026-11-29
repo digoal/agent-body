@@ -309,3 +309,8 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
       - 新增 `src/hooks/bridge_clients.rs`（`BridgeClient` + `normalize_incoming_payload` + `render_outgoing_response`）与 CLI `agent-body hooks bridge <event> --client agy|claude|cursor|codex|hermes`：零 DB 将 `distill` / `ReadLedger` / `outline` / 动态水位 / `AOPCC` 同步映射为 Claude（`updatedInput` `offset`/`limit` & `command`、`additionalContext`）、Cursor（`permission`、`agentMessage`）、Codex/Hermes（`additional_context`）原生协议；
       - 拆分 `src/hooks/client_templates_ext.rs` 并升级 `ClientHookGenerator`：Claude `.claude/settings.json` 直连原生 Rust 桥接、Cursor `.cursor/hooks.json`、Codex `.codex/hooks/body_codex_bridge.py`、Hermes `.hermes/hooks/body_bridge.py` 及统一配套 `.ripgreprc`；
       - 新增 `src/hooks/replay_bench.rs` + `src/hooks/replay_bench_helpers.rs` 离线 `transcriptPath` 回放 A/B 基准引擎（零 SQLite、零宿主写盘副作用、`Baseline / Static Normal / Dynamic Watermark` 三组消融对照、失败堆栈保真度校验与防重复计账），暴露 CLI `agent-body hooks replay-bench` 与 Web 只读端点 `GET /api/v1/hooks/replay-bench`。
+
+59. 继续拔高 Agent 本体的终局观，以后每个 Agent 都应该有一个唯一标识，Agent 数字员工才能真正被普及，有了这个标识它的行为才可以被唯一追溯，才有和责任挂上钩。本体要填平其间的鸿沟，但注意产品边界，什么该做什么不该做，不做的部分如何与其他产品协作等。
+    - **`Phase 85` Agent 唯一标识 + 行为哈希链追溯 `✅ 核心已落地`**（详见 [roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)）：派生式稳定 `agent_id`（`agt-<16hex>`，配置可覆盖）经 Hook/MCP 入口以线程级作用域贯穿审计与锁；`IN_AGENT` 事件追加写入与后端无关的 `audit_chain.jsonl` 哈希链；`audit verify` / `audit agent --export` 与只读 Web 端点提供校验、追溯与证据包导出；明确不做 IAM / 策略引擎 / 合规认定。记忆、变更、Mesh 报文身份接入与 ed25519 签名为后续。  
+
+60. 鹰眼功能（分析Agent的行为，宏观、微观全面细致的了解agent的会话、跨会话等行为。基于数据诊断Agent和LLM、mcp、a2a、hook、tools的交互、各种skill或prompt、或profile、memory的组合能力、召回、上下文质量等）。  

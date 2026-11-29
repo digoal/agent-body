@@ -447,6 +447,26 @@ pub(crate) enum AuditCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "校验 Agent 行为哈希链账本完整性 (Phase 85，零 DB)")]
+    Verify {
+        #[arg(long, help = "账本路径 (缺省 AGENT_BODY_AUDIT_CHAIN 或 ~/.agent-body/audit_chain.jsonl)")]
+        path: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "按 agent_id 追溯行为链并可导出证据包 (Phase 85，零 DB)")]
+    Agent {
+        #[arg(long, help = "Agent ID；缺省列出全部")]
+        agent_id: Option<String>,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long, help = "导出证据包 JSON 到该路径")]
+        export: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     #[command(about = "导出 audit_events 审计账本至 Parquet/CSV (安全白名单路径)")]
     Export {
         #[arg(long, help = "导出路径 (缺省导出到 [workspace].temp_dir/audit_events_export.csv)")]

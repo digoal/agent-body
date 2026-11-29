@@ -89,6 +89,38 @@ fn check_write_or_sensitive_auth(
     }
 }
 
+/// 只读 Agent 行为链端点 (`GET /api/v1/audit/agent-trace?agent_id=&limit=`) 与链校验 (`GET /api/v1/audit/chain/verify`)
+fn handle_audit_agent_trace(req: &HttpRequest) -> HttpResponse {
+    let Some(p) = crate::audit::chain::default_path() else {
+        return api::WebResponse::error(StatusCode::BAD_REQUEST, "audit chain disabled");
+    };
+    let agent = req.query_params.get("agent_id").map(|s| s.trim()).filter(|s| !s.is_empty());
+    let limit = req
+        .query_params
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 5000);
+    match crate::audit::chain::read_entries(&p, agent) {
+        Ok(mut rows) => {
+            let skip = rows.len().saturating_sub(limit);
+            let rows: Vec<_> = rows.drain(skip..).collect();
+            HttpResponse::json(StatusCode::OK, &serde_json::json!({ "agent_id": agent, "count": rows.len(), "entries": rows }))
+        }
+        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+fn handle_audit_chain_verify() -> HttpResponse {
+    let Some(p) = crate::audit::chain::default_path() else {
+        return api::WebResponse::error(StatusCode::BAD_REQUEST, "audit chain disabled");
+    };
+    match crate::audit::chain::verify(&p) {
+        Ok(rep) => HttpResponse::json(StatusCode::OK, &rep),
+        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
 /// 只读 Webhook/Transcript Token 归因端点 (`GET /api/v1/hooks/token-audit`)
 fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
     let cfg = crate::config::Config::load_effective_or_default();
@@ -544,6 +576,8 @@ impl WebServer {
             (Method::Post, "/api/v1/body/runtime-mode") => parity_api::handle_body_runtime_mode_post(req, storage.clone()),
             (Method::Get, "/api/v1/body/ab-report") => parity_api::handle_body_ab_report(req, storage.clone()),
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
+            (Method::Get, "/api/v1/audit/agent-trace") => handle_audit_agent_trace(req),
+            (Method::Get, "/api/v1/audit/chain/verify") => handle_audit_chain_verify(),
             (Method::Get, "/api/v1/hooks/token-audit") => handle_hooks_token_audit(req),
             (Method::Get, "/api/v1/hooks/replay-bench") => handle_hooks_replay_bench(req),
             (Method::Post, "/api/v1/mesh/locks/acquire") => crate::mesh::handle_mesh_lock_acquire(req, storage, auth_token),

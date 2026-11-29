@@ -273,7 +273,12 @@ impl McpToolRegistry {
                     bail!("缺少必填参数 resource_id（资源标识不能为空）");
                 }
                 let scope_str = args.get("scope").and_then(|v| v.as_str()).unwrap_or("exclusive");
-                let holder = args.get("holder_agent").and_then(|v| v.as_str()).unwrap_or("current-agent");
+                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+                let holder = args
+                    .get("holder_agent")
+                    .and_then(|v| v.as_str())
+                    .or(ambient_agent.as_deref())
+                    .unwrap_or("current-agent");
                 let pid = args.get("holder_pid").and_then(|v| v.as_u64()).map(|p| p as u32);
                 let ttl = args.get("ttl_seconds").and_then(|v| v.as_u64()).unwrap_or(300);
                 let meta = args.get("metadata").cloned();
@@ -297,10 +302,12 @@ impl McpToolRegistry {
                 let lock_id = args.get("lock_id").and_then(|v| v.as_str());
                 let resource_type = args.get("resource_type").and_then(|v| v.as_str());
                 let resource_id = args.get("resource_id").and_then(|v| v.as_str());
+                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
                 let holder = args
                     .get("holder_agent")
                     .or_else(|| args.get("agent_id"))
                     .and_then(|v| v.as_str())
+                    .or(ambient_agent.as_deref())
                     .or(Some("current-agent"));
                 let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 let engine = CoordinationEngine::new(self.storage.provider().clone());

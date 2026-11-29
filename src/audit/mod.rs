@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod chain;
 pub mod evolution;
 pub use evolution::{AuditEvolutionAnalyzer, AuditEvolutionReport, FrictionHotspot, LeaseHealthEval};
 
@@ -42,6 +43,10 @@ pub struct AuditEventInput {
     pub outcome: String,
     pub before_after_delta: Value,
     pub elapsed_us: i64,
+    /// Phase 85：责任主体外部引用（写入 delta `agent_principal`，不新增列）
+    pub principal: String,
+    /// Phase 85：调用客户端（写入 delta `agent_client`）
+    pub agent_client: String,
 }
 
 impl AuditEventInput {
@@ -73,7 +78,10 @@ impl AuditEventInput {
             outcome: "success".to_string(),
             before_after_delta: serde_json::json!({}),
             elapsed_us: 0,
+            principal: String::new(),
+            agent_client: String::new(),
         }
+        .with_ambient_identity()
     }
 
     pub fn out_of_agent(
@@ -97,6 +105,29 @@ impl AuditEventInput {
             outcome: "success".to_string(),
             before_after_delta: serde_json::json!({}),
             elapsed_us: 0,
+            principal: String::new(),
+            agent_client: String::new(),
+        }
+    }
+
+    /// Phase 85：绑定 Agent 身份（actor_id=agent_id，会话与主体/客户端随行）
+    pub fn with_identity(mut self, id: &crate::body::AgentIdentity) -> Self {
+        if id.is_anonymous() {
+            return self;
+        }
+        self.actor_id = id.agent_id.clone();
+        if !id.session_id.trim().is_empty() {
+            self.session_id = id.session_id.clone();
+        }
+        self.principal = id.principal.clone();
+        self.agent_client = id.client.clone();
+        self
+    }
+
+    fn with_ambient_identity(self) -> Self {
+        match crate::body::agent_identity::current() {
+            Some(id) => self.with_identity(&id),
+            None => self,
         }
     }
 
@@ -235,6 +266,7 @@ impl AuditLogger {
 
         let rec = Self::build_sanitized_record(input);
         storage.insert_audit_event(&rec)?;
+        chain::append_best_effort(&rec);
         Ok(Some(rec))
     }
 
@@ -268,7 +300,16 @@ impl AuditLogger {
             _ => "success".to_string(),
         };
 
-        let redacted_delta = SecretRedactor::redact_json_value(&input.before_after_delta);
+        let mut delta_in = input.before_after_delta.clone();
+        if let Some(obj) = delta_in.as_object_mut() {
+            if !input.principal.trim().is_empty() {
+                obj.insert("agent_principal".to_string(), Value::String(input.principal.clone()));
+            }
+            if !input.agent_client.trim().is_empty() {
+                obj.insert("agent_client".to_string(), Value::String(input.agent_client.clone()));
+            }
+        }
+        let redacted_delta = SecretRedactor::redact_json_value(&delta_in);
         let bounded_delta = truncate_delta_json(redacted_delta, MAX_DELTA_BYTES);
         let delta_str = serde_json::to_string(&bounded_delta).unwrap_or_else(|_| "{}".to_string());
         let created_at = chrono::Utc::now().to_rfc3339();
@@ -503,5 +544,29 @@ mod tests {
             sum.out_of_agent_count
         );
         assert!(sum.recovered_count >= 1, "碰壁自愈应记为 recovered");
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use crate::body::{agent_identity::enter, AgentIdentity, IdentityConfig};
+
+    #[test]
+    fn ambient_identity_flows_into_audit_record() {
+        let cfg = IdentityConfig { principal: "oidc|alice".into(), ..Default::default() };
+        let id = AgentIdentity::resolve(&cfg, "b", "claude", "/w", "sess-7");
+        let rec = {
+            let _g = enter(id.clone());
+            AuditLogger::build_sanitized_record(AuditEventInput::in_agent("hook", "c", "a"))
+        };
+        assert_eq!(rec.actor_id, id.agent_id);
+        assert_eq!(rec.session_id, "sess-7");
+        assert_eq!(rec.before_after_delta["agent_principal"], "oidc|alice");
+        assert_eq!(rec.before_after_delta["agent_client"], "claude");
+        // 作用域外恢复默认
+        let plain = AuditLogger::build_sanitized_record(AuditEventInput::in_agent("hook", "c", "a"));
+        assert_eq!(plain.actor_id, "agent");
+        assert!(plain.before_after_delta.get("agent_principal").is_none());
     }
 }
