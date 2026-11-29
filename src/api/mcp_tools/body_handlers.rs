@@ -600,6 +600,28 @@ impl McpToolRegistry {
                             }))?)
                         }
                     }
+                    // Phase 87: Active Session Live View
+                    "sessions" => {
+                        let ttl_secs = args
+                            .get("ttl_secs")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(60);
+                        let limit = args
+                            .get("limit")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(50) as usize;
+                        let sessions = crate::web::sessions::build_active_sessions(
+                            self.storage.provider().as_ref(),
+                            ttl_secs,
+                            limit,
+                        );
+                        let count = sessions.len();
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "active_sessions": sessions,
+                            "count": count,
+                            "ttl_secs": ttl_secs,
+                        }))?)
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

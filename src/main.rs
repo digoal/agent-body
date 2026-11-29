@@ -251,6 +251,8 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-tune"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "manifest"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "vitals"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "sessions"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "sessions", "--ttl-secs", "120", "--limit", "20", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "place", "suggest", "-t", "script", "-n", "demo", "--intent", "test"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "place", "rules"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "place", "learn"]).is_ok());

@@ -5,6 +5,7 @@ pub mod locks_api;
 pub mod parity_api;
 pub mod assets;
 pub mod server;
+pub mod sessions;
 
 pub use server::{WebServer, WebConfig};
 

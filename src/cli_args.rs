@@ -398,6 +398,16 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Phase 87: 活跃会话实时视图（灵感来自 pg_stat_activity）
+    #[command(about = "活跃会话实时视图：列出当前 TTL 窗口内的 Agent 会话 (Phase 87, ISSUE #61)")]
+    Sessions {
+        #[arg(long, default_value_t = 60, help = "活跃时间窗口（秒，默认 60）")]
+        ttl_secs: u64,
+        #[arg(long, default_value_t = 50, help = "最多返回条数")]
+        limit: usize,
+        #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

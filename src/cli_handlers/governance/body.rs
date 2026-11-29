@@ -556,7 +556,51 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     }
                 }
             }
+        BodyCommands::Sessions { ttl_secs, limit, json } => {
+            let rows = agent_body::web::sessions::build_active_sessions(
+                storage.provider().as_ref(),
+                ttl_secs,
+                limit,
+            );
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                    "active_sessions": rows,
+                    "count": rows.len(),
+                    "ttl_secs": ttl_secs,
+                }))?);
+            } else {
+                println!("╔═ Active Sessions ({} in last {}s) ═╗", rows.len(), ttl_secs);
+                for r in &rows {
+                    let status_icon = match r.status.as_str() {
+                        "active" => "🟢",
+                        "idle"   => "⚪",
+                        "error"  => "🔴",
+                        _        => "❓",
+                    };
+                    println!(
+                        "{} [{}] agent={} session={} client={} events={} mcp={} hook={} errors={} elapsed={}s wm={}",
+                        status_icon,
+                        r.last_event_at,
+                        r.agent_id,
+                        &r.session_id[..r.session_id.len().min(12)],
+                        r.client,
+                        r.event_count,
+                        r.mcp_calls,
+                        r.hook_calls,
+                        r.error_count,
+                        r.elapsed_secs,
+                        r.watermark.as_str(),
+                    );
+                    if let Some(ref parent) = r.parent_session_id {
+                        println!("   ↳ subagent of {}", parent);
+                    }
+                }
+                if rows.is_empty() {
+                    println!("  (no active sessions in last {}s)", ttl_secs);
+                }
+            }
         }
+    }
 
     Ok(())
 }

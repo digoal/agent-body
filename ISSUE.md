@@ -318,3 +318,9 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
       - 落地 `src/audit/eagle/`（`EagleEvent` 统一元数据模型、`agy`/`claude` Transcript 适配器 + 游标增量缓存、审计链/表融合、`session`/`agent`/`edges` 三层聚合、R1~R7 确定性规则与三项透明评分）；
       - `body_memory_search` 接入 `memory_recall` 采集（只存 `query_hash`/`hits`/`top_score`）；暴露 `audit eagle {session,agent,trend,diagnose,export}`、Web `/api/v1/eagle/{session,agent,diagnose}` 与 `body_audit_query` `view="eagle"`；不新增顶层模块/工具/命令/表/依赖。
 
+61. WEB UI 中增加 Agent 使用 agent-body 的实时可视化, 只显示当前在线的agent及subagent，如果可以的话应该拿到agent的唯一标识+会话ID+subagent ID，然后可视化的显示agent的活跃会话 ,以及调用 agent-body 的串流要显示出来。当然了，该功能的一等公民也都要对齐。 我的思路来自于数据库的活跃会话视图。 先可视化活跃会话。 未来还可考虑会话统计，这个可参考数据库的 perfinsight 设计。 活跃会话可视化的元数据可参考 `pg_stat_statements` 的设计或Oracle `v$session`。关键是可视化，要形象、美观、解释性强。 
+    - **`Phase 87` 活跃会话实时可视化 (Active Session Live View) `✅ 核心已落地`**（详见 [roadmap-phase87.md](docs/src_doc/roadmap-phase87.md)）：
+      - 核心对标：`pg_stat_activity` / `v$session`，每行一个活跃会话（含 SubAgent），列出 `agent_id`、`session_id`、`parent_session_id`、客户端、当前动作、耗时、MCP/Hook 调用数、Token 水位、错误数，颜色编码（绿/橙/红）+ SubAgent 折叠树。
+      - 实时串流：`GET /api/v1/sessions/stream`（SSE `text/event-stream`，500ms 增量 diff 推 `snapshot/delta/gone`）；快照端点 `GET /api/v1/sessions/active`；`parent_session_id` 通过 `before_after_delta` JSON 携带，不改 `audit_events` 表结构。
+      - 一等公民：`body_state(action="sessions")` MCP（零新增工具）、`agent-body body sessions active [--json] [--watch]` CLI、Web UI Sessions Tab（原生 JS + SSE，无新依赖）、手册更新、`evolution_manifest.py` 注册。
+      - 未来预留（Phase 88+）：会话统计聚合（`pg_stat_statements` 风格）、慢工具 Top-N、跨 Agent 对比面板（perfinsight 风格）、水位告警通知。

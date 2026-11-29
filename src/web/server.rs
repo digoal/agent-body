@@ -435,6 +435,10 @@ impl WebServer {
         if req.method == Method::Get && req.path == "/api/v1/stream" {
             return Self::handle_sse_stream(stream, event_tx, origin_hdr.as_deref()).await;
         }
+        // Phase 87: 活跃会话 SSE 实时流
+        if req.method == Method::Get && req.path == "/api/v1/sessions/stream" {
+            return Self::handle_sessions_stream(stream, &req, storage, origin_hdr.as_deref()).await;
+        }
 
         // 统一路由分发 (在 spawn_blocking 中执行，避免阻塞 Tokio worker 并兼容同步预检/DB调用)
         let is_demo_run = req.method == Method::Post && req.path == "/api/v1/demo/run";
@@ -720,6 +724,8 @@ impl WebServer {
             (Method::Get, "/api/v1/mesh/graph") => crate::mesh::handle_mesh_graph(req, storage, auth_token),
             (Method::Post, "/api/v1/mesh/dialogue") => crate::mesh::handle_mesh_dialogue_http(req, storage, auth_token),
             (Method::Post, "/api/v1/mesh/transfer") => crate::mesh::handle_mesh_transfer_http(req, storage, auth_token),
+            // Phase 87: Active Session Live View
+            (Method::Get, "/api/v1/sessions/active") => handle_sessions_active(req, storage),
             _ => HttpResponse::not_found(&format!("Endpoint not found: {} {}", req.method.as_str(), req.path)),
         }
     }
@@ -785,4 +791,172 @@ Connection: keep-alive\r\n\
 
         Ok(())
     }
+
+    /// Phase 87: GET /api/v1/sessions/stream — 活跃会话 SSE 实时推送（500ms diff 增量）
+    async fn handle_sessions_stream(
+        mut stream: TcpStream,
+        req: &HttpRequest,
+        storage: Arc<dyn StorageProvider>,
+        origin: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let ttl_secs = req
+            .query_params
+            .get("ttl_secs")
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60);
+        let limit = req
+            .query_params
+            .get("limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(50);
+
+        let cors_line = match origin.map(str::trim).filter(|s| crate::web::http::is_loopback_origin(s)) {
+            Some(orig) => format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig),
+            None => "Vary: Origin\r\n".to_string(),
+        };
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\n\
+Content-Type: text/event-stream\r\n\
+Cache-Control: no-cache\r\n\
+Connection: keep-alive\r\n\
+{}\r\n",
+            cors_line
+        );
+        stream.write_all(headers.as_bytes()).await?;
+        stream.flush().await?;
+
+        let st_init = storage.clone();
+        let initial_rows = tokio::task::spawn_blocking(move || {
+            crate::web::sessions::build_active_sessions(st_init.as_ref(), ttl_secs, limit)
+        })
+        .await
+        .unwrap_or_default();
+
+        let mut last_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::with_capacity(initial_rows.len());
+        for row in &initial_rows {
+            if let Ok(s) = serde_json::to_string(row) {
+                last_map.insert(row.session_id.clone(), s);
+            }
+        }
+
+        let snapshot_payload = format!(
+            "data: {}\n\n",
+            serde_json::json!({
+                "type": "snapshot",
+                "sessions": initial_rows,
+                "ttl_secs": ttl_secs,
+                "timestamp": chrono::Utc::now().to_rfc3339(),
+            })
+        );
+        stream.write_all(snapshot_payload.as_bytes()).await?;
+        stream.flush().await?;
+
+        let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(500));
+        // 跳过首次立即触发的 tick，避免刚发完 snapshot 又立即重查
+        interval.tick().await;
+        let mut ticks: u64 = 0;
+
+        loop {
+            interval.tick().await;
+            ticks += 1;
+
+            let st_poll = storage.clone();
+            let rows = match tokio::task::spawn_blocking(move || {
+                crate::web::sessions::build_active_sessions(st_poll.as_ref(), ttl_secs, limit)
+            })
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => break,
+            };
+
+            let mut next_map: std::collections::HashMap<String, String> =
+                std::collections::HashMap::with_capacity(rows.len());
+            let mut outbound: Vec<String> = Vec::new();
+            let now_ts = chrono::Utc::now().to_rfc3339();
+
+            for row in &rows {
+                if let Ok(serialized) = serde_json::to_string(row) {
+                    let changed = last_map
+                        .get(&row.session_id)
+                        .map(|prev| prev != &serialized)
+                        .unwrap_or(true);
+                    if changed {
+                        let msg = format!(
+                            "data: {}\n\n",
+                            serde_json::json!({
+                                "type": "delta",
+                                "session": row,
+                                "timestamp": &now_ts,
+                            })
+                        );
+                        outbound.push(msg);
+                    }
+                    next_map.insert(row.session_id.clone(), serialized);
+                }
+            }
+
+            for old_id in last_map.keys() {
+                if !next_map.contains_key(old_id) {
+                    let msg = format!(
+                        "data: {}\n\n",
+                        serde_json::json!({
+                            "type": "gone",
+                            "session_id": old_id,
+                            "timestamp": &now_ts,
+                        })
+                    );
+                    outbound.push(msg);
+                }
+            }
+
+            last_map = next_map;
+
+            if outbound.is_empty() {
+                if ticks % 30 == 0 {
+                    let ping = b": keepalive-ping\n\n";
+                    if stream.write_all(ping).await.is_err() || stream.flush().await.is_err() {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            let mut write_failed = false;
+            for msg in outbound {
+                if stream.write_all(msg.as_bytes()).await.is_err() {
+                    write_failed = true;
+                    break;
+                }
+            }
+            if write_failed || stream.flush().await.is_err() {
+                break;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Phase 87: GET /api/v1/sessions/active — 活跃会话列表（只读）
+fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
+    let ttl_secs = req
+        .query_params
+        .get("ttl_secs")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60);
+    let limit = req
+        .query_params
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(50);
+    let rows = crate::web::sessions::build_active_sessions(storage, ttl_secs, limit);
+    let count = rows.len();
+    let body = serde_json::json!({
+        "active_sessions": rows,
+        "count": count,
+        "ttl_secs": ttl_secs,
+    });
+    HttpResponse::json(StatusCode::OK, &body)
 }

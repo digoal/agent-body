@@ -8,6 +8,7 @@ pub static JS_TOPOLOGY_FACTS: &str = include_str!("js/02_topology_facts.js");
 pub static JS_LOCKS_ECO_GOV: &str = include_str!("js/03_locks_eco_gov.js");
 pub static JS_DEMO_BENCH_AUDIT: &str = include_str!("js/04_demo_bench_audit.js");
 pub static JS_BODY: &str = include_str!("js/05_body.js");
+pub static JS_ACTIVE_SESSIONS: &str = include_str!("js/06_active_sessions.js");
 
 pub fn app_js() -> &'static str {
     static JS_BUNDLE: OnceLock<String> = OnceLock::new();
@@ -18,6 +19,7 @@ pub fn app_js() -> &'static str {
             JS_LOCKS_ECO_GOV,
             JS_DEMO_BENCH_AUDIT,
             JS_BODY,
+            JS_ACTIVE_SESSIONS,
         ]
         .join("\n")
     })

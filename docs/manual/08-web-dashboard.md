@@ -112,3 +112,17 @@ port = 8765
 | `GET` | `/api/v1/stream` | Server-Sent Events (SSE) 实时事件推流 | 开放 |
 
 > 💡 **安全与可观测说明**：当非回环暴露（`host != 127.0.0.1`）或配置了 `[web].auth_token` 时，所有 `POST` 写端点及 `/api/v1/env/gc` 等敏感接口均统一受 `Authorization: Bearer <token>` 保护；所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。
+
+---
+
+## 活跃会话实时视图（Active Session Live View · Phase 87）
+
+Web 驾驶舱左侧导航「**活跃会话实时视图**」灵感来自 PostgreSQL `pg_stat_activity`，用于实时观测当前 TTL 窗口（默认 60s）内在线的 Agent 与 SubAgent 会话：
+
+- **SSE 实时推送**：`GET /api/v1/sessions/stream?ttl_secs=60&limit=50` 每 500ms 增量 diff 推送 `snapshot` / `delta` / `gone` 事件；离线降级/快照接口为 `GET /api/v1/sessions/active`。
+- **父子会话树与状态着色**：主会话与 SubAgent（通过 `parent_session_id` 识别）自动缩进成树；绿色表示活跃（`active`）、灰色表示空闲（`idle`）、红色高亮表示最近 10s 存在失败/拦截事件（`error`）。
+- **调用流与水位徽章**：每张会话卡片展示 `agent_id`、`session_id`、`client`、`elapsed_secs`、MCP/Hook 计数、上下文水位（`Normal`/`Compact`/`Emergency`/`Unknown`）以及可折叠的最近 20 条调用流日志。
+- **一等公民对齐**：
+  - CLI：`agent-body body sessions [--ttl-secs 60] [--limit 50] [--json]`
+  - MCP：`body_state(action="sessions", ttl_secs=60, limit=50)`（不新增 MCP 工具数，保持 43 个）
+

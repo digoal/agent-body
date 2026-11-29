@@ -78,6 +78,10 @@
           <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 010 8.49M7.76 16.24a6 6 0 010-8.49M19.07 4.93a10 10 0 010 14.14M4.93 19.07a10 10 0 010-14.14"/></svg></span>
           <span>运行时事实雷达</span>
         </button>
+        <button class="nav-btn" data-view="sessions">
+          <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M7 9l3 2-3 2M12 13h5"/></svg></span>
+          <span>活跃会话实时视图</span>
+        </button>
 
         <div class="nav-group-label">协作与治理</div>
         <button class="nav-btn" data-view="locks">
@@ -891,6 +895,43 @@
                 <div class="item-top"><strong>🛡️ 四级本体自治权限包络 (L0~L3) &amp; 联邦名片</strong></div>
                 <div id="body-envelope-box" class="mt-8"><div class="empty">加载中...</div></div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 10: Phase 87 活跃会话实时视图 (pg_stat_activity) -->
+        <section id="view-sessions" class="view">
+          <div class="view-toolbar">
+            <div class="toolbar-left">
+              <strong style="font-size:14px;">⚡ 活跃会话实时视图 (pg_stat_activity)</strong>
+              <span id="sessions-count-badge" class="badge">0 活跃会话</span>
+              <span id="sessions-sse-status" class="sse-pill connecting">未连接</span>
+            </div>
+            <div class="toolbar-right" style="display:flex;gap:8px;align-items:center;">
+              <label class="depth-ctrl">
+                <span>窗口</span>
+                <select id="sessions-ttl-select" class="input input-xs">
+                  <option value="30">30s</option>
+                  <option value="60" selected>60s</option>
+                  <option value="300">5m</option>
+                  <option value="1800">30m</option>
+                </select>
+              </label>
+              <label class="depth-ctrl">
+                <span>状态</span>
+                <select id="sessions-status-filter" class="input input-xs">
+                  <option value="all" selected>全部</option>
+                  <option value="active">Active</option>
+                  <option value="idle">Idle</option>
+                  <option value="error">Error</option>
+                </select>
+              </label>
+              <button id="btn-sessions-refresh" class="btn btn-ghost btn-xs">刷新</button>
+            </div>
+          </div>
+          <div class="panel-scroll">
+            <div id="sessions-grid" class="sessions-grid">
+              <div class="card empty">切换到此视图后自动建立 SSE 实时连接...</div>
             </div>
           </div>
         </section>

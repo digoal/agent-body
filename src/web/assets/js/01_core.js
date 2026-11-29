@@ -307,6 +307,7 @@ function switchView(view) {
   if (view === "benchmark") loadBenchmarkWorkbench();
   if (view === "audit") loadAuditWorkbench();
   if (view === "body") loadBodyWorkbench();
+  if (view === "sessions" && typeof window.loadActiveSessionsView === "function") window.loadActiveSessionsView();
 }
 
 function bindNavigation() {

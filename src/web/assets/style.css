@@ -1324,3 +1324,117 @@ body.presenter-mode .demo-origin-banner { display: none !important; }
 @media (max-width: 640px) {
   .roi-banner { grid-template-columns: 1fr; }
 }
+
+/* Phase 87: 活跃会话实时视图 */
+.sessions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 12px;
+}
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-left: 4px solid var(--border);
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+.session-card.session-active { border-left-color: var(--green); }
+.session-card.session-idle { border-left-color: var(--muted); }
+.session-card.session-error {
+  border-left-color: var(--red);
+  border-color: var(--red-border, var(--red));
+}
+.session-card.is-subagent {
+  margin-left: 20px;
+  border-style: dashed;
+  border-left-style: solid;
+}
+.subagent-tag {
+  font-size: 11px;
+  color: var(--blue);
+  font-weight: 600;
+}
+.session-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.session-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.session-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.status-dot.dot-active {
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+.status-dot.dot-idle { background: var(--muted); }
+.status-dot.dot-error {
+  background: var(--red);
+  box-shadow: 0 0 0 3px var(--red-soft);
+}
+.session-metrics {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.session-metrics strong { color: var(--text); }
+.session-current {
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--hover-bg, rgba(127, 127, 127, 0.08));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-stream-log {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-log-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+.session-log-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.session-log-line.is-err { color: var(--red); }
+.session-log-line .ev-t { color: var(--muted); flex-shrink: 0; }
+.session-log-line .ev-act { font-weight: 600; flex-shrink: 0; }
+.session-log-line .ev-tgt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.session-log-line .ev-dur { color: var(--muted); margin-left: auto; flex-shrink: 0; }
+.session-log-empty { font-size: 11px; color: var(--muted); }
+
