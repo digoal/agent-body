@@ -15,8 +15,8 @@ use crate::api::hooks::AgentHookEngine;
 use crate::brief::{BriefAssembler, BriefRequest};
 use crate::config::{Config, RuntimeMode};
 use crate::hooks::{
-    ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore, TokenGuardDecision, TokenGuardEngine,
-    TokenGuardPolicy,
+    apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
+    TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
 };
 use crate::storage::Storage;
 
@@ -87,6 +87,15 @@ pub fn handle_cli_outline(
         );
     }
     Ok(())
+}
+
+/// CLI 零 DB Transcript Token 归因审计 (`agent-body hooks token-audit`)
+pub fn handle_cli_token_audit(
+    opts: &crate::hooks::TokenAuditOptions,
+    cfg: &Config,
+) -> Result<()> {
+    let policy = TokenGuardPolicy::from_config(cfg);
+    crate::hooks::run_token_audit_cli(opts, &policy)
 }
 
 /// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
@@ -192,6 +201,21 @@ fn evaluate_cli_bridge_with_loader_and_store<F>(
 where
     F: FnOnce() -> Result<Storage>,
 {
+    let wm_store = WatermarkStore::default_host();
+    evaluate_cli_bridge_with_stores(event, raw_stdin, cfg, ledger_store, &wm_store, load_storage)
+}
+
+fn evaluate_cli_bridge_with_stores<F>(
+    event: &str,
+    raw_stdin: &str,
+    cfg: &Config,
+    ledger_store: &ReadLedgerStore,
+    watermark_store: &WatermarkStore,
+    load_storage: F,
+) -> Result<Value>
+where
+    F: FnOnce() -> Result<Storage>,
+{
     let ev = event.trim().to_ascii_lowercase();
     if cfg.effective_runtime_mode() == RuntimeMode::Bypass {
         return Ok(bypass_response(&ev));
@@ -202,7 +226,7 @@ where
         "pre_invocation" => Ok(handle_pre_invocation(&payload)),
         "stop" => Ok(handle_stop(&payload)),
         "pre_tool" => {
-            if let Some(fast) = try_pre_tool_fast(&payload, cfg, ledger_store) {
+            if let Some(fast) = try_pre_tool_fast(&payload, cfg, ledger_store, watermark_store) {
                 return Ok(fast);
             }
             let storage = load_storage()?;
@@ -239,10 +263,29 @@ fn extract_step_idx(payload: &Value) -> u64 {
         .unwrap_or(0)
 }
 
+fn resolve_effective_policy(
+    payload: &Value,
+    cfg: &Config,
+    watermark_store: &WatermarkStore,
+) -> TokenGuardPolicy {
+    let base_policy = TokenGuardPolicy::from_config(cfg);
+    let conv_id = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let transcript_path = payload.get("transcriptPath").and_then(|v| v.as_str());
+    let wm = watermark_store.evaluate(conv_id, transcript_path, &base_policy);
+    if let Some(ref hint) = wm.transition_hint {
+        append_rx_cache(payload, hint);
+    }
+    apply_watermark_to_policy(&base_policy, wm.tier)
+}
+
 fn try_pre_tool_fast(
     payload: &Value,
     cfg: &Config,
     ledger_store: &ReadLedgerStore,
+    watermark_store: &WatermarkStore,
 ) -> Option<Value> {
     let tc = payload.get("toolCall")?;
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -262,7 +305,7 @@ fn try_pre_tool_fast(
             None
         }
         "read_file" | "view_file" | "read" => {
-            let policy = TokenGuardPolicy::from_config(cfg);
+            let policy = resolve_effective_policy(payload, cfg, watermark_store);
             let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Deny { .. } => return None,
                 TokenGuardDecision::Overwrite { overwrite, .. } => Some(overwrite),
@@ -316,10 +359,13 @@ fn try_pre_tool_fast(
             }
         }
         "grep_search" | "find_by_name" | "grep" | "glob" => {
-            let policy = TokenGuardPolicy::from_config(cfg);
+            let policy = resolve_effective_policy(payload, cfg, watermark_store);
             match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
-                _ => None,
+                TokenGuardDecision::Overwrite { overwrite, .. } => {
+                    Some(json!({ "decision": "allow", "overwrite": overwrite }))
+                }
+                TokenGuardDecision::Deny { .. } => None,
             }
         }
         "run_command" | "bash" | "exec" => {
@@ -334,10 +380,13 @@ fn try_pre_tool_fast(
             if extract_listen_port(cmd).is_some() || is_destructive_or_sensitive_command(cmd) {
                 return None;
             }
-            let policy = TokenGuardPolicy::from_config(cfg);
+            let policy = resolve_effective_policy(payload, cfg, watermark_store);
             match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
-                _ => None,
+                TokenGuardDecision::Overwrite { overwrite, .. } => {
+                    Some(json!({ "decision": "allow", "overwrite": overwrite }))
+                }
+                TokenGuardDecision::Deny { .. } => None,
             }
         }
         _ => Some(json!({"decision": "allow"})),
@@ -1024,6 +1073,148 @@ mod tests {
         )
         .expect("r4");
         assert_eq!(r4["decision"], "allow");
+    }
+
+    #[test]
+    fn test_bridge_watermark_dynamic_scaling_single_hint_and_checkpoint_reset() {
+        use std::io::Write;
+        let cfg = Config::default();
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
+
+        let big_rs = tmp.path().join("wm_target.rs");
+        let src = (1..=700).map(|i| format!("let x_{} = {};\n", i, i)).collect::<String>();
+        fs::write(&big_rs, src).expect("write big_rs");
+
+        let tp = tmp.path().join("transcript.jsonl");
+        let conv = format!("test-phase83-wm-{}", std::process::id());
+
+        // 1. 低水位 (20%) -> 标准 250L 切片，无升档提示
+        fs::write(
+            &tp,
+            "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":50000,\"cache_read_tokens\":150000}\n",
+        )
+        .expect("write 20%");
+        let r_normal = evaluate_cli_bridge_with_stores(
+            "pre_tool",
+            &json!({
+                "conversationId": conv,
+                "transcriptPath": tp,
+                "stepIdx": 1,
+                "toolCall": { "name": "read_file", "args": { "Path": big_rs } }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("不应打开 SQLite"),
+        )
+        .expect("normal");
+        assert_eq!(r_normal["overwrite"]["EndLine"], 250);
+
+        // 2. 高水位 (55% Compact) -> cargo test distill 收紧到 78L / 3993B，并缓存 1 条升档提示
+        let mut f = fs::OpenOptions::new().append(true).open(&tp).expect("open");
+        writeln!(
+            f,
+            "{{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":100000,\"cache_read_tokens\":450000}}"
+        )
+        .expect("append 55%");
+        let r_compact_cmd = evaluate_cli_bridge_with_stores(
+            "pre_tool",
+            &json!({
+                "conversationId": conv,
+                "transcriptPath": tp,
+                "stepIdx": 2,
+                "toolCall": { "name": "run_command", "args": { "CommandLine": "cargo test --lib" } }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("run_command distill 走零 DB"),
+        )
+        .expect("compact cmd");
+        let cmd1 = r_compact_cmd["overwrite"]["CommandLine"].as_str().unwrap_or("");
+        assert!(cmd1.contains("--max-lines 78 --max-bytes 3993"), "cmd={}", cmd1);
+
+        let inv1 = evaluate_cli_bridge_with_stores(
+            "pre_invocation",
+            &json!({ "conversationId": conv }).to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("pre_invocation 零 DB"),
+        )
+        .expect("inv1");
+        let msg1 = inv1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap_or("");
+        assert!(msg1.contains("水位档位切换"), "{}", msg1);
+
+        // 3. 紧急水位 (82% Emergency) + 新文件路径 -> 切片收紧到 100L，distill 收紧到 48L / 2457B
+        let big_rs2 = tmp.path().join("wm_target2.rs");
+        fs::copy(&big_rs, &big_rs2).expect("copy big_rs2");
+        writeln!(
+            f,
+            "{{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":70000,\"cache_read_tokens\":750000}}"
+        )
+        .expect("append 82%");
+        let r_emerg_read = evaluate_cli_bridge_with_stores(
+            "pre_tool",
+            &json!({
+                "conversationId": conv,
+                "transcriptPath": tp,
+                "stepIdx": 3,
+                "toolCall": { "name": "read_file", "args": { "Path": big_rs2 } }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("零 DB"),
+        )
+        .expect("emerg read");
+        assert_eq!(r_emerg_read["overwrite"]["EndLine"], 100);
+
+        let inv2 = evaluate_cli_bridge_with_stores(
+            "pre_invocation",
+            &json!({ "conversationId": conv }).to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("零 DB"),
+        )
+        .expect("inv2");
+        let msg2 = inv2["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap_or("");
+        assert!(msg2.contains("Emergency"), "{}", msg2);
+
+        // 4. CHECKPOINT 归位 Normal -> 新文件切片恢复 250L
+        let big_rs3 = tmp.path().join("wm_target3.rs");
+        fs::copy(&big_rs, &big_rs3).expect("copy big_rs3");
+        writeln!(
+            f,
+            "{{\"type\":\"CHECKPOINT\",\"input_tokens\":820000,\"cache_read_tokens\":0}}"
+        )
+        .expect("append checkpoint");
+        let r_reset = evaluate_cli_bridge_with_stores(
+            "pre_tool",
+            &json!({
+                "conversationId": conv,
+                "transcriptPath": tp,
+                "stepIdx": 4,
+                "toolCall": { "name": "read_file", "args": { "Path": big_rs3 } }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("零 DB"),
+        )
+        .expect("reset read");
+        assert_eq!(r_reset["overwrite"]["EndLine"], 250);
     }
 
     #[test]

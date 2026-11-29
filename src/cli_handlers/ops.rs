@@ -315,6 +315,24 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         json,
                     )?;
                 }
+                HooksCommands::TokenAudit {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    no_cache,
+                    json,
+                } => {
+                    let opts = agent_body::hooks::TokenAuditOptions {
+                        path,
+                        session,
+                        latest,
+                        compact_only,
+                        no_cache,
+                        json,
+                    };
+                    agent_body::hooks::bridge::handle_cli_token_audit(&opts, cfg)?;
+                }
             }
         }
 

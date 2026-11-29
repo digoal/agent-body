@@ -309,3 +309,104 @@ fn test_phase82_outline_and_read_ledger_integration() {
     assert!(matches!(after_inv, ReadLedgerDecision::AllowRecord { .. }));
 }
 
+#[test]
+fn test_phase83_token_audit_and_watermark_integration() {
+    use agent_body::hooks::{
+        apply_watermark_to_policy, ContextWatermarkTier, TokenAuditAnalyzer, TokenAuditOptions,
+        TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
+    };
+    use std::io::Write;
+
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let cache_dir = tmp.path().join("audit_cache");
+    let ledger_dir = tmp.path().join("read_ledger");
+    let brain_dir = tmp.path().join("brain");
+    let wm_dir = tmp.path().join("watermark");
+
+    let conv = "integration-phase83-conv";
+    let logs = brain_dir.join(conv).join(".system_generated").join("logs");
+    std::fs::create_dir_all(&logs).expect("mkdir logs");
+    let full_tp = logs.join("transcript_full.jsonl");
+
+    let events = vec![
+        serde_json::json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-4-neon-high",
+            "input_tokens": 80_000,
+            "cache_read_tokens": 500_000,
+            "output_tokens": 400,
+            "tool_calls": [
+                { "name": "run_command", "args": { "CommandLine": "cargo test --workspace" } },
+                { "name": "read_file", "args": { "Path": "/repo/src/lib.rs" } }
+            ]
+        }),
+        serde_json::json!({
+            "step_index": 2,
+            "type": "GENERIC",
+            "content": "summary\n[agent-body distill: 40000B (500L) -> 1200B (25L), -97% | kind=build_test | exit=0 | full: /tmp/d.log]\n"
+        }),
+        serde_json::json!({
+            "step_index": 3,
+            "type": "GENERIC",
+            "content": "// example: [agent-body distill: 99999B (99L) -> 100B (1L)]\n".repeat(40)
+        }),
+    ];
+    let mut raw = String::new();
+    for ev in &events {
+        raw.push_str(&ev.to_string());
+        raw.push('\n');
+    }
+    std::fs::write(&full_tp, raw).expect("write transcript");
+
+    let base_policy = TokenGuardPolicy::default();
+
+    // 1. 验证高水位触发 Compact (58%) 与 TokenGuardEngine 联动收紧
+    let wm_store = WatermarkStore::with_dir(&wm_dir);
+    let snap = wm_store.evaluate(conv, full_tp.to_str(), &base_policy);
+    assert_eq!(snap.tier, ContextWatermarkTier::Compact);
+    assert!(snap.transition_hint.is_some());
+
+    let compact_policy = apply_watermark_to_policy(&base_policy, snap.tier);
+    let cmd_dec = TokenGuardEngine::evaluate(
+        "run_command",
+        &serde_json::json!({ "CommandLine": "cargo test --lib && echo done" }),
+        &compact_policy,
+    );
+    match cmd_dec {
+        TokenGuardDecision::Overwrite { overwrite, .. } => {
+            let cmd = overwrite["CommandLine"].as_str().unwrap_or("");
+            assert!(cmd.contains("--max-lines 78 --max-bytes 3993"), "{}", cmd);
+        }
+        other => panic!("expected Overwrite, got {:?}", other),
+    }
+
+    // 2. 验证增量 token-audit 归因与 Cache 命中
+    let analyzer = TokenAuditAnalyzer::with_dirs(&cache_dir, &ledger_dir, &brain_dir);
+    let opts = TokenAuditOptions {
+        session: Some(conv.to_string()),
+        ..TokenAuditOptions::default()
+    };
+    let b1 = analyzer.audit(&opts, &base_policy).expect("audit1");
+    let r1 = &b1.sessions[0];
+    assert_eq!(r1.watermark_tier, "compact");
+    assert_eq!(r1.savings.distill_hits, 1);
+    assert_eq!(r1.savings.distill_saved_bytes, 38_800);
+    assert_eq!(r1.active_epoch.tools.len(), 2);
+
+    let b2 = analyzer.audit(&opts, &base_policy).expect("audit2");
+    assert!(b2.sessions[0].cache_hit);
+
+    // 3. 追加 CHECKPOINT 后水位立即归位 Normal
+    let mut f = std::fs::OpenOptions::new().append(true).open(&full_tp).expect("open");
+    writeln!(
+        f,
+        "{}",
+        serde_json::json!({ "step_index": 4, "type": "CHECKPOINT", "input_tokens": 580_000, "cache_read_tokens": 0 })
+    )
+    .expect("append checkpoint");
+    let snap_reset = wm_store.evaluate(conv, full_tp.to_str(), &base_policy);
+    assert_eq!(snap_reset.tier, ContextWatermarkTier::Normal);
+    assert_eq!(snap_reset.checkpoint_count, 1);
+}
+

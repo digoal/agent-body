@@ -89,6 +89,52 @@ fn check_write_or_sensitive_auth(
     }
 }
 
+/// 只读 Webhook/Transcript Token 归因端点 (`GET /api/v1/hooks/token-audit`)
+fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
+    let cfg = crate::config::Config::load_effective_or_default();
+    let policy = crate::hooks::TokenGuardPolicy::from_config(&cfg);
+    let session = req
+        .query_params
+        .get("session")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let path = req
+        .query_params
+        .get("path")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let latest = req
+        .query_params
+        .get("latest")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 20);
+    let compact_only = req
+        .query_params
+        .get("compact_only")
+        .map(|s| matches!(s.as_str(), "1" | "true"))
+        .unwrap_or(false);
+    let no_cache = req
+        .query_params
+        .get("no_cache")
+        .map(|s| matches!(s.as_str(), "1" | "true"))
+        .unwrap_or(false);
+
+    let opts = crate::hooks::TokenAuditOptions {
+        path,
+        session,
+        latest,
+        compact_only,
+        no_cache,
+        json: true,
+    };
+    match crate::hooks::TokenAuditAnalyzer::default_host().audit(&opts, &policy) {
+        Ok(batch) => HttpResponse::json(StatusCode::OK, &batch),
+        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
 /// Web 服务器实例
 pub struct WebServer {
     config: WebConfig,
@@ -452,6 +498,7 @@ impl WebServer {
             (Method::Post, "/api/v1/body/runtime-mode") => parity_api::handle_body_runtime_mode_post(req, storage.clone()),
             (Method::Get, "/api/v1/body/ab-report") => parity_api::handle_body_ab_report(req, storage.clone()),
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
+            (Method::Get, "/api/v1/hooks/token-audit") => handle_hooks_token_audit(req),
             (Method::Post, "/api/v1/mesh/locks/acquire") => crate::mesh::handle_mesh_lock_acquire(req, storage, auth_token),
             (Method::Get, "/metrics") | (Method::Get, "/api/v1/metrics") => {
                 let text = crate::body::perf_awr::render_flagship_prometheus_metrics(

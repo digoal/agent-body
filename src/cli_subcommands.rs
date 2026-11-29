@@ -267,6 +267,21 @@ pub(crate) enum HooksCommands {
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },
+    #[command(about = "基于 transcriptPath 的增量 Token 归因、降本成效与水位诊断审计（零 DB）")]
+    TokenAudit {
+        #[arg(long, help = "显式指定 transcript_full.jsonl / transcript.jsonl 或日志目录")]
+        path: Option<PathBuf>,
+        #[arg(long, help = "显式指定会话 ID (conversationId)")]
+        session: Option<String>,
+        #[arg(long, default_value_t = 1, help = "自动扫描最近活跃的 N 个会话")]
+        latest: usize,
+        #[arg(long, default_value_t = false, help = "仅读取 transcript.jsonl，不自动切换 transcript_full.jsonl")]
+        compact_only: bool,
+        #[arg(long, default_value_t = false, help = "忽略增量字节游标缓存，强制全量重算")]
+        no_cache: bool,
+        #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

@@ -80,6 +80,27 @@ fn main() -> Result<()> {
                 *json,
             );
         }
+        Commands::Hooks {
+            action:
+                HooksCommands::TokenAudit {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    no_cache,
+                    json,
+                },
+        } => {
+            let opts = agent_body::hooks::TokenAuditOptions {
+                path: path.clone(),
+                session: session.clone(),
+                latest: *latest,
+                compact_only: *compact_only,
+                no_cache: *no_cache,
+                json: *json,
+            };
+            return agent_body::hooks::bridge::handle_cli_token_audit(&opts, &cfg);
+        }
         _ => {}
     }
 
@@ -166,6 +187,9 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "hooks", "pre", "--tool-name", "bind_port", "--args", "{\"port\":8080}"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "post", "--tool-name", "write_file", "--args", "{\"path\":\"/tmp/a\"}"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "bridge", "pre_invocation"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "hooks", "outline", "src/main.rs", "--after-line", "100"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "hooks", "read-ledger", "conv-1", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "hooks", "token-audit", "--latest", "3", "--no-cache", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "distill", "--kind", "build_test", "--max-lines", "80", "--shell", "cargo test"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "coordination", "acquire", "-t", "port", "-i", "9090"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "analytics", "heatmap", "--days", "7"]).is_ok());

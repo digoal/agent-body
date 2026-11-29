@@ -52,6 +52,7 @@ pub struct Config {
 }
 
 
+mod defaults;
 mod types;
 pub use types::*;
 /// 跨平台读取当前用户 Home 目录
@@ -720,6 +721,33 @@ impl Config {
             anyhow::bail!(
                 "runtime.token_guard_outline_max_bytes ({}) 必须位于 256..=8192 之间",
                 self.runtime.token_guard_outline_max_bytes
+            );
+        }
+        if !(32_000..=10_000_000).contains(&self.runtime.token_guard_context_window_tokens) {
+            anyhow::bail!(
+                "runtime.token_guard_context_window_tokens ({}) 必须位于 32000..=10000000 之间",
+                self.runtime.token_guard_context_window_tokens
+            );
+        }
+        if !(20..=85).contains(&self.runtime.token_guard_watermark_compact_pct) {
+            anyhow::bail!(
+                "runtime.token_guard_watermark_compact_pct ({}) 必须位于 20..=85 之间",
+                self.runtime.token_guard_watermark_compact_pct
+            );
+        }
+        if !(30..=95).contains(&self.runtime.token_guard_watermark_emergency_pct) {
+            anyhow::bail!(
+                "runtime.token_guard_watermark_emergency_pct ({}) 必须位于 30..=95 之间",
+                self.runtime.token_guard_watermark_emergency_pct
+            );
+        }
+        if self.runtime.token_guard_watermark_emergency_pct
+            <= self.runtime.token_guard_watermark_compact_pct
+        {
+            anyhow::bail!(
+                "runtime.token_guard_watermark_emergency_pct ({}) 必须大于 token_guard_watermark_compact_pct ({})",
+                self.runtime.token_guard_watermark_emergency_pct,
+                self.runtime.token_guard_watermark_compact_pct
             );
         }
         if self.knowledge_graph.max_section_chars < 200 || self.knowledge_graph.max_section_chars > 8000 {

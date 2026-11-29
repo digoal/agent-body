@@ -14,8 +14,11 @@ pub mod pipeline;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
+pub mod token_audit;
+pub(crate) mod token_audit_helpers;
 pub mod token_guard;
 pub(crate) mod token_guard_templates;
+pub mod watermark;
 
 pub use auto_sync::{AutoSyncEngine, AutoSyncResult};
 pub use client_gen::{
@@ -37,10 +40,17 @@ pub use read_ledger::{
     FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
     SessionLedgerSummary,
 };
+pub use token_audit::{
+    format_batch_report_table, run_token_audit_cli, TokenAuditAnalyzer, TokenAuditBatchReport,
+    TokenAuditOptions, TokenAuditReport,
+};
 #[cfg(unix)]
 pub use push::UdsBroadcaster;
 pub use push::{bridge_event_bus_to_sse, WebhookDeliveryReport, WebhookPusher};
 pub use token_guard::{TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy};
+pub use watermark::{
+    apply_watermark_to_policy, ContextWatermarkTier, WatermarkSnapshot, WatermarkStore,
+};
 
 /// Agent Body 系统生命周期与宿主物理事实事件枚举 (零捏造，规约 #5)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

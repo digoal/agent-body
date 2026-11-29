@@ -85,6 +85,10 @@ pub struct TokenGuardPolicy {
     pub read_ledger_window_steps: usize,
     pub outline_enabled: bool,
     pub outline_max_bytes: usize,
+    pub watermark_enabled: bool,
+    pub context_window_tokens: usize,
+    pub watermark_compact_pct: u8,
+    pub watermark_emergency_pct: u8,
     pub extra_ignore_dirs: Vec<String>,
 }
 
@@ -103,6 +107,10 @@ impl Default for TokenGuardPolicy {
             read_ledger_window_steps: 40,
             outline_enabled: true,
             outline_max_bytes: 1400,
+            watermark_enabled: true,
+            context_window_tokens: 1_000_000,
+            watermark_compact_pct: 50,
+            watermark_emergency_pct: 75,
             extra_ignore_dirs: Vec::new(),
         }
     }
@@ -137,6 +145,13 @@ impl TokenGuardPolicy {
             read_ledger_window_steps: cfg.runtime.token_guard_read_ledger_window_steps.clamp(5, 500),
             outline_enabled: cfg.runtime.token_guard_outline_enabled,
             outline_max_bytes: cfg.runtime.token_guard_outline_max_bytes.clamp(256, 8192),
+            watermark_enabled: cfg.runtime.token_guard_watermark_enabled,
+            context_window_tokens: cfg
+                .runtime
+                .token_guard_context_window_tokens
+                .clamp(32_000, 10_000_000),
+            watermark_compact_pct: cfg.runtime.token_guard_watermark_compact_pct.clamp(20, 85),
+            watermark_emergency_pct: cfg.runtime.token_guard_watermark_emergency_pct.clamp(30, 95),
             extra_ignore_dirs: extra,
         }
     }

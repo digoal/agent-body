@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use super::*;
+use super::defaults::*;
 
 /// 可移植宿主机工作区与规范目录配置 (Phase 55)
 /// 若宿主机存在 `~/new`（历史约定工作台），自动将其作为默认基准目录以保持零回归；
@@ -30,19 +31,6 @@ pub struct WorkspaceConfig {
     /// 对外开源/镜像 Git 仓库目录列表 (供 GC 冗余缓存扫描)
     #[serde(default = "default_shared_git_dirs")]
     pub shared_git_dirs: Vec<PathBuf>,
-}
-
-impl Default for WorkspaceConfig {
-    fn default() -> Self {
-        Self {
-            base_dir: default_workspace_base(),
-            workspace_roots: default_workspace_roots(),
-            temp_dir: default_temp_dir(),
-            skills_dirs: default_skills_dirs(),
-            notes_dirs: default_notes_dirs(),
-            shared_git_dirs: default_shared_git_dirs(),
-        }
-    }
 }
 
 /// 长期记忆引擎提供者配置 (`[memory]`, 驱动 MemoryFactory)
@@ -133,76 +121,6 @@ pub struct MemoryConfig {
     /// 仅填环境变量名 (例如 "LETTA_API_TOKEN")
     #[serde(default)]
     pub letta_token_env: Option<String>,
-}
-
-pub(super) fn default_memory_provider() -> String {
-    "builtin".to_string()
-}
-
-pub(super) fn default_memory_pg_pool_size() -> usize {
-    8
-}
-
-pub(super) fn default_memory_tenant_scope() -> String {
-    "default".to_string()
-}
-
-pub(super) fn default_memory_vector_backend() -> String {
-    "none".to_string()
-}
-
-pub(super) fn default_sleep_idle_cpu_pct() -> f32 {
-    45.0
-}
-
-pub(super) fn default_sleep_min_events() -> usize {
-    4
-}
-
-pub(super) fn default_sleep_max_batch() -> usize {
-    64
-}
-
-pub(super) fn default_fast_weight_max_norm_ratio() -> f32 {
-    1.50
-}
-
-pub(super) fn default_fast_weight_min_glue_delta() -> f32 {
-    -0.03
-}
-
-pub(super) fn default_fast_weight_max_unlearn_leak() -> f32 {
-    0.001
-}
-
-impl Default for MemoryConfig {
-    fn default() -> Self {
-        Self {
-            provider: default_memory_provider(),
-            pg_url: None,
-            pg_pool_size: default_memory_pg_pool_size(),
-            pg_tenant_scope: default_memory_tenant_scope(),
-            vector_backend: default_memory_vector_backend(),
-            fallback_to_sqlite: true,
-            sleep_compaction_enabled: true,
-            sleep_idle_cpu_pct: default_sleep_idle_cpu_pct(),
-            sleep_min_events: default_sleep_min_events(),
-            sleep_max_batch: default_sleep_max_batch(),
-            fast_weight_enabled: false,
-            fast_weight_runtime_url: String::new(),
-            fast_weight_max_norm_ratio: default_fast_weight_max_norm_ratio(),
-            fast_weight_min_glue_delta: default_fast_weight_min_glue_delta(),
-            fast_weight_max_unlearn_leak: default_fast_weight_max_unlearn_leak(),
-            powercontext_url: None,
-            powercontext_scope_id: None,
-            mem0_url: None,
-            mem0_api_key_env: None,
-            mem0_user_id: None,
-            letta_url: None,
-            letta_agent_id: None,
-            letta_token_env: None,
-        }
-    }
 }
 
 impl MemoryConfig {
@@ -466,6 +384,22 @@ pub struct RuntimeConfig {
     /// Phase 82: 注入结构骨架导览的最大字节预算（默认 1400）
     #[serde(default = "default_token_guard_outline_max_bytes")]
     pub token_guard_outline_max_bytes: usize,
+
+    /// Phase 83: 是否启用基于 `transcriptPath` 的高水位动态紧凑档位调节
+    #[serde(default = "default_true_flag")]
+    pub token_guard_watermark_enabled: bool,
+
+    /// Phase 83: 上下文窗口总容量基线（tokens，默认 1_000_000；支持 AGENT_BODY_CONTEXT_WINDOW 热覆盖）
+    #[serde(default = "default_token_guard_context_window_tokens")]
+    pub token_guard_context_window_tokens: usize,
+
+    /// Phase 83: 进入 Compact 紧凑档位的上下文占用百分比阈值（默认 50%）
+    #[serde(default = "default_token_guard_watermark_compact_pct")]
+    pub token_guard_watermark_compact_pct: u8,
+
+    /// Phase 83: 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（默认 75%）
+    #[serde(default = "default_token_guard_watermark_emergency_pct")]
+    pub token_guard_watermark_emergency_pct: u8,
 }
 
 /// 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (`[knowledge_graph]`, Phase 61 / ISSUE #44)
@@ -548,211 +482,6 @@ pub struct KnowledgeGraphConfig {
     pub relate_fallback_to_sqlite: bool,
 }
 
-pub(super) fn default_kg_enabled() -> bool {
-    true
-}
-
-pub(super) fn default_kg_max_section_chars() -> usize {
-    900
-}
-
-pub(super) fn default_kg_pmi_threshold() -> f64 {
-    1.2
-}
-
-pub(super) fn default_kg_fuzzy_enabled() -> bool {
-    true
-}
-
-pub(super) fn default_kg_hierarchy_boost() -> f64 {
-    0.60
-}
-
-pub(super) fn default_kg_doc_link_boost() -> f64 {
-    0.65
-}
-
-pub(super) fn default_kg_default_search_hops() -> usize {
-    1
-}
-
-pub(super) fn default_kg_max_index_content_bytes() -> usize {
-    131_072
-}
-
-pub(super) fn default_kg_min_vec_similarity() -> f32 {
-    0.58
-}
-
-pub(super) fn default_kg_relate_timeout_ms() -> u64 {
-    5000
-}
-
-pub(super) fn default_kg_relate_max_rows() -> usize {
-    200
-}
-
-impl Default for KnowledgeGraphConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_kg_enabled(),
-            max_section_chars: default_kg_max_section_chars(),
-            pmi_threshold: default_kg_pmi_threshold(),
-            fuzzy_enabled: default_kg_fuzzy_enabled(),
-            hierarchy_boost: default_kg_hierarchy_boost(),
-            doc_link_boost: default_kg_doc_link_boost(),
-            l2_extract_enabled: false,
-            default_search_hops: default_kg_default_search_hops(),
-            db_fuzzy_index: default_true_flag(),
-            max_index_content_bytes: default_kg_max_index_content_bytes(),
-            min_vec_similarity: default_kg_min_vec_similarity(),
-            strict_identifier_vec_gate: default_true_flag(),
-            aliases: std::collections::HashMap::new(),
-            relate_enabled: false,
-            relate_db_path: None,
-            relate_lib_path: None,
-            relate_timeout_ms: default_kg_relate_timeout_ms(),
-            relate_max_rows: default_kg_relate_max_rows(),
-            relate_fallback_to_sqlite: true,
-        }
-    }
-}
-
-pub(super) fn default_runtime_mode() -> String {
-    "body_only".to_string()
-}
-
-pub(super) fn default_mcp_profile() -> String {
-    "full".to_string()
-}
-
-pub(super) fn default_shadow_primary() -> String {
-    "live".to_string()
-}
-
-pub(super) fn default_shadow_max_live_ms() -> u64 {
-    800
-}
-
-pub(super) fn default_ab_sample_rate() -> f64 {
-    1.0
-}
-
-pub(super) fn default_true_flag() -> bool {
-    true
-}
-
-pub(super) fn default_multimodal_tool_timeout_ms() -> u64 {
-    500
-}
-
-pub(super) fn default_token_guard_max_full_read_bytes() -> usize {
-    36 * 1024
-}
-
-pub(super) fn default_token_guard_max_full_read_lines() -> usize {
-    600
-}
-
-pub(super) fn default_token_guard_auto_slice_lines() -> usize {
-    250
-}
-
-pub(super) fn default_token_guard_search_max_lines() -> usize {
-    180
-}
-
-pub(super) fn default_token_guard_distill_max_lines() -> usize {
-    120
-}
-
-pub(super) fn default_token_guard_distill_max_bytes() -> usize {
-    6144
-}
-
-pub(super) fn default_token_guard_read_ledger_window_steps() -> usize {
-    40
-}
-
-pub(super) fn default_token_guard_outline_max_bytes() -> usize {
-    1400
-}
-
-impl Default for RuntimeConfig {
-    fn default() -> Self {
-        Self {
-            mode: default_runtime_mode(),
-            mcp_profile: default_mcp_profile(),
-            shadow_primary: default_shadow_primary(),
-            shadow_max_live_ms: default_shadow_max_live_ms(),
-            ab_sample_rate: default_ab_sample_rate(),
-            auto_heal_on_hindering: default_true_flag(),
-            token_guard_enabled: default_true_flag(),
-            token_guard_max_full_read_bytes: default_token_guard_max_full_read_bytes(),
-            token_guard_max_full_read_lines: default_token_guard_max_full_read_lines(),
-            token_guard_auto_slice_lines: default_token_guard_auto_slice_lines(),
-            token_guard_search_max_lines: default_token_guard_search_max_lines(),
-            token_guard_distill_enabled: default_true_flag(),
-            token_guard_distill_max_lines: default_token_guard_distill_max_lines(),
-            token_guard_distill_max_bytes: default_token_guard_distill_max_bytes(),
-            token_guard_read_ledger_enabled: default_true_flag(),
-            token_guard_read_ledger_window_steps: default_token_guard_read_ledger_window_steps(),
-            token_guard_outline_enabled: default_true_flag(),
-            token_guard_outline_max_bytes: default_token_guard_outline_max_bytes(),
-        }
-    }
-}
-
-pub(super) fn default_annotation_enabled() -> bool {
-    true
-}
-
-pub(super) fn default_annotation_model() -> String {
-    "qwen3.5:0.8b".to_string()
-}
-
-pub(super) fn default_annotation_timeout_ms() -> u64 {
-    15000
-}
-
-pub(super) fn default_annotation_max_snippet_chars() -> usize {
-    1200
-}
-
-pub(super) fn default_auto_enrich_batch_size() -> usize {
-    10
-}
-
-pub(super) fn default_annotation_vision_enabled() -> bool {
-    false
-}
-
-pub(super) fn default_annotation_vision_model() -> String {
-    "qwen3.5:0.8b".to_string()
-}
-
-pub(super) fn default_annotation_vision_max_image_bytes() -> usize {
-    4 * 1024 * 1024
-}
-
-impl Default for AnnotationConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_annotation_enabled(),
-            ollama_url: default_ollama_url(),
-            model: default_annotation_model(),
-            timeout_ms: default_annotation_timeout_ms(),
-            max_snippet_chars: default_annotation_max_snippet_chars(),
-            auto_enrich_batch_size: default_auto_enrich_batch_size(),
-            vision_enabled: default_annotation_vision_enabled(),
-            vision_model: default_annotation_vision_model(),
-            vision_max_image_bytes: default_annotation_vision_max_image_bytes(),
-            multimodal_tools_enabled: default_true_flag(),
-            multimodal_tool_timeout_ms: default_multimodal_tool_timeout_ms(),
-        }
-    }
-}
-
 /// 轻量多机联邦 (Peer Mesh) 配置 (Phase 18 -> Phase 41 Wire Protocol v1.0)
 /// 鉴权支持节点独立 `[mesh.peer_keys]`、全局 `[mesh].shared_secret` 或回退 `[web].auth_token`。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -798,35 +527,6 @@ pub struct MeshConfig {
     pub inbox_dir: Option<String>,
 }
 
-pub(super) fn default_mesh_timeout_ms() -> u64 {
-    1500
-}
-
-pub(super) fn default_mesh_replay_window_secs() -> u64 {
-    300
-}
-
-pub(super) fn default_mesh_max_transfer_bytes() -> usize {
-    10 * 1024 * 1024
-}
-
-impl Default for MeshConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            node_id: None,
-            peers: vec![],
-            timeout_ms: default_mesh_timeout_ms(),
-            shared_secret: None,
-            peer_keys: std::collections::HashMap::new(),
-            peer_scopes: std::collections::HashMap::new(),
-            replay_window_secs: default_mesh_replay_window_secs(),
-            max_transfer_bytes: default_mesh_max_transfer_bytes(),
-            inbox_dir: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebConfig {
     #[serde(default = "default_web_enabled")]
@@ -842,29 +542,6 @@ pub struct WebConfig {
     pub auth_token: Option<String>,
 }
 
-pub(super) fn default_web_enabled() -> bool {
-    true
-}
-
-pub(super) fn default_web_host() -> String {
-    "127.0.0.1".to_string()
-}
-
-pub(super) fn default_web_port() -> u16 {
-    8765
-}
-
-impl Default for WebConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_web_enabled(),
-            host: default_web_host(),
-            port: default_web_port(),
-            auth_token: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageConfig {
     #[serde(default = "default_storage_provider")]
@@ -875,28 +552,6 @@ pub struct StorageConfig {
 
     #[serde(default = "default_duckdb_path")]
     pub duckdb_path: Option<PathBuf>,
-}
-
-pub(super) fn default_storage_provider() -> String {
-    "sqlite".to_string()
-}
-
-pub(super) fn default_pg_url() -> Option<String> {
-    None
-}
-
-pub(super) fn default_duckdb_path() -> Option<PathBuf> {
-    None
-}
-
-impl Default for StorageConfig {
-    fn default() -> Self {
-        Self {
-            provider: default_storage_provider(),
-            pg_url: default_pg_url(),
-            duckdb_path: default_duckdb_path(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -914,17 +569,6 @@ pub struct EmbeddingConfig {
     pub fallback_fts_only: bool,
 }
 
-impl Default for EmbeddingConfig {
-    fn default() -> Self {
-        Self {
-            ollama_url: default_ollama_url(),
-            model: default_model(),
-            dimensions: default_dimensions(),
-            fallback_fts_only: default_fallback_fts_only(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssetsConfig {
     #[serde(default)]
@@ -934,15 +578,6 @@ pub struct AssetsConfig {
     pub ignore_patterns: Vec<String>,
 }
 
-impl Default for AssetsConfig {
-    fn default() -> Self {
-        Self {
-            auto_scan_dirs: vec![],
-            ignore_patterns: default_ignore_patterns(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlacementConfig {
     #[serde(default = "default_owner")]
@@ -950,13 +585,4 @@ pub struct PlacementConfig {
 
     #[serde(default = "default_security_level")]
     pub default_security_level: String,
-}
-
-impl Default for PlacementConfig {
-    fn default() -> Self {
-        Self {
-            default_owner: default_owner(),
-            default_security_level: default_security_level(),
-        }
-    }
 }

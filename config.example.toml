@@ -404,6 +404,15 @@ token_guard_read_ledger_window_steps = 40
 token_guard_outline_enabled = true
 # 结构骨架导览的最大保留字节数（范围 256..=8192，默认 1400）
 token_guard_outline_max_bytes = 1400
+# Phase 83: 是否启用基于 transcriptPath 的高水位动态紧凑档位（50% Compact / 75% Emergency）
+# 可通过环境变量 AGENT_BODY_WATERMARK=0 单独旁路
+token_guard_watermark_enabled = true
+# 上下文窗口总容量基线（tokens，范围 32000..=10000000，默认 1000000；可用 AGENT_BODY_CONTEXT_WINDOW 热覆盖）
+token_guard_context_window_tokens = 1000000
+# 进入 Compact 紧凑档位的上下文占用百分比阈值（范围 20..=85，默认 50）
+token_guard_watermark_compact_pct = 50
+# 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（范围 30..=95，默认 75，且须大于 compact 阈值）
+token_guard_watermark_emergency_pct = 75
 
 # ==============================================================================
 # 13. 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (Phase 61 - ISSUE #44)
