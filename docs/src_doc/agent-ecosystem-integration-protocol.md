@@ -107,3 +107,13 @@ flowchart TD
 - `NOISE_FILTERED`: 探测或记忆被判为系统底噪/无意义对话，已自动拦截；
 - `RULE_MATCHED`: 成功命中已学得或预置的放置规范；
 - `BLAST_RADIUS_WARNING`: 检测到潜在的跨服务依赖破坏风险。
+
+## 4. Agent 身份与责任追溯边界 (Phase 85)
+
+| 事项 | body 负责 | 交给外部产品 |
+| --- | --- | --- |
+| 身份 | 派生稳定 `agent_id`，随 Hook/MCP 调用写入审计 `actor_id` | 组织级身份、认证、授权（IAM） |
+| 责任主体 | 仅存 `principal` 引用字符串 | 人员/部门映射、问责裁决（GRC） |
+| 行为证据 | 哈希链账本 + `audit verify` + `audit agent --export` 证据包 | 策略引擎、合规判定、长期归档 |
+
+交接点：外部产品读取证据包 JSON（含 `agent_id`、`principal`、`client`、`session_id`、链哈希），自行完成鉴权与裁决。详见 [roadmap-phase85.md](roadmap-phase85.md)。

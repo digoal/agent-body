@@ -607,6 +607,14 @@ agent-body [OPTIONS] <COMMAND>
   agent-body audit export --output-path <temp_dir>/audit_events_export.csv
   ```
 
+- **Agent 身份与防篡改审计链 (Phase 85, ISSUE #59)**:
+  - 每个 Agent 有稳定唯一 ID `agt-<16hex> = sha256(body_id::client::profile::workspace)`，可用 `config.identity.agent_id` 覆盖；`identity.principal` 仅作为"责任主体"引用字符串，body 不做 IAM/策略/合规裁决。
+  - `IN_AGENT` 事件同时追加到哈希链账本 `~/.agent-body/audit_chain.jsonl`（环境变量 `AGENT_BODY_AUDIT_CHAIN=<path|off>` 可改路径或关闭）。
+  - `audit verify [--path <FILE>] [--json]`: 校验链完整性，断链时退出码 2 并给出首个断点行号。
+  - `audit agent [--agent-id <ID>] [--path <FILE>] [--limit N] [--export <FILE>] [--json]`: 按 Agent 追溯行为轨迹，`--export` 导出证据包（交接给外部 IAM/GRC 产品）。
+  - Web 只读端点：`GET /api/v1/audit/agent-trace?agent_id=&limit=`、`GET /api/v1/audit/chain/verify`。
+  - 边界：同一 client+profile+workspace 共享一个 `agent_id`，实例以 `session_id` 区分；哈希链只防事后篡改，不防写入前造假；ed25519 签名（`identity.sign`）为预留开关，尚未实现。
+
 ---
 
 ### 2.26 `body` — Agent 本体中枢（六器官自省、五维稳态与跨大脑接力，Phase 44）
