@@ -244,6 +244,8 @@ pub(crate) enum HooksCommands {
     Bridge {
         #[arg(help = "Hook 事件名: session_start | pre_tool | post_tool | pre_invocation | stop")]
         event: String,
+        #[arg(long, default_value = "agy", help = "客户端协议: agy | claude | cursor | codex | hermes")]
+        client: String,
     },
     #[command(about = "零 DB 提取多语言文件结构骨架与精确符号行号（供预读或调试）")]
     Outline {
@@ -279,6 +281,21 @@ pub(crate) enum HooksCommands {
         compact_only: bool,
         #[arg(long, default_value_t = false, help = "忽略增量字节游标缓存，强制全量重算")]
         no_cache: bool,
+        #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
+        json: bool,
+    },
+    #[command(about = "基于历史 transcriptPath 的离线回放 A/B Benchmark（对比裸跑 / 静态 Normal / 动态水位）")]
+    ReplayBench {
+        #[arg(long, help = "显式指定 transcript_full.jsonl / transcript.jsonl 或日志目录")]
+        path: Option<PathBuf>,
+        #[arg(long, help = "显式指定会话 ID (conversationId)")]
+        session: Option<String>,
+        #[arg(long, default_value_t = 3, help = "自动回放最近活跃的 N 个会话")]
+        latest: usize,
+        #[arg(long, default_value_t = false, help = "仅读取 transcript.jsonl，不自动切换 transcript_full.jsonl")]
+        compact_only: bool,
+        #[arg(long, help = "覆盖用于动态水位档位测算的上下文窗口大小（如 200000）")]
+        context_window: Option<usize>,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },

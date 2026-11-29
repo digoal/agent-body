@@ -434,10 +434,10 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.16 `hooks` — HOOK 驱动集成、AOPCC 门禁校验与客户端自动化钩子生成
-- **说明**: 自动生成各 Agent 客户端（Antigravity、Cursor、Claude Code、Git）的 Pre/Post Hook 集成配置（含 `body_bridge.py` AOPCC 自适应桥接），或直接从 CLI 触发前置/后置门禁与 `<2ms` 碰壁秒级自愈（规约 #13 & #25）。
+- **说明**: 自动生成各 Agent 客户端（Antigravity、Cursor、Claude Code、Codex、Hermes、Git）的 Pre/Post Hook 集成配置（原生直连零 DB Rust 桥接器或配套兼容脚本 + `.ripgreprc`），或直接从 CLI 触发前置/后置门禁、`<2ms` 碰壁秒级自愈、会话增量归因与离线回放 Benchmark（规约 #13 & #25）。
 - **子命令**:
   - `generate`:
-    - `-c, --client <CLIENT>`: 目标客户端类型 (`agy`, `cursor`, `claude`, `git`)
+    - `-c, --client <CLIENT>`: 目标客户端类型 (`agy`, `cursor`, `claude`, `codex`, `hermes`, `git`)
     - `-o, --out-dir <DIR>`: 写入目标根目录（若未指定则输出到标准输出预览）
     - `--dry-run`: 仅预览生成内容，不实际写盘
   - `pre`:
@@ -448,22 +448,26 @@ agent-body [OPTIONS] <COMMAND>
     - `-a, --args <JSON>`: 工具入参 JSON 字符串
     - `--success <true|false>`: 调用是否成功（默认 `true`，兼容 `--success=false`）
     - `-e, --error-output <TEXT>`: 可选失败错误输出（触发 `OptimisticFailureDiagnoser` `<2ms` 自愈处方注入）
-  - `bridge <event>` (Phase 58 / 81 / 82 / 83 · 原生 Rust Hook 单入口协议桥接):
-    - 从标准输入读取 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }` 并遵循 `[runtime].mode`（`bypass` / `shadow_ab` / `body_only`），零 DB 快路径集成 `TokenGuardEngine`、`ReadLedgerStore`、`FileOutline`、`OutputDistiller` 与 `WatermarkStore`（50% Compact / 75% Emergency 动态紧凑档位），输出符合客户端协议的 Pre/Post Hook JSON 响应。
+  - `bridge <event> [--client agy|claude|cursor|codex|hermes]` (Phase 58 / 81 / 82 / 83 / 84 · 原生多客户端零 DB Rust Hook 单入口桥接):
+    - 从标准输入读取各客户端原生 JSON 负载（AGY `toolCall`、Claude `hook_event_name/tool_name/tool_input`、Cursor `beforeShellExecution/beforeReadFile/afterFileEdit/stop`、Codex/Hermes `thread_id/tool_name/arguments`），遵循 `[runtime].mode`（`bypass` / `shadow_ab` / `body_only`），零 DB 快路径集成 `TokenGuardEngine`、`ReadLedgerStore`、`FileOutline`、`OutputDistiller` 与 `WatermarkStore`（50% Compact / 75% Emergency 动态紧凑档位），并将结果与覆写参数精确渲染为目标客户端原生协议（如 Claude `updatedInput` `offset`/`limit` 与 `additionalContext`、Cursor `permission` / `agentMessage`、Codex/Hermes `additional_context`）。
   - `outline <PATH> [--after-line 250] [--max-bytes 1400] [--json]` (Phase 82):
     - 零 DB 提取多语言文件结构骨架与精确符号行号。
   - `read-ledger <CONV_ID> [--clear] [--json]` (Phase 82):
     - 零 DB 查看或清空指定会话的 `Session Read Ledger` 读账本统计。
   - `token-audit [--session <ID>] [--path <FILE|DIR>] [--latest 1] [--compact-only] [--no-cache] [--json]` (Phase 83):
-    - 基于 `transcriptPath`（自动优先读取未截断 `transcript_full.jsonl`）按字节游标增量归因各工具输出字节、估算 Token、`distill` 精确实测省流、`ReadLedger` 拦截与当前动态水位档位。
+    - 基于 `transcriptPath`（自动优先读取未截断 `transcript_full.jsonl`）按字节游标增量归因各工具输出字节、估算 Token、`distill` 精确实测省流、`ReadLedger` 拦截与当前动态水位档位（同步提供 Web 只读端点 `GET /api/v1/hooks/token-audit`）。
+  - `replay-bench [--session <ID>] [--path <FILE|DIR>] [--latest 3] [--compact-only] [--context-window <TOK>] [--json]` (Phase 84):
+    - 基于历史 `transcriptPath` 做零 SQLite、零宿主写盘副作用的离线三组消融回放（Baseline 裸跑 vs Static Normal vs Dynamic Watermark），量化 `distill`/Token Guard/大文件切片/`ReadLedger` 省流、Outline/水位提示注入开销、Prefix Cache 100% 保持状态与失败堆栈保真率（同步提供 Web 只读端点 `GET /api/v1/hooks/replay-bench`）。
 - **示例**:
   ```bash
   agent-body hooks generate --client agy --dry-run
+  agent-body hooks generate --client claude --dry-run
   agent-body hooks pre --tool-name run_command --args '{"command":"psql -p 5432"}'
   agent-body hooks post --tool-name write_file --args '{"path":"/root/new/work/demo.rs"}'
   agent-body hooks post --tool-name run_command --args '{"command":"psql -p 9999"}' --success=false --error-output "Connection refused"
-  echo '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"Cargo.toml"}}' | agent-body hooks bridge pre_tool
+  echo '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"Cargo.toml"}}' | agent-body hooks bridge pre_tool --client claude
   agent-body hooks token-audit --latest 3
+  agent-body hooks replay-bench --latest 3 --context-window 200000
   ```
 
 ---

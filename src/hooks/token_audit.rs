@@ -437,7 +437,7 @@ impl TokenAuditAnalyzer {
         })
     }
 
-    fn resolve_targets(&self, opts: &TokenAuditOptions) -> Result<Vec<(String, PathBuf, bool)>> {
+    pub(crate) fn resolve_targets(&self, opts: &TokenAuditOptions) -> Result<Vec<(String, PathBuf, bool)>> {
         if let Some(ref raw_path) = opts.path {
             let (chosen, used_full) = select_file_from_path(raw_path, opts.compact_only)?;
             let conv_id = infer_conv_id_from_path(&chosen);

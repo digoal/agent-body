@@ -275,14 +275,16 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     let res = engine.post_tool_call_with_error(&tool_name, &parsed_args, success, error_output.as_deref());
                     println!("{}", serde_json::to_string_pretty(&res)?);
                 }
-                HooksCommands::Bridge { event } => {
+                HooksCommands::Bridge { event, client } => {
                     use std::io::Read;
                     let mut raw_stdin = String::new();
                     if let Err(e) = std::io::stdin().read_to_string(&mut raw_stdin) {
                         eprintln!("[HooksBridge][WARN] 读取 stdin 失败: {}", e);
                     }
-                    let out = agent_body::hooks::bridge::handle_bridge_with_storage(
+                    let bridge_client = client.parse::<agent_body::hooks::BridgeClient>()?;
+                    let out = agent_body::hooks::bridge::handle_bridge_with_storage_for_client(
                         &event,
+                        bridge_client,
                         &raw_stdin,
                         cfg,
                         &storage,
@@ -332,6 +334,24 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         json,
                     };
                     agent_body::hooks::bridge::handle_cli_token_audit(&opts, cfg)?;
+                }
+                HooksCommands::ReplayBench {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    context_window,
+                    json,
+                } => {
+                    let opts = agent_body::hooks::ReplayBenchOptions {
+                        path,
+                        session,
+                        latest,
+                        compact_only,
+                        context_window,
+                        json,
+                    };
+                    agent_body::hooks::bridge::handle_cli_replay_bench(&opts, cfg)?;
                 }
             }
         }

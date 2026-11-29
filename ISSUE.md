@@ -292,7 +292,7 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
      3. **客户端生成器开箱套件 (`hooks generate --client agy`)**：一次性生成含 `"agent-body"` 与 `"token-optimizer"` 的 `hooks.json`、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`（同步升级 Claude `settings.json`/桥接与 Cursor/Codex/Hermes 规则）；
      4. **`contrib/graph_relate` 卫生硬化与全 16 类一等公民齐平**：拆分 `ffi_decode.rs` 消除 `>1000L` 文件、清零 `28` 处 `let _ =`，六重确定性质量门禁全绿，全工作区 **452 项测试**（21 套集成套件 · 12 个 `contrib` 扩展）全绿。
 
-58. **`[Phase 81~83 已落地 · 部分待定]` Context / Tool Calls 深化治理与默认配置瘦身**:
+58. **`[Phase 81~84 已落地 · 部分待定]` Context / Tool Calls 深化治理与默认配置瘦身**:
     - **暂不拆分 `~/.gemini/GEMINI.md`（状态：待定）**：经对本机近期 4 份真实会话（10.77 MB Tool Call 轨迹）与上下文占用分布实证分析，当前 `~/.gemini/GEMINI.md`（17,178 bytes / 约 `5.6k` tokens）以 `always_on` 全量常驻；后续可评估利用 AGY 原生渐进披露机制（`~/.gemini/config/rules/*.md` 配合 `trigger: model_decision`）将非编码域规约（如写作规范、HTML 演说规范、战略分析模型等）拆分为按需加载，预期可省 `3.0k ~ 3.8k` tokens。**当前明确暂不拆分，保留原状标记为待定**。
     - **`Phase 81` Rust 原生单入口 Hook 统一 + `agent-body distill` 流式命令输出蒸馏器 `✅ 已落地`**（详见 [roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)）：
       - 落地 `src/hooks/distill.rs` 与 `agent-body distill` CLI（零 DB 快路径、ANSI/`\r` 清洗、按 `BuildTest`/`GitDiff`/`SearchList`/`HttpFetch`/`Generic` 分类折叠、失败堆栈 100% 保留、原始退出码透传、`~/.agent-body/tmp/distill/` 无损落盘）；
@@ -305,5 +305,7 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
       - 拆分 `src/config/defaults.rs` 防超限并扩展 `[runtime]` 4 项水位阈值参数；
       - 落地 `src/hooks/watermark.rs` O(1) `stat(transcriptPath)` + 增量尾部游标水位引擎（`Normal <50%` / `Compact 50%~74%` / `Emergency >=75%` + 5% 滞回防抖 + `CHECKPOINT` 立即归位 + 一次性 `PreInvocation` 提示），并在 `bridge.rs` 让 `run_command` / `grep_search` `Overwrite` 直走零 DB 快路径；
       - 落地 `src/hooks/token_audit.rs`（自动优先读取 `transcript_full.jsonl`、字节游标增量断点续算、区分 `active_epoch` 与 `all_epochs`、`distill` 精确实测省流与 `ReadLedger` 估算口径），同步暴露零 DB CLI `agent-body hooks token-audit` 与 Web 只读端点 `GET /api/v1/hooks/token-audit`。
-    - **Phase 84+ 待定治理方向（Backlog）**：
-      1. **多客户端 Hook 矩阵同步与离线回放基准**：将 Phase 81~83 蒸馏、读账本与动态水位能力同步扩展至 Claude/Cursor/Codex/Hermes 生成器，并建立离线 `transcriptPath` 回放 A/B Benchmark。
+    - **`Phase 84` 多客户端 Hook 矩阵同步（Claude / Cursor / Codex / Hermes）+ 离线 Transcript 回放 A/B Benchmark `✅ 已落地`**（详见 [roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)）：
+      - 新增 `src/hooks/bridge_clients.rs`（`BridgeClient` + `normalize_incoming_payload` + `render_outgoing_response`）与 CLI `agent-body hooks bridge <event> --client agy|claude|cursor|codex|hermes`：零 DB 将 `distill` / `ReadLedger` / `outline` / 动态水位 / `AOPCC` 同步映射为 Claude（`updatedInput` `offset`/`limit` & `command`、`additionalContext`）、Cursor（`permission`、`agentMessage`）、Codex/Hermes（`additional_context`）原生协议；
+      - 拆分 `src/hooks/client_templates_ext.rs` 并升级 `ClientHookGenerator`：Claude `.claude/settings.json` 直连原生 Rust 桥接、Cursor `.cursor/hooks.json`、Codex `.codex/hooks/body_codex_bridge.py`、Hermes `.hermes/hooks/body_bridge.py` 及统一配套 `.ripgreprc`；
+      - 新增 `src/hooks/replay_bench.rs` + `src/hooks/replay_bench_helpers.rs` 离线 `transcriptPath` 回放 A/B 基准引擎（零 SQLite、零宿主写盘副作用、`Baseline / Static Normal / Dynamic Watermark` 三组消融对照、失败堆栈保真度校验与防重复计账），暴露 CLI `agent-body hooks replay-bench` 与 Web 只读端点 `GET /api/v1/hooks/replay-bench`。

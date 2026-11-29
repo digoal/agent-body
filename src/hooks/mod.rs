@@ -3,8 +3,10 @@ use serde_json::Value;
 
 pub mod auto_sync;
 pub mod bridge;
+pub mod bridge_clients;
 pub mod client_gen;
 pub(crate) mod client_templates;
+pub(crate) mod client_templates_ext;
 pub mod diagnoser;
 pub mod dispatcher;
 pub mod distill;
@@ -14,6 +16,8 @@ pub mod pipeline;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
+pub mod replay_bench;
+pub(crate) mod replay_bench_helpers;
 pub mod token_audit;
 pub(crate) mod token_audit_helpers;
 pub mod token_guard;
@@ -21,6 +25,7 @@ pub(crate) mod token_guard_templates;
 pub mod watermark;
 
 pub use auto_sync::{AutoSyncEngine, AutoSyncResult};
+pub use bridge_clients::BridgeClient;
 pub use client_gen::{
     ClientHookGenerator, ClientType, GeneratedCompanionFile, GeneratedHookConfig,
 };
@@ -39,6 +44,10 @@ pub use pipeline::{
 pub use read_ledger::{
     FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
     SessionLedgerSummary,
+};
+pub use replay_bench::{
+    format_replay_batch_table, run_replay_bench_cli, ReplayBenchBatchReport, ReplayBenchEngine,
+    ReplayBenchOptions, ReplayPolicyStats, ReplaySavingHighlight, ReplaySessionReport,
 };
 pub use token_audit::{
     format_batch_report_table, run_token_audit_cli, TokenAuditAnalyzer, TokenAuditBatchReport,

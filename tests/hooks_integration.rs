@@ -55,15 +55,28 @@ fn test_client_hook_generator_all_supported_clients() {
             .expect("generate client hook config");
         assert!(!gen.content.trim().is_empty());
         assert!(!gen.relative_path.trim().is_empty());
-        if matches!(client, ClientType::Agy | ClientType::Claude | ClientType::Hermes) {
-            assert!(!gen.companion_files.is_empty());
-        }
+        assert!(
+            gen.companion_files.iter().any(|c| c.relative_path == ".ripgreprc"),
+            "{:?} 应包含配套 .ripgreprc",
+            client
+        );
         if client == ClientType::Agy {
             assert_eq!(gen.companion_files.len(), 3);
             assert!(gen.content.contains("agent-body hooks bridge pre_tool"));
             assert!(gen.content.contains("read_file|view_file|write_file|edit_file|run_command|grep_search|find_by_name"));
             assert!(gen.companion_files.iter().any(|c| c.relative_path.ends_with("token_optimizer.py")));
-            assert!(gen.companion_files.iter().any(|c| c.relative_path == ".ripgreprc"));
+        } else if client == ClientType::Claude {
+            assert_eq!(gen.companion_files.len(), 3);
+            assert!(gen.companion_files[0].content.contains("agent-body hooks bridge pre_tool --client claude"));
+        } else if client == ClientType::Cursor {
+            assert_eq!(gen.companion_files.len(), 2);
+            assert!(gen.companion_files[0].content.contains("agent-body hooks bridge pre_tool --client cursor"));
+        } else if client == ClientType::Codex {
+            assert_eq!(gen.companion_files.len(), 2);
+            assert!(gen.companion_files[0].content.contains("\"--client\", \"codex\""));
+        } else if client == ClientType::Hermes {
+            assert_eq!(gen.companion_files.len(), 2);
+            assert!(gen.companion_files[0].content.contains("\"--client\", \"hermes\""));
         }
     }
 }
@@ -408,5 +421,152 @@ fn test_phase83_token_audit_and_watermark_integration() {
     let snap_reset = wm_store.evaluate(conv, full_tp.to_str(), &base_policy);
     assert_eq!(snap_reset.tier, ContextWatermarkTier::Normal);
     assert_eq!(snap_reset.checkpoint_count, 1);
+}
+
+#[test]
+fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
+    use agent_body::config::Config;
+    use agent_body::hooks::bridge::handle_bridge_with_storage_for_client;
+    use agent_body::hooks::{
+        BridgeClient, ReplayBenchEngine, ReplayBenchOptions, TokenAuditAnalyzer, TokenGuardPolicy,
+    };
+
+    let cfg = Config::default();
+    let storage = Storage::open_in_memory().expect("open mem storage");
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+
+    // 1. 验证 Claude / Cursor / Codex / Hermes 原生 bridge 端到端协议输出
+    let claude_cmd = handle_bridge_with_storage_for_client(
+        "pre_tool",
+        BridgeClient::Claude,
+        &serde_json::json!({
+            "session_id": "claude-int-1",
+            "tool_name": "Bash",
+            "tool_input": { "command": "cargo test --workspace" }
+        })
+        .to_string(),
+        &cfg,
+        &storage,
+    )
+    .expect("claude bridge");
+    assert_eq!(claude_cmd["hookSpecificOutput"]["permissionDecision"], "allow");
+    assert!(claude_cmd["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .unwrap_or("")
+        .contains("agent-body distill"));
+
+    let cursor_read = handle_bridge_with_storage_for_client(
+        "pre_tool",
+        BridgeClient::Cursor,
+        &serde_json::json!({
+            "conversation_id": "cursor-int-1",
+            "file_path": "/repo/node_modules/a/index.js"
+        })
+        .to_string(),
+        &cfg,
+        &storage,
+    )
+    .expect("cursor bridge");
+    assert_eq!(cursor_read["permission"], "deny");
+
+    let codex_sess = handle_bridge_with_storage_for_client(
+        "session_start",
+        BridgeClient::Codex,
+        &serde_json::json!({ "thread_id": "codex-int-1" }).to_string(),
+        &cfg,
+        &storage,
+    )
+    .expect("codex session_start");
+    assert!(codex_sess["additional_context"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Agent Body"));
+
+    let hermes_post = handle_bridge_with_storage_for_client(
+        "post_tool",
+        BridgeClient::Hermes,
+        &serde_json::json!({
+            "session_id": "hermes-int-1",
+            "tool_name": "bash",
+            "tool_input": { "command": "psql -p 5432" },
+            "error": "Connection refused"
+        })
+        .to_string(),
+        &cfg,
+        &storage,
+    )
+    .expect("hermes post");
+    assert_eq!(hermes_post["status"], "ok");
+    assert!(hermes_post["additional_context"]
+        .as_str()
+        .unwrap_or("")
+        .contains("AOPCC"));
+
+    // 2. 验证多纪元离线 Transcript 回放 Benchmark (1M vs 200k 水位) 与失败堆栈 100% 保真
+    let tp = tmp.path().join("transcript_full.jsonl");
+    let mut big_read = String::from("Showing lines 1-700 of 700\n");
+    for i in 1..=700 {
+        big_read.push_str(&format!("{}: let line_{} = {}; // content padding\n", i, i, i));
+    }
+    let mut cargo_fail = String::from("Command exited with code 101.\n\nCommand output:\n");
+    for i in 1..=150 {
+        cargo_fail.push_str(&format!("   Compiling m_{} v0.1.0\n", i));
+    }
+    cargo_fail.push_str("error[E0425]: cannot find value `x` in this scope\ntest result: FAILED. 10 passed; 1 failed\n");
+
+    let mut raw = String::new();
+    for v in [
+        serde_json::json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 30_000,
+            "cache_read_tokens": 130_000,
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": "/repo/src/mod_a.rs" } },
+                { "name": "read_file", "args": { "Path": "/repo/src/mod_a.rs" } },
+                { "name": "run_command", "args": { "CommandLine": "cargo test --lib" } }
+            ]
+        }),
+        serde_json::json!({ "step_index": 2, "type": "GENERIC", "content": big_read }),
+        serde_json::json!({ "step_index": 3, "type": "GENERIC", "content": big_read }),
+        serde_json::json!({ "step_index": 4, "type": "GENERIC", "content": cargo_fail }),
+        serde_json::json!({ "step_index": 5, "type": "CHECKPOINT", "input_tokens": 160_000 }),
+        serde_json::json!({
+            "step_index": 6,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 5_000,
+            "cache_read_tokens": 15_000,
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": "/repo/src/mod_a.rs" } }
+            ]
+        }),
+        serde_json::json!({ "step_index": 7, "type": "GENERIC", "content": big_read }),
+    ] {
+        raw.push_str(&v.to_string());
+        raw.push('\n');
+    }
+    std::fs::write(&tp, raw).expect("write tp");
+
+    let analyzer = TokenAuditAnalyzer::with_dirs(
+        tmp.path().join("cache"),
+        tmp.path().join("ledger"),
+        tmp.path().join("brain"),
+    );
+    let batch = ReplayBenchEngine::run(
+        &analyzer,
+        &ReplayBenchOptions {
+            path: Some(tp),
+            context_window: Some(200_000),
+            ..ReplayBenchOptions::default()
+        },
+        &TokenGuardPolicy::default(),
+    )
+    .expect("replay bench int");
+    let rep = &batch.sessions[0];
+    assert_eq!(rep.checkpoint_count, 1);
+    assert_eq!(rep.peak_watermark_tier, "emergency");
+    assert!(rep.prefix_cache_preserved);
+    assert_eq!(rep.dynamic_watermark.failure_stack_preservation_pct, 100.0);
+    assert!(rep.watermark_extra_saved_bytes > 0);
 }
 

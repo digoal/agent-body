@@ -537,7 +537,7 @@ fn parse_leading_u64(s: &str) -> Option<u64> {
     s[..end].parse::<u64>().ok()
 }
 
-fn extract_target_hint(tool_name: &str, args: &Value) -> String {
+pub(crate) fn extract_target_hint(tool_name: &str, args: &Value) -> String {
     if let Some(p) = args
         .get("Path")
         .or_else(|| args.get("AbsolutePath"))

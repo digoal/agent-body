@@ -44,9 +44,14 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Commands::Hooks {
-            action: HooksCommands::Bridge { event },
+            action: HooksCommands::Bridge { event, client },
         } => {
-            return agent_body::hooks::bridge::handle_cli_bridge(event, &cfg);
+            let bridge_client = client.parse::<agent_body::hooks::BridgeClient>()?;
+            return agent_body::hooks::bridge::handle_cli_bridge_for_client(
+                event,
+                bridge_client,
+                &cfg,
+            );
         }
         Commands::Hooks {
             action:
@@ -100,6 +105,27 @@ fn main() -> Result<()> {
                 json: *json,
             };
             return agent_body::hooks::bridge::handle_cli_token_audit(&opts, &cfg);
+        }
+        Commands::Hooks {
+            action:
+                HooksCommands::ReplayBench {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    context_window,
+                    json,
+                },
+        } => {
+            let opts = agent_body::hooks::ReplayBenchOptions {
+                path: path.clone(),
+                session: session.clone(),
+                latest: *latest,
+                compact_only: *compact_only,
+                context_window: *context_window,
+                json: *json,
+            };
+            return agent_body::hooks::bridge::handle_cli_replay_bench(&opts, &cfg);
         }
         _ => {}
     }
@@ -187,9 +213,11 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "hooks", "pre", "--tool-name", "bind_port", "--args", "{\"port\":8080}"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "post", "--tool-name", "write_file", "--args", "{\"path\":\"/tmp/a\"}"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "bridge", "pre_invocation"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "hooks", "bridge", "pre_tool", "--client", "claude"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "outline", "src/main.rs", "--after-line", "100"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "read-ledger", "conv-1", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "hooks", "token-audit", "--latest", "3", "--no-cache", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "hooks", "replay-bench", "--latest", "3", "--context-window", "200000", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "distill", "--kind", "build_test", "--max-lines", "80", "--shell", "cargo test"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "coordination", "acquire", "-t", "port", "-i", "9090"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "analytics", "heatmap", "--days", "7"]).is_ok());

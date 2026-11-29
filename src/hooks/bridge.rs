@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 use crate::api::hooks::AgentHookEngine;
 use crate::brief::{BriefAssembler, BriefRequest};
 use crate::config::{Config, RuntimeMode};
+use crate::hooks::bridge_clients::{
+    normalize_incoming_payload, render_outgoing_response, BridgeClient,
+};
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
     TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
@@ -54,13 +57,30 @@ const CRITICAL_PATHS: &[&str] = &[
     "/.agent-body/body.db",
 ];
 
-/// CLI 零 DB 优先分发入口（仅在必要时懒加载 SQLite `Storage`）
+/// CLI 零 DB 优先分发入口（默认 AGY 协议，向后兼容）
 pub fn handle_cli_bridge(event: &str, cfg: &Config) -> Result<()> {
+    handle_cli_bridge_for_client(event, BridgeClient::Agy, cfg)
+}
+
+/// CLI 多客户端零 DB 优先分发入口（仅在必要时懒加载 SQLite `Storage`）
+pub fn handle_cli_bridge_for_client(
+    event: &str,
+    client: BridgeClient,
+    cfg: &Config,
+) -> Result<()> {
     let mut raw_stdin = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut raw_stdin) {
         eprintln!("[HooksBridge][WARN] 读取 stdin 失败: {}", e);
     }
-    let out = evaluate_cli_bridge_with_loader(event, &raw_stdin, cfg, || Storage::from_config(cfg))?;
+    let out = evaluate_cli_bridge_for_client_with_stores(
+        event,
+        client,
+        &raw_stdin,
+        cfg,
+        &ReadLedgerStore::default_host(),
+        &WatermarkStore::default_host(),
+        || Storage::from_config(cfg),
+    )?;
     println!("{}", serde_json::to_string(&out)?);
     Ok(())
 }
@@ -96,6 +116,15 @@ pub fn handle_cli_token_audit(
 ) -> Result<()> {
     let policy = TokenGuardPolicy::from_config(cfg);
     crate::hooks::run_token_audit_cli(opts, &policy)
+}
+
+/// CLI 零 DB 离线 Transcript 回放 A/B Benchmark (`agent-body hooks replay-bench`)
+pub fn handle_cli_replay_bench(
+    opts: &crate::hooks::ReplayBenchOptions,
+    cfg: &Config,
+) -> Result<()> {
+    let policy = TokenGuardPolicy::from_config(cfg);
+    crate::hooks::run_replay_bench_cli(opts, &policy)
 }
 
 /// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
@@ -149,35 +178,65 @@ pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool
     Ok(())
 }
 
-/// 已持有 `Storage` 时的桥接入口
+/// 已持有 `Storage` 时的桥接入口（默认 AGY 协议）
 pub fn handle_bridge_with_storage(
     event: &str,
     raw_stdin: &str,
     cfg: &Config,
     storage: &Storage,
 ) -> Result<Value> {
+    handle_bridge_with_storage_for_client(event, BridgeClient::Agy, raw_stdin, cfg, storage)
+}
+
+/// 已持有 `Storage` 时的多客户端桥接入口
+pub fn handle_bridge_with_storage_for_client(
+    event: &str,
+    client: BridgeClient,
+    raw_stdin: &str,
+    cfg: &Config,
+    storage: &Storage,
+) -> Result<Value> {
     let ev = event.trim().to_ascii_lowercase();
+    let raw_payload: Value =
+        serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
+    let payload = normalize_incoming_payload(client, &ev, &raw_payload);
     if cfg.effective_runtime_mode() == RuntimeMode::Bypass {
         crate::body::ShadowAbEngine::record_bypass_event(
             storage,
             "hook_bridge",
             &ev,
             "hook-bridge",
-            "",
+            client.as_str(),
         );
-        return Ok(bypass_response(&ev));
+        let canonical = bypass_response(&ev);
+        return Ok(render_outgoing_response(
+            client,
+            &ev,
+            &canonical,
+            &payload,
+            &raw_payload,
+        ));
     }
-    let payload: Value = serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
-    match ev.as_str() {
-        "pre_invocation" => Ok(handle_pre_invocation(&payload)),
-        "stop" => Ok(handle_stop(&payload)),
-        "session_start" => handle_session_start(cfg, storage),
-        "pre_tool" => Ok(handle_pre_tool_with_storage(&payload, cfg, storage)),
-        "post_tool" => Ok(handle_post_tool_with_storage(&payload, storage)),
-        _ => Ok(json!({})),
-    }
+    let canonical = match ev.as_str() {
+        "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
+            handle_pre_invocation(&payload)
+        }
+        "stop" => handle_stop(&payload),
+        "session_start" => handle_session_start(cfg, storage)?,
+        "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
+        "post_tool" => handle_post_tool_with_storage(&payload, storage),
+        _ => json!({}),
+    };
+    Ok(render_outgoing_response(
+        client,
+        &ev,
+        &canonical,
+        &payload,
+        &raw_payload,
+    ))
 }
 
+#[cfg(test)]
 fn evaluate_cli_bridge_with_loader<F>(
     event: &str,
     raw_stdin: &str,
@@ -191,6 +250,7 @@ where
     evaluate_cli_bridge_with_loader_and_store(event, raw_stdin, cfg, &store, load_storage)
 }
 
+#[cfg(test)]
 fn evaluate_cli_bridge_with_loader_and_store<F>(
     event: &str,
     raw_stdin: &str,
@@ -205,6 +265,7 @@ where
     evaluate_cli_bridge_with_stores(event, raw_stdin, cfg, ledger_store, &wm_store, load_storage)
 }
 
+#[cfg(test)]
 fn evaluate_cli_bridge_with_stores<F>(
     event: &str,
     raw_stdin: &str,
@@ -216,35 +277,78 @@ fn evaluate_cli_bridge_with_stores<F>(
 where
     F: FnOnce() -> Result<Storage>,
 {
+    evaluate_cli_bridge_for_client_with_stores(
+        event,
+        BridgeClient::Agy,
+        raw_stdin,
+        cfg,
+        ledger_store,
+        watermark_store,
+        load_storage,
+    )
+}
+
+fn evaluate_cli_bridge_for_client_with_stores<F>(
+    event: &str,
+    client: BridgeClient,
+    raw_stdin: &str,
+    cfg: &Config,
+    ledger_store: &ReadLedgerStore,
+    watermark_store: &WatermarkStore,
+    load_storage: F,
+) -> Result<Value>
+where
+    F: FnOnce() -> Result<Storage>,
+{
     let ev = event.trim().to_ascii_lowercase();
+    let raw_payload: Value =
+        serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
+    let payload = normalize_incoming_payload(client, &ev, &raw_payload);
     if cfg.effective_runtime_mode() == RuntimeMode::Bypass {
-        return Ok(bypass_response(&ev));
+        let canonical = bypass_response(&ev);
+        return Ok(render_outgoing_response(
+            client,
+            &ev,
+            &canonical,
+            &payload,
+            &raw_payload,
+        ));
     }
 
-    let payload: Value = serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
-    match ev.as_str() {
-        "pre_invocation" => Ok(handle_pre_invocation(&payload)),
-        "stop" => Ok(handle_stop(&payload)),
+    let canonical = match ev.as_str() {
+        "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
+            handle_pre_invocation(&payload)
+        }
+        "stop" => handle_stop(&payload),
         "pre_tool" => {
             if let Some(fast) = try_pre_tool_fast(&payload, cfg, ledger_store, watermark_store) {
-                return Ok(fast);
+                fast
+            } else {
+                let storage = load_storage()?;
+                handle_pre_tool_with_storage(&payload, cfg, &storage)
             }
-            let storage = load_storage()?;
-            Ok(handle_pre_tool_with_storage(&payload, cfg, &storage))
         }
         "post_tool" => {
             if let Some(fast) = try_post_tool_fast(&payload, ledger_store) {
-                return Ok(fast);
+                fast
+            } else {
+                let storage = load_storage()?;
+                handle_post_tool_with_storage(&payload, &storage)
             }
-            let storage = load_storage()?;
-            Ok(handle_post_tool_with_storage(&payload, &storage))
         }
         "session_start" => {
             let storage = load_storage()?;
-            handle_session_start(cfg, &storage)
+            handle_session_start(cfg, &storage)?
         }
-        _ => Ok(json!({})),
-    }
+        _ => json!({}),
+    };
+    Ok(render_outgoing_response(
+        client,
+        &ev,
+        &canonical,
+        &payload,
+        &raw_payload,
+    ))
 }
 
 fn bypass_response(event: &str) -> Value {
@@ -491,6 +595,7 @@ fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option
     let path = args
         .get("Path")
         .or_else(|| args.get("path"))
+        .or_else(|| args.get("file_path"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let conv_id = payload
@@ -557,6 +662,7 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
         let path = raw_args
             .get("Path")
             .or_else(|| raw_args.get("path"))
+            .or_else(|| raw_args.get("file_path"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let conv_id = payload
@@ -597,10 +703,10 @@ fn handle_session_start(cfg: &Config, storage: &Storage) -> Result<Value> {
     }))
 }
 
-fn handle_pre_invocation(payload: &Value) -> Value {
+pub(crate) fn pop_rx_cache(payload: &Value) -> Option<String> {
     let path = rx_cache_path(payload);
     if !path.exists() {
-        return json!({});
+        return None;
     }
     let hint = fs::read_to_string(&path).unwrap_or_default();
     if let Err(e) = fs::remove_file(&path) {
@@ -608,8 +714,16 @@ fn handle_pre_invocation(payload: &Value) -> Value {
     }
     let trimmed = hint.trim();
     if trimmed.is_empty() {
-        return json!({});
+        None
+    } else {
+        Some(trimmed.to_string())
     }
+}
+
+fn handle_pre_invocation(payload: &Value) -> Value {
+    let Some(trimmed) = pop_rx_cache(payload) else {
+        return json!({});
+    };
     json!({
         "injectSteps": [{
             "systemMessage": {
@@ -1215,6 +1329,107 @@ mod tests {
         )
         .expect("reset read");
         assert_eq!(r_reset["overwrite"]["EndLine"], 250);
+    }
+
+    #[test]
+    fn test_bridge_multiclient_claude_cursor_hermes_zero_db() {
+        let cfg = Config::default();
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
+        let tp = tmp.path().join("claude_tp.jsonl");
+        fs::write(
+            &tp,
+            "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":100000,\"cache_read_input_tokens\":460000}}}\n",
+        )
+        .expect("write tp");
+
+        let big_rs = tmp.path().join("client_big.rs");
+        let mut src = String::new();
+        for i in 1..=650 {
+            if i == 310 {
+                src.push_str("pub fn after_slice_target() {}\n");
+            } else {
+                src.push_str(&format!("let row_{} = {};\n", i, i));
+            }
+        }
+        fs::write(&big_rs, src).expect("write big_rs");
+
+        // Claude Read 大文件在 56% Compact 水位下 -> updatedInput offset=1, limit=162 + additionalContext 含骨架导览
+        let claude_res = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": format!("c-multi-{}", std::process::id()),
+                "transcript_path": tp,
+                "step_idx": 1,
+                "tool_name": "Read",
+                "tool_input": { "file_path": big_rs }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("Claude pre_tool Read 不应打开 SQLite"),
+        )
+        .expect("claude read");
+        let hso = &claude_res["hookSpecificOutput"];
+        assert_eq!(hso["hookEventName"], "PreToolUse");
+        assert_eq!(hso["permissionDecision"], "allow");
+        assert_eq!(hso["updatedInput"]["offset"], 1);
+        assert_eq!(hso["updatedInput"]["limit"], 162);
+        assert!(hso["additionalContext"]
+            .as_str()
+            .unwrap_or("")
+            .contains("文件骨架导览"));
+
+        // Cursor beforeShellExecution cargo test -> permission=allow + agentMessage 含 distill
+        let cursor_cmd = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Cursor,
+            &json!({
+                "conversation_id": format!("cur-multi-{}", std::process::id()),
+                "transcript_path": tp,
+                "command": "cargo test --lib"
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("Cursor pre_tool 不应打开 SQLite"),
+        )
+        .expect("cursor cmd");
+        assert_eq!(cursor_cmd["permission"], "allow");
+        assert!(cursor_cmd["agentMessage"]
+            .as_str()
+            .unwrap_or("")
+            .contains("agent-body distill"));
+
+        // Hermes cargo test -> overwrite CommandLine --max-lines 78 + additional_context 水位提示
+        let hermes_cmd = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Hermes,
+            &json!({
+                "session_id": format!("h-multi-{}", std::process::id()),
+                "transcript_path": tp,
+                "tool_name": "bash",
+                "tool_input": { "command": "cargo test --workspace" }
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("Hermes pre_tool 不应打开 SQLite"),
+        )
+        .expect("hermes cmd");
+        assert!(hermes_cmd["overwrite"]["command"]
+            .as_str()
+            .unwrap_or("")
+            .contains("--max-lines 78"));
+        assert!(hermes_cmd["additional_context"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Compact"));
     }
 
     #[test]

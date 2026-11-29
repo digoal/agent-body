@@ -218,6 +218,18 @@ fn is_env_disabled() -> bool {
     false
 }
 
+pub(crate) fn is_noise_or_minified_path(raw_path: &str, policy: &TokenGuardPolicy) -> Option<String> {
+    detect_noise_path(raw_path, &policy.extra_ignore_dirs)
+}
+
+pub(crate) fn is_bounded_slice_args(args: &Value) -> bool {
+    is_bounded_slice(args)
+}
+
+pub(crate) fn has_any_slice_args(args: &Value) -> bool {
+    has_any_slice_or_offset(args)
+}
+
 fn detect_noise_path(raw_path: &str, extra_dirs: &[String]) -> Option<String> {
     if raw_path.trim().is_empty() {
         return None;

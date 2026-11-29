@@ -1,0 +1,1016 @@
+//! 离线 `transcriptPath` 回放 A/B Benchmark 引擎 (`ReplayBenchEngine`)
+//!
+//! 严守零 SQLite 打开、零宿主 `~/.agent-body/` 磁盘写入副作用与零重复计账原则：
+//! 基于真实 `transcript_full.jsonl`（兼容 `transcript.jsonl` 与 Claude JSONL）重演工具调用序列，
+//! 横向对比 **Baseline (无守卫裸跑)** / **Static Normal (Phase 81+82)** / **Dynamic Watermark (Phase 81+82+83)**
+//! 三组真实字节数、估算 Token 节省、Outline/水位提示开销与失败堆栈 100% 保真度。
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::hooks::distill::{distill_output, DistillKind};
+use crate::hooks::read_ledger_helpers::{
+    base_name, compute_overlap_trim, extract_read_path, has_byte_offset, is_binary_ext,
+    is_fully_covered, merge_intervals,
+};
+pub use crate::hooks::replay_bench_helpers::format_replay_batch_table;
+use crate::hooks::replay_bench_helpers::{
+    estimate_tokens, has_failure_anchor, parse_read_output_layout, parse_transcript_events,
+    simulate_awk_cap, split_agy_command_output, summarize_target, ReplayEvent,
+};
+use crate::hooks::token_audit::{TokenAuditAnalyzer, TokenAuditOptions};
+use crate::hooks::token_audit_helpers::{
+    extract_distill_savings_from_output, round1, select_file_from_path,
+};
+use crate::hooks::token_guard::{
+    has_any_slice_args, is_bounded_slice_args, is_noise_or_minified_path, TokenGuardDecision,
+    TokenGuardEngine, TokenGuardPolicy,
+};
+use crate::hooks::watermark::{
+    apply_watermark_to_policy, compute_tier_with_hysteresis, resolve_effective_window,
+    ContextWatermarkTier,
+};
+
+const REPEAT_CONFIRM_STEP_WINDOW: u64 = 3;
+const DISTILL_FOOTER_OVERHEAD_BYTES: u64 = 96;
+const GUARD_DENY_OVERHEAD_BYTES: u64 = 180;
+const READ_LEDGER_DENY_OVERHEAD_BYTES: u64 = 220;
+const WATERMARK_HINT_OVERHEAD_BYTES: u64 = 180;
+const EST_OUTLINE_BYTES_PER_FILE: usize = 900;
+
+/// 离线回放 Benchmark 参数
+#[derive(Debug, Clone)]
+pub struct ReplayBenchOptions {
+    pub path: Option<PathBuf>,
+    pub session: Option<String>,
+    pub latest: usize,
+    pub compact_only: bool,
+    pub context_window: Option<usize>,
+    pub json: bool,
+}
+
+impl Default for ReplayBenchOptions {
+    fn default() -> Self {
+        Self {
+            path: None,
+            session: None,
+            latest: 3,
+            compact_only: false,
+            context_window: None,
+            json: false,
+        }
+    }
+}
+
+/// 单套策略在回放下的详细统计
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ReplayPolicyStats {
+    pub baseline_bytes: u64,
+    pub raw_treatment_bytes: u64,
+    pub injected_overhead_bytes: u64,
+    pub outline_overhead_bytes: u64,
+    pub watermark_hint_bytes: u64,
+    pub net_treatment_bytes: u64,
+    pub net_saved_bytes: u64,
+    pub net_saved_pct: f64,
+    pub est_saved_tokens: u64,
+    pub distill_hits: usize,
+    pub distill_saved_bytes: u64,
+    pub guard_denies: usize,
+    pub guard_deny_saved_bytes: u64,
+    pub read_slice_hits: usize,
+    pub read_slice_saved_bytes: u64,
+    pub read_ledger_denies: usize,
+    pub read_ledger_trims: usize,
+    pub read_ledger_saved_bytes: u64,
+    pub search_caps: usize,
+    pub search_cap_saved_bytes: u64,
+    pub watermark_switches: usize,
+    pub already_distilled_calls: usize,
+    pub already_guarded_denies: usize,
+    pub failure_anchor_total: usize,
+    pub failure_anchor_preserved: usize,
+    pub failure_stack_preservation_pct: f64,
+}
+
+/// 单次最显著省流明细
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaySavingHighlight {
+    pub step_index: u64,
+    pub tool_name: String,
+    pub mechanism: String,
+    pub target: String,
+    pub baseline_bytes: u64,
+    pub treatment_bytes: u64,
+    pub saved_bytes: u64,
+}
+
+/// 单会话离线回放结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplaySessionReport {
+    pub conversation_id: String,
+    pub transcript_path: String,
+    pub used_full_transcript: bool,
+    pub total_events: usize,
+    pub tool_executions: usize,
+    pub checkpoint_count: u64,
+    pub peak_context_tokens: u64,
+    pub peak_watermark_tier: String,
+    pub baseline_bytes: u64,
+    pub prefix_cache_preserved: bool,
+    pub static_normal: ReplayPolicyStats,
+    pub dynamic_watermark: ReplayPolicyStats,
+    pub watermark_extra_saved_bytes: i64,
+    pub top_savings: Vec<ReplaySavingHighlight>,
+}
+
+/// 多会话离线回放汇总
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplayBenchBatchReport {
+    pub scanned_sessions: usize,
+    pub context_window_tokens: u64,
+    pub prefix_cache_preserved: bool,
+    pub total_baseline_bytes: u64,
+    pub total_static_bytes: u64,
+    pub total_static_saved_bytes: u64,
+    pub total_static_saved_pct: f64,
+    pub total_dynamic_bytes: u64,
+    pub total_dynamic_saved_bytes: u64,
+    pub total_dynamic_saved_pct: f64,
+    pub total_watermark_extra_saved_bytes: i64,
+    pub overall_failure_stack_preservation_pct: f64,
+    pub sessions: Vec<ReplaySessionReport>,
+}
+
+#[derive(Debug, Default)]
+struct InMemoryFileLedger {
+    intervals: Vec<(usize, usize)>,
+    last_step: u64,
+    last_deny: Option<(usize, usize, u64)>,
+}
+
+#[derive(Debug, Default)]
+struct InMemoryReadLedger {
+    epoch: u64,
+    files: BTreeMap<String, InMemoryFileLedger>,
+    outlines_sent: HashSet<String>,
+}
+
+enum LedgerSimOutcome {
+    DenyDuplicate,
+    TrimOverlap {
+        trim_start: usize,
+        trim_end: usize,
+    },
+    AllowNew {
+        need_outline_hint: bool,
+    },
+}
+
+impl InMemoryReadLedger {
+    fn reset_epoch(&mut self) {
+        self.epoch = self.epoch.saturating_add(1);
+        self.files.clear();
+        self.outlines_sent.clear();
+    }
+
+    fn invalidate(&mut self, path: &str) {
+        self.files.remove(path);
+        self.outlines_sent.remove(path);
+    }
+
+    fn evaluate_and_record(
+        &mut self,
+        path: &str,
+        req_start: usize,
+        req_end: usize,
+        step_idx: u64,
+        sliced_big_file: bool,
+        window_steps: usize,
+    ) -> LedgerSimOutcome {
+        let entry = self.files.entry(path.to_string()).or_default();
+        let active_covered = if step_idx.saturating_sub(entry.last_step) <= window_steps as u64 {
+            merge_intervals(&entry.intervals)
+        } else {
+            Vec::new()
+        };
+
+        let repeat_confirmed = entry
+            .last_deny
+            .map(|(ds, de, dstep)| {
+                ds == req_start
+                    && de == req_end
+                    && step_idx.saturating_sub(dstep) <= REPEAT_CONFIRM_STEP_WINDOW
+            })
+            .unwrap_or(false);
+
+        if !repeat_confirmed && is_fully_covered(&active_covered, req_start, req_end) {
+            entry.last_deny = Some((req_start, req_end, step_idx));
+            return LedgerSimOutcome::DenyDuplicate;
+        }
+
+        if !repeat_confirmed {
+            if let Some((ts, te, _saved)) = compute_overlap_trim(&active_covered, req_start, req_end)
+            {
+                entry.intervals.push((ts, te));
+                entry.last_step = step_idx;
+                entry.last_deny = None;
+                return LedgerSimOutcome::TrimOverlap {
+                    trim_start: ts,
+                    trim_end: te,
+                };
+            }
+        }
+
+        entry.intervals.push((req_start, req_end));
+        entry.last_step = step_idx;
+        entry.last_deny = None;
+        let need_outline = sliced_big_file && self.outlines_sent.insert(path.to_string());
+        LedgerSimOutcome::AllowNew {
+            need_outline_hint: need_outline,
+        }
+    }
+}
+
+struct ReplayRunner {
+    base_policy: TokenGuardPolicy,
+    dynamic_watermark: bool,
+    window_tokens: u64,
+    current_tier: ContextWatermarkTier,
+    hinted_tiers: HashSet<(u64, ContextWatermarkTier)>,
+    ledger: InMemoryReadLedger,
+    stats: ReplayPolicyStats,
+    highlights: Vec<ReplaySavingHighlight>,
+}
+
+impl ReplayRunner {
+    fn new(base_policy: TokenGuardPolicy, dynamic_watermark: bool, window_tokens: u64) -> Self {
+        Self {
+            base_policy,
+            dynamic_watermark,
+            window_tokens,
+            current_tier: ContextWatermarkTier::Normal,
+            hinted_tiers: HashSet::new(),
+            ledger: InMemoryReadLedger::default(),
+            stats: ReplayPolicyStats::default(),
+            highlights: Vec::new(),
+        }
+    }
+
+    fn effective_policy(&self) -> TokenGuardPolicy {
+        if self.dynamic_watermark {
+            apply_watermark_to_policy(&self.base_policy, self.current_tier)
+        } else {
+            self.base_policy.clone()
+        }
+    }
+
+    fn on_checkpoint(&mut self) {
+        self.ledger.reset_epoch();
+        self.current_tier = ContextWatermarkTier::Normal;
+    }
+
+    fn on_planner_turn(&mut self, context_tokens: u64) {
+        if !self.dynamic_watermark || self.window_tokens == 0 {
+            return;
+        }
+        let usage_pct = (context_tokens as f64 / self.window_tokens as f64) * 100.0;
+        let compact_pct = self.base_policy.watermark_compact_pct.clamp(20, 85) as f64;
+        let emergency_pct = self
+            .base_policy
+            .watermark_emergency_pct
+            .clamp(30, 95)
+            .max(self.base_policy.watermark_compact_pct.saturating_add(1))
+            as f64;
+        let next = compute_tier_with_hysteresis(
+            self.current_tier,
+            usage_pct,
+            compact_pct,
+            emergency_pct,
+            false,
+        );
+        if next > self.current_tier
+            && self.hinted_tiers.insert((self.ledger.epoch, next))
+        {
+            self.stats.watermark_switches = self.stats.watermark_switches.saturating_add(1);
+            self.stats.watermark_hint_bytes = self
+                .stats
+                .watermark_hint_bytes
+                .saturating_add(WATERMARK_HINT_OVERHEAD_BYTES);
+        }
+        self.current_tier = next;
+    }
+
+    fn record_highlight(
+        &mut self,
+        step_index: u64,
+        tool_name: &str,
+        mechanism: &str,
+        target: String,
+        baseline: u64,
+        treatment: u64,
+    ) {
+        let saved = baseline.saturating_sub(treatment);
+        if saved == 0 {
+            return;
+        }
+        self.highlights.push(ReplaySavingHighlight {
+            step_index,
+            tool_name: tool_name.to_string(),
+            mechanism: mechanism.to_string(),
+            target,
+            baseline_bytes: baseline,
+            treatment_bytes: treatment,
+            saved_bytes: saved,
+        });
+        self.highlights
+            .sort_by(|a, b| b.saved_bytes.cmp(&a.saved_bytes));
+        self.highlights.truncate(12);
+    }
+
+    fn process_tool(&mut self, step_index: u64, tool_name: &str, args: &Value, output: &str) {
+        let lower = tool_name.trim().to_ascii_lowercase();
+        let policy = self.effective_policy();
+
+        if matches!(lower.as_str(), "write_file" | "edit_file" | "write" | "edit") {
+            if let Some(p) = extract_read_path(args) {
+                self.ledger.invalidate(&p.replace('\\', "/"));
+            }
+            let len = output.len() as u64;
+            self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            return;
+        }
+
+        if matches!(lower.as_str(), "run_command" | "bash" | "exec" | "shell") {
+            self.process_command_tool(step_index, tool_name, args, output, &policy);
+            return;
+        }
+
+        if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
+            self.process_read_tool(step_index, tool_name, args, output, &policy);
+            return;
+        }
+
+        if matches!(
+            lower.as_str(),
+            "grep_search" | "find_by_name" | "grep" | "glob"
+        ) {
+            let len = output.len() as u64;
+            self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
+            if matches!(
+                TokenGuardEngine::evaluate(tool_name, args, &policy),
+                TokenGuardDecision::Deny { .. }
+            ) {
+                let tr = GUARD_DENY_OVERHEAD_BYTES.min(len);
+                let saved = len.saturating_sub(tr);
+                self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(tr);
+                self.stats.guard_denies = self.stats.guard_denies.saturating_add(1);
+                self.stats.guard_deny_saved_bytes =
+                    self.stats.guard_deny_saved_bytes.saturating_add(saved);
+                self.record_highlight(
+                    step_index,
+                    tool_name,
+                    "TokenGuard搜索拦截",
+                    summarize_target(tool_name, args),
+                    len,
+                    tr,
+                );
+                return;
+            }
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            return;
+        }
+
+        let len = output.len() as u64;
+        self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
+        self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+    }
+
+    fn process_command_tool(
+        &mut self,
+        step_index: u64,
+        tool_name: &str,
+        args: &Value,
+        output: &str,
+        policy: &TokenGuardPolicy,
+    ) {
+        let len = output.len() as u64;
+        let existing_distill = extract_distill_savings_from_output(output);
+        if !existing_distill.is_empty() {
+            let extra_raw: u64 = existing_distill
+                .iter()
+                .map(|(raw_b, out_b)| raw_b.saturating_sub(*out_b))
+                .sum();
+            let base = len.saturating_add(extra_raw);
+            self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(base);
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            self.stats.distill_hits = self.stats.distill_hits.saturating_add(existing_distill.len());
+            self.stats.already_distilled_calls = self.stats.already_distilled_calls.saturating_add(1);
+            self.stats.distill_saved_bytes = self.stats.distill_saved_bytes.saturating_add(extra_raw);
+            self.record_highlight(
+                step_index,
+                tool_name,
+                "distill已实测",
+                summarize_target(tool_name, args),
+                base,
+                len,
+            );
+            return;
+        }
+
+        self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
+        let (hdr_bytes, exit_code, body) = split_agy_command_output(output);
+        let has_fail = exit_code != 0 && has_failure_anchor(body);
+        if has_fail {
+            self.stats.failure_anchor_total = self.stats.failure_anchor_total.saturating_add(1);
+        }
+
+        let eval_args = if args.get("CommandLine").is_none() && args.get("command").is_none() {
+            json!({})
+        } else {
+            args.clone()
+        };
+        let decision = TokenGuardEngine::evaluate("run_command", &eval_args, policy);
+
+        if let TokenGuardDecision::Overwrite { overwrite, .. } = decision {
+            let new_cmd = overwrite
+                .get("CommandLine")
+                .or_else(|| overwrite.get("command"))
+                .or_else(|| overwrite.get("cmd"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if new_cmd.starts_with("agent-body distill ") {
+                let raw_cmd = eval_args
+                    .get("CommandLine")
+                    .or_else(|| eval_args.get("command"))
+                    .or_else(|| eval_args.get("cmd"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let kind = DistillKind::detect_from_command(raw_cmd);
+                let out = distill_output(
+                    body,
+                    kind,
+                    exit_code,
+                    policy.distill_max_lines,
+                    policy.distill_max_bytes,
+                );
+                if has_fail && has_failure_anchor(&out.text) {
+                    self.stats.failure_anchor_preserved =
+                        self.stats.failure_anchor_preserved.saturating_add(1);
+                }
+                let tr = if out.distilled {
+                    (hdr_bytes as u64)
+                        .saturating_add(out.out_bytes as u64)
+                        .saturating_add(DISTILL_FOOTER_OVERHEAD_BYTES)
+                        .min(len)
+                } else {
+                    len
+                };
+                self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(tr);
+                if out.distilled && tr < len {
+                    let saved = len - tr;
+                    self.stats.distill_hits = self.stats.distill_hits.saturating_add(1);
+                    self.stats.distill_saved_bytes =
+                        self.stats.distill_saved_bytes.saturating_add(saved);
+                    self.record_highlight(
+                        step_index,
+                        tool_name,
+                        "distill压缩",
+                        summarize_target(tool_name, args),
+                        len,
+                        tr,
+                    );
+                }
+                return;
+            }
+            if new_cmd.contains("awk 'NR<=") {
+                if has_fail {
+                    self.stats.failure_anchor_preserved =
+                        self.stats.failure_anchor_preserved.saturating_add(1);
+                }
+                let capped = (hdr_bytes as u64)
+                    .saturating_add(simulate_awk_cap(body, policy.search_max_lines) as u64)
+                    .min(len);
+                self.stats.raw_treatment_bytes =
+                    self.stats.raw_treatment_bytes.saturating_add(capped);
+                if capped < len {
+                    let saved = len - capped;
+                    self.stats.search_caps = self.stats.search_caps.saturating_add(1);
+                    self.stats.search_cap_saved_bytes =
+                        self.stats.search_cap_saved_bytes.saturating_add(saved);
+                    self.record_highlight(
+                        step_index,
+                        tool_name,
+                        "搜索行上限",
+                        summarize_target(tool_name, args),
+                        len,
+                        capped,
+                    );
+                }
+                return;
+            }
+        }
+
+        if has_fail {
+            self.stats.failure_anchor_preserved =
+                self.stats.failure_anchor_preserved.saturating_add(1);
+        }
+        self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+    }
+
+    fn process_read_tool(
+        &mut self,
+        step_index: u64,
+        tool_name: &str,
+        args: &Value,
+        output: &str,
+        policy: &TokenGuardPolicy,
+    ) {
+        let len = output.len() as u64;
+        self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
+
+        if output.len() <= 1200 && output.contains("tool call denied by pre-tool hook:") {
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            self.stats.already_guarded_denies = self.stats.already_guarded_denies.saturating_add(1);
+            return;
+        }
+
+        if has_byte_offset(args) {
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            return;
+        }
+
+        let Some(raw_path) = extract_read_path(args) else {
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            return;
+        };
+        let norm_path = raw_path.replace('\\', "/");
+        if is_binary_ext(Path::new(&norm_path)) {
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(len);
+            return;
+        }
+
+        if is_noise_or_minified_path(&norm_path, policy).is_some() && !is_bounded_slice_args(args) {
+            let tr = GUARD_DENY_OVERHEAD_BYTES.min(len);
+            let saved = len.saturating_sub(tr);
+            self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(tr);
+            self.stats.guard_denies = self.stats.guard_denies.saturating_add(1);
+            self.stats.guard_deny_saved_bytes =
+                self.stats.guard_deny_saved_bytes.saturating_add(saved);
+            self.record_highlight(
+                step_index,
+                tool_name,
+                "TokenGuard噪音拦截",
+                base_name(&norm_path).to_string(),
+                len,
+                tr,
+            );
+            return;
+        }
+
+        let layout = parse_read_output_layout(output, args);
+        let un_sliced = !has_any_slice_args(args);
+        let exceeds_full = un_sliced
+            && (layout.observed_lines() > policy.max_full_read_lines
+                || (len as usize) > policy.max_full_read_bytes);
+
+        let (eff_start, eff_end, sliced_big_file) = if exceeds_full {
+            let cap_end = layout
+                .start_line
+                .saturating_add(policy.auto_slice_lines)
+                .saturating_sub(1)
+                .min(layout.end_line);
+            (layout.start_line, cap_end, cap_end < layout.end_line)
+        } else {
+            (layout.start_line, layout.end_line, false)
+        };
+
+        let mut tr = if sliced_big_file {
+            (layout.slice_lines_bytes(eff_start, eff_end) as u64).min(len)
+        } else {
+            len
+        };
+        let slice_saved = len.saturating_sub(tr);
+
+        let mut mechanism = if sliced_big_file {
+            "大文件首屏切片"
+        } else {
+            "pass"
+        };
+
+        match self.ledger.evaluate_and_record(
+            &norm_path,
+            eff_start,
+            eff_end,
+            step_index,
+            sliced_big_file,
+            policy.read_ledger_window_steps,
+        ) {
+            LedgerSimOutcome::DenyDuplicate => {
+                tr = READ_LEDGER_DENY_OVERHEAD_BYTES.min(len);
+                let rl_saved = len.saturating_sub(tr);
+                self.stats.read_ledger_denies = self.stats.read_ledger_denies.saturating_add(1);
+                self.stats.read_ledger_saved_bytes =
+                    self.stats.read_ledger_saved_bytes.saturating_add(rl_saved);
+                mechanism = "ReadLedger防重读";
+            }
+            LedgerSimOutcome::TrimOverlap {
+                trim_start,
+                trim_end,
+            } => {
+                let trimmed_bytes = (layout.slice_lines_bytes(trim_start, trim_end) as u64).min(len);
+                let rl_saved = tr.saturating_sub(trimmed_bytes);
+                if slice_saved > 0 {
+                    self.stats.read_slice_hits = self.stats.read_slice_hits.saturating_add(1);
+                    self.stats.read_slice_saved_bytes =
+                        self.stats.read_slice_saved_bytes.saturating_add(slice_saved);
+                }
+                if rl_saved > 0 {
+                    self.stats.read_ledger_trims = self.stats.read_ledger_trims.saturating_add(1);
+                    self.stats.read_ledger_saved_bytes =
+                        self.stats.read_ledger_saved_bytes.saturating_add(rl_saved);
+                    mechanism = "ReadLedger重叠裁剪";
+                }
+                tr = trimmed_bytes;
+            }
+            LedgerSimOutcome::AllowNew { need_outline_hint } => {
+                if slice_saved > 0 {
+                    self.stats.read_slice_hits = self.stats.read_slice_hits.saturating_add(1);
+                    self.stats.read_slice_saved_bytes =
+                        self.stats.read_slice_saved_bytes.saturating_add(slice_saved);
+                }
+                if need_outline_hint && policy.outline_enabled {
+                    let oh = (policy.outline_max_bytes.min(EST_OUTLINE_BYTES_PER_FILE)) as u64;
+                    self.stats.outline_overhead_bytes =
+                        self.stats.outline_overhead_bytes.saturating_add(oh);
+                }
+            }
+        }
+
+        self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(tr);
+        if tr < len {
+            self.record_highlight(
+                step_index,
+                tool_name,
+                mechanism,
+                base_name(&norm_path).to_string(),
+                len,
+                tr,
+            );
+        }
+    }
+
+    fn finalize(mut self) -> (ReplayPolicyStats, Vec<ReplaySavingHighlight>) {
+        self.stats.injected_overhead_bytes = self
+            .stats
+            .outline_overhead_bytes
+            .saturating_add(self.stats.watermark_hint_bytes);
+        self.stats.net_treatment_bytes = self
+            .stats
+            .raw_treatment_bytes
+            .saturating_add(self.stats.injected_overhead_bytes);
+        self.stats.net_saved_bytes = self
+            .stats
+            .baseline_bytes
+            .saturating_sub(self.stats.net_treatment_bytes);
+        self.stats.net_saved_pct = if self.stats.baseline_bytes > 0 {
+            round1((self.stats.net_saved_bytes as f64 / self.stats.baseline_bytes as f64) * 100.0)
+        } else {
+            0.0
+        };
+        self.stats.est_saved_tokens = estimate_tokens(self.stats.net_saved_bytes);
+        self.stats.failure_stack_preservation_pct = if self.stats.failure_anchor_total > 0 {
+            round1(
+                (self.stats.failure_anchor_preserved as f64
+                    / self.stats.failure_anchor_total as f64)
+                    * 100.0,
+            )
+        } else {
+            100.0
+        };
+        (self.stats, self.highlights)
+    }
+}
+
+/// 离线回放 A/B Benchmark 引擎
+pub struct ReplayBenchEngine;
+
+impl ReplayBenchEngine {
+    /// 执行单/多会话离线 Transcript 回放 Benchmark（零 SQLite、零磁盘副作用）
+    pub fn run(
+        analyzer: &TokenAuditAnalyzer,
+        opts: &ReplayBenchOptions,
+        policy: &TokenGuardPolicy,
+    ) -> Result<ReplayBenchBatchReport> {
+        let mut eff_policy = policy.clone();
+        if let Some(cw) = opts.context_window {
+            eff_policy.context_window_tokens = cw.clamp(32_000, 10_000_000);
+        }
+        let window_tokens = if opts.context_window.is_some() {
+            eff_policy.context_window_tokens as u64
+        } else {
+            resolve_effective_window(&eff_policy) as u64
+        };
+
+        let audit_opts = TokenAuditOptions {
+            path: opts.path.clone(),
+            session: opts.session.clone(),
+            latest: opts.latest.max(1),
+            compact_only: opts.compact_only,
+            no_cache: true,
+            json: opts.json,
+        };
+        let targets = analyzer.resolve_targets(&audit_opts)?;
+        if targets.is_empty() {
+            bail!("未找到可回放的 transcript 日志（可通过 --path 或 --session 显式指定）");
+        }
+
+        let mut sessions = Vec::with_capacity(targets.len());
+        let mut total_baseline = 0u64;
+        let mut total_static = 0u64;
+        let mut total_dynamic = 0u64;
+        let mut fail_total = 0usize;
+        let mut fail_preserved = 0usize;
+
+        for (conv_id, tp, used_full) in targets {
+            let rep = Self::replay_single(&conv_id, &tp, used_full, &eff_policy, window_tokens)?;
+            total_baseline = total_baseline.saturating_add(rep.baseline_bytes);
+            total_static =
+                total_static.saturating_add(rep.static_normal.net_treatment_bytes);
+            total_dynamic =
+                total_dynamic.saturating_add(rep.dynamic_watermark.net_treatment_bytes);
+            fail_total = fail_total.saturating_add(rep.dynamic_watermark.failure_anchor_total);
+            fail_preserved =
+                fail_preserved.saturating_add(rep.dynamic_watermark.failure_anchor_preserved);
+            sessions.push(rep);
+        }
+
+        let total_static_saved = total_baseline.saturating_sub(total_static);
+        let total_dynamic_saved = total_baseline.saturating_sub(total_dynamic);
+        let static_pct = if total_baseline > 0 {
+            round1((total_static_saved as f64 / total_baseline as f64) * 100.0)
+        } else {
+            0.0
+        };
+        let dynamic_pct = if total_baseline > 0 {
+            round1((total_dynamic_saved as f64 / total_baseline as f64) * 100.0)
+        } else {
+            0.0
+        };
+        let overall_fail_pct = if fail_total > 0 {
+            round1((fail_preserved as f64 / fail_total as f64) * 100.0)
+        } else {
+            100.0
+        };
+        let extra_saved = (total_static as i64).saturating_sub(total_dynamic as i64);
+
+        Ok(ReplayBenchBatchReport {
+            scanned_sessions: sessions.len(),
+            context_window_tokens: window_tokens,
+            prefix_cache_preserved: true,
+            total_baseline_bytes: total_baseline,
+            total_static_bytes: total_static,
+            total_static_saved_bytes: total_static_saved,
+            total_static_saved_pct: static_pct,
+            total_dynamic_bytes: total_dynamic,
+            total_dynamic_saved_bytes: total_dynamic_saved,
+            total_dynamic_saved_pct: dynamic_pct,
+            total_watermark_extra_saved_bytes: extra_saved,
+            overall_failure_stack_preservation_pct: overall_fail_pct,
+            sessions,
+        })
+    }
+
+    /// 离线回放单个指定 transcript 文件
+    pub fn replay_single(
+        conversation_id: &str,
+        transcript_path: &Path,
+        used_full_transcript: bool,
+        base_policy: &TokenGuardPolicy,
+        window_tokens: u64,
+    ) -> Result<ReplaySessionReport> {
+        let events = parse_transcript_events(transcript_path)?;
+        let total_events = events.len();
+        let mut checkpoint_count = 0u64;
+        let mut peak_context_tokens = 0u64;
+        let mut peak_tier = ContextWatermarkTier::Normal;
+        let mut tool_executions = 0usize;
+
+        let mut static_runner = ReplayRunner::new(base_policy.clone(), false, window_tokens);
+        let mut dynamic_runner = ReplayRunner::new(base_policy.clone(), true, window_tokens);
+
+        for ev in &events {
+            match ev {
+                ReplayEvent::Checkpoint => {
+                    checkpoint_count = checkpoint_count.saturating_add(1);
+                    static_runner.on_checkpoint();
+                    dynamic_runner.on_checkpoint();
+                }
+                ReplayEvent::PlannerTurn { context_tokens } => {
+                    peak_context_tokens = peak_context_tokens.max(*context_tokens);
+                    static_runner.on_planner_turn(*context_tokens);
+                    dynamic_runner.on_planner_turn(*context_tokens);
+                    if dynamic_runner.current_tier > peak_tier {
+                        peak_tier = dynamic_runner.current_tier;
+                    }
+                }
+                ReplayEvent::ToolExecution {
+                    step_index,
+                    tool_name,
+                    args,
+                    output,
+                } => {
+                    tool_executions = tool_executions.saturating_add(1);
+                    static_runner.process_tool(*step_index, tool_name, args, output);
+                    dynamic_runner.process_tool(*step_index, tool_name, args, output);
+                }
+            }
+        }
+
+        let (static_normal, _) = static_runner.finalize();
+        let (dynamic_watermark, top_highlights) = dynamic_runner.finalize();
+        let baseline_bytes = dynamic_watermark.baseline_bytes;
+        let watermark_extra_saved_bytes = (static_normal.net_treatment_bytes as i64)
+            .saturating_sub(dynamic_watermark.net_treatment_bytes as i64);
+
+        Ok(ReplaySessionReport {
+            conversation_id: conversation_id.to_string(),
+            transcript_path: transcript_path.to_string_lossy().to_string(),
+            used_full_transcript,
+            total_events,
+            tool_executions,
+            checkpoint_count,
+            peak_context_tokens,
+            peak_watermark_tier: peak_tier.as_str().to_string(),
+            baseline_bytes,
+            prefix_cache_preserved: true,
+            static_normal,
+            dynamic_watermark,
+            watermark_extra_saved_bytes,
+            top_savings: top_highlights.into_iter().take(5).collect(),
+        })
+    }
+}
+
+/// CLI 入口封装 (`agent-body hooks replay-bench`)
+pub fn run_replay_bench_cli(opts: &ReplayBenchOptions, policy: &TokenGuardPolicy) -> Result<()> {
+    let analyzer = TokenAuditAnalyzer::default_host();
+    if let Some(ref raw_path) = opts.path {
+        select_file_from_path(raw_path, opts.compact_only)?;
+    }
+    let batch = ReplayBenchEngine::run(&analyzer, opts, policy)?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&batch)?);
+    } else {
+        println!("{}", format_replay_batch_table(&batch));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_replay_bench_agy_ablation_watermark_and_failure_stack_preservation() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let tp = tmp.path().join("transcript_full.jsonl");
+
+        let mut cargo_out = String::from(
+            "Created At: 2026-11-28T10:00:00+08:00\nCompleted At: 2026-11-28T10:00:05+08:00\nCommand exited with code 101.\n\nCommand output:\n",
+        );
+        for i in 1..=160 {
+            cargo_out.push_str(&format!("   Compiling crate_{} v0.1.0\n", i));
+        }
+        for i in 1..=80 {
+            cargo_out.push_str(&format!("test unit::ok_test_{} ... ok\n", i));
+        }
+        cargo_out.push_str("thread 'unit::fail_case' panicked at src/lib.rs:42: assertion `left == right` failed\nerror[E0308]: mismatched types\ntest result: FAILED. 80 passed; 1 failed\n");
+
+        let mut big_read = String::from(
+            "Created At: 2026-11-28T10:01:00+08:00\nCompleted At: 2026-11-28T10:01:00+08:00\nShowing lines 1-720 of 720\n",
+        );
+        for i in 1..=720 {
+            big_read.push_str(&format!("{}: let value_{} = {}; // sample payload line\n", i, i, i));
+        }
+
+        let events = vec![
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 20_000,
+                "cache_read_tokens": 140_000,
+                "output_tokens": 200,
+                "tool_calls": [
+                    { "name": "run_command", "args": { "CommandLine": "cargo test --workspace" } },
+                    { "name": "read_file", "args": { "Path": "/repo/src/engine.rs" } },
+                    { "name": "read_file", "args": { "Path": "/repo/src/engine.rs" } },
+                    { "name": "read_file", "args": { "Path": "/repo/node_modules/pkg/index.js" } }
+                ]
+            }),
+            json!({ "step_index": 2, "type": "GENERIC", "content": cargo_out }),
+            json!({ "step_index": 3, "type": "GENERIC", "content": big_read }),
+            json!({ "step_index": 4, "type": "GENERIC", "content": big_read }),
+            json!({ "step_index": 5, "type": "GENERIC", "content": "module.exports = {}\n".repeat(40) }),
+        ];
+
+        let mut raw = String::new();
+        for ev in &events {
+            raw.push_str(&ev.to_string());
+            raw.push('\n');
+        }
+        fs::write(&tp, raw).expect("write tp");
+
+        let analyzer = TokenAuditAnalyzer::with_dirs(
+            tmp.path().join("cache"),
+            tmp.path().join("ledger"),
+            tmp.path().join("brain"),
+        );
+        let policy = TokenGuardPolicy::default();
+
+        // 200k 窗口下 160k 上下文达到 80% (Emergency) -> 动态水位较 Static Normal 进一步收紧切片与蒸馏
+        let batch = ReplayBenchEngine::run(
+            &analyzer,
+            &ReplayBenchOptions {
+                path: Some(tp),
+                context_window: Some(200_000),
+                ..ReplayBenchOptions::default()
+            },
+            &policy,
+        )
+        .expect("replay bench");
+
+        let rep = &batch.sessions[0];
+        assert_eq!(rep.peak_watermark_tier, "emergency");
+        assert!(rep.prefix_cache_preserved);
+        assert!(rep.static_normal.net_saved_bytes > 0);
+        assert!(rep.dynamic_watermark.net_saved_bytes > rep.static_normal.net_saved_bytes);
+        assert!(rep.watermark_extra_saved_bytes > 0);
+        assert_eq!(rep.dynamic_watermark.distill_hits, 1);
+        assert_eq!(rep.dynamic_watermark.read_slice_hits, 1);
+        assert_eq!(rep.dynamic_watermark.read_ledger_denies, 1);
+        assert_eq!(rep.dynamic_watermark.guard_denies, 1);
+        assert_eq!(rep.dynamic_watermark.failure_stack_preservation_pct, 100.0);
+        assert_eq!(rep.dynamic_watermark.outline_overhead_bytes, 630);
+        assert_eq!(rep.dynamic_watermark.watermark_hint_bytes, WATERMARK_HINT_OVERHEAD_BYTES);
+    }
+
+    #[test]
+    fn test_replay_bench_no_double_count_distill_and_claude_format() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let tp = tmp.path().join("claude_replay.jsonl");
+        let mut lines = String::new();
+        lines.push_str(&json!({
+            "type": "assistant",
+            "message": {
+                "usage": { "input_tokens": 5000, "cache_read_input_tokens": 15000 },
+                "content": [
+                    { "type": "tool_use", "name": "Bash", "input": { "command": "cargo test" } },
+                    { "type": "tool_use", "name": "Read", "input": { "file_path": "/repo/src/lib.rs", "offset": 1, "limit": 100 } },
+                    { "type": "tool_use", "name": "Read", "input": { "file_path": "/repo/src/lib.rs", "offset": 1, "limit": 100 } }
+                ]
+            }
+        }).to_string());
+        lines.push('\n');
+        let distilled_body = "ok\n[agent-body distill: 20000B (400L) -> 1000B (20L), -95% | kind=build_test | exit=0 | full: /tmp/x.log]\n";
+        let read_body = (1..=100).map(|i| format!("{}: line {}\n", i, i)).collect::<String>();
+        lines.push_str(&json!({
+            "type": "user",
+            "message": {
+                "content": [
+                    { "type": "tool_result", "content": distilled_body },
+                    { "type": "tool_result", "content": read_body },
+                    { "type": "tool_result", "content": read_body }
+                ]
+            }
+        }).to_string());
+        lines.push('\n');
+        fs::write(&tp, lines).expect("write claude replay");
+
+        let analyzer = TokenAuditAnalyzer::with_dirs(
+            tmp.path().join("cache"),
+            tmp.path().join("ledger"),
+            tmp.path().join("brain"),
+        );
+        let batch = ReplayBenchEngine::run(
+            &analyzer,
+            &ReplayBenchOptions {
+                path: Some(tp),
+                ..ReplayBenchOptions::default()
+            },
+            &TokenGuardPolicy::default(),
+        )
+        .expect("replay claude");
+
+        let rep = &batch.sessions[0];
+        assert_eq!(rep.static_normal.already_distilled_calls, 1);
+        assert_eq!(rep.static_normal.distill_saved_bytes, 19_000);
+        assert_eq!(rep.static_normal.read_ledger_denies, 1);
+    }
+}

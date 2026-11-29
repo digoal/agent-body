@@ -24,7 +24,7 @@ const INCREMENTAL_TAIL_WINDOW_BYTES: u64 = 256 * 1024;
 const HYSTERESIS_PCT: f64 = 5.0;
 
 /// 上下文水位紧凑档位
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextWatermarkTier {
     #[default]
