@@ -216,7 +216,11 @@ struct LockGuard(PathBuf);
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if let Err(err) = fs::remove_file(&self.0) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[AuditChain] 释放锁文件失败 ({}): {}", self.0.display(), err);
+            }
+        }
     }
 }
 
@@ -233,7 +237,9 @@ fn acquire_lock(path: &Path) -> Result<LockGuard> {
                     .map(|d| d > LOCK_STALE)
                     .unwrap_or(false);
                 if stale {
-                    let _ = fs::remove_file(&lock);
+                    if let Err(err) = fs::remove_file(&lock) {
+                        eprintln!("[AuditChain] 清理陈旧锁文件失败 ({}): {}", lock.display(), err);
+                    }
                 } else {
                     thread::sleep(Duration::from_millis(10));
                 }

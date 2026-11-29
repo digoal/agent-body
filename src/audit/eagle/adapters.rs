@@ -278,9 +278,20 @@ pub fn parse_transcript_file(
 
     if use_cache && (!cfg!(test) || std::env::var("AGENT_BODY_EAGLE_CACHE").is_ok()) {
         if let Some(parent) = cpath.parent() {
-            let _ = fs::create_dir_all(parent);
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("[Eagle] 创建游标缓存目录失败 ({}): {}", parent.display(), err);
+            }
         }
-        let _ = fs::write(&cpath, serde_json::to_string(&state).unwrap_or_default());
+        match serde_json::to_string(&state) {
+            Ok(serialized) => {
+                if let Err(err) = fs::write(&cpath, serialized) {
+                    eprintln!("[Eagle] 写入游标缓存失败 ({}): {}", cpath.display(), err);
+                }
+            }
+            Err(err) => {
+                eprintln!("[Eagle] 序列化游标缓存失败 ({}): {}", cpath.display(), err);
+            }
+        }
     }
 
     let meta = AdapterMeta {

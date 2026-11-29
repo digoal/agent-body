@@ -1,0 +1,562 @@
+use anyhow::Result;
+use agent_body::config::Config;
+use agent_body::storage::Storage;
+use crate::cli_args::*;
+
+#[allow(unused_variables)]
+pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) -> Result<()> {
+        use agent_body::body::{
+            AutonomyEnvelope, BodyManifestEngine, ContinuityInput, ContinuityManager,
+            HomeostasisVitalsEngine,
+        };
+        let t0 = std::time::Instant::now();
+        match action {
+            BodyCommands::Manifest { json } => {
+                let m = BodyManifestEngine::build(&storage);
+                let out = serde_json::to_string_pretty(&m)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!("🧬 Agent 本体身份证: {} ({}, {} / {})", m.body_id, m.hostname, m.os, m.arch);
+                    println!("📦 活跃接力胶囊: {} | 六大器官状态:", m.active_checkpoints);
+                    for o in &m.organs {
+                        println!("  - {:12} [{}] {}", o.name, o.status, o.label);
+                    }
+                }
+            }
+            BodyCommands::Vitals { json } => {
+                let v = HomeostasisVitalsEngine::assess(&storage);
+                let out = serde_json::to_string_pretty(&v)?;
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "🩺 五维本体生命体征 [{}]: 综合稳态分 {:.1}/100 ({})",
+                        v.body_id, v.overall_score, v.status
+                    );
+                    for d in &v.dimensions {
+                        println!(
+                            "  - {:10} ({:>2}%): {:>5.1} [{}] {}",
+                            d.label, d.weight_pct, d.score, d.status, d.detail
+                        );
+                    }
+                    if !v.recommended_l1_actions.is_empty() {
+                        println!("💡 建议 L1 自愈动作: {}", v.recommended_l1_actions.join("；"));
+                    }
+                }
+            }
+            BodyCommands::Envelope { action: chk_act, target, dry_run, json } => {
+                if let Some(act) = chk_act {
+                    let dec = AutonomyEnvelope::evaluate(&act, target.as_deref(), dry_run);
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&dec)?);
+                    } else {
+                        println!(
+                            "🛡️ [{}] allowed={} confirm={} — {}",
+                            dec.level_code, dec.allowed, dec.requires_confirmation, dec.reason
+                        );
+                    }
+                } else {
+                    let mat = AutonomyEnvelope::policy_matrix();
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&mat)?);
+                    } else {
+                        for rule in &mat {
+                            println!("• {} ({}) — {}", rule.level, rule.label, rule.authorization);
+                        }
+                    }
+                }
+            }
+            BodyCommands::Handoff {
+                goal,
+                from_brain,
+                session_id,
+                files,
+                facts,
+                blockers,
+                next_step,
+                base_model_id,
+                fast_weight_snapshot_id,
+                json,
+            } => {
+                let split_csv = |opt: Option<String>| -> Vec<String> {
+                    opt.unwrap_or_default()
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                };
+                let tx_ep = cfg
+                    .build_tx_memory_provider(storage.clone())
+                    .ok()
+                    .and_then(|p| p.current_tx_epoch().ok())
+                    .unwrap_or(0);
+                let cp = ContinuityManager::save_capsule_with_fast_weight(
+                    &storage,
+                    ContinuityInput {
+                        from_brain,
+                        session_id,
+                        goal_summary: goal,
+                        active_files: split_csv(files),
+                        active_locks: Vec::new(),
+                        verified_facts: split_csv(facts),
+                        open_blockers: split_csv(blockers),
+                        next_step_hint: next_step,
+                        token_budget: Some(300),
+                    },
+                    tx_ep,
+                    base_model_id.as_deref(),
+                    fast_weight_snapshot_id.as_deref(),
+                )?;
+                let out = serde_json::to_string_pretty(&cp)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "🧬 已保存跨大脑接力胶囊 `{}` (来自 `{}` · SHA256={}...)",
+                        cp.checkpoint_id,
+                        cp.from_brain,
+                        cp.evidence_sha256.chars().take(12).collect::<String>()
+                    );
+                }
+            }
+            BodyCommands::Resume { by_brain, checkpoint_id, base_model_id, json } => {
+                let outcome = ContinuityManager::resume_for_brain(
+                    &storage,
+                    &by_brain,
+                    checkpoint_id.as_deref(),
+                    base_model_id.as_deref(),
+                )?;
+                let out = serde_json::to_string_pretty(&outcome)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else if let Some(res) = outcome {
+                    println!("{}", res.brief_snippet);
+                } else {
+                    println!("ℹ️ 当前暂无待接力的活跃跨大脑胶囊。");
+                }
+            }
+            BodyCommands::Heal { json } => {
+                let rep = HomeostasisVitalsEngine::run_l1_autonomic_heal(&storage)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                } else {
+                    println!(
+                        "🩺 L1 稳态反射自愈完成: {:.1} → {:.1} (Δ={:+.2}) | 清理过期锁={} 剪枝幽灵={}",
+                        rep.before_score,
+                        rep.after_score,
+                        rep.delta_score,
+                        rep.expired_locks_cleaned,
+                        rep.pruned_ghost_nodes
+                    );
+                }
+            }
+            BodyCommands::Peers { json } => {
+                let cfg = Config::load_or_default(None).unwrap_or_default();
+                let client = agent_body::mesh::MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
+                let peers = client.query_peer_body_manifests();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&peers)?);
+                } else if peers.is_empty() {
+                    println!("ℹ️ 未配置 [mesh].peers 多本体对等节点。");
+                } else {
+                    for p in &peers {
+                        println!("🌐 {} -> ok={} ({}ms)", p.peer, p.ok, p.latency_ms);
+                    }
+                }
+            }
+            BodyCommands::PerfSnapshot { label, set_baseline, json } => {
+                let snap = agent_body::body::BodyPerfEngine::capture_snapshot(
+                    &storage,
+                    Some(&label),
+                    set_baseline,
+                )?;
+                let out = serde_json::to_string_pretty(&snap)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "📸 已抓取本体 AWR 性能快照 `{}` (label={}, baseline={}) | RSS={} KB | HWM={} KB | FDs={} | 稳态分={:.1}",
+                        snap.snapshot_id,
+                        snap.label,
+                        snap.is_baseline,
+                        snap.kernel_telemetry.rss_kb,
+                        snap.kernel_telemetry.hwm_kb,
+                        snap.kernel_telemetry.open_fds,
+                        snap.homeostasis_score
+                    );
+                }
+            }
+            BodyCommands::PerfAwr { snap_a, snap_b, report_id, vs_baseline, json } => {
+                let rep = if let Some(rid) = report_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    agent_body::body::BodyPerfEngine::load_awr_report(
+                        storage.provider().as_ref(),
+                        rid,
+                    )
+                    .ok_or_else(|| anyhow::anyhow!("未找到历史 AWR 报告: {}", rid))?
+                } else {
+                    agent_body::body::BodyPerfEngine::generate_awr_report(
+                        &storage,
+                        snap_a.as_deref(),
+                        snap_b.as_deref(),
+                        vs_baseline,
+                    )?
+                };
+                let out = serde_json::to_string_pretty(&rep)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    print!("{}", rep.markdown_summary);
+                }
+            }
+            BodyCommands::PerfSnapshots { json } => {
+                let (snapshots, baseline) =
+                    agent_body::body::BodyPerfEngine::list_snapshots_meta(storage.provider().as_ref());
+                let payload = serde_json::json!({
+                    "baseline": baseline,
+                    "snapshots": snapshots,
+                    "count": snapshots.len(),
+                });
+                let out = serde_json::to_string_pretty(&payload)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else if snapshots.is_empty() {
+                    println!("ℹ️ 快照库暂无已保存的 AWR 性能快照。");
+                } else {
+                    println!("📸 已保存 {} 份本体 AWR 性能快照：", snapshots.len());
+                    for s in &snapshots {
+                        println!(
+                            "  - `{}` [{}] {} | RSS={} KB | FDs={} | BodyTime={} μs | 稳态={:.1}",
+                            s.snapshot_id,
+                            if s.is_baseline { "BASELINE" } else { &s.label },
+                            s.captured_at,
+                            s.rss_kb,
+                            s.open_fds,
+                            s.total_body_time_us,
+                            s.homeostasis_score
+                        );
+                    }
+                }
+            }
+            BodyCommands::PerfReports { json } => {
+                let reports =
+                    agent_body::body::BodyPerfEngine::list_awr_reports_meta(storage.provider().as_ref());
+                let payload = serde_json::json!({
+                    "reports": reports,
+                    "count": reports.len(),
+                });
+                let out = serde_json::to_string_pretty(&payload)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else if reports.is_empty() {
+                    println!("ℹ️ 报告库暂无已保存的 AWR 差分诊断报告。");
+                } else {
+                    println!("📈 已保存 {} 份 AWR 历史诊断报告：", reports.len());
+                    for r in &reports {
+                        println!(
+                            "  - `{}` [{} → {}] {} | RSS漂移={:+.1}% | 退化={}",
+                            r.report_id,
+                            r.base_snapshot_id,
+                            r.target_snapshot_id,
+                            r.generated_at,
+                            r.rss_drift_pct,
+                            r.regression_detected
+                        );
+                    }
+                }
+            }
+            BodyCommands::PerfDelete { kind, id, json } => {
+                let res = agent_body::body::BodyPerfEngine::delete_perf_artifact(
+                    &storage,
+                    &kind,
+                    &id,
+                )?;
+                let out = serde_json::to_string_pretty(&res)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "🗑️ 已处理 AWR 清理请求: kind={}, target_id={}, deleted={}",
+                        res.get("kind").and_then(|v| v.as_str()).unwrap_or(&kind),
+                        id,
+                        res.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false)
+                    );
+                }
+            }
+            BodyCommands::PerfTune { json } => {
+                let rep = agent_body::body::BodyPerfEngine::run_l1_auto_tune(&storage)?;
+                let out = serde_json::to_string_pretty(&rep)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "⚡ L1 内生性能自调优完成 ({} μs): RSS {} KB → {} KB (释放 {:+} KB) | WAL {} KB → {} KB",
+                        rep.elapsed_us,
+                        rep.before_rss_kb,
+                        rep.after_rss_kb,
+                        rep.rss_freed_kb,
+                        rep.before_wal_bytes / 1024,
+                        rep.after_wal_bytes / 1024
+                    );
+                    for act in &rep.actions_executed {
+                        println!("  - {}", act);
+                    }
+                }
+            }
+            BodyCommands::Metrics { format, json } => {
+                let is_json = json || format.eq_ignore_ascii_case("json");
+                let out = if is_json {
+                    let val = agent_body::body::flagship_metrics_json_value(
+                        storage.provider().as_ref(),
+                        0.0,
+                    );
+                    serde_json::to_string_pretty(&val)?
+                } else {
+                    agent_body::body::render_flagship_prometheus_metrics(
+                        storage.provider().as_ref(),
+                        0.0,
+                    )
+                };
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if is_json {
+                    println!("{}", out);
+                } else {
+                    print!("{}", out);
+                }
+            }
+            BodyCommands::RuntimeMode { set, shadow_primary, mcp_profile, json } => {
+                let payload = if set.is_some() || shadow_primary.is_some() || mcp_profile.is_some() {
+                    let next_mode = match set.as_deref() {
+                        Some(m) => agent_body::config::RuntimeMode::parse_str(m)
+                            .ok_or_else(|| anyhow::anyhow!("未知 mode '{}'，支持: body_only | bypass | shadow_ab", m))?,
+                        None => agent_body::config::RuntimeMode::parse_str(&cfg.runtime.mode)
+                            .unwrap_or(agent_body::config::RuntimeMode::BodyOnly),
+                    };
+                    let next_prof = match mcp_profile.as_deref() {
+                        Some(p) => Some(
+                            agent_body::config::McpToolProfile::parse_str(p)
+                                .ok_or_else(|| anyhow::anyhow!("未知 mcp_profile '{}'，支持: core | dev | ops | full", p))?,
+                        ),
+                        None => None,
+                    };
+                    let (cfg_path, updated) = Config::update_runtime_mode(
+                        None,
+                        next_mode,
+                        shadow_primary.as_deref(),
+                        next_prof,
+                    )?;
+                    let mut v = agent_body::body::ShadowAbEngine::build_runtime_status(&updated);
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert("config_path".to_string(), serde_json::json!(cfg_path.to_string_lossy()));
+                    }
+                    v
+                } else {
+                    agent_body::body::ShadowAbEngine::build_runtime_status(cfg)
+                };
+                let out = serde_json::to_string_pretty(&payload)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "🎛️ Agent Body 运行模式: mode={} | shadow_primary={} | mcp_profile={} ({}/{} 工具, Schema {} B, 减税 {:.1}%)",
+                        payload["mode"].as_str().unwrap_or("body_only"),
+                        payload["shadow_primary"].as_str().unwrap_or("live"),
+                        payload["mcp_profile"].as_str().unwrap_or("full"),
+                        payload["mcp_tools_active_count"].as_u64().unwrap_or(43),
+                        payload["mcp_tools_full_count"].as_u64().unwrap_or(43),
+                        payload["schema_bytes_active"].as_u64().unwrap_or(0),
+                        payload["schema_reduction_pct"].as_f64().unwrap_or(0.0),
+                    );
+                }
+            }
+            BodyCommands::AbReport { window, limit, json } => {
+                let rep = agent_body::body::ShadowAbEngine::build_ab_report(
+                    &storage,
+                    cfg,
+                    &window,
+                    limit,
+                )?;
+                let out = serde_json::to_string_pretty(&rep)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "🧪 真实世界 Shadow A/B 对照报告 [window={}, mode={}]: {}",
+                        rep.window, rep.current_mode, rep.verdict
+                    );
+                    println!("  摘要: {}", rep.verdict_summary);
+                    println!(
+                        "  样本: 对照={} (胜={}, 平={}, 回退={}, 陈旧={}) | bypass={}",
+                        rep.shadow_comparisons,
+                        rep.body_wins,
+                        rep.ties,
+                        rep.body_regressions,
+                        rep.body_stale_incidents,
+                        rep.bypass_events
+                    );
+                    for r in &rep.recommendations {
+                        println!("  💡 {}", r);
+                    }
+                }
+            }
+            BodyCommands::AbCompare {
+                query,
+                limit,
+                scope,
+                no_hybrid,
+                no_fuzzy,
+                no_fuzzy_index,
+                graph_hops,
+                json,
+            } => {
+                let opts = agent_body::body::AbCompareOptions {
+                    scope_path: scope,
+                    hybrid: !no_hybrid,
+                    fuzzy: !no_fuzzy,
+                    use_fuzzy_index: if no_fuzzy_index {
+                        false
+                    } else {
+                        cfg.knowledge_graph.db_fuzzy_index
+                    },
+                    graph_hops: graph_hops.min(2),
+                    include_links: true,
+                    ..Default::default()
+                };
+                let rep = agent_body::body::ShadowAbEngine::compare_asset_search_detailed(
+                    &storage,
+                    cfg,
+                    &query,
+                    limit,
+                    &opts,
+                    "cli-ab",
+                )?;
+                let cmp = &rep.comparison;
+                let out = serde_json::to_string_pretty(&rep)?;
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &out,
+                    t0.elapsed().as_micros() as i64,
+                );
+                if json {
+                    println!("{}", out);
+                } else {
+                    println!(
+                        "⚖️ Shadow A/B 单次实测 (`{}` | baseline={} | superset={}): verdict={} | live={}μs/{}hits/{}tok vs body={}μs/{}hits/{}tok | recall={:.1}% | missed={} | extra={}",
+                        cmp.query,
+                        rep.baseline_engine,
+                        if rep.superset_satisfied { "PASS(100%)" } else { "MISS" },
+                        cmp.verdict,
+                        cmp.live_elapsed_us,
+                        cmp.live_hit_count,
+                        cmp.live_tokens,
+                        cmp.body_elapsed_us,
+                        cmp.body_hit_count,
+                        cmp.body_tokens,
+                        cmp.recall_vs_live_pct,
+                        rep.missed_by_body.len(),
+                        rep.extra_by_body.len()
+                    );
+                    println!("  结论: {}", cmp.reason);
+                    if !rep.missed_by_body.is_empty() {
+                        println!("  ❌ 原生命中但 Body 缺失:");
+                        for m in &rep.missed_by_body {
+                            println!("     - {} ({})", m.path, m.snippet);
+                        }
+                    }
+                    if !rep.extra_by_body.is_empty() {
+                        println!("  ➕ Body 独有扩展 ({}):", rep.extra_by_body.len());
+                        for ex in rep.extra_by_body.iter().take(10) {
+                            println!("     - {} [{} | {}]", ex.path, ex.match_tier, ex.matched_channels.join("+"));
+                        }
+                    }
+                }
+            }
+        }
+
+    Ok(())
+}

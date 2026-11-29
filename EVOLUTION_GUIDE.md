@@ -42,7 +42,7 @@ flowchart LR
 
 1. **只读 `Tier-0` 入口（仅 2 份文档）**：
    - 本文件 `EVOLUTION_GUIDE.md`（架构锚点 + 10 大场景变更触点矩阵 + 模块/测试坐标）；
-   - 当前最新活跃路线图 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)（`ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark；历史 Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
+   - 当前最新活跃路线图 [docs/src_doc/roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)（一等公民对齐 Skill + citizen-align 落地；历史 Phase 85 见 [docs/src_doc/roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)；Phase 84 `ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark 见 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)；Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
 2. **运行 O(1) 实时架构快照与一等公民变更路由（`<100ms`，禁止手工扫全仓）**：
    ```bash
    # 看全局计数与漂移校验
@@ -78,7 +78,7 @@ flowchart LR
 | | **C12** | 开发指南、安装手册与三视角指南 | `docs/src_doc/development.md` · `INSTALL.md` · `docs/arch/01~03` |
 | | **C13** | 10 卷官方使用手册与总索引 | `docs/README.md` · `docs/src_doc/product-manual.md` · `docs/manual/README.md` + `01~10` |
 | **Ring 4 · 对外阵地与智能体认知** | **C14** | 项目总门面与版本发版说明 | `README.md` · `docs/releases/README.md` · `docs/releases/vX.Y.Z.md` |
-| | **C15** | Agent 内置技能包 (`SKILL.md`) | `skills/agent-body-{developer,doc-writer,guide}/SKILL.md` |
+| | **C15** | Agent 内置技能包 (`SKILL.md`) | `skills/agent-body-{developer,doc-writer,guide,citizen-align}/SKILL.md` |
 | | **C16** | Decks-as-Code 演说、长文与 SVG | `scripts/{deck_engine,deck_visuals,build_*}.py` · `presentation/*.html` · `docs/markdown/{why-*,svg/architecture.svg}` |
 
 ### 高效率 × 高质量：O(1) 增量交叉对齐四步工作法

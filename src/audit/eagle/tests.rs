@@ -25,17 +25,17 @@ fn ev(kind: EagleKind, name: &str, ok: bool, out_bytes: u64, ref_hash: &str) -> 
 }
 
 #[test]
-fn parses_agy_and_incremental_cache_matches_full() {
-    let dir = tempfile::tempdir().unwrap();
+fn parses_agy_and_incremental_cache_matches_full() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
     let p = dir.path().join("transcript_full.jsonl");
     let cache_dir = dir.path().join("cache");
     std::env::set_var("AGENT_BODY_EAGLE_CACHE", &cache_dir);
 
     let line1 = r#"{"type":"PLANNER_RESPONSE","created_at":"2026-11-29T10:00:00Z","model":"gemini","input_tokens":1000,"cache_read_tokens":2000,"output_tokens":50,"tool_calls":[{"name":"read_file","args":{"Path":"/root/a/SKILL.md"}}]}"#;
     let line2 = r#"{"type":"GENERIC","created_at":"2026-11-29T10:00:01Z","content":"skill body content"}"#;
-    std::fs::write(&p, format!("{}\n{}\n", line1, line2)).unwrap();
+    std::fs::write(&p, format!("{}\n{}\n", line1, line2))?;
 
-    let (evs1, m1) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, true).unwrap();
+    let (evs1, m1) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, true)?;
     assert!(!m1.cache_hit);
     assert_eq!(evs1.len(), 2);
     assert_eq!(evs1[0].kind, EagleKind::LlmTurn);
@@ -46,34 +46,36 @@ fn parses_agy_and_incremental_cache_matches_full() {
     // Append another line + malformed line
     let line3 = r#"{"type":"CHECKPOINT","created_at":"2026-11-29T10:00:02Z"}"#;
     let line4 = "{not-json";
-    let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+    let mut f = std::fs::OpenOptions::new().append(true).open(&p)?;
     use std::io::Write;
-    writeln!(f, "{}", line3).unwrap();
-    writeln!(f, "{}", line4).unwrap();
+    writeln!(f, "{}", line3)?;
+    writeln!(f, "{}", line4)?;
 
-    let (evs_inc, m_inc) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, true).unwrap();
-    let (evs_full, m_full) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, false).unwrap();
+    let (evs_inc, m_inc) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, true)?;
+    let (evs_full, m_full) = parse_transcript_file(&p, Some("agy"), Some("agt-1"), None, false)?;
     assert_eq!(evs_inc, evs_full);
     assert_eq!(m_inc.unknown_count, m_full.unknown_count);
     assert_eq!(m_inc.unknown_count, 1);
 
     std::env::remove_var("AGENT_BODY_EAGLE_CACHE");
+    Ok(())
 }
 
 #[test]
-fn parses_claude_transcript_tools_and_errors() {
-    let dir = tempfile::tempdir().unwrap();
+fn parses_claude_transcript_tools_and_errors() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
     let p = dir.path().join("sess-1.jsonl");
     let l1 = r#"{"type":"assistant","timestamp":"2026-11-29T10:00:00Z","message":{"model":"claude","usage":{"input_tokens":500,"cache_read_input_tokens":1000,"output_tokens":30},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#;
     let l2 = r#"{"type":"user","timestamp":"2026-11-29T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Command failed"}]}}"#;
-    std::fs::write(&p, format!("{}\n{}\n", l1, l2)).unwrap();
+    std::fs::write(&p, format!("{}\n{}\n", l1, l2))?;
 
-    let (evs, _) = parse_transcript_file(&p, Some("claude"), None, None, false).unwrap();
+    let (evs, _) = parse_transcript_file(&p, Some("claude"), None, None, false)?;
     assert_eq!(evs.len(), 2);
     assert_eq!(evs[0].agent_id, LEGACY_AGENT_ID);
     assert_eq!(evs[1].kind, EagleKind::Tool);
     assert_eq!(evs[1].name, "Bash");
     assert!(!evs[1].ok);
+    Ok(())
 }
 
 #[test]
