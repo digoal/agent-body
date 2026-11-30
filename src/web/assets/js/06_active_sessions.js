@@ -8,6 +8,8 @@
     statusFilter: "all",
     connected: false,
     expandedLogs: new Set(),
+    stmtWindowSecs: 3600,
+    stmtSortBy: "p95",
   };
 
   function esc(str) {
@@ -190,12 +192,14 @@
             <span>Hook <strong>${row.hook_calls || 0}</strong></span>
             <span class="${(row.error_count || 0) > 0 ? "c-red" : ""}">异常 <strong>${row.error_count || 0}</strong></span>
             <span>~Tokens <strong>${row.est_tokens || 0}</strong></span>
+            <span>P95 <strong class="mono">${Number(row.p95_elapsed_ms || 0).toFixed(1)}ms</strong></span>
             <span class="mono" style="margin-left:auto;">${fmtTime(row.last_event_at)}</span>
           </div>
 
           <div class="session-current mono">
             <span class="muted">当前:</span> ${esc(row.current_action || "-")}
             ${row.current_tool ? ` → <strong>${esc(row.current_tool)}</strong>` : ""}
+            ${row.slowest_tool ? ` <span class="muted">| 最慢:</span> <span title="单次最大耗时">${esc(row.slowest_tool)} (${Number(row.slowest_tool_ms || 0).toFixed(1)}ms)</span>` : ""}
           </div>
 
           <div class="session-stream-log">
@@ -289,10 +293,140 @@
     };
   }
 
+  // ─── Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 ────────
+
+  function buildSparklineSvg(buckets) {
+    const vals = (buckets || []).map((b) => Number(b.p95_ms || 0));
+    if (vals.length === 0) return "";
+    const w = 150;
+    const h = 34;
+    const pad = 3;
+    const maxV = Math.max(...vals, 1);
+    const pts = vals.map((v, i) => {
+      const x = vals.length === 1 ? w / 2 : pad + (i * (w - pad * 2)) / (vals.length - 1);
+      const y = h - pad - (v / maxV) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const lastPt = pts[pts.length - 1].split(",");
+    return `<svg class="p95-sparkline" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-label="P95 trend">
+      <polyline fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(" ")}" />
+      <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="2.5" fill="currentColor" />
+    </svg>`;
+  }
+
+  function trendBadge(dir, deltaPct) {
+    const pctStr = `${deltaPct > 0 ? "+" : ""}${Number(deltaPct || 0).toFixed(1)}%`;
+    switch (dir) {
+      case "degrading":
+        return `<span class="trend-badge trend-degrading" title="后半段 P95 上升">📈 恶化 ${pctStr}</span>`;
+      case "improving":
+        return `<span class="trend-badge trend-improving" title="后半段 P95 下降">📉 改善 ${pctStr}</span>`;
+      case "stable":
+        return `<span class="trend-badge trend-stable" title="波动在 ±15% 内">➖ 平稳 ${pctStr}</span>`;
+      default:
+        return `<span class="trend-badge trend-insuff">样本不足</span>`;
+    }
+  }
+
+  function renderStatementsTools(rows) {
+    const box = document.getElementById("statements-tools-box");
+    if (!box) return;
+    if (!rows || rows.length === 0) {
+      box.innerHTML = `<div class="empty">当前窗口内暂无工具调用记录</div>`;
+      return;
+    }
+    const trs = rows
+      .map((r) => {
+        const errCls = (r.error_count || 0) > 0 ? "c-red" : "";
+        return `<tr>
+          <td class="mono"><strong>${esc(r.tool_name)}</strong><div class="muted" style="font-size:10px;">${esc(r.category)} · ${esc((r.agents_used || []).join(", "))}</div></td>
+          <td class="mono num">${r.calls}</td>
+          <td class="mono num ${errCls}">${r.error_count} <span class="muted">(${Number(r.error_rate_pct || 0).toFixed(0)}%)</span></td>
+          <td class="mono num">${Number(r.mean_time_ms || 0).toFixed(1)}</td>
+          <td class="mono num"><strong>${Number(r.p95_time_ms || 0).toFixed(1)}</strong></td>
+          <td class="mono num">${Number(r.max_time_ms || 0).toFixed(1)}</td>
+          <td class="mono num">${Number(r.stddev_time_ms || 0).toFixed(1)}</td>
+          <td class="mono num">${Number(r.total_time_ms || 0).toFixed(1)}</td>
+        </tr>`;
+      })
+      .join("");
+
+    box.innerHTML = `<table class="statements-table">
+      <thead>
+        <tr>
+          <th>工具 / 类别</th>
+          <th class="num">Calls</th>
+          <th class="num">Errors</th>
+          <th class="num">Mean(ms)</th>
+          <th class="num">P95(ms)</th>
+          <th class="num">Max(ms)</th>
+          <th class="num">Stddev</th>
+          <th class="num">Total(ms)</th>
+        </tr>
+      </thead>
+      <tbody>${trs}</tbody>
+    </table>`;
+  }
+
+  function renderAgentTrends(trends) {
+    const box = document.getElementById("statements-agents-box");
+    if (!box) return;
+    if (!trends || trends.length === 0) {
+      box.innerHTML = `<div class="empty">当前窗口内暂无跨 Agent 采样</div>`;
+      return;
+    }
+    box.innerHTML = trends
+      .map((a) => {
+        const spark = buildSparklineSvg(a.buckets);
+        return `<div class="agent-trend-card">
+          <div class="agent-trend-head">
+            <div>
+              <strong>${esc(a.agent_id)}</strong>
+              <span class="badge mono">${esc(a.client || "-")}</span>
+            </div>
+            ${trendBadge(a.trend_direction, a.delta_pct)}
+          </div>
+          <div class="agent-trend-body">
+            <div class="agent-trend-stats mono">
+              <span>Calls: <strong>${a.total_calls}</strong></span>
+              <span>Err: <strong class="${a.error_count > 0 ? "c-red" : ""}">${a.error_count}</strong></span>
+              <span>P50: <strong>${Number(a.p50_time_ms || 0).toFixed(1)}ms</strong></span>
+              <span>P95: <strong>${Number(a.p95_time_ms || 0).toFixed(1)}ms</strong></span>
+              <span>Max: <strong>${Number(a.max_time_ms || 0).toFixed(1)}ms</strong></span>
+            </div>
+            <div class="agent-trend-spark ${a.trend_direction === "degrading" ? "c-red" : a.trend_direction === "improving" ? "c-green" : ""}">
+              ${spark}
+            </div>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function loadStatementsReport() {
+    try {
+      const url = `/api/v1/sessions/statements?window_secs=${sessionsState.stmtWindowSecs}&top_n=10&buckets=8&sort_by=${encodeURIComponent(sessionsState.stmtSortBy)}`;
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      const rep = await resp.json();
+      const badge = document.getElementById("statements-summary-badge");
+      if (badge) {
+        badge.textContent = `${rep.total_events || 0} 事件 · ${(rep.agent_p95_trends || []).length} Agent`;
+      }
+      renderStatementsTools(rep.top_slow_tools || []);
+      renderAgentTrends(rep.agent_p95_trends || []);
+    } catch (e) {
+      console.warn("[Statements] fetch failed:", e);
+    }
+  }
+
   function bindSessionControls() {
     const ttlSel = document.getElementById("sessions-ttl-select");
     const statusSel = document.getElementById("sessions-status-filter");
     const refreshBtn = document.getElementById("btn-sessions-refresh");
+    const stmtWinSel = document.getElementById("statements-window-select");
+    const stmtSortSel = document.getElementById("statements-sort-select");
+    const stmtRefreshBtn = document.getElementById("btn-statements-refresh");
 
     if (ttlSel && !ttlSel.dataset.bound) {
       ttlSel.dataset.bound = "1";
@@ -313,12 +447,34 @@
       refreshBtn.addEventListener("click", () => {
         fetchSnapshotFallback();
         connectSessionsSSE();
+        loadStatementsReport();
+      });
+    }
+    if (stmtWinSel && !stmtWinSel.dataset.bound) {
+      stmtWinSel.dataset.bound = "1";
+      stmtWinSel.addEventListener("change", () => {
+        sessionsState.stmtWindowSecs = Number(stmtWinSel.value || 3600);
+        loadStatementsReport();
+      });
+    }
+    if (stmtSortSel && !stmtSortSel.dataset.bound) {
+      stmtSortSel.dataset.bound = "1";
+      stmtSortSel.addEventListener("change", () => {
+        sessionsState.stmtSortBy = stmtSortSel.value || "p95";
+        loadStatementsReport();
+      });
+    }
+    if (stmtRefreshBtn && !stmtRefreshBtn.dataset.bound) {
+      stmtRefreshBtn.dataset.bound = "1";
+      stmtRefreshBtn.addEventListener("click", () => {
+        loadStatementsReport();
       });
     }
   }
 
   window.loadActiveSessionsView = function () {
     bindSessionControls();
+    loadStatementsReport();
     if (!sessionsState.es || sessionsState.es.readyState === 2) {
       connectSessionsSSE();
     } else {

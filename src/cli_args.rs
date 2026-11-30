@@ -408,6 +408,20 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
         json: bool,
     },
+    /// Phase 88: 慢工具 Top-N 与跨 Agent P95 趋势统计（灵感来自 pg_stat_statements）
+    #[command(about = "慢工具 Top-N 与跨 Agent P95 趋势统计 (pg_stat_statements 风格, Phase 88)")]
+    Statements {
+        #[arg(long, default_value_t = 3600, help = "统计时间窗口（秒，默认 3600）")]
+        window_secs: u64,
+        #[arg(long, default_value_t = 10, help = "慢工具返回 Top-N 条数")]
+        top_n: usize,
+        #[arg(long, default_value_t = 8, help = "趋势时间分桶数量")]
+        buckets: usize,
+        #[arg(long, default_value = "p95", help = "排序字段: p95 | total | calls | errors")]
+        sort_by: String,
+        #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

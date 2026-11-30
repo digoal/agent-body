@@ -622,6 +622,32 @@ impl McpToolRegistry {
                             "ttl_secs": ttl_secs,
                         }))?)
                     }
+                    "statements" => {
+                        let window_secs = args
+                            .get("window_secs")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(3600);
+                        let top_n = args
+                            .get("top_n")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(10) as usize;
+                        let buckets = args
+                            .get("buckets")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(8) as usize;
+                        let sort_by = args
+                            .get("sort_by")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("p95");
+                        let report = crate::web::sessions::build_statements_report(
+                            self.storage.provider().as_ref(),
+                            window_secs,
+                            top_n,
+                            buckets,
+                            sort_by,
+                        );
+                        Ok(serde_json::to_string_pretty(&report)?)
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

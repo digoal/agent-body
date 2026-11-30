@@ -578,7 +578,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         _        => "❓",
                     };
                     println!(
-                        "{} [{}] agent={} session={} client={} events={} mcp={} hook={} errors={} elapsed={}s wm={}",
+                        "{} [{}] agent={} session={} client={} events={} mcp={} hook={} errors={} elapsed={}s p95={:.1}ms wm={}",
                         status_icon,
                         r.last_event_at,
                         r.agent_id,
@@ -589,14 +589,76 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         r.hook_calls,
                         r.error_count,
                         r.elapsed_secs,
+                        r.p95_elapsed_ms,
                         r.watermark.as_str(),
                     );
+                    if let Some(ref tool) = r.slowest_tool {
+                        println!("   ↳ slowest: {} ({:.1}ms)", tool, r.slowest_tool_ms);
+                    }
                     if let Some(ref parent) = r.parent_session_id {
                         println!("   ↳ subagent of {}", parent);
                     }
                 }
                 if rows.is_empty() {
                     println!("  (no active sessions in last {}s)", ttl_secs);
+                }
+            }
+        }
+        BodyCommands::Statements {
+            window_secs,
+            top_n,
+            buckets,
+            sort_by,
+            json,
+        } => {
+            let report = agent_body::web::sessions::build_statements_report(
+                storage.provider().as_ref(),
+                window_secs,
+                top_n,
+                buckets,
+                &sort_by,
+            );
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "╔═ Session Statements (window={}s, events={}, sort={}) ═╗",
+                    report.window_secs, report.total_events, report.sort_by
+                );
+                println!("-- Top-{} Slow Tools (pg_stat_statements) --", report.top_slow_tools.len());
+                for (i, t) in report.top_slow_tools.iter().enumerate() {
+                    println!(
+                        "  #{:<2} {:<26} [{}] calls={} err={}({:.0}%) mean={:.1}ms p95={:.1}ms max={:.1}ms stddev={:.1}ms total={:.1}ms",
+                        i + 1,
+                        t.tool_name,
+                        t.category,
+                        t.calls,
+                        t.error_count,
+                        t.error_rate_pct,
+                        t.mean_time_ms,
+                        t.p95_time_ms,
+                        t.max_time_ms,
+                        t.stddev_time_ms,
+                        t.total_time_ms,
+                    );
+                }
+                if report.top_slow_tools.is_empty() {
+                    println!("  (no tool calls in last {}s)", report.window_secs);
+                }
+                println!("-- Cross-Agent P95 Trends ({} agents) --", report.agent_p95_trends.len());
+                for a in &report.agent_p95_trends {
+                    println!(
+                        "  {:<18} client={:<10} calls={} err={} p50={:.1}ms p95={:.1}ms max={:.1}ms trend={} ({:+.1}%)",
+                        a.agent_id,
+                        a.client,
+                        a.total_calls,
+                        a.error_count,
+                        a.p50_time_ms,
+                        a.p95_time_ms,
+                        a.max_time_ms,
+                        a.trend_direction,
+                        a.delta_pct,
+                    );
                 }
             }
         }

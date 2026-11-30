@@ -414,7 +414,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "perf_snapshot", "perf_awr", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "perf_snapshot", "perf_awr", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "statements"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -460,6 +460,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "vs_baseline": { "type": "boolean", "default": true, "description": "对比黄金基线" },
                         "target_kind": { "type": "string", "enum": ["auto", "snapshot", "report"], "default": "auto", "description": "perf_delete 对象类型" },
                         "target_id": { "type": "string", "description": "perf_delete 对象 ID" },
+                        "ttl_secs": { "type": "integer", "default": 60, "description": "sessions 活跃窗口秒数" },
+                        "window_secs": { "type": "integer", "default": 3600, "description": "statements 统计窗口秒数" },
+                        "top_n": { "type": "integer", "default": 10, "description": "statements 慢工具 Top-N" },
+                        "buckets": { "type": "integer", "default": 8, "description": "statements 趋势时间桶数" },
+                        "sort_by": { "type": "string", "enum": ["p95", "total", "calls", "errors"], "default": "p95", "description": "statements 排序字段" },
                         "limit": { "type": "integer", "default": 20 }
                     }
                 }

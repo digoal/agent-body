@@ -933,6 +933,52 @@
             <div id="sessions-grid" class="sessions-grid">
               <div class="card empty">切换到此视图后自动建立 SSE 实时连接...</div>
             </div>
+
+            <!-- Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 -->
+            <div class="card statements-section mt-12">
+              <div class="statements-head">
+                <div>
+                  <strong style="font-size:13px;">📊 慢工具 Top-N (pg_stat_statements) &amp; 跨 Agent P95 趋势</strong>
+                  <span id="statements-summary-badge" class="badge mono ml-6">0 事件</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <label class="depth-ctrl">
+                    <span>统计窗口</span>
+                    <select id="statements-window-select" class="input input-xs">
+                      <option value="300">5m</option>
+                      <option value="900">15m</option>
+                      <option value="3600" selected>1h</option>
+                      <option value="86400">24h</option>
+                    </select>
+                  </label>
+                  <label class="depth-ctrl">
+                    <span>排序</span>
+                    <select id="statements-sort-select" class="input input-xs">
+                      <option value="p95" selected>P95 耗时</option>
+                      <option value="total">总耗时</option>
+                      <option value="calls">调用次数</option>
+                      <option value="errors">错误数</option>
+                    </select>
+                  </label>
+                  <button id="btn-statements-refresh" class="btn btn-ghost btn-xs">刷新统计</button>
+                </div>
+              </div>
+
+              <div class="panel-grid-2 mt-8">
+                <div>
+                  <div class="sub-label mb-6">🐢 慢工具 Top-10</div>
+                  <div id="statements-tools-box" class="table-wrap">
+                    <div class="empty">加载中...</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="sub-label mb-6">📈 跨 Agent P95 延迟趋势</div>
+                  <div id="statements-agents-box" class="agent-trend-grid">
+                    <div class="empty">加载中...</div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>

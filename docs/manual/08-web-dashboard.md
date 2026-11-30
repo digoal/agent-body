@@ -126,3 +126,68 @@ Web 驾驶舱左侧导航「**活跃会话实时视图**」灵感来自 PostgreS
   - CLI：`agent-body body sessions [--ttl-secs 60] [--limit 50] [--json]`
   - MCP：`body_state(action="sessions", ttl_secs=60, limit=50)`（不新增 MCP 工具数，保持 43 个）
 
+
+## Phase 88：慢工具 Top-N 与跨 Agent P95 趋势（pg_stat_statements 风格）
+
+在 Phase 87 活跃会话视图的基础上，Phase 88 引入了 **pg_stat_statements 风格**的工具级性能分析面板，对标 PostgreSQL 的慢查询统计，让 Agent 执行路径的性能瓶颈一眼可见。
+
+### 新增 HTTP 端点
+
+```
+GET /api/v1/sessions/statements
+  ?window_secs=3600   # 统计窗口（秒），默认 3600
+  &top_n=10           # 返回最慢 Top-N 工具，默认 10
+  &buckets=8          # 趋势时间桶数，默认 8
+  &sort_by=p95        # 排序字段：p95 | total | calls | errors
+```
+
+返回 JSON 结构 `SessionStatementsReport`：
+
+| 字段 | 说明 |
+|---|---|
+| `generated_at` | 报告生成时间（ISO 8601） |
+| `window_secs` | 统计窗口 |
+| `top_tools` | `ToolStatRow[]` — 慢工具 Top-N |
+| `agent_trends` | `AgentP95Trend[]` — 跨 Agent P95 时序趋势 |
+
+**ToolStatRow 字段**：`tool_key`（`category:tool_name`）、`calls`、`errors`、`p50_ms`、`p95_ms`、`p99_ms`、`total_ms`、`stddev_ms`、`last_seen`
+
+**AgentP95Trend 字段**：`agent_id`、`buckets`（时间分桶 P95 数组）、`trend_direction`（`improving` / `degrading` / `stable` / `insufficient_data`）
+
+### ActiveSessionRow 新增字段
+
+| 字段 | 说明 |
+|---|---|
+| `p95_elapsed_ms` | 该会话窗口内工具调用耗时 P95（毫秒） |
+| `slowest_tool` | 最慢工具名称 |
+| `slowest_tool_ms` | 最慢工具单次耗时（毫秒） |
+
+### Web UI
+
+活跃会话视图底部新增两个卡片区：
+
+1. **慢工具 Top-N 表格**（`#statements-tools-table`）：展示 `tool_key`、调用次数、错误数、P50/P95/P99 延迟、总耗时；支持窗口时长和排序字段切换。
+2. **跨 Agent P95 趋势卡片**（`#agent-trend-grid`）：每个 Agent 一张卡片，含 SVG Sparkline + 趋势徽章（`improving 📉` / `degrading 📈` / `stable ➡️` / `—`）。
+
+### CLI
+
+```bash
+# 表格模式（默认）
+agent-body body statements --window-secs 3600 --top-n 10 --sort-by p95
+
+# JSON 输出（供脚本消费）
+agent-body body statements --window-secs 7200 --top-n 5 --buckets 12 --json
+```
+
+### MCP
+
+`body_state` 工具新增 `action="statements"` 分支，支持参数：
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `window_secs` | integer | 3600 | 统计窗口（秒） |
+| `top_n` | integer | 10 | 慢工具 Top-N 数量 |
+| `buckets` | integer | 8 | 趋势时间桶数 |
+| `sort_by` | string | `"p95"` | 排序字段 |
+
+> [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、MCP 工具数仍为 43。

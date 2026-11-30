@@ -1438,3 +1438,113 @@ body.presenter-mode .demo-origin-banner { display: none !important; }
 .session-log-line .ev-dur { color: var(--muted); margin-left: auto; flex-shrink: 0; }
 .session-log-empty { font-size: 11px; color: var(--muted); }
 
+/* ─── Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 ──────── */
+.statements-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.statements-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sub-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.statements-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.statements-table th,
+.statements-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.statements-table th {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.statements-table th.num,
+.statements-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.agent-trend-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-trend-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--hover-bg, rgba(127, 127, 127, 0.04));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-trend-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-trend-body {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.agent-trend-stats {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.agent-trend-stats strong { color: var(--text); }
+.agent-trend-spark {
+  color: var(--accent, #2563eb);
+  flex-shrink: 0;
+}
+.trend-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.trend-badge.trend-degrading {
+  color: var(--red);
+  background: var(--red-soft);
+  border-color: var(--red-border, var(--red));
+}
+.trend-badge.trend-improving {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: var(--green-border, var(--green));
+}
+.trend-badge.trend-stable {
+  color: var(--muted);
+}
+.trend-badge.trend-insuff {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+

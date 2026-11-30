@@ -324,3 +324,8 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
       - 实时串流：`GET /api/v1/sessions/stream`（SSE `text/event-stream`，500ms 增量 diff 推 `snapshot/delta/gone`）；快照端点 `GET /api/v1/sessions/active`；`parent_session_id` 通过 `before_after_delta` JSON 携带，不改 `audit_events` 表结构。
       - 一等公民：`body_state(action="sessions")` MCP（零新增工具）、`agent-body body sessions active [--json] [--watch]` CLI、Web UI Sessions Tab（原生 JS + SSE，无新依赖）、手册更新、`evolution_manifest.py` 注册。
       - 未来预留（Phase 88+）：会话统计聚合（`pg_stat_statements` 风格）、慢工具 Top-N、跨 Agent 对比面板（perfinsight 风格）、水位告警通知。
+    - **`Phase 88` pg_stat_statements 风格慢工具 Top-N & 跨 Agent P95 趋势 `✅ 核心已落地`**（详见 [roadmap-phase88.md](docs/src_doc/roadmap-phase88.md)）：
+      - `ActiveSessionRow` 新增 `p95_elapsed_ms`、`slowest_tool`、`slowest_tool_ms` 三字段；新增 `build_statements_report()` 聚合函数，返回 `SessionStatementsReport`（含 `ToolStatRow` Top-N 与 `AgentP95Trend` 时序趋势）。
+      - HTTP 端点 `GET /api/v1/sessions/statements?window_secs=3600&top_n=10&buckets=8&sort_by=p95`；Web UI 在活跃会话视图底部增加慢工具表格 + P95 Sparkline 趋势卡片（原生 JS + SVG，零新依赖）。
+      - CLI：`agent-body body statements [--window-secs] [--top-n] [--buckets] [--sort-by] [--json]`；MCP：`body_state(action="statements")` 对外暴露（工具总数维持 43，SQLite 表维持 28，零新增 Cargo 依赖）。
+      - 修复 `src/lib.rs` 加入 `#![recursion_limit = "256"]` 解决大型 `serde_json::json!` 宏编译限制；全量 386 tests passed ✅，`evolution_manifest.py --check` 0 drift ✅。

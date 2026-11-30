@@ -726,6 +726,8 @@ impl WebServer {
             (Method::Post, "/api/v1/mesh/transfer") => crate::mesh::handle_mesh_transfer_http(req, storage, auth_token),
             // Phase 87: Active Session Live View
             (Method::Get, "/api/v1/sessions/active") => handle_sessions_active(req, storage),
+            // Phase 88: pg_stat_statements 风格慢工具 Top-N & 跨 Agent P95 趋势
+            (Method::Get, "/api/v1/sessions/statements") => handle_sessions_statements(req, storage),
             _ => HttpResponse::not_found(&format!("Endpoint not found: {} {}", req.method.as_str(), req.path)),
         }
     }
@@ -959,4 +961,37 @@ fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) -> H
         "ttl_secs": ttl_secs,
     });
     HttpResponse::json(StatusCode::OK, &body)
+}
+
+/// Phase 88: GET /api/v1/sessions/statements — 慢工具 Top-N 与跨 Agent P95 趋势（只读）
+fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
+    let window_secs = req
+        .query_params
+        .get("window_secs")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(3600);
+    let top_n = req
+        .query_params
+        .get("top_n")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(10);
+    let buckets = req
+        .query_params
+        .get("buckets")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(8);
+    let sort_by = req
+        .query_params
+        .get("sort_by")
+        .map(|s| s.as_str())
+        .unwrap_or("p95");
+
+    let report = crate::web::sessions::build_statements_report(
+        storage,
+        window_secs,
+        top_n,
+        buckets,
+        sort_by,
+    );
+    HttpResponse::json(StatusCode::OK, &report)
 }
