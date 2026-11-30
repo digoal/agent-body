@@ -422,6 +422,16 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
         json: bool,
     },
+    /// Phase 89: 会话维度 Top-N 排行 + 实时洞察诊断（perfinsight 风格）
+    #[command(about = "会话维度 Top-N 排行 + 实时洞察 + 健康分 (perfinsight 风格, Phase 89)")]
+    Dashboard {
+        #[arg(long, default_value_t = 60, help = "统计时间窗口（秒，默认 60）")]
+        ttl_secs: u64,
+        #[arg(long, default_value_t = 5, help = "每个维度榜单返回条数")]
+        top_n: usize,
+        #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -561,9 +571,74 @@ pub(crate) enum EagleCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "Agent 效能画像与浪费点归因（token 账 / 任务 loop / 上下文质量 / 本体依赖，Phase 90）")]
+    Efficiency {
+        #[arg(long, help = "归属 Agent ID（缺省全量统计）")]
+        agent_id: Option<String>,
+        #[arg(long, default_value = "7d", help = "统计窗口 24h|7d|30d|all")]
+        window: String,
+        #[arg(long, default_value_t = 10, help = "动作指纹 / 浪费点返回条数")]
+        top_n: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "会话级效能处方：查看浪费画像生成的行动指令，并可回灌给 Agent（Phase 91）")]
+    Remedy {
+        #[arg(long, help = "会话 ID（conversationId）")]
+        conv_id: String,
+        #[arg(long, default_value_t = false, help = "写入处方缓存（下一轮 PreInvocation 注入）并沉淀为记忆")]
+        apply: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "处方疗效度量：处方回灌后浪费形态是否真的下降（Phase 92）")]
+    Effect {
+        #[arg(long, help = "仅看指定会话（conversationId）")]
+        conv_id: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "处方归因分析：DiD 净贡献，区分「处方作用」与「会话自身漂移」（Phase 94）")]
+    Attribution {
+        #[arg(long, help = "仅看指定会话（conversationId）")]
+        conv_id: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "本体净贡献趋势：把 DiD 归因按 UTC 日/按 Agent 聚合成时间序列（Phase 95）")]
+    Contribution {
+        #[arg(long, help = "归属 Agent ID（缺省全量统计）")]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = 7, help = "统计窗口天数（1~90）")]
+        days: u32,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "本体净值账：本体自身开销 vs 本体收益，同口径对比（Phase 96）")]
+    Roi {
+        #[arg(long, default_value_t = 7, help = "统计窗口天数（1~90）")]
+        days: u32,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "随机化对照组：真随机 A/B 的因果效应 + 观察性 DiD 偏差校准（Phase 97）")]
+    Experiment {
+        #[arg(long, default_value_t = 7, help = "统计窗口天数（1~90）")]
+        days: u32,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "Agent 级画像基线与劣化告警：当前画像 vs 历史快照中位数基线（Phase 93）")]
+    Baseline {
+        #[arg(long, help = "归属 Agent ID（缺省全量统计）")]
+        agent_id: Option<String>,
+        #[arg(long, default_value_t = false, help = "先采集一条画像快照再出报告（默认只读）")]
+        capture: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     #[command(about = "导出标准化 EagleEvent JSON（供外部评测/可观测产品消费）")]
-    Export {
-        #[arg(long)]
+    Export {        #[arg(long)]
         output: String,
         #[arg(long)]
         path: Option<String>,

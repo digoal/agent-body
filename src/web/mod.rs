@@ -6,6 +6,8 @@ pub mod parity_api;
 pub mod assets;
 pub mod server;
 pub mod sessions;
+pub mod session_api;
+pub mod session_insights;
 
 pub use server::{WebServer, WebConfig};
 

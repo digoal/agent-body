@@ -26,7 +26,7 @@ use crate::storage::{
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
-    /// 最近 5s 内有事件且上次事件非终态
+    /// 最近 5s 内有事件（心跳活跃），且不处于错误态
     Active,
     /// 最近 5s 内无事件（但在 TTL 窗口内）
     Idle,
@@ -113,6 +113,12 @@ pub struct ActiveSessionRow {
     /// Phase 88: 本会话最慢工具/动作单次最大耗时（毫秒）
     #[serde(default)]
     pub slowest_tool_ms: f64,
+    /// Phase 89: 距最近一次事件的静默时长（秒）——用于「停滞会话」排行
+    #[serde(default)]
+    pub idle_secs: u64,
+    /// Phase 89: 会话内相邻事件平均间隔（秒）——用于「吞吐偏低」洞察
+    #[serde(default)]
+    pub avg_gap_secs: f64,
 }
 
 /// 供前端 Stream Log 展示的简化事件条目
@@ -223,39 +229,41 @@ pub struct SessionStatementsReport {
 
 // ─────────────────────────── 核心聚合函数 ────────────────────────────
 
-/// 从 `audit_events` 聚合活跃会话列表
+/// Phase 89: 拉取时间窗口内的审计事件
 ///
-/// - `storage`：StorageProvider trait 对象（兼容 route_request 的 `&dyn StorageProvider`）
-/// - `ttl_secs`：活跃窗口秒数（默认 60）
-/// - `limit`：返回会话上限（默认 50）
-pub fn build_active_sessions(
+/// SSE 推送与仪表盘共用同一次查询，避免为排行/洞察额外增加 SQL 负载。
+pub fn fetch_window_events(
     storage: &dyn StorageProvider,
-    ttl_secs: u64,
-    limit: usize,
-) -> Vec<ActiveSessionRow> {
-    let window = format!("{}s", ttl_secs);
+    window_secs: u64,
+) -> Vec<AuditEventRecord> {
     let filter = AuditQueryFilter {
-        window: Some(window),
+        window: Some(format!("{}s", window_secs)),
         limit: 10_000, // 大批量拉取，后续按 session_id 分组
         ..Default::default()
     };
+    storage.query_audit_events(&filter).unwrap_or_default()
+}
 
-    let events = match storage.query_audit_events(&filter) {
-        Ok(v) => v,
-        Err(_) => return vec![],
-    };
-
-    // 按 session_id 分组
-    let mut buckets: HashMap<String, Vec<AuditEventRecord>> = HashMap::new();
+/// Phase 89: 从已拉取的事件聚合活跃会话行
+///
+/// - `events`：窗口内的审计事件（借用，不克隆）
+/// - `ttl_secs`：活跃窗口秒数
+/// - `limit`：返回会话上限
+/// - `now_secs`：当前 Unix 秒（显式传入，便于测试与复用同一时间基准）
+pub fn aggregate_session_rows(
+    events: &[AuditEventRecord],
+    ttl_secs: u64,
+    limit: usize,
+    now_secs: u64,
+) -> Vec<ActiveSessionRow> {
+    // 按 session_id 分组（借用事件，避免逐条克隆 JSON 负载）
+    let mut buckets: HashMap<String, Vec<&AuditEventRecord>> = HashMap::new();
     for ev in events {
         buckets
             .entry(ev.session_id.clone())
             .or_default()
             .push(ev);
     }
-
-    // 获取当前时间用于时差计算
-    let now_secs = unix_now_secs();
 
     let mut rows: Vec<ActiveSessionRow> = buckets
         .into_values()
@@ -266,8 +274,8 @@ pub fn build_active_sessions(
             // 按 created_at 排序（ASC）
             evs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
 
-            let first = &evs[0];
-            let last = &evs[evs.len() - 1];
+            let first = evs[0];
+            let last = evs[evs.len() - 1];
 
             let session_id = first.session_id.clone();
 
@@ -278,15 +286,14 @@ pub fn build_active_sessions(
             let parent_session_id = evs
                 .iter()
                 .rev()
-                .find_map(|e| extract_str_field(e, "parent_session_id"));
+                .find_map(|e| extract_str_field(*e, "parent_session_id"));
 
             // client：从最新一条带 agent_client/client 的事件取，回退 source_channel
             let client = evs
                 .iter()
                 .rev()
                 .find_map(|e| {
-                    extract_str_field(e, "agent_client")
-                        .or_else(|| extract_str_field(e, "client"))
+                    extract_str_field(*e, "agent_client").or_else(|| extract_str_field(*e, "client"))
                 })
                 .unwrap_or_else(|| first.source_channel.clone());
 
@@ -302,11 +309,8 @@ pub fn build_active_sessions(
 
             // 统计
             let event_count = evs.len() as u64;
-            let mcp_calls = evs
-                .iter()
-                .filter(|e| e.category == "mcp_call")
-                .count() as u64;
-            let hook_calls = evs.iter().filter(|e| e.category == "hook").count() as u64;
+            let mcp_calls = evs.iter().filter(|e| is_body_tool_call(e)).count() as u64;
+            let hook_calls = evs.iter().filter(|e| is_hook_event(e)).count() as u64;
             let error_count = evs
                 .iter()
                 .filter(|e| e.outcome == "failed" || e.outcome == "blocked")
@@ -331,7 +335,9 @@ pub fn build_active_sessions(
                 && secs_since_last < 10
             {
                 SessionStatus::Error
-            } else if secs_since_last < 5 && last.outcome != "success" {
+            } else if secs_since_last < 5 {
+                // Phase 89 修正：5s 内有心跳即视为活跃。此前要求「上次事件非 success」，
+                // 导致正在成功推进的会话被误判为 idle，绿色活跃态几乎不会出现。
                 SessionStatus::Active
             } else {
                 SessionStatus::Idle
@@ -339,8 +345,9 @@ pub fn build_active_sessions(
 
             // 当前 action / tool
             let current_action = last.action.clone();
-            let current_tool = if last.category == "mcp_call" {
-                Some(last.target_id.clone())
+            let current_tool = if is_body_tool_call(last) {
+                let (_, tool_name) = resolve_tool_identity(last);
+                Some(tool_name)
             } else {
                 None
             };
@@ -370,10 +377,19 @@ pub fn build_active_sessions(
                 .iter()
                 .max_by_key(|e| e.elapsed_us.max(0))
                 .map(|e| {
-                    let (_, name) = resolve_tool_identity(e);
+                    let (_, name) = resolve_tool_identity(*e);
                     (Some(name), round2(e.elapsed_us.max(0) as f64 / 1000.0))
                 })
                 .unwrap_or((None, 0.0));
+
+            // Phase 89: 静默时长与平均事件间隔
+            let idle_secs = secs_since_last;
+            let avg_gap_secs = if evs.len() >= 2 {
+                let span = parse_unix_secs(&last_event_at).saturating_sub(parse_unix_secs(&started_at));
+                span as f64 / (evs.len() - 1) as f64
+            } else {
+                0.0
+            };
 
             Some(ActiveSessionRow {
                 agent_id,
@@ -397,6 +413,8 @@ pub fn build_active_sessions(
                 p95_elapsed_ms,
                 slowest_tool,
                 slowest_tool_ms,
+                idle_secs,
+                avg_gap_secs,
             })
         })
         .collect();
@@ -405,6 +423,20 @@ pub fn build_active_sessions(
     rows.sort_by(|a, b| b.last_event_at.cmp(&a.last_event_at));
     rows.truncate(limit);
     rows
+}
+
+/// 从 `audit_events` 聚合活跃会话列表
+///
+/// - `storage`：StorageProvider trait 对象（兼容 route_request 的 `&dyn StorageProvider`）
+/// - `ttl_secs`：活跃窗口秒数（默认 60）
+/// - `limit`：返回会话上限（默认 50）
+pub fn build_active_sessions(
+    storage: &dyn StorageProvider,
+    ttl_secs: u64,
+    limit: usize,
+) -> Vec<ActiveSessionRow> {
+    let events = fetch_window_events(storage, ttl_secs);
+    aggregate_session_rows(&events, ttl_secs, limit, unix_now_secs())
 }
 
 /// Phase 88: 聚合 `pg_stat_statements` 风格的慢工具 Top-N 与跨 Agent P95 趋势统计
@@ -669,7 +701,7 @@ pub fn build_statements_report(
 // ─────────────────────────── 工具函数 ────────────────────────────────
 
 /// Phase 88: 统一解析事件的 `(category, tool_name)` 标识
-fn resolve_tool_identity(ev: &AuditEventRecord) -> (String, String) {
+pub(crate) fn resolve_tool_identity(ev: &AuditEventRecord) -> (String, String) {
     let category = if ev.category.is_empty() {
         "unknown".to_string()
     } else {
@@ -687,8 +719,24 @@ fn resolve_tool_identity(ev: &AuditEventRecord) -> (String, String) {
     (category, tool_name)
 }
 
+/// Phase 90 口径归一：本体工具调用判定
+///
+/// MCP Server 侧写入的 category 是 `tool_call`（见 `src/api/mcp_tools/mod.rs`），
+/// 历史/其它通道可能使用 `mcp_call`；两者都计入「本体调用」。
+pub(crate) fn is_body_tool_call(ev: &AuditEventRecord) -> bool {
+    ev.category == "tool_call" || ev.category == "mcp_call"
+}
+
+/// Phase 90 口径归一：Hook 事件判定
+///
+/// 实际写入的 category 为 `hook_pre_guard` / `hook_post_exec` / `hook_pre_token_guard` /
+/// `hook_post_recovery`，旧通道可能使用 `hook`。
+pub(crate) fn is_hook_event(ev: &AuditEventRecord) -> bool {
+    ev.category == "hook" || ev.category.starts_with("hook_")
+}
+
 /// Phase 88: 基于已排序（ASC）微秒样本计算百分位数（毫秒，保留 2 位小数）
-fn percentile_ms(sorted_us: &[i64], pct: f64) -> f64 {
+pub(crate) fn percentile_ms(sorted_us: &[i64], pct: f64) -> f64 {
     if sorted_us.is_empty() {
         return 0.0;
     }
@@ -716,7 +764,7 @@ fn stddev_ms(values_us: &[i64], mean_us: f64) -> f64 {
     round2(variance_us.sqrt() / 1000.0)
 }
 
-fn round2(v: f64) -> f64 {
+pub(crate) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
@@ -751,7 +799,7 @@ fn compute_trend_direction(non_empty_p95: &[f64]) -> (String, f64) {
 }
 
 /// 从 audit_event 提取 agent_id
-fn extract_agent_id(ev: &AuditEventRecord) -> String {
+pub(crate) fn extract_agent_id(ev: &AuditEventRecord) -> String {
     // Phase 85: actor_id 写的就是 agent_id
     if !ev.actor_id.is_empty() && ev.actor_id != "unknown" {
         return ev.actor_id.clone();
@@ -761,7 +809,7 @@ fn extract_agent_id(ev: &AuditEventRecord) -> String {
 }
 
 /// 从 before_after_delta JSON 提取字符串字段
-fn extract_str_field(ev: &AuditEventRecord, key: &str) -> Option<String> {
+pub(crate) fn extract_str_field(ev: &AuditEventRecord, key: &str) -> Option<String> {
     ev.before_after_delta
         .get(key)
         .and_then(|v| v.as_str())
@@ -777,7 +825,7 @@ fn extract_u64_field(ev: &AuditEventRecord, key: &str) -> u64 {
 }
 
 /// 获取当前 Unix 秒数（无依赖）
-fn unix_now_secs() -> u64 {
+pub(crate) fn unix_now_secs() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -788,7 +836,7 @@ fn unix_now_secs() -> u64 {
 /// 解析 ISO 8601 格式字符串为 Unix 秒（尽力而为，失败返回 0）
 ///
 /// 支持格式：`2024-01-02T03:04:05Z` / `2024-01-02T03:04:05.123Z` / `2024-01-02 03:04:05`
-fn parse_unix_secs(ts: &str) -> u64 {
+pub(crate) fn parse_unix_secs(ts: &str) -> u64 {
     // 简化解析：截取前 19 字符 "YYYY-MM-DDTHH:MM:SS"
     let s = ts.replace('T', " ");
     let s = s.trim_end_matches('Z');
@@ -986,6 +1034,48 @@ mod tests {
         // 刚插入 1s 内，应为 Error
         assert_eq!(row.error_count, 1);
         assert_eq!(row.status, SessionStatus::Error);
+    }
+
+    #[test]
+    fn test_active_session_with_recent_success_is_active() {
+        let storage = make_storage();
+        insert_audit(
+            &storage,
+            "sess-live",
+            "agent-live",
+            "mcp_call",
+            "body_state",
+            "success",
+            serde_json::json!({}),
+        );
+
+        let rows = build_active_sessions(storage.provider().as_ref(), 60, 50);
+        let row = rows.iter().find(|r| r.session_id == "sess-live").unwrap();
+        // Phase 89 修正：5s 内有成功事件即视为活跃（此前被误判为 idle）
+        assert_eq!(row.status, SessionStatus::Active);
+        assert_eq!(row.idle_secs, 0);
+    }
+
+    #[test]
+    fn test_active_session_without_recent_event_is_idle() {
+        let storage = make_storage();
+        insert_audit_timed(
+            &storage,
+            "sess-cold",
+            "agent-cold",
+            "mcp_call",
+            "body_state",
+            "body_state",
+            "success",
+            1_000,
+            30,
+            serde_json::json!({}),
+        );
+
+        let rows = build_active_sessions(storage.provider().as_ref(), 60, 50);
+        let row = rows.iter().find(|r| r.session_id == "sess-cold").unwrap();
+        assert_eq!(row.status, SessionStatus::Idle);
+        assert!(row.idle_secs >= 29, "静默时长应约 30s，实际 {}", row.idle_secs);
     }
 
     #[test]

@@ -1,0 +1,260 @@
+//! Phase 91: 处方注入通道（Prescription Injection Channel）
+//!
+//! Agent 客户端在两轮之间需要「上一轮的体检结论」。本模块是这条通道的**唯一写入/读取方**：
+//!
+//! ```text
+//! 写入方：Eagle 效能画像（会话级浪费归因）、ReadLedger 大纲导览、Watermark 档位切换、
+//!         AOPCC 自愈处方
+//! 读取方：PreInvocation（agy）、PreToolUse/PostToolUse（claude / cursor / codex / hermes）
+//! 载体：  ~/.agent-body/tmp/agy_rx_<conversationId>.txt
+//! ```
+//!
+//! 关键性质：**一轮一消费**——读取即删除，因此处方永远只影响「紧接着的下一轮」，
+//! 不会在上下文里长期堆积（本体自己不能成为新的上下文浪费源）。
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// 处方缓存的最大字节预算（与水位导览、自愈处方共享）
+pub const MAX_RX_CACHE_BYTES: usize = 2600;
+
+/// 按会话 ID 计算处方缓存路径
+pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
+    let safe_id: String = conv_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let final_id = if safe_id.is_empty() {
+        "default".to_string()
+    } else {
+        safe_id
+    };
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home)
+        .join(".agent-body")
+        .join("tmp")
+        .join(format!("agy_rx_{}.txt", final_id))
+}
+
+/// 写入会话处方缓存（下一轮注入）
+///
+/// 返回是否真正写入（内容重复或预算不足时返回 false）。
+pub fn push_rx_hint(conv_id: &str, hint: &str) -> bool {
+    let trimmed = hint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let path = rx_cache_path_for_conv(conv_id);
+    if let Some(parent) = path.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            eprintln!("[Prescription][WARN] 创建处方缓存目录失败 ({:?}): {}", parent, e);
+            return false;
+        }
+    }
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let existing_trimmed = existing.trim();
+    if existing_trimmed.contains(trimmed) {
+        return false;
+    }
+    let combined = if existing_trimmed.is_empty() {
+        truncate_utf8_bytes(trimmed, MAX_RX_CACHE_BYTES)
+    } else {
+        let remaining = MAX_RX_CACHE_BYTES.saturating_sub(existing_trimmed.len() + 2);
+        if remaining < 120 {
+            return false;
+        }
+        let clipped = truncate_utf8_bytes(trimmed, remaining);
+        format!("{}\n\n{}", existing_trimmed, clipped)
+    };
+    if let Err(e) = fs::write(&path, combined) {
+        eprintln!("[Prescription][WARN] 写入处方缓存失败 ({:?}): {}", path, e);
+        return false;
+    }
+    true
+}
+
+/// 取出并删除会话处方缓存（读取即消费）
+pub fn pop_rx_cache(payload: &Value) -> Option<String> {
+    let conv_id = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    // Phase 97: 随机化对照组的延迟投递——**必须先于读取信箱**。
+    // 信箱为空时下方会早退返回 None，若把投递放在早退之后，延迟处方将永远投不出去。
+    crate::hooks::ab_experiment::flush_due(conv_id, chrono::Utc::now().timestamp());
+    let path = rx_cache_path_for_conv(conv_id);
+    if !path.exists() {
+        return None;
+    }
+    let hint = fs::read_to_string(&path).unwrap_or_default();
+    if let Err(e) = fs::remove_file(&path) {
+        eprintln!("[Prescription][WARN] 清理处方缓存失败 ({:?}): {}", path, e);
+    }
+    let trimmed = hint.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        // Phase 96: 真正进入 Agent 上下文的体积——本体自身开销的**实测**口径
+        record_injection(conv_id, trimmed);
+        Some(trimmed.to_string())
+    }
+}
+
+/// 注入账本最大行数（超出后压缩，只保留最近 N 条）
+const INJECTION_LEDGER_MAX_LINES: usize = 50_000;
+
+/// 单条注入记录（Phase 96：本体自身上下文开销的实测口径）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InjectionRecord {
+    /// 会话 ID
+    pub conv_id: String,
+    /// 注入时刻（ISO 8601）
+    pub injected_at: String,
+    /// 注入时刻（Unix 秒）
+    pub injected_ts: i64,
+    /// 注入文本字节数
+    pub bytes: u64,
+    /// 注入文本 token 估算
+    pub est_tokens: u64,
+}
+
+/// 注入账本路径：`~/.agent-body/eagle_injections.jsonl`
+///
+/// 可用 `AGENT_BODY_EAGLE_INJECTIONS` 覆盖（测试与多实例隔离）。
+pub fn injections_path() -> PathBuf {
+    if let Ok(p) = std::env::var("AGENT_BODY_EAGLE_INJECTIONS") {
+        let t = p.trim();
+        if !t.is_empty() {
+            return PathBuf::from(t);
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home)
+        .join(".agent-body")
+        .join("eagle_injections.jsonl")
+}
+
+/// 是否运行在测试二进制中（`cargo test` 的可执行文件位于 `target/*/deps/` 下）
+fn is_test_binary() -> bool {
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().contains("/deps/"))
+        .unwrap_or(false)
+}
+
+/// 追加一条注入记录（失败只告警，**绝不阻断注入主链路**）
+pub fn record_injection(conv_id: &str, hint: &str) {
+    // 测试二进制默认**不写生产账本**——否则一次 `cargo test` 就会污染用户的真实数据；
+    // 显式设置 `AGENT_BODY_EAGLE_INJECTIONS` 时以显式路径为准（测试可自行断言账本内容）。
+    if std::env::var_os("AGENT_BODY_EAGLE_INJECTIONS").is_none() && is_test_binary() {
+        return;
+    }
+    let now = chrono::Utc::now();
+    let rec = InjectionRecord {
+        conv_id: conv_id.to_string(),
+        injected_at: now.to_rfc3339(),
+        injected_ts: now.timestamp(),
+        bytes: hint.len() as u64,
+        est_tokens: crate::benchmark::provenance::estimate_tokens(hint).max(0) as u64,
+    };
+    let Ok(line) = serde_json::to_string(&rec) else {
+        eprintln!("[Prescription][WARN] 序列化注入记录失败");
+        return;
+    };
+    let path = injections_path();
+    if let Some(parent) = path.parent() {
+        if let Err(e) = fs::create_dir_all(parent) {
+            eprintln!("[Prescription][WARN] 创建注入账本目录失败 ({:?}): {}", parent, e);
+            return;
+        }
+    }
+    let appended = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        writeln!(f, "{}", line)?;
+        Ok(())
+    })();
+    if let Err(e) = appended {
+        eprintln!("[Prescription][WARN] 追加注入账本失败 ({:?}): {}", path, e);
+        return;
+    }
+    if count_injection_lines(&path) > INJECTION_LEDGER_MAX_LINES {
+        compact_injections(&path);
+    }
+}
+
+/// 读取注入账本
+pub fn load_injections() -> Vec<InjectionRecord> {
+    load_injections_at(&injections_path())
+}
+
+/// 读取指定路径的注入账本
+pub fn load_injections_at(path: &std::path::Path) -> Vec<InjectionRecord> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            if t.is_empty() {
+                None
+            } else {
+                serde_json::from_str::<InjectionRecord>(t).ok()
+            }
+        })
+        .collect()
+}
+
+/// 统计注入账本行数
+fn count_injection_lines(path: &std::path::Path) -> usize {
+    fs::read_to_string(path)
+        .map(|raw| raw.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+/// 压缩注入账本：只保留最近 `INJECTION_LEDGER_MAX_LINES` 条
+fn compact_injections(path: &std::path::Path) {
+    let records = load_injections_at(path);
+    let start = records.len().saturating_sub(INJECTION_LEDGER_MAX_LINES);
+    let mut buf = String::new();
+    for rec in records.iter().skip(start) {
+        if let Ok(line) = serde_json::to_string(rec) {
+            buf.push_str(&line);
+            buf.push('\n');
+        }
+    }
+    if let Err(e) = fs::write(path, buf) {
+        eprintln!("[Prescription][WARN] 压缩注入账本失败 ({:?}): {}", path, e);
+    }
+}
+
+/// 按字节截断字符串（保证 UTF-8 字符边界）
+pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &s[..end];
+    if let Some(pos) = slice.rfind('\n') {
+        if pos > 0 {
+            return slice[..pos].to_string();
+        }
+    }
+    slice.to_string()
+}

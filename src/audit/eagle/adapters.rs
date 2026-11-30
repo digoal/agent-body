@@ -744,9 +744,22 @@ fn audit_record_to_eagle(r: &AuditEventRecord, agent_filter: Option<&str>) -> Op
         name,
         ok,
         elapsed_us: r.elapsed_us.max(0) as u64,
-        in_bytes: 0,
-        out_bytes: 0,
-        est_tokens: 0,
+        in_bytes: r
+            .before_after_delta
+            .get("in_bytes")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        // Phase 90 补链：从审计 delta 读取真实输出字节与 token 估算
+        out_bytes: r
+            .before_after_delta
+            .get("out_bytes")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        est_tokens: r
+            .before_after_delta
+            .get("est_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
         hits,
         ref_hash: qhash,
         context_tokens: None,
@@ -759,7 +772,11 @@ fn classify_audit_action(action: &str) -> (EagleKind, String) {
     if action.starts_with("memory_recall:") {
         return (EagleKind::MemoryRecall, "body_memory_search".to_string());
     }
-    if action.starts_with("hook_pre_guard:") || action.starts_with("hook_post_exec:") {
+    if action.starts_with("hook_pre_guard:")
+        || action.starts_with("hook_post_exec:")
+        || action.starts_with("hook_pre_token_guard:")
+        || action.starts_with("hook_post_recovery:")
+    {
         let name = action.split(':').nth(1).unwrap_or(action).to_string();
         return (EagleKind::Hook, name);
     }

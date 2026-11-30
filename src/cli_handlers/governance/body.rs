@@ -662,6 +662,79 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 }
             }
         }
+        BodyCommands::Dashboard {
+            ttl_secs,
+            top_n,
+            json,
+        } => {
+            let report = agent_body::web::session_insights::build_session_dashboard(
+                storage.provider().as_ref(),
+                ttl_secs,
+                50,
+                top_n,
+            );
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "╔═ Session Dashboard (window={}s, sessions={}, events={}, errors={}) ═╗",
+                    report.window_secs,
+                    report.total_sessions,
+                    report.total_events,
+                    report.total_errors
+                );
+                println!(
+                    "-- Health Score: {}/100 --",
+                    report.health.score
+                );
+                for d in &report.health.deductions {
+                    println!("  · {}", d);
+                }
+                if report.health.deductions.is_empty() {
+                    println!("  · 无扣分项");
+                }
+                for board in &report.rankings {
+                    println!("-- {} --", board.label);
+                    for e in &board.entries {
+                        // 毫秒保留 1 位小数，计数类指标取整
+                        let metric = if board.metric_unit == "ms" {
+                            format!("{:.1}", e.metric_value)
+                        } else {
+                            format!("{}", e.metric_value.round() as i64)
+                        };
+                        println!(
+                            "  #{:<2} {:<14} agent={:<18} client={:<10} {}={}{} events={} err={} p95={:.1}ms idle={}s wm={}",
+                            e.rank,
+                            &e.session_id[..e.session_id.len().min(12)],
+                            e.agent_id,
+                            e.client,
+                            e.metric_label,
+                            metric,
+                            board.metric_unit,
+                            e.event_count,
+                            e.error_count,
+                            e.p95_elapsed_ms,
+                            e.idle_secs,
+                            e.watermark,
+                        );
+                    }
+                    if board.entries.is_empty() {
+                        println!("  (无数据)");
+                    }
+                }
+                println!("-- Insights ({} 条) --", report.insights.len());
+                for ins in &report.insights {
+                    let icon = match ins.severity.as_str() {
+                        "critical" => "🔴",
+                        "warn" => "🟠",
+                        _ => "🔵",
+                    };
+                    println!("  {} [{}] {}", icon, ins.rule_id, ins.title);
+                    println!("      证据: {}", ins.evidence);
+                    println!("      处方: {}", ins.prescription);
+                }
+            }
+        }
     }
 
     Ok(())

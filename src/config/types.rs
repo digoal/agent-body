@@ -400,6 +400,26 @@ pub struct RuntimeConfig {
     /// Phase 83: 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（默认 75%）
     #[serde(default = "default_token_guard_watermark_emergency_pct")]
     pub token_guard_watermark_emergency_pct: u8,
+
+    /// Phase 91: 是否启用 Eagle 效能处方回灌（把会话浪费画像转成 Agent 下一轮可执行指令）
+    #[serde(default = "default_true_flag")]
+    pub token_guard_eagle_remedy_enabled: bool,
+
+    /// Phase 97: 是否启用 Eagle 随机化对照组实验（默认关闭；开启即代表知情同意）
+    #[serde(default = "default_false_flag")]
+    pub token_guard_eagle_ab_enabled: bool,
+
+    /// Phase 97: 随机分入延迟臂的会话比例（%）；分数由 sha256(salt|conv_id) 决定，改阈值不重排历史分组
+    #[serde(default = "default_token_guard_eagle_ab_control_pct")]
+    pub token_guard_eagle_ab_control_pct: u8,
+
+    /// Phase 97: 延迟臂的处方延迟投递时长（秒）；程序强制下限为「结局窗 + 60s」
+    #[serde(default = "default_token_guard_eagle_ab_defer_seconds")]
+    pub token_guard_eagle_ab_defer_seconds: u64,
+
+    /// Phase 97: 随机化盐（换盐即换一轮实验，不同盐的记录不混池）
+    #[serde(default = "default_token_guard_eagle_ab_salt")]
+    pub token_guard_eagle_ab_salt: String,
 }
 
 /// 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (`[knowledge_graph]`, Phase 61 / ISSUE #44)

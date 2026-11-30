@@ -1,6 +1,8 @@
 mod audit;
 mod bench_feedback;
 mod body;
+mod eagle;
+mod eagle_experiment;
 
 use anyhow::Result;
 use agent_body::config::Config;

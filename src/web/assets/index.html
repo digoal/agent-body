@@ -727,13 +727,15 @@
             <!-- Eagle 鹰眼 / 审计链验签 / Agent Trace — 低成本高收益对齐 -->
             <div class="card mt-12">
               <div class="item-top">
-                <strong>🦅 Eagle 鹰眼 — Session / Agent / Diagnose</strong>
+                <strong>🦅 Eagle 鹰眼 — Session / Agent / Diagnose / 效能画像</strong>
                 <div class="toolbar-left">
                   <button class="btn btn-ghost btn-xs" onclick="loadEagle('session')">📋 Session</button>
                   <button class="btn btn-ghost btn-xs" onclick="loadEagle('agent')">🤖 Agent</button>
                   <button class="btn btn-primary btn-xs" onclick="loadEagle('diagnose')">🔍 Diagnose</button>
+                  <button class="btn btn-primary btn-xs" onclick="loadEagleEfficiency()">🧮 效能画像</button>
                   <input id="eagle-window" class="input" type="text" value="30d" style="width:70px;" placeholder="窗口" />
                   <input id="eagle-latest" class="input" type="number" value="5" min="1" max="50" style="width:60px;" />
+                  <input id="eagle-days" class="input" type="number" value="7" min="1" max="90" style="width:60px;" title="净贡献趋势 / 净值账 / 随机化对照组的统计窗口天数（Phase 95~97）" />
                 </div>
               </div>
               <div id="eagle-box" class="mt-8"><div class="empty">点击按钮查看鹰眼诊断结果</div></div>
@@ -930,6 +932,46 @@
             </div>
           </div>
           <div class="panel-scroll">
+            <!-- Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分 -->
+            <div class="card dashboard-section mt-12">
+              <div class="statements-head">
+                <div>
+                  <strong style="font-size:13px;">🏆 会话排行 Top-N &amp; 💡 实时洞察</strong>
+                  <span id="dashboard-summary-badge" class="badge mono ml-6">—</span>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <label class="depth-ctrl">
+                    <span>榜单条数</span>
+                    <select id="dashboard-topn-select" class="input input-xs">
+                      <option value="3">3</option>
+                      <option value="5" selected>5</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                  <button id="btn-dashboard-refresh" class="btn btn-ghost btn-xs">刷新排行</button>
+                </div>
+              </div>
+
+              <div id="dashboard-kpi-row" class="summary-kpi-row mt-8"></div>
+
+              <div class="panel-grid-2 mt-8">
+                <div>
+                  <div class="sub-label mb-6">🏆 会话排行（切换维度）</div>
+                  <div id="dashboard-rank-tabs" class="rank-tabs"></div>
+                  <div id="dashboard-rank-box" class="table-wrap mt-8"></div>
+                </div>
+                <div>
+                  <div class="sub-label mb-6">💡 实时洞察</div>
+                  <div id="dashboard-insights-box" class="insight-list"></div>
+                </div>
+              </div>
+
+              <details class="raw-json-details mt-8">
+                <summary>查看会话仪表盘完整 JSON</summary>
+                <div id="dashboard-raw-box"></div>
+              </details>
+            </div>
+
             <div id="sessions-grid" class="sessions-grid">
               <div class="card empty">切换到此视图后自动建立 SSE 实时连接...</div>
             </div>

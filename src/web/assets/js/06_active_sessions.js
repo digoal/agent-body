@@ -10,6 +10,9 @@
     expandedLogs: new Set(),
     stmtWindowSecs: 3600,
     stmtSortBy: "p95",
+    dash: null,
+    dashDim: "slowest",
+    dashTopN: 5,
   };
 
   function esc(str) {
@@ -275,12 +278,15 @@
             sessionsState.map.set(row.session_id, row);
           }
           renderSessions();
+          if (msg.dashboard) applyDashboard(msg.dashboard);
         } else if (msg.type === "delta" && msg.session) {
           sessionsState.map.set(msg.session.session_id, msg.session);
           renderSessions();
         } else if (msg.type === "gone" && msg.session_id) {
           sessionsState.map.delete(msg.session_id);
           renderSessions();
+        } else if (msg.type === "dashboard" && msg.dashboard) {
+          applyDashboard(msg.dashboard);
         }
       } catch (e) {
         console.warn("[Sessions] SSE parse error:", e);
@@ -420,6 +426,211 @@
     }
   }
 
+  // ─── Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分 ────────────────
+
+  function healthTone(score) {
+    if (score >= 80) return "c-green";
+    if (score >= 60) return "c-orange";
+    return "c-red";
+  }
+
+  function fmtMetric(value, unit) {
+    const v = Number(value || 0);
+    if (unit === "ms") return `${v.toFixed(1)}ms`;
+    if (unit === "秒") return `${Math.round(v)}s`;
+    return `${Math.round(v)}`;
+  }
+
+  function renderDashboardKpis(dash) {
+    const box = document.getElementById("dashboard-kpi-row");
+    if (!box) return;
+    const score = dash.health ? Number(dash.health.score || 0) : 0;
+    const deductions = (dash.health && dash.health.deductions) || [];
+    const healthTitle = [dash.health ? dash.health.formula : ""]
+      .concat(deductions.map((d) => `· ${d}`))
+      .filter(Boolean)
+      .join("\n");
+    const items = [
+      { label: "会话总数", value: dash.total_sessions || 0, cls: "", title: "" },
+      { label: "活跃", value: dash.active_sessions || 0, cls: "c-green", title: "" },
+      {
+        label: "错误会话",
+        value: dash.error_sessions || 0,
+        cls: (dash.error_sessions || 0) > 0 ? "c-red" : "",
+        title: "",
+      },
+      {
+        label: "停滞会话",
+        value: dash.stalled_sessions || 0,
+        cls: (dash.stalled_sessions || 0) > 0 ? "c-orange" : "",
+        title: "",
+      },
+      { label: "健康分", value: `${score}/100`, cls: healthTone(score), title: healthTitle },
+      {
+        label: "洞察",
+        value: (dash.insights || []).length,
+        cls: (dash.insights || []).length > 0 ? "c-orange" : "",
+        title: "",
+      },
+    ];
+    box.innerHTML = items
+      .map(
+        (it) => `<div class="summary-kpi" title="${esc(it.title)}">
+          <span class="sk-label">${esc(it.label)}</span>
+          <span class="sk-val ${it.cls}">${esc(String(it.value))}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  function renderDashboardRankTabs(dash) {
+    const box = document.getElementById("dashboard-rank-tabs");
+    if (!box) return;
+    const boards = dash.rankings || [];
+    box.innerHTML = boards
+      .map(
+        (b) =>
+          `<button type="button" class="rank-tab ${b.dim === sessionsState.dashDim ? "active" : ""}" data-dim="${esc(
+            b.dim
+          )}">${esc(b.label)}</button>`
+      )
+      .join("");
+    box.querySelectorAll(".rank-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sessionsState.dashDim = btn.dataset.dim || "slowest";
+        renderDashboard();
+      });
+    });
+  }
+
+  function renderDashboardRank(dash) {
+    const box = document.getElementById("dashboard-rank-box");
+    if (!box) return;
+    const boards = dash.rankings || [];
+    const board = boards.find((b) => b.dim === sessionsState.dashDim) || boards[0];
+    if (!board) {
+      box.innerHTML = `<div class="empty">暂无排行数据</div>`;
+      return;
+    }
+    if (!board.entries || board.entries.length === 0) {
+      box.innerHTML = `<div class="empty">当前窗口内暂无会话数据</div>`;
+      return;
+    }
+    const trs = board.entries
+      .map(
+        (e) => `<tr>
+          <td class="mono num">${e.rank}</td>
+          <td class="mono">${esc(String(e.session_id).slice(0, 12))}<div class="muted" style="font-size:10px;">${esc(
+            e.agent_id
+          )}</div></td>
+          <td>${esc(e.client || "-")}</td>
+          <td class="mono num"><strong>${esc(fmtMetric(e.metric_value, board.metric_unit))}</strong><div class="muted" style="font-size:10px;">${esc(
+            e.metric_label
+          )}</div></td>
+          <td class="mono num">${e.event_count || 0}</td>
+          <td class="mono num ${(e.error_count || 0) > 0 ? "c-red" : ""}">${e.error_count || 0}</td>
+          <td class="mono num">${Number(e.p95_elapsed_ms || 0).toFixed(1)}</td>
+          <td class="mono num">${e.idle_secs || 0}s</td>
+          <td>${esc(e.watermark || "-")}</td>
+        </tr>`
+      )
+      .join("");
+    box.innerHTML = `<table class="statements-table">
+      <thead>
+        <tr>
+          <th class="num">#</th>
+          <th>会话 / Agent</th>
+          <th>客户端</th>
+          <th class="num">${esc(board.metric_label)}</th>
+          <th class="num">事件</th>
+          <th class="num">失败</th>
+          <th class="num">P95(ms)</th>
+          <th class="num">静默</th>
+          <th>水位</th>
+        </tr>
+      </thead>
+      <tbody>${trs}</tbody>
+    </table>`;
+  }
+
+  function renderDashboardInsights(dash) {
+    const box = document.getElementById("dashboard-insights-box");
+    if (!box) return;
+    const list = dash.insights || [];
+    if (list.length === 0) {
+      box.innerHTML = `<div class="empty">当前窗口无异常洞察</div>`;
+      return;
+    }
+    box.innerHTML = list
+      .map((i) => {
+        const sev = i.severity || "info";
+        const badge = sev === "critical" ? "badge-err" : sev === "warn" ? "badge-warn" : "badge-ok";
+        const refs = (i.refs || [])
+          .slice(0, 4)
+          .map((r) => `<span class="badge mono">${esc(String(r).slice(0, 12))}</span>`)
+          .join(" ");
+        return `<div class="insight-item sev-${esc(sev)}">
+          <div class="insight-head">
+            <span class="badge ${badge}">${esc(i.rule_id)}</span>
+            <strong class="insight-title">${esc(i.title)}</strong>
+            <span class="muted">${esc(i.scope || "")}</span>
+          </div>
+          <div class="insight-evidence"><span class="muted">证据</span> ${esc(i.evidence)}</div>
+          <div class="insight-prescription"><span class="muted">处方</span> ${esc(i.prescription)}</div>
+          ${refs ? `<div class="insight-refs">${refs}</div>` : ""}
+        </div>`;
+      })
+      .join("");
+  }
+
+  function renderDashboard() {
+    const dash = sessionsState.dash;
+    if (!dash) return;
+    const badge = document.getElementById("dashboard-summary-badge");
+    if (badge) {
+      badge.textContent = `${dash.total_sessions || 0} 会话 · ${(dash.rankings || []).length} 榜 · ${
+        (dash.insights || []).length
+      } 洞察`;
+    }
+    renderDashboardKpis(dash);
+    renderDashboardRankTabs(dash);
+    renderDashboardRank(dash);
+    renderDashboardInsights(dash);
+    const raw = document.getElementById("dashboard-raw-box");
+    if (raw) {
+      raw.innerHTML = `<pre class="md-pre">${esc(JSON.stringify(dash, null, 2))}</pre>`;
+    }
+  }
+
+  function applyDashboard(dash) {
+    if (!dash) return;
+    sessionsState.dash = dash;
+    renderDashboard();
+  }
+
+  async function fetchDashboard() {
+    try {
+      const url = `/api/v1/sessions/dashboard?ttl_secs=${sessionsState.ttlSecs}&limit=50&top_n=${sessionsState.dashTopN}`;
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      applyDashboard(await resp.json());
+    } catch (e) {
+      console.warn("[Dashboard] fetch failed:", e);
+    }
+  }
+
+  // SSE 不可用时的降级轮询（视图守卫 + 连接守卫，避免空转）
+  let dashboardFallbackTimer = null;
+  function ensureDashboardFallback() {
+    if (dashboardFallbackTimer) return;
+    dashboardFallbackTimer = setInterval(() => {
+      if (sessionsState.connected) return;
+      const active = document.querySelector(".view.active");
+      if (!active || active.id !== "view-sessions") return;
+      fetchDashboard();
+    }, 5000);
+  }
+
   function bindSessionControls() {
     const ttlSel = document.getElementById("sessions-ttl-select");
     const statusSel = document.getElementById("sessions-status-filter");
@@ -427,12 +638,15 @@
     const stmtWinSel = document.getElementById("statements-window-select");
     const stmtSortSel = document.getElementById("statements-sort-select");
     const stmtRefreshBtn = document.getElementById("btn-statements-refresh");
+    const dashTopSel = document.getElementById("dashboard-topn-select");
+    const dashRefreshBtn = document.getElementById("btn-dashboard-refresh");
 
     if (ttlSel && !ttlSel.dataset.bound) {
       ttlSel.dataset.bound = "1";
       ttlSel.addEventListener("change", () => {
         sessionsState.ttlSecs = Number(ttlSel.value || 60);
         connectSessionsSSE();
+        fetchDashboard();
       });
     }
     if (statusSel && !statusSel.dataset.bound) {
@@ -448,6 +662,7 @@
         fetchSnapshotFallback();
         connectSessionsSSE();
         loadStatementsReport();
+        fetchDashboard();
       });
     }
     if (stmtWinSel && !stmtWinSel.dataset.bound) {
@@ -470,11 +685,26 @@
         loadStatementsReport();
       });
     }
+    if (dashTopSel && !dashTopSel.dataset.bound) {
+      dashTopSel.dataset.bound = "1";
+      dashTopSel.addEventListener("change", () => {
+        sessionsState.dashTopN = Number(dashTopSel.value || 5);
+        fetchDashboard();
+      });
+    }
+    if (dashRefreshBtn && !dashRefreshBtn.dataset.bound) {
+      dashRefreshBtn.dataset.bound = "1";
+      dashRefreshBtn.addEventListener("click", () => {
+        fetchDashboard();
+      });
+    }
   }
 
   window.loadActiveSessionsView = function () {
     bindSessionControls();
     loadStatementsReport();
+    fetchDashboard();
+    ensureDashboardFallback();
     if (!sessionsState.es || sessionsState.es.readyState === 2) {
       connectSessionsSSE();
     } else {

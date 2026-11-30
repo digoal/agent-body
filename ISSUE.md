@@ -329,3 +329,92 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
       - HTTP 端点 `GET /api/v1/sessions/statements?window_secs=3600&top_n=10&buckets=8&sort_by=p95`；Web UI 在活跃会话视图底部增加慢工具表格 + P95 Sparkline 趋势卡片（原生 JS + SVG，零新依赖）。
       - CLI：`agent-body body statements [--window-secs] [--top-n] [--buckets] [--sort-by] [--json]`；MCP：`body_state(action="statements")` 对外暴露（工具总数维持 43，SQLite 表维持 28，零新增 Cargo 依赖）。
       - 修复 `src/lib.rs` 加入 `#![recursion_limit = "256"]` 解决大型 `serde_json::json!` 宏编译限制；全量 386 tests passed ✅，`evolution_manifest.py --check` 0 drift ✅。
+    - **`Phase 89` 会话维度 Top-N 排行 + 实时洞察诊断（perfinsight 风格） `✅ 核心已落地`**（详见 [roadmap-phase89.md](docs/src_doc/roadmap-phase89.md)）：
+      - 补齐 Phase 87/88 遗留缺口——活跃会话实时视图此前只是"平铺卡片列表"，无排名、无结论；Phase 89 顶部新增 **5 维会话排行**（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ **S0~S8 确定性洞察**（证据 + 处置处方）+ **可复算健康分**（公式 + 扣分明细）。
+      - 新增 `src/web/session_insights.rs`（排行/洞察/健康分纯函数 + 11 个单元测试）与 `src/web/session_api.rs`（从 `server.rs` 迁出 sessions 端点，`server.rs` 997 → 808 行，规避 1000 行 God File 红线）；`ActiveSessionRow` 新增 `idle_secs`、`avg_gap_secs`。
+      - HTTP：`GET /api/v1/sessions/dashboard?ttl_secs=60&limit=50&top_n=5`；SSE `snapshot` 消息附带 dashboard 且每 ~5s 推 `{"type":"dashboard"}`，**复用同一批审计事件、零新增 SQL**。
+      - 一等公民：CLI `agent-body body dashboard [--ttl-secs] [--top-n] [--json]`、MCP `body_state(action="dashboard")`（工具总数维持 43，SQLite 表维持 28，零新增 Cargo 依赖）、Web UI Sessions Tab 顶部排行/洞察面板。
+      - 顺带修复存量漂移：`docs/README.md` 活跃路线图指向补齐（`evolution_manifest.py --check` 0 drift ✅）；前端补齐此前"用了却无样式"的 `.c-red` / `.badge-danger` / `.muted` / `.mb-6` / `.ml-6`。
+      - 连带修正两处真实缺陷：① **Phase 87 状态判定倒置**——原逻辑要求"上次事件非 success"才算活跃，导致正在成功推进的会话被误判为 `idle`、绿色活跃态几乎不出现，改为"5s 内有心跳即活跃"（新增 2 项回归测试）；② **窗口外历史事件污染**——底层 provider 不下推 `60s` 窗口，仪表盘对工具/Agent 维度聚合改为按时间戳二次过滤，避免旧事件误触发 S2/S3/S5（新增专项测试）。
+    - **`Phase 90` Eagle 效能画像与浪费点归因（Agent 本体的「成本自知」观测面） `✅ 核心已落地`**（详见 [roadmap-phase90.md](docs/src_doc/roadmap-phase90.md)）：
+      - 终局对齐：本体要给 Agent 的是**「任务执行品质↑、token 消耗↓」**，因此观测从"给人看的看板"升级为"给 Agent 用的成本自知 + 处方机"，对标 `v$session`（会话态）/ `pg_stat_statements`（动作态）/ perfinsight（快照态），并独有第四层**处方态**。
+      - **补链三处断点**（现网只读实测确认，非推测）：① 审计写入侧从不记录 token/字节（`out_bytes` 命中 **0 行**）→ MCP 调用审计补写 `out_bytes` + `est_tokens`（复用 `benchmark::provenance::estimate_tokens` 统一估算器）；② category 口径分裂（生产写 `tool_call` 而统计判 `mcp_call`）→ 统一 `is_body_tool_call()` / `is_hook_event()`，`mcp_calls`/`hook_calls`/`current_tool` 全部修正；③ 本体自身行为与 Agent 动作混同 → 引入**三作用域模型** `action` / `echo` / `system`，守护进程心跳不再被误判为"重复浪费"。
+      - 新增 `src/audit/eagle/efficiency.rs`：`EfficiencyProfile`（Token 账 / Loop 画像 / Context 质量 / 本体依赖）+ **pg_stat_statements 风格动作指纹**（calls/errors/P95/token/重复）+ **浪费点 Top-N**（`repeat_call` / `retry_after_failure` / `zero_hit_recall` / `large_output` / `slow_fingerprint` / `low_body_dependence`，每条含证据与处置处方），重复判定尊重 300s 时间窗并排除 pre/post 回声对。
+      - 一等公民：CLI `agent-body audit eagle efficiency [--agent-id] [--window] [--top-n] [--json]`、MCP `body_audit_query(view="efficiency")`（工具总数维持 43）、Web `GET /api/v1/eagle/efficiency` + 鹰眼面板「🧮 效能画像」页签（原生 JS + 复用既有样式类，零新依赖）。
+      - 口径纪律：审计事件口径与有效性账本口径**分列且显式标注禁止相加**；只读聚合，不写表、不改配置、不阻断动作；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具。
+    - **`Phase 91` Eagle 处方回灌闭环（把浪费结论送回 Agent 上下文） `✅ 核心已落地`**（详见 [roadmap-phase91.md](docs/src_doc/roadmap-phase91.md)）：
+      - 终局对齐：Phase 90 把「Agent 在烧什么 token」测出来了，但结论停在报表里——**Agent 自己看不见**。对标 Oracle ADDM（不只是发现问题，还要翻译成可执行建议并落地），补齐四层观测面的最后一层 **L4 处方态**。
+      - 关键认知：**回灌通道早已就绪**（`hooks/bridge.rs::append_rx_cache` → `~/.agent-body/tmp/agy_rx_<conv>.txt` → `PreInvocation` 注入），缺的是「谁把 Eagle 的结论写进去」。本 Phase 补的就是这个写入者，**零协议改动、客户端无感**。
+      - 新增 `src/audit/eagle/remedy.rs`（会话级浪费归因 + 处方渲染 + 经验沉淀，12 个单测）与 `src/hooks/remedy_feedback.rs`（节流 / 去重 / 回灌 / 沉淀，4 个单测）；`EfficiencyProfile` 新增 `remedies` 字段。
+      - 四类会话级浪费规则：`repeat_call`（同动作同目标 300s 窗口内重复）/ `retry_after_failure` / `zero_hit_recall` / `large_output`，每条含**带数字的证据 + 面向该动作性质的处置处方**（读类→索引检索+切片；写类→先读回确认再改）。
+      - 触发点选 `post_tool`（动作完成后浪费形态才可见），节流 **60s/会话**（状态落 `~/.agent-body/tmp/remedy/<conv>.json`），**处方指纹去重**（同一浪费形态不重复回灌、不重复沉淀——本体不能自己成为新的上下文浪费源）。
+      - 一等公民：CLI `agent-body audit eagle efficiency` 增「会话级处方」段 + **新增** `agent-body audit eagle remedy --conv-id <id> [--apply]`；MCP `body_audit_query(view="efficiency")` 返回体自动携带 `remedies`（工具总数维持 43）；Web 鹰眼面板新增「🔁 会话级处方」卡片区。
+      - 实机闭环验证（真实库 + 真实会话）：检出 `edit_file` 对同一文件 300s 内重复 5 次（占该动作 50%）→ critical → 写回 `agy_rx_<conv>.txt` → `hooks bridge pre_invocation` 实测注入为 `systemMessage` 且缓存被消费删除 → 沉淀 `memories(type=experience)`（带 source_agent / source_session）→ Claude 客户端路径实测处方出现在 PreToolUse `additionalContext`。
+      - 踩坑修正：① 客户端实际走的是**零 DB 优先分发**入口（`handle_cli_bridge_for_client`），最初挂在 `handle_bridge_with_storage_for_client` 上导致自动回灌**从未触发**（实机才发现，非代码审查能看出来）；② 本体占位会话（`mcp-live` / `hook-live` / `default`）无对应 rx_cache 通道 → 明确排除；③ 写类动作阈值需高于读类（5 vs 3），否则正常重构会误报；④ 无输出计量通道时**不谎报「浪费约 0 tok」**，改写「该通道无输出计量」。
+      - 边界：只做**会话级**归因；处方有 900 字节预算；沉淀门槛为 critical 或 waste≥1000 tok；只对真实会话开处方；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）。
+    - **`Phase 92` 处方疗效度量（证明闭环真的有效） `✅ 核心已落地`**（详见 [roadmap-phase92.md](docs/src_doc/roadmap-phase92.md)）：
+      - 终局对齐：Phase 91 打通了 `观测 → 归因 → 处方 → 回灌`，但**链路存在 ≠ 链路有效**——处方写进上下文后 Agent 采纳没有？浪费下降了吗？没有度量这套机制就只是「看起来成立」。对标 Oracle **AWR 基线对比**：基线是效果的前置条件，不是附属品。
+      - 度量模型（**前后对比，非严格 A/B**）：处方推送时刻 T，`before 窗 [T-300s, T]` vs `after 窗 [T+1s, T+301s]`，比较同一浪费形态的命中率。
+      - **诚实性纪律**（否则就是自欺）：① 对齐观测窗（窗不等长时短 after 窗天然显得「有效」）；② **边界秒归属 before**（处方本就基于「截至推送时刻（含）」的事件算出来的，排除同秒事件会让基线凭空失真）；③ after 窗未走满不下结论（截断窗口对比完整窗口 = 系统性偏差）；④ 样本门槛（after<5 或 before<3 → `insufficient_data`，绝不把「没数据」当「有效」）；⑤ before 窗无样本 → 不可判定；⑥ 会话结束即无结论；⑦ 无对照组、无随机化，结论只在同会话同动作内成立。
+      - 新增 `src/audit/eagle/effect.rs`（疗效账本 `~/.agent-body/eagle_effects.jsonl` + 分形态窗口指标 + 六类判定，9 个单测）与 `tests/eagle_remedy_effect.rs`（端到端：处方生成 → 回灌 → 记忆沉淀 → 疗效基线 + 占位会话不开处方）。
+      - **数据链修正**：`RemedyFinding` 新增结构化 `action_fingerprint` / `target_id` 字段——原先从证据中文本反解动作指纹过于脆弱（`retry_after_failure` / `zero_hit_recall` / `large_output` 三类根本不含指纹）；同时给 `RemedyOutcome` 补 `memory_status`（`persisted` / `already_persisted` / `below_threshold`），此前「幂等跳过」被误报成「未达门槛」。
+      - 一等公民：CLI **新增** `agent-body audit eagle effect [--conv-id <id>] [--json]`（疗效明细 + 可判定有效率）、MCP `body_audit_query(view="efficiency")` 返回体携带 `effects` / `effect_summary`（工具总数维持 43）、Web 鹰眼面板新增「🧪 处方疗效」区（有效率 KPI + 判定分布 + before/after 明细 + 口径声明）。
+      - 只读视图**就地重算**疗效（不写账本），账本只在处方推送与会话活跃扫描时写入——视图永远是当前真相，账本保留「开过哪些处方、何时开的」这一不可重建的事实。
+      - 边界：只读聚合 + 账本追加，不改配置、不阻断动作；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）。
+    - **`Phase 93` 画像快照基线与劣化告警（补上整条链路的时间维度） `✅ 核心已落地`**（详见 [roadmap-phase93.md](docs/src_doc/roadmap-phase93.md)）：
+      - 终局对齐：Phase 90~92 都是「单点闭环」——画像只有「此刻」、疗效只有「处方前后」两个点。但**画像会漂移**：昨天健康的 Agent 今天可能开始重复调用、烧 token、失败率上升，没有基线就**不会触发任何告警**。对标 Oracle **AWR / perfinsight**：核心不是快照本身，而是**基线**——存下「表现良好时的状态」，再与当前状态比出显著偏差。
+      - 快照口径：固定 `24h` 滚动窗口 + 小时级时间桶（`snapshot_id = sha256(agent｜window｜bucket)`，同桶覆盖天然幂等），账本 `~/.agent-body/eagle_snapshots.jsonl`；由 Hook `post_tool` 扫描自动采集（60s 节流），CLI `audit eagle baseline --capture` 可人工补采。
+      - 基线构造：**历史快照各指标的中位数**（不挑最优——挑最好的一份会系统性夸大劣化）；同口径 + 同作用域 + 回溯 7 天，候选 <3 份 → `insufficient_baseline` 不下结论。
+      - 判定用**双闸门**：相对变化率达标（≥1.3x / ≥2.0x）**且**绝对变化量达标（比率类 ≥0.02、token 类 ≥20）才算劣化——只过相对闸门必然被小基数噪声淹没（如 0.1% → 0.25% 是 2.5x 但绝对变化仅 0.0015）。
+      - **诚实性纪律**：① 当前事件 <20 → `insufficient_data`；② 基线 <3 份 → `insufficient_baseline`；③ 滚动窗口相互重叠 → 偏差只会**低估**劣化（偏保守），不会高估；④ 只报现象不报因果；⑤ **不下结论即不告警**（样本不足时 `alerts` 必为空，本体不做噪音源）。
+      - 新增 `src/audit/eagle/snapshot.rs`（快照账本 + 中位数基线 + 双闸门判定 + 告警渲染与指纹，10 个单测）与 `tests/eagle_baseline.rs`（端到端：快照落账 → 基线不足不下结论 → 劣化告警注入 Agent 上下文 → 样本不足不告警 → 占位会话不注入）。
+      - 一等公民：CLI **新增** `agent-body audit eagle baseline [--agent-id] [--capture] [--json]`、MCP **新增** `body_audit_query(view="baseline")`（工具总数维持 43）、Web 鹰眼面板新增「📉 画像基线与劣化告警」区（判定 KPI + 逐指标偏差表 + 告警卡片 + 口径声明）。
+      - 告警与处方**合并进同一条 rx_cache 通道**：会话级处方治「这一轮」，画像劣化告警治「这一个 Agent」；告警集合指纹去重，同一告警不重复注入。
+      - 顺带修两处真缺陷：① **占位会话**（`mcp-live` 等）此前仍可能写入 rx_cache 通道，现已短路；② `apply_remedy` 在「无浪费点」时**不更新节流时间**，导致每次工具调用都重新查库，现已无条件回写。
+      - 实机闭环：真实 Agent 相对基线判定 `degraded`（动作重复率 27.0%、浪费调用占比 27.0%），告警经 `PreInvocation` 注入 Agent 上下文；CLI / MCP / Web 三端返回同一份基线报告。
+      - 边界：只读聚合 + 账本追加，不改配置、不阻断动作；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）。
+    - **`Phase 94` 处方归因分析（DiD 净贡献，补上因果一环） `✅ 核心已落地`**（详见 [roadmap-phase94.md](docs/src_doc/roadmap-phase94.md)）：
+      - 终局对齐：Phase 92 的诚实性纪律第 5 条写着「**无对照组**——前后对比不是 A/B」。于是「处方回灌后浪费下降了」只能说明**相关**，回答不了「降幅是处方带来的，还是 Agent 自己调整 / 会话自然漂移带来的」。「本体到底帮 Agent 省了多少」因此一直没有归因——而这恰是本项目对外最需要回答的问题。
+      - 归因模型：**观察性双重差分（DiD）**——处理组 = 被处方针对的动作形态，对照组 = 同期同会话**未被任何处方针对**的同口径形态；`DiD = (t1-t0) - (c1-c0)`，净差 ≤ −10pp 判「可归因」。
+      - 对照组构造：同窗同期 + 同会话 + 同口径（两组走**同一套指纹级统计函数**重算）+ 同类别优先（退而求其次用同作用域异类别并标注口径较弱）+ **对照组必须自己会「犯」**（before 窗命中 ≥1，零命中即剔除）+ 对照组各窗 ≥5 次调用 + **排除污染**（同窗内被其它处方针对过的形态不得充当对照）+ 聚合口径（`large_output`）无同口径对照不归因。
+      - **诚实性纪律**：① **无随机化** → 观察性准实验，只能表述为「与处方相关的净降幅」；② **设计偏向低估** → 对照组若同期也在改善，净差会被抵消，宁可判「不可归因」也不虚报贡献；③ **无对照即不下结论** → 会话只有单一动作形态时判 `insufficient_control`（不拿自己当对照）；④ 样本不足沿用 Phase 92 门槛（before ≥3 / after ≥5）。
+      - 新增 `src/audit/eagle/attribution.rs`（指纹级统计 + 对照组挑选 + 双差分判定 + 六类判定与汇总，11 个单测）与 `tests/eagle_attribution.rs`（端到端：处方降幅超对照 → 可归因；同步下降 → 不可归因；无对照 → 不下结论；画像携带归因结论）。
+      - 一等公民：CLI **新增** `agent-body audit eagle attribution [--conv-id] [--json]`（净贡献率 + 逐条 DiD 结论）、MCP **新增** `body_audit_query(view="attribution")`（工具总数维持 43）、Web 鹰眼面板新增「🧭 处方归因」区（净贡献率 KPI + 处理组/对照组/净差表 + 口径声明）。
+      - 实机闭环：处理组 `83.3%(5/6) → 0.0%(0/6)`、对照组 `83.3%(5/6) → 83.3%(5/6)`、净差 `−83.3pp` → 判定 `attributed`；陈旧处方因 before 窗无样本判 `insufficient_data`（不下结论）；CLI / MCP / Web 三端一致，Playwright 截图与 E2E 全绿。
+      - 边界：**只读**分析（不写账本、不改配置、不阻断动作）；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）。
+    - **`Phase 95` 本体净贡献趋势（长期归因聚合，补上时间维度） `✅ 核心已落地`**（详见 [roadmap-phase95.md](docs/src_doc/roadmap-phase95.md)）：
+      - 终局对齐：Phase 94 把「处方的功劳 vs 会话自身漂移」分开了，但**单点结论回答不了对外最该被回答的那句**——「本体到底替 Agent 省了多少」。Phase 92/94 预留的 5 个候选方向中拍板选「归因结果的长期趋势聚合」（其余 4 个：多口径基线 / per-agent 粒度守卫开关 / 随机化对照组 / 基线跨 Agent 迁移，均因「要么是口径校准、要么要改运行时行为、要么代价实打实」而不做）。
+      - 口径公式（唯一一处，三端共用）：`A = −treatment_after_calls × DiD 净差`——即「若无处方、按对照组的速度漂移，after 窗本该多发生多少次浪费」。
+      - 计入规则严格沿用 Phase 94 的 verdict，不二次判定：`attributed` → 计入**累计避免**；`contradicted` → 计入**累计反向超额**（负贡献，既不丢弃也不混入「避免」）；`not_attributed` / `insufficient_*` / `pending` → **不下结论**，只计数披露。
+      - 汇总恒等式：`累计净额 = 累计避免 − 累计反向超额`；`归因率 = 可归因 ÷ 可判定`（分母与 Phase 94 一致，不可 cherry-pick）。
+      - 日桶以 **UTC 00:00** 为界（与仓库既有 UTC 惯例一致并显式披露）；窗口趋势按可判定处方对半切分比较「净贡献强度（次/处方）」，门槛 ±0.5 次/处方、每侧可判定 ≥2 条，否则判「样本不足」。
+      - token 估算与 Phase 94 的 DiD 统计**共用同一套事件过滤实现**（`attribution::scoped_events`），无 `est_tokens` / `out_bytes` 时报「不可估」而**不报 0**。
+      - 新增 `src/audit/eagle/contribution.rs`（纯聚合 + 存储入口 + 16 个单测）与 `tests/eagle_contribution.rs`（11 项端到端：跨 UTC 日分桶 / 避免次数实测值 / 反向计负 / 无对照不下结论 / 空账本空报告 / 趋势方向 / Agent 聚合与过滤 / token 不可估 / 窗口过滤 / JSON 键稳定性 / 账本入口）。
+      - 一等公民：CLI **新增** `agent-body audit eagle contribution [--agent-id] [--days] [--json]`、MCP **新增** `body_audit_query(view="contribution")`（工具总数维持 43）、Web **新增** `GET /api/v1/eagle/contribution` 与「📈 本体净贡献趋势」区（KPI + 日度曲线 + Agent 维度 + 诚实性纪律折叠区）。
+      - **诚实性纪律（10 条，三端复用同一份）**：估计值非实测 / 可能重复计量（逐条打标）/ 观察性 DiD 偏向低估 / 反向照记 / 无对照不下结论 / token 不可估不报 0 / UTC 日桶 / 不等于总浪费归零 / 截断必披露 / 只读滚动非审计结论。
+      - 边界：**只读**聚合（不写账本、不改配置、不阻断动作）；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）/ 顶层 CLI 命令（31）/ 模块（27）。
+      - 实机闭环：CLI / MCP / Web 三端返回同一份 `ContributionReport`（逐字段一致）；Playwright E2E 新增第 12 步「本体净贡献趋势」（跨 2 个 UTC 日、4 个会话、3 个 Agent 的合成场景），12/12 全绿。
+    - **`Phase 96` 本体净值账（本体自身开销 vs 本体收益 · 同账对比） `✅ 核心已落地`**（详见 [roadmap-phase96.md](docs/src_doc/roadmap-phase96.md)）：
+      - 终局对齐：Phase 95 交付了「本体累计替 Agent 省了多少」，但对外讲价值必然被追问「**本体自己烧了多少？省下的够不够覆盖它自己？**」。核查发现：收益侧已存在**三套**「省了多少」（规则裸奔基线 / 审计事件实测 / DiD 实测反推），而**成本侧一个都没有**——本体自身开销从未被计量，项目**自己也不知道本体是不是净亏**。
+      - 配对规则（**代码层物理隔离**，从结构上杜绝混算）：`net_prescription_chain(A, ①)` 只吃 DiD 收益与注入成本；`net_body(B, ①, ②)` 只吃规则基线收益与注入+本体调用输出；**成本 ③ 延迟单列、永不折算成 token**；A / B / 注入账本三套口径不可相加、不可互相替代、不可取平均。
+      - 注入成本（成本 ①）**双口径分列**：**实测**（`pop_rx_cache` 真正消费时写 `~/.agent-body/eagle_injections.jsonl`）+ **重建**（按处方 `pushed_ts` 截断会话事件重建 `SessionRemedy`，可回溯历史并按处方逐条归属）；偏差 >30% 显式告警；净值优先用实测，缺失时用重建并标注口径来源。
+      - 关键诚实性处理：`elapsed_us == 0` 表示「**未记录耗时**」而非「零耗时」——延迟统计只取有计量的样本，并单独披露覆盖率（实机：2781 个 hook 事件中仅 1 个有耗时计量，覆盖率已在口径声明中写明）。
+      - 净值为负即**如实报负**并指出最大成本项（① 注入 or ② 本体调用输出），不粉饰、不截断、不只报有利项；无有效性账本数据时全本体净值报「不可估」，**不拿 0 充数**。
+      - 新增 `src/audit/eagle/roi.rs`（数据模型 + 物理隔离的纯函数 + 12 个单测）与 `tests/eagle_roi.rs`（7 项端到端：净值三件套 / 注入记账不阻断 pop / 重建口径回溯 / 窗口过滤 / 空数据不下结论 / 负净值如实报 / JSON 键稳定）；`src/hooks/prescription.rs` 新增注入账本（**写账本失败只告警，绝不阻断注入主链路**）。
+      - 一等公民：CLI **新增** `agent-body audit eagle roi [--days] [--json]`、MCP **新增** `body_audit_query(view="roi")`（工具总数维持 43）、Web **新增** `GET /api/v1/eagle/roi` 与「💰 本体净值账」区（KPI + 收益/成本双栏表 + 纪律折叠区）。
+      - 实机闭环（真实库 + 真实有效性账本）：收益 B `1,174,784 tok` / 成本 ① `192 tok` / 成本 ② `10,217 tok` → **全本体净收益 +1,164,375 tok · ROI 11286.2%**；处方链自净收益「不可估」（口径 A 无可判定处方，不拿 0 充数）；CLI / MCP / Web 三端逐字段一致，Playwright E2E 13/13 全绿。
+      - 预防性拆分：`audit.rs` 因 Phase 92~96 连续新增 Eagle 子命令涨到 **1004 生产行**（超 1000 红线），把整棵 Eagle 命令树拆到新模块 `src/cli_handlers/governance/eagle.rs`（806 行），`audit.rs` 回落至 **216 行**。
+      - 边界：**只读**聚合（不改配置、不阻断动作）；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）/ 顶层 CLI 命令（31）/ 模块（27）。
+    - **`Phase 97` 随机化对照组（严格 A/B · 因果校准） `✅ 核心已落地`**（详见 [roadmap-phase97.md](docs/src_doc/roadmap-phase97.md)）：
+      - 终局对齐：Phase 96 交付了「本体净值账」，但收益侧唯一可信口径 A（DiD）建立在 Phase 94 的**观察性准实验**之上——它的对照组是「同期同会话未被处方的同口径替身」，**不是随机分配的**；Phase 94 纪律第 1 条写明「无随机化 → 只能称相关，不能称因果」。于是 Phase 95/96 的头条数字（净贡献 token、ROI）都只是相关。本 Phase 把**相关升级为因果**。
+      - 正面回应 Phase 95 的否决理由（「延迟组短期失去处方收益，生产上难以解释故意让你变差」）：把**剥夺**改成**延迟**——延迟臂的处方照常生成、照常沉淀经验，只是**延后投递**；到期必投，投不出去记 `expired` 并如实披露，不补投到别的会话。
+      - 随机化：**会话级**确定性分组（`sha256(salt|conv_id) → [0,100)`，改 `control_pct` 不重排历史分组，换 salt 即换一轮实验且**不同盐不混池**）；`assigned_ts` 与疗效账本 `pushed_ts` 取**同一时刻**，两臂窗口与 Phase 94 逐秒对齐。
+      - 三个数（**同一估计器、同一口径、零新统计代码**，全部来自 `attribution::attribute_effect_refs`）：① **随机化 ATE**（因果）② **观察性 DiD 估计**（相关）③ **安慰剂估计**（延迟臂真实效应为 0，应为 0）；**偏差 = ② − ①**（同子集、同 siblings 来源）。
+      - **统计单元 = 随机化单元 = 会话**（先会话内平均再跨会话比较），避免同会话多条处方相关与两臂记录数错配；两臂**差分流失率**（可判定占比）单列披露。
+      - 关键诚实性处理：治疗落地与否用**注入账本**核实（窗外记录单列，主估计**不做选择性排除**）；延迟臂**不进**疗效账本（不污染 Phase 92/94/95/96，代价是实验开启期间收益 A 只含立即臂样本，已在 ROI `basis_note` 显式披露口径断层）。
+      - 实验**默认关闭**（`token_guard_eagle_ab_enabled = false`），关闭时运行时行为与 Phase 96 完全一致；延迟时长程序强制下限「结局窗 + 60s」。
+      - 新增 `src/audit/eagle/experiment.rs`（数据模型 + 会话级聚合 + 15 个单测）、`src/hooks/ab_experiment.rs`（分组 / 延迟队列 / 到期投递 + 7 个单测）、`src/cli_handlers/governance/eagle_experiment.rs`（CLI 表格，防 `eagle.rs` 逼近 1000 行红线）与 `tests/eagle_experiment.rs`（5 项端到端）。
+      - 一等公民：CLI **新增** `agent-body audit eagle experiment [--days] [--json]`、MCP **新增** `body_audit_query(view="experiment")`（工具总数维持 43）、Web **新增** `GET /api/v1/eagle/experiment` 与「🧪 随机化对照组」区（三个数 KPI / 分组样本表 / 偏差校准表 / 纪律折叠区）。
+      - 边界：唯一运行时行为变更限定在「Eagle 会话级处方」的**投递时点**；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）/ 顶层 CLI 命令（31）/ 模块（27）。
+      - 配套治理：清理生产注入账本 `~/.agent-body/eagle_injections.jsonl` 的 **12 行测试残留**（1,790 tok）；`record_injection` 新增**测试二进制守卫**（`cargo test` 可执行文件位于 `target/*/deps/`，默认不写生产账本）；`tests/eagle_remedy_effect.rs` / `tests/eagle_baseline.rs` / `tests/eagle_experiment.rs` 与单测把注入账本、延迟队列目录、配置、画像快照账本全部隔离到临时文件——**测试不再污染生产账本**（完整 678 项测试跑完后生产注入账本仍为 0 字节）。
+      - 顺带发现的既有污染（如实记录未清理）：`tests/eagle_remedy_effect.rs` / `tests/eagle_experiment.rs` / 单测调用 `apply_remedy` 会触发画像采集 → 写入生产 `eagle_snapshots.jsonl`（Phase 93 基线账本，污染会抬高基线、削弱劣化告警）。已隔离修复；生产账本中**历史混合行未清理**（真实会话与测试行无法逐行区分，贸然删除会连带删掉真实基线），待后续按来源打标治理。

@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 21 个集成、契约、PG 18 压测/睡眠整理/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 452 项测试)
+├── tests/                   # 27 个集成、契约、PG 18 压测/睡眠整理/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 678 项测试)
 │   ├── superset_search_regression.rs  # Phase 79 超集检索、DB Trigram 模糊、5000+ 无截断与防噪门禁回归
 │   ├── relate_graph_integration.rs    # Relate openCypher 图谱扩展与多跳影响分析集成测试
 │   ├── schema_migration_regression.rs # 老库列改名/补列无损自愈、FTS5 重建、WAL 上限与 CJK 回退回归
@@ -60,6 +60,12 @@ agent-body/
 │   ├── mcp_all_tools_e2e.rs           # 43/43 原生 MCP 工具全矩阵调用与必填参数校验 E2E
 │   ├── web_full_e2e.rs                # Web 写鉴权、Benchmark 报错透传、Mesh 路由与记忆类型归一 E2E
 │   ├── test_web_dashboard.rs          # Web UI 2.0 端点与 SSE 推流测试
+│   ├── eagle_remedy_effect.rs         # Eagle 处方回灌 → 记忆沉淀 → 疗效基线闭环（Phase 92）
+│   ├── eagle_baseline.rs              # Eagle 画像快照基线 → 劣化告警回灌闭环（Phase 93）
+│   ├── eagle_attribution.rs           # Eagle 处方归因：DiD 净贡献，处理组 vs 未受处方对照组（Phase 94）
+│   ├── eagle_contribution.rs           # Eagle 本体净贡献趋势：DiD 归因按 UTC 日/按 Agent 聚合的累计净额（Phase 95）
+│   ├── eagle_roi.rs                    # Eagle 本体净值账：本体自身开销 vs 本体收益，同口径净值与 ROI（Phase 96）
+│   ├── eagle_experiment.rs               # Eagle 随机化对照组：真随机 A/B 因果效应 + 观察性 DiD 偏差校准（Phase 97）
 │   ├── cli_e2e.rs                     # CLI 全链路端到端集成测试
 │   ├── coordination_integration.rs    # 多 Agent 协作锁并发与层级互斥测试
 │   ├── deadlock_wait_integration.rs   # WFG 死锁检测与等待队列唤醒测试

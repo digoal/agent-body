@@ -121,7 +121,11 @@ fn handle_audit_chain_verify() -> HttpResponse {
     }
 }
 
-/// 只读鹰眼端点：`/api/v1/eagle/session`, `/api/v1/eagle/agent`, `/api/v1/eagle/diagnose`
+/// 只读鹰眼端点：`/api/v1/eagle/session`, `/api/v1/eagle/agent`, `/api/v1/eagle/diagnose`,
+/// `/api/v1/eagle/efficiency`（Phase 90 效能画像与浪费点归因）、
+/// `/api/v1/eagle/contribution`（Phase 95 本体净贡献趋势）、
+/// `/api/v1/eagle/roi`（Phase 96 本体净值账）、
+/// `/api/v1/eagle/experiment`（Phase 97 随机化对照组）
 fn handle_eagle_endpoint(req: &HttpRequest, storage: &Arc<dyn StorageProvider>, kind: &str) -> HttpResponse {
     use crate::audit::eagle::{
         aggregate_agent, aggregate_session, collect_events, diagnose_events, EagleThresholds,
@@ -132,6 +136,71 @@ fn handle_eagle_endpoint(req: &HttpRequest, storage: &Arc<dyn StorageProvider>, 
     let latest = req.query_params.get("latest").and_then(|s| s.parse::<usize>().ok()).unwrap_or(5).clamp(1, 50);
     let window = req.query_params.get("window").map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("30d");
     let st = crate::storage::Storage::new(storage.clone());
+
+    // Phase 90: 效能画像走 DB 侧审计事件 + 有效性账本，不依赖 transcript
+    if kind == "efficiency" {
+        let top_n = req
+            .query_params
+            .get("top_n")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(10)
+            .clamp(1, 100);
+        return match crate::audit::eagle::efficiency::build_efficiency_profile_from_storage(
+            storage.as_ref(),
+            agent_id,
+            window,
+            top_n,
+        ) {
+            Ok(profile) => HttpResponse::json(StatusCode::OK, &profile),
+            Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+        };
+    }
+
+    // Phase 96: 本体净值账（本体自身开销 vs 本体收益）
+    if kind == "roi" {
+        let days = req
+            .query_params
+            .get("days")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(7)
+            .clamp(1, crate::audit::eagle::roi::MAX_WINDOW_DAYS);
+        let now_ts = chrono::Utc::now().timestamp();
+        let report = crate::audit::eagle::roi::build_roi_from_storage(&st, days, now_ts);
+        return HttpResponse::json(StatusCode::OK, &report);
+    }
+
+    // Phase 97: 随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准）
+    if kind == "experiment" {
+        let days = req
+            .query_params
+            .get("days")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(7)
+            .clamp(1, crate::audit::eagle::experiment::MAX_WINDOW_DAYS);
+        let now_ts = chrono::Utc::now().timestamp();
+        let report =
+            crate::audit::eagle::experiment::build_experiment_from_storage(&st, days, now_ts);
+        return HttpResponse::json(StatusCode::OK, &report);
+    }
+
+    // Phase 95: 本体净贡献趋势（DiD 归因按 UTC 日 / 按 Agent 的时间序列）
+    if kind == "contribution" {
+        let days = req
+            .query_params
+            .get("days")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(7)
+            .clamp(1, crate::audit::eagle::contribution::MAX_WINDOW_DAYS);
+        let now_ts = chrono::Utc::now().timestamp();
+        let report = crate::audit::eagle::contribution::build_report_from_storage(
+            &st,
+            agent_id,
+            days,
+            now_ts,
+        );
+        return HttpResponse::json(StatusCode::OK, &report);
+    }
+
     let st_opt = if path.is_some() || kind == "session" { None } else { Some(&st) };
     let lat = if kind == "session" && path.is_none() { 1 } else { latest };
     match collect_events(st_opt, path.as_deref(), client, agent_id, lat, Some(window)) {
@@ -437,7 +506,14 @@ impl WebServer {
         }
         // Phase 87: 活跃会话 SSE 实时流
         if req.method == Method::Get && req.path == "/api/v1/sessions/stream" {
-            return Self::handle_sessions_stream(stream, &req, storage, origin_hdr.as_deref()).await;
+            let st = storage.clone();
+            return crate::web::session_api::handle_sessions_stream(
+                stream,
+                &req,
+                st,
+                origin_hdr.as_deref(),
+            )
+            .await;
         }
 
         // 统一路由分发 (在 spawn_blocking 中执行，避免阻塞 Tokio worker 并兼容同步预检/DB调用)
@@ -615,6 +691,14 @@ impl WebServer {
             (Method::Get, "/api/v1/eagle/session") => handle_eagle_endpoint(req, &storage, "session"),
             (Method::Get, "/api/v1/eagle/agent") => handle_eagle_endpoint(req, &storage, "agent"),
             (Method::Get, "/api/v1/eagle/diagnose") => handle_eagle_endpoint(req, &storage, "diagnose"),
+            // Phase 90: 效能画像与浪费点归因（token 账 / loop / 上下文质量 / 本体依赖）
+            (Method::Get, "/api/v1/eagle/efficiency") => handle_eagle_endpoint(req, &storage, "efficiency"),
+            // Phase 95: 本体净贡献趋势（DiD 归因按 UTC 日 / 按 Agent 的时间序列）
+            (Method::Get, "/api/v1/eagle/contribution") => handle_eagle_endpoint(req, &storage, "contribution"),
+            // Phase 96: 本体净值账（本体自身开销 vs 本体收益，同口径对比）
+            (Method::Get, "/api/v1/eagle/roi") => handle_eagle_endpoint(req, &storage, "roi"),
+            // Phase 97: 随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准）
+            (Method::Get, "/api/v1/eagle/experiment") => handle_eagle_endpoint(req, &storage, "experiment"),
             (Method::Get, "/api/v1/hooks/token-audit") => handle_hooks_token_audit(req),
             (Method::Get, "/api/v1/hooks/replay-bench") => handle_hooks_replay_bench(req),
             (Method::Get, "/api/v1/scan-policies") => parity_api::handle_scan_policies_list(storage),
@@ -725,9 +809,11 @@ impl WebServer {
             (Method::Post, "/api/v1/mesh/dialogue") => crate::mesh::handle_mesh_dialogue_http(req, storage, auth_token),
             (Method::Post, "/api/v1/mesh/transfer") => crate::mesh::handle_mesh_transfer_http(req, storage, auth_token),
             // Phase 87: Active Session Live View
-            (Method::Get, "/api/v1/sessions/active") => handle_sessions_active(req, storage),
+            (Method::Get, "/api/v1/sessions/active") => crate::web::session_api::handle_sessions_active(req, storage),
             // Phase 88: pg_stat_statements 风格慢工具 Top-N & 跨 Agent P95 趋势
-            (Method::Get, "/api/v1/sessions/statements") => handle_sessions_statements(req, storage),
+            (Method::Get, "/api/v1/sessions/statements") => crate::web::session_api::handle_sessions_statements(req, storage),
+            // Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分
+            (Method::Get, "/api/v1/sessions/dashboard") => crate::web::session_api::handle_sessions_dashboard(req, storage),
             _ => HttpResponse::not_found(&format!("Endpoint not found: {} {}", req.method.as_str(), req.path)),
         }
     }
@@ -794,204 +880,4 @@ Connection: keep-alive\r\n\
         Ok(())
     }
 
-    /// Phase 87: GET /api/v1/sessions/stream — 活跃会话 SSE 实时推送（500ms diff 增量）
-    async fn handle_sessions_stream(
-        mut stream: TcpStream,
-        req: &HttpRequest,
-        storage: Arc<dyn StorageProvider>,
-        origin: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let ttl_secs = req
-            .query_params
-            .get("ttl_secs")
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(60);
-        let limit = req
-            .query_params
-            .get("limit")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(50);
-
-        let cors_line = match origin.map(str::trim).filter(|s| crate::web::http::is_loopback_origin(s)) {
-            Some(orig) => format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig),
-            None => "Vary: Origin\r\n".to_string(),
-        };
-        let headers = format!(
-            "HTTP/1.1 200 OK\r\n\
-Content-Type: text/event-stream\r\n\
-Cache-Control: no-cache\r\n\
-Connection: keep-alive\r\n\
-{}\r\n",
-            cors_line
-        );
-        stream.write_all(headers.as_bytes()).await?;
-        stream.flush().await?;
-
-        let st_init = storage.clone();
-        let initial_rows = tokio::task::spawn_blocking(move || {
-            crate::web::sessions::build_active_sessions(st_init.as_ref(), ttl_secs, limit)
-        })
-        .await
-        .unwrap_or_default();
-
-        let mut last_map: std::collections::HashMap<String, String> =
-            std::collections::HashMap::with_capacity(initial_rows.len());
-        for row in &initial_rows {
-            if let Ok(s) = serde_json::to_string(row) {
-                last_map.insert(row.session_id.clone(), s);
-            }
-        }
-
-        let snapshot_payload = format!(
-            "data: {}\n\n",
-            serde_json::json!({
-                "type": "snapshot",
-                "sessions": initial_rows,
-                "ttl_secs": ttl_secs,
-                "timestamp": chrono::Utc::now().to_rfc3339(),
-            })
-        );
-        stream.write_all(snapshot_payload.as_bytes()).await?;
-        stream.flush().await?;
-
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(500));
-        // 跳过首次立即触发的 tick，避免刚发完 snapshot 又立即重查
-        interval.tick().await;
-        let mut ticks: u64 = 0;
-
-        loop {
-            interval.tick().await;
-            ticks += 1;
-
-            let st_poll = storage.clone();
-            let rows = match tokio::task::spawn_blocking(move || {
-                crate::web::sessions::build_active_sessions(st_poll.as_ref(), ttl_secs, limit)
-            })
-            .await
-            {
-                Ok(r) => r,
-                Err(_) => break,
-            };
-
-            let mut next_map: std::collections::HashMap<String, String> =
-                std::collections::HashMap::with_capacity(rows.len());
-            let mut outbound: Vec<String> = Vec::new();
-            let now_ts = chrono::Utc::now().to_rfc3339();
-
-            for row in &rows {
-                if let Ok(serialized) = serde_json::to_string(row) {
-                    let changed = last_map
-                        .get(&row.session_id)
-                        .map(|prev| prev != &serialized)
-                        .unwrap_or(true);
-                    if changed {
-                        let msg = format!(
-                            "data: {}\n\n",
-                            serde_json::json!({
-                                "type": "delta",
-                                "session": row,
-                                "timestamp": &now_ts,
-                            })
-                        );
-                        outbound.push(msg);
-                    }
-                    next_map.insert(row.session_id.clone(), serialized);
-                }
-            }
-
-            for old_id in last_map.keys() {
-                if !next_map.contains_key(old_id) {
-                    let msg = format!(
-                        "data: {}\n\n",
-                        serde_json::json!({
-                            "type": "gone",
-                            "session_id": old_id,
-                            "timestamp": &now_ts,
-                        })
-                    );
-                    outbound.push(msg);
-                }
-            }
-
-            last_map = next_map;
-
-            if outbound.is_empty() {
-                if ticks % 30 == 0 {
-                    let ping = b": keepalive-ping\n\n";
-                    if stream.write_all(ping).await.is_err() || stream.flush().await.is_err() {
-                        break;
-                    }
-                }
-                continue;
-            }
-
-            let mut write_failed = false;
-            for msg in outbound {
-                if stream.write_all(msg.as_bytes()).await.is_err() {
-                    write_failed = true;
-                    break;
-                }
-            }
-            if write_failed || stream.flush().await.is_err() {
-                break;
-            }
-        }
-
-        Ok(())
-    }
-}
-
-/// Phase 87: GET /api/v1/sessions/active — 活跃会话列表（只读）
-fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
-    let ttl_secs = req
-        .query_params
-        .get("ttl_secs")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
-    let limit = req
-        .query_params
-        .get("limit")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(50);
-    let rows = crate::web::sessions::build_active_sessions(storage, ttl_secs, limit);
-    let count = rows.len();
-    let body = serde_json::json!({
-        "active_sessions": rows,
-        "count": count,
-        "ttl_secs": ttl_secs,
-    });
-    HttpResponse::json(StatusCode::OK, &body)
-}
-
-/// Phase 88: GET /api/v1/sessions/statements — 慢工具 Top-N 与跨 Agent P95 趋势（只读）
-fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
-    let window_secs = req
-        .query_params
-        .get("window_secs")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(3600);
-    let top_n = req
-        .query_params
-        .get("top_n")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(10);
-    let buckets = req
-        .query_params
-        .get("buckets")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(8);
-    let sort_by = req
-        .query_params
-        .get("sort_by")
-        .map(|s| s.as_str())
-        .unwrap_or("p95");
-
-    let report = crate::web::sessions::build_statements_report(
-        storage,
-        window_secs,
-        top_n,
-        buckets,
-        sort_by,
-    );
-    HttpResponse::json(StatusCode::OK, &report)
 }

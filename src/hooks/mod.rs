@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod ab_experiment;
 pub mod auto_sync;
 pub mod bridge;
 pub mod bridge_clients;
@@ -13,9 +14,11 @@ pub mod distill;
 pub mod event_bus;
 pub mod outline;
 pub mod pipeline;
+pub mod prescription;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
+pub mod remedy_feedback;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub mod token_audit;

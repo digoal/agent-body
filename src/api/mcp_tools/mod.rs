@@ -51,6 +51,15 @@ impl McpToolRegistry {
                 .or_else(|| args_preview.get("port"))
                 .map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string()))
                 .unwrap_or_default();
+            // Phase 90 补链：把输出字节与 token 估算写入审计事件，
+            // 否则下游（Web 活跃会话 / Eagle 效能画像）永远拿不到真实消耗口径。
+            let (out_bytes, est_tokens) = match res.as_ref() {
+                Ok(out) => (
+                    out.len() as u64,
+                    crate::benchmark::provenance::estimate_tokens(out).max(0) as u64,
+                ),
+                Err(_) => (0u64, 0u64),
+            };
             crate::audit::AuditLogger::record_best_effort(
                 &self.storage,
                 crate::audit::AuditEventInput::in_agent("mcp", "tool_call", name)
@@ -61,6 +70,8 @@ impl McpToolRegistry {
                         "args": args_preview,
                         "ok": res.is_ok(),
                         "error": res.as_ref().err().map(|e| e.to_string()),
+                        "out_bytes": out_bytes,
+                        "est_tokens": est_tokens,
                     })),
             );
         }

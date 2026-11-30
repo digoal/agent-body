@@ -102,6 +102,6 @@ citizen-audit:
 verify-decks:
 	@if python3 -c "import playwright" >/dev/null 2>&1; then python3 scripts/verify_presentations.py; else uv run --with playwright python3 scripts/verify_presentations.py; fi
 
-# Playwright 无头 WebUI 9 大工作台 + 老库迁移 E2E 回归门禁
+# Playwright 无头 WebUI 14 大工作台 + 老库迁移 E2E 回归门禁
 verify-webui:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && if [ ! -x target/debug/agent-body ] && [ ! -x target/release/agent-body ]; then cargo test --no-run --test cli_e2e; fi && if python3 -c "import playwright" >/dev/null 2>&1; then python3 scripts/verify_webui_e2e.py; else uv run --with playwright python3 scripts/verify_webui_e2e.py; fi

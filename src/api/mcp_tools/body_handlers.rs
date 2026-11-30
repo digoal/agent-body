@@ -198,6 +198,112 @@ impl McpToolRegistry {
                 use crate::storage::duckdb_analytics::{AnalyticsProvider, DuckDbAnalyticsEngine};
                 use crate::storage::models::AuditQueryFilter;
 
+                if args.get("view").and_then(|v| v.as_str()) == Some("baseline") {
+                    let agent_id = args
+                        .get("agent_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty());
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let report = crate::audit::eagle::snapshot::analyze_from_storage(
+                        self.storage.provider().as_ref(),
+                        agent_id,
+                        now_ts,
+                    );
+                    return Ok(match report {
+                        Some(r) => serde_json::to_string_pretty(&r)?,
+                        None => serde_json::to_string_pretty(&serde_json::json!({
+                            "status": "no_data",
+                            "message": "窗口内无 Agent 动作，无法构造画像快照",
+                        }))?,
+                    });
+                }
+
+                if args.get("view").and_then(|v| v.as_str()) == Some("efficiency") {
+                    let agent_id = args
+                        .get("agent_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty());
+                    let window = args.get("window").and_then(|v| v.as_str()).unwrap_or("7d");
+                    let top_n = args.get("top_n").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+                    let profile =
+                        crate::audit::eagle::efficiency::build_efficiency_profile_from_storage(
+                            self.storage.provider().as_ref(),
+                            agent_id,
+                            window,
+                            top_n,
+                        )
+                        .map_err(|e| anyhow::anyhow!("{}", e))?;
+                    return Ok(serde_json::to_string_pretty(&profile)?);
+                }
+
+                if args.get("view").and_then(|v| v.as_str()) == Some("roi") {
+                    let days = args
+                        .get("days")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(7)
+                        .clamp(1, crate::audit::eagle::roi::MAX_WINDOW_DAYS as u64)
+                        as u32;
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let report =
+                        crate::audit::eagle::roi::build_roi_from_storage(&self.storage, days, now_ts);
+                    return Ok(serde_json::to_string_pretty(&report)?);
+                }
+
+                if args.get("view").and_then(|v| v.as_str()) == Some("experiment") {
+                    let days = args
+                        .get("days")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(7)
+                        .clamp(1, crate::audit::eagle::experiment::MAX_WINDOW_DAYS as u64)
+                        as u32;
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let report = crate::audit::eagle::experiment::build_experiment_from_storage(
+                        &self.storage,
+                        days,
+                        now_ts,
+                    );
+                    return Ok(serde_json::to_string_pretty(&report)?);
+                }
+
+                if args.get("view").and_then(|v| v.as_str()) == Some("contribution") {
+                    let agent_id = args
+                        .get("agent_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty());
+                    let days = args
+                        .get("days")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(7)
+                        .clamp(1, crate::audit::eagle::contribution::MAX_WINDOW_DAYS as u64)
+                        as u32;
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let report = crate::audit::eagle::contribution::build_report_from_storage(
+                        &self.storage,
+                        agent_id,
+                        days,
+                        now_ts,
+                    );
+                    return Ok(serde_json::to_string_pretty(&report)?);
+                }
+
+                if args.get("view").and_then(|v| v.as_str()) == Some("attribution") {
+                    use crate::audit::eagle::{attribution, effect};
+                    let conv_id = args
+                        .get("conv_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty());
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let (effects, _) =
+                        effect::load_measured_effects(&self.storage, conv_id, now_ts);
+                    let results = attribution::attribute_from_storage(&self.storage, &effects, now_ts);
+                    let summary = attribution::summarize_attributions(&results);
+                    return Ok(serde_json::to_string_pretty(&serde_json::json!({
+                        "summary": summary,
+                        "attributions": results,
+                        "note": "观察性双重差分（DiD）：处理组=被处方形态，对照组=同期同会话未被任何处方针对的同口径形态；无随机化，设计偏向低估归因",
+                    }))?);
+                }
+
                 if args.get("view").and_then(|v| v.as_str()) == Some("eagle") {
                     use crate::audit::eagle::{
                         aggregate_agent, aggregate_session, collect_events, diagnose_events,
@@ -645,6 +751,28 @@ impl McpToolRegistry {
                             top_n,
                             buckets,
                             sort_by,
+                        );
+                        Ok(serde_json::to_string_pretty(&report)?)
+                    }
+                    // Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分
+                    "dashboard" => {
+                        let ttl_secs = args
+                            .get("ttl_secs")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(60);
+                        let limit = args
+                            .get("limit")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(50) as usize;
+                        let top_n = args
+                            .get("top_n")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(5) as usize;
+                        let report = crate::web::session_insights::build_session_dashboard(
+                            self.storage.provider().as_ref(),
+                            ttl_secs,
+                            limit,
+                            top_n,
                         );
                         Ok(serde_json::to_string_pretty(&report)?)
                     }

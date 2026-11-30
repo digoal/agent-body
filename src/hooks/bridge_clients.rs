@@ -10,7 +10,7 @@ use std::str::FromStr;
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
 
-use crate::hooks::bridge::pop_rx_cache;
+use crate::hooks::prescription::pop_rx_cache;
 
 /// 支持原生 Hook 协议适配的 Agent 客户端类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

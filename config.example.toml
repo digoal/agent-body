@@ -413,6 +413,26 @@ token_guard_context_window_tokens = 1000000
 token_guard_watermark_compact_pct = 50
 # 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（范围 30..=95，默认 75，且须大于 compact 阈值）
 token_guard_watermark_emergency_pct = 75
+# Phase 91: 是否启用 Eagle 效能处方回灌
+# 把会话级浪费画像（重复调用 / 失败重试 / 零命中召回 / 大输出）转成可执行处方，
+# 经既有 rx_cache 通道注入 Agent 下一轮上下文，并沉淀为 memories(type=experience)。
+# 关闭后不再自动回灌处方（观测与画像不受影响）。
+token_guard_eagle_remedy_enabled = true
+
+# Phase 97: Eagle 随机化对照组（严格 A/B · 因果校准）
+# 把「处方是否真的让 Agent 少浪费」从观察性相关升级为随机实验因果：
+# 会话按 sha256(salt|conv_id) 确定性分组，延迟臂的处方照常生成但延后投递，
+# 由此得到真正的对照组，再与 Phase 94 的观察性 DiD 估计做偏差校准。
+# ⚠️ 默认关闭。开启即代表知情同意——延迟臂在延迟窗内拿不到处方指引。
+# 关闭时运行时行为与关闭前完全一致（不分配、不延迟、不写账本）。
+token_guard_eagle_ab_enabled = false
+# 分入延迟臂的会话比例（%）。分组分数只由 salt|conv_id 决定，改这个阈值不重排历史分组。
+token_guard_eagle_ab_control_pct = 50
+# 延迟臂的处方延迟投递时长（秒）。程序强制下限为「结局窗 300s + 60s」，
+# 否则处理会在结局窗内提前落地，窗口被污染。
+token_guard_eagle_ab_defer_seconds = 600
+# 随机化盐。换盐即开新一轮实验，不同盐的记录不混池。
+token_guard_eagle_ab_salt = "v1"
 
 # ==============================================================================
 # 13. 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (Phase 61 - ISSUE #44)

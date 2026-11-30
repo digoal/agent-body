@@ -619,7 +619,15 @@ agent-body [OPTIONS] <COMMAND>
   - `audit eagle trend [--agent-id <ID>] [--latest 10] [--window 30d] [--json]`: 按日趋势（calls / failures / out_bytes / est_tokens）。
   - `audit eagle diagnose [--path <FILE>] [--client ...] [--agent-id <ID>] [--latest 5] [--json]`: 运行 R1~R7 确定性规则并输出 `efficiency` / `stability` / `context_quality` 三项透明评分（公式与扣分项公开）。
   - `audit eagle export --output <FILE> [...]`: 导出标准化 `EagleEvent` JSON（只含元数据与 `ref_hash`，不含会话正文）。
-  - Web 只读端点：`GET /api/v1/eagle/session`、`GET /api/v1/eagle/agent`、`GET /api/v1/eagle/diagnose`；MCP `body_audit_query` 支持 `view="eagle"`（`mode=session|agent|diagnose`）。
+  - `audit eagle efficiency [--agent-id <ID>] [--window 7d] [--top-n 10] [--json]`: **Agent 效能画像与浪费点归因**（Phase 90）：Token 账（审计事件口径与有效性账本口径分列，禁止相加）+ 任务 Loop 画像（动作重复率 / 失败重试 / 本体依赖度）+ Context 质量（召回零命中 / 大输出 / 蒸馏率）+ `pg_stat_statements` 风格动作指纹 Top-N + 浪费点 Top-N（每条含证据与处置处方）。
+  - `audit eagle remedy --conv-id <ID> [--apply] [--json]`: **会话级效能处方**（Phase 91）：对指定会话（`conversationId`）做浪费归因，输出带数字证据与面向动作性质的处置处方；`--apply` 会把处方写入既有 `rx_cache` 通道（下一轮 `PreInvocation` 注入 Agent 上下文）并沉淀为 `memories(type=experience)`。本体占位会话（`mcp-live` / `hook-live` / `default`）无回灌通道，不开处方。
+  - `audit eagle effect [--conv-id <ID>] [--json]`: **处方疗效度量**（Phase 92）：回答「处方回灌后浪费形态是否真的下降」。按对齐观测窗（before `[T-300s,T]` / after `[T+1s,T+301s]`）比较同一浪费形态的命中率，输出六类判定（有效 / 改善 / 无效 / 恶化 / 数据不足 / 待观测）与**可判定有效率**。口径：前后对比、非严格 A/B（无对照组、无随机化）；after 窗未走满或样本不足一律判「数据不足」，绝不把「没数据」当成「有效」。疗效账本落 `~/.agent-body/eagle_effects.jsonl`。
+  - `audit eagle baseline [--agent-id <ID>] [--capture] [--json]`: **Agent 级画像基线与劣化告警**（Phase 93）：把「此刻的画像」与「历史基线」对比，回答「这个 Agent 是变好了还是变差了」。当前画像（固定 `24h` 滚动窗口）与历史快照**各指标中位数**基线逐项比较，输出总判定（劣化 / 改善 / 稳定 / 基线不足 / 数据不足）+ 判定理由 + 逐指标偏差表 + 劣化告警清单（每条带证据与处置处方）。口径纪律：**双闸门**判定（相对变化率 ≥1.3x 且绝对变化量达标才算劣化）、基线快照 <3 份或当前事件 <20 条一律不下结论、滚动窗口相互重叠故偏差偏保守。`--capture` 先采集一条快照再出报告（默认只读）；快照账本落 `~/.agent-body/eagle_snapshots.jsonl`。
+  - `audit eagle attribution [--conv-id <ID>] [--json]`: **处方归因分析**（Phase 94）：回答「处方回灌后观察到的降幅，究竟是处方的功劳，还是会话自身漂移」。用**观察性双重差分（DiD）**：处理组 = 被处方针对的动作形态，对照组 = 同期同会话**未被任何处方针对**的同口径形态；`DiD = 处理组变化 − 对照组变化`，净差 ≤ −10pp 判「可归因」。输出总览（处方数 / 可归因 / 不可归因 / 反向 / 无对照 / 数据不足 / 待测 + 净贡献率 + 平均净差）与逐条归因（处理组 before→after、对照组 before→after、净差、判定、说明）。口径纪律：**无随机化**（观察性准实验，结论只表述为「与处方相关的净降幅」）、**设计偏向低估**（宁可判「不可归因」也不虚报贡献）、对照组 before 窗零命中则剔除、同窗内被其它处方针对过的形态排除、聚合口径（`large_output`）无同口径对照不归因。归因是**只读**分析，不写账本。
+  - `audit eagle contribution [--agent-id <ID>] [--days <N>] [--json]`: **本体净贡献趋势**（Phase 95）：回答「过去 N 天，本体累计替 Agent 省了多少」。把 Phase 94 的逐条 DiD 归因按 **UTC 自然日 / 按 Agent** 聚合成时间序列，输出：累计**避免**次数、累计**反向超额**次数、**累计净贡献次数**（= 避免 − 超额）、净贡献 token 估算（无计量时报「不可估」而非 0）、归因率、窗口趋势（增强 / 走弱 / 持平 / 样本不足）、按日曲线与 Agent 维度份额。口径公式 `A = −after 基数 × DiD 净差`（与 Phase 94 同一套指纹级统计，`token` 口径与 DiD 口径共用同一事件过滤实现）。纪律：**估计值非实测**、**同会话相邻窗可能重复计量**（逐条打标）、**观察性 DiD 偏向低估**、**反向照记不丢弃**、**无对照不下结论**、**UTC 日桶**、**截断必披露**。`--days` 缺省 7，最大 90。
+  - `audit eagle roi [--days <N>] [--json]`: **本体净值账**（Phase 96）：回答「本体自己烧了多少？省下的够不够覆盖它自己？」。输出三段：① **收益**（两套口径并列：A = DiD 实测反推净避免 token，偏保守；B = 有效性账本规则裸奔基线节省 token，偏乐观）；② **成本**（① 注入 Agent 上下文的 token（实测 pop 记账 / 重建估计双口径分列）② 本体自身 MCP 调用输出 token ③ 本体处理延迟 P95/均值——**单列不折算成 token**，且区分「未记录耗时」与「零耗时」）；③ **净值**（处方链自净收益 = A − ①、全本体净收益 = B − ① − ②，附 ROI）。口径纪律：**收益与成本必须同口径成对**（三套口径不可相加 / 不可互相替代）、**净值为负即如实报负**并指出最大成本项、**延迟不换算 token**、**全局口径不做 Agent 拆分**（拆一半比不拆更危险）。
+  - `audit eagle experiment [--days <N>] [--json]`: **随机化对照组**（Phase 97）：回答「处方到底是不是**导致**了 Agent 少浪费」。Phase 94 的 DiD 是观察性准实验（对照组是同期同会话的「替身」而非随机分配），本命令用**真随机 A/B** 把相关升级为因果：会话按 `sha256(salt|conv_id)` 确定性分组，延迟臂的处方照常生成、照常沉淀经验，**只是延后投递**（到期必投，投不出去记 `expired` 并披露，不剥夺）。⚠️ 实践代价：会话通常在延迟时长内结束，故延迟常表现为「**这一轮不给指引**」——这是实验开启的真实代价，用 `token_guard_eagle_ab_control_pct` 调节比例。输出：① **随机化 ATE**（因果）② **观察性 DiD 估计**（相关）③ **安慰剂估计**（延迟臂真实效应为 0，应为 0）与**偏差 = ② − ①**（同子集校准），外加两臂会话/分配/可判定数与**差分流失率**、延迟臂投递状态（已投递 / 待投递 / 已过期 / 预算挤掉）、治疗落地核实计数。口径纪律：**随机化只保证分组无偏**（不保证样本有代表性）、**延迟不是剥夺**、**延迟时长必须 > 结局窗**、**对照组即安慰剂**（假阳性必须单列）、**两个数都报不得只报有利的**、**主估计不做选择性排除**、**统计单元 = 随机化单元 = 会话**、**实验默认关闭**（开启即知情同意）。`--days` 缺省 7，最大 90。
+  - Web 只读端点：`GET /api/v1/eagle/session`、`GET /api/v1/eagle/agent`、`GET /api/v1/eagle/diagnose`、`GET /api/v1/eagle/efficiency`、`GET /api/v1/eagle/contribution`（Phase 95 本体净贡献趋势）、`GET /api/v1/eagle/roi`（Phase 96 本体净值账）、`GET /api/v1/eagle/experiment`（Phase 97 随机化对照组）；MCP `body_audit_query` 支持 `view="eagle"`（`mode=session|agent|diagnose`）、`view="efficiency"`（Agent 效能画像，返回体含 `remedies` 会话处方数组与 `effects` / `effect_summary` 疗效字段）与 `view="baseline"`（Phase 93 画像基线与劣化告警报告）与 `view="attribution"`（Phase 94 处方归因报告：`summary` 净贡献率 + `attributions` 逐条 DiD 结论）与 `view="contribution"`（Phase 95 本体净贡献趋势报告：`summary` 累计净额与趋势 + `daily` 日度曲线 + `by_agent` Agent 维度 + `records` 逐条明细 + `discipline` 诚实性纪律清单；用 `days` 指定窗口天数 1~90）与 `view="roi"`（Phase 96 本体净值账报告：`summary` 收益/成本/净值/判定 + `discipline` 9 条诚实性纪律清单；用 `days` 指定窗口天数 1~90）与 `view="experiment"`（Phase 97 随机化对照组报告：`summary` 三个数（ATE / 观察性 DiD / 安慰剂）+ 偏差 + 两臂统计 + `discipline` 10 条诚实性纪律清单 + `records` 逐条明细；用 `days` 指定窗口天数 1~90）。
   - **ed25519 签名**：`identity.sign = true`（或环境变量 `AGENT_BODY_AUDIT_SIGN=1`）后，每条链条目的 `hash` 会被签名并附带公钥（`sig`/`pubkey`，不参与哈希，旧账本仍可校验）。私钥为 `~/.agent-body/audit_signing.key`（0600，`AGENT_BODY_AUDIT_KEY` 可改路径，首次使用自动生成；请自行备份、不要入库）。
   - `audit verify --require-signed` 要求每条带有效签名；`audit verify --pubkey <hex>` 钉扎受信公钥（隐含要求签名）。**只有钉扎公钥或带外保存公钥，才能防住“攻击者重算整链并换成自己的密钥”**。
   - 边界：同一 client+profile+workspace 共享一个 `agent_id`，实例以 `session_id` 区分；签名防的是没有私钥的篡改者，私钥与账本同机泄露则无法防；签名只保证条目事后不被伪造，不保证写入前内容真实。
@@ -645,6 +653,9 @@ agent-body [OPTIONS] <COMMAND>
   - `runtime-mode --mode <bypass|shadow_ab|body_only> [--mcp-profile <core|dev|ops|full>] [--shadow-primary <body|live>] [--persist]`: 切换三态运行模式与 MCP 减税档位（`--persist` 写回 `config.toml`）。
   - `ab-compare <QUERY> [--limit 10] [--window 7d]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
   - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率与自愈统计。
+  - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 活跃会话实时视图（`pg_stat_activity` 风格），逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
+  - `statements [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`: `pg_stat_statements` 风格的慢工具 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
+  - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（perfinsight 风格，Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
 - **调用示例**:
   ```bash
   agent-body body manifest
@@ -660,6 +671,9 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body perf-awr --vs-baseline true
   agent-body body perf-tune
   agent-body body metrics --format prometheus
+  agent-body body sessions --ttl-secs 60
+  agent-body body statements --window-secs 3600 --sort-by p95
+  agent-body body dashboard --ttl-secs 60 --top-n 5
   ```
 
 ---

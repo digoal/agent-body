@@ -10,9 +10,18 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod active_sessions;
 pub mod adapters;
 pub mod aggregator;
+pub mod attribution;
+pub mod contribution;
+pub mod effect;
+pub mod efficiency;
+pub mod experiment;
+pub mod remedy;
+pub mod roi;
 pub mod rules;
+pub mod snapshot;
 
 pub use adapters::{
     discover_sessions, events_from_chain, events_from_storage, parse_transcript_file,
@@ -22,6 +31,18 @@ pub use aggregator::{
     aggregate_agent, aggregate_edges, aggregate_session, AgentReport, EdgeKind, EdgeStats,
     SessionReport, ToolSummary, TrendBucket, WatermarkPoint,
 };
+pub use attribution::{AttributionResult, AttributionSummary};
+pub use contribution::{
+    AgentContribution, ContributionRecord, ContributionReport, ContributionSummary,
+    DailyContribution,
+};
+pub use effect::{EffectSummary, RemedyEffect};
+pub use experiment::{
+    AbAssignment, AbRecord, ArmStats, ExperimentReport, ExperimentSummary,
+};
+pub use remedy::{RemedyFinding, SessionRemedy};
+pub use roi::{BenefitBreakdown, CostBreakdown, NetValue, RoiReport, RoiSummary};
+pub use snapshot::{BaselineReport, MetricDeviation, ProfileAlert, ProfileSnapshot};
 pub use rules::{
     diagnose_events, DiagnoseReport, EagleThresholds, Finding, ScoreBreakdown, ScoresReport,
 };

@@ -3,7 +3,6 @@
 //! 统一承接 `session_start`、`pre_tool`、`post_tool`、`pre_invocation`、`stop` 五大事件，
 //! 对零 DB 事件（`pre_invocation`/`stop`/纯放行 `pre_tool`/常规 `post_tool`）走极速快路径。
 
-use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -23,7 +22,6 @@ use crate::hooks::{
 };
 use crate::storage::Storage;
 
-const MAX_RX_CACHE_BYTES: usize = 2600;
 
 const FAILURE_SIGNATURES: &[&str] = &[
     "Connection refused",
@@ -231,7 +229,16 @@ pub fn handle_bridge_with_storage_for_client(
         "stop" => handle_stop(&payload),
         "session_start" => handle_session_start(cfg, storage)?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
-        "post_tool" => handle_post_tool_with_storage(&payload, storage),
+        "post_tool" => {
+            let resp = handle_post_tool_with_storage(&payload, storage);
+            // Phase 91: 本轮动作已落审计轨迹，浪费形态可见 → 生成处方并回灌到下一轮上下文
+            let conv_id = payload
+                .get("conversationId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            crate::hooks::remedy_feedback::maybe_push_remedy(storage, cfg, conv_id);
+            resp
+        }
         _ => json!({}),
     };
     Ok(render_outgoing_response(
@@ -251,7 +258,7 @@ fn evaluate_cli_bridge_with_loader<F>(
     load_storage: F,
 ) -> Result<Value>
 where
-    F: FnOnce() -> Result<Storage>,
+    F: Fn() -> Result<Storage>,
 {
     let store = ReadLedgerStore::default_host();
     evaluate_cli_bridge_with_loader_and_store(event, raw_stdin, cfg, &store, load_storage)
@@ -266,7 +273,7 @@ fn evaluate_cli_bridge_with_loader_and_store<F>(
     load_storage: F,
 ) -> Result<Value>
 where
-    F: FnOnce() -> Result<Storage>,
+    F: Fn() -> Result<Storage>,
 {
     let wm_store = WatermarkStore::default_host();
     evaluate_cli_bridge_with_stores(event, raw_stdin, cfg, ledger_store, &wm_store, load_storage)
@@ -282,7 +289,7 @@ fn evaluate_cli_bridge_with_stores<F>(
     load_storage: F,
 ) -> Result<Value>
 where
-    F: FnOnce() -> Result<Storage>,
+    F: Fn() -> Result<Storage>,
 {
     evaluate_cli_bridge_for_client_with_stores(
         event,
@@ -305,7 +312,7 @@ fn evaluate_cli_bridge_for_client_with_stores<F>(
     load_storage: F,
 ) -> Result<Value>
 where
-    F: FnOnce() -> Result<Storage>,
+    F: Fn() -> Result<Storage>,
 {
     let ev = event.trim().to_ascii_lowercase();
     let raw_payload: Value =
@@ -343,6 +350,17 @@ where
             }
         }
         "post_tool" => {
+            let conv_id = payload
+                .get("conversationId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            // Phase 91: 本轮动作已落审计轨迹，浪费形态可见 → 派生零 DB 子进程开处方并回灌
+            if crate::hooks::remedy_feedback::should_scan(
+                conv_id,
+                cfg.runtime.token_guard_eagle_remedy_enabled,
+            ) {
+                spawn_async_remedy_scan(conv_id);
+            }
             if let Some(fast) = try_post_tool_fast(&payload, ledger_store) {
                 fast
             } else {
@@ -703,6 +721,30 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
     json!({})
 }
 
+/// Phase 91: 派生子进程执行 Eagle 处方扫描（保持 Hook 进程零 DB）
+fn spawn_async_remedy_scan(conv_id: &str) {
+    if cfg!(test) || conv_id.trim().is_empty() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
+    if let Err(e) = Command::new(exe)
+        .args([
+            "audit",
+            "eagle",
+            "remedy",
+            "--conv-id",
+            conv_id,
+            "--apply",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        eprintln!("[HooksBridge][WARN] 后台派生处方扫描失败: {}", e);
+    }
+}
+
 fn handle_session_start(cfg: &Config, storage: &Storage) -> Result<Value> {
     let provider = cfg.build_memory_provider(storage.clone());
     let assembler = BriefAssembler::new(storage.clone(), Some(provider));
@@ -717,25 +759,8 @@ fn handle_session_start(cfg: &Config, storage: &Storage) -> Result<Value> {
     }))
 }
 
-pub(crate) fn pop_rx_cache(payload: &Value) -> Option<String> {
-    let path = rx_cache_path(payload);
-    if !path.exists() {
-        return None;
-    }
-    let hint = fs::read_to_string(&path).unwrap_or_default();
-    if let Err(e) = fs::remove_file(&path) {
-        eprintln!("[HooksBridge][WARN] 清理处方缓存失败 ({:?}): {}", path, e);
-    }
-    let trimmed = hint.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
 fn handle_pre_invocation(payload: &Value) -> Value {
-    let Some(trimmed) = pop_rx_cache(payload) else {
+    let Some(trimmed) = crate::hooks::prescription::pop_rx_cache(payload) else {
         return json!({});
     };
     json!({
@@ -786,83 +811,12 @@ fn spawn_async_post_sync(tool_name: &str, path: &str) {
     }
 }
 
-fn rx_cache_path(payload: &Value) -> PathBuf {
+fn append_rx_cache(payload: &Value, hint: &str) {
     let conv_id = payload
         .get("conversationId")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
-    let safe_id: String = conv_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect();
-    let final_id = if safe_id.is_empty() {
-        "default".to_string()
-    } else {
-        safe_id
-    };
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home)
-        .join(".agent-body")
-        .join("tmp")
-        .join(format!("agy_rx_{}.txt", final_id))
-}
-
-fn append_rx_cache(payload: &Value, hint: &str) {
-    let trimmed = hint.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    let path = rx_cache_path(payload);
-    if let Some(parent) = path.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            eprintln!("[HooksBridge][WARN] 创建处方缓存目录失败 ({:?}): {}", parent, e);
-            return;
-        }
-    }
-    let existing = fs::read_to_string(&path).unwrap_or_default();
-    let existing_trimmed = existing.trim();
-    if existing_trimmed.contains(trimmed) {
-        return;
-    }
-    let combined = if existing_trimmed.is_empty() {
-        truncate_utf8_bytes(trimmed, MAX_RX_CACHE_BYTES)
-    } else {
-        let remaining = MAX_RX_CACHE_BYTES.saturating_sub(existing_trimmed.len() + 2);
-        if remaining < 120 {
-            return;
-        }
-        let clipped = truncate_utf8_bytes(trimmed, remaining);
-        format!("{}\n\n{}", existing_trimmed, clipped)
-    };
-    if let Err(e) = fs::write(&path, combined) {
-        eprintln!("[HooksBridge][WARN] 写入处方缓存失败 ({:?}): {}", path, e);
-    }
-}
-
-fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    let slice = &s[..end];
-    if let Some(pos) = slice.rfind('\n') {
-        if pos > 0 {
-            return slice[..pos].to_string();
-        }
-    }
-    slice.to_string()
+    crate::hooks::prescription::push_rx_hint(conv_id, hint);
 }
 
 fn is_noise_path(path: &str) -> bool {
@@ -998,6 +952,7 @@ fn extract_failure_text(payload: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
