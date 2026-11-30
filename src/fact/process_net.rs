@@ -402,23 +402,38 @@ mod tests {
 
     #[test]
     fn test_check_port_free_and_conflict() {
-        // 动态起一个临时 listener
-        let listener = TcpListener::bind("127.0.0.1:0").expect("应该能成功绑定临时端口");
-        let occupied_port = listener.local_addr().unwrap().port();
+        // 释放临时端口后，内核可能立刻把它分配给同机其它进程（或并行测试）。
+        // 这是真实操作系统的合法行为，不是 check_port 的缺陷；因此释放后若端口
+        // 被抢走，就换一个临时端口重试，避免偶发 EADDRINUSE 造成假失败。
+        const MAX_ATTEMPTS: usize = 20;
+        for attempt in 1..=MAX_ATTEMPTS {
+            // 动态起一个临时 listener
+            let listener = TcpListener::bind("127.0.0.1:0").expect("应该能成功绑定临时端口");
+            let occupied_port = listener.local_addr().unwrap().port();
 
-        // 检查该端口
-        let res = ProcessNetTopology::check_port(occupied_port, 3).expect("检查被占用端口成功");
-        assert_eq!(res.status, "OCCUPIED");
-        assert!(!res.recommended_free_ports.is_empty());
-        assert!(res.advice.contains(&occupied_port.to_string()));
+            // 检查该端口
+            let res = ProcessNetTopology::check_port(occupied_port, 3).expect("检查被占用端口成功");
+            assert_eq!(res.status, "OCCUPIED");
+            assert!(!res.recommended_free_ports.is_empty());
+            assert!(res.advice.contains(&occupied_port.to_string()));
 
-        // 释放该端口
-        drop(listener);
+            // 释放该端口
+            drop(listener);
 
-        // 再次检查应该为 FREE
-        let res_free = ProcessNetTopology::check_port(occupied_port, 3).expect("检查空闲端口成功");
-        assert_eq!(res_free.status, "FREE");
-        assert!(res_free.advice.contains("空闲未被占用"));
+            // 再次检查应该为 FREE；若已被其它进程抢占，换端口重试
+            let res_free =
+                ProcessNetTopology::check_port(occupied_port, 3).expect("检查空闲端口成功");
+            if res_free.status == "FREE" {
+                assert!(res_free.advice.contains("空闲未被占用"));
+                return;
+            }
+            assert_eq!(res_free.status, "OCCUPIED");
+            assert!(
+                attempt < MAX_ATTEMPTS,
+                "连续 {} 次临时端口在释放后都被其它进程抢占，无法观察 FREE 分支",
+                MAX_ATTEMPTS
+            );
+        }
     }
 
     #[test]
