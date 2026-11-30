@@ -15,6 +15,8 @@ use agent_body::hooks::ab_experiment;
 use agent_body::storage::models::AuditEventRecord;
 use agent_body::storage::Storage;
 
+mod common;
+
 /// 依赖进程级环境变量的用例需串行（账本路径隔离）
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -106,6 +108,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn test_randomized_experiment_reports_negative_ate_and_placebo_zero() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("ate");
     let ab_ledger = dir.join("ab.jsonl");
@@ -175,6 +178,7 @@ fn test_randomized_experiment_reports_negative_ate_and_placebo_zero() {
 
 #[test]
 fn test_control_arm_does_not_enter_effectiveness_ledger() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("isolate");
     let ab_ledger = dir.join("ab.jsonl");
@@ -242,6 +246,7 @@ fn test_control_arm_does_not_enter_effectiveness_ledger() {
 
 #[test]
 fn test_experiment_disabled_keeps_phase96_behavior() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("off");
     let ab_ledger = dir.join("ab.jsonl");
@@ -290,6 +295,7 @@ fn test_experiment_disabled_keeps_phase96_behavior() {
 
 #[test]
 fn test_deferred_prescription_is_delivered_when_due() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("deliver");
     let ab_ledger = dir.join("ab.jsonl");
@@ -358,6 +364,7 @@ fn test_deferred_prescription_is_delivered_when_due() {
 
 #[test]
 fn test_report_json_has_stable_keys() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("json");
     let ab_ledger = dir.join("ab.jsonl");

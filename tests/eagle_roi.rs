@@ -10,6 +10,8 @@ use agent_body::audit::eagle::roi;
 use agent_body::storage::models::{AuditEventRecord, EffectivenessLedgerRecord};
 use agent_body::storage::Storage;
 
+mod common;
+
 /// 依赖进程级环境变量的用例需串行（账本路径隔离）
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -91,6 +93,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn test_end_to_end_net_value() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("e2e");
     let injections = dir.join("injections.jsonl");
@@ -159,6 +162,7 @@ fn test_end_to_end_net_value() {
 
 #[test]
 fn test_injection_ledger_write_does_not_block_pop() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("pop");
     let injections = dir.join("injections.jsonl");
@@ -192,6 +196,7 @@ fn test_injection_ledger_write_does_not_block_pop() {
 
 #[test]
 fn test_reconstructed_caliber_used_without_measurement() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("rebuild");
     let injections = dir.join("injections.jsonl");
@@ -247,6 +252,7 @@ fn test_reconstructed_caliber_used_without_measurement() {
 
 #[test]
 fn test_window_filters_old_injections() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("window");
     let injections = dir.join("injections.jsonl");
@@ -274,6 +280,7 @@ fn test_window_filters_old_injections() {
 
 #[test]
 fn test_empty_data_yields_no_conclusion() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("empty");
     let injections = dir.join("injections.jsonl");
@@ -300,6 +307,7 @@ fn test_empty_data_yields_no_conclusion() {
 
 #[test]
 fn test_negative_net_is_reported_as_is() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("negative");
     let injections = dir.join("injections.jsonl");
@@ -343,6 +351,7 @@ fn test_negative_net_is_reported_as_is() {
 
 #[test]
 fn test_report_json_has_stable_keys() {
+    let _env = common::env_lock();
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("json");
     let injections = dir.join("injections.jsonl");

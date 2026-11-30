@@ -11,6 +11,8 @@ use agent_body::audit::{AuditEventInput, AuditLogger};
 use agent_body::audit::eagle::snapshot;
 use agent_body::storage::Storage;
 
+mod common;
+
 fn agent_id() -> String {
     "agt-phase93".to_string()
 }
@@ -112,6 +114,7 @@ fn seed_healthy_snapshot(ledger: &PathBuf, agent: &str, ts: i64) {
 
 #[test]
 fn test_baseline_needs_history_before_concluding() {
+    let _env = common::env_lock();
     let ledger = isolate_ledger("history");
     let storage = Storage::open_in_memory().expect("storage");
     let agent = agent_id();
@@ -144,6 +147,7 @@ fn test_baseline_needs_history_before_concluding() {
 
 #[test]
 fn test_degradation_alert_reaches_agent_context() {
+    let _env = common::env_lock();
     let ledger = isolate_ledger("degrade");
     let storage = Storage::open_in_memory().expect("storage");
     let agent = agent_id();
@@ -178,6 +182,7 @@ fn test_degradation_alert_reaches_agent_context() {
 
 #[test]
 fn test_insufficient_current_sample_yields_no_alert() {
+    let _env = common::env_lock();
     let ledger = isolate_ledger("small");
     let storage = Storage::open_in_memory().expect("storage");
     let agent = agent_id();
@@ -201,6 +206,7 @@ fn test_insufficient_current_sample_yields_no_alert() {
 
 #[test]
 fn test_placeholder_session_gets_no_baseline_alert() {
+    let _env = common::env_lock();
     let ledger = isolate_ledger("placeholder");
     let storage = Storage::open_in_memory().expect("storage");
     let agent = agent_id();

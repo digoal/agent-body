@@ -10,6 +10,8 @@ use agent_body::audit::eagle::effect::{append_effect_at, build_pending_effect, R
 use agent_body::storage::models::AuditEventRecord;
 use agent_body::storage::Storage;
 
+mod common;
+
 /// 处方推送时刻相对当前时刻的偏移（秒）
 const PUSH_OFFSET: i64 = -600;
 
@@ -117,6 +119,7 @@ fn temp_ledger(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn test_prescription_drop_beyond_control_is_attributed() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let conv = conv_id();
     let now = chrono::Utc::now().timestamp();
@@ -150,6 +153,7 @@ fn test_prescription_drop_beyond_control_is_attributed() {
 
 #[test]
 fn test_joint_drop_is_not_attributed() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let conv = conv_id();
     let now = chrono::Utc::now().timestamp();
@@ -175,6 +179,7 @@ fn test_joint_drop_is_not_attributed() {
 
 #[test]
 fn test_session_without_control_yields_no_conclusion() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let conv = conv_id();
     let now = chrono::Utc::now().timestamp();
@@ -194,6 +199,7 @@ fn test_session_without_control_yields_no_conclusion() {
 
 #[test]
 fn test_efficiency_profile_carries_attribution() {
+    let _env = common::env_lock();
     let dir = std::env::temp_dir().join(format!("eagle-attr-profile-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let snapshots = dir.join("snapshots.jsonl");

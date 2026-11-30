@@ -9,12 +9,15 @@ use agent_body::audit::{AuditEventInput, AuditLogger};
 use agent_body::storage::models::AuditQueryFilter;
 use agent_body::storage::Storage;
 
+mod common;
+
 fn conv_id() -> String {
     format!("eagle-effect-test-{}", std::process::id())
 }
 
 #[test]
 fn test_prescription_is_pushed_remembered_and_baselined() {
+    let _env = common::env_lock();
     // 疗效账本隔离到临时文件（避免污染真实账本）
     let dir = std::env::temp_dir().join(format!("eagle-effect-ledger-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -105,6 +108,7 @@ fn test_prescription_is_pushed_remembered_and_baselined() {
 
 #[test]
 fn test_placeholder_session_gets_no_prescription() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     for _i in 0..5 {
         AuditLogger::record(

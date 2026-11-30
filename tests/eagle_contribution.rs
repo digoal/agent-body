@@ -8,6 +8,8 @@ use agent_body::audit::eagle::effect::{build_pending_effect, RemedyEffect};
 use agent_body::storage::models::AuditEventRecord;
 use agent_body::storage::Storage;
 
+mod common;
+
 /// 取 `days_ago` 天前某个 UTC 日的 12:00（保证落在该 UTC 日内）
 fn utc_noon(days_ago: i64, now: i64) -> i64 {
     let day_start = now - now.rem_euclid(86_400);
@@ -109,6 +111,7 @@ fn make_effect(storage: &Storage, conv: &str, agent: &str, push: i64) -> RemedyE
 
 #[test]
 fn test_daily_buckets_split_across_utc_days() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let day1 = utc_noon(2, now);
@@ -138,6 +141,7 @@ fn test_daily_buckets_split_across_utc_days() {
 
 #[test]
 fn test_avoided_calls_derived_from_did() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -168,6 +172,7 @@ fn test_avoided_calls_derived_from_did() {
 
 #[test]
 fn test_contradicted_counted_as_negative() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -187,6 +192,7 @@ fn test_contradicted_counted_as_negative() {
 
 #[test]
 fn test_no_control_yields_no_conclusion() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -204,6 +210,7 @@ fn test_no_control_yields_no_conclusion() {
 
 #[test]
 fn test_empty_ledger_returns_empty_report() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let rep = contribution::build_report_from_effects(&storage, &[], None, 7, now);
@@ -218,6 +225,7 @@ fn test_empty_ledger_returns_empty_report() {
 
 #[test]
 fn test_trend_direction_across_days() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let day1 = utc_noon(2, now);
@@ -245,6 +253,7 @@ fn test_trend_direction_across_days() {
 
 #[test]
 fn test_agent_breakdown_and_filter() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -279,6 +288,7 @@ fn test_agent_breakdown_and_filter() {
 
 #[test]
 fn test_no_token_metering_reports_none() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -298,6 +308,7 @@ fn test_no_token_metering_reports_none() {
 
 #[test]
 fn test_window_filters_out_old_effects() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let old_push = now - 100 * 86_400;
@@ -315,6 +326,7 @@ fn test_window_filters_out_old_effects() {
 
 #[test]
 fn test_report_json_has_stable_keys() {
+    let _env = common::env_lock();
     let storage = Storage::open_in_memory().expect("open storage");
     let now = chrono::Utc::now().timestamp();
     let push = now - 86_400;
@@ -344,6 +356,7 @@ fn test_report_json_has_stable_keys() {
 
 #[test]
 fn test_storage_entry_reads_ledger() {
+    let _env = common::env_lock();
     let dir = std::env::temp_dir().join(format!("eagle-contrib-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let ledger = dir.join("effects.jsonl");
