@@ -108,6 +108,7 @@ fn seed_healthy_snapshot(ledger: &PathBuf, agent: &str, ts: i64) {
         est_tokens: 0,
         avg_tokens_per_event: 0.0,
         large_output_calls: 0,
+        source: snapshot::SOURCE_RUNTIME.to_string(),
     };
     assert!(snapshot::append_snapshot_at(ledger, &snap));
 }

@@ -29,7 +29,7 @@ use crate::hooks::watermark::{
     compute_tier_with_hysteresis, resolve_effective_window, ContextWatermarkTier,
 };
 
-const ESTIMATED_BYTES_PER_LINE: u64 = 48;
+pub(crate) const ESTIMATED_BYTES_PER_LINE: u64 = 48;
 
 /// CLI / API 审计查询参数
 #[derive(Debug, Clone)]

@@ -248,7 +248,7 @@ pub struct ExperimentReport {
 
 /// 会话内取哪些 Δ 参与聚合
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DeltaMode {
+pub enum DeltaMode {
     /// 全部可判定记录
     All,
     /// 仅「观察性 DiD 也算得出」的记录（与 ②③ 同集）
@@ -429,7 +429,9 @@ fn select_delta(r: &AbRecord, mode: DeltaMode) -> Option<f64> {
 ///
 /// 随机化单元是会话，统计单元也必须是会话——否则同会话多条处方彼此相关，
 /// 且处理会改变后续处方的产生数量 → 聚类错配 + 选择偏倚。
-fn session_level_means(records: &[AbRecord], arm: &str, mode: DeltaMode) -> Vec<f64> {
+///
+/// Phase 98 的机制级实验沿用同一套聚合口径（仅 Δ 的含义不同）。
+pub fn session_level_means(records: &[AbRecord], arm: &str, mode: DeltaMode) -> Vec<f64> {
     let mut per_conv: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
     for r in records {
         if r.assignment.arm != arm {
@@ -553,7 +555,7 @@ pub fn discipline_notes() -> Vec<String> {
         "观察性估计与随机化 ATE 两个都报，并给出差值（偏差）；不得只报对自己有利的那个数。".to_string(),
         "治疗落地在结局窗外的记录单列，主估计不做选择性排除（避免按治疗是否生效来筛样本）；次要估计给出「落地已核实」子集。".to_string(),
         "组内样本不足、结局窗未走满、会话事件缺失的记录一律不下结论，只计数披露；两臂的可判定占比（差分流失）必须对照看。".to_string(),
-        "随机化只覆盖 Eagle 会话级处方这一条通道；水位档位、ReadLedger 骨架、AOPCC 自愈不参与随机化，其效果不在估计量内。".to_string(),
+        "本视图只覆盖 Eagle 会话级处方这一条通道（机制级随机实验见 Phase 98 的独立视图 view=mechanism）；水位档位、AOPCC 自愈不参与随机化，其效果不在本估计量内。".to_string(),
         "本 Phase 数字随新增数据滚动变化，不是不可变审计结论；实验默认关闭，开启即代表知情同意（延迟组短期内拿不到指引）。".to_string(),
     ]
 }

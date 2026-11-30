@@ -12,6 +12,8 @@ pub mod diagnoser;
 pub mod dispatcher;
 pub mod distill;
 pub mod event_bus;
+pub mod mech_experiment;
+pub mod mech_gate;
 pub mod outline;
 pub mod pipeline;
 pub mod prescription;
@@ -39,6 +41,7 @@ pub use diagnoser::{
 pub use dispatcher::{HookAction, HookDispatcher, HookFilter, HookRule};
 pub use distill::{distill_output, run_distill_cli, DistillKind, DistillOutput};
 pub use event_bus::{EventBus, EventBusHandle};
+pub use mech_experiment::{Gate, Mechanism};
 pub use outline::{extract_file_outline, format_outline_compact, FileOutline, OutlineItem};
 pub use pipeline::{
     HookAuditRecord, HookPipeline, HookPipelineEngine, HookStep, OnFailureStrategy,

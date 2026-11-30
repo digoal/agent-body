@@ -160,6 +160,12 @@ pub struct ProfileSnapshot {
     pub avg_tokens_per_event: f64,
     /// 大输出调用次数
     pub large_output_calls: u64,
+    /// Phase 98: 快照来源（`runtime` / `test` / `unknown`）
+    ///
+    /// 老账本行没有此字段——必须 `serde(default)`，否则历史账本整本读不出来。
+    /// `test` 来源的快照**不参与基线构造**（测试污染会抬高基线、削弱劣化告警）。
+    #[serde(default)]
+    pub source: String,
 }
 
 /// 单项指标相对基线的偏差
@@ -373,6 +379,7 @@ pub fn build_current_snapshot(profile: &EfficiencyProfile, now_ts: i64) -> Profi
         est_tokens: profile.token.audited_est_tokens,
         avg_tokens_per_event,
         large_output_calls: profile.context.large_output_calls,
+        source: current_source().to_string(),
     }
 }
 
@@ -400,8 +407,37 @@ pub fn load_candidates_from(
         .filter(|s| s.agent_id == agent_id)
         .filter(|s| s.captured_ts >= cutoff)
         .filter(|s| s.snapshot_id != exclude_id)
+        .filter(|s| s.source != SOURCE_TEST)
         .cloned()
         .collect()
+}
+
+/// Phase 98: 快照来源打标
+///
+/// - `test`：测试二进制采集——**不参与基线构造**（污染会抬高基线、削弱劣化告警）
+/// - `runtime`：真实运行时采集（daemon / hook / CLI 人工采集）
+/// - `unknown`：历史账本行（无来源字段）——保留参与基线，但计数披露
+pub const SOURCE_TEST: &str = "test";
+pub const SOURCE_RUNTIME: &str = "runtime";
+pub const SOURCE_UNKNOWN: &str = "unknown";
+
+/// 当前采集来源（测试二进制 → `test`）
+pub fn current_source() -> &'static str {
+    if crate::hooks::prescription::is_test_binary() {
+        SOURCE_TEST
+    } else {
+        SOURCE_RUNTIME
+    }
+}
+
+/// 基线候选中被来源打标排除的统计（供报告披露）
+pub fn source_census(snapshots: &[ProfileSnapshot]) -> (usize, usize) {
+    let test_rows = snapshots.iter().filter(|s| s.source == SOURCE_TEST).count();
+    let unknown_rows = snapshots
+        .iter()
+        .filter(|s| s.source.is_empty() || s.source == SOURCE_UNKNOWN)
+        .count();
+    (test_rows, unknown_rows)
 }
 
 // ─────────────────────────── 偏差分析 ────────────────────────────────
@@ -463,6 +499,7 @@ fn composite_baseline(candidates: &[ProfileSnapshot], agent_id: &str) -> Profile
         est_tokens: median(&mut est_tokens) as u64,
         avg_tokens_per_event: round2(median(&mut avg_tokens_per_event)),
         large_output_calls: median(&mut large_output_calls) as u64,
+        source: SOURCE_UNKNOWN.to_string(),
     }
 }
 
@@ -840,6 +877,7 @@ mod tests {
             est_tokens: 10_000,
             avg_tokens_per_event: tokens,
             large_output_calls: 1,
+            source: SOURCE_RUNTIME.to_string(),
         }
     }
 

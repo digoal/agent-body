@@ -9,7 +9,7 @@
 
 use std::env;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -167,12 +167,20 @@ pub enum TokenGuardDecision {
         reason: String,
         suggestion: String,
         target: String,
+        /// Phase 98: 产出该决策的机制（`guard`）——用于机制级随机化分组
+        mechanism: &'static str,
+        /// Phase 98: 本次干预本可节省的字节（反事实估算；不可估时为 0）
+        estimated_saved_bytes: u64,
     },
     /// 放行但注入参数覆写（如大文件首屏切片、搜索命令追加忽略目录与行数截断）
     Overwrite {
         overwrite: Value,
         suggestion: String,
         target: String,
+        /// Phase 98: 产出该决策的机制（`guard` / `distill`）
+        mechanism: &'static str,
+        /// Phase 98: 本次干预本可节省的字节（反事实估算；不可估时为 0）
+        estimated_saved_bytes: u64,
     },
 }
 
@@ -367,6 +375,8 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                 suggestion: "请先用 `rg` 定位行号，或显式传入 StartLine/EndLine (<=200 行) 定点读取。"
                     .to_string(),
                 target: path_str.to_string(),
+                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                estimated_saved_bytes: file_size_of(path_str),
             };
         }
     }
@@ -405,6 +415,8 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                         ),
                         suggestion: "请改用 `rg -o` / `jq` / `python3` 提取目标片段。".to_string(),
                         target: path_str.to_string(),
+                        mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                        estimated_saved_bytes: size as u64,
                     };
                 }
             }
@@ -413,6 +425,8 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
 
     let exceeds_lines = count_lines_exceeds(path, policy.max_full_read_lines).unwrap_or(false);
     if size > policy.max_full_read_bytes || exceeds_lines {
+        let prefix_bytes = estimate_prefix_bytes(path, policy.auto_slice_lines);
+        let saved = (size as u64).saturating_sub(prefix_bytes);
         return TokenGuardDecision::Overwrite {
             overwrite: json!({
                 "StartLine": 1,
@@ -423,10 +437,48 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                 policy.auto_slice_lines
             ),
             target: path_str.to_string(),
+            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            estimated_saved_bytes: saved,
         };
     }
 
     TokenGuardDecision::Pass
+}
+
+/// 文件字节数（不可读时为 0）
+fn file_size_of(path_str: &str) -> u64 {
+    std::fs::metadata(path_str).map(|m| m.len()).unwrap_or(0)
+}
+
+/// 估算「首屏切片」实际会读进的字节数（有界读取，读满 N 行即停）
+///
+/// 用于反事实估算：切片本可省下的字节 = 文件总字节 − 首屏字节。
+/// 按行精确停靠（不按块边界停），否则中等文件会把首屏字节高估一个块，
+/// 使「本可节省」被系统性低估。读取上限 2MB，避免极端超长行文件把内存打爆。
+fn estimate_prefix_bytes(path: &Path, max_lines: usize) -> u64 {
+    const MAX_PREFIX_BYTES: u64 = 2 * 1024 * 1024;
+    let Ok(file) = File::open(path) else {
+        return 0;
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut total = 0u64;
+    let mut lines = 0usize;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                total += n as u64;
+                lines += 1;
+                if lines >= max_lines || total >= MAX_PREFIX_BYTES {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    total.min(MAX_PREFIX_BYTES)
 }
 
 fn has_complex_shell_ops(cmd: &str, allow_pipe: bool) -> bool {
@@ -716,6 +768,8 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                 overwrite: json!({ cmd_key: new_cmd }),
                 suggestion: "已为 `rg` 注入全局忽略配置与输出行数上限。".to_string(),
                 target: stripped.chars().take(120).collect(),
+                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                estimated_saved_bytes: 0,
             };
         }
         return TokenGuardDecision::Pass;
@@ -743,6 +797,8 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                 overwrite: json!({ cmd_key: new_cmd }),
                 suggestion: "已为递归 `grep` 自动注入噪音目录排除与输出行数上限。".to_string(),
                 target: stripped.chars().take(120).collect(),
+                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                estimated_saved_bytes: 0,
             };
         }
         if !has_compound {
@@ -763,6 +819,8 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
             overwrite: json!({ cmd_key: new_cmd }),
             suggestion: "已为独立 `find` 自动追加输出行数上限保护。".to_string(),
             target: stripped.chars().take(120).collect(),
+            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            estimated_saved_bytes: 0,
         };
     }
 
@@ -785,6 +843,8 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                     kind.as_str()
                 ),
                 target: stripped.chars().take(120).collect(),
+                mechanism: crate::hooks::mech_experiment::MECH_DISTILL,
+                estimated_saved_bytes: 0,
             };
         }
     }
@@ -812,6 +872,8 @@ fn evaluate_search_tool(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDe
             ),
             suggestion: "请缩小 SearchPath 至源码目录。".to_string(),
             target: target.to_string(),
+            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            estimated_saved_bytes: 0,
         };
     }
     TokenGuardDecision::Pass
@@ -899,6 +961,13 @@ mod tests {
                 overwrite: json!({"StartLine": 1, "EndLine": 250}),
                 suggestion: "大文件已自动切片为第 1~250 行（如需后文请先 `rg -n` 定位行号再传 StartLine/EndLine）。".to_string(),
                 target: large.to_string_lossy().to_string(),
+                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                estimated_saved_bytes: match &d_large {
+                    TokenGuardDecision::Overwrite { estimated_saved_bytes, .. } => {
+                        *estimated_saved_bytes
+                    }
+                    _ => 0,
+                },
             }
         );
 

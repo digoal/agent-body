@@ -442,7 +442,11 @@ fn try_pre_tool_fast(
         }
         "read_file" | "view_file" | "read" => {
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
+            let upstream_ow = match crate::hooks::mech_gate::apply_gate(
+                payload,
+                TokenGuardEngine::evaluate(tname, args, &policy),
+                cfg,
+            ) {
                 TokenGuardDecision::Deny { .. } => return None,
                 TokenGuardDecision::Overwrite { overwrite, .. } => Some(overwrite),
                 TokenGuardDecision::Pass => None,
@@ -456,7 +460,7 @@ fn try_pre_tool_fast(
             let cwd = payload.get("cwd").and_then(|v| v.as_str());
             let step_idx = extract_step_idx(payload);
 
-            match ledger_store.evaluate_pre_read(&ReadLedgerRequest {
+            let ledger_decision = ledger_store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv_id,
                 transcript_path,
                 cwd,
@@ -464,7 +468,9 @@ fn try_pre_tool_fast(
                 args,
                 upstream_overwrite: upstream_ow.as_ref(),
                 policy: &policy,
-            }) {
+            });
+            let ledger_decision = crate::hooks::mech_gate::apply_ledger_gate(payload, ledger_decision, cfg);
+            match ledger_decision {
                 ReadLedgerDecision::DenyDuplicate { reason, .. } => {
                     Some(json!({ "decision": "deny", "reason": reason }))
                 }
@@ -496,7 +502,7 @@ fn try_pre_tool_fast(
         }
         "grep_search" | "find_by_name" | "grep" | "glob" => {
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match TokenGuardEngine::evaluate(tname, args, &policy) {
+            match crate::hooks::mech_gate::apply_gate(payload, TokenGuardEngine::evaluate(tname, args, &policy), cfg) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
                 TokenGuardDecision::Overwrite { overwrite, .. } => {
                     Some(json!({ "decision": "allow", "overwrite": overwrite }))
@@ -517,7 +523,7 @@ fn try_pre_tool_fast(
                 return None;
             }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match TokenGuardEngine::evaluate(tname, args, &policy) {
+            match crate::hooks::mech_gate::apply_gate(payload, TokenGuardEngine::evaluate(tname, args, &policy), cfg) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
                 TokenGuardDecision::Overwrite { overwrite, .. } => {
                     Some(json!({ "decision": "allow", "overwrite": overwrite }))

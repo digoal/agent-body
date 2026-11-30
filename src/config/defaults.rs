@@ -127,6 +127,26 @@ pub(super) fn default_token_guard_eagle_ab_salt() -> String {
     "v1".to_string()
 }
 
+/// Phase 98: 机制随机化延迟臂会话比例默认 50%
+pub(super) fn default_token_guard_mech_ab_control_pct() -> u8 {
+    50
+}
+
+/// Phase 98: 机制随机化延迟生效时长默认 600s（> 结局窗 300s）
+pub(super) fn default_token_guard_mech_ab_defer_seconds() -> u64 {
+    600
+}
+
+/// Phase 98: 机制随机化盐默认值（与 Eagle 处方盐独立，不混池）
+pub(super) fn default_token_guard_mech_ab_salt() -> String {
+    "v1".to_string()
+}
+
+/// Phase 98: 参与随机化的机制清单默认值（outline 寄生于 guard 切片产物，故随 guard 组）
+pub(super) fn default_token_guard_mech_ab_mechanisms() -> String {
+    "guard,distill,read_ledger".to_string()
+}
+
 pub(super) fn default_multimodal_tool_timeout_ms() -> u64 {
     500
 }
@@ -205,6 +225,11 @@ impl Default for RuntimeConfig {
             token_guard_eagle_ab_control_pct: default_token_guard_eagle_ab_control_pct(),
             token_guard_eagle_ab_defer_seconds: default_token_guard_eagle_ab_defer_seconds(),
             token_guard_eagle_ab_salt: default_token_guard_eagle_ab_salt(),
+            token_guard_mech_ab_enabled: default_false_flag(),
+            token_guard_mech_ab_control_pct: default_token_guard_mech_ab_control_pct(),
+            token_guard_mech_ab_defer_seconds: default_token_guard_mech_ab_defer_seconds(),
+            token_guard_mech_ab_salt: default_token_guard_mech_ab_salt(),
+            token_guard_mech_ab_mechanisms: default_token_guard_mech_ab_mechanisms(),
         }
     }
 }

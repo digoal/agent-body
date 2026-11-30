@@ -18,6 +18,7 @@ pub mod contribution;
 pub mod effect;
 pub mod efficiency;
 pub mod experiment;
+pub mod mechanism_experiment;
 pub mod remedy;
 pub mod roi;
 pub mod rules;
@@ -39,6 +40,10 @@ pub use contribution::{
 pub use effect::{EffectSummary, RemedyEffect};
 pub use experiment::{
     AbAssignment, AbRecord, ArmStats, ExperimentReport, ExperimentSummary,
+};
+pub use mechanism_experiment::{
+    MechanismArmStats, MechanismExperimentReport, MechanismExperimentSummary,
+    MechanismSessionRecord,
 };
 pub use remedy::{RemedyFinding, SessionRemedy};
 pub use roi::{BenefitBreakdown, CostBreakdown, NetValue, RoiReport, RoiSummary};

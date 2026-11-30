@@ -129,6 +129,11 @@ pub struct InjectionRecord {
     pub bytes: u64,
     /// 注入文本 token 估算
     pub est_tokens: u64,
+    /// Phase 98: 提示来源（`eagle_remedy` / `outline` / `watermark` / `aopcc_recovery` / `unknown`）
+    ///
+    /// 老账本行没有此字段——必须 `serde(default)`，否则整本历史账本读不出来。
+    #[serde(default)]
+    pub source: String,
 }
 
 /// 注入账本路径：`~/.agent-body/eagle_injections.jsonl`
@@ -150,10 +155,27 @@ pub fn injections_path() -> PathBuf {
 }
 
 /// 是否运行在测试二进制中（`cargo test` 的可执行文件位于 `target/*/deps/` 下）
-fn is_test_binary() -> bool {
+pub(crate) fn is_test_binary() -> bool {
     std::env::current_exe()
         .map(|p| p.to_string_lossy().contains("/deps/"))
         .unwrap_or(false)
+}
+
+/// 按注入文本判定来源（Phase 98：四类提示此前混在同一账本、无法区分）
+///
+/// 依据各机制既有的文本标记判定——与 `token_audit_helpers` 的识别口径一致。
+pub fn classify_injection_source(hint: &str) -> &'static str {
+    if hint.contains("[agent-body 文件骨架导览]") {
+        "outline"
+    } else if hint.contains("[agent-body 水位档位切换:") {
+        "watermark"
+    } else if hint.contains("[agent-body AOPCC 自愈处方") {
+        "aopcc_recovery"
+    } else if hint.contains("[agent-body 效能处方]") {
+        "eagle_remedy"
+    } else {
+        "unknown"
+    }
 }
 
 /// 追加一条注入记录（失败只告警，**绝不阻断注入主链路**）
@@ -170,6 +192,7 @@ pub fn record_injection(conv_id: &str, hint: &str) {
         injected_ts: now.timestamp(),
         bytes: hint.len() as u64,
         est_tokens: crate::benchmark::provenance::estimate_tokens(hint).max(0) as u64,
+        source: classify_injection_source(hint).to_string(),
     };
     let Ok(line) = serde_json::to_string(&rec) else {
         eprintln!("[Prescription][WARN] 序列化注入记录失败");

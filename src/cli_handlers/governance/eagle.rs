@@ -572,6 +572,13 @@ pub(super) fn handle_eagle(subcommand: EagleCommands, storage: &Storage) -> Resu
             EagleCommands::Experiment { days, json } => {
                 super::eagle_experiment::handle_experiment(days, json, storage)?;
             }
+            EagleCommands::Mechanism {
+                days,
+                mechanism,
+                json,
+            } => {
+                super::eagle_mechanism::handle_mechanism(days, &mechanism, json)?;
+            }
             EagleCommands::Baseline {
                 agent_id,
                 capture,

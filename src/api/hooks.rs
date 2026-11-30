@@ -93,6 +93,7 @@ impl AgentHookEngine {
                 reason,
                 suggestion,
                 target,
+                ..
             } => {
                 crate::audit::AuditLogger::record_best_effort(
                     &self.storage,
@@ -120,6 +121,7 @@ impl AgentHookEngine {
                 overwrite,
                 suggestion,
                 target,
+                ..
             } => {
                 crate::audit::AuditLogger::record_best_effort(
                     &self.storage,

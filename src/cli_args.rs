@@ -628,6 +628,15 @@ pub(crate) enum EagleCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "机制级随机化对照组：本体节流机制的因果节省 + 反事实偏差校准（Phase 98）")]
+    Mechanism {
+        #[arg(long, default_value_t = 7, help = "统计窗口天数（1~90）")]
+        days: u32,
+        #[arg(long, default_value = "guard", help = "机制标识：guard / distill / read_ledger")]
+        mechanism: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     #[command(about = "Agent 级画像基线与劣化告警：当前画像 vs 历史快照中位数基线（Phase 93）")]
     Baseline {
         #[arg(long, help = "归属 Agent ID（缺省全量统计）")]

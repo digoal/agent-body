@@ -647,6 +647,55 @@ def seed_experiment_ledger(ab_ledger: Path, injection_ledger: Path, push_ts: int
         fh.write("\n".join(inj_lines) + "\n")
 
 
+def seed_mechanism_state(mech_dir: Path, mech_ledger: Path, push_ts: int) -> None:
+    """写入机制级随机实验状态（Phase 98）
+
+    分配状态：每个会话每个机制一个 JSON（`~/.agent-body/tmp/mech/<conv>__<mech>.json`）；
+    干预账本：本地 JSONL（`~/.agent-body/mech_interventions.jsonl`）。
+    立即臂 6 个会话 + 延迟臂 6 个会话，均为 guard 机制。
+    """
+    mech_dir.mkdir(parents=True, exist_ok=True)
+    mech_ledger.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for idx in range(6):
+        for arm, conv in (("treatment", f"e2e-mech-t-{idx}"), ("control", f"e2e-mech-c-{idx}")):
+            defer = 0 if arm == "treatment" else 600
+            state = {
+                "exp_id": f"e2e-mech-exp-{conv}",
+                "mechanism": "guard",
+                "conv_id": conv,
+                "agent_id": "e2e-agent-mech",
+                "arm": arm,
+                "salt": "v1|guard",
+                "control_pct": 50,
+                "assigned_ts": push_ts,
+                "assigned_at": datetime.fromtimestamp(push_ts, timezone.utc).isoformat(),
+                "deliver_at": push_ts + defer,
+                "status": "delivered" if arm == "treatment" else "deferred",
+                "defer_seconds": 600,
+            }
+            (mech_dir / f"{conv}__guard.json").write_text(
+                json.dumps(state, ensure_ascii=False), encoding="utf-8"
+            )
+            lines.append(
+                json.dumps(
+                    {
+                        "mechanism": "guard",
+                        "conv_id": conv,
+                        "agent_id": "e2e-agent-mech",
+                        "arm": arm,
+                        "ts": push_ts + 10,
+                        "decision": "overwrite",
+                        "estimated_saved_bytes": 4000 if arm == "treatment" else 0,
+                        "applied": arm == "treatment",
+                        "target": f"{conv}-target",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+    mech_ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def seed_snapshot_ledger(ledger_path: Path) -> None:
     """注入 3 份健康画像快照（Phase 93 画像基线的历史基线）
 
@@ -739,7 +788,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('parity-badge')?.innerText || '').includes('43/43')",
             timeout=15000,
         )
-        print("  ✅ [1/14] 首页拓扑与 43/43 对齐徽章渲染正常")
+        print("  ✅ [1/15] 首页拓扑与 43/43 对齐徽章渲染正常")
 
         # 主题切换测试
         page.click("#btn-theme-toggle")
@@ -752,7 +801,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         page.wait_for_selector("#view-facts.active")
         page.click("#btn-pc-run")
         page.wait_for_selector("#facts-qa-result:not(.hidden)")
-        print("  ✅ [2/14] 运行时事实雷达与端口防撞诊断正常")
+        print("  ✅ [2/15] 运行时事实雷达与端口防撞诊断正常")
 
         # 3. 协作锁申请 + 使用全局 Token 点击强制释放 (验证 releaseLock 鉴权修复)
         page.click("button.nav-btn[data-view='locks']")
@@ -768,7 +817,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => !(document.getElementById('locks-active-list')?.innerText || '').includes('e2e-browser-lock-99')",
             timeout=10000,
         )
-        print("  ✅ [3/14] 多 Agent 协作锁申请与全局 Token 释放正常")
+        print("  ✅ [3/15] 多 Agent 协作锁申请与全局 Token 释放正常")
 
         # 4. 生态防爆路由器 & Hook 门禁
         page.click("button.nav-btn[data-view='ecosystem']")
@@ -778,7 +827,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('hook-result')?.innerText || '').includes('Pre-Hook')",
             timeout=10000,
         )
-        print("  ✅ [4/14] 生态防爆路由与 Pre-Hook 演练正常")
+        print("  ✅ [4/15] 生态防爆路由与 Pre-Hook 演练正常")
 
         # 5. 规约、记忆、DuckDB 分析与对齐矩阵
         page.click("button.nav-btn[data-view='governance']")
@@ -801,7 +850,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('parity-matrix-box')?.innerText || '').includes('body_benchmark')",
             timeout=10000,
         )
-        print("  ✅ [5/14] 规约推导、记忆写入与 43/43 对齐矩阵正常")
+        print("  ✅ [5/15] 规约推导、记忆写入与 43/43 对齐矩阵正常")
 
         # 6. 本体中枢、五维稳态与 AWR 性能快照/差分报告（验证老库迁移后 benchmark_runs AWR 正常）
         page.click("button.nav-btn[data-view='body']")
@@ -820,7 +869,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('body-perf-awr-box')?.innerText || '').includes('AWR 诊断报告')",
             timeout=15000,
         )
-        print("  ✅ [6/14] 本体中枢体征、黄金基准快照与 AWR 差分报告正常")
+        print("  ✅ [6/15] 本体中枢体征、黄金基准快照与 AWR 差分报告正常")
 
         # 7. 双域行为审计
         page.click("button.nav-btn[data-view='audit']")
@@ -829,7 +878,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('aud-kpi-total')?.innerText || '-') !== '-'",
             timeout=10000,
         )
-        print("  ✅ [7/14] 双域行为审计与 DuckDB OLAP 面板正常")
+        print("  ✅ [7/15] 双域行为审计与 DuckDB OLAP 面板正常")
 
         # 8. 实证 Benchmark 与效能账本（核心回归：在迁移后的老库上点击真实运行按钮！）
         page.click("button.nav-btn[data-view='benchmark']")
@@ -864,7 +913,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('bench-micro-box')?.innerText || '').includes('M1')",
             timeout=25000,
         )
-        print("  ✅ [8/14] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
+        print("  ✅ [8/15] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
 
         # 9. 路演演示剧场
         page.click("button.nav-btn[data-view='demo']")
@@ -875,7 +924,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('demo-stage')?.innerText || '').includes('真引擎实测')",
             timeout=15000,
         )
-        print("  ✅ [9/14] 路演演示剧场真引擎执行与渲染正常")
+        print("  ✅ [9/15] 路演演示剧场真引擎执行与渲染正常")
 
         # 10. 活跃会话实时视图：会话维度 Top-N 排行 + 实时洞察 + 健康分 (Phase 89)
         page.click("button.nav-btn[data-view='sessions']")
@@ -901,7 +950,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         rank_txt = page.inner_text("#dashboard-rank-box")
         if "e2e-sess" not in rank_txt:
             errors.append(f"会话排行表未渲染会话行: {rank_txt[:200]}")
-        print("  ✅ [10/14] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
+        print("  ✅ [10/15] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
 
         # 11. Eagle 效能画像（token 账 / loop / 活跃会话 / 浪费点处方 · Phase 90）
         page.click("button.nav-btn[data-view='audit']")
@@ -953,7 +1002,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         if "可归因" not in eff_txt:
             errors.append(f"处方归因区块未渲染归因判定: {eff_txt[:300]}")
         print(
-            "  ✅ [11/14] Eagle 效能画像（Token 账 / Loop / 活跃会话 / 浪费点处方 / 会话级处方 / 处方疗效 / 处方归因 / 画像基线）面板正常"
+            "  ✅ [11/15] Eagle 效能画像（Token 账 / Loop / 活跃会话 / 浪费点处方 / 会话级处方 / 处方疗效 / 处方归因 / 画像基线）面板正常"
         )
 
         # 12. 本体净贡献趋势（DiD 归因按 UTC 日 / 按 Agent 的时间序列 · Phase 95）
@@ -978,7 +1027,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         days = sorted(set(re.findall(r"20\d{2}-\d{2}-\d{2}", contrib_txt)))
         if len(days) < 2:
             errors.append(f"净贡献趋势日度桶不足 2 个（跨 UTC 日分桶失效）: {days}")
-        print("  ✅ [12/14] 本体净贡献趋势（累计净额 / 日度曲线 / Agent 维度 / 诚实性纪律）面板正常")
+        print("  ✅ [12/15] 本体净贡献趋势（累计净额 / 日度曲线 / Agent 维度 / 诚实性纪律）面板正常")
 
         # 13. 本体净值账（本体自身开销 vs 本体收益 · Phase 96）
         page.click('button:has-text("效能画像")')
@@ -999,7 +1048,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         ):
             if token not in roi_txt:
                 errors.append(f"净值账面板缺少{label}: {roi_txt[:300]}")
-        print("  ✅ [13/14] 本体净值账（收益两口径 / 成本三项 / 净值与 ROI / 诚实性纪律）面板正常")
+        print("  ✅ [13/15] 本体净值账（收益两口径 / 成本三项 / 净值与 ROI / 诚实性纪律）面板正常")
 
         # 14. 随机化对照组（严格 A/B · 因果校准 · Phase 97）
         page.click('button:has-text("效能画像")')
@@ -1019,7 +1068,28 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         ):
             if token not in exp_txt:
                 errors.append(f"随机化对照组面板缺少{label}: {exp_txt[:300]}")
-        print("  ✅ [14/14] 随机化对照组（三个数 / 偏差校准 / 分组样本 / 诚实性纪律）面板正常")
+        print("  ✅ [14/15] 随机化对照组（三个数 / 偏差校准 / 分组样本 / 诚实性纪律）面板正常")
+
+        # 15. 机制级随机实验（本体节流机制的因果节省 · Phase 98）
+        page.click('button:has-text("效能画像")')
+        page.wait_for_function(
+            "() => (document.getElementById('eagle-box')?.innerText || '').includes('机制随机实验')",
+            timeout=20000,
+        )
+        mech_txt = page.inner_text("#eagle-box")
+        for token, label in (
+            ("随机化 ATE", "随机化 ATE KPI"),
+            ("干净对比", "干净对比 KPI"),
+            ("反事实估算", "反事实估算 KPI"),
+            ("安慰剂 95 分位", "安慰剂 KPI"),
+            ("偏差（② − ①）", "偏差校准 KPI"),
+            ("立即臂", "分组样本表"),
+            ("延迟臂", "分组样本表"),
+            ("诚实性纪律", "诚实性纪律区块"),
+        ):
+            if token not in mech_txt:
+                errors.append(f"机制随机实验面板缺少{label}: {mech_txt[:300]}")
+        print("  ✅ [15/15] 机制随机实验（三个数 / 干净对比 / 偏差校准 / 分组样本 / 诚实性纪律）面板正常")
 
         browser.close()
 
@@ -1069,6 +1139,9 @@ def main() -> int:
         injection_ledger = tmp_dir / "eagle_injections.jsonl"
         # Phase 97: 随机化对照组——AB 账本隔离到临时文件，并注入 12 条随机分配记录
         ab_ledger = tmp_dir / "eagle_ab.jsonl"
+        # Phase 98: 机制级随机实验——机制分配状态目录与干预账本隔离到临时文件
+        mech_dir = tmp_dir / "mech_state"
+        mech_ledger = tmp_dir / "mech_interventions.jsonl"
 
         cfg_path = tmp_dir / "config.toml"
         cfg_path.write_text(
@@ -1096,7 +1169,7 @@ enabled = false
             [str(binary), "--config", str(cfg_path), "web", "--host", "127.0.0.1", "--port", str(port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, "RUST_LOG": "warn", "AGENT_BODY_EAGLE_SNAPSHOTS": str(snapshot_ledger), "AGENT_BODY_EAGLE_EFFECTS": str(effect_ledger), "AGENT_BODY_EAGLE_INJECTIONS": str(injection_ledger), "AGENT_BODY_EAGLE_AB": str(ab_ledger)},
+            env={**os.environ, "RUST_LOG": "warn", "AGENT_BODY_EAGLE_SNAPSHOTS": str(snapshot_ledger), "AGENT_BODY_EAGLE_EFFECTS": str(effect_ledger), "AGENT_BODY_EAGLE_INJECTIONS": str(injection_ledger), "AGENT_BODY_EAGLE_AB": str(ab_ledger), "AGENT_BODY_MECH_DIR": str(mech_dir), "AGENT_BODY_MECH_INTERVENTIONS": str(mech_ledger)},
         )
         wait_for_health(base_url, timeout_sec=15.0)
         seed_session_events(db_path)
@@ -1106,6 +1179,7 @@ enabled = false
         seed_roi_body_calls(db_path, push_ts)
         seed_experiment_sessions(db_path, push_ts)
         seed_experiment_ledger(ab_ledger, injection_ledger, push_ts)
+        seed_mechanism_state(mech_dir, mech_ledger, push_ts)
         errors = run_browser_checks(base_url, auth_token)
         if errors:
             print("❌ WebUI Playwright E2E 发现异常:")

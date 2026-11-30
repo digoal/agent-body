@@ -125,7 +125,8 @@ fn handle_audit_chain_verify() -> HttpResponse {
 /// `/api/v1/eagle/efficiency`（Phase 90 效能画像与浪费点归因）、
 /// `/api/v1/eagle/contribution`（Phase 95 本体净贡献趋势）、
 /// `/api/v1/eagle/roi`（Phase 96 本体净值账）、
-/// `/api/v1/eagle/experiment`（Phase 97 随机化对照组）
+/// `/api/v1/eagle/experiment`（Phase 97 随机化对照组）、
+/// `/api/v1/eagle/mechanism`（Phase 98 机制级随机实验）
 fn handle_eagle_endpoint(req: &HttpRequest, storage: &Arc<dyn StorageProvider>, kind: &str) -> HttpResponse {
     use crate::audit::eagle::{
         aggregate_agent, aggregate_session, collect_events, diagnose_events, EagleThresholds,
@@ -180,6 +181,40 @@ fn handle_eagle_endpoint(req: &HttpRequest, storage: &Arc<dyn StorageProvider>, 
         let now_ts = chrono::Utc::now().timestamp();
         let report =
             crate::audit::eagle::experiment::build_experiment_from_storage(&st, days, now_ts);
+        return HttpResponse::json(StatusCode::OK, &report);
+    }
+
+    // Phase 98: 机制级随机实验（本体节流机制的随机化因果节省 + 反事实偏差校准）
+    if kind == "mechanism" {
+        let days = req
+            .query_params
+            .get("days")
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(7)
+            .clamp(1, crate::audit::eagle::experiment::MAX_WINDOW_DAYS);
+        let mech_raw = req
+            .query_params
+            .get("mechanism")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("guard");
+        let Some(mech) = crate::hooks::mech_experiment::Mechanism::parse(mech_raw) else {
+            return api::WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "未知机制 `{}`（可选：guard / distill / read_ledger）",
+                    mech_raw
+                ),
+            );
+        };
+        let now_ts = chrono::Utc::now().timestamp();
+        let report = crate::audit::eagle::mechanism_experiment::build_report(
+            mech,
+            days,
+            now_ts,
+            &crate::hooks::mech_experiment::load_assignments(),
+            &crate::hooks::mech_experiment::load_interventions(),
+        );
         return HttpResponse::json(StatusCode::OK, &report);
     }
 
@@ -699,6 +734,8 @@ impl WebServer {
             (Method::Get, "/api/v1/eagle/roi") => handle_eagle_endpoint(req, &storage, "roi"),
             // Phase 97: 随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准）
             (Method::Get, "/api/v1/eagle/experiment") => handle_eagle_endpoint(req, &storage, "experiment"),
+            // Phase 98: 机制级随机实验（本体节流机制的随机化因果节省 + 反事实偏差校准）
+            (Method::Get, "/api/v1/eagle/mechanism") => handle_eagle_endpoint(req, &storage, "mechanism"),
             (Method::Get, "/api/v1/hooks/token-audit") => handle_hooks_token_audit(req),
             (Method::Get, "/api/v1/hooks/replay-bench") => handle_hooks_replay_bench(req),
             (Method::Get, "/api/v1/scan-policies") => parity_api::handle_scan_policies_list(storage),

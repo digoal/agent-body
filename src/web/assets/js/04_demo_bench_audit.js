@@ -882,11 +882,12 @@ async function loadEagleEfficiency() {
     const days = Math.min(90, Math.max(1, Number(document.getElementById("eagle-days")?.value || 7) || 7));
     const cqs = new URLSearchParams({ days: String(days) });
     if (agentId) cqs.set("agent_id", agentId);
-    const [res, contribReport, roiReport, expReport] = await Promise.all([
+    const [res, contribReport, roiReport, expReport, mechReport] = await Promise.all([
       apiGet(`/api/v1/eagle/efficiency?${qs.toString()}`),
       apiGet(`/api/v1/eagle/contribution?${cqs.toString()}`).catch(() => null),
       apiGet(`/api/v1/eagle/roi?${new URLSearchParams({ days: String(days) }).toString()}`).catch(() => null),
       apiGet(`/api/v1/eagle/experiment?${new URLSearchParams({ days: String(days) }).toString()}`).catch(() => null),
+      apiGet(`/api/v1/eagle/mechanism?${new URLSearchParams({ days: String(days), mechanism: "guard" }).toString()}`).catch(() => null),
     ]);
     const lp = res.loop_profile || {};
     const tk = res.token || {};
@@ -1320,6 +1321,70 @@ async function loadEagleEfficiency() {
         </details>`;
     }
 
+    // Phase 98: 机制级随机实验（本体节流机制的随机化因果节省 + 反事实偏差校准）
+    let mechPanel = `<div class="sub-label mb-6">🎲 机制随机实验（Phase 98）</div><div class="empty">机制随机实验报告不可用</div>`;
+    if (mechReport) {
+      const ms = mechReport.summary || {};
+      const mt = ms.treatment || {};
+      const mc = ms.control || {};
+      const mechVerdictMeta = {
+        causal_confirmed: { icon: "🟢", label: "因果成立" },
+        contradicted: { icon: "🔴", label: "被推翻" },
+        not_attributed: { icon: "⚪", label: "无法归因" },
+        insufficient_data: { icon: "⏳", label: "样本不足" },
+      };
+      const mvm = mechVerdictMeta[ms.verdict] || mechVerdictMeta.insufficient_data;
+      const fmtTok = (v) => (v === null || v === undefined ? "不可估" : (Number(v) > 0 ? "+" : "") + Math.round(Number(v)) + " tok");
+      const ateTok = Number(ms.ate_saved_tokens);
+      mechPanel = `
+        <div class="sub-label mb-6">🎲 机制随机实验（Phase 98：机制级因果节省 + 反事实校准）</div>
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">① 随机化 ATE</span><span class="sk-val ${ateTok > 0 ? "c-green" : ateTok < 0 ? "c-red" : ""}">${esc(fmtTok(ms.ate_saved_tokens))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">①' 干净对比</span><span class="sk-val">${esc(fmtTok(ms.ate_clean_saved_tokens))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">② 反事实估算</span><span class="sk-val">${esc(fmtTok(ms.counterfactual_saved_tokens))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">③ 安慰剂 95 分位</span><span class="sk-val ${Number(ms.placebo_ate_p95 || 0) > 0 ? "c-orange" : ""}">${esc(fmtTok(ms.placebo_ate_p95))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">偏差（② − ①）</span><span class="sk-val">${esc(fmtTok(ms.bias_tokens))}</span></div>
+          <div class="summary-kpi"><span class="sk-label">判定</span><span class="sk-val">${mvm.icon} ${esc(mvm.label)}</span></div>
+        </div>
+        <div class="muted-text mb-6">${esc(ms.verdict_note || "")}</div>
+        <div class="panel-grid-2">
+          <div>
+            <div class="sub-label mb-6">分组与样本（随机化单元=统计单元=会话）</div>
+            <div class="table-wrap">
+              <table class="statements-table">
+                <thead><tr><th>臂</th><th class="num">会话</th><th class="num">可判定</th><th class="num">平均输出</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">立即臂</td><td class="mono num">${esc(String(mt.sessions ?? 0))}</td><td class="mono num">${esc(String(mt.decidable_sessions ?? 0))}（${(Number(mt.decidable_rate || 0) * 100).toFixed(1)}%）</td><td class="mono num">${esc(fmtTok(mt.mean_outcome_tokens))}</td></tr>
+                  <tr><td class="mono">延迟臂</td><td class="mono num">${esc(String(mc.sessions ?? 0))}</td><td class="mono num">${esc(String(mc.decidable_sessions ?? 0))}（${(Number(mc.decidable_rate || 0) * 100).toFixed(1)}%）</td><td class="mono num">${esc(fmtTok(mc.mean_outcome_tokens))}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="sub-label mb-6">三个数与偏差校准（三套口径不可相加）</div>
+            <div class="table-wrap">
+              <table class="statements-table">
+                <thead><tr><th>指标</th><th class="num">数值</th><th>含义</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">① 随机化 ATE</td><td class="mono num">${esc(fmtTok(ms.ate_saved_tokens))}</td><td class="muted">因果（随机分组，正值=省）</td></tr>
+                  <tr><td class="mono">①' 干净对比</td><td class="mono num">${esc(fmtTok(ms.ate_clean_saved_tokens))}</td><td class="muted">其它机制均在立即臂</td></tr>
+                  <tr><td class="mono">② 反事实估算</td><td class="mono num">${esc(fmtTok(ms.counterfactual_saved_tokens))}</td><td class="muted">本体自估</td></tr>
+                  <tr><td class="mono">③ 安慰剂 95 分位</td><td class="mono num">${esc(fmtTok(ms.placebo_ate_p95))}</td><td class="muted">标签打乱，应≈0</td></tr>
+                  <tr><td class="mono">偏差（② − ①）</td><td class="mono num">${esc(fmtTok(ms.bias_tokens))}</td><td class="muted">自估 vs 因果</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="muted-text mt-8 mb-6">机制 ${esc(String(ms.mechanism || ""))} | 延迟臂状态：已生效 ${esc(String(mc.delivered ?? 0))} / 待生效 ${esc(String(mc.deferred ?? 0))} / 已过期 ${esc(String(mc.expired ?? 0))}（延迟不是剥夺：到期必生效）</div>
+        <div class="muted-text mt-8 mb-6">治疗落地核实（机制账本）：立即臂 窗内干预 ${esc(String(mt.interventions ?? 0))}（生效 ${esc(String(mt.applied_interventions ?? 0))}）/ 窗外 ${esc(String(mt.out_of_window_interventions ?? 0))}；延迟臂 窗内干预 ${esc(String(mc.interventions ?? 0))}（生效 ${esc(String(mc.applied_interventions ?? 0))}）/ 窗外 ${esc(String(mc.out_of_window_interventions ?? 0))}（窗外记录单列，主估计不做选择性排除）</div>
+        <div class="muted-text mt-8 mb-6">口径：${esc(mechReport.basis_note || "")}</div>
+        <details class="mt-8">
+          <summary class="sub-label">🧾 诚实性纪律（${esc(String((mechReport.discipline || []).length))} 条）</summary>
+          <ol class="muted-text">${(mechReport.discipline || []).map((d, i) => `<li>${esc(d)}</li>`).join("")}</ol>
+        </details>`;
+    }
+
     // Phase 93: 画像基线与劣化告警——当前画像 vs 历史快照中位数基线
     const bl = res.baseline || null;
     let baselinePanel = `<div class="sub-label mb-6">📉 画像基线与劣化告警（Phase 93）</div><div class="empty">暂无基线报告</div>`;
@@ -1433,6 +1498,7 @@ async function loadEagleEfficiency() {
       <div class="mt-8">${contribPanel}</div>
       <div class="mt-8">${roiPanel}</div>
       <div class="mt-8">${expPanel}</div>
+      <div class="mt-8">${mechPanel}</div>
       <div class="mt-8">${baselinePanel}</div>
       <div class="mt-8">${fpTable}</div>
       ${rawJsonDrawer(res, "查看 Eagle 效能画像完整 JSON")}

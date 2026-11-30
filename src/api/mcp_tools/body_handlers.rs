@@ -265,6 +265,34 @@ impl McpToolRegistry {
                     return Ok(serde_json::to_string_pretty(&report)?);
                 }
 
+                if args.get("view").and_then(|v| v.as_str()) == Some("mechanism") {
+                    let days = args
+                        .get("days")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(7)
+                        .clamp(1, crate::audit::eagle::experiment::MAX_WINDOW_DAYS as u64)
+                        as u32;
+                    let mech_raw = args
+                        .get("mechanism")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("guard");
+                    let Some(mech) = crate::hooks::mech_experiment::Mechanism::parse(mech_raw) else {
+                        return Err(anyhow::anyhow!(
+                            "未知机制 `{}`（可选：guard / distill / read_ledger）",
+                            mech_raw
+                        ));
+                    };
+                    let now_ts = chrono::Utc::now().timestamp();
+                    let report = crate::audit::eagle::mechanism_experiment::build_report(
+                        mech,
+                        days,
+                        now_ts,
+                        &crate::hooks::mech_experiment::load_assignments(),
+                        &crate::hooks::mech_experiment::load_interventions(),
+                    );
+                    return Ok(serde_json::to_string_pretty(&report)?);
+                }
+
                 if args.get("view").and_then(|v| v.as_str()) == Some("contribution") {
                     let agent_id = args
                         .get("agent_id")

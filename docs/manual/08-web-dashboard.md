@@ -816,3 +816,66 @@ token_guard_eagle_ab_salt = "v1"              # 换盐即换一轮实验，不�
 ```
 
 > [!NOTE] **延迟不是剥夺**：延迟臂的处方照常生成、照常沉淀经验，只是延后投递；到期必投，投不出去记 `expired` 并披露，绝不静默丢弃，也不补投到别的会话。**实践代价**：会话通常在延迟时长（默认 600s）内结束，故延迟在实践中常表现为「这一轮不给指引」——用 `token_guard_eagle_ab_control_pct` 调节比例即可。实验开启期间，Phase 94/95/96 的处方样本**只含立即臂**，跨期数字不可直接比较（净值账 `basis_note` 已显式披露该口径断层）。零新增 SQLite 表 / Cargo 依赖 / MCP 顶层工具（维持 28 / 43）。
+
+---
+
+## Phase 98：机制级随机实验（本体节流机制的因果节省）
+
+### HTTP 端点
+
+```
+GET /api/v1/eagle/mechanism?days=<N>&mechanism=<guard|distill|read_ledger>
+```
+
+`days` 缺省 7，范围 1~90；`mechanism` 缺省 `guard`。
+
+### 返回字段
+
+| 字段 | 含义 |
+|---|---|
+| `summary.mechanism` | 本次考察的机制标识 |
+| `summary.has_assignments` / `total_sessions` | 窗口内是否存在分配记录 / 会话数 |
+| `summary.treatment` / `summary.control` | 立即臂 / 延迟臂：`sessions`（随机化单元=统计单元=会话）/ `decidable_sessions` / `decidable_rate` / `mean_outcome_tokens` / `mean_applied_saved_tokens` / `deferred` / `delivered` / `expired` / `interventions`（窗内干预数）/ `applied_interventions` / `out_of_window_interventions`（窗外干预数，单列披露） |
+| `summary.ate_saved_tokens` | ① **随机化因果效应**（token）：延迟臂平均输出 − 立即臂平均输出，**正值 = 机制省下的 token** |
+| `summary.ate_clean_saved_tokens` | ①' **干净对比**：仅用「其它机制均在立即臂」的会话（隔离机制间耦合） |
+| `summary.counterfactual_saved_tokens` | ② **本体反事实估算**（立即臂已生效干预的节省估算） |
+| `summary.bias_tokens` | **偏差 = ② − ①**（正值 = 本体自估高于因果效应） |
+| `summary.placebo_ate_mean` / `placebo_ate_p95` | ③ **安慰剂**（标签打乱重算 200 轮）的 \|ATE\| 均值与 95 分位 |
+| `summary.exceeds_placebo` | 真实效应是否显著超出安慰剂分布（未超出 → 判「不可归因」） |
+| `summary.verdict` / `verdict_note` | `causal_confirmed` / `not_attributed` / `contradicted` / `insufficient_data` + 说明 |
+| `records[]` | 逐会话明细：臂、分配/应生效时刻、状态、结局 token、已生效与被搁置的节省字节、窗内干预次数、窗外干预次数 |
+| `discipline[]` | 12 条诚实性纪律（三端同源复用） |
+| `basis_note` | 口径声明（分组口径、结局量定义、三数定义、不可相加纪律） |
+
+> [!WARNING] **符号与 Phase 97 相反**：本视图的 ATE 为**正值 = 机制省下的 token**（Phase 97 处方 ATE 衡量命中率下降，负值更好）。①②③ 三套口径**不可相加**；偏差仅作对照，不进净值公式。
+
+### Web UI
+
+Eagle 效能画像面板新增「🎲 机制随机实验（Phase 98）」区：① 随机化 ATE / ①' 干净对比 / ② 反事实估算 / ③ 安慰剂 95 分位 / 偏差（② − ①）/ 判定 六项 KPI，
+分组样本表与三个数偏差校准表双栏布局，外加延迟臂机制状态、口径声明与 12 条诚实性纪律折叠区。
+
+### CLI
+
+```bash
+agent-body audit eagle mechanism --days 7 --mechanism guard   # 表格：三个数 / 偏差校准 / 分组样本 / 纪律清单
+agent-body audit eagle mechanism --json                       # 结构化输出
+```
+
+### MCP
+
+```json
+{"name": "body_audit_query", "arguments": {"view": "mechanism", "days": 7, "mechanism": "guard"}}
+```
+
+### 如何开启实验
+
+```toml
+[runtime]
+token_guard_mech_ab_enabled = true          # 默认 false；开启即代表知情同意
+token_guard_mech_ab_control_pct = 50         # 分入延迟臂的会话比例（%）
+token_guard_mech_ab_defer_seconds = 600      # 延迟生效时长（程序强制下限 = 结局窗 + 60s）
+token_guard_mech_ab_salt = "v1"              # 机制随机化盐（与 Eagle 处方盐独立，不混池）
+token_guard_mech_ab_mechanisms = "guard,distill,read_ledger"   # 参与随机化的机制清单
+```
+
+> [!NOTE] **延迟不是剥夺**：延迟臂的机制在 `deliver_at` 前**不生效**，到期**自动恢复生效**；会话先结束记 `expired` 并披露。分组按 `sha256(salt|机制|会话)` 决定，各机制**臂间独立**（避免共臂污染）。机制级随机化只在**具备会话标识的 hook bridge 路径**生效（MCP `body_hook_pre` 无会话标识，不参与分组）。`watermark` 与 `AOPCC 自愈` **不参与**（前者因果链断在提示处，后者关掉等于让 Agent 重复撞墙），见 Phase 99 预留。

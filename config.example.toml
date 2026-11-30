@@ -434,6 +434,25 @@ token_guard_eagle_ab_defer_seconds = 600
 # 随机化盐。换盐即开新一轮实验，不同盐的记录不混池。
 token_guard_eagle_ab_salt = "v1"
 
+# Phase 98: 机制级随机化对照组（把随机化从「Eagle 处方」扩到本体节流机制）
+# 会话按 sha256(salt|机制|conv_id) 确定性分组；延迟臂的机制在延迟窗内不生效，
+# 到期自动恢复（延迟而非剥夺），由此得到「关掉该机制会多烧多少 token」的因果估计，
+# 并反向校准净值账口径 B（规则裸奔基线）的高估/低估幅度。
+# ⚠️ 默认关闭。开启即代表知情同意——延迟臂在延迟窗内拿不到该机制的节流效果。
+# 关闭时运行时行为与关闭前完全一致（不分配、不延迟、不写账本）。
+token_guard_mech_ab_enabled = false
+# 分入延迟臂的会话比例（%）。分组分数只由 salt|机制|conv_id 决定，改阈值不重排历史分组。
+token_guard_mech_ab_control_pct = 50
+# 延迟臂的机制延迟生效时长（秒）。程序强制下限为「结局窗 300s + 60s」，
+# 否则机制会在结局窗内提前生效，窗口被污染。
+token_guard_mech_ab_defer_seconds = 600
+# 机制随机化盐。与 Eagle 处方盐相互独立，不同盐的记录不混池。
+token_guard_mech_ab_salt = "v1"
+# 参与随机化的机制清单（逗号分隔）。可用值：guard（Token 守卫，含 outline 连带）、
+# distill（命令输出蒸馏）、read_ledger（重复读拦截）。
+# ⚠️ outline 寄生于 guard 的切片产物，二者必须同臂，故不单列。
+token_guard_mech_ab_mechanisms = "guard,distill,read_ledger"
+
 # ==============================================================================
 # 13. 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (Phase 61 - ISSUE #44)
 # ==============================================================================
