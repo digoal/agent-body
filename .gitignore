@@ -1,6 +1,7 @@
 target/
 .codegraph/
 .qoder/
+.freebuff/
 
 # Python bytecode
 __pycache__/
