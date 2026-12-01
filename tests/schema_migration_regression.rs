@@ -6,7 +6,7 @@ use agent_body::body::BodyPerfEngine;
 use agent_body::memory::MemoryManager;
 use agent_body::storage::duckdb_provider::DuckDbStorageProvider;
 use agent_body::storage::sqlite_provider::SqliteStorageProvider;
-use agent_body::storage::{Storage, StorageProvider};
+use agent_body::storage::{CoordinationStore, Storage, StorageProvider};
 
 /// 构造历史重命名前列前缀（运行时拼装，避免源码出现旧名称字面量）
 fn legacy_col_prefix() -> String {

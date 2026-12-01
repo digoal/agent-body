@@ -260,6 +260,25 @@ fn last_entry(path: &Path) -> Option<ChainEntry> {
     last
 }
 
+fn record_principal(rec: &AuditEventRecord) -> String {
+    rec.before_after_delta
+        .get("agent_principal")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+pub(crate) fn entry_matches_record(entry: &ChainEntry, rec: &AuditEventRecord) -> bool {
+    entry.ts == rec.created_at
+        && entry.agent_id == rec.actor_id
+        && entry.session_id == rec.session_id
+        && entry.principal == record_principal(rec)
+        && entry.action == format!("{}:{}", rec.category, rec.action)
+        && entry.target == rec.target_id
+        && entry.outcome == rec.outcome
+        && entry.evidence_sha256 == rec.evidence_sha256
+}
+
 /// 追加一条 `IN_AGENT` 审计事件到账本；非 `IN_AGENT` 域直接忽略
 pub fn append_record(path: &Path, rec: &AuditEventRecord) -> Result<Option<ChainEntry>> {
     let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
@@ -279,6 +298,15 @@ pub fn append_record_signed(
         fs::create_dir_all(parent)?;
     }
     let _guard = acquire_lock(path)?;
+    if let Some(existing) = read_entries(path, None)?
+        .into_iter()
+        .find(|entry| entry.event_id == rec.event_id)
+    {
+        if entry_matches_record(&existing, rec) {
+            return Ok(Some(existing));
+        }
+        anyhow::bail!("审计链 event_id 内容冲突: {}", rec.event_id);
+    }
     let (seq, prev) = match last_entry(path) {
         Some(e) => (e.seq + 1, e.hash),
         None => (1, GENESIS.to_string()),
@@ -289,12 +317,7 @@ pub fn append_record_signed(
         event_id: rec.event_id.clone(),
         agent_id: rec.actor_id.clone(),
         session_id: rec.session_id.clone(),
-        principal: rec
-            .before_after_delta
-            .get("agent_principal")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
+        principal: record_principal(rec),
         action: format!("{}:{}", rec.category, rec.action),
         target: rec.target_id.clone(),
         outcome: rec.outcome.clone(),
@@ -517,6 +540,7 @@ mod tests {
         let p = dir.path().join("c.jsonl");
         let mut r = rec("x", true);
         append_record(&p, &r).unwrap();
+        r.event_id = "x-2".into();
         r.actor_id = "agt-2".into();
         append_record(&p, &r).unwrap();
         assert_eq!(read_entries(&p, Some("agt-2")).unwrap().len(), 1);
@@ -529,6 +553,7 @@ mod tests {
         let p = dir.path().join("c.jsonl");
         let mut r = rec("x", true);
         append_record(&p, &r).unwrap();
+        r.event_id = "x-2".into();
         r.actor_id = "agt-2".into();
         append_record(&p, &r).unwrap();
         let out = dir.path().join("pack/agt-2.json");

@@ -3,6 +3,7 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use crate::storage::duckdb_provider::DuckDbStorageProvider;
+use crate::storage::models::AuditEventRecord;
 use crate::storage::spi::StorageProvider;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,13 +57,12 @@ impl SyncPipeline {
             .source
             .list_body_checkpoints(None, 10_000)
             .unwrap_or_default();
-        let audits = self
-            .source
-            .query_audit_events(&crate::storage::models::AuditQueryFilter {
-                limit: 100_000,
-                ..Default::default()
-            })
-            .unwrap_or_default();
+        let audits = crate::storage::canonical::load_canonical_audit_events(
+            self.source.as_ref(),
+        )?
+        .into_iter()
+        .map(|payload| payload.audit_record)
+        .collect::<Vec<_>>();
         let ledger_events = self
             .source
             .query_effectiveness_ledger("all", None, 100_000)
@@ -532,15 +532,18 @@ impl SyncPipeline {
 
     /// 轻量单表同步：仅通过 DuckDB Appender 装载双域审计表（< 20ms）
     pub fn sync_audit_events_only(&self) -> Result<usize> {
+        let audits = crate::storage::canonical::load_canonical_audit_events(
+            self.source.as_ref(),
+        )?
+        .into_iter()
+        .map(|payload| payload.audit_record)
+        .collect::<Vec<_>>();
+        self.sync_audit_records_only(&audits)
+    }
+
+    pub fn sync_audit_records_only(&self, audits: &[AuditEventRecord]) -> Result<usize> {
         use std::collections::HashSet;
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::LockDuckDbSync);
-        let audits = self
-            .source
-            .query_audit_events(&crate::storage::models::AuditQueryFilter {
-                limit: 100_000,
-                ..Default::default()
-            })
-            .unwrap_or_default();
         let conn_arc = self.target.conn();
         let conn = conn_arc
             .lock()
@@ -550,7 +553,7 @@ impl SyncPipeline {
         let res: Result<()> = (|| {
             let mut seen_ids = HashSet::with_capacity(audits.len());
             let mut app = conn.appender("audit_events")?;
-            for aud in &audits {
+            for aud in audits {
                 if !seen_ids.insert(aud.event_id.as_str()) {
                     continue;
                 }

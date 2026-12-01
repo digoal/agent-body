@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use agent_body::storage::sqlite_provider::SqliteStorageProvider;
-use agent_body::storage::{StorageProvider, CoordinationLock};
+use agent_body::storage::{StorageProvider, CoordinationLock, CoordinationStore};
 use agent_body::web::{WebServer, WebConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;

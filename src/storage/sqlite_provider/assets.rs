@@ -183,6 +183,9 @@ impl SqliteStorageProvider {
             )?;
         }
 
+        drop(conn);
+        crate::storage::canonical::backfill_legacy_audit(self)
+            .context("回填 SQLite 旗舰规范审计日志失败")?;
         Ok(())
     }
 

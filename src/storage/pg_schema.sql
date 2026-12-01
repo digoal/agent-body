@@ -4,6 +4,23 @@
 
 -- embedding 存储为可移植 JSON TEXT，无需强依赖 pgvector 扩展
 
+CREATE TABLE IF NOT EXISTS kernel_event_log (
+    epoch_seq       BIGSERIAL PRIMARY KEY,
+    event_id        TEXT NOT NULL UNIQUE,
+    stream          TEXT NOT NULL,
+    event_type      TEXT NOT NULL,
+    source_ext      TEXT NOT NULL,
+    entity_id       TEXT,
+    occurred_at     TEXT NOT NULL,
+    payload_json    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evidence_sha256 TEXT NOT NULL,
+    action_id       TEXT,
+    action_json     JSONB
+);
+
+CREATE INDEX IF NOT EXISTS idx_pg_kernel_event_log_stream_time
+    ON kernel_event_log(stream, occurred_at);
+
 CREATE TABLE IF NOT EXISTS placement_rules (
     id              TEXT PRIMARY KEY,
     rule_name       TEXT NOT NULL UNIQUE,

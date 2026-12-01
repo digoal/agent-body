@@ -20,6 +20,8 @@ pub fn env_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+const ISOLATED_SCALAR_VARS: &[(&str, &str)] = &[("AGENT_BODY_AUDIT_SIGN", "0")];
+
 const ISOLATED_LEDGER_VARS: &[(&str, &str)] = &[
     ("AGENT_BODY_EAGLE_SNAPSHOTS", "eagle_snapshots.jsonl"),
     ("AGENT_BODY_EAGLE_EFFECTS", "eagle_effects.jsonl"),
@@ -30,6 +32,7 @@ const ISOLATED_LEDGER_VARS: &[(&str, &str)] = &[
     ("AGENT_BODY_MECH_DIR", "mech"),
     ("AGENT_BODY_MECH_INTERVENTIONS", "mech_interventions.jsonl"),
     ("AGENT_BODY_READ_LEDGER", "read_ledger"),
+    ("AGENT_BODY_AUDIT_CHAIN", "audit_chain.jsonl"),
     ("AGENT_BODY_TMP_DIR", "tmp"),
 ];
 
@@ -40,6 +43,7 @@ pub struct IsolatedBodyEnv {
     _guard: MutexGuard<'static, ()>,
     dir: tempfile::TempDir,
     prev: Vec<(&'static str, Option<String>)>,
+    prev_scalars: Vec<(&'static str, Option<String>)>,
 }
 
 #[allow(dead_code)]
@@ -53,10 +57,16 @@ impl IsolatedBodyEnv {
             let target = dir.path().join(rel);
             std::env::set_var(key, &target);
         }
+        let mut prev_scalars = Vec::with_capacity(ISOLATED_SCALAR_VARS.len());
+        for &(key, value) in ISOLATED_SCALAR_VARS {
+            prev_scalars.push((key, std::env::var(key).ok()));
+            std::env::set_var(key, value);
+        }
         Self {
             _guard: guard,
             dir,
             prev,
+            prev_scalars,
         }
     }
 
@@ -68,6 +78,12 @@ impl IsolatedBodyEnv {
 impl Drop for IsolatedBodyEnv {
     fn drop(&mut self) {
         for (key, old) in self.prev.drain(..) {
+            match old {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+        for (key, old) in self.prev_scalars.drain(..) {
             match old {
                 Some(v) => std::env::set_var(key, v),
                 None => std::env::remove_var(key),

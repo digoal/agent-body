@@ -26,6 +26,9 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.8", features = ["v4", "serde"] }
 sha2 = "0.11"
 
+# 复用微内核稳定契约中的规范事件类型，保持旗舰窄能力 SPI 与内核线协议一致
+agent-body-sdk = { path = "kernel/body-sdk" }
+
 # SQLite 嵌入式存储 (含 FTS5 全文检索)
 rusqlite = { version = "0.31", features = ["bundled", "chrono"] }
 

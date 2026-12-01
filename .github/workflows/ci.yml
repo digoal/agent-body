@@ -84,7 +84,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run required PostgreSQL integration tests
-        run: RUST_TEST_THREADS=1 cargo test --test pg_tx_memory_integration -- --nocapture
+        run: |
+          RUST_TEST_THREADS=1 cargo test --test pg_tx_memory_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --test storage_spi_contract test_pg_narrow_store_contracts -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --test canonical_projection_integration -- --nocapture
 
   security-audit:
     name: Supply-Chain Security Audit (RustSec)

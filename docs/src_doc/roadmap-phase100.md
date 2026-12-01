@@ -1,6 +1,6 @@
 # Phase 100 — 统一动作信封、规范事件日志与窄能力 SPI
 
-> 状态：**100.1 已完成，100.2+ 待实施**
+> 状态：**100.1~100.3 已完成，100.4 待实施**
 > 立项日期：2026-12-01（Asia/Shanghai）
 > 承接：Phase 99 信任收敛与运行时正确性基线
 > 对应 ISSUE：#64
@@ -23,7 +23,7 @@ Phase 99 解决了“动作能不能越过红线”和“锁、重启、暴露�
 本期明确不做：
 
 - 不新增 MCP 工具、CLI 顶层命令、Web 工作台；
-- 不新增 Cargo 依赖；
+- 不新增外部 Cargo 依赖（100.2 仅复用已有 workspace `agent-body-sdk`）；
 - 不重写旗舰运行时；
 - 不一次性拆完 96 方法 `StorageProvider`；
 - 不修改 `presentation/`。
@@ -61,14 +61,15 @@ Phase 99 解决了“动作能不能越过红线”和“锁、重启、暴露�
 
 **动作**：
 
-- 定义 `EventLogStore`、`AuditStore`、`CoordinationStore` 等窄 Trait；
-- `StorageProvider` 通过组合或超 Trait 保持兼容，新增实现不必承担全域方法；
-- 将 29 个静默空默认实现改为显式 `Unsupported` 或真实能力声明；
-- 为 SQLite / PG / DuckDB 建窄能力契约测试。
+- 定义 `EventLogStore`、`AuditStore`、`CoordinationStore` 三个 object-safe 窄 Trait；
+- `StorageProvider` 直接继承三个窄 Trait，核心方法从 96 收敛为 81；
+- `EventLogStore` 复用 `body-sdk` 的 `KernelEventRecord` / `EventQueryFilter`；旗舰三端在接入内核适配器前默认返回 `Unsupported`；
+- 将 29 个静默空默认实现改为显式 `Unsupported`，保留 6 个有真实语义的 fallback；
+- 为 SQLite / PG / DuckDB 建窄能力契约测试，PG 契约进入 CI 强制作业。
 
 **验收**：
 
-- 新扩展可实现单一能力而不实现 96 方法；
+- 新扩展可实现单一能力而不实现 81 个核心方法；
 - 不支持的能力返回明确错误，不再静默成功；
 - 现有三后端行为与老库迁移零回归。
 
@@ -78,15 +79,17 @@ Phase 99 解决了“动作能不能越过红线”和“锁、重启、暴露�
 
 **动作**：
 
-- 审计先写规范事件，再投影 JSONL / DuckDB / SIEM；
-- 增加投影重建命令与一致性校验；
-- 会话生命周期事件纳入规范日志；
-- 保留现有 43 MCP / 31 CLI / Web 交互，仅替换内部实现。
+- 三端实现 `EventLogStore` 与 `kernel_event_log`，老库幂等、崩溃可重入回填历史审计，跨库迁移保留规范事件流；
+- 审计先写版本化规范事件，再投影 `audit_events` / JSONL / DuckDB / SIEM；
+- 新增 `storage projections rebuild|check`，支持预演、原子重建、幂等重放、首个差异定位与规范源变化检测；
+- 会话 started/closed 与协作锁、等待队列、GC 事件纳入规范日志；
+- 保留现有 43 MCP / 31 顶层 CLI / Web 交互，仅替换内部实现。
 
 **验收**：
 
-- 删除投影后可从规范日志重建；
-- 审计链、SIEM、Web 统计结果一致；
+- 删除投影后可从规范日志重建，重复重建幂等；
+- 审计表、JSONL 链、SIEM、DuckDB 与 Web 统计结果一致，篡改可定位首个差异；
+- 规范写成功而投影失败时规范事件保留，老库历史审计可无损回填；
 - 全量测试与 WebUI E2E 全绿。
 
 ### Phase 100.4 — 外部生态契约与开源治理
@@ -127,7 +130,7 @@ Phase 99 解决了“动作能不能越过红线”和“锁、重启、暴露�
 export PATH="$HOME/.cargo/bin:$PATH"
 make citizen-impact
 make quality-gate
-RUST_TEST_THREADS=1 make test
+AGENT_BODY_REQUIRE_PG=1 RUST_TEST_THREADS=1 make test
 ```
 
 涉及内核事件 Schema 时追加：
@@ -137,6 +140,15 @@ cargo test -p agent-body-sdk
 cargo test -p agent-body-kernel --test action_envelope
 cargo test -p ext-hook-audit-siem
 cargo test -p ext-probe-linux-ops
+```
+
+涉及旗舰窄能力 SPI 时追加：
+
+```bash
+RUST_TEST_THREADS=1 cargo test --test storage_spi_contract
+AGENT_BODY_REQUIRE_PG=1 RUST_TEST_THREADS=1 cargo test --test storage_spi_contract test_pg_narrow_store_contracts -- --nocapture
+AGENT_BODY_REQUIRE_PG=1 RUST_TEST_THREADS=1 cargo test --test canonical_projection_integration -- --nocapture
+make verify-webui
 ```
 
 收口同步：
@@ -152,11 +164,18 @@ cargo test -p ext-probe-linux-ops
 
 ## 五、交付结果
 
-- 全工作区：**711 passed / 0 failed / 1 ignored**（PG 真机强制运行）；
+- Phase 100.1：全工作区 **711 passed / 0 failed / 1 ignored**（PG 真机强制运行）；
 - `body-sdk`：7 passed；
 - `body-kernel` 新增 `action_envelope` 集成测试：3 passed；
 - 老库 `kernel_event_log` 无损补列与历史事件读取回归通过；
-- 未新增 MCP 工具、CLI 顶层命令、Web 工作台、Cargo 依赖；
+- Phase 100.2：`StorageProvider` 81 核心方法 + 3 窄能力 SPI；29 个静默默认全部清零；
+- Phase 100.2：SQLite / DuckDB 6 个契约测试与 PG 窄能力契约 1/1 通过；
+- Phase 100.3：三端 `EventLogStore`、`kernel_event_log` Schema、老库回填与规范事件跨库迁移完成；
+- Phase 100.3：`audit_events` / JSONL / SIEM / DuckDB 四类投影支持删除后重建、幂等重放与首个差异定位；
+- Phase 100.3：新增 `storage projections rebuild|check`，43 MCP / 31 顶层 CLI / Web 交互数量不变；
+- Phase 100.3：SQLite / PG 真机投影集成 4/4 通过，覆盖失败注入、legacy backfill、会话与协作事件；
+- 全工作区：**721 passed / 0 failed / 1 ignored**（PG 真机强制运行）；
+- 未新增 MCP 工具、CLI 顶层命令、Web 工作台或外部 Cargo 依赖；
 - 未修改 `presentation/`。
 
 ## 六、断点续传检查表
@@ -167,6 +186,9 @@ cargo test -p ext-probe-linux-ops
 - [x] 100.1 CanonicalAuditJournal 与 action_id 检索；
 - [x] 100.1 SQLite 老库无损迁移；
 - [x] 100.1 全量质量门禁与测试；
-- [ ] 100.2 窄能力 SPI；
-- [ ] 100.3 旗舰 ports/adapters；
+- [x] 100.2 窄能力 SPI；
+- [x] 100.2 29 个静默默认清理与三端契约测试；
+- [x] 100.3 旗舰 ports/adapters；
+- [x] 100.3 四类投影重建/校验与 CLI；
+- [x] 100.3 会话/协作生命周期入账；
 - [ ] 100.4 外部生态契约与开源治理。

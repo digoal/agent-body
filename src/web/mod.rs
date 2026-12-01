@@ -20,6 +20,7 @@ mod tests {
     use crate::storage::sqlite_provider::SqliteStorageProvider;
     use crate::storage::StorageProvider;
     use crate::storage::CoordinationLock;
+    use crate::storage::CoordinationStore;
     use crate::web::http::{HttpRequest, Method, StatusCode};
 
     #[test]

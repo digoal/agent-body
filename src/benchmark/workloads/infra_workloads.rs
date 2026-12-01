@@ -15,7 +15,7 @@ use crate::links::audit::LinkAuditor;
 use crate::links::impact::ImpactAnalyzer;
 use crate::links::repair::LinkRepairer;
 use crate::storage::models::{AssetRecord, LinkRecord, LockWaitEntry, SkillCatalogRecord};
-use crate::storage::{Storage, StorageProvider};
+use crate::storage::{CoordinationStore, Storage, StorageProvider};
 
 
 /// W5: 3 跳爆炸半径与断链自愈

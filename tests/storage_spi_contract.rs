@@ -1,11 +1,16 @@
+use std::sync::Mutex;
+
 use agent_body::storage::{
-    ActiveProcessRecord, AssetRecord, AuditEventRecord, AuditQueryFilter, BenchmarkRunRecord,
-    BodyCheckpointRecord, ChangeRecord, CoordinationLock, DuckDbStorageProvider,
-    EffectivenessLedgerRecord, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord, LinkRecord,
-    LockWaitEntry, McpCatalogRecord, MemoryRecord, MeshDialogueRecord, MeshTransferRecord,
-    PlacementRule, ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider,
-    StorageProvider,
+    ActiveProcessRecord, AssetRecord, AuditEventRecord, AuditQueryFilter, AuditStore,
+    BenchmarkRunRecord, BodyCheckpointRecord, ChangeRecord, CoordinationLock, DuckDbStorageProvider,
+    EffectivenessLedgerRecord, EventLogStore, EventQueryFilter, ExternalServiceRecord,
+    FactEdgeRecord, FactNodeRecord, KernelEventRecord, LinkRecord, LockWaitEntry, McpCatalogRecord,
+    MemoryRecord, MeshDialogueRecord, MeshTransferRecord, PgStorageProvider, PlacementRule,
+    ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
 };
+
+#[path = "common/pg.rs"]
+mod pg;
 
 fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
     p.init().expect("spi init");
@@ -548,4 +553,325 @@ fn test_sqlite_storage_spi_contract() {
 fn test_duckdb_storage_spi_contract() {
     let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
     run_shared_spi_contract(&provider, "duckdb");
+}
+
+#[derive(Default)]
+struct MemoryEventLogStore {
+    events: Mutex<Vec<KernelEventRecord>>,
+}
+
+impl EventLogStore for MemoryEventLogStore {
+    fn event_append(&self, stream: &str, event: &KernelEventRecord) -> anyhow::Result<()> {
+        let mut stored = event.clone();
+        if stored.stream.is_empty() {
+            stored.stream = stream.to_string();
+        }
+        self.events.lock().expect("lock events").push(stored);
+        Ok(())
+    }
+
+    fn event_query(&self, filter: &EventQueryFilter) -> anyhow::Result<Vec<KernelEventRecord>> {
+        let events = self.events.lock().expect("lock events");
+        let limit = if filter.limit == 0 { events.len() } else { filter.limit };
+        Ok(events
+            .iter()
+            .filter(|event| {
+                filter
+                    .stream
+                    .as_ref()
+                    .map_or(true, |stream| &event.stream == stream)
+            })
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+}
+
+struct AuditOnlyStore;
+
+impl AuditStore for AuditOnlyStore {
+    fn insert_audit_event(&self, _rec: &AuditEventRecord) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+fn sample_event(event_id: &str) -> KernelEventRecord {
+    KernelEventRecord {
+        event_id: event_id.to_string(),
+        stream: "audit".to_string(),
+        event_type: "audit.test".to_string(),
+        source_ext: "test".to_string(),
+        entity_id: None,
+        occurred_at: chrono::Utc::now().to_rfc3339(),
+        payload: serde_json::json!({ "ok": true }),
+        evidence_sha256: String::new(),
+        action: None,
+    }
+}
+
+fn assert_unsupported(err: anyhow::Error, capability_operation: &str) {
+    assert!(
+        err.to_string()
+            .contains(&format!("Unsupported storage capability `{}`", capability_operation)),
+        "unexpected error: {}",
+        err
+    );
+}
+
+fn assert_event_log_roundtrip(store: &dyn EventLogStore, prefix: &str) {
+    let mut event = sample_event(&format!("{}-event-1", prefix));
+    event.stream = "contract".to_string();
+    event.source_ext = "contract_test".to_string();
+    store.event_append("contract", &event).expect("append event");
+    store.event_append("contract", &event).expect("idempotent append");
+    assert_eq!(store.event_get(&event.event_id).expect("get event"), Some(event.clone()));
+
+    let mut conflict = event.clone();
+    conflict.payload = serde_json::json!({ "changed": true });
+    assert!(store.event_append("contract", &conflict).is_err());
+
+    let rows = store
+        .event_query(&EventQueryFilter {
+            stream: Some("contract".to_string()),
+            source_ext: Some("contract_test".to_string()),
+            limit: 10,
+            ..Default::default()
+        })
+        .expect("query events");
+    assert_eq!(rows.len(), 1);
+
+    let mut replaced = sample_event(&format!("{}-event-2", prefix));
+    replaced.stream = "contract".to_string();
+    replaced.source_ext = "contract_test".to_string();
+    assert_eq!(
+        store
+            .event_replace_stream("contract", "contract_test", &[replaced.clone()])
+            .expect("replace stream"),
+        1
+    );
+    assert!(store.event_get(&event.event_id).expect("get replaced").is_none());
+    assert_eq!(
+        store.event_get(&replaced.event_id).expect("get replacement"),
+        Some(replaced)
+    );
+    assert_eq!(
+        store
+            .event_prune_before("contract", "2099-01-01T00:00:00+00:00")
+            .expect("prune events"),
+        1
+    );
+}
+
+#[test]
+fn test_narrow_event_log_store_can_be_implemented_alone() {
+    let store = MemoryEventLogStore::default();
+    store
+        .event_append("audit", &sample_event("narrow-event-1"))
+        .expect("append narrow event");
+
+    let events = store
+        .event_query(&EventQueryFilter {
+            stream: Some("audit".to_string()),
+            limit: 10,
+            ..Default::default()
+        })
+        .expect("query narrow event");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_id, "narrow-event-1");
+}
+
+#[test]
+fn test_narrow_audit_store_defaults_are_explicitly_unsupported() {
+    let store: &dyn AuditStore = &AuditOnlyStore;
+    store
+        .insert_audit_event(&AuditEventRecord {
+            event_id: "audit-only-1".into(),
+            trace_id: "trace-audit-only".into(),
+            session_id: "session-audit-only".into(),
+            domain: "IN_AGENT".into(),
+            actor_kind: "test".into(),
+            actor_id: "test".into(),
+            source_channel: "test".into(),
+            category: "test".into(),
+            action: "insert".into(),
+            target_type: "test".into(),
+            target_id: "test".into(),
+            concurrency_mode: None,
+            outcome: "success".into(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 1,
+            evidence_sha256: String::new(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .expect("implemented audit capability");
+
+    assert_unsupported(
+        store
+            .query_audit_events(&AuditQueryFilter::default())
+            .expect_err("query must be unsupported"),
+        "AuditStore::query_audit_events",
+    );
+    assert_unsupported(
+        store
+            .audit_domain_summary("7d")
+            .expect_err("summary must be unsupported"),
+        "AuditStore::audit_domain_summary",
+    );
+    assert_unsupported(
+        store
+            .prune_old_audit_events("2099-01-01T00:00:00+00:00")
+            .expect_err("prune must be unsupported"),
+        "AuditStore::prune_old_audit_events",
+    );
+    assert_unsupported(
+        store
+            .list_all_audit_events()
+            .expect_err("list all must be unsupported"),
+        "AuditStore::list_all_audit_events",
+    );
+    assert_unsupported(
+        store
+            .replace_audit_projection(&[])
+            .expect_err("replace must be unsupported"),
+        "AuditStore::replace_audit_projection",
+    );
+}
+
+#[test]
+fn test_flagship_event_log_store_roundtrip_and_prune() {
+    let sqlite = SqliteStorageProvider::open_in_memory().expect("sqlite in-memory");
+    let duckdb = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
+    assert_event_log_roundtrip(&sqlite, "sqlite");
+    assert_event_log_roundtrip(&duckdb, "duckdb");
+}
+
+#[test]
+fn test_duckdb_silent_storage_defaults_are_explicitly_unsupported() {
+    let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
+    assert_unsupported(
+        provider
+            .delete_scan_policy("missing", "**/missing/**")
+            .expect_err("delete_scan_policy must be unsupported"),
+        "StorageProvider::delete_scan_policy",
+    );
+    assert_unsupported(
+        provider
+            .set_fuzzy_index_enabled(true)
+            .expect_err("set_fuzzy_index_enabled must be unsupported"),
+        "StorageProvider::set_fuzzy_index_enabled",
+    );
+}
+
+#[test]
+fn test_pg_narrow_store_contracts() {
+    let Some(temp_db) = pg::TempPgDatabase::try_create() else {
+        return;
+    };
+    let provider = PgStorageProvider::connect(&temp_db.pg_url).expect("connect pg provider");
+    let store: &dyn StorageProvider = &provider;
+    let now = chrono::Utc::now();
+    let now_iso = now.to_rfc3339();
+    let future_iso = (now + chrono::Duration::hours(1)).to_rfc3339();
+
+    store
+        .insert_audit_event(&AuditEventRecord {
+            event_id: "audit-pg-narrow-1".into(),
+            trace_id: "trace-pg-narrow".into(),
+            session_id: "session-pg-narrow".into(),
+            domain: "IN_AGENT".into(),
+            actor_kind: "test".into(),
+            actor_id: "test".into(),
+            source_channel: "test".into(),
+            category: "test".into(),
+            action: "insert".into(),
+            target_type: "test".into(),
+            target_id: "test".into(),
+            concurrency_mode: None,
+            outcome: "success".into(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 1,
+            evidence_sha256: String::new(),
+            created_at: now_iso.clone(),
+        })
+        .expect("insert pg audit event");
+    assert_eq!(
+        store
+            .query_audit_events(&AuditQueryFilter {
+                domain: Some("IN_AGENT".into()),
+                limit: 10,
+                ..Default::default()
+            })
+            .expect("query pg audit events")
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .audit_domain_summary("7d")
+            .expect("pg audit summary")
+            .total_events,
+        1
+    );
+    store
+        .prune_old_audit_events(&future_iso)
+        .expect("prune pg audit events");
+
+    let lock = CoordinationLock {
+        lock_id: "lock-pg-narrow-1".into(),
+        resource_type: "port".into(),
+        resource_id: "19081".into(),
+        scope: "exclusive".into(),
+        holder_agent: "agent-pg".into(),
+        holder_pid: None,
+        acquired_at: now_iso.clone(),
+        expires_at: future_iso.clone(),
+        metadata: None,
+    };
+    assert!(store
+        .insert_coordination_lock(&lock)
+        .expect("insert pg lock"));
+    assert!(store
+        .get_coordination_lock("port", "19081")
+        .expect("get pg lock")
+        .is_some());
+    assert_eq!(
+        store
+            .list_coordination_locks(Some("port"))
+            .expect("list pg locks")
+            .len(),
+        1
+    );
+    assert!(store
+        .delete_coordination_lock("lock-pg-narrow-1")
+        .expect("delete pg lock"));
+
+    store
+        .enqueue_lock_wait(&LockWaitEntry {
+            wait_id: "wait-pg-narrow-1".into(),
+            resource_type: "port".into(),
+            resource_id: "19081".into(),
+            scope: "exclusive".into(),
+            waiting_agent: "agent-pg-wait".into(),
+            priority: 10,
+            enqueued_at: now_iso,
+            timeout_at: future_iso,
+            status: "waiting".into(),
+        })
+        .expect("enqueue pg waiter");
+    assert_eq!(
+        store
+            .list_lock_wait_queue(Some("port"), Some("19081"))
+            .expect("list pg waiters")
+            .len(),
+        1
+    );
+    assert!(store
+        .pop_next_lock_waiter("port", "19081")
+        .expect("pop pg waiter")
+        .is_some());
+    assert!(store
+        .update_lock_wait_status("wait-pg-narrow-1", "acquired")
+        .expect("update pg waiter"));
+
+    assert_event_log_roundtrip(store, "pg");
 }

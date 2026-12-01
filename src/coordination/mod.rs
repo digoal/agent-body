@@ -1,5 +1,6 @@
 pub mod lock_registry;
 pub mod deadlock;
+mod events;
 
 use std::sync::Arc;
 use anyhow::Result;
@@ -126,7 +127,20 @@ impl CoordinationEngine {
                     expires_at: new_expires.clone(),
                     metadata: req.metadata.clone(),
                 };
-                let _renewed = self.storage.insert_coordination_lock(&updated_lock)?;
+                let renewed = self.storage.insert_coordination_lock(&updated_lock)?;
+                if renewed {
+                    events::append_best_effort(
+                        self.storage.as_ref(),
+                        "coordination.lock.renewed",
+                        Some(&updated_lock.lock_id),
+                        serde_json::json!({
+                            "resource_type": updated_lock.resource_type,
+                            "resource_id": updated_lock.resource_id,
+                            "holder_agent": updated_lock.holder_agent,
+                            "expires_at": updated_lock.expires_at,
+                        }),
+                    );
+                }
                 return Ok(LockResult::Granted {
                     lock_id: existing.lock_id,
                     resource_type: rt_str.to_string(),
@@ -169,6 +183,18 @@ impl CoordinationEngine {
 
         let granted = self.storage.insert_coordination_lock(&lock)?;
         if granted {
+            events::append_best_effort(
+                self.storage.as_ref(),
+                "coordination.lock.acquired",
+                Some(&lock.lock_id),
+                serde_json::json!({
+                    "resource_type": lock.resource_type,
+                    "resource_id": lock.resource_id,
+                    "scope": lock.scope,
+                    "holder_agent": lock.holder_agent,
+                    "expires_at": lock.expires_at,
+                }),
+            );
             if let Some(ref bus) = self.event_bus {
                 if let Err(e) = bus.emit(crate::hooks::BodyEvent::LockAcquired {
                     resource_type: rt_str.to_string(),
@@ -217,6 +243,17 @@ impl CoordinationEngine {
         let res = self.storage.delete_coordination_lock(lock_id)?;
         if res {
             if let Some(l) = target_lock {
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.lock.released",
+                    Some(&l.lock_id),
+                    serde_json::json!({
+                        "resource_type": l.resource_type,
+                        "resource_id": l.resource_id,
+                        "holder_agent": l.holder_agent,
+                        "forced": false,
+                    }),
+                );
                 if let Some(ref bus) = self.event_bus {
                     if let Err(e) = bus.emit(crate::hooks::BodyEvent::LockReleased {
                         resource_type: l.resource_type.clone(),
@@ -241,6 +278,17 @@ impl CoordinationEngine {
         let res = self.storage.delete_coordination_lock(lock_id)?;
         if res {
             if let Some(l) = target_lock {
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.lock.force_released",
+                    Some(&l.lock_id),
+                    serde_json::json!({
+                        "resource_type": l.resource_type,
+                        "resource_id": l.resource_id,
+                        "holder_agent": l.holder_agent,
+                        "forced": true,
+                    }),
+                );
                 if let Some(ref bus) = self.event_bus {
                     if let Err(e) = bus.emit(crate::hooks::BodyEvent::LockReleased {
                         resource_type: l.resource_type.clone(),
@@ -306,7 +354,21 @@ impl CoordinationEngine {
 
             let mut updated = l;
             updated.expires_at = new_exp;
-            return self.storage.insert_coordination_lock(&updated);
+            let renewed = self.storage.insert_coordination_lock(&updated)?;
+            if renewed {
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.lock.renewed",
+                    Some(&updated.lock_id),
+                    serde_json::json!({
+                        "resource_type": updated.resource_type,
+                        "resource_id": updated.resource_id,
+                        "holder_agent": updated.holder_agent,
+                        "expires_at": updated.expires_at,
+                    }),
+                );
+            }
+            return Ok(renewed);
         }
         Ok(false)
     }
@@ -332,6 +394,12 @@ impl CoordinationEngine {
         }
         let cleaned = self.storage.gc_expired_coordination_locks()?;
         if cleaned > 0 {
+            events::append_best_effort(
+                self.storage.as_ref(),
+                "coordination.lock.gc",
+                None,
+                serde_json::json!({ "expired_locks_cleaned": cleaned }),
+            );
             if let Ok(waits) = self.storage.list_lock_wait_queue(None, None) {
                 for w in waits {
                     if w.status == "waiting" {
@@ -363,6 +431,16 @@ impl CoordinationEngine {
     /// 弹出同资源下一个等待者并推送 EventBus 唤醒信号
     fn notify_next_waiter(&self, resource_type: &str, resource_id: &str) {
         if let Ok(Some(waiter)) = self.storage.pop_next_lock_waiter(resource_type, resource_id) {
+            events::append_best_effort(
+                self.storage.as_ref(),
+                "coordination.wait.notified",
+                Some(&waiter.wait_id),
+                serde_json::json!({
+                    "resource_type": waiter.resource_type,
+                    "resource_id": waiter.resource_id,
+                    "waiting_agent": waiter.waiting_agent,
+                }),
+            );
             if let Some(ref bus) = self.event_bus {
                 if let Err(e) = bus.emit(crate::hooks::BodyEvent::LockWaiterNotified {
                     wait_id: waiter.wait_id,
@@ -416,6 +494,17 @@ impl CoordinationEngine {
         );
         if dl_rep.has_deadlock {
             if let Some(first) = dl_rep.cycles.into_iter().next() {
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.wait.deadlock",
+                    Some(req.holder_agent.as_str()),
+                    serde_json::json!({
+                        "resource_type": rt_str,
+                        "resource_id": norm_id,
+                        "cycle_agents": first.cycle_agents,
+                        "cycle_resources": first.cycle_resources,
+                    }),
+                );
                 return Ok(LockResult::Deadlock {
                     cycle_agents: first.cycle_agents,
                     cycle_resources: first.cycle_resources,
@@ -441,6 +530,17 @@ impl CoordinationEngine {
             status: "waiting".to_string(),
         };
         self.storage.enqueue_lock_wait(&entry)?;
+        events::append_best_effort(
+            self.storage.as_ref(),
+            "coordination.wait.enqueued",
+            Some(&entry.wait_id),
+            serde_json::json!({
+                "resource_type": entry.resource_type,
+                "resource_id": entry.resource_id,
+                "waiting_agent": entry.waiting_agent,
+                "timeout_at": entry.timeout_at,
+            }),
+        );
 
         // 4. 订阅 EventBus 或短周期检查，直到成功或超时
         let mut rx_opt = self.event_bus.as_ref().map(|b| b.subscribe());
@@ -451,6 +551,17 @@ impl CoordinationEngine {
                 if let Err(e) = self.storage.update_lock_wait_status(&wait_id, "acquired") {
                     eprintln!("[Coordination][WARN] 更新等待状态为 acquired 失败 ({}): {}", wait_id, e);
                 }
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.wait.acquired",
+                    Some(&wait_id),
+                    serde_json::json!({
+                        "lock_id": lock_id,
+                        "resource_type": resource_type,
+                        "resource_id": resource_id,
+                        "expires_at": expires_at,
+                    }),
+                );
                 return Ok(LockResult::Granted { lock_id, resource_type, resource_id, expires_at });
             }
 
@@ -459,6 +570,16 @@ impl CoordinationEngine {
                 if let Err(e) = self.storage.update_lock_wait_status(&wait_id, "expired") {
                     eprintln!("[Coordination][WARN] 更新等待状态为 expired 失败 ({}): {}", wait_id, e);
                 }
+                events::append_best_effort(
+                    self.storage.as_ref(),
+                    "coordination.wait.expired",
+                    Some(&wait_id),
+                    serde_json::json!({
+                        "resource_type": rt_str,
+                        "resource_id": norm_id,
+                        "wait_timeout_ms": wait_timeout_ms,
+                    }),
+                );
                 return Ok(LockResult::Timeout {
                     wait_id,
                     suggestion: format!("等待资源 '{}:{}' 超时 ({}ms)，请稍后重试或协调持锁方。", rt_str, norm_id, timeout_ms),

@@ -51,6 +51,8 @@
 | **Phase 80** | **原生 PreToolUse Token 守卫 × 默认忽略扩展 × 开箱优化套件** | `TokenGuardEngine`（噪音目录/锁文件/单行压缩拦截、大文件首屏切片 `overwrite`、`rg`/`grep -r`/`find` 自动过滤与 `180` 行上限）、`hooks generate --client agy` 3 伴生文件（含 `token_optimizer.py` + `.ripgreprc`）、`mcp_profile="dev"` 减税 `-58.1%` 工具/`-51.6%` 字节、`graph_relate` 卫生清零与 **452 项全工作区测试全绿** | `#57` | [roadmap-phase80.md](roadmap-phase80.md) | ✅ **已完成** |
 | **Phase 99** | **信任收敛与运行时正确性基线** | L3 高风险动作执行边界 `deny` 与客户端桥接 fail-closed；SQLite `BEGIN IMMEDIATE` + PG advisory xact lock + 排他资源部分唯一索引；持久化内核扩展幂等重装/版本升级；非回环 API 读与 SSE 统一鉴权；Mesh Scope 强制来源；PG 18 CI 强制作业；probe 退出前 SIEM flush；全工作区 **706 项测试全绿** | `#63` | [roadmap-phase99.md](roadmap-phase99.md) | ✅ **已完成** |
 | **Phase 100.1** | **统一 ActionEnvelope 与规范审计事件日志** | `ActionEnvelope` / `PolicyDecision` 归一身份、能力、策略、幂等、fencing 与 trace；proc / FDW / BgWorker / HTTP 审计全链路携带；`CanonicalAuditJournal` 先写 `kernel_event_log`；`action_id` 检索；SQLite 老库无损迁移；全工作区 **711 项测试全绿** | `#64` | [roadmap-phase100.md](roadmap-phase100.md) | ✅ **100.1 已完成** |
+| **Phase 100.2** | **窄能力 SPI 与静默空实现清理** | `StorageProvider` 收敛为 81 核心方法并继承 `EventLogStore` / `AuditStore` / `CoordinationStore`；29 个静默默认全部改为显式 `Unsupported`；三端窄能力契约与 PG CI 强制作业落地；全工作区 **716 项测试全绿** | `#64` | [roadmap-phase100.md](roadmap-phase100.md) | ✅ **100.2 已完成** |
+| **Phase 100.3** | **旗舰 ports/adapters 与可重建投影** | 三端规范事件日志、老库审计回填与跨库规范事件迁移；旗舰审计 canonical-first；`audit_events` / JSONL / SIEM / DuckDB 四类投影重建与校验；`storage projections rebuild|check`；会话与协作生命周期入账；SQLite / PG 真机覆盖删除重建、幂等、首差定位、失败注入与 legacy backfill；全工作区 **721 项测试全绿** | `#64` | [roadmap-phase100.md](roadmap-phase100.md) | ✅ **100.3 已完成** |
 
 ---
 

@@ -19,6 +19,23 @@ CREATE TABLE IF NOT EXISTS migrations (
     applied_at  TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
 );
 
+CREATE TABLE IF NOT EXISTS kernel_event_log (
+    epoch_seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id        TEXT NOT NULL UNIQUE,
+    stream          TEXT NOT NULL,
+    event_type      TEXT NOT NULL,
+    source_ext      TEXT NOT NULL,
+    entity_id       TEXT,
+    occurred_at     TEXT NOT NULL,
+    payload_json    TEXT NOT NULL DEFAULT '{}',
+    evidence_sha256 TEXT NOT NULL,
+    action_id       TEXT,
+    action_json     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_kernel_event_log_stream_time
+    ON kernel_event_log(stream, occurred_at);
+
 CREATE TABLE IF NOT EXISTS memories (
     id              TEXT PRIMARY KEY,
     type            TEXT NOT NULL CHECK (type IN ('decision','task','experience','preference','fact','note')),

@@ -14,7 +14,10 @@ impl DuckDbStorageProvider {
              ALTER TABLE fact_nodes ADD COLUMN IF NOT EXISTS embedding VARCHAR DEFAULT '[]';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier VARCHAR DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight FLOAT DEFAULT 1.0;
-             ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind VARCHAR DEFAULT 'forward_dependency';",
+             ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind VARCHAR DEFAULT 'forward_dependency';
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id VARCHAR;
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json VARCHAR;
+             CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_action ON kernel_event_log(action_id);",
         )
         .context("执行 DuckDB 增量列迁移失败")?;
 
@@ -99,6 +102,9 @@ impl DuckDbStorageProvider {
             )?;
         }
 
+        drop(conn);
+        crate::storage::canonical::backfill_legacy_audit(self)
+            .context("回填 DuckDB 旗舰规范审计日志失败")?;
         Ok(())
     }
 

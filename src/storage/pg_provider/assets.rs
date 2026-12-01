@@ -27,6 +27,9 @@ impl PgStorageProvider {
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier TEXT NOT NULL DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight REAL NOT NULL DEFAULT 1.0;
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind TEXT NOT NULL DEFAULT 'forward_dependency';
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id TEXT;
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json JSONB;
+             CREATE INDEX IF NOT EXISTS idx_pg_kernel_event_log_action ON kernel_event_log(action_id);
              CREATE INDEX IF NOT EXISTS idx_pg_fact_edges_tier ON fact_edges(evidence_tier);
              DO $$
              DECLARE
@@ -115,6 +118,9 @@ impl PgStorageProvider {
             )?;
         }
 
+        drop(client);
+        crate::storage::canonical::backfill_legacy_audit(self)
+            .context("回填 PostgreSQL 旗舰规范审计日志失败")?;
         Ok(())
     }
 

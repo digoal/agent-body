@@ -819,6 +819,7 @@ impl DemoEngine {
 mod tests {
     use super::*;
     use crate::storage::sqlite_provider::SqliteStorageProvider;
+    use crate::storage::CoordinationStore;
 
     #[test]
     fn test_demo_engine_all_7_scenarios_and_sandbox_reset() {

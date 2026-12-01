@@ -437,9 +437,11 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
    - **验收铁律**：每个子阶段独立回归后再进入下一个；Schema 变更必须补老库无损迁移；收口执行 `make quality-gate && RUST_TEST_THREADS=1 make test`，Web/Mesh 变更追加对应 E2E。
    - 详见 [roadmap-phase99.md](docs/src_doc/roadmap-phase99.md)。
 
-64. **统一动作信封、规范事件日志与窄能力 SPI（从“可信执行”走向“可重建真相”）** `🚧 Phase 100 进行中（100.1 已落地）`:
+64. **统一动作信封、规范事件日志与窄能力 SPI（从“可信执行”走向“可重建真相”）** `🚧 Phase 100 进行中（100.1~100.3 已落地，100.4 待实施）`:
    - **终局反推**：Phase 99 已保证动作不越红线，但同一动作在 MCP / CLI / HTTP / Hook / FDW / BgWorker 与审计、SIEM、JSONL、DuckDB 之间仍缺少统一身份和可重放语义；旗舰 96 方法胖 SPI 也让新扩展与后端适配成本持续上升。
    - **100.1**：新增 `ActionEnvelope` / `PolicyDecision`，统一身份、能力、策略、幂等键、fencing、trace；proc / FDW / BgWorker / HTTP 审计全部携带动作信封；内置 `CanonicalAuditJournal` 先写 `kernel_event_log(stream="audit")`，SIEM 等作为投影；支持按 `action_id` 检索；SQLite 老库无损补齐动作列与索引。
-   - **100.2+**：拆分 `EventLogStore` / `AuditStore` / `CoordinationStore` 等窄能力 SPI，清理静默空实现；旗舰审计/会话/协作通过 ports/adapters 接入；最后补齐协议版本、一致性测试 kit 与开源治理。
-   - **边界**：不新增 MCP 工具、CLI 顶层命令、Web 工作台、Cargo 依赖；不重写旗舰运行时；不修改 `presentation/`。
+   - **100.2**：`StorageProvider` 直接继承 `EventLogStore` / `AuditStore` / `CoordinationStore`，核心方法 96→81；`EventLogStore` 复用 `body-sdk` 规范事件类型；29 个静默默认全部改为显式 `Unsupported`；SQLite / PG / DuckDB 窄能力契约与 PG CI 强制作业落地。
+   - **100.3**：三端 `EventLogStore` 与 `kernel_event_log` 落地，老库回填与跨库迁移保留规范源；旗舰审计 canonical-first，`audit_events` / JSONL / SIEM / DuckDB 成为可重建投影；新增 `storage projections rebuild|check`；会话与协作生命周期入账；SQLite / PG 真机覆盖重建、幂等、首差定位、失败注入与 legacy backfill。
+   - **100.4**：补齐协议版本、一致性测试 kit 与开源治理。
+   - **边界**：不新增 MCP 工具、CLI 顶层命令、Web 工作台或外部 Cargo 依赖；不重写旗舰运行时；不修改 `presentation/`。
    - 详见 [roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)。

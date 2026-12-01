@@ -25,7 +25,7 @@
   - **可控窗口与脱敏**：超出 `max_index_content_bytes`（默认 `131072` = 128KB）时采用首部 3/4 + 尾部 1/4 截断，并经 `SecretRedactor::redact` 脱敏后再落库。
   - **全链路同步**：在 `Scanner::flush_batch`、`ScanStateMachine`、`FileWatcher`、`auto_sync` 与 `ShadowAbEngine` L1 自愈全量复用，并提供 `backfill_asset_contents`（CLI `asset scan --backfill-content`）对存量活跃资产补齐正文。
 
-### 2.2 三后端数据库侧模糊与 6 列全文检索（95 方法 SPI / 28 张 SQLite 表）
+### 2.2 三后端数据库侧模糊与 6 列全文检索（81 核心 SPI + 3 窄能力 SPI / 29 张 SQLite 表）
 
 - **Schema 演化**：
   - `assets` 新增 `content_text` 列（三后端 `schema.sql` / `pg_schema.sql` / `duckdb_schema.sql` 与 `sync_pipeline` 19 列 Appender 同步）。

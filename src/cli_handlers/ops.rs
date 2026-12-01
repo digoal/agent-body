@@ -15,6 +15,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         println!("配置 PostgreSQL URL: {}", pg);
                     }
                 }
+                StorageCommands::Projections { action } => {
+                    crate::cli_handlers::projections::handle_projections(action, cfg, storage)?;
+                }
                 StorageCommands::Migrate { from, from_url, to, to_url } => {
                     println!("🚀 正在准备执行跨引擎数据迁移: {} -> {} ...", from, to);
                     let src_storage = match from.to_lowercase().as_str() {
@@ -79,10 +82,11 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         report.external_services_migrated
                     );
                     println!(
-                        "  - 存证与审计:   Bench/AWR {} / 账本 {} / 审计 {} / 胶囊 {}",
+                        "  - 存证与审计:   Bench/AWR {} / 账本 {} / 审计 {} / 规范事件 {} / 胶囊 {}",
                         report.benchmark_runs_migrated,
                         report.effectiveness_ledger_migrated,
                         report.audit_events_migrated,
+                        report.kernel_events_migrated,
                         report.body_checkpoints_migrated
                     );
                     println!(

@@ -10,10 +10,14 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod chain;
+pub mod chain_projection;
 pub mod eagle;
 pub mod evolution;
+pub mod projections;
+pub mod siem;
 pub use evolution::{AuditEvolutionAnalyzer, AuditEvolutionReport, FrictionHotspot, LeaseHealthEval};
 
+use agent_body_sdk::ActionEnvelope;
 use anyhow::Result;
 use serde_json::Value;
 
@@ -48,6 +52,7 @@ pub struct AuditEventInput {
     pub principal: String,
     /// Phase 85：调用客户端（写入 delta `agent_client`）
     pub agent_client: String,
+    pub action_envelope: Option<ActionEnvelope>,
 }
 
 impl AuditEventInput {
@@ -81,6 +86,7 @@ impl AuditEventInput {
             elapsed_us: 0,
             principal: String::new(),
             agent_client: String::new(),
+            action_envelope: None,
         }
         .with_ambient_identity()
     }
@@ -108,6 +114,7 @@ impl AuditEventInput {
             elapsed_us: 0,
             principal: String::new(),
             agent_client: String::new(),
+            action_envelope: None,
         }
     }
 
@@ -174,6 +181,11 @@ impl AuditEventInput {
 
     pub fn with_elapsed_us(mut self, elapsed_us: i64) -> Self {
         self.elapsed_us = elapsed_us;
+        self
+    }
+
+    pub fn with_action(mut self, action: ActionEnvelope) -> Self {
+        self.action_envelope = Some(action);
         self
     }
 }
@@ -265,9 +277,16 @@ impl AuditLogger {
             }
         }
 
+        let action = input.action_envelope.clone();
         let rec = Self::build_sanitized_record(input);
+        crate::storage::canonical::record_audit_event(
+            storage.provider().as_ref(),
+            &rec,
+            action.as_ref(),
+        )?;
         storage.insert_audit_event(&rec)?;
         chain::append_best_effort(&rec);
+        siem::append_best_effort(storage.provider().as_ref(), &rec, action.as_ref());
         Ok(Some(rec))
     }
 

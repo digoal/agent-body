@@ -1,4 +1,6 @@
 pub mod models;
+pub mod capabilities;
+pub mod canonical;
 pub mod spi;
 pub mod sqlite_provider;
 pub mod pg_provider;
@@ -11,6 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 use anyhow::Result;
 pub use models::*;
+pub use capabilities::{AuditStore, CoordinationStore, EventLogStore};
+pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
 pub use sqlite_provider::{SqliteStorageProvider, SCHEMA_SQL};
 pub use pg_provider::{PgStorageProvider, PG_SCHEMA_SQL};

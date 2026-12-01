@@ -102,7 +102,7 @@ export PATH="/root/.cargo/bin:$PATH"
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "28 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
+| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "29 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
 
 ```bash
 rg "^CREATE TABLE" src/storage/schema.sql | wc -l
@@ -305,11 +305,11 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `711 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `721 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `31 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
-| C06 | 存储表数 | `28 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
+| C06 | 存储表数 | `29 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `六重` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |

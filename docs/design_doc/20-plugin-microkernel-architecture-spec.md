@@ -30,7 +30,7 @@ PostgreSQL 之所以能在保持相对克制、稳健内核的同时，孕育出
 
 ### 1.3 现网 `v1.1.0` 源码耦合审计与 27 模块去向映射总表
 
-对照当前源码库（`27` 模块、`43` 原生 MCP 工具、`88` SPI 方法、`27` SQLite 表），除此前已识别的 6 大耦合痛点外——包括 [src/storage/spi.rs](../../src/storage/spi.rs#L6-L160) 88 方法胖 SPI、[src/storage/schema.sql](../../src/storage/schema.sql#L230-L257) 静态 `CHECK` 枚举、[src/hooks/mod.rs](../../src/hooks/mod.rs#L34-L127) 封闭 `BodyEvent`、[src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs#L70-L81) 静态工具路由、[src/web/server.rs](../../src/web/server.rs#L53-L89) 只读免鉴权且无 Hook、[src/scanner/redactor.rs](../../src/scanner/redactor.rs#L98-L325) 硬编码脱敏与 [src/fact/automation.rs](../../src/fact/automation.rs#L62-L271) 探针盲区及 [Cargo.toml](../../Cargo.toml#L9-L47) 强绑 `duckdb`——现将现网 **27 个顶层模块** 的重构去向逐一拆解锁定：
+对照当前源码库（`27` 模块、`43` 原生 MCP 工具、`81` 核心 SPI 方法 + `3` 个窄能力 SPI、`28` SQLite 表），除此前已识别的 6 大耦合痛点外——包括 [src/storage/spi.rs](../../src/storage/spi.rs#L6-L160) 81 方法核心 SPI + 3 个窄能力 SPI、[src/storage/schema.sql](../../src/storage/schema.sql#L230-L257) 静态 `CHECK` 枚举、[src/hooks/mod.rs](../../src/hooks/mod.rs#L34-L127) 封闭 `BodyEvent`、[src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs#L70-L81) 静态工具路由、[src/web/server.rs](../../src/web/server.rs#L53-L89) 只读免鉴权且无 Hook、[src/scanner/redactor.rs](../../src/scanner/redactor.rs#L98-L325) 硬编码脱敏与 [src/fact/automation.rs](../../src/fact/automation.rs#L62-L271) 探针盲区及 [Cargo.toml](../../Cargo.toml#L9-L47) 强绑 `duckdb`——现将现网 **27 个顶层模块** 的重构去向逐一拆解锁定：
 
 | 现网 `src/` 模块 | 留在 `kernel/` 的纯粹机制（领域无关） | 剥离至 `contrib/` 的周边实现（策略/业务/外部依赖） |
 |---|---|---|

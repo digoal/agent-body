@@ -5,6 +5,7 @@ use anyhow::Result;
 use crate::storage::{Storage, models::MemoryRecord};
 use crate::changes::ChangesEngine;
 
+pub mod events;
 pub mod lifecycle;
 pub use lifecycle::{SessionLifecycleManager, SessionState};
 
@@ -164,6 +165,19 @@ impl SessionManager {
                     "saved_memory_id": mem_id,
                     "saved_checkpoint_id": saved_checkpoint_id,
                 })),
+        );
+        events::append_best_effort(
+            &self.storage,
+            events::closed_event_id(session_id),
+            "session.closed",
+            session_id,
+            serde_json::json!({
+                "dry_run": dry_run,
+                "cleaned_files_count": cleaned_files_count,
+                "freed_bytes": freed_bytes,
+                "saved_memory_id": mem_id,
+                "saved_checkpoint_id": saved_checkpoint_id,
+            }),
         );
 
         Ok(SessionCloseResult {

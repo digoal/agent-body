@@ -146,6 +146,9 @@ fn main() -> Result<()> {
             | Commands::Tui { .. }
             | Commands::Bench { .. }
             | Commands::Demo { .. }
+            | Commands::Storage {
+                action: StorageCommands::Projections { .. },
+            }
     );
 
     let exec_res: Result<()> = (|| -> Result<()> {
@@ -224,6 +227,8 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "hooks", "replay-bench", "--latest", "3", "--context-window", "200000", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "distill", "--kind", "build_test", "--max-lines", "80", "--shell", "cargo test"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "coordination", "acquire", "-t", "port", "-i", "9090"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "storage", "projections", "rebuild", "--projection", "all", "--apply", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "storage", "projections", "check", "--projection", "audit", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "analytics", "heatmap", "--days", "7"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "analytics", "trend", "--metric", "assets", "--days", "14"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "analytics", "export", "--table", "assets", "--output-path", "/root/new/tmp/a.parquet"]).is_ok());

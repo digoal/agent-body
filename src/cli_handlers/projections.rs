@@ -1,0 +1,100 @@
+use std::path::PathBuf;
+
+use anyhow::{ensure, Result};
+
+use agent_body::audit::projections;
+use agent_body::config::Config;
+use agent_body::storage::Storage;
+
+use crate::cli_args::ProjectionCommands;
+
+pub fn handle_projections(
+    action: ProjectionCommands,
+    cfg: &Config,
+    storage: Storage,
+) -> Result<()> {
+    match action {
+        ProjectionCommands::Rebuild {
+            projection,
+            apply,
+            json,
+            duckdb_path,
+            chain_path,
+        } => {
+            let selection = projections::ProjectionSelection::parse(&projection)?;
+            let duckdb_path = duckdb_path
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cfg.data_dir.join("body.duckdb"));
+            let chain_path = chain_path.map(PathBuf::from);
+            let report = projections::rebuild(
+                &storage,
+                selection,
+                apply,
+                Some(&duckdb_path),
+                chain_path.as_deref(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "投影重建{}: 规范事件 {}, SHA256 {}",
+                    if report.applied { "完成" } else { "预演" },
+                    report.source_events,
+                    report.source_sha256
+                );
+                for item in report.projections {
+                    println!(
+                        "  - {}: {} ({})",
+                        item.kind.as_str(),
+                        item.count,
+                        item.status
+                    );
+                }
+            }
+            Ok(())
+        }
+        ProjectionCommands::Check {
+            projection,
+            json,
+            duckdb_path,
+            chain_path,
+        } => {
+            let selection = projections::ProjectionSelection::parse(&projection)?;
+            let duckdb_path = duckdb_path
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cfg.data_dir.join("body.duckdb"));
+            let chain_path = chain_path.map(PathBuf::from);
+            let report = projections::check(
+                &storage,
+                selection,
+                Some(&duckdb_path),
+                chain_path.as_deref(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "投影检查{}: 规范事件 {}, SHA256 {}",
+                    if report.ok { "通过" } else { "失败" },
+                    report.source_events,
+                    report.source_sha256
+                );
+                for item in &report.projections {
+                    println!(
+                        "  - {}: {} (expected={}, actual={}){}",
+                        item.kind.as_str(),
+                        if item.ok { "ok" } else { "drift" },
+                        item.expected_count,
+                        item.actual_count,
+                        item.first_difference
+                            .as_ref()
+                            .map(|diff| format!(", {}", diff))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+            ensure!(report.ok, "审计投影与规范日志不一致");
+            Ok(())
+        }
+    }
+}

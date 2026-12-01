@@ -241,7 +241,7 @@ pub fn handle_bridge_with_storage_for_client(
             handle_pre_invocation(&payload)
         }
         "stop" => handle_stop(&payload),
-        "session_start" => handle_session_start(cfg, storage)?,
+        "session_start" => handle_session_start(cfg, storage, &payload)?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
         "post_tool" => {
             let resp = handle_post_tool_with_storage(&payload, storage);
@@ -384,7 +384,7 @@ where
         }
         "session_start" => {
             let storage = load_storage()?;
-            handle_session_start(cfg, &storage)?
+            handle_session_start(cfg, &storage, &payload)?
         }
         _ => json!({}),
     };
@@ -765,10 +765,24 @@ fn spawn_async_remedy_scan(conv_id: &str) {
     }
 }
 
-fn handle_session_start(cfg: &Config, storage: &Storage) -> Result<Value> {
+fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Result<Value> {
     let provider = cfg.build_memory_provider(storage.clone());
     let assembler = BriefAssembler::new(storage.clone(), Some(provider));
     let out = assembler.assemble(&BriefRequest::default())?;
+    if let Some(session_id) = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        crate::session::events::append_best_effort(
+            storage,
+            crate::session::events::started_event_id(session_id),
+            "session.started",
+            session_id,
+            serde_json::json!({ "source": "hook_session_start" }),
+        );
+    }
     let truncated: String = out.markdown.chars().take(2500).collect();
     Ok(json!({
         "injectSteps": [{

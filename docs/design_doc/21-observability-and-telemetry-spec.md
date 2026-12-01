@@ -57,3 +57,13 @@
 2. **规范日志优先**：内核注册内置 `CanonicalAuditJournal`（`FailOpen`、最高优先级），所有 proc / FDW / BgWorker / HTTP 审计先写入 `kernel_event_log(stream="audit")`，再扇出 SIEM 等 `EmitAuditHook` 投影。审计投影失败不阻断主流程，但规范日志是后续重放与重建的真相源。
 3. **可关联检索**：`EventQueryFilter.action_id` 支持按动作精确检索；SQLite 事件表新增 `action_id` / `action_json` 列与索引，老库启动时无损补列，历史事件按 `action=None` 读取。
 4. **边界**：Phase 100.1 只统一内核审计链；旗舰 `audit_events`、JSONL、DuckDB 与 SIEM 的全面投影化在 Phase 100.3 实施。
+
+## 六、Phase 100.3：旗舰规范源与可重建投影
+
+1. **三端规范源**：SQLite / PostgreSQL / DuckDB 均实现 `EventLogStore`，`kernel_event_log` 记录 `audit`、`session`、`coordination` 与 `siem_outbox` 流；老库启动时幂等、崩溃可重入回填历史 `audit_events`，跨库迁移同步全部规范事件。
+2. **版本化旗舰审计载荷**：`schema_version=1`，包含 `origin`、完整 `audit_record` 与可选 `action_envelope`；顶层 `action` 同时保留，投影解码只认 `source_ext="agent_body"`，不误解析内核旧载荷。
+3. **canonical-first**：`AuditLogger` 先写规范事件，再写 `audit_events`、JSONL 链与 SIEM outbox；规范写失败不写投影，规范已写而投影失败可由重建修复。
+4. **四类投影**：`audit_events`、IN_AGENT-only JSONL 哈希链、旗舰 SIEM outbox、DuckDB 审计表均按稳定事件 ID 幂等；DuckDB 同步直接读取规范审计源。
+5. **运维入口**：`storage projections rebuild|check` 支持预演、`--apply`、JSON 输出、单类或全类投影；操作前后校验规范源 SHA256，源变化时非零退出。projections 子命令跳过 CLI 自动审计，避免自污染。
+6. **生命周期与协作**：会话 started/closed、协作锁 acquired/renewed/released/force_released、等待队列 enqueued/notified/acquired/expired/deadlock 与 GC 汇总进入规范日志；事件写失败只告警，不改变业务结果。
+7. **一致性边界**：本阶段不承诺在线 exactly-once 追平；JSONL 重建按当前签名配置重新签名；既有 contrib SIEM RFC5424/OTLP 格式化器不下沉微内核。

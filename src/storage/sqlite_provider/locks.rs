@@ -281,3 +281,61 @@ impl SqliteStorageProvider {
 
 
 }
+
+impl crate::storage::CoordinationStore for SqliteStorageProvider {
+    fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool> {
+        self.impl_insert_coordination_lock(lock)
+    }
+
+    fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool> {
+        self.impl_delete_coordination_lock(lock_id)
+    }
+
+    fn get_coordination_lock(
+        &self,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<Option<CoordinationLock>> {
+        self.impl_get_coordination_lock(resource_type, resource_id)
+    }
+
+    fn list_coordination_locks(&self, resource_type: Option<&str>) -> Result<Vec<CoordinationLock>> {
+        self.impl_list_coordination_locks(resource_type)
+    }
+
+    fn gc_expired_coordination_locks(&self) -> Result<usize> {
+        self.impl_gc_expired_coordination_locks()
+    }
+
+    fn count_expired_coordination_locks(&self) -> Result<usize> {
+        self.impl_count_expired_coordination_locks()
+    }
+
+    fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {
+        self.impl_enqueue_lock_wait(entry)
+    }
+
+    fn list_lock_wait_queue(
+        &self,
+        resource_type: Option<&str>,
+        resource_id: Option<&str>,
+    ) -> Result<Vec<LockWaitEntry>> {
+        self.impl_list_lock_wait_queue(resource_type, resource_id)
+    }
+
+    fn pop_next_lock_waiter(
+        &self,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<Option<LockWaitEntry>> {
+        self.impl_pop_next_lock_waiter(resource_type, resource_id)
+    }
+
+    fn update_lock_wait_status(&self, wait_id: &str, status: &str) -> Result<bool> {
+        self.impl_update_lock_wait_status(wait_id, status)
+    }
+
+    fn gc_expired_lock_waits(&self) -> Result<usize> {
+        self.impl_gc_expired_lock_waits()
+    }
+}

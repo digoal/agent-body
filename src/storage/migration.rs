@@ -25,6 +25,8 @@ pub struct MigrationReport {
     #[serde(default)]
     pub audit_events_migrated: usize,
     #[serde(default)]
+    pub kernel_events_migrated: usize,
+    #[serde(default)]
     pub body_checkpoints_migrated: usize,
     #[serde(default)]
     pub coordination_locks_migrated: usize,
@@ -48,7 +50,7 @@ pub struct MigrationReport {
 }
 
 /// 跨存储引擎热迁移器 (Storage Migrator)
-/// 支撑在 SQLite、PostgreSQL 及 DuckDB 间无损双向迁移全量实体、向量与图谱数据
+/// 支撑在 SQLite、PostgreSQL 及 DuckDB 间无损双向迁移全量实体、向量、图谱与规范事件数据
 pub struct StorageMigrator;
 
 impl StorageMigrator {
@@ -164,6 +166,40 @@ impl StorageMigrator {
             audit_count += 1;
         }
 
+        let canonical_events = source
+            .provider()
+            .event_query(&crate::storage::EventQueryFilter {
+                limit: 0,
+                ..Default::default()
+            })?
+            .into_iter()
+            .filter(|event| event.event_id != "canonical:audit:backfill:v1")
+            .collect::<Vec<_>>();
+        let target_events = target.provider().event_query(
+            &crate::storage::EventQueryFilter {
+                limit: 0,
+                ..Default::default()
+            },
+        )?;
+        let mut target_event_map: std::collections::HashMap<String, _> = target_events
+            .into_iter()
+            .map(|event| (event.event_id.clone(), event))
+            .collect();
+        let mut kernel_event_count = 0usize;
+        for event in canonical_events {
+            match target_event_map.get(&event.event_id) {
+                Some(existing) if existing != &event => {
+                    anyhow::bail!("跨库迁移规范事件内容冲突: {}", event.event_id)
+                }
+                Some(_) => {}
+                None => {
+                    target.provider().event_append(&event.stream, &event)?;
+                    target_event_map.insert(event.event_id.clone(), event);
+                    kernel_event_count += 1;
+                }
+            }
+        }
+
         // 11. 迁移 Body Checkpoints (Agent 本体跨大脑连续性接力胶囊)
         let checkpoints = source.list_body_checkpoints(None, 100_000)?;
         let mut checkpoints_count = 0;
@@ -258,6 +294,7 @@ impl StorageMigrator {
             fact_node_embeddings_migrated: node_embeddings_count,
             fact_edges_migrated: edges_count,
             audit_events_migrated: audit_count,
+            kernel_events_migrated: kernel_event_count,
             body_checkpoints_migrated: checkpoints_count,
             coordination_locks_migrated: locks_count,
             lock_wait_queue_migrated: wait_count,

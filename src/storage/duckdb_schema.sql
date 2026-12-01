@@ -5,6 +5,24 @@
 CREATE SEQUENCE IF NOT EXISTS changes_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS links_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS fact_edges_seq START 1;
+CREATE SEQUENCE IF NOT EXISTS kernel_event_log_seq START 1;
+
+CREATE TABLE IF NOT EXISTS kernel_event_log (
+    epoch_seq       BIGINT PRIMARY KEY DEFAULT nextval('kernel_event_log_seq'),
+    event_id        VARCHAR NOT NULL UNIQUE,
+    stream          VARCHAR NOT NULL,
+    event_type      VARCHAR NOT NULL,
+    source_ext      VARCHAR NOT NULL,
+    entity_id       VARCHAR,
+    occurred_at     VARCHAR NOT NULL,
+    payload_json    VARCHAR NOT NULL DEFAULT '{}',
+    evidence_sha256 VARCHAR NOT NULL,
+    action_id       VARCHAR,
+    action_json     VARCHAR
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_stream_time
+    ON kernel_event_log(stream, occurred_at);
 
 CREATE TABLE IF NOT EXISTS placement_rules (
     id              VARCHAR PRIMARY KEY,

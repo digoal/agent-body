@@ -521,13 +521,17 @@ agent-body [OPTIONS] <COMMAND>
 - **为什么需要**: 单机起步用零依赖 SQLite 最省心，但团队多机协同或海量审计时序分析需要迁移至 PostgreSQL + pgvector 或同步至 DuckDB 列存。
 - **子命令与参数**:
   - `storage info`: 查看当前生效的存储提供者与数据库路径/连接信息。
-  - `storage migrate [--from sqlite|postgres|duckdb] [--from-url <URL>] [--to sqlite|postgres|duckdb] [--to-url <URL>]`: 在不同存储后端间执行全量 20 实体幂等热迁移。
-  - `storage sync [--to duckdb] [--to-path <PATH>]`: 将主存储的资产与变更审计同步到 DuckDB 列存副本（默认 `~/.agent-body/analytics.duckdb`）。
+  - `storage migrate [--from sqlite|postgres|duckdb] [--from-url <URL>] [--to sqlite|postgres|duckdb] [--to-url <URL>]`: 在不同存储后端间执行全量 20 类实体与规范事件流幂等热迁移。
+  - `storage sync [--to duckdb] [--to-path <PATH>]`: 将主存储的资产与规范审计事件同步到 DuckDB 列存副本（默认 `~/.agent-body/body.duckdb`）。
+  - `storage projections rebuild [--projection all|audit|chain|siem|duckdb] [--apply] [--json] [--duckdb-path <PATH>] [--chain-path <PATH>]`: 从规范事件日志预演或重建审计投影；未传 `--apply` 只输出计划。
+  - `storage projections check [--projection all|audit|chain|siem|duckdb] [--json] [--duckdb-path <PATH>] [--chain-path <PATH>]`: 只读校验投影与规范源，发现缺失、多余或内容漂移时非零退出。
 - **调用示例**:
   ```bash
   agent-body storage info
   agent-body storage sync --to duckdb
   agent-body storage migrate --from sqlite --to postgres --to-url "host=127.0.0.1 dbname=agent_body user=postgres"
+  agent-body storage projections rebuild --projection all --apply --json
+  agent-body storage projections check --projection all --json
   ```
 - **真实输出解读**:
   ```text

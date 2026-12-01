@@ -137,6 +137,8 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
 mod assets;
 pub(crate) mod assets_search;
 mod audit;
+mod audit_projection;
+mod events;
 mod facts;
 mod locks;
 mod memory;
@@ -318,24 +320,6 @@ impl StorageProvider for SqliteStorageProvider {
     fn get_fact_node_embedding(&self, id: &str) -> Result<Vec<f32>> {
         self.impl_get_fact_node_embedding(id)
     }
-    fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool> {
-        self.impl_insert_coordination_lock(lock)
-    }
-    fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool> {
-        self.impl_delete_coordination_lock(lock_id)
-    }
-    fn get_coordination_lock(&self, resource_type: &str, resource_id: &str) -> Result<Option<CoordinationLock>> {
-        self.impl_get_coordination_lock(resource_type, resource_id)
-    }
-    fn list_coordination_locks(&self, resource_type: Option<&str>) -> Result<Vec<CoordinationLock>> {
-        self.impl_list_coordination_locks(resource_type)
-    }
-    fn gc_expired_coordination_locks(&self) -> Result<usize> {
-        self.impl_gc_expired_coordination_locks()
-    }
-    fn count_expired_coordination_locks(&self) -> Result<usize> {
-        self.impl_count_expired_coordination_locks()
-    }
     fn upsert_mcp_catalog(&self, rec: &McpCatalogRecord) -> Result<()> {
         self.impl_upsert_mcp_catalog(rec)
     }
@@ -362,21 +346,6 @@ impl StorageProvider for SqliteStorageProvider {
     }
     fn search_external_services(&self, query: &str, limit: usize) -> Result<Vec<ExternalServiceRecord>> {
         self.impl_search_external_services(query, limit)
-    }
-    fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {
-        self.impl_enqueue_lock_wait(entry)
-    }
-    fn list_lock_wait_queue(&self, resource_type: Option<&str>, resource_id: Option<&str>) -> Result<Vec<LockWaitEntry>> {
-        self.impl_list_lock_wait_queue(resource_type, resource_id)
-    }
-    fn pop_next_lock_waiter(&self, resource_type: &str, resource_id: &str) -> Result<Option<LockWaitEntry>> {
-        self.impl_pop_next_lock_waiter(resource_type, resource_id)
-    }
-    fn update_lock_wait_status(&self, wait_id: &str, status: &str) -> Result<bool> {
-        self.impl_update_lock_wait_status(wait_id, status)
-    }
-    fn gc_expired_lock_waits(&self) -> Result<usize> {
-        self.impl_gc_expired_lock_waits()
     }
     fn insert_benchmark_run(&self, run: &BenchmarkRunRecord) -> Result<()> {
         self.impl_insert_benchmark_run(run)
@@ -419,18 +388,6 @@ impl StorageProvider for SqliteStorageProvider {
     }
     fn update_mesh_transfer_status( &self, transfer_id: &str, status: &str, accepted_path: Option<&str>, ) -> Result<bool> {
         self.impl_update_mesh_transfer_status(transfer_id, status, accepted_path)
-    }
-    fn insert_audit_event(&self, rec: &AuditEventRecord) -> Result<()> {
-        self.impl_insert_audit_event(rec)
-    }
-    fn query_audit_events(&self, filter: &AuditQueryFilter) -> Result<Vec<AuditEventRecord>> {
-        self.impl_query_audit_events(filter)
-    }
-    fn audit_domain_summary(&self, window: &str) -> Result<AuditDomainSummary> {
-        self.impl_audit_domain_summary(window)
-    }
-    fn prune_old_audit_events(&self, before_iso: &str) -> Result<usize> {
-        self.impl_prune_old_audit_events(before_iso)
     }
     fn insert_body_checkpoint(&self, rec: &BodyCheckpointRecord) -> Result<()> {
         self.impl_insert_body_checkpoint(rec)

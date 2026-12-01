@@ -21,14 +21,16 @@ pub struct SessionState {
 pub struct SessionLifecycleManager {
     sessions: Arc<RwLock<HashMap<String, SessionState>>>,
     session_manager: Arc<SessionManager>,
+    storage: Arc<Storage>,
 }
 
 impl SessionLifecycleManager {
     pub fn new(storage: Arc<Storage>) -> Self {
-        let session_manager = Arc::new(SessionManager::new(storage));
+        let session_manager = Arc::new(SessionManager::new(storage.clone()));
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             session_manager,
+            storage,
         }
     }
 
@@ -36,38 +38,53 @@ impl SessionLifecycleManager {
     pub fn touch_session(
         &self,
         session_id: &str,
-        _tool_name: Option<&str>,
+        tool_name: Option<&str>,
         artifact_path: Option<&str>,
     ) -> SessionState {
         let now = Local::now().to_rfc3339();
-        let mut map = self.sessions.write().unwrap_or_else(|e| e.into_inner());
-
-        if let Some(state) = map.get_mut(session_id) {
-            state.last_active_at = now;
-            state.tool_call_count += 1;
-            state.status = "active".to_string();
-            if let Some(path) = artifact_path {
-                if !state.artifacts_produced.contains(&path.to_string()) {
-                    state.artifacts_produced.push(path.to_string());
+        let (state, started) = {
+            let mut map = self.sessions.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(state) = map.get_mut(session_id) {
+                state.last_active_at = now;
+                state.tool_call_count += 1;
+                state.status = "active".to_string();
+                if let Some(path) = artifact_path {
+                    if !state.artifacts_produced.contains(&path.to_string()) {
+                        state.artifacts_produced.push(path.to_string());
+                    }
                 }
+                (state.clone(), false)
+            } else {
+                let mut artifacts = Vec::new();
+                if let Some(path) = artifact_path {
+                    artifacts.push(path.to_string());
+                }
+                let new_state = SessionState {
+                    session_id: session_id.to_string(),
+                    created_at: now.clone(),
+                    last_active_at: now,
+                    tool_call_count: 1,
+                    artifacts_produced: artifacts,
+                    status: "active".to_string(),
+                };
+                map.insert(session_id.to_string(), new_state.clone());
+                (new_state, true)
             }
-            state.clone()
-        } else {
-            let mut artifacts = Vec::new();
-            if let Some(path) = artifact_path {
-                artifacts.push(path.to_string());
-            }
-            let new_state = SessionState {
-                session_id: session_id.to_string(),
-                created_at: now.clone(),
-                last_active_at: now,
-                tool_call_count: 1,
-                artifacts_produced: artifacts,
-                status: "active".to_string(),
-            };
-            map.insert(session_id.to_string(), new_state.clone());
-            new_state
+        };
+        if started {
+            crate::session::events::append_best_effort(
+                &self.storage,
+                crate::session::events::started_event_id(session_id),
+                "session.started",
+                session_id,
+                serde_json::json!({
+                    "tool_name": tool_name,
+                    "artifact_path": artifact_path,
+                    "created_at": state.created_at,
+                }),
+            );
         }
+        state
     }
 
     /// 查询指定 Session 状态

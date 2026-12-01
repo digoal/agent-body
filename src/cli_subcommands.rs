@@ -394,6 +394,39 @@ pub(crate) enum StorageCommands {
     },
     #[command(about = "查看当前生效的存储后端技术栈与配置")]
     Info,
+    #[command(about = "从规范事件日志重建或检查审计投影")]
+    Projections {
+        #[command(subcommand)]
+        action: ProjectionCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProjectionCommands {
+    #[command(about = "从规范审计日志重建投影（默认预演，--apply 才落盘）")]
+    Rebuild {
+        #[arg(long, default_value = "all", help = "投影类型: all|audit|chain|siem|duckdb")]
+        projection: String,
+        #[arg(long, help = "实际执行重建；未指定时仅输出计划")]
+        apply: bool,
+        #[arg(long, help = "输出 JSON 格式")]
+        json: bool,
+        #[arg(long, help = "DuckDB 投影文件路径（默认数据目录/body.duckdb）")]
+        duckdb_path: Option<String>,
+        #[arg(long, help = "JSONL 审计链路径（默认 AGENT_BODY_AUDIT_CHAIN 或 ~/.agent-body/audit_chain.jsonl）")]
+        chain_path: Option<String>,
+    },
+    #[command(about = "只读检查投影与规范审计日志是否一致")]
+    Check {
+        #[arg(long, default_value = "all", help = "投影类型: all|audit|chain|siem|duckdb")]
+        projection: String,
+        #[arg(long, help = "输出 JSON 格式")]
+        json: bool,
+        #[arg(long, help = "DuckDB 投影文件路径（默认数据目录/body.duckdb）")]
+        duckdb_path: Option<String>,
+        #[arg(long, help = "JSONL 审计链路径（默认 AGENT_BODY_AUDIT_CHAIN 或 ~/.agent-body/audit_chain.jsonl）")]
+        chain_path: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

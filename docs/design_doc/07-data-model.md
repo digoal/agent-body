@@ -1,11 +1,11 @@
 # 07 — 数据模型（Data Model · 演进总览与设计基线）
 
 > **生产实时 DDL 真相源（v1.1.0）**：
-> - SQLite 嵌入式主库（**28 张实体与 FTS5 虚表**）：[src/storage/schema.sql](../../src/storage/schema.sql)（含 `body_checkpoints` Phase 76~78 `tx_epoch` / `fast_weight_snapshot_id` / `fast_weight_base_model` 无损演化列）
-> - PostgreSQL 协同集群版（**21 张核心表**）：[src/storage/pg_schema.sql](../../src/storage/pg_schema.sql)
+> - SQLite 嵌入式主库（**29 张实体与 FTS5 虚表**）：[src/storage/schema.sql](../../src/storage/schema.sql)（含 `body_checkpoints` Phase 76~78 `tx_epoch` / `fast_weight_snapshot_id` / `fast_weight_base_model` 无损演化列）
+> - PostgreSQL 协同集群版（**22 张核心表**）：[src/storage/pg_schema.sql](../../src/storage/pg_schema.sql)
 > - PostgreSQL 事务级海马体周边扩展（**4 张独立 `ext_mem_pg_tx__*` 表**）：[contrib/mem_pg_tx/src/schema.rs](../../contrib/mem_pg_tx/src/schema.rs)（`events` / `segments` / `fast_weight_snapshots` / `compaction_jobs`）
-> - DuckDB OLAP 分析与增量副本（**22 张列存表**）：[src/storage/duckdb_schema.sql](../../src/storage/duckdb_schema.sql)
-> - SPI 接口定义（**88 个存储方法**）：[src/storage/spi.rs](../../src/storage/spi.rs)
+> - DuckDB OLAP 分析与增量副本（**23 张列存表**）：[src/storage/duckdb_schema.sql](../../src/storage/duckdb_schema.sql)
+> - SPI 接口定义（**81 个核心存储方法 + 3 个窄能力 SPI**）：[src/storage/spi.rs](../../src/storage/spi.rs) · [src/storage/capabilities.rs](../../src/storage/capabilities.rs)
 >
 > *说明：下文“二、DDL 定义”起保留了 Phase 1 初版 12 表设计原稿供架构溯源；`v1.1.0` 已扩充至覆盖事实图谱、协作锁/等待队列、MCP/SKILL/外部服务生态目录、Benchmark v4.1 存证、Mesh 信封、双域审计、本体检查点 (`ContinuityCapsule v2`) 及 PG 事务级海马体表群。*
 
@@ -13,10 +13,10 @@
 
 ## 一、v1.0.0 生产总览
 
-Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-body/body.db`），同时通过 88 方法 `StorageProvider` SPI 支持热迁移与同步至 PostgreSQL 和 DuckDB：
+Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-body/body.db`），同时通过 81 个核心方法 + `EventLogStore` / `AuditStore` / `CoordinationStore` 三个窄能力 SPI 支持热迁移与同步至 PostgreSQL 和 DuckDB；`kernel_event_log` 是审计、会话、协作与 SIEM 投影的规范事实源：
 
-- **SQLite (`schema.sql`, 28 张表/虚表)**：
-  - 系统配置与状态：`config`, `migrations`（注：AWR 快照/报告与优化状态以 `awr:*` 键存入 `system_meta`/KV 迁移表，与用户记忆严格隔离）
+- **SQLite (`schema.sql`, 29 张表/虚表)**：
+  - 系统配置与状态：`config`, `migrations`, `kernel_event_log`（规范审计/会话/协作事件事实源；注：AWR 快照/报告与优化状态以 `awr:*` 键存入 `system_meta`/KV 迁移表，与用户记忆严格隔离）
   - 资产与扫描：`assets`, `assets_fts` (FTS5), `placement_rules`, `scan_policies`, `scan_jobs`, `links`, `changes`
   - 记忆与检索：`memories`, `memories_fts` (FTS5)
   - 宿主环境与事实图谱：`active_processes`, `fact_nodes`, `fact_edges`
@@ -24,8 +24,8 @@ Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-
   - 生态目录：`mcp_catalog`, `skills_catalog`, `skills_catalog_fts`, `external_services`, `external_services_fts`
   - 实证基准与反馈：`benchmark_runs`, `effectiveness_ledger`
   - 多机联邦、审计与本体：`mesh_dialogues`, `mesh_transfers`, `audit_events`, `body_checkpoints`
-- **PostgreSQL (`pg_schema.sql`, 21 张表)**：去除非必要系统元数据表，支持 `tsvector` + 多连接 `Advisory Lock`（`pgvector` 为可选加速扩展）。
-- **DuckDB (`duckdb_schema.sql`, 22 张表)**：在 21 张核心实体表基础上新增 `sync_watermarks`，驱动亚毫秒变更热力图、记忆衰退趋势与 Parquet/CSV 原生导出。
+- **PostgreSQL (`pg_schema.sql`, 22 张表)**：去除非必要系统元数据表，支持 `tsvector` + 多连接 `Advisory Lock`（`pgvector` 为可选加速扩展）。
+- **DuckDB (`duckdb_schema.sql`, 23 张表)**：在 22 张核心实体表基础上新增 `sync_watermarks`，驱动亚毫秒变更热力图、记忆衰退趋势与 Parquet/CSV 原生导出。
 
 ---
 

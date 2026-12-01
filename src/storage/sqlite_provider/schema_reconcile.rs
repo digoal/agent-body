@@ -261,6 +261,10 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                 ("fast_weight_base_model", "TEXT DEFAULT NULL"),
             ],
         ),
+        (
+            "kernel_event_log",
+            &[("action_id", "TEXT"), ("action_json", "TEXT")],
+        ),
     ];
 
     for &(table, cols) in column_specs {
@@ -268,6 +272,11 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             migrated_any = true;
         }
     }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_kernel_event_log_action
+         ON kernel_event_log(action_id);",
+    )?;
 
     if ensure_exclusive_lock_unique_index(conn)? {
         migrated_any = true;
@@ -415,6 +424,13 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![
             4i64,
             "schema reconciler v4: atomic coordination locks + exclusive resource unique index"
+        ],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            5i64,
+            "schema reconciler v5: canonical kernel event log + action envelope columns"
         ],
     )?;
     conn.execute(

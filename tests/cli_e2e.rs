@@ -143,6 +143,78 @@ enabled = false
     assert!(bench_workloads.status.success());
 }
 
+#[test]
+fn test_cli_projection_rebuild_and_check() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cfg_path, _db_path) = write_isolated_cli_config(tmp.path());
+    let chain_path = tmp.path().join("audit_chain.jsonl");
+    let duckdb_path = tmp.path().join("projection.duckdb");
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let run = |args: &[&str]| {
+        Command::new(bin)
+            .arg("--config")
+            .arg(cfg_path.to_str().expect("utf8"))
+            .args(args)
+            .env("AGENT_BODY_AUDIT_CHAIN", &chain_path)
+            .env("AGENT_BODY_AUDIT_SIGN", "0")
+            .output()
+            .expect("run agent-body")
+    };
+
+    let status = run(&["status"]);
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+
+    let plan = run(&[
+        "storage",
+        "projections",
+        "rebuild",
+        "--projection",
+        "all",
+        "--duckdb-path",
+        duckdb_path.to_str().expect("utf8"),
+        "--chain-path",
+        chain_path.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(plan.status.success(), "{}", String::from_utf8_lossy(&plan.stderr));
+    let plan_json: serde_json::Value = serde_json::from_slice(&plan.stdout).expect("plan json");
+    assert_eq!(plan_json["applied"], false);
+
+    let rebuilt = run(&[
+        "storage",
+        "projections",
+        "rebuild",
+        "--projection",
+        "all",
+        "--apply",
+        "--duckdb-path",
+        duckdb_path.to_str().expect("utf8"),
+        "--chain-path",
+        chain_path.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(rebuilt.status.success(), "{}", String::from_utf8_lossy(&rebuilt.stderr));
+    let rebuilt_json: serde_json::Value = serde_json::from_slice(&rebuilt.stdout).expect("rebuild json");
+    assert_eq!(rebuilt_json["applied"], true);
+    assert_eq!(rebuilt_json["projections"].as_array().expect("projections").len(), 4);
+
+    let checked = run(&[
+        "storage",
+        "projections",
+        "check",
+        "--projection",
+        "all",
+        "--duckdb-path",
+        duckdb_path.to_str().expect("utf8"),
+        "--chain-path",
+        chain_path.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    let checked_json: serde_json::Value = serde_json::from_slice(&checked.stdout).expect("check json");
+    assert_eq!(checked_json["ok"], true);
+}
+
 fn write_isolated_cli_config(tmp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let data_dir = tmp.join("data");
     let db_path = data_dir.join("body.db");

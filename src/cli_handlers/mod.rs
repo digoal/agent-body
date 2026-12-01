@@ -2,6 +2,7 @@ pub mod asset_links;
 pub mod core;
 pub mod governance;
 pub mod ops;
+pub mod projections;
 
 use anyhow::Result;
 use agent_body::config::Config;

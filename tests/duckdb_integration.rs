@@ -1,10 +1,20 @@
 use std::sync::Arc;
 use tempfile::tempdir;
 use agent_body::storage::{
-    AssetRecord, ChangeRecord, DuckDbAnalyticsEngine, DuckDbStorageProvider,
+    AssetRecord, AuditEventRecord, AuditStore, ChangeRecord, DuckDbAnalyticsEngine, DuckDbStorageProvider,
     FactNodeRecord, MemoryRecord, PlacementRule, Storage,
     StorageMigrator, SyncPipeline, AnalyticsProvider, StorageProvider,
 };
+
+fn record_canonical_audit(storage: &Storage, rec: &AuditEventRecord) {
+    agent_body::storage::canonical::record_audit_event(
+        storage.provider().as_ref(),
+        rec,
+        None,
+    )
+    .expect("record canonical audit");
+    storage.insert_audit_event(rec).expect("project audit event");
+}
 
 #[test]
 fn test_duckdb_provider_full_lifecycle_on_disk() {
@@ -510,26 +520,28 @@ fn test_sync_pipeline_timestamps_all_tables_olap_and_export() {
     .expect("insert cp");
 
     for us in [100i64, 200, 300, 900] {
-        src.insert_audit_event(&AuditEventRecord {
-            event_id: format!("aud-{}", us),
-            trace_id: "tr-sync".to_string(),
-            session_id: "sess-1".to_string(),
-            domain: "IN_AGENT".to_string(),
-            actor_kind: "mcp_client".to_string(),
-            actor_id: "agent".to_string(),
-            source_channel: "mcp".to_string(),
-            category: "tool_call".to_string(),
-            action: "body_brief".to_string(),
-            target_type: "host".to_string(),
-            target_id: "local".to_string(),
-            concurrency_mode: None,
-            outcome: "success".to_string(),
-            before_after_delta: serde_json::json!({}),
-            elapsed_us: us,
-            evidence_sha256: "d".repeat(64),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        })
-        .expect("insert audit");
+        record_canonical_audit(
+            &src,
+            &AuditEventRecord {
+                event_id: format!("aud-{}", us),
+                trace_id: "tr-sync".to_string(),
+                session_id: "sess-1".to_string(),
+                domain: "IN_AGENT".to_string(),
+                actor_kind: "mcp_client".to_string(),
+                actor_id: "agent".to_string(),
+                source_channel: "mcp".to_string(),
+                category: "tool_call".to_string(),
+                action: "body_brief".to_string(),
+                target_type: "host".to_string(),
+                target_id: "local".to_string(),
+                concurrency_mode: None,
+                outcome: "success".to_string(),
+                before_after_delta: serde_json::json!({}),
+                elapsed_us: us,
+                evidence_sha256: "d".repeat(64),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            },
+        );
     }
 
     let duck_prov = DuckDbStorageProvider::open_in_memory().expect("duckdb");
@@ -883,26 +895,28 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         updated_at: now.clone(),
     })
     .expect("transfer");
-    src.insert_audit_event(&AuditEventRecord {
-        event_id: "aud-mig-1".to_string(),
-        trace_id: "tr-mig".to_string(),
-        session_id: "s".to_string(),
-        domain: "IN_AGENT".to_string(),
-        actor_kind: "mcp_client".to_string(),
-        actor_id: "a".to_string(),
-        source_channel: "mcp".to_string(),
-        category: "tool_call".to_string(),
-        action: "body_brief".to_string(),
-        target_type: "host".to_string(),
-        target_id: "local".to_string(),
-        concurrency_mode: None,
-        outcome: "success".to_string(),
-        before_after_delta: serde_json::json!({}),
-        elapsed_us: 15,
-        evidence_sha256: "f".repeat(64),
-        created_at: now.clone(),
-    })
-    .expect("audit");
+    record_canonical_audit(
+        &src,
+        &AuditEventRecord {
+            event_id: "aud-mig-1".to_string(),
+            trace_id: "tr-mig".to_string(),
+            session_id: "s".to_string(),
+            domain: "IN_AGENT".to_string(),
+            actor_kind: "mcp_client".to_string(),
+            actor_id: "a".to_string(),
+            source_channel: "mcp".to_string(),
+            category: "tool_call".to_string(),
+            action: "body_brief".to_string(),
+            target_type: "host".to_string(),
+            target_id: "local".to_string(),
+            concurrency_mode: None,
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 15,
+            evidence_sha256: "f".repeat(64),
+            created_at: now.clone(),
+        },
+    );
     src.insert_body_checkpoint(&BodyCheckpointRecord {
         checkpoint_id: "cp-mig-1".to_string(),
         body_id: "b1".to_string(),
@@ -929,7 +943,7 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     let dst_prov = DuckDbStorageProvider::open_in_memory().expect("duckdb dst");
     let dst = Storage::new(Arc::new(dst_prov));
 
-    // 执行两次迁移，验证全 20 类实体无损迁移与幂等可重入
+    // 执行两次迁移，验证全 20 类实体与规范事件流无损迁移及幂等可重入
     let rep1 = StorageMigrator::migrate(&src, &dst).expect("migrate 1");
     let rep2 = StorageMigrator::migrate(&src, &dst).expect("migrate 2 (idempotent)");
     assert_eq!(rep1.asset_embeddings_migrated, 1);
@@ -943,6 +957,8 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     assert_eq!(rep1.effectiveness_ledger_migrated, 1);
     assert_eq!(rep1.mesh_dialogues_migrated, 1);
     assert_eq!(rep1.mesh_transfers_migrated, 1);
+    assert_eq!(rep1.kernel_events_migrated, 1);
+    assert_eq!(rep2.kernel_events_migrated, 0);
     assert_eq!(rep2.assets_migrated, rep1.assets_migrated);
 
     // 校验目标端全部实体的真实还原度
@@ -970,4 +986,15 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     assert_eq!(dst.list_mesh_dialogues(10).expect("dlgs").len(), 1);
     assert_eq!(dst.list_mesh_transfers(10).expect("trs").len(), 1);
     assert_eq!(dst.list_body_checkpoints(None, 10).expect("cps").len(), 1);
+    assert_eq!(
+        dst.provider()
+            .event_query(&agent_body_sdk::EventQueryFilter {
+                stream: Some("audit".to_string()),
+                source_ext: Some("agent_body".to_string()),
+                ..Default::default()
+            })
+            .expect("canonical events")
+            .len(),
+        1
+    );
 }

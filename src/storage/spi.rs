@@ -1,14 +1,17 @@
 use anyhow::Result;
+
+use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
+use crate::storage::{AuditStore, CoordinationStore, EventLogStore};
 
 /// 存储提供者核心 SPI 契约 (Storage Provider Service Provider Interface)
 /// 支撑多后端适配（SQLite / PostgreSQL / DuckDB），统一规范全文、标量、图与任务流存储接口
-pub trait StorageProvider: Send + Sync {
+pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore {
     // ─── 生命周期与元数据 ───────────────────────────────────────────────
     fn init(&self) -> Result<()>;
     fn provider_name(&self) -> &'static str;
     fn list_created_at_map(&self, _table: &str) -> Result<std::collections::HashMap<String, String>> {
-        Ok(std::collections::HashMap::new())
+        unsupported("StorageProvider", "list_created_at_map")
     }
 
     // ─── Placement Rules ─────────────────────────────────────────────
@@ -18,10 +21,10 @@ pub trait StorageProvider: Send + Sync {
     // ─── Scan Policies ───────────────────────────────────────────────
     fn get_scan_policies(&self) -> Result<Vec<ScanPolicy>>;
     fn upsert_scan_policy(&self, _policy: &ScanPolicy) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "upsert_scan_policy")
     }
     fn delete_scan_policy(&self, _id: &str, _path_pattern: &str) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "delete_scan_policy")
     }
 
     // ─── Assets ──────────────────────────────────────────────────────
@@ -30,10 +33,10 @@ pub trait StorageProvider: Send + Sync {
     fn search_assets_fts(&self, query: &str, limit: usize) -> Result<Vec<AssetRecord>>;
     fn list_assets(&self, limit: usize) -> Result<Vec<AssetRecord>>;
     fn update_asset_content(&self, _path: &str, _content_text: &str) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "update_asset_content")
     }
     fn get_asset_content(&self, _path: &str) -> Result<Option<String>> {
-        Ok(None)
+        unsupported("StorageProvider", "get_asset_content")
     }
     fn search_assets_fuzzy_db(
         &self,
@@ -91,10 +94,10 @@ pub trait StorageProvider: Send + Sync {
         _limit: usize,
         _scope_path: Option<&str>,
     ) -> Result<Vec<(AssetRecord, f32)>> {
-        Ok(Vec::new())
+        unsupported("StorageProvider", "search_assets_vector_db")
     }
     fn set_fuzzy_index_enabled(&self, _enabled: bool) -> Result<bool> {
-        Ok(false)
+        unsupported("StorageProvider", "set_fuzzy_index_enabled")
     }
 
     // ─── Active Processes ────────────────────────────────────────────
@@ -158,34 +161,24 @@ pub trait StorageProvider: Send + Sync {
     fn list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>>;
     fn list_all_fact_edges(&self, limit: usize) -> Result<Vec<FactEdgeRecord>>;
     fn delete_fact_node(&self, _id: &str) -> Result<usize> {
-        Ok(0)
+        unsupported("StorageProvider", "delete_fact_node")
     }
     fn delete_fact_edges_by_tier(&self, _tier: &str) -> Result<usize> {
-        Ok(0)
+        unsupported("StorageProvider", "delete_fact_edges_by_tier")
     }
 
     // ─── Embedding Vectors (Phase 29 全链路向量存储) ───────────────────
     fn update_asset_embedding(&self, _path: &str, _embedding: &[f32]) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "update_asset_embedding")
     }
     fn get_asset_embedding(&self, _path: &str) -> Result<Vec<f32>> {
-        Ok(Vec::new())
+        unsupported("StorageProvider", "get_asset_embedding")
     }
     fn update_fact_node_embedding(&self, _id: &str, _embedding: &[f32]) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "update_fact_node_embedding")
     }
     fn get_fact_node_embedding(&self, _id: &str) -> Result<Vec<f32>> {
-        Ok(Vec::new())
-    }
-
-    // ─── Multi-Agent Coordination Locks (多 Agent 协作锁) ────────────
-    fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool>;
-    fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool>;
-    fn get_coordination_lock(&self, resource_type: &str, resource_id: &str) -> Result<Option<CoordinationLock>>;
-    fn list_coordination_locks(&self, resource_type: Option<&str>) -> Result<Vec<CoordinationLock>>;
-    fn gc_expired_coordination_locks(&self) -> Result<usize>;
-    fn count_expired_coordination_locks(&self) -> Result<usize> {
-        Ok(0)
+        unsupported("StorageProvider", "get_fact_node_embedding")
     }
 
     // ─── Ecosystem Catalogs & External Service Contacts (Phase 16) ────
@@ -199,13 +192,6 @@ pub trait StorageProvider: Send + Sync {
     fn list_external_services(&self, category: Option<&str>) -> Result<Vec<ExternalServiceRecord>>;
     fn search_external_services(&self, query: &str, limit: usize) -> Result<Vec<ExternalServiceRecord>>;
 
-    // ─── Lock Wait Queue (Phase 17 等待队列) ───────────────────────────
-    fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()>;
-    fn list_lock_wait_queue(&self, resource_type: Option<&str>, resource_id: Option<&str>) -> Result<Vec<LockWaitEntry>>;
-    fn pop_next_lock_waiter(&self, resource_type: &str, resource_id: &str) -> Result<Option<LockWaitEntry>>;
-    fn update_lock_wait_status(&self, wait_id: &str, status: &str) -> Result<bool>;
-    fn gc_expired_lock_waits(&self) -> Result<usize>;
-
     // ─── Empirical Benchmark & Effectiveness Ledger (Phase 27) ─────────
     fn insert_benchmark_run(&self, run: &BenchmarkRunRecord) -> Result<()>;
     fn get_benchmark_run(&self, run_id: &str) -> Result<Option<BenchmarkRunRecord>>;
@@ -214,7 +200,7 @@ pub trait StorageProvider: Send + Sync {
         self.list_benchmark_runs(limit)
     }
     fn delete_benchmark_run(&self, _run_id: &str) -> Result<bool> {
-        Ok(false)
+        unsupported("StorageProvider", "delete_benchmark_run")
     }
     fn insert_effectiveness_event(&self, event: &EffectivenessLedgerRecord) -> Result<()>;
     fn query_effectiveness_ledger(&self, window: &str, tool_filter: Option<&str>, limit: usize) -> Result<EffectivenessSummary>;
@@ -222,19 +208,19 @@ pub trait StorageProvider: Send + Sync {
 
     // ─── Mesh Protocol v1.0 Dialogues & Sandboxed Transfers (Phase 41) ──
     fn insert_mesh_dialogue(&self, _rec: &MeshDialogueRecord) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "insert_mesh_dialogue")
     }
     fn list_mesh_dialogues(&self, _limit: usize) -> Result<Vec<MeshDialogueRecord>> {
-        Ok(Vec::new())
+        unsupported("StorageProvider", "list_mesh_dialogues")
     }
     fn update_mesh_dialogue_status(&self, _dialogue_id: &str, _status: &str) -> Result<bool> {
-        Ok(false)
+        unsupported("StorageProvider", "update_mesh_dialogue_status")
     }
     fn insert_mesh_transfer(&self, _rec: &MeshTransferRecord) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "insert_mesh_transfer")
     }
     fn list_mesh_transfers(&self, _limit: usize) -> Result<Vec<MeshTransferRecord>> {
-        Ok(Vec::new())
+        unsupported("StorageProvider", "list_mesh_transfers")
     }
     fn update_mesh_transfer_status(
         &self,
@@ -242,34 +228,20 @@ pub trait StorageProvider: Send + Sync {
         _status: &str,
         _accepted_path: Option<&str>,
     ) -> Result<bool> {
-        Ok(false)
-    }
-
-    // ─── Dual-Domain Behavioral Audit Events (Phase 43) ───────────────
-    fn insert_audit_event(&self, _rec: &AuditEventRecord) -> Result<()> {
-        Ok(())
-    }
-    fn query_audit_events(&self, _filter: &AuditQueryFilter) -> Result<Vec<AuditEventRecord>> {
-        Ok(Vec::new())
-    }
-    fn audit_domain_summary(&self, _window: &str) -> Result<AuditDomainSummary> {
-        Ok(AuditDomainSummary::default())
-    }
-    fn prune_old_audit_events(&self, _before_iso: &str) -> Result<usize> {
-        Ok(0)
+        unsupported("StorageProvider", "update_mesh_transfer_status")
     }
 
     // ─── Agent Embodiment Cross-Brain Continuity Capsules (Phase 44) ─────
     fn insert_body_checkpoint(&self, _rec: &BodyCheckpointRecord) -> Result<()> {
-        Ok(())
+        unsupported("StorageProvider", "insert_body_checkpoint")
     }
     fn get_latest_active_body_checkpoint(&self, _body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
-        Ok(None)
+        unsupported("StorageProvider", "get_latest_active_body_checkpoint")
     }
     fn list_body_checkpoints(&self, _status_filter: Option<&str>, _limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
-        Ok(Vec::new())
+        unsupported("StorageProvider", "list_body_checkpoints")
     }
     fn mark_body_checkpoint_resumed(&self, _checkpoint_id: &str, _by_brain: &str, _resumed_at: &str) -> Result<bool> {
-        Ok(false)
+        unsupported("StorageProvider", "mark_body_checkpoint_resumed")
     }
 }
