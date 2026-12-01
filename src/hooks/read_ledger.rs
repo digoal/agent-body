@@ -421,7 +421,8 @@ impl ReadLedgerStore {
     pub fn inspect_session(&self, conversation_id: &str) -> SessionLedgerSummary {
         let ledger_path = self.ledger_path(conversation_id);
         let state = load_state(&ledger_path);
-        let mut by_file: std::collections::BTreeMap<String, (usize, Vec<(usize, usize)>, u64)> =
+        type FileReadAccum = (usize, Vec<(usize, usize)>, u64);
+        let mut by_file: std::collections::BTreeMap<String, FileReadAccum> =
             std::collections::BTreeMap::new();
         for r in &state.reads {
             if r.epoch != state.epoch {
@@ -877,8 +878,10 @@ mod tests {
         fs::write(&transcript, "{\"type\":\"USER_INPUT\",\"content\":\"contains CHECKPOINT word\"}\n")
             .expect("write t1");
 
-        let mut policy = TokenGuardPolicy::default();
-        policy.read_ledger_window_steps = 10;
+        let policy = TokenGuardPolicy {
+            read_ledger_window_steps: 10,
+            ..Default::default()
+        };
         let conv = "conv-inv-1";
         let args = json!({ "Path": file, "StartLine": 1, "EndLine": 60 });
 

@@ -512,22 +512,22 @@ impl SqliteStorageProvider {
         let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
         let mut idx = 1usize;
 
-        if let Some(ref sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND path LIKE ?{} ESCAPE '\\'", idx));
             dyn_params.push(Box::new(format!("{}%", escape_sql_like(sc))));
             idx += 1;
         }
-        if let Some(ref at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND LOWER(type) = ?{}", idx));
             dyn_params.push(Box::new(at.to_lowercase()));
             idx += 1;
         }
-        if let Some(ref k) = filter.kv_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(k) = filter.kv_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND desc_kv LIKE ?{} ESCAPE '\\'", idx));
             dyn_params.push(Box::new(format!("%\"{}%", escape_sql_like(k))));
             idx += 1;
         }
-        if let Some(ref dom) = filter.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(dom) = filter.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND LOWER(desc_kv) LIKE ?{} ESCAPE '\\'", idx));
             dyn_params.push(Box::new(format!("%{}%", escape_sql_like(&dom.to_lowercase()))));
         }
@@ -610,7 +610,7 @@ pub(crate) fn matches_scalar_in_mem(asset: &AssetRecord, filter: &AssetScalarFil
             return false;
         }
     }
-    if let Some(ref m) = filter.modality.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(m) = filter.modality.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let ext = std::path::Path::new(&asset.path)
             .extension()
             .and_then(|e| e.to_str())
@@ -625,12 +625,12 @@ pub(crate) fn matches_scalar_in_mem(asset: &AssetRecord, filter: &AssetScalarFil
             return false;
         }
     }
-    if let Some(ref at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if !asset.asset_type.eq_ignore_ascii_case(at) {
             return false;
         }
     }
-    if let Some(ref dom) = filter.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(dom) = filter.domain.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let dom_val = asset
             .desc_kv
             .get("domain")
@@ -644,14 +644,14 @@ pub(crate) fn matches_scalar_in_mem(asset: &AssetRecord, filter: &AssetScalarFil
         let Some(v) = asset.desc_kv.get(key) else {
             return false;
         };
-        if let Some(ref expected) = filter.kv_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(expected) = filter.kv_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let actual = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
             if !actual.to_lowercase().contains(&expected.to_lowercase()) {
                 return false;
             }
         }
     }
-    if let Some(ref expr) = filter.kv_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(expr) = filter.kv_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let preds = parse_kv_filters(expr);
         if !matches_kv_filters(asset, &preds) {
             return false;

@@ -115,6 +115,7 @@ impl PgTxEngine {
     }
 
     /// 登记 `warming` 态快权重快照并校验 `artifact_uri` 与 `norm_ratio` 防雪崩阈值
+    #[allow(clippy::too_many_arguments)]
     pub fn register_warming_snapshot(
         &self,
         body_id: &str,
@@ -177,6 +178,7 @@ impl PgTxEngine {
     }
 
     /// 按 SPI 元数据直接登记快照（含 `norm_ratio` 熔断及旧 `active` 自动折叠）
+    #[allow(clippy::too_many_arguments)]
     pub fn register_snapshot_meta(
         &self,
         snapshot_id: Option<&str>,
@@ -361,6 +363,7 @@ impl PgTxEngine {
     }
 
     /// 执行神经 Compaction (`fast_to_warm_lora`) 并以三道硬门禁在单事务内原子切换 `status='active'`
+    #[allow(clippy::too_many_arguments)]
     pub fn run_neural_compaction_and_switch(
         &self,
         body_id: &str,

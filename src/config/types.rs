@@ -193,7 +193,7 @@ impl MemoryConfig {
             );
         }
         let fw_url = self.fast_weight_runtime_url.trim();
-        if !fw_url.is_empty() && !(fw_url.starts_with("http://") || fw_url.starts_with("https://")) {
+        if !(fw_url.is_empty() || fw_url.starts_with("http://") || fw_url.starts_with("https://")) {
             anyhow::bail!(
                 "memory.fast_weight_runtime_url ('{}') 必须以 http:// 或 https:// 开头",
                 fw_url

@@ -6,6 +6,8 @@
 //! - 7 大生命周期拦截 Hook 插槽 (`hooks`)
 //! - 扩展元数据、注册器与 `BodyExtension` Trait (`extension`)
 
+#![forbid(unsafe_code)]
+
 pub mod extension;
 pub mod fast_weight;
 pub mod hooks;

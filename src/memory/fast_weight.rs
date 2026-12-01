@@ -194,7 +194,7 @@ impl FastWeightOrchestrator {
                 "fast_weight_compaction",
             )
             .with_trace(trace_id.clone())
-            .with_target("fast_weight_job", &res.job_id.to_string())
+            .with_target("fast_weight_job", res.job_id.to_string())
             .with_concurrency_mode("L1_AUTONOMIC")
             .with_outcome(outcome_str)
             .with_elapsed_us((res.elapsed_ms as i64).saturating_mul(1000))
@@ -295,7 +295,7 @@ impl FastWeightOrchestrator {
                     "selective_unlearn",
                 )
                 .with_trace(trace_id.clone())
-                .with_target("unlearn_jobs", &format!("{:?}", res.processed_job_ids))
+                .with_target("unlearn_jobs", format!("{:?}", res.processed_job_ids))
                 .with_concurrency_mode("L1_AUTONOMIC")
                 .with_outcome(if passed { "success" } else { "blocked" })
                 .with_elapsed_us((res.elapsed_ms as i64).saturating_mul(1000))
@@ -367,7 +367,7 @@ impl FastWeightOrchestrator {
                 "fast_weight_rollback",
             )
             .with_trace(trace_id.clone())
-            .with_target("tx_epoch", &target_epoch.to_string())
+            .with_target("tx_epoch", target_epoch.to_string())
             .with_concurrency_mode("L1_AUTONOMIC")
             .with_outcome("success")
             .with_elapsed_us((outcome.elapsed_ms as i64).saturating_mul(1000))
@@ -383,6 +383,7 @@ impl FastWeightOrchestrator {
     }
 
     /// 供 MCP / CLI / Web 1:1:1 复用的统一快权重动作入口
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_action(
         storage: &Storage,
         cfg: &Config,

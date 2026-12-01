@@ -9,7 +9,7 @@
 //! 项目里存在多套 token 计量口径，**禁止跨口径相加**：
 //! - `audited_*`：审计事件口径（Phase 90 起写入侧记录真实输出字节与 token 估算）
 //! - `ledger_*`：有效性账本口径（`effectiveness_ledger`，baseline 为规则假设值）
-//! 两者量纲不同，本模块分列并在 `basis_note` 中显式标注。
+//!   两者量纲不同，本模块分列并在 `basis_note` 中显式标注。
 //!
 //! ## 边界
 //! - 只读聚合：不自动改配置、不写记忆、不阻断任何动作
@@ -459,7 +459,7 @@ pub fn build_efficiency_profile(
         let mut rapid = 0u64;
         for pair in sorted_ts.windows(2) {
             let gap = pair[1] - pair[0];
-            if gap >= 0 && gap <= REPEAT_WINDOW_SECS {
+            if (0..=REPEAT_WINDOW_SECS).contains(&gap) {
                 rapid += 1;
             }
         }
@@ -746,7 +746,7 @@ pub fn build_efficiency_profile(
     let now_secs = chrono::Utc::now().timestamp();
     let mut active_sessions =
         crate::audit::eagle::active_sessions::build_active_session_briefs(&filtered, now_secs);
-    active_sessions.truncate(top_n.max(10).min(50));
+    active_sessions.truncate(top_n.clamp(10, 50));
 
     // ── Phase 91: 会话级处方（把浪费结论转成 Agent 可执行指令）──
     let remedies = crate::audit::eagle::remedy::build_session_remedies(&filtered, top_n);
@@ -847,7 +847,7 @@ pub fn build_efficiency_profile_from_storage(
     let cutoff = window
         .parse::<u64>()
         .ok()
-        .or_else(|| match window {
+        .or(match window {
             "24h" => Some(86_400),
             "7d" => Some(604_800),
             "30d" => Some(2_592_000),
@@ -946,6 +946,7 @@ mod tests {
     use super::*;
     use crate::storage::models::AuditEventRecord;
 
+    #[allow(clippy::too_many_arguments)]
     fn ev(
         category: &str,
         action: &str,

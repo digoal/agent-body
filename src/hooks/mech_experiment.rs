@@ -461,6 +461,7 @@ pub fn load_interventions_at(path: &Path) -> Vec<MechIntervention> {
 ///
 /// 延迟臂被搁置时 `applied=false`，但**仍然记录**本可节省的字节——
 /// 这正是本体反事实估算（口径 ②）的数据来源。
+#[allow(clippy::too_many_arguments)]
 pub fn record_intervention(
     conv_id: &str,
     agent_id: &str,
@@ -523,7 +524,7 @@ mod tests {
     fn defer_seconds_enforces_floor_above_window() {
         let cfg = cfg_with(true, 50, 10);
         assert_eq!(defer_seconds(&cfg), MIN_DEFER_SECONDS);
-        assert!(MIN_DEFER_SECONDS > EFFECT_WINDOW_SECS);
+        const _: () = assert!(MIN_DEFER_SECONDS > EFFECT_WINDOW_SECS);
         let cfg2 = cfg_with(true, 50, 900);
         assert_eq!(defer_seconds(&cfg2), 900);
     }

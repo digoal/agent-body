@@ -42,8 +42,6 @@ struct PcSearchResponse {
 struct PcSearchHit {
     memory: PcMemoryRecord,
     score: f64,
-    #[allow(dead_code)]
-    matched_by: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,8 +68,6 @@ struct PcRememberRequest<'a> {
 
 #[derive(Debug, Deserialize)]
 struct PcRememberResponse {
-    #[allow(dead_code)]
-    changed: bool,
     records: Vec<PcMemoryRecord>,
 }
 
@@ -281,7 +277,6 @@ mod tests {
                 state: "active".to_string(),
             },
             score: 0.95,
-            matched_by: vec!["text".to_string(), "vector".to_string()],
         };
 
         let item = PowerContextAdapter::hit_to_item(hit);

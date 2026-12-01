@@ -353,14 +353,8 @@ impl BodyPerfEngine {
                 eprintln!("[PerfTune][WARN] 二次收缩 SQLite 内存失败: {}", e);
             }
         }
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> i32;
-            }
-            unsafe {
-                let _trimmed = malloc_trim(0);
-            }
+        if cfg!(all(target_os = "linux", target_env = "gnu")) {
+            let _trimmed = crate::platform::trim_glibc_heap();
             actions.push("调用 Linux glibc malloc_trim(0) 向内核归还空闲堆内存页".to_string());
         }
         #[cfg(not(all(target_os = "linux", target_env = "gnu")))]

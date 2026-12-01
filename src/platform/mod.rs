@@ -45,6 +45,24 @@ pub fn current_probe() -> Box<dyn PlatformProbe> {
     probe_for_os(std::env::consts::OS)
 }
 
+/// 在 Linux glibc 环境下调用 `malloc_trim(0)` 主动向内核归还空闲堆内存页；
+/// 其他平台或非 glibc libc 下为空操作并返回 `false`。
+pub fn trim_glibc_heap() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc `malloc_trim(0)` is thread-safe with no pointer preconditions;
+        // passing `0` requests returning free top-of-heap arena pages to the OS kernel.
+        unsafe { malloc_trim(0) != 0 }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        false
+    }
+}
+
 /// 按 OS 标识构造探针（便于测试）
 pub fn probe_for_os(os: &str) -> Box<dyn PlatformProbe> {
     match os {

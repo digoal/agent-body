@@ -446,8 +446,14 @@ impl PgTxEngine {
             }
         }
 
+        struct PlannedClusterWrite {
+            topic: String,
+            fact_key: String,
+            event_ids: Vec<i64>,
+            tags: Vec<String>,
+        }
         let mut clusters = Vec::new();
-        let mut planned_writes: Vec<(String, String, Vec<i64>, Vec<String>, i64, i64, usize)> = Vec::new();
+        let mut planned_writes: Vec<PlannedClusterWrite> = Vec::new();
         let mut total_raw_tokens = 0i64;
         let mut total_compacted_tokens = 0i64;
         let mut total_events_compacted = 0usize;
@@ -499,7 +505,12 @@ impl PgTxEngine {
                 compacted_fact_key: fk.clone(),
                 compacted_preview: clean_summary.chars().take(180).collect(),
             });
-            planned_writes.push((topic, fk, ids, tag_vec, raw_tok, comp_tok, fact_cnt));
+            planned_writes.push(PlannedClusterWrite {
+                topic,
+                fact_key: fk,
+                event_ids: ids,
+                tags: tag_vec,
+            });
         }
 
         if planned_writes.is_empty() || cfg.dry_run {
@@ -547,7 +558,11 @@ impl PgTxEngine {
             &[&job_id],
         )?;
 
-        for (topic, fk, ev_ids, tag_vec, _r_tok, _c_tok, _fcnt) in planned_writes.iter() {
+        for plan in &planned_writes {
+            let topic = &plan.topic;
+            let fk = &plan.fact_key;
+            let ev_ids = &plan.event_ids;
+            let tag_vec = &plan.tags;
             // 重新获取干净摘要文本以确保与 clusters 对齐
             let clean_summary = {
                 let source_rows = tx.query(

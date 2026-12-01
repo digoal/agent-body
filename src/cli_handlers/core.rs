@@ -587,7 +587,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     if let Some(fw_act) = fast_weight_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         let out = agent_body::memory::FastWeightOrchestrator::execute_action(
                             &storage,
-                            &cfg,
+                            cfg,
                             fw_act,
                             snapshot_id.as_deref(),
                             target_epoch,
@@ -601,25 +601,25 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     if let Some(s_act) = sleep_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         match s_act.to_ascii_lowercase().as_str() {
                             "status" => {
-                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, &cfg);
+                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, cfg);
                                 println!("{}", serde_json::to_string_pretty(&st)?);
                             }
                             "dry_run" => {
-                                let rep = agent_body::memory::SleepCompactionOrchestrator::execute(&storage, &cfg, true, true)?;
+                                let rep = agent_body::memory::SleepCompactionOrchestrator::execute(&storage, cfg, true, true)?;
                                 println!("{}", serde_json::to_string_pretty(&rep)?);
                             }
                             "run" => {
-                                let rep = agent_body::memory::SleepCompactionOrchestrator::execute(&storage, &cfg, false, force)?;
+                                let rep = agent_body::memory::SleepCompactionOrchestrator::execute(&storage, cfg, false, force)?;
                                 println!("{}", serde_json::to_string_pretty(&rep)?);
                             }
                             "pause" => {
                                 agent_body::memory::SleepCompactionOrchestrator::set_paused(&cfg.data_dir, true)?;
-                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, &cfg);
+                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, cfg);
                                 println!("{}", serde_json::to_string_pretty(&st)?);
                             }
                             "resume" => {
                                 agent_body::memory::SleepCompactionOrchestrator::set_paused(&cfg.data_dir, false)?;
-                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, &cfg);
+                                let st = agent_body::memory::SleepCompactionOrchestrator::status(&storage, cfg);
                                 println!("{}", serde_json::to_string_pretty(&st)?);
                             }
                             other => anyhow::bail!(
@@ -806,7 +806,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             .clone()
                             .unwrap_or_else(|| cfg.resolve_relate_config().db_path);
                         let eng = agent_body::links::relate_bridge::RelateGraphBridge::open_with_overrides(
-                            &cfg,
+                            cfg,
                             Some(&resolved_db),
                             lib.as_deref(),
                             None,
@@ -817,7 +817,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 }
                 LinksCommands::RelateSync { db, lib } => {
                     let eng = agent_body::links::relate_bridge::RelateGraphBridge::open_with_overrides(
-                        &cfg,
+                        cfg,
                         db.as_deref(),
                         lib.as_deref(),
                         None,
@@ -830,7 +830,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 }
                 LinksCommands::RelateQuery { cypher, db, lib, allow_write, max_rows } => {
                     let eng = agent_body::links::relate_bridge::RelateGraphBridge::open_with_overrides(
-                        &cfg,
+                        cfg,
                         db.as_deref(),
                         lib.as_deref(),
                         Some(max_rows),

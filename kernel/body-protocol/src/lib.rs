@@ -1,5 +1,7 @@
 //! 扩展控制清单 (`.control.toml`) 结构化解析、严格校验与轨 B 进程外 JSON-RPC 2.0 线协议
 
+#![forbid(unsafe_code)]
+
 use agent_body_sdk::{AutonomyLevel, ExtensionKind, ExtensionMeta, SDK_API_VERSION};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};

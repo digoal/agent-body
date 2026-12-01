@@ -104,10 +104,8 @@ fn collect_rg_stream(
             }
         }
     }
-    if timed_out || rows.len() >= limit_lines {
-        if child.kill().is_err() {
-            // child may have exited cleanly already
-        }
+    if (timed_out || rows.len() >= limit_lines) && child.kill().is_err() {
+        // child may have exited cleanly already
     }
     if child.wait().is_err() {
         // ignore wait error after kill

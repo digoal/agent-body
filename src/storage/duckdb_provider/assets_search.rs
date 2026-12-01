@@ -136,12 +136,12 @@ impl DuckDbStorageProvider {
         );
         let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
         let mut idx = 1usize;
-        if let Some(ref sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND path LIKE ?{} ESCAPE '\\'", idx));
             dyn_params.push(Box::new(format!("{}%", escape_sql_like(sc))));
             idx += 1;
         }
-        if let Some(ref at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND LOWER(type) = ?{}", idx));
             dyn_params.push(Box::new(at.to_lowercase()));
         }

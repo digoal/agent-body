@@ -316,7 +316,7 @@ fn test_window_filters_out_old_effects() {
     seed_events(&storage, conv, old_push, 0, 5, true, true);
     let eff = make_effect(&storage, conv, "agt-a", old_push);
 
-    let rep = contribution::build_report_from_effects(&storage, &[eff.clone()], None, 7, now);
+    let rep = contribution::build_report_from_effects(&storage, std::slice::from_ref(&eff), None, 7, now);
     assert_eq!(rep.summary.total, 0, "窗口外处方不应进入报告");
     assert!(rep.daily.is_empty());
 

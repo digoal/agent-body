@@ -90,7 +90,7 @@ CITIZEN_REGISTRY: list[dict] = [
     {
         "id": "C08",
         "ring": "Ring 2 · 自动化验证与门禁",
-        "name": "六重确定性质量门禁与双平台 GitHub Actions CI/CD",
+        "name": "六重确定性质量门禁与四平台 GitHub Actions CI/CD (Linux/macOS × x86_64/ARM64)",
         "paths": [
             "scripts/evolution_manifest.py",
             "scripts/citizen_sync.py",
@@ -173,6 +173,7 @@ CITIZEN_REGISTRY: list[dict] = [
             "skills/agent-body-developer/SKILL.md",
             "skills/agent-body-doc-writer/SKILL.md",
             "skills/agent-body-guide/SKILL.md",
+            "skills/agent-body-citizen-align/SKILL.md",
         ],
         "verify": "make evolution-check && make citizen-audit",
     },
@@ -456,6 +457,7 @@ def run_cross_citizen_audit() -> dict:
         "CC-5_deck_generators_dynamic_ssot": [],
         "CC-6_release_article_boundary_sync": [],
         "CC-7_citizen_registry_paths": [],
+        "CC-8_cross_platform_and_skills_guard": [],
     }
 
     # --- CC-1: 全活跃毛细血管动态版本/计数检查 ---
@@ -687,6 +689,43 @@ def run_cross_citizen_audit() -> dict:
                     f"{item['id']} 注册路径不存在: {p_rel}"
                 )
 
+    # --- CC-8: 跨平台发版矩阵、macOS 编译防回归与 Skills 全量登记校验 ---
+    rel_yml = ROOT / ".github/workflows/release.yml"
+    if rel_yml.exists():
+        rtxt = rel_yml.read_text(encoding="utf-8")
+        for triple in (
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+        ):
+            if triple not in rtxt:
+                checks["CC-8_cross_platform_and_skills_guard"].append(
+                    f".github/workflows/release.yml 缺少目标平台 {triple}"
+                )
+        if "--target ${{ matrix.target }}" not in rtxt:
+            checks["CC-8_cross_platform_and_skills_guard"].append(
+                ".github/workflows/release.yml 的 cargo build 未显式传入 --target ${{ matrix.target }}"
+            )
+    for build_file in ("Makefile", ".github/workflows/ci.yml", ".github/workflows/release.yml"):
+        bfp = ROOT / build_file
+        if bfp.exists():
+            btxt = bfp.read_text(encoding="utf-8")
+            if re.search(r"(?:\bexport\s+CPLUS_INCLUDE_PATH|CPLUS_INCLUDE_PATH=.*c\+\+/v1)", btxt):
+                checks["CC-8_cross_platform_and_skills_guard"].append(
+                    f"{build_file} 禁止导出 SDK CPLUS_INCLUDE_PATH（会破坏 Apple Clang 17+ 编译 libduckdb-sys）"
+                )
+    c15_paths = set()
+    for item in CITIZEN_REGISTRY:
+        if item["id"] == "C15":
+            c15_paths = set(item["paths"])
+    for sk in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        rel_sk = sk.relative_to(ROOT).as_posix()
+        if rel_sk not in c15_paths:
+            checks["CC-8_cross_platform_and_skills_guard"].append(
+                f"skills 目录存在未登记到 C15 的技能包: {rel_sk}"
+            )
+
     total_errors = sum(len(v) for v in checks.values())
     return {
         "manifest_snapshot": {
@@ -753,7 +792,7 @@ def main() -> int:
     else:
         s = audit_rep["manifest_snapshot"]
         print(
-            f"🔎 [CitizenAudit] 16 类一等公民 7 项交叉审计 "
+            f"🔎 [CitizenAudit] 16 类一等公民 {len(audit_rep['checks'])} 项交叉审计 "
             f"(v{s['app_version']} · Bench v{s['bench_spec_version']} · W:{s['workloads']} DQ:{s['dq']} PR:{s['pr_rules']} · {s['test_suites']} suites / {s['verified_tests']} tests)"
         )
         for cname, errs in audit_rep["checks"].items():

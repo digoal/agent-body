@@ -98,10 +98,9 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
                 let both_in_sys_tmp =
                     l.source_id.starts_with("/tmp/") && l.target_id.starts_with("/tmp/");
                 if l.target_type == "asset" {
-                    let is_fp = (!both_in_sys_tmp
-                        && crate::links::is_non_static_link_target(&l.target_id, None))
-                        || (!both_in_sys_tmp
-                            && crate::links::is_test_or_example_link(
+                    let is_fp = !both_in_sys_tmp
+                        && (crate::links::is_non_static_link_target(&l.target_id, None)
+                            || crate::links::is_test_or_example_link(
                                 &l.source_id,
                                 &l.target_id,
                                 l.snippet.as_deref(),

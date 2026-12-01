@@ -60,8 +60,23 @@ jobs:
           tar -C dist -czf "${{ matrix.asset_name }}" agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal
           if command -v shasum >/dev/null 2>&1; then
             shasum -a 256 "${{ matrix.asset_name }}" > "${{ matrix.asset_name }}.sha256"
+            shasum -a 256 -c "${{ matrix.asset_name }}.sha256"
           else
             sha256sum "${{ matrix.asset_name }}" > "${{ matrix.asset_name }}.sha256"
+            sha256sum -c "${{ matrix.asset_name }}.sha256"
+          fi
+
+      - name: Smoke-test packaged release binaries
+        shell: bash
+        run: |
+          mkdir -p smoke_unpack
+          tar -xzf "${{ matrix.asset_name }}" -C smoke_unpack
+          file smoke_unpack/agent-body
+          if [ "${{ matrix.target }}" != "x86_64-apple-darwin" ]; then
+            ./smoke_unpack/agent-body --version
+            ./smoke_unpack/agent-body-kernel-minimal self-check
+            ./smoke_unpack/agent-body-probe self-check
+            ./smoke_unpack/agent-body-dba self-check
           fi
 
       - name: Upload GitHub Release assets

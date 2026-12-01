@@ -473,8 +473,10 @@ pub(super) fn run_w21_sleep_time_compaction_pareto() -> Result<WorkloadResult> {
     let tmp_cfg_dir = std::env::temp_dir().join(format!("agent-body-w21-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&tmp_cfg_dir)?;
 
-    let mut cfg = crate::config::Config::default();
-    cfg.data_dir = tmp_cfg_dir.clone();
+    let mut cfg = crate::config::Config {
+        data_dir: tmp_cfg_dir.clone(),
+        ..Default::default()
+    };
     cfg.memory.provider = "builtin".to_string();
     cfg.memory.sleep_compaction_enabled = true;
     cfg.memory.sleep_min_events = 3;

@@ -73,8 +73,6 @@ struct Mem0AddResponse {
 #[derive(Debug, Deserialize)]
 struct Mem0AddResult {
     id: String,
-    #[allow(dead_code)]
-    event: String,
 }
 
 // ─── 适配器主体 ─────────────────────────────────────────────────────────────

@@ -157,8 +157,10 @@ fn bytes_to_tokens(bytes: u64) -> u64 {
 /// 会话 transcript 路径（AGY brain 目录）
 pub fn find_transcript(conv_id: &str) -> Option<std::path::PathBuf> {
     let analyzer = crate::hooks::token_audit::TokenAuditAnalyzer::default_host();
-    let mut opts = crate::hooks::token_audit::TokenAuditOptions::default();
-    opts.session = Some(conv_id.to_string());
+    let opts = crate::hooks::token_audit::TokenAuditOptions {
+        session: Some(conv_id.to_string()),
+        ..Default::default()
+    };
     let targets = analyzer.resolve_targets(&opts).ok()?;
     targets.into_iter().next().map(|(_, path, _)| path)
 }
@@ -514,7 +516,7 @@ pub fn build_report(
             salt: scoped
                 .first()
                 .map(|a| a.salt.clone())
-                .unwrap_or_else(|| String::new()),
+                .unwrap_or_default(),
             total_sessions: scoped.len() as u64,
             treatment: treatment_stats,
             control: control_stats,

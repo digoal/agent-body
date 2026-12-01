@@ -155,12 +155,12 @@ impl PgStorageProvider {
         );
         let mut params_owned: Vec<String> = Vec::new();
         let mut idx = 1usize;
-        if let Some(ref sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(sc) = filter.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND path LIKE ${} ESCAPE '\\'", idx));
             params_owned.push(format!("{}%", escape_sql_like(sc)));
             idx += 1;
         }
-        if let Some(ref at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(at) = filter.asset_type.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             sql.push_str(&format!(" AND LOWER(type) = ${}", idx));
             params_owned.push(at.to_lowercase());
         }

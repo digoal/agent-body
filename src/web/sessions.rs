@@ -286,14 +286,14 @@ pub fn aggregate_session_rows(
             let parent_session_id = evs
                 .iter()
                 .rev()
-                .find_map(|e| extract_str_field(*e, "parent_session_id"));
+                .find_map(|e| extract_str_field(e, "parent_session_id"));
 
             // client：从最新一条带 agent_client/client 的事件取，回退 source_channel
             let client = evs
                 .iter()
                 .rev()
                 .find_map(|e| {
-                    extract_str_field(*e, "agent_client").or_else(|| extract_str_field(*e, "client"))
+                    extract_str_field(e, "agent_client").or_else(|| extract_str_field(e, "client"))
                 })
                 .unwrap_or_else(|| first.source_channel.clone());
 
@@ -377,7 +377,7 @@ pub fn aggregate_session_rows(
                 .iter()
                 .max_by_key(|e| e.elapsed_us.max(0))
                 .map(|e| {
-                    let (_, name) = resolve_tool_identity(*e);
+                    let (_, name) = resolve_tool_identity(e);
                     (Some(name), round2(e.elapsed_us.max(0) as f64 / 1000.0))
                 })
                 .unwrap_or((None, 0.0));
@@ -1134,6 +1134,7 @@ mod tests {
         assert_eq!(row.event_count, 25, "event_count 应为 25");
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert_audit_timed(
         storage: &Storage,
         session_id: &str,

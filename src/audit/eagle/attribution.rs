@@ -250,7 +250,7 @@ fn fingerprint_stats(
                 ts_list.sort_unstable();
                 for pair in ts_list.windows(2) {
                     let gap = pair[1] - pair[0];
-                    if gap >= 0 && gap <= EFFECT_WINDOW_SECS {
+                    if (0..=EFFECT_WINDOW_SECS).contains(&gap) {
                         hits += 1;
                     }
                 }

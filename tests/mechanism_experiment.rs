@@ -28,7 +28,7 @@ fn cfg_with(enabled: bool, pct: u8, defer: u64, mechanisms: &str) -> agent_body:
 }
 
 /// 构造一段最小 transcript：PLANNER_RESPONSE 派发一次 read_file，紧随一条 GENERIC 输出
-fn write_transcript(dir: &PathBuf, conv: &str, created_at: &str, output: &str) -> PathBuf {
+fn write_transcript(dir: &std::path::Path, conv: &str, created_at: &str, output: &str) -> PathBuf {
     let logs = dir.join(conv).join(".system_generated").join("logs");
     std::fs::create_dir_all(&logs).expect("mkdir");
     let path = logs.join("transcript_full.jsonl");

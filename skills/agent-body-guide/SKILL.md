@@ -43,8 +43,8 @@ Agent 本体采用 **Rust** 编写，原生单二进制交付，依赖极简、�
 
 | 依赖组件 | 规格要求 | 用途与说明 |
 |---|---|---|
-| **操作系统** | Linux (Ubuntu / Debian / CentOS / 统信 / 麒麟) | 深度利用 Linux `/proc` 文件系统与 `inotify` 机制 |
-| **C/C++ 工具链 (旗舰版编译期)** | GCC/G++ >= 9, CMake >= 3.15, make | 旗舰版 DuckDB bundled 构建必须；精简发行版（`probe`/`dba`/`kernel-minimal`）无需 CMake/DuckDB |
+| **操作系统与架构** | Linux & macOS（`x86_64` & `ARM64/aarch64`） | Linux 使用 `/proc` + `inotify`；macOS 自动切换 `FSEvents` + `lsof` + `LaunchAgent`；提供四平台预编译发版包 |
+| **C/C++ 工具链 (旗舰版编译期)** | GCC/G++ >= 9 或 Apple Clang (Xcode CLT), CMake >= 3.15, make | 旗舰版 DuckDB bundled 构建必须（macOS 请勿设置 `CPLUS_INCLUDE_PATH` 指向 SDK `c++/v1`）；精简发行版（`probe`/`dba`/`kernel-minimal`）无需 CMake/DuckDB |
 | **C++ 运行时 (`libstdc++.so.6`)** | 仅旗舰全功能版必选 | 精简发行版 `agent-body-probe` (6.7M) / `agent-body-dba` (6.4M) / `agent-body-kernel-minimal` (3.9M) **零 C++ 运行时依赖** |
 | **Rust 工具链 (编译期)** | Rust >= 1.88 (实测 1.99+) + Cargo | 源码编译构建工具（`Cargo.lock` 依赖 `edition = "2024"` crate），安装于 `$HOME/.cargo/bin` |
 | **SQLite3 运行环境** | 内置 Bundled FTS5 (无需外装系统级动态库) | `rusqlite` 以 bundled 特性编译，单二进制自包含 |
@@ -68,7 +68,7 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose
 
-# 3. 运行全工作区 435 项自动化测试验证环境（及可选 WebUI Playwright E2E）
+# 3. 运行全工作区 701 项自动化测试验证环境（及可选 WebUI Playwright E2E）
 RUST_TEST_THREADS=1 make test
 # 或: RUST_TEST_THREADS=1 cargo test --workspace
 # 可选 WebUI 9 工作台 + 老库无损迁移验真: make verify-webui
@@ -76,12 +76,12 @@ RUST_TEST_THREADS=1 make test
 # 4. 运行环境与依赖完整性预检 (Preflight)
 agent-body preflight
 
-# 5. 安装到系统全局 PATH
-sudo make install
-# 或: sudo install -m 755 target/release/agent-body /usr/local/bin/agent-body
+# 5. 安装到全局 PATH 并自动注册/重启守护服务（macOS LaunchAgent / Linux systemd）
+make restart           # macOS 默认安装至 ~/.local/bin/agent-body
+# Linux 系统级安装: sudo make install && sudo make restart
 
 agent-body --version
-# 输出: agent-body 1.1.0 (git-hash, macos/x86_64 | linux/x86_64)
+# 输出: agent-body 1.1.0 (git-hash, macos/aarch64 | macos/x86_64 | linux/x86_64 | linux/aarch64)
 ```
 
 ### 2.3 配置文件与初始化存储
@@ -329,7 +329,7 @@ agent-body close session-20261115-01 --clean-temp
 | **路演与对齐** | `body_demo_scenario` | Web/黑屏同源 7 大路演剧目真引擎实跑、ROI 核算、43/43 Parity 对齐与沙盒复位 |
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
-| **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 |
+| **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、Eagle 效能画像/处方/DiD 归因/净值账/机制级随机实验 (`view="mechanism"`)、DuckDB OLAP 与租约自进化 |
 | **Agent 本体中枢** | `body_state` | 六器官自省 (`manifest`)、五维稳态 (`vitals`)、三态模式 (`runtime_status`/`runtime_mode`/`ab_compare`/`ab_report`)、OpenMetrics/JSON 实时指标 (`metrics`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `Continuity v2` 热挂)、`L1` 自愈 (`heal`) 与 AWR 诊断 (`perf_*`) |
 | **可观测与追踪** | `GET /metrics` & `X-Trace-Id` | 旗舰 Web 端暴露 Prometheus `/metrics` 与 W3C `traceparent` 响应头，支持 `AGENT_BODY_LOG_FORMAT=json`；精简发行版挂载第 10 扩展 `contrib/obs_telemetry` 提供 `body_obs_metrics` 与 `body_obs_diagnose` (`OBS-01~05`) |
 

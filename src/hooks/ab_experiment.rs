@@ -341,7 +341,7 @@ mod tests {
     fn defer_seconds_enforces_floor_above_window() {
         let cfg = cfg_with(true, 50, 10);
         assert_eq!(defer_seconds(&cfg), MIN_DEFER_SECONDS);
-        assert!(MIN_DEFER_SECONDS > EFFECT_WINDOW_SECS);
+        const _: () = assert!(MIN_DEFER_SECONDS > EFFECT_WINDOW_SECS);
         let cfg2 = cfg_with(true, 50, 900);
         assert_eq!(defer_seconds(&cfg2), 900);
     }

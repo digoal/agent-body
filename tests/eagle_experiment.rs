@@ -165,7 +165,7 @@ fn test_randomized_experiment_reports_negative_ate_and_placebo_zero() {
 
     let bias = s.bias.expect("应给出偏差校准");
     assert!(bias.is_finite(), "偏差必须可估，实际 {}", bias);
-    assert_eq!(s.ate_common.is_some(), true, "同子集 ATE 必须存在");
+    assert!(s.ate_common.is_some(), "同子集 ATE 必须存在");
     assert_eq!(s.treatment.onset_verified, 6, "立即臂治疗落地核实");
 
     let _ = std::fs::remove_file(&ab_ledger);

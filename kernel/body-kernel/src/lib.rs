@@ -12,6 +12,8 @@
 //! - `engine`: 统一微内核运行时 (`KernelRuntime`)
 //! - `oop_sandbox`: 轨 B 进程外沙盒适配器 (`OutOfProcessFdwAdapter`)
 
+#![forbid(unsafe_code)]
+
 pub mod catalog;
 pub mod dispatcher;
 pub mod engine;

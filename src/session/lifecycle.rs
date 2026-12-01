@@ -21,17 +21,14 @@ pub struct SessionState {
 pub struct SessionLifecycleManager {
     sessions: Arc<RwLock<HashMap<String, SessionState>>>,
     session_manager: Arc<SessionManager>,
-    #[allow(dead_code)]
-    storage: Arc<Storage>,
 }
 
 impl SessionLifecycleManager {
     pub fn new(storage: Arc<Storage>) -> Self {
-        let session_manager = Arc::new(SessionManager::new(storage.clone()));
+        let session_manager = Arc::new(SessionManager::new(storage));
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             session_manager,
-            storage,
         }
     }
 

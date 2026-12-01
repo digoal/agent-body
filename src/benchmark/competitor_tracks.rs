@@ -616,7 +616,7 @@ pub(crate) fn run_comp_c4_host_cli(storage: Arc<dyn StorageProvider>) -> Result<
         "{}\nimpact_dependents={}",
         brief.markdown, impact.total_dependents_count
     );
-    let body_tok = estimate_tokens(&body_out) as i64;
+    let body_tok = estimate_tokens(&body_out);
     let body_us = t_body.elapsed().as_micros().max(1);
 
     let speedup = round2(comp_us as f64 / body_us as f64);

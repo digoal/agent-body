@@ -411,8 +411,10 @@ fn continuity_v2_hot_fast_weight_and_orchestrator_audit_pr16() {
     };
 
     let tmp_dir = tempfile::tempdir().expect("tempdir");
-    let mut cfg = Config::default();
-    cfg.data_dir = tmp_dir.path().to_path_buf();
+    let mut cfg = Config {
+        data_dir: tmp_dir.path().to_path_buf(),
+        ..Default::default()
+    };
     cfg.memory.provider = "pg_tx".to_string();
     cfg.memory.pg_url = Some(temp_db.pg_url.clone());
     cfg.memory.pg_tenant_scope = "m3_caps".to_string();

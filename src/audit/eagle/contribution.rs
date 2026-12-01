@@ -303,7 +303,7 @@ pub fn classify_trend(series: &[(u64, f64)]) -> (String, String) {
             "样本不足：至少需要 2 个可比较的分段".to_string(),
         );
     }
-    let mid = (series.len() + 1) / 2;
+    let mid = series.len().div_ceil(2);
     let (dec_e, net_e) = sum_side(&series[..mid]);
     let (dec_r, net_r) = sum_side(&series[mid..]);
     if dec_e < MIN_TREND_DECIDABLE || dec_r < MIN_TREND_DECIDABLE {

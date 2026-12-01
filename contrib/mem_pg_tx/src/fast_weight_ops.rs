@@ -18,6 +18,7 @@ use crate::fast_weight::{
 
 impl PgTxEngine {
     /// 消费并执行 `selective_unlearn` 定向遗忘作业，下发旁路擦除并在三道硬门禁通过后原子切换净化快照
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_selective_unlearn(
         &self,
         body_id: &str,

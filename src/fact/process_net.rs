@@ -211,8 +211,8 @@ impl ProcessNetTopology {
             // IPv6
             if parts[0].len() == 32 {
                 let mut bytes = [0u8; 16];
-                for i in 0..16 {
-                    bytes[i] = u8::from_str_radix(&parts[0][i * 2..i * 2 + 2], 16).ok()?;
+                for (i, slot) in bytes.iter_mut().enumerate() {
+                    *slot = u8::from_str_radix(&parts[0][i * 2..i * 2 + 2], 16).ok()?;
                 }
                 let ip = Ipv6Addr::from(bytes);
                 Some((ip.to_string(), port))

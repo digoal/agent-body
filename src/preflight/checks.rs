@@ -450,8 +450,8 @@ impl PreflightChecker {
                 remedy: Some("请检查 config.toml 中 [memory] 字段取值范围与 URL 格式".to_string()),
             });
             let fw_url = mem_cfg.fast_weight_runtime_url.trim();
-            let fw_scheme_invalid = !fw_url.is_empty()
-                && !(fw_url.starts_with("http://") || fw_url.starts_with("https://"));
+            let fw_scheme_invalid =
+                !(fw_url.is_empty() || fw_url.starts_with("http://") || fw_url.starts_with("https://"));
             if (mem_cfg.fast_weight_enabled || !fw_url.is_empty()) && !fw_scheme_invalid {
                 Self::check_fast_weight_runtime(report, mem_cfg);
             }

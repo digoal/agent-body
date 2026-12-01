@@ -160,15 +160,13 @@ pub fn format_outline_compact(
     out.push_str(&header);
 
     let mut omitted = outline.truncated_items;
-    let mut rendered = 0usize;
     for (idx, item) in selected.iter().enumerate() {
         let entry = format!("\n- L{} {}", item.line, item.label);
-        if out.len() + entry.len() + reserve > budget && rendered > 0 {
+        if out.len() + entry.len() + reserve > budget && idx > 0 {
             omitted += selected.len() - idx;
             break;
         }
         out.push_str(&entry);
-        rendered += 1;
     }
 
     if omitted > 0 {
@@ -177,7 +175,7 @@ pub fn format_outline_compact(
             out.push_str(&more);
         }
     }
-    if out.len() + footer.len() + 1 <= budget {
+    if out.len() + footer.len() < budget {
         out.push('\n');
         out.push_str(footer);
     }
@@ -635,7 +633,7 @@ mod tests {
         assert!(labels.iter().all(|l| !l.contains("ignored_in_comment")));
         assert!(labels.iter().any(|l| l.contains("pub struct ConfigBox")));
         assert!(labels.iter().any(|l| l.contains("pub async fn run_server")));
-        assert!(labels.iter().any(|l| *l == "#[cfg(test)]"));
+        assert!(labels.contains(&"#[cfg(test)]"));
 
         let compact = format_outline_compact(&outline, Some(7), 1024).expect("compact");
         assert!(compact.contains("已读首屏 L1~7"));

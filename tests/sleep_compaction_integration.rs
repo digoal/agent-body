@@ -327,8 +327,10 @@ fn sleep_compaction_live_pg18_end_to_end() {
 #[test]
 fn sleep_compaction_sqlite_fallback_pause_resume_and_audit() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut cfg = Config::default();
-    cfg.data_dir = dir.path().to_path_buf();
+    let mut cfg = Config {
+        data_dir: dir.path().to_path_buf(),
+        ..Default::default()
+    };
     cfg.memory.provider = "builtin".to_string();
     cfg.memory.sleep_min_events = 3;
     cfg.memory.sleep_max_batch = 64;

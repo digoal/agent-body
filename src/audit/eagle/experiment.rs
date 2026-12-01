@@ -783,9 +783,10 @@ fn build_basis_note(s: &ExperimentSummary) -> String {
     parts.push(
         "① 随机化 ATE = 处理臂会话级组内变化均值 − 延迟臂会话级组内变化均值（因果，无选择偏差）；② 观察性 DiD 估计 = 同一估计器在处理臂的均值（相关）；③ 安慰剂估计 = 同一估计器在延迟臂的均值（真实效应为 0，应为 0）".to_string(),
     );
-    parts.push(format!(
-        "统计单元=会话（先会话内平均再跨会话比较，避免同会话多条处方相关与两臂记录数错配）；偏差 = ② − ①（同子集：仅用「观察性 DiD 也算得出」的会话）",
-    ));
+    parts.push(
+        "统计单元=会话（先会话内平均再跨会话比较，避免同会话多条处方相关与两臂记录数错配）；偏差 = ② − ①（同子集：仅用「观察性 DiD 也算得出」的会话）"
+            .to_string(),
+    );
     parts.push(format!(
         "差分流失披露：可判定记录占比 处理臂 {:.1}%（{}/{}）/ 延迟臂 {:.1}%（{}/{}）；两臂占比差异过大时不可直接比较",
         s.treatment.decidable_rate * 100.0,
@@ -904,10 +905,11 @@ mod tests {
     #[test]
     fn session_level_aggregation_averages_within_session_first() {
         // 同一会话两条记录：一个会话不能被当成两个独立样本
-        let mut recs = Vec::new();
-        recs.push(rec("c1", ARM_TREATMENT, 1000, -0.4, -0.4));
-        recs.push(rec("c1", ARM_TREATMENT, 1001, 0.0, 0.0));
-        recs.push(rec("c2", ARM_CONTROL, 2000, 0.0, 0.0));
+        let recs = vec![
+            rec("c1", ARM_TREATMENT, 1000, -0.4, -0.4),
+            rec("c1", ARM_TREATMENT, 1001, 0.0, 0.0),
+            rec("c2", ARM_CONTROL, 2000, 0.0, 0.0),
+        ];
         let means = session_level_means(&recs, ARM_TREATMENT, DeltaMode::All);
         assert_eq!(means.len(), 1, "同会话必须聚成一个统计单元");
         assert!((means[0] - (-0.2)).abs() < 1e-9);

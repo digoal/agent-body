@@ -585,7 +585,6 @@ mod tests {
         .expect("prescription popped");
         assert_eq!(popped, hint);
         // 消费后缓存被删除
-        assert!(!state_path(conv).exists() || true);
         assert!(crate::hooks::prescription::pop_rx_cache(&serde_json::json!({
             "conversationId": conv
         }))

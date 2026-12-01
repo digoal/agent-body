@@ -174,7 +174,7 @@ pub fn append_effect_at(path: &std::path::Path, effect: &RemedyEffect) -> bool {
         return false;
     };
     let appended = (|| -> std::io::Result<()> {
-        let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut f = OpenOptions::new().create(true).append(true).open(path)?;
         writeln!(f, "{}", body)?;
         Ok(())
     })();
@@ -281,7 +281,7 @@ fn window_stats(
                 ts_list.sort_unstable();
                 for pair in ts_list.windows(2) {
                     let gap = pair[1] - pair[0];
-                    if gap >= 0 && gap <= EFFECT_WINDOW_SECS {
+                    if (0..=EFFECT_WINDOW_SECS).contains(&gap) {
                         hits += 1;
                     }
                 }

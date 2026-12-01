@@ -80,7 +80,7 @@ pub(crate) fn record_injection_if_any(
 }
 
 /// 纯 Rust 解析常见图片魔数与尺寸头（PNG / JPEG / GIF / WebP / BMP）
-fn parse_raster_image_header(bytes: &[u8], fmt: &str) -> (Option<u32>, Option<u32>, Option<&'static str>) {
+fn parse_raster_image_header(bytes: &[u8], _fmt: &str) -> (Option<u32>, Option<u32>, Option<&'static str>) {
     // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4 BE) + height(4 BE) + bit_depth + color_type
     if bytes.len() >= 26 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" && &bytes[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
@@ -135,11 +135,7 @@ fn parse_raster_image_header(bytes: &[u8], fmt: &str) -> (Option<u32>, Option<u3
     }
 
     // JPEG SOF scanner
-    if (fmt == "jpg" || fmt == "jpeg" || (bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8))
-        && bytes.len() >= 4
-        && bytes[0] == 0xFF
-        && bytes[1] == 0xD8
-    {
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
         let mut idx = 2usize;
         while idx + 4 <= bytes.len() {
             if bytes[idx] != 0xFF {

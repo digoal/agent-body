@@ -27,29 +27,11 @@ use crate::memory::spi::{
 
 // ─── Letta REST 数据结构 ──────────────────────────────────────────────────────
 
-// LettaMessage / LettaSendRequest 保留以备后续"发送消息到 Agent"扩展
-#[allow(dead_code)]
-#[derive(Debug, Serialize)]
-struct LettaMessage {
-    role: String,
-    content: String,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Serialize)]
-struct LettaSendRequest {
-    messages: Vec<LettaMessage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream: Option<bool>,
-}
-
 /// Letta Agent Memory（核心记忆）响应
 #[derive(Debug, Deserialize, Clone)]
 struct LettaMemoryBlock {
     label: String,
     value: String,
-    #[allow(dead_code)]
-    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]

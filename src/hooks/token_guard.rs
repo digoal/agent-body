@@ -313,7 +313,7 @@ fn is_bounded_slice(args: &Value) -> bool {
         return s >= 1 && e >= s && (e - s) <= MAX_EXPLICIT_NOISE_SLICE;
     }
     if let Some(limit) = extract_int(args, &["limit"]) {
-        return limit >= 1 && limit <= MAX_EXPLICIT_NOISE_SLICE;
+        return (1..=MAX_EXPLICIT_NOISE_SLICE).contains(&limit);
     }
     false
 }

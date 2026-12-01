@@ -204,15 +204,7 @@ impl BackgroundScheduler {
         );
 
         // 巡检结束后主动归还 glibc 空闲堆页，保障常驻守护进程 RSS 稳定 < 90MB（规约 #9）
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> i32;
-            }
-            unsafe {
-                let _trimmed = malloc_trim(0);
-            }
-        }
+        let _trimmed = crate::platform::trim_glibc_heap();
 
         Ok(report)
     }

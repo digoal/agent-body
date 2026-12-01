@@ -52,3 +52,15 @@ jobs:
           ./target/release/agent-body-probe metrics | head -n 20
           ./target/release/agent-body-probe diagnose | head -n 20
           ./target/release/agent-body-dba self-check
+
+  security-audit:
+    name: Supply-Chain Security Audit (RustSec)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit Cargo.lock advisories
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

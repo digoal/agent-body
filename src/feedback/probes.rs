@@ -260,15 +260,7 @@ impl FreshnessReconciler {
         if let Err(e) = storage.provider().get_benchmark_run("awr:pragma_optimize") {
             eprintln!("[Reconcile][WARN] 读取 pragma_optimize 状态失败: {}", e);
         }
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> i32;
-            }
-            unsafe {
-                let _trimmed = malloc_trim(0);
-            }
-        }
+        let _trimmed = crate::platform::trim_glibc_heap();
 
         match crate::scanner::multimodal_ext::backfill_multimodal_assets(storage, 25, None) {
             Ok(bf) => rep.multimodal_assets_backfilled = bf.upgraded,

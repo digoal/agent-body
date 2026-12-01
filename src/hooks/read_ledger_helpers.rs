@@ -195,7 +195,7 @@ pub(crate) fn meta_version(meta: &fs::Metadata) -> (u64, u32, u64) {
     let size = meta.len();
     match meta.modified().and_then(|t| {
         t.duration_since(UNIX_EPOCH)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+            .map_err(std::io::Error::other)
     }) {
         Ok(dur) => (dur.as_secs(), dur.subsec_nanos(), size),
         Err(_) => (0, 0, size),

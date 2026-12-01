@@ -11,11 +11,12 @@ mod cli_handlers;
 
 fn main() -> Result<()> {
     #[cfg(unix)]
+    // SAFETY: Resetting SIGPIPE (13) to SIG_DFL (0) at single-threaded process startup
+    // is POSIX-defined and prevents broken-pipe panics when stdout is piped (e.g. `| head`).
     unsafe {
         extern "C" {
             fn signal(sig: i32, handler: usize) -> usize;
         }
-        // 恢复 SIGPIPE 默认行为，避免输出被管道下游（如 | head）提前关闭时触发 Broken pipe panic
         signal(13, 0);
     }
 

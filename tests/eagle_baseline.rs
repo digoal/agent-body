@@ -43,7 +43,7 @@ fn isolate_ledger(tag: &str) -> PathBuf {
     ledger
 }
 
-fn cleanup_ledger(ledger: &PathBuf) {
+fn cleanup_ledger(ledger: &std::path::Path) {
     let _ = std::fs::remove_file(ledger);
     if let Some(parent) = ledger.parent() {
         let _ = std::fs::remove_dir(parent);
@@ -87,7 +87,7 @@ fn seed_repeat_edits(storage: &Storage, agent: &str, conv: &str, n: usize) {
 }
 
 /// 写一份历史快照（健康画像：与只读事件形态一致，零浪费）
-fn seed_healthy_snapshot(ledger: &PathBuf, agent: &str, ts: i64) {
+fn seed_healthy_snapshot(ledger: &std::path::Path, agent: &str, ts: i64) {
     let snap = snapshot::ProfileSnapshot {
         snapshot_id: snapshot::snapshot_id(agent, snapshot::SNAPSHOT_WINDOW, snapshot::bucket_of(ts)),
         agent_id: agent.to_string(),

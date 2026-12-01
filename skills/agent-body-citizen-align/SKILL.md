@@ -23,9 +23,9 @@ description: >
 
 ```bash
 # Step 0a — 获取代码事实快照（< 100 ms）
-export PATH="/root/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 make evolution-check           # 输出架构计数与漂移告警
-make citizen-audit             # 7 项 CC-1~CC-7 动态交叉审计
+make citizen-audit             # 8 项 CC-1~CC-8 动态交叉审计
 make citizen-impact            # 若已有改动，列出受影响毛细血管
 
 # Step 0b — 读 Tier-0 入口（仅 2 份文档）
@@ -145,7 +145,7 @@ grep -E "^quality-gate|evolution-check|citizen-audit|arch-check|lint-" Makefile 
 | README 中引用的 `design_doc/XX` 链接是否全部存在 | README 提到 `docs/design_doc/23-*.md`，但文件不存在 | **文件存在但内容薄**→ 属文档范畴，记 roadmap 低优先级；**链接 404**→ 修 README 移除或替换 |
 
 ```bash
-grep -oP 'docs/design_doc/[^\)]+' README.md | sort -u | while read f; do [ -f "/root/new/src/agent-body/$f" ] && echo "✅ $f" || echo "❌ MISSING: $f"; done
+grep -oE 'docs/design_doc/[^)]+' README.md | sort -u | while read f; do [ -f "./$f" ] && echo "✅ $f" || echo "❌ MISSING: $f"; done
 ```
 
 #### **C11 — 需求账、体验总账与活跃路线图**
@@ -239,11 +239,11 @@ ls docs/markdown/svg/*.svg 2>/dev/null | head -10
 ### Step 1 — 获取代码基准事实
 
 ```bash
-export PATH="/root/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 # 1a. 架构计数快照
 make evolution-check 2>&1 | tee /tmp/citizen-align-evolution.txt
 
-# 1b. 7 项交叉审计
+# 1b. 8 项交叉审计
 make citizen-audit 2>&1 | tee /tmp/citizen-align-audit.txt
 
 # 1c. 测试数
@@ -305,8 +305,8 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `452 Passed` | `cargo test --workspace` | — | — |
-| C03 | CLI 子命令数 | `30 CLI` | `agent-body --help` | — | — |
+| C02 | 测试套件数 | `701 Passed` | `cargo test --workspace` | — | — |
+| C03 | CLI 子命令数 | `31 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
 | C06 | 存储表数 | `28 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
@@ -318,7 +318,7 @@ make evolution-check && make citizen-audit
 | C12 | 安装手册/开发指南 | INSTALL.md / docs/arch/ | 文件存在性核查 | — | — |
 | C13 | 官方手册卷数 | `10 卷` | `ls docs/manual/*.md` | — | — |
 | C14 | 版本 badge | README badge 版本 | `Cargo.toml version` | — | — |
-| C15 | 内置 Skill 数 | `3 个 Skill` | `ls skills/*/SKILL.md` | — | — |
+| C15 | 内置 Skill 数 | `4 个 Skill` | `ls skills/*/SKILL.md` | — | — |
 | C16 | 演说 HTML / SVG | `9 份演说` / `architecture.svg` | `ls presentation/*.html` | — | — |
 
 ---
@@ -326,7 +326,7 @@ make evolution-check && make citizen-audit
 ## 五、自检 Checklist（收尾前必查）
 
 - [ ] `make evolution-check` 无漂移报错
-- [ ] `make citizen-audit` 7 项全 PASS（CC-1~CC-7）
+- [ ] `make citizen-audit` 8 项全 PASS（CC-1~CC-8）
 - [ ] A/B 类修正已直接落入对应文档，**未改动任何源码**（纯文档对齐）
 - [ ] C 类条目已按标准格式追加至当前最新 roadmap，并标注来源 `citizen-align`
 - [ ] 追加的 roadmap 条目**只基于 README/设计文档的显式规划**，不虚构
@@ -350,11 +350,11 @@ make evolution-check && make citizen-audit
 ## 七、常用命令速查
 
 ```bash
-export PATH="/root/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 
 # 核心门禁（一等公民基准数据来源）
 make evolution-check                          # 架构计数快照（< 100 ms）
-make citizen-audit                            # 7 项动态交叉审计
+make citizen-audit                            # 8 项动态交叉审计
 make citizen-impact                           # 改动后受影响毛细血管路由
 
 # 一等公民逐项核查
@@ -367,8 +367,8 @@ ls skills/*/SKILL.md                                                 # C15 Skill
 grep '^version' Cargo.toml | head -1                                 # C14 版本
 
 # 文档链接有效性（C10）
-grep -oP 'docs/design_doc/[^\)]+' README.md | sort -u | while read f; do
-  [ -f "/root/new/src/agent-body/$f" ] && echo "✅ $f" || echo "❌ $f"
+grep -oE 'docs/design_doc/[^)]+' README.md | sort -u | while read f; do
+  [ -f "./$f" ] && echo "✅ $f" || echo "❌ $f"
 done
 
 # 最新 roadmap（追加 C 类条目用）

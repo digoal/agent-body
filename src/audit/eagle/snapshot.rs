@@ -580,21 +580,13 @@ fn deviation_for(spec: &MetricSpec, current: f64, baseline: f64) -> MetricDeviat
             spec.label,
             format_metric(spec, current)
         )
-    } else if spec.higher_is_better {
-        format!(
-            "{} 当前 {}（基线 {}，{}x）",
-            spec.label,
-            format_metric(spec, current),
-            format_metric(spec, baseline),
-            format!("{:.2}", ratio)
-        )
     } else {
         format!(
-            "{} 当前 {}（基线 {}，{}x）",
+            "{} 当前 {}（基线 {}，{:.2}x）",
             spec.label,
             format_metric(spec, current),
             format_metric(spec, baseline),
-            format!("{:.2}", ratio)
+            ratio
         )
     };
 

@@ -34,8 +34,6 @@ pub struct JsonRpcError {
 
 #[derive(Clone)]
 pub struct McpServer {
-    #[allow(dead_code)]
-    storage: Storage,
     tools: McpToolRegistry,
     /// Phase 85：身份配置与 `initialize.clientInfo.name`（用于派生 `agent_id`）
     identity_cfg: crate::body::IdentityConfig,
@@ -48,9 +46,8 @@ impl McpServer {
     }
 
     pub fn with_profile(storage: Storage, profile: crate::config::McpToolProfile) -> Self {
-        let tools = McpToolRegistry::with_profile(storage.clone(), profile);
+        let tools = McpToolRegistry::with_profile(storage, profile);
         Self {
-            storage,
             tools,
             identity_cfg: crate::config::Config::load_effective_or_default().identity,
             client_name: std::sync::Arc::new(std::sync::Mutex::new(String::new())),

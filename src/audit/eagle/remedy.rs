@@ -329,7 +329,7 @@ pub fn build_session_remedy_refs(
         let mut rapid = 0u64;
         for pair in sorted.windows(2) {
             let gap = pair[1] - pair[0];
-            if gap >= 0 && gap <= REPEAT_WINDOW_SECS {
+            if (0..=REPEAT_WINDOW_SECS).contains(&gap) {
                 rapid += 1;
             }
         }
