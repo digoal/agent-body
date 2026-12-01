@@ -3,11 +3,13 @@ mod core_workloads;
 mod governance_workloads;
 mod infra_workloads;
 mod knowledge;
+mod memory_compaction;
 use advanced::*;
 use core_workloads::*;
 use governance_workloads::*;
 use infra_workloads::*;
 use knowledge::*;
+use memory_compaction::*;
 
 use std::path::PathBuf;
 use std::sync::Arc;

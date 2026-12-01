@@ -1,0 +1,377 @@
+//! Web Parity API — 长期记忆、双时态 PG 事务海马体、睡眠整理与快权重审计端点
+//!
+//! 从 `ops_endpoints.rs` 拆出，由 `parity_api/mod.rs` 统一重导出，外部路由与 JSON 契约零变更。
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use super::query_str;
+use crate::config::Config;
+use crate::memory::hybrid::HybridSearchEngine;
+use crate::memory::lifecycle::MemoryLifecycleManager;
+use crate::memory::MemoryManager;
+use crate::storage::{Storage, StorageProvider};
+use crate::web::api::WebResponse;
+use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
+
+#[derive(Debug, Deserialize)]
+pub struct MemoryAddBody {
+    pub memory_type: Option<String>,
+    pub content: String,
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub fact_key: Option<String>,
+    #[serde(default)]
+    pub evidence_tier: Option<String>,
+    #[serde(default)]
+    pub expected_epoch: Option<i64>,
+    #[serde(default)]
+    pub tenant_scope: Option<String>,
+}
+
+pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let body: MemoryAddBody = match req.json() {
+        Ok(b) => b,
+        Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)),
+    };
+    if body.content.trim().is_empty() {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "content must not be empty");
+    }
+    let st = Storage::new(storage);
+    let raw_type = body.memory_type.unwrap_or_else(|| "decision".to_string());
+    let canonical_type = match MemoryManager::normalize_memory_type(&raw_type) {
+        Ok(t) => t,
+        Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let fk_opt = body.fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let cfg = Config::load_effective_or_default();
+    if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
+        || fk_opt.is_some()
+        || body.expected_epoch.is_some()
+    {
+        if let Ok(tx_prov) = cfg.build_tx_memory_provider(st.clone()) {
+            if tx_prov.tx_health().map(|h| h.connected).unwrap_or(false) {
+                let fk = fk_opt
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("web:{}", uuid::Uuid::new_v4()));
+                let scope = body
+                    .tenant_scope
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&cfg.memory.pg_tenant_scope)
+                    .to_string();
+                match tx_prov.append_tx_event(&crate::memory::TxMemoryWriteInput {
+                    body_id: crate::body::manifest::compute_body_id(),
+                    tenant_scope: scope,
+                    fact_key: fk.clone(),
+                    memory_type: canonical_type.to_string(),
+                    content: body.content.trim().to_string(),
+                    summary: body.summary.clone(),
+                    tags: vec![],
+                    evidence_tier: crate::memory::TxEvidenceTier::parse_str(
+                        body.evidence_tier.as_deref().unwrap_or("L3_SEMANTIC"),
+                    ),
+                    salience_score: 0.75,
+                    expected_epoch: body.expected_epoch,
+                    source_agent: Some("web_console".to_string()),
+                    source_session: None,
+                    embedding_ref: None,
+                }) {
+                    Ok(out) => {
+                        return WebResponse::success(serde_json::json!({
+                            "id": format!("pgtx-ev-{}", out.event_id),
+                            "event_id": out.event_id,
+                            "fact_key": fk,
+                            "tx_epoch": out.tx_epoch,
+                            "retries": out.retries,
+                            "memory_type": canonical_type,
+                            "backend": "pg_tx",
+                            "saved": true,
+                        }));
+                    }
+                    Err(e) => {
+                        let status = if e.to_string().contains("MVCC_EPOCH_CONFLICT") {
+                            StatusCode::CONFLICT
+                        } else {
+                            StatusCode::INTERNAL_SERVER_ERROR
+                        };
+                        return WebResponse::error(status, &format!("Tx memory add failed: {}", e));
+                    }
+                }
+            }
+        }
+    }
+
+    let mm = MemoryManager::new(st);
+    match mm.add(
+        canonical_type,
+        body.content.trim(),
+        body.summary.as_deref(),
+        Some("web_console"),
+        vec![],
+    ) {
+        Ok(id) => WebResponse::success(serde_json::json!({
+            "id": id,
+            "memory_type": canonical_type,
+            "saved": true,
+        })),
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Memory add failed: {}", e),
+        ),
+    }
+}
+
+pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let q = query_str(req, "q", "");
+    let limit = query_str(req, "limit", "15")
+        .parse::<usize>()
+        .unwrap_or(15)
+        .clamp(1, 100);
+    let hybrid = query_str(req, "hybrid", "true") != "false";
+    let as_of_epoch = query_str(req, "as_of_epoch", "").parse::<i64>().ok();
+    let include_history = query_str(req, "include_history", "false") == "true";
+    let tenant_scope = query_str(req, "tenant_scope", "");
+
+    let cfg = Config::load_effective_or_default();
+    if as_of_epoch.is_some()
+        || include_history
+        || cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
+    {
+        let st_tx = Storage::new(storage.clone());
+        if let Ok(tx_prov) = cfg.build_tx_memory_provider(st_tx) {
+            let scope = if tenant_scope.trim().is_empty() {
+                cfg.memory.pg_tenant_scope.clone()
+            } else {
+                tenant_scope.trim().to_string()
+            };
+            match tx_prov.search_tx(
+                q.trim(),
+                &crate::memory::TxSearchOptions {
+                    tenant_scope: scope,
+                    as_of_epoch,
+                    include_history,
+                    limit,
+                },
+            ) {
+                Ok(snap) if !snap.fallback_active || as_of_epoch.is_some() || include_history => {
+                    return WebResponse::success(serde_json::json!({
+                        "mode": snap.backend,
+                        "snapshot_epoch": snap.snapshot_epoch,
+                        "fallback_active": snap.fallback_active,
+                        "items": snap.hits,
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if q.trim().is_empty() {
+        let items = storage.list_all_active_memories(limit).unwrap_or_default();
+        return WebResponse::success(serde_json::json!({
+            "mode": "recent",
+            "items": items,
+        }));
+    }
+
+    let st = Storage::new(storage);
+    if hybrid {
+        let engine = HybridSearchEngine::new(Arc::new(st));
+        let fut = engine.search_hybrid(q.trim(), limit);
+        let results = match tokio::runtime::Handle::try_current() {
+            Ok(rt) => rt.block_on(fut),
+            Err(_) => match tokio::runtime::Runtime::new() {
+                Ok(rt) => rt.block_on(fut),
+                Err(e) => {
+                    return WebResponse::error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("Runtime init failed: {}", e),
+                    )
+                }
+            },
+        };
+        match results {
+            Ok(list) => WebResponse::success(serde_json::json!({
+                "mode": "hybrid_rrf",
+                "items": list,
+            })),
+            Err(e) => WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Hybrid memory search failed: {}", e),
+            ),
+        }
+    } else {
+        let mm = MemoryManager::new(st);
+        match mm.search(q.trim(), limit) {
+            Ok(list) => WebResponse::success(serde_json::json!({
+                "mode": "fts",
+                "items": list,
+            })),
+            Err(e) => WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("FTS memory search failed: {}", e),
+            ),
+        }
+    }
+}
+
+pub fn handle_memories_audit(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let st = Storage::new(storage);
+    let mgr = MemoryLifecycleManager::new(&st);
+    let cfg = Config::load_effective_or_default();
+    let tx_health = cfg
+        .build_tx_memory_provider(st.clone())
+        .ok()
+        .and_then(|p| p.tx_health().ok());
+    let sleep_status = crate::memory::SleepCompactionOrchestrator::status(&st, &cfg);
+    let fw_status = crate::memory::FastWeightOrchestrator::status(&cfg).ok();
+    match mgr.audit_memories() {
+        Ok(rep) => {
+            if let Ok(mut val) = serde_json::to_value(&rep) {
+                if let Some(obj) = val.as_object_mut() {
+                    if let Some(health) = tx_health {
+                        obj.insert(
+                            "tx_memory_health".to_string(),
+                            serde_json::to_value(&health).unwrap_or(serde_json::Value::Null),
+                        );
+                    }
+                    obj.insert(
+                        "sleep_compaction".to_string(),
+                        serde_json::to_value(&sleep_status).unwrap_or(serde_json::Value::Null),
+                    );
+                    if let Some(fw) = fw_status {
+                        obj.insert(
+                            "fast_weight".to_string(),
+                            serde_json::to_value(&fw).unwrap_or(serde_json::Value::Null),
+                        );
+                    }
+                }
+                return WebResponse::success(val);
+            }
+            WebResponse::success(rep)
+        }
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Memory audit failed: {}", e),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MemoryAuditActionBody {
+    pub archive_id: Option<String>,
+    pub tombstone_fact_key: Option<String>,
+    pub sleep_action: Option<String>,
+    pub force: Option<bool>,
+    pub fast_weight_action: Option<String>,
+    pub target_epoch: Option<i64>,
+    pub snapshot_id: Option<String>,
+    pub base_model_id: Option<String>,
+    pub adapter_kind: Option<String>,
+}
+
+pub fn handle_memories_audit_action(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let body: MemoryAuditActionBody = match req.json() {
+        Ok(b) => b,
+        Err(_) => MemoryAuditActionBody {
+            archive_id: None,
+            tombstone_fact_key: None,
+            sleep_action: None,
+            force: None,
+            fast_weight_action: None,
+            target_epoch: None,
+            snapshot_id: None,
+            base_model_id: None,
+            adapter_kind: None,
+        },
+    };
+    let st = Storage::new(storage);
+    let cfg = Config::load_effective_or_default();
+    let mgr = MemoryLifecycleManager::new(&st);
+
+    if let Some(aid) = body.archive_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Err(e) = mgr.archive_memory(aid) {
+            return WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Archive memory failed: {}", e),
+            );
+        }
+    }
+
+    let mut tombstoned_events = 0u64;
+    if let Some(fk) = body.tombstone_fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match cfg.build_tx_memory_provider(st.clone()).and_then(|p| {
+            p.tombstone_fact(
+                &crate::body::manifest::compute_body_id(),
+                &cfg.memory.pg_tenant_scope,
+                fk,
+                "web_memory_audit_tombstone",
+            )
+        }) {
+            Ok(n) => tombstoned_events = n,
+            Err(e) => {
+                return WebResponse::error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("Tombstone failed: {}", e),
+                )
+            }
+        }
+    }
+
+    let force = body.force.unwrap_or(false);
+    let sleep_result = if let Some(act) = body.sleep_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let res = match act.to_ascii_lowercase().as_str() {
+            "status" => serde_json::to_value(crate::memory::SleepCompactionOrchestrator::status(&st, &cfg))
+                .map_err(anyhow::Error::from),
+            "dry_run" => crate::memory::SleepCompactionOrchestrator::execute(&st, &cfg, true, true)
+                .and_then(|r| serde_json::to_value(r).map_err(anyhow::Error::from)),
+            "run" => crate::memory::SleepCompactionOrchestrator::execute(&st, &cfg, false, force)
+                .and_then(|r| serde_json::to_value(r).map_err(anyhow::Error::from)),
+            "pause" => crate::memory::SleepCompactionOrchestrator::set_paused(&cfg.data_dir, true)
+                .and_then(|_| serde_json::to_value(crate::memory::SleepCompactionOrchestrator::status(&st, &cfg)).map_err(anyhow::Error::from)),
+            "resume" => crate::memory::SleepCompactionOrchestrator::set_paused(&cfg.data_dir, false)
+                .and_then(|_| serde_json::to_value(crate::memory::SleepCompactionOrchestrator::status(&st, &cfg)).map_err(anyhow::Error::from)),
+            other => Err(anyhow::anyhow!("未知 sleep_action '{}'", other)),
+        };
+        match res {
+            Ok(v) => Some(v),
+            Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+        }
+    } else {
+        Some(serde_json::to_value(crate::memory::SleepCompactionOrchestrator::status(&st, &cfg)).unwrap_or(serde_json::Value::Null))
+    };
+
+    let fast_weight_result = if let Some(fw) = body.fast_weight_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match crate::memory::FastWeightOrchestrator::execute_action(
+            &st,
+            &cfg,
+            fw,
+            body.snapshot_id.as_deref(),
+            body.target_epoch,
+            body.base_model_id.as_deref(),
+            body.adapter_kind.as_deref(),
+            None,
+        ) {
+            Ok(v) => Some(v),
+            Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+        }
+    } else {
+        None
+    };
+
+    match mgr.audit_memories() {
+        Ok(rep) => WebResponse::success(serde_json::json!({
+            "audit": rep,
+            "tombstoned_events": tombstoned_events,
+            "sleep_compaction": sleep_result,
+            "fast_weight": fast_weight_result,
+        })),
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Memory audit failed: {}", e),
+        ),
+    }
+}

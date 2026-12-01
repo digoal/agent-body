@@ -1,3 +1,4 @@
+pub mod asset_links;
 pub mod core;
 pub mod governance;
 pub mod ops;
@@ -13,16 +14,16 @@ pub fn dispatch(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
         | Commands::Tui { .. }
         | Commands::Brief { .. }
         | Commands::Place { .. }
-        | Commands::Asset { .. }
         | Commands::Env { .. }
         | Commands::Memory { .. }
         | Commands::Mcp { .. }
         | Commands::Daemon
-        | Commands::Links { .. }
         | Commands::Changes { .. }
         | Commands::Close { .. }
         | Commands::Gc { .. }
         | Commands::Fact { .. } => core::handle_core(cmd, cfg, storage),
+        Commands::Asset { .. }
+        | Commands::Links { .. } => asset_links::handle_asset_links(cmd, cfg, storage),
         Commands::Storage { .. }
         | Commands::Coordination { .. }
         | Commands::Preflight { .. }

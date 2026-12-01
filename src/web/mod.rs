@@ -1,5 +1,6 @@
 pub mod http;
 pub mod api;
+pub mod audit_api;
 pub mod topology;
 pub mod locks_api;
 pub mod parity_api;
@@ -8,6 +9,7 @@ pub mod server;
 pub mod sessions;
 pub mod session_api;
 pub mod session_insights;
+pub mod session_statements;
 
 pub use server::{WebServer, WebConfig};
 

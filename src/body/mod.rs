@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod obs_log;
 pub mod perf_awr;
 pub mod runtime_ab;
+pub mod runtime_ab_report;
 pub mod vitals;
 
 pub use agent_identity::{derive_agent_id, enter as enter_identity_scope, IdentityScope, AgentIdentity, IdentityConfig, ANONYMOUS_AGENT_ID};
