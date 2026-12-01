@@ -1,0 +1,2989 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent 为什么需要本体？ — digoal 德哥 40 分钟深度演讲</title>
+<style>
+:root {
+  --bg-frame: #E9E5DC;
+  --bg-paper: #F7F6F2;
+  --bg-subtle: #EFECE5;
+  --bg-card: #FFFFFF;
+  --ink-primary: #1B2B33;
+  --ink-secondary: #475860;
+  --ink-muted: #7C8A90;
+  --border: #D8D3C8;
+  --border-strong: #BEB7A8;
+  --teal: #1F5668;
+  --teal-mid: #327488;
+  --teal-soft: #E5EFF2;
+  --orange: #C05A32;
+  --orange-soft: #F9EAE3;
+  --green: #2A7A63;
+  --green-soft: #E5F2ED;
+  --gold: #AE822E;
+  --gold-soft: #F7F0DF;
+  --red: #B43C3C;
+  --red-soft: #FBEAEA;
+  --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  --sans: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: var(--sans);
+  background: var(--bg-frame);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg-frame);
+  position: relative;
+}
+
+#autoplay-bar {
+  position: absolute;
+  top: 0; left: 0;
+  height: 3px;
+  width: 0%;
+  background: var(--orange);
+  z-index: 60;
+  transition: width 0.25s linear;
+}
+
+#workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  position: relative;
+  overflow: hidden;
+}
+
+#stage-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 18px;
+  position: relative;
+  overflow: hidden;
+}
+
+#stage {
+  width: 1600px;
+  height: 900px;
+  flex-shrink: 0;
+  background: var(--bg-paper);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 12px 36px rgba(27, 43, 51, 0.11);
+  transform-origin: center center;
+  position: relative;
+  overflow: hidden;
+}
+
+.slide {
+  position: absolute;
+  inset: 0;
+  width: 1600px;
+  height: 900px;
+  padding: 36px 64px 28px 64px;
+  display: none;
+  flex-direction: column;
+  background: var(--bg-paper);
+}
+.slide.active { display: flex; }
+
+.slide-head {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.slide-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2.6px;
+  color: var(--teal);
+  text-transform: uppercase;
+}
+.eyebrow.warn { color: var(--orange); }
+.eyebrow.good { color: var(--green); }
+.act-pill {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 3px 10px;
+  border-radius: 3px;
+}
+.slide-title {
+  font-family: var(--serif);
+  font-size: 40px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.18;
+  letter-spacing: 0.4px;
+}
+.slide-lead {
+  margin-top: 7px;
+  font-size: 18px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.slide-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px 0 12px 0;
+  position: relative;
+}
+
+.slide-foot {
+  height: 54px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.bridge {
+  border-left: 4px solid var(--orange);
+  padding-left: 14px;
+  font-family: var(--serif);
+  font-size: 19px;
+  color: var(--ink-primary);
+  line-height: 1.3;
+  max-width: 1280px;
+}
+.bridge strong { color: var(--teal); font-weight: 700; }
+.page-num {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--ink-muted);
+  letter-spacing: 1px;
+}
+
+.slide-cover {
+  background: linear-gradient(135deg, #F7F6F2 0%, #EFECE5 100%);
+  justify-content: space-between;
+  padding: 56px 76px 40px 76px;
+}
+.cover-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.cover-badge {
+  font-family: var(--mono);
+  font-size: 14px;
+  letter-spacing: 2px;
+  color: var(--teal);
+  border: 1px solid var(--teal);
+  background: var(--teal-soft);
+  padding: 6px 14px;
+  border-radius: 3px;
+}
+.cover-repo {
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--ink-secondary);
+}
+.cover-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 44px;
+  align-items: center;
+  flex: 1;
+}
+.cover-h1 {
+  font-family: var(--serif);
+  font-size: 68px;
+  font-weight: 700;
+  line-height: 1.12;
+  color: var(--ink-primary);
+  margin-bottom: 22px;
+}
+.cover-h1 span { color: var(--teal); }
+.cover-sub {
+  font-size: 22px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  margin-bottom: 32px;
+  border-left: 4px solid var(--orange);
+  padding-left: 18px;
+}
+.cover-author {
+  display: flex;
+  gap: 28px;
+  align-items: center;
+  font-size: 17px;
+  color: var(--ink-primary);
+}
+.cover-author .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--orange);
+}
+.cover-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  font-size: 14px;
+  color: var(--ink-muted);
+  font-family: var(--mono);
+}
+
+.demo-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.demo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+  border-radius: 4px;
+}
+.demo-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-right: 4px;
+}
+.btn {
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 13px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-paper);
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.btn:hover { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
+.btn.active { background: var(--teal); border-color: var(--teal); color: #FFFFFF; }
+.btn.primary { background: var(--orange); border-color: var(--orange); color: #FFFFFF; }
+.btn.primary:hover { background: #A74A26; border-color: #A74A26; color: #FFFFFF; }
+.demo-input {
+  font-family: var(--sans);
+  font-size: 13px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: #FFFFFF;
+  color: var(--ink-primary);
+  width: 240px;
+}
+.demo-input:focus { outline: 2px solid var(--teal-soft); border-color: var(--teal); }
+
+.demo-stage {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.lanes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  flex: 1;
+  align-content: center;
+}
+.lane {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 14px 18px;
+  background: var(--bg-paper);
+  display: grid;
+  grid-template-columns: 210px 1fr 270px;
+  gap: 18px;
+  align-items: center;
+}
+.lane.winner { background: var(--green-soft); border-color: var(--green); }
+.lane.bad { background: var(--red-soft); border-color: #DFB5B5; }
+.lane.mid { background: var(--gold-soft); border-color: #DEC896; }
+.lane-title { font-size: 16px; font-weight: 700; color: var(--ink-primary); }
+.lane-sub { font-size: 12px; color: var(--ink-secondary); margin-top: 3px; }
+.track-wrap { display: flex; flex-direction: column; gap: 7px; }
+.track-bar-bg {
+  width: 100%; height: 16px; background: #E3DFD6; border-radius: 3px; overflow: hidden;
+}
+.track-bar-fill {
+  height: 100%; width: 0%; border-radius: 3px;
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.track-log {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  min-height: 19px;
+}
+.lane-metrics {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  font-family: var(--mono);
+}
+.m-box {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 5px 9px;
+  text-align: center;
+  min-width: 78px;
+}
+.m-val { font-size: 15px; font-weight: 700; color: var(--ink-primary); }
+.m-lbl { font-size: 10.5px; color: var(--ink-muted); margin-top: 1px; }
+
+.hippo-steps {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.h-step {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 12px 12px;
+  background: var(--bg-paper);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+}
+.h-step.active {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+  box-shadow: 0 3px 10px rgba(31, 86, 104, 0.14);
+}
+.h-step.done {
+  background: var(--green-soft);
+  border-color: var(--green);
+}
+.h-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--teal);
+  margin-bottom: 4px;
+}
+.h-name { font-size: 15px; font-weight: 700; color: var(--ink-primary); margin-bottom: 4px; }
+.h-brief { font-size: 12px; color: var(--ink-secondary); line-height: 1.35; }
+.hippo-canvas {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.25fr 0.75fr;
+  gap: 18px;
+  align-items: stretch;
+}
+.hippo-box {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 16px 18px;
+  background: var(--bg-paper);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.hippo-box h4 {
+  font-size: 15px;
+  color: var(--teal);
+  margin-bottom: 10px;
+  font-family: var(--mono);
+  letter-spacing: 0.5px;
+}
+.hippo-code {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.65;
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 12px 14px;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  flex: 1;
+}
+.hippo-kpis {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.kpi-tile {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 10px 12px;
+}
+.kpi-tile .k-v {
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--teal);
+}
+.kpi-tile .k-l {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  margin-top: 3px;
+}
+
+.eagle-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 18px;
+  min-height: 0;
+}
+.eagle-panel {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-paper);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.bar-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.bar-bg {
+  width: 100%; height: 22px; background: #E3DFD6; border-radius: 3px; overflow: hidden;
+}
+.bar-fill {
+  height: 100%; width: 0%; transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.honesty-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.honesty-list li {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  padding: 8px 11px;
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--teal);
+  border-radius: 3px;
+}
+.honesty-list li strong { color: var(--ink-primary); }
+
+#notes-pane {
+  width: 0;
+  flex-shrink: 0;
+  background: #FCFBF8;
+  border-left: 0 solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 0.22s ease;
+}
+#notes-pane.open {
+  width: clamp(360px, 31vw, 500px);
+  border-left-width: 1px;
+}
+.notes-header {
+  padding: 12px 16px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.notes-header-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--teal);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.notes-tabs {
+  display: flex;
+  gap: 6px;
+}
+.notes-tab {
+  font-size: 12px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-secondary);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.notes-tab.active {
+  background: var(--teal);
+  color: #FFFFFF;
+  border-color: var(--teal);
+}
+#notes-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px 28px 18px;
+  scroll-behavior: smooth;
+}
+.note-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.note-card.active {
+  border-left-color: var(--orange);
+  background: #FFFDF9;
+  box-shadow: 0 2px 10px rgba(27, 43, 51, 0.06);
+}
+.note-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.note-slide-id {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--teal);
+}
+.note-dur {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.note-title {
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  margin-bottom: 8px;
+}
+.note-text {
+  font-size: 14.5px;
+  line-height: 1.78;
+  color: #2B3A42;
+}
+.note-text p { margin-bottom: 10px; }
+.note-text p:last-child { margin-bottom: 0; }
+
+#toc-overlay {
+  position: absolute;
+  inset: 0 0 44px 0;
+  background: rgba(247, 246, 242, 0.96);
+  backdrop-filter: blur(4px);
+  z-index: 50;
+  display: none;
+  flex-direction: column;
+  padding: 26px 42px;
+  overflow-y: auto;
+}
+#toc-overlay.open { display: flex; }
+.toc-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-strong);
+  margin-bottom: 18px;
+}
+.toc-top h2 {
+  font-family: var(--serif);
+  font-size: 26px;
+  color: var(--ink-primary);
+}
+.toc-acts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+.toc-act-box {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 14px 16px;
+}
+.toc-act-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--teal);
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.toc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--ink-primary);
+  transition: background 0.12s;
+}
+.toc-item:hover { background: var(--teal-soft); }
+.toc-item.active { background: var(--orange-soft); font-weight: 700; color: var(--orange); }
+.toc-num { font-family: var(--mono); font-size: 12px; color: var(--ink-muted); min-width: 24px; }
+.toc-dur { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--ink-muted); }
+
+#bottom-bar {
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  z-index: 60;
+  user-select: none;
+}
+.bar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bar-btn {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: #FFFFFF;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.12s ease;
+}
+.bar-btn:hover { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
+.bar-btn.active { background: var(--teal); border-color: var(--teal); color: #FFFFFF; }
+.bar-btn.playing { background: var(--orange); border-color: var(--orange); color: #FFFFFF; }
+.kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: rgba(27, 43, 51, 0.08);
+  color: inherit;
+}
+.bar-btn.active .kbd, .bar-btn.playing .kbd { background: rgba(255, 255, 255, 0.22); }
+.bar-status {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+svg text { font-family: var(--sans); }
+svg .svg-serif { font-family: var(--serif); }
+svg .svg-mono { font-family: var(--mono); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="autoplay-bar"></div>
+
+  <div id="workspace">
+    <div id="stage-wrap">
+      <div id="stage">
+
+        <!-- SLIDE 1 -->
+        <section class="slide slide-cover active" data-act="第一幕 · 痛点共情" data-dur="1.5 min" data-title="Agent 为什么需要本体？">
+          <div class="cover-top">
+            <div class="cover-badge">KEYNOTE · 40 MIN · 以终为始</div>
+            <div class="cover-repo">github.com/digoal/agent-body · v1.1.0 (Phase 100.1)</div>
+          </div>
+          <div class="cover-grid">
+            <div>
+              <h1 class="cover-h1">Agent 为什么<br/>需要<span>本体</span>？</h1>
+              <div class="cover-sub">从「硬盘膨胀、Token 暴涨、记忆腐烂」的真实阵痛出发，<br/>以终为始反推智能体时代的「脑体分离」底座</div>
+              <div class="cover-author">
+                <strong>digoal 德哥</strong>
+                <span class="dot"></span>
+                <span>Agent Body 开源项目创始人</span>
+                <span class="dot"></span>
+                <span>2026</span>
+              </div>
+            </div>
+            <div>
+              <svg viewBox="0 0 640 500" width="100%" height="100%">
+                <defs>
+                  <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1F5668"/>
+                  </marker>
+                  <marker id="arr-o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#C05A32"/>
+                  </marker>
+                </defs>
+                <rect x="40" y="24" width="560" height="108" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="2"/>
+                <rect x="40" y="24" width="560" height="28" rx="4" fill="#1F5668"/>
+                <text x="60" y="43" fill="#FFFFFF" font-size="13" font-weight="700" letter-spacing="1.5">EPHEMERAL CORTEX · 瞬态大脑（可随时切换）</text>
+                <rect x="64" y="68" width="152" height="46" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+                <text x="140" y="96" text-anchor="middle" fill="#1B2B33" font-size="14" font-weight="700">Claude / Antigravity</text>
+                <rect x="244" y="68" width="152" height="46" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+                <text x="320" y="96" text-anchor="middle" fill="#1B2B33" font-size="14" font-weight="700">Cursor / Codex</text>
+                <rect x="424" y="68" width="152" height="46" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+                <text x="500" y="96" text-anchor="middle" fill="#1B2B33" font-size="14" font-weight="700">Cron / 本地小模型</text>
+
+                <line x1="320" y1="132" x2="320" y2="178" stroke="#C05A32" stroke-width="2.5" marker-start="url(#arr-o)" marker-end="url(#arr-o)"/>
+                <rect x="195" y="143" width="250" height="24" rx="3" fill="#F9EAE3" stroke="#C05A32"/>
+                <text x="320" y="159" text-anchor="middle" fill="#C05A32" font-size="12" font-weight="700" class="svg-mono">MCP / Hooks / CLI / Capsule ≤300 tok</text>
+
+                <rect x="40" y="182" width="560" height="196" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="2.5"/>
+                <rect x="40" y="182" width="560" height="30" rx="4" fill="#2A7A63"/>
+                <text x="60" y="202" fill="#FFFFFF" font-size="13" font-weight="700" letter-spacing="1.5">AGENT BODY · 永驻物理宿主机的具身底座（Rust 单二进制）</text>
+
+                <rect x="60" y="226" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="142" y="250" text-anchor="middle" fill="#1F5668" font-size="14" font-weight="700">感官与知识网络</text>
+                <text x="142" y="272" text-anchor="middle" fill="#475860" font-size="12">L1~L3 图谱 · 超集检索</text>
+
+                <rect x="238" y="226" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="320" y="250" text-anchor="middle" fill="#1F5668" font-size="14" font-weight="700">小脑 AOPCC 反射</text>
+                <text x="320" y="272" text-anchor="middle" fill="#475860" font-size="12">乐观直通 · 悲观痛觉线</text>
+
+                <rect x="416" y="226" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="498" y="250" text-anchor="middle" fill="#1F5668" font-size="14" font-weight="700">海马体与连续性</text>
+                <text x="498" y="272" text-anchor="middle" fill="#475860" font-size="12">写穿保鲜 · 换脑不失忆</text>
+
+                <rect x="60" y="302" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="142" y="326" text-anchor="middle" fill="#2A7A63" font-size="14" font-weight="700">规约脊柱 L0~L3</text>
+                <text x="142" y="348" text-anchor="middle" fill="#475860" font-size="12">权限包络 · 全链路脱敏</text>
+
+                <rect x="238" y="302" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="320" y="326" text-anchor="middle" fill="#2A7A63" font-size="14" font-weight="700">免疫稳态与鹰眼</text>
+                <text x="320" y="348" text-anchor="middle" fill="#475860" font-size="12">双域审计 · 因果校准</text>
+
+                <rect x="416" y="302" width="164" height="62" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+                <text x="498" y="326" text-anchor="middle" fill="#2A7A63" font-size="14" font-weight="700">微内核与多体联邦</text>
+                <text x="498" y="348" text-anchor="middle" fill="#475860" font-size="12">kernel/ + contrib/ + Mesh</text>
+
+                <line x1="320" y1="378" x2="320" y2="416" stroke="#1F5668" stroke-width="2" marker-end="url(#arr-t)"/>
+                <rect x="40" y="420" width="560" height="58" rx="4" fill="#1E4B5A"/>
+                <text x="320" y="446" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700">物理宿主机真实世界 · /proc · inotify · Systemd · Git · PG / SQLite</text>
+                <text x="320" y="466" text-anchor="middle" fill="#CFE0DC" font-size="12" class="svg-mono">Zero Hallucination · Sub-Millisecond Reflex · Apache-2.0</text>
+              </svg>
+            </div>
+          </div>
+          <div class="cover-foot">
+            <span>快捷键：←/→ 翻页 · G 目录 · N 本页讲稿 · T 全文讲稿 · P 自动播放 · F 全屏</span>
+            <span>01 / 20</span>
+          </div>
+        </section>
+
+        <!-- SLIDE 2 -->
+        <section class="slide" data-act="第一幕 · 痛点共情" data-dur="2.5 min" data-title="重度使用 Agent 后的三个诡异现象">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow warn">01 · REALITY CHECK</span>
+              <span class="act-pill">第一幕 · 痛点共情 · 2.5 min</span>
+            </div>
+            <h2 class="slide-title">重度使用 Agent 三个月后，你会遇到三个诡异现象</h2>
+            <p class="slide-lead">不是模型变笨了，而是 Agent 在宿主机上「只拉不记、只增不减、只存不洗」导致的系统性熵增</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 550" width="100%" height="100%">
+              <rect x="20" y="20" width="456" height="498" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="20" y="20" width="456" height="46" rx="4" fill="#C05A32"/>
+              <text x="44" y="49" fill="#FFFFFF" font-size="18" font-weight="700">现象一 · 宿主机硬盘急剧膨胀</text>
+              <rect x="52" y="92" width="392" height="164" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="72" y="118" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">磁盘空间吞噬轨迹（真实案例：233GB 根分区打满至 100%）</text>
+              <rect x="72" y="134" width="110" height="36" rx="3" fill="#FFFFFF" stroke="#C05A32"/>
+              <text x="127" y="157" text-anchor="middle" fill="#1B2B33" font-size="12.5">临时 git clone</text>
+              <rect x="194" y="134" width="110" height="36" rx="3" fill="#FFFFFF" stroke="#C05A32"/>
+              <text x="249" y="157" text-anchor="middle" fill="#1B2B33" font-size="12.5">重复 pip/cargo</text>
+              <rect x="316" y="134" width="108" height="36" rx="3" fill="#FFFFFF" stroke="#C05A32"/>
+              <text x="370" y="157" text-anchor="middle" fill="#1B2B33" font-size="12.5">灌入测试数据</text>
+              <rect x="72" y="192" width="352" height="22" rx="3" fill="#EAD5CC"/>
+              <rect x="72" y="192" width="336" height="22" rx="3" fill="#B43C3C"/>
+              <text x="248" y="208" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700" class="svg-mono">target/ + 缓存 + 临时库 → No space left on device</text>
+              <text x="72" y="240" fill="#475860" font-size="12.5">本机早有现成源码与工具，Agent 不知道 → 次次重造</text>
+              <text x="52" y="294" fill="#1B2B33" font-size="16" font-weight="700">根因拆解</text>
+              <text x="52" y="326" fill="#475860" font-size="15">• 无宿主机资产台账：每次开工都是“失忆初来”</text>
+              <text x="52" y="358" fill="#475860" font-size="15">• 无目录放置规约：脚本、日志、临时库随手乱丢</text>
+              <text x="52" y="390" fill="#475860" font-size="15">• 无代谢清理闭环：用完有时清、有时不清，只增不减</text>
+              <rect x="52" y="434" width="392" height="58" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="70" y="460" fill="#C05A32" font-size="13.5" font-weight="700">典型代价</text>
+              <text x="70" y="481" fill="#1B2B33" font-size="13.5">单次调研 PG 特性反复拉源码编译，耗时 15 分钟 + 浪费数 GB</text>
+
+              <rect x="508" y="20" width="456" height="498" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="508" y="20" width="456" height="46" rx="4" fill="#AE822E"/>
+              <text x="532" y="49" fill="#FFFFFF" font-size="18" font-weight="700">现象二 · 还没干活，先烧上百 K Token</text>
+              <rect x="540" y="92" width="392" height="164" rx="3" fill="#F7F0DF" stroke="#DFCCA0"/>
+              <text x="560" y="118" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">Context Window 启动税堆叠（冷启动即爆仓）</text>
+              <rect x="560" y="132" width="352" height="22" rx="2" fill="#1F5668"/>
+              <text x="570" y="147" fill="#FFFFFF" font-size="11.5" class="svg-mono">SKILLs 越装越多（全量注入可高达 450K tok）</text>
+              <rect x="560" y="159" width="310" height="22" rx="2" fill="#327488"/>
+              <text x="570" y="174" fill="#FFFFFF" font-size="11.5" class="svg-mono">MCP / Plugin Tool Schemas（几十上百个工具声明）</text>
+              <rect x="560" y="186" width="260" height="22" rx="2" fill="#AE822E"/>
+              <text x="570" y="201" fill="#FFFFFF" font-size="11.5" class="svg-mono">SOUL.md / RULES.md 越写越长（Always-On 常驻）</text>
+              <rect x="560" y="213" width="210" height="22" rx="2" fill="#C05A32"/>
+              <text x="570" y="228" fill="#FFFFFF" font-size="11.5" class="svg-mono">庞大历史记忆 + 重复读文件 + 原始冗长终端输出</text>
+
+              <text x="540" y="294" fill="#1B2B33" font-size="16" font-weight="700">根因拆解</text>
+              <text x="540" y="326" fill="#475860" font-size="15">• 静态全量灌入：把通讯录、手册、规章全塞进首轮 Prompt</text>
+              <text x="540" y="358" fill="#475860" font-size="15">• 重复探查轮次税：每次对话重跑 ls/find/ps/git 盘点环境</text>
+              <text x="540" y="390" fill="#475860" font-size="15">• 无输出蒸馏：一条构建测试日志直接把上下文冲掉 30K</text>
+              <rect x="540" y="434" width="392" height="58" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="558" y="460" fill="#AE822E" font-size="13.5" font-weight="700">反直觉真相</text>
+              <text x="558" y="481" fill="#1B2B33" font-size="13.5">你给 Agent 装的“增强插件”越多，它干同样活花的钱越多</text>
+
+              <rect x="996" y="20" width="456" height="498" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="996" y="20" width="456" height="46" rx="4" fill="#1F5668"/>
+              <text x="1020" y="49" fill="#FFFFFF" font-size="18" font-weight="700">现象三 · 上下文污染与「记忆腐烂」</text>
+              <rect x="1028" y="92" width="392" height="164" rx="3" fill="#E5EFF2" stroke="#B2CBD3"/>
+              <text x="1048" y="118" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">注意力衰减 × 脏记忆复现的恶性循环</text>
+              <rect x="1048" y="136" width="150" height="42" rx="3" fill="#FFFFFF" stroke="#B43C3C"/>
+              <text x="1123" y="161" text-anchor="middle" fill="#B43C3C" font-size="12.5" font-weight="700">一次失误写进记忆</text>
+              <line x1="1198" y1="157" x2="1246" y2="157" stroke="#B43C3C" stroke-width="2"/>
+              <polygon points="1246,152 1256,157 1246,162" fill="#B43C3C"/>
+              <rect x="1258" y="136" width="144" height="42" rx="3" fill="#FFFFFF" stroke="#1F5668"/>
+              <text x="1330" y="161" text-anchor="middle" fill="#1B2B33" font-size="12.5" font-weight="700">高相似度反复召回</text>
+              <line x1="1330" y1="178" x2="1330" y2="202" stroke="#1F5668" stroke-width="2"/>
+              <rect x="1048" y="202" width="354" height="38" rx="3" fill="#FBEAEA" stroke="#B43C3C"/>
+              <text x="1225" y="226" text-anchor="middle" fill="#B43C3C" font-size="13" font-weight="700">上下文被脏记忆污染 → 注意力稀释 → 再次犯同样的错</text>
+
+              <text x="1028" y="294" fill="#1B2B33" font-size="16" font-weight="700">根因拆解</text>
+              <text x="1028" y="326" fill="#475860" font-size="15">• 注意力机制天花板：信噪比越低，LLM 遵循指令越差</text>
+              <text x="1028" y="358" fill="#475860" font-size="15">• 无效记忆不淘汰：文件删改了，旧向量和脏结论仍霸屏</text>
+              <text x="1028" y="390" fill="#475860" font-size="15">• 记忆无物理核验：把“猜错的经验”当成“客观事实”复用</text>
+              <rect x="1028" y="434" width="392" height="58" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="1046" y="460" fill="#1F5668" font-size="13.5" font-weight="700">最隐蔽的杀手</text>
+              <text x="1046" y="481" fill="#1B2B33" font-size="13.5">Token 只是花钱，记忆腐烂会直接把你的 Agent 教傻</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>共鸣点：</strong>这三个问题并不是 AI 独有的怪病——你只要回头看看人类职场，会发现一模一样的规律。</div>
+            <div class="page-num">02 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 3 -->
+        <section class="slide" data-act="第一幕 · 痛点共情" data-dur="2 min" data-title="这像极了大厂新人、十年老兵与大团队管理者">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">02 · HUMAN ANALOGY</span>
+              <span class="act-pill">第一幕 · 痛点共情 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">这像极了大厂新人、十年老兵与大团队管理者</h2>
+            <p class="slide-lead">人类早在几百年前就用「比较优势」和「组织基建」解决过同样的熵增问题</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="24" y="28" width="440" height="360" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="24" y="28" width="440" height="8" fill="#1F5668"/>
+              <text x="52" y="76" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">STAGE 01 · LANDING 门槛</text>
+              <text x="52" y="112" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">刚入职大厂的新人</text>
+              <text x="52" y="152" fill="#475860" font-size="15.5">面对各职能部门沉淀的庞大 IT 系统、</text>
+              <text x="52" y="178" fill="#475860" font-size="15.5">内部规章、审批流与历史资产，</text>
+              <text x="52" y="204" fill="#475860" font-size="15.5">光是摸清环境就是一道厚重的坎。</text>
+              <line x1="52" y1="238" x2="436" y2="238" stroke="#D8D3C8"/>
+              <text x="52" y="272" fill="#C05A32" font-size="14" font-weight="700">映射到 Agent</text>
+              <text x="52" y="302" fill="#1B2B33" font-size="15">新会话冷启动 = 天天重新入职一次大厂，</text>
+              <text x="52" y="328" fill="#1B2B33" font-size="15">把大量精力耗死在“摸清本机有什么”。</text>
+
+              <line x1="464" y1="208" x2="508" y2="208" stroke="#1F5668" stroke-width="2.5"/>
+              <polygon points="506,202 518,208 506,214" fill="#1F5668"/>
+
+              <rect x="518" y="28" width="440" height="360" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="518" y="28" width="440" height="8" fill="#AE822E"/>
+              <text x="546" y="76" fill="#AE822E" font-size="13" font-weight="700" class="svg-mono">STAGE 02 · 资产熵增</text>
+              <text x="546" y="112" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">工作十年的跨岗老兵</text>
+              <text x="546" y="152" fill="#475860" font-size="15.5">呆过的岗位越来越多、做过的项目越来越杂，</text>
+              <text x="546" y="178" fill="#475860" font-size="15.5">电脑里的文档如果不定期整理归档，</text>
+              <text x="546" y="204" fill="#475860" font-size="15.5">真要找一份旧方案怎么翻都翻不出来。</text>
+              <line x1="546" y1="238" x2="930" y2="238" stroke="#D8D3C8"/>
+              <text x="546" y="272" fill="#C05A32" font-size="14" font-weight="700">映射到 Agent</text>
+              <text x="546" y="302" fill="#1B2B33" font-size="15">记忆、目录、临时产物越积越乱，</text>
+              <text x="546" y="328" fill="#1B2B33" font-size="15">没有写穿保鲜与代谢清理，必然陷入腐烂。</text>
+
+              <line x1="958" y1="208" x2="1002" y2="208" stroke="#1F5668" stroke-width="2.5"/>
+              <polygon points="1000,202 1012,208 1000,214" fill="#1F5668"/>
+
+              <rect x="1012" y="28" width="436" height="360" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="1012" y="28" width="436" height="8" fill="#2A7A63"/>
+              <text x="1040" y="76" fill="#2A7A63" font-size="13" font-weight="700" class="svg-mono">STAGE 03 · 比较优势分工</text>
+              <text x="1040" y="112" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">带大团队的管理者</text>
+              <text x="1040" y="152" fill="#475860" font-size="15.5">同时管十几个项目，事务繁杂理不顺，</text>
+              <text x="1040" y="178" fill="#475860" font-size="15.5">必须配秘书、建参谋部、靠园区物业——</text>
+              <text x="1040" y="204" fill="#475860" font-size="15.5">把琐事剥离，高管专注核心决策。</text>
+              <line x1="1040" y1="238" x2="1420" y2="238" stroke="#D8D3C8"/>
+              <text x="1040" y="272" fill="#2A7A63" font-size="14" font-weight="700">映射到 Agent</text>
+              <text x="1040" y="302" fill="#1B2B33" font-size="15">LLM 专注思考推理（大脑皮层），</text>
+              <text x="1040" y="328" fill="#1B2B33" font-size="15">琐碎感知、防撞、记忆与代谢交给「本体」。</text>
+
+              <rect x="24" y="422" width="1424" height="92" rx="4" fill="#1E4B5A"/>
+              <text x="58" y="460" fill="#F7F0DF" font-size="14" font-weight="700" letter-spacing="2" class="svg-mono">CRITICAL QUESTION · 灵魂发问</text>
+              <text x="58" y="494" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-serif">顺着痛点做「Agent 本体」很自然——但它会不会只是大模型还不够强时的「暂时补丁」？</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>要回答“是不是暂时方案”，</strong>不能盯着今天的痛点打补丁，必须切换视角——以终为始，先看终局。</div>
+            <div class="page-num">03 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 4 -->
+        <section class="slide" data-act="第二幕 · 终局与 GAP" data-dur="2.5 min" data-title="以终为始：智能体普及终局的四条不可逆铁律">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">03 · ENDGAME INSIGHT</span>
+              <span class="act-pill">第二幕 · 终局与 GAP · 2.5 min</span>
+            </div>
+            <h2 class="slide-title">以终为始：智能体普及终局的四条不可逆铁律</h2>
+            <p class="slide-lead">站在 3~5 年后的“数字员工全面普及”时代回望今天，哪些东西会消失，哪些东西必然永驻？</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="20" y="18" width="700" height="236" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <rect x="20" y="18" width="10" height="236" fill="#1F5668"/>
+              <text x="54" y="58" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">IRON LAW 01 · 大脑商品化，环境资产化</text>
+              <text x="54" y="96" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">模型会像水电一样随时切换，真正值钱的是宿主机资产</text>
+              <text x="54" y="138" fill="#475860" font-size="15.5">• 今天用 Claude，明天用 Gemini/Codex，夜间跑本地小模型——大脑是瞬态、可替换的。</text>
+              <text x="54" y="168" fill="#475860" font-size="15.5">• 不可替代的是：物理环境拓扑、团队 Know-How、历史因果链与踩坑经验。</text>
+              <rect x="54" y="194" width="632" height="38" rx="3" fill="#E5EFF2"/>
+              <text x="72" y="218" fill="#1F5668" font-size="14" font-weight="700">推论：记忆与状态绝不能绑死在某一家 LLM 厂商的聊天窗口里。</text>
+
+              <rect x="752" y="18" width="700" height="236" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <rect x="752" y="18" width="10" height="236" fill="#2A7A63"/>
+              <text x="786" y="58" fill="#2A7A63" font-size="13" font-weight="700" class="svg-mono">IRON LAW 02 · 脑体分离的物理定律</text>
+              <text x="786" y="96" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">哪怕上下文扩到 1000 万 Token，也不会拿大模型干反射的活</text>
+              <text x="786" y="138" fill="#475860" font-size="15.5">• 人类大脑皮层耗能极高，所以进化出小脑管反射、脊髓管痛觉、免疫系统管代谢。</text>
+              <text x="786" y="168" fill="#475860" font-size="15.5">• 用概率推理（秒级、贵）去做确定性查端口/加锁/防撞（微秒级、零成本），违背经济学。</text>
+              <rect x="786" y="194" width="632" height="38" rx="3" fill="#E5F2ED"/>
+              <text x="804" y="218" fill="#2A7A63" font-size="14" font-weight="700">推论：确定性物理反射与概率性认知思考，必然物理分层。</text>
+
+              <rect x="20" y="280" width="700" height="236" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <rect x="20" y="280" width="10" height="236" fill="#C05A32"/>
+              <text x="54" y="320" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">IRON LAW 03 · 唯一身份与因果问责</text>
+              <text x="54" y="358" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">没有唯一标识与不可篡改审计，数字员工绝不可能进生产</text>
+              <text x="54" y="400" fill="#475860" font-size="15.5">• 数字员工普及的前提是权责清晰：谁在何时、凭什么权限、改了哪台机器的什么？</text>
+              <text x="54" y="430" fill="#475860" font-size="15.5">• 每次动作必须携带唯一动作信封与规范事件日志，出事可回放、越权可阻断。</text>
+              <rect x="54" y="456" width="632" height="38" rx="3" fill="#F9EAE3"/>
+              <text x="72" y="480" fill="#C05A32" font-size="14" font-weight="700">推论：自治包络（L0~L3）与规范审计，是 Agent 进入企业与政务的入场券。</text>
+
+              <rect x="752" y="280" width="700" height="236" rx="4" fill="#FFFFFF" stroke="#AE822E" stroke-width="1.5"/>
+              <rect x="752" y="280" width="10" height="236" fill="#AE822E"/>
+              <text x="786" y="320" fill="#AE822E" font-size="13" font-weight="700" class="svg-mono">IRON LAW 04 · 下一代 OS 原生具身层</text>
+              <text x="786" y="358" fill="#1B2B33" font-size="24" font-weight="700" class="svg-serif">POSIX 是为传统进程造的，智能体时代需要新的 OS 抽象层</text>
+              <text x="786" y="400" fill="#475860" font-size="15.5">• 传统 OS 管 CPU/内存/文件描述符；Agent 需要管资产语义、依赖爆炸半径、跨脑连续性。</text>
+              <text x="786" y="430" fill="#475860" font-size="15.5">• 在主流 OS 长出原生具身层之前，宿主机常驻微内核就是那块必经的演进基石。</text>
+              <rect x="786" y="456" width="632" height="38" rx="3" fill="#F7F0DF"/>
+              <text x="804" y="480" fill="#8C651E" font-size="14" font-weight="700">推论：未来的 OS 必有「本体层」，今天建好协议与微内核就是在定义标准。</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>有了终局坐标系，</strong>我们现在反过来量一量：今天的 Agent 现状，距离终局到底差了哪几道鸿沟？</div>
+            <div class="page-num">04 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 5 -->
+        <section class="slide" data-act="第二幕 · 终局与 GAP" data-dur="2 min" data-title="反向推演：现状距离终局的五道结构性 GAP">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow warn">04 · THE FIVE GAPS</span>
+              <span class="act-pill">第二幕 · 终局与 GAP · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">反向推演：今天距离终局的五道结构性 GAP</h2>
+            <p class="slide-lead">把终局需求一条条投影回现实，缺口清晰到一眼见底——没有一个是靠“换个更贵模型”能解决的</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="20" y="12" width="380" height="40" rx="3" fill="#C05A32"/>
+              <text x="210" y="37" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700">今日现实 · 孤魂 Agent</text>
+              <rect x="436" y="12" width="560" height="40" rx="3" fill="#1E4B5A"/>
+              <text x="716" y="37" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700">五道结构性 GAP（本体必须填平的鸿沟）</text>
+              <rect x="1032" y="12" width="420" height="40" rx="3" fill="#2A7A63"/>
+              <text x="1242" y="37" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700">终局目标 · 数字员工具身底座</text>
+
+              <rect x="20" y="68" width="380" height="76" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="38" y="98" fill="#1B2B33" font-size="15" font-weight="700">盲人摸象，反复重造</text>
+              <text x="38" y="124" fill="#475860" font-size="13">不知道已有工具/端口/服务/依赖链</text>
+              <rect x="436" y="68" width="560" height="76" rx="3" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="456" y="98" fill="#1F5668" font-size="15.5" font-weight="700">GAP 1 · 物理感官断层（无本体感觉）</text>
+              <text x="456" y="124" fill="#475860" font-size="13.5">缺少零幻觉、亚毫秒宿主机事实图谱与爆炸半径推演</text>
+              <rect x="1032" y="68" width="420" height="76" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="1052" y="98" fill="#2A7A63" font-size="15" font-weight="700">毫秒级本体感觉与宏微图谱</text>
+              <text x="1052" y="124" fill="#475860" font-size="13">开工 15ms 看清家底，改前预知波及范围</text>
+
+              <rect x="20" y="160" width="380" height="76" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="38" y="190" fill="#1B2B33" font-size="15" font-weight="700">非撞即税，只堆不清</text>
+              <text x="38" y="216" fill="#475860" font-size="13">盲冲撞端口，或每步事前查表交整轮对话税</text>
+              <rect x="436" y="160" width="560" height="76" rx="3" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="456" y="190" fill="#1F5668" font-size="15.5" font-weight="700">GAP 2 · 小脑反射与稳态代谢缺失</text>
+              <text x="456" y="216" fill="#475860" font-size="13.5">缺少乐观/悲观分级并发控制、Token 守卫与自动 GC</text>
+              <rect x="1032" y="160" width="420" height="76" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="1052" y="190" fill="#2A7A63" font-size="15" font-weight="700">AOPCC 反射弧 + 五维稳态代谢</text>
+              <text x="1052" y="216" fill="#475860" font-size="13">高置信直通、碰壁 &lt;2ms 自愈、红线阻断</text>
+
+              <rect x="20" y="252" width="380" height="76" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="38" y="282" fill="#1B2B33" font-size="15" font-weight="700">换脑失忆，脏记忆复发</text>
+              <text x="38" y="308" fill="#475860" font-size="13">切客户端工作态清零；删改文件旧向量僵尸驻留</text>
+              <rect x="436" y="252" width="560" height="76" rx="3" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="456" y="282" fill="#1F5668" font-size="15.5" font-weight="700">GAP 3 · 事务级海马体与跨脑连续性断片</text>
+              <text x="456" y="308" fill="#475860" font-size="13.5">缺少写穿失效、双时态 MVCC、睡眠整理与接力胶囊</text>
+              <rect x="1032" y="252" width="420" height="76" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="1052" y="282" fill="#2A7A63" font-size="15" font-weight="700">零僵尸召回 + ≤300 tok 跨脑接力</text>
+              <text x="1052" y="308" fill="#475860" font-size="13">换壳不换魂，多脑并发写 0 丢写</text>
+
+              <rect x="20" y="344" width="380" height="76" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="38" y="374" fill="#1B2B33" font-size="15" font-weight="700">拍脑袋自嗨，真假难辨</text>
+              <text x="38" y="400" fill="#475860" font-size="13">不知道插件到底省了还是帮倒忙、自身烧多少</text>
+              <rect x="436" y="344" width="560" height="76" rx="3" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="456" y="374" fill="#1F5668" font-size="15.5" font-weight="700">GAP 4 · 价值黑盒（缺乏因果与净值自证）</text>
+              <text x="456" y="400" fill="#475860" font-size="13.5">缺少帕累托质量门禁、自身成本核算与随机对照校准</text>
+              <rect x="1032" y="344" width="420" height="76" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="1052" y="374" fill="#2A7A63" font-size="15" font-weight="700">帕累托双门禁 + 鹰眼因果净值账</text>
+              <text x="1052" y="400" fill="#475860" font-size="13">质量不降反升、收益减成本公开可复算</text>
+
+              <rect x="20" y="436" width="380" height="76" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="38" y="466" fill="#1B2B33" font-size="15" font-weight="700">大泥球耦合，不可追责</text>
+              <text x="38" y="492" fill="#475860" font-size="13">个人与政企割裂；缺唯一身份与统一动作真相</text>
+              <rect x="436" y="436" width="560" height="76" rx="3" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="456" y="466" fill="#1F5668" font-size="15.5" font-weight="700">GAP 5 · 身份信任与开放生态碎片化</text>
+              <text x="456" y="492" fill="#475860" font-size="13.5">缺少纯机制微内核、唯一动作信封与规范事件真相源</text>
+              <rect x="1032" y="436" width="420" height="76" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="1052" y="466" fill="#2A7A63" font-size="15" font-weight="700">类 PG 微内核生态 + 唯一动作信封</text>
+              <text x="1052" y="492" fill="#475860" font-size="13">同一颗核，长出个人版与政务云探针</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>关键洞察：</strong>五道 GAP 指向同一个设计哲学——解决大模型的问题，恰恰不能靠再叠一层大模型。</div>
+            <div class="page-num">05 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 6 -->
+        <section class="slide" data-act="第二幕 · 终局与 GAP" data-dur="2 min" data-title="破局思路：把数据库与 OS 四十年工程智慧搬给 Agent">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">05 · SOLUTION STRATEGY</span>
+              <span class="act-pill">第二幕 · 终局与 GAP · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">破局思路：把数据库与 OS 四十年工程智慧搬给 Agent</h2>
+            <p class="slide-lead">为什么是数据库老兵来做 Agent 本体？因为并发、新鲜度、可观测与插件微内核，数据库早就打过通关</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="24" y="16" width="1424" height="72" rx="4" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="736" y="48" text-anchor="middle" fill="#1F5668" font-size="19" font-weight="700" class="svg-serif">反直觉第一性原理：对抗上下文爆炸与记忆腐烂，绝不再造一个“更重的大脑”，而是造一具“亚毫秒、确定性、零推理税的身体”</text>
+              <text x="736" y="74" text-anchor="middle" fill="#475860" font-size="14">所有确定性物理事实、并发锁、索引召回、新鲜度对账与因果审计，全部下沉到 Rust + 嵌入式存储</text>
+
+              <rect x="24" y="114" width="338" height="398" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="24" y="114" width="338" height="44" rx="4" fill="#1E4B5A"/>
+              <text x="193" y="142" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="700">一 · 数据库并发控制</text>
+              <text x="48" y="192" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">DB 借鉴：OCC / PCC / WFG</text>
+              <text x="48" y="228" fill="#1B2B33" font-size="15.5" font-weight="700">→ AOPCC 乐观-悲观自适应</text>
+              <text x="48" y="262" fill="#475860" font-size="14">高置信只读消费乐观租约直通，</text>
+              <text x="48" y="286" fill="#475860" font-size="14">消灭整轮 LLM 对话税；高危写与</text>
+              <text x="48" y="310" fill="#475860" font-size="14">端口绑定守悲观锁 + WFG 死锁环</text>
+              <text x="48" y="334" fill="#475860" font-size="14">路检测；碰壁 &lt;2ms 反查自愈。</text>
+              <rect x="48" y="424" width="290" height="62" rx="3" fill="#E5EFF2"/>
+              <text x="64" y="450" fill="#1F5668" font-size="13" font-weight="700">填平 GAP 2</text>
+              <text x="64" y="472" fill="#1B2B33" font-size="13">既不盲冲撞墙，也不步步交税</text>
+
+              <rect x="386" y="114" width="338" height="398" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="386" y="114" width="338" height="44" rx="4" fill="#2E6373"/>
+              <text x="555" y="142" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="700">二 · 数据库事务与多路索引</text>
+              <text x="410" y="192" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">DB 借鉴：MVCC / WAL / IndexAM</text>
+              <text x="410" y="228" fill="#1B2B33" font-size="15.5" font-weight="700">→ 写穿海马体 + 超集 RRF</text>
+              <text x="410" y="262" fill="#475860" font-size="14">文件改删即写穿失效，零僵尸召回；</text>
+              <text x="410" y="286" fill="#475860" font-size="14">PG 双时态 MVCC 保障多脑 0 丢写；</text>
+              <text x="410" y="310" fill="#475860" font-size="14">DB 模糊 + BM25 + 图谱 + 向量融合，</text>
+              <text x="410" y="334" fill="#475860" font-size="14">弱小模型照样做到准确无缺失。</text>
+              <rect x="410" y="424" width="290" height="62" rx="3" fill="#E5F2ED"/>
+              <text x="426" y="450" fill="#2A7A63" font-size="13" font-weight="700">填平 GAP 1 &amp; GAP 3</text>
+              <text x="426" y="472" fill="#1B2B33" font-size="13">根治记忆腐烂与换脑失忆</text>
+
+              <rect x="748" y="114" width="338" height="398" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="748" y="114" width="338" height="44" rx="4" fill="#47808D"/>
+              <text x="917" y="142" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="700">三 · 数据库性能诊断与因果</text>
+              <text x="772" y="192" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">DB 借鉴：v$session / AWR / ADDM</text>
+              <text x="772" y="228" fill="#1B2B33" font-size="15.5" font-weight="700">→ 鹰眼观测 + 随机化因果账</text>
+              <text x="772" y="262" fill="#475860" font-size="14">18 等待事件 + 活跃会话实时串流 +</text>
+              <text x="772" y="286" fill="#475860" font-size="14">动作指纹浪费归因 + 处方回灌；</text>
+              <text x="772" y="310" fill="#475860" font-size="14">叠加 DiD / 随机化对照组与净值账，</text>
+              <text x="772" y="334" fill="#475860" font-size="14">公开算清“本体到底省了还是亏了”。</text>
+              <rect x="772" y="424" width="290" height="62" rx="3" fill="#F7F0DF"/>
+              <text x="788" y="450" fill="#8C651E" font-size="13" font-weight="700">填平 GAP 4</text>
+              <text x="788" y="472" fill="#1B2B33" font-size="13">拒绝玄学吹牛，用因果证据自证</text>
+
+              <rect x="1110" y="114" width="338" height="398" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="1110" y="114" width="338" height="44" rx="4" fill="#2A7A63"/>
+              <text x="1279" y="142" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="700">四 · PostgreSQL 插件微内核</text>
+              <text x="1134" y="192" fill="#2A7A63" font-size="14" font-weight="700" class="svg-mono">DB 借鉴：src/backend + contrib/</text>
+              <text x="1134" y="228" fill="#1B2B33" font-size="15.5" font-weight="700">→ 机制与策略物理彻底隔离</text>
+              <text x="1134" y="262" fill="#475860" font-size="14">纯机制 kernel/（8 目录表 + 7 Hook</text>
+              <text x="1134" y="286" fill="#475860" font-size="14">+ 6 Routine）+ 12 个独立 contrib/；</text>
+              <text x="1134" y="310" fill="#475860" font-size="14">统一 ActionEnvelope 与规范审计日志，</text>
+              <text x="1134" y="334" fill="#475860" font-size="14">支撑个人版与政务云零 C++ 探针。</text>
+              <rect x="1134" y="424" width="290" height="62" rx="3" fill="#F9EAE3"/>
+              <text x="1150" y="450" fill="#C05A32" font-size="13" font-weight="700">填平 GAP 5</text>
+              <text x="1150" y="472" fill="#1B2B33" font-size="13">40 年不腐化的生态级架构防腐</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>现在回头回答开篇那个最犀利的问题：</strong>Agent 本体到底是不是一个“暂时方案”？</div>
+            <div class="page-num">06 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 7 -->
+        <section class="slide" data-act="第二幕 · 终局与 GAP" data-dur="1.5 min" data-title="正面回答：Agent 本体是“暂时方案”吗？">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">06 · TEMPORARY OR PERMANENT?</span>
+              <span class="act-pill">第二幕 · 终局与 GAP · 1.5 min</span>
+            </div>
+            <h2 class="slide-title">正面回答：Agent 本体是“暂时方案”吗？</h2>
+            <p class="slide-lead">外挂形态是阶段性的，但「脑体分离的具身抽象层」是智能体时代的永久基础设施</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 530" width="100%" height="100%">
+              <line x1="80" y1="90" x2="1392" y2="90" stroke="#1F5668" stroke-width="3"/>
+              <circle cx="240" cy="90" r="14" fill="#C05A32"/>
+              <text x="240" y="56" text-anchor="middle" fill="#C05A32" font-size="14" font-weight="700" class="svg-mono">PHASE I · 1~2 年（今天）</text>
+              <rect x="44" y="130" width="392" height="270" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <text x="70" y="168" fill="#1B2B33" font-size="21" font-weight="700" class="svg-serif">单二进制伴生止血底座</text>
+              <text x="70" y="206" fill="#475860" font-size="15">• 挂载在 Claude / Cursor / Antigravity 旁</text>
+              <text x="70" y="236" fill="#475860" font-size="15">• 立即省 Token、拦截撞端口与乱放</text>
+              <text x="70" y="266" fill="#475860" font-size="15">• 解决写穿保鲜与换脑不失忆</text>
+              <rect x="70" y="316" width="340" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="86" y="342" fill="#C05A32" font-size="13.5" font-weight="700">会消亡的部分</text>
+              <text x="86" y="364" fill="#1B2B33" font-size="13.5">针对特定 IDE 的胶水桥接脚本与临时补丁</text>
+
+              <circle cx="736" cy="90" r="14" fill="#1F5668"/>
+              <text x="736" y="56" text-anchor="middle" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">PHASE II · 3~5 年（中期）</text>
+              <rect x="540" y="130" width="392" height="270" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="566" y="168" fill="#1B2B33" font-size="21" font-weight="700" class="svg-serif">微内核 + 行业发行版生态</text>
+              <text x="566" y="206" fill="#475860" font-size="15">• 像 PostgreSQL 一样：纯内核 + contrib</text>
+              <text x="566" y="236" fill="#475860" font-size="15">• 个人开发版 / 政务云 AIOps / DBA 哨兵</text>
+              <text x="566" y="266" fill="#475860" font-size="15">• 唯一身份 + 规范事件日志接入企业治理</text>
+              <rect x="566" y="316" width="340" height="60" rx="3" fill="#E5EFF2"/>
+              <text x="582" y="342" fill="#1F5668" font-size="13.5" font-weight="700">沉淀下来的资产</text>
+              <text x="582" y="364" fill="#1B2B33" font-size="13.5">开放 SPI、因果评测标准、多体联邦协议</text>
+
+              <circle cx="1232" cy="90" r="14" fill="#2A7A63"/>
+              <text x="1232" y="56" text-anchor="middle" fill="#2A7A63" font-size="14" font-weight="700" class="svg-mono">PHASE III · 终局（5 年+）</text>
+              <rect x="1036" y="130" width="392" height="270" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="2"/>
+              <text x="1062" y="168" fill="#1B2B33" font-size="21" font-weight="700" class="svg-serif">下沉为 Agent-Native OS 原语</text>
+              <text x="1062" y="206" fill="#475860" font-size="15">• BodyManifest / AutonomyEnvelope L0~L3</text>
+              <text x="1062" y="236" fill="#475860" font-size="15">• ContinuityCapsule 跨脑上下文切换</text>
+              <text x="1062" y="266" fill="#475860" font-size="15">• ActionEnvelope 成为系统级审计真相源</text>
+              <rect x="1062" y="316" width="340" height="60" rx="3" fill="#E5F2ED"/>
+              <text x="1078" y="342" fill="#2A7A63" font-size="13.5" font-weight="700">终局判断</text>
+              <text x="1078" y="364" fill="#1B2B33" font-size="13.5">就像容器先有 Docker 再进 OCI 与内核</text>
+
+              <rect x="44" y="428" width="1384" height="78" rx="4" fill="#1E4B5A"/>
+              <text x="736" y="463" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="700" class="svg-serif">结论：具体实现形态会迭代，但「本体层」不是临时拐杖——它是从“能聊天的玩具”通往“能上生产的数字员工”的必经之路。</text>
+              <text x="736" y="489" text-anchor="middle" fill="#CFE0DC" font-size="14">接下来，我们拆开 agent-body 的真实代码与实测数据，看它如何一步步面向终局设计。</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>进入第三幕：</strong>理念听着都很美，但架构师只认代码和数字——下面我们直接解剖 agent-body v1.1.0。</div>
+            <div class="page-num">07 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 8 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="2 min" data-title="全景解剖：agent-body 六大生理器官与工程基线">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">07 · ARCHITECTURE OVERVIEW</span>
+              <span class="act-pill">第三幕 · 面向终局的架构解剖 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">全景解剖：agent-body 六大生理器官与工程基线</h2>
+            <p class="slide-lead">不是一堆零散脚本，而是围绕「脑体分离」严密耦合的单二进制系统（v1.1.0 · Phase 100.1）</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 545" width="100%" height="100%">
+              <rect x="24" y="10" width="1424" height="66" rx="4" fill="#E5EFF2" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="48" y="38" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">UPSTREAM BRAINS（任意瞬态大脑 · 大脑无关性）</text>
+              <text x="48" y="61" fill="#1B2B33" font-size="15">Antigravity · Claude Code · Cursor · Codex · Hermes · Cron Worker · 本地小模型</text>
+              <text x="1424" y="48" text-anchor="end" fill="#C05A32" font-size="14" font-weight="700" class="svg-mono">43 MCP (core/dev/full) · 31 CLI · Hooks · Web :8765 (1:1:1 Parity)</text>
+
+              <rect x="24" y="96" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <rect x="24" y="96" width="458" height="34" rx="4" fill="#1E4B5A"/>
+              <text x="44" y="118" fill="#FFFFFF" font-size="15" font-weight="700">1. 感官与知识网络 · sensory</text>
+              <text x="44" y="156" fill="#1B2B33" font-size="14.5">• 黑白名单分级扫盘 + 纯 Rust 多模态 L1A 解析</text>
+              <text x="44" y="182" fill="#1B2B33" font-size="14.5">• L1/L2/L3 有向加权图谱 + CodeGraph 符号桥接</text>
+              <text x="44" y="208" fill="#1B2B33" font-size="14.5">• 超集检索 Omni-RRF（模糊/BM25/图/层级/向量）</text>
+              <text x="44" y="236" fill="#1F5668" font-size="12.5" class="svg-mono">实测：3 跳图 ~120 μs · FTS5 ~250 μs</text>
+
+              <rect x="507" y="96" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <rect x="507" y="96" width="458" height="34" rx="4" fill="#2E6373"/>
+              <text x="527" y="118" fill="#FFFFFF" font-size="15" font-weight="700">2. 小脑与条件反射 · cerebellum</text>
+              <text x="527" y="156" fill="#1B2B33" font-size="14.5">• AOPCC 乐观直通租约 + 悲观防撞红线</text>
+              <text x="527" y="182" fill="#1B2B33" font-size="14.5">• PostToolUse 碰壁 &lt;2ms 反查宿主机注入处方</text>
+              <text x="527" y="208" fill="#1B2B33" font-size="14.5">• 原生 Token 守卫 + ReadLedger + 流式输出蒸馏</text>
+              <text x="527" y="236" fill="#1F5668" font-size="12.5" class="svg-mono">实测：W15 省 8 轮对话税 · 放置推导 ~30 μs</text>
+
+              <rect x="990" y="96" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <rect x="990" y="96" width="458" height="34" rx="4" fill="#47808D"/>
+              <text x="1010" y="118" fill="#FFFFFF" font-size="15" font-weight="700">3. 海马体与跨脑连续性 · hippocampus</text>
+              <text x="1010" y="156" fill="#1B2B33" font-size="14.5">• 改删写穿失效，FTS 强制 active 零僵尸召回</text>
+              <text x="1010" y="182" fill="#1B2B33" font-size="14.5">• PG 双时态 MVCC + 睡眠压缩 + 旁路快权重血缘</text>
+              <text x="1010" y="208" fill="#1B2B33" font-size="14.5">• ContinuityCapsule ≤300 tok 换脑无损接力</text>
+              <text x="1010" y="236" fill="#1F5668" font-size="12.5" class="svg-mono">实测：PG 百万事件 P99=4.42ms · 回滚 24ms</text>
+
+              <rect x="24" y="268" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <rect x="24" y="268" width="458" height="34" rx="4" fill="#2A7A63"/>
+              <text x="44" y="290" fill="#FFFFFF" font-size="15" font-weight="700">4. 规约脊柱与权限包络 · spine</text>
+              <text x="44" y="328" fill="#1B2B33" font-size="14.5">• 8 大规范放置自演化，终结工作区散落污染</text>
+              <text x="44" y="354" fill="#1B2B33" font-size="14.5">• L0 只读 / L1 稳态 / L2 受控 / L3 绝对痛觉禁区</text>
+              <text x="44" y="380" fill="#1B2B33" font-size="14.5">• SecretRedactor 全链路脱敏 + 抗提示词投毒</text>
+              <text x="44" y="408" fill="#2A7A63" font-size="12.5" class="svg-mono">实测：明文凭据残留 0% · L3 fail-closed 拦截</text>
+
+              <rect x="507" y="268" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <rect x="507" y="268" width="458" height="34" rx="4" fill="#3B8C74"/>
+              <text x="527" y="290" fill="#FFFFFF" font-size="15" font-weight="700">5. 免疫稳态与鹰眼因果 · metabolism</text>
+              <text x="527" y="328" fill="#1B2B33" font-size="14.5">• IN/OUT 双域审计 + ActionEnvelope 规范日志</text>
+              <text x="527" y="354" fill="#1B2B33" font-size="14.5">• 五维稳态评分 + 18 等待事件 + 内生 AWR/ADDM</text>
+              <text x="527" y="380" fill="#1B2B33" font-size="14.5">• 鹰眼效能画像 → 处方回灌 → DiD/随机化校准</text>
+              <text x="527" y="408" fill="#2A7A63" font-size="12.5" class="svg-mono">实测：五维稳态 99.9/100 · 等待事件埋点 &lt;100ns</text>
+
+              <rect x="990" y="268" width="458" height="156" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <rect x="990" y="268" width="458" height="34" rx="4" fill="#4E9D85"/>
+              <text x="1010" y="290" fill="#FFFFFF" font-size="15" font-weight="700">6. 社会协同与联邦网格 · social</text>
+              <text x="1010" y="328" fill="#1B2B33" font-size="14.5">• 多 Agent 目录祖先/后代互斥锁 + WFG 死锁消解</text>
+              <text x="1010" y="354" fill="#1B2B33" font-size="14.5">• MeshEnvelope v1.0 HMAC 防重放 + BodyManifest 互认</text>
+              <text x="1010" y="380" fill="#1B2B33" font-size="14.5">• ≤10MB SHA-256 沙盒收件箱（不直写业务路径）</text>
+              <text x="1010" y="408" fill="#2A7A63" font-size="12.5" class="svg-mono">实测：重放 409 / 篡改 401 / 越权 403 全拦截</text>
+
+              <rect x="24" y="444" width="1424" height="82" rx="4" fill="#F1EFE9" stroke="#BEB7A8"/>
+              <text x="48" y="476" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">ENGINEERING BASELINE (EXECUTION-VERIFIED)</text>
+              <text x="48" y="508" fill="#1B2B33" font-size="16" font-weight="700">711 项全工作区测试全绿</text>
+              <text x="278" y="508" fill="#7C8A90" font-size="16">|</text>
+              <text x="298" y="508" fill="#1B2B33" font-size="16" font-weight="700">0 unwrap/expect</text>
+              <text x="478" y="508" fill="#7C8A90" font-size="16">|</text>
+              <text x="498" y="508" fill="#1B2B33" font-size="16" font-weight="700">0 文件 &gt;1000 行</text>
+              <text x="678" y="508" fill="#7C8A90" font-size="16">|</text>
+              <text x="698" y="508" fill="#1B2B33" font-size="16" font-weight="700">3 kernel + 12 contrib</text>
+              <text x="928" y="508" fill="#7C8A90" font-size="16">|</text>
+              <text x="948" y="508" fill="#2A7A63" font-size="16" font-weight="700">4 款发行版（探针仅 6.7MB · 0 C++）</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>光看架构图还不够直观：</strong>下一页我们直接跑一个交互推演，看看「小脑 AOPCC」到底怎么同时消灭撞墙和对话税。</div>
+            <div class="page-num">08 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 9: INTERACTIVE DEMO #1 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="3 min" data-title="交互演示：小脑 AOPCC 并发控制与原生 Token 守卫">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">08 · INTERACTIVE DEMO #1 · CEREBELLUM</span>
+              <span class="act-pill">第三幕 · 交互演示 · 3.0 min</span>
+            </div>
+            <h2 class="slide-title">小脑反射：AOPCC 乐观-悲观自适应并发与 Token 守卫</h2>
+            <p class="slide-lead">每步事前查表是“悲观锁”，本地 1ms 却触发一整轮 LLM 对话税——高置信直通、碰壁 &lt;2ms 自愈、红线阻断</p>
+          </div>
+          <div class="slide-body">
+            <div class="demo-shell">
+              <div class="demo-toolbar">
+                <span class="demo-label">选择真实任务场景：</span>
+                <button class="btn active" data-aopcc="pg5432">① 直连本机 PG :5432</button>
+                <button class="btn" data-aopcc="port8080">② 启动服务 bind :8080</button>
+                <button class="btn" data-aopcc="systemd">③ 改 Systemd 依赖脚本</button>
+                <button class="btn" data-aopcc="biglog">④ 读 500KB 大日志 / 重复读</button>
+                <div style="margin-left:auto; display:flex; gap:8px;">
+                  <button class="btn primary" id="aopcc-play">▶ 运行推演</button>
+                  <button class="btn" id="aopcc-reset">↺ 重置</button>
+                </div>
+              </div>
+
+              <div class="demo-stage">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid var(--border);">
+                  <div style="font-size:15px; font-weight:700; color:var(--teal);" id="aopcc-scene-desc"></div>
+                  <div style="font-family:var(--mono); font-size:13px; color:var(--orange); font-weight:700;" id="aopcc-policy-badge"></div>
+                </div>
+
+                <div class="lanes">
+                  <div class="lane bad">
+                    <div>
+                      <div class="lane-title">裸奔 Agent（无本体）</div>
+                      <div class="lane-sub">盲目探查或直接撞墙</div>
+                    </div>
+                    <div class="track-wrap">
+                      <div class="track-bar-bg"><div class="track-bar-fill" id="bare-bar" style="background:#B43C3C;"></div></div>
+                      <div class="track-log" id="bare-log"></div>
+                    </div>
+                    <div class="lane-metrics">
+                      <div class="m-box"><div class="m-val" id="bare-tok">—</div><div class="m-lbl">Token 消耗</div></div>
+                      <div class="m-box"><div class="m-val" id="bare-rnd">—</div><div class="m-lbl">LLM 轮次</div></div>
+                      <div class="m-box"><div class="m-val" id="bare-risk">—</div><div class="m-lbl">风险/状态</div></div>
+                    </div>
+                  </div>
+
+                  <div class="lane mid">
+                    <div>
+                      <div class="lane-title">全悲观事前查表（PCC）</div>
+                      <div class="lane-sub">事事必先调工具问一遍</div>
+                    </div>
+                    <div class="track-wrap">
+                      <div class="track-bar-bg"><div class="track-bar-fill" id="pcc-bar" style="background:#AE822E;"></div></div>
+                      <div class="track-log" id="pcc-log"></div>
+                    </div>
+                    <div class="lane-metrics">
+                      <div class="m-box"><div class="m-val" id="pcc-tok">—</div><div class="m-lbl">Token 消耗</div></div>
+                      <div class="m-box"><div class="m-val" id="pcc-rnd">—</div><div class="m-lbl">LLM 轮次</div></div>
+                      <div class="m-box"><div class="m-val" id="pcc-risk">—</div><div class="m-lbl">风险/状态</div></div>
+                    </div>
+                  </div>
+
+                  <div class="lane winner">
+                    <div>
+                      <div class="lane-title">Agent 本体 · AOPCC</div>
+                      <div class="lane-sub">乐观直通 + 碰壁自愈 + 红线阻断</div>
+                    </div>
+                    <div class="track-wrap">
+                      <div class="track-bar-bg"><div class="track-bar-fill" id="body-bar" style="background:#2A7A63;"></div></div>
+                      <div class="track-log" id="body-log"></div>
+                    </div>
+                    <div class="lane-metrics">
+                      <div class="m-box"><div class="m-val" id="body-tok" style="color:#2A7A63;">—</div><div class="m-lbl">Token 消耗</div></div>
+                      <div class="m-box"><div class="m-val" id="body-rnd" style="color:#2A7A63;">—</div><div class="m-lbl">LLM 轮次</div></div>
+                      <div class="m-box"><div class="m-val" id="body-risk" style="color:#2A7A63;">—</div><div class="m-lbl">风险/状态</div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="margin-top:10px; padding:9px 14px; background:var(--teal-soft); border-radius:3px; font-size:13.5px; color:var(--ink-primary); display:flex; justify-content:space-between;">
+                  <span id="aopcc-takeaway"></span>
+                  <span style="font-family:var(--mono); color:var(--teal); font-weight:700;">W15 实证：-83.9% Token · 省 8 轮对话</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>小脑解决了“动作快且不撞墙”，</strong>接下来看「感官与知识网络」：本地小模型 Embedding 很弱时，怎么做到准确无缺失？</div>
+            <div class="page-num">09 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 10 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="2 min" data-title="感官图谱与超集检索：弱小模型也能高召回">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">09 · SENSORY GRAPH &amp; OMNI-RRF</span>
+              <span class="act-pill">第三幕 · 面向终局的架构解剖 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">感官图谱与超集检索：为什么本地小模型也能做到无缺失、无多余？</h2>
+            <p class="slide-lead">单靠小模型 Embedding 必然失真——用三层证据图谱 + 7 路 Omni-RRF，做成传统 grep/rg 的严格超集</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="20" y="16" width="640" height="506" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="20" y="16" width="640" height="40" rx="4" fill="#1E4B5A"/>
+              <text x="44" y="42" fill="#FFFFFF" font-size="16" font-weight="700">多维证据分层图谱（严禁语义相似伪装物理硬依赖）</text>
+
+              <rect x="46" y="76" width="588" height="108" rx="4" fill="#E5EFF2" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="66" y="104" fill="#1F5668" font-size="15" font-weight="700">L1_EXPLICIT · 物理硬依赖（权重 0.85 ~ 1.00）</text>
+              <text x="66" y="130" fill="#1B2B33" font-size="14">Systemd Unit → 脚本 → 监听端口 / Cron 定时任务 / 真实代码引用</text>
+              <text x="66" y="156" fill="#475860" font-size="13" class="svg-mono">零幻觉物理取证 · 爆炸半径按 S = ∏(w_e × 0.8^(hop-1)) 衰减推演</text>
+
+              <rect x="46" y="200" width="588" height="108" rx="4" fill="#E5F2ED" stroke="#2A7A63" stroke-width="1.5"/>
+              <text x="66" y="228" fill="#2A7A63" font-size="15" font-weight="700">L2_STRUCTURAL · 结构上卷与宏微联邦（权重 0.55 ~ 0.84）</text>
+              <text x="66" y="254" fill="#1B2B33" font-size="14">文件引用 links 自动上卷至项目级 · 服务桥接 · 桥接 CodeGraph 函数符号</text>
+              <text x="66" y="280" fill="#475860" font-size="13" class="svg-mono">实测：214/215 孤立项目节点 → 连通率跃升至 100% (DQ6)</text>
+
+              <rect x="46" y="324" width="588" height="108" rx="4" fill="#F7F0DF" stroke="#AE822E" stroke-width="1.5"/>
+              <text x="66" y="352" fill="#8C651E" font-size="15" font-weight="700">L3_SEMANTIC · 稀疏语义与行业 Know-How（权重 0.35 ~ 0.65）</text>
+              <text x="66" y="378" fill="#1B2B33" font-size="14">Heading 章节切片 + 别名归一 + PMI 共现 + 原文锚定原子 Know-How</text>
+              <text x="66" y="404" fill="#475860" font-size="13" class="svg-mono">强制 Top-K ≤ 3 稀疏剪枝，彻底杜绝“毛线球”噪音爆炸</text>
+
+              <rect x="46" y="448" width="588" height="54" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="340" y="481" text-anchor="middle" fill="#C05A32" font-size="14.5" font-weight="700">核心红线：语义再像，也只能标 L3，绝不冒充 L1 物理依赖</text>
+
+              <rect x="692" y="16" width="760" height="506" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="692" y="16" width="760" height="40" rx="4" fill="#2A7A63"/>
+              <text x="716" y="42" fill="#FFFFFF" font-size="16" font-weight="700">超集检索 Omni-RRF（比裸用 grep/rg 严格更准、更全、更干净）</text>
+
+              <rect x="718" y="80" width="240" height="44" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="838" y="107" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">① DB 模糊索引 (Trigram/LIKE)</text>
+              <rect x="718" y="136" width="240" height="44" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="838" y="163" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">② BM25 6列全文 + 驼峰拆词</text>
+              <rect x="718" y="192" width="240" height="44" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="838" y="219" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">③ 精确标识符 exact_id 通道</text>
+              <rect x="718" y="248" width="240" height="44" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="838" y="275" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">④ 属性图 1~2 跳关联扩散</text>
+              <rect x="718" y="304" width="240" height="44" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="838" y="331" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">⑤ 章节层级 + 文档互链 links</text>
+              <rect x="718" y="360" width="240" height="44" rx="3" fill="#F7F0DF" stroke="#AE822E"/>
+              <text x="838" y="387" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">⑥ 本地向量（离线自动重归一）</text>
+              <rect x="718" y="416" width="240" height="44" rx="3" fill="#F9EAE3" stroke="#C05A32"/>
+              <text x="838" y="443" text-anchor="middle" fill="#1B2B33" font-size="13.5" font-weight="700">⑦ 事实标量过滤 &amp; 时效调制</text>
+
+              <line x1="958" y1="102" x2="1008" y2="102" stroke="#1F5668" stroke-width="1.5"/>
+              <line x1="958" y1="158" x2="1008" y2="158" stroke="#1F5668" stroke-width="1.5"/>
+              <line x1="958" y1="214" x2="1008" y2="214" stroke="#1F5668" stroke-width="1.5"/>
+              <line x1="958" y1="270" x2="1008" y2="270" stroke="#2A7A63" stroke-width="1.5"/>
+              <line x1="958" y1="326" x2="1008" y2="326" stroke="#2A7A63" stroke-width="1.5"/>
+              <line x1="958" y1="382" x2="1008" y2="382" stroke="#AE822E" stroke-width="1.5"/>
+              <line x1="958" y1="438" x2="1008" y2="438" stroke="#C05A32" stroke-width="1.5"/>
+              <line x1="1008" y1="102" x2="1008" y2="438" stroke="#1F5668" stroke-width="2"/>
+              <line x1="1008" y1="270" x2="1052" y2="270" stroke="#1F5668" stroke-width="2.5"/>
+              <polygon points="1050,264 1062,270 1050,276" fill="#1F5668"/>
+
+              <rect x="1064" y="110" width="360" height="320" rx="4" fill="#F7F6F2" stroke="#1F5668" stroke-width="2"/>
+              <text x="1244" y="146" text-anchor="middle" fill="#1F5668" font-size="18" font-weight="700" class="svg-serif">RrfMergeExecutor</text>
+              <text x="1244" y="172" text-anchor="middle" fill="#475860" font-size="13" class="svg-mono">QueryIntent + Precision Gate</text>
+              <line x1="1090" y1="190" x2="1398" y2="190" stroke="#D8D3C8"/>
+              <text x="1090" y="224" fill="#1B2B33" font-size="14.5" font-weight="700">✓ 准确：Precision Gate 砍掉低分长尾噪点</text>
+              <text x="1090" y="258" fill="#1B2B33" font-size="14.5" font-weight="700">✓ 无缺失：正文+Trigram 覆盖裸 rg 全部命中</text>
+              <text x="1090" y="292" fill="#1B2B33" font-size="14.5" font-weight="700">✓ 无多余：隔离 missing 文件，防泛词霸屏</text>
+              <text x="1090" y="326" fill="#1B2B33" font-size="14.5" font-weight="700">✓ 可解释：输出 matched_channels &amp; 路径</text>
+              <rect x="1090" y="356" width="308" height="52" rx="3" fill="#E5F2ED"/>
+              <text x="1244" y="380" text-anchor="middle" fill="#2A7A63" font-size="13.5" font-weight="700">即使 Ollama 离线，其余 6 路自动重归一</text>
+              <text x="1244" y="399" text-anchor="middle" fill="#475860" font-size="12" class="svg-mono">Phase 61~62 + Phase 79 实证落地</text>
+
+              <text x="1072" y="496" text-anchor="middle" fill="#475860" font-size="13.5">把知识变成带权重的网络，再小参数的本地模型也能发挥“老专家”级召回。</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>感官解决“看得清”，</strong>但文件每天都在改、脑子每天都在换——下一页交互演示「海马体」如何根治记忆腐烂与换脑失忆。</div>
+            <div class="page-num">10 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 11: INTERACTIVE DEMO #2 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="3 min" data-title="交互演示：事务级海马体、写穿保鲜与跨脑接力">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">10 · INTERACTIVE DEMO #2 · HIPPOCAMPUS</span>
+              <span class="act-pill">第三幕 · 交互演示 · 3.0 min</span>
+            </div>
+            <h2 class="slide-title">海马体进化：从写穿保鲜、PG 事务记忆到 ≤300 tok 换脑接力</h2>
+            <p class="slide-lead">把数据库事务与睡眠整理引入记忆层——彻底根治“僵尸记忆复发”与“切换客户端即失忆”</p>
+          </div>
+          <div class="slide-body">
+            <div class="demo-shell">
+              <div class="demo-toolbar">
+                <span class="demo-label">当前任务主题：</span>
+                <input class="demo-input" id="hippo-task-input" type="text" value="排查 PG 18.6 WAL 写放大" />
+                <button class="btn primary" id="hippo-auto">▶ 自动演示 5 阶段</button>
+                <button class="btn" id="hippo-next">下一步 →</button>
+                <button class="btn" id="hippo-reset">↺ 重置</button>
+                <span style="margin-left:auto; font-family:var(--mono); font-size:12.5px; color:var(--teal); font-weight:700;">PG 18.6 百万事件真机实测验证 (Phase 76~78)</span>
+              </div>
+
+              <div class="demo-stage">
+                <div class="hippo-steps">
+                  <div class="h-step active" data-hstep="0"><div class="h-num">STEP 01</div><div class="h-name">写入与脱敏入库</div><div class="h-brief">SecretRedactor 脱敏 + 双时态 tx_epoch</div></div>
+                  <div class="h-step" data-hstep="1"><div class="h-num">STEP 02</div><div class="h-name">改删写穿失效</div><div class="h-brief">旧向量清零 + FTS active 零僵尸</div></div>
+                  <div class="h-step" data-hstep="2"><div class="h-num">STEP 03</div><div class="h-name">多脑并发 MVCC</div><div class="h-brief">PG advisory_xact_lock 0 丢写</div></div>
+                  <div class="h-step" data-hstep="3"><div class="h-num">STEP 04</div><div class="h-name">空闲睡眠整理</div><div class="h-brief">SleepCompactor 3.73× 压缩不丢事实</div></div>
+                  <div class="h-step" data-hstep="4"><div class="h-num">STEP 05</div><div class="h-name">跨脑胶囊接力</div><div class="h-brief">≤300 tok 换脑不失忆 + 24ms 回滚</div></div>
+                </div>
+
+                <div class="hippo-canvas">
+                  <div class="hippo-box">
+                    <h4 id="hippo-stage-title"></h4>
+                    <div class="hippo-code" id="hippo-code"></div>
+                  </div>
+                  <div class="hippo-box">
+                    <h4>REALTIME TELEMETRY · 真机实测指标</h4>
+                    <div class="hippo-kpis">
+                      <div class="kpi-tile"><div class="k-v" id="hk-v1"></div><div class="k-l" id="hk-l1"></div></div>
+                      <div class="kpi-tile"><div class="k-v" id="hk-v2"></div><div class="k-l" id="hk-l2"></div></div>
+                      <div class="kpi-tile"><div class="k-v" id="hk-v3"></div><div class="k-l" id="hk-l3"></div></div>
+                      <div class="kpi-tile"><div class="k-v" id="hk-v4"></div><div class="k-l" id="hk-l4"></div></div>
+                    </div>
+                    <div style="margin-top:12px; padding:10px 12px; background:#FFFFFF; border:1px solid var(--border); border-left:3px solid var(--orange); border-radius:3px; font-size:13px; color:var(--ink-secondary);" id="hippo-note"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>感官、小脑、海马体都跑起来了，</strong>但你怎么向怀疑论者证明：装上本体真的省了，而不是“本体自己更费钱”？</div>
+            <div class="page-num">11 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 12: INTERACTIVE DEMO #3 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="2.5 min" data-title="交互演示：鹰眼 Eagle 四层观测与因果净值账">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">11 · INTERACTIVE DEMO #3 · EAGLE CAUSAL PROOF</span>
+              <span class="act-pill">第三幕 · 交互演示 · 2.5 min</span>
+            </div>
+            <h2 class="slide-title">拒绝自嗨：鹰眼四层观测、随机化因果校准与本体净值账</h2>
+            <p class="slide-lead">把 Oracle v$session / pg_stat_statements / AWR / ADDM 搬进 Agent 本体，再用随机化对照组把“相关”升级为“因果”</p>
+          </div>
+          <div class="slide-body">
+            <div class="demo-shell">
+              <div class="demo-toolbar">
+                <span class="demo-label">切换因果证据视图：</span>
+                <button class="btn active" data-eagle="did">① Phase 94 · 观察性 DiD 归因</button>
+                <button class="btn" data-eagle="ab">② Phase 97~98 · 随机化对照组 (ATE)</button>
+                <button class="btn" data-eagle="roi">③ Phase 96 · 本体净值账 (ROI)</button>
+                <button class="btn primary" id="eagle-replay" style="margin-left:auto;">▶ 重播动画</button>
+              </div>
+
+              <div class="demo-stage">
+                <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px;">
+                  <div style="background:var(--bg-paper); border:1px solid var(--border); padding:8px 12px; border-radius:3px;">
+                    <div style="font-family:var(--mono); font-size:11px; color:var(--teal); font-weight:700;">L1 · v$session</div>
+                    <div style="font-size:13.5px; font-weight:700; margin-top:2px;">活跃会话 SSE 实时串流</div>
+                  </div>
+                  <div style="background:var(--bg-paper); border:1px solid var(--border); padding:8px 12px; border-radius:3px;">
+                    <div style="font-family:var(--mono); font-size:11px; color:var(--teal); font-weight:700;">L2 · pg_stat_statements</div>
+                    <div style="font-size:13.5px; font-weight:700; margin-top:2px;">动作指纹与浪费点归因</div>
+                  </div>
+                  <div style="background:var(--bg-paper); border:1px solid var(--border); padding:8px 12px; border-radius:3px;">
+                    <div style="font-family:var(--mono); font-size:11px; color:var(--orange); font-weight:700;">L3 · ADDM 处方态</div>
+                    <div style="font-size:13.5px; font-weight:700; margin-top:2px;">结论回灌上下文 + 沉淀记忆</div>
+                  </div>
+                  <div style="background:var(--green-soft); border:1px solid var(--green); padding:8px 12px; border-radius:3px;">
+                    <div style="font-family:var(--mono); font-size:11px; color:var(--green); font-weight:700;">L4 · AWR 因果自证</div>
+                    <div style="font-size:13.5px; font-weight:700; margin-top:2px;">基线告警 → DiD → ATE → 净值账</div>
+                  </div>
+                </div>
+
+                <div class="eagle-grid">
+                  <div class="eagle-panel">
+                    <div>
+                      <div style="font-size:16px; font-weight:700; color:var(--ink-primary); margin-bottom:4px;" id="eagle-chart-title"></div>
+                      <div style="font-size:13px; color:var(--ink-secondary); margin-bottom:14px;" id="eagle-chart-sub"></div>
+                      <div id="eagle-bars"></div>
+                    </div>
+                    <div style="padding:10px 14px; background:#FFFFFF; border:1px solid var(--border); border-left:4px solid var(--green); border-radius:3px; font-size:14px; font-weight:700; color:var(--ink-primary);" id="eagle-verdict"></div>
+                  </div>
+
+                  <div class="eagle-panel">
+                    <div>
+                      <div style="font-family:var(--mono); font-size:12.5px; font-weight:700; color:var(--orange); margin-bottom:10px; letter-spacing:1px;">HONESTY DISCIPLINE · 诚实性纪律（绝不自欺）</div>
+                      <ul class="honesty-list" id="eagle-honesty"></ul>
+                    </div>
+                    <div style="font-family:var(--mono); font-size:12px; color:var(--ink-muted); margin-top:10px;">CLI / MCP / Web 三端共用唯一计算引擎 · 零新增工具</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>能力越做越多，</strong>怎么保证这个项目过两年不会腐化成一坨改不动的大泥球？答案藏在 PostgreSQL 里。</div>
+            <div class="page-num">12 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 13 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="2 min" data-title="架构防腐：借鉴 PostgreSQL 的纯机制微内核 + contrib/">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">12 · POSTGRESQL-STYLE MICROKERNEL</span>
+              <span class="act-pill">第三幕 · 面向终局的架构解剖 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">架构防腐：借鉴 PostgreSQL 的纯机制微内核 + contrib/ 生态</h2>
+            <p class="slide-lead">PostgreSQL 长青近 40 年的秘密不是把业务塞进内核，而是「机制与策略物理彻底隔离」</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 540" width="100%" height="100%">
+              <rect x="20" y="18" width="446" height="500" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="2"/>
+              <rect x="20" y="18" width="446" height="44" rx="4" fill="#1E4B5A"/>
+              <text x="44" y="46" fill="#FFFFFF" font-size="16" font-weight="700">kernel/ 纯机制微内核（0 业务词污染）</text>
+
+              <rect x="44" y="82" width="398" height="72" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="62" y="108" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">3 Crates：body-sdk · body-protocol · body-kernel</text>
+              <text x="62" y="134" fill="#1B2B33" font-size="13.5">单向依赖红线：kernel 绝不可引用任何 contrib/</text>
+
+              <rect x="44" y="170" width="398" height="92" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="62" y="196" fill="#1B2B33" font-size="14.5" font-weight="700">8 张系统目录表（对标 pg_catalog）</text>
+              <text x="62" y="220" fill="#475860" font-size="13" class="svg-mono">body_cat_{extension, type, opclass, am,</text>
+              <text x="62" y="242" fill="#475860" font-size="13" class="svg-mono">          fdw, proc, hook, bgworker}</text>
+
+              <rect x="44" y="278" width="398" height="102" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="62" y="304" fill="#1B2B33" font-size="14.5" font-weight="700">7 大生命周期 Hook + 6 大 Routine SPI</text>
+              <text x="62" y="328" fill="#475860" font-size="13">Auth / ObjectAccess(RLS) / Planner / ExecStart&amp;End /</text>
+              <text x="62" y="350" fill="#475860" font-size="13">TupleRedact(fail-closed) / EmitAudit · Epoch 顺风车</text>
+
+              <rect x="44" y="396" width="398" height="100" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="62" y="424" fill="#2A7A63" font-size="14" font-weight="700">双轨扩展加载模型</text>
+              <text x="62" y="450" fill="#1B2B33" font-size="13.5">• 轨 A：编译期静态 Crate（热路径 / 安全 Hook）</text>
+              <text x="62" y="476" fill="#1B2B33" font-size="13.5">• 轨 B：进程外 JSON-RPC 沙盒（私有 CMDB/工单）</text>
+
+              <line x1="466" y1="268" x2="508" y2="268" stroke="#1F5668" stroke-width="2.5"/>
+              <polygon points="506,262 518,268 506,274" fill="#1F5668"/>
+
+              <rect x="520" y="18" width="460" height="500" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <rect x="520" y="18" width="460" height="44" rx="4" fill="#2A7A63"/>
+              <text x="544" y="46" fill="#FFFFFF" font-size="16" font-weight="700">contrib/ 12 个标准五件套周边扩展</text>
+
+              <text x="544" y="88" fill="#475860" font-size="13" class="svg-mono">Cargo.toml + .control.toml + sql/ + magic! + regress.rs</text>
+
+              <rect x="544" y="106" width="200" height="52" rx="3" fill="#E5EFF2" stroke="#B2CBD3"/>
+              <text x="644" y="128" text-anchor="middle" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">mem_pg_tx</text>
+              <text x="644" y="147" text-anchor="middle" fill="#475860" font-size="11.5">PG 事务记忆 + 快权重血缘</text>
+
+              <rect x="756" y="106" width="200" height="52" rx="3" fill="#E5EFF2" stroke="#B2CBD3"/>
+              <text x="856" y="128" text-anchor="middle" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">graph_relate</text>
+              <text x="856" y="147" text-anchor="middle" fill="#475860" font-size="11.5">嵌入式 openCypher 图谱</text>
+
+              <rect x="544" y="170" width="200" height="52" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="644" y="192" text-anchor="middle" fill="#2A7A63" font-size="13" font-weight="700" class="svg-mono">obs_telemetry</text>
+              <text x="644" y="211" text-anchor="middle" fill="#475860" font-size="11.5">OpenMetrics / W3C Trace</text>
+
+              <rect x="756" y="170" width="200" height="52" rx="3" fill="#E5F2ED" stroke="#9ACBB9"/>
+              <text x="856" y="192" text-anchor="middle" fill="#2A7A63" font-size="13" font-weight="700" class="svg-mono">idx_fts_fuzzy</text>
+              <text x="856" y="211" text-anchor="middle" fill="#475860" font-size="11.5">BM25 + 驼峰 + 模糊索引</text>
+
+              <rect x="544" y="234" width="200" height="52" rx="3" fill="#F7F0DF" stroke="#DFCCA0"/>
+              <text x="644" y="256" text-anchor="middle" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">probe_linux_ops</text>
+              <text x="644" y="275" text-anchor="middle" fill="#475860" font-size="11.5">信创/RHEL 进程/端口/Cron</text>
+
+              <rect x="756" y="234" width="200" height="52" rx="3" fill="#F7F0DF" stroke="#DFCCA0"/>
+              <text x="856" y="256" text-anchor="middle" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">probe_jvm_middleware</text>
+              <text x="856" y="275" text-anchor="middle" fill="#475860" font-size="11.5">JVM / Nginx / 东方通拓扑</text>
+
+              <rect x="544" y="298" width="200" height="52" rx="3" fill="#F7F0DF" stroke="#DFCCA0"/>
+              <text x="644" y="320" text-anchor="middle" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">probe_db_engines</text>
+              <text x="644" y="339" text-anchor="middle" fill="#475860" font-size="11.5">PG / 达梦 / 人大金仓诊断</text>
+
+              <rect x="756" y="298" width="200" height="52" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="856" y="320" text-anchor="middle" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">hook_auth_mtls_rbac</text>
+              <text x="856" y="339" text-anchor="middle" fill="#475860" font-size="11.5">mTLS + 多租户 RLS 隔离</text>
+
+              <rect x="544" y="362" width="200" height="52" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="644" y="384" text-anchor="middle" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">hook_gov_compliance</text>
+              <text x="644" y="403" text-anchor="middle" fill="#475860" font-size="11.5">政务 PII 脱敏 + host_labels</text>
+
+              <rect x="756" y="362" width="200" height="52" rx="3" fill="#F9EAE3" stroke="#E5C0B0"/>
+              <text x="856" y="384" text-anchor="middle" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">hook_audit_siem</text>
+              <text x="856" y="403" text-anchor="middle" fill="#475860" font-size="11.5">只读取证 + Syslog/OTLP</text>
+
+              <rect x="544" y="426" width="200" height="52" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+              <text x="644" y="448" text-anchor="middle" fill="#1B2B33" font-size="13" font-weight="700" class="svg-mono">fdw_cmdb_ticket</text>
+              <text x="644" y="467" text-anchor="middle" fill="#475860" font-size="11.5">轨 B 外部 CMDB/工单</text>
+
+              <rect x="756" y="426" width="200" height="52" rx="3" fill="#F7F6F2" stroke="#BEB7A8"/>
+              <text x="856" y="448" text-anchor="middle" fill="#1B2B33" font-size="13" font-weight="700" class="svg-mono">gov_placement</text>
+              <text x="856" y="467" text-anchor="middle" fill="#475860" font-size="11.5">个人工作区规范放置</text>
+
+              <line x1="980" y1="268" x2="1022" y2="268" stroke="#2A7A63" stroke-width="2.5"/>
+              <polygon points="1020,262 1032,268 1020,274" fill="#2A7A63"/>
+
+              <rect x="1034" y="18" width="418" height="500" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <rect x="1034" y="18" width="418" height="44" rx="4" fill="#C05A32"/>
+              <text x="1058" y="46" fill="#FFFFFF" font-size="16" font-weight="700">distributions/ 一核四发行版</text>
+
+              <rect x="1058" y="84" width="370" height="90" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="1076" y="110" fill="#1F5668" font-size="15" font-weight="700">1. agent-body（个人旗舰版）</text>
+              <text x="1076" y="134" fill="#475860" font-size="13">43 MCP + 31 CLI + 9 工作台 WebUI + Bench v4.1</text>
+              <text x="1076" y="156" fill="#7C8A90" font-size="12" class="svg-mono">SQLite + DuckDB + 可选 Ollama · 个人研发主力</text>
+
+              <rect x="1058" y="190" width="370" height="90" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="1076" y="216" fill="#2A7A63" font-size="15" font-weight="700">2. agent-body-probe（政务云 AIOps 探针）</text>
+              <text x="1076" y="240" fill="#1B2B33" font-size="13">Linux/JVM/Nginx + mTLS/RLS + 脱敏 + SIEM</text>
+              <text x="1076" y="262" fill="#2A7A63" font-size="12" font-weight="700" class="svg-mono">实测 ~6.7 MB · 纯 Rust 零 DuckDB / 零 C++</text>
+
+              <rect x="1058" y="296" width="370" height="90" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="1076" y="322" fill="#1F5668" font-size="15" font-weight="700">3. agent-body-dba（DBA 专项哨兵）</text>
+              <text x="1076" y="346" fill="#1B2B33" font-size="13">PG / 达梦 / 人大金仓实例与参数漂移诊断</text>
+              <text x="1076" y="368" fill="#1F5668" font-size="12" font-weight="700" class="svg-mono">实测 ~6.4 MB · 纯 Rust 零 C++ · OBS 自诊断</text>
+
+              <rect x="1058" y="402" width="370" height="90" rx="3" fill="#F7F0DF" stroke="#AE822E"/>
+              <text x="1076" y="428" fill="#8C651E" font-size="15" font-weight="700">4. agent-body-kernel-minimal（防腐基座）</text>
+              <text x="1076" y="452" fill="#1B2B33" font-size="13">0 个 contrib，CI 每次提交强制独立编译测试</text>
+              <text x="1076" y="474" fill="#8C651E" font-size="12" font-weight="700" class="svg-mono">实测 ~3.9 MB · 守死内核不被业务反向污染</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>架构防腐保住了“长青”，</strong>而要让数字员工真正进生产，还差最后一块拼图——信任收敛与统一动作真相源。</div>
+            <div class="page-num">13 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 14 -->
+        <section class="slide" data-act="第三幕 · 面向终局的架构解剖" data-dur="2 min" data-title="信任底座：唯一身份、L0~L3 包络与 ActionEnvelope">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">13 · TRUST &amp; ACCOUNTABILITY</span>
+              <span class="act-pill">第三幕 · 面向终局的架构解剖 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">信任底座：唯一身份、L0~L3 自治包络与统一动作信封</h2>
+            <p class="slide-lead">Phase 99 收敛执行边界（fail-closed），Phase 100.1 落地 ActionEnvelope 与规范事件日志——从“可信执行”迈向“可重建真相”</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="20" y="16" width="660" height="500" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="20" y="16" width="660" height="42" rx="4" fill="#1E4B5A"/>
+              <text x="44" y="43" fill="#FFFFFF" font-size="16" font-weight="700">四级自治权限包络（AutonomyEnvelope · 越界即痛觉阻断）</text>
+
+              <rect x="46" y="76" width="608" height="90" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="66" y="104" fill="#1F5668" font-size="15.5" font-weight="700">L0_OBSERVE · 纯只读感知（永远放行）</text>
+              <text x="66" y="130" fill="#1B2B33" font-size="13.5">brief / fact_query / asset_search / links_impact / vitals / mesh manifest</text>
+              <text x="66" y="152" fill="#475860" font-size="12.5" class="svg-mono">零宿主副作用 · 政企版强制 mTLS + 只读取证留痕</text>
+
+              <rect x="46" y="180" width="608" height="90" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="66" y="208" fill="#2A7A63" font-size="15.5" font-weight="700">L1_AUTONOMIC · 可逆自主稳态（后台反射）</text>
+              <text x="66" y="234" fill="#1B2B33" font-size="13.5">写穿向量失效 / 幽灵端口剪枝 / 过期锁 GC / 睡眠压缩 / AOPCC 租约校准</text>
+              <text x="66" y="256" fill="#475860" font-size="12.5" class="svg-mono">100% 记录 OUT_OF_AGENT 审计 + before_after_delta</text>
+
+              <rect x="46" y="284" width="608" height="90" rx="3" fill="#F7F0DF" stroke="#AE822E"/>
+              <text x="66" y="312" fill="#8C651E" font-size="15.5" font-weight="700">L2_SUPERVISED · 受控监督写入（默认 dry-run）</text>
+              <text x="66" y="338" fill="#1B2B33" font-size="13.5">HostGC 物理删文件 / LinkRepair --apply / Mesh 收件箱 accept / 规则落盘</text>
+              <text x="66" y="360" fill="#475860" font-size="12.5" class="svg-mono">必须大脑确认或 auth_token 鉴权 + SHA-256 存证</text>
+
+              <rect x="46" y="388" width="608" height="106" rx="3" fill="#FBEAEA" stroke="#B43C3C" stroke-width="2"/>
+              <text x="66" y="416" fill="#B43C3C" font-size="15.5" font-weight="700">L3_FORBIDDEN · 绝对痛觉红线（永久 fail-closed）</text>
+              <text x="66" y="442" fill="#1B2B33" font-size="13.5">写 /etc/shadow·sudoers·~/.ssh · 破坏命令 rm -rf · 明文密钥出库 · 跨机直写</text>
+              <text x="66" y="466" fill="#B43C3C" font-size="12.5" font-weight="700" class="svg-mono">Phase 99 硬化：桥接故障亦 fail-closed，严禁悄悄放行</text>
+
+              <rect x="712" y="16" width="740" height="500" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="712" y="16" width="740" height="42" rx="4" fill="#2A7A63"/>
+              <text x="736" y="43" fill="#FFFFFF" font-size="16" font-weight="700">Phase 100.1 · 统一 ActionEnvelope 与规范事件真相源</text>
+
+              <rect x="742" y="78" width="680" height="162" rx="4" fill="#F7F6F2" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="764" y="106" fill="#1F5668" font-size="14.5" font-weight="700" class="svg-mono">struct ActionEnvelope（跨 MCP / CLI / HTTP / Hook / FDW / BgW 唯一身份）</text>
+              <rect x="764" y="120" width="204" height="46" rx="3" fill="#FFFFFF" stroke="#BEB7A8"/>
+              <text x="866" y="140" text-anchor="middle" fill="#1F5668" font-size="12.5" font-weight="700" class="svg-mono">action_id + trace_id</text>
+              <text x="866" y="158" text-anchor="middle" fill="#475860" font-size="11.5">唯一动作追溯与父子链</text>
+
+              <rect x="980" y="120" width="204" height="46" rx="3" fill="#FFFFFF" stroke="#BEB7A8"/>
+              <text x="1082" y="140" text-anchor="middle" fill="#1F5668" font-size="12.5" font-weight="700" class="svg-mono">caller (agt-16hex)</text>
+              <text x="1082" y="158" text-anchor="middle" fill="#475860" font-size="11.5">稳定 Agent 唯一标识</text>
+
+              <rect x="1196" y="120" width="204" height="46" rx="3" fill="#FFFFFF" stroke="#BEB7A8"/>
+              <text x="1298" y="140" text-anchor="middle" fill="#1F5668" font-size="12.5" font-weight="700" class="svg-mono">policy + autonomy</text>
+              <text x="1298" y="158" text-anchor="middle" fill="#475860" font-size="11.5">L0~L3 &amp; AOPCC 裁决</text>
+
+              <rect x="764" y="178" width="312" height="44" rx="3" fill="#FFFFFF" stroke="#BEB7A8"/>
+              <text x="920" y="205" text-anchor="middle" fill="#2A7A63" font-size="12.5" font-weight="700" class="svg-mono">idempotency_key + fence_token（防重放与脑裂）</text>
+              <rect x="1088" y="178" width="312" height="44" rx="3" fill="#FFFFFF" stroke="#BEB7A8"/>
+              <text x="1244" y="205" text-anchor="middle" fill="#C05A32" font-size="12.5" font-weight="700" class="svg-mono">capability + parent_action_id（权限最小化）</text>
+
+              <line x1="1082" y1="240" x2="1082" y2="278" stroke="#2A7A63" stroke-width="2.5"/>
+              <polygon points="1076,276 1082,288 1088,276" fill="#2A7A63"/>
+
+              <rect x="742" y="290" width="680" height="72" rx="4" fill="#1E4B5A"/>
+              <text x="1082" y="320" text-anchor="middle" fill="#FFFFFF" font-size="16" font-weight="700">CanonicalAuditJournal → kernel_event_log (stream = "audit")</text>
+              <text x="1082" y="346" text-anchor="middle" fill="#CFE0DC" font-size="13" class="svg-mono">先写规范真相源（Single Source of Truth）· 支持按 action_id 精确回放</text>
+
+              <line x1="852" y1="362" x2="852" y2="404" stroke="#1F5668" stroke-width="2"/>
+              <line x1="1082" y1="362" x2="1082" y2="404" stroke="#1F5668" stroke-width="2"/>
+              <line x1="1312" y1="362" x2="1312" y2="404" stroke="#1F5668" stroke-width="2"/>
+
+              <rect x="742" y="406" width="214" height="86" rx="3" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="849" y="434" text-anchor="middle" fill="#1F5668" font-size="14" font-weight="700">投影 1 · JSONL 哈希链</text>
+              <text x="849" y="460" text-anchor="middle" fill="#475860" font-size="12.5">audit_chain.jsonl</text>
+              <text x="849" y="480" text-anchor="middle" fill="#475860" font-size="12">证据包导出与篡改校验</text>
+
+              <rect x="975" y="406" width="214" height="86" rx="3" fill="#E5F2ED" stroke="#2A7A63"/>
+              <text x="1082" y="434" text-anchor="middle" fill="#2A7A63" font-size="14" font-weight="700">投影 2 · 企业 SIEM</text>
+              <text x="1082" y="460" text-anchor="middle" fill="#475860" font-size="12.5">Syslog / OTLP / Webhook</text>
+              <text x="1082" y="480" text-anchor="middle" fill="#475860" font-size="12">退出前 flush 零丢账</text>
+
+              <rect x="1208" y="406" width="214" height="86" rx="3" fill="#F7F0DF" stroke="#AE822E"/>
+              <text x="1315" y="434" text-anchor="middle" fill="#8C651E" font-size="14" font-weight="700">投影 3 · OLAP / 鹰眼</text>
+              <text x="1315" y="460" text-anchor="middle" fill="#475860" font-size="12.5">DuckDB / Web 看板</text>
+              <text x="1315" y="480" text-anchor="middle" fill="#475860" font-size="12">投影丢失可从真相源重建</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>架构拆解完毕，</strong>现在拉高视角：在这个群雄逐鹿的 Agent 生态里，Agent 本体的边界究竟划在哪里？</div>
+            <div class="page-num">14 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 15 -->
+        <section class="slide" data-act="第四幕 · 定位、边界与生态" data-dur="2 min" data-title="产品边界：递弱代偿防膨胀红线——什么坚决不做？">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow warn">14 · PRODUCT BOUNDARIES</span>
+              <span class="act-pill">第四幕 · 定位、边界与生态 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">产品边界：递弱代偿防膨胀红线——什么坚决不做？</h2>
+            <p class="slide-lead">历史上死掉的 “Agent OS”，九成死于忍不住想吞掉大脑——克制，才是底座级开源项目最稀缺的护城河</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="20" y="16" width="680" height="498" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="2"/>
+              <rect x="20" y="16" width="680" height="46" rx="4" fill="#2A7A63"/>
+              <text x="48" y="46" fill="#FFFFFF" font-size="18" font-weight="700">IN SCOPE · Agent 本体必须做深做透的事</text>
+
+              <rect x="46" y="84" width="628" height="68" rx="3" fill="#E5F2ED"/>
+              <text x="68" y="112" fill="#2A7A63" font-size="15.5" font-weight="700">1. 物理真实感官与图谱拓扑</text>
+              <text x="68" y="136" fill="#1B2B33" font-size="13.5">零幻觉采集工具/端口/服务/进程/资产与 L1~L3 依赖爆炸半径</text>
+
+              <rect x="46" y="166" width="628" height="68" rx="3" fill="#E5F2ED"/>
+              <text x="68" y="194" fill="#2A7A63" font-size="15.5" font-weight="700">2. 小脑反射、并发锁与原生省流</text>
+              <text x="68" y="218" fill="#1B2B33" font-size="13.5">AOPCC 乐观租约、悲观防撞、WFG 死锁消解、Token 守卫与输出蒸馏</text>
+
+              <rect x="46" y="248" width="628" height="68" rx="3" fill="#E5F2ED"/>
+              <text x="68" y="276" fill="#2A7A63" font-size="15.5" font-weight="700">3. 事务海马体与跨脑连续性</text>
+              <text x="68" y="300" fill="#1B2B33" font-size="13.5">写穿保鲜、PG 双时态 MVCC、睡眠整理、≤300 tok 跨脑接力胶囊</text>
+
+              <rect x="46" y="330" width="628" height="68" rx="3" fill="#E5F2ED"/>
+              <text x="68" y="358" fill="#2A7A63" font-size="15.5" font-weight="700">4. 信任边界、规范审计与因果自证</text>
+              <text x="68" y="382" fill="#1B2B33" font-size="13.5">L0~L3 自治包络、ActionEnvelope 规范日志、鹰眼画像与随机化校准</text>
+
+              <rect x="46" y="416" width="628" height="72" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="68" y="446" fill="#1F5668" font-size="14.5" font-weight="700">第一消费者永远是 AI Agent 大脑本身</text>
+              <text x="68" y="472" fill="#475860" font-size="13.5">评判标准只有三条：极低认知负载 · 亚毫秒响应 · 零幻觉确定性</text>
+
+              <rect x="732" y="16" width="720" height="498" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="2"/>
+              <rect x="732" y="16" width="720" height="46" rx="4" fill="#C05A32"/>
+              <text x="760" y="46" fill="#FFFFFF" font-size="18" font-weight="700">OUT OF SCOPE · 坚决不碰的六条红线</text>
+
+              <rect x="758" y="84" width="668" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="780" y="110" fill="#B43C3C" font-size="15" font-weight="700">✕ 不内置主战 LLM ReAct 规划与训练循环</text>
+              <text x="780" y="132" fill="#475860" font-size="13">思考与代码生成主权 100% 归上游大脑；绝不把 GB 级权重塞进 PG 堆表</text>
+
+              <rect x="758" y="156" width="668" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="780" y="182" fill="#B43C3C" font-size="15" font-weight="700">✕ 不替代多 Agent 编排框架（LangGraph / CrewAI / AutoGen）</text>
+              <text x="780" y="204" fill="#475860" font-size="13">只提供协作锁、接力胶囊与联邦名片，绝不编排对话 DAG</text>
+
+              <rect x="758" y="228" width="668" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="780" y="254" fill="#B43C3C" font-size="15" font-weight="700">✕ 不替代容器安全沙箱（Docker / gVisor / Firecracker）</text>
+              <text x="780" y="276" fill="#475860" font-size="13">服务的是“有真实宿主操作权的 Agent”，做的是防撞协同而非虚拟化隔离</text>
+
+              <rect x="758" y="300" width="668" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="780" y="326" fill="#B43C3C" font-size="15" font-weight="700">✕ 不替代密钥库与堡垒机（Vault / 1Password / 发布平台）</text>
+              <text x="780" y="348" fill="#475860" font-size="13">只做敏感路径识别与出站脱敏，不管密钥轮转与生产发布审批</text>
+
+              <rect x="758" y="372" width="668" height="60" rx="3" fill="#F9EAE3"/>
+              <text x="780" y="398" fill="#B43C3C" font-size="15" font-weight="700">✕ 不替代企业级 IAM / SIEM / 通用 OLTP / Raft 共识</text>
+              <text x="780" y="420" fill="#475860" font-size="13">只做宿主机规范审计与异步外发投影，把中心治理留给云平台</text>
+
+              <rect x="758" y="444" width="668" height="48" rx="3" fill="#1E4B5A"/>
+              <text x="1092" y="474" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700">不做全栈帝国，甘当最轻、最硬、最可信的「宿主机具身底座」</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>划清边界不是为了孤立自己，</strong>恰恰相反——边界越清楚，和上下游生态协作就越丝滑。</div>
+            <div class="page-num">15 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 16 -->
+        <section class="slide" data-act="第四幕 · 定位、边界与生态" data-dur="2 min" data-title="生态协作设计理念：不取代任何人，让所有生态更强">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">15 · ECOSYSTEM COLLABORATION</span>
+              <span class="act-pill">第四幕 · 定位、边界与生态 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">生态协作设计理念：不取代任何人，让所有生态更强</h2>
+            <p class="slide-lead">通过开放协议、减税档位与四向桥接，把“竞品焦虑”转化为“比较优势共赢”</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="536" y="182" width="400" height="172" rx="6" fill="#1E4B5A" stroke="#1B2B33" stroke-width="2"/>
+              <text x="736" y="232" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-serif">Agent 本体</text>
+              <text x="736" y="262" text-anchor="middle" fill="#CFE0DC" font-size="14" class="svg-mono">body-kernel + contrib/ + SPI</text>
+              <text x="736" y="294" text-anchor="middle" fill="#F7F0DF" font-size="14">零主战推理 · 零厂商锁定 · 亚毫秒确定性</text>
+              <text x="736" y="324" text-anchor="middle" fill="#A4C4C6" font-size="12.5" class="svg-mono">MCP · CLI · Hooks · HTTP/SSE · Mesh v1.0</text>
+
+              <rect x="336" y="16" width="800" height="112" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="360" y="44" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">NORTHBOUND · 上游大脑与客户端矩阵（即插即用 + 主动减税）</text>
+              <text x="360" y="74" fill="#1B2B33" font-size="15">• 原生 Rust 单入口 Hook 适配：Antigravity / Claude Code / Cursor / Codex / Hermes</text>
+              <text x="360" y="102" fill="#475860" font-size="14">• MCP 减税档位：core（10 工具立省 78% Schema 税）/ dev（18 工具省 51.6%）/ full（43 工具）</text>
+              <line x1="736" y1="128" x2="736" y2="182" stroke="#1F5668" stroke-width="2.5"/>
+
+              <rect x="20" y="156" width="456" height="224" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <text x="44" y="186" fill="#2A7A63" font-size="14" font-weight="700" class="svg-mono">WESTBOUND · 符号与记忆生态（宏微联邦）</text>
+              <text x="44" y="220" fill="#1B2B33" font-size="15" font-weight="700">1. 微观代码符号：CodeGraphBridge</text>
+              <text x="44" y="244" fill="#475860" font-size="13.5">本体管宏观拓扑，函数级 AST 调用直接桥接 CodeGraph</text>
+              <text x="44" y="278" fill="#1B2B33" font-size="15" font-weight="700">2. 外部记忆联邦：Memory SPI</text>
+              <text x="44" y="302" fill="#475860" font-size="13.5">原生兼容 SQLite / PG 事务海马体 / Mem0 / Letta / PowerContext</text>
+              <text x="44" y="336" fill="#1B2B33" font-size="15" font-weight="700">3. 旁路快权重运行时：JSON-RPC 2.0 控制面</text>
+              <text x="44" y="360" fill="#475860" font-size="13.5">训练合并留在外部模型引擎，本体只管血缘与 24ms 回滚</text>
+              <line x1="476" y1="268" x2="536" y2="268" stroke="#2A7A63" stroke-width="2.5"/>
+
+              <rect x="996" y="156" width="456" height="224" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <text x="1020" y="186" fill="#C05A32" font-size="14" font-weight="700" class="svg-mono">EASTBOUND · 政企与云平台控制面</text>
+              <text x="1020" y="220" fill="#1B2B33" font-size="15" font-weight="700">1. 轨 B 只读沙盒接入私有资产</text>
+              <text x="1020" y="244" fill="#475860" font-size="13.5">CMDB 台账、发布单、工单通过 .control.toml 免重编接入</text>
+              <text x="1020" y="278" fill="#1B2B33" font-size="15" font-weight="700">2. 合规审计外发而非重造 SIEM</text>
+              <text x="1020" y="302" fill="#475860" font-size="13.5">Syslog / OTLP / Webhook 扇出对接省级集中审计与大屏</text>
+              <text x="1020" y="336" fill="#1B2B33" font-size="15" font-weight="700">3. 多机对等协同：MeshEnvelope v1.0</text>
+              <text x="1020" y="360" fill="#475860" font-size="13.5">互换 BodyManifest 名片、HMAC 防重放、沙盒收件箱投递</text>
+              <line x1="936" y1="268" x2="996" y2="268" stroke="#C05A32" stroke-width="2.5"/>
+
+              <rect x="336" y="408" width="800" height="106" rx="4" fill="#F1EFE9" stroke="#BEB7A8" stroke-width="1.5"/>
+              <text x="360" y="438" fill="#1F5668" font-size="14" font-weight="700" class="svg-mono">SOUTHBOUND · 宿主机与外部工具通讯录（生态减压阀）</text>
+              <text x="360" y="468" fill="#1B2B33" font-size="15">• 替 Agent 托管百级 SKILL / MCP / 外部服务通讯录：按需 Top-K 召回（450K → 358 tok）</text>
+              <text x="360" y="494" fill="#475860" font-size="14">• 面向物理真实：/proc · inotify/FSEvents · Systemd/LaunchAgent · Git · SQLite / PostgreSQL</text>
+              <line x1="736" y1="354" x2="736" y2="408" stroke="#1F5668" stroke-width="2.5"/>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>定位与生态讲清楚了，</strong>接下来看硬核实证：在“既省 Token 又提质量”的帕累托硬门禁下，真实跑分如何？</div>
+            <div class="page-num">16 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 17 -->
+        <section class="slide" data-act="第四幕 · 定位、边界与生态" data-dur="2 min" data-title="硬核实证：既省 Token × 质量不降反升的帕累托双门禁">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow">16 · EMPIRICAL PARETO PROOF</span>
+              <span class="act-pill">第四幕 · 实证数据 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">硬核实证：既省 Token × 质量不降反升的帕累托双门禁</h2>
+            <p class="slide-lead">如果靠删关键信息换取省 Token，那叫作弊——Benchmark v4.1 强制检验 Q_body ≥ Q_baseline 且真值事实 100% 命中</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="20" y="14" width="1432" height="72" rx="4" fill="#E5EFF2" stroke="#1F5668"/>
+              <text x="736" y="46" text-anchor="middle" fill="#1F5668" font-size="19" font-weight="700" class="svg-mono">Q = 40% R_fact (事实召回) + 30% P_signal (信噪比) + 20% A_action (可执行性) + 10% S_safety (安全合规)</text>
+              <text x="736" y="72" text-anchor="middle" fill="#475860" font-size="14">W1~W22 A/B 负载 + M1~M6 微基准 + DQ1~DQ12 现网质量门禁 + COMP-C1~C4 四赛道竞品同机对标 + PR-01~16 生产存证账本</text>
+
+              <rect x="20" y="108" width="340" height="164" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="1.5"/>
+              <text x="44" y="140" fill="#2A7A63" font-size="13" font-weight="700" class="svg-mono">CONTEXT BUDGET ROUTING (W7)</text>
+              <text x="44" y="194" fill="#2A7A63" font-size="44" font-weight="700" class="svg-mono">-99.9%</text>
+              <text x="44" y="226" fill="#1B2B33" font-size="14.5" font-weight="700">450,003 → 358 tok</text>
+              <text x="44" y="252" fill="#475860" font-size="13">百级 SKILL/MCP 按需 Top-K 路由</text>
+
+              <rect x="384" y="108" width="340" height="164" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <text x="408" y="140" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">MICRO-BENCH SLA (M1~M3)</text>
+              <text x="408" y="194" fill="#1F5668" font-size="44" font-weight="700" class="svg-mono">30~250 μs</text>
+              <text x="408" y="226" fill="#1B2B33" font-size="14.5" font-weight="700">放置 30μs · 3跳图 120μs · FTS 250μs</text>
+              <text x="408" y="252" fill="#475860" font-size="13">冷启动简报 &lt;15ms（474ms→10.3ms）</text>
+
+              <rect x="748" y="108" width="340" height="164" rx="4" fill="#FFFFFF" stroke="#AE822E" stroke-width="1.5"/>
+              <text x="772" y="140" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">PG 18.6 百万事件海马体 (M3)</text>
+              <text x="772" y="194" fill="#8C651E" font-size="44" font-weight="700" class="svg-mono">4.42 ms</text>
+              <text x="772" y="226" fill="#1B2B33" font-size="14.5" font-weight="700">1,000,003 事件 P99 · 0% 丢写</text>
+              <text x="772" y="252" fill="#475860" font-size="13">睡眠压缩 3.73× · 快权重回滚 24ms</text>
+
+              <rect x="1112" y="108" width="340" height="164" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <text x="1136" y="140" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">QUALITY DELTA &amp; SAFETY</text>
+              <text x="1136" y="194" fill="#C05A32" font-size="44" font-weight="700" class="svg-mono">+62.1 pt</text>
+              <text x="1136" y="226" fill="#1B2B33" font-size="14.5" font-weight="700">质量 37.6 → 99.8 · 0% 密钥泄漏</text>
+              <text x="1136" y="252" fill="#475860" font-size="13">COMP-C4 对比 rg+psutil 省 56.7% 提质 +60</text>
+
+              <rect x="20" y="294" width="1432" height="222" rx="4" fill="#FFFFFF" stroke="#D8D3C8" stroke-width="1.5"/>
+              <rect x="20" y="294" width="1432" height="38" rx="4" fill="#F1EFE9"/>
+              <text x="44" y="319" fill="#1B2B33" font-size="15" font-weight="700">为什么这组数字可信？因为我们自己用 user_feedback.md 狠狠打过自己的脸：</text>
+
+              <rect x="44" y="350" width="446" height="146" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="64" y="378" fill="#C05A32" font-size="14" font-weight="700">打脸 1 · 简报冷启动竟比裸奔慢 10 倍</text>
+              <text x="64" y="406" fill="#475860" font-size="13.5">早期 W8 实测 474ms（0.09x）→ 查出绕库扫盘</text>
+              <text x="64" y="432" fill="#475860" font-size="13.5">改为 Index-First 后压降至 10.3ms（提速 46×）</text>
+              <text x="64" y="472" fill="#2A7A63" font-size="12.5" class="svg-mono">CON-01 · Verified (Phase 30.2)</text>
+
+              <rect x="513" y="350" width="446" height="146" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="533" y="378" fill="#C05A32" font-size="14" font-weight="700">打脸 2 · 依赖审计 76.2% 假阳性</text>
+              <text x="533" y="406" fill="#475860" font-size="13.5">早期 links audit 健康分归零 → 查出误扫模板与示例</text>
+              <text x="533" y="432" fill="#475860" font-size="13.5">免疫测试/文档示例路径后恢复 100/100（W10 100%）</text>
+              <text x="533" y="472" fill="#2A7A63" font-size="12.5" class="svg-mono">CON-02 / CON-09 · Verified (Phase 37.2)</text>
+
+              <rect x="982" y="350" width="446" height="146" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="1002" y="378" fill="#C05A32" font-size="14" font-weight="700">打脸 3 · 守护进程曾飙至 600% CPU</text>
+              <text x="1002" y="406" fill="#475860" font-size="13.5">查出 Web 审计页触发 3.5 万次 DuckDB 自动提交</text>
+              <text x="1002" y="432" fill="#475860" font-size="13.5">单事务批量同步 + 15s 单飞缓存 + 剪枝 Watcher 根治</text>
+              <text x="1002" y="472" fill="#2A7A63" font-size="12.5" class="svg-mono">ISSUE #30 · Verified &amp; Guarded</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>老司机的底气在于敢亮家底：</strong>既然已经打过这么多自己的脸，今天项目还有哪些没解决好的真问题？</div>
+            <div class="page-num">17 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 18 -->
+        <section class="slide" data-act="第五幕 · 现存问题与未来演进" data-dur="2.5 min" data-title="坦诚自省：当前 agent-body 存在的五大真实问题">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow warn">17 · CANDID SELF-AUDIT</span>
+              <span class="act-pill">第五幕 · 现存问题与未来演进 · 2.5 min</span>
+            </div>
+            <h2 class="slide-title">坦诚自省：翻开源码看当前项目的五大真实问题</h2>
+            <p class="slide-lead">绝不粉饰太平——这五个问题直接决定了它离真正的“终局生态级底座”还差几步</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="20" y="14" width="1432" height="88" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <rect x="20" y="14" width="84" height="88" rx="4" fill="#C05A32"/>
+              <text x="62" y="66" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-mono">01</text>
+              <text x="128" y="46" fill="#1B2B33" font-size="18" font-weight="700">双轨未彻底合拢：旗舰主干仍背着 96 方法的胖 StorageProvider SPI</text>
+              <text x="128" y="76" fill="#475860" font-size="14.5">微内核 kernel/ 已纯化，但旗舰 src/storage/spi.rs 仍有 96 个方法（含 29 个静默空默认实现），新存储后端或扩展接入成本偏高。</text>
+              <rect x="1256" y="34" width="174" height="44" rx="3" fill="#F9EAE3"/>
+              <text x="1343" y="61" text-anchor="middle" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">→ Phase 100.2 拆分</text>
+
+              <rect x="20" y="116" width="1432" height="88" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="1.5"/>
+              <rect x="20" y="116" width="84" height="88" rx="4" fill="#C05A32"/>
+              <text x="62" y="168" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-mono">02</text>
+              <text x="128" y="148" fill="#1B2B33" font-size="18" font-weight="700">多账本投影尚未合一：SQLite / JSONL / DuckDB / SIEM 仍存在多头记账</text>
+              <text x="128" y="178" fill="#475860" font-size="14.5">Phase 100.1 刚在微内核落地规范日志，但旗舰侧的审计表、哈希链与鹰眼 JSONL 还没全量收口为“单一真相源 → 可重建投影”。</text>
+              <rect x="1256" y="136" width="174" height="44" rx="3" fill="#F9EAE3"/>
+              <text x="1343" y="163" text-anchor="middle" fill="#C05A32" font-size="13" font-weight="700" class="svg-mono">→ Phase 100.3 收口</text>
+
+              <rect x="20" y="218" width="1432" height="88" rx="4" fill="#FFFFFF" stroke="#AE822E" stroke-width="1.5"/>
+              <rect x="20" y="218" width="84" height="88" rx="4" fill="#AE822E"/>
+              <text x="62" y="270" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-mono">03</text>
+              <text x="128" y="250" fill="#1B2B33" font-size="18" font-weight="700">第三方生态尚缺“开箱即测”的契约工具包与跨平台深度不均</text>
+              <text x="128" y="280" fill="#475860" font-size="14.5">Linux (/proc + Systemd) 探测最深，macOS/Windows 深度探针仍有差距；仓库外第三方开发者写 contrib 缺一致性测试 Kit 与兼容矩阵。</text>
+              <rect x="1256" y="238" width="174" height="44" rx="3" fill="#F7F0DF"/>
+              <text x="1343" y="265" text-anchor="middle" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">→ Phase 100.4 补齐</text>
+
+              <rect x="20" y="320" width="1432" height="88" rx="4" fill="#FFFFFF" stroke="#AE822E" stroke-width="1.5"/>
+              <rect x="20" y="320" width="84" height="88" rx="4" fill="#AE822E"/>
+              <text x="62" y="372" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-mono">04</text>
+              <text x="128" y="352" fill="#1B2B33" font-size="18" font-weight="700">因果实验的真实世界样本仍偏稀疏，跨用户外推证据不足</text>
+              <text x="128" y="382" fill="#475860" font-size="14.5">随机化对照组（Phase 97/98）机制已严密，但默认关闭且目前主要在作者本机与合成回归中验证，需要更多社区真实会话长期校准。</text>
+              <rect x="1256" y="340" width="174" height="44" rx="3" fill="#F7F0DF"/>
+              <text x="1343" y="367" text-anchor="middle" fill="#8C651E" font-size="13" font-weight="700" class="svg-mono">→ 社区实测共建</text>
+
+              <rect x="20" y="422" width="1432" height="88" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="1.5"/>
+              <rect x="20" y="422" width="84" height="88" rx="4" fill="#1F5668"/>
+              <text x="62" y="474" text-anchor="middle" fill="#FFFFFF" font-size="24" font-weight="700" class="svg-mono">05</text>
+              <text x="128" y="454" fill="#1B2B33" font-size="18" font-weight="700">100 个 Phase 演进后的“心智门槛”：功能很强，但新人 30 秒上手还不够极简</text>
+              <text x="128" y="484" fill="#475860" font-size="14.5">43 MCP 工具、31 CLI 命令、9 工作台对老手是利器，对首次安装者容易眼花；需要更无感的默认 dev/core 档位与零配置一键接管。</text>
+              <rect x="1256" y="442" width="174" height="44" rx="3" fill="#E5EFF2"/>
+              <text x="1343" y="469" text-anchor="middle" fill="#1F5668" font-size="13" font-weight="700" class="svg-mono">→ 持续做体验减法</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>找到真问题，路线图才不是画大饼：</strong>下一页看我们面向终局的三阶段未来演进计划。</div>
+            <div class="page-num">18 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 19 -->
+        <section class="slide" data-act="第五幕 · 现存问题与未来演进" data-dur="2 min" data-title="未来演进路线：从“可信执行”走向“可重建真相”与开放生态">
+          <div class="slide-head">
+            <div class="slide-meta-row">
+              <span class="eyebrow good">18 · FUTURE ROADMAP</span>
+              <span class="act-pill">第五幕 · 现存问题与未来演进 · 2.0 min</span>
+            </div>
+            <h2 class="slide-title">未来演进路线：从“可信执行”走向“可重建真相”与开放生态</h2>
+            <p class="slide-lead">先收敛、再瘦身、后扩张——沿着 Phase 100 → v2.0 → Agent-Native OS 原语稳步推进</p>
+          </div>
+          <div class="slide-body">
+            <svg viewBox="0 0 1472 535" width="100%" height="100%">
+              <rect x="20" y="20" width="456" height="492" rx="4" fill="#FFFFFF" stroke="#C05A32" stroke-width="2"/>
+              <rect x="20" y="20" width="456" height="54" rx="4" fill="#C05A32"/>
+              <text x="46" y="45" fill="#FFFFFF" font-size="12.5" font-weight="700" class="svg-mono">NEAR-TERM · 正在推进</text>
+              <text x="46" y="66" fill="#FFFFFF" font-size="18" font-weight="700">Phase 100.2 ~ 100.4 · 真相源与瘦身</text>
+
+              <rect x="44" y="96" width="408" height="114" rx="3" fill="#F9EAE3"/>
+              <text x="62" y="122" fill="#C05A32" font-size="15" font-weight="700">100.2 · 窄能力 SPI 拆分</text>
+              <text x="62" y="148" fill="#1B2B33" font-size="13.5">拆出 EventLogStore / AuditStore / CoordinationStore，</text>
+              <text x="62" y="172" fill="#1B2B33" font-size="13.5">清零 29 个静默空实现，不支持即显式报错，</text>
+              <text x="62" y="196" fill="#475860" font-size="13">新扩展只需实现单一 Trait 即可接入。</text>
+
+              <rect x="44" y="226" width="408" height="114" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="62" y="252" fill="#1F5668" font-size="15" font-weight="700">100.3 · 旗舰 Ports/Adapters 与可重建投影</text>
+              <text x="62" y="278" fill="#1B2B33" font-size="13.5">旗舰审计、会话、协作全面接入规范事件日志，</text>
+              <text x="62" y="302" fill="#1B2B33" font-size="13.5">JSONL / DuckDB / SIEM 降为纯投影，</text>
+              <text x="62" y="326" fill="#475860" font-size="13">删掉任意投影均可从真相源一键重建。</text>
+
+              <rect x="44" y="356" width="408" height="132" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="62" y="382" fill="#2A7A63" font-size="15" font-weight="700">100.4 · 外部生态契约与开源治理</text>
+              <text x="62" y="408" fill="#1B2B33" font-size="13.5">• 发布协议版本兼容矩阵 &amp; 扩展一致性测试 Kit</text>
+              <text x="62" y="434" fill="#1B2B33" font-size="13.5">• 提供仓库外第三方 contrib 模板工程</text>
+              <text x="62" y="460" fill="#1B2B33" font-size="13.5">• 补齐 CONTRIBUTING / SECURITY / RFC 治理</text>
+
+              <line x1="476" y1="266" x2="504" y2="266" stroke="#1F5668" stroke-width="2.5"/>
+              <polygon points="502,260 514,266 502,272" fill="#1F5668"/>
+
+              <rect x="516" y="20" width="456" height="492" rx="4" fill="#FFFFFF" stroke="#1F5668" stroke-width="2"/>
+              <rect x="516" y="20" width="456" height="54" rx="4" fill="#1F5668"/>
+              <text x="542" y="45" fill="#CFE0DC" font-size="12.5" font-weight="700" class="svg-mono">MID-TERM · v2.0 生态化</text>
+              <text x="542" y="66" fill="#FFFFFF" font-size="18" font-weight="700">旗舰合拢 × 多体强信任 × 极简接入</text>
+
+              <rect x="540" y="96" width="408" height="114" rx="3" fill="#E5EFF2"/>
+              <text x="558" y="122" fill="#1F5668" font-size="15" font-weight="700">1. 旗舰版彻底成为“微内核发行版”</text>
+              <text x="558" y="148" fill="#1B2B33" font-size="13.5">消除双轨维护成本，4 款发行版 100% 共享</text>
+              <text x="558" y="172" fill="#1B2B33" font-size="13.5">同一颗 body-kernel，按需装卸 contrib 扩展。</text>
+
+              <rect x="540" y="226" width="408" height="114" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="558" y="252" fill="#1F5668" font-size="15" font-weight="700">2. 多体联邦强签名与快权重真机联调</text>
+              <text x="558" y="278" fill="#1B2B33" font-size="13.5">ed25519 非对称签名贯通 Mesh 与记忆归属；</text>
+              <text x="558" y="302" fill="#1B2B33" font-size="13.5">旁路快权重控制面对接开源推理引擎真机演进。</text>
+
+              <rect x="540" y="356" width="408" height="132" rx="3" fill="#F7F6F2" stroke="#D8D3C8"/>
+              <text x="558" y="382" fill="#1F5668" font-size="15" font-weight="700">3. 体验做减法 × 社区因果基准共建</text>
+              <text x="558" y="408" fill="#1B2B33" font-size="13.5">• 一条命令 30 秒无感接入（默认 dev/core 减税）</text>
+              <text x="558" y="434" fill="#1B2B33" font-size="13.5">• 补齐 macOS/Windows 深度探针体验</text>
+              <text x="558" y="460" fill="#1B2B33" font-size="13.5">• 聚合匿名社区 Shadow A/B 与随机化 ATE 报告</text>
+
+              <line x1="972" y1="266" x2="1000" y2="266" stroke="#2A7A63" stroke-width="2.5"/>
+              <polygon points="998,260 1010,266 998,272" fill="#2A7A63"/>
+
+              <rect x="1012" y="20" width="440" height="492" rx="4" fill="#FFFFFF" stroke="#2A7A63" stroke-width="2"/>
+              <rect x="1012" y="20" width="440" height="54" rx="4" fill="#2A7A63"/>
+              <text x="1038" y="45" fill="#E5F2ED" font-size="12.5" font-weight="700" class="svg-mono">LONG-TERM · 终局对接</text>
+              <text x="1038" y="66" fill="#FFFFFF" font-size="18" font-weight="700">Agent-Native OS 具身原语标准</text>
+
+              <rect x="1036" y="96" width="392" height="148" rx="3" fill="#E5F2ED"/>
+              <text x="1054" y="124" fill="#2A7A63" font-size="15" font-weight="700">把四大本体原语沉淀为开放事实标准</text>
+              <text x="1054" y="154" fill="#1B2B33" font-size="13.5" class="svg-mono">• BodyManifest（具身自省名片）</text>
+              <text x="1054" y="180" fill="#1B2B33" font-size="13.5" class="svg-mono">• ContinuityCapsule（跨脑接力协议）</text>
+              <text x="1054" y="206" fill="#1B2B33" font-size="13.5" class="svg-mono">• AutonomyEnvelope（L0~L3 权限红线）</text>
+              <text x="1054" y="232" fill="#1B2B33" font-size="13.5" class="svg-mono">• ActionEnvelope（可追责动作信封）</text>
+
+              <rect x="1036" y="264" width="392" height="224" rx="3" fill="#1E4B5A"/>
+              <text x="1056" y="302" fill="#F7F0DF" font-size="14" font-weight="700" class="svg-mono">ENDGAME VISION</text>
+              <text x="1056" y="340" fill="#FFFFFF" font-size="20" font-weight="700" class="svg-serif">当数字员工遍布每一台主机：</text>
+              <text x="1056" y="376" fill="#CFE0DC" font-size="15">大脑可以按秒切换，</text>
+              <text x="1056" y="404" fill="#CFE0DC" font-size="15">身体永远在线、有记忆、</text>
+              <text x="1056" y="432" fill="#CFE0DC" font-size="15">有痛觉、可追责、能自证。</text>
+              <text x="1056" y="468" fill="#A4C4C6" font-size="12.5" class="svg-mono">Apache-2.0 · Open &amp; Vendor-Neutral</text>
+            </svg>
+          </div>
+          <div class="slide-foot">
+            <div class="bridge"><strong>最后三分钟，</strong>我们收个尾，回到最朴素的那句话。</div>
+            <div class="page-num">19 / 20</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 20 -->
+        <section class="slide slide-cover" data-act="第五幕 · 现存问题与未来演进" data-dur="1.5 min" data-title="终章：给每个瞬态大脑，配一具值得托付的身体">
+          <div class="cover-top">
+            <div class="cover-badge">CLOSING · CALL TO ACTION</div>
+            <div class="cover-repo">github.com/digoal/agent-body · Apache-2.0</div>
+          </div>
+          <div style="flex:1; display:flex; flex-direction:column; justify-content:center; gap:34px;">
+            <div>
+              <div style="font-family:var(--mono); font-size:14px; color:var(--orange); letter-spacing:2.5px; font-weight:700; margin-bottom:14px;">ONE SENTENCE TO REMEMBER</div>
+              <h2 style="font-family:var(--serif); font-size:58px; font-weight:700; line-height:1.22; color:var(--ink-primary);">
+                大模型决定 Agent <span style="color:var(--teal);">聪不聪明</span>，<br/>
+                Agent 本体决定 Agent <span style="color:var(--orange);">靠不靠谱、活不活得久</span>。
+              </h2>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:22px;">
+              <div style="background:#FFFFFF; border:1px solid var(--border); border-top:4px solid var(--teal); padding:22px 24px; border-radius:4px;">
+                <div style="font-family:var(--mono); font-size:12.5px; color:var(--teal); font-weight:700; margin-bottom:8px;">STEP 01 · 先拿 shadow_ab 证伪它</div>
+                <div style="font-size:17px; font-weight:700; color:var(--ink-primary); margin-bottom:8px;">别信 PPT，跑真机对照</div>
+                <div style="font-size:14px; color:var(--ink-secondary); line-height:1.55;">用 agent-body bench run 或开启 shadow_ab / 随机化实验，看看在你自己的机器上到底是省了还是帮倒忙。</div>
+              </div>
+              <div style="background:#FFFFFF; border:1px solid var(--border); border-top:4px solid var(--green); padding:22px 24px; border-radius:4px;">
+                <div style="font-family:var(--mono); font-size:12.5px; color:var(--green); font-weight:700; margin-bottom:8px;">STEP 02 · 来 contrib/ 写你的插件</div>
+                <div style="font-size:17px; font-weight:700; color:var(--ink-primary); margin-bottom:8px;">把行业 Know-How 装进身体</div>
+                <div style="font-size:14px; color:var(--ink-secondary); line-height:1.55;">无论是数据库探针、内部 CMDB 轨 B 沙盒还是新客户端 Hook，只需依赖 body-sdk，零内核污染。</div>
+              </div>
+              <div style="background:#FFFFFF; border:1px solid var(--border); border-top:4px solid var(--orange); padding:22px 24px; border-radius:4px;">
+                <div style="font-family:var(--mono); font-size:12.5px; color:var(--orange); font-weight:700; margin-bottom:8px;">STEP 03 · 一起定义具身原语</div>
+                <div style="font-size:17px; font-weight:700; color:var(--ink-primary); margin-bottom:8px;">Q&amp;A 与开源共建</div>
+                <div style="font-size:14px; color:var(--ink-secondary); line-height:1.55;">欢迎来 GitHub 提 Issue、挑毛病、拍砖。好工具从来不是闭门造出来的，是被真实生产踩出来的。</div>
+              </div>
+            </div>
+          </div>
+          <div class="cover-foot">
+            <span>感谢聆听 · digoal 德哥 · https://github.com/digoal/agent-body</span>
+            <span>20 / 20</span>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <aside id="notes-pane" aria-label="演讲讲稿">
+      <div class="notes-header">
+        <div class="notes-header-title">
+          <span id="notes-mode-label">本页讲稿</span>
+        </div>
+        <div class="notes-tabs">
+          <button class="notes-tab" id="tab-current" title="快捷键 N">本页 N</button>
+          <button class="notes-tab" id="tab-all" title="快捷键 T">全文 T</button>
+          <button class="notes-tab" id="tab-close" title="关闭讲稿">✕</button>
+        </div>
+      </div>
+      <div id="notes-body"></div>
+    </aside>
+
+    <div id="toc-overlay" role="dialog" aria-label="幻灯片目录">
+      <div class="toc-top">
+        <h2>演讲目录 · 《Agent 为什么需要本体？》（20 页 · 约 40 分钟）</h2>
+        <button class="btn" id="toc-close">关闭目录 (G / Esc)</button>
+      </div>
+      <div class="toc-acts" id="toc-acts"></div>
+    </div>
+  </div>
+
+  <footer id="bottom-bar">
+    <div class="bar-group">
+      <button class="bar-btn" id="btn-prev" title="上一页 (←)">← 上一页</button>
+      <button class="bar-btn" id="btn-next" title="下一页 (→ / Space)">下一页 →</button>
+      <span class="bar-status" id="bar-progress">01 / 20 · 第一幕 · 痛点共情</span>
+    </div>
+    <div class="bar-group">
+      <button class="bar-btn" id="btn-toc" title="切换目录 (G)">目录 <span class="kbd">G</span></button>
+      <button class="bar-btn" id="btn-note" title="本页讲稿 (N)">本页讲稿 <span class="kbd">N</span></button>
+      <button class="bar-btn" id="btn-all-notes" title="全文讲稿并定位当前页 (T)">全文讲稿 <span class="kbd">T</span></button>
+      <button class="bar-btn" id="btn-autoplay" title="自动播放/暂停 (P)">自动播放 <span class="kbd">P</span></button>
+      <button class="bar-btn" id="btn-fullscreen" title="全屏切换 (F)">全屏 <span class="kbd">F</span></button>
+    </div>
+  </footer>
+</div>
+
+<script>
+const SPEAKER_NOTES = [
+  [
+    "各位朋友大家好，我是 digoal 德哥。今天这四十分钟，我想跟大家聊一个我自己在重度折腾 AI Agent 之后，憋出来的一个开源项目——Agent 本体，仓库地址就在右上角。",
+    "先别急着听我讲架构、讲代码、讲 Rust。咱们今天换一种聊法：先聊聊大家每天用 Agent 踩过的坑，看看你有没有中枪；然后我们拉高视角，以终为始，先推演三五年后智能体普及的终局长什么样；最后再倒推回来，拆开 agent-body 的代码，看看它哪些地方是面向终局设计的、边界划在哪儿、现在还有哪些真毛病，以及接下来怎么演进。",
+    "听完这四十分钟，哪怕你最后不用我的项目，只要你能把“脑体分离”这套思考框架带回去，今天就没白来。咱们直接开始。"
+  ],
+  [
+    "我做这个项目的初衷其实特别朴素，不是拍脑袋追风口，是被现实逼出来的。大家如果像我一样，每天把 Claude Code、Cursor 或者各种 CLI Agent 当主力干活，用上两三个月，大概率会撞上屏幕上这三个诡异的现象。",
+    "第一个现象，电脑硬盘像吹气球一样急剧膨胀。我经常让 Agent 帮我调研 PostgreSQL 的源码、新特性或者压测场景。结果每次给它派活，它都跟第一次来这台机器似的，重新 git clone 仓库、重新装依赖、重新编译、灌一堆测试数据。用完呢，心情好给你删两下，心情不好就扔那儿了。我自己的开发机 233GB 根分区就真被干到过 100% 满盘，光重复的 target 构建缓存就吃掉 91GB。",
+    "第二个现象，完成一模一样的任务，烧的 Token 越来越多。一开始挺省，后来你给它装了一堆 SKILL，挂了一堆 MCP 和 Plugin，SOUL.md 里的规矩越写越长，记忆文件越积越厚。结果是什么？你还没开口让它干活呢，刚启动会话，光上下文底噪就已经占掉上百 K Token 了。",
+    "第三个现象最要命：花钱多了不说，产出质量反而开始往下掉。一方面是上下文一爆炸，Transformer 的注意力机制天然会被稀释，指令越遵循越差；另一方面更隐蔽，我管它叫「记忆腐烂」——Agent 某一次失误产生了一条脏记忆，以后每次遇到相似任务，向量检索还偏偏把这条脏记忆高分召回出来，不断污染上下文，结果它在同一个坑里反复摔跤。"
+  ],
+  [
+    "我当时盯着这三个现象琢磨了很久，突然觉得似曾相识——这不就是人类职场里天天发生的事吗？",
+    "你看刚入职大厂的新人，为什么前三个月很难出活？不是他不聪明，是大厂各个职能部门沉淀下来的 IT 系统、内部规章、历史代码库太庞大了，光是摸清门道，就是一道厚重的 Landing 门槛。今天的 Agent 每次开一个新会话，就相当于天天重新入职一次大厂。",
+    "再看工作十年、换过好几个岗位的老兵。你电脑里的工作文档、脚本、方案如果不定期整理归档，越攒越乱，真到要用的时候怎么翻都翻不出来。Agent 的工作区和记忆库也是同理，只写不理，必烂无疑。",
+    "还有带大团队的管理者，同时管十几个项目，事务繁杂得理都理不顺，最后怎么办？配秘书、建参谋部、靠成熟的园区物业把琐事全包圆。经济学管这叫「比较优势」——让高管专注做核心判断，把环境盘点、日程防撞、资料归档交给专业底座。",
+    "顺着这条线，我做了 agent-body。但做到一半我停下来问了自己一个很尖锐的问题：今天我们给 Agent 配“本体”，会不会只是大模型还不够强时的「暂时补丁」？等明年模型上下文扩到一千万 Token、智商再翻一倍，这东西是不是就多余了？要回答这个问题，不能盯着今天的痛点打补丁，我们必须以终为始，先看终局。"
+  ],
+  [
+    "如果我们把时间快进三到五年，站在“数字员工规模化普及”的终局回头看，有四条铁律几乎是不可逆的。",
+    "第一条，大脑商品化，环境资产化。大模型的迭代太快了，今天你用 Claude，明天可能切 Gemini、Codex，晚上跑批切本地小模型。大脑是瞬态的、随时可替换的；真正沉淀下来、不可替代的资产，是你这台物理主机上的代码库、依赖关系、团队 Know-How 和历史因果链。所以状态和记忆，绝不能绑死在某一家模型厂商的对话框里。",
+    "第二条，脑体分离的物理定律。有人说，以后模型上下文无限大、推理无限快，还要什么本体？这话违背经济学和生物学。人类大脑皮层极其耗能，所以进化出了小脑管条件反射、脊髓管痛觉、免疫系统管代谢——手碰到开水是脊髓毫秒级缩回，根本不走大脑皮层。同样，查本机 8080 端口占没占、加个目录互斥锁，确定性代码只要几十微秒、零 Token；拿大模型概率推理去猜，又慢又贵还会产生幻觉。确定性反射和概率性思考，终局必然分层。",
+    "第三条，唯一身份与因果问责。今天大家玩 Agent 还在个人电脑上，出点错大不了重来。但数字员工真要进企业生产、进政务云，每个 Agent 必须有唯一标识，每一次动作必须有不可篡改的因果链，红线动作必须物理级阻断，出了事能精确追责回放。",
+    "第四条，下一代 OS 的原生具身层。今天的 POSIX 是几十年前为人类和传统进程设计的，它只懂文件描述符和进程号，不懂什么是“资产语义”、什么是“跨大脑接力”、什么是“爆炸半径”。面向智能体时代的操作系统，迟早要长出一层原生具身底座。"
+  ],
+  [
+    "有了终局这把尺子，我们反过来一量，今天的 Agent 现状距离终局，正好隔着五道硬邦邦的结构性 GAP，而且没有一道是靠“换个更贵的模型”能填平的。",
+    "第一道是物理感官断层。大脑醒来没有本体感觉，不知道本机已经装了什么工具、跑着什么服务、改一个公共脚本会击穿下游哪三个定时任务。",
+    "第二道是小脑反射与代谢缺失。要么盲冲撞端口、多 Agent 并发写互相覆盖；要么走向另一个极端，每干一件事之前都先调工具查一遍，本地虽然只要 1 毫秒，却白白多交一整轮大模型对话税。外加临时垃圾只堆不清，硬盘越跑越胖。",
+    "第三道是事务级海马体与跨脑连续性断片。白天在 IDE 里干到一半，晚上切给自动化脚本或换一个客户端接着干，工作态瞬间清零；文件改了删了，旧向量还赖在库里反复被召回。",
+    "第四道是价值黑盒。现在市面上优化工具满天飞，个个号称省 90% Token，但到底质量升了还是降了？插件自己烧了多少 Token？是不是在帮倒忙？全靠拍脑袋。",
+    "第五道是身份信任与生态碎片化。个人研发场景和政企生产场景完全割裂，没有统一动作信封，功能一多内核就腐化成大泥球。"
+  ],
+  [
+    "看清这五道 GAP，破局的思路其实反直觉，但极其干净：对抗上下文爆炸和记忆腐烂，千万别再叠一个更复杂的 LLM 代理去管它——那是拿汽油灭火。我们要造的不是“更大的大脑”，而是一具“亚毫秒、确定性、零云端推理税的身体”。",
+    "为什么我一个干了二十年数据库的老兵，来做 Agent 本体反而觉得特别顺手？因为你仔细看那五道 GAP，数据库和操作系统领域过去四十年早就把仗打通关了。",
+    "第一板斧，把数据库的并发控制搬过来。悲观锁、乐观锁、等待图死锁检测，做成 AOPCC 乐观-悲观自适应并发控制，彻底解决“盲冲撞墙”和“步步交税”的两难。",
+    "第二板斧，把数据库的事务与多路索引搬过来。用写穿失效和 PostgreSQL 双时态 MVCC 治记忆腐烂和并发丢写；用模糊索引、BM25、图谱和向量多路融合，让弱小本地模型也能召回得准、全、干净。",
+    "第三板斧，把数据库的 v$session、pg_stat_statements、AWR 和 ADDM 搬过来，再叠上因果推断的随机化对照组，把“本体到底省了还是亏了”算成一本公开可复算的账。",
+    "第四板斧，把 PostgreSQL 最核心的架构哲学——纯机制内核与 contrib 周边物理隔离——搬过来，保证这具身体演进十年都不会腐化成大泥球。"
+  ],
+  [
+    "到这里，我们就可以非常坦诚、也非常笃定地回答开篇那个问题了：Agent 本体是不是一个“暂时方案”？",
+    "我的判断分三层看。短期一两年内，它以单二进制伴生工具的形态挂在主流 IDE 和 CLI 旁边，帮大家止血——省 Token、防撞墙、换脑不失忆。这层里面，针对某个具体客户端写的胶水桥接脚本，将来确实会随着协议统一而淘汰。",
+    "到了中期三五年，它会沉淀成一个纯微内核加开放插件生态。就像 PostgreSQL 一样，同一颗内核，长出个人开发旗舰版、政务云极简探针版、DBA 诊断哨兵版，通过统一身份和规范事件日志接入企业治理。",
+    "再到终局，它的核心原语——本体身份证 BodyManifest、跨脑接力胶囊 ContinuityCapsule、四级自治包络 L0~L3、统一动作信封 ActionEnvelope——会像当年 Docker 的容器概念进入 OCI 和 Linux 内核一样，下沉成 Agent-Native OS 的标准内核能力。",
+    "所以，外挂形态是暂时的，但「本体层」不是临时拐杖，它是智能体从玩具走向生产级数字员工的必经之路。接下来，咱们不再空谈理念，直接打开 agent-body 的代码库，逐个器官解剖它。"
+  ],
+  [
+    "这是 agent-body v1.1.0、演进到 Phase 100.1 之后的真实全景。整套系统是一个 Rust 单二进制底座，对外通过 43 个原生 MCP 工具、31 组 CLI 命令、多客户端 Hooks 和 Web 监控台保持 1:1:1 对齐。",
+    "在内部，我们把所有能力收拢为六个生理器官：第一，感官与知识网络，管黑白名单扫盘、L1~L3 分层图谱和超集检索；第二，小脑与条件反射，管 AOPCC 并发、碰壁自愈和原生 Token 守卫；第三，海马体与跨脑连续性，管写穿保鲜、PG 事务记忆和接力胶囊；第四，规约脊柱，管目录放置、L0~L3 权限红线和全链路脱敏；第五，免疫稳态与鹰眼，管双域审计、18 等待事件 AWR 和因果净值账；第六，社会协同，管多 Agent 协作锁、WFG 死锁检测和跨机 Mesh 联邦。",
+    "看底部的工程基线，全部是跑过自动化门禁的实测数据：全工作区 711 项测试全绿，生产代码零 unwrap、零 expect，零个超过 1000 行的膨胀文件，物理拆出了 3 个微内核 Crate、12 个标准五件套 contrib 扩展和 4 款发行版，其中政务云探针版纯 Rust 零 C++ 依赖，体积只有 6.7MB。",
+    "光看静态架构图容易犯困，下一页咱们直接跑个交互动画，看看小脑 AOPCC 到底有多香。"
+  ],
+  [
+    "这页大家一定要看仔细，这是我从数据库乐观锁和悲观锁里悟出来的一个非常实用的优化，叫 AOPCC——自适应乐观-悲观并发控制。",
+    "你可以点上面的四个场景按钮，再点「运行推演」实时看三条赛道的对比。咱们先看场景一：我要在本机验证一个 PostgreSQL 功能，直连 5432 端口。",
+    "以前很多人的思路是“安全第一”，让 Agent 每做一件事之前，都先调用一次 agent-body 查询端口和实例状态。听着很稳对吧？但你算笔账：agent-body 本地查库确实只要 1 毫秒，可这一来一回，逼着大模型多走了一整轮对话！重发 1.5 万 Token 上下文，白白多等两三秒。这就是「全悲观并发控制」带来的整轮对话税。",
+    "换成 AOPCC 怎么干？开工简报时，本体会给高置信、可逆的动作签发一张极轻的乐观直通租约。Agent 直接连 5432，零前置查询，一轮搞定。那万一今天 5432 刚好挂了呢？没关系，命令报错的瞬间，PostToolUse 钩子在不到 2 毫秒内反查宿主机事实图谱，把正确的替代端口或启动处方直接塞回给大模型，顺手降级这张租约。",
+    "而你再切换看场景二「启动服务 bind 8080」或者场景三「改被 Systemd 依赖的公共脚本」，这种有破坏性的动作，AOPCC 立刻切到悲观门禁，事前毫秒级拦截或预警爆炸半径。再看场景四「读 500KB 大日志或重复读文件」，原生 Token 守卫直接把大文件首屏切片并附带代码骨架，命令输出走流式蒸馏，保留 100% 失败堆栈的同时砍掉 90% 废话。W15 实证基准跑下来，直接省掉 83.9% Token 和 8 轮对话税。"
+  ],
+  [
+    "小脑管住了动作和省流，再来看感官和知识网络。这里我专门踩过一个非常真实的坑：很多人本地只跑得动 0.8B 这种极小参数模型，Embedding 质量很弱，文本稍微一长切分就失真，单靠向量检索召回率惨不忍睹。",
+    "那怎么办？我定了一条死规矩：用上 agent-body 之后的搜索能力，必须是不用它时（比如裸跑 grep/rg）的严格超集——准确、无缺失、无多余，多了少了都不行。",
+    "为了做到这一点，我们在左侧建了三层有向加权图谱：L1 是物理硬依赖，比如 Systemd 服务指向脚本和端口，权重 0.85 到 1.0；L2 是结构上卷和宏微联邦，把文件引用上卷到项目级，微观函数调用桥接 CodeGraph；L3 才是稀疏语义和行业 Know-How，而且强制每个节点 Top-K 最多留 3 条边，防毛线球爆炸。最关键的一条红线是：语义再相似，也只能标 L3，绝不允许冒充 L1 物理硬依赖。",
+    "右侧是我们的 7 路 Omni-RRF 超集检索引擎：把数据库 Trigram 模糊索引、6 列 BM25 加驼峰拆词、精确标识符 exact_id、属性图 1~2 跳扩散、章节层级与文档互链、本地向量以及事实标量过滤全部融在一起，最后过一道 Precision Gate 防噪门禁。就算你本机连 Ollama 都没开、向量通道离线，内核也会自动把权重重归一化到其余 6 路，照样稳稳跑赢裸 grep。"
+  ],
+  [
+    "接下来咱们看第三个核心器官——海马体，也是专门用来根治开篇说的「记忆腐烂」和「换脑失忆」的。这页也有交互演示，大家可以在输入框里改个任务主题，点「自动演示 5 阶段」跟着走一遍。",
+    "第一阶段，写入记忆不是直接裸存，先过 SecretRedactor 全链路脱敏和防提示词投毒清洗，再打上双时态 tx_epoch 邮戳。",
+    "第二阶段，解决记忆腐烂的关键——写穿失效。只要宿主机文件被修改或删除，本体立刻写穿把旧向量清空、标为 stale，FTS 检索强制过滤 status='active'，物理删除的文件僵尸召回率严格压到 0%。",
+    "第三阶段，多 Agent 并发写同一份记忆怎么办？我们在 contrib/mem_pg_tx 里落地了 PostgreSQL 事务级海马体：同键走 pg_advisory_xact_lock 写穿提交，读走 REPEATABLE READ 快照读。本地 PG 18.6 真机压测 16 线程并发 80 个事务，丢写率 0%，百万事件下检索 P99 只有 4.42 毫秒。",
+    "第四阶段，模拟人脑睡觉时的记忆巩固：后台空闲窗口跑 SleepTimeCompactor，按显著性评分压缩碎片记忆，真机实测压缩比 3.73 倍，关键事实保留率 100%（6 进 6 出）。",
+    "第五阶段，换脑不失忆。白天你用 Claude Code 干到一半，晚上想切 Antigravity 或 Cron 接手，本体递出一颗不超过 300 Token、脱敏抗投毒的 ContinuityCapsule 接力胶囊，新大脑瞬间接棒。而且面向未来方案 B，我们还预留了旁路快权重血缘控制面，只管三门禁原子切换和 24 毫秒按 epoch 秒级回滚，绝不把大模型训练和 GB 级权重塞进本体。"
+  ],
+  [
+    "讲到这儿，我必须聊一个我觉得 agent-body 最“反业界浮躁风气”的设计——鹰眼 Eagle 与随机化因果校准。",
+    "现在 AI 圈有个通病：随便写个插件就敢在 README 里吹“省 90% Token、提效 10 倍”。但我自己用着总犯嘀咕：它到底是在帮我省钱，还是在帮倒忙？本体自己注入上下文、调用工具，烧掉的 Token 算没算进去？",
+    "于是我们把数据库最硬核的性能诊断体系搬了进来，做成四层观测面：L1 对标 v$session，Web 端 SSE 实时看在线活跃会话和 SubAgent 树；L2 对标 pg_stat_statements，按动作指纹揪出重复调用、失败死循环和零命中召回；L3 对标 Oracle ADDM，把诊断处方通过既有 Hook 通道回灌给 Agent 自己看，让它当场改毛病。",
+    "最硬核的是 L4 因果自证，大家可以点上面的三个按钮切换看真实数据。第一步是 Phase 94 的观察性双重差分 DiD，拿同一会话里没被处方针对的动作当对照，真实库跑出净降幅 -83.3 个百分点；但观察性实验只能说明相关，不能叫因果，所以我们又做了 Phase 97 和 98 的随机化对照组——按会话哈希随机分组，延迟臂不剥夺处方，只是延后投递、到期必投，用延迟臂测出真正的因果效应 ATE，顺便校准本体自估到底高估了多少。",
+    "再点第三个按钮看 Phase 96 本体净值账：真实库收益 117.4 万 Token，扣除本体注入和调用的 1.04 万 Token 成本，净收益正 116.4 万，ROI 11286%。但右边这几条诚实性纪律更重要：样本不够坚决不下结论、延迟永不折算成 Token、如果真算出负净值就如实报负绝不遮羞。只有敢自证清白，本体才能赢得生产级信任。"
+  ],
+  [
+    "功能做到这里，老架构师心里一定会冒出一个警铃：你一口气做了这么多器官，43 个工具、28 张表、100 个 Phase，过两年会不会腐化成一坨谁也改不动的大泥球？",
+    "这个问题，我们在 Phase 70 到 74 做了一次伤筋动骨的大重构，抄的作业是我最熟悉的 PostgreSQL——src/backend 加 contrib 物理彻底隔离。",
+    "你看最左边，kernel/ 只有三个纯机制 Crate：body-sdk、body-protocol、body-kernel。里面维护 8 张对标 pg_catalog 的系统目录表、7 个生命周期 Hook 插槽和 6 大 Routine SPI。我们甚至写了静态门禁脚本：kernel 代码里严禁出现 duckdb、ollama、systemd、jvm、siem 这些具体业务词，出现一个 CI 直接红牌罚下。",
+    "中间是 12 个独立 contrib 扩展，每个都按五件套标准打包，只能单向依赖 body-sdk。支持双轨加载：高频热路径和安全 Hook 走轨 A 编译期静态链接；企业现场要接私有 CMDB、发布单、工单，走轨 B 进程外 JSON-RPC 沙盒，免重编即插即用，超时直接强杀，出站强制过脱敏和抗投毒。",
+    "这样一拆，最右边的红利立刻出来了——一核四发行版。个人研发用全功能旗舰版；上政务云生产主机，甩掉 DuckDB 和 C++ 依赖，编出 6.7MB 纯 Rust 零依赖的 agent-body-probe 探针；DBA 跳板机编出 6.4MB 的达梦/PG/人大金仓诊断哨兵；CI 里还常年养着一个 3.9MB、零 contrib 的 kernel-minimal，专门守死内核纯度。"
+  ],
+  [
+    "前面讲到终局第三条铁律：数字员工要进生产，必须有唯一身份、不可绕过的边界和可回放的真相源。这也是我们刚刚在 Phase 99 和 Phase 100.1 重点攻坚的方向。",
+    "左侧是四级自治权限包络 L0 到 L3。L0 只读永远放行；L1 可逆稳态允许本体后台静默自愈，但 100% 留痕；L2 涉及真实删文件、改源码、收件箱落盘，默认 dry-run 且必须鉴权；L3 是绝对痛觉红线——写 /etc/shadow、~/.ssh、破坏性 rm -rf、明文密钥出库，Phase 99 把它彻底硬化成 fail-closed，哪怕客户端桥接脚本出故障了也是默认阻断，绝不悄悄放行。",
+    "右侧是 Phase 100.1 刚刚落地的核心底座：统一 ActionEnvelope 与规范审计事件日志。过去一次动作经过 MCP、CLI、Hook、FDW、BgWorker，在各个账本里各记各的，很难串起来。现在内核给每一次动作套上唯一动作信封，带着 action_id、稳定派生的 agent_id、权限能力、策略裁决、幂等键、防脑裂 fencing token 和 trace_id，先落唯一的规范真相源 kernel_event_log。",
+    "而 JSONL 哈希链、企业 SIEM 外发、DuckDB OLAP 分析，统统降级为真相源的下游投影。投影丢了、乱了，随时可以从规范日志里按 action_id 精确重建。这就是从“可信执行”走向“可重建真相”的关键一步。"
+  ],
+  [
+    "架构和代码聊透了，我们把镜头拉远，讲讲做开源项目最容易栽跟头的地方——战略定位与产品边界。",
+    "历史上死掉的那些号称 “Agent OS” 或 “全能 Agent Runtime” 的项目，十个里有九个死于同一个诱惑：忍不住想长出自己的大脑。做着做着就开始在底层塞 ReAct 规划循环、做多 Agent 聊天编排、代理大模型路由，最后既臃肿又抢主战模型的饭碗，变成四不像。",
+    "我们给自己立了一条「递弱代偿防膨胀红线」，把“做什么”和“坚决不做什么”刻在脑门上。左边是我们必须做深做透的：物理感官、小脑反射、事务海马体、自治边界与因果真相源，一切以 AI Agent 大脑为第一消费者，追求极低认知负载和亚毫秒确定性。",
+    "右边这六条红线，哪怕用户呼声再高也坚决不碰：绝不内置主战 LLM 规划和训练循环，绝不把 GB 级模型权重塞进 PG 堆表；绝不替代 LangGraph、CrewAI 这些上层编排框架；绝不替代 Docker、gVisor 虚拟化沙箱；绝不替代 Vault 密钥托管和堡垒机；绝不替代企业级 IAM、SIEM 或通用 OLTP 数据库。",
+    "克制很难，但克制恰恰是一个底座级开源项目最稀缺的护城河。"
+  ],
+  [
+    "因为边界划得足够干净，我们在生态协作上就完全没有“竞品焦虑”，而是四向开放、甘当底座，让上下游所有生态接入后都变得更强。",
+    "往北看，对接所有上游大脑和客户端：原生单入口 Rust Hook 覆盖 Antigravity、Claude Code、Cursor、Codex、Hermes。更贴心的是，我们知道工具一多 Schema 本身就吃 Token，所以主动提供 MCP 减税档位——切到 dev 档只暴露 18 个高频研发工具，立省 51.6% Schema 字节；切到 core 档只留 10 个核心工具，立省 78%。",
+    "往西看，走宏微联邦，绝不重复造轮子：宏观文件与服务拓扑本体来管，微观函数级 AST 调用直接桥接 CodeGraph；长期记忆通过开放 SPI 兼容 SQLite、PG 事务海马体、Mem0、Letta；快权重计算和合并留在旁路模型引擎。",
+    "往东看，对接政企与云平台：私有 CMDB、工单走轨 B 沙盒免重编接入；合规日志走 Syslog/OTLP 扇出对接省级 SIEM；多机协作走 MeshEnvelope v1.0，互换 BodyManifest 名片、HMAC 防重放、文件进隔离收件箱。",
+    "往南看，替 Agent 托管宿主机百级 SKILL、MCP 和外部服务通讯录，把原本动辄 45 万 Token 的静态注入压成 358 Token 的按需 Top-K 召回，真正当好上下文的减压阀。"
+  ],
+  [
+    "说了这么多架构，回到实证。我特别反感那种“只晒省了 99% Token，绝口不提答对没有”的跑分——你要是把上下文全删光，省 Token 率能做到 100%，但那叫作弊。",
+    "所以我们在 Benchmark v4.1 里立了「帕累托双门禁」：定义了一套确定性的四维质量分 Q——40% 事实召回、30% 信噪比、20% 可执行性、10% 安全合规，硬性要求加上本体后的质量分必须大于等于裸奔基线，而且必含真值事实 100% 命中，少一条直接判 FAIL。",
+    "在这个严苛门禁下，大家看这四组真机实测数：W7 技能预算路由从 45 万压到 358 Token，省 99.9%；放置推导 30 微秒、3 跳图 120 微秒、FTS5 250 微秒；PG 18.6 百万事件海马体检索 P99 4.42 毫秒、回滚 24 毫秒；综合质量分从 37.6 跃升到 99.8，净增 62.1 分，明文密钥残留严格 0%。",
+    "但比这四个数字更能证明它靠谱的，是下面这三次我们在 user_feedback.md 里狠狠打自己脸的真实记录：早期简报冷启动竟然比裸奔慢 10 倍，查出绕库扫盘后一把压降 46 倍；早期依赖审计 76.2% 假阳性，治到健康分回 100；守护进程曾飙到 600% CPU，抓出 DuckDB 三万五千次自动提交彻底根治。好底座不是吹出来的，是自己拿真数据往死里挑刺挑出来的。"
+  ],
+  [
+    "既然说到挑刺，今天台下都是懂行的技术老手，我绝对不藏着掖着——直接翻开最新源码，把当前 agent-body 存在的五个真实问题亮给大家看。",
+    "第一个问题，双轨还没有彻底合拢。虽然微内核 kernel/ 已经非常干净了，但个人旗舰版主干里还背着历史遗留的 96 方法胖 StorageProvider SPI，里面还有 29 个静默返回空结果的默认实现。这意味着社区开发者想接一个新存储后端或新扩展，接入成本依然偏高。",
+    "第二个问题，多账本投影还没完全合一。Phase 100.1 刚刚在微内核落地了规范审计日志，但旗舰版里的 audit_events 表、audit_chain.jsonl、鹰眼各种 jsonl 和 DuckDB 之间，依然存在多头写入，还没完全收口成“单一真相源派生可重建投影”。",
+    "第三个问题，第三方生态工具链和跨平台深度不均。Linux 上 /proc 和 Systemd 挖得最深，macOS 和 Windows 虽然跑通了基础探针，但深度运维能力还有差距；同时仓库外开发者想写第三方 contrib，还缺开箱即用的一致性测试 Kit 和协议兼容矩阵。",
+    "第四个问题，随机化因果实验的真实世界样本还很稀疏。机制虽然建得很严谨，但默认关闭，目前主要在我本机和回归集里验证，还缺大量不同研发习惯的真实会话数据来做长期校准。",
+    "第五个问题，100 个 Phase 迭下来，能力很厚实，但对新用户的心智门槛变高了。43 个工具、31 组命令、9 个工作台，老手用着爽，新人第一次装容易眼花。体验上必须继续做减法。"
+  ],
+  [
+    "把真问题摊在桌面上，未来演进计划自然就脚踏实地，而不是画大饼。我们沿着“先收敛、再瘦身、后扩张”的节奏分三步走。",
+    "近期，也就是正在推进的 Phase 100.2 到 100.4：100.2 把 96 方法胖 SPI 拆成 EventLogStore、AuditStore、CoordinationStore 这些窄能力 Trait，清零那 29 个静默空实现，不支持就明确报错；100.3 让旗舰审计、会话、协作全部通过端口接入规范事件日志，实现删掉任意投影一键重建；100.4 补齐协议兼容矩阵、扩展一致性测试 Kit、仓库外模板工程以及 CONTRIBUTING 和 SECURITY 开源治理。",
+    "中期迈向 v2.0 生态化：旗舰版彻底瘦身为“同一颗微内核 + contrib 组合的发行版”，彻底消除双轨债；给 Mesh 和记忆归属加上 ed25519 非对称强签名，把旁路快权重控制面和主流开源推理引擎做真机联调；同时在接入体验上狠做减法，做到一条命令 30 秒无感接入、默认走低税档位，并补齐 macOS 和 Windows 的深度探针。",
+    "远期对接终局：推动 BodyManifest、ContinuityCapsule、AutonomyEnvelope、ActionEnvelope 这四个核心原语沉淀为开放事实标准，让未来的操作系统原生具备智能体具身层。"
+  ],
+  [
+    "四十分钟很快，最后我用一句话帮大家收个尾，也是我写下这十万行代码之后最深的体会：",
+    "大模型决定了你的 Agent 聪不聪明；而 Agent 本体，决定了你的 Agent 靠不靠谱、省不省心、能不能在生产环境里活得久。",
+    "如果你今天听完有点共鸣，不用急着相信我 PPT 里的任何一句话。我更推荐你做三件事：第一，拉下代码跑一遍 bench run，或者直接打开 shadow_ab 和随机化实验，拿你自己电脑上的真实任务去证伪它，看看它到底是帮你省了 Token，还是在帮倒忙；第二，如果你是数据库专家、运维老兵或者工具作者，欢迎到 contrib/ 写一个属于你领域的扩展插件，零内核污染；第三，直接来 GitHub 提 Issue 拍砖。",
+    "好工具从来不是闭门造出来的，是被真实生产环境踩出来的。今天我的分享就到这里，谢谢大家，接下来欢迎提问交流！"
+  ]
+];
+
+const slides = Array.from(document.querySelectorAll('.slide'));
+const totalSlides = slides.length;
+let currentIdx = 0;
+let notesMode = 'closed';
+let tocOpen = false;
+let autoplayTimer = null;
+let autoplayTickTimer = null;
+let autoplayElapsed = 0;
+const AUTOPLAY_INTERVAL_MS = 15000;
+
+const appEl = document.getElementById('app');
+const stageWrap = document.getElementById('stage-wrap');
+const stageEl = document.getElementById('stage');
+const notesPane = document.getElementById('notes-pane');
+const notesBody = document.getElementById('notes-body');
+const notesModeLabel = document.getElementById('notes-mode-label');
+const tocOverlay = document.getElementById('toc-overlay');
+const tocActs = document.getElementById('toc-acts');
+const barProgress = document.getElementById('bar-progress');
+const autoplayBar = document.getElementById('autoplay-bar');
+
+const btnPrev = document.getElementById('btn-prev');
+const btnNext = document.getElementById('btn-next');
+const btnToc = document.getElementById('btn-toc');
+const btnNote = document.getElementById('btn-note');
+const btnAllNotes = document.getElementById('btn-all-notes');
+const btnAutoplay = document.getElementById('btn-autoplay');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const tabCurrent = document.getElementById('tab-current');
+const tabAll = document.getElementById('tab-all');
+const tabClose = document.getElementById('tab-close');
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function fitStage() {
+  const rect = stageWrap.getBoundingClientRect();
+  const availW = Math.max(200, rect.width - 28);
+  const availH = Math.max(120, rect.height - 24);
+  const scale = Math.min(availW / 1600, availH / 900);
+  stageEl.style.transform = `scale(${scale})`;
+}
+
+const resizeObs = new ResizeObserver(() => fitStage());
+resizeObs.observe(stageWrap);
+window.addEventListener('resize', fitStage);
+notesPane.addEventListener('transitionend', fitStage);
+document.addEventListener('fullscreenchange', () => {
+  const isFs = !!document.fullscreenElement;
+  btnFullscreen.classList.toggle('active', isFs);
+  setTimeout(fitStage, 60);
+});
+
+function buildToc() {
+  const groups = new Map();
+  slides.forEach((s, idx) => {
+    const act = s.dataset.act || '演讲内容';
+    if (!groups.has(act)) groups.set(act, []);
+    groups.get(act).push({
+      idx,
+      title: s.dataset.title || `第 ${idx + 1} 页`,
+      dur: s.dataset.dur || ''
+    });
+  });
+  tocActs.innerHTML = '';
+  groups.forEach((items, act) => {
+    const box = document.createElement('div');
+    box.className = 'toc-act-box';
+    const h = document.createElement('div');
+    h.className = 'toc-act-title';
+    h.textContent = act;
+    box.appendChild(h);
+    items.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'toc-item' + (item.idx === currentIdx ? ' active' : '');
+      row.dataset.tocIdx = item.idx;
+      row.innerHTML = `<span class="toc-num">${pad2(item.idx + 1)}</span><span>${item.title}</span><span class="toc-dur">${item.dur}</span>`;
+      row.addEventListener('click', () => {
+        goToSlide(item.idx);
+        setToc(false);
+      });
+      box.appendChild(row);
+    });
+    tocActs.appendChild(box);
+  });
+}
+
+function updateTocHighlight() {
+  tocActs.querySelectorAll('.toc-item').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.tocIdx) === currentIdx);
+  });
+}
+
+function setToc(open) {
+  tocOpen = open;
+  tocOverlay.classList.toggle('open', tocOpen);
+  btnToc.classList.toggle('active', tocOpen);
+  if (tocOpen) updateTocHighlight();
+}
+
+function makeNoteCardHtml(idx) {
+  const s = slides[idx];
+  const title = s.dataset.title || `第 ${idx + 1} 页`;
+  const dur = s.dataset.dur || '';
+  const paras = (SPEAKER_NOTES[idx] || []).map(p => `<p>${p}</p>`).join('');
+  return `
+    <div class="note-card ${idx === currentIdx ? 'active' : ''}" data-note-idx="${idx}">
+      <div class="note-card-head">
+        <span class="note-slide-id">SLIDE ${pad2(idx + 1)} / ${pad2(totalSlides)}</span>
+        <span class="note-dur">${dur}</span>
+      </div>
+      <div class="note-title">${title}</div>
+      <div class="note-text">${paras}</div>
+    </div>
+  `;
+}
+
+function scrollToCurrentNote(instant) {
+  if (notesMode !== 'all') return;
+  const target = notesBody.querySelector(`.note-card[data-note-idx="${currentIdx}"]`);
+  if (!target) return;
+  const topOffset = target.offsetTop - notesBody.offsetTop - 12;
+  notesBody.scrollTo({ top: Math.max(0, topOffset), behavior: instant ? 'auto' : 'smooth' });
+}
+
+function renderNotes(instantScroll = false) {
+  const isOpen = notesMode !== 'closed';
+  notesPane.classList.toggle('open', isOpen);
+  btnNote.classList.toggle('active', notesMode === 'current');
+  btnAllNotes.classList.toggle('active', notesMode === 'all');
+  tabCurrent.classList.toggle('active', notesMode === 'current');
+  tabAll.classList.toggle('active', notesMode === 'all');
+
+  if (!isOpen) {
+    setTimeout(fitStage, 240);
+    return;
+  }
+
+  if (notesMode === 'current') {
+    notesModeLabel.textContent = `本页讲稿 · 第 ${pad2(currentIdx + 1)} 页`;
+    notesBody.innerHTML = makeNoteCardHtml(currentIdx);
+    notesBody.scrollTop = 0;
+  } else if (notesMode === 'all') {
+    notesModeLabel.textContent = `全文讲稿（共 ${totalSlides} 页 · 翻页自动联动）`;
+    if (notesBody.querySelectorAll('.note-card').length !== totalSlides) {
+      notesBody.innerHTML = slides.map((_, i) => makeNoteCardHtml(i)).join('');
+      notesBody.querySelectorAll('.note-card').forEach(card => {
+        card.addEventListener('click', () => {
+          goToSlide(Number(card.dataset.noteIdx));
+        });
+      });
+    } else {
+      notesBody.querySelectorAll('.note-card').forEach(card => {
+        card.classList.toggle('active', Number(card.dataset.noteIdx) === currentIdx);
+      });
+    }
+    requestAnimationFrame(() => scrollToCurrentNote(instantScroll));
+  }
+  setTimeout(fitStage, 50);
+  setTimeout(fitStage, 240);
+}
+
+function toggleNotesMode(targetMode) {
+  if (notesMode === targetMode) {
+    notesMode = 'closed';
+  } else {
+    notesMode = targetMode;
+  }
+  renderNotes(true);
+}
+
+function goToSlide(idx) {
+  const clamped = Math.max(0, Math.min(totalSlides - 1, idx));
+  slides[currentIdx].classList.remove('active');
+  currentIdx = clamped;
+  slides[currentIdx].classList.add('active');
+
+  const act = slides[currentIdx].dataset.act || '';
+  barProgress.textContent = `${pad2(currentIdx + 1)} / ${pad2(totalSlides)} · ${act}`;
+  updateTocHighlight();
+
+  if (notesMode === 'current') {
+    renderNotes(true);
+  } else if (notesMode === 'all') {
+    notesBody.querySelectorAll('.note-card').forEach(card => {
+      card.classList.toggle('active', Number(card.dataset.noteIdx) === currentIdx);
+    });
+    scrollToCurrentNote(false);
+  }
+
+  if (autoplayTimer) {
+    autoplayElapsed = 0;
+    autoplayBar.style.width = '0%';
+  }
+  fitStage();
+}
+
+function stopAutoplay() {
+  if (autoplayTimer) clearInterval(autoplayTimer);
+  if (autoplayTickTimer) clearInterval(autoplayTickTimer);
+  autoplayTimer = null;
+  autoplayTickTimer = null;
+  autoplayElapsed = 0;
+  autoplayBar.style.width = '0%';
+  btnAutoplay.classList.remove('playing');
+  btnAutoplay.innerHTML = '自动播放 <span class="kbd">P</span>';
+}
+
+function toggleAutoplay() {
+  if (autoplayTimer) {
+    stopAutoplay();
+    return;
+  }
+  autoplayElapsed = 0;
+  btnAutoplay.classList.add('playing');
+  btnAutoplay.innerHTML = '暂停播放 <span class="kbd">P</span>';
+  autoplayTickTimer = setInterval(() => {
+    autoplayElapsed += 200;
+    const pct = Math.min(100, (autoplayElapsed / AUTOPLAY_INTERVAL_MS) * 100);
+    autoplayBar.style.width = `${pct}%`;
+  }, 200);
+  autoplayTimer = setInterval(() => {
+    if (currentIdx < totalSlides - 1) {
+      goToSlide(currentIdx + 1);
+    } else {
+      stopAutoplay();
+    }
+  }, AUTOPLAY_INTERVAL_MS);
+}
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    if (appEl.requestFullscreen) {
+      appEl.requestFullscreen().catch(() => {});
+    }
+  } else {
+    if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+}
+
+btnPrev.addEventListener('click', () => goToSlide(currentIdx - 1));
+btnNext.addEventListener('click', () => goToSlide(currentIdx + 1));
+btnToc.addEventListener('click', () => setToc(!tocOpen));
+document.getElementById('toc-close').addEventListener('click', () => setToc(false));
+btnNote.addEventListener('click', () => toggleNotesMode('current'));
+btnAllNotes.addEventListener('click', () => toggleNotesMode('all'));
+tabCurrent.addEventListener('click', () => { notesMode = 'current'; renderNotes(true); });
+tabAll.addEventListener('click', () => { notesMode = 'all'; renderNotes(true); });
+tabClose.addEventListener('click', () => { notesMode = 'closed'; renderNotes(true); });
+btnAutoplay.addEventListener('click', toggleAutoplay);
+btnFullscreen.addEventListener('click', toggleFullscreen);
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || (e.target && e.target.isContentEditable)) {
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  const key = e.key;
+  if (key === 'ArrowRight' || key === 'PageDown' || key === ' ') {
+    e.preventDefault();
+    if (tocOpen) setToc(false);
+    goToSlide(currentIdx + 1);
+  } else if (key === 'ArrowLeft' || key === 'PageUp') {
+    e.preventDefault();
+    if (tocOpen) setToc(false);
+    goToSlide(currentIdx - 1);
+  } else if (key === 'Home') {
+    e.preventDefault();
+    goToSlide(0);
+  } else if (key === 'End') {
+    e.preventDefault();
+    goToSlide(totalSlides - 1);
+  } else if (key === 'g' || key === 'G') {
+    e.preventDefault();
+    setToc(!tocOpen);
+  } else if (key === 'n' || key === 'N') {
+    e.preventDefault();
+    toggleNotesMode('current');
+  } else if (key === 't' || key === 'T') {
+    e.preventDefault();
+    toggleNotesMode('all');
+  } else if (key === 'p' || key === 'P') {
+    e.preventDefault();
+    toggleAutoplay();
+  } else if (key === 'f' || key === 'F') {
+    e.preventDefault();
+    toggleFullscreen();
+  } else if (key === 'Escape') {
+    if (tocOpen) {
+      setToc(false);
+    } else if (notesMode !== 'closed') {
+      notesMode = 'closed';
+      renderNotes(true);
+    }
+  }
+});
+
+const AOPCC_SCENES = {
+  pg5432: {
+    desc: '场景 ①：验证本机 PostgreSQL 功能（假设 :5432 已就绪，可逆低风险只读）',
+    badge: '策略判定：OPTIMISTIC 乐观直通租约',
+    takeaway: '<strong>工程铁律：</strong>本地查库只要 1ms，但迫使 LLM 多走一轮对话要重发 5k~30k 上下文——AOPCC 省掉的是整轮对话税 C_turn。',
+    bare: { w: 94, log: '反复跑 ps/ss/which psql → 尝试安装/试错端口 → 3 轮完成', tok: '24,800', rnd: '3 轮', risk: '低效浪费' },
+    pcc:  { w: 62, log: '强制先调 body_env_port(5432) [1ms] → 重发上下文 → 第 2 轮连库', tok: '15,400', rnd: '2 轮', risk: '多交 1 轮税' },
+    body: { w: 18, log: '消费开工乐观租约直连 psql -p 5432（若碰壁 <2ms 注入替代处方）', tok: '1,250', rnd: '1 轮', risk: '0 对话税 ✓' }
+  },
+  port8080: {
+    desc: '场景 ②：启动新 Web 测试服务（uvicorn --port 8080 · 写操作/端口绑定）',
+    badge: '策略判定：PESSIMISTIC_LOCK 悲观防撞红线',
+    takeaway: '<strong>并发区分：</strong>ConcurrencyPolicyClassifier 精准识别客户端连接 vs 服务端 bind，高风险端口绑定绝不乐观盲冲。',
+    bare: { w: 98, log: '直接 bind :8080 → EADDRINUSE 撞崩或报错 → 查进程换端口重来', tok: '19,600', rnd: '3 轮', risk: '端口撞车 ✕' },
+    pcc:  { w: 54, log: '事前调 body_port_check → 得知 8080 被占 → 改用推荐空闲端口 8081', tok: '9,800', rnd: '2 轮', risk: '安全但偏慢' },
+    body: { w: 22, log: 'PreToolUse 毫秒级拦截 :8080 占用，当场附带推荐连续空闲端口 :8081', tok: '1,620', rnd: '1 轮', risk: '零碰撞拦截 ✓' }
+  },
+  systemd: {
+    desc: '场景 ③：修改公共脚本 /shared_proj/sync.py（被 3 个 Systemd 与 Cron 依赖）',
+    badge: '策略判定：CAUTIOUS_CAS + L1 爆炸半径预警',
+    takeaway: '<strong>痛觉反射：</strong>修改公共模块前自动沿 L1 物理图谱推演 3 跳依赖（~120μs），阻断无意击穿线上流水线。',
+    bare: { w: 100, log: '直接覆盖改写 → 下游 3 个 Systemd 服务凌晨崩溃 → 事后排障两小时', tok: '38,000+', rnd: '5+ 轮', risk: '线上事故 ✕' },
+    pcc:  { w: 68, log: '手工 grep 全盘找引用 → 漏掉 /etc/systemd 软链 → 仍存盲区', tok: '21,500', rnd: '3 轮', risk: '漏报风险' },
+    body: { w: 24, log: '120μs 推演 3 跳 L1 爆炸半径 → 列出 3 个受影响 Unit 并加目录互斥锁', tok: '1,880', rnd: '1 轮', risk: '零事故护航 ✓' }
+  },
+  biglog: {
+    desc: '场景 ④：读取 500KB 日志 / 运行全量 cargo test / 重复读同一源码文件',
+    badge: '策略判定：TokenGuard 切片 + Distill 蒸馏 + ReadLedger',
+    takeaway: '<strong>零 DB 快路径：</strong>不增加第 44 个 MCP 工具，在 Hook 入口原生完成首屏切片、骨架导览、输出蒸馏与重复读拦截。',
+    bare: { w: 100, log: '整本 500KB 吞进 Context + 30K 绿字测试日志冲爆上下文窗口', tok: '68,400', rnd: '2 轮', risk: '上下文爆仓 ✕' },
+    pcc:  { w: 72, log: '手工限制行数但多次重复读取同一片段，上下文持续膨胀', tok: '29,200', rnd: '3 轮', risk: '隐性浪费' },
+    body: { w: 16, log: '首屏 250 行切片+骨架导览；Distill 保留 100% 失败堆栈；重复读拦截', tok: '2,410', rnd: '1 轮', risk: '省流 96%+ ✓' }
+  }
+};
+
+let currentAopcc = 'pg5432';
+function resetAopcc() {
+  const sc = AOPCC_SCENES[currentAopcc];
+  document.getElementById('aopcc-scene-desc').textContent = sc.desc;
+  document.getElementById('aopcc-policy-badge').textContent = sc.badge;
+  document.getElementById('aopcc-takeaway').innerHTML = sc.takeaway;
+  ['bare', 'pcc', 'body'].forEach(k => {
+    document.getElementById(`${k}-bar`).style.width = '0%';
+    document.getElementById(`${k}-log`).textContent = '准备就绪，点击「▶ 运行推演」开始对比...';
+    document.getElementById(`${k}-tok`).textContent = '—';
+    document.getElementById(`${k}-rnd`).textContent = '—';
+    document.getElementById(`${k}-risk`).textContent = '—';
+  });
+}
+
+function playAopcc() {
+  const sc = AOPCC_SCENES[currentAopcc];
+  resetAopcc();
+  setTimeout(() => {
+    ['bare', 'pcc', 'body'].forEach((k, i) => {
+      setTimeout(() => {
+        document.getElementById(`${k}-bar`).style.width = sc[k].w + '%';
+        document.getElementById(`${k}-log`).textContent = sc[k].log;
+        document.getElementById(`${k}-tok`).textContent = sc[k].tok;
+        document.getElementById(`${k}-rnd`).textContent = sc[k].rnd;
+        document.getElementById(`${k}-risk`).textContent = sc[k].risk;
+      }, i * 180);
+    });
+  }, 60);
+}
+
+document.querySelectorAll('[data-aopcc]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-aopcc]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentAopcc = btn.dataset.aopcc;
+    playAopcc();
+  });
+});
+document.getElementById('aopcc-play').addEventListener('click', playAopcc);
+document.getElementById('aopcc-reset').addEventListener('click', resetAopcc);
+
+let hippoIdx = 0;
+let hippoTimer = null;
+
+function renderHippoStep(idx) {
+  hippoIdx = idx;
+  const task = (document.getElementById('hippo-task-input').value || '排查 PG 18.6 WAL 写放大').trim();
+  document.querySelectorAll('.h-step').forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+    el.classList.toggle('done', i < idx);
+  });
+
+  const stages = [
+    {
+      title: '[STEP 01] 事实与经验写入海马体（SecretRedactor 脱敏 + 双时态 tx_epoch）',
+      code:
+`> agent-body memory add --type experience --task "${task}"
+[SecretRedactor]      已脱敏 URI 口令 & API Token (明文残留 = 0%)
+[InjectionScanner]    间接提示词注入检测通过 (0 风险)
+[TxMemoryProvider]    分配双时态邮戳 tx_epoch = 1042, valid_range = [now, ∞)
+[EvidenceSHA256]      sha256:9f4a2e...81c0 已落库并同步写入 audit_events`,
+      kpis: [['0%', '明文凭据残留'], ['1042', '当前 tx_epoch'], ['< 2 ms', '写入延迟'], ['100%', '审计覆盖率']],
+      note: '<strong>写入即净化：</strong>任何进入海马体的记忆先过脱敏与抗投毒双闸门，绝不把明文密码或外部越狱指令带入后续会话。'
+    },
+    {
+      title: '[STEP 02] 宿主机文件改删 → 写穿失效（彻底根治“记忆腐烂”与僵尸召回）',
+      code:
+`[inotify / FSEvents]  检测到 "${task}" 关联配置文件被修改/旧脚本已删除
+[Write-Through]       立即置 embedding_status = "stale"，清空旧向量 '[]'
+[Cascade Prune]       级联清理幽灵端口与失效依赖边；旧版自动摘要归档为 archived
+[FTS5 Query Guard]    强制追加 WHERE status = 'active' → 已删文件僵尸召回率 = 0%`,
+      kpis: [['0%', '僵尸记忆召回率'], ['100%', 'DQ5 新鲜度抽检'], ['0', '残留幽灵端口'], ['60 s', 'Watcher 折叠防洪']],
+      note: '<strong>为什么不腐烂：</strong>普通向量库只管往里塞，文件早变了还召回旧结论；本体通过物理事件写穿失效，保证记忆永远对齐磁盘真相。'
+    },
+    {
+      title: '[STEP 03] 多 Agent 并发写同一主题 → PostgreSQL 事务级海马体 MVCC',
+      code:
+`[contrib/mem_pg_tx]   16 个并发 Agent 线程同时更新 "${task}" 排障记录
+[Write Lock]          同键 pg_advisory_xact_lock 写穿串行化提交 (valid_range 0 重叠)
+[Snapshot Read]       读请求走 REPEATABLE READ READ ONLY + LSM 解耦检索段
+[PG 18.6 实测]        80 并发事务丢写率 = 0% · 百万事件检索 P50 = 2.66ms / P99 = 4.42ms`,
+      kpis: [['0%', '80 并发 tx 丢写率'], ['2.66 ms', '百万事件 P50'], ['4.42 ms', '百万事件 P99'], ['0', '双时态区间重叠']],
+      note: '<strong>无锁长推理红线：</strong>严禁跨 LLM 推理持有 2PL 长锁；单机默认零配置 SQLite，多脑共享一键热切 PostgreSQL。'
+    },
+    {
+      title: '[STEP 04] 空闲窗口睡眠整理（SleepTimeCompactor · 压缩不丢事实）',
+      code:
+`[L1_AUTONOMIC]        后台空闲期触发 SleepTimeCompactor (任务: "${task}")
+[SalienceScorer]      按 STC 显著性评分归并碎片记录，保留全部 6 条核心物理事实
+[PredictabilityGate]  低可预测查询自动旁路，避免过度压缩误伤冷门精确事实
+[PG 18.6 真机实测]    272 tok → 73 tok（压缩比 3.73×）· 关键事实保留 6/6 (100%)`,
+      kpis: [['3.73×', '睡眠压缩比'], ['100%', '保留事实 (6/6)'], ['5.19 ms', '热路径 P50'], ['OUT_AGENT', '全量审计留痕']],
+      note: '<strong>像人脑睡眠一样整理记忆：</strong>白天高频干活不做重压缩，空闲期后台归并去重，同时受帕累托门禁守卫绝不丢关键事实。'
+    },
+    {
+      title: '[STEP 05] 换大脑无损接力（ContinuityCapsule ≤ 300 tok + 方案 B 24ms 回滚）',
+      code:
+`[Handoff Save]        Claude Code 挂起 "${task}" → 签发脱敏接力胶囊 (186 tok ≤ 300)
+[Handoff Resume]      Antigravity / 夜间 Cron 醒来 10ms 吞入胶囊：
+                      · 目标/活跃文件/已验证事实/阻塞点/下一步提示 100% 连续
+[FastWeight M3]       旁路快权重血缘三门禁原子切换 · 异常按 tx_epoch 24ms 秒级回滚`,
+      kpis: [['≤300 tok', '接力胶囊上限'], ['24 ms', 'epoch 秒级回滚'], ['100%', '3 类故障拦截率'], ['换脑不失忆', '跨客户端连续性']],
+      note: '<strong>方案 A → B 红线：</strong>绝不把 LLM 推理或 GB 级权重塞进 PG 堆表；本体只管血缘、三门禁切换与 epoch 24ms 秒级回滚。'
+    }
+  ];
+
+  const st = stages[idx];
+  document.getElementById('hippo-stage-title').textContent = st.title;
+  document.getElementById('hippo-code').textContent = st.code;
+  st.kpis.forEach((kv, i) => {
+    document.getElementById(`hk-v${i + 1}`).textContent = kv[0];
+    document.getElementById(`hk-l${i + 1}`).textContent = kv[1];
+  });
+  document.getElementById('hippo-note').innerHTML = st.note;
+}
+
+document.querySelectorAll('.h-step').forEach(el => {
+  el.addEventListener('click', () => {
+    if (hippoTimer) { clearInterval(hippoTimer); hippoTimer = null; }
+    renderHippoStep(Number(el.dataset.hstep));
+  });
+});
+document.getElementById('hippo-next').addEventListener('click', () => {
+  if (hippoTimer) { clearInterval(hippoTimer); hippoTimer = null; }
+  renderHippoStep((hippoIdx + 1) % 5);
+});
+document.getElementById('hippo-reset').addEventListener('click', () => {
+  if (hippoTimer) { clearInterval(hippoTimer); hippoTimer = null; }
+  renderHippoStep(0);
+});
+document.getElementById('hippo-auto').addEventListener('click', () => {
+  if (hippoTimer) { clearInterval(hippoTimer); hippoTimer = null; }
+  renderHippoStep(0);
+  let step = 0;
+  hippoTimer = setInterval(() => {
+    step++;
+    if (step >= 5) {
+      clearInterval(hippoTimer);
+      hippoTimer = null;
+      return;
+    }
+    renderHippoStep(step);
+  }, 1900);
+});
+
+const EAGLE_VIEWS = {
+  did: {
+    title: 'Phase 94 · 观察性双重差分（DiD）：剥离“会话自然漂移”',
+    sub: '处理组（被处方针对的动作）vs 对照组（同期同会话未被针对的同口径动作）',
+    bars: [
+      { label: '处理组 · 处方前重复浪费率 (Before 5/6)', pct: 83.3, val: '83.3%', color: '#C05A32' },
+      { label: '处理组 · 处方后重复浪费率 (After 0/6)', pct: 4, val: '0.0% (↓83.3pp)', color: '#2A7A63' },
+      { label: '对照组 · 同期前段浪费率 (Before 5/6)', pct: 83.3, val: '83.3%', color: '#AE822E' },
+      { label: '对照组 · 同期后段浪费率 (After 5/6)', pct: 83.3, val: '83.3% (无变化)', color: '#AE822E' }
+    ],
+    verdict: '真机实测 DiD = (0.0% - 83.3%) - (83.3% - 83.3%) = -83.3pp → 判定：attributed（与处方显著相关）',
+    honesty: [
+      '<strong>无随机化只称相关：</strong>观察性准实验绝不谎称“严格因果”，明确标注口径边界。',
+      '<strong>设计偏向低估：</strong>若对照组同期也在改善，净差会被抵消，宁可判不可归因也不虚报。',
+      '<strong>样本门槛与无对照规则：</strong>before &lt;3 或 after &lt;5 或无对照组，一律不下结论。'
+    ]
+  },
+  ab: {
+    title: 'Phase 97~98 · 随机化对照组（ATE）：把“相关”升级为“严格因果”',
+    sub: '会话级确定性哈希分组（sha256(salt|conv_id)），覆盖处方回灌 + guard / distill / read_ledger 三机制',
+    bars: [
+      { label: '立即臂（Immediate Arm）· 机制即时生效', pct: 28, val: '输出显著压降（因果 ATE 基线）', color: '#2A7A63' },
+      { label: '延迟臂（Delayed Arm）· 到期必投不剥夺', pct: 86, val: '结局窗对照（延迟而非永久剥夺）', color: '#1F5668' },
+      { label: '安慰剂检验（Placebo · 200 轮标签打乱）', pct: 8, val: '真实效应 ≈ 0（校验无统计假阳性）', color: '#7C8A90' },
+      { label: '偏差校准 Bias = 本体自估 ② − 因果 ATE ①', pct: 42, val: '量化规则估算相对因果的高估/低估', color: '#C05A32' }
+    ],
+    verdict: '随机化单元 = 统计单元 = 会话 · 默认关闭（开启即知情同意）· 延迟臂不污染生产疗效账本',
+    honesty: [
+      '<strong>延迟而非剥夺：</strong>正面回应生产伦理顾虑，延迟臂到期必投、投不出去记 expired 如实披露。',
+      '<strong>不做选择性排除：</strong>治疗落地用注入账本核实，窗外记录单列，主估计严格守 ITT 纪律。',
+      '<strong>生产账本零污染：</strong>测试二进制自动隔离账本路径，按 source 字段排除测试行。'
+    ]
+  },
+  roi: {
+    title: 'Phase 96 · 本体净值账（同账对比：本体收益 vs 本体自身开销）',
+    sub: '解决灵魂拷问：“本体自己注入上下文、调工具烧了多少 Token？省下的够不够覆盖它自己？”',
+    bars: [
+      { label: '收益 B（规则基线累计节省 · 真实库实测）', pct: 100, val: '1,174,784 tok', color: '#2A7A63' },
+      { label: '成本 ①（处方/提示注入 Agent 上下文开销）', pct: 3, val: '192 tok', color: '#C05A32' },
+      { label: '成本 ②（本体自身 MCP 工具调用输出开销）', pct: 7, val: '10,217 tok', color: '#AE822E' },
+      { label: '全本体净收益（收益 B − 成本 ① − 成本 ②）', pct: 97, val: '+1,164,375 tok (ROI 11,286.2%)', color: '#1F5668' }
+    ],
+    verdict: '代码层物理隔离配对：净值账三套口径严禁混加；处方链口径 A 无可判定样本时诚实报“不可估”',
+    honesty: [
+      '<strong>负净值如实报负：</strong>若某环境本体开销大于收益，直接报负并指出最大成本项，绝不粉饰。',
+      '<strong>延迟永不折算 Token：</strong>成本 ③ 延迟单列，且严格区分 elapsed_us=0（未计量）与零耗时。',
+      '<strong>缺数据不拿 0 充数：</strong>无账本或无可判定处方时报“不可估”，彻底杜绝虚假繁荣。'
+    ]
+  }
+};
+
+let currentEagle = 'did';
+function renderEagle(mode) {
+  currentEagle = mode;
+  const v = EAGLE_VIEWS[mode];
+  document.getElementById('eagle-chart-title').textContent = v.title;
+  document.getElementById('eagle-chart-sub').textContent = v.sub;
+  document.getElementById('eagle-verdict').textContent = v.verdict;
+  document.getElementById('eagle-honesty').innerHTML = v.honesty.map(h => `<li>${h}</li>`).join('');
+
+  const barsEl = document.getElementById('eagle-bars');
+  barsEl.innerHTML = v.bars.map((b, i) => `
+    <div class="bar-row">
+      <div class="bar-row-head">
+        <span>${b.label}</span>
+        <span style="font-family:var(--mono); color:${b.color};">${b.val}</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fill" id="eb-${i}" style="background:${b.color}; width:0%;"></div></div>
+    </div>
+  `).join('');
+
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      v.bars.forEach((b, i) => {
+        const el = document.getElementById(`eb-${i}`);
+        if (el) el.style.width = b.pct + '%';
+      });
+    }, 50);
+  });
+}
+
+document.querySelectorAll('[data-eagle]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-eagle]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderEagle(btn.dataset.eagle);
+  });
+});
+document.getElementById('eagle-replay').addEventListener('click', () => renderEagle(currentEagle));
+
+buildToc();
+fitStage();
+playAopcc();
+renderHippoStep(0);
+renderEagle('did');
+</script>
+</body>
+</html>

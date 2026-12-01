@@ -1,0 +1,2045 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Agent 为什么需要本体？ — digoal德哥 40分钟主题演讲 (v3)</title>
+<style>
+  :root {
+    --bg-app: #ECEFF4;
+    --bg-slide: #FAFBFD;
+    --bg-card: #FFFFFF;
+    --bg-soft: #F1F5F9;
+    --ink: #0F172A;
+    --ink-2: #334155;
+    --ink-3: #64748B;
+    --line: #E2E8F0;
+    --blue: #2563EB;
+    --blue-soft: #EFF6FF;
+    --emerald: #059669;
+    --emerald-soft: #ECFDF5;
+    --amber: #D97706;
+    --amber-soft: #FFFBEB;
+    --red: #DC2626;
+    --red-soft: #FEF2F2;
+    --violet: #7C3AED;
+    --violet-soft: #F5F3FF;
+    --teal: #0D9488;
+    --teal-soft: #F0FDFA;
+    --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.08);
+    --radius: 16px;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    font-family: var(--font); color: var(--ink);
+    background: var(--bg-app);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #app {
+    display: flex; flex-direction: column;
+    width: 100vw; height: 100vh;
+    background: var(--bg-app);
+    position: relative;
+  }
+
+  /* Main workspace: left stage + optional right notes pane */
+  #workspace {
+    flex: 1; display: flex; min-height: 0; width: 100%;
+    position: relative; overflow: hidden;
+  }
+
+  #stage-container {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 18px 20px 10px;
+    position: relative; overflow: hidden;
+    transition: width 0.25s ease;
+  }
+
+  /* 16:9 Vector-Scaled Canvas (1280x720) */
+  #stage-wrapper {
+    width: 1280px; height: 720px;
+    position: relative;
+    transform-origin: center center;
+    box-shadow: var(--shadow-md);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--bg-slide);
+    border: 1px solid #DCE3EE;
+    flex-shrink: 0;
+  }
+
+  .slide {
+    position: absolute; inset: 0;
+    width: 1280px; height: 720px;
+    padding: 40px 52px 34px;
+    display: none; flex-direction: column;
+    background: var(--bg-slide);
+    overflow: hidden;
+  }
+  .slide.active { display: flex; animation: fadeSlide 0.22s ease-out; }
+  @keyframes fadeSlide {
+    from { opacity: 0.4; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Slide Header */
+  .s-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 20px; flex-shrink: 0;
+  }
+  .s-kicker {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 14px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--blue); text-transform: uppercase;
+    background: var(--blue-soft); padding: 4px 12px; border-radius: 999px;
+  }
+  .s-title {
+    font-size: 34px; font-weight: 800; color: var(--ink);
+    letter-spacing: -0.02em; line-height: 1.2; margin-top: 8px;
+  }
+  .s-num {
+    font-family: var(--mono); font-size: 15px; font-weight: 700;
+    color: var(--ink-3); background: var(--bg-soft);
+    padding: 6px 12px; border-radius: 8px;
+  }
+
+  .s-body {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    justify-content: center; gap: 18px;
+  }
+
+  /* Common Visual Cards & Grids */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 20px;
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .card-title { font-size: 18px; font-weight: 800; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+  .big-num { font-family: var(--mono); font-size: 42px; font-weight: 900; line-height: 1.05; letter-spacing: -0.03em; }
+  .sub-tag { font-size: 13px; font-weight: 700; color: var(--ink-3); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    font-size: 13px; font-weight: 700;
+  }
+  .p-blue { background: var(--blue-soft); color: var(--blue); }
+  .p-emerald { background: var(--emerald-soft); color: var(--emerald); }
+  .p-amber { background: var(--amber-soft); color: var(--amber); }
+  .p-red { background: var(--red-soft); color: var(--red); }
+  .p-violet { background: var(--violet-soft); color: var(--violet); }
+  .p-teal { background: var(--teal-soft); color: var(--teal); }
+
+  /* Interactive Buttons inside slides */
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .sim-btn {
+    border: 1px solid #CBD5E1; background: #FFFFFF; color: var(--ink-2);
+    font-size: 13px; font-weight: 700; padding: 7px 14px; border-radius: 10px;
+    cursor: pointer; transition: all 0.15s ease; font-family: var(--font);
+  }
+  .sim-btn:hover { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+  .sim-btn.active { background: var(--blue); color: #FFFFFF; border-color: var(--blue); }
+  .sim-btn.emerald.active { background: var(--emerald); border-color: var(--emerald); color: #fff; }
+  .sim-btn.amber.active { background: var(--amber); border-color: var(--amber); color: #fff; }
+  .sim-btn.violet.active { background: var(--violet); border-color: var(--violet); color: #fff; }
+
+  /* Right-side In-Page Notes Pane */
+  #notes-pane {
+    width: 0; overflow: hidden;
+    background: #FFFFFF;
+    border-left: 0 solid var(--line);
+    display: flex; flex-direction: column;
+    transition: width 0.22s ease;
+    flex-shrink: 0;
+  }
+  #notes-pane.open {
+    width: 400px;
+    border-left: 1px solid var(--line);
+  }
+  .notes-header {
+    padding: 14px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    background: #F8FAFC; flex-shrink: 0;
+  }
+  .notes-tabs { display: flex; gap: 6px; }
+  .notes-tab {
+    border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+    font-size: 13px; font-weight: 700; padding: 5px 11px; border-radius: 8px;
+    cursor: pointer;
+  }
+  .notes-tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .notes-close {
+    border: none; background: transparent; color: var(--ink-3);
+    font-size: 18px; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+  }
+  .notes-close:hover { background: var(--bg-soft); color: var(--ink); }
+
+  #notes-content {
+    flex: 1; overflow-y: auto; padding: 18px 20px 36px;
+    font-size: 14.5px; line-height: 1.78; color: var(--ink-2);
+    scroll-behavior: smooth;
+  }
+  .note-block {
+    padding: 14px 16px; border-radius: 12px; margin-bottom: 14px;
+    border: 1px solid transparent; transition: all 0.2s ease;
+  }
+  .note-block.transcript-item {
+    cursor: pointer; border-color: var(--line); background: #FAFBFD;
+  }
+  .note-block.transcript-item:hover { border-color: #93C5FD; }
+  .note-block.current {
+    background: #EFF6FF; border-color: var(--blue);
+    box-shadow: 0 2px 10px rgba(37, 99, 235, 0.08);
+  }
+  .note-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px; font-size: 12px; font-weight: 800; color: var(--blue);
+  }
+  .note-block p { margin-bottom: 10px; }
+  .note-block p:last-child { margin-bottom: 0; }
+
+  /* Bottom Control Bar (Visible in Fullscreen too) */
+  #bottom-bar {
+    height: 48px; flex-shrink: 0;
+    background: #FFFFFF; border-top: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 20px; z-index: 40;
+  }
+  .bar-left, .bar-center, .bar-right { display: flex; align-items: center; gap: 8px; }
+  .bar-btn {
+    border: 1px solid var(--line); background: #F8FAFC; color: var(--ink-2);
+    font-size: 12.5px; font-weight: 700; padding: 5px 11px; border-radius: 8px;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.15s ease; font-family: var(--font);
+  }
+  .bar-btn:hover { background: var(--blue-soft); border-color: #BFDBFE; color: var(--blue); }
+  .bar-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .kbd {
+    font-family: var(--mono); font-size: 11px; font-weight: 800;
+    padding: 1px 5px; border-radius: 4px;
+    background: rgba(15, 23, 42, 0.08); color: inherit;
+  }
+  .bar-btn.active .kbd { background: rgba(255,255,255,0.22); }
+
+  #progress-wrap {
+    width: 180px; height: 6px; background: var(--bg-soft);
+    border-radius: 999px; overflow: hidden;
+  }
+  #progress-fill {
+    height: 100%; background: var(--blue); width: 5%;
+    transition: width 0.25s ease;
+  }
+  #slide-counter { font-family: var(--mono); font-size: 13px; font-weight: 800; color: var(--ink-2); min-width: 56px; text-align: center; }
+
+  /* TOC Overlay (G) */
+  #toc-overlay {
+    position: absolute; inset: 0 0 48px 0;
+    background: rgba(248, 250, 252, 0.96);
+    backdrop-filter: blur(8px);
+    z-index: 50; display: none; flex-direction: column;
+    padding: 26px 36px; overflow-y: auto;
+  }
+  #toc-overlay.open { display: flex; }
+  .toc-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 14px; margin-top: 18px;
+  }
+  .toc-item {
+    background: #FFFFFF; border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px 16px; cursor: pointer;
+    transition: all 0.15s ease; display: flex; flex-direction: column; gap: 6px;
+  }
+  .toc-item:hover { border-color: var(--blue); transform: translateY(-2px); box-shadow: var(--shadow-sm); }
+  .toc-item.current { border-color: var(--blue); background: var(--blue-soft); }
+  .toc-num { font-family: var(--mono); font-size: 12px; font-weight: 800; color: var(--blue); }
+  .toc-title { font-size: 14.5px; font-weight: 800; color: var(--ink); line-height: 1.35; }
+  .toc-time { font-size: 12px; color: var(--ink-3); font-family: var(--mono); }
+
+  /* Specific Visual Helpers */
+  .bar-track { height: 12px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
+  .bar-val { height: 100%; border-radius: 999px; transition: width 0.45s cubic-bezier(.2,.8,.2,1); }
+
+  .pulse-dot {
+    width: 10px; height: 10px; border-radius: 50%; display: inline-block;
+    animation: pulse 1.8s infinite;
+  }
+  @keyframes pulse {
+    0% { transform: scale(0.95); opacity: 1; }
+    50% { transform: scale(1.25); opacity: 0.5; }
+    100% { transform: scale(0.95); opacity: 1; }
+  }
+
+  /* Slide 10 DB Carrier specific */
+  .db-meter-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .db-meter-label { width: 108px; font-size: 13px; font-weight: 800; color: var(--ink-2); flex-shrink: 0; }
+  .db-meter-val { width: 92px; text-align: right; font-family: var(--mono); font-size: 13px; font-weight: 800; color: var(--ink); flex-shrink: 0; }
+  .arch-layer {
+    border-radius: 14px; padding: 14px 18px; border: 2px solid transparent;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="workspace">
+    <div id="stage-container">
+      <div id="stage-wrapper">
+
+        <!-- SLIDE 1: COVER -->
+        <section class="slide active" data-slide="1" style="background: linear-gradient(135deg, #FAFBFD 0%, #EEF4FF 55%, #F0FDF4 100%); justify-content: space-between;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="pill p-blue">OPEN SOURCE KEYNOTE · AGENT-BODY v1.1.0</span>
+            <span style="font-family:var(--mono); font-size:14px; font-weight:700; color:var(--ink-3);">github.com/digoal/agent-body</span>
+          </div>
+          <div style="display:grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items:center;">
+            <div>
+              <div style="font-size:62px; font-weight:900; line-height:1.12; letter-spacing:-0.03em; color:var(--ink);">
+                Agent 为什么<br/><span style="color:var(--blue);">需要本体？</span>
+              </div>
+              <div style="font-size:22px; font-weight:600; color:var(--ink-2); margin-top:18px;">
+                以终为始：从硬盘爆炸、Token 失控到微内核治理与数据库底座
+              </div>
+              <div style="display:flex; gap:12px; margin-top:28px; flex-wrap:wrap;">
+                <span class="pill p-emerald">6 大生理器官</span>
+                <span class="pill p-blue">PG 式微内核</span>
+                <span class="pill p-violet">数据库承载底座</span>
+                <span class="pill p-amber">711 项测试实证</span>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:center;">
+              <svg viewBox="0 0 380 340" width="380" height="340">
+                <defs>
+                  <linearGradient id="gCore" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#2563EB"/>
+                    <stop offset="100%" stop-color="#0D9488"/>
+                  </linearGradient>
+                </defs>
+                <!-- Outer Orbit -->
+                <circle cx="190" cy="170" r="138" fill="none" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="6 6"/>
+                <circle cx="190" cy="170" r="88" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2"/>
+                <!-- Core -->
+                <circle cx="190" cy="170" r="54" fill="url(#gCore)"/>
+                <text x="190" y="165" text-anchor="middle" fill="#fff" font-size="18" font-weight="900">BODY</text>
+                <text x="190" y="186" text-anchor="middle" fill="#DBEAFE" font-size="11" font-weight="700">HARNESS + DB</text>
+                <!-- 6 Organ Nodes -->
+                <g font-size="12" font-weight="800" text-anchor="middle">
+                  <circle cx="190" cy="32" r="28" fill="#fff" stroke="#2563EB" stroke-width="2.5"/><text x="190" y="36" fill="#2563EB">感知</text>
+                  <circle cx="310" cy="101" r="28" fill="#fff" stroke="#059669" stroke-width="2.5"/><text x="310" y="105" fill="#059669">海马体</text>
+                  <circle cx="310" cy="239" r="28" fill="#fff" stroke="#D97706" stroke-width="2.5"/><text x="310" y="243" fill="#D97706">小脑</text>
+                  <circle cx="190" cy="308" r="28" fill="#fff" stroke="#DC2626" stroke-width="2.5"/><text x="190" y="312" fill="#DC2626">脊柱</text>
+                  <circle cx="70" cy="239" r="28" fill="#fff" stroke="#7C3AED" stroke-width="2.5"/><text x="70" y="243" fill="#7C3AED">代谢</text>
+                  <circle cx="70" cy="101" r="28" fill="#fff" stroke="#0D9488" stroke-width="2.5"/><text x="70" y="105" fill="#0D9488">社会</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #DCE3EE; padding-top:16px;">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <div style="width:40px; height:40px; border-radius:50%; background:var(--blue); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:16px;">德</div>
+              <div>
+                <div style="font-size:16px; font-weight:800;">digoal 德哥</div>
+                <div style="font-size:13px; color:var(--ink-3);">Agent Body 项目创始人 · 数据库老兵</div>
+              </div>
+            </div>
+            <div style="font-size:13px; color:var(--ink-3); font-family:var(--mono);">约 40 分钟 · 按 N 看讲稿 / T 全文联动 / G 目录</div>
+          </div>
+        </section>
+
+        <!-- SLIDE 2: PAIN POINTS -->
+        <section class="slide" data-slide="2">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">01 · 痛点现场</span>
+              <div class="s-title">用得越久，Agent 越“胖”、越“贵”、越“笨”</div>
+            </div>
+            <span class="s-num">02 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-3" style="height:470px;">
+              <!-- Pain 1: Disk -->
+              <div class="card" style="border-top:4px solid var(--red);">
+                <div class="card-title"><span class="pill p-red">病灶 1</span> 硬盘失控膨胀</div>
+                <svg viewBox="0 0 320 210" width="100%" height="210">
+                  <!-- Gauge -->
+                  <path d="M 40 165 A 120 120 0 0 1 280 165" fill="none" stroke="#E2E8F0" stroke-width="22" stroke-linecap="round"/>
+                  <path d="M 40 165 A 120 120 0 0 1 278 158" fill="none" stroke="#DC2626" stroke-width="22" stroke-linecap="round"/>
+                  <text x="160" y="135" text-anchor="middle" font-size="38" font-weight="900" fill="#DC2626" font-family="monospace">100%</text>
+                  <text x="160" y="162" text-anchor="middle" font-size="14" font-weight="700" fill="#475569">233 GB 根分区写满</text>
+                  <rect x="40" y="182" width="240" height="22" rx="6" fill="#FEF2F2"/>
+                  <text x="160" y="197" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">仅重复 target/ 编译目录就占 91 GB</text>
+                </svg>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <span class="pill p-red">临时拉库</span><span class="pill p-red">装包不卸</span><span class="pill p-red">灌数据不删</span>
+                </div>
+              </div>
+              <!-- Pain 2: Context Tax -->
+              <div class="card" style="border-top:4px solid var(--amber);">
+                <div class="card-title"><span class="pill p-amber">病灶 2</span> 启动即烧百 K Token</div>
+                <svg viewBox="0 0 320 210" width="100%" height="210">
+                  <rect x="45" y="16" width="230" height="170" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                  <!-- Stacked Bars inside Tank -->
+                  <rect x="55" y="144" width="210" height="32" rx="4" fill="#F59E0B"/><text x="160" y="165" text-anchor="middle" fill="#fff" font-size="12" font-weight="800">MCP Schema + Plugins</text>
+                  <rect x="55" y="106" width="210" height="34" rx="4" fill="#D97706"/><text x="160" y="128" text-anchor="middle" fill="#fff" font-size="12" font-weight="800">越写越厚的 SKILLs</text>
+                  <rect x="55" y="68" width="210" height="34" rx="4" fill="#B45309"/><text x="160" y="90" text-anchor="middle" fill="#fff" font-size="12" font-weight="800">SOUL.md + 历史记忆</text>
+                  <rect x="55" y="28" width="210" height="34" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-dasharray="4 3"/><text x="160" y="50" text-anchor="middle" fill="#2563EB" font-size="12" font-weight="800">真正干活的窗口所剩无几</text>
+                  <text x="160" y="204" text-anchor="middle" font-size="13" font-weight="800" fill="#D97706">还没干活，先交 100K+ 上下文税</text>
+                </svg>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <span class="pill p-amber">工具膨胀</span><span class="pill p-amber">全量注入</span><span class="pill p-amber">边际成本陡升</span>
+                </div>
+              </div>
+              <!-- Pain 3: Memory Rot -->
+              <div class="card" style="border-top:4px solid var(--violet);">
+                <div class="card-title"><span class="pill p-violet">病灶 3</span> 记忆“腐烂”与污染</div>
+                <svg viewBox="0 0 320 210" width="100%" height="210">
+                  <!-- Decay curve + pollution loop -->
+                  <line x1="35" y1="170" x2="295" y2="170" stroke="#94A3B8" stroke-width="2"/>
+                  <line x1="35" y1="25" x2="35" y2="170" stroke="#94A3B8" stroke-width="2"/>
+                  <path d="M 40 42 Q 120 48, 175 110 T 285 160" fill="none" stroke="#7C3AED" stroke-width="4"/>
+                  <circle cx="175" cy="110" r="7" fill="#DC2626"/>
+                  <text x="186" y="102" font-size="12" font-weight="800" fill="#DC2626">失误记忆被反复召回</text>
+                  <text x="240" y="150" font-size="12" font-weight="800" fill="#7C3AED">注意力稀释</text>
+                  <text x="45" y="38" font-size="11" font-weight="700" fill="#64748B">任务质量</text>
+                  <text x="245" y="188" font-size="11" font-weight="700" fill="#64748B">使用时长 →</text>
+                  <rect x="42" y="182" width="190" height="22" rx="6" fill="#F5F3FF"/>
+                  <text x="137" y="197" text-anchor="middle" font-size="12" font-weight="800" fill="#7C3AED">死循环：错一次 → 记下来 → 次次错</text>
+                </svg>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <span class="pill p-violet">过期事实</span><span class="pill p-violet">错误固化</span><span class="pill p-violet">越用越蠢</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 3: WORKPLACE ANALOGY -->
+        <section class="slide" data-slide="3">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">02 · 认知共鸣</span>
+              <div class="s-title">这不是 AI 独有的毛病，人类职场早演过三遍</div>
+            </div>
+            <span class="s-num">03 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-3" style="height:450px;">
+              <div class="card" style="align-items:center; text-align:center; background:linear-gradient(180deg,#fff,#EFF6FF);">
+                <svg viewBox="0 0 220 150" width="220" height="150">
+                  <circle cx="110" cy="45" r="22" fill="#2563EB"/>
+                  <path d="M75 115 C75 82, 145 82, 145 115" fill="#93C5FD"/>
+                  <rect x="14" y="20" width="54" height="24" rx="6" fill="#fff" stroke="#2563EB"/><text x="41" y="36" text-anchor="middle" font-size="11" font-weight="800" fill="#2563EB">OA/流程</text>
+                  <rect x="152" y="20" width="54" height="24" rx="6" fill="#fff" stroke="#2563EB"/><text x="179" y="36" text-anchor="middle" font-size="11" font-weight="800" fill="#2563EB">50+系统</text>
+                  <rect x="14" y="65" width="54" height="24" rx="6" fill="#fff" stroke="#2563EB"/><text x="41" y="81" text-anchor="middle" font-size="11" font-weight="800" fill="#2563EB">规章制度</text>
+                  <rect x="152" y="65" width="54" height="24" rx="6" fill="#fff" stroke="#2563EB"/><text x="179" y="81" text-anchor="middle" font-size="11" font-weight="800" fill="#2563EB">部门黑话</text>
+                </svg>
+                <div style="font-size:22px; font-weight:900;">大厂新人 Landing</div>
+                <span class="pill p-blue">对应：冷启动上下文爆炸</span>
+                <div style="font-size:14px; color:var(--ink-2); font-weight:600;">制度与 IT 系统过载 → 还没干活先懵圈</div>
+              </div>
+              <div class="card" style="align-items:center; text-align:center; background:linear-gradient(180deg,#fff,#FFFBEB);">
+                <svg viewBox="0 0 220 150" width="220" height="150">
+                  <rect x="38" y="30" width="144" height="92" rx="10" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+                  <rect x="52" y="46" width="52" height="18" rx="4" fill="#F59E0B"/><text x="78" y="59" text-anchor="middle" font-size="10" fill="#fff" font-weight="800">终版_v3</text>
+                  <rect x="112" y="46" width="58" height="18" rx="4" fill="#DC2626"/><text x="141" y="59" text-anchor="middle" font-size="10" fill="#fff" font-weight="800">真最终版</text>
+                  <rect x="52" y="74" width="118" height="18" rx="4" fill="#B45309"/><text x="111" y="87" text-anchor="middle" font-size="10" fill="#fff" font-weight="800">桌面/新建文件夹(19)</text>
+                  <text x="110" y="113" text-anchor="middle" font-size="11" font-weight="800" fill="#92400E">找 3 年前的方案 = 大海捞针</text>
+                </svg>
+                <div style="font-size:22px; font-weight:900;">10 年老兵的桌面</div>
+                <span class="pill p-amber">对应：文件散落 + 记忆腐烂</span>
+                <div style="font-size:14px; color:var(--ink-2); font-weight:600;">经历越多、跨岗越久 → 无整理即熵增</div>
+              </div>
+              <div class="card" style="align-items:center; text-align:center; background:linear-gradient(180deg,#fff,#ECFDF5);">
+                <svg viewBox="0 0 220 150" width="220" height="150">
+                  <circle cx="72" cy="68" r="24" fill="#059669"/><text x="72" y="73" text-anchor="middle" fill="#fff" font-size="13" font-weight="900">高管</text>
+                  <circle cx="152" cy="68" r="22" fill="#0D9488"/><text x="152" y="73" text-anchor="middle" fill="#fff" font-size="12" font-weight="900">秘书</text>
+                  <path d="M98 68 L128 68" stroke="#059669" stroke-width="3" stroke-dasharray="4 3"/>
+                  <rect x="122" y="102" width="76" height="22" rx="6" fill="#D1FAE5"/><text x="160" y="117" text-anchor="middle" font-size="10" font-weight="800" fill="#065F46">挡杂事 · 备简报</text>
+                  <rect x="30" y="102" width="84" height="22" rx="6" fill="#D1FAE5"/><text x="72" y="117" text-anchor="middle" font-size="10" font-weight="800" fill="#065F46">只做关键决策</text>
+                </svg>
+                <div style="font-size:22px; font-weight:900;">大团队高管配秘书</div>
+                <span class="pill p-emerald">对应：大脑与身体职责分离</span>
+                <div style="font-size:14px; color:var(--ink-2); font-weight:600;">不是高管不行，而是比较优势</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 4: TEMPORARY PATCH OR ENDGAME? -->
+        <section class="slide" data-slide="4">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">03 · 灵魂拷问</span>
+              <div class="s-title">等模型 100M 上下文、无限便宜，本体会被淘汰吗？</div>
+            </div>
+            <span class="s-num">04 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-2" style="height:440px; align-items:stretch;">
+              <div class="card" style="background:#FFF5F5; border-color:#FECACA; justify-content:center; gap:18px;">
+                <span class="pill p-red" style="align-self:flex-start;">直觉质疑（线性外推）</span>
+                <svg viewBox="0 0 480 220" width="100%" height="220">
+                  <rect x="20" y="30" width="120" height="60" rx="12" fill="#fff" stroke="#F87171" stroke-width="2"/><text x="80" y="65" text-anchor="middle" font-size="15" font-weight="800" fill="#DC2626">上下文 → ∞</text>
+                  <text x="165" y="67" font-size="24" font-weight="900" fill="#DC2626">+</text>
+                  <rect x="190" y="30" width="120" height="60" rx="12" fill="#fff" stroke="#F87171" stroke-width="2"/><text x="250" y="65" text-anchor="middle" font-size="15" font-weight="800" fill="#DC2626">Token → $0</text>
+                  <text x="335" y="67" font-size="24" font-weight="900" fill="#DC2626">⇒</text>
+                  <rect x="365" y="30" width="100" height="60" rx="12" fill="#DC2626"/><text x="415" y="65" text-anchor="middle" font-size="15" font-weight="900" fill="#fff">本体无用？</text>
+                  <text x="240" y="148" text-anchor="middle" font-size="17" font-weight="800" fill="#991B1B">把“本体”误看成“省 Token 补丁”</text>
+                  <text x="240" y="182" text-anchor="middle" font-size="14" font-weight="700" fill="#B91C1C">就像说：内存无限大 → 不需要文件系统和数据库？</text>
+                </svg>
+              </div>
+              <div class="card" style="background:#EFF6FF; border-color:#BFDBFE; justify-content:center; gap:18px;">
+                <span class="pill p-blue" style="align-self:flex-start;">第一性原理（物理边界）</span>
+                <svg viewBox="0 0 480 220" width="100%" height="220">
+                  <g font-size="14" font-weight="800">
+                    <rect x="20" y="18" width="210" height="44" rx="10" fill="#fff" stroke="#2563EB" stroke-width="2"/><text x="125" y="45" text-anchor="middle" fill="#1E40AF">1. 物理世界有状态与副作用</text>
+                    <rect x="250" y="18" width="210" height="44" rx="10" fill="#fff" stroke="#2563EB" stroke-width="2"/><text x="355" y="45" text-anchor="middle" fill="#1E40AF">2. 概率推理 ≠ 确定性合规</text>
+                    <rect x="20" y="84" width="210" height="44" rx="10" fill="#fff" stroke="#059669" stroke-width="2"/><text x="125" y="111" text-anchor="middle" fill="#065F46">3. 连续身份跨会话存活</text>
+                    <rect x="250" y="84" width="210" height="44" rx="10" fill="#fff" stroke="#059669" stroke-width="2"/><text x="355" y="111" text-anchor="middle" fill="#065F46">4. 多 Agent 并发需要锁</text>
+                  </g>
+                  <rect x="55" y="154" width="370" height="48" rx="12" fill="#2563EB"/>
+                  <text x="240" y="184" text-anchor="middle" font-size="18" font-weight="900" fill="#fff">大模型只是大脑 · 本体是生存底座</text>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 5: ENDGAME HORIZON -->
+        <section class="slide" data-slide="5">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">04 · 以终为始</span>
+              <div class="s-title">洞察终局：大脑越强，对“身体”的要求反而越高</div>
+            </div>
+            <span class="s-num">05 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="card" style="height:465px; justify-content:space-between;">
+              <svg viewBox="0 0 1120 330" width="100%" height="330">
+                <!-- Axes -->
+                <line x1="70" y1="280" x2="1070" y2="280" stroke="#94A3B8" stroke-width="2.5"/>
+                <line x1="70" y1="30" x2="70" y2="280" stroke="#94A3B8" stroke-width="2.5"/>
+                <!-- Curve 1: LLM Reasoning Power -->
+                <path d="M 80 250 C 320 235, 580 140, 1040 42" fill="none" stroke="#2563EB" stroke-width="5"/>
+                <text x="890" y="38" font-size="16" font-weight="900" fill="#2563EB">模型推理能力 ↑</text>
+                <!-- Curve 2: Body Governance Demand -->
+                <path d="M 80 265 C 360 245, 620 175, 1040 72" fill="none" stroke="#059669" stroke-width="5" stroke-dasharray="10 6"/>
+                <text x="840" y="102" font-size="16" font-weight="900" fill="#059669">本体确定性治理需求 ↑</text>
+                <!-- Curve 3: Prompt Patch Value -->
+                <path d="M 80 110 C 340 130, 620 220, 1040 265" fill="none" stroke="#DC2626" stroke-width="4"/>
+                <text x="820" y="254" font-size="15" font-weight="800" fill="#DC2626">Prompt 雕花 / 临时补丁价值 ↓</text>
+                <!-- Stage Markers -->
+                <g font-size="14" font-weight="800" text-anchor="middle">
+                  <circle cx="190" cy="280" r="6" fill="#475569"/><text x="190" y="308" fill="#475569">聊天玩具</text>
+                  <circle cx="490" cy="280" r="6" fill="#2563EB"/><text x="490" y="308" fill="#2563EB">单机工具 Agent（当下）</text>
+                  <circle cx="790" cy="280" r="6" fill="#059669"/><text x="790" y="308" fill="#059669">长周期自治数字员工</text>
+                  <circle cx="1020" cy="280" r="6" fill="#7C3AED"/><text x="1020" y="308" fill="#7C3AED">多 Agent 社会协作网</text>
+                </g>
+              </svg>
+              <div class="grid-3">
+                <div style="background:var(--blue-soft); padding:12px 16px; border-radius:12px; font-weight:800; color:var(--blue); text-align:center;">终局特征 1：7×24 连续演进不失忆</div>
+                <div style="background:var(--emerald-soft); padding:12px 16px; border-radius:12px; font-weight:800; color:var(--emerald); text-align:center;">终局特征 2：确定性边界托底概率大脑</div>
+                <div style="background:var(--violet-soft); padding:12px 16px; border-radius:12px; font-weight:800; color:var(--violet); text-align:center;">终局特征 3：多体并发协作可审计回滚</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 6: 5 GAPS TO ENDGAME -->
+        <section class="slide" data-slide="6">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">05 · 反向推演</span>
+              <div class="s-title">从当下到终局，横亘着 5 道结构性鸿沟（GAP）</div>
+            </div>
+            <span class="s-num">06 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-5" style="height:445px;">
+              <div class="card" style="border-top:4px solid var(--blue); align-items:center; text-align:center;">
+                <div class="big-num" style="color:var(--blue);">01</div>
+                <div style="font-size:20px; font-weight:900;">感知鸿沟</div>
+                <svg viewBox="0 0 160 120" width="160" height="120">
+                  <rect x="10" y="15" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="38" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">全量塞入 450K</text>
+                  <path d="M80 54 L80 72" stroke="#2563EB" stroke-width="3"/>
+                  <rect x="10" y="75" width="140" height="36" rx="8" fill="#EFF6FF"/><text x="80" y="98" text-anchor="middle" font-size="12" font-weight="800" fill="#2563EB">分层按需 358 tok</text>
+                </svg>
+                <span class="pill p-blue">要：证据图谱</span>
+              </div>
+              <div class="card" style="border-top:4px solid var(--emerald); align-items:center; text-align:center;">
+                <div class="big-num" style="color:var(--emerald);">02</div>
+                <div style="font-size:20px; font-weight:900;">记忆鸿沟</div>
+                <svg viewBox="0 0 160 120" width="160" height="120">
+                  <rect x="10" y="15" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="38" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">只增不改会腐烂</text>
+                  <path d="M80 54 L80 72" stroke="#059669" stroke-width="3"/>
+                  <rect x="10" y="75" width="140" height="36" rx="8" fill="#ECFDF5"/><text x="80" y="98" text-anchor="middle" font-size="12" font-weight="800" fill="#059669">MVCC + 写穿失效</text>
+                </svg>
+                <span class="pill p-emerald">要：海马体</span>
+              </div>
+              <div class="card" style="border-top:4px solid var(--amber); align-items:center; text-align:center;">
+                <div class="big-num" style="color:var(--amber);">03</div>
+                <div style="font-size:20px; font-weight:900;">执行鸿沟</div>
+                <svg viewBox="0 0 160 120" width="160" height="120">
+                  <rect x="10" y="15" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="38" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">事事请示大模型</text>
+                  <path d="M80 54 L80 72" stroke="#D97706" stroke-width="3"/>
+                  <rect x="10" y="75" width="140" height="36" rx="8" fill="#FFFBEB"/><text x="80" y="98" text-anchor="middle" font-size="12" font-weight="800" fill="#D97706">2ms 反射弧自愈</text>
+                </svg>
+                <span class="pill p-amber">要：小脑反射</span>
+              </div>
+              <div class="card" style="border-top:4px solid var(--red); align-items:center; text-align:center;">
+                <div class="big-num" style="color:var(--red);">04</div>
+                <div style="font-size:20px; font-weight:900;">安全鸿沟</div>
+                <svg viewBox="0 0 160 120" width="160" height="120">
+                  <rect x="10" y="15" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="38" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">靠 Prompt 喊别删库</text>
+                  <path d="M80 54 L80 72" stroke="#DC2626" stroke-width="3"/>
+                  <rect x="10" y="75" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="98" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">硬隔离 + 零泄露</text>
+                </svg>
+                <span class="pill p-red">要：脊柱护栏</span>
+              </div>
+              <div class="card" style="border-top:4px solid var(--violet); align-items:center; text-align:center;">
+                <div class="big-num" style="color:var(--violet);">05</div>
+                <div style="font-size:20px; font-weight:900;">度量鸿沟</div>
+                <svg viewBox="0 0 160 120" width="160" height="120">
+                  <rect x="10" y="15" width="140" height="36" rx="8" fill="#FEF2F2"/><text x="80" y="38" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">玄学“感觉变强”</text>
+                  <path d="M80 54 L80 72" stroke="#7C3AED" stroke-width="3"/>
+                  <rect x="10" y="75" width="140" height="36" rx="8" fill="#F5F3FF"/><text x="80" y="98" text-anchor="middle" font-size="12" font-weight="800" fill="#7C3AED">DiD / ATE 因果实证</text>
+                </svg>
+                <span class="pill p-violet">要：稳态代谢</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 7: DB TO AGENT BODY -->
+        <section class="slide" data-slide="7">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">06 · 破局思路</span>
+              <div class="s-title">把数据库 40 年内核智慧，直接移植给 Agent</div>
+            </div>
+            <span class="s-num">07 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="card" style="height:455px; justify-content:center;">
+              <svg viewBox="0 0 1120 390" width="100%" height="390">
+                <!-- Left Column: DB -->
+                <text x="200" y="30" text-anchor="middle" font-size="18" font-weight="900" fill="#475569">数据库 40 年成熟内核</text>
+                <text x="920" y="30" text-anchor="middle" font-size="18" font-weight="900" fill="#2563EB">Agent Body 生理机制</text>
+
+                <!-- Row 1 -->
+                <rect x="40" y="55" width="320" height="62" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+                <text x="200" y="83" text-anchor="middle" font-size="17" font-weight="900" fill="#1E40AF">WAL + MVCC + Vacuum</text>
+                <text x="200" y="104" text-anchor="middle" font-size="12" font-weight="700" fill="#3B82F6">并发事务 · 版本快照 · 垃圾回收</text>
+                <path d="M365 86 L745 86" stroke="#2563EB" stroke-width="4" marker-end="url(#arrB)"/>
+                <rect x="470" y="69" width="180" height="34" rx="17" fill="#2563EB"/><text x="560" y="91" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">治记忆腐烂</text>
+                <rect x="755" y="55" width="325" height="62" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+                <text x="917" y="83" text-anchor="middle" font-size="17" font-weight="900" fill="#0F172A">海马体写穿 + 睡眠期压缩</text>
+                <text x="917" y="104" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">Epoch 回滚 24ms · 0% 写丢失</text>
+
+                <!-- Row 2 -->
+                <rect x="40" y="140" width="320" height="62" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+                <text x="200" y="168" text-anchor="middle" font-size="17" font-weight="900" fill="#065F46">Wait Events + AWR / ADDM</text>
+                <text x="200" y="189" text-anchor="middle" font-size="12" font-weight="700" fill="#059669">零开销采样 · 瓶颈自动诊断</text>
+                <path d="M365 171 L745 171" stroke="#059669" stroke-width="4"/>
+                <rect x="470" y="154" width="180" height="34" rx="17" fill="#059669"/><text x="560" y="176" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">治玄学调优</text>
+                <rect x="755" y="140" width="325" height="62" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="2"/>
+                <text x="917" y="168" text-anchor="middle" font-size="17" font-weight="900" fill="#0F172A">18 维 WaitEvent + 鹰眼因果</text>
+                <text x="917" y="189" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">&lt;100ns 无锁打点 · ROI 可量化</text>
+
+                <!-- Row 3 -->
+                <rect x="40" y="225" width="320" height="62" rx="12" fill="#FFFBEB" stroke="#D97706" stroke-width="2"/>
+                <text x="200" y="253" text-anchor="middle" font-size="17" font-weight="900" fill="#92400E">CBO 优化器 + 索引路由</text>
+                <text x="200" y="274" text-anchor="middle" font-size="12" font-weight="700" fill="#D97706">拒绝全表扫描 · 代价感知裁剪</text>
+                <path d="M365 256 L745 256" stroke="#D97706" stroke-width="4"/>
+                <rect x="470" y="239" width="180" height="34" rx="17" fill="#D97706"/><text x="560" y="261" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">治 Token 爆炸</text>
+                <rect x="755" y="225" width="325" height="62" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="2"/>
+                <text x="917" y="253" text-anchor="middle" font-size="17" font-weight="900" fill="#0F172A">Omni-RRF + TokenGuard 预算</text>
+                <text x="917" y="274" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">450K → 358 tok (-99.9%)</text>
+
+                <!-- Row 4 -->
+                <rect x="40" y="310" width="320" height="62" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+                <text x="200" y="338" text-anchor="middle" font-size="17" font-weight="900" fill="#5B21B6">PG Hook + Catalog + Contrib</text>
+                <text x="200" y="359" text-anchor="middle" font-size="12" font-weight="700" fill="#7C3AED">微内核不变 · 插件生态无限生长</text>
+                <path d="M365 341 L745 341" stroke="#7C3AED" stroke-width="4"/>
+                <rect x="470" y="324" width="180" height="34" rx="17" fill="#7C3AED"/><text x="560" y="346" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">治架构腐化</text>
+                <rect x="755" y="310" width="325" height="62" rx="12" fill="#FFFFFF" stroke="#7C3AED" stroke-width="2"/>
+                <text x="917" y="338" text-anchor="middle" font-size="17" font-weight="900" fill="#0F172A">7 Hooks × 6 SPI × 12 Contrib</text>
+                <text x="917" y="359" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">3.9 MB 极简内核到旗舰全栈</text>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 8: SIX ORGANS -->
+        <section class="slide" data-slide="8">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">07 · 本体全景</span>
+              <div class="s-title">六大生理器官：让 Agent 拥有真正的“具身稳态”</div>
+            </div>
+            <span class="s-num">08 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:grid; grid-template-columns: 1fr 1.15fr 1fr; gap:18px; align-items:center; height:465px;">
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="card" style="border-left:5px solid var(--blue); padding:15px;">
+                  <div class="card-title" style="color:var(--blue);">👁️ Sensory 感知</div>
+                  <div class="sub-tag">L1~L3 证据图谱 · Omni-RRF · CodeGraph</div>
+                </div>
+                <div class="card" style="border-left:5px solid var(--amber); padding:15px;">
+                  <div class="card-title" style="color:var(--amber);">⚡ Cerebellum 小脑</div>
+                  <div class="sub-tag">AOPCC 租约 · 2ms 自愈 · TokenGuard</div>
+                </div>
+                <div class="card" style="border-left:5px solid var(--violet); padding:15px;">
+                  <div class="card-title" style="color:var(--violet);">🫀 Metabolism 代谢</div>
+                  <div class="sub-tag">稳态 99.9/100 · 18 维等待 · 鹰眼因果</div>
+                </div>
+              </div>
+              <div style="display:flex; justify-content:center; align-items:center;">
+                <svg viewBox="0 0 360 360" width="350" height="350">
+                  <circle cx="180" cy="180" r="150" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="2" stroke-dasharray="8 6"/>
+                  <circle cx="180" cy="180" r="102" fill="#FFFFFF" stroke="#2563EB" stroke-width="3"/>
+                  <text x="180" y="156" text-anchor="middle" font-size="22" font-weight="900" fill="#0F172A">agent-body</text>
+                  <text x="180" y="182" text-anchor="middle" font-size="13" font-weight="800" fill="#2563EB">1:1:1 Parity</text>
+                  <text x="180" y="204" text-anchor="middle" font-size="12" font-weight="700" fill="#64748B">43 MCP · 31 CLI · WebUI</text>
+                  <rect x="115" y="220" width="130" height="24" rx="12" fill="#ECFDF5"/><text x="180" y="236" text-anchor="middle" font-size="11" font-weight="800" fill="#059669">Rust · 0 unwrap()</text>
+                  <!-- Connectors -->
+                  <line x1="18" y1="80" x2="90" y2="120" stroke="#2563EB" stroke-width="3"/>
+                  <line x1="18" y1="180" x2="78" y2="180" stroke="#D97706" stroke-width="3"/>
+                  <line x1="18" y1="280" x2="90" y2="240" stroke="#7C3AED" stroke-width="3"/>
+                  <line x1="342" y1="80" x2="270" y2="120" stroke="#059669" stroke-width="3"/>
+                  <line x1="342" y1="180" x2="282" y2="180" stroke="#DC2626" stroke-width="3"/>
+                  <line x1="342" y1="280" x2="270" y2="240" stroke="#0D9488" stroke-width="3"/>
+                </svg>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <div class="card" style="border-right:5px solid var(--emerald); padding:15px;">
+                  <div class="card-title" style="color:var(--emerald);">🧠 Hippocampus 海马体</div>
+                  <div class="sub-tag">写穿失效 · PG MVCC · 胶囊 ≤300 tok</div>
+                </div>
+                <div class="card" style="border-right:5px solid var(--red); padding:15px;">
+                  <div class="card-title" style="color:var(--red);">🛡️ Spine 脊柱</div>
+                  <div class="sub-tag">L0~L3 护栏 · 8 条放置规则 · 零泄露</div>
+                </div>
+                <div class="card" style="border-right:5px solid var(--teal); padding:15px;">
+                  <div class="card-title" style="color:var(--teal);">🤝 Social 社会协作</div>
+                  <div class="sub-tag">目录锁 · WFG 死锁检测 · HMAC Mesh</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 9: SENSORY + OMNI-RRF (INTERACTIVE) -->
+        <section class="slide" data-slide="9">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">08 · 感知器官 · 交互演示</span>
+              <div class="s-title">三层证据图谱 × 7 路超集检索 Omni-RRF</div>
+            </div>
+            <span class="s-num">09 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="btn-group" id="rrf-btns">
+                <button class="sim-btn active" onclick="runRRF('cold')">场景 1：冷启动找入口</button>
+                <button class="sim-btn" onclick="runRRF('bug')">场景 2：查线上报错根因</button>
+                <button class="sim-btn" onclick="runRRF('refactor')">场景 3：跨模块重构影响面</button>
+              </div>
+              <span class="pill p-emerald" id="rrf-badge">预算路由：450,003 → 358 tok (-99.9%)</span>
+            </div>
+            <div style="display:grid; grid-template-columns: 0.9fr 1.4fr; gap:20px; height:405px;">
+              <!-- Left: L1~L3 Pyramid -->
+              <div class="card" style="justify-content:center; align-items:center;">
+                <svg viewBox="0 0 360 320" width="100%" height="310">
+                  <polygon points="180,18 250,105 110,105" fill="#2563EB"/>
+                  <text x="180" y="70" text-anchor="middle" fill="#fff" font-size="14" font-weight="900">L1 摘要地图</text>
+                  <text x="180" y="90" text-anchor="middle" fill="#DBEAFE" font-size="11" font-weight="700">10.3ms · ≤300 tok</text>
+
+                  <polygon points="104,115 256,115 305,205 55,205" fill="#0D9488"/>
+                  <text x="180" y="156" text-anchor="middle" fill="#fff" font-size="15" font-weight="900">L2 骨架 + 3-Hop 关系图</text>
+                  <text x="180" y="178" text-anchor="middle" fill="#CCFBF1" font-size="12" font-weight="700">120 μs · 精准定位符号/依赖</text>
+
+                  <polygon points="48,215 312,215 352,298 8,298" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.5"/>
+                  <text x="180" y="254" text-anchor="middle" fill="#334155" font-size="15" font-weight="900">L3 原始全文（按需定点切片）</text>
+                  <text x="180" y="276" text-anchor="middle" fill="#64748B" font-size="12" font-weight="700">默认不进上下文 · 拒绝整文件灌入</text>
+                </svg>
+              </div>
+              <!-- Right: 7-channel funnel -->
+              <div class="card" style="justify-content:space-between;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <span style="font-size:16px; font-weight:900;">7 路并行召回权重 & RRF 融合</span>
+                  <span style="font-family:var(--mono); font-size:13px; color:var(--blue); font-weight:800;" id="rrf-latency">总耗时: 10.3 ms</span>
+                </div>
+                <div id="rrf-bars" style="display:flex; flex-direction:column; gap:11px;"></div>
+                <div style="background:var(--blue-soft); border-radius:10px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center;">
+                  <span style="font-size:13px; font-weight:800; color:var(--blue);" id="rrf-out">命中：L1 简报 + 3 个入口文件骨架（跳过 449K 噪声）</span>
+                  <span class="pill p-blue">FTS5 250μs</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 10 (NEW!): DATABASE IS THE CARRIER OF BODY -->
+        <section class="slide" data-slide="10">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">09 · 承载底座 · 核心洞察</span>
+              <div class="s-title">承载 Body 的本质是数据库：Harness 管治理，DB 管底座</div>
+            </div>
+            <span class="s-num">10 / 21</span>
+          </div>
+          <div class="s-body" style="gap:14px;">
+            <!-- Top: Two-Layer Architecture Split -->
+            <div style="display:grid; grid-template-columns: 1.08fr 0.92fr; gap:18px; height:345px;">
+              <!-- Left: Harness vs DB Layered Blueprint -->
+              <div class="card" style="padding:16px 18px; justify-content:space-between; background:linear-gradient(180deg,#FFFFFF,#F8FAFC);">
+                <!-- Upper: Harness -->
+                <div class="arch-layer" style="background:var(--blue-soft); border-color:#93C5FD;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:17px; font-weight:900; color:#1E40AF;">🧠 agent-body = Harness（治理层）</span>
+                    <span class="pill p-blue">管“怎么治”</span>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <span class="pill" style="background:#fff; color:#1E40AF;">8 条放置规则</span>
+                    <span class="pill" style="background:#fff; color:#1E40AF;">写穿失效</span>
+                    <span class="pill" style="background:#fff; color:#1E40AF;">Token 预算路由</span>
+                    <span class="pill" style="background:#fff; color:#1E40AF;">L0~L3 护栏</span>
+                    <span class="pill" style="background:#fff; color:#1E40AF;">睡眠期压缩</span>
+                  </div>
+                </div>
+
+                <!-- Middle: Contract SPI -->
+                <div style="display:flex; align-items:center; justify-content:center; gap:10px;">
+                  <div style="flex:1; height:2px; background:repeating-linear-gradient(90deg,#64748B 0 6px,transparent 6px 12px);"></div>
+                  <span style="font-family:var(--mono); font-size:12px; font-weight:800; color:#0F172A; background:#E2E8F0; padding:4px 12px; border-radius:999px;">Storage SPI / 窄 Trait 契约 · 零厂商锁定</span>
+                  <div style="flex:1; height:2px; background:repeating-linear-gradient(90deg,#64748B 0 6px,transparent 6px 12px);"></div>
+                </div>
+
+                <!-- Lower: Database Engine -->
+                <div class="arch-layer" style="background:var(--emerald-soft); border-color:#6EE7B7;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:17px; font-weight:900; color:#065F46;">🗄️ Database = Body Carrier（本体底座）</span>
+                    <span class="pill p-emerald">管“存 · 改 · 查”</span>
+                  </div>
+                  <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:2px;">
+                    <div style="background:#fff; border:1.5px solid #34D399; border-radius:10px; padding:7px; text-align:center;">
+                      <div style="font-size:13px; font-weight:900; color:#065F46;">SQLite</div>
+                      <div style="font-size:10.5px; color:#64748B; font-weight:700;">单机轻量</div>
+                    </div>
+                    <div style="background:#fff; border:1.5px solid #34D399; border-radius:10px; padding:7px; text-align:center;">
+                      <div style="font-size:13px; font-weight:900; color:#065F46;">DuckDB</div>
+                      <div style="font-size:10.5px; color:#64748B; font-weight:700;">OLAP 分析</div>
+                    </div>
+                    <div style="background:#fff; border:1.5px solid #2563EB; border-radius:10px; padding:7px; text-align:center;">
+                      <div style="font-size:13px; font-weight:900; color:#1E40AF;">PostgreSQL</div>
+                      <div style="font-size:10.5px; color:#64748B; font-weight:700;">事务多模</div>
+                    </div>
+                    <div style="background:#F5F3FF; border:1.5px dashed #7C3AED; border-radius:10px; padding:7px; text-align:center;">
+                      <div style="font-size:13px; font-weight:900; color:#6D28D9;">企业级 DB</div>
+                      <div style="font-size:10.5px; color:#7C3AED; font-weight:700;">PolarDB/达梦/金仓</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right: Interactive DB Carrier Switcher -->
+              <div class="card" style="padding:16px 18px; justify-content:space-between;">
+                <div>
+                  <div style="font-size:15px; font-weight:900; margin-bottom:10px;">切换底座，看不同阶段如何承载 Body：</div>
+                  <div class="btn-group" id="db-btns">
+                    <button class="sim-btn active" onclick="selectDB('sqlite')">SQLite</button>
+                    <button class="sim-btn amber" onclick="selectDB('duckdb')">DuckDB</button>
+                    <button class="sim-btn emerald" onclick="selectDB('pg')">PostgreSQL</button>
+                    <button class="sim-btn violet" onclick="selectDB('enterprise')">企业级数据库</button>
+                  </div>
+                </div>
+                <div id="db-detail" style="background:var(--bg-soft); border-radius:12px; padding:12px 14px; font-size:13.5px; font-weight:700; color:var(--ink-2);">
+                  单机开箱即用：28 张表承载图谱/锁/审计，零运维部署。
+                </div>
+                <div id="db-meters">
+                  <div class="db-meter-row">
+                    <span class="db-meter-label">⚡ 高速存取</span>
+                    <div class="bar-track" style="flex:1;"><div class="bar-val" id="m-io" style="width:82%; background:var(--blue);"></div></div>
+                    <span class="db-meter-val" id="v-io">10.3ms 冷启</span>
+                  </div>
+                  <div class="db-meter-row">
+                    <span class="db-meter-label">🔄 高效更新</span>
+                    <div class="bar-track" style="flex:1;"><div class="bar-val" id="m-upd" style="width:72%; background:var(--emerald);"></div></div>
+                    <span class="db-meter-val" id="v-upd">WAL 写穿</span>
+                  </div>
+                  <div class="db-meter-row">
+                    <span class="db-meter-label">🎯 精准查询</span>
+                    <div class="bar-track" style="flex:1;"><div class="bar-val" id="m-qry" style="width:88%; background:var(--violet);"></div></div>
+                    <span class="db-meter-val" id="v-qry">FTS5 250μs</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom: 3 Hard Requirements on Databases -->
+            <div class="grid-3">
+              <div class="card" style="padding:13px 16px; border-left:5px solid var(--blue); flex-direction:row; align-items:center; gap:12px;">
+                <div style="font-size:28px;">⚡</div>
+                <div>
+                  <div style="font-size:15px; font-weight:900; color:var(--blue);">1. 高速存取</div>
+                  <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">亚毫秒冷启 · 高并发零丢写</div>
+                </div>
+              </div>
+              <div class="card" style="padding:13px 16px; border-left:5px solid var(--emerald); flex-direction:row; align-items:center; gap:12px;">
+                <div style="font-size:28px;">🔄</div>
+                <div>
+                  <div style="font-size:15px; font-weight:900; color:var(--emerald);">2. 高效更新</div>
+                  <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">MVCC 原子写穿 · Epoch 24ms 回滚</div>
+                </div>
+              </div>
+              <div class="card" style="padding:13px 16px; border-left:5px solid var(--violet); flex-direction:row; align-items:center; gap:12px;">
+                <div style="font-size:28px;">🎯</div>
+                <div>
+                  <div style="font-size:15px; font-weight:900; color:var(--violet);">3. 精准高效查询</div>
+                  <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">全文+向量+图+OLAP 毫秒 P99</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 11: HIPPOCAMPUS (INTERACTIVE) -->
+        <section class="slide" data-slide="11">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">10 · 海马体器官 · 交互演示</span>
+              <div class="s-title">专治记忆腐烂：写穿失效 × PG MVCC × 睡眠期压缩</div>
+            </div>
+            <span class="s-num">11 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="btn-group">
+                <button class="sim-btn emerald active" id="hip-b1" onclick="runHip('write')">① 代码修改 → 写穿失效</button>
+                <button class="sim-btn" id="hip-b2" onclick="runHip('sleep')">② 睡眠期压缩（3.73×）</button>
+                <button class="sim-btn amber" id="hip-b3" onclick="runHip('rollback')">③ 误操作 → Epoch 瞬间回滚</button>
+              </div>
+              <span class="pill p-emerald">1,000,003 事件 · search_tx P99 = 4.42ms</span>
+            </div>
+            <div class="card" style="height:320px; justify-content:center;">
+              <svg viewBox="0 0 1120 260" width="100%" height="260">
+                <!-- 5 Pipeline Stages -->
+                <g id="hip-nodes" font-size="14" font-weight="800" text-anchor="middle">
+                  <rect id="hn1" x="20" y="70" width="180" height="100" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="3"/>
+                  <text x="110" y="112" fill="#1E40AF">1. 文件变更</text>
+                  <text x="110" y="138" fill="#3B82F6" font-size="12">Hook 捕获写事件</text>
+
+                  <path d="M204 120 L246 120" stroke="#94A3B8" stroke-width="3"/>
+
+                  <rect id="hn2" x="250" y="70" width="180" height="100" rx="14" fill="#FEF2F2" stroke="#DC2626" stroke-width="3"/>
+                  <text x="340" y="112" fill="#991B1B">2. 写穿失效</text>
+                  <text x="340" y="138" fill="#DC2626" font-size="12">旧记忆即时标脏</text>
+
+                  <path d="M434 120 L476 120" stroke="#94A3B8" stroke-width="3"/>
+
+                  <rect id="hn3" x="480" y="70" width="180" height="100" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="3"/>
+                  <text x="570" y="112" fill="#065F46">3. PG MVCC 落库</text>
+                  <text x="570" y="138" fill="#059669" font-size="12">80并发 · 0%丢写</text>
+
+                  <path d="M664 120 L706 120" stroke="#94A3B8" stroke-width="3"/>
+
+                  <rect id="hn4" x="710" y="70" width="180" height="100" rx="14" fill="#F5F3FF" stroke="#7C3AED" stroke-width="3"/>
+                  <text x="800" y="112" fill="#5B21B6">4. 睡眠期压缩</text>
+                  <text x="800" y="138" fill="#7C3AED" font-size="12">272 → 73 tok</text>
+
+                  <path d="M894 120 L936 120" stroke="#94A3B8" stroke-width="3"/>
+
+                  <rect id="hn5" x="940" y="70" width="160" height="100" rx="14" fill="#FFFBEB" stroke="#D97706" stroke-width="3"/>
+                  <text x="1020" y="112" fill="#92400E">5. 连续胶囊</text>
+                  <text x="1020" y="138" fill="#D97706" font-size="12">≤300 tok 跨会话</text>
+                </g>
+                <rect x="20" y="200" width="1080" height="44" rx="10" fill="#F1F5F9"/>
+                <text id="hip-status" x="560" y="227" text-anchor="middle" font-size="15" font-weight="800" fill="#1E40AF">写穿触发：src/auth.rs 修改 → 关联的 3 条旧记忆原子标记失效，杜绝召回腐烂上下文</text>
+              </svg>
+            </div>
+            <div class="grid-3">
+              <div class="card" style="padding:12px 16px; text-align:center;"><span class="big-num" style="font-size:30px; color:var(--emerald);">0%</span><span class="sub-tag">80 并发事务丢失写入率</span></div>
+              <div class="card" style="padding:12px 16px; text-align:center;"><span class="big-num" style="font-size:30px; color:var(--violet);">100%</span><span class="sub-tag">睡眠压缩 6/6 关键事实保真</span></div>
+              <div class="card" style="padding:12px 16px; text-align:center;"><span class="big-num" style="font-size:30px; color:var(--amber);">24 ms</span><span class="sub-tag">百万级事件 Epoch 时光回滚</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 12: CEREBELLUM -->
+        <section class="slide" data-slide="12">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">11 · 小脑器官</span>
+              <div class="s-title">能用 2ms 条件反射解决的，绝不惊动大模型</div>
+            </div>
+            <span class="s-num">12 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-3" style="height:440px;">
+              <div class="card" style="border-top:4px solid var(--amber);">
+                <div class="card-title">⚡ AOPCC 乐观租约</div>
+                <svg viewBox="0 0 300 180" width="100%" height="180">
+                  <rect x="15" y="24" width="270" height="42" rx="10" fill="#FEF2F2"/><text x="150" y="50" text-anchor="middle" font-size="13" font-weight="800" fill="#DC2626">传统：每步停下问 LLM（多烧 8 轮）</text>
+                  <path d="M150 72 L150 100" stroke="#D97706" stroke-width="3"/>
+                  <rect x="15" y="106" width="270" height="54" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="2"/>
+                  <text x="150" y="129" text-anchor="middle" font-size="14" font-weight="900" fill="#92400E">小脑持租约连续直跑</text>
+                  <text x="150" y="149" text-anchor="middle" font-size="12" font-weight="700" fill="#D97706">越界/异常才切悲观锁上报</text>
+                </svg>
+                <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                  <span class="big-num" style="font-size:34px; color:var(--amber);">-83.9%</span>
+                  <span class="pill p-amber">W15 省 8 轮对话</span>
+                </div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--blue);">
+                <div class="card-title">🩺 &lt;2ms PostHook 自愈</div>
+                <svg viewBox="0 0 300 180" width="100%" height="180">
+                  <circle cx="65" cy="90" r="36" fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/><text x="65" y="94" text-anchor="middle" font-size="12" font-weight="800" fill="#DC2626">越界/错路径</text>
+                  <path d="M106 90 L185 90" stroke="#2563EB" stroke-width="4"/>
+                  <text x="145" y="78" text-anchor="middle" font-size="12" font-weight="900" fill="#2563EB">&lt;2 ms</text>
+                  <circle cx="228" cy="90" r="38" fill="#DBEAFE" stroke="#2563EB" stroke-width="2"/><text x="228" y="88" text-anchor="middle" font-size="12" font-weight="900" fill="#1E40AF">局部矫正</text><text x="228" y="105" text-anchor="middle" font-size="10" font-weight="700" fill="#2563EB">不污染主干</text>
+                </svg>
+                <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                  <span class="big-num" style="font-size:34px; color:var(--blue);">30 μs</span>
+                  <span class="pill p-blue">放置规则判定</span>
+                </div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--emerald);">
+                <div class="card-title">✂️ TokenGuard × ReadLedger</div>
+                <svg viewBox="0 0 300 180" width="100%" height="180">
+                  <rect x="20" y="25" width="260" height="28" rx="6" fill="#E2E8F0"/>
+                  <rect x="20" y="25" width="260" height="28" rx="6" fill="#94A3B8"/><text x="150" y="44" text-anchor="middle" fill="#fff" font-size="11" font-weight="800">重复读取 / 巨型日志（拦截）</text>
+                  <rect x="20" y="76" width="260" height="28" rx="6" fill="#ECFDF5"/>
+                  <rect x="20" y="76" width="84" height="28" rx="6" fill="#059669"/><text x="150" y="95" text-anchor="middle" fill="#065F46" font-size="11" font-weight="800">Distill 蒸馏摘要</text>
+                  <rect x="20" y="128" width="260" height="28" rx="6" fill="#EFF6FF"/>
+                  <rect x="20" y="128" width="42" height="28" rx="6" fill="#2563EB"/><text x="150" y="147" text-anchor="middle" fill="#1E40AF" font-size="11" font-weight="800">已读账本 0 重复读</text>
+                </svg>
+                <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                  <span class="big-num" style="font-size:34px; color:var(--emerald);">+62.1</span>
+                  <span class="pill p-emerald">D6 质量 37.6→99.8</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 13: METABOLISM & EAGLE CAUSAL (INTERACTIVE) -->
+        <section class="slide" data-slide="13">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">12 · 代谢与因果 · 交互演示</span>
+              <div class="s-title">鹰眼因果套件：别拿“感觉有效”糊弄人，算清每一笔 ROI</div>
+            </div>
+            <span class="s-num">13 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="btn-group">
+                <button class="sim-btn violet active" id="eag-b1" onclick="runEagle('did')">Phase 94：DiD 双重差分归因</button>
+                <button class="sim-btn emerald" id="eag-b2" onclick="runEagle('roi')">Phase 96：全链路 Token ROI</button>
+                <button class="sim-btn" id="eag-b3" onclick="runEagle('ate')">Phase 97~98：随机延迟臂 ATE</button>
+              </div>
+              <span class="pill p-violet">5 维稳态 99.9/100 · 18/18 WaitEvent</span>
+            </div>
+            <div class="card" style="height:385px; justify-content:space-between;" id="eagle-stage">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 14: SPINE & GUARDRAILS -->
+        <section class="slide" data-slide="14">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">13 · 脊柱护栏</span>
+              <div class="s-title">确定性安全：绝不靠 Prompt 祈祷 Agent 别删库</div>
+            </div>
+            <span class="s-num">14 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:24px; height:450px; align-items:center;">
+              <div class="card" style="height:100%; align-items:center; justify-content:center;">
+                <svg viewBox="0 0 440 360" width="440" height="360">
+                  <!-- Concentric Shields -->
+                  <circle cx="220" cy="180" r="165" fill="#FEF2F2" stroke="#DC2626" stroke-width="2.5"/>
+                  <text x="220" y="42" text-anchor="middle" font-size="14" font-weight="900" fill="#DC2626">L3 FORBIDDEN · 绝对禁区（硬阻断）</text>
+
+                  <circle cx="220" cy="188" r="122" fill="#FFFBEB" stroke="#D97706" stroke-width="2.5"/>
+                  <text x="220" y="92" text-anchor="middle" font-size="14" font-weight="900" fill="#D97706">L2 SUPERVISED · 需人工审批</text>
+
+                  <circle cx="220" cy="196" r="80" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.5"/>
+                  <text x="220" y="142" text-anchor="middle" font-size="13" font-weight="900" fill="#2563EB">L1 AUTONOMIC · 自主</text>
+
+                  <circle cx="220" cy="204" r="42" fill="#059669"/>
+                  <text x="220" y="201" text-anchor="middle" font-size="13" font-weight="900" fill="#fff">L0</text>
+                  <text x="220" y="218" text-anchor="middle" font-size="10" font-weight="700" fill="#D1FAE5">只读观测</text>
+                </svg>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:16px; height:100%; justify-content:center;">
+                <div class="card" style="border-left:5px solid var(--red);">
+                  <div class="card-title">🔐 SecretRedactor 零泄露</div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                    <span class="sub-tag">密钥 / Token / 凭证进出库前硬脱敏</span>
+                    <span class="big-num" style="font-size:30px; color:var(--emerald);">0% 泄露</span>
+                  </div>
+                </div>
+                <div class="card" style="border-left:5px solid var(--amber);">
+                  <div class="card-title">🛡️ PromptInjectionScanner</div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                    <span class="sub-tag">外部文档/网页注入指令入脑前拦截</span>
+                    <span class="pill p-amber">物理隔离</span>
+                  </div>
+                </div>
+                <div class="card" style="border-left:5px solid var(--blue);">
+                  <div class="card-title">📐 8 条确定性放置规则</div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                    <span class="sub-tag">临时文件/产物/缓存各归其位，彻底治盘爆</span>
+                    <span class="pill p-blue">30 μs 判定</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 15: SOCIAL COORDINATION -->
+        <section class="slide" data-slide="15">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">14 · 社会器官</span>
+              <div class="s-title">多 Agent 并发协作：目录锁 × WFG 死锁检测 × Mesh 协议</div>
+            </div>
+            <span class="s-num">15 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="card" style="height:445px; justify-content:center;">
+              <svg viewBox="0 0 1120 380" width="100%" height="380">
+                <!-- Left: Lock & WFG -->
+                <rect x="25" y="25" width="490" height="330" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                <text x="270" y="60" text-anchor="middle" font-size="18" font-weight="900" fill="#0F172A">同仓并发：目录锁 + WFG 死锁拆环</text>
+                <circle cx="135" cy="150" r="38" fill="#EFF6FF" stroke="#2563EB" stroke-width="3"/><text x="135" y="155" text-anchor="middle" font-size="14" font-weight="900" fill="#2563EB">Agent A</text>
+                <circle cx="405" cy="150" r="38" fill="#ECFDF5" stroke="#059669" stroke-width="3"/><text x="405" y="155" text-anchor="middle" font-size="14" font-weight="900" fill="#059669">Agent B</text>
+                <rect x="210" y="245" width="120" height="44" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="2"/><text x="270" y="272" text-anchor="middle" font-size="13" font-weight="900" fill="#92400E">src/core/ 锁</text>
+                <path d="M175 140 Q270 100 365 140" fill="none" stroke="#DC2626" stroke-width="3" stroke-dasharray="6 4"/>
+                <path d="M365 162 Q270 202 175 162" fill="none" stroke="#DC2626" stroke-width="3" stroke-dasharray="6 4"/>
+                <rect x="195" y="135" width="150" height="32" rx="16" fill="#DC2626"/><text x="270" y="156" text-anchor="middle" fill="#fff" font-size="12" font-weight="800">WFG 环检测自动解套</text>
+                <text x="270" y="328" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">告别双 Agent 互覆盖代码、编译互踩</text>
+
+                <!-- Right: Mesh Envelope -->
+                <rect x="570" y="25" width="525" height="330" rx="16" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="2"/>
+                <text x="832" y="60" text-anchor="middle" font-size="18" font-weight="900" fill="#0F766E">跨机协作：MeshEnvelope v1.0</text>
+                <rect x="615" y="95" width="435" height="155" rx="14" fill="#FFFFFF" stroke="#0D9488" stroke-width="2.5"/>
+                <text x="832" y="128" text-anchor="middle" font-size="15" font-weight="900" fill="#0D9488">HMAC-SHA256 签名信封</text>
+                <rect x="645" y="148" width="175" height="36" rx="8" fill="#CCFBF1"/><text x="732" y="171" text-anchor="middle" font-size="12" font-weight="800" fill="#0F766E">mesh_inbox/ ≤10MB</text>
+                <rect x="845" y="148" width="175" height="36" rx="8" fill="#CCFBF1"/><text x="932" y="171" text-anchor="middle" font-size="12" font-weight="800" fill="#0F766E">epoch_seq 捎带 ≤50 tok</text>
+                <rect x="645" y="198" width="375" height="34" rx="8" fill="#EFF6FF"/><text x="832" y="220" text-anchor="middle" font-size="12" font-weight="800" fill="#1E40AF">只传压缩证据与指令 · 绝不裸传整个历史上下文</text>
+                <text x="832" y="305" text-anchor="middle" font-size="14" font-weight="800" fill="#0F766E">防篡改 · 有界配额 · 增量同步</text>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 16: PG-STYLE MICROKERNEL -->
+        <section class="slide" data-slide="16">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">15 · 面向终局的架构</span>
+              <div class="s-title">PG 式微内核：内核极简稳定，12 个 Contrib 按需拼装</div>
+            </div>
+            <span class="s-num">16 / 21</span>
+          </div>
+          <div class="s-body">
+            <div style="display:grid; grid-template-columns: 1.15fr 0.85fr; gap:20px; height:450px;">
+              <div class="card" style="justify-content:space-between;">
+                <div class="card-title">🧩 微内核结构（body-sdk / protocol / kernel）</div>
+                <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
+                  <div style="background:var(--blue-soft); padding:12px; border-radius:12px; text-align:center;">
+                    <div class="big-num" style="font-size:32px; color:var(--blue);">8</div>
+                    <div style="font-size:12px; font-weight:800; color:var(--blue);">Catalog 系统表</div>
+                  </div>
+                  <div style="background:var(--emerald-soft); padding:12px; border-radius:12px; text-align:center;">
+                    <div class="big-num" style="font-size:32px; color:var(--emerald);">7</div>
+                    <div style="font-size:12px; font-weight:800; color:var(--emerald);">内核 Hook 槽位</div>
+                  </div>
+                  <div style="background:var(--violet-soft); padding:12px; border-radius:12px; text-align:center;">
+                    <div class="big-num" style="font-size:32px; color:var(--violet);">12</div>
+                    <div style="font-size:12px; font-weight:800; color:var(--violet);">Contrib 扩展</div>
+                  </div>
+                </div>
+                <div style="background:var(--bg-soft); border-radius:12px; padding:12px 14px;">
+                  <div style="font-size:12.5px; font-weight:800; color:var(--ink-3); margin-bottom:8px;">12 大官方 Contrib（Track A 静态编入 / Track B 进程外 UDS 沙箱）</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <span class="pill p-blue">mem_pg_tx</span><span class="pill p-blue">idx_fts_fuzzy</span><span class="pill p-blue">graph_relate</span>
+                    <span class="pill p-emerald">probe_db_engines</span><span class="pill p-emerald">probe_linux_ops</span><span class="pill p-emerald">probe_jvm</span>
+                    <span class="pill p-amber">gov_placement</span><span class="pill p-amber">hook_gov_compliance</span><span class="pill p-amber">hook_audit_siem</span>
+                    <span class="pill p-violet">hook_auth_mtls</span><span class="pill p-violet">fdw_cmdb_ticket</span><span class="pill p-violet">obs_telemetry</span>
+                  </div>
+                </div>
+              </div>
+              <!-- Right: 4 Distributions Bar Chart -->
+              <div class="card" style="justify-content:space-between;">
+                <div class="card-title">📦 4 大官方发行版（按场景裁剪）</div>
+                <div style="display:flex; flex-direction:column; gap:16px;">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:13.5px; font-weight:800; margin-bottom:5px;">
+                      <span>kernel-minimal（0 contrib）</span><span style="color:var(--emerald); font-family:var(--mono);">~3.9 MB</span>
+                    </div>
+                    <div class="bar-track"><div class="bar-val" style="width:24%; background:var(--emerald);"></div></div>
+                  </div>
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:13.5px; font-weight:800; margin-bottom:5px;">
+                      <span>agent-body-dba（PG/达梦/金仓）</span><span style="color:var(--blue); font-family:var(--mono);">~6.4 MB</span>
+                    </div>
+                    <div class="bar-track"><div class="bar-val" style="width:40%; background:var(--blue);"></div></div>
+                  </div>
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:13.5px; font-weight:800; margin-bottom:5px;">
+                      <span>agent-body-probe（纯 Rust 零 C++）</span><span style="color:var(--teal); font-family:var(--mono);">~6.7 MB</span>
+                    </div>
+                    <div class="bar-track"><div class="bar-val" style="width:43%; background:var(--teal);"></div></div>
+                  </div>
+                  <div>
+                    <div style="display:flex; justify-content:space-between; font-size:13.5px; font-weight:800; margin-bottom:5px;">
+                      <span>agent-body（旗舰：SQLite+DuckDB+WebUI）</span><span style="color:var(--violet); font-family:var(--mono);">Full</span>
+                    </div>
+                    <div class="bar-track"><div class="bar-val" style="width:92%; background:var(--violet);"></div></div>
+                  </div>
+                </div>
+                <div style="background:var(--emerald-soft); border-radius:10px; padding:10px 12px; font-size:12.5px; font-weight:800; color:#065F46;">
+                  MCP 裁剪：core 仅 10 工具（-78% Schema 税）/ dev 18 工具（-51.6%）
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 17: POSITIONING & BOUNDARIES -->
+        <section class="slide" data-slide="17">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">16 · 定位与克制</span>
+              <div class="s-title">产品边界：只做“身体与稳态”，坚决不越界</div>
+            </div>
+            <span class="s-num">17 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-2" style="height:445px;">
+              <div class="card" style="background:linear-gradient(180deg,#FFFFFF,#ECFDF5); border:2px solid #6EE7B7;">
+                <div class="card-title" style="color:#065F46; font-size:22px;">✅ 我们坚决做深的事</div>
+                <div style="display:flex; flex-direction:column; gap:12px; margin-top:8px;">
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px;">1. 物理环境与工作区治理（防盘爆、防污染）</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px;">2. 确定性护栏与脱敏审计（L0~L3 不可绕过）</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px;">3. 上下文预算路由与记忆生命周期（写穿/压缩）</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px;">4. 跨体并发锁、稳态指标与因果 ROI 归因</div>
+                </div>
+              </div>
+              <div class="card" style="background:linear-gradient(180deg,#FFFFFF,#FEF2F2); border:2px solid #FCA5A5;">
+                <div class="card-title" style="color:#991B1B; font-size:22px;">🚫 我们坚决不碰的事</div>
+                <div style="display:flex; flex-direction:column; gap:12px; margin-top:8px;">
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px; color:#7F1D1D;">1. 不做大模型，不造通用编排框架</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px; color:#7F1D1D;">2. 不替业务写垂类 Prompt 与行业 SOP</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px; color:#7F1D1D;">3. 不重造底层数据库内核（交由专业 DB 承载）</div>
+                  <div style="background:#fff; padding:14px 16px; border-radius:12px; font-weight:800; font-size:15px; color:#7F1D1D;">4. 不绑定任何单一 IDE 或云厂商</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 18: ECOSYSTEM COLLABORATION -->
+        <section class="slide" data-slide="18">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">17 · 生态哲学</span>
+              <div class="s-title">四向共生：接住所有大脑、框架、工具与企业数据库</div>
+            </div>
+            <span class="s-num">18 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="card" style="height:455px; align-items:center; justify-content:center;">
+              <svg viewBox="0 0 1100 390" width="100%" height="390">
+                <!-- Center -->
+                <rect x="425" y="135" width="250" height="120" rx="22" fill="#2563EB"/>
+                <text x="550" y="185" text-anchor="middle" fill="#fff" font-size="24" font-weight="900">agent-body</text>
+                <text x="550" y="216" text-anchor="middle" fill="#DBEAFE" font-size="13" font-weight="700">中立治理微内核（Apache-2.0）</text>
+
+                <!-- Top: Models & Frameworks -->
+                <rect x="370" y="14" width="360" height="72" rx="14" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+                <text x="550" y="45" text-anchor="middle" font-size="16" font-weight="900" fill="#1E40AF">⬆️ 大模型 &amp; Agent 框架（大脑）</text>
+                <text x="550" y="68" text-anchor="middle" font-size="12.5" font-weight="700" fill="#3B82F6">Claude / Gemini / GPT / Codex / LangGraph</text>
+                <line x1="550" y1="86" x2="550" y2="135" stroke="#2563EB" stroke-width="3"/>
+
+                <!-- Bottom: Databases -->
+                <rect x="370" y="304" width="360" height="72" rx="14" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+                <text x="550" y="335" text-anchor="middle" font-size="16" font-weight="900" fill="#065F46">⬇️ 专业数据库生态（本体底座）</text>
+                <text x="550" y="358" text-anchor="middle" font-size="12.5" font-weight="700" fill="#059669">SQLite · DuckDB · PostgreSQL · 企业级多模库</text>
+                <line x1="550" y1="255" x2="550" y2="304" stroke="#059669" stroke-width="3"/>
+
+                <!-- Left: Protocols & IDEs -->
+                <rect x="25" y="142" width="315" height="106" rx="14" fill="#FFFBEB" stroke="#D97706" stroke-width="2"/>
+                <text x="182" y="176" text-anchor="middle" font-size="16" font-weight="900" fill="#92400E">⬅️ 开发者与终端入口</text>
+                <text x="182" y="202" text-anchor="middle" font-size="12.5" font-weight="700" fill="#D97706">MCP · CLI · WebUI(:8765)</text>
+                <text x="182" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#B45309">1:1:1 能力等价，零学习割裂</text>
+                <line x1="340" y1="195" x2="425" y2="195" stroke="#D97706" stroke-width="3"/>
+
+                <!-- Right: Enterprise & Contrib -->
+                <rect x="760" y="142" width="315" height="106" rx="14" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+                <text x="917" y="176" text-anchor="middle" font-size="16" font-weight="900" fill="#5B21B6">➡️ 企业治理与 Contrib 生态</text>
+                <text x="917" y="202" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7C3AED">CMDB · SIEM · mTLS · 探针</text>
+                <text x="917" y="224" text-anchor="middle" font-size="12" font-weight="700" fill="#6D28D9">Track B UDS 沙箱跨语言扩展</text>
+                <line x1="675" y1="195" x2="760" y2="195" stroke="#7C3AED" stroke-width="3"/>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 19: VERIFIED EVIDENCE & SELF-CORRECTION -->
+        <section class="slide" data-slide="19">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">18 · 实证成绩单</span>
+              <div class="s-title">不吹 PPT：711 项测试过关，也晒晒自己踩过的 4 个坑</div>
+            </div>
+            <span class="s-num">19 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-4">
+              <div class="card" style="text-align:center; border-top:4px solid var(--blue);">
+                <div class="big-num" style="color:var(--blue);">711</div>
+                <div style="font-size:14px; font-weight:800;">Workspace 测试全绿</div>
+                <div class="sub-tag">0 unwrap() · 0 静默吞错</div>
+              </div>
+              <div class="card" style="text-align:center; border-top:4px solid var(--emerald);">
+                <div class="big-num" style="color:var(--emerald);">-56.7%</div>
+                <div style="font-size:14px; font-weight:800;">对比 rg+psutil Token</div>
+                <div class="sub-tag">质量反升 +60.2 分</div>
+              </div>
+              <div class="card" style="text-align:center; border-top:4px solid var(--violet);">
+                <div class="big-num" style="color:var(--violet);">46×</div>
+                <div style="font-size:14px; font-weight:800;">冷启动简报加速</div>
+                <div class="sub-tag">474 ms → 10.3 ms</div>
+              </div>
+              <div class="card" style="text-align:center; border-top:4px solid var(--amber);">
+                <div class="big-num" style="color:var(--amber);">11,286%</div>
+                <div style="font-size:14px; font-weight:800;">鹰眼实测净 ROI</div>
+                <div class="sub-tag">净省 1,164,375 tok</div>
+              </div>
+            </div>
+            <div class="card" style="padding:18px 22px;">
+              <div style="font-size:16px; font-weight:900; margin-bottom:12px;">🔥 我们自己踩坑、实测打脸并根治的 4 个现场</div>
+              <div class="grid-4" style="gap:12px;">
+                <div style="background:var(--red-soft); border-radius:12px; padding:12px;">
+                  <div style="font-size:13px; font-weight:900; color:var(--red);">① 600% CPU 飙升</div>
+                  <div style="font-size:12px; color:var(--ink-2); margin-top:4px; font-weight:600;">3.5万次 DuckDB 自动提交 → 批处理压回 &lt;1%</div>
+                </div>
+                <div style="background:var(--amber-soft); border-radius:12px; padding:12px;">
+                  <div style="font-size:13px; font-weight:900; color:var(--amber);">② 76.2% 误报断链</div>
+                  <div style="font-size:12px; color:var(--ink-2); margin-top:4px; font-weight:600;">图谱解析缺陷 0/100 → 重构后 100/100</div>
+                </div>
+                <div style="background:var(--blue-soft); border-radius:12px; padding:12px;">
+                  <div style="font-size:13px; font-weight:900; color:var(--blue);">③ 冷启动 474ms</div>
+                  <div style="font-size:12px; color:var(--ink-2); margin-top:4px; font-weight:600;">全量扫描拖慢首响 → 索引下沉 10.3ms</div>
+                </div>
+                <div style="background:var(--violet-soft); border-radius:12px; padding:12px;">
+                  <div style="font-size:13px; font-weight:900; color:var(--violet);">④ 91GB 重复编译</div>
+                  <div style="font-size:12px; color:var(--ink-2); margin-top:4px; font-weight:600;">自身根分区 100% → 逼出 8 条放置规则</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 20: CANDID DEFECTS -->
+        <section class="slide" data-slide="20">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">19 · 坦诚亮家底</span>
+              <div class="s-title">实话实说：项目当下还存在的 5 个真实问题</div>
+            </div>
+            <span class="s-num">20 / 21</span>
+          </div>
+          <div class="s-body">
+            <div class="grid-5" style="height:430px;">
+              <div class="card" style="border-top:4px solid var(--red); justify-content:space-between;">
+                <span class="pill p-red">欠债 1</span>
+                <div>
+                  <div class="big-num" style="font-size:36px; color:var(--red);">96</div>
+                  <div style="font-size:16px; font-weight:900; margin-top:6px;">胖 SPI 接口</div>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">29 个静默空默认实现，新接企业库成本偏高</div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--amber); justify-content:space-between;">
+                <span class="pill p-amber">欠债 2</span>
+                <div>
+                  <div class="big-num" style="font-size:36px; color:var(--amber);">4 套</div>
+                  <div style="font-size:16px; font-weight:900; margin-top:6px;">多账本割裂</div>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">SQLite / JSONL / Eagle / DuckDB 尚未完全统一为单事件流投影</div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--blue); justify-content:space-between;">
+                <span class="pill p-blue">欠债 3</span>
+                <div>
+                  <div class="big-num" style="font-size:36px; color:var(--blue);">不均</div>
+                  <div style="font-size:16px; font-weight:900; margin-top:6px;">跨平台探针深度</div>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">Linux 最深，macOS / Windows 弱；缺外部插件兼容性套件</div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--violet); justify-content:space-between;">
+                <span class="pill p-violet">欠债 4</span>
+                <div>
+                  <div class="big-num" style="font-size:36px; color:var(--violet);">稀疏</div>
+                  <div style="font-size:16px; font-weight:900; margin-top:6px;">跨用户因果样本</div>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">Phase 97/98 随机实验默认关闭，真实大样本还不够厚</div>
+              </div>
+              <div class="card" style="border-top:4px solid var(--teal); justify-content:space-between;">
+                <span class="pill p-teal">欠债 5</span>
+                <div>
+                  <div class="big-num" style="font-size:36px; color:var(--teal);">43+31</div>
+                  <div style="font-size:16px; font-weight:900; margin-top:6px;">上手认知门槛</div>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-2); font-weight:600;">工具与工作台偏多，新人首次接入需要更极简的默认体验</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SLIDE 21: ROADMAP & CLOSING -->
+        <section class="slide" data-slide="21" style="background: linear-gradient(135deg, #FAFBFD 0%, #EFF6FF 60%, #ECFDF5 100%);">
+          <div class="s-head">
+            <div>
+              <span class="s-kicker">20 · 演进路线与结语</span>
+              <div class="s-title">Phase 100.2 → 100.4：把“身体”打磨成行业基础设施</div>
+            </div>
+            <span class="s-num">21 / 21</span>
+          </div>
+          <div class="s-body" style="justify-content:space-between;">
+            <div class="grid-3" style="height:290px;">
+              <div class="card" style="border-top:5px solid var(--blue);">
+                <span class="pill p-blue" style="align-self:flex-start;">Phase 100.2 · 拆瘦契约</span>
+                <div style="font-size:20px; font-weight:900;">96 方法胖 SPI → 窄 Trait</div>
+                <div style="font-size:13.5px; color:var(--ink-2); font-weight:600;">拆分为 EventLog / Audit / Coordination，让任意企业数据库 1 周完成对接</div>
+              </div>
+              <div class="card" style="border-top:5px solid var(--emerald);">
+                <span class="pill p-emerald" style="align-self:flex-start;">Phase 100.3 · 单源投影</span>
+                <div style="font-size:20px; font-weight:900;">统一 kernel_event_log</div>
+                <div style="font-size:13.5px; color:var(--ink-2); font-weight:600;">旗舰适配器重构，多账本统一为可随时重建的物化视图投影</div>
+              </div>
+              <div class="card" style="border-top:5px solid var(--violet);">
+                <span class="pill p-violet" style="align-self:flex-start;">Phase 100.4 · 生态标准</span>
+                <div style="font-size:20px; font-weight:900;">跨平台 + 一致性套件</div>
+                <div style="font-size:13.5px; color:var(--ink-2); font-weight:600;">补齐 macOS/Win 探针，发布 Conformance Kit 与第三方插件兼容矩阵</div>
+              </div>
+            </div>
+            <div class="card" style="background:#0F172A; color:#fff; border:none; flex-direction:row; align-items:center; justify-content:space-between; padding:24px 32px;">
+              <div>
+                <div style="font-size:26px; font-weight:900; letter-spacing:-0.01em;">模型决定 Agent 能飞多高，本体与数据库决定它能活多久。</div>
+                <div style="font-size:14px; color:#94A3B8; margin-top:6px; font-family:var(--mono);">开源地址：https://github.com/digoal/agent-body · Apache-2.0 · 欢迎 Star / Issue / PR</div>
+              </div>
+              <span class="pill" style="background:#2563EB; color:#fff; font-size:15px; padding:10px 18px;">Q &amp; A · 感谢聆听</span>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <!-- Right-side In-Page Notes / Transcript Pane -->
+    <aside id="notes-pane">
+      <div class="notes-header">
+        <div class="notes-tabs">
+          <button class="notes-tab active" id="tab-single" onclick="setNotesMode('single')">本页讲稿 (N)</button>
+          <button class="notes-tab" id="tab-all" onclick="setNotesMode('all')">全文讲稿 (T)</button>
+        </div>
+        <button class="notes-close" onclick="closeNotes()" title="关闭讲稿">✕</button>
+      </div>
+      <div id="notes-content"></div>
+    </aside>
+
+    <!-- TOC Overlay -->
+    <div id="toc-overlay">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <div style="font-size:24px; font-weight:900;">演讲目录（共 21 页 · 约 40 分钟）</div>
+          <div style="font-size:13px; color:var(--ink-3); margin-top:4px;">点击任意页面立即跳转 · 按 G 或 Esc 关闭</div>
+        </div>
+        <button class="bar-btn" onclick="toggleTOC()">关闭 <span class="kbd">G</span></button>
+      </div>
+      <div class="toc-grid" id="toc-grid"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Persistent Control Bar -->
+  <footer id="bottom-bar">
+    <div class="bar-left">
+      <button class="bar-btn" id="btn-toc" onclick="toggleTOC()">目录 <span class="kbd">G</span></button>
+      <button class="bar-btn" id="btn-notes" onclick="toggleNotes('single')">本页讲稿 <span class="kbd">N</span></button>
+      <button class="bar-btn" id="btn-transcript" onclick="toggleNotes('all')">全文讲稿 <span class="kbd">T</span></button>
+    </div>
+    <div class="bar-center">
+      <button class="bar-btn" onclick="prevSlide()">◀ 上一页</button>
+      <span id="slide-counter">01 / 21</span>
+      <div id="progress-wrap"><div id="progress-fill"></div></div>
+      <button class="bar-btn" onclick="nextSlide()">下一页 ▶</button>
+    </div>
+    <div class="bar-right">
+      <button class="bar-btn" id="btn-play" onclick="toggleAutoPlay()">自动播放 <span class="kbd">P</span></button>
+      <button class="bar-btn" id="btn-fs" onclick="toggleFullscreen()">全屏 <span class="kbd">F</span></button>
+    </div>
+  </footer>
+</div>
+
+<script>
+const SCRIPTS = [
+  {
+    title: "封面：Agent 为什么需要本体？",
+    time: "00:00 - 01:30",
+    paragraphs: [
+      "大家好，我是 digoal 德哥。干了快二十年数据库，今天来跟大家聊一个我过去一年多踩坑踩出来的开源项目——Agent Body，中文我叫它“Agent 本体”。",
+      "今天这场 40 分钟的分享，我不想照本宣科讲功能清单。我想带着大家走一条“以终为始”的推演路线：先从咱们每个人用 Agent 时最扎心的三个现场痛点聊起，再反问一个尖锐的问题——等以后大模型无限便宜、上下文无限大，本体是不是就没用了？顺着终局往回推，咱们再拆解为什么 agent-body 要按数据库内核的方式来长，为什么它的底层必须由数据库来承载，最后我还会把项目当下真实的短板和路线图全摊开来聊。"
+    ]
+  },
+  {
+    title: "痛点现场：越用越胖、越贵、越笨",
+    time: "01:30 - 04:00",
+    paragraphs: [
+      "先对一下暗号。重度用过编码 Agent 或者个人助手的朋友，大概率都撞见过这三个越来越离谱的现象。",
+      "第一，硬盘像吹气球一样涨。你让 Agent 干个活，它随手 git clone 依赖、装一套环境、灌一堆测试数据，干完有时清、有时根本忘了清。我自己的开发机 233GB 根分区直接被写到 100%，一查，光是重复拉出来的 Rust target/ 目录就干掉了 91GB。",
+      "第二，Token 像漏油一样烧。刚开始用的时候挺清爽，后来你给它装了十几个 MCP、几十个 SKILL、越写越厚的 SOUL.md 和历史记忆。结果每次冷启动，活还没开始干，光把这些上下文塞进窗口就已经吃掉上百 K Token。",
+      "第三，也是最致命的——越用越笨。上下文一膨胀，注意力机制被稀释，更糟的是“记忆腐烂”：Agent 之前踩过一次坑、记了一条错误的规避经验，或者代码早就重构了但旧记忆没失效，每次检索还总把这条烂记忆召回来，结果错一次、记下来、次次错，陷入死循环。"
+    ]
+  },
+  {
+    title: "认知共鸣：职场老兵与大厂新人的困局",
+    time: "04:00 - 06:00",
+    paragraphs: [
+      "把视角拉远一点，你会发现这根本不是 AI 独有的毛病，人类职场早演过三遍了。",
+      "第一个画面，刚入职大厂的新人。大厂沉淀了十年的 OA、五十多个内部系统、几百页规章制度，新人一进来，业务还没上手，光 landing 就先被这套庞大的上下文压懵了——这就是 Agent 的冷启动上下文爆炸。",
+      "第二个画面，工作十年的老兵，换过三四个岗位，如果电脑桌面从来不整理，全是什么“方案终版_v3”“真最终版”，等哪天要找三年前的一份材料，大海捞针——这就是工作区熵增和记忆腐烂。",
+      "第三个画面，带几百号人的高管。事务越繁杂，越理不顺，最后一定要配秘书。高管配秘书，不是高管脑子不好使，而是“比较优势”：秘书挡掉杂事、整理简报、把关流程，高管只拿最精炼的证据做关键决策。Agent 也一样，大脑归大脑，身体归身体。"
+    ]
+  },
+  {
+    title: "灵魂拷问：本体只是临时补丁吗？",
+    time: "06:00 - 08:00",
+    paragraphs: [
+      "讲到这儿，一定会有人抛出一个特别硬核的反问：德哥，你做这个 Agent 本体，会不会只是当下模型窗口不够大、Token 还太贵的临时补丁？等明年模型 100M 上下文、Token 几乎免费了，你的项目是不是就白写了？",
+      "这个问题我自己在动第一行代码之前，反复拷问过自己。如果你把“本体”理解成“帮大模型省钱的压缩插件”，那它确实是临时补丁，就像当年内存只有 64KB 时的各种奇技淫巧，硬件一升级就进博物馆了。",
+      "但你反过来想：今天服务器内存动辄几 TB，文件系统和数据库被淘汰了吗？没有！因为有四个物理事实，模型再强也绕不过去：第一，物理世界有状态和不可逆的副作用；第二，大模型本质是概率推理，而生产环境需要确定性合规；第三，数字员工需要跨会话、跨月度的连续身份；第四，多个 Agent 并发改同一个仓库，必须有锁和协调。大模型只是大脑，本体是它活在物理世界里的生存底座。"
+    ]
+  },
+  {
+    title: "终局推演：大脑越强，身体要求越高",
+    time: "08:00 - 10:00",
+    paragraphs: [
+      "咱们把时间轴拉长，看这张终局曲线。三条线走势完全不同。",
+      "红线是 Prompt 雕花和临时补丁的价值，随着模型越来越聪明，它一定会一路往下掉。但你看蓝线和绿线：模型推理能力越强，大家敢交给它的任务周期就越长、权限就越大——从聊天玩具，到单机干活，再到 7×24 小时自治的数字员工，最后到成百上千个 Agent 组成的社会协作网。",
+      "你敢让一个智商 200、但没有身体边界、没有记忆回滚、没有权限护栏的家伙，直接拿 root 权限连着你生产环境跑一个月吗？绝对不敢。所以终局的真相是：大脑越强，对“身体”确定性治理的要求不是下降，而是同步飙升。"
+    ]
+  },
+  {
+    title: "距离终局的 5 道结构性鸿沟（GAP）",
+    time: "10:00 - 12:00",
+    paragraphs: [
+      "既然看清了终局，我们以终为始往回倒推：今天裸跑的 Agent 距离终局，正好差了 5 道结构性鸿沟。",
+      "第一道，感知鸿沟：现在是把几十万 Token 往窗口里硬塞，终局必须做到分层按需、精准切片。第二道，记忆鸿沟：现在只增不改、越记越烂，终局必须有写穿失效和版本回滚。第三道，执行鸿沟：现在芝麻绿豆的小事都要发请求问大模型，终局必须有毫秒级的条件反射弧。",
+      "第四道，安全鸿沟：现在靠 Prompt 苦口婆心喊“千万别删库”，终局必须用确定性代码硬隔离。第五道，度量鸿沟：现在全行业都在玄学吹“感觉变强了”，终局必须用严格的因果实验算清 ROI。这五道鸿沟，就是 agent-body 每一行代码的出发点。"
+    ]
+  },
+  {
+    title: "破局思路：把数据库 40 年内核搬进 Agent",
+    time: "12:00 - 14:30",
+    paragraphs: [
+      "怎么填平这五道鸿沟？我干了这么多年数据库，突然一拍大腿：这五件事，数据库内核早就用四十年的血泪史解决透了！",
+      "你看一一对应：数据库用 WAL、MVCC 和 Vacuum 解决并发一致性与垃圾回收，搬到 Agent 里，就是海马体的写穿失效、版本快照和睡眠期压缩，专治记忆腐烂。数据库用 Wait Events 和 AWR/ADDM 做零开销性能诊断，搬过来就是 18 维等待事件和鹰眼因果归因，专治玄学调优。",
+      "数据库用 CBO 优化器和索引拒绝全表扫描，搬过来就是证据图谱和 Token 预算路由，专治上下文爆炸。最后，PostgreSQL 用 Hook、Catalog 和 Contrib 让一个三十多岁的内核至今生生不息，搬过来就是微内核扩展架构，专治代码腐化。这不是生搬硬套，而是工程同构。"
+    ]
+  },
+  {
+    title: "六大生理器官：agent-body 全景蓝图",
+    time: "14:30 - 16:30",
+    paragraphs: [
+      "基于这套同构映射，我们在 agent-body 里用纯 Rust 长出了六大生理器官。",
+      "左侧三个面向内部认知与效率：Sensory 感知负责三层证据图谱与 7 路检索；Cerebellum 小脑负责乐观租约和 2 毫秒自愈反射；Metabolism 代谢负责稳态打分和鹰眼因果。右侧三个面向持久、安全与群智：Hippocampus 海马体管记忆写穿与 MVCC；Spine 脊柱管 L0 到 L3 硬护栏和零泄露脱敏；Social 社会协作管多 Agent 目录锁、死锁检测和 Mesh 通信。",
+      "而且我们坚持 1:1:1 能力等价：43 个 MCP 工具、31 个 CLI 命令、以及本地 WebUI 工作台完全同源，全仓零 unwrap，不给生产环境埋任何一颗定时炸弹。"
+    ]
+  },
+  {
+    title: "感知器官：三层证据图谱 × 7 路超集 Omni-RRF",
+    time: "16:30 - 19:00",
+    paragraphs: [
+      "下面我们挨个拆最核心的器官，先看感知。为什么传统 RAG 在代码和复杂工作区里经常抓瞎？因为它把所有东西拍平成了碎片文本。",
+      "我们做的是三层证据图谱：L1 是极轻的摘要地图，10.3 毫秒冷启、控制在 300 Token 以内；L2 是结构骨架加 3 跳关系图，120 微秒就能顺藤摸瓜找到符号依赖；L3 才是原始全文，默认绝不进上下文，只在真正需要修改时定点切片。",
+      "配合右侧的 7 路超集检索 Omni-RRF——大家看演示切换不同场景，无论是冷启动找入口、查报错根因还是跨模块重构，系统会自动动态配权融合全文、图谱、代码符号和历史记忆。实测 W7 场景，直接把 45 万 Token 压到了 358 Token，省了 99.9%，而且精准度更高。",
+      "但说到这儿，细心的技术老炮肯定会立刻追问一个直击灵魂的问题：120 微秒 3 跳图遍历、250 微秒 FTS5 全文、7 路超集融合，再加上后面要讲的高并发写穿、MVCC 回滚、百万级事件追溯……这么重的一套“本体”，物理上到底靠什么来承载？靠一堆 Markdown 文件和 JSONL 文本吗？根本扛不住！"
+    ]
+  },
+  {
+    title: "承载底座：agent-body 管治理，数据库管底座",
+    time: "19:00 - 22:00",
+    paragraphs: [
+      "这就非常自然地引出了今天最核心的一页洞察：承载 Agent Body 的，本质上就是数据库。",
+      "请大家看左边的分层契约图。我们非常清醒地把职责切成了两半：上层 agent-body 负责的是 Harness——也就是“怎么治”，包括放置规则、写穿失效策略、Token 预算路由、L0 到 L3 护栏、睡眠期压缩；而下层数据库负责的是 Body Carrier——也就是“怎么存、怎么改、怎么查”。中间通过 Storage SPI 和窄 Trait 契约解耦，绝不做厂商锁定。",
+      "目前我们已经实打实跑通了三套底座，大家看右侧的切换器：单机开发默认用 SQLite，28 张表开箱即用，FTS5 250 微秒、冷启 10.3 毫秒；本地重度审计和稳态分析交给 DuckDB 做 OLAP 加速；到了生产多机并发场景，直接切到 PostgreSQL，80 并发零丢写、百万事件 P99 仅 4.42 毫秒、回滚 24 毫秒。",
+      "更关键的是，到了真正的企业生产环境，完全可以直接插拔企业级数据库——比如 PolarDB、达梦、人大金仓，或者分布式多模数据库。因为从刚才的 7 路超集检索和全生命周期治理倒推，Agent 本体对数据库提出了三个非常硬核的要求：",
+      "第一，高速存取：冷启动要亚毫秒到十毫秒级，多 Agent 高并发写入不能丢；第二，高效更新：不是只追加日志，而是高频局部写穿失效、原子更新和毫秒级 Epoch 回滚；第三，精准高效查询：天然需要全文、向量、图遍历、结构化过滤和 OLAP 聚合的多模混合查询，且 P99 必须稳在毫秒级。Harness 治好本体，专业数据库扛住底座，这才是面向终局的黄金搭档。"
+    ]
+  },
+  {
+    title: "海马体：写穿失效 × PG MVCC × 睡眠期压缩",
+    time: "22:00 - 24:30",
+    paragraphs: [
+      "正因为底层有数据库——特别是像 PostgreSQL 这样完整的 MVCC 事务底座撑腰，我们的“海马体”才能把记忆腐烂连根拔起。",
+      "大家看屏幕上的五步流水线，可以点上面三个按钮感受一下。第一步，一旦代码或文档被修改，Hook 瞬间捕获写事件，触发“写穿失效”——把关联的旧记忆原子标记为脏，下次检索绝不会再把过时的错误经验召回给大脑。",
+      "第二步，所有记忆状态走 PG MVCC 事务落库，我们在 PG 18.6 上压测过 16 线程共 80 个并发事务，0% 丢失写入、0 区间重叠。第三步，空闲时启动 SleepTimeCompactor 做睡眠期压缩，把 272 Token 压缩到 73 Token，压缩比 3.73 倍，6 项关键事实 100% 保真。",
+      "最爽的是第三个按钮：万一 Agent 发疯写脏了一批记忆，基于百万级事件表的 Epoch 快照，24 毫秒一键时光回滚。这就是有数据库底座的底气。"
+    ]
+  },
+  {
+    title: "小脑器官：能用 2ms 条件反射的，绝不惊动大脑",
+    time: "24:30 - 26:30",
+    paragraphs: [
+      "记忆稳了，再看执行效率。现在很多 Agent 慢且贵，是因为它像一个没有小脑的人——走路迈哪条腿都要在大脑里写篇论文思考一遍。",
+      "agent-body 的小脑做了三件事：第一，AOPCC 乐观租约。在安全边界内给小脑发一张租约，让它连续直跑，只有碰到越界或异常才切悲观锁上报大脑。W15 基准测试直接省掉 8 轮无谓的 LLM 对话，Token 下降 83.9%。",
+      "第二，小于 2 毫秒的 PostHook 自愈。路径写歪了、临时文件放错位置了，30 微秒的放置规则当场拦截并局部矫正，不把报错垃圾抛回主上下文。第三，TokenGuard 加上 ReadLedger 已读账本，拦截重复读大文件和巨型日志，D6 任务质量直接从 37.6 分拉到 99.8 分。"
+    ]
+  },
+  {
+    title: "代谢与因果：鹰眼归因，算清每一笔 ROI",
+    time: "26:30 - 29:00",
+    paragraphs: [
+      "技术人最怕自嗨。你怎么证明你加了这一堆器官，不是“安慰剂效应”？我们在代谢器官里内置了 18 维无锁 WaitEvent（每次打点不到 100 纳秒），更狠的是做了一套“鹰眼因果套件”。",
+      "大家看屏幕上的三个实证视角：Phase 94 我们做了严格的 DiD 双重差分，实验组错误复发率从 83.3% 直接砸到 0%，而对照组依然停在 83.3%，净因果效应 -83.3 个百分点。",
+      "切到 Phase 96 看账本：我们把省下来的 Token 和本体自身消耗的开销（包括维护和治理成本）全部摊开算净值——收益 117 万 Token，成本总共 1.04 万 Token，净省 116.4 万 Token，ROI 超过 11,286%。而且我们绝不造假，如果某条链路没有可裁决样本，系统直接诚实报“不可估”。Phase 97 到 98 还上了会话级随机延迟臂 ATE，延迟生效但不剥夺，用硬核统计学给 Agent 工程祛魅。"
+    ]
+  },
+  {
+    title: "脊柱护栏：L0~L3 硬隔离与零泄露脱敏",
+    time: "29:00 - 30:30",
+    paragraphs: [
+      "再看脊柱，也就是安全底线。把生产权限交给 Agent，靠 System Prompt 写十遍“绝对不要删库”是没用的，只要来一次间接提示词注入，概率模型随时可能翻车。",
+      "我们的做法是把安全下沉到不可绕过的确定性代码层：同心圆四级权限——L0 只读观测、L1 边界内自主、L2 高危必须人工审批、L3 绝对禁区硬阻断。同时配合 SecretRedactor 在进出上下文前做密钥硬脱敏，基准测试 0% 泄露；PromptInjectionScanner 在外部文档入脑前拦截注入指令；8 条放置规则 30 微秒判定，从根上堵死硬盘乱写。"
+    ]
+  },
+  {
+    title: "社会器官：多 Agent 并发锁与 Mesh 协议",
+    time: "30:30 - 32:00",
+    paragraphs: [
+      "走到终局，一定不是单兵作战，而是多 Agent 协作。两个编码 Agent 同时改一个仓库，没有锁就会互相覆盖、编译互踩。",
+      "我们在社会器官里直接上了数据库级的并发控制：目录锁加上 WFG 等待图死锁检测，一旦发现两个 Agent 互相卡住，自动拆环解套。跨机协作则走 MeshEnvelope v1.0，HMAC-SHA256 签名防篡改，收件箱硬限 10MB 防打爆，状态同步通过 epoch_seq 捎带，每次不超过 50 Token。协作传的是高密度证据和指令，绝不把几十万行聊天记录互相甩锅。"
+    ]
+  },
+  {
+    title: "PG 式微内核：4 大发行版按需裁剪",
+    time: "32:00 - 33:30",
+    paragraphs: [
+      "大家可能会担心：六大器官听起来这么全，代码会不会变成一坨臃肿的大泥球？",
+      "所以我们向 PostgreSQL 致敬，把架构彻底拆成了微内核：核心只有 8 张 Catalog 系统表、7 个 Hook 槽位和 6 套 Routine SPI，外围 12 个官方 Contrib 既可以静态编入，也可以走 Track B 进程外 UDS 沙箱跨语言运行。",
+      "这样就能按场景切出 4 个官方发行版：极简微内核只要 3.9MB；给 DBA 用的 agent-body-dba 只有 6.4MB，纯 Rust 支持 PG、达梦、金仓；边缘探针版 6.7MB 零 C++ 依赖；本地全能旗舰版才带上 DuckDB 和 WebUI。连 MCP 工具也支持按 core 和 dev 裁剪，直接砍掉 78% 的 Schema 上下文税。"
+    ]
+  },
+  {
+    title: "产品定位与边界：做什么，坚决不做什么",
+    time: "33:30 - 35:00",
+    paragraphs: [
+      "做开源项目，决定生死的往往不是你写了多少代码，而是你克制住了多少诱惑。",
+      "我们的边界非常清晰：左边四件事我们死磕到底——工作区物理治理、确定性安全护栏、上下文预算与记忆生命周期、跨体并发与因果度量。右边四件事我们坚决不碰——绝不做大模型、绝不造又一个通用编排框架、绝不替业务写垂类 SOP、绝不重造底层数据库内核，也不绑定任何一家 IDE 或云厂商。越克制，生命力越长。"
+    ]
+  },
+  {
+    title: "生态协作哲学：四向共生",
+    time: "35:00 - 36:30",
+    paragraphs: [
+      "正因为克制，agent-body 才能站在一个非常舒服的生态中立位上，实现四向共生。",
+      "向上，无缝托举 Claude、Gemini、GPT、Codex 等所有大脑与编排框架；向下，通过标准化契约对接 SQLite、DuckDB、PostgreSQL 乃至各家企业级多模数据库；向左，用 MCP、CLI 和 WebUI 1:1:1 等价服务开发者；向右，通过 UDS 沙箱和 Contrib 机制接入企业的 CMDB、SIEM、mTLS 认证和各类业务探针。我们不想替代谁，我们是让上下左右都更好跑的那副好身体。"
+    ]
+  },
+  {
+    title: "实证成绩单与踩坑自省",
+    time: "36:30 - 38:00",
+    paragraphs: [
+      "老司机讲架构，最后必须拿实证说话。截至目前，全仓 711 项测试全绿，零 unwrap、零静默吞错；对比传统的 rg 加 psutil 组合，Token 省 56.7%，质量反升 60.2 分；冷启动简报加速 46 倍压到 10.3 毫秒。",
+      "但更值得分享的是我们自己被打脸的四个真实坑：早期守护进程因为 3.5 万次 DuckDB 自动提交，CPU 直接干到 600%，改成批处理才压回 1% 以内；图谱解析曾经有过 76.2% 的断链误报，推倒重构做到 100 分；冷启动慢过 474 毫秒；我自己磁盘爆过 91GB。正是这些真刀真枪的现场，把 agent-body 逼成了今天的样子。"
+    ]
+  },
+  {
+    title: "坦诚亮家底：当前存在的 5 个真实问题",
+    time: "38:00 - 39:15",
+    paragraphs: [
+      "既然讲实证，我就绝不报喜不报忧，直接把当前项目最痛的 5 个真实欠债亮给大家看。",
+      "第一，旗舰版里还背着一个 96 个方法的胖 StorageProvider SPI，里面有 29 个静默空默认实现，导致外部想接一款新的企业数据库时门槛偏高。第二，SQLite 审计、JSONL 链、Eagle 日志和 DuckDB 四套账本还没完全收口成单事件流投影。",
+      "第三，跨平台探针深度不均，Linux 最深，macOS 和 Windows 偏弱，而且还缺一套官方的插件一致性测试套件。第四，Phase 97/98 的随机因果实验默认关闭，跨用户的真实大样本还很稀疏。第五，43 个 MCP 加 31 个 CLI，新人第一次上手还是略显复杂。问题都在明面上，绝不藏着掖着。"
+    ]
+  },
+  {
+    title: "未来演进路线与结语",
+    time: "39:15 - 40:30",
+    paragraphs: [
+      "针对这五个问题，Phase 100 接下来的三步演进非常聚焦：100.2 彻底拆瘦 96 方法胖 SPI 为 EventLog、Audit、Coordination 三组窄 Trait，让任意企业级数据库一周就能无缝挂载；100.3 把多账本统一收口到 kernel_event_log，所有查询视图皆可随时重建；100.4 补齐跨平台探针并发布第三方插件一致性套件。",
+      "最后送给大家一句话作为今天的结语：大模型决定了 Agent 能飞多高，而本体与数据库底座，决定了它在真实世界里能活多久。项目已在 GitHub 全量 Apache-2.0 开源，欢迎大家拍砖、提 Issue、一起共建。谢谢大家，下面进入 Q&A！"
+    ]
+  }
+];
+
+let currentSlide = 1;
+const totalSlides = SCRIPTS.length;
+let notesMode = null; // null | 'single' | 'all'
+let autoPlayTimer = null;
+
+/* Vector Scaling Engine (1280x720 -> fits left pane cleanly with zero clipping) */
+function resizeStage() {
+  const container = document.getElementById('stage-container');
+  const wrapper = document.getElementById('stage-wrapper');
+  const cw = container.clientWidth - 36;
+  const ch = container.clientHeight - 24;
+  const scale = Math.min(cw / 1280, ch / 720, 1.35);
+  wrapper.style.transform = `scale(${Math.max(scale, 0.25)})`;
+}
+
+new ResizeObserver(resizeStage).observe(document.getElementById('stage-container'));
+window.addEventListener('resize', resizeStage);
+document.addEventListener('fullscreenchange', () => {
+  document.getElementById('btn-fs').classList.toggle('active', !!document.fullscreenElement);
+  setTimeout(resizeStage, 60);
+});
+
+/* Slide Navigation */
+function goToSlide(n) {
+  if (n < 1) n = 1;
+  if (n > totalSlides) n = totalSlides;
+  currentSlide = n;
+  document.querySelectorAll('.slide').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.slide) === currentSlide);
+  });
+  document.getElementById('slide-counter').textContent =
+    `${String(currentSlide).padStart(2, '0')} / ${totalSlides}`;
+  document.getElementById('progress-fill').style.width = `${(currentSlide / totalSlides) * 100}%`;
+  updateTOCActive();
+  if (notesMode) renderNotes(true);
+}
+function nextSlide() { if (currentSlide < totalSlides) goToSlide(currentSlide + 1); else stopAutoPlay(); }
+function prevSlide() { if (currentSlide > 1) goToSlide(currentSlide - 1); }
+
+/* Notes & Transcript Pane (Right-Side Split, Auto-Scroll Sync) */
+function toggleNotes(mode) {
+  if (notesMode === mode) {
+    closeNotes();
+  } else {
+    setNotesMode(mode);
+  }
+}
+function setNotesMode(mode) {
+  notesMode = mode;
+  document.getElementById('notes-pane').classList.add('open');
+  document.getElementById('tab-single').classList.toggle('active', mode === 'single');
+  document.getElementById('tab-all').classList.toggle('active', mode === 'all');
+  document.getElementById('btn-notes').classList.toggle('active', mode === 'single');
+  document.getElementById('btn-transcript').classList.toggle('active', mode === 'all');
+  renderNotes(true);
+  setTimeout(resizeStage, 240);
+}
+function closeNotes() {
+  notesMode = null;
+  document.getElementById('notes-pane').classList.remove('open');
+  document.getElementById('btn-notes').classList.remove('active');
+  document.getElementById('btn-transcript').classList.remove('active');
+  setTimeout(resizeStage, 240);
+}
+function renderNotes(shouldScroll) {
+  const box = document.getElementById('notes-content');
+  if (notesMode === 'single') {
+    const s = SCRIPTS[currentSlide - 1];
+    box.innerHTML = `
+      <div class="note-block current">
+        <div class="note-meta">
+          <span>P${String(currentSlide).padStart(2,'0')} · ${s.title}</span>
+          <span>${s.time}</span>
+        </div>
+        ${s.paragraphs.map(p => `<p>${p}</p>`).join('')}
+      </div>`;
+    box.scrollTop = 0;
+  } else if (notesMode === 'all') {
+    box.innerHTML = SCRIPTS.map((s, idx) => {
+      const pNum = idx + 1;
+      return `
+        <div class="note-block transcript-item ${pNum === currentSlide ? 'current' : ''}" id="tr-${pNum}" onclick="goToSlide(${pNum})">
+          <div class="note-meta">
+            <span>P${String(pNum).padStart(2,'0')} · ${s.title}</span>
+            <span>${s.time}</span>
+          </div>
+          ${s.paragraphs.map(p => `<p>${p}</p>`).join('')}
+        </div>`;
+    }).join('');
+    if (shouldScroll) {
+      const target = document.getElementById(`tr-${currentSlide}`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+}
+
+/* TOC Overlay (G) */
+function buildTOC() {
+  const grid = document.getElementById('toc-grid');
+  grid.innerHTML = SCRIPTS.map((s, i) => `
+    <div class="toc-item ${i + 1 === currentSlide ? 'current' : ''}" data-toc="${i + 1}" onclick="goToSlide(${i + 1}); toggleTOC(false);">
+      <div class="toc-num">SLIDE ${String(i + 1).padStart(2, '0')}</div>
+      <div class="toc-title">${s.title}</div>
+      <div class="toc-time">${s.time}</div>
+    </div>`).join('');
+}
+function updateTOCActive() {
+  document.querySelectorAll('.toc-item').forEach(el => {
+    el.classList.toggle('current', Number(el.dataset.toc) === currentSlide);
+  });
+}
+function toggleTOC(force) {
+  const ov = document.getElementById('toc-overlay');
+  const open = force !== undefined ? force : !ov.classList.contains('open');
+  ov.classList.toggle('open', open);
+  document.getElementById('btn-toc').classList.toggle('active', open);
+}
+
+/* AutoPlay (P) & Fullscreen (F) */
+function toggleAutoPlay() {
+  if (autoPlayTimer) { stopAutoPlay(); }
+  else {
+    document.getElementById('btn-play').classList.add('active');
+    autoPlayTimer = setInterval(() => {
+      if (currentSlide < totalSlides) nextSlide();
+      else stopAutoPlay();
+    }, 6500);
+  }
+}
+function stopAutoPlay() {
+  if (autoPlayTimer) { clearInterval(autoPlayTimer); autoPlayTimer = null; }
+  document.getElementById('btn-play').classList.remove('active');
+}
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
+/* Keyboard Shortcuts */
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  const k = e.key.toLowerCase();
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); nextSlide(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prevSlide(); }
+  else if (e.key === 'Home') { goToSlide(1); }
+  else if (e.key === 'End') { goToSlide(totalSlides); }
+  else if (k === 'g') { toggleTOC(); }
+  else if (k === 'n') { toggleNotes('single'); }
+  else if (k === 't') { toggleNotes('all'); }
+  else if (k === 'p') { toggleAutoPlay(); }
+  else if (k === 'f') { toggleFullscreen(); }
+  else if (e.key === 'Escape') { toggleTOC(false); }
+});
+
+/* === INTERACTIVE DEMO 1: SLIDE 9 OMNI-RRF === */
+const RRF_DATA = {
+  cold: {
+    latency: "总耗时: 10.3 ms",
+    badge: "预算路由：450,003 → 358 tok (-99.9%)",
+    out: "命中：L1 简报 + 3 个入口文件骨架（跳过 449K 噪声）",
+    bars: [
+      ["L1 地图摘要", 96, "#2563EB"], ["FTS5 词法", 74, "#0D9488"], ["3-Hop 关系图", 88, "#059669"],
+      ["CodeGraph 符号", 68, "#7C3AED"], ["海马体胶囊", 92, "#D97706"], ["时间衰减权重", 64, "#64748B"], ["已读账本过滤", 85, "#0284C7"]
+    ]
+  },
+  bug: {
+    latency: "总耗时: 12.1 ms",
+    badge: "精准定位：跳过 182 个无关文件",
+    out: "命中：报错堆栈符号 + 最近 2 次变更写穿记录 + 根因切片",
+    bars: [
+      ["L1 地图摘要", 45, "#2563EB"], ["FTS5 词法", 98, "#0D9488"], ["3-Hop 关系图", 94, "#059669"],
+      ["CodeGraph 符号", 95, "#7C3AED"], ["海马体胶囊", 76, "#D97706"], ["时间衰减权重", 90, "#64748B"], ["已读账本过滤", 72, "#0284C7"]
+    ]
+  },
+  refactor: {
+    latency: "总耗时: 14.8 ms",
+    badge: "影响面全召回：0 遗漏调用方",
+    out: "命中：SPI 96 方法引用图谱 + 12 Contrib 依赖边",
+    bars: [
+      ["L1 地图摘要", 58, "#2563EB"], ["FTS5 词法", 66, "#0D9488"], ["3-Hop 关系图", 99, "#059669"],
+      ["CodeGraph 符号", 98, "#7C3AED"], ["海马体胶囊", 62, "#D97706"], ["时间衰减权重", 50, "#64748B"], ["已读账本过滤", 88, "#0284C7"]
+    ]
+  }
+};
+function runRRF(key) {
+  const d = RRF_DATA[key];
+  document.querySelectorAll('#rrf-btns .sim-btn').forEach((b, i) => {
+    b.classList.toggle('active', ['cold','bug','refactor'][i] === key);
+  });
+  document.getElementById('rrf-latency').textContent = d.latency;
+  document.getElementById('rrf-badge').textContent = d.badge;
+  document.getElementById('rrf-out').textContent = d.out;
+  document.getElementById('rrf-bars').innerHTML = d.bars.map(([name, val, col]) => `
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span style="width:110px; font-size:12.5px; font-weight:800; color:#334155;">${name}</span>
+      <div class="bar-track" style="flex:1;"><div class="bar-val" style="width:${val}%; background:${col};"></div></div>
+      <span style="width:42px; text-align:right; font-family:monospace; font-size:12.5px; font-weight:800; color:${col};">${val}%</span>
+    </div>`).join('');
+}
+
+/* === INTERACTIVE DEMO 2: SLIDE 10 DATABASE CARRIER === */
+const DB_MODES = {
+  sqlite: {
+    desc: "单机开箱即用：28 张表承载证据图谱、目录锁与审计链，零运维零外部依赖。",
+    io: [84, "10.3ms 冷启", "#2563EB"],
+    upd: [74, "WAL 原子写穿", "#059669"],
+    qry: [86, "FTS5 250μs", "#7C3AED"]
+  },
+  duckdb: {
+    desc: "嵌入式 OLAP 加速：专攻百万级 Token 账本、鹰眼因果回归与长周期稳态聚合。",
+    io: [88, "列存批写 <1%", "#D97706"],
+    upd: [66, "批量物化投影", "#D97706"],
+    qry: [96, "OLAP 极速聚合", "#7C3AED"]
+  },
+  pg: {
+    desc: "生产级事务多模（contrib/mem_pg_tx）：完整 MVCC、并发锁、全文+向量+图一站搞定。",
+    io: [95, "80并发 0丢写", "#059669"],
+    upd: [98, "回滚仅 24ms", "#059669"],
+    qry: [94, "百万P99 4.4ms", "#2563EB"]
+  },
+  enterprise: {
+    desc: "企业级数据库无缝挂载（PolarDB / 达梦 / 金仓 / 分布式多模库）：复用高可用、容灾、国密与合规审计。",
+    io: [99, "多活高可用", "#7C3AED"],
+    upd: [99, "分布式 ACID", "#059669"],
+    qry: [99, "全多模弹性", "#2563EB"]
+  }
+};
+function selectDB(key) {
+  const d = DB_MODES[key];
+  document.querySelectorAll('#db-btns .sim-btn').forEach((b, i) => {
+    b.classList.toggle('active', ['sqlite','duckdb','pg','enterprise'][i] === key);
+  });
+  document.getElementById('db-detail').textContent = d.desc;
+  document.getElementById('m-io').style.width = d.io[0] + '%';
+  document.getElementById('m-io').style.background = d.io[2];
+  document.getElementById('v-io').textContent = d.io[1];
+  document.getElementById('m-upd').style.width = d.upd[0] + '%';
+  document.getElementById('m-upd').style.background = d.upd[2];
+  document.getElementById('v-upd').textContent = d.upd[1];
+  document.getElementById('m-qry').style.width = d.qry[0] + '%';
+  document.getElementById('m-qry').style.background = d.qry[2];
+  document.getElementById('v-qry').textContent = d.qry[1];
+}
+
+/* === INTERACTIVE DEMO 3: SLIDE 11 HIPPOCAMPUS === */
+function runHip(mode) {
+  ['hip-b1','hip-b2','hip-b3'].forEach(id => document.getElementById(id).classList.remove('active'));
+  const st = document.getElementById('hip-status');
+  const nodes = ['hn1','hn2','hn3','hn4','hn5'];
+  nodes.forEach(id => document.getElementById(id).setAttribute('opacity', '0.35'));
+  if (mode === 'write') {
+    document.getElementById('hip-b1').classList.add('active');
+    ['hn1','hn2','hn3'].forEach(id => document.getElementById(id).setAttribute('opacity', '1'));
+    st.textContent = "写穿触发：src/auth.rs 修改 → 关联的 3 条旧记忆原子标脏，杜绝召回腐烂上下文";
+  } else if (mode === 'sleep') {
+    document.getElementById('hip-b2').classList.add('active');
+    ['hn3','hn4','hn5'].forEach(id => document.getElementById(id).setAttribute('opacity', '1'));
+    st.textContent = "睡眠期压缩：272 tok → 73 tok（3.73×），6/6 关键事实 100% 保真，生成 ≤300 tok 连续胶囊";
+  } else {
+    document.getElementById('hip-b3').classList.add('active');
+    ['hn3','hn5'].forEach(id => document.getElementById(id).setAttribute('opacity', '1'));
+    st.textContent = "时光回滚：基于 PG MVCC Epoch 快照，1,000,003 事件规模下仅需 24 ms 回退到干净基线";
+  }
+}
+
+/* === INTERACTIVE DEMO 4: SLIDE 13 EAGLE CAUSAL === */
+function runEagle(mode) {
+  ['eag-b1','eag-b2','eag-b3'].forEach(id => document.getElementById(id).classList.remove('active'));
+  const box = document.getElementById('eagle-stage');
+  if (mode === 'did') {
+    document.getElementById('eag-b1').classList.add('active');
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:18px; font-weight:900;">DiD 双重差分：错误复发率实测对比</span>
+        <span class="pill p-emerald">净因果效应：-83.3 pp（已归因）</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:24px; align-items:center; flex:1;">
+        <div style="background:#ECFDF5; border-radius:14px; padding:20px;">
+          <div style="font-weight:900; color:#065F46; margin-bottom:12px;">实验组（开启本体治理）</div>
+          <div style="margin-bottom:10px; font-size:13px; font-weight:800;">治理前：83.3%</div>
+          <div class="bar-track" style="height:18px; margin-bottom:14px;"><div class="bar-val" style="width:83.3%; background:#DC2626;"></div></div>
+          <div style="margin-bottom:10px; font-size:13px; font-weight:800; color:#059669;">治理后：0.0%</div>
+          <div class="bar-track" style="height:18px;"><div class="bar-val" style="width:2%; background:#059669;"></div></div>
+        </div>
+        <div style="background:#F8FAFC; border-radius:14px; padding:20px; border:1px solid #E2E8F0;">
+          <div style="font-weight:900; color:#334155; margin-bottom:12px;">对照组（无本体裸跑）</div>
+          <div style="margin-bottom:10px; font-size:13px; font-weight:800;">基线期：83.3%</div>
+          <div class="bar-track" style="height:18px; margin-bottom:14px;"><div class="bar-val" style="width:83.3%; background:#94A3B8;"></div></div>
+          <div style="margin-bottom:10px; font-size:13px; font-weight:800; color:#DC2626;">同期复测：83.3%（无改善）</div>
+          <div class="bar-track" style="height:18px;"><div class="bar-val" style="width:83.3%; background:#DC2626;"></div></div>
+        </div>
+      </div>`;
+  } else if (mode === 'roi') {
+    document.getElementById('eag-b2').classList.add('active');
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:18px; font-weight:900;">全链路 Token 净收益拆解（含本体自身开销）</span>
+        <span class="pill p-emerald">ROI = 11,286.2%</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:20px; align-items:center; flex:1;">
+        <div style="display:flex; flex-direction:column; gap:14px;">
+          <div><div style="display:flex; justify-content:space-between; font-weight:800; font-size:14px; margin-bottom:4px;"><span>总收益 B（拦截噪声 + 省轮次）</span><span style="color:#059669;">+1,174,784 tok</span></div><div class="bar-track" style="height:18px;"><div class="bar-val" style="width:100%; background:#059669;"></div></div></div>
+          <div><div style="display:flex; justify-content:space-between; font-weight:800; font-size:14px; margin-bottom:4px;"><span>成本 ①（治理指令开销）</span><span style="color:#D97706;">-192 tok</span></div><div class="bar-track" style="height:18px;"><div class="bar-val" style="width:2%; background:#D97706;"></div></div></div>
+          <div><div style="display:flex; justify-content:space-between; font-weight:800; font-size:14px; margin-bottom:4px;"><span>成本 ②（摘要/维护开销）</span><span style="color:#DC2626;">-10,217 tok</span></div><div class="bar-track" style="height:18px;"><div class="bar-val" style="width:4%; background:#DC2626;"></div></div></div>
+        </div>
+        <div style="background:#EFF6FF; border-radius:16px; padding:24px; text-align:center;">
+          <div style="font-size:14px; font-weight:800; color:#2563EB;">实测净省 Token</div>
+          <div class="big-num" style="color:#1E40AF; margin:8px 0;">+1,164,375</div>
+          <div style="font-size:12.5px; color:#475569; font-weight:700;">无样本链路诚实报“不可估”，绝不硬凑数字</div>
+        </div>
+      </div>`;
+  } else {
+    document.getElementById('eag-b3').classList.add('active');
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:18px; font-weight:900;">会话级随机延迟臂 ATE（延迟而非剥夺）</span>
+        <span class="pill p-blue">默认关闭 · 按需开启</span>
+      </div>
+      <div class="grid-3" style="flex:1; align-items:center;">
+        <div style="background:#EFF6FF; border-radius:14px; padding:20px; text-align:center;">
+          <div style="font-size:20px; font-weight:900; color:#2563EB;">TokenGuard + Outline</div>
+          <div style="font-size:13px; color:#334155; margin-top:8px; font-weight:700;">随机延迟介入，测真实边际省 Token</div>
+        </div>
+        <div style="background:#ECFDF5; border-radius:14px; padding:20px; text-align:center;">
+          <div style="font-size:20px; font-weight:900; color:#059669;">Distill 蒸馏</div>
+          <div style="font-size:13px; color:#334155; margin-top:8px; font-weight:700;">对比原始灌入与压缩摘要的质量差</div>
+        </div>
+        <div style="background:#F5F3FF; border-radius:14px; padding:20px; text-align:center;">
+          <div style="font-size:20px; font-weight:900; color:#7C3AED;">ReadLedger 账本</div>
+          <div style="font-size:13px; color:#334155; margin-top:8px; font-weight:700;">量化去重读对长会话衰减的抑制</div>
+        </div>
+      </div>`;
+  }
+}
+
+/* Init */
+buildTOC();
+runRRF('cold');
+selectDB('sqlite');
+runHip('write');
+runEagle('did');
+goToSlide(1);
+resizeStage();
+</script>
+</body>
+</html>
