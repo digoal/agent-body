@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::observability::{KernelObservabilitySnapshot, ObservabilityProvider};
 use crate::types::{
-    AutonomyLevel, CallerIdentity, EntityScanFilter, EventQueryFilter, EvidenceTuple, KernelEdge,
-    KernelEventRecord, KernelLease, KernelSubGraph, LeaseAcquireReq, LeaseOutcome, ProcVolatility,
-    RowFilterPredicate,
+    ActionEnvelope, AutonomyLevel, CallerIdentity, EntityScanFilter, EventQueryFilter, EvidenceTuple,
+    KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph, LeaseAcquireReq, LeaseOutcome,
+    ProcVolatility, RowFilterPredicate,
 };
 
 /// 检索操作符策略号（1~5，对标 PostgreSQL Operator Strategy Number）
@@ -164,6 +164,8 @@ pub struct ProbeContext {
     pub timeout_ms: u64,
     pub rls_filter: Option<RowFilterPredicate>,
     pub params: BTreeMap<String, String>,
+    #[serde(default)]
+    pub action: Option<ActionEnvelope>,
 }
 
 /// 外部数据源健康与权限预检结果
@@ -217,6 +219,8 @@ pub struct FunctionCallInfo {
     pub args: serde_json::Value,
     pub caller: CallerIdentity,
     pub trace_id: String,
+    #[serde(default)]
+    pub action: Option<ActionEnvelope>,
 }
 
 /// 5. 函数/工具算子原语 (对标 PostgreSQL `pg_proc`)
@@ -283,6 +287,7 @@ pub struct KernelServices {
     pub trace_id: String,
     pub table_am: Arc<dyn TableAmRoutine>,
     pub observability: Option<Arc<dyn ObservabilityProvider>>,
+    pub action: Option<ActionEnvelope>,
 }
 
 impl KernelServices {
@@ -296,7 +301,13 @@ impl KernelServices {
             trace_id: trace_id.into(),
             table_am,
             observability: None,
+            action: None,
         }
+    }
+
+    pub fn with_action(mut self, action: ActionEnvelope) -> Self {
+        self.action = Some(action);
+        self
     }
 
     /// 挂载只读内核可观测快照提供器（保持与 `KernelServices::new` 向后兼容）

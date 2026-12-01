@@ -63,9 +63,17 @@ fn check_write_or_sensitive_auth(
             .get("discover_semantic")
             .map(|s| s == "true" || s == "1")
             .unwrap_or(false);
+    let is_public_read = req.method == Method::Get
+        && (matches!(req.path.as_str(), "/" | "/index.html" | "/favicon.ico" | "/api/v1/health")
+            || req.path.starts_with("/assets/"));
+    let is_non_loopback_read = require_token_if_empty
+        && req.method == Method::Get
+        && !is_public_read
+        && (req.path.starts_with("/api/") || req.path == "/metrics");
     let is_protected = matches!(req.method, Method::Post | Method::Put | Method::Delete)
         || req.path == "/api/v1/env/gc"
-        || is_mermaid_write;
+        || is_mermaid_write
+        || is_non_loopback_read;
     if !is_protected {
         return None;
     }
@@ -279,7 +287,14 @@ impl WebServer {
             return Ok(());
         }
 
-        // 处理 SSE 实时流
+        // 处理 SSE 实时流；非回环暴露时先执行与 REST 统一的鉴权。
+        if req.method == Method::Get && matches!(req.path.as_str(), "/api/v1/stream" | "/api/v1/sessions/stream") {
+            if let Some(resp) = check_write_or_sensitive_auth(&req, &auth_token, enforce_token_for_writes) {
+                stream.write_all(&resp.to_bytes()).await?;
+                stream.flush().await?;
+                return Ok(());
+            }
+        }
         if req.method == Method::Get && req.path == "/api/v1/stream" {
             return Self::handle_sse_stream(stream, event_tx, origin_hdr.as_deref()).await;
         }

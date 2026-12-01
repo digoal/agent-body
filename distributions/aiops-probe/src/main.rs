@@ -114,6 +114,7 @@ fn cmd_probe(root: PathBuf) -> anyhow::Result<()> {
     }
     ingest_tuples(&probe_rt, &collected)?;
     println!("{}", serde_json::to_string_pretty(&collected)?);
+    probe_rt.flush_bgworkers_once()?;
     Ok(())
 }
 
@@ -145,6 +146,7 @@ fn cmd_mcp() -> anyhow::Result<()> {
         writeln!(stdout, "{}", serde_json::to_string(&resp)?)?;
         stdout.flush()?;
     }
+    probe_rt.flush_bgworkers_once()?;
     Ok(())
 }
 
@@ -167,6 +169,7 @@ fn cmd_metrics(format: String) -> anyhow::Result<()> {
     } else {
         println!("{}", serde_json::to_string_pretty(&ok.data)?);
     }
+    probe_rt.flush_bgworkers_once()?;
     Ok(())
 }
 
@@ -183,5 +186,6 @@ fn cmd_diagnose(limit: u64) -> anyhow::Result<()> {
         )
         .map_err(|e| anyhow::anyhow!("diagnose 失败: {}", e.message()))?;
     println!("{}", serde_json::to_string_pretty(&ok.data)?);
+    probe_rt.flush_bgworkers_once()?;
     Ok(())
 }

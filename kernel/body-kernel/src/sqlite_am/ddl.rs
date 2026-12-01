@@ -61,7 +61,9 @@ CREATE TABLE IF NOT EXISTS kernel_event_log (
     entity_id       TEXT,
     occurred_at     TEXT NOT NULL,
     payload_json    TEXT NOT NULL DEFAULT '{}',
-    evidence_sha256 TEXT NOT NULL
+    evidence_sha256 TEXT NOT NULL,
+    action_id       TEXT,
+    action_json     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_kernel_event_log_stream_time
     ON kernel_event_log(stream, occurred_at);
@@ -87,6 +89,31 @@ CREATE TABLE IF NOT EXISTS kernel_checkpoints (
     PRIMARY KEY (namespace, k)
 );
 "#;
+
+pub(crate) fn ensure_event_log_action_columns(conn: &Connection) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(kernel_event_log)")?;
+    let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut has_action_id = false;
+    let mut has_action_json = false;
+    for column in columns {
+        match column?.as_str() {
+            "action_id" => has_action_id = true,
+            "action_json" => has_action_json = true,
+            _ => {}
+        }
+    }
+    if !has_action_id {
+        conn.execute("ALTER TABLE kernel_event_log ADD COLUMN action_id TEXT", [])?;
+    }
+    if !has_action_json {
+        conn.execute("ALTER TABLE kernel_event_log ADD COLUMN action_json TEXT", [])?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kernel_event_log_action ON kernel_event_log(action_id)",
+        [],
+    )?;
+    Ok(())
+}
 
 pub(crate) fn append_rls_sql_clauses(
     sql: &mut String,

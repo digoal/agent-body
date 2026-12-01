@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use agent_body_protocol::{RpcError, RpcId, RpcRequest, RpcResponse, JSONRPC_VERSION};
 use agent_body_sdk::{
-    derive_aopcc_mode, AccessOp, AopccMode, AutonomyLevel, CallerIdentity, ClientAuthContext,
-    ExtensionRegistrar, ProcRoutine, ProcSpec, ProcVolatility, TableAmRoutine, TransportKind,
+    derive_aopcc_mode, AccessOp, ActionEnvelope, AopccMode, AutonomyLevel, CallerIdentity,
+    ClientAuthContext, ExtensionRegistrar, PolicyDecision, ProcRoutine, ProcSpec, ProcVolatility,
+    TableAmRoutine, TransportKind,
 };
 use anyhow::bail;
 use rusqlite::Connection;
@@ -279,6 +280,9 @@ impl KernelDispatcher {
             },
             "tools/list" => match run_auth_gate(auth_ctx, hooks, waits) {
                 Ok(caller) => {
+                    let action = ActionEnvelope::new(trace_id.clone(), "mcp.tools.list")
+                        .with_caller(caller.clone())
+                        .with_policy(PolicyDecision::Allow);
                     emit_kernel_audit(
                         hooks,
                         waits,
@@ -289,6 +293,7 @@ impl KernelDispatcher {
                         "ok",
                         None,
                         "",
+                        Some(&action),
                     );
                     record_transport_obs(obs, &trace_id, "mcp", "tools/list", &caller.caller_id, "ok", started, None);
                     RpcResponse::ok(req.id, self.mcp_tools_list())
@@ -459,7 +464,10 @@ impl KernelDispatcher {
         if req.method.eq_ignore_ascii_case("GET") && req.path == "/api/v1/health" {
             return match run_auth_gate(&auth_ctx, hooks, waits) {
                 Ok(caller) => {
-                    emit_kernel_audit(hooks, waits, &trace_id, &caller, "http_health", "/api/v1/health", "ok", None, "");
+                    let action = ActionEnvelope::new(trace_id.clone(), "http.health")
+                        .with_caller(caller.clone())
+                        .with_policy(PolicyDecision::Allow);
+                    emit_kernel_audit(hooks, waits, &trace_id, &caller, "http_health", "/api/v1/health", "ok", None, "", Some(&action));
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/health", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(
                         200,
@@ -489,6 +497,27 @@ impl KernelDispatcher {
                         hooks,
                         waits,
                     ) {
+                        let reason = err.message();
+                        let action = ActionEnvelope::new(
+                            trace_id.clone(),
+                            "http.catalog.extensions",
+                        )
+                        .with_caller(caller.clone())
+                        .with_policy(PolicyDecision::Deny {
+                            reason: reason.clone(),
+                        });
+                        emit_kernel_audit(
+                            hooks,
+                            waits,
+                            &trace_id,
+                            &caller,
+                            "http_catalog_extensions",
+                            "/api/v1/catalog/extensions",
+                            "access_denied",
+                            Some(serde_json::json!({ "reason": reason })),
+                            "",
+                            Some(&action),
+                        );
                         record_transport_obs(obs, &trace_id, "http", "/api/v1/catalog/extensions", &caller.caller_id, "access_denied", started, Some(err.message()));
                         return HttpResponse::json(
                             err.status_code(),
@@ -496,6 +525,9 @@ impl KernelDispatcher {
                         );
                     }
                     let extensions = query_catalog_extensions(catalog_conn);
+                    let action = ActionEnvelope::new(trace_id.clone(), "http.catalog.extensions")
+                        .with_caller(caller.clone())
+                        .with_policy(PolicyDecision::Allow);
                     emit_kernel_audit(
                         hooks,
                         waits,
@@ -506,6 +538,7 @@ impl KernelDispatcher {
                         "ok",
                         None,
                         "",
+                        Some(&action),
                     );
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/catalog/extensions", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(200, serde_json::json!({ "trace_id": trace_id, "extensions": extensions }))
@@ -528,6 +561,24 @@ impl KernelDispatcher {
                         hooks,
                         waits,
                     ) {
+                        let reason = err.message();
+                        let action = ActionEnvelope::new(trace_id.clone(), "http.parity.matrix")
+                            .with_caller(caller.clone())
+                            .with_policy(PolicyDecision::Deny {
+                                reason: reason.clone(),
+                            });
+                        emit_kernel_audit(
+                            hooks,
+                            waits,
+                            &trace_id,
+                            &caller,
+                            "http_parity_matrix",
+                            "/api/v1/parity/matrix",
+                            "access_denied",
+                            Some(serde_json::json!({ "reason": reason })),
+                            "",
+                            Some(&action),
+                        );
                         record_transport_obs(obs, &trace_id, "http", "/api/v1/parity/matrix", &caller.caller_id, "access_denied", started, Some(err.message()));
                         return HttpResponse::json(
                             err.status_code(),
@@ -535,6 +586,9 @@ impl KernelDispatcher {
                         );
                     }
                     let matrix = self.parity_matrix();
+                    let action = ActionEnvelope::new(trace_id.clone(), "http.parity.matrix")
+                        .with_caller(caller.clone())
+                        .with_policy(PolicyDecision::Allow);
                     emit_kernel_audit(
                         hooks,
                         waits,
@@ -545,6 +599,7 @@ impl KernelDispatcher {
                         "ok",
                         None,
                         "",
+                        Some(&action),
                     );
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/parity/matrix", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(
@@ -637,6 +692,10 @@ fn record_http_deny_audit_and_obs(
 ) {
     let anon = CallerIdentity::default();
     let msg = err.message();
+    let action = ActionEnvelope::new(trace_id, format!("http:{path}"))
+        .with_policy(PolicyDecision::Deny {
+            reason: msg.clone(),
+        });
     emit_kernel_audit(
         hooks,
         waits,
@@ -647,6 +706,7 @@ fn record_http_deny_audit_and_obs(
         outcome,
         Some(serde_json::json!({ "status": err.status_code(), "reason": msg })),
         "",
+        Some(&action),
     );
     record_transport_obs(obs, trace_id, "http", path, &anon.caller_id, outcome, started, Some(msg));
 }

@@ -7,6 +7,19 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         client.batch_execute(PG_SCHEMA_SQL)
             .context("执行内置 PostgreSQL Schema 批处理失败")?;
+        client.batch_execute(
+            "DELETE FROM coordination_locks c
+             USING coordination_locks newer
+             WHERE c.scope = 'exclusive'
+               AND newer.scope = 'exclusive'
+               AND c.resource_type = newer.resource_type
+               AND c.resource_id = newer.resource_id
+               AND (newer.expires_at::timestamptz, newer.acquired_at::timestamptz, newer.lock_id)
+                   > (c.expires_at::timestamptz, c.acquired_at::timestamptz, c.lock_id);
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_locks_exclusive_resource
+             ON coordination_locks(resource_type, resource_id) WHERE scope = 'exclusive';",
+        )
+        .context("初始化 PostgreSQL 排他协作锁唯一索引失败")?;
         if let Err(e) = client.batch_execute(
             "ALTER TABLE assets ADD COLUMN IF NOT EXISTS embedding TEXT DEFAULT '[]';
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS sensitive BOOLEAN DEFAULT FALSE;

@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use agent_body_sdk::{
-    derive_aopcc_mode, AccessOp, AccessVerdict, AopccMode, AuditEnvelope, AuthVerdict,
+    derive_aopcc_mode, AccessOp, AccessVerdict, ActionEnvelope, AopccMode, AuditEnvelope, AuthVerdict,
     AutonomyLevel, CallerIdentity, ClientAuthContext, FieldPathContext, FunctionCallInfo,
-    GuardVerdict, KernelServices, ObjectAccessContext, ObservabilityProvider, ProcRoutine,
-    ProcVolatility, RedactDirection, RedactVerdict, TableAmRoutine,
+    GuardVerdict, KernelServices, ObjectAccessContext, ObservabilityProvider, PolicyDecision,
+    ProcRoutine, ProcVolatility, RedactDirection, RedactVerdict, TableAmRoutine,
 };
 use anyhow::Context;
 use chrono::Utc;
@@ -53,6 +53,9 @@ pub(crate) fn execute_proc_pipeline(
 ) -> Result<DispatchSuccess, DispatchError> {
     let spec = routine.spec();
     let trace_id = Uuid::new_v4().to_string();
+    let aopcc_mode = derive_aopcc_mode(spec.volatility, spec.autonomy_level);
+    let mut action = ActionEnvelope::new(trace_id.clone(), spec.proc_name)
+        .with_autonomy(spec.autonomy_level, aopcc_mode);
     let op_start = Instant::now();
     let _in_flight = obs.map(|o| o.enter_op(&trace_id, "proc", spec.proc_name, "pending"));
 
@@ -61,6 +64,9 @@ pub(crate) fn execute_proc_pipeline(
         Err(err) => {
             let reason = err.message();
             let anon = CallerIdentity::default();
+            action = action.with_policy(PolicyDecision::Deny {
+                reason: reason.clone(),
+            });
             emit_kernel_audit(
                 hooks,
                 waits,
@@ -71,6 +77,7 @@ pub(crate) fn execute_proc_pipeline(
                 "auth_denied",
                 Some(serde_json::json!({ "status": err.status_code(), "reason": reason })),
                 "",
+                Some(&action),
             );
             record_proc_outcome(
                 obs,
@@ -84,6 +91,7 @@ pub(crate) fn execute_proc_pipeline(
             return Err(err);
         }
     };
+    action = action.with_caller(caller.clone());
 
     let op = if spec.autonomy_level == AutonomyLevel::L0Observe
         && spec.volatility != ProcVolatility::Volatile
@@ -101,6 +109,9 @@ pub(crate) fn execute_proc_pipeline(
         waits,
     ) {
         let reason = err.message();
+        action = action.with_policy(PolicyDecision::Deny {
+            reason: reason.clone(),
+        });
         emit_kernel_audit(
             hooks,
             waits,
@@ -111,6 +122,7 @@ pub(crate) fn execute_proc_pipeline(
             "access_denied",
             Some(serde_json::json!({ "reason": reason })),
             "",
+            Some(&action),
         );
         record_proc_outcome(
             obs,
@@ -124,12 +136,14 @@ pub(crate) fn execute_proc_pipeline(
         return Err(err);
     }
 
-    let aopcc_mode = derive_aopcc_mode(spec.volatility, spec.autonomy_level);
     if aopcc_mode == AopccMode::Denied {
         let reason = format!(
             "proc '{}' blocked by AOPCC ({:?}, {:?})",
             spec.proc_name, spec.volatility, spec.autonomy_level
         );
+        action = action.with_policy(PolicyDecision::Deny {
+            reason: reason.clone(),
+        });
         emit_kernel_audit(
             hooks,
             waits,
@@ -140,6 +154,7 @@ pub(crate) fn execute_proc_pipeline(
             "aopcc_denied",
             Some(serde_json::json!({ "reason": reason })),
             "",
+            Some(&action),
         );
         record_proc_outcome(
             obs,
@@ -158,6 +173,9 @@ pub(crate) fn execute_proc_pipeline(
         match hooks.run_executor_start(&spec, &args, &caller) {
             GuardVerdict::Proceed => {}
             GuardVerdict::Block { reason } => {
+                action = action.with_policy(PolicyDecision::Deny {
+                    reason: reason.clone(),
+                });
                 emit_kernel_audit(
                     hooks,
                     waits,
@@ -168,6 +186,7 @@ pub(crate) fn execute_proc_pipeline(
                     "guard_blocked",
                     Some(serde_json::json!({ "reason": reason })),
                     "",
+                    Some(&action),
                 );
                 record_proc_outcome(
                     obs,
@@ -181,6 +200,9 @@ pub(crate) fn execute_proc_pipeline(
                 return Err(DispatchError::Forbidden { reason });
             }
             GuardVerdict::RequireConfirm { prompt } => {
+                action = action.with_policy(PolicyDecision::RequireConfirm {
+                    prompt: prompt.clone(),
+                });
                 emit_kernel_audit(
                     hooks,
                     waits,
@@ -191,6 +213,7 @@ pub(crate) fn execute_proc_pipeline(
                     "require_confirm",
                     Some(serde_json::json!({ "prompt": prompt })),
                     "",
+                    Some(&action),
                 );
                 record_proc_outcome(
                     obs,
@@ -206,13 +229,16 @@ pub(crate) fn execute_proc_pipeline(
         }
     }
 
+    action = action.with_policy(PolicyDecision::Allow);
     let fcinfo = FunctionCallInfo {
         proc_name: spec.proc_name.to_string(),
         args,
         caller: caller.clone(),
         trace_id: trace_id.clone(),
+        action: Some(action.clone()),
     };
-    let mut services = KernelServices::new(caller.clone(), trace_id.clone(), Arc::clone(table_am));
+    let mut services = KernelServices::new(caller.clone(), trace_id.clone(), Arc::clone(table_am))
+        .with_action(action.clone());
     if let Some(o) = obs {
         let provider: Arc<dyn ObservabilityProvider> = Arc::clone(o) as Arc<dyn ObservabilityProvider>;
         services = services.with_observability(provider);
@@ -240,6 +266,7 @@ pub(crate) fn execute_proc_pipeline(
                     "redact_blocked",
                     Some(serde_json::json!({ "reason": reason })),
                     "",
+                    Some(&action),
                 );
                 record_proc_outcome(
                     obs,
@@ -263,6 +290,7 @@ pub(crate) fn execute_proc_pipeline(
                 "ok",
                 None,
                 &digest,
+                Some(&action),
             );
             record_proc_outcome(obs, &trace_id, spec.proc_name, &caller.caller_id, "ok", op_start, None);
             Ok(DispatchSuccess {
@@ -288,6 +316,7 @@ pub(crate) fn execute_proc_pipeline(
                 "error",
                 Some(serde_json::json!({"error": err_msg, "recovery": recovery})),
                 "",
+                Some(&action),
             );
             record_proc_outcome(
                 obs,
@@ -357,6 +386,7 @@ pub(crate) fn emit_kernel_audit(
     outcome: &str,
     delta: Option<serde_json::Value>,
     sha256: &str,
+    action: Option<&ActionEnvelope>,
 ) {
     let _guard = waits.enter(KernelWaitEventId::AuditEmit);
     let _errs = hooks.run_emit_audit(&AuditEnvelope {
@@ -369,6 +399,7 @@ pub(crate) fn emit_kernel_audit(
         before_after_delta: delta,
         evidence_sha256: sha256.to_string(),
         recorded_at: Utc::now().to_rfc3339(),
+        action: action.cloned(),
     });
 }
 

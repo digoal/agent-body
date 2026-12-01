@@ -121,6 +121,20 @@ def is_destructive_or_sensitive_command(cmd: str) -> bool:
     return any(pat in norm for pat in CRITICAL_PATH_PATTERNS)
 
 
+def is_critical_path(path: str) -> bool:
+    norm = path.replace("\\", "/").lower()
+    if any(pat in norm for pat in CRITICAL_PATH_PATTERNS):
+        return True
+    name = norm.rsplit("/", 1)[-1]
+    return (
+        name == ".env"
+        or (name.startswith(".env.") and name not in (".env.example", ".env.sample", ".env.template", ".env.dist"))
+        or name.endswith(".pem")
+        or name.endswith(".key")
+        or name in ("id_rsa", "id_ed25519")
+    )
+
+
 def read_stdin_json() -> Dict[str, Any]:
     try:
         raw = sys.stdin.read()
@@ -193,10 +207,6 @@ def handle_session_start() -> None:
 
 def handle_pre_tool() -> None:
     payload = read_stdin_json()
-    if not os.path.exists(BODY_BIN):
-        emit({"decision": "allow"})
-        return
-
     tool_call = payload.get("toolCall") or {}
     tool_name = str(tool_call.get("name") or "")
     raw_args = tool_call.get("args") or {}
@@ -205,9 +215,11 @@ def handle_pre_tool() -> None:
         return
 
     body_args: Dict[str, Any] = {}
+    high_risk = False
     if tool_name in ("write_file", "edit_file"):
         path = str(raw_args.get("Path") or raw_args.get("path") or "")
-        if is_noise_path(path):
+        high_risk = is_critical_path(path)
+        if is_noise_path(path) and not high_risk:
             emit({"decision": "allow"})
             return
         body_args["path"] = path
@@ -216,8 +228,9 @@ def handle_pre_tool() -> None:
         if not cmd:
             emit({"decision": "allow"})
             return
+        high_risk = is_destructive_or_sensitive_command(cmd)
         port = extract_listen_port(cmd)
-        if port is None and not is_destructive_or_sensitive_command(cmd):
+        if port is None and not high_risk:
             emit({"decision": "allow"})
             return
         body_args["command"] = cmd
@@ -225,6 +238,10 @@ def handle_pre_tool() -> None:
             body_args["port"] = port
     else:
         emit({"decision": "allow"})
+        return
+
+    if not os.path.exists(BODY_BIN):
+        emit({"decision": "deny", "reason": "[agent-body 阻断] 高风险动作缺少本体守卫"} if high_risk else {"decision": "allow"})
         return
 
     try:
@@ -244,11 +261,11 @@ def handle_pre_tool() -> None:
             check=False,
         )
         if proc.returncode != 0 or not proc.stdout.strip():
-            emit({"decision": "allow"})
+            emit({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"} if high_risk else {"decision": "allow"})
             return
 
         res = json.loads(proc.stdout)
-        allowed = res.get("allowed", True)
+        allowed = res.get("allowed", not high_risk)
         has_warnings = bool(res.get("has_warnings", False))
         warnings = res.get("warnings") or []
         suggestions = res.get("suggestions") or []
@@ -265,7 +282,8 @@ def handle_pre_tool() -> None:
             emit({"decision": "ask", "reason": reason})
             return
     except Exception:
-        pass
+        emit({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫响应无效"} if high_risk else {"decision": "allow"})
+        return
 
     emit({"decision": "allow"})
 

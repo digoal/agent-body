@@ -42,6 +42,9 @@ impl TempPgDatabase {
         let mut admin = match Client::connect(&admin_url, NoTls) {
             Ok(c) => c,
             Err(err) => {
+                if std::env::var("AGENT_BODY_REQUIRE_PG").as_deref() == Ok("1") {
+                    panic!("AGENT_BODY_REQUIRE_PG=1 但 PostgreSQL 不可达: {}", err);
+                }
                 eprintln!(
                     "[pg_tx_test] 本地 PostgreSQL 不可达 ({})，跳过真机 PG 18 压测用例",
                     err

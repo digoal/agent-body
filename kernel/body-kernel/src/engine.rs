@@ -7,17 +7,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_body_sdk::{
-    AuditEnvelope, BgWorkerRoutine, BodyExtension, CallerIdentity, CancellationToken,
+    ActionEnvelope, AuditEnvelope, BgWorkerRoutine, BodyExtension, CallerIdentity, CancellationToken,
     ClientAuthContext, ClientAuthHook, EvidenceTuple, ExtensionMeta, ExtensionRegistrar,
     FdwRoutine, FdwSourceHealth, HookRegistration, KernelObservabilitySnapshot,
-    ObservabilityProvider, ProbeContext, TableAmRoutine, WorkerTickOutcome, WorkerTrigger,
-    SDK_API_VERSION,
+    ObservabilityProvider, PolicyDecision, ProbeContext, TableAmRoutine, WorkerTickOutcome,
+    WorkerTrigger, SDK_API_VERSION,
 };
 use anyhow::{anyhow, bail, Context};
 use chrono::Utc;
 use rusqlite::Connection;
 use uuid::Uuid;
 
+use crate::audit_journal::CanonicalAuditJournal;
 use crate::catalog::{
     compute_control_hash, init_catalog_schema, topo_sort_extensions, CatalogStore, ExtensionRecord,
     ExtensionState,
@@ -79,6 +80,9 @@ impl KernelRuntime {
         let default_auth: Arc<dyn ClientAuthHook> = auth_hook
             .unwrap_or_else(|| Arc::new(LoopbackOrTokenAuthHook::new(false, None)));
         hooks.register(HookRegistration::ClientAuth(default_auth));
+        hooks.register(HookRegistration::EmitAudit(Arc::new(
+            CanonicalAuditJournal::new(Arc::clone(&table_am)),
+        )));
 
         let waits = Arc::new(KernelWaitRegistry::new());
         let obs = Arc::new(KernelObservability::new(Arc::clone(&waits)));
@@ -142,12 +146,40 @@ impl KernelRuntime {
 
             let fingerprint = format!("{}:{}:{}", meta.ext_id, meta.version, meta.table_prefix);
             let hash = compute_control_hash(&fingerprint);
-            {
+            let already_runtime = self.extensions.iter().any(|m| m.ext_id == *ext_id);
+            let mut install_state = {
                 let _guard = self.waits.enter(KernelWaitEventId::CatalogWrite);
                 let conn = self.lock_catalog()?;
+                let previous = CatalogStore::get_extension(&conn, ext_id)?;
+                let needs_upgrade = previous
+                    .as_ref()
+                    .map(|p| p.version != meta.version || p.control_hash != hash)
+                    .unwrap_or(false);
+                if already_runtime && needs_upgrade {
+                    bail!("扩展 '{ext_id}' 已在当前运行时注册，版本升级需要重启运行时后执行");
+                }
                 CatalogStore::sync_registrar(&conn, &reg, &hash)?;
-                CatalogStore::transition_state(&conn, ext_id, ExtensionState::Verified)?;
-            }
+                let mut state = CatalogStore::get_extension(&conn, ext_id)?
+                    .ok_or_else(|| anyhow!("扩展 '{ext_id}' 同步后仍未登记"))?
+                    .state;
+                if matches!(state, ExtensionState::Failed | ExtensionState::Dropped) {
+                    CatalogStore::transition_state(&conn, ext_id, ExtensionState::Discovered)?;
+                    state = ExtensionState::Discovered;
+                }
+                if state == ExtensionState::Enabled && needs_upgrade {
+                    CatalogStore::transition_state(&conn, ext_id, ExtensionState::Upgraded)?;
+                    state = ExtensionState::Upgraded;
+                }
+                if state == ExtensionState::Discovered {
+                    CatalogStore::transition_state(&conn, ext_id, ExtensionState::Verified)?;
+                    state = ExtensionState::Verified;
+                }
+                if state == ExtensionState::Verified {
+                    CatalogStore::transition_state(&conn, ext_id, ExtensionState::Installed)?;
+                    state = ExtensionState::Installed;
+                }
+                state
+            };
 
             for mig in &reg.migrations {
                 let _guard = self.waits.enter(KernelWaitEventId::TableAmWrite);
@@ -159,31 +191,35 @@ impl KernelRuntime {
                 )?;
             }
 
-            {
-                let _guard = self.waits.enter(KernelWaitEventId::CatalogWrite);
-                let conn = self.lock_catalog()?;
-                CatalogStore::transition_state(&conn, ext_id, ExtensionState::Installed)?;
+            if !already_runtime {
+                self.dispatcher.register_from_registrar(&reg)?;
+                for hook in reg.hooks {
+                    self.hooks.register(hook);
+                }
+                for idx_am in reg.index_ams {
+                    self.rrf.register_channel(idx_am);
+                }
+                for fdw in reg.fdws {
+                    self.fdws.insert(fdw.fdw_id().to_string(), fdw);
+                }
+                for worker in reg.bgworkers {
+                    self.bgworkers.push(worker);
+                }
             }
 
-            self.dispatcher.register_from_registrar(&reg)?;
-            for hook in reg.hooks {
-                self.hooks.register(hook);
-            }
-            for idx_am in reg.index_ams {
-                self.rrf.register_channel(idx_am);
-            }
-            for fdw in reg.fdws {
-                self.fdws.insert(fdw.fdw_id().to_string(), fdw);
-            }
-            for worker in reg.bgworkers {
-                self.bgworkers.push(worker);
-            }
-
-            {
+            if matches!(
+                install_state,
+                ExtensionState::Installed | ExtensionState::Disabled | ExtensionState::Upgraded
+            ) {
                 let _guard = self.waits.enter(KernelWaitEventId::CatalogWrite);
                 let conn = self.lock_catalog()?;
                 CatalogStore::transition_state(&conn, ext_id, ExtensionState::Enabled)?;
+                install_state = ExtensionState::Enabled;
             }
+            if install_state != ExtensionState::Enabled {
+                bail!("扩展 '{ext_id}' 安装后未进入 Enabled 状态: {:?}", install_state);
+            }
+            self.extensions.retain(|m| m.ext_id != *ext_id);
             self.extensions.push(meta.clone());
         }
         Ok(order)
@@ -239,6 +275,34 @@ impl KernelRuntime {
         cancel: &CancellationToken,
     ) -> anyhow::Result<Vec<(String, WorkerTickOutcome)>> {
         let mut outcomes = Vec::with_capacity(self.bgworkers.len());
+        for worker in &self.bgworkers {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let outcome = self.run_bgworker(worker, cancel)?;
+            outcomes.push((worker.worker_id().to_string(), outcome));
+        }
+        Ok(outcomes)
+    }
+
+    pub fn run_bgworker_once(
+        &self,
+        worker_id: &str,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<WorkerTickOutcome> {
+        let worker = self
+            .bgworkers
+            .iter()
+            .find(|worker| worker.worker_id() == worker_id)
+            .ok_or_else(|| anyhow!("未注册后台 Worker: {}", worker_id))?;
+        self.run_bgworker(worker, cancel)
+    }
+
+    fn run_bgworker(
+        &self,
+        worker: &Arc<dyn BgWorkerRoutine>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<WorkerTickOutcome> {
         let worker_caller = CallerIdentity {
             caller_id: "kernel-bgworker".to_string(),
             roles: vec!["bgworker".to_string()],
@@ -248,75 +312,75 @@ impl KernelRuntime {
         };
         let obs_provider: Arc<dyn ObservabilityProvider> =
             Arc::clone(&self.obs) as Arc<dyn ObservabilityProvider>;
-        for worker in &self.bgworkers {
-            if cancel.is_cancelled() {
-                break;
+        let wid = worker.worker_id();
+        let trace_id = Uuid::new_v4().to_string();
+        let action = ActionEnvelope::new(trace_id.clone(), format!("bgworker:{wid}"))
+            .with_caller(worker_caller.clone())
+            .with_policy(PolicyDecision::Allow);
+        let started = Instant::now();
+        let _in_flight = self.obs.enter_op(&trace_id, "bgworker", wid, &worker_caller.caller_id);
+        let ctx = agent_body_sdk::KernelServices::new(
+            worker_caller.clone(),
+            trace_id.clone(),
+            Arc::clone(&self.table_am),
+        )
+        .with_action(action.clone())
+        .with_observability(Arc::clone(&obs_provider));
+        let tick_res = {
+            let _guard = self.waits.enter(KernelWaitEventId::BgWorkerTick);
+            worker.run_tick(&ctx, cancel)
+        };
+        match tick_res {
+            Ok(outcome) => {
+                let _audit_errs = self.hooks.run_emit_audit(&AuditEnvelope {
+                    trace_id: trace_id.clone(),
+                    caller: worker_caller.clone(),
+                    domain: "OUT_OF_AGENT".to_string(),
+                    operation: "bgworker_tick".to_string(),
+                    target: wid.to_string(),
+                    outcome: "ok".to_string(),
+                    before_after_delta: serde_json::to_value(&outcome).ok(),
+                    evidence_sha256: String::new(),
+                    recorded_at: Utc::now().to_rfc3339(),
+                    action: Some(action.clone()),
+                });
+                self.obs.record_outcome(
+                    &trace_id,
+                    "bgworker",
+                    wid,
+                    &worker_caller.caller_id,
+                    "ok",
+                    started.elapsed().as_micros() as u64,
+                    outcome.note.clone(),
+                );
+                Ok(outcome)
             }
-            let wid = worker.worker_id();
-            let trace_id = Uuid::new_v4().to_string();
-            let started = Instant::now();
-            let _in_flight = self.obs.enter_op(&trace_id, "bgworker", wid, &worker_caller.caller_id);
-            let ctx = agent_body_sdk::KernelServices::new(
-                worker_caller.clone(),
-                trace_id.clone(),
-                Arc::clone(&self.table_am),
-            )
-            .with_observability(Arc::clone(&obs_provider));
-            let tick_res = {
-                let _guard = self.waits.enter(KernelWaitEventId::BgWorkerTick);
-                worker.run_tick(&ctx, cancel)
-            };
-            match tick_res {
-                Ok(outcome) => {
-                    let _audit_errs = self.hooks.run_emit_audit(&AuditEnvelope {
-                        trace_id: trace_id.clone(),
-                        caller: worker_caller.clone(),
-                        domain: "OUT_OF_AGENT".to_string(),
-                        operation: "bgworker_tick".to_string(),
-                        target: wid.to_string(),
-                        outcome: "ok".to_string(),
-                        before_after_delta: serde_json::to_value(&outcome).ok(),
-                        evidence_sha256: String::new(),
-                        recorded_at: Utc::now().to_rfc3339(),
-                    });
-                    self.obs.record_outcome(
-                        &trace_id,
-                        "bgworker",
-                        wid,
-                        &worker_caller.caller_id,
-                        "ok",
-                        started.elapsed().as_micros() as u64,
-                        outcome.note.clone(),
-                    );
-                    outcomes.push((wid.to_string(), outcome));
-                }
-                Err(err) => {
-                    let err_msg = err.to_string();
-                    let _audit_errs = self.hooks.run_emit_audit(&AuditEnvelope {
-                        trace_id: trace_id.clone(),
-                        caller: worker_caller.clone(),
-                        domain: "OUT_OF_AGENT".to_string(),
-                        operation: "bgworker_tick".to_string(),
-                        target: wid.to_string(),
-                        outcome: "error".to_string(),
-                        before_after_delta: Some(serde_json::json!({ "error": err_msg })),
-                        evidence_sha256: String::new(),
-                        recorded_at: Utc::now().to_rfc3339(),
-                    });
-                    self.obs.record_outcome(
-                        &trace_id,
-                        "bgworker",
-                        wid,
-                        &worker_caller.caller_id,
-                        "error",
-                        started.elapsed().as_micros() as u64,
-                        Some(err_msg),
-                    );
-                    return Err(err);
-                }
+            Err(err) => {
+                let err_msg = err.to_string();
+                let _audit_errs = self.hooks.run_emit_audit(&AuditEnvelope {
+                    trace_id: trace_id.clone(),
+                    caller: worker_caller.clone(),
+                    domain: "OUT_OF_AGENT".to_string(),
+                    operation: "bgworker_tick".to_string(),
+                    target: wid.to_string(),
+                    outcome: "error".to_string(),
+                    before_after_delta: Some(serde_json::json!({ "error": err_msg })),
+                    evidence_sha256: String::new(),
+                    recorded_at: Utc::now().to_rfc3339(),
+                    action: Some(action.clone()),
+                });
+                self.obs.record_outcome(
+                    &trace_id,
+                    "bgworker",
+                    wid,
+                    &worker_caller.caller_id,
+                    "error",
+                    started.elapsed().as_micros() as u64,
+                    Some(err_msg),
+                );
+                Err(err)
             }
         }
-        Ok(outcomes)
     }
 
     /// 启动托管后台协程线程（仅启动 `WorkerTrigger::Interval` 类型协程，支持 `CancellationToken` 优雅停机）

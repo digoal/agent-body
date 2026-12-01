@@ -155,6 +155,7 @@ fn ring_buffer_bounds_memory_and_counts_drops() {
             before_after_delta: None,
             evidence_sha256: "00".to_string(),
             recorded_at: "2026-11-27T16:30:00+08:00".to_string(),
+            action: None,
         })
         .unwrap();
     }

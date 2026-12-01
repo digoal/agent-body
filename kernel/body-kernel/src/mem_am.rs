@@ -257,6 +257,11 @@ impl TableAmRoutine for MemoryTableAm {
                     continue;
                 }
             }
+            if let Some(ref action_id) = filter.action_id {
+                if ev.action.as_ref().map(|a| a.action_id.as_str()) != Some(action_id.as_str()) {
+                    continue;
+                }
+            }
             if let Some(ref since) = filter.since_iso {
                 if ev.occurred_at.as_str() < since.as_str() {
                     continue;

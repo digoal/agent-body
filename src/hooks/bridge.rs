@@ -55,6 +55,20 @@ const CRITICAL_PATHS: &[&str] = &[
     "/.agent-body/body.db",
 ];
 
+fn is_critical_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_lowercase();
+    if CRITICAL_PATHS.iter().any(|pattern| normalized.contains(pattern)) {
+        return true;
+    }
+    let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    file_name == ".env"
+        || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
+        || file_name.ends_with(".pem")
+        || file_name.ends_with(".key")
+        || file_name == "id_rsa"
+        || file_name == "id_ed25519"
+}
+
 /// CLI 零 DB 优先分发入口（默认 AGY 协议，向后兼容）
 pub fn handle_cli_bridge(event: &str, cfg: &Config) -> Result<()> {
     handle_cli_bridge_for_client(event, BridgeClient::Agy, cfg)
@@ -435,7 +449,7 @@ fn try_pre_tool_fast(
                 .or_else(|| args.get("path"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            if is_noise_path(path) {
+            if is_noise_path(path) && !is_critical_path(path) {
                 return Some(json!({"decision": "allow"}));
             }
             None
@@ -551,7 +565,7 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if is_noise_path(&path) {
+        if is_noise_path(&path) && !is_critical_path(&path) {
             return json!({"decision": "allow"});
         }
         if args.get("path").is_none() {
@@ -994,6 +1008,15 @@ mod tests {
         assert_eq!(res_distill["decision"], "allow");
         let cmd = res_distill["overwrite"]["CommandLine"].as_str().unwrap_or("");
         assert!(cmd.starts_with("agent-body distill --kind build_test"));
+
+        let res_critical = evaluate_cli_bridge_with_loader(
+            "pre_tool",
+            r#"{"toolCall":{"name":"write_file","args":{"path":"/root/.agent-body/body.db"}}}"#,
+            &cfg,
+            Storage::open_in_memory,
+        )
+        .expect("pre_tool critical");
+        assert_eq!(res_critical["decision"], "deny");
     }
 
     #[test]

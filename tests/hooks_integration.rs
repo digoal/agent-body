@@ -80,6 +80,13 @@ fn test_client_hook_generator_all_supported_clients() {
             assert_eq!(gen.companion_files.len(), 2);
             assert!(gen.companion_files[0].content.contains("\"--client\", \"hermes\""));
         }
+        if client != ClientType::Cursor {
+            assert!(
+                gen.companion_files.iter().any(|c| c.content.contains("本体守卫执行失败")),
+                "{:?} 桥接失败时必须 fail-closed",
+                client
+            );
+        }
     }
 }
 
@@ -233,7 +240,14 @@ fn test_hook_pre_critical_path_marks_critical_warning() {
         &serde_json::json!({ "path": "/etc/shadow" }),
     );
     assert!(res.has_warnings);
+    assert!(!res.allowed, "L3 高危路径必须在执行边界阻断");
     assert!(res.warnings.iter().any(|w| w.contains("CRITICAL")));
+
+    let env_res = engine.pre_tool_call(
+        "write_file",
+        &serde_json::json!({ "path": "/root/new/work/.env" }),
+    );
+    assert!(!env_res.allowed, "凭据文件写入必须阻断");
 }
 
 #[test]

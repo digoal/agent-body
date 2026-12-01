@@ -307,6 +307,7 @@ impl BgWorkerRoutine for SiemFlushWorker {
                     occurred_at: env.recorded_at.clone(),
                     payload,
                     evidence_sha256: env.evidence_sha256.clone(),
+                    action: env.action.clone(),
                 },
             )?;
             emitted += 1;

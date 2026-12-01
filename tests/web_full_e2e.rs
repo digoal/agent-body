@@ -476,6 +476,10 @@ fn test_web_non_loopback_without_auth_token_forbids_writes_and_gc() {
         (Method::Post, "/api/v1/locks/acquire"),
         (Method::Post, "/api/v1/body/handoff"),
         (Method::Get, "/api/v1/env/gc"),
+        (Method::Get, "/api/v1/memories/search?q=secret"),
+        (Method::Get, "/api/v1/audit/events"),
+        (Method::Get, "/api/v1/body/checkpoints"),
+        (Method::Get, "/api/v1/sessions/stream"),
     ] {
         let raw = format!(
             "{} {} HTTP/1.1\r\nHost: 0.0.0.0\r\nContent-Length: 2\r\n\r\n{{}}",
@@ -504,4 +508,35 @@ fn test_web_non_loopback_without_auth_token_forbids_writes_and_gc() {
         .expect("parse health");
     let resp_ok = WebServer::route_request_arc_with_policy(&req_ok, storage, &start, &None, true);
     assert_eq!(resp_ok.status, StatusCode::OK);
+}
+
+#[test]
+fn test_web_non_loopback_sensitive_reads_require_configured_token() {
+    let storage: Arc<dyn StorageProvider> =
+        Arc::new(SqliteStorageProvider::open_in_memory().expect("mem db"));
+    let start = Instant::now();
+    let token = Some("non-loopback-read-token".to_string());
+
+    for path in [
+        "/api/v1/memories/search?q=secret",
+        "/api/v1/audit/events",
+        "/api/v1/body/checkpoints",
+        "/api/v1/sessions/stream",
+    ] {
+        let raw = format!("GET {} HTTP/1.1\r\nHost: 0.0.0.0\r\n\r\n", path);
+        let req = HttpRequest::parse(raw.as_bytes()).expect("parse req");
+        let resp = WebServer::route_request_arc_with_policy(
+            &req,
+            storage.clone(),
+            &start,
+            &token,
+            true,
+        );
+        assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "missing token for {}", path);
+    }
+
+    let raw = "GET /api/v1/body/manifest HTTP/1.1\r\nHost: 0.0.0.0\r\nAuthorization: Bearer non-loopback-read-token\r\n\r\n";
+    let req = HttpRequest::parse(raw.as_bytes()).expect("parse authorized req");
+    let resp = WebServer::route_request_arc_with_policy(&req, storage, &start, &token, true);
+    assert_eq!(resp.status, StatusCode::OK);
 }

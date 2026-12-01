@@ -1,7 +1,7 @@
 //! Agent Body Microkernel SDK (`agent-body-sdk`)
 //!
 //! 定义微内核与所有周边扩展模块之间的唯一稳定契约：
-//! - 通用数据类型、证据元组与二维正交 AOPCC 矩阵 (`types`)
+//! - 通用数据类型、证据元组、ActionEnvelope 与二维正交 AOPCC 矩阵 (`types`)
 //! - 6 大开放 Routine Trait (`routines`)
 //! - 7 大生命周期拦截 Hook 插槽 (`hooks`)
 //! - 扩展元数据、注册器与 `BodyExtension` Trait (`extension`)
@@ -71,7 +71,7 @@ pub use routines::{
     WorkerTickOutcome, WorkerTrigger,
 };
 pub use types::{
-    derive_aopcc_mode, AopccMode, AutonomyLevel, CallerIdentity, EntityScanFilter, EventQueryFilter,
-    EvidenceTuple, KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph, LeaseAcquireReq,
-    LeaseMode, LeaseOutcome, ProcVolatility, RowFilterPredicate,
+    derive_aopcc_mode, ActionEnvelope, AopccMode, AutonomyLevel, CallerIdentity, EntityScanFilter,
+    EventQueryFilter, EvidenceTuple, KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph,
+    LeaseAcquireReq, LeaseMode, LeaseOutcome, PolicyDecision, ProcVolatility, RowFilterPredicate,
 };

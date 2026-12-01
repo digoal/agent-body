@@ -426,7 +426,7 @@ pub trait ProcRoutine: Send + Sync {
 | **4** | **`ExecutorStartHook`** | `ProcRoutine::invoke` 紧前（取代原静态 `PreToolUse`） | 入参：`&ProcSpec`, `&Args`, `&CallerIdentity`, `AutonomyEnvelope` 裁决<br>返回：`Proceed { delta_notice: Option<EpochDeltaNotice> }` / `Block(reason)` / `RequireConfirm` | **`fail_closed`** |
 | **5** | **`ExecutorEndHook`** | `ProcRoutine::invoke` 报错或 `PostToolUse(success=false)` 紧后 | 入参：`&ProcSpec`, `&Result`, `&KernelServices`<br>返回：可选注入 `RecoveryPrescription`（含远端 DB/代理隧道懒断路探活、AOPCC 碰壁自愈与租约降级） | **`fail_open`**（记错误不掩盖主错） |
 | **6** | **`TupleRedactHook`** | 数据写入内核存储**前**，及任何 `EvidenceTuple` / 响应出站**前** | 入参：`&mut serde_json::Value`, `FieldPathContext`, `CallerIdentity`<br>契约：字段路径感知（如仅掩码 `args.password` 值，不破坏后续参数），幂等置位 `redacted = true` | **`fail_closed`**（脱敏异常即阻断输出防泄密） |
-| **7** | **`EmitAuditHook`** | 任何读/写操作、Hook 拦截或 `BgWorker` 自治变更完成后 | 入参：`AuditEnvelope`（含 `trace_id`, `caller`, `domain`, `before_after_delta`, `evidence_sha256`）<br>契约：经内存有界通道异步扇出（本地落盘 / SIEM 外发） | **`fail_open`**（降级记告警与 WaitEvent，不阻塞业务） |
+| **7** | **`EmitAuditHook`** | 任何读/写操作、Hook 拦截或 `BgWorker` 自治变更完成后 | 入参：`AuditEnvelope`（含 `trace_id`, `caller`, `domain`, `before_after_delta`, `evidence_sha256`, 可选 `ActionEnvelope`）<br>契约：内置 `CanonicalAuditJournal` 先写 `kernel_event_log(stream="audit")`，再经内存有界通道异步扇出（本地落盘 / SIEM 外发） | **`fail_open`**（降级记告警与 WaitEvent，不阻塞业务） |
 
 ### 4.7 后台自治进程契约（`BgWorkerRoutine`，对标 PG `BackgroundWorker`）
 

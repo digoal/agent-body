@@ -517,6 +517,7 @@ mod tests {
             before_after_delta: None,
             evidence_sha256: "0".repeat(64),
             recorded_at: "2026-11-27T16:00:00+08:00".to_string(),
+            action: None,
         });
         assert_eq!(audit_errs.len(), 1);
     }

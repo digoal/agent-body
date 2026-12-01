@@ -10,10 +10,12 @@
 //! - `rrf_executor`: 多通道 `IndexAmRoutine` RRF 融合器（$k=60$、动态重归一化、RLS 与脱敏）
 //! - `dispatcher`: 单点四端自动派发外壳（MCP / CLI / HTTP / Parity）
 //! - `engine`: 统一微内核运行时 (`KernelRuntime`)
+//! - `audit_journal`: ActionEnvelope 规范审计事件日志与投影扇出
 //! - `oop_sandbox`: 轨 B 进程外沙盒适配器 (`OutOfProcessFdwAdapter`)
 
 #![forbid(unsafe_code)]
 
+mod audit_journal;
 pub mod catalog;
 pub mod dispatcher;
 pub mod engine;

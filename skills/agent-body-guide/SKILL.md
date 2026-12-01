@@ -68,7 +68,7 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose
 
-# 3. 运行全工作区 701 项自动化测试验证环境（及可选 WebUI Playwright E2E）
+# 3. 运行全工作区 711 项自动化测试验证环境（及可选 WebUI Playwright E2E）
 RUST_TEST_THREADS=1 make test
 # 或: RUST_TEST_THREADS=1 cargo test --workspace
 # 可选 WebUI 9 工作台 + 老库无损迁移验真: make verify-webui

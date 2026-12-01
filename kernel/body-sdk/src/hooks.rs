@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::routines::{KernelServices, ProbeContext, ProcSpec};
-use crate::types::{CallerIdentity, RowFilterPredicate};
+use crate::types::{ActionEnvelope, CallerIdentity, RowFilterPredicate};
 
 /// Hook 异常兜底策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -257,6 +257,8 @@ pub struct AuditEnvelope {
     pub before_after_delta: Option<serde_json::Value>,
     pub evidence_sha256: String,
     pub recorded_at: String,
+    #[serde(default)]
+    pub action: Option<ActionEnvelope>,
 }
 
 /// Hook 7: 读/写/后台变更统一异步审计扇出插槽（FailOpen）

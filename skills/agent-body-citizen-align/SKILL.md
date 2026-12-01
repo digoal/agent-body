@@ -305,7 +305,7 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `701 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `711 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `31 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |

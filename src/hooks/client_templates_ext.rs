@@ -102,20 +102,27 @@ def main() -> None:
         sys.stdout.write("{}\n")
         return
     raw = sys.stdin.read()
-    proc = subprocess.run(
-        [BODY_BIN, "hooks", "bridge", event, "--client", "claude"],
-        input=raw,
-        capture_output=True,
-        text=True,
-        timeout=4.5,
-        check=False,
-    )
-    out = (proc.stdout or "").strip() or "{}"
     try:
+        proc = subprocess.run(
+            [BODY_BIN, "hooks", "bridge", event, "--client", "claude"],
+            input=raw,
+            capture_output=True,
+            text=True,
+            timeout=4.5,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError("agent-body bridge failed")
+        out = (proc.stdout or "").strip()
+        if not out:
+            raise RuntimeError("agent-body bridge returned empty output")
         json.loads(out)
         sys.stdout.write(out + "\n")
     except Exception:
-        sys.stdout.write("{}\n")
+        if event == "pre_tool":
+            sys.stdout.write(json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) + "\n")
+        else:
+            sys.stdout.write("{}\n")
 
 
 if __name__ == "__main__":
@@ -165,17 +172,26 @@ BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
 
 
 def run_cli(args, stdin_text=None):
+    is_pre_tool = "pre_tool" in args or "pre" in args
+    fallback = json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) if is_pre_tool else "{}"
     if not os.path.exists(BODY_BIN):
-        return "{}"
-    proc = subprocess.run(
-        [BODY_BIN] + args,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
-        check=False,
-    )
-    return (proc.stdout or "").strip() or "{}"
+        return fallback
+    try:
+        proc = subprocess.run(
+            [BODY_BIN] + args,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        out = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not out:
+            return fallback
+        json.loads(out)
+        return out
+    except Exception:
+        return fallback
 
 
 def main() -> None:
@@ -224,17 +240,26 @@ BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
 
 
 def run_cli(args, stdin_text=None):
+    is_pre_tool = "pre_tool" in args or "pre" in args
+    fallback = json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) if is_pre_tool else "{}"
     if not os.path.exists(BODY_BIN):
-        return "{}"
-    proc = subprocess.run(
-        [BODY_BIN] + args,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        timeout=5.0,
-        check=False,
-    )
-    return (proc.stdout or "").strip() or "{}"
+        return fallback
+    try:
+        proc = subprocess.run(
+            [BODY_BIN] + args,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        out = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not out:
+            return fallback
+        json.loads(out)
+        return out
+    except Exception:
+        return fallback
 
 
 def _is_bypass_mode() -> bool:

@@ -48,3 +48,12 @@
    - [obs_log.rs](../../src/body/obs_log.rs) 与 [server.rs](../../src/web/server.rs) 自动解析入站 `traceparent`（延用 `trace_id` 并轮换 16 位 `span_id`）或 `X-Trace-Id`，并在所有 HTTP 响应头及写操作审计 `delta` 注入跟踪标识；Web 工作台内置 **📊 Prometheus /metrics** 实时预览卡片。
 3. **环境变量控制结构化 JSONL 日志 (`AGENT_BODY_LOG_FORMAT=json`)**：
    - 默认保持人类可读控制台输出；设置 `AGENT_BODY_LOG_FORMAT=json`（或 `jsonl`）后，Web 与守护进程关键事件自动输出单行结构化 JSONL，直接对接 Loki / Filebeat / OTel Collector。
+
+---
+
+## 五、Phase 100：ActionEnvelope 与规范审计事件日志
+
+1. **统一动作信封**：`body-sdk` 新增 `ActionEnvelope` / `PolicyDecision`，一次动作只保留一份 `action_id`、`capability`、`caller`、`trace_id`、策略裁决、自治等级、AOPCC 模式、幂等键、fencing token 与父动作标识。`FunctionCallInfo`、`KernelServices`、`ProbeContext`、`AuditEnvelope`、`KernelEventRecord` 以可选字段保持旧扩展线协议兼容。
+2. **规范日志优先**：内核注册内置 `CanonicalAuditJournal`（`FailOpen`、最高优先级），所有 proc / FDW / BgWorker / HTTP 审计先写入 `kernel_event_log(stream="audit")`，再扇出 SIEM 等 `EmitAuditHook` 投影。审计投影失败不阻断主流程，但规范日志是后续重放与重建的真相源。
+3. **可关联检索**：`EventQueryFilter.action_id` 支持按动作精确检索；SQLite 事件表新增 `action_id` / `action_json` 列与索引，老库启动时无损补列，历史事件按 `action=None` 读取。
+4. **边界**：Phase 100.1 只统一内核审计链；旗舰 `audit_events`、JSONL、DuckDB 与 SIEM 的全面投影化在 Phase 100.3 实施。

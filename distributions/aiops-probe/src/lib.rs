@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agent_body_kernel::dispatcher::HttpRequest;
 use agent_body_kernel::{KernelRuntime, OutOfProcessFdwAdapter};
 use agent_body_sdk::{
-    BodyExtension, ClientAuthContext, EvidenceTuple, ProbeContext, TransportKind,
+    BodyExtension, CancellationToken, ClientAuthContext, EvidenceTuple, ProbeContext, TransportKind,
 };
 use anyhow::{bail, Context};
 use ext_fdw_cmdb_ticket::{
@@ -79,6 +79,13 @@ pub struct AiopsProbeRuntime {
     pub host_name: String,
 }
 
+impl AiopsProbeRuntime {
+    pub fn flush_bgworkers_once(&self) -> anyhow::Result<()> {
+        self.runtime.run_bgworker_once("worker:siem_flush", &CancellationToken::new())?;
+        Ok(())
+    }
+}
+
 /// 组装微内核与 7 个 `contrib/` 扩展及可选轨 B CMDB 沙盒适配器
 pub fn build_aiops_runtime(
     cfg: &AiopsProbeConfig,
@@ -110,7 +117,6 @@ pub fn build_aiops_runtime(
             custom_patterns: cfg.custom_redact_patterns.clone(),
             enable_pii_masking: true,
         })),
-        Box::new(siem_ext),
         Box::new(ProbeLinuxOpsExtension::new(&cfg.root_path)),
         Box::new(ProbeJvmMiddlewareExtension::new(&cfg.root_path)),
         Box::new(FdwCmdbTicketExtension::new()),
@@ -119,6 +125,7 @@ pub fn build_aiops_runtime(
             host_id: cfg.host_id.clone(),
             ..Default::default()
         })),
+        Box::new(siem_ext),
     ];
     runtime.install_extensions(&exts)?;
 
@@ -321,6 +328,15 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
     }
 
     let audit_count = probe_rt.audit_buffer.len();
+    probe_rt.flush_bgworkers_once()?;
+    let last_flush = agent_body_sdk::TableAmRoutine::kv_get(
+        probe_rt.runtime.table_am().as_ref(),
+        "ext_hook_audit_siem",
+        "last_flush",
+    )?;
+    if last_flush.is_none() || probe_rt.audit_buffer.len() > 1 {
+        bail!("SIEM 退出 flush 未完成或残留异常: last_flush={:?}, buffered={}", last_flush, probe_rt.audit_buffer.len());
+    }
     println!(
         "✅ aiops-probe self-check passed (ext={}, tuples={}, audit={audit_count}, trace={pack_trace})",
         probe_rt.runtime.installed_metas().len(),

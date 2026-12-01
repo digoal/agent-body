@@ -7,63 +7,79 @@ impl SqliteStorageProvider {
     pub(super) fn impl_insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool> {
         let conn = self.lock_conn()?;
         let now = chrono::Utc::now().to_rfc3339();
-        // 1. 先清理该资源上已过期的锁记录
-        conn.execute(
-            "DELETE FROM coordination_locks
-             WHERE resource_type = ?1 AND resource_id = ?2
-               AND COALESCE(julianday(expires_at) <= julianday(?3), expires_at <= ?3)",
-            params![lock.resource_type, lock.resource_id, now],
-        )?;
+        // SQLite 的写事务必须从 BEGIN IMMEDIATE 开始，才能跨连接/跨进程串行化“检查后插入”。
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res: Result<bool> = (|| {
+            conn.execute(
+                "DELETE FROM coordination_locks
+                 WHERE resource_type = ?1 AND resource_id = ?2
+                   AND COALESCE(julianday(expires_at) <= julianday(?3), expires_at <= ?3)",
+                params![lock.resource_type, lock.resource_id, now],
+            )?;
 
-        // 2. 检查当前资源是否已被有效锁占用
-        let mut stmt = conn.prepare(
-            "SELECT lock_id, scope, holder_agent, expires_at FROM coordination_locks
-             WHERE resource_type = ?1 AND resource_id = ?2
-               AND COALESCE(julianday(expires_at) > julianday(?3), expires_at > ?3)"
-        )?;
-        let mut rows = stmt.query(params![lock.resource_type, lock.resource_id, now])?;
+            let mut stmt = conn.prepare(
+                "SELECT lock_id, scope, holder_agent, expires_at FROM coordination_locks
+                 WHERE resource_type = ?1 AND resource_id = ?2
+                   AND COALESCE(julianday(expires_at) > julianday(?3), expires_at > ?3)"
+            )?;
+            let mut rows = stmt.query(params![lock.resource_type, lock.resource_id, now])?;
 
-        while let Some(row) = rows.next()? {
-            let existing_scope: String = row.get(1)?;
-            let existing_holder: String = row.get(2)?;
-
-            // 若持有者是自己，允许同一 Agent 刷新/重入
-            if existing_holder == lock.holder_agent {
-                continue;
+            while let Some(row) = rows.next()? {
+                let existing_scope: String = row.get(1)?;
+                let existing_holder: String = row.get(2)?;
+                if existing_holder == lock.holder_agent {
+                    continue;
+                }
+                if lock.scope == "exclusive" || existing_scope == "exclusive" {
+                    return Ok(false);
+                }
             }
 
-            // 排他锁冲突规则：只要有任一方为 exclusive，即冲突
-            if lock.scope == "exclusive" || existing_scope == "exclusive" {
-                return Ok(false);
+            let metadata_str = lock.metadata.as_ref()
+                .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
+                .unwrap_or_else(|| "{}".to_string());
+
+            conn.execute(
+                "INSERT INTO coordination_locks (lock_id, resource_type, resource_id, scope, holder_agent, holder_pid, acquired_at, expires_at, metadata)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(lock_id) DO UPDATE SET
+                    expires_at = excluded.expires_at,
+                    metadata = excluded.metadata,
+                    scope = excluded.scope,
+                    holder_pid = excluded.holder_pid",
+                params![
+                    lock.lock_id,
+                    lock.resource_type,
+                    lock.resource_id,
+                    lock.scope,
+                    lock.holder_agent,
+                    lock.holder_pid,
+                    lock.acquired_at,
+                    lock.expires_at,
+                    metadata_str,
+                ],
+            )?;
+            Ok(true)
+        })();
+
+        match res {
+            Ok(true) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(true)
+            }
+            Ok(false) => {
+                if let Err(rb) = conn.execute_batch("ROLLBACK;") {
+                    eprintln!("[SQLite][WARN] insert_coordination_lock conflict ROLLBACK 失败: {}", rb);
+                }
+                Ok(false)
+            }
+            Err(e) => {
+                if let Err(rb) = conn.execute_batch("ROLLBACK;") {
+                    eprintln!("[SQLite][WARN] insert_coordination_lock err ROLLBACK 失败: {}", rb);
+                }
+                Err(e)
             }
         }
-
-        // 3. 无冲突，插入新锁
-        let metadata_str = lock.metadata.as_ref()
-            .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
-            .unwrap_or_else(|| "{}".to_string());
-
-        conn.execute(
-            "INSERT INTO coordination_locks (lock_id, resource_type, resource_id, scope, holder_agent, holder_pid, acquired_at, expires_at, metadata)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(lock_id) DO UPDATE SET
-                expires_at = excluded.expires_at,
-                metadata = excluded.metadata,
-                scope = excluded.scope,
-                holder_pid = excluded.holder_pid",
-            params![
-                lock.lock_id,
-                lock.resource_type,
-                lock.resource_id,
-                lock.scope,
-                lock.holder_agent,
-                lock.holder_pid,
-                lock.acquired_at,
-                lock.expires_at,
-                metadata_str,
-            ],
-        )?;
-        Ok(true)
     }
 
 

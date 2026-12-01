@@ -252,6 +252,68 @@ impl BodyExtension for TraceProbeExt {
     }
 }
 
+struct TraceProbeExtV2;
+impl BodyExtension for TraceProbeExtV2 {
+    fn meta(&self) -> ExtensionMeta {
+        ExtensionMeta {
+            ext_id: "trace_probe".to_string(),
+            version: "0.2.0".to_string(),
+            kind: ExtensionKind::CompiledCrate,
+            min_sdk_version: SDK_API_VERSION.to_string(),
+            table_prefix: "ext_trace_probe__".to_string(),
+            requires: vec![],
+        }
+    }
+    fn register(&self, reg: &mut ExtensionRegistrar) -> anyhow::Result<()> {
+        reg.register_proc(Arc::new(DummyProc));
+        Ok(())
+    }
+}
+
+#[test]
+fn persistent_kernel_reinstall_is_idempotent_across_restart() {
+    let db_file = NamedTempFile::new().unwrap();
+    {
+        let mut rt = KernelRuntime::open_sqlite(db_file.path(), None).unwrap();
+        rt.install_extensions(&[Box::new(TraceProbeExt)]).unwrap();
+        rt.install_extensions(&[Box::new(TraceProbeExt)]).unwrap();
+        assert_eq!(rt.installed_metas().len(), 1);
+        assert_eq!(rt.dispatcher().parity_matrix().len(), 1);
+    }
+    {
+        let mut rt = KernelRuntime::open_sqlite(db_file.path(), None).unwrap();
+        rt.install_extensions(&[Box::new(TraceProbeExt)]).unwrap();
+        assert_eq!(rt.installed_metas().len(), 1);
+        assert_eq!(rt.dispatcher().parity_matrix().len(), 1);
+        let auth = ClientAuthContext {
+            transport: TransportKind::Cli,
+            cert: None,
+            bearer_token: None,
+            method: "GET".to_string(),
+            path: "/api/v1/sample/ping".to_string(),
+            is_loopback: true,
+            is_read_only: true,
+        };
+        let ok = rt.handle_cli(&["sample".to_string(), "ping".to_string()], None, &auth).unwrap();
+        assert_eq!(ok.data["pong"], true);
+    }
+}
+
+#[test]
+fn persistent_kernel_version_upgrade_uses_explicit_upgrade_path() {
+    let db_file = NamedTempFile::new().unwrap();
+    {
+        let mut rt = KernelRuntime::open_sqlite(db_file.path(), None).unwrap();
+        rt.install_extensions(&[Box::new(TraceProbeExt)]).unwrap();
+    }
+    {
+        let mut rt = KernelRuntime::open_sqlite(db_file.path(), None).unwrap();
+        rt.install_extensions(&[Box::new(TraceProbeExtV2)]).unwrap();
+        assert_eq!(rt.installed_metas().len(), 1);
+        assert_eq!(rt.installed_metas()[0].version, "0.2.0");
+    }
+}
+
 #[test]
 fn verifies_trace_id_parity_across_dispatch_audit_and_observability() {
     let mut rt = KernelRuntime::open_sqlite_in_memory(None).unwrap();

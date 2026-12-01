@@ -17,7 +17,9 @@ use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension};
 use crate::catalog::init_catalog_schema;
 pub use crate::scoped_sql::ScopedSqlExecutor;
 pub use ddl::BASE_TABLES_SQL;
-use ddl::{append_rls_sql_clauses, build_safe_fts_query, decode_entity_row};
+use ddl::{
+    append_rls_sql_clauses, build_safe_fts_query, decode_entity_row, ensure_event_log_action_columns,
+};
 
 /// SQLite 微内核默认 `TableAmRoutine` 实现
 pub struct SqliteCoreTableAm {
@@ -121,7 +123,9 @@ impl TableAmRoutine for SqliteCoreTableAm {
         let conn = self.lock_conn()?;
         init_catalog_schema(&conn)?;
         conn.execute_batch(BASE_TABLES_SQL)
-            .context("初始化 5 张微内核通用基表与 FTS5 虚表失败")
+            .context("初始化 5 张微内核通用基表与 FTS5 虚表失败")?;
+        ensure_event_log_action_columns(&conn)
+            .context("迁移 kernel_event_log ActionEnvelope 列失败")
     }
 
     fn entity_upsert(&self, tuple: &EvidenceTuple) -> anyhow::Result<()> {

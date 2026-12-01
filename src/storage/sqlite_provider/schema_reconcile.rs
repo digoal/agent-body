@@ -96,6 +96,40 @@ fn ensure_columns_present(
     Ok(added)
 }
 
+fn ensure_exclusive_lock_unique_index(conn: &Connection) -> Result<bool> {
+    if list_table_columns(conn, "coordination_locks")?.is_empty() {
+        return Ok(false);
+    }
+    let index_exists: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_locks_exclusive_resource'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
+    let removed = conn.execute(
+        "DELETE FROM coordination_locks
+         WHERE scope = 'exclusive'
+           AND rowid NOT IN (
+               SELECT rowid FROM (
+                   SELECT rowid, ROW_NUMBER() OVER (
+                       PARTITION BY resource_type, resource_id
+                       ORDER BY julianday(expires_at) DESC, julianday(acquired_at) DESC, rowid DESC
+                   ) AS rn
+                   FROM coordination_locks
+                   WHERE scope = 'exclusive'
+               ) WHERE rn = 1
+           )",
+        [],
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_locks_exclusive_resource
+         ON coordination_locks(resource_type, resource_id) WHERE scope = 'exclusive';",
+    )?;
+    Ok(removed > 0 || !index_exists)
+}
+
 /// 执行 SQLite 历史库全量 Schema 幂等自愈与无损迁移：
 /// 1. 在 `BEGIN IMMEDIATE` 写锁事务内执行检查与迁移，避免 Daemon/MCP/Web 多进程并发首次打开老库竞态；
 /// 2. 自动识别并无损重命名旧版重命名前的历史列（如 benchmark_runs / effectiveness_ledger）；
@@ -235,6 +269,10 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         }
     }
 
+    if ensure_exclusive_lock_unique_index(conn)? {
+        migrated_any = true;
+    }
+
     // 3.5. 升级旧版 5 列 assets_fts 至 6 列（含 content_text），并确保 assets_trigram_fts 存在
     let assets_fts_cols = list_table_columns(conn, "assets_fts")?;
     if !assets_fts_cols.is_empty() && !assets_fts_cols.iter().any(|c| c == "content_text") {
@@ -370,6 +408,13 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![
             3i64,
             "schema reconciler v3: assets.content_text + 6-col assets_fts + optional assets_trigram_fts"
+        ],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            4i64,
+            "schema reconciler v4: atomic coordination locks + exclusive resource unique index"
         ],
     )?;
     conn.execute(

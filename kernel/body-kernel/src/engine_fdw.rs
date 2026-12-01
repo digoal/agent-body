@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use agent_body_sdk::{
-    AccessOp, AccessVerdict, AuditEnvelope, AuthVerdict, CallerIdentity, ClientAuthContext,
-    EvidenceTuple, FdwRoutine, FdwSourceHealth, FieldPathContext, ObjectAccessContext,
-    PlanRewriteVerdict, ProbeContext, RedactDirection, RedactVerdict,
+    AccessOp, AccessVerdict, ActionEnvelope, AuditEnvelope, AuthVerdict, CallerIdentity,
+    ClientAuthContext, EvidenceTuple, FdwRoutine, FdwSourceHealth, FieldPathContext,
+    ObjectAccessContext, PlanRewriteVerdict, PolicyDecision, ProbeContext, RedactDirection,
+    RedactVerdict,
 };
 use anyhow::{anyhow, bail};
 use chrono::Utc;
@@ -67,6 +68,7 @@ pub(crate) fn scan_fdw_inner(
     auth_ctx: &ClientAuthContext,
 ) -> anyhow::Result<Vec<EvidenceTuple>> {
     let trace_id = Uuid::new_v4().to_string();
+    let mut action = ActionEnvelope::new(trace_id.clone(), fdw_id);
     let started = Instant::now();
     let _in_flight = obs.map(|o| o.enter_op(&trace_id, "fdw", fdw_id, "pending"));
 
@@ -82,6 +84,9 @@ pub(crate) fn scan_fdw_inner(
     let caller = match hooks.run_client_auth(auth_ctx) {
         AuthVerdict::Allow(id) => id,
         AuthVerdict::Next => {
+            action = action.with_policy(PolicyDecision::Deny {
+                reason: "no auth hook allowed".to_string(),
+            });
             emit_fdw_audit(
                 hooks,
                 waits,
@@ -91,6 +96,7 @@ pub(crate) fn scan_fdw_inner(
                 "auth_denied",
                 serde_json::json!({"status": 401, "reason": "no auth hook allowed"}),
                 "",
+                &action,
             );
             record_fdw_obs(
                 obs,
@@ -104,6 +110,9 @@ pub(crate) fn scan_fdw_inner(
             bail!("AUTH_DENIED (401): no auth hook allowed")
         }
         AuthVerdict::Deny { status_code, reason } => {
+            action = action.with_policy(PolicyDecision::Deny {
+                reason: reason.clone(),
+            });
             emit_fdw_audit(
                 hooks,
                 waits,
@@ -113,6 +122,7 @@ pub(crate) fn scan_fdw_inner(
                 "auth_denied",
                 serde_json::json!({"status": status_code, "reason": reason}),
                 "",
+                &action,
             );
             record_fdw_obs(
                 obs,
@@ -126,7 +136,9 @@ pub(crate) fn scan_fdw_inner(
             bail!("AUTH_DENIED ({status_code}): {reason}")
         }
     };
+    action = action.with_caller(caller.clone());
     ctx.caller = caller.clone();
+    ctx.action = Some(action.clone());
 
     let primary_entity = fdw
         .supported_types()
@@ -147,6 +159,9 @@ pub(crate) fn scan_fdw_inner(
             });
         }
         AccessVerdict::Deny { reason } => {
+            action = action.with_policy(PolicyDecision::Deny {
+                reason: reason.clone(),
+            });
             emit_fdw_audit(
                 hooks,
                 waits,
@@ -156,6 +171,7 @@ pub(crate) fn scan_fdw_inner(
                 "denied",
                 serde_json::json!({"reason": reason}),
                 "",
+                &action,
             );
             record_fdw_obs(
                 obs,
@@ -171,6 +187,9 @@ pub(crate) fn scan_fdw_inner(
     }
 
     if let PlanRewriteVerdict::Reject { reason } = hooks.run_planner_rewrite_probe(ctx) {
+        action = action.with_policy(PolicyDecision::Deny {
+            reason: reason.clone(),
+        });
         emit_fdw_audit(
             hooks,
             waits,
@@ -180,6 +199,7 @@ pub(crate) fn scan_fdw_inner(
             "rejected",
             serde_json::json!({"reason": reason}),
             "",
+            &action,
         );
         record_fdw_obs(
             obs,
@@ -192,6 +212,8 @@ pub(crate) fn scan_fdw_inner(
         );
         bail!("PLAN_REJECTED: {reason}");
     }
+    action = action.with_policy(PolicyDecision::Allow);
+    ctx.action = Some(action.clone());
 
     let raw_tuples = {
         let _guard = waits.enter(KernelWaitEventId::FdwProbe);
@@ -230,6 +252,7 @@ pub(crate) fn scan_fdw_inner(
                     outcome,
                     serde_json::json!({"target": target, "error": msg}),
                     "",
+                    &action,
                 );
                 record_fdw_obs(obs, &trace_id, fdw_id, &caller.caller_id, outcome, started, Some(msg));
                 return Err(err);
@@ -264,6 +287,9 @@ pub(crate) fn scan_fdw_inner(
                 tuple.evidence_sha256 = tuple.compute_sha256();
             }
             RedactVerdict::Blocked { reason } => {
+                action = action.with_policy(PolicyDecision::Deny {
+                    reason: reason.clone(),
+                });
                 emit_fdw_audit(
                     hooks,
                     waits,
@@ -273,6 +299,7 @@ pub(crate) fn scan_fdw_inner(
                     "blocked",
                     serde_json::json!({"reason": reason, "entity_id": tuple.entity_id}),
                     "",
+                    &action,
                 );
                 record_fdw_obs(
                     obs,
@@ -299,6 +326,7 @@ pub(crate) fn scan_fdw_inner(
         .first()
         .map(|t| t.evidence_sha256.as_str())
         .unwrap_or("");
+    action = action.with_policy(PolicyDecision::Allow);
     emit_fdw_audit(
         hooks,
         waits,
@@ -311,6 +339,7 @@ pub(crate) fn scan_fdw_inner(
             "returned": out.len(),
         }),
         first_sha,
+        &action,
     );
     record_fdw_obs(obs, &trace_id, fdw_id, &caller.caller_id, "ok", started, None);
     Ok(out)
@@ -326,6 +355,7 @@ fn emit_fdw_audit(
     outcome: &str,
     delta: serde_json::Value,
     evidence_sha256: &str,
+    action: &ActionEnvelope,
 ) {
     let _guard = waits.enter(KernelWaitEventId::AuditEmit);
     let _errs = hooks.run_emit_audit(&AuditEnvelope {
@@ -338,5 +368,6 @@ fn emit_fdw_audit(
         before_after_delta: Some(delta),
         evidence_sha256: evidence_sha256.to_string(),
         recorded_at: Utc::now().to_rfc3339(),
+        action: Some(action.clone()),
     });
 }

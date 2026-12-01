@@ -660,3 +660,54 @@ fn test_concurrent_legacy_sqlite_migration_is_race_free() {
         h.join().expect("thread must not panic");
     }
 }
+
+#[test]
+fn test_legacy_duplicate_exclusive_locks_converge_and_unique_index_is_enforced() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("legacy_locks.db");
+    {
+        let raw = rusqlite::Connection::open(&db_path).expect("raw open");
+        raw.execute_batch(
+            "CREATE TABLE coordination_locks (
+                lock_id TEXT PRIMARY KEY,
+                resource_type TEXT NOT NULL,
+                resource_id TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'exclusive',
+                holder_agent TEXT NOT NULL,
+                holder_pid INTEGER,
+                acquired_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                metadata TEXT DEFAULT '{}'
+            );
+            INSERT INTO coordination_locks VALUES
+                ('lock-old', 'port', '19001', 'exclusive', 'agent-old', NULL, '2026-01-01T00:00:00Z', '2098-01-01T00:00:00Z', '{}'),
+                ('lock-new', 'port', '19001', 'exclusive', 'agent-new', NULL, '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '{}'),
+                ('shared-1', 'directory', '/tmp/shared', 'shared', 'reader-1', NULL, '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '{}'),
+                ('shared-2', 'directory', '/tmp/shared', 'shared', 'reader-2', NULL, '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '{}');",
+        )
+        .expect("seed legacy locks");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("open and migrate legacy locks");
+    let locks = provider.list_coordination_locks(None).expect("list locks");
+    assert_eq!(locks.len(), 3, "重复排他锁收敛为 1 条，共享锁完整保留");
+    assert!(locks.iter().any(|l| l.lock_id == "lock-new" && l.holder_agent == "agent-new"));
+    assert!(!locks.iter().any(|l| l.lock_id == "lock-old"));
+
+    let conn_arc = provider.conn();
+    let conn = conn_arc.lock().expect("lock");
+    let index_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_locks_exclusive_resource'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query index");
+    assert_eq!(index_count, 1);
+    let duplicate = conn.execute(
+        "INSERT INTO coordination_locks VALUES
+            ('lock-duplicate', 'port', '19001', 'exclusive', 'agent-dup', NULL, '2026-01-01T00:00:00Z', '2099-01-01T00:00:00Z', '{}')",
+        [],
+    );
+    assert!(duplicate.is_err(), "排他资源唯一索引必须拒绝重复持锁");
+}

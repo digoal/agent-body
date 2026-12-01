@@ -352,6 +352,7 @@ impl BgWorkerRoutine for ProcPortDriftWorker {
                     "removed": removed,
                 }),
                 evidence_sha256: String::new(),
+                action: None,
             };
             ctx.table_am().event_append("host_drift", &event)?;
             emitted = 1;

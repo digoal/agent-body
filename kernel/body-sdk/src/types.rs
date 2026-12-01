@@ -1,6 +1,8 @@
 //! 微内核通用数据类型、证据元组与二维正交 AOPCC 策略推导
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::FixedOffset;
 use serde::{Deserialize, Serialize};
@@ -130,6 +132,99 @@ pub struct KernelSubGraph {
     pub truncated: bool,
 }
 
+/// 单次动作的统一策略裁决
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyDecision {
+    Pending,
+    Allow,
+    Deny { reason: String },
+    RequireConfirm { prompt: String },
+}
+
+/// 单次动作信封：身份、能力、策略、幂等、fencing 与 trace 的唯一归一载体
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionEnvelope {
+    pub action_id: String,
+    pub capability: String,
+    pub caller: CallerIdentity,
+    pub trace_id: String,
+    pub policy: PolicyDecision,
+    pub autonomy_level: Option<AutonomyLevel>,
+    pub aopcc_mode: Option<AopccMode>,
+    pub idempotency_key: Option<String>,
+    pub fence_token: Option<u64>,
+    pub parent_action_id: Option<String>,
+}
+
+static NEXT_ACTION_ID: AtomicU64 = AtomicU64::new(1);
+
+impl ActionEnvelope {
+    pub fn new(trace_id: impl Into<String>, capability: impl Into<String>) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let seq = NEXT_ACTION_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            action_id: format!("action-{nanos}-{seq}"),
+            capability: capability.into(),
+            caller: CallerIdentity::default(),
+            trace_id: trace_id.into(),
+            policy: PolicyDecision::Pending,
+            autonomy_level: None,
+            aopcc_mode: None,
+            idempotency_key: None,
+            fence_token: None,
+            parent_action_id: None,
+        }
+    }
+
+    pub fn with_caller(mut self, caller: CallerIdentity) -> Self {
+        self.caller = caller;
+        self
+    }
+
+    pub fn with_policy(mut self, policy: PolicyDecision) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn with_autonomy(mut self, level: AutonomyLevel, mode: AopccMode) -> Self {
+        self.autonomy_level = Some(level);
+        self.aopcc_mode = Some(mode);
+        self
+    }
+
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
+    }
+
+    pub fn with_fence_token(mut self, token: u64) -> Self {
+        self.fence_token = Some(token);
+        self
+    }
+
+    pub fn with_parent_action_id(mut self, action_id: impl Into<String>) -> Self {
+        self.parent_action_id = Some(action_id.into());
+        self
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.action_id.trim().is_empty() {
+            return Err("action_id 不能为空");
+        }
+        if self.capability.trim().is_empty() {
+            return Err("capability 不能为空");
+        }
+        if self.trace_id.trim().is_empty() {
+            return Err("trace_id 不能为空");
+        }
+        Ok(())
+    }
+}
+
 /// Append-Only 通用事件与审计流记录
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KernelEventRecord {
@@ -141,6 +236,8 @@ pub struct KernelEventRecord {
     pub occurred_at: String,
     pub payload: serde_json::Value,
     pub evidence_sha256: String,
+    #[serde(default)]
+    pub action: Option<ActionEnvelope>,
 }
 
 /// 事件流时间窗与过滤条件
@@ -149,6 +246,8 @@ pub struct EventQueryFilter {
     pub stream: Option<String>,
     pub event_type: Option<String>,
     pub source_ext: Option<String>,
+    #[serde(default)]
+    pub action_id: Option<String>,
     pub since_iso: Option<String>,
     pub until_iso: Option<String>,
     pub limit: usize,
@@ -444,5 +543,52 @@ mod tests {
             ..Default::default()
         };
         assert!(!wrong_tenant.matches_tuple(&tuple));
+    }
+
+    #[test]
+    fn action_envelope_normalizes_identity_policy_and_replay_controls() {
+        let caller = CallerIdentity {
+            caller_id: "agent-1".to_string(),
+            tenant_id: Some("tenant-a".to_string()),
+            roles: vec!["operator".to_string()],
+            auth_method: "token".to_string(),
+            is_loopback: false,
+            ..Default::default()
+        };
+        let action = ActionEnvelope::new("trace-1", "proc:write")
+            .with_caller(caller.clone())
+            .with_autonomy(AutonomyLevel::L2Supervised, AopccMode::PessimisticLock)
+            .with_policy(PolicyDecision::Allow)
+            .with_idempotency_key("idem-1")
+            .with_fence_token(42)
+            .with_parent_action_id("parent-1");
+
+        assert!(action.validate().is_ok());
+        assert_eq!(action.caller, caller);
+        assert_eq!(action.trace_id, "trace-1");
+        assert_eq!(action.capability, "proc:write");
+        assert_eq!(action.policy, PolicyDecision::Allow);
+        assert_eq!(action.idempotency_key.as_deref(), Some("idem-1"));
+        assert_eq!(action.fence_token, Some(42));
+        assert_eq!(action.parent_action_id.as_deref(), Some("parent-1"));
+
+        let encoded = serde_json::to_string(&action).unwrap();
+        let decoded: ActionEnvelope = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, action);
+    }
+
+    #[test]
+    fn action_envelope_rejects_empty_identity_fields() {
+        let mut action = ActionEnvelope::new("trace-1", "proc:read");
+        action.action_id.clear();
+        assert!(action.validate().is_err());
+
+        let mut action = ActionEnvelope::new("trace-1", "proc:read");
+        action.capability.clear();
+        assert!(action.validate().is_err());
+
+        let mut action = ActionEnvelope::new("", "proc:read");
+        action.trace_id.clear();
+        assert!(action.validate().is_err());
     }
 }

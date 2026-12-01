@@ -429,3 +429,17 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
    - **顺带治理 Phase 97 遗留污染**：`ProfileSnapshot` 增 `source` 字段并**排除** `source="test"` 的行进入基线（历史未打标行保留参与但计数披露）；`InjectionRecord` 增 `source` 字段，四类提示（outline / 水位 / AOPCC / Eagle 处方）从此可区分；两处加字段均用 `#[serde(default)]` 保证**旧行仍可解析**。**并定位修复了生产画像账本的测试泄漏源**——实机二分查明 `tests/hooks_integration.rs` 的 bridge `post_tool` 用例未隔离快照账本路径（`maybe_push_remedy` 无 `cfg(test)` 守卫），每次跑批往生产基线账本追加 2 行；补齐三账本隔离后复跑零新增，生产账本可证明的测试残留已清零（89 行 → 85 行）。
    - **边界**：唯一运行时行为变更限定在「三个节流机制在延迟臂内的生效与否」；`watermark`（因果链断在提示处，测不到 Agent 是否真 `/compact`）与 `AOPCC 自愈`（关掉等于让 Agent 重复撞墙，是劣化不是浪费）**明确不做**，写入 Phase 99 预留；零新增 SQLite 表（28）/ Cargo 依赖 / MCP 顶层工具（43）/ 顶层 CLI 命令（31）/ 模块（27）。
    - 详见 [roadmap-phase98.md](docs/src_doc/roadmap-phase98.md)。
+
+63. **信任收敛与运行时正确性基线（先收敛，再扩张）** `✅ Phase 99 已全量落地`:
+   - **终局反推**：Phase 98 已能严谨证明本体收益，但持续自主 Agent 还需要不可绕过的执行边界、跨进程原子协作、可持久化重启的内核、与身份一致的 Web/SSE/Mesh 暴露面，以及可关联的审计真相源。
+   - **串行里程碑**：99.1 高风险动作 fail-closed；99.2 跨进程协作锁原子化；99.3 微内核持久化重启幂等；99.4 Web/SSE 敏感读鉴权；99.5 Mesh Scope 强制来源；99.6 审计与 CI 可信性补强。
+   - **明确不做**：不新增 MCP 工具、CLI 顶层命令、Web 工作台、Cargo 依赖；不重写旗舰运行时；不做胖 SPI 与规范事件日志大重构，预留 Phase 100+。
+   - **验收铁律**：每个子阶段独立回归后再进入下一个；Schema 变更必须补老库无损迁移；收口执行 `make quality-gate && RUST_TEST_THREADS=1 make test`，Web/Mesh 变更追加对应 E2E。
+   - 详见 [roadmap-phase99.md](docs/src_doc/roadmap-phase99.md)。
+
+64. **统一动作信封、规范事件日志与窄能力 SPI（从“可信执行”走向“可重建真相”）** `🚧 Phase 100 进行中（100.1 已落地）`:
+   - **终局反推**：Phase 99 已保证动作不越红线，但同一动作在 MCP / CLI / HTTP / Hook / FDW / BgWorker 与审计、SIEM、JSONL、DuckDB 之间仍缺少统一身份和可重放语义；旗舰 96 方法胖 SPI 也让新扩展与后端适配成本持续上升。
+   - **100.1**：新增 `ActionEnvelope` / `PolicyDecision`，统一身份、能力、策略、幂等键、fencing、trace；proc / FDW / BgWorker / HTTP 审计全部携带动作信封；内置 `CanonicalAuditJournal` 先写 `kernel_event_log(stream="audit")`，SIEM 等作为投影；支持按 `action_id` 检索；SQLite 老库无损补齐动作列与索引。
+   - **100.2+**：拆分 `EventLogStore` / `AuditStore` / `CoordinationStore` 等窄能力 SPI，清理静默空实现；旗舰审计/会话/协作通过 ports/adapters 接入；最后补齐协议版本、一致性测试 kit 与开源治理。
+   - **边界**：不新增 MCP 工具、CLI 顶层命令、Web 工作台、Cargo 依赖；不重写旗舰运行时；不修改 `presentation/`。
+   - 详见 [roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)。

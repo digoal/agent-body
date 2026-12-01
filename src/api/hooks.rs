@@ -142,6 +142,7 @@ impl AgentHookEngine {
         let mut class = ConcurrencyPolicyClassifier::classify(tool_name, args);
         let mut warnings = Vec::new();
         let mut suggestions = tg_suggestions;
+        let mut critical_blocked = false;
 
         let tool_lower = tool_name.to_lowercase();
 
@@ -180,7 +181,7 @@ impl AgentHookEngine {
 
         if let Some(path_str) = path_opt {
             // 0. 高危系统与凭据路径安全红线检测 (Phase 32.4)
-            Self::check_critical_path_guard(&tool_lower, path_str, &mut warnings, &mut suggestions);
+            critical_blocked |= Self::check_critical_path_guard(&tool_lower, path_str, &mut warnings, &mut suggestions);
 
             // 协作锁排斥检查（文件锁与父目录锁传递）
             let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
@@ -267,7 +268,7 @@ impl AgentHookEngine {
             .or_else(|| args.get("cmd"))
             .and_then(|v| v.as_str())
         {
-            Self::check_destructive_command_guard(cmd_str, &mut warnings, &mut suggestions);
+            critical_blocked |= Self::check_destructive_command_guard(cmd_str, &mut warnings, &mut suggestions);
         }
 
         let has_warnings = !warnings.is_empty();
@@ -331,7 +332,7 @@ impl AgentHookEngine {
         );
 
         PreHookResult {
-            allowed: true, // Agent 本体默认采取建议式，不直接强制阻断
+            allowed: !critical_blocked,
             has_warnings,
             warnings,
             suggestions,
@@ -347,13 +348,13 @@ impl AgentHookEngine {
         path_str: &str,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
-    ) {
+    ) -> bool {
         let is_read_only = tool_lower.starts_with("read")
             || tool_lower.starts_with("view")
             || tool_lower.starts_with("list")
             || tool_lower.starts_with("get");
         if is_read_only {
-            return;
+            return false;
         }
 
         let lower_path = path_str.replace('\\', "/").to_lowercase();
@@ -363,6 +364,7 @@ impl AgentHookEngine {
             ("/etc/sudoers", "提权策略文件，语法错误将锁定 sudo 权限"),
             ("/etc/passwd", "系统账户核心文件"),
             ("/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
+            ("~/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
             ("/.gnupg/", "GPG 私钥与信任链目录"),
             ("/boot/", "系统内核与引导分区目录"),
             ("/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
@@ -375,11 +377,29 @@ impl AgentHookEngine {
                     path_str, desc
                 ));
                 suggestions.push(
-                    "请再次确认人工授权；涉及认证/系统配置建议先备份并在受控变更窗口操作，涉及数据库请通过 agent-body CLI/MCP 接口写入。".to_string(),
+                    "该操作已被本体执行边界阻断；如确需变更，请使用受控管理通道并保留人工审批记录。".to_string(),
                 );
-                break;
+                return true;
             }
         }
+
+        let file_name = lower_path.rsplit('/').next().unwrap_or(&lower_path);
+        if file_name == ".env"
+            || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
+            || file_name.ends_with(".pem")
+            || file_name.ends_with(".key")
+            || file_name == "id_rsa"
+            || file_name == "id_ed25519"
+        {
+            warnings.push(format!(
+                "🛑 [CRITICAL · 安全红线] 检测到凭据或密钥文件写入 `{}`",
+                path_str
+            ));
+            suggestions.push("凭据内容必须通过专用密钥管理通道处理，禁止由 Agent 直接写入或覆盖。".to_string());
+            return true;
+        }
+
+        false
     }
 
     /// 检查高危破坏性命令模式
@@ -387,7 +407,7 @@ impl AgentHookEngine {
         cmd_str: &str,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
-    ) {
+    ) -> bool {
         let normalized = cmd_str.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         let destructive_patterns: &[(&str, &str)] = &[
             ("rm -rf / ", "根目录递归强制删除风险"),
@@ -407,10 +427,11 @@ impl AgentHookEngine {
                     pat.trim(),
                     desc
                 ));
-                suggestions.push("请先执行只读预览或确认目标路径与设备，切勿在无隔离环境下直接执行全盘破坏性命令。".to_string());
-                break;
+                suggestions.push("该破坏性命令已被本体执行边界阻断；请改用只读预览、隔离环境或人工审批通道。".to_string());
+                return true;
             }
         }
+        false
     }
 
     /// 后置通知：Agent 工具调用完成（成功入库并同步拓扑；失败时触发 AOPCC <2ms 秒级自愈诊断）
@@ -642,12 +663,14 @@ mod tests {
             "path": "/etc/sudoers"
         }));
         assert!(res_sudo.has_warnings);
+        assert!(!res_sudo.allowed);
         assert!(res_sudo.warnings.iter().any(|w| w.contains("CRITICAL") && w.contains("/etc/sudoers")));
 
         let res_ssh = hook_engine.pre_tool_call("edit_file", &serde_json::json!({
             "file_path": "/root/.ssh/authorized_keys"
         }));
         assert!(res_ssh.has_warnings);
+        assert!(!res_ssh.allowed);
         assert!(res_ssh.warnings.iter().any(|w| w.contains("CRITICAL")));
 
         // 只读工具访问不误报高危写入
@@ -661,6 +684,7 @@ mod tests {
             "command": "rm -rf / --no-preserve-root"
         }));
         assert!(res_cmd.has_warnings);
+        assert!(!res_cmd.allowed);
         assert!(res_cmd.warnings.iter().any(|w| w.contains("CRITICAL")));
     }
 

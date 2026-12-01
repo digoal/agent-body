@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=96 tables=28 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=12 distributions=3 verified_tests=701 -->
+<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=96 tables=28 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=12 distributions=3 verified_tests=711 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["六重门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 701 tests + verify-webui/decks)"]
+        E3["六重门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 711 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -42,7 +42,7 @@ flowchart LR
 
 1. **只读 `Tier-0` 入口（仅 2 份文档）**：
    - 本文件 `EVOLUTION_GUIDE.md`（架构锚点 + 10 大场景变更触点矩阵 + 模块/测试坐标）；
-   - 当前最新活跃路线图 [docs/src_doc/roadmap-phase98.md](docs/src_doc/roadmap-phase98.md)（历史 Phase 97 随机化对照组见 [docs/src_doc/roadmap-phase97.md](docs/src_doc/roadmap-phase97.md)；历史 Phase 96 本体净值账见 [docs/src_doc/roadmap-phase96.md](docs/src_doc/roadmap-phase96.md)；历史 Phase 95 本体净贡献趋势见 [docs/src_doc/roadmap-phase95.md](docs/src_doc/roadmap-phase95.md)；历史 Phase 94 处方归因 DiD 净贡献见 [docs/src_doc/roadmap-phase94.md](docs/src_doc/roadmap-phase94.md)；（历史 Phase 93 画像快照基线与劣化告警见 [docs/src_doc/roadmap-phase93.md](docs/src_doc/roadmap-phase93.md)；Phase 92 处方疗效度量见 [docs/src_doc/roadmap-phase92.md](docs/src_doc/roadmap-phase92.md)；Phase 91 Eagle 处方回灌闭环见 [docs/src_doc/roadmap-phase91.md](docs/src_doc/roadmap-phase91.md)；Phase 90 Eagle 效能画像与浪费点归因见 [docs/src_doc/roadmap-phase90.md](docs/src_doc/roadmap-phase90.md)；Phase 89 活跃会话 Top-N 排行 + 实时洞察见 [docs/src_doc/roadmap-phase89.md](docs/src_doc/roadmap-phase89.md)；Phase 88 `pg_stat_statements` 慢工具 Top-N 与跨 Agent P95 趋势见 [docs/src_doc/roadmap-phase88.md](docs/src_doc/roadmap-phase88.md)；Phase 87 `pg_stat_activity` 活跃会话实时可视化见 [docs/src_doc/roadmap-phase87.md](docs/src_doc/roadmap-phase87.md)；Phase 86 见 [docs/src_doc/roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)；Phase 85 见 [docs/src_doc/roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)；Phase 84 `ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark 见 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)；Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
+   - 当前最新活跃路线图 [docs/src_doc/roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)（Phase 99 信任收敛与运行时正确性基线见 [docs/src_doc/roadmap-phase99.md](docs/src_doc/roadmap-phase99.md)；历史 Phase 98 机制级随机实验见 [docs/src_doc/roadmap-phase98.md](docs/src_doc/roadmap-phase98.md)；历史 Phase 97 随机化对照组见 [docs/src_doc/roadmap-phase97.md](docs/src_doc/roadmap-phase97.md)；历史 Phase 96 本体净值账见 [docs/src_doc/roadmap-phase96.md](docs/src_doc/roadmap-phase96.md)；历史 Phase 95 本体净贡献趋势见 [docs/src_doc/roadmap-phase95.md](docs/src_doc/roadmap-phase95.md)；历史 Phase 94 处方归因 DiD 净贡献见 [docs/src_doc/roadmap-phase94.md](docs/src_doc/roadmap-phase94.md)；（历史 Phase 93 画像快照基线与劣化告警见 [docs/src_doc/roadmap-phase93.md](docs/src_doc/roadmap-phase93.md)；Phase 92 处方疗效度量见 [docs/src_doc/roadmap-phase92.md](docs/src_doc/roadmap-phase92.md)；Phase 91 Eagle 处方回灌闭环见 [docs/src_doc/roadmap-phase91.md](docs/src_doc/roadmap-phase91.md)；Phase 90 Eagle 效能画像与浪费点归因见 [docs/src_doc/roadmap-phase90.md](docs/src_doc/roadmap-phase90.md)；Phase 89 活跃会话 Top-N 排行 + 实时洞察见 [docs/src_doc/roadmap-phase89.md](docs/src_doc/roadmap-phase89.md)；Phase 88 `pg_stat_statements` 慢工具 Top-N 与跨 Agent P95 趋势见 [docs/src_doc/roadmap-phase88.md](docs/src_doc/roadmap-phase88.md)；Phase 87 `pg_stat_activity` 活跃会话实时可视化见 [docs/src_doc/roadmap-phase87.md](docs/src_doc/roadmap-phase87.md)；Phase 86 见 [docs/src_doc/roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)；Phase 85 见 [docs/src_doc/roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)；Phase 84 `ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark 见 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)；Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
 2. **运行 O(1) 实时架构快照与一等公民变更路由（`<100ms`，禁止手工扫全仓）**：
    ```bash
    # 看全局计数与漂移校验
@@ -158,17 +158,17 @@ flowchart LR
 
 | 层次 | 成员清单 | 防腐门禁与自检命令 |
 |---|---|---|
-| **微内核 `kernel/` (3 Crates)** | `body-sdk` · `body-protocol` · `body-kernel`（8 张 `body_cat_*` 目录 + 7 Hook + 6 Routine + `ObservabilityProvider` + 轨 B 沙盒） | `make arch-check`（单向依赖，0 业务词/观测协议词污染） |
+| **微内核 `kernel/` (3 Crates)** | `body-sdk` · `body-protocol` · `body-kernel`（8 张 `body_cat_*` 目录 + 7 Hook + 6 Routine + `ObservabilityProvider` + 轨 B 沙盒 + 持久化扩展幂等重装/版本升级 + 指定 Worker 单次执行 + `ActionEnvelope` 与规范审计事件日志） | `make arch-check`（单向依赖，0 业务词/观测协议词污染） |
 | **周边 `contrib/` (12 五件套)** | `idx_fts_fuzzy` · `gov_placement` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | `kernel-minimal` (`~3.9M`) · `aiops-probe` (`~6.7M`) · `dba-sentinel` (`~6.4M`) | 零 DuckDB / 零 C++ 运行时；内置 `self-check` / `metrics` / `diagnose` |
 
-### 4.3 28 套自动化集成与回归测试矩阵（全工作区 `701` 项测试）
+### 4.3 28 套自动化集成与回归测试矩阵（全工作区 `711` 项测试）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
-| **存储契约、事务记忆与无损迁移** | `tests/schema_migration_regression.rs` · `tests/storage_spi_contract.rs` · `tests/duckdb_integration.rs` · `tests/pg_tx_memory_integration.rs` · `tests/sleep_compaction_integration.rs` · `tests/fast_weight_m3_integration.rs` | 老库列改名/补列无损自愈（含 `tx_epoch` 与 `Continuity v2` 快权重列）、FTS5 重建、WAL 控容、SQLite/DuckDB 12 域等价、PG 18 MVCC 压测、M2 睡眠整理、M3 百万事件流与三门禁回滚 |
-| **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` · `tests/eagle_remedy_effect.rs` · `tests/eagle_baseline.rs` · `tests/eagle_attribution.rs` · `tests/eagle_contribution.rs` · `tests/eagle_roi.rs` · `tests/eagle_experiment.rs` · `tests/mechanism_experiment.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、CLI 端到端行为、Eagle 处方回灌 → 记忆沉淀 → 疗效基线闭环、画像快照基线 → 劣化告警回灌闭环、处方归因 DiD 净贡献（处理组 vs 未受处方对照组）、本体净贡献趋势（DiD 归因按 UTC 日/按 Agent 聚合的累计净额与日度曲线）、本体净值账（本体自身开销 vs 本体收益的同口径净值与 ROI）、随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准 + 安慰剂估计）、机制级随机实验（会话级机制闸门 + 结局窗实测输出 token 的因果节省 + 反事实偏差校准 + 标签打乱安慰剂） |
-| **核心引擎与协同安全** | `tests/coordination_integration.rs` · `tests/deadlock_wait_integration.rs` · `tests/mesh_integration.rs` · `tests/ecosystem_integration.rs` · `tests/hooks_integration.rs` · `tests/relate_graph_integration.rs` | 目录祖先/后代互斥锁、WFG 死锁唤醒、Mesh HMAC 防重放与收件箱隔离、Hook 自动同步/Token Guard `deny`+`overwrite`/`<2ms` 碰壁自愈与 Relate 图谱集成 |
+| **存储契约、事务记忆与无损迁移** | `tests/schema_migration_regression.rs` · `tests/storage_spi_contract.rs` · `tests/duckdb_integration.rs` · `tests/pg_tx_memory_integration.rs` · `tests/sleep_compaction_integration.rs` · `tests/fast_weight_m3_integration.rs` | 老库列改名/补列无损自愈（含 `tx_epoch` 与 `Continuity v2` 快权重列）、重复排他锁收敛与部分唯一索引、FTS5 重建、WAL 控容、SQLite/DuckDB 12 域等价、PG 18 MVCC 压测、M2 睡眠整理、M3 百万事件流与三门禁回滚 |
+| **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` · `tests/eagle_remedy_effect.rs` · `tests/eagle_baseline.rs` · `tests/eagle_attribution.rs` · `tests/eagle_contribution.rs` · `tests/eagle_roi.rs` · `tests/eagle_experiment.rs` · `tests/mechanism_experiment.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、非回环敏感读/SSE 鉴权、CLI 端到端行为、Eagle 处方回灌 → 记忆沉淀 → 疗效基线闭环、画像快照基线 → 劣化告警回灌闭环、处方归因 DiD 净贡献（处理组 vs 未受处方对照组）、本体净贡献趋势（DiD 归因按 UTC 日/按 Agent 聚合的累计净额与日度曲线）、本体净值账（本体自身开销 vs 本体收益的同口径净值与 ROI）、随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准 + 安慰剂估计）、机制级随机实验（会话级机制闸门 + 结局窗实测输出 token 的因果节省 + 反事实偏差校准 + 标签打乱安慰剂） |
+| **核心引擎与协同安全** | `tests/coordination_integration.rs` · `tests/deadlock_wait_integration.rs` · `tests/mesh_integration.rs` · `tests/ecosystem_integration.rs` · `tests/hooks_integration.rs` · `tests/relate_graph_integration.rs` | 跨连接排他锁原子竞争、目录祖先/后代互斥锁、WFG 死锁唤醒、Mesh Scope 强制来源与 HMAC 防重放、Hook L3 fail-closed/Token Guard `deny`+`overwrite`/`<2ms` 碰壁自愈与 Relate 图谱集成 |
 | **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_awr_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` | 双域审计脱敏与自进化、AWR 快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA |
 
 ---
@@ -181,7 +181,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：六重确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict) + 全工作区 701 项测试
+# 1. 必跑：六重确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict) + 全工作区 711 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E

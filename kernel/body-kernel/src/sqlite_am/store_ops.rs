@@ -103,6 +103,12 @@ pub(crate) fn event_append(
     event: &KernelEventRecord,
 ) -> anyhow::Result<()> {
     let payload_json = serde_json::to_string(&event.payload)?;
+    let action_json = event
+        .action
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let action_id = event.action.as_ref().map(|action| action.action_id.as_str());
     let target_stream = if event.stream.is_empty() {
         stream
     } else {
@@ -110,8 +116,9 @@ pub(crate) fn event_append(
     };
     conn.execute(
         "INSERT INTO kernel_event_log (
-            event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
+            action_id, action_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             event.event_id,
             target_stream,
@@ -120,7 +127,9 @@ pub(crate) fn event_append(
             event.entity_id,
             event.occurred_at,
             payload_json,
-            event.evidence_sha256
+            event.evidence_sha256,
+            action_id,
+            action_json
         ],
     )?;
     Ok(())
@@ -132,7 +141,8 @@ pub(crate) fn event_query(
     rls: Option<&RowFilterPredicate>,
 ) -> anyhow::Result<Vec<KernelEventRecord>> {
     let mut sql = String::from(
-        "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256
+        "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
+                action_id, action_json
          FROM kernel_event_log WHERE 1=1",
     );
     let mut params_vec: Vec<SqlValue> = Vec::new();
@@ -148,6 +158,10 @@ pub(crate) fn event_query(
         sql.push_str(" AND source_ext = ?");
         params_vec.push(SqlValue::Text(ext.clone()));
     }
+    if let Some(ref action_id) = filter.action_id {
+        sql.push_str(" AND action_id = ?");
+        params_vec.push(SqlValue::Text(action_id.clone()));
+    }
     if let Some(ref since) = filter.since_iso {
         sql.push_str(" AND occurred_at >= ?");
         params_vec.push(SqlValue::Text(since.clone()));
@@ -161,6 +175,8 @@ pub(crate) fn event_query(
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), |r| {
         let payload_raw: String = r.get(6)?;
+        let action_raw: Option<String> = r.get(9)?;
+        let action = action_raw.and_then(|raw| serde_json::from_str(&raw).ok());
         Ok(KernelEventRecord {
             event_id: r.get(0)?,
             stream: r.get(1)?,
@@ -170,6 +186,7 @@ pub(crate) fn event_query(
             occurred_at: r.get(5)?,
             payload: serde_json::from_str(&payload_raw).unwrap_or(serde_json::Value::Null),
             evidence_sha256: r.get(7)?,
+            action,
         })
     })?;
     let mut out = Vec::new();

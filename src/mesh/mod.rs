@@ -110,6 +110,9 @@ pub fn check_peer_read_scope_with_cfg(
     required_scope: &str,
     mesh_cfg: &MeshConfig,
 ) -> Option<HttpResponse> {
+    if mesh_cfg.peer_scopes.is_empty() {
+        return None;
+    }
     let from_node = req
         .headers
         .get("x-body-node")
@@ -118,27 +121,30 @@ pub fn check_peer_read_scope_with_cfg(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    if let Some(peer) = from_node {
-        if let Some(allowed) = mesh_cfg.peer_scopes.get(peer) {
-            if !allowed.iter().any(|s| s == required_scope || s == "*") {
-                return Some(WebResponse::error(
-                    StatusCode::FORBIDDEN,
-                    &format!("Forbidden: peer `{}` lacks required scope `{}`", peer, required_scope),
-                ));
-            }
-        }
+    let Some(peer) = from_node else {
+        return Some(WebResponse::error(
+            StatusCode::FORBIDDEN,
+            "Forbidden: peer source is required when peer_scopes is configured",
+        ));
+    };
+    let Some(allowed) = mesh_cfg.peer_scopes.get(peer) else {
+        return Some(WebResponse::error(
+            StatusCode::FORBIDDEN,
+            &format!("Forbidden: unknown peer `{}`", peer),
+        ));
+    };
+    if !allowed.iter().any(|s| s == required_scope || s == "*") {
+        return Some(WebResponse::error(
+            StatusCode::FORBIDDEN,
+            &format!("Forbidden: peer `{}` lacks required scope `{}`", peer, required_scope),
+        ));
     }
     None
 }
 
 fn check_peer_read_scope(req: &HttpRequest, required_scope: &str) -> Option<HttpResponse> {
-    if req.headers.contains_key("x-body-node")
-        || req.query_params.contains_key("from_node")
-    {
-        let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
-        return check_peer_read_scope_with_cfg(req, required_scope, &cfg.mesh);
-    }
-    None
+    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+    check_peer_read_scope_with_cfg(req, required_scope, &cfg.mesh)
 }
 
 /// GET /api/v1/mesh/ping
@@ -394,6 +400,7 @@ impl MeshClient {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::NetMeshRpc);
         let url = format!("{}{}", peer, path);
         let token = self.token.clone();
+        let node_id = self.node_id.clone();
         let timeout = std::time::Duration::from_millis(self.timeout_ms);
         let method = method.to_string();
         let peer_owned = peer.to_string();
@@ -403,6 +410,7 @@ impl MeshClient {
             s.spawn(|| -> Result<Value> {
                 let client = reqwest::blocking::Client::builder().timeout(timeout).build()?;
                 let mut rb = if method == "POST" { client.post(&url) } else { client.get(&url) };
+                rb = rb.header("x-body-node", node_id.clone());
                 if let Some(t) = token {
                     rb = rb.bearer_auth(t);
                 }
@@ -797,5 +805,18 @@ mod tests {
         let deny = check_peer_read_scope_with_cfg(&denied_req, "read:facts", &mesh_cfg);
         assert!(deny.is_some());
         assert_eq!(deny.unwrap().status, StatusCode::FORBIDDEN);
+
+        let missing_source = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
+        let deny_missing = check_peer_read_scope_with_cfg(&missing_source, "read:facts", &mesh_cfg);
+        assert_eq!(deny_missing.unwrap().status, StatusCode::FORBIDDEN);
+
+        let mut unknown_source = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
+        unknown_source.headers.insert("x-body-node".to_string(), "node-unknown".to_string());
+        let deny_unknown = check_peer_read_scope_with_cfg(&unknown_source, "read:facts", &mesh_cfg);
+        assert_eq!(deny_unknown.unwrap().status, StatusCode::FORBIDDEN);
+
+        let mut allowed_req = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
+        allowed_req.headers.insert("x-body-node".to_string(), "node-x".to_string());
+        assert!(check_peer_read_scope_with_cfg(&allowed_req, "exchange:dialogue", &mesh_cfg).is_none());
     }
 }

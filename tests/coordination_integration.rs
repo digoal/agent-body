@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Barrier};
 use std::thread;
 use agent_body::storage::{CoordinationLock, Storage};
 use agent_body::coordination::{CoordinationEngine, LockRequest, LockResult, LockScope, ResourceType};
@@ -290,4 +290,61 @@ fn test_pg_advisory_lock_cross_connection() {
 
     // 连接 2 解锁清理
     let _ = p2.advisory_unlock(lock_key);
+}
+
+#[test]
+fn test_cross_connection_exclusive_lock_is_atomic() {
+    use agent_body::storage::{SqliteStorageProvider, StorageProvider};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("cross_process_locks.db");
+    let p1: Arc<dyn StorageProvider> = Arc::new(
+        SqliteStorageProvider::open(&db_path).expect("open first sqlite connection"),
+    );
+    let p2: Arc<dyn StorageProvider> = Arc::new(
+        SqliteStorageProvider::open(&db_path).expect("open second sqlite connection"),
+    );
+    let barrier = Arc::new(Barrier::new(3));
+    let (tx, rx) = mpsc::channel();
+    let rounds = 40usize;
+
+    for (idx, provider) in [(1usize, p1), (2usize, p2)] {
+        let barrier = Arc::clone(&barrier);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let engine = CoordinationEngine::new(provider);
+            for round in 0..rounds {
+                barrier.wait();
+                let req = LockRequest {
+                    resource_type: ResourceType::Port,
+                    resource_id: format!("18000{}", round),
+                    scope: LockScope::Exclusive,
+                    holder_agent: format!("agent-{}", idx),
+                    holder_pid: None,
+                    ttl_seconds: 60,
+                    metadata: None,
+                };
+                let granted = matches!(engine.try_acquire(&req).expect("acquire"), LockResult::Granted { .. });
+                tx.send((round, granted)).expect("send result");
+            }
+        });
+    }
+
+    let mut granted_per_round = vec![0usize; rounds];
+    for round in 0..rounds {
+        barrier.wait();
+        for _ in 0..2 {
+            let (result_round, granted) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("receive result");
+            assert_eq!(result_round, round);
+            if granted {
+                granted_per_round[round] += 1;
+            }
+        }
+    }
+
+    assert!(
+        granted_per_round.iter().all(|count| *count == 1),
+        "每个资源必须恰好一个跨连接持锁者: {:?}",
+        granted_per_round
+    );
 }

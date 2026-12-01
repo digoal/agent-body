@@ -7,6 +7,11 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let mut tx = client.transaction()?;
         let now = chrono::Utc::now();
+        let resource_key = format!("{}:{}", lock.resource_type, lock.resource_id);
+        tx.query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&resource_key],
+        )?;
 
         // 1. 先清理该资源上已过期的锁记录（统一按 timestamptz 瞬间对比，消除 RFC3339 'T' 与 NOW()::text ' ' 字典序偏差）
         tx.execute(
