@@ -7,7 +7,8 @@ UNAME_S := $(shell uname -s)
 TARGET := target/release/agent-body
 ifeq ($(UNAME_S),Darwin)
   INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
-  export CPLUS_INCLUDE_PATH ?= /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/c++/v1
+  # 防止宿主 shell 残留 SDK c++/v1 导致 Apple Clang 17+ 编译 libduckdb-sys 时 #include_next <stdint.h> 失效
+  unexport CPLUS_INCLUDE_PATH
 else
   INSTALL_PATH ?= /usr/local/bin/agent-body
 endif
@@ -55,17 +56,112 @@ preflight:
 
 # 安装到全局 PATH
 install: build
+	mkdir -p "$$(dirname "$(INSTALL_PATH)")"
 	install -m 755 $(TARGET) $(INSTALL_PATH)
 	@echo "✅ agent-body 已成功安装至 $(INSTALL_PATH)"
 
-# 重启本地后台守护服务 (macOS LaunchAgent / Linux systemd)
+# 重启本地后台守护服务 (macOS LaunchAgent / Linux systemd，首次运行自动生成并注册服务单元)
+LAUNCHD_LABEL ?= com.digoal.agent-body
+LAUNCHD_PLIST ?= $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
+SYSTEMD_SERVICE ?= agent-body.service
 restart: install
 ifeq ($(UNAME_S),Darwin)
-	launchctl kickstart -k gui/$$(id -u)/com.digoal.agent-body
-	@echo "✅ com.digoal.agent-body LaunchAgent 已平滑重启"
+	@UID_NUM=$$(id -u); \
+	if ! launchctl print "gui/$${UID_NUM}/$(LAUNCHD_LABEL)" >/dev/null 2>&1; then \
+	  mkdir -p "$$(dirname "$(LAUNCHD_PLIST)")" "$(HOME)/.agent-body/logs"; \
+	  chmod 700 "$(HOME)/.agent-body/logs"; \
+	  if [ ! -f "$(LAUNCHD_PLIST)" ]; then \
+	    printf '%s\n' \
+	      '<?xml version="1.0" encoding="UTF-8"?>' \
+	      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+	      '<plist version="1.0">' \
+	      '<dict>' \
+	      '  <key>Label</key>' \
+	      '  <string>$(LAUNCHD_LABEL)</string>' \
+	      '  <key>ProgramArguments</key>' \
+	      '  <array>' \
+	      '    <string>$(INSTALL_PATH)</string>' \
+	      '    <string>daemon</string>' \
+	      '  </array>' \
+	      '  <key>EnvironmentVariables</key>' \
+	      '  <dict>' \
+	      '    <key>PATH</key>' \
+	      '    <string>$(HOME)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>' \
+	      '  </dict>' \
+	      '  <key>RunAtLoad</key>' \
+	      '  <true/>' \
+	      '  <key>KeepAlive</key>' \
+	      '  <true/>' \
+	      '  <key>StandardOutPath</key>' \
+	      '  <string>$(HOME)/.agent-body/logs/daemon.log</string>' \
+	      '  <key>StandardErrorPath</key>' \
+	      '  <string>$(HOME)/.agent-body/logs/daemon.err.log</string>' \
+	      '</dict>' \
+	      '</plist>' > "$(LAUNCHD_PLIST)"; \
+	    plutil -lint "$(LAUNCHD_PLIST)"; \
+	    echo "📝 已自动生成 LaunchAgent 配置: $(LAUNCHD_PLIST)"; \
+	  fi; \
+	  launchctl enable "gui/$${UID_NUM}/$(LAUNCHD_LABEL)" >/dev/null 2>&1 || true; \
+	  launchctl bootstrap "gui/$${UID_NUM}" "$(LAUNCHD_PLIST)"; \
+	fi; \
+	launchctl kickstart -k "gui/$${UID_NUM}/$(LAUNCHD_LABEL)"
+	@echo "✅ $(LAUNCHD_LABEL) LaunchAgent 已平滑重启"
 else
-	systemctl restart agent-body.service
-	@echo "✅ agent-body.service 守护服务已平滑重启"
+	@if ! command -v systemctl >/dev/null 2>&1; then \
+	  echo "ℹ️ 未检测到 systemd，请直接运行: $(INSTALL_PATH) daemon"; \
+	  exit 0; \
+	fi; \
+	if [ "$$(id -u)" -eq 0 ]; then \
+	  UNIT_FILE="/etc/systemd/system/$(SYSTEMD_SERVICE)"; \
+	  if [ ! -f "$${UNIT_FILE}" ]; then \
+	    printf '%s\n' \
+	      '[Unit]' \
+	      'Description=Agent Body Daemon' \
+	      'After=network.target' \
+	      '' \
+	      '[Service]' \
+	      'Type=simple' \
+	      'ExecStart=$(INSTALL_PATH) daemon' \
+	      'Restart=always' \
+	      'RestartSec=5s' \
+	      'LimitNOFILE=65535' \
+	      '' \
+	      '[Install]' \
+	      'WantedBy=multi-user.target' > "$${UNIT_FILE}"; \
+	    systemctl daemon-reload; \
+	    systemctl enable "$(SYSTEMD_SERVICE)"; \
+	    echo "📝 已自动生成 systemd 服务: $${UNIT_FILE}"; \
+	  fi; \
+	  systemctl restart "$(SYSTEMD_SERVICE)"; \
+	  echo "✅ $(SYSTEMD_SERVICE) 守护服务已平滑重启"; \
+	elif systemctl list-unit-files "$(SYSTEMD_SERVICE)" 2>/dev/null | grep -q "$(SYSTEMD_SERVICE)"; then \
+	  sudo systemctl restart "$(SYSTEMD_SERVICE)"; \
+	  echo "✅ $(SYSTEMD_SERVICE) 守护服务已平滑重启"; \
+	else \
+	  USER_UNIT_DIR="$(HOME)/.config/systemd/user"; \
+	  UNIT_FILE="$${USER_UNIT_DIR}/$(SYSTEMD_SERVICE)"; \
+	  mkdir -p "$${USER_UNIT_DIR}"; \
+	  if [ ! -f "$${UNIT_FILE}" ]; then \
+	    printf '%s\n' \
+	      '[Unit]' \
+	      'Description=Agent Body Daemon (User)' \
+	      'After=network.target' \
+	      '' \
+	      '[Service]' \
+	      'Type=simple' \
+	      'ExecStart=$(INSTALL_PATH) daemon' \
+	      'Restart=always' \
+	      'RestartSec=5s' \
+	      '' \
+	      '[Install]' \
+	      'WantedBy=default.target' > "$${UNIT_FILE}"; \
+	    systemctl --user daemon-reload; \
+	    systemctl --user enable "$(SYSTEMD_SERVICE)"; \
+	    echo "📝 已自动生成用户级 systemd 服务: $${UNIT_FILE}"; \
+	  fi; \
+	  systemctl --user restart "$(SYSTEMD_SERVICE)"; \
+	  echo "✅ $(SYSTEMD_SERVICE) (user) 守护服务已平滑重启"; \
+	fi
 endif
 
 # 清理构建缓存产物

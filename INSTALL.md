@@ -76,6 +76,18 @@ apk update && apk add --no-cache \
     bash
 ```
 
+### 4. macOS (Apple Silicon ARM64 & Intel x86_64)
+```bash
+# 1. 安装 Xcode Command Line Tools 与 CMake
+xcode-select --install
+brew install cmake
+
+# 2. 安装 Rust 工具链 (若已有 rustc 则跳过)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+```
+> ⚠️ **macOS 编译器提示**: Apple Clang 17+ 已自动搜索内置 `c++/v1`，**不要**手动设置 `CPLUS_INCLUDE_PATH=<SDK>/usr/include/c++/v1`（否则会造成双 `c++/v1` 遮蔽 `#include_next <stdint.h>`，触发 `libduckdb-sys` 编译报 `unknown type name 'int32_t'`）。使用 `make build` / `make restart` 时 Makefile 已自动屏蔽该环境变量。
+
 ---
 
 ## 三、一键编译与生产安装
@@ -306,7 +318,9 @@ docker run -d \
 
 | 现象 / 报错信息 | 根因分析 | 解决办法 |
 |:---|:---|:---|
-| `cmake: command not found` | 编译期缺少 CMake 工具链 | 执行 `apt-get install -y cmake` 或 `dnf install cmake` |
+| `cmake: command not found` | 编译期缺少 CMake 工具链 | 执行 `apt-get install -y cmake`、`dnf install cmake` 或 `brew install cmake` |
+| `unknown type name 'int32_t'` (`libduckdb-sys` macOS 编译失败) | 宿主 shell 导出了 `CPLUS_INCLUDE_PATH` 指向 SDK `c++/v1`，与 Apple Clang 内置头文件路径冲突 | 执行 `unset CPLUS_INCLUDE_PATH` 后重试，或直接运行 `make build` / `make restart` |
+| `Could not find service ... Error 113` / `Unit agent-body.service not found` | 首次运行尚未注册 LaunchAgent 或 systemd 服务单元 | 直接运行 `make restart` 自动生成并注册服务，或按第五节手动 `bootstrap` / `systemctl enable` |
 | `cannot open regular file ... Text file busy` | 二进制正在被 running 状态的 Systemd 服务占用 | 使用 `install -m 755` 替换旧二进制，或先 `systemctl stop agent-body.service` |
 | `/proc/net/tcp 不存在` | 运行在非 Linux 环境或极端受限容器内 | 在 Linux 物理机/虚拟机运行（非 Linux 自动使用跨平台 `sysinfo`/本地探测回退） |
 | `max_user_watches 耗尽` | 监控目录下的文件树极大，超出了内核 inotify 上限 | 执行 `sudo sysctl -w fs.inotify.max_user_watches=524288` |

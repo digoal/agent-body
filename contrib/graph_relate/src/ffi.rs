@@ -299,7 +299,7 @@ impl RelateSymbolTable {
 /// 进程内共享库句柄缓存（同一路径只 `dlopen` 一次）
 static LIB_CACHE: OnceLock<Mutex<HashMap<String, Arc<RelateFfiLib>>>> = OnceLock::new();
 
-/// 按既定优先级生成 `librelate_ffi.so` 候选路径
+/// 按既定优先级生成 `librelate_ffi` 共享库候选路径（兼容 Linux `.so` 与 macOS `.dylib`）
 pub fn resolve_library_candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(p) = explicit {
@@ -312,11 +312,19 @@ pub fn resolve_library_candidates(explicit: Option<&Path>) -> Vec<PathBuf> {
         if !trimmed.is_empty() {
             let p = PathBuf::from(trimmed);
             if p.is_dir() {
+                if cfg!(target_os = "macos") {
+                    candidates.push(p.join("librelate_ffi.dylib"));
+                }
                 candidates.push(p.join("librelate_ffi.so"));
             } else {
                 candidates.push(p);
             }
         }
+    }
+    if cfg!(target_os = "macos") {
+        candidates.push(PathBuf::from("/opt/homebrew/lib/librelate_ffi.dylib"));
+        candidates.push(PathBuf::from("/usr/local/lib/librelate_ffi.dylib"));
+        candidates.push(PathBuf::from("librelate_ffi.dylib"));
     }
     candidates.push(PathBuf::from("/usr/local/lib/librelate_ffi.so"));
     candidates.push(PathBuf::from("/usr/lib/librelate_ffi.so"));
