@@ -2,6 +2,7 @@ target/
 .codegraph/
 .qoder/
 .freebuff/
+.DS_Store/
 
 # Python bytecode
 __pycache__/

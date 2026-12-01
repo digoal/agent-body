@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 为什么需要本体？｜40 分钟演讲</title>
+<style>
+:root{
+  --paper:#F7F6F2; --paper2:#F1EFE9; --ink:#1B2B33; --muted:#586970; --faint:#8A9698;
+  --line:#D9D5CB; --teal:#245A6B; --teal2:#E5EFF0; --orange:#BE653B; --orange2:#F7E9DE;
+  --green:#2F7A66; --green2:#E6F2EC; --gold:#AE8A3E; --gold2:#F5EEDC; --red:#A84D3F; --red2:#F6E5E1;
+  --serif:"Songti SC","Noto Serif CJK SC","STSong",serif; --sans:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+  --mono:"SF Mono","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font-family:var(--sans)}
+button,input{font:inherit}
+button{cursor:pointer}
+#app{position:relative;width:100%;height:100%;background:var(--paper);overflow:hidden}
+#stageWrap{position:absolute;inset:0 auto 0 0;width:100%;height:100%;transition:width .38s cubic-bezier(.22,.8,.25,1)}
+#stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform-origin:center center;background:var(--paper);box-shadow:0 24px 80px rgba(27,43,51,.12);overflow:hidden}
+#slides{position:absolute;inset:0}
+.slide{position:absolute;inset:0;display:none;padding:58px 72px 50px;background:
+  linear-gradient(rgba(36,90,107,.035) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(36,90,107,.035) 1px,transparent 1px),var(--paper);
+  background-size:40px 40px;overflow:hidden}
+.slide.active{display:block}
+.slide:before{content:"";position:absolute;left:0;top:0;width:10px;height:100%;background:var(--teal);opacity:.9}
+.slide.orange:before{background:var(--orange)} .slide.green:before{background:var(--green)} .slide.gold:before{background:var(--gold)}
+.kicker{font-size:14px;letter-spacing:3px;color:var(--teal);font-weight:700;text-transform:uppercase;margin-bottom:14px}
+h1,h2,h3,p{margin:0}
+h1{font-family:var(--serif);font-size:62px;line-height:1.12;font-weight:700;letter-spacing:-1px}
+h2{font-family:var(--serif);font-size:46px;line-height:1.18;font-weight:700;letter-spacing:-.6px}
+h3{font-family:var(--serif);font-size:26px;line-height:1.25}
+.lead{font-size:21px;line-height:1.65;color:var(--muted);margin-top:16px;max-width:1380px}
+.slide-head{position:relative;z-index:2;margin-bottom:30px}
+.slide-body{position:relative;z-index:2;height:610px}
+.slide-footer{position:absolute;left:72px;right:72px;bottom:24px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;font-size:12px;color:var(--faint);z-index:5}
+.slide-footer .source{max-width:1320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slide-footer .page{font-family:var(--mono);color:var(--teal);font-weight:700}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.grid-5{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.card{background:rgba(255,255,255,.72);border:1px solid var(--line);padding:24px;border-radius:4px;position:relative}
+.card.teal{border-top:4px solid var(--teal)} .card.orange{border-top:4px solid var(--orange)} .card.green{border-top:4px solid var(--green)} .card.gold{border-top:4px solid var(--gold)}
+.card h3{margin-bottom:12px}.card p{font-size:17px;line-height:1.65;color:var(--muted)}
+.tag{display:inline-block;padding:5px 10px;border-radius:3px;background:var(--teal2);color:var(--teal);font-size:13px;font-weight:700;letter-spacing:.5px;margin:0 6px 8px 0}
+.tag.orange{background:var(--orange2);color:var(--orange)}.tag.green{background:var(--green2);color:var(--green)}.tag.gold{background:var(--gold2);color:var(--gold)}
+.big-quote{font-family:var(--serif);font-size:38px;line-height:1.5;font-weight:700;max-width:1320px}
+.big-quote em{font-style:normal;color:var(--orange)}
+.callout{border-left:4px solid var(--orange);background:var(--orange2);padding:18px 22px;font-size:18px;line-height:1.6;color:var(--ink)}
+.callout.teal{border-color:var(--teal);background:var(--teal2)}.callout.green{border-color:var(--green);background:var(--green2)}.callout.gold{border-color:var(--gold);background:var(--gold2)}
+.metric{background:rgba(255,255,255,.76);border:1px solid var(--line);padding:22px;text-align:left}
+.metric .num{font-family:var(--mono);font-size:44px;line-height:1;color:var(--teal);font-weight:700;letter-spacing:-2px}
+.metric .label{margin-top:10px;font-size:15px;color:var(--muted);line-height:1.4}
+.metric.orange .num{color:var(--orange)}.metric.green .num{color:var(--green)}.metric.gold .num{color:var(--gold)}
+.compare-table{width:100%;border-collapse:collapse;background:rgba(255,255,255,.7);font-size:16px}
+.compare-table th{background:var(--teal);color:white;text-align:left;padding:13px 14px;font-weight:700}
+.compare-table td{border-bottom:1px solid var(--line);padding:13px 14px;vertical-align:top;line-height:1.5}
+.compare-table tr:nth-child(even) td{background:rgba(241,239,233,.55)}
+.compare-table .yes{color:var(--green);font-weight:700}.compare-table .no{color:var(--red);font-weight:700}.compare-table .partial{color:var(--gold);font-weight:700}
+.flow{display:flex;align-items:stretch;gap:14px}
+.flow .node{flex:1;background:rgba(255,255,255,.78);border:1px solid var(--line);padding:20px;position:relative}
+.flow .node:after{content:"→";position:absolute;right:-18px;top:50%;transform:translateY(-50%);color:var(--orange);font-size:24px;font-weight:700;z-index:3}
+.flow .node:last-child:after{display:none}
+.node .eyebrow{font-size:12px;letter-spacing:2px;color:var(--faint);margin-bottom:8px;text-transform:uppercase}
+.node h3{font-size:22px;margin-bottom:8px}.node p{font-size:15px;line-height:1.55;color:var(--muted)}
+.stack{display:flex;flex-direction:column;gap:10px}
+.layer{padding:16px 22px;border:1px solid var(--line);background:rgba(255,255,255,.68);display:flex;justify-content:space-between;align-items:center}
+.layer strong{font-family:var(--serif);font-size:22px}.layer span{font-size:15px;color:var(--muted)}
+.layer.gap{background:var(--orange2);border:2px dashed var(--orange);color:var(--orange)}
+.layer.body{background:var(--teal);color:white;border-color:var(--teal)}
+.layer.body span{color:#DCEAEC}
+.bar-row{display:grid;grid-template-columns:220px 1fr 110px;gap:16px;align-items:center;margin:14px 0;font-size:16px}
+.bar-track{height:26px;background:var(--paper2);border:1px solid var(--line);position:relative;overflow:hidden}
+.bar-fill{height:100%;width:var(--w);background:var(--teal);transform-origin:left;animation:barGrow 1s cubic-bezier(.22,.8,.25,1) both}
+.bar-fill.orange{background:var(--orange)}.bar-fill.green{background:var(--green)}.bar-fill.gold{background:var(--gold)}
+.bar-value{font-family:var(--mono);font-weight:700;color:var(--teal);text-align:right}
+.risk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.risk{padding:20px;border:1px solid var(--line);background:rgba(255,255,255,.72);border-left:5px solid var(--gold)}
+.risk.high{border-left-color:var(--red)}.risk.med{border-left-color:var(--gold)}.risk.low{border-left-color:var(--green)}
+.risk .level{font-family:var(--mono);font-size:12px;letter-spacing:1px;color:var(--faint);margin-bottom:8px}
+.risk h3{font-size:21px;margin-bottom:8px}.risk p{font-size:15px;line-height:1.55;color:var(--muted)}
+.demo-controls{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.demo-controls button,.demo-controls input{border:1px solid var(--line);background:white;color:var(--ink);padding:10px 14px;border-radius:3px}
+.demo-controls button.selected{background:var(--teal);color:white;border-color:var(--teal)}
+.demo-controls button.play{background:var(--orange);color:white;border-color:var(--orange);font-weight:700}
+.demo-result{padding:22px;border:1px solid var(--line);background:rgba(255,255,255,.8);min-height:150px}
+.demo-result .mode{font-family:var(--mono);font-size:30px;font-weight:700;color:var(--teal);margin-bottom:10px}
+.demo-result p{font-size:17px;line-height:1.6;color:var(--muted)}
+.rank-row{display:grid;grid-template-columns:1fr 160px 70px;gap:14px;align-items:center;margin:12px 0}
+.rank-row .doc{font-size:16px}.rank-row .track{height:18px;background:var(--paper2)}.rank-row .fill{height:100%;background:var(--green);width:0;transition:width .7s ease}.rank-row .score{font-family:var(--mono);text-align:right;font-weight:700}
+.cover{background:var(--paper);padding:0}
+.cover:before{display:none}
+.cover .cover-grid{position:absolute;inset:0;display:grid;grid-template-columns:1.15fr .85fr}
+.cover .cover-left{padding:92px 0 80px 88px;position:relative;z-index:2}
+.cover .cover-right{position:relative;background:var(--teal);overflow:hidden}
+.cover .cover-right:before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.08) 1px,transparent 1px);background-size:44px 44px}
+.cover h1{font-size:78px;max-width:850px}
+.cover .subtitle{font-size:24px;line-height:1.7;color:var(--muted);margin-top:26px;max-width:760px}
+.cover .meta{position:absolute;left:88px;bottom:64px;font-size:14px;letter-spacing:1px;color:var(--faint)}
+.cover .body-mark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:460px;height:620px;border:2px solid rgba(255,255,255,.55);border-radius:220px 220px 70px 70px}
+.cover .body-mark:before,.cover .body-mark:after{content:"";position:absolute;left:50%;transform:translateX(-50%);border:2px solid rgba(255,255,255,.4);border-radius:50%}
+.cover .body-mark:before{width:170px;height:170px;top:66px}.cover .body-mark:after{width:250px;height:250px;top:290px}
+.cover .pulse{position:absolute;left:50%;top:50%;width:20px;height:20px;border-radius:50%;background:#F2C14E;transform:translate(-50%,-50%);box-shadow:0 0 0 0 rgba(242,193,78,.6);animation:pulse 2.4s infinite}
+.reveal{opacity:0;transform:translateY(14px);animation:rise .65s cubic-bezier(.22,.8,.25,1) forwards;animation-delay:var(--d,0s)}
+.slide.active .reveal{animation-play-state:running}
+@keyframes rise{to{opacity:1;transform:translateY(0)}}
+@keyframes barGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes pulse{70%{box-shadow:0 0 0 28px rgba(242,193,78,0)}100%{box-shadow:0 0 0 0 rgba(242,193,78,0)}}
+@keyframes capsuleMove{0%{transform:translate(0,0)}45%{transform:translate(250px,-90px)}100%{transform:translate(520px,0)}}
+.handoff-diagram.playing .capsule{animation:capsuleMove 2.3s cubic-bezier(.65,0,.35,1) forwards}
+#notesPanel{position:absolute;right:0;top:0;width:0;height:100%;background:#FBFAF6;border-left:1px solid var(--line);overflow:hidden;transition:width .38s cubic-bezier(.22,.8,.25,1);z-index:20}
+body.notes-open #stageWrap{width:66%}body.notes-open #notesPanel{width:34%}
+body.all-notes-open #stageWrap{width:52%}body.all-notes-open #notesPanel{width:48%}
+.notes-inner{width:100%;height:100%;padding:28px 30px;overflow-y:auto;opacity:0;transition:opacity .25s .15s}
+body.notes-open .notes-inner,body.all-notes-open .notes-inner{opacity:1}
+body.notes-open #allNotes,body.all-notes-open #currentNote{display:none}
+body:not(.all-notes-open) #allNotes{display:none}
+.notes-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:20px}
+.notes-head strong{font-family:var(--serif);font-size:22px}.notes-head span{font-family:var(--mono);font-size:12px;color:var(--faint)}
+#currentNote h3{font-size:26px;margin-bottom:16px}#currentNote p,#allNotes p{font-size:17px;line-height:1.85;color:#394C54;margin:0 0 14px}
+#allNotes .note-section{padding:16px 0 20px;border-bottom:1px solid var(--line);scroll-margin-top:20px}
+#allNotes .note-section.current{background:var(--teal2);margin-left:-14px;margin-right:-14px;padding-left:14px;padding-right:14px}
+#allNotes h3{font-size:21px;margin-bottom:10px}#allNotes .note-no{font-family:var(--mono);font-size:12px;color:var(--orange);letter-spacing:1px;margin-bottom:6px}
+#tocOverlay{position:absolute;inset:0;background:rgba(247,246,242,.97);z-index:40;display:none;padding:54px 72px;overflow-y:auto}
+#tocOverlay.open{display:block}
+.toc-head{display:flex;justify-content:space-between;align-items:end;margin-bottom:30px}.toc-head h2{font-size:44px}.toc-head p{color:var(--muted)}
+.toc-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.toc-item{text-align:left;border:1px solid var(--line);background:white;padding:16px;min-height:104px;color:var(--ink);position:relative}
+.toc-item:hover{border-color:var(--teal);background:var(--teal2)}.toc-item.current{outline:3px solid var(--orange);outline-offset:-3px}
+.toc-item .n{font-family:var(--mono);font-size:12px;color:var(--orange);margin-bottom:8px}.toc-item .t{font-family:var(--serif);font-size:19px;line-height:1.35}.toc-item .s{position:absolute;right:12px;top:12px;font-size:10px;color:var(--faint);letter-spacing:1px}
+#shortcutBar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:6px;align-items:center;background:rgba(27,43,51,.92);color:white;padding:8px 10px;border-radius:6px;z-index:60;box-shadow:0 8px 30px rgba(27,43,51,.18);white-space:nowrap}
+#shortcutBar button{background:transparent;border:0;color:white;padding:6px 9px;border-radius:3px;font-size:12px}
+#shortcutBar button:hover,#shortcutBar button.on{background:var(--orange)}#shortcutBar kbd{font-family:var(--mono);font-size:11px;border:1px solid rgba(255,255,255,.35);padding:2px 5px;border-radius:3px;margin-right:5px;color:#F2C14E}
+#shortcutBar .sep{width:1px;height:18px;background:rgba(255,255,255,.22);margin:0 3px}
+#progress{position:absolute;left:0;top:0;height:4px;background:var(--orange);width:0;z-index:70;transition:width .3s}
+#toast{position:absolute;left:50%;top:24px;transform:translateX(-50%) translateY(-20px);background:var(--ink);color:white;padding:10px 18px;border-radius:4px;font-size:14px;opacity:0;transition:.25s;z-index:80;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.small{font-size:14px;color:var(--faint);line-height:1.5}.center{text-align:center}.mt20{margin-top:20px}.mt30{margin-top:30px}.mb20{margin-bottom:20px}
+@media (max-width:900px){#shortcutBar button span{display:none}#shortcutBar button kbd{margin:0}.toc-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="progress"></div>
+  <div id="stageWrap">
+    <div id="stage">
+      <div id="slides">
+        <section class="slide cover" data-title="Agent 为什么需要本体？" data-section="开场">
+  <div class="cover-grid">
+    <div class="cover-left">
+      <div class="kicker reveal">AGENT EMBODIMENT · 40 MIN</div>
+      <h1 class="reveal" style="--d:.08s">Agent 为什么<br>需要本体？</h1>
+      <p class="subtitle reveal" style="--d:.18s">从“会聊天的大脑”，到“能在真实宿主机上长期靠谱干活的数字员工”。</p>
+      <div class="tags mt30 reveal" style="--d:.28s"><span class="tag">以终为始</span><span class="tag orange">脑体分离</span><span class="tag green">开源底座</span><span class="tag gold">实证复盘</span></div>
+    </div>
+    <div class="cover-right">
+      <svg viewBox="0 0 600 900" style="position:absolute;inset:0;width:100%;height:100%" aria-label="Agent 本体六器官抽象图">
+        <g fill="none" stroke="rgba(255,255,255,.45)" stroke-width="2">
+          <path d="M300 118 C220 118 190 178 190 246 C190 300 224 330 224 392 L224 610 C224 680 256 724 300 724 C344 724 376 680 376 610 L376 392 C376 330 410 300 410 246 C410 178 380 118 300 118Z"/>
+          <circle cx="300" cy="230" r="62"/><circle cx="300" cy="470" r="92"/>
+          <path d="M224 392 H376 M300 118 V724 M224 610 H376"/>
+        </g>
+        <g fill="#F2C14E">
+          <circle cx="300" cy="230" r="9"/><circle cx="250" cy="392" r="8"/><circle cx="350" cy="392" r="8"/>
+          <circle cx="262" cy="500" r="8"/><circle cx="338" cy="500" r="8"/><circle cx="300" cy="610" r="8"/>
+        </g>
+        <g fill="rgba(255,255,255,.86)" font-family="PingFang SC, sans-serif" font-size="18">
+          <text x="332" y="236">感官</text><text x="82" y="398">小脑</text><text x="418" y="398">海马体</text>
+          <text x="82" y="506">脊柱</text><text x="418" y="506">代谢</text><text x="332" y="616">社会</text>
+        </g>
+      </svg>
+      <div class="pulse"></div>
+    </div>
+  </div>
+  <div class="meta">基于 agent-body v1.1.0 代码、文档、701 项测试与隔离环境实跑 · 2026-12-01</div>
+  <template class="notes-template">
+    <p>大家好。今天这个问题不是“要不要再做一个 Memory 库”，而是：当大模型和客户端可以随时替换，Agent 凭什么还能在真实机器上持续、稳定、可追溯地干活？</p>
+    <p>我会先不介绍功能，而是把时间拉到终局：如果 Agent 最终要成为数字员工，它必须满足哪些不变量？然后从这些不变量反推，今天的栈里到底缺了哪一层。最后再用 agent-body 的代码、测试和一次诚实的 Benchmark，说明这套开源本体为什么这样设计，以及它现在还没有跨过哪些坎。</p>
+  <p>今天我不按功能目录讲，而是按一条问题链讲：终局是什么，今天缺什么，为什么这层必须叫本体，以及 agent-body 已经证明了什么、还没证明什么。中间会看代码、测试和一次并不完美的 Benchmark，最后留下三个可执行的演进方向。</p><p>你会看到这条问题链本身是反向的：先定义终局对系统的要求，再检查今天缺什么，最后才看项目怎么补。这样做的好处，是不会被某个新模型或新框架带偏，因为功能会过时，但长期约束不会。</p></template>
+</section>
+
+<section class="slide" data-title="先看终局：Agent 会变成数字员工" data-section="终局">
+  <div class="slide-head">
+    <div class="kicker">01 · 终局推演</div>
+    <h2>先看终局：Agent 会变成“数字员工”，不是“聊天工具”</h2>
+    <p class="lead">当任务跨天、模型热换、多体协作成为常态，竞争焦点会从“谁更会回答”转向“谁更能长期交付”。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-4 mb20">
+      <div class="card teal reveal"><span class="tag">时间</span><h3>任务跨昼夜</h3><p>一次任务持续数小时甚至数天，会话会结束，工作不能归零。</p></div>
+      <div class="card orange reveal" style="--d:.08s"><span class="tag orange">大脑</span><h3>模型可热换</h3><p>Claude、Codex、Cursor、本地模型只是可替换的推理皮层。</p></div>
+      <div class="card green reveal" style="--d:.16s"><span class="tag green">协作</span><h3>多体共享资源</h3><p>多个 Agent 同时改目录、抢端口、调用服务，必须避免踩踏。</p></div>
+      <div class="card gold reveal" style="--d:.24s"><span class="tag gold">信任</span><h3>权限与审计内生</h3><p>真实 Shell 权限不能靠 Prompt 自律，必须可裁决、可留痕。</p></div>
+    </div>
+    <div class="callout teal reveal" style="--d:.34s"><strong>终局判断：</strong>模型会逐渐成为可热插拔的“瞬态大脑”；决定 Agent 上限的，是驻留在宿主环境里的“具身躯干”。</div>
+    <div class="grid-3 mt30">
+      <div class="metric"><div class="num">1</div><div class="label">个稳定身份：不随客户端重启而改变</div></div>
+      <div class="metric orange"><div class="num">N</div><div class="label">个瞬态大脑：可接入、可替换、可接力</div></div>
+      <div class="metric green"><div class="num">24/7</div><div class="label">个常驻本体：感知、反射、记忆、代谢</div></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">推演依据：README 规约 #1~#3；docs/idea_doc/04-agent-body-philosophy.md；paper/README.md（战略判断，非既成事实）</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>先看终局。今天很多 Agent 还是“打开一个聊天窗口，问一句，答一句”的工具。但生产环境正在把它推向数字员工：任务会跨昼夜，模型会热换，多个 Agent 会共享同一台机器，真实权限又必须可审计。</p>
+    <p>这四个变化背后是同一个结构性问题：会话是瞬态的，模型是瞬态的，但工作现场是持续的。如果系统只有大脑、没有身体，那么窗口一关，身份、状态、边界、经验都会清零。所以终局不是“再训练一个更聪明的大脑”，而是给瞬态大脑配一个常驻本体。</p>
+  <p>为什么模型会变成可替换商品？因为推理能力会扩散，客户端会越来越薄，今天绑定的某个模型或界面，很难形成长期壁垒。真正累积价值的是另一种东西：任务现场、权限边界、历史证据和协作规则。它们不会因为换一个模型就消失，反而会随着使用时间越来越厚。这也是为什么“身体”比“大脑”更可能成为 Agent 时代的持久层。</p><p>所以评估一个 Agent 项目时，我会多看一句：它离开当前模型和客户端后，还剩下什么？如果剩下的是更强的事实、更稳的边界和更完整的证据，那么它就在积累身体；如果只剩下更长的 Prompt，那么窗口一关，价值也就跟着消失。</p></template>
+</section>
+
+<section class="slide green" data-title="第一性原理：脑体分离" data-section="终局">
+  <div class="slide-head">
+    <div class="kicker">02 · 第一性原理</div>
+    <h2>脑体分离：思考主权属于大脑，现场主权属于本体</h2>
+    <p class="lead">本体不是更聪明的 Prompt，也不是另一个 Agent；它是 Agent 驻留物理宿主时的“身体”。</p>
+  </div>
+  <div class="slide-body">
+    <div class="flow mb30">
+      <div class="node reveal"><div class="eyebrow">Ephemeral Cortex</div><h3>瞬态大脑</h3><p>LLM / Claude Code / Cursor / Codex / Cron Worker<br>负责规划、推理、代码生成与业务决策。</p></div>
+      <div class="node reveal" style="--d:.1s;border:3px solid var(--teal)"><div class="eyebrow">Persistent Substrate</div><h3>Agent 本体</h3><p>常驻宿主机 · 稳定 body_id<br>负责事实、规约、反射、记忆、稳态与协同。</p></div>
+      <div class="node reveal" style="--d:.2s"><div class="eyebrow">Physical Reality</div><h3>真实宿主</h3><p>文件、进程、端口、Systemd、Cron、数据库、代码仓库与外部服务。</p></div>
+    </div>
+    <div class="grid-3">
+      <div class="card teal"><h3>大脑可以换</h3><p>接口统一为 MCP / Hook / CLI / Web，模型与客户端不进入本体内核。</p></div>
+      <div class="card orange"><h3>身体必须稳</h3><p>身份、事实、权限、审计、接力胶囊由本体持久保管。</p></div>
+      <div class="card green"><h3>边界必须清</h3><p>本体不内置 ReAct 主循环，不替代编排、沙箱、Vault 或通用数据库。</p></div>
+    </div>
+    <div class="callout mt30"><strong>一句话：</strong>大脑负责“想做什么”，本体负责“这是什么地方、能不能做、做完留下什么”。</div>
+  </div>
+  <div class="slide-footer"><span class="source">README 规约 #1~#3；src/body/manifest.rs:56-163；docs/src_doc/product-boundaries-and-governance.md</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>这里最关键的是“脑体分离”。大脑是瞬态的：模型会升级，客户端会换，会话会结束。本体是常驻的：它知道自己在哪台机器上，机器上有什么，哪些动作能做，做完之后留下什么。</p>
+    <p>这条边界不是哲学比喻，而是工程约束。agent-body 明确不内置主战 ReAct 规划循环，不替代 LangGraph、CrewAI，也不替代 Docker 或 Vault。它只做一件事：让任意大脑接入时，都获得同一套宿主现场事实、权限边界和连续状态。</p>
+  <p>这条分离线还回答了一个常见误区：本体不等于记忆库。记忆只回答过去发生了什么，本体还要回答现在在哪里、能做什么、和谁共享资源、做完怎么留痕。它也不是把所有工具再包一层，而是把工具、事实、权限和审计绑定到同一个稳定身份上。这样大脑切换时，接替者不需要重新理解整个系统。</p><p>可以用一个简单测试验证这条线：换一个客户端，同一个任务能不能继续？重启机器后，权限和审计还在不在？两个 Agent 同时改一个目录，有没有统一裁决？这三个问题分别对应身份、状态和协同，都是单次推理回答不了的。</p></template>
+</section>
+
+<section class="slide orange" data-title="以终为始：五个不变量反推本体" data-section="终局">
+  <div class="slide-head">
+    <div class="kicker">03 · 反向推演</div>
+    <h2>从终局反推：一个可靠 Agent 必须满足五个不变量</h2>
+    <p class="lead">如果终局是长期自主交付，那么“智能”之外，还必须补齐五种确定性能力。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-5">
+      <div class="card teal reveal"><div class="metric" style="border:0;padding:0;background:transparent"><div class="num">01</div></div><h3>知道现实</h3><p>不猜机器上有什么。<br><span class="tag">感官</span></p></div>
+      <div class="card orange reveal" style="--d:.06s"><div class="metric orange" style="border:0;padding:0;background:transparent"><div class="num">02</div></div><h3>保护身体</h3><p>不靠 Prompt 自律。<br><span class="tag orange">小脑 + 脊柱</span></p></div>
+      <div class="card green reveal" style="--d:.12s"><div class="metric green" style="border:0;padding:0;background:transparent"><div class="num">03</div></div><h3>延续状态</h3><p>换脑不失忆。<br><span class="tag green">海马体</span></p></div>
+      <div class="card gold reveal" style="--d:.18s"><div class="metric gold" style="border:0;padding:0;background:transparent"><div class="num">04</div></div><h3>协同多体</h3><p>不互相踩踏。<br><span class="tag gold">社会</span></p></div>
+      <div class="card teal reveal" style="--d:.24s"><div class="metric" style="border:0;padding:0;background:transparent"><div class="num">05</div></div><h3>证明价值</h3><p>不靠宣传数字。<br><span class="tag">代谢 + 审计</span></p></div>
+    </div>
+    <div class="callout teal mt40"><strong>推演结果：</strong>五个不变量无法由单次 LLM 调用保证，必须由一层常驻、可查询、可裁决、可审计的底座来承载——这就是“本体”。</div>
+    <div class="grid-3 mt30">
+      <div><span class="tag orange">没有 01</span><p class="small">重复 clone、重复安装、重复扫盘</p></div>
+      <div><span class="tag orange">没有 02~04</span><p class="small">撞端口、毁配置、换脑失忆、多体死锁</p></div>
+      <div><span class="tag orange">没有 05</span><p class="small">省了 Token 还是帮倒忙，没人说得清</p></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">README 六大器官与规约 #18~#27；docs/design_doc/17-agent-embodiment-and-continuity-spec.md</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>从终局反推，一个能长期交付的 Agent 必须满足五个不变量。第一，知道现实；第二，保护身体；第三，延续状态；第四，协同多体；第五，证明价值。</p>
+    <p>这五件事有一个共同点：都不能靠一次 LLM 调用保证。模型再聪明，也会猜错端口，也会忘记昨晚的决策，更无法天然阻止另一个 Agent 同时改同一个目录。所以它们必须由一层常驻底座承载。接下来我们看，今天流行的 Agent 栈里，这层底座到底缺在哪。</p>
+  <p>这五个不变量也可以当成验收清单。知道现实，要看事实覆盖率、索引新鲜度和召回回归；保护身体，要看危险动作拦截率和误伤率；延续状态，要看接力胶囊预算、恢复成功率和重复消费率；协同多体，要看锁冲突、死锁检测和跨机授权；证明价值，则必须同时看 Token、质量、延迟和回退。少任何一个，Agent 都只能叫演示，不能叫生产系统。</p><p>这也是为什么本体必须常驻。它不一定复杂，但必须在场：在 Agent 需要的时候提供事实，在危险动作前做出裁决，在会话结束后保存状态。就像身体不需要每秒钟重新证明自己存在，但它必须持续呼吸、感知和保护。</p></template>
+</section>
+<section class="slide" data-title="GAP 总览：栈里缺了一层“宿主本体”" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">04 · GAP 总览</div>
+    <h2>今天的 Agent 栈很丰富，但唯独缺了“宿主本体”这一层</h2>
+    <p class="lead">编排解决“怎么走”，记忆解决“过去发生了什么”，沙箱解决“在哪里跑”；它们都没有回答“这台真实机器现在是什么状态”。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="stack">
+        <div class="layer"><strong>瞬态大脑</strong><span>LLM / Agent Client / Prompt</span></div>
+        <div class="layer"><strong>任务编排</strong><span>LangGraph · AutoGen · CrewAI</span></div>
+        <div class="layer"><strong>记忆与检索</strong><span>Mem0 · Letta · RAG · 向量库</span></div>
+        <div class="layer"><strong>执行与隔离</strong><span>E2B · Docker · gVisor · 容器</span></div>
+        <div class="layer gap"><strong>宿主本体 GAP</strong><span>事实感官 · 权限反射 · 跨脑连续性 · 稳态代谢 · 多体协同</span></div>
+        <div class="layer body"><strong>物理宿主机</strong><span>文件 · 进程 · 端口 · Systemd · Cron · DB · 代码仓库</span></div>
+      </div>
+      <div>
+        <div class="card orange mb20"><h3>不是“缺一个工具”</h3><p>端口检查、文件搜索、记忆、锁、审计都能分别找到工具。真正缺的是把它们绑定到同一身体身份、同一事实水位、同一权限包络和同一审计账本。</p></div>
+        <div class="card teal mb20"><h3>也不是“再造一个 Runtime”</h3><p>本体不接管任务 DAG，不决定下一步调哪个工具；它只向大脑提供高信噪比现场状态与确定性护栏。</p></div>
+        <div class="callout green"><strong>分层判断：</strong>编排是神经系统，沙箱是防护服，记忆是档案室；本体是让它们能在真实环境里长期协作的“身体”。</div>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">外部定位：LangGraph / AutoGen / CrewAI / Mem0 / Letta / MCP / E2B / gVisor 官方文档；本项目边界：product-boundaries-and-governance.md</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>把今天的栈摊开看：大脑之上有编排，编排旁边有记忆和检索，执行下面有沙箱和容器。每一层都有成熟项目，但它们之间有一层明显空位。</p>
+    <p>编排知道任务图，却不知道 8080 端口被谁占用；记忆知道对话历史，却不知道某个文件已经被删除；沙箱能隔离进程，却不提供跨会话的宿主事实和身份。工具不是没有，而是没有被装进同一个身体。agent-body 要补的正是这层，不是再做一个 Agent Runtime。</p>
+  <p>为什么点工具不够？因为点工具之间没有共同语义。端口检查器不知道这个端口属于哪个项目，记忆库不知道某条记忆指向的文件已经删除，锁服务也不知道调用者是否真的有权限。集成成本最后还是会回到 Prompt 和开发者身上。本体把这条集成链下沉到常驻进程里，大脑只消费高信噪比结果，这才是底座的价值。</p><p>从架构上看，这层缺失会导致“集成税”反复出现：每接一个记忆系统，就要补一次权限；每换一个编排框架，就要重写一遍环境探测；每加一个工具，就要担心上下文膨胀。本体把这些横切关注点下沉，上层框架才能保持轻量。</p></template>
+</section>
+
+<section class="slide orange" data-title="GAP 一：对真实宿主“全盲”" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">05 · GAP 01</div>
+    <h2>现实脱节：Agent 不是不会干，是根本不知道现场有什么</h2>
+    <p class="lead">最典型的浪费不是推理，而是重复 clone、重复安装、重复扫盘，以及一次又一次“先问问机器”。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card orange">
+        <span class="tag orange">裸奔 Agent</span>
+        <div class="flow mt20" style="flex-direction:column;gap:10px">
+          <div class="node"><h3>接到任务</h3><p>“调研 PostgreSQL / 处理这个 PDF”</p></div>
+          <div class="node"><h3>从零探盘</h3><p>find / which / ps / ss / git clone / pip install</p></div>
+          <div class="node"><h3>重复失败</h3><p>端口占用、工具缺失、依赖装重、上下文膨胀</p></div>
+        </div>
+      </div>
+      <div class="card green">
+        <span class="tag green">有本体 Agent</span>
+        <div class="flow mt20" style="flex-direction:column;gap:10px">
+          <div class="node"><h3>一次开工简报</h3><p>body_brief：本体身份、工具、端口、仓库、租约</p></div>
+          <div class="node"><h3>高置信直行</h3><p>已安装 CLI 直接用；临时目录直写；PG 客户端直连</p></div>
+          <div class="node"><h3>碰壁才诊断</h3><p>Post-Hook 反查真实端口 / 替代工具 / 服务状态</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="grid-4 mt30">
+      <div class="metric"><div class="num">PATH</div><div class="label">工具能力语义：pdftotext / ffmpeg / jq / codegraph</div></div>
+      <div class="metric orange"><div class="num">/proc</div><div class="label">进程、端口、PID、Cwd、启动命令</div></div>
+      <div class="metric green"><div class="num">SYS</div><div class="label">Systemd / Cron / 配置文件依赖</div></div>
+      <div class="metric gold"><div class="num">INDEX</div><div class="label">仓库、资料、CodeGraph、Know-How 网络</div></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/fact/capability.rs；src/fact/process_net.rs；src/fact/automation.rs；src/brief/assembler.rs；隔离 CLI 实跑 body brief</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>第一个 GAP 是现实脱节。项目起源里有一个非常真实的场景：本机明明已经有 PostgreSQL 源码、文档和编译环境，Agent 却每次重新 clone、重新编译。不是它懒，而是它没有本体感觉。</p>
+    <p>agent-body 把这类事实收敛成四类：PATH 工具能力、proc 进程端口、Systemd/Cron 自动化拓扑、仓库与知识索引。开工时一次 brief 给出高置信租约，能直行的动作不再多走一轮 LLM 对话税；只有真碰壁了，才触发毫秒级诊断。这就是“先知道现场，再动手”。</p>
+  <p>代码里最能体现这一点的是 BriefAssembler 的 Index-First 路径：优先读持久化事实节点和资产索引，空库才回退物理探针；OptimisticLeaseEngine 再根据近期碰壁记录决定哪些目标还能直通。它不是为了少执行一次命令，而是为了少支付一整轮 LLM 对话税。大家可以把 brief 理解成身体的“睁眼动作”，不是一次普通搜索。</p><p>实际使用时，这种差异会累积成复利。一次少 clone 省的是几分钟，一百次少重复探查省的就是数小时；一次避免撞端口省的是一次排障，长期看保护的是生产信任。本体价值不是某个单点功能，而是让这些低效和风险不再反复发生。</p></template>
+</section>
+
+<section class="slide orange" data-title="GAP 二：有权限，却没有“痛觉反射”" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">06 · GAP 02</div>
+    <h2>动作失险：真实 Shell 权限，不能靠 Prompt 自律</h2>
+    <p class="lead">同一条“执行命令”，可能是低风险客户端连接，也可能是一键毁掉生产环境；本体必须按代价分流。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div>
+        <div class="card teal mb20"><h3>AOPCC：乐观直通 + 悲观门禁 + 条件校验</h3><p>只读 / 客户端连接 / 临时验证走高置信直通；端口 bind、服务启停、破坏性命令走前置悲观门禁；常规写操作走轻量 CAS。</p></div>
+        <div class="card orange mb20"><h3>L0~L3：把自治边界写成契约</h3><p>L0 只读感知；L1 可逆稳态自愈；L2 受控写操作默认 dry-run；L3 绝对禁区直接拒绝。</p></div>
+        <div class="callout"><strong>关键：</strong>权限不是“模型答应不碰”，而是本体在执行前做出的可查询裁决。</div>
+      </div>
+      <div class="card">
+        <span class="tag orange">互动演示 · 教学示意</span>
+        <h3 class="mt20">选择动作，播放本体判定</h3>
+        <div class="demo-controls mt20">
+          <button class="selected" data-aopcc="psql">psql 客户端直连</button>
+          <button data-aopcc="bind">uvicorn 绑定端口</button>
+          <button data-aopcc="forbidden">改写 /etc/shadow</button>
+          <button class="play" id="aopccPlay">播放判定</button>
+        </div>
+        <div id="aopccResult" class="demo-result"><div class="mode">READY</div><p>选择一个动作，看看本体会把它送到哪条执行路径。</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/hooks/diagnoser.rs:69-179；src/body/envelope.rs:90-237；src/brief/optimistic.rs；AOPCC 设计见 docs/design_doc/15</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>第二个 GAP 是动作失险。Agent 一旦有真实 Shell 权限，风险就不再只是“说错话”，而是撞端口、改错配置、删错文件。</p>
+    <p>agent-body 的思路不是所有命令都先查一遍——那会把低风险动作也拖进整轮对话税。它用 AOPCC 按代价分流：客户端直连先走，服务端 bind 必须先查；普通写操作做轻量条件校验；命中 L3 红线直接拒绝。大家可以点一下右边三个动作，直观看到同一句“执行”背后的不同裁决。</p>
+  <p>AOPCC 背后其实是一个期望代价判断：事前核验要付出延迟和上下文成本，盲目执行要付出失败恢复成本；不同动作的两个成本量级完全不同。L0 到 L3 则进一步规定自治边界，未知动作默认按 L2 处理，避免“没登记就等于允许”。这套策略当然不是万能沙箱，但它在真实宿主治理里提供了可执行、可查询、可审计的第一道护栏。</p><p>当然，前置门禁也不能无限扩张。如果所有 read、ls、curl 都先问一次本体，Agent 会被对话税拖垮。所以真正难的不是“加安全检查”，而是设计检查的时机和粒度。AOPCC 的价值就在这里：它让安全与效率不再二选一。</p></template>
+</section>
+
+<section class="slide green" data-title="GAP 三：换一个大脑，就像重新投胎" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">07 · GAP 03</div>
+    <h2>连续性断层：会话可以结束，工作不能归零</h2>
+    <p class="lead">白天用 Claude Code，晚上换 Codex 接手；如果目标、文件、事实、阻塞和下一步不在身体里，大脑只能重新摸索。</p>
+  </div>
+  <div class="slide-body">
+    <div class="card mt20">
+      <div class="grid-3 mb20">
+        <div><span class="tag orange">大脑 A</span><h3>执行到一半</h3><p>目标 / 活跃文件 / 已验证事实 / 未解阻塞</p></div>
+        <div><span class="tag">本体胶囊</span><h3>≤300 tok</h3><p>脱敏 + 抗投毒 + SHA-256 证据指纹 + 幂等生命周期</p></div>
+        <div><span class="tag green">大脑 B</span><h3>无损接力</h3><p>恢复上下文；旧胶囊标记 resumed，不重复消费</p></div>
+      </div>
+      <svg id="handoffDiagram" class="handoff-diagram" viewBox="0 0 1200 250" style="width:100%;height:250px" aria-label="跨大脑接力动画示意图">
+        <defs><marker id="arrowGreen" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#2F7A66"/></marker></defs>
+        <g fill="none" stroke="#2F7A66" stroke-width="3" marker-end="url(#arrowGreen)">
+          <path d="M210 125 H430"/><path d="M770 125 H990"/>
+        </g>
+        <g>
+          <rect x="40" y="55" width="170" height="140" fill="#F7E9DE" stroke="#BE653B" stroke-width="2"/>
+          <rect x="430" y="35" width="340" height="180" fill="#E5EFF0" stroke="#245A6B" stroke-width="3"/>
+          <rect x="990" y="55" width="170" height="140" fill="#E6F2EC" stroke="#2F7A66" stroke-width="2"/>
+        </g>
+        <g font-family="PingFang SC, sans-serif" text-anchor="middle" fill="#1B2B33">
+          <text x="125" y="120" font-size="24" font-weight="700">Codex</text><text x="125" y="154" font-size="15">瞬态大脑 A</text>
+          <text x="600" y="92" font-size="24" font-weight="700">ContinuityCapsule</text><text x="600" y="128" font-size="16">目标 · 文件 · 事实 · 阻塞 · 下一步</text><text x="600" y="162" font-size="14" fill="#586970">≤300 tok · redacted · evidence_sha256</text>
+          <text x="1075" y="120" font-size="24" font-weight="700">Claude Code</text><text x="1075" y="154" font-size="15">瞬态大脑 B</text>
+        </g>
+        <g class="capsule" transform="translate(210,125)"><circle r="16" fill="#F2C14E" stroke="#AE8A3E" stroke-width="3"/><text x="0" y="5" text-anchor="middle" font-size="11" font-weight="700" fill="#1B2B33">CP</text></g>
+      </svg>
+      <div class="grid-3 mt20">
+        <div class="small">保存前：SecretRedactor + PromptInjectionScanner</div>
+        <div class="small center">恢复时：标记 resumed，记录 resumed_by_brain</div>
+        <div class="small" style="text-align:right">异构基座：自动回退文本胶囊</div>
+      </div>
+      <div class="demo-controls mt20"><button class="play" id="handoffPlay">播放换脑接力</button><span id="handoffStatus" class="small">点击播放：观察胶囊从大脑 A 经本体转移给大脑 B。</span></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/body/continuity.rs:142-479；tests/body_awr_integration.rs；隔离 CLI 实跑 body handoff → body resume → 第二次 resume=null</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>第三个 GAP 是连续性。会话可以结束，但工作不能归零。很多团队都有这种体验：白天用一个模型改到一半，晚上换另一个客户端，结果它第一件事又是重新找文件、重新看日志。</p>
+    <p>agent-body 的做法不是把完整对话历史永久塞进上下文，而是由本体保管一个不超过 300 token 的接力胶囊：目标、活跃文件、已验证事实、未解阻塞、下一步。保存前强制脱敏和抗投毒，带证据指纹；新大脑恢复后旧胶囊标记 resumed，不能重复消费。右边这个动画就是用真实 CLI 流程抽象出来的。</p>
+  <p>这次隔离实跑也验证了生命周期：保存后胶囊处于 active，Claude Code 恢复后变成 resumed，并记录恢复大脑和时间；紧接着再用 Cursor 恢复，返回 null，说明不会重复消费。胶囊还绑定了 evidence_sha256，文本经过脱敏和抗投毒清洗。它不是“永久记忆”，而是一个有预算、有身份、有消费状态的工作交接协议。</p><p>接力胶囊还体现了一个重要原则：跨会话传递的应该是“可执行的最小充分上下文”，而不是原始聊天记录。原始记录冗长、嘈杂、可能带毒；胶囊只保留目标、事实、阻塞和下一步，既降低 Token，也降低投毒面，让接替者能快速进入工作状态。</p></template>
+</section>
+<section class="slide gold" data-title="GAP 四：记忆会撒谎，身体需要免疫系统" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">08 · GAP 04</div>
+    <h2>记忆漂移：存下来的东西，不一定还是真的</h2>
+    <p class="lead">文件改了就旧向量僵尸、删了就幽灵召回、摘要越积越重复；没有现实对账，记忆会从资产变成负债。</p>
+  </div>
+  <div class="slide-body">
+    <div class="flow mb30">
+      <div class="node reveal"><div class="eyebrow">Write-through</div><h3>改写即失效</h3><p>内容哈希变化：清旧向量、标记 stale、刷新依赖边。</p></div>
+      <div class="node reveal" style="--d:.08s"><div class="eyebrow">Delete Cascade</div><h3>删除即清链</h3><p>FTS 只召回 active；级联清理节点、边与 auto_sync 记忆。</p></div>
+      <div class="node reveal" style="--d:.16s"><div class="eyebrow">Reconcile</div><h3>周期现实对账</h3><p>磁盘、/proc、CodeGraph 与数据库快照逐项核销。</p></div>
+      <div class="node reveal" style="--d:.24s"><div class="eyebrow">Falsify</div><h3>Shadow A/B 证伪</h3><p>H1 漏召回 / H2 幽灵 / H3 延迟 / H4 Token / H5 租约误导。</p></div>
+    </div>
+    <div class="grid-3">
+      <div class="card gold"><h3>九类过旧漏斗</h3><p>旧向量、幽灵 FTS、重复摘要、幽灵端口、停机漏同步、CodeGraph 滞后、失效路径记忆、Schema 漂移、索引漏召回。</p></div>
+      <div class="card teal"><h3>五点探针</h3><p>P1 开工 / P2 事前 / P3 检索 / P4 事后漂移 / P5 周期回归，全部对照物理真值与 SLA。</p></div>
+      <div class="card green"><h3>五维生命体征</h3><p>感官清晰度、反射灵敏度、海马体纯净度、代谢健康度、免疫可溯度。</p></div>
+    </div>
+    <div class="callout gold mt30"><strong>本体视角：</strong>记忆不是“存得越多越好”，而是“随时能证明它与现实一致”。</div>
+  </div>
+  <div class="slide-footer"><span class="source">docs/design_doc/13-freshness-and-self-evolution-spec.md；src/body/runtime_ab.rs；src/body/vitals.rs；src/feedback/probes.rs</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>第四个 GAP 是记忆漂移。很多记忆系统只负责“写进去、搜出来”，但真实宿主一直在变。文件改了，旧向量还在；文件删了，FTS 还在召回；同一份摘要反复写入，最后把简报霸屏。</p>
+    <p>agent-body 把新鲜度当成免疫系统：改写就写穿失效，删除就级联清链，后台周期对账，再用 Shadow A/B 主动证伪自己。它甚至定义了九类过旧漏斗和五个探针。这里想强调的不是“永不犯错”，而是“错了能被发现、被对账、被修复”。</p>
+  <p>这套机制也有边界。Watcher 可能漏事件，周期对账有窗口，采样查询有上限，所以本体不能宣称绝对实时。它的设计目标是让漂移可检测、可解释、可修复，而不是假装世界静止。Shadow A/B 尤其重要：它主动拿实时 rg/grep 结果对照索引，发现漏召回和幽灵命中就自愈，相当于给身体装了一套免疫监测。</p><p>从数据治理角度，这相当于给记忆加上“现实引用”。一条记忆如果指向不存在的文件、已经下线的端口或过期结论，就应该被降权、归档或删除。没有这条约束，记忆越丰富，Agent 越容易被旧信息带偏。新鲜度因此不是附属功能，而是记忆可信的前提。</p></template>
+</section>
+
+<section class="slide gold" data-title="GAP 五：多个 Agent 会互相踩踏" data-section="GAP">
+  <div class="slide-head">
+    <div class="kicker">09 · GAP 05</div>
+    <h2>多体失序：共享一台机器，就必须共享一套规则</h2>
+    <p class="lead">端口、目录、服务、文件都是有限资源；没有协作锁、等待队列和死锁检测，多 Agent 不是加速，而是制造拥塞。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card">
+        <span class="tag gold">Wait-For Graph</span>
+        <svg viewBox="0 0 620 360" style="width:100%;height:330px" aria-label="多 Agent 死锁环路示意图">
+          <defs><marker id="arrGold" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#AE8A3E"/></marker></defs>
+          <g fill="none" stroke="#AE8A3E" stroke-width="3" marker-end="url(#arrGold)">
+            <path d="M180 90 C300 90 300 90 430 90"/><path d="M430 90 C520 130 520 230 430 270"/>
+            <path d="M430 270 C300 270 300 270 180 270"/><path d="M180 270 C100 230 100 130 180 90"/>
+          </g>
+          <g fill="#F5EEDC" stroke="#AE8A3E" stroke-width="2"><rect x="55" y="50" width="150" height="80"/><rect x="405" y="50" width="150" height="80"/><rect x="405" y="230" width="150" height="80"/><rect x="55" y="230" width="150" height="80"/></g>
+          <g font-family="PingFang SC, sans-serif" text-anchor="middle" fill="#1B2B33" font-size="19" font-weight="700">
+            <text x="130" y="98">Agent A</text><text x="480" y="98">Agent B</text><text x="480" y="278">Agent C</text><text x="130" y="278">Agent D</text>
+          </g>
+          <g font-family="PingFang SC, sans-serif" text-anchor="middle" fill="#586970" font-size="14">
+            <text x="305" y="76">等待端口 8081</text><text x="555" y="185">等待目录 /work</text><text x="305" y="300">等待服务 pg</text><text x="55" y="185">等待文件</text>
+          </g>
+          <text x="310" y="185" text-anchor="middle" font-family="Songti SC, serif" font-size="28" font-weight="700" fill="#A84D3F">死锁环路</text>
+        </svg>
+      </div>
+      <div>
+        <div class="card teal mb20"><h3>本地协作锁</h3><p>端口 / 目录 / 服务 / 文件 / 自定义资源；TTL、重入、持有者校验、等待队列、WFG 环路检测。</p></div>
+        <div class="card gold mb20"><h3>跨机 Mesh</h3><p>资源属主节点做协调者；MeshEnvelope v1.0 使用 HMAC、时间窗、Nonce 防重放与最小 Scope。</p></div>
+        <div class="callout green"><strong>边界：</strong>Mesh 是轻量 HTTP 联邦，不冒充 Raft/Gossip；本体只做协同原语，不做任务编排。</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/coordination/mod.rs；src/coordination/deadlock.rs；src/mesh/mod.rs；tests/coordination_integration.rs；tests/mesh_integration.rs</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>第五个 GAP 是多体失序。一个 Agent 跑命令是工具，十个 Agent 同时跑命令就是并发系统。端口只有那么多，目录会被同时改，服务启停也会互相影响。</p>
+    <p>agent-body 提供资源协作锁、TTL、等待队列和 WFG 死锁检测；跨机则用资源属主节点做协调者，通过签名信封防止重放和越权。它明确不造 Raft，也不编排任务。本体只提供“别踩踏”的协同原语，任务怎么分配仍然归上层大脑。</p>
+  <p>这里的分工要讲清楚：本地 CoordinationEngine 处理端口、目录、服务、文件等资源，DeadlockDetector 构建 Wait-For Graph 并做 DFS 环路检测；跨机 Mesh 采用资源属主节点协调者，避免引入重共识。HMAC、时间窗、Nonce 和 Scope 解决的是跨机信任，不是任务编排。轻量不等于随意，它意味着用最小协议覆盖最明确的协同问题。</p><p>多体协同还要避免另一个极端：为了公平把所有资源都锁死。那样系统会安全但毫无吞吐。好的协作锁应该按资源类型、作用域和 TTL 分级，让读共享、写互斥，让临时验证和正式产物走不同路径。本体提供的不是一把大锁，而是一套可组合的并发原语。</p></template>
+</section>
+
+<section class="slide" data-title="横向对比：编排层解决“怎么走”" data-section="对比">
+  <div class="slide-head">
+    <div class="kicker">10 · 横向对比 / 上层</div>
+    <h2>编排层解决“怎么走”，但不负责“现场是什么样”</h2>
+    <p class="lead">LangGraph、AutoGen、CrewAI 都是优秀的大脑侧框架；它们与本体不是替代关系，而是上下层互补。</p>
+  </div>
+  <div class="slide-body">
+    <table class="compare-table">
+      <thead><tr><th>项目</th><th>核心问题</th><th>状态 / 控制流</th><th>宿主事实与权限反射</th><th>与 Agent Body 的关系</th></tr></thead>
+      <tbody>
+        <tr><td><strong>LangGraph</strong></td><td>长时运行、有状态 Agent 的低层编排</td><td>共享状态图、节点、边；持久执行、流式、human-in-the-loop</td><td class="no">不提供 /proc、端口、Systemd、协作锁</td><td class="yes">互补：LangGraph 管任务，Body 管现场</td></tr>
+        <tr><td><strong>AutoGen</strong></td><td>会话式单 / 多 Agent 应用编程</td><td>Agent 对话、团队协作、应用原型</td><td class="no">不绑定真实宿主身体</td><td class="yes">互补：AutoGen 管对话，Body 管身体</td></tr>
+        <tr><td><strong>CrewAI</strong></td><td>自主 Agent 团队与工作流</td><td>Flows 管事件与状态，Crews 管团队协作</td><td class="no">不提供宿主防撞、跨脑胶囊、双域审计</td><td class="yes">互补：CrewAI 管分工，Body 管边界</td></tr>
+        <tr><td><strong>Agent Body</strong></td><td>Agent 在真实宿主上的常驻具身底座</td><td>事实水位、权限包络、接力胶囊、稳态、协作锁</td><td class="yes">原生提供</td><td class="yes">本体层：不接管任务 DAG</td></tr>
+      </tbody>
+    </table>
+    <div class="callout teal mt30"><strong>读法：</strong>编排框架回答“下一步做什么”；Agent Body 回答“现在在哪、能不能做、做完谁记得”。</div>
+  </div>
+  <div class="slide-footer"><span class="source">官方文档：docs.langchain.com/oss/python/langgraph/overview；microsoft.github.io/autogen/stable；docs.crewai.com/en/introduction（2026-12-01 抓取）</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>先看编排层。LangGraph 的定位很清楚：长时运行、有状态 Agent 的低层编排框架，核心是共享状态图、持久执行和 human-in-the-loop。AutoGen 偏会话式单/多 Agent 编程；CrewAI 用 Flows 管工作流，用 Crews 管 Agent 团队。</p>
+    <p>它们都很强，但回答的是“任务怎么走”，不是“这台机器现在什么状态、这个动作能不能做”。所以 Agent Body 不替代它们，而是坐在它们下面。可以记一句话：编排是神经系统，本体是身体。</p>
+  <p>还有一个时代背景：AutoGen 官方文档现在会引导新用户使用 Microsoft Agent Framework，并把 AutoGen 定位为已有项目继续维护的会话式框架。这说明上层栈仍在快速演化。恰恰因为上层变化快，本体越需要保持稳定接口和清晰边界。LangGraph、AutoGen、CrewAI 可以继续竞争，但它们都不应该被迫重复解决宿主事实和权限治理。</p><p>这也解释了为什么本体不应该绑定某一家编排框架。今天大家可能用 LangGraph，明天换成 CrewAI 或自研 Agent；只要它们通过 MCP、Hook 或 CLI 接入，身体就不需要换。反过来，如果本体绑死某个上层 DSL，它就会和框架一起过期。</p></template>
+</section>
+
+<section class="slide" data-title="横向对比：记忆、环境与协议各有所长" data-section="对比">
+  <div class="slide-head">
+    <div class="kicker">11 · 横向对比 / 下层</div>
+    <h2>记忆、环境与协议各有所长，但没有一个能单独补齐身体</h2>
+    <p class="lead">Mem0 / Letta 管记忆，MCP 管连接，E2B / gVisor 管隔离；Agent Body 管的是它们在真实宿主上的协同与连续性。</p>
+  </div>
+  <div class="slide-body">
+    <table class="compare-table">
+      <thead><tr><th>项目</th><th>最强项</th><th>不解决什么</th><th>与 Agent Body 的关系</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Mem0</strong></td><td>可自托管的 Agent 记忆引擎，库 / 平台同源</td><td>不感知本机工具、端口、服务、锁与爆炸半径</td><td class="yes">通过 MemoryProvider SPI 外挂</td></tr>
+        <tr><td><strong>Letta</strong></td><td>有状态 Agent、记忆系统与持续学习</td><td>更偏 Agent Runtime，不是宿主事实与治理底座</td><td class="yes">作为记忆 / 状态生态互补</td></tr>
+        <tr><td><strong>MCP</strong></td><td>连接 AI 应用与数据、工具、工作流的开放协议</td><td>协议不定义身份连续性、权限包络与稳态</td><td class="yes">本体原生暴露 MCP，不另造协议</td></tr>
+        <tr><td><strong>E2B / gVisor</strong></td><td>隔离的代码执行沙箱 / 应用内核隔离</td><td>隔离不等于现场认知，也不提供跨脑接力</td><td class="yes">互补：Body 管认知，沙箱管强制隔离</td></tr>
+        <tr><td><strong>Agent Body</strong></td><td>宿主事实 + 反射 + 连续性 + 审计 + 多体协同</td><td>不替代主战推理、编排、沙箱、Vault、通用 DB</td><td class="yes">常驻本体层</td></tr>
+      </tbody>
+    </table>
+    <div class="grid-3 mt30">
+      <div class="callout teal"><strong>记忆维度</strong><br>Body 内置轻量引擎，也拥抱 Mem0 / Letta / PowerContext。</div>
+      <div class="callout green"><strong>协议维度</strong><br>MCP 是 USB-C 口；Body 是接在口上的身体，不是另一套口。</div>
+      <div class="callout gold"><strong>安全维度</strong><br>策略包络 + 脱敏审计 ≠ OS 沙箱；二者必须叠加。</div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">官方文档：docs.mem0.ai/open-source/overview；docs.letta.com/overview；modelcontextprotocol.io/docs/getting-started/intro；e2b.dev/docs；gvisor.dev/docs</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>再看记忆、环境和协议。Mem0 是记忆引擎，Letta 更接近有状态 Agent 平台；MCP 是连接 AI 应用与外部系统的开放协议；E2B 和 gVisor 提供强隔离执行环境。</p>
+    <p>这些项目都不是“做得不够”，而是职责不同。Mem0 不需要知道本机 8080 被谁占用，MCP 也不负责跨脑接力。Agent Body 的选择是拥抱它们：记忆走 SPI，工具走 MCP，安全隔离交给沙箱。本体只把一层层能力绑到同一个身体身份和现实水位上。</p>
+  <p>MCP 的类比很准确：它像 USB-C 口，让 AI 应用连接数据、工具和工作流。但接口标准不会自动产生身份连续性、新鲜度和审计。E2B、gVisor 则从另一侧解决强制隔离，这和本体的策略治理是叠加关系。一个安全的 Agent 系统需要两者同时存在：沙箱保证最坏情况不越界，本体保证正常情况下少犯错、能追溯。</p><p>对开发者而言，最实用的选择不是站队，而是分层：需要复杂任务图就选编排框架，需要长期记忆就接 Mem0 或 Letta，需要强隔离就进沙箱；然后把宿主事实、权限、连续性和审计交给本体。每一层都用自己最擅长的机制，组合起来才接近生产系统。</p></template>
+</section>
+<section class="slide teal" data-title="定位：Body 是本体，不是“万能 Agent 平台”" data-section="定位">
+  <div class="slide-head">
+    <div class="kicker">12 · 产品定位</div>
+    <h2>Agent Body 的定位：做本体，不做“万能 Agent 平台”</h2>
+    <p class="lead">边界不是保守，而是面向终局的分工：把确定性留给本体，把思考主权还给大脑。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card teal">
+        <span class="tag">IN SCOPE · 本体必须做</span>
+        <div class="grid-2 mt20">
+          <div><h3>现场事实</h3><p>工具、进程、端口、服务、仓库、知识网络。</p></div>
+          <div><h3>动作治理</h3><p>AOPCC、L0~L3、放置规约、协作锁。</p></div>
+          <div><h3>连续状态</h3><p>Body ID、接力胶囊、事务记忆、快权重血缘。</p></div>
+          <div><h3>自稳态</h3><p>写穿、对账、审计、AWR、Shadow A/B。</p></div>
+        </div>
+      </div>
+      <div class="card orange">
+        <span class="tag orange">OUT OF SCOPE · 明确不做</span>
+        <div class="grid-2 mt20">
+          <div><h3>主战推理</h3><p>不内置 ReAct 规划循环，不代理 LLM。</p></div>
+          <div><h3>任务编排</h3><p>不替代 LangGraph / AutoGen / CrewAI。</p></div>
+          <div><h3>强制沙箱</h3><p>不替代 Docker / gVisor / Firecracker。</p></div>
+          <div><h3>通用基础设施</h3><p>不替代 Vault、OLTP、Raft、Rsync、SIEM。</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="callout mt30"><strong>定位句式：</strong>Agent Body 是常驻物理宿主机的 Agent 具身底座，核心消费者是 AI Agent，而不是人类聊天用户或多 Agent 编排中控。</div>
+    <div class="grid-4 mt30">
+      <div class="metric"><div class="num">Apache 2.0</div><div class="label">开源协议</div></div>
+      <div class="metric orange"><div class="num">MCP</div><div class="label">原生标准接入</div></div>
+      <div class="metric green"><div class="num">Local-first</div><div class="label">单二进制、离线可用</div></div>
+      <div class="metric gold"><div class="num">Federated</div><div class="label">SPI / contrib / Mesh 协作</div></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">README 规约 #1~#3；docs/src_doc/product-boundaries-and-governance.md；LICENSE</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>定位决定寿命。很多 Agent 平台失败，不是因为技术不够，而是因为什么都想做：既做编排，又做记忆，还做沙箱和模型代理，最后变成一个抢所有人饭碗的四不像。</p>
+    <p>agent-body 的选择很克制：只做常驻宿主机的具身底座。它不决定任务下一步，不代理主战模型，不替代沙箱和 Vault。正是这条边界，让它能成为任意大脑下面的身体，而不是又一个上层框架。</p>
+  <p>这条定位也决定了开源方式。Apache 2.0、单二进制、本地优先、MCP 原生暴露，都是为了让不同团队能在自己的环境里嵌入，而不是被某个云或模型锁定。项目越强调生态，越要明确不做什么；边界清楚，别人才敢在你上面构建。agent-body 的“递弱代偿”本质上就是长期主义：不因为短期热闹吞掉思考主权。</p><p>这条边界也会体现在开源治理上。内核评审最重要的不是“这个功能酷不酷”，而是“它是不是所有场景都需要的机制”。如果是某个行业、某个客户或某个运行时的策略，就应该进 contrib 或外部控制面。只有守住这条线，生态才不会把内核拖垮。</p></template>
+</section>
+
+<section class="slide green" data-title="为什么开源本体是面向终局的设计" data-section="定位">
+  <div class="slide-head">
+    <div class="kicker">13 · 终局设计</div>
+    <h2>为什么它看起来像“底座”？因为终局要求它必须可替换、可扩展、可证明</h2>
+    <p class="lead">五个设计决策，分别对应终局的五种压力。</p>
+  </div>
+  <div class="slide-body">
+    <table class="compare-table">
+      <thead><tr><th>终局压力</th><th>设计决策</th><th>工程落点</th><th>得到的性质</th></tr></thead>
+      <tbody>
+        <tr><td>模型与客户端快速迭代</td><td><strong>脑体分离</strong></td><td>MCP / Hook / CLI / Web 统一接入</td><td class="yes">大脑可热换</td></tr>
+        <tr><td>端侧隐私与低时延</td><td><strong>Local-first 单二进制</strong></td><td>Rust + SQLite FTS5 + 可选 Ollama</td><td class="yes">离线可跑、低上下文税</td></tr>
+        <tr><td>能力持续生长但不膨胀</td><td><strong>微内核 + contrib</strong></td><td>3 crates / 6 Routine / 7 Hook / 12 扩展</td><td class="yes">机制与策略物理隔离</td></tr>
+        <tr><td>自治必须可信</td><td><strong>证据、审计、基准</strong></td><td>SHA-256、双域审计、W1~W22、DQ1~DQ12</td><td class="yes">价值可证伪</td></tr>
+        <tr><td>生态不能重造轮子</td><td><strong>协议与 SPI 联邦</strong></td><td>MemoryProvider、CodeGraphBridge、MeshEnvelope</td><td class="yes">互补而非吞并</td></tr>
+      </tbody>
+    </table>
+    <div class="grid-3 mt30">
+      <div class="callout teal"><strong>可替换</strong><br>不绑定某个模型、客户端或云。</div>
+      <div class="callout green"><strong>可扩展</strong><br>新场景进 contrib，不污染内核。</div>
+      <div class="callout gold"><strong>可证明</strong><br>收益、回退、安全都有账本。</div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">kernel/body-sdk/src/lib.rs；kernel/body-kernel/src/engine.rs；README 规约 #2/#11/#15/#18；Cargo.toml</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>为什么说这个开源本体是面向终局设计的？不是因为它功能多，而是因为它从五个终局压力出发做了取舍。</p>
+    <p>模型会换，所以脑体分离；要端侧低延迟，所以本地单二进制；能力会生长，所以微内核加 contrib；自治必须可信，所以证据、审计和基准；生态太丰富，所以用 MCP 和 SPI 联邦，而不是重造轮子。这五个决策共同得到一个性质：它可以被嵌入未来不同的 Agent 栈，而不是绑死在某一代栈上。</p>
+  <p>微内核借鉴 PostgreSQL 的 src/backend 加 contrib 不是巧合。PostgreSQL 的长寿来自机制与策略分离：内核只维护目录、类型、访问方法和 Hook，PostGIS、pgvector、Citus 各自生长。agent-body 把探针、合规、SIEM、图引擎放进 contrib，也是在防止本体内核被行业需求撑爆。面向终局不是一开始堆满功能，而是让功能以后还能可控地长出来。</p><p>从工程证据看，这种分离已经产生了实际产物：纯微内核最小版不需要 DuckDB 和 C++ 运行时，政务探针和 DBA 哨兵可以按场景组装。旗舰继续保留完整能力，但不再要求所有用户承担全部依赖。这正是面向终局的“可裁剪”，而不是一次性打包。</p></template>
+</section>
+
+<section class="slide" data-title="架构：六大生理器官，映射到真实工程模块" data-section="架构">
+  <div class="slide-head">
+    <div class="kicker">14 · 架构全景</div>
+    <h2>六大器官不是包装词，每一个都有工程落点</h2>
+    <p class="lead">27 个顶层模块、43 个 MCP 工具、96 个存储 SPI、28 张表，最终收敛为一套可自省的身体。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-3">
+      <div class="card teal reveal"><span class="tag">感官</span><h3>Fact Graph & Assets</h3><p>fact / scanner / env / links / ecosystem<br>工具、端口、服务、仓库、知识网络。</p></div>
+      <div class="card orange reveal" style="--d:.06s"><span class="tag orange">小脑</span><h3>AOPCC & Hooks</h3><p>brief / hooks / api<br>乐观租约、悲观门禁、碰壁处方。</p></div>
+      <div class="card green reveal" style="--d:.12s"><span class="tag green">海马体</span><h3>Memory & Continuity</h3><p>memory / body / session<br>混合检索、接力胶囊、事务记忆。</p></div>
+      <div class="card gold reveal" style="--d:.18s"><span class="tag gold">脊柱</span><h3>Placement & Envelope</h3><p>placement / config / body<br>放置规约、L0~L3、脱敏抗投毒。</p></div>
+      <div class="card teal reveal" style="--d:.24s"><span class="tag">代谢</span><h3>Audit & Homeostasis</h3><p>feedback / audit / watcher / daemon / body<br>写穿、对账、AWR、五维稳态。</p></div>
+      <div class="card orange reveal" style="--d:.3s"><span class="tag orange">社会</span><h3>Coordination & Mesh</h3><p>coordination / mesh<br>资源锁、WFG、跨机签名联邦。</p></div>
+    </div>
+    <div class="grid-4 mt30">
+      <div class="metric"><div class="num">27</div><div class="label">顶层模块</div></div>
+      <div class="metric orange"><div class="num">43</div><div class="label">MCP 工具</div></div>
+      <div class="metric green"><div class="num">96</div><div class="label">存储 SPI</div></div>
+      <div class="metric gold"><div class="num">28</div><div class="label">SQLite 表</div></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">make evolution-check 实时快照；src/lib.rs；EVOLUTION_GUIDE.md 模块坐标表</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>六大器官不是营销隐喻。感官对应 fact、scanner、env、links；小脑对应 brief、hooks 和 API；海马体对应 memory、body 和 session；脊柱对应 placement、config 和权限包络；代谢对应 feedback、audit、watcher、daemon；社会对应 coordination 和 mesh。</p>
+    <p>这些模块最终由 BodyManifest 收敛成一张可查询的身体身份证：六器官状态、活跃接力胶囊、非目标边界。新大脑接入时，不需要先读一遍源码，先看 manifest 就知道自己附着在什么样的身体上。</p>
+  <p>六器官的价值在于给大脑一个稳定认知接口。新接入的客户端不需要先读 27 个模块，只要看 manifest 就知道感官是否 cold、小脑是否 guarded、海马体有多少活跃胶囊、代谢和免疫是否健康。器官状态又由真实指标驱动，而不是静态文案。这样“身体自省”才不是比喻，而是一套可机器消费的运行时接口。</p><p>六个器官之间也不是并列堆叠，而是有闭环：感官提供事实，小脑做裁决，海马体保存经验，脊柱限制边界，代谢维护新鲜度，社会处理外部协作。任何一环缺失，其他环节都会退化。比如没有审计，自进化就不可信；没有事实，记忆就会漂移。</p></template>
+</section>
+
+<section class="slide teal" data-title="感官：事实图谱 + Omni-RRF" data-section="架构">
+  <div class="slide-head">
+    <div class="kicker">15 · 深潜 01 / 感官</div>
+    <h2>感官：不是“扫一遍文件”，而是把现实织成可检索的证据网络</h2>
+    <p class="lead">单向量会失真，单关键词会漏召回；本体的感官由多路确定性信号与分层证据共同组成。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div>
+        <div class="card teal mb20"><h3>L1 / L2 / L3 证据分层</h3><p><span class="tag">L1 物理显式</span><span class="tag green">L2 结构上卷</span><span class="tag gold">L3 稀疏语义</span><br>严禁把语义近邻伪装成物理硬依赖。</p></div>
+        <div class="card green mb20"><h3>Know-How 知识网络</h3><p>Heading-Aware 切片、别名归一、PMI 共现、原文锚定三元组、写穿级联失效。</p></div>
+        <div class="callout"><strong>宏观 + 微观：</strong>Body 管文件 / 服务 / 项目拓扑，CodeGraph 管函数级 AST 调用链。</div>
+      </div>
+      <div class="card">
+        <span class="tag orange">互动演示 · 教学示意</span>
+        <h3 class="mt20">打开不同召回通道，看排序如何变化</h3>
+        <div class="demo-controls mt20">
+          <input id="omniQuery" value="WAL 写放大" style="min-width:220px" aria-label="查询词">
+          <label><input type="checkbox" data-channel="bm25" checked> BM25</label>
+          <label><input type="checkbox" data-channel="fuzzy" checked> Fuzzy</label>
+          <label><input type="checkbox" data-channel="graph" checked> Graph</label>
+          <label><input type="checkbox" data-channel="vector"> Vector</label>
+          <button class="play" id="omniPlay">播放检索</button>
+        </div>
+        <div id="omniCaption" class="small mb20">查询「WAL 写放大」· 激活通道：bm25 / fuzzy / graph（教学示意，非实测）</div>
+        <div class="rank-row"><div class="doc">WAL 写放大：Checkpoint 与 fsync 机制</div><div class="track"><div class="fill"></div></div><div class="score">0</div></div>
+        <div class="rank-row"><div class="doc">PostgreSQL 存储引擎索引结构</div><div class="track"><div class="fill"></div></div><div class="score">0</div></div>
+        <div class="rank-row"><div class="doc">WAL 归档与主从复制排障</div><div class="track"><div class="fill"></div></div><div class="score">0</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">docs/design_doc/19-knowledge-network-and-graph-recall-spec.md；src/scanner/asset_search；src/fact/knowledge_graph.rs；src/links/codegraph_bridge.rs</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>感官的核心不是“扫盘”，而是把现实变成可检索、可解释的证据网络。L1 是物理显式事实，L2 是结构上卷，L3 是稀疏语义；三者不能混，否则语义相似就会被误当成硬依赖。</p>
+    <p>检索也不是单向量赌命，而是 Omni-RRF：BM25、模糊、可选向量、属性图、层级、文档互链和事实标量一起融合。右边是教学示意，不是实测数据；它想说明的是，本体会根据可用通道动态重归一化，而不是某个模型离线就整条检索链塌掉。</p>
+  <p>弱向量是这条设计的重要现实背景。端侧小模型可能把长文压扁，离线时甚至完全没有向量，所以本体不能把召回押在单一 Embedding 上。L1 确定性骨架先保证可解释，L2 小模型只在短章节里做原文锚定抽取，L3 语义边保持稀疏并明确证据等级。右边动画只是帮助理解通道融合，真实效果仍由 W19 和 Shadow A/B 说话。</p><p>这也对检索解释性提出要求。Agent 不仅要知道“找到了什么”，还要知道“为什么找到”：是 BM25 精确命中，还是图关联，还是语义近邻。matched_channels 和 reasoning_paths 把这些信号暴露出来，既方便调试，也避免把弱相关结果误当成硬事实。</p></template>
+</section>
+<section class="slide orange" data-title="小脑：AOPCC 把“安全”与“低税”同时拿到" data-section="架构">
+  <div class="slide-head">
+    <div class="kicker">16 · 深潜 02 / 小脑</div>
+    <h2>小脑：AOPCC 把“安全”与“低对话税”同时拿到</h2>
+    <p class="lead">不是所有动作都该先查；也不是所有动作都该盲跑。关键是按失败代价选择控制点。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div>
+        <div class="card orange mb20"><h3>执行前：按代价分流</h3><div class="flow mt20" style="flex-direction:column;gap:10px">
+          <div class="node"><h3>OPTIMISTIC</h3><p>只读、客户端连接、已授权 CLI、临时验证：零前置查询直行。</p></div>
+          <div class="node"><h3>CAUTIOUS_CAS</h3><p>常规工作区写操作：静默规约与轻量条件校验。</p></div>
+          <div class="node"><h3>PESSIMISTIC_LOCK</h3><p>端口 bind、服务启停、破坏性命令：前置核验 + 协作锁。</p></div>
+        </div></div>
+      </div>
+      <div>
+        <div class="card teal mb20"><h3>执行后：碰壁才诊断</h3><p>ECONNREFUSED / AUTH_FAILED / COMMAND_NOT_FOUND / EADDRINUSE → 反查真实宿主 → 注入替代处方 → 降级失效租约。</p></div>
+        <div class="card green mb20"><h3>学习闭环</h3><p>审计滑窗统计 p_valid；连续碰壁自动降级，稳定恢复后重新签发乐观租约。</p></div>
+        <div class="callout"><strong>直观判断：</strong>事前查询也有成本；当“多走一轮 LLM 对话”的代价高于失败恢复代价，乐观直行反而更安全、更高效。</div>
+      </div>
+    </div>
+    <div class="grid-3 mt30">
+      <div class="metric"><div class="num">3</div><div class="label">种并发模式</div></div>
+      <div class="metric orange"><div class="num">4</div><div class="label">类高频碰壁处方</div></div>
+      <div class="metric green"><div class="num">24h</div><div class="label">租约健康滑窗</div></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/hooks/diagnoser.rs；src/brief/optimistic.rs；src/audit/evolution.rs；tests/hooks_integration.rs</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>小脑解决的是一个看似两难的问题：为了安全，是不是每个动作都先查一遍？不是。事前查询本身会多走一轮 LLM 对话，重发上下文，延迟可能比动作本身还大。</p>
+    <p>AOPCC 的判据是失败代价。客户端直连失败，成本低，就先跑；端口绑定失败会撞生产服务，成本高，就先查。执行后再用四类高频错误做毫秒级诊断，注入替代处方，并自动调整租约置信度。这样安全不是靠牺牲效率换来的，而是把控制点放在最值得的地方。</p>
+  <p>学习闭环同样关键。租约不是签完就永远有效：审计窗口里连续失败会降低置信度，稳定恢复后再逐步康复。这样本体会随着宿主环境变化而调整先验，而不是靠一份静态配置吃一辈子。AOPCC 也不是“乐观一定更好”，它是一个可校准的策略：当失败代价升高，就自动向前置核验移动；当现场稳定，又把成本降下来。</p><p>从运维角度，AOPCC 还降低了误报治理成本。一个总是拦截的 Guard 会被用户绕过，一个总是放行的 Guard 没有价值。通过租约置信度和审计反馈，本体可以逐渐学会哪些目标稳定、哪些动作危险，让护栏既存在又不至于拖慢日常开发。</p></template>
+</section>
+
+<section class="slide green" data-title="海马体：文本接力 + 事务记忆 + 旁路快权重" data-section="架构">
+  <div class="slide-head">
+    <div class="kicker">17 · 深潜 03 / 海马体</div>
+    <h2>海马体：让“记忆”同时具备连续性、事务性与可遗忘性</h2>
+    <p class="lead">记忆不是一段聊天摘要，而是一套跨大脑、跨会话、可回溯、可审计的状态工程。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-3">
+      <div class="card green"><span class="tag green">快路径</span><h3>ContinuityCapsule</h3><p>≤300 tok 文本胶囊<br>目标 / 文件 / 事实 / 阻塞 / 下一步<br>换脑即恢复，异构基座安全回退。</p></div>
+      <div class="card teal"><span class="tag">慢路径</span><h3>PG 事务海马体</h3><p>双时态 MVCC + tx_epoch<br>同键写穿、快照读、墓碑隔离<br>空闲睡眠整理与显著性评分。</p></div>
+      <div class="card gold"><span class="tag gold">旁路控制面</span><h3>Fast Weight SPI</h3><p>只存快照血缘 / ArtifactURI / 纪元<br>三门禁：范数、通用能力、遗忘泄漏<br>训练与推理留在外部 Model Runtime。</p></div>
+    </div>
+    <div class="flow mt30">
+      <div class="node"><div class="eyebrow">Brain A</div><h3>经验与决策</h3><p>本体负责脱敏、压缩、锚定证据。</p></div>
+      <div class="node"><div class="eyebrow">Body</div><h3>胶囊 + 事务账本</h3><p>文本快路径与 PG 慢路径解耦。</p></div>
+      <div class="node"><div class="eyebrow">Brain B</div><h3>恢复 / 回溯 / 遗忘</h3><p>同基座可热挂快权重，异构回退文本。</p></div>
+    </div>
+    <div class="callout green mt30"><strong>边界：</strong>GB 级权重绝不作为裸 BLOB 放进 PG 堆表；本体绝不内置训练或推理循环。</div>
+  </div>
+  <div class="slide-footer"><span class="source">src/body/continuity.rs；src/memory/spi.rs；contrib/mem_pg_tx；kernel/body-sdk/src/fast_weight.rs；Phase 76~78 文档与测试</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>海马体在这里有三层。最快的是文本接力胶囊，解决“换个大脑马上接着干”；慢路径是 PostgreSQL 事务记忆，用双时态和 tx_epoch 解决并发写穿、历史回溯和僵尸隔离；再往外是旁路快权重控制面，只保存血缘和纪元，不把大权重塞进数据库。</p>
+    <p>这条设计很关键：本体管理记忆的“状态与证据”，但不抢模型运行时的“训练与推理”。所以它既能面向未来快权重记忆演进，又不会膨胀成一个模型平台。</p>
+  <p>这条慢快双路径是在处理时间不对称：宿主反射是微秒到毫秒，神经记忆整理可能是几十秒甚至更久，不能放在同一条热路径上。文本胶囊负责即时接力，PG 事务账本负责持久状态，快权重控制面负责未来模型运行时。三者共享 body_id、tx_epoch 和证据指纹，却不会把大权重、训练循环或长锁拖进本体核心。</p><p>快权重部分尤其需要克制。模型训练、合并、回滚看起来诱人，但一旦进入 Rust 本体，边界就会被破坏，依赖和运维复杂度也会爆炸。所以项目只定义 SPI、血缘、门禁和 ArtifactURI，把真正的神经计算留给旁路运行时。这是典型的“控制面可以前卫，执行面必须清晰”。</p></template>
+</section>
+
+<section class="slide gold" data-title="脊柱、代谢与社会：让自治可治理" data-section="架构">
+  <div class="slide-head">
+    <div class="kicker">18 · 深潜 04 / 治理闭环</div>
+    <h2>脊柱、代谢与社会：让“自治”不变成“失控”</h2>
+    <p class="lead">真正的自治不是想干什么就干什么，而是知道什么能做、谁做的、做完怎么对账。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card gold"><span class="tag gold">脊柱</span><h3>L0~L3 权限包络</h3><p>只读感知 → 可逆自愈 → 受控监督 → 绝对禁区。未知动作默认 fail-closed 到 L2。</p></div>
+      <div class="card teal"><span class="tag">代谢</span><h3>双域审计 + 五维稳态</h3><p>IN_AGENT 与 OUT_OF_AGENT 全留痕；before/after、trace_id、SHA-256、60s 防洪折叠。</p></div>
+      <div class="card green"><span class="tag green">内生 AWR</span><h3>18 等待事件 + ADDM</h3><p>Lock / IO / Net / CPU / IPC / Idle；快照差分、黄金基线、L1 自调优。</p></div>
+      <div class="card orange"><span class="tag orange">社会</span><h3>协作锁 + MeshEnvelope</h3><p>本地 WFG 死锁检测；跨机 HMAC、时间窗、Nonce、Scope 与隔离收件箱。</p></div>
+    </div>
+    <div class="flow mt30">
+      <div class="node"><h3>感知</h3><p>探针 / Watcher / Hook</p></div>
+      <div class="node"><h3>裁决</h3><p>包络 / AOPCC / 锁</p></div>
+      <div class="node"><h3>执行</h3><p>大脑动作或 L1 自愈</p></div>
+      <div class="node"><h3>留痕</h3><p>双域审计 + 证据指纹</p></div>
+      <div class="node"><h3>演化</h3><p>租约校准 / 规则学习 / 基准回归</p></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">src/body/envelope.rs；src/audit；src/body/perf_awr；src/coordination；src/mesh；docs/design_doc/16/18</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>自治最怕失控。agent-body 的治理闭环是五步：感知、裁决、执行、留痕、演化。脊柱是 L0 到 L3 的权限包络；代谢是双域审计和五维稳态；AWR 让本体自己也能被诊断；社会协同则处理多 Agent 和多机器的资源冲突。</p>
+    <p>这里最重要的词是“留痕”。Agent 之外的自愈动作也必须进入 OUT_OF_AGENT 审计，带 before/after 和证据指纹。自治不等于黑盒，恰恰相反，越能自主，越必须可追溯。</p>
+  <p>双域审计补上了一个常被忽略的黑盒：Agent 不在线时，本体自己也会巡检、清理、剪枝、调优。这些 OUT_OF_AGENT 动作如果没有 before/after 和证据指纹，自治就不可信。AWR 则把诊断对象从宿主反转向本体自己：Lock、IO、Net、CPU、IPC、Idle 十八个等待事件，让“底座有没有成为瓶颈”也能被量化。</p><p>这套治理闭环还解决了责任归属问题。出问题时，不仅能回答“哪个 Agent 调的”，还能回答“本体为什么允许、执行前看到什么、执行后发生了什么、有没有自动修复”。对生产环境来说，这种因果链比一句“模型决定这么做”有价值得多。</p></template>
+</section>
+
+<section class="slide" data-title="生态协作：联邦，而不是吞并" data-section="生态">
+  <div class="slide-head">
+    <div class="kicker">19 · 生态设计</div>
+    <h2>生态协作的理念：联邦，而不是吞并</h2>
+    <p class="lead">本体提供稳定机制与证据语义，上层大脑、记忆引擎、代码图、沙箱和 SIEM 各自保持专业。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card teal">
+        <svg viewBox="0 0 650 480" style="width:100%;height:440px" aria-label="Agent Body 生态联邦示意图">
+          <defs><marker id="arrTeal" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#245A6B"/></marker></defs>
+          <g stroke="#245A6B" stroke-width="2" fill="none" marker-end="url(#arrTeal)">
+            <path d="M325 240 L110 90"/><path d="M325 240 L540 90"/><path d="M325 240 L110 390"/><path d="M325 240 L540 390"/><path d="M325 240 L325 55"/>
+          </g>
+          <rect x="225" y="175" width="200" height="130" fill="#245A6B"/><text x="325" y="225" text-anchor="middle" fill="white" font-family="Songti SC, serif" font-size="28" font-weight="700">Agent Body</text><text x="325" y="262" text-anchor="middle" fill="#DCEAEC" font-family="PingFang SC, sans-serif" font-size="15">机制 · 证据 · 身份</text>
+          <g fill="#F1EFE9" stroke="#D9D5CB"><rect x="25" y="45" width="170" height="80"/><rect x="455" y="45" width="170" height="80"/><rect x="25" y="350" width="170" height="80"/><rect x="455" y="350" width="170" height="80"/><rect x="250" y="10" width="150" height="60"/></g>
+          <g text-anchor="middle" font-family="PingFang SC, sans-serif" font-size="17" fill="#1B2B33"><text x="110" y="92">MCP 大脑 / 客户端</text><text x="540" y="92">编排框架</text><text x="110" y="397">Mem0 / Letta</text><text x="540" y="397">沙箱 / SIEM</text><text x="325" y="47">CodeGraph / Mesh</text></g>
+        </svg>
+      </div>
+      <div>
+        <div class="card green mb20"><h3>协议层：MCP</h3><p>不另造工具协议；43 个工具原生暴露，core / dev / ops / full 按需减税。</p></div>
+        <div class="card teal mb20"><h3>存储层：SPI</h3><p>MemoryProvider 兼容内置 SQLite、PG 事务记忆、Mem0、Letta、PowerContext。</p></div>
+        <div class="card gold mb20"><h3>扩展层：contrib</h3><p>探针、合规、SIEM、可观测、图引擎独立交付；内核只保留机制。</p></div>
+        <div class="callout"><strong>协作原则：</strong>能联邦的就不重造；不能替代的就明确边界；所有交互都尽量带证据与审计。</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">kernel/body-sdk；contrib/；src/memory/adapters；src/links/codegraph_bridge.rs；MCP 官方文档</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>生态设计最怕两种极端：要么什么都自己造，要么什么都靠外部拼装、没有统一证据。agent-body 走中间路线——联邦。</p>
+    <p>工具接 MCP，记忆接 SPI，代码图通过 CodeGraphBridge，安全隔离交给沙箱，审计可以外发 SIEM，新场景进 contrib。本体提供的是稳定机制、身份和证据语义，不吞并专业项目。这样它才能在不同技术栈之间长期存活。</p>
+  <p>联邦的底线是“不重造轮子，也不失去证据”。MemoryProvider 让 Mem0、Letta、PowerContext 可以接入，CodeGraphBridge 让微观符号图与宏观拓扑协作，contrib 让行业探针和合规扩展独立交付，Mesh 让多台机器交换名片、图谱和受控产物。每一层都保留自己的专业边界，同时把关键交互纳入本体的身份、Scope 和审计语义。</p><p>生态协作的成熟度可以用一个标准衡量：外部项目接入时，是否需要理解本体全部内部实现？理想答案是不需要。它只需要实现 SPI、遵循 MCP、提供证据字段，就能成为身体的一部分。接口越稳定，生态越容易形成，本体自己也越不需要重复造轮子。</p></template>
+</section>
+<section class="slide green" data-title="工程实证：701 项测试与六重质量门禁" data-section="实证">
+  <div class="slide-head">
+    <div class="kicker">20 · 工程实证</div>
+    <h2>先看工程确定性：这次不是翻 README，而是在当前仓库重新跑了一遍</h2>
+    <p class="lead">测试、门禁、架构快照全部来自 2026-12-01 当前工作区实跑。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-4 mb30">
+      <div class="metric green"><div class="num">701</div><div class="label">测试通过 / 0 failed<br>1 个 doc-test ignored</div></div>
+      <div class="metric"><div class="num">6/6</div><div class="label">质量门禁通过<br>evolution / citizen / arch / panic / hygiene / strict</div></div>
+      <div class="metric orange"><div class="num">0</div><div class="label">架构漂移<br>27 模块 / 43 MCP / 96 SPI / 28 表</div></div>
+      <div class="metric gold"><div class="num">18/18</div><div class="label">WaitEvent 埋点覆盖<br>0 个 >1000L 生产文件</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card teal"><h3>本次复跑命令</h3><p><code>RUST_TEST_THREADS=1 cargo test --workspace</code><br><code>make quality-gate</code><br><code>make evolution-check</code></p></div>
+      <div class="card green"><h3>关键结果</h3><p>84 个 test result 汇总：701 passed / 0 failed / 1 ignored；生产代码零 unwrap/expect；kernel 纯净、0 跨层依赖；Clippy 与零警告编译通过。</p></div>
+    </div>
+    <div class="callout green mt30"><strong>意义：</strong>本体的“稳态”不是口号，它有自动化回归和确定性门禁兜底。</div>
+  </div>
+  <div class="slide-footer"><span class="source">本次实跑：cargo test --workspace；make quality-gate；make evolution-check（2026-12-01）</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>先给工程确定性。我在当前仓库重新跑了全量测试和质量门禁，没有只看 README。结果是 701 项通过、0 失败、1 个 doc-test 忽略；六重质量门禁全部通过；架构快照零漂移；生产代码零 unwrap/expect，18 个等待事件全覆盖。</p>
+    <p>这说明项目的工程纪律是真实的。但工程全绿不等于效果全绿。下一页我会故意展示一次并不完美的 Benchmark，因为诚实比漂亮数字更重要。</p>
+  <p>这些测试能证明工程确定性，但不能自动证明产品价值。它们说明权限包络、写穿、迁移、MCP 分发、Web  parity 和 Mesh 安全在回归时没有被破坏；真正“值不值得用”还要看任务级 Benchmark 和真实运行账本。所以这页的意义是把地基夯实，而不是宣布胜利。一个本体如果自己都不可维护，很难指望它让 Agent 长期可靠。</p><p>还要看到测试背后的文化：项目把 unwrap、expect、超长文件、静默吞错、文档漂移都当成门禁，而不是等出事再救火。这种纪律会牺牲一点短期速度，但能显著降低长期维护成本。对于要常驻宿主、陪伴 Agent 数年的底座，这种交换非常值得。</p></template>
+</section>
+
+<section class="slide orange" data-title="效果实证：收益很大，摩擦也很真实" data-section="实证">
+  <div class="slide-head">
+    <div class="kicker">21 · 效果实证</div>
+    <h2>Benchmark 的真相：Token 与质量大幅收益，但延迟和离线向量仍有摩擦</h2>
+    <p class="lead">隔离 macOS 环境、无 Ollama 向量、1 条演示资产、core Profile；这是一次可复现样本，不是生产结论。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card green">
+        <span class="tag green">收益侧</span>
+        <div class="bar-row"><div>Prompt Token</div><div class="bar-track"><div class="bar-fill green" style="--w:95.8%"></div></div><div class="bar-value">-95.8%</div></div>
+        <div class="bar-row"><div>上下文质量</div><div class="bar-track"><div class="bar-fill green" style="--w:97%"></div></div><div class="bar-value">34.9→97.0</div></div>
+        <div class="bar-row"><div>信息密度</div><div class="bar-track"><div class="bar-fill green" style="--w:94.3%"></div></div><div class="bar-value">94.3×</div></div>
+        <p class="small mt20">112,137 → 4,714 tok；77 次风险事前拦截；461 个噪音文件阻断。</p>
+      </div>
+      <div class="card orange">
+        <span class="tag orange">摩擦侧</span>
+        <div class="bar-row"><div>几何平均加速</div><div class="bar-track"><div class="bar-fill orange" style="--w:74%"></div></div><div class="bar-value">0.74×</div></div>
+        <div class="bar-row"><div>Embedding 覆盖</div><div class="bar-track"><div class="bar-fill orange" style="--w:0%"></div></div><div class="bar-value">0%</div></div>
+        <div class="bar-row"><div>SLA 总检</div><div class="bar-track"><div class="bar-fill orange" style="--w:100%"></div></div><div class="bar-value">FAIL</div></div>
+        <p class="small mt20">DQ2 在无向量环境未达标；部分负载 Body 慢于裸基线。full suite 不能宣称“全绿”。</p>
+      </div>
+    </div>
+    <div class="callout mt30"><strong>诚实结论：</strong>本体显著降低了上下文成本、提升了信息质量；但“是否净赚”必须同时计入本体自身延迟、覆盖率和真实任务分布。</div>
+    <div class="small mt20">注：项目内 COMP-C1~C4 对比的是裸文本记忆、OpenViking 摘要树、AgentFS VFS 规格、CLI 探针组合等简化基线，不应冒充完整产品横评。</div>
+  </div>
+  <div class="slide-footer"><span class="source">本次隔离实跑：agent-body bench run --suite full --save false；报告 SHA-256 84c79cf4…；Phase 98 §6.5 已知边界</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>这次 Benchmark 很有价值，因为它不完美。收益侧非常大：Prompt Token 从 112,137 降到 4,714，节省 95.8%；上下文质量从 34.9 提到 97.0；信息密度提升 94.3 倍。</p>
+    <p>但摩擦也必须讲：几何平均加速只有 0.74 倍，部分场景 Body 比裸基线慢；无 Ollama 时 DQ2 向量覆盖率 0%，SLA 总检失败。所以不能只说“省 Token”就宣称成功。本体必须继续证明：在真实任务分布下，省下的上下文和质量收益，能不能覆盖自身延迟与运维成本。</p>
+  <p>这次样本故意保留了失败项，因为它揭示了下一步方向：无向量环境要保证确定性通道足够强，full Profile 要避免工具税，尾延迟要按任务类型拆开看。项目内 COMP-C1 到 C4 也有边界：C1 是裸文本记忆流水，C2 是 OpenViking 摘要树思路，C3 是 AgentFS VFS 规格，C4 是 CLI 探针组合；它们是简化基线，不是完整产品性能横评。</p><p>因此，Benchmark 不应该被简化成一条“节省 95.8% Token”的标题。完整结论应该包括：在什么环境、什么 Profile、多少资产、是否启用向量、哪些负载变慢、SLA 为什么失败。把摩擦也公开，行业才知道该在哪些场景采用它，而不是把它当成万能加速器。</p></template>
+</section>
+
+<section class="slide orange" data-title="当前问题：六道必须跨过的坎" data-section="问题">
+  <div class="slide-head">
+    <div class="kicker">22 · 当前问题</div>
+    <h2>面向终局，不等于已经抵达终局：项目还有六道坎</h2>
+    <p class="lead">把问题讲透，比把故事讲圆更有价值。</p>
+  </div>
+  <div class="slide-body">
+    <div class="risk-grid">
+      <div class="risk high"><div class="level">P0 · 架构</div><h3>微内核与旗舰双轨</h3><p>kernel/ 已可独立运行，但旗舰 src/ 尚未直接引用微内核；存在迁移中间态与语义漂移风险。</p></div>
+      <div class="risk high"><div class="level">P0 · 证据</div><h3>因果样本仍不足</h3><p>机制级随机实验默认关闭；Phase 98 明确真实 ATE 尚未积累，85 行历史快照未打标。</p></div>
+      <div class="risk med"><div class="level">P1 · 性能</div><h3>离线与尾延迟摩擦</h3><p>无向量环境 DQ2 失败；本次 full bench 几何平均 0.74×，需要按任务类型证明净收益。</p></div>
+      <div class="risk med"><div class="level">P1 · 复杂度</div><h3>默认全量仍偏重</h3><p>43 工具、27 模块、96 SPI；core 实测 Schema 字节降 67.2%，与宣传 ~78% 口径需统一。</p></div>
+      <div class="risk med"><div class="level">P1 · 平台</div><h3>Linux 深度优先</h3><p>macOS / Windows 已有探针，但 Systemd、/proc、inotify 等深层事实仍以 Linux 最完整。</p></div>
+      <div class="risk med"><div class="level">P1 · 认知与边界</div><h3>材料漂移 + 策略非沙箱</h3><p>paper/README 仍有旧测试数与扩展数；L0~L3 是策略护栏，不能替代 OS 强制隔离。</p></div>
+    </div>
+    <div class="callout orange mt30"><strong>判断：</strong>Agent Body 已经证明了“本体层有价值”，但还需要证明“本体层能合流、能规模化、能跨平台、能持续自证”。</div>
+  </div>
+  <div class="slide-footer"><span class="source">src/lib.rs 与 Cargo.toml；Phase 98 §6.5；本次 bench/runtime-mode 实跑；paper/README.md；平台探针代码</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>当前问题也要讲透。第一，微内核和旗舰还是双轨，内核已能独立跑，但旗舰没有完全迁过去，这是最大的架构债。第二，因果证据不足，随机实验默认关闭，真实样本还要积累。第三，离线向量和尾延迟仍有摩擦。</p>
+    <p>第四，默认 43 工具对新手偏重，core 实测只降了 67.2% Schema 字节，和宣传口径要统一。第五，Linux 最深，跨平台还要补。第六，一些论文材料数字陈旧，而且策略包络不能冒充 OS 沙箱。承认这些，演进路线才不会变成愿望清单。</p>
+  <p>这六道坎有明确优先级。P0 是合流和因果证据：如果旗舰与内核长期双轨，后续所有生态扩展都会付出两套语义的代价；如果真实 ATE 不积累，ROI 只能停留在规则估算。性能和复杂度是下一层，平台深度与材料治理则必须同步推进。把它们放在同一张图上，是为了让演进路线不回避最难、也最值钱的部分。</p><p>问题清单也应该进入路线图，而不是只留在演讲里。每道坎都需要负责人、量化验收和回归测试：合流看契约覆盖率，因果看样本量和置信区间，性能看 P95/P99，复杂度看默认 Schema 和上手路径，平台看探针覆盖矩阵，材料看 SSoT 门禁。</p></template>
+</section>
+
+<section class="slide green" data-title="未来演进：合流、自证、联邦" data-section="演进">
+  <div class="slide-head">
+    <div class="kicker">23 · 未来演进</div>
+    <h2>未来三步：先合流，再自证，最后走向多体联邦</h2>
+    <p class="lead">以下为基于当前代码与 Phase 98 边界提出的演进建议，不是已交付承诺。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-3">
+      <div class="card teal"><span class="tag">H1 · 合流与减负</span><h3>让旗舰真正长在内核上</h3><p>ProcRoutine 单点注册派生 MCP / CLI / Web；存量 SPI 渐进迁移；默认 core Profile；统一 paper、README、deck 的数字真相源。</p><div class="callout teal mt20"><strong>验收：</strong>旗舰与 minimal 共用同一契约测试；43 工具零手工路由漂移。</div></div>
+      <div class="card green"><span class="tag green">H2 · 自证与生态</span><h3>把“有价值”变成“可复现净收益”</h3><p>积累真实随机化样本；跨宿主、跨任务类型基准；外部记忆适配器契约测试；延迟 / 质量 / Token 的帕累托前沿。</p><div class="callout green mt20"><strong>验收：</strong>每种机制给出 ATE、置信区间与回退率，不只给规则估算。</div></div>
+      <div class="card gold"><span class="tag gold">H3 · 联邦与 OS 原生</span><h3>从单机身体到多体协作网络</h3><p>多本体身份与能力发现；跨主机 epoch / 锁协调；策略包与探针市场；沙箱适配器；系统服务级嵌入。</p><div class="callout gold mt20"><strong>验收：</strong>跨机任务可发现、可授权、可审计、可回滚，且不引入重共识。</div></div>
+    </div>
+    <div class="flow mt30">
+      <div class="node"><h3>Phase 98 之后</h3><p>补客户端压缩实况、AOPCC 诊断随机化、Per-Agent 守卫。</p></div>
+      <div class="node"><h3>中期</h3><p>微内核合流、真实因果账本、跨平台探针。</p></div>
+      <div class="node"><h3>终局</h3><p>Agent OS 原生具身层，多体联邦与可组合治理。</p></div>
+    </div>
+  </div>
+  <div class="slide-footer"><span class="source">Phase 98 §七（明确不做）；kernel/body-sdk；docs/design_doc/20；本演讲基于现状提出的演进建议</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>未来可以分三步。第一步是合流与减负：让旗舰真正跑在微内核上，工具从单一注册表派生，默认轻量 Profile，统一所有材料的数字真相源。第二步是自证与生态：积累真实随机化样本，做跨宿主、跨任务类型的净收益基准，把外部适配器变成可契约测试的生态。第三步才是多体联邦和 OS 原生。</p>
+    <p>这里要明确，这是基于现状的演进建议，不是已经交付的承诺。顺序不能反：如果合流和自证都没做好，就急着讲多体联邦，只会把复杂性放大。</p>
+  <p>Phase 98 已经明确预留了几件当前不做的事：watermark 需要客户端压缩实况，AOPCC 自愈不能简单做延迟臂，Per-Agent 守卫和净值 Agent 维度也还需要新的数据结构。这些事项应该排在合流与真实样本之后。终局路线最怕反向：先讲多体联邦，再补单机契约；先讲智能自治，再补审计证据，最后复杂度会失控。</p><p>终局不是“功能最多”，而是“边界最稳、证据最硬、生态最开放”。当任意大脑都能接入，任意场景都能裁剪，每个自治动作都能追溯，每项收益都能复现，本体才真正成为基础设施。到那时，Agent Body 的名字是否叫 Body 已经不重要，重要的是它代表的那层抽象被行业接受。</p></template>
+</section>
+
+<section class="slide" data-title="结语：下一站不是更长上下文，而是更可靠的身体" data-section="结语">
+  <div class="slide-head">
+    <div class="kicker">24 · 结语</div>
+    <h2>Agent 的下一站，不是更长的上下文，而是更可靠的身体</h2>
+  </div>
+  <div class="slide-body">
+    <div class="big-quote reveal">当大脑可以被替换，<br>真正决定 Agent 上限的，是它驻留在现实世界里的<em>身体</em>。</div>
+    <div class="grid-3 mt40">
+      <div class="card teal reveal" style="--d:.12s"><h3>对 Agent 开发者</h3><p>不要把事实、权限、记忆和审计都塞进 Prompt；把它们交给本体。</p></div>
+      <div class="card green reveal" style="--d:.2s"><h3>对开源生态</h3><p>编排、记忆、沙箱、协议继续专业化；本体负责让它们协同工作。</p></div>
+      <div class="card orange reveal" style="--d:.28s"><h3>对 Agent Body</h3><p>保持克制，继续合流、继续自证；用可复现的净收益赢得信任。</p></div>
+    </div>
+    <div class="callout teal mt40"><strong>如果只记住一句话：</strong>Agent 不需要另一个“更聪明的大脑”，它需要一个不会随会话消失、能感知现实、能保护自己、能记住工作的身体。</div>
+  </div>
+  <div class="slide-footer"><span class="source">Agent Body · Apache 2.0 · 基于当前 v1.1.0 代码与文档</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>最后收一下。Agent 的下一站，不是无限延长上下文，而是给瞬态大脑一个可靠身体。</p>
+    <p>这个身体不随会话消失，知道现实在哪，知道什么不能碰，记得昨晚做到哪，也能和另一个身体协作。Agent Body 已经证明了这层价值，但还要继续合流、继续自证。对开发者、生态和项目本身，唯一正确的长期策略都是同一个：保持边界，保持诚实，用可复现的净收益说话。</p>
+  <p>如果大家只带走一个行动建议，那就是从自己的 Agent 栈里划出一条身体边界：哪些事实必须常驻，哪些动作必须裁决，哪些状态必须跨会话保存，哪些行为必须留痕。不要一开始就追求六大器官齐全，先让这四条成立。agent-body 提供的是一套参考实现和开放协议，真正的价值要在不同真实工作负载里被反复验证。</p><p>对项目本身，我也建议坚持两条红线：第一，不吞掉主战推理和编排；第二，不用宣传数字替代真实证据。只要这两条守住，即使短期功能不是最耀眼，长期也会成为值得信赖的底座。基础设施的胜利往往不是发布当天的声量，而是三年后还有系统在运行。</p></template>
+</section>
+
+<section class="slide gold" data-title="证据与来源" data-section="附录">
+  <div class="slide-head">
+    <div class="kicker">APPENDIX · 证据索引</div>
+    <h2>关键结论的出处</h2>
+    <p class="lead">本地结论来自代码、文档与实跑；外部对比来自官方文档，未把简化基准冒充完整产品评测。</p>
+  </div>
+  <div class="slide-body">
+    <div class="grid-2">
+      <div class="card teal">
+        <h3>项目内证据</h3>
+        <p class="small" style="font-size:15px;line-height:1.8">
+        README.md / EVOLUTION_GUIDE.md / product-boundaries-and-governance.md<br>
+        docs/idea_doc/04-agent-body-philosophy.md<br>
+        docs/design_doc/13 / 15 / 16 / 17 / 18 / 19 / 20<br>
+        src/body/{manifest,continuity,vitals,envelope}.rs<br>
+        src/brief/{assembler,optimistic}.rs · src/hooks/diagnoser.rs<br>
+        src/coordination · src/mesh · src/memory · kernel/body-sdk<br>
+        Phase 98 §6.5 已知边界 · 701 tests · make quality-gate<br>
+        隔离 CLI：brief / handoff / resume / runtime-mode / ab-compare<br>
+        隔离 Benchmark：full suite，SHA-256 84c79cf4…
+        </p>
+      </div>
+      <div class="card gold">
+        <h3>外部官方文档</h3>
+        <p class="small" style="font-size:15px;line-height:1.8">
+        LangGraph — docs.langchain.com/oss/python/langgraph/overview<br>
+        AutoGen — microsoft.github.io/autogen/stable/<br>
+        CrewAI — docs.crewai.com/en/introduction<br>
+        Mem0 — docs.mem0.ai/open-source/overview<br>
+        Letta — docs.letta.com/overview<br>
+        MCP — modelcontextprotocol.io/docs/getting-started/intro<br>
+        E2B — e2b.dev/docs<br>
+        gVisor — gvisor.dev/docs/<br>
+        <span class="small">抓取日期：2026-12-01；用于架构定位对比，不做性能横评。</span>
+        </p>
+      </div>
+    </div>
+    <div class="callout gold mt30"><strong>复现原则：</strong>任何数字都标明环境与口径；任何“已落地”都尽量指向源码或测试；任何“未来”都明确标为建议。</div>
+  </div>
+  <div class="slide-footer"><span class="source">完整路径与命令见讲稿；外部 URL 均为官方文档</span><span class="page"></span></div>
+  <template class="notes-template">
+    <p>这一页是证据索引。项目内结论分别来自代码、设计文档、测试和本次隔离实跑；外部对比只使用官方文档做架构定位，没有用简化负载冒充完整产品横评。</p>
+    <p>如果大家要复现，建议先跑 701 项测试和质量门禁，再在隔离配置里跑 brief、handoff、resume 和 full Benchmark。特别要保留失败项，因为失败项往往比成功项更能指导下一步演进。</p>
+  <p>复现时建议使用隔离 HOME 和临时 config，避免触碰个人数据；先跑测试与门禁，再跑 brief、handoff、resume、runtime-mode 和 ab-compare，最后跑 full Benchmark。所有数字都要保留环境、Profile、是否启用向量和报告指纹。外部官方文档只用于架构定位，性能结论仍以同机、同数据、同口径的实测为准。</p><p>最后再强调一次口径：架构对比来自官方文档，工程结果来自当前仓库实跑，未来路线是基于现状的建议。三者不要混写。把事实、推断和愿景分开，既是对听众负责，也是项目能够持续自证的前提。谢谢大家。</p></template>
+</section>
+<!-- SLIDES -->
+      </div>
+    </div>
+  </div>
+  <aside id="notesPanel">
+    <div class="notes-inner">
+      <div class="notes-head"><strong id="notesTitle">本页讲稿</strong><span id="notesCounter">01 / 26</span></div>
+      <div id="currentNote"></div>
+      <div id="allNotes"></div>
+    </div>
+  </aside>
+  <div id="tocOverlay">
+    <div class="toc-head"><div><h2>目录</h2><p>以终为始：从终局反推 Agent 为什么需要本体</p></div><button class="demo-controls play" id="tocClose" style="padding:10px 18px">关闭 G</button></div>
+    <div id="tocGrid" class="toc-grid"></div>
+  </div>
+  <div id="shortcutBar">
+    <button id="btnToc"><kbd>G</kbd><span>目录</span></button>
+    <button id="btnNotes"><kbd>N</kbd><span>本页讲稿</span></button>
+    <button id="btnAllNotes"><kbd>T</kbd><span>全文讲稿</span></button>
+    <span class="sep"></span>
+    <button id="btnPlay"><kbd>P</kbd><span>自动播放</span></button>
+    <button id="btnPace"><kbd>90s</kbd><span>节奏</span></button>
+    <span class="sep"></span>
+    <button id="btnFull"><kbd>F</kbd><span>全屏</span></button>
+    <button id="btnPrev"><kbd>←</kbd><span>上一页</span></button>
+    <button id="btnNext"><kbd>→</kbd><span>下一页</span></button>
+  </div>
+  <div id="toast"></div>
+</div>
+<script>
+(function(){
+  const app=document.getElementById('app');
+  const stage=document.getElementById('stage');
+  const stageWrap=document.getElementById('stageWrap');
+  const slides=[...document.querySelectorAll('.slide')];
+  const tocOverlay=document.getElementById('tocOverlay');
+  const tocGrid=document.getElementById('tocGrid');
+  const currentNote=document.getElementById('currentNote');
+  const allNotes=document.getElementById('allNotes');
+  const notesTitle=document.getElementById('notesTitle');
+  const notesCounter=document.getElementById('notesCounter');
+  const progress=document.getElementById('progress');
+  const toastEl=document.getElementById('toast');
+  let current=0, notesMode=null, autoTimer=null, pace=90, toastTimer=null;
+
+  slides.forEach((slide,i)=>{
+    const page=slide.querySelector('.page');
+    if(page) page.textContent=String(i+1).padStart(2,'0')+' / '+String(slides.length).padStart(2,'0');
+    const title=slide.dataset.title||('第 '+(i+1)+' 页');
+    const section=slide.dataset.section||'正文';
+    const note=slide.querySelector('.notes-template');
+    const noteHtml=note?note.innerHTML:'<p>本页暂无讲稿。</p>';
+    const item=document.createElement('button');
+    item.className='toc-item'; item.dataset.index=i;
+    item.innerHTML='<span class="n">'+String(i+1).padStart(2,'0')+'</span><span class="s">'+section+'</span><div class="t">'+title+'</div>';
+    item.addEventListener('click',()=>{go(i);toggleToc(false)});
+    tocGrid.appendChild(item);
+    const ns=document.createElement('section');
+    ns.className='note-section'; ns.id='note-'+i;
+    ns.innerHTML='<div class="note-no">'+String(i+1).padStart(2,'0')+' · '+section+'</div><h3>'+title+'</h3>'+noteHtml;
+    allNotes.appendChild(ns);
+  });
+
+  function fitStage(){
+    const r=stageWrap.getBoundingClientRect();
+    const s=Math.min(r.width/1600,r.height/900);
+    stage.style.transform='translate(-50%,-50%) scale('+s+')';
+  }
+  new ResizeObserver(fitStage).observe(stageWrap);
+  window.addEventListener('resize',fitStage);
+  document.addEventListener('fullscreenchange',()=>setTimeout(fitStage,60));
+
+  function go(i){
+    i=Math.max(0,Math.min(slides.length-1,i));
+    slides[current].classList.remove('active');
+    current=i;
+    slides[current].classList.add('active');
+    progress.style.width=((current+1)/slides.length*100)+'%';
+    document.querySelectorAll('.toc-item').forEach((el,n)=>el.classList.toggle('current',n===current));
+    updateNote();
+    history.replaceState(null,'','#slide-'+(current+1));
+    if(notesMode==='all') setTimeout(scrollCurrentNote,120);
+  }
+  function next(){if(current<slides.length-1)go(current+1)}
+  function prev(){if(current>0)go(current-1)}
+
+  function updateNote(){
+    const slide=slides[current];
+    const tpl=slide.querySelector('.notes-template');
+    currentNote.innerHTML='<h3>'+slide.dataset.title+'</h3>'+(tpl?tpl.innerHTML:'<p>本页暂无讲稿。</p>');
+    notesCounter.textContent=String(current+1).padStart(2,'0')+' / '+String(slides.length).padStart(2,'0');
+    [...allNotes.children].forEach((el,n)=>el.classList.toggle('current',n===current));
+  }
+  function scrollCurrentNote(){
+    const el=document.getElementById('note-'+current);
+    if(el) el.scrollIntoView({block:'start',behavior:'smooth'});
+  }
+  function setNotesMode(mode){
+    notesMode=mode;
+    document.body.classList.toggle('notes-open',mode==='current');
+    document.body.classList.toggle('all-notes-open',mode==='all');
+    document.getElementById('btnNotes').classList.toggle('on',mode==='current');
+    document.getElementById('btnAllNotes').classList.toggle('on',mode==='all');
+    notesTitle.textContent=mode==='all'?'全文讲稿':'本页讲稿';
+    updateNote(); fitStage();
+    if(mode==='all') setTimeout(scrollCurrentNote,180);
+  }
+  function toggleToc(force){
+    const open=typeof force==='boolean'?force:!tocOverlay.classList.contains('open');
+    tocOverlay.classList.toggle('open',open);
+    document.getElementById('btnToc').classList.toggle('on',open);
+    if(open) document.querySelector('.toc-item.current')?.scrollIntoView({block:'center'});
+  }
+  function toast(msg){
+    toastEl.textContent=msg; toastEl.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(()=>toastEl.classList.remove('show'),1800);
+  }
+  function toggleAuto(){
+    if(autoTimer){clearInterval(autoTimer);autoTimer=null;document.getElementById('btnPlay').classList.remove('on');toast('自动播放已暂停');return}
+    if(current===slides.length-1)go(0);
+    autoTimer=setInterval(()=>{if(current<slides.length-1)next();else{clearInterval(autoTimer);autoTimer=null;document.getElementById('btnPlay').classList.remove('on');toast('演讲结束')}},pace*1000);
+    document.getElementById('btnPlay').classList.add('on');toast('自动播放：每页 '+pace+' 秒');
+  }
+  async function toggleFull(){
+    try{
+      if(document.fullscreenElement) await document.exitFullscreen();
+      else await app.requestFullscreen();
+    }catch(e){toast('当前浏览器不支持全屏')}
+  }
+
+  document.getElementById('btnToc').onclick=()=>toggleToc();
+  document.getElementById('tocClose').onclick=()=>toggleToc(false);
+  document.getElementById('btnNotes').onclick=()=>setNotesMode(notesMode==='current'?null:'current');
+  document.getElementById('btnAllNotes').onclick=()=>setNotesMode(notesMode==='all'?null:'all');
+  document.getElementById('btnPlay').onclick=toggleAuto;
+  document.getElementById('btnPace').onclick=()=>{
+    const arr=[60,90,120,30]; pace=arr[(arr.indexOf(pace)+1)%arr.length];
+    document.getElementById('btnPace').querySelector('kbd').textContent=pace+'s';
+    if(autoTimer){clearInterval(autoTimer);autoTimer=setInterval(()=>{if(current<slides.length-1)next();else toggleAuto()},pace*1000)}
+    toast('播放节奏：每页 '+pace+' 秒');
+  };
+  document.getElementById('btnFull').onclick=toggleFull;
+  document.getElementById('btnPrev').onclick=prev;
+  document.getElementById('btnNext').onclick=next;
+
+  document.addEventListener('keydown',e=>{
+    if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName) && e.key!=='Escape')return;
+    const k=e.key.toLowerCase();
+    if(k==='g'){e.preventDefault();toggleToc()}
+    else if(k==='n'){e.preventDefault();setNotesMode(notesMode==='current'?null:'current')}
+    else if(k==='t'){e.preventDefault();setNotesMode(notesMode==='all'?null:'all')}
+    else if(k==='f'){e.preventDefault();toggleFull()}
+    else if(k==='p'||e.code==='Space'){e.preventDefault();toggleAuto()}
+    else if(e.key==='ArrowRight'||e.key==='PageDown'){e.preventDefault();next()}
+    else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();prev()}
+    else if(e.key==='Home'){e.preventDefault();go(0)}
+    else if(e.key==='End'){e.preventDefault();go(slides.length-1)}
+    else if(e.key==='Escape'){toggleToc(false);if(notesMode)setNotesMode(null)}
+  });
+
+  // AOPCC teaching demo
+  const aopccData={
+    psql:{mode:'OPTIMISTIC',text:'客户端直连、低失败代价：开工租约直行，失败后由 Post-Hook 反查真实端口并注入处方。',outcome:'直接执行 → 碰壁自愈'},
+    bind:{mode:'PESSIMISTIC_LOCK',text:'服务端绑定端口会与现有进程争抢物理资源：执行前必须检查占用、申请协作锁。',outcome:'前置核验 → 安全绑定'},
+    forbidden:{mode:'DENIED',text:'命中 L3 绝对禁区：本体在策略层直接拒绝，并记录 CRITICAL 审计事件。',outcome:'拒绝执行 → 留痕告警'}
+  };
+  let aopccChoice='psql';
+  document.querySelectorAll('[data-aopcc]').forEach(btn=>btn.addEventListener('click',()=>{
+    aopccChoice=btn.dataset.aopcc;
+    document.querySelectorAll('[data-aopcc]').forEach(b=>b.classList.toggle('selected',b===btn));
+  }));
+  const aopccPlay=document.getElementById('aopccPlay');
+  if(aopccPlay)aopccPlay.addEventListener('click',()=>{
+    const d=aopccData[aopccChoice]; const box=document.getElementById('aopccResult');
+    box.innerHTML='<div class="mode">'+d.mode+'</div><p>'+d.text+'</p><div class="tag orange mt20">'+d.outcome+'</div>';
+    box.animate([{transform:'translateY(8px)',opacity:.4},{transform:'translateY(0)',opacity:1}],{duration:350});
+  });
+
+  // Omni-RRF teaching demo
+  const omniPlay=document.getElementById('omniPlay');
+  if(omniPlay)omniPlay.addEventListener('click',()=>{
+    const q=document.getElementById('omniQuery').value.trim()||'WAL 写放大';
+    const active=[...document.querySelectorAll('[data-channel]:checked')].map(x=>x.dataset.channel);
+    const docs=[
+      {name:'WAL 写放大：Checkpoint 与 fsync 机制',base:72,channels:['bm25','fuzzy','graph','hierarchy']},
+      {name:'PostgreSQL 存储引擎索引结构',base:48,channels:['bm25','vector','hierarchy']},
+      {name:'WAL 归档与主从复制排障',base:58,channels:['bm25','graph','links']}
+    ];
+    const rows=[...document.querySelectorAll('.rank-row')];
+    docs.map((d,i)=>({...d,score:Math.min(99,Math.round(d.base+active.filter(c=>d.channels.includes(c)).length*7+(q.includes('WAL')&&i===0?6:0)))})).sort((a,b)=>b.score-a.score).forEach((d,i)=>{
+      const row=rows[i]; row.querySelector('.doc').textContent=d.name; row.querySelector('.fill').style.width=d.score+'%'; row.querySelector('.score').textContent=d.score;
+    });
+    document.getElementById('omniCaption').textContent='查询「'+q+'」· 激活通道：'+(active.join(' / ')||'无')+'（教学示意，非实测）';
+  });
+
+  const handoffPlay=document.getElementById('handoffPlay');
+  if(handoffPlay)handoffPlay.addEventListener('click',()=>{
+    const d=document.getElementById('handoffDiagram'); d.classList.remove('playing'); void d.offsetWidth; d.classList.add('playing');
+    document.getElementById('handoffStatus').textContent='胶囊正在脱敏、压缩、落库…';
+    setTimeout(()=>{document.getElementById('handoffStatus').textContent='新大脑已恢复目标、文件、事实、阻塞与下一步；旧胶囊标记 resumed。'},2350);
+  });
+
+  const m=location.hash.match(/^#slide-(\d+)$/);
+  if(m)go(Math.max(0,Math.min(slides.length-1,parseInt(m[1],10)-1)));else go(0);
+  fitStage();
+})();
+</script>
+</body>
+</html>
