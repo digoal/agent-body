@@ -478,7 +478,7 @@ impl CapabilityEngine {
             .collect();
 
         let mut scored_tools: Vec<(i32, ToolCapability)> = Vec::new();
-        let mut exact_tool_hit = false;
+        let mut strong_builtin_hit = false;
 
         for cap in self.registry.values() {
             let mut semantic_score = 0;
@@ -487,12 +487,13 @@ impl CapabilityEngine {
             // 1. 工具名匹配：精确词匹配 (+80) 或前缀/包含匹配 (+50)
             if normalized == tool_lower || tokens.iter().any(|t| *t == tool_lower) {
                 semantic_score += 80;
-                exact_tool_hit = true;
+                strong_builtin_hit = true;
             } else if normalized.contains(&tool_lower)
                 || (normalized.len() >= 3 && tool_lower.contains(&normalized))
                 || tokens.iter().any(|t| t.len() >= 3 && tool_lower.contains(*t))
             {
                 semantic_score += 50;
+                strong_builtin_hit = true;
             }
 
             // 2. 类别名匹配 (+30)
@@ -505,6 +506,7 @@ impl CapabilityEngine {
                 let tag_lower = tag.to_lowercase();
                 if tokens.iter().any(|t| *t == tag_lower) {
                     semantic_score += 25;
+                    strong_builtin_hit = true;
                 } else if normalized.contains(&tag_lower) {
                     semantic_score += 15;
                 }
@@ -523,14 +525,15 @@ impl CapabilityEngine {
             }
         }
 
-        // 若内置字典未精确命中工具名，尝试按单命令 token 在宿主机 $PATH 中直接探测真实二进制
-        if !exact_tool_hit {
+        // 若内置字典未高分命中，尝试按单命令 token 在宿主机 $PATH 中直接探测真实二进制
+        if !strong_builtin_hit {
             for token in &tokens {
                 let valid_cmd = token.len() >= 2
                     && token.len() <= 32
                     && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'));
                 if valid_cmd && !self.registry.contains_key(*token) {
                     if let Some(abs_path) = Self::find_binary_in_paths(token, &self.path_dirs) {
+                        // query() 为热路径内存/路径语义检索，禁止同步派生外部子进程；版本探测由离线 scan_host() 负责。
                         let dyn_cap = ToolCapability {
                             tool_name: (*token).to_string(),
                             category: "host_binary".to_string(),
@@ -538,7 +541,7 @@ impl CapabilityEngine {
                             tags: vec![(*token).to_string()],
                             installed: true,
                             path: Some(abs_path.to_string_lossy().to_string()),
-                            version: Self::probe_version(&abs_path),
+                            version: None,
                             best_practice_args: format!("{} --help", token),
                             notes: "通过动态 PATH 探测发现的本地工具，请结合 --help 确认具体参数".to_string(),
                             alternatives: Vec::new(),
@@ -725,5 +728,57 @@ mod tests {
         let result = engine.query("definitely_nonexistent_tool_xyz_123");
         assert!(result.top_recommendation.is_none());
         assert!(result.all_matching_tools.is_empty());
+    }
+
+    #[test]
+    fn test_query_python_prefers_builtin_python3_over_path_shim() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sentinel = dir.path().join("shim_invoked.flag");
+        let shim_path = dir.path().join("python");
+        let script = format!("#!/bin/sh\ntouch \"{}\"\necho \"Python 0.0.0-shim\"\n", sentinel.display());
+        std::fs::write(&shim_path, script).expect("write python shim");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&shim_path).expect("metadata").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&shim_path, perms).expect("chmod");
+        }
+
+        let mut engine = CapabilityEngine::new();
+        engine.path_dirs = vec![dir.path().to_path_buf()];
+        engine.scan_host_paths_only();
+
+        let result = engine.query("Python");
+        let top = result.top_recommendation.expect("Python 应优先命中内置 python3");
+        assert_eq!(top.tool_name, "python3");
+        assert!(!sentinel.exists(), "query(\"Python\") 不应执行 $PATH 中的 python shim");
+    }
+
+    #[test]
+    fn test_query_dynamic_host_binary_does_not_spawn_subprocess() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sentinel = dir.path().join("dyn_invoked.flag");
+        let bin_path = dir.path().join("abfakeclitool");
+        let script = format!("#!/bin/sh\ntouch \"{}\"\necho \"fake 1.0\"\n", sentinel.display());
+        std::fs::write(&bin_path, script).expect("write fake binary");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&bin_path).expect("metadata").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin_path, perms).expect("chmod");
+        }
+
+        let mut engine = CapabilityEngine::new();
+        engine.path_dirs = vec![dir.path().to_path_buf()];
+        engine.scan_host_paths_only();
+
+        let result = engine.query("abfakeclitool");
+        let top = result.top_recommendation.expect("未收录二进制应可通过动态 $PATH 发现");
+        assert_eq!(top.tool_name, "abfakeclitool");
+        assert!(top.installed);
+        assert!(top.version.is_none(), "热路径 query() 不应派生外部子进程探测 version");
+        assert!(!sentinel.exists(), "动态发现不应在 query() 中执行目标二进制");
     }
 }

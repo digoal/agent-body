@@ -11,6 +11,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   quality-and-test:
@@ -43,7 +45,10 @@ jobs:
         run: RUST_TEST_THREADS=1 cargo test --locked --workspace --lib
 
       - name: Run workspace integration tests (--tests)
-        run: RUST_TEST_THREADS=1 cargo test --locked --workspace --tests
+        env:
+          CARGO_BUILD_JOBS: "2"
+          RUST_TEST_THREADS: "1"
+        run: cargo test --locked --workspace --tests
 
       - name: Verify optional kernel runtime bridge
         run: cargo test --locked --features kernel-runtime --lib body::kernel_runtime::tests
