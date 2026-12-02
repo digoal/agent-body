@@ -65,6 +65,18 @@ impl MemoryManager {
         source_agent: Option<&str>,
         tags: Vec<String>,
     ) -> Result<String> {
+        self.add_with_expiry(memory_type, content, summary, source_agent, tags, None)
+    }
+
+    pub fn add_with_expiry(
+        &self,
+        memory_type: &str,
+        content: &str,
+        summary: Option<&str>,
+        source_agent: Option<&str>,
+        tags: Vec<String>,
+        expires_at: Option<String>,
+    ) -> Result<String> {
         let canonical_type = Self::normalize_memory_type(memory_type)?;
         let sanitized_content = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
         let sanitized_summary = summary.map(crate::scanner::metadata::SecretRedactor::redact_single_line);
@@ -78,6 +90,7 @@ impl MemoryManager {
             source_agent,
             tags,
             weight,
+            expires_at,
         )
     }
 
@@ -106,6 +119,7 @@ impl MemoryManager {
             source_agent,
             tags,
             eval.calculated_weight,
+            None,
         )?;
         Ok((Some(id), eval))
     }
@@ -118,13 +132,19 @@ impl MemoryManager {
         source_agent: Option<&str>,
         tags: Vec<String>,
         weight: f32,
+        expires_at: Option<String>,
     ) -> Result<String> {
         // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
         let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
         let source_agent: Option<&str> = source_agent.or(ambient_agent.as_deref());
         let id = format!("mem-{}", uuid::Uuid::new_v4());
-        let emb = Self::try_embed_memory(&content, summary.as_deref());
-        let record = MemoryRecord {
+        let mut record = MemoryRecord {
+            provenance: source_agent.map(|agent| format!("agent:{agent}")).unwrap_or_else(|| "user".to_string()),
+            confidence: weight,
+            trust_level: "medium".to_string(),
+            expires_at,
+            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            contradiction_refs: Vec::new(),
             id: id.clone(),
             memory_type: memory_type.to_string(),
             content,
@@ -135,8 +155,10 @@ impl MemoryManager {
             weight,
             pinned: false,
             status: "active".to_string(),
-            embedding: emb,
+            embedding: Vec::new(),
         };
+        record.validate_trust()?;
+        record.embedding = Self::try_embed_memory(&record.content, record.summary.as_deref());
 
         self.storage.insert_memory(&record)?;
         Ok(id)
@@ -145,6 +167,42 @@ impl MemoryManager {
     /// 全文检索记忆
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         self.storage.search_memories_fts(query, limit)
+    }
+
+    pub fn update_trust(
+        &self,
+        memory_id: &str,
+        trust_level: &str,
+        contradiction_refs: Option<Vec<String>>,
+    ) -> Result<MemoryRecord> {
+        let mut memories = self.storage.list_all_memories(100_000)?;
+        let memory = memories
+            .iter_mut()
+            .find(|memory| memory.id == memory_id)
+            .ok_or_else(|| anyhow::anyhow!("memory not found: {memory_id}"))?;
+        memory.trust_level = trust_level.to_string();
+        if let Some(contradiction_refs) = contradiction_refs {
+            memory.contradiction_refs = contradiction_refs;
+        }
+        memory.last_verified_at = Some(chrono::Utc::now().to_rfc3339());
+        memory.validate_trust()?;
+        self.storage.insert_memory(memory)?;
+        Ok(memory.clone())
+    }
+
+    pub fn list_quarantined(&self, limit: usize, query: Option<&str>) -> Result<Vec<MemoryRecord>> {
+        let query = query.unwrap_or("").trim().to_lowercase();
+        let mut records = self.storage.list_all_memories(100_000)?;
+        records.retain(|memory| {
+            memory.is_quarantined()
+                && (query.is_empty()
+                    || memory.id.to_lowercase().contains(&query)
+                    || memory.content.to_lowercase().contains(&query)
+                    || memory.summary.as_deref().unwrap_or("").to_lowercase().contains(&query)
+                    || memory.tags.iter().any(|tag| tag.to_lowercase().contains(&query)))
+        });
+        records.truncate(limit);
+        Ok(records)
     }
 
     fn try_embed_memory(content: &str, summary: Option<&str>) -> Vec<f32> {
@@ -213,6 +271,75 @@ mod tests {
         let results = mm.search("Rust", 10).expect("search");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, id);
+    }
+
+    #[test]
+    fn test_list_quarantined_memories() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let manager = MemoryManager::new(storage.clone());
+        let make_memory = |id: &str, trust_level: &str, contradiction_refs: Vec<String>| MemoryRecord {
+            provenance: "test:quarantine".to_string(),
+            confidence: 0.5,
+            trust_level: trust_level.to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs,
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: format!("{id} quarantine decision"),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["quarantine".to_string()],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        };
+        storage.insert_memory(&make_memory("trusted", "high", Vec::new()))?;
+        storage.insert_memory(&make_memory("low", "low", Vec::new()))?;
+        storage.insert_memory(&make_memory("contradicted", "high", vec!["contra-1".to_string()]))?;
+
+        let quarantined = manager.list_quarantined(10, None)?;
+        assert_eq!(quarantined.len(), 2);
+        assert!(quarantined.iter().any(|memory| memory.id == "low"));
+        assert!(quarantined.iter().any(|memory| memory.id == "contradicted"));
+        let filtered = manager.list_quarantined(10, Some("contradicted"))?;
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, "contradicted");
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_memory_trust_controls_recall() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let manager = MemoryManager::new(storage.clone());
+        storage.insert_memory(&MemoryRecord {
+            provenance: "test:trust_update".to_string(),
+            confidence: 0.7,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            id: "mem-trust-update".to_string(),
+            memory_type: "decision".to_string(),
+            content: "trust update decision".to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["trust".to_string()],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        })?;
+        assert!(manager.search("trust update", 5)?.is_empty());
+        let promoted = manager.update_trust("mem-trust-update", "high", Some(Vec::new()))?;
+        assert_eq!(promoted.trust_level, "high");
+        assert_eq!(manager.search("trust update", 5)?.len(), 1);
+        manager.update_trust("mem-trust-update", "high", Some(vec!["contra-1".to_string()]))?;
+        assert!(manager.search("trust update", 5)?.is_empty());
+        Ok(())
     }
 
     #[test]

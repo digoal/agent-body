@@ -402,7 +402,7 @@ agent-body [OPTIONS] <COMMAND>
 - **示例**:
   ```bash
   agent-body coordination list
-  agent-body coordination release --lock-id "lock-port-8080"
+  agent-body coordination release --lock-id "lock-port-8080" --holder-agent "agent-1"
   agent-body coordination gc
   ```
 

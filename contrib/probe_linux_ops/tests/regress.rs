@@ -158,9 +158,10 @@ fn probes_started_at_long_cmd_multi_listener_established_rhel_cron_and_systemd()
     assert_eq!(tuples.len(), 1);
     assert_eq!(tuples[0].entity_id, "proc:2002");
 
-    let ticks = rt.run_bgworkers_once(&CancellationToken::new()).unwrap();
-    assert_eq!(ticks.len(), 1);
-    assert_eq!(ticks[0].1.emitted_events, 1);
+    let tick = rt
+        .run_bgworker_once("worker:proc_port_drift", &CancellationToken::new())
+        .unwrap();
+    assert_eq!(tick.emitted_events, 1);
 
     let drift_events = rt
         .table_am()

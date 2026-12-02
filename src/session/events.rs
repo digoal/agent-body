@@ -30,6 +30,7 @@ fn append(
     let now = chrono::Utc::now().to_rfc3339();
     let evidence_sha256 = sha256_hex(&serde_json::to_string(&payload)?);
     let event = KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id,
         stream: "session".to_string(),
         event_type: event_type.to_string(),

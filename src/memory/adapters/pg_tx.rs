@@ -178,6 +178,12 @@ impl PgTxMemoryAdapter {
         let mut synced = 0usize;
         for row in snap.hits {
             let rec = MemoryRecord {
+                provenance: "pg_tx:sync".to_string(),
+                confidence: row.salience_score.clamp(0.0, 1.0),
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                contradiction_refs: Vec::new(),
                 id: format!("pgtx-{}", row.fact_key.replace(':', "_")),
                 memory_type: crate::memory::MemoryManager::normalize_memory_type(&row.memory_type)
                     .unwrap_or("fact")
@@ -241,6 +247,12 @@ impl PgTxMemoryAdapter {
 
         if self.config.mirror_writes_to_sqlite {
             let mirror_rec = MemoryRecord {
+                provenance: "pg_tx:mirror".to_string(),
+                confidence: sanitized.salience_score.clamp(0.0, 1.0),
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                contradiction_refs: Vec::new(),
                 id: format!("pgtx-{}", sanitized.fact_key.replace(':', "_")),
                 memory_type: sanitized.memory_type.clone(),
                 content: sanitized.content.clone(),
@@ -445,6 +457,12 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
         }
         // SQLite 降级写入路径
         let rec = MemoryRecord {
+            provenance: "pg_tx:fallback".to_string(),
+            confidence: input.salience_score.clamp(0.0, 1.0),
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            contradiction_refs: Vec::new(),
             id: format!("fallback-{}", input.fact_key.replace(':', "_")),
             memory_type: crate::memory::MemoryManager::normalize_memory_type(&input.memory_type)
                 .unwrap_or("fact")

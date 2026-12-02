@@ -2,6 +2,7 @@
 name = "agent-body"
 version = "1.1.0"
 edition = "2021"
+rust-version = "1.82"
 authors = ["digoal 德哥"]
 description = "Agent Body — 脑体分离架构的 Agent 本体（宿主机具身底座，Rust Edition）"
 license = "Apache-2.0"
@@ -28,6 +29,8 @@ sha2 = "0.11"
 
 # 复用微内核稳定契约中的规范事件类型，保持旗舰窄能力 SPI 与内核线协议一致
 agent-body-sdk = { path = "kernel/body-sdk" }
+agent-body-kernel = { path = "kernel/body-kernel", optional = true }
+agent-body-protocol = { path = "kernel/body-protocol", optional = true }
 
 # SQLite 嵌入式存储 (含 FTS5 全文检索)
 rusqlite = { version = "0.31", features = ["bundled", "chrono"] }
@@ -54,6 +57,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 urlencoding = "2.1"
 duckdb = { version = "1.20000.2", features = ["bundled", "chrono"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
+
+[features]
+kernel-runtime = ["dep:agent-body-kernel", "dep:agent-body-protocol"]
 
 [dev-dependencies]
 tempfile = "3.10"

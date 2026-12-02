@@ -4,6 +4,9 @@ use agent_body::storage::{CoordinationLock, Storage};
 use agent_body::coordination::{CoordinationEngine, LockRequest, LockResult, LockScope, ResourceType};
 use agent_body::api::hooks::AgentHookEngine;
 
+#[path = "common/pg.rs"]
+mod pg;
+
 #[test]
 fn test_concurrent_port_lock_exclusion() {
     let storage = Storage::open_in_memory().expect("open storage");
@@ -75,6 +78,111 @@ fn test_concurrent_directory_lock_shared() {
     }
 
     assert_eq!(granted_count, 3, "所有申请共享锁的 Agent 均应成功获取");
+}
+
+#[test]
+fn test_shared_to_exclusive_upgrade_conflict_is_denied() {
+    let storage = Storage::open_in_memory().expect("open storage");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+    for holder in ["agent-a", "agent-b"] {
+        let req = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/repo/shared.rs".to_string(),
+            scope: LockScope::Shared,
+            holder_agent: holder.to_string(),
+            holder_pid: None,
+            ttl_seconds: 120,
+            metadata: None,
+        };
+        assert!(matches!(engine.try_acquire(&req).expect("shared acquire"), LockResult::Granted { .. }));
+    }
+
+    let upgrade = LockRequest {
+        resource_type: ResourceType::File,
+        resource_id: "/repo/shared.rs".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "agent-a".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    assert!(matches!(engine.try_acquire(&upgrade).expect("upgrade"), LockResult::Denied { .. }));
+}
+
+#[test]
+fn test_parent_child_file_locks_conflict_in_both_directions() {
+    let storage = Storage::open_in_memory().expect("open storage");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+    let parent = LockRequest {
+        resource_type: ResourceType::Directory,
+        resource_id: "/repo/".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "parent-agent".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    assert!(matches!(engine.try_acquire(&parent).expect("parent acquire"), LockResult::Granted { .. }));
+    let child = LockRequest {
+        resource_type: ResourceType::File,
+        resource_id: "/repo/src/lib.rs".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "child-agent".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    let child_result = engine.try_acquire(&child).expect("child acquire");
+    assert!(matches!(child_result, LockResult::Denied { .. }), "expected Denied, got {child_result:?}");
+
+    let parent_lock = storage
+        .get_coordination_lock("directory", "/repo/")
+        .expect("get parent")
+        .expect("parent lock");
+    assert!(engine.release(&parent_lock.lock_id, "parent-agent").expect("release parent"));
+
+    let child_first = LockRequest {
+        resource_type: ResourceType::File,
+        resource_id: "/other/lib.rs".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "child-agent".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    assert!(matches!(engine.try_acquire(&child_first).expect("child first"), LockResult::Granted { .. }));
+    let parent_second = LockRequest {
+        resource_type: ResourceType::Directory,
+        resource_id: "/other/".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "parent-agent".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    assert!(matches!(engine.try_acquire(&parent_second).expect("parent second"), LockResult::Denied { .. }));
+}
+
+#[test]
+fn test_release_requires_holder_and_uses_conditional_delete() {
+    let storage = Storage::open_in_memory().expect("open storage");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+    let req = LockRequest {
+        resource_type: ResourceType::File,
+        resource_id: "/repo/owned.rs".to_string(),
+        scope: LockScope::Exclusive,
+        holder_agent: "owner".to_string(),
+        holder_pid: None,
+        ttl_seconds: 120,
+        metadata: None,
+    };
+    let lock_id = match engine.try_acquire(&req).expect("acquire") {
+        LockResult::Granted { lock_id, .. } => lock_id,
+        other => panic!("unexpected lock result: {other:?}"),
+    };
+    assert!(!engine.release(&lock_id, "intruder").expect("denied release"));
+    assert!(storage.get_coordination_lock("file", "/repo/owned.rs").expect("get lock").is_some());
+    assert!(engine.release(&lock_id, "owner").expect("owner release"));
 }
 
 #[test]
@@ -256,19 +364,9 @@ fn test_gc_cleans_expired_only() {
 #[test]
 fn test_pg_advisory_lock_cross_connection() {
     use agent_body::storage::PgStorageProvider;
-    const PG_TEST_URL: &str = "postgresql://postgres@127.0.0.1:5432/agent_body_test";
-
-    let p1 = match PgStorageProvider::connect(PG_TEST_URL) {
-        Ok(p) => p,
-        Err(_) => {
-            eprintln!("本地 PostgreSQL 未就绪，跳过跨连接 Advisory Lock 测试");
-            return;
-        }
-    };
-    let p2 = match PgStorageProvider::connect(PG_TEST_URL) {
-        Ok(p) => p,
-        Err(_) => return,
-    };
+    let temp_db = pg::TempPgDatabase::try_create().expect("PostgreSQL test database");
+    let p1 = PgStorageProvider::connect(&temp_db.pg_url).expect("connect p1");
+    let p2 = PgStorageProvider::connect(&temp_db.pg_url).expect("connect p2");
 
     let lock_key: i64 = 0x1234_5678_9ABC;
 

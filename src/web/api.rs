@@ -258,9 +258,20 @@ pub fn handle_governance(req: &HttpRequest, storage: &dyn StorageProvider) -> Ht
     let placement_rules = storage.get_placement_rules().unwrap_or_default();
     let scan_policies = storage.get_scan_policies().unwrap_or_default();
     let memories = if query.trim().is_empty() {
-        storage.list_all_active_memories(50).unwrap_or_default()
+        storage
+            .list_all_active_memories(100)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|memory| memory.is_recallable())
+            .take(50)
+            .collect::<Vec<_>>()
     } else {
-        storage.search_memories_fts(query.trim(), 50).unwrap_or_default()
+        storage
+            .search_memories_fts(query.trim(), 50)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|memory| memory.is_recallable())
+            .collect()
     };
     let recent_changes = storage.list_changes(80).unwrap_or_default();
 

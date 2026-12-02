@@ -48,6 +48,7 @@ fn build_payload(rec: &AuditEventRecord, action: Option<&ActionEnvelope>) -> Sie
 
 fn build_event(payload: SiemOutboxPayload) -> Result<KernelEventRecord> {
     Ok(KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id: format!("siem:{}", payload.audit_record.event_id),
         stream: "siem_outbox".to_string(),
         event_type: "siem.audit.export".to_string(),
@@ -101,6 +102,7 @@ fn load(provider: &dyn StorageProvider) -> Result<Vec<SiemOutboxPayload>> {
     })?;
     let mut out = Vec::with_capacity(events.len());
     for event in events {
+        event.validate().map_err(anyhow::Error::msg)?;
         let payload: SiemOutboxPayload = serde_json::from_value(event.payload)
             .map_err(|e| anyhow::anyhow!("解析旗舰 SIEM outbox 载荷失败: {}", e))?;
         if payload.schema_version != SIEM_SCHEMA_VERSION {

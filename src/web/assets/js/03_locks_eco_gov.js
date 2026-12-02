@@ -19,7 +19,7 @@ async function loadLocks() {
             <strong class="mono">${esc(l.resource_type)}:${esc(l.resource_id)}</strong>
             <div>
               <span class="badge">${esc(l.scope)}</span>
-              <button class="btn btn-danger btn-xs" onclick="releaseLock('${esc(l.resource_type)}','${esc(l.resource_id)}')">强制释放</button>
+              <button class="btn btn-danger btn-xs" data-lock-type="${esc(l.resource_type)}" data-lock-id="${esc(l.resource_id)}" data-holder="${esc(l.holder_agent)}" onclick="releaseLock(this.dataset.lockType, this.dataset.lockId, this.dataset.holder)">释放</button>
             </div>
           </div>
           <div class="muted-text">持有者: ${esc(l.holder_agent)} · 剩余 TTL: ${l.remaining_ttl_secs}s</div>
@@ -69,15 +69,15 @@ async function loadLocks() {
   }
 }
 
-window.releaseLock = async function (resourceType, resourceId) {
+window.releaseLock = async function (resourceType, resourceId, holderAgent) {
   const token = (document.getElementById("lock-auth-token")?.value || "").trim();
   try {
     await apiPost(
       "/api/v1/locks/release",
-      { resource_type: resourceType, resource_id: resourceId, agent_id: "admin_web", force: true },
+      { resource_type: resourceType, resource_id: resourceId, holder_agent: holderAgent, force: false },
       token
     );
-    mirrorBlackScreen(`agent-body coordination release --resource-type ${resourceType} --resource-id "${resourceId}"`, "body_lock_release", { resource_type: resourceType, resource_id: resourceId });
+    mirrorBlackScreen(`agent-body coordination release --resource-type ${resourceType} --resource-id "${resourceId}" --holder-agent "${holderAgent}"`, "body_lock_release", { resource_type: resourceType, resource_id: resourceId, holder_agent: holderAgent });
     loadLocks();
     loadOverview();
   } catch (e) {

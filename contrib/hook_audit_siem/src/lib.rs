@@ -299,6 +299,7 @@ impl BgWorkerRoutine for SiemFlushWorker {
             ctx.table_am().event_append(
                 "siem_outbox",
                 &KernelEventRecord {
+                    schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
                     event_id: format!("siem-{}-{idx}-{}", env.trace_id, ctx.trace_id),
                     stream: "siem_outbox".to_string(),
                     event_type: "siem.audit.export".to_string(),

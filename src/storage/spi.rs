@@ -115,6 +115,15 @@ pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore {
         self.list_all_active_memories(limit)
     }
     fn update_memory_status(&self, memory_id: &str, status: &str) -> Result<usize>;
+    fn archive_expired_memories(&self) -> Result<usize> {
+        let mut archived = 0usize;
+        for memory in self.list_all_memories(100_000)? {
+            if memory.status == "active" && memory.is_expired() {
+                archived += self.update_memory_status(&memory.id, "archived")?;
+            }
+        }
+        Ok(archived)
+    }
 
     // ─── Changes ─────────────────────────────────────────────────────
     fn record_change(&self, change: &ChangeRecord) -> Result<()>;

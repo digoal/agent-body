@@ -96,6 +96,11 @@ CITIZEN_REGISTRY: list[dict] = [
             "scripts/citizen_sync.py",
             "scripts/arch_boundary_check.py",
             "scripts/code_hygiene.py",
+            "scripts/verify_presentations.py",
+            "scripts/package_release.py",
+            "scripts/verify_release.py",
+            "scripts/real_task_eval.py",
+            "tests/real_tasks/test_tooling.py",
             ".github/workflows/ci.yml",
             ".github/workflows/release.yml",
         ],
@@ -113,6 +118,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "ring": "Ring 3 · 工程知识与操作手册",
         "name": "架构规格书 (`docs/design_doc/`) 与产品边界准则",
         "paths": [
+            "docs/design_doc/adr-kernel-runtime.md",
             "docs/design_doc/05-architecture.md",
             "docs/design_doc/06-api-spec.md",
             "docs/design_doc/07-data-model.md",
@@ -126,7 +132,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C11",
         "ring": "Ring 3 · 工程知识与操作手册",
         "name": "需求演进账 (`ISSUE.md`)、体验总账 (`user_feedback.md`) 与活跃路线图",
-        "paths": ["ISSUE.md", "user_feedback.md", "docs/src_doc/roadmap-phase76-78.md", "docs/src_doc/progress.md"],
+        "paths": ["ISSUE.md", "user_feedback.md", "docs/src_doc/roadmap-endgame-m0-m4.md", "docs/src_doc/progress.md"],
         "verify": "make evolution-check",
     },
     {
@@ -174,6 +180,7 @@ CITIZEN_REGISTRY: list[dict] = [
             "skills/agent-body-doc-writer/SKILL.md",
             "skills/agent-body-guide/SKILL.md",
             "skills/agent-body-citizen-align/SKILL.md",
+            "skills/agent-body-retrospective/SKILL.md",
         ],
         "verify": "make evolution-check && make citizen-audit",
     },
@@ -651,13 +658,15 @@ def run_cross_citizen_audit() -> dict:
 
     # --- CC-6: 发版说明、对外技术长文、SVG 与边界文档同步校验 ---
     rel_note = ROOT / f"docs/releases/v{app_ver}.md"
-    if not rel_note.exists():
-        checks["CC-6_release_article_boundary_sync"].append(f"缺少当前版本发版说明 docs/releases/v{app_ver}.md")
+    draft_notes = sorted((ROOT / "docs/releases").glob("v*-rc*.md"))
+    active_note = draft_notes[-1] if draft_notes else rel_note
+    if not active_note.exists():
+        checks["CC-6_release_article_boundary_sync"].append(f"缺少当前版本发版说明 {active_note.relative_to(ROOT)}")
     else:
-        rntxt = rel_note.read_text(encoding="utf-8")
+        rntxt = active_note.read_text(encoding="utf-8")
         if f"v{bench_ver}" not in rntxt or str(verified_tests) not in rntxt:
             checks["CC-6_release_article_boundary_sync"].append(
-                f"docs/releases/v{app_ver}.md 未同步 Bench v{bench_ver} 与测试数 {verified_tests}"
+                f"{active_note.relative_to(ROOT)} 未同步 Bench v{bench_ver} 与测试数 {verified_tests}"
             )
     rel_readme = ROOT / "docs/releases/README.md"
     if rel_readme.exists():
@@ -690,23 +699,33 @@ def run_cross_citizen_audit() -> dict:
                 )
 
     # --- CC-8: 跨平台发版矩阵、macOS 编译防回归与 Skills 全量登记校验 ---
+    ci_yml = ROOT / ".github/workflows/ci.yml"
     rel_yml = ROOT / ".github/workflows/release.yml"
-    if rel_yml.exists():
-        rtxt = rel_yml.read_text(encoding="utf-8")
-        for triple in (
-            "x86_64-unknown-linux-gnu",
-            "aarch64-unknown-linux-gnu",
-            "aarch64-apple-darwin",
-            "x86_64-apple-darwin",
-        ):
-            if triple not in rtxt:
-                checks["CC-8_cross_platform_and_skills_guard"].append(
-                    f".github/workflows/release.yml 缺少目标平台 {triple}"
-                )
-        if "--target ${{ matrix.target }}" not in rtxt:
+    ci_txt = ci_yml.read_text(encoding="utf-8") if ci_yml.exists() else ""
+    rel_txt = rel_yml.read_text(encoding="utf-8") if rel_yml.exists() else ""
+    build_txt = f"{ci_txt}\n{rel_txt}"
+    for triple in (
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+    ):
+        if triple not in build_txt:
             checks["CC-8_cross_platform_and_skills_guard"].append(
-                ".github/workflows/release.yml 的 cargo build 未显式传入 --target ${{ matrix.target }}"
+                f"CI/release 工作流缺少目标平台 {triple}"
             )
+    if "--target ${{ matrix.target }}" not in ci_txt:
+        checks["CC-8_cross_platform_and_skills_guard"].append(
+            ".github/workflows/ci.yml 的 cargo build 未显式传入 --target ${{ matrix.target }}"
+        )
+    if "actions/download-artifact" not in rel_txt:
+        checks["CC-8_cross_platform_and_skills_guard"].append(
+            ".github/workflows/release.yml 未晋升 CI 制品"
+        )
+    if re.search(r"\bcargo\s+build\b", rel_txt):
+        checks["CC-8_cross_platform_and_skills_guard"].append(
+            ".github/workflows/release.yml 禁止重新构建发布制品"
+        )
     for build_file in ("Makefile", ".github/workflows/ci.yml", ".github/workflows/release.yml"):
         bfp = ROOT / build_file
         if bfp.exists():

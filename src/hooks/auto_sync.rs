@@ -186,6 +186,12 @@ impl AutoSyncEngine {
 
                     let mem_id = format!("mem-hook-{}", uuid::Uuid::new_v4());
                     let mem_rec = MemoryRecord {
+                        provenance: "hook:auto_sync".to_string(),
+                        confidence: 0.6,
+                        trust_level: "medium".to_string(),
+                        expires_at: None,
+                        last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                        contradiction_refs: Vec::new(),
                         id: mem_id.clone(),
                         memory_type: "note".to_string(),
                         content: format!("{}\n{}", prefix_marker, summary_str),

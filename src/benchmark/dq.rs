@@ -881,6 +881,12 @@ mod tests {
         let storage = SqliteStorageProvider::open_in_memory().expect("sqlite");
         storage
             .insert_memory(&crate::storage::models::MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "low".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: "sleep-sum-bad".to_string(),
                 memory_type: "experience".to_string(),
                 content: "leaked api_key=sk-proj-BadLeakSleepSummary12345678".to_string(),

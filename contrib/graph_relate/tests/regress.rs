@@ -61,6 +61,9 @@ fn test_readonly_cypher_guard_rejects_mutations_and_allows_reads() {
 #[test]
 fn test_relate_engine_full_lifecycle_and_kernel_extension() {
     if !has_relate_lib() {
+        if std::env::var("AGENT_BODY_REQUIRE_RELATE").as_deref() == Ok("1") {
+            panic!("AGENT_BODY_REQUIRE_RELATE=1 但 librelate_ffi.so 不可用");
+        }
         eprintln!("⚠️ 跳过需 librelate_ffi.so 的 live 测试（尚未安装至 /usr/local/lib/librelate_ffi.so）");
         return;
     }

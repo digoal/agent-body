@@ -35,7 +35,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `dev` 18 工具减税 `-51.6%` Schema 字节与 `core` 10 工具）、**30 组顶层 CLI 命令**（含 `body metrics`）、自动化 Hook 引擎（Antigravity / Claude / Cursor / Codex / Hermes + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` 噪音目录/压缩文件拦截与大文件首屏切片）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、AWR 黄金基线差分、ADDM 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
-3. **三后端存储 SPI（81 核心方法 + 3 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 29 表 WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
+3. **三后端存储 SPI（82 核心方法 + 3 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 29 表 WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
 ---
 
@@ -92,7 +92,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 - **Benchmark `v4.1` 帕累托双门禁战报**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：
   - 覆盖 22 大真实工程负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹** 与有效信息密度提升；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **六重确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 清零（`0 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**721 项全工作区自动化测试全绿**（旗舰 `663` + `kernel`/`protocol`/`sdk`/`dba` `34` + `contrib` `20` + `distributions` `4`）、Playwright WebUI 14 工作台与 9 份演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 清零（`0 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**744 项全工作区自动化测试全绿**（旗舰 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）、Playwright WebUI 14 工作台与 16 份演说无头全检。
 
 ---
 

@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=81 tables=29 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=12 distributions=3 verified_tests=721 -->
+<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=82 tables=29 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=12 distributions=3 verified_tests=744 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["六重门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 721 tests + verify-webui/decks)"]
+        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 744 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -42,7 +42,7 @@ flowchart LR
 
 1. **只读 `Tier-0` 入口（仅 2 份文档）**：
    - 本文件 `EVOLUTION_GUIDE.md`（架构锚点 + 10 大场景变更触点矩阵 + 模块/测试坐标）；
-   - 当前最新活跃路线图 [docs/src_doc/roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)（Phase 99 信任收敛与运行时正确性基线见 [docs/src_doc/roadmap-phase99.md](docs/src_doc/roadmap-phase99.md)；历史 Phase 98 机制级随机实验见 [docs/src_doc/roadmap-phase98.md](docs/src_doc/roadmap-phase98.md)；历史 Phase 97 随机化对照组见 [docs/src_doc/roadmap-phase97.md](docs/src_doc/roadmap-phase97.md)；历史 Phase 96 本体净值账见 [docs/src_doc/roadmap-phase96.md](docs/src_doc/roadmap-phase96.md)；历史 Phase 95 本体净贡献趋势见 [docs/src_doc/roadmap-phase95.md](docs/src_doc/roadmap-phase95.md)；历史 Phase 94 处方归因 DiD 净贡献见 [docs/src_doc/roadmap-phase94.md](docs/src_doc/roadmap-phase94.md)；（历史 Phase 93 画像快照基线与劣化告警见 [docs/src_doc/roadmap-phase93.md](docs/src_doc/roadmap-phase93.md)；Phase 92 处方疗效度量见 [docs/src_doc/roadmap-phase92.md](docs/src_doc/roadmap-phase92.md)；Phase 91 Eagle 处方回灌闭环见 [docs/src_doc/roadmap-phase91.md](docs/src_doc/roadmap-phase91.md)；Phase 90 Eagle 效能画像与浪费点归因见 [docs/src_doc/roadmap-phase90.md](docs/src_doc/roadmap-phase90.md)；Phase 89 活跃会话 Top-N 排行 + 实时洞察见 [docs/src_doc/roadmap-phase89.md](docs/src_doc/roadmap-phase89.md)；Phase 88 `pg_stat_statements` 慢工具 Top-N 与跨 Agent P95 趋势见 [docs/src_doc/roadmap-phase88.md](docs/src_doc/roadmap-phase88.md)；Phase 87 `pg_stat_activity` 活跃会话实时可视化见 [docs/src_doc/roadmap-phase87.md](docs/src_doc/roadmap-phase87.md)；Phase 86 见 [docs/src_doc/roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)；Phase 85 见 [docs/src_doc/roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)；Phase 84 `ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark 见 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)；Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
+   - 当前唯一活跃路线图 [docs/src_doc/roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md)（Phase100 为实现台账）（Phase 99 信任收敛与运行时正确性基线见 [docs/src_doc/roadmap-phase99.md](docs/src_doc/roadmap-phase99.md)；历史 Phase 98 机制级随机实验见 [docs/src_doc/roadmap-phase98.md](docs/src_doc/roadmap-phase98.md)；历史 Phase 97 随机化对照组见 [docs/src_doc/roadmap-phase97.md](docs/src_doc/roadmap-phase97.md)；历史 Phase 96 本体净值账见 [docs/src_doc/roadmap-phase96.md](docs/src_doc/roadmap-phase96.md)；历史 Phase 95 本体净贡献趋势见 [docs/src_doc/roadmap-phase95.md](docs/src_doc/roadmap-phase95.md)；历史 Phase 94 处方归因 DiD 净贡献见 [docs/src_doc/roadmap-phase94.md](docs/src_doc/roadmap-phase94.md)；（历史 Phase 93 画像快照基线与劣化告警见 [docs/src_doc/roadmap-phase93.md](docs/src_doc/roadmap-phase93.md)；Phase 92 处方疗效度量见 [docs/src_doc/roadmap-phase92.md](docs/src_doc/roadmap-phase92.md)；Phase 91 Eagle 处方回灌闭环见 [docs/src_doc/roadmap-phase91.md](docs/src_doc/roadmap-phase91.md)；Phase 90 Eagle 效能画像与浪费点归因见 [docs/src_doc/roadmap-phase90.md](docs/src_doc/roadmap-phase90.md)；Phase 89 活跃会话 Top-N 排行 + 实时洞察见 [docs/src_doc/roadmap-phase89.md](docs/src_doc/roadmap-phase89.md)；Phase 88 `pg_stat_statements` 慢工具 Top-N 与跨 Agent P95 趋势见 [docs/src_doc/roadmap-phase88.md](docs/src_doc/roadmap-phase88.md)；Phase 87 `pg_stat_activity` 活跃会话实时可视化见 [docs/src_doc/roadmap-phase87.md](docs/src_doc/roadmap-phase87.md)；Phase 86 见 [docs/src_doc/roadmap-phase86.md](docs/src_doc/roadmap-phase86.md)；Phase 85 见 [docs/src_doc/roadmap-phase85.md](docs/src_doc/roadmap-phase85.md)；Phase 84 `ISSUE #58` 多客户端 Hook 矩阵同步 + 离线 Transcript 回放 A/B Benchmark 见 [docs/src_doc/roadmap-phase84.md](docs/src_doc/roadmap-phase84.md)；Phase 83 `token-audit` 与动态水位见 [docs/src_doc/roadmap-phase83.md](docs/src_doc/roadmap-phase83.md)；Phase 82 `Session Read Ledger` × 结构骨架见 [docs/src_doc/roadmap-phase82.md](docs/src_doc/roadmap-phase82.md)；Phase 81 Rust 单入口 Hook 统一与命令蒸馏见 [docs/src_doc/roadmap-phase81.md](docs/src_doc/roadmap-phase81.md)；Phase 80 Token 守卫见 [docs/src_doc/roadmap-phase80.md](docs/src_doc/roadmap-phase80.md)；Phase 79 超集检索见 [docs/src_doc/roadmap-phase79.md](docs/src_doc/roadmap-phase79.md)；PG 事务海马体方案 A→B 见 [docs/src_doc/roadmap-phase76-78.md](docs/src_doc/roadmap-phase76-78.md)；已完成基线见 [docs/src_doc/roadmap-phase75.md](docs/src_doc/roadmap-phase75.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)）。
 2. **运行 O(1) 实时架构快照与一等公民变更路由（`<100ms`，禁止手工扫全仓）**：
    ```bash
    # 看全局计数与漂移校验
@@ -65,20 +65,20 @@ flowchart LR
 | 圈层 | 编号 | 一等公民类别 | 真相源与关键落点 |
 |:---:|:---:|---|---|
 | **Ring 1 · 内核与契约源头** | **C01** | 源码内联注释、Rustdoc 与错误消息 | `src/lib.rs` (`//!`) · 各引擎 Rustdoc (`ledger.rs`/`probes.rs`/`types.rs`) |
-| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`19` 集成/契约/PG18压测/E2E) · `contrib/*/tests/regress.rs` · Playwright E2E |
+| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`29` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
 | | **C03** | CLI 命令树与 `--help` 文本 | `src/main.rs` · `src/cli_args.rs` · `src/cli_subcommands.rs` · `src/cli_handlers/*` |
 | | **C04** | MCP Schema、Web API、Parity 与 UI | `src/api/mcp_schemas*.rs` · `src/web/{server.rs,parity_api/*,assets/*}` |
 | | **C05** | 配置模板、环境变量与部署清单 | `config.example.toml`（与 `src/config/types.rs` 逐字段对齐）· `Dockerfile` · `docker-compose.yml` · `Makefile` |
 | | **C06** | 三后端存储 Schema 与无损迁移 | `src/storage/{schema,pg_schema,duckdb_schema}.sql` · `schema_reconcile.rs` · `contrib/mem_pg_tx/src/schema.rs` |
 | **Ring 2 · 自动化验证与门禁** | **C07** | 三轨实证 Benchmark 与 PR 账本 | `src/benchmark/{mod,dq,provenance,ledger}.rs` · `workloads/*` |
-| | **C08** | 六重确定性质量门禁与 CI/CD | `evolution_manifest.py` · `citizen_sync.py` · `arch_boundary_check.py` · `code_hygiene.py` · `.github/workflows/{ci,release}.yml` |
+| | **C08** | 7 项确定性质量门禁与 CI/CD | `evolution_manifest.py` · `citizen_sync.py` · `arch_boundary_check.py` · `code_hygiene.py` · `package_release.py` · `verify_release.py` · `real_task_eval.py` · `tests/real_tasks/test_tooling.py` · `.github/workflows/{ci,release}.yml` |
 | | **C09** | 自进化活地图与 CodeGraph 索引 | `EVOLUTION_GUIDE.md`（`<!-- MANIFEST: -->` + 矩阵）· `.codegraph/codegraph.db` |
 | **Ring 3 · 工程知识与操作手册** | **C10** | 架构规格书与产品边界准则 | `docs/design_doc/05~22` · `docs/src_doc/product-boundaries-and-governance.md` |
-| | **C11** | 需求账、体验总账与活跃路线图 | `ISSUE.md` · `user_feedback.md` · `docs/src_doc/roadmap-phase*.md` · `progress.md` |
+| | **C11** | 需求账、体验总账与活跃路线图 | `ISSUE.md` · `user_feedback.md` · `docs/src_doc/roadmap-endgame-m0-m4.md` · `progress.md` |
 | | **C12** | 开发指南、安装手册与三视角指南 | `docs/src_doc/development.md` · `INSTALL.md` · `docs/arch/01~03` |
 | | **C13** | 10 卷官方使用手册与总索引 | `docs/README.md` · `docs/src_doc/product-manual.md` · `docs/manual/README.md` + `01~10` |
 | **Ring 4 · 对外阵地与智能体认知** | **C14** | 项目总门面与版本发版说明 | `README.md` · `docs/releases/README.md` · `docs/releases/vX.Y.Z.md` |
-| | **C15** | Agent 内置技能包 (`SKILL.md`) | `skills/agent-body-{developer,doc-writer,guide,citizen-align}/SKILL.md` |
+| | **C15** | Agent 内置技能包 (`SKILL.md`) | `skills/agent-body-{developer,doc-writer,guide,citizen-align,retrospective}/SKILL.md` |
 | | **C16** | Decks-as-Code 演说、长文与 SVG | `scripts/{deck_engine,deck_visuals,build_*}.py` · `presentation/*.html` · `docs/markdown/{why-*,svg/architecture.svg}` |
 
 ### 高效率 × 高质量：O(1) 增量交叉对齐四步工作法
@@ -95,9 +95,9 @@ flowchart LR
 
 | 层级 | 文档集合 | 阅读规则 |
 |:---:|---|---|
-| **`Tier-0`** | `EVOLUTION_GUIDE.md` + 最新活跃 `docs/src_doc/roadmap-phase*.md` | **每次新会话必读** |
+| **`Tier-0`** | `EVOLUTION_GUIDE.md` + 唯一活跃 `docs/src_doc/roadmap-endgame-m0-m4.md` | **每次新会话必读** |
 | **`Tier-1`** | `docs/design_doc/05~22`、`docs/manual/01~10`、`docs/src_doc/{development,progress}.md`、`user_feedback.md`、`ISSUE.md` | **按变更场景精准跳读** |
-| **`Tier-2`** | `docs/src_doc/archive/`、`docs/src_doc/roadmap-phase52..75.md`、`docs/design_doc/review*.md` | **历史冻结，严禁常规迭代全量扫描** |
+| **`Tier-2`** | `docs/src_doc/archive/`、`docs/src_doc/roadmap-phase52..75.md`、`docs/design_doc/review*.md`、`docs/retrospective/` | **历史冻结；复盘任务按需精准读取，常规迭代禁止全量扫描** |
 
 ---
 
@@ -149,7 +149,7 @@ flowchart LR
 | `src/preflight/` | `PreflightChecker`, `PreflightReport` | 依赖预检、磁盘水位预警与 `0600/0700` 安全基线检查 |
 | `src/scanner/` | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `OllamaAnnotator`, `AssetSearchEngine`, `multimodal`, `multimodal_ext` | 白黑灰分级扫描、纯 Rust 多模态 L1A & 魔数统一分类、Omni-RRF + `kv_filter` 检索及三层语义标注 |
 | `src/session/` | `SessionManager`, `SessionLifecycleManager` | 会话绑定、完工结清与临时垃圾回收 |
-| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 81 方法核心 SPI + 3 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
+| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 82 方法核心 SPI + 3 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
 | `src/tui/` | `TuiDashboard` | 终端单屏实时看板 |
 | `src/watcher/` | `FileWatcher`, `ChangeHandler` | `inotify` 剪枝监听、300ms 防抖与 60s 审计防洪同步 |
 | `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 9 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |
@@ -162,7 +162,7 @@ flowchart LR
 | **周边 `contrib/` (12 五件套)** | `idx_fts_fuzzy` · `gov_placement` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | `kernel-minimal` (`~3.9M`) · `aiops-probe` (`~6.7M`) · `dba-sentinel` (`~6.4M`) | 零 DuckDB / 零 C++ 运行时；内置 `self-check` / `metrics` / `diagnose` |
 
-### 4.3 29 套自动化集成与回归测试矩阵（全工作区 `721` 项测试）
+### 4.3 29 套自动化集成与回归测试矩阵（全工作区 `744` 项测试）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
@@ -181,13 +181,13 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：六重确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict) + 全工作区 721 项测试
+# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 744 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E
 make verify-webui
 
-# 3. 改动 presentation/ 或演说脚本时必跑：Playwright 9 份演说视觉与交互全检
+# 3. 改动 presentation/ 或演说脚本时必跑：Playwright 16 份演说视觉与交互全检
 make verify-decks
 
 # 4. 核心代码/发版收口时必跑：重编安装、核验 git_hash、现网对账与镜像同步

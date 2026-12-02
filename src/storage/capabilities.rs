@@ -67,10 +67,37 @@ pub trait AuditStore: Send + Sync {
     }
 }
 
+pub(crate) fn lock_paths_conflict(
+    left_type: &str,
+    left_path: &str,
+    right_type: &str,
+    right_path: &str,
+) -> bool {
+    if !matches!(left_type, "file" | "directory") || !matches!(right_type, "file" | "directory") {
+        return false;
+    }
+    let left = left_path.trim_end_matches('/');
+    let right = right_path.trim_end_matches('/');
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    if left == right {
+        return left_type != right_type;
+    }
+    left.starts_with(&format!("{right}/")) || right.starts_with(&format!("{left}/"))
+}
+
 /// 多 Agent 协作锁与等待队列存储端口。
 pub trait CoordinationStore: Send + Sync {
     fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool>;
     fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool>;
+    fn delete_coordination_lock_if_holder(
+        &self,
+        _lock_id: &str,
+        _holder_agent: &str,
+    ) -> Result<bool> {
+        unsupported("CoordinationStore", "delete_coordination_lock_if_holder")
+    }
     fn get_coordination_lock(
         &self,
         resource_type: &str,

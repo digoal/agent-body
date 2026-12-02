@@ -74,7 +74,7 @@ flowchart TD
 
 ### 步骤 1: 提取代码事实
 在动笔前，Agent 必须快速查阅：
-- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 81 核心 SPI + 3 窄能力 SPI / 29 表 + 3 微内核 Crate / 12 `contrib/` 扩展 / 3 精简发行版 / 721 项全工作区测试锚点与 10 大演进场景触点矩阵；
+- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 82 核心 SPI + 3 窄能力 SPI / 29 表 + 3 微内核 Crate / 12 `contrib/` 扩展 / 3 精简发行版 / 744 项全工作区测试锚点与 10 大演进场景触点矩阵；
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划与四大发行版装配规格；
 - `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 30 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；

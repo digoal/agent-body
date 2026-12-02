@@ -32,13 +32,13 @@ sequenceDiagram
 ## 2. 客户端配置指南
 
 ### 2.1 Claude Desktop 配置
-在 Claude Desktop 配置文件中（Linux: `~/.config/Claude/claude_desktop_config.json` 或 macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`）添加：
+在 Claude Desktop 配置文件中（Linux: `~/.config/Claude/claude_desktop_config.json` 或 macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`）添加。确保 `~/.local/bin` 已加入客户端进程的 `PATH`：
 
 ```json
 {
   "mcpServers": {
     "agent-body": {
-      "command": "/usr/local/bin/agent-body",
+      "command": "agent-body",
       "args": ["mcp"]
     }
   }
@@ -49,7 +49,7 @@ sequenceDiagram
 在 Cursor Settings -> Features -> MCP Servers 中新增：
 - **Name**: `agent-body`
 - **Type**: `command`
-- **Command**: `/root/new/work/agent-body/target/release/agent-body mcp`
+- **Command**: `agent-body mcp`
 
 ---
 
@@ -70,7 +70,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
-| `body_memory_add` | 写入跨会话长期记忆（支持 `pg_tx` 双时态写穿与 CAS 纪元校验） | `memory_type`, `content`, `summary`, `tags`, `fact_key`, `evidence_tier`, `expected_epoch` |
+| `body_memory_add` | 写入跨会话长期记忆（支持 `pg_tx` 双时态写穿与 CAS 纪元校验；内置存储支持 RFC3339 `expires_at`，到期停止召回并由后台归档） | `memory_type`, `content`, `summary`, `tags`, `expires_at`, `fact_key`, `evidence_tier`, `expected_epoch` |
 | `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行与历史版本） | `query`, `limit`, `hybrid`, `as_of_epoch`, `include_history`, `tenant_scope` |
 | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
@@ -217,7 +217,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税与 PreToolUse Token 守卫（Phase 58 / Phase 80）**：在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 仅暴露 18 个高频研发工具（实测较 `full` 43 工具立减 **58.1%** 工具数、`35,252 -> 17,065 bytes` 约省 **51.6%** Schema 上下文税），或设 `"core"`（10 工具）；`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税与 PreToolUse Token 守卫（Phase 58 / Phase 80）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具；可设 `"dev"` 使用 18 个高频研发工具（实测较 `full` 43 工具立减 **58.1%** 工具数、约省 **51.6%** Schema 上下文税），或显式设 `"full"` 恢复 43 工具。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 支持 `action`: `"list" | "add" | "sync" | "reconcile" | "probes"`（默认为 `"list"`）。
 
 ```json

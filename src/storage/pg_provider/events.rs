@@ -19,6 +19,7 @@ fn insert_event<T: GenericClient>(
     event: &KernelEventRecord,
     ignore_conflict: bool,
 ) -> Result<u64> {
+    event.validate().map_err(anyhow::Error::msg)?;
     let payload = serde_json::to_value(&event.payload)?;
     let action_json = event
         .action
@@ -36,8 +37,8 @@ fn insert_event<T: GenericClient>(
             &format!(
                 "INSERT INTO kernel_event_log (
                     event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                    payload_json, evidence_sha256, action_id, action_json
-                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) {conflict}"
+                    payload_json, evidence_sha256, action_id, action_json, schema_version
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) {conflict}"
             ),
             &[
                 &event.event_id,
@@ -50,6 +51,7 @@ fn insert_event<T: GenericClient>(
                 &event.evidence_sha256,
                 &action_id,
                 &action_json,
+                &(event.schema_version as i32),
             ],
         )
         .context("写入 PostgreSQL 规范事件失败")
@@ -61,7 +63,8 @@ fn map_event_row(row: &Row) -> Result<KernelEventRecord> {
         .map(serde_json::from_value)
         .transpose()
         .map_err(|e| anyhow::anyhow!("解析 PostgreSQL 规范事件 action 失败: {}", e))?;
-    Ok(KernelEventRecord {
+    let event = KernelEventRecord {
+        schema_version: row.get::<_, i32>(10) as u32,
         event_id: row.get::<_, String>(0),
         stream: row.get::<_, String>(1),
         event_type: row.get::<_, String>(2),
@@ -71,13 +74,15 @@ fn map_event_row(row: &Row) -> Result<KernelEventRecord> {
         payload: row.get::<_, serde_json::Value>(6),
         evidence_sha256: row.get::<_, String>(7),
         action,
-    })
+    };
+    event.validate().map_err(anyhow::Error::msg)?;
+    Ok(event)
 }
 
 fn get_event(client: &mut Client, event_id: &str) -> Result<Option<KernelEventRecord>> {
     let rows = client.query(
         "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                payload_json, evidence_sha256, action_id, action_json
+                payload_json, evidence_sha256, action_id, action_json, schema_version
          FROM kernel_event_log WHERE event_id = $1",
         &[&event_id],
     )?;
@@ -86,6 +91,7 @@ fn get_event(client: &mut Client, event_id: &str) -> Result<Option<KernelEventRe
 
 impl EventLogStore for PgStorageProvider {
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> Result<()> {
+        event.validate().map_err(anyhow::Error::msg)?;
         let mut client = self.lock_client()?;
         let event = normalized_event(stream, event);
         let inserted = insert_event(&mut *client, &event, true)?;
@@ -109,7 +115,7 @@ impl EventLogStore for PgStorageProvider {
         let limit = filter.limit.min(i32::MAX as usize) as i32;
         let rows = client.query(
             "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                    payload_json, evidence_sha256, action_id, action_json
+                    payload_json, evidence_sha256, action_id, action_json, schema_version
              FROM kernel_event_log
              WHERE ($1::text IS NULL OR stream = $1)
                AND ($2::text IS NULL OR event_type = $2)

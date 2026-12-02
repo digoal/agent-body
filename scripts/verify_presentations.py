@@ -20,6 +20,15 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 PRES_DIR = ROOT / "presentation"
+TOC_OPEN_SELECTOR = "#ov.open, #overviewOverlay.open, #toc-overlay.open, #tocOverlay.open"
+NOTES_OPEN_SELECTOR = (
+    "#panel.open, #notesDrawer.open, #notes-pane.open, #notes-panel.open, "
+    "#app.notes-open, body.notes-open, body.all-notes-open"
+)
+AUTOPLAY_ON_SELECTOR = (
+    '.k[data-key="p"].on, #btnAutoPlay.active, #btn-autoplay.active, '
+    "#btn-autoplay.playing, #btn-play.active, #btnPlay.on"
+)
 
 
 def verify_deck(page, html_path: Path) -> list[str]:
@@ -129,18 +138,18 @@ def verify_deck(page, html_path: Path) -> list[str]:
     page.wait_for_timeout(40)
     page.keyboard.press("g")
     page.wait_for_timeout(60)
-    if not page.locator("#ov.open").count():
+    if not page.locator(TOC_OPEN_SELECTOR).count():
         issues.append("shortcut 'g' failed to open TOC overlay")
     page.keyboard.press("Escape")
     page.wait_for_timeout(40)
 
     page.keyboard.press("n")
     page.wait_for_timeout(60)
-    if not page.locator("#panel.open").count():
+    if not page.locator(NOTES_OPEN_SELECTOR).count():
         issues.append("shortcut 'n' failed to open notes panel")
     page.keyboard.press("t")
     page.wait_for_timeout(60)
-    if not page.locator("#panel.open").count():
+    if not page.locator(NOTES_OPEN_SELECTOR).count():
         issues.append("shortcut 't' failed to keep panel open in full-script mode")
     page.keyboard.press("Escape")
     page.wait_for_timeout(40)
@@ -148,7 +157,7 @@ def verify_deck(page, html_path: Path) -> list[str]:
     # Test P / A / S / R / F interactive shortcuts
     page.keyboard.press("p")
     page.wait_for_timeout(50)
-    if not page.locator('.k[data-key="p"].on').count():
+    if not page.locator(AUTOPLAY_ON_SELECTOR).count():
         issues.append("shortcut 'p' failed to toggle autoplay indicator")
     page.keyboard.press("p")
     page.wait_for_timeout(40)

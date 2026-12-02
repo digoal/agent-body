@@ -69,45 +69,47 @@ agent-body daemon
 
 ## 4. systemd 开机自启服务配置
 
-对于生产开发机，推荐将Agent 本体配置为 systemd 用户服务或系统服务：
+对于生产开发机，推荐将 Agent 本体配置为 systemd 用户服务，禁止以 root 常驻：
 
 ### 4.1 创建 service 单元文件
-创建 `/etc/systemd/system/agent-body.service`：
+创建 `~/.config/systemd/user/agent-body.service`：
 
 ```ini
 [Unit]
-Description=Agent Body Daemon Service
+Description=Agent Body Daemon (User)
 Documentation=https://github.com/digoal/agent-body
 After=network.target
 
 [Service]
 Type=simple
-User=root
-WorkingDirectory=/root/new/work/agent-body
-ExecStart=/usr/local/bin/agent-body daemon
+ExecStart=%h/.local/bin/agent-body daemon
+WorkingDirectory=%h
 Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-LimitNOFILE=65536
+RestartSec=5s
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
 ```
 
 ### 4.2 启动与开机自启
 ```bash
-# 重新加载 systemd 配置
-systemctl daemon-reload
+# 重新加载用户级 systemd 配置
+systemctl --user daemon-reload
 
-# 启动Agent 本体守护服务
-systemctl start agent-body
+# 启动 Agent 本体守护服务
+systemctl --user start agent-body
 
 # 检查服务运行状态
-systemctl status agent-body
+systemctl --user status agent-body
 
 # 设置开机自动启动
-systemctl enable agent-body
+systemctl --user enable agent-body
 ```
 
 ---

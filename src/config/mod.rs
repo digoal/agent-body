@@ -48,6 +48,9 @@ pub struct Config {
     pub identity: crate::body::IdentityConfig,
 
     #[serde(default)]
+    pub policy: crate::body::PolicyConfig,
+
+    #[serde(default)]
     pub hooks: Vec<crate::hooks::HookRule>,
 
     #[serde(default)]
@@ -223,6 +226,7 @@ impl Default for Config {
             runtime: RuntimeConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
             identity: crate::body::IdentityConfig::default(),
+            policy: crate::body::PolicyConfig::default(),
             hooks: vec![],
             pipelines: vec![],
         }
@@ -338,7 +342,7 @@ impl Config {
                 return p;
             }
         }
-        McpToolProfile::parse_str(&self.runtime.mcp_profile).unwrap_or(McpToolProfile::Full)
+        McpToolProfile::parse_str(&self.runtime.mcp_profile).unwrap_or(McpToolProfile::Core)
     }
 
     /// 持久化更新 `[runtime]` 配置并写回配置文件（保持 0600 安全权限）
@@ -581,6 +585,7 @@ impl Config {
             anyhow::bail!("当 storage.provider 设置为 'postgres' 时，必须配置 storage.pg_url 连接串");
         }
         self.memory.validate(self.storage.pg_url.as_deref())?;
+        self.policy.validate()?;
         for peer in &self.mesh.peers {
             if !(peer.starts_with("http://") || peer.starts_with("https://")) {
                 anyhow::bail!("mesh.peers 中的 '{}' 必须以 http:// 或 https:// 开头", peer);
@@ -982,6 +987,20 @@ default_owner = "user:digoal"
     }
 
     #[test]
+    fn test_policy_config_defaults_fail_closed_and_validates() {
+        let mut cfg = Config::default();
+        assert!(cfg.policy.allowed_actions.is_empty());
+        assert!(cfg.validate().is_ok());
+
+        cfg.policy.allowed_actions = vec!["env_gc".to_string()];
+        cfg.policy.max_autonomy = "L1_AUTONOMIC".to_string();
+        assert!(cfg.validate().is_ok());
+
+        cfg.policy.max_autonomy = "L9".to_string();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
     fn test_memory_config_provider_validation_and_factory() {
         let mut cfg = Config::default();
         cfg.memory.provider = "powercontext".to_string();
@@ -1017,7 +1036,7 @@ timeout_ms = 1000
     fn test_runtime_config_modes_profiles_and_persist() {
         let mut cfg = Config::default();
         assert_eq!(cfg.effective_runtime_mode(), RuntimeMode::BodyOnly);
-        assert_eq!(cfg.effective_mcp_profile(), McpToolProfile::Full);
+        assert_eq!(cfg.effective_mcp_profile(), McpToolProfile::Core);
 
         cfg.runtime.mode = "shadow_ab".to_string();
         cfg.runtime.mcp_profile = "core".to_string();

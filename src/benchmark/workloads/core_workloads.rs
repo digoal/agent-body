@@ -411,8 +411,13 @@ pub(super) fn run_w4_placement_governance(storage: Arc<dyn StorageProvider>) -> 
     let t_body = Instant::now();
     let mut intercepted = 0i64;
     let mut body_out = Vec::new();
+    let mut pre_hook_us = 0u128;
+    let mut placement_us = 0u128;
     for (obj_type, name, intent, bad_path) in &cases {
+        let pre_start = Instant::now();
         let _pre = hook.pre_tool_call("write_file", &serde_json::json!({"file_path": bad_path}));
+        pre_hook_us += pre_start.elapsed().as_micros();
+        let suggest_start = Instant::now();
         let sug = engine.suggest(&PlacementRequestV2 {
             object_type: (*obj_type).into(),
             name: (*name).into(),
@@ -421,6 +426,7 @@ pub(super) fn run_w4_placement_governance(storage: Arc<dyn StorageProvider>) -> 
             security_level: "internal".into(),
             current_workspace: None,
         })?;
+        placement_us += suggest_start.elapsed().as_micros();
         // 若推导出规范基准路径（非原地散落）且完成命名校验，计为 1 次治理纠正
         let sug_str = sug.suggested_path.to_string_lossy().to_string();
         let governed = !sug_str.is_empty() && sug_str != *bad_path;
@@ -456,7 +462,7 @@ pub(super) fn run_w4_placement_governance(storage: Arc<dyn StorageProvider>) -> 
         sla_passed,
         "裸放 ./TmpCrawler.py 等 8 个散落路径".into(),
         "PlacementEngineV2::suggest + hook_pre(write_file)".into(),
-        format!("8 类测试对象违规拦截 {}/{}，全部推导出规范路径与蛇形命名", intercepted, cases.len()),
+        format!("8 类测试对象违规拦截 {}/{}，全部推导出规范路径与蛇形命名；pre_hook={} μs, placement={} μs", intercepted, cases.len(), pre_hook_us, placement_us),
     );
     apply_quality_eval(
         &mut res,

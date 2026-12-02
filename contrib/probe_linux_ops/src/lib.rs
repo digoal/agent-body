@@ -341,6 +341,7 @@ impl BgWorkerRoutine for ProcPortDriftWorker {
         if !added.is_empty() || !removed.is_empty() {
             let now = agent_body_sdk::types::rfc3339_beijing_now();
             let event = KernelEventRecord {
+                schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
                 event_id: format!("drift-{}", snap.processes.len()),
                 stream: "host_drift".to_string(),
                 event_type: "proc_port_drift".to_string(),

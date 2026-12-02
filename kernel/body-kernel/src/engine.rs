@@ -7,15 +7,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_body_sdk::{
-    ActionEnvelope, AuditEnvelope, BgWorkerRoutine, BodyExtension, CallerIdentity, CancellationToken,
-    ClientAuthContext, ClientAuthHook, EvidenceTuple, ExtensionMeta, ExtensionRegistrar,
-    FdwRoutine, FdwSourceHealth, HookRegistration, KernelObservabilitySnapshot,
-    ObservabilityProvider, PolicyDecision, ProbeContext, TableAmRoutine, WorkerTickOutcome,
-    WorkerTrigger, SDK_API_VERSION,
+    ActionEnvelope, AuditEnvelope, AutonomyLevel, BgWorkerRoutine, BodyExtension, CallerIdentity,
+    CancellationToken, ClientAuthContext, ClientAuthHook, EmitAuditHook, EventQueryFilter, EvidenceTuple,
+    ExtensionMeta, ExtensionRegistrar, FdwRoutine, FdwSourceHealth, HookRegistration,
+    KernelEventRecord, KernelObservabilitySnapshot, KernelServices, ObservabilityProvider,
+    PolicyDecision, ProbeContext, TableAmRoutine, WorkerTickOutcome, WorkerTrigger, SDK_API_VERSION,
 };
 use anyhow::{anyhow, bail, Context};
 use chrono::Utc;
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::audit_journal::CanonicalAuditJournal;
@@ -43,6 +44,130 @@ pub struct KernelRuntime {
     fdws: BTreeMap<String, Arc<dyn FdwRoutine>>,
     bgworkers: Vec<Arc<dyn BgWorkerRoutine>>,
     extensions: Vec<ExtensionMeta>,
+}
+
+struct AuditIntentWatchdog {
+    journal: Arc<CanonicalAuditJournal>,
+}
+
+impl BgWorkerRoutine for AuditIntentWatchdog {
+    fn worker_id(&self) -> &'static str {
+        "kernel.audit_intent_watchdog"
+    }
+
+    fn trigger(&self) -> WorkerTrigger {
+        WorkerTrigger::Interval(Duration::from_secs(60))
+    }
+
+    fn autonomy_level(&self) -> AutonomyLevel {
+        AutonomyLevel::L0Observe
+    }
+
+    fn run_tick(
+        &self,
+        ctx: &KernelServices,
+        _cancel: &CancellationToken,
+    ) -> anyhow::Result<WorkerTickOutcome> {
+        let recovered = match self.journal.retry_pending(100) {
+            Ok(count) => count,
+            Err(err) => {
+                eprintln!("[Audit][WARN] outbox retry scan failed: {err}");
+                0
+            }
+        };
+        let events = match ctx.table_am().event_query(
+            &EventQueryFilter {
+                stream: Some("audit".to_string()),
+                limit: 0,
+                ..Default::default()
+            },
+            None,
+        ) {
+            Ok(events) => events,
+            Err(err) => {
+                eprintln!("[Audit][WARN] audit intent scan failed: {err}");
+                return Ok(WorkerTickOutcome {
+                    processed_count: 0,
+                    emitted_events: recovered,
+                    note: Some(format!(
+                        "{} outbox event(s) recovered; audit intent scan failed: {err}",
+                        recovered
+                    )),
+                });
+            }
+        };
+        let now = Utc::now();
+        let dead_letter_before = now - Duration::from_secs(24 * 60 * 60);
+        let mut pending = std::collections::BTreeMap::new();
+        let mut completed = std::collections::HashSet::new();
+        for event in events {
+            let Some(action) = event.action else { continue };
+            let outcome = event.payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            if outcome == "intent" {
+                pending.insert(action.action_id.clone(), (action, event.occurred_at));
+            } else {
+                completed.insert(action.action_id.clone());
+            }
+        }
+        let pending = pending
+            .into_iter()
+            .filter_map(|(action_id, item)| (!completed.contains(&action_id)).then_some((action_id, item)))
+            .collect::<Vec<_>>();
+        let mut dead_letters = 0usize;
+        for (action_id, (action, intent_at)) in &pending {
+            let expired = chrono::DateTime::parse_from_rfc3339(intent_at)
+                .map(|dt| dt.with_timezone(&Utc) < dead_letter_before)
+                .unwrap_or(false);
+            if !expired {
+                continue;
+            }
+            let event_id = format!("audit:{action_id}:dead_letter");
+            let evidence_sha256 = Sha256::digest(event_id.as_bytes())
+                .iter()
+                .map(|byte| format!("{:02x}", byte))
+                .collect::<String>();
+            let event = KernelEventRecord {
+                schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+                event_id,
+                stream: "audit".to_string(),
+                event_type: "audit.dead_letter".to_string(),
+                source_ext: "body_kernel".to_string(),
+                entity_id: None,
+                occurred_at: now.to_rfc3339(),
+                payload: serde_json::json!({
+                    "outcome": "dead_letter",
+                    "reason": "audit intent unresolved for more than 24 hours",
+                    "original_intent_at": intent_at,
+                }),
+                evidence_sha256,
+                action: Some(action.clone()),
+            };
+            ctx.table_am().event_append("audit", &event)?;
+            dead_letters += 1;
+        }
+        if !pending.is_empty() {
+            eprintln!(
+                "[Audit][WARN] {} pending audit intent(s), {} dead-lettered: {}",
+                pending.len(),
+                dead_letters,
+                pending
+                    .iter()
+                    .map(|(action_id, _)| action_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        Ok(WorkerTickOutcome {
+            processed_count: pending.len(),
+            emitted_events: dead_letters + recovered,
+            note: Some(format!(
+                "{} pending audit intent(s), {} dead-lettered, {} outbox event(s) recovered",
+                pending.len(),
+                dead_letters,
+                recovered
+            )),
+        })
+    }
 }
 
 impl KernelRuntime {
@@ -80,9 +205,10 @@ impl KernelRuntime {
         let default_auth: Arc<dyn ClientAuthHook> = auth_hook
             .unwrap_or_else(|| Arc::new(LoopbackOrTokenAuthHook::new(false, None)));
         hooks.register(HookRegistration::ClientAuth(default_auth));
-        hooks.register(HookRegistration::EmitAudit(Arc::new(
-            CanonicalAuditJournal::new(Arc::clone(&table_am)),
-        )));
+        let audit_journal = Arc::new(CanonicalAuditJournal::new(Arc::clone(&table_am)));
+        hooks.register(HookRegistration::EmitAudit(
+            Arc::clone(&audit_journal) as Arc<dyn EmitAuditHook>,
+        ));
 
         let waits = Arc::new(KernelWaitRegistry::new());
         let obs = Arc::new(KernelObservability::new(Arc::clone(&waits)));
@@ -95,7 +221,7 @@ impl KernelRuntime {
             waits,
             obs,
             fdws: BTreeMap::new(),
-            bgworkers: Vec::new(),
+            bgworkers: vec![Arc::new(AuditIntentWatchdog { journal: audit_journal })],
             extensions: Vec::new(),
         };
         runtime.init()?;
@@ -228,6 +354,37 @@ impl KernelRuntime {
     /// 手动注册额外 Hook
     pub fn register_hook(&mut self, hook: HookRegistration) {
         self.hooks.register(hook);
+    }
+
+    /// 从规范审计流恢复尚未完成 completion 的 L2/L3 intent，供告警与对账使用。
+    pub fn pending_audit_intents(&self, limit: usize) -> anyhow::Result<Vec<ActionEnvelope>> {
+        let events = self.table_am.event_query(
+            &agent_body_sdk::EventQueryFilter {
+                stream: Some("audit".to_string()),
+                limit: 0,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let mut pending = std::collections::BTreeMap::new();
+        let mut completed = std::collections::HashSet::new();
+        for event in events {
+            let Some(action) = event.action else { continue };
+            let outcome = event.payload.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
+            if outcome == "intent" {
+                pending.insert(action.action_id.clone(), action);
+            } else {
+                completed.insert(action.action_id.clone());
+            }
+        }
+        let mut out = pending
+            .into_iter()
+            .filter_map(|(action_id, action)| (!completed.contains(&action_id)).then_some(action))
+            .collect::<Vec<_>>();
+        if limit > 0 {
+            out.truncate(limit);
+        }
+        Ok(out)
     }
 
     /// 手动注册外部 FDW（如轨 B `OutOfProcessFdwAdapter`）

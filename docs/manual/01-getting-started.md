@@ -46,12 +46,12 @@ cargo build --release
 编译完成后，产物二进制文件位于：
 `target/release/agent-body`（静态内嵌 SQLite FTS5、DuckDB 列存引擎与 Web UI 2.0，单二进制约 79MB）。
 
-### 2.2 (可选) 安装到系统可执行路径
-为了方便在任意目录直接使用 `agent-body` 命令，可以将其拷贝至系统 PATH：
+### 2.2 (可选) 安装到用户可执行路径
+为了方便在任意目录直接使用 `agent-body` 命令，可以安装到当前用户目录（无需 root）：
 
 ```bash
-cp target/release/agent-body /usr/local/bin/
-chmod +x /usr/local/bin/agent-body
+make install
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ### 2.3 精简发行版编译与自检（零 C++/DuckDB 依赖）

@@ -4,6 +4,7 @@ use agent_body::storage::Storage;
 use agent_body::placement::engine_v2::{PlacementEngineV2, PlacementRequestV2};
 
 #[test]
+#[ignore = "run in release benchmark job"]
 fn bench_property_graph_traversal() {
     let storage = Storage::open_in_memory().expect("storage");
 
@@ -45,6 +46,7 @@ fn bench_property_graph_traversal() {
 }
 
 #[test]
+#[ignore = "run in release benchmark job"]
 fn bench_fts_asset_search() {
     let storage = Storage::open_in_memory().expect("storage");
 
@@ -82,6 +84,7 @@ fn bench_fts_asset_search() {
 }
 
 #[test]
+#[ignore = "run in release benchmark job"]
 fn bench_placement_engine_decision() {
     let storage = Storage::open_in_memory().expect("storage");
     let engine = PlacementEngineV2::new(storage);
@@ -108,6 +111,7 @@ fn bench_placement_engine_decision() {
 }
 
 #[test]
+#[ignore = "run in release benchmark job"]
 fn bench_duckdb_aggregate_changes() {
     use agent_body::storage::{DuckDbStorageProvider, DuckDbAnalyticsEngine, AnalyticsProvider};
     let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb");
@@ -145,6 +149,7 @@ fn bench_duckdb_aggregate_changes() {
 }
 
 #[test]
+#[ignore = "run in release benchmark job"]
 fn bench_duckdb_parquet_export() {
     use agent_body::storage::{DuckDbStorageProvider, DuckDbAnalyticsEngine, AnalyticsProvider};
     let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb");
@@ -217,12 +222,18 @@ fn bench_empirical_mcp_ledger_and_ab_suite() {
     assert!(ledger.by_rule.iter().any(|r| r.provenance_rule == "PR-01"));
 
     // 3. 通过第 40 工具运行 macro A/B 套件并验证 SHA-256 存证与清理
-    let run_out = registry.call_tool("body_benchmark", serde_json::json!({
+    let run_result = registry.call_tool("body_benchmark", serde_json::json!({
         "action": "run",
         "suite": "macro",
         "save": true
-    })).expect("body_benchmark run");
-    assert!(run_out.contains("report_sha256"));
+    }));
+    if cfg!(debug_assertions) {
+        let err = run_result.expect_err("debug benchmark must fail the SLA gate");
+        assert!(err.to_string().contains("Benchmark gate failed"));
+    } else {
+        let run_out = run_result.expect("release body_benchmark run");
+        assert!(run_out.contains("report_sha256"));
+    }
 
     let cleaned = BenchmarkEngine::reset_sandbox(provider.as_ref()).expect("reset");
     assert_eq!(cleaned, 0, "未注入 bench:* 沙盒前缀时应 0 残留");

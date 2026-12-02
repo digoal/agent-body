@@ -149,6 +149,9 @@ impl StorageProvider for PgStorageProvider {
     fn update_memory_status(&self, memory_id: &str, status: &str) -> Result<usize> {
         self.impl_update_memory_status(memory_id, status)
     }
+    fn archive_expired_memories(&self) -> Result<usize> {
+        self.impl_archive_expired_memories()
+    }
     fn record_change(&self, change: &ChangeRecord) -> Result<()> {
         self.impl_record_change(change)
     }
@@ -624,6 +627,12 @@ mod tests {
         // 3. insert_memory ON CONFLICT 全字段更新与空向量保留
         let mem_id = format!("pg-mem-{}", uid);
         let mem = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: mem_id.clone(),
             memory_type: "experience".to_string(),
             content: format!("PG upsert memory token {}", uid),

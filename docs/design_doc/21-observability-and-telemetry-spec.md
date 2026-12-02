@@ -54,9 +54,11 @@
 ## 五、Phase 100：ActionEnvelope 与规范审计事件日志
 
 1. **统一动作信封**：`body-sdk` 新增 `ActionEnvelope` / `PolicyDecision`，一次动作只保留一份 `action_id`、`capability`、`caller`、`trace_id`、策略裁决、自治等级、AOPCC 模式、幂等键、fencing token 与父动作标识。`FunctionCallInfo`、`KernelServices`、`ProbeContext`、`AuditEnvelope`、`KernelEventRecord` 以可选字段保持旧扩展线协议兼容。
-2. **规范日志优先**：内核注册内置 `CanonicalAuditJournal`（`FailOpen`、最高优先级），所有 proc / FDW / BgWorker / HTTP 审计先写入 `kernel_event_log(stream="audit")`，再扇出 SIEM 等 `EmitAuditHook` 投影。审计投影失败不阻断主流程，但规范日志是后续重放与重建的真相源。
+2. **规范日志优先**：内核注册内置 `CanonicalAuditJournal`（最高优先级），所有 proc / FDW / BgWorker / HTTP 审计先写入 `kernel_event_log(stream="audit")`，再扇出 SIEM 等 `EmitAuditHook` 投影。L0/L1 审计失败降级告警；L2 执行前先写 `intent`，失败则阻断，执行后 `completion` 失败返回错误。canonical append 最多重试 3 次；未完成 intent 可通过 `pending_audit_intents` 恢复查询，并由 60 秒 `AuditIntentWatchdog` 输出告警；超过 24 小时写入幂等 `audit.dead_letter` 事件，避免永久 pending。
 3. **可关联检索**：`EventQueryFilter.action_id` 支持按动作精确检索；SQLite 事件表新增 `action_id` / `action_json` 列与索引，老库启动时无损补列，历史事件按 `action=None` 读取。
-4. **边界**：Phase 100.1 只统一内核审计链；旗舰 `audit_events`、JSONL、DuckDB 与 SIEM 的全面投影化在 Phase 100.3 实施。
+4. **外层事件版本**：`ActionEnvelope` 与 `KernelEventRecord` 均增加 `schema_version=1`；旧 JSON 缺字段默认 v1，程序化写入与存储读取均拒绝未知版本。SQLite / PostgreSQL / DuckDB / kernel SQLite 四套事件表同步加列与老行回填。
+5. **RLS 传播**：proc 读路径把 `AllowWithRls` 谓词写入 `KernelServices`；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点不受租户行级过滤影响。
+5. **边界**：Phase 100.1 只统一内核审计链；旗舰 `audit_events`、JSONL、DuckDB 与 SIEM 的全面投影化在 Phase 100.3 实施。
 
 ## 六、Phase 100.3：旗舰规范源与可重建投影
 

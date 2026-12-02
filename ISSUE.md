@@ -445,3 +445,13 @@ html 内容16比9的比例，采用适合阅读的视觉风格。
    - **100.4**：补齐协议版本、一致性测试 kit 与开源治理。
    - **边界**：不新增 MCP 工具、CLI 顶层命令、Web 工作台或外部 Cargo 依赖；不重写旗舰运行时；不修改 `presentation/`。
    - 详见 [roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)。
+
+65. **终局路线图执行：M0 核心冻结与可信 canary → M1 信任契约 → M2 记忆可信 → M3 生态契约 → M4 多 Agent 控制面** `🚧 M0 W1–W6 代码已实现；M1 核心契约/跨入口 Scope/L2 确认语义/canonical audit outbox 与 M2 MemoryRecord v2/召回屏障/隔离区/可信度维护/召回 Token 预算/硬过期自动归档已落地；四平台 CI、双 clean build、长期保留清理、细粒度 JIT Recall 与真实 A/B 待完成`:
+   - **终局反推**：首轮复盘确认项目方向正确，但工程复杂度、安全正确性和发布可信度跑在产品验证度前面；下一步停止扩面，先交付可复现、可验证、可回滚的 core10 canary。
+   - **M0（0–8 周）**：默认 core10 与调用侧 allowlist；修复 HTML 门禁漂移；P0 止血；CI 零静默 skip；release benchmark；`rust-version`/`--locked`/可复现构建；非 root systemd；CI 绑定 SBOM/签名/provenance 发布链；20 个真实任务基线；`v1.2.0-rc1` Go/No-Go。
+   - **M1（2–4 月）**：中央 PDP、Capability Scope、AgentId 全链路、L2/L3 FailClosed、审计 outbox、事件 schema v1、Web/RLS/锁修复、kernel 首个垂直切片。
+   - **M2（4–8 月）**：MemoryRecord v2、写入/召回屏障、隔离/遗忘、Token Budget、渐进披露、JIT Recall、真实任务 A/B。
+   - **M3（8–12 月）**：完整 Phase100.4、语言无关协议、一致性 kit、签名能力包、仓库外插件与参考集成。
+   - **M4（12–24 月）**：资源调度、配额、联邦身份、Mesh 密钥轮换、跨机租约、租户隔离。
+   - **边界**：不新增 MCP 工具、CLI 顶层命令、Web 工作台；不重写旗舰；不自建编排器/IAM/沙箱/向量数据库/SIEM；不机械同步历史 HTML/roadmap。
+   - 详见 [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md) 与 [kernel ADR](docs/design_doc/adr-kernel-runtime.md)。

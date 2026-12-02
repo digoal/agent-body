@@ -5,6 +5,8 @@ mod store_ops;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_body_sdk::{
     EntityScanFilter, EventQueryFilter, EvidenceTuple, KernelEdge, KernelEventRecord, KernelLease,
@@ -24,11 +26,17 @@ use ddl::{
 /// SQLite 微内核默认 `TableAmRoutine` 实现
 pub struct SqliteCoreTableAm {
     conn: Arc<Mutex<Connection>>,
+    #[cfg(test)]
+    fail_event_append: Arc<AtomicBool>,
 }
 
 impl SqliteCoreTableAm {
     pub fn from_shared_conn(conn: Arc<Mutex<Connection>>) -> Self {
-        Self { conn }
+        Self {
+            conn,
+            #[cfg(test)]
+            fail_event_append: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn open(path: impl AsRef<Path>) -> anyhow::Result<Self> {
@@ -38,6 +46,8 @@ impl SqliteCoreTableAm {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            #[cfg(test)]
+            fail_event_append: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -46,11 +56,18 @@ impl SqliteCoreTableAm {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            #[cfg(test)]
+            fail_event_append: Arc::new(AtomicBool::new(false)),
         })
     }
 
     pub fn shared_conn(&self) -> Arc<Mutex<Connection>> {
         Arc::clone(&self.conn)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fail_event_append(&self, fail: bool) {
+        self.fail_event_append.store(fail, Ordering::SeqCst);
     }
 
     fn lock_conn(&self) -> anyhow::Result<MutexGuard<'_, Connection>> {
@@ -326,7 +343,14 @@ impl TableAmRoutine for SqliteCoreTableAm {
     }
 
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if self.fail_event_append.load(Ordering::SeqCst) {
+            anyhow::bail!("injected event append failure");
+        }
         store_ops::event_append(&*self.lock_conn()?, stream, event)
+    }
+    fn event_get(&self, event_id: &str) -> anyhow::Result<Option<KernelEventRecord>> {
+        store_ops::event_get(&*self.lock_conn()?, event_id)
     }
 
     fn event_query(
@@ -363,6 +387,16 @@ impl TableAmRoutine for SqliteCoreTableAm {
 
     fn kv_get(&self, namespace: &str, key: &str) -> anyhow::Result<Option<serde_json::Value>> {
         store_ops::kv_get(&*self.lock_conn()?, namespace, key)
+    }
+    fn kv_scan(
+        &self,
+        namespace: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
+        store_ops::kv_scan(&*self.lock_conn()?, namespace, limit)
+    }
+    fn kv_delete(&self, namespace: &str, key: &str) -> anyhow::Result<bool> {
+        store_ops::kv_delete(&*self.lock_conn()?, namespace, key)
     }
 
     fn exec_scoped_migration(

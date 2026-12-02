@@ -3,16 +3,48 @@ use anyhow::{Result};
 use rusqlite::params;
 use crate::storage::models::*;
 
+fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
+    let tags_str: String = row.get(6)?;
+    let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+    let emb_str: String = row.get(10)?;
+    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let refs_str: String = row.get(16)?;
+    let contradiction_refs: Vec<String> = serde_json::from_str(&refs_str).unwrap_or_default();
+    Ok(MemoryRecord {
+        id: row.get(0)?,
+        memory_type: row.get(1)?,
+        content: row.get(2)?,
+        summary: row.get(3)?,
+        source_agent: row.get(4)?,
+        source_session: row.get(5)?,
+        tags,
+        weight: row.get(7)?,
+        pinned: row.get(8)?,
+        status: row.get(9)?,
+        embedding,
+        provenance: row.get(11)?,
+        confidence: row.get(12)?,
+        trust_level: row.get(13)?,
+        expires_at: row.get(14)?,
+        last_verified_at: row.get(15)?,
+        contradiction_refs,
+    })
+}
+
 impl SqliteStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
+        mem.validate_trust()?;
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteWrite);
         let conn = self.lock_conn()?;
         let tags_str = serde_json::to_string(&mem.tags)?;
         let emb_str = serde_json::to_string(&mem.embedding)?;
+        let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
+        let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
+        let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -24,6 +56,12 @@ impl SqliteStorageProvider {
                 pinned = excluded.pinned,
                 status = excluded.status,
                 embedding = CASE WHEN excluded.embedding != '[]' THEN excluded.embedding ELSE memories.embedding END,
+                provenance = excluded.provenance,
+                confidence = excluded.confidence,
+                trust_level = excluded.trust_level,
+                expires_at = excluded.expires_at,
+                last_verified_at = excluded.last_verified_at,
+                contradiction_refs = excluded.contradiction_refs,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
                 mem.id,
@@ -37,6 +75,12 @@ impl SqliteStorageProvider {
                 mem.pinned,
                 mem.status,
                 emb_str,
+                mem.provenance,
+                mem.confidence,
+                mem.trust_level,
+                expires_at.as_deref(),
+                last_verified_at.as_deref(),
+                refs_str,
             ],
         )?;
         Ok(())
@@ -50,10 +94,13 @@ impl SqliteStorageProvider {
         }
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding
+            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding, m.provenance, m.confidence, m.trust_level, m.expires_at, m.last_verified_at, m.contradiction_refs
              FROM memories_fts f
              JOIN memories m ON f.rowid = m.rowid
              WHERE memories_fts MATCH ?1 AND m.status = 'active'
+               AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday('now'))
+              AND m.trust_level IN ('medium', 'high')
+              AND m.contradiction_refs = '[]'
              ORDER BY bm25(memories_fts, 1.5, 3.0, 2.5)
              LIMIT ?2"
         )?;
@@ -61,29 +108,9 @@ impl SqliteStorageProvider {
         let mut merged: Vec<MemoryRecord> = Vec::new();
         let mut seen_ids = std::collections::HashSet::new();
         for fts_q in &candidates {
-            let Ok(mapped) = stmt.query_map(params![fts_q, limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let emb_str: String = row.get(10)?;
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: row.get(7)?,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            }) else {
-                continue;
-            };
-            for row in mapped.flatten() {
+            let mapped = stmt.query_map(params![fts_q, limit as i64], map_memory_row)?;
+            for row in mapped {
+                let row = row?;
                 if seen_ids.insert(row.id.clone()) {
                     merged.push(row);
                     if merged.len() >= limit {
@@ -99,32 +126,17 @@ impl SqliteStorageProvider {
         if merged.is_empty() {
             let kw = format!("%{}%", query.trim().to_lowercase());
             let mut like_stmt = conn.prepare(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
                  FROM memories
                  WHERE status = 'active'
+                   AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
+                   AND trust_level IN ('medium', 'high')
+                   AND contradiction_refs = '[]'
                    AND (lower(content) LIKE ?1 OR lower(COALESCE(summary, '')) LIKE ?1 OR lower(tags) LIKE ?1)
                  ORDER BY updated_at DESC
                  LIMIT ?2",
             )?;
-            let rows = like_stmt.query_map(params![kw, limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let emb_str: String = row.get(10)?;
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: row.get(7)?,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            })?;
+            let rows = like_stmt.query_map(params![kw, limit as i64], map_memory_row)?;
             for r in rows {
                 let rec = r?;
                 if seen_ids.insert(rec.id.clone()) {
@@ -148,9 +160,12 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", super::assets_search::escape_sql_like(&q_trim.to_lowercase()));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+                   AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
+                   AND trust_level IN ('medium', 'high')
+                   AND contradiction_refs = '[]'
                AND (LOWER(content) LIKE ?1 ESCAPE '\\'
                     OR LOWER(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\'
                     OR LOWER(tags) LIKE ?1 ESCAPE '\\')
@@ -158,25 +173,7 @@ impl SqliteStorageProvider {
              LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![pat, limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let emb_str: String = row.get(10)?;
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: row.get(7)?,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            })?
+            .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -185,33 +182,15 @@ impl SqliteStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+                   AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
              ORDER BY updated_at DESC
              LIMIT ?1"
         )?;
 
-        let rows = stmt.query_map(params![limit as i64], |row| {
-            let tags_str: String = row.get(6)?;
-            let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-            let emb_str: String = row.get(10)?;
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-            Ok(MemoryRecord {
-                id: row.get(0)?,
-                memory_type: row.get(1)?,
-                content: row.get(2)?,
-                summary: row.get(3)?,
-                source_agent: row.get(4)?,
-                source_session: row.get(5)?,
-                tags,
-                weight: row.get(7)?,
-                pinned: row.get(8)?,
-                status: row.get(9)?,
-                embedding,
-            })
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let rows = stmt.query_map(params![limit as i64], map_memory_row)?.collect::<Result<Vec<_>, _>>()?;
 
         Ok(rows)
     }
@@ -220,33 +199,14 @@ impl SqliteStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
         )?;
 
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let emb_str: String = row.get(10)?;
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: row.get(7)?,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            })?
+            .query_map(params![limit as i64], map_memory_row)?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(rows)
@@ -258,6 +218,20 @@ impl SqliteStorageProvider {
         let rows = conn.execute(
             "UPDATE memories SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE id = ?1",
             params![memory_id, status],
+        )?;
+        Ok(rows)
+    }
+
+    pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
+        let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteWrite);
+        let conn = self.lock_conn()?;
+        let rows = conn.execute(
+            "UPDATE memories
+             SET status = 'archived', updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+             WHERE status = 'active'
+               AND expires_at IS NOT NULL
+               AND julianday(expires_at) <= julianday('now')",
+            [],
         )?;
         Ok(rows)
     }

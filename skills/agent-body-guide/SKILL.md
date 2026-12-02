@@ -68,7 +68,7 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose
 
-# 3. 运行全工作区 721 项自动化测试验证环境（及可选 WebUI Playwright E2E）
+# 3. 运行全工作区 744 项自动化测试验证环境（及可选 WebUI Playwright E2E）
 RUST_TEST_THREADS=1 make test
 # 或: RUST_TEST_THREADS=1 cargo test --workspace
 # 可选 WebUI 9 工作台 + 老库无损迁移验真: make verify-webui
@@ -76,9 +76,9 @@ RUST_TEST_THREADS=1 make test
 # 4. 运行环境与依赖完整性预检 (Preflight)
 agent-body preflight
 
-# 5. 安装到全局 PATH 并自动注册/重启守护服务（macOS LaunchAgent / Linux systemd）
-make restart           # macOS 默认安装至 ~/.local/bin/agent-body
-# Linux 系统级安装: sudo make install && sudo make restart
+# 5. 安装到用户 PATH 并自动注册/重启守护服务（macOS LaunchAgent / Linux systemd）
+make restart           # 默认安装至 ~/.local/bin/agent-body，无需 root
+export PATH="$HOME/.local/bin:$PATH"
 
 agent-body --version
 # 输出: agent-body 1.1.0 (git-hash, macos/aarch64 | macos/x86_64 | linux/x86_64 | linux/aarch64)
@@ -123,8 +123,8 @@ multimodal_tool_timeout_ms = 500
 [runtime]
 # 运行模式: body_only | bypass | shadow_ab (支持 ~/.agent-body/runtime_mode.override 热切换)
 mode = "shadow_ab"
-# dev (18工具，立减58%工具声明税) | core (10工具，-78%) | ops (20工具) | full (43工具)
-mcp_profile = "dev"
+# core (默认10工具，-78%) | dev (18工具) | ops (20工具) | full (43工具)
+mcp_profile = "core"
 shadow_primary = "live"
 auto_heal_on_hindering = true
 # 原生 PreToolUse Token 守卫 (支持 AGENT_BODY_TOKEN_GUARD=0 旁路)
@@ -135,30 +135,34 @@ token_guard_enabled = true
 
 本体守护服务已实装 Systemd 服务单元（全功能常驻含 Web/DuckDB 内存 `< 90 MB`，inotify 300ms 防抖监听）：
 
-配置文件路径：`/etc/systemd/system/agent-body.service`
+配置文件路径：`~/.config/systemd/user/agent-body.service`（普通用户运行，禁止 root）
 ```ini
 [Unit]
-Description=Agent Body Daemon (脑体分离架构 · Agent 本体宿主机具身底座)
+Description=Agent Body Daemon (User)
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/agent-body daemon
+ExecStart=%h/.local/bin/agent-body daemon
+WorkingDirectory=%h
 Restart=always
 RestartSec=5s
-User=root
-WorkingDirectory=/root
-Environment="RUST_LOG=info"
+LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
 ```
 
 常用服务管理命令：
 ```bash
-systemctl daemon-reload
-systemctl enable --now agent-body
-systemctl status agent-body
+systemctl --user daemon-reload
+systemctl --user enable --now agent-body
+systemctl --user status agent-body
 ```
 
 ---
@@ -277,7 +281,7 @@ agent-body close session-20261115-01 --clean-temp
 {
   "mcpServers": {
     "agent-body": {
-      "command": "/usr/local/bin/agent-body",
+      "command": "agent-body",
       "args": ["mcp"]
     }
   }

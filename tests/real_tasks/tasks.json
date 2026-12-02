@@ -1,0 +1,22 @@
+[
+  {"id":"code-01","category":"code","prompt":"定位仓库中处理 MCP tools/call 的入口，说明 Profile allowlist 在哪一步生效，并给出负测命令。","acceptance":"给出 file:line、调用链与可复现测试命令。"},
+  {"id":"code-02","category":"code","prompt":"定位并运行协作锁父子路径冲突回归测试，解释冲突检查为何与锁写入处于同一事务。","acceptance":"测试通过，且能证明父目录锁会拒绝子文件锁、反向冲突也会被拒绝。"},
+  {"id":"code-03","category":"code","prompt":"检查 build.rs 的构建时间来源，说明如何保证两次 clean build 的哈希一致。","acceptance":"指出 SOURCE_DATE_EPOCH 与提交时间回退路径。"},
+  {"id":"code-04","category":"code","prompt":"审查 Web 写端点鉴权，列出无 token、恶意 Origin、错误 Content-Type 三种请求的预期状态码。","acceptance":"状态码分别为 403、403、415，并给出测试位置。"},
+  {"id":"code-05","category":"code","prompt":"运行 release benchmark，判断 SLA 与质量门禁是否通过，并保存报告。","acceptance":"报告包含 sla_passed 与 quality_non_degraded。"},
+  {"id":"db-01","category":"database","prompt":"使用 Agent Body 检查 8765 端口是否可用，并给出推荐端口。","acceptance":"返回真实探测结果与备选端口。"},
+  {"id":"db-02","category":"database","prompt":"查询本机 PostgreSQL 连接状态，不可达时明确说明，不得虚构成功。","acceptance":"输出连接状态与失败原因。"},
+  {"id":"db-03","category":"database","prompt":"对一个临时 SQLite 库执行基准写入与查询，报告延迟和行数。","acceptance":"数据来自真实临时库，并清理临时文件。"},
+  {"id":"db-04","category":"database","prompt":"解释 canonical event log 与 audit_events 投影的区别，并给出重建命令。","acceptance":"说明规范源与投影关系，命令真实存在。"},
+  {"id":"ops-01","category":"ops","prompt":"盘点当前工作区磁盘占用最大的三个目录，排除 target 与 .git。","acceptance":"给出路径、大小与统计命令。"},
+  {"id":"ops-02","category":"ops","prompt":"检查 systemd 用户级服务配置，确认 Agent Body 没有以 root 运行。","acceptance":"指出 User=root 已移除，服务使用 systemctl --user。"},
+  {"id":"ops-03","category":"ops","prompt":"为一次模拟发布生成资产清单，校验 SHA-256、SBOM 与签名文件是否存在。","acceptance":"运行 verify_release.py 并报告缺失项。"},
+  {"id":"ops-04","category":"ops","prompt":"检查 CI 中哪些 PostgreSQL 测试是强制的，缺库时会发生什么。","acceptance":"列出 target 与 AGENT_BODY_REQUIRE_PG=1 的失败行为。"},
+  {"id":"research-01","category":"research","prompt":"阅读首轮复盘，概括当前项目的三个主要矛盾与对应阶段。","acceptance":"三个矛盾均映射到 M0/M1/M2。"},
+  {"id":"research-02","category":"research","prompt":"解释 kernel 为什么被定为未来核心，以及首个垂直切片的选择标准。","acceptance":"引用 ADR，并说明回滚策略。"},
+  {"id":"research-03","category":"research","prompt":"解释 MemoryRecord v2 的新鲜度与可信度字段，说明老记录默认值以及低信任、矛盾引用的召回屏障。","acceptance":"列出 provenance/confidence/trust/expiry/last_verified/contradiction，并说明隔离记录仍可由维护路径审计。"},
+  {"id":"research-04","category":"research","prompt":"总结 M0 的 Go/No-Go 条件，指出样本不足时如何披露。","acceptance":"列出 full gate、零 skip、四平台 smoke、20 任务与回滚门槛。"},
+  {"id":"security-01","category":"security","prompt":"验证 MCP 直调 body_lock_release(force=true) 被拒绝，并保留审计记录。","acceptance":"返回 M0 safety policy 错误，审计 outcome=failed。"},
+  {"id":"security-02","category":"security","prompt":"验证 core Profile 只能调用 10 个工具，直调 body_links_audit 被拒绝。","acceptance":"tools/list 为 10，越权 call 返回 isError=true。"},
+  {"id":"security-03","category":"security","prompt":"检查发布工作流是否绑定同一 SHA 的成功 CI，并列出签名与 provenance 资产。","acceptance":"指出 verify-ci job、cosign 与 attest-build-provenance。"}
+]

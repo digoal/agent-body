@@ -123,10 +123,11 @@ fn captures_read_probe_and_auth_audit_and_flushes_rfc5424_and_otlp() {
         "trace_id"
     );
 
-    // 2. BgWorker 刷新至 siem_outbox
-    let outcomes = rt.run_bgworkers_once(&CancellationToken::new()).unwrap();
-    assert_eq!(outcomes.len(), 1);
-    assert!(outcomes[0].1.emitted_events >= 2);
+    // 2. BgWorker 刷新至 siem_outbox（审计 watchdog 也是默认 worker，这里只执行 SIEM worker）
+    let outcome = rt
+        .run_bgworker_once("worker:siem_flush", &CancellationToken::new())
+        .unwrap();
+    assert!(outcome.emitted_events >= 2);
 
     let outbox = rt
         .table_am()

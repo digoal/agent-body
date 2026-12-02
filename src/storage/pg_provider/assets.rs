@@ -23,12 +23,19 @@ impl PgStorageProvider {
         if let Err(e) = client.batch_execute(
             "ALTER TABLE assets ADD COLUMN IF NOT EXISTS embedding TEXT DEFAULT '[]';
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS sensitive BOOLEAN DEFAULT FALSE;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS provenance TEXT NOT NULL DEFAULT 'unknown';
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS confidence REAL NOT NULL DEFAULT 0;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS trust_level TEXT NOT NULL DEFAULT 'low';
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS contradiction_refs JSONB DEFAULT '[]'::jsonb;
              ALTER TABLE fact_nodes ADD COLUMN IF NOT EXISTS embedding TEXT DEFAULT '[]';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier TEXT NOT NULL DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight REAL NOT NULL DEFAULT 1.0;
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind TEXT NOT NULL DEFAULT 'forward_dependency';
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id TEXT;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json JSONB;
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS schema_version INTEGER NOT NULL DEFAULT 1;
              CREATE INDEX IF NOT EXISTS idx_pg_kernel_event_log_action ON kernel_event_log(action_id);
              CREATE INDEX IF NOT EXISTS idx_pg_fact_edges_tier ON fact_edges(evidence_tier);
              DO $$

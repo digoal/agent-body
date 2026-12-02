@@ -11,12 +11,20 @@ impl DuckDbStorageProvider {
         conn.execute_batch(
             "ALTER TABLE assets ADD COLUMN IF NOT EXISTS embedding VARCHAR DEFAULT '[]';
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS sensitive BOOLEAN DEFAULT FALSE;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS provenance VARCHAR DEFAULT 'unknown';
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS confidence FLOAT DEFAULT 0;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS trust_level VARCHAR DEFAULT 'low';
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS expires_at VARCHAR;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS last_verified_at VARCHAR;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS contradiction_refs VARCHAR DEFAULT '[]';
              ALTER TABLE fact_nodes ADD COLUMN IF NOT EXISTS embedding VARCHAR DEFAULT '[]';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier VARCHAR DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight FLOAT DEFAULT 1.0;
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind VARCHAR DEFAULT 'forward_dependency';
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id VARCHAR;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json VARCHAR;
+             ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS schema_version INTEGER DEFAULT 1;
+             UPDATE kernel_event_log SET schema_version = 1 WHERE schema_version IS NULL;
              CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_action ON kernel_event_log(action_id);",
         )
         .context("执行 DuckDB 增量列迁移失败")?;

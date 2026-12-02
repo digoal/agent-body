@@ -87,6 +87,9 @@ pub trait TableAmRoutine: Send + Sync {
 
     // Append-Only 事件/审计流原语
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> anyhow::Result<()>;
+    fn event_get(&self, _event_id: &str) -> anyhow::Result<Option<KernelEventRecord>> {
+        anyhow::bail!("unsupported TableAmRoutine::event_get")
+    }
     fn event_query(
         &self,
         filter: &EventQueryFilter,
@@ -103,6 +106,16 @@ pub trait TableAmRoutine: Send + Sync {
     // 胶囊/游标 KV 与扩展私有 DDL 沙盒执行
     fn kv_put(&self, namespace: &str, key: &str, val: &serde_json::Value) -> anyhow::Result<()>;
     fn kv_get(&self, namespace: &str, key: &str) -> anyhow::Result<Option<serde_json::Value>>;
+    fn kv_scan(
+        &self,
+        _namespace: &str,
+        _limit: usize,
+    ) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
+        anyhow::bail!("unsupported TableAmRoutine::kv_scan")
+    }
+    fn kv_delete(&self, _namespace: &str, _key: &str) -> anyhow::Result<bool> {
+        anyhow::bail!("unsupported TableAmRoutine::kv_delete")
+    }
     fn exec_scoped_migration(
         &self,
         ext_id: &str,
@@ -288,6 +301,7 @@ pub struct KernelServices {
     pub table_am: Arc<dyn TableAmRoutine>,
     pub observability: Option<Arc<dyn ObservabilityProvider>>,
     pub action: Option<ActionEnvelope>,
+    pub rls_filter: Option<RowFilterPredicate>,
 }
 
 impl KernelServices {
@@ -302,11 +316,17 @@ impl KernelServices {
             table_am,
             observability: None,
             action: None,
+            rls_filter: None,
         }
     }
 
     pub fn with_action(mut self, action: ActionEnvelope) -> Self {
         self.action = Some(action);
+        self
+    }
+
+    pub fn with_rls_filter(mut self, rls: RowFilterPredicate) -> Self {
+        self.rls_filter = Some(rls);
         self
     }
 

@@ -19,6 +19,7 @@ fn insert_event(
     event: &KernelEventRecord,
     ignore_conflict: bool,
 ) -> Result<usize> {
+    event.validate().map_err(anyhow::Error::msg)?;
     let payload_json = serde_json::to_string(&event.payload)?;
     let action_json = event
         .action
@@ -35,8 +36,8 @@ fn insert_event(
         &format!(
             "{verb} INTO kernel_event_log (
                 event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                payload_json, evidence_sha256, action_id, action_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                payload_json, evidence_sha256, action_id, action_json, schema_version
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
         ),
         params![
             event.event_id,
@@ -48,7 +49,8 @@ fn insert_event(
             payload_json,
             event.evidence_sha256,
             action_id,
-            action_json
+            action_json,
+            event.schema_version
         ],
     )
     .context("写入 SQLite 规范事件失败")
@@ -66,7 +68,19 @@ fn map_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KernelEventRecord>
                 .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, Type::Text, Box::new(e)))
         })
         .transpose()?;
+    let schema_version: u32 = row.get(10)?;
+    if schema_version != agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION {
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            10,
+            Type::Integer,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported schema_version: {}", schema_version),
+            )),
+        ));
+    }
     Ok(KernelEventRecord {
+        schema_version,
         event_id: row.get(0)?,
         stream: row.get(1)?,
         event_type: row.get(2)?,
@@ -82,7 +96,7 @@ fn map_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KernelEventRecord>
 fn get_event(conn: &Connection, event_id: &str) -> Result<Option<KernelEventRecord>> {
     conn.query_row(
         "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                payload_json, evidence_sha256, action_id, action_json
+                payload_json, evidence_sha256, action_id, action_json, schema_version
          FROM kernel_event_log WHERE event_id = ?1",
         [event_id],
         map_event_row,
@@ -93,6 +107,7 @@ fn get_event(conn: &Connection, event_id: &str) -> Result<Option<KernelEventReco
 
 impl EventLogStore for SqliteStorageProvider {
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> Result<()> {
+        event.validate().map_err(anyhow::Error::msg)?;
         let conn = self.lock_conn()?;
         let event = normalized_event(stream, event);
         let inserted = insert_event(&conn, &event, true)?;
@@ -116,7 +131,7 @@ impl EventLogStore for SqliteStorageProvider {
         let limit = filter.limit.min(i64::MAX as usize) as i64;
         let mut stmt = conn.prepare(
             "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                    payload_json, evidence_sha256, action_id, action_json
+                    payload_json, evidence_sha256, action_id, action_json, schema_version
              FROM kernel_event_log
              WHERE (?1 IS NULL OR stream = ?1)
                AND (?2 IS NULL OR event_type = ?2)

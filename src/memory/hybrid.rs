@@ -95,6 +95,9 @@ impl HybridSearchEngine {
 
     /// 混合检索核心方法：Omni-RRF (BM25/FTS5 + Fuzzy + 向量余弦 + Know-How 图谱扩散 + 标量调制)
     pub async fn search_hybrid(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         // 1. 获取 BM25 / FTS5 关键词排序列表
         let fts_results = self.storage.search_memories_fts(query, limit * 2).unwrap_or_default();
         let mut fts_ranks: HashMap<String, usize> = HashMap::new();
@@ -115,7 +118,12 @@ impl HybridSearchEngine {
         let mut cos_sims: HashMap<String, f32> = HashMap::new();
 
         // 单次查库加载活跃记忆（提升上限至 2000，消除重复全表查询）
-        let all_memories = self.storage.list_all_active_memories(2000)?;
+        let all_memories: Vec<MemoryRecord> = self
+            .storage
+            .list_all_active_memories(2000)?
+            .into_iter()
+            .filter(MemoryRecord::is_recallable)
+            .collect();
         let mut all_memories_map: HashMap<String, MemoryRecord> =
             HashMap::with_capacity(all_memories.len().saturating_add(fts_results.len()));
         for fts_m in fts_results {
@@ -235,8 +243,11 @@ impl HybridSearchEngine {
         rrf_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
         let mut final_results = Vec::new();
-        for (id, rrf_score, fts_rank, vec_rank, cosine_similarity) in rrf_scored.into_iter().take(limit) {
+        for (id, rrf_score, fts_rank, vec_rank, cosine_similarity) in rrf_scored {
             if let Some(mem) = all_memories_map.get(&id) {
+                if !mem.is_recallable() {
+                    continue;
+                }
                 final_results.push(HybridSearchResult {
                     memory: mem.clone(),
                     rrf_score,
@@ -244,6 +255,9 @@ impl HybridSearchEngine {
                     vec_rank,
                     cosine_similarity,
                 });
+                if final_results.len() >= limit {
+                    break;
+                }
             }
         }
 
@@ -262,7 +276,10 @@ impl HybridSearchEngine {
             .list_all_active_memories(200)
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary"))
+            .filter(|m| {
+                m.is_recallable()
+                    && m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary")
+            })
             .map(|m| m.content)
             .collect();
         let refs: Vec<&str> = summaries.iter().map(|s| s.as_str()).collect();
@@ -307,7 +324,7 @@ impl HybridSearchEngine {
             results.iter().map(|r| r.memory.id.clone()).collect();
         let all_archived = self.storage.list_all_memories(1000).unwrap_or_default();
         for m in all_archived {
-            if m.status != "archived" || seen.contains(&m.id) {
+            if m.status != "archived" || !m.is_trusted() || m.is_expired() || seen.contains(&m.id) {
                 continue;
             }
             let hay = format!("{} {} {}", m.id, m.content, m.summary.as_deref().unwrap_or("")).to_ascii_lowercase();
@@ -361,6 +378,12 @@ mod tests {
         let engine = HybridSearchEngine::new(storage.clone());
 
         storage.insert_memory(&MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-test-1".to_string(),
             memory_type: "decision".to_string(),
             content: "PostgreSQL pool failover plan".to_string(),
@@ -379,6 +402,38 @@ mod tests {
         assert!(!results.is_empty());
         assert_eq!(results[0].memory.id, "mem-test-1");
         assert!(results[0].fts_rank.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_hybrid_search_excludes_quarantined_memories() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let make_memory = |id: &str, trust_level: &str, contradiction_refs: Vec<String>| MemoryRecord {
+            provenance: "test:hybrid".to_string(),
+            confidence: 0.8,
+            trust_level: trust_level.to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs,
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: format!("{id} PostgreSQL shared_buffers decision"),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["postgresql".to_string()],
+            weight: 0.9,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        };
+        storage.insert_memory(&make_memory("trusted", "high", Vec::new())).expect("insert trusted");
+        storage.insert_memory(&make_memory("low", "low", Vec::new())).expect("insert low");
+        storage.insert_memory(&make_memory("contradicted", "high", vec!["contra-1".to_string()])).expect("insert contradicted");
+
+        let engine = HybridSearchEngine::with_endpoint(storage, "http://127.0.0.1:1", "test");
+        let results = engine.search_hybrid("shared_buffers", 10).await.expect("search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].memory.id, "trusted");
     }
 
     #[test]
@@ -417,6 +472,12 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
         storage
             .insert_memory(&MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: "mem-wal-1".to_string(),
                 memory_type: "decision".to_string(),
                 content: "Checkpointer spike causes WAL bloat on OLTP writes".to_string(),
@@ -449,6 +510,12 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
         storage
             .insert_memory(&MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: "sleep-sum-pg".to_string(),
                 memory_type: "experience".to_string(),
                 content: "[sleep_summary:pg] primary port=5432 max_wal_size=2GB".to_string(),
@@ -464,6 +531,12 @@ mod tests {
             .expect("insert summary");
         storage
             .insert_memory(&MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: "raw-orig-1".to_string(),
                 memory_type: "experience".to_string(),
                 content: "Root trace in PgTxEngine::search_raw_bypass hit SQLSTATE 40001 during burst".to_string(),

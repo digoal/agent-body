@@ -15,7 +15,7 @@
 2. **📡 运行时事实雷达 (Runtime Facts Radar)**：
    - 分 5 个页签实时透视：监听端口表、去噪后的活跃任务进程（自动过滤线程与系统底噪并关联端口）、Systemd & Cron 自动化拓扑、Git 工程仓库（含 `CodeGraph Ready` 标记）与本地 CLI 工具能力。
 3. **🔒 多 Agent 协作锁与死锁雷达 (Coordination & WFG)**：
-   - 实时监控活跃锁与剩余 TTL 进度条（支持可选 Bearer Token 管理员强制释放）、`lock_wait_queue` 等待队列、Wait-For Graph (WFG) 死锁环路自检结果及锁审计历史。
+   - 实时监控活跃锁与剩余 TTL 进度条（支持可选 Bearer Token 的持有者匹配释放；force 默认关闭且当前 PDP 拒绝强制释放）、`lock_wait_queue` 等待队列、Wait-For Graph (WFG) 死锁环路自检结果及锁审计历史。
 4. **🧭 生态防爆路由器 (Ecosystem & Context Budget Router)**：
    - 浏览已纳管的 MCP Server、120+ SKILL 目录与脱敏后的外部服务通讯录；
    - 内置交互式 **Context Budget Router 演练沙盒**，输入任务意图与 Token 预算即可实时预览 Top-K 召回清单与节省 Token 百分比。
@@ -60,7 +60,7 @@ agent-body web --host 0.0.0.0 --port 8765 --auth-token "my-admin-token"
 enabled = true
 host = "0.0.0.0"
 port = 8765
-# auth_token = "secret123"
+auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 403
 ```
 
 ---
@@ -78,7 +78,7 @@ port = 8765
 | `GET` | `/api/v1/locks/wait-queue` | 协作锁等待队列 (`lock_wait_queue`) | 开放 |
 | `GET` | `/api/v1/locks/deadlocks` | WFG 死锁环路检测报告 | 开放 |
 | `GET` | `/api/v1/locks/history` | 最近锁生命周期与协调审计历史 | 开放 |
-| `POST` | `/api/v1/locks/release` | 强制释放指定资源锁 | Bearer Token |
+| `POST` | `/api/v1/locks/release` | 按持有者匹配释放指定资源锁（force 默认拒绝） | Bearer Token |
 | `GET` | `/api/v1/ecosystem?q=<kw>` | MCP Server、SKILL 目录与外部服务通讯录清单 | 开放 |
 | `GET` | `/api/v1/ecosystem/route?intent=<q>&budget=600` | Context 防爆路由器演练与 Token 节省估算 | 开放 |
 | `GET` | `/api/v1/governance?q=<kw>` | 放置规则、扫描策略、长期记忆、变更审计流与 Preflight 预检 | 开放 |
@@ -95,6 +95,7 @@ port = 8765
 | `POST` | `/api/v1/body/runtime-mode` / `ab-compare` | 切换三态运行模式与 MCP 减税档位；实时跑一次 Shadow A/B 对比并返回 `H1~H5` 自愈计数 | Bearer Token |
 | `GET` | `/api/v1/assets/search?q=<kw>&kv_filter=...` | 全信号 Omni-RRF 检索纳管资产（支持 `modality`/`asset_type`/`kv_filter`/`graph_hops`/`fuzzy`/`include_links`） | 开放 |
 | `POST` | `/api/v1/assets/scan` | 触发指定目录白黑名单扫描（支持 `extract_knowhow`/`backfill_multimodal`/`enrich_with_ollama`） | Bearer Token |
+| `POST` | `/api/v1/links/repair` | 执行拓扑断链修复预览；写操作统一鉴权 | Bearer Token |
 | `POST` | `/api/v1/body/handoff` / `resume` / `heal` / `perf/snapshot` / `perf/awr` / `perf/tune` / `perf/delete` | 保存/恢复接力胶囊、`L1` 自愈、抓取/对比 AWR 快照、ADDM 调优与删除报告/快照 | Bearer Token |
 | `GET` | `/api/v1/demo/scenarios` / `/api/v1/demo/roi` | 7 大路演剧目列表与实时 ROI 商业价值核算 | 开放 |
 | `POST` | `/api/v1/demo/run` / `/api/v1/demo/reset` | 真引擎实跑指定路演剧目与一键重置 `demo:*` 沙盒 | Bearer Token |
@@ -111,7 +112,7 @@ port = 8765
 | `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁与 24h 审计） | 开放 |
 | `GET` | `/api/v1/stream` | Server-Sent Events (SSE) 实时事件推流 | 开放 |
 
-> 💡 **安全与可观测说明**：当非回环暴露（`host != 127.0.0.1`）或配置了 `[web].auth_token` 时，所有 `POST` 写端点及 `/api/v1/env/gc` 等敏感接口均统一受 `Authorization: Bearer <token>` 保护；所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。
+> 💡 **安全与可观测说明**：所有写端点（包括回环地址）都必须配置 `[web].auth_token` 并携带 `Authorization: Bearer <token>`，否则返回 403；不可信 Origin 返回 403；带 Body 的写请求必须使用 `application/json`，否则返回 415。所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。
 
 ---
 

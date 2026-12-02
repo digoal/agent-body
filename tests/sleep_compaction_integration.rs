@@ -25,50 +25,12 @@ use agent_body::web::WebServer;
 use ext_mem_pg_tx::SleepCompactionConfig;
 use postgres::{Client, NoTls};
 
-const ADMIN_PG_CONN: &str = "host=127.0.0.1 port=5432 user=postgres dbname=postgres connect_timeout=2";
-
-struct TempPgDatabase {
-    db_name: String,
-    pg_url: String,
-}
-
-impl TempPgDatabase {
-    fn try_create() -> Option<Self> {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
-        let mut admin = match Client::connect(&admin_url, NoTls) {
-            Ok(c) => c,
-            Err(err) => {
-                eprintln!("[sleep_test] PostgreSQL 不可达 ({})，跳过 PG 18 用例", err);
-                return None;
-            }
-        };
-        let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let db_name = format!("ab_pgtx_s77_{}_{}", std::process::id(), &suffix[..8]);
-        admin
-            .batch_execute(&format!("CREATE DATABASE {}", db_name))
-            .expect("create isolated pg db for Phase 77");
-        let pg_url = format!(
-            "host=127.0.0.1 port=5432 user=postgres dbname={} connect_timeout=5",
-            db_name
-        );
-        Some(Self { db_name, pg_url })
-    }
-}
-
-impl Drop for TempPgDatabase {
-    fn drop(&mut self) {
-        let admin_url = std::env::var("AGENT_BODY_TEST_PG_ADMIN_URL")
-            .unwrap_or_else(|_| ADMIN_PG_CONN.to_string());
-        if let Ok(mut admin) = Client::connect(&admin_url, NoTls) {
-            let _ = admin.batch_execute(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.db_name));
-        }
-    }
-}
+#[path = "common/pg.rs"]
+mod pg;
 
 #[test]
 fn sleep_compaction_live_pg18_end_to_end() {
-    let Some(temp_db) = TempPgDatabase::try_create() else {
+    let Some(temp_db) = pg::TempPgDatabase::try_create() else {
         return;
     };
 
@@ -339,6 +301,12 @@ fn sleep_compaction_sqlite_fallback_pause_resume_and_audit() {
     for i in 1..=5 {
         storage
             .insert_memory(&MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "low".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: format!("auto_sync:local-{}", i),
                 memory_type: "note".to_string(),
                 content: format!(
@@ -442,6 +410,7 @@ fn sleep_compaction_mcp_web_parity_and_43_tools_zero_bloat() {
 
     let mut auth_headers = std::collections::HashMap::new();
     auth_headers.insert("authorization".to_string(), "Bearer secret-tok-77".to_string());
+    auth_headers.insert("content-type".to_string(), "application/json".to_string());
     let auth_post = WebServer::route_request_arc(
         &HttpRequest {
             method: Method::Post,

@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS kernel_event_log (
     payload_json    VARCHAR NOT NULL DEFAULT '{}',
     evidence_sha256 VARCHAR NOT NULL,
     action_id       VARCHAR,
-    action_json     VARCHAR
+    action_json     VARCHAR,
+    schema_version  INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_stream_time
@@ -103,7 +104,13 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at      VARCHAR,
     last_accessed_at VARCHAR,
     access_count    INTEGER DEFAULT 0,
-    sensitive       BOOLEAN DEFAULT FALSE
+    sensitive       BOOLEAN DEFAULT FALSE,
+    provenance      VARCHAR NOT NULL DEFAULT 'unknown',
+    confidence      FLOAT NOT NULL DEFAULT 0,
+    trust_level     VARCHAR NOT NULL DEFAULT 'low',
+    expires_at      VARCHAR,
+    last_verified_at VARCHAR,
+    contradiction_refs VARCHAR DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS changes (

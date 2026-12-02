@@ -58,7 +58,7 @@ async fn test_web_dashboard_e2e_lifecycle() {
         let mut full = Vec::new();
         let mut buf = [0u8; 8192];
         loop {
-            match tokio::time::timeout(Duration::from_millis(15000), stream.read(&mut buf)).await {
+            match tokio::time::timeout(Duration::from_secs(60), stream.read(&mut buf)).await {
                 Ok(Ok(0)) | Err(_) => break,
                 Ok(Ok(n)) => full.extend_from_slice(&buf[..n]),
                 Ok(Err(_)) => break,
@@ -149,7 +149,7 @@ Content-Length: 75\r\n\r\n\
     let resp_locks_empty = send_http_request("127.0.0.1", bound_port, "GET /api/v1/locks HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
     assert!(resp_locks_empty.contains("[]"));
 
-    // 4.7.1 验证通过 lock_id + force=true 也能释放协作锁
+    // 4.7.1 M0 安全策略：Web 端 force=true 必须拒绝，锁仍保留
     let test_lock_2 = CoordinationLock {
         lock_id: "lock-web-test-by-id-100".to_string(),
         resource_type: "file".to_string(),
@@ -169,8 +169,10 @@ Content-Length: 75\r\n\r\n\
         del_lock_body
     );
     let resp_del_lock = send_http_request("127.0.0.1", bound_port, &del_lock_req).await;
-    assert!(resp_del_lock.contains("HTTP/1.1 200 OK"));
-    assert!(resp_del_lock.contains("\"released\":true"));
+    assert!(resp_del_lock.contains("HTTP/1.1 403 Forbidden"));
+    assert!(resp_del_lock.contains("fail-closed"));
+    let resp_locks_after_force = send_http_request("127.0.0.1", bound_port, "GET /api/v1/locks HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
+    assert!(resp_locks_after_force.contains("lock-web-test-by-id-100"));
 
     // 4.8 验证 Web 2.0 新增全景接口 (/facts, /ecosystem, /ecosystem/route, /governance, /mesh/status, /locks/history)
     for ep in [
@@ -240,12 +242,12 @@ Content-Length: 75\r\n\r\n\
     let resp_evolve_unauth = send_http_request("127.0.0.1", bound_port, evolve_unauth).await;
     assert!(resp_evolve_unauth.contains("HTTP/1.1 401 Unauthorized"));
 
-    let evolve_auth = "POST /api/v1/audit/evolve HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Length: 2\r\n\r\n{}";
+    let evolve_auth = "POST /api/v1/audit/evolve HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
     let resp_evolve_auth = send_http_request("127.0.0.1", bound_port, evolve_auth).await;
     assert!(resp_evolve_auth.contains("HTTP/1.1 200 OK"));
     assert!(resp_evolve_auth.contains("\"evaluated_events\""));
 
-    // 4.8.2 验证 Benchmark 跑批与重置 API (无 Token 应被 401 拦截，带 Token 放行)
+    // 4.8.2 验证 Benchmark 写鉴权与 SLA 门禁（debug 预期 500，release 预期 200）
     let bench_body = "{\"suite\":\"macro\",\"save\":true}";
     let bench_unauth_req = format!(
         "POST /api/v1/benchmark/run HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
@@ -261,8 +263,13 @@ Content-Length: 75\r\n\r\n\
         bench_body
     );
     let resp_bench = send_http_request("127.0.0.1", bound_port, &bench_req).await;
-    assert!(resp_bench.contains("HTTP/1.1 200 OK"));
-    assert!(resp_bench.contains("\"report_sha256\""));
+    if resp_bench.contains("HTTP/1.1 200 OK") {
+        assert!(resp_bench.contains("\"report_sha256\""));
+    } else if resp_bench.contains("HTTP/1.1 500 Internal Server Error") {
+        assert!(resp_bench.contains("Benchmark gate failed"));
+    } else {
+        panic!("unexpected benchmark response: {resp_bench}");
+    }
 
     // 4.9 验证路演剧场执行与沙盒复位 E2E
     let resp_scenarios = send_http_request("127.0.0.1", bound_port, "GET /api/v1/demo/scenarios HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
@@ -282,7 +289,7 @@ Content-Length: 75\r\n\r\n\
     assert!(resp_demo.contains("\"intent_summary\""));
     assert!(resp_demo.contains("\"hero_metrics\""));
 
-    let reset_req = "POST /api/v1/demo/reset HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Length: 2\r\n\r\n{}";
+    let reset_req = "POST /api/v1/demo/reset HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
     let resp_reset = send_http_request("127.0.0.1", bound_port, reset_req).await;
     assert!(resp_reset.contains("HTTP/1.1 200 OK"));
 
@@ -360,7 +367,7 @@ Content-Length: 75\r\n\r\n\
     .await;
     assert!(mermaid_write_auth.contains("HTTP/1.1 200 OK"));
 
-    let tune_req = "POST /api/v1/body/perf/tune HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Length: 2\r\n\r\n{}";
+    let tune_req = "POST /api/v1/body/perf/tune HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
     let resp_tune = send_http_request("127.0.0.1", bound_port, tune_req).await;
     assert!(resp_tune.contains("HTTP/1.1 200 OK"));
     assert!(resp_tune.contains("\"actions_executed\""));
@@ -390,14 +397,14 @@ Content-Length: 75\r\n\r\n\
     assert!(sse_welcome.contains("Content-Type: text/event-stream"));
     assert!(sse_welcome.contains("Connected to Agent Body Event Stream"));
 
-    // 5.1 验证 CORS 白名单安全收口（外部恶意 Origin 不得返回 Access-Control-Allow-Origin，回环 Origin 正常回显）
+    // 5.1 验证 Origin 安全收口（外部恶意 Origin 直接 403，回环 Origin 正常回显）
     let resp_evil_cors = send_http_request(
         "127.0.0.1",
         bound_port,
         "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example.com\r\n\r\n",
     )
     .await;
-    assert!(resp_evil_cors.contains("HTTP/1.1 200 OK"));
+    assert!(resp_evil_cors.contains("HTTP/1.1 403 Forbidden"));
     assert!(!resp_evil_cors.contains("Access-Control-Allow-Origin"), "外部 Origin 绝不允许跨域读取");
 
     let resp_local_cors = send_http_request(

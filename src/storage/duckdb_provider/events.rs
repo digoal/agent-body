@@ -15,6 +15,7 @@ fn normalized_event(stream: &str, event: &KernelEventRecord) -> KernelEventRecor
 }
 
 fn insert_event(conn: &Connection, event: &KernelEventRecord, ignore_conflict: bool) -> Result<usize> {
+    event.validate().map_err(anyhow::Error::msg)?;
     let payload_json = serde_json::to_string(&event.payload)?;
     let action_json = event
         .action
@@ -31,8 +32,8 @@ fn insert_event(conn: &Connection, event: &KernelEventRecord, ignore_conflict: b
         &format!(
             "INSERT INTO kernel_event_log (
                 event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                payload_json, evidence_sha256, action_id, action_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) {conflict}"
+                payload_json, evidence_sha256, action_id, action_json, schema_version
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) {conflict}"
         ),
         params![
             event.event_id,
@@ -44,7 +45,8 @@ fn insert_event(conn: &Connection, event: &KernelEventRecord, ignore_conflict: b
             payload_json,
             event.evidence_sha256,
             action_id,
-            action_json
+            action_json,
+            event.schema_version
         ],
     )?)
 }
@@ -61,7 +63,19 @@ fn map_event_row(row: &duckdb::Row<'_>) -> duckdb::Result<KernelEventRecord> {
                 .map_err(|e| duckdb::Error::FromSqlConversionFailure(9, Type::Text, Box::new(e)))
         })
         .transpose()?;
+    let schema_version: u32 = row.get(10)?;
+    if schema_version != agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION {
+        return Err(duckdb::Error::FromSqlConversionFailure(
+            10,
+            Type::Int,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported schema_version: {}", schema_version),
+            )),
+        ));
+    }
     Ok(KernelEventRecord {
+        schema_version,
         event_id: row.get(0)?,
         stream: row.get(1)?,
         event_type: row.get(2)?,
@@ -77,7 +91,7 @@ fn map_event_row(row: &duckdb::Row<'_>) -> duckdb::Result<KernelEventRecord> {
 fn get_event(conn: &Connection, event_id: &str) -> Result<Option<KernelEventRecord>> {
     let mut stmt = conn.prepare(
         "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                payload_json, evidence_sha256, action_id, action_json
+                payload_json, evidence_sha256, action_id, action_json, schema_version
          FROM kernel_event_log WHERE event_id = ?1",
     )?;
     let mut rows = stmt.query([event_id])?;
@@ -86,6 +100,7 @@ fn get_event(conn: &Connection, event_id: &str) -> Result<Option<KernelEventReco
 
 impl EventLogStore for DuckDbStorageProvider {
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> Result<()> {
+        event.validate().map_err(anyhow::Error::msg)?;
         let conn = self.lock_conn()?;
         let event = normalized_event(stream, event);
         let inserted = insert_event(&conn, &event, true)?;
@@ -113,7 +128,7 @@ impl EventLogStore for DuckDbStorageProvider {
         };
         let mut stmt = conn.prepare(
             "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                    payload_json, evidence_sha256, action_id, action_json
+                    payload_json, evidence_sha256, action_id, action_json, schema_version
              FROM kernel_event_log
              WHERE (?1 IS NULL OR stream = ?1)
                AND (?2 IS NULL OR event_type = ?2)

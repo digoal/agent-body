@@ -10,6 +10,7 @@ mod infra_handlers;
 pub struct McpToolRegistry {
     storage: Storage,
     profile: crate::config::McpToolProfile,
+    policy: crate::body::PolicyConfig,
 }
 
 impl McpToolRegistry {
@@ -18,7 +19,12 @@ impl McpToolRegistry {
     }
 
     pub fn with_profile(storage: Storage, profile: crate::config::McpToolProfile) -> Self {
-        Self { storage, profile }
+        let policy = crate::config::Config::load_effective_or_default().policy;
+        Self {
+            storage,
+            profile,
+            policy,
+        }
     }
 
     /// 列出所有按当前 Profile 暴露的 MCP 工具及其标准 JSON Schema
@@ -79,6 +85,14 @@ impl McpToolRegistry {
     }
 
     fn call_tool_inner(&self, name: &str, args: Value) -> Result<String> {
+        if !crate::api::mcp_schemas::tool_allowed_in_profile(self.profile, name) {
+            bail!(
+                "Tool '{}' is not available in MCP profile '{}'",
+                name,
+                self.profile.as_str()
+            );
+        }
+        self.enforce_policy(name, &args)?;
         if let Some(res) = self.call_core_tool(name, &args) {
             return res;
         }
@@ -89,5 +103,18 @@ impl McpToolRegistry {
             return res;
         }
         bail!("Unknown tool: {}", name)
+    }
+
+    fn enforce_policy(&self, name: &str, args: &Value) -> Result<()> {
+        let pdp = crate::body::PolicyDecisionPoint::from_config(&self.policy)?;
+        let decision = pdp.evaluate_mcp(name, args);
+        if !decision.allowed {
+            bail!(
+                "policy decision denied for '{}': {}",
+                name,
+                decision.reason
+            );
+        }
+        Ok(())
     }
 }

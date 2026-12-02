@@ -205,6 +205,10 @@ agent-body 对外提供三套等价接口，功能完全一致：
     "type": "string",
     "description": "一句话摘要，不提供则自动从 content 截取前 100 字"
   },
+  "expires_at": {
+    "type": "string",
+    "description": "可选 RFC3339 过期时间；到期后停止召回并由后台归档（内置存储支持，pg_tx 暂不支持）"
+  },
   "tags": {
     "type": "array",
     "items": {"type": "string"},

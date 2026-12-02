@@ -300,6 +300,7 @@ impl McpToolRegistry {
                     bail!("缺少必填参数 content（记忆正文不能为空）");
                 }
                 let summary = args.get("summary").and_then(|v| v.as_str());
+                let expires_at = args.get("expires_at").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                 let fact_key = args.get("fact_key").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
                 let evidence_tier = args.get("evidence_tier").and_then(|v| v.as_str()).unwrap_or("L3_SEMANTIC");
                 let expected_epoch = args.get("expected_epoch").and_then(|v| v.as_i64());
@@ -313,6 +314,9 @@ impl McpToolRegistry {
                     if let Ok(tx_prov) = cfg.build_tx_memory_provider(self.storage.clone()) {
                         let health = tx_prov.tx_health().ok();
                         if health.as_ref().is_some_and(|h| h.connected) {
+                            if expires_at.is_some() {
+                                bail!("expires_at 暂不支持 pg_tx 写入，请使用内置记忆存储");
+                            }
                             let fk = fact_key
                                 .map(|s| s.to_string())
                                 .unwrap_or_else(|| format!("mcp:{}", uuid::Uuid::new_v4()));
@@ -344,7 +348,7 @@ impl McpToolRegistry {
                     }
                 }
 
-                let id = mm.add(mem_type, content, summary, Some("mcp"), vec![])?;
+                let id = mm.add_with_expiry(mem_type, content, summary, Some("mcp"), vec![], expires_at)?;
                 Ok(format!("✅ 长期记忆已录入, ID: {}", id))
             }
 
@@ -352,6 +356,7 @@ impl McpToolRegistry {
                 let recall_t0 = std::time::Instant::now();
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+                let budget_tokens = args.get("budget_tokens").and_then(|v| v.as_u64()).unwrap_or(2000) as usize;
                 let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool()).unwrap_or(true);
                 let as_of_epoch = args.get("as_of_epoch").and_then(|v| v.as_i64());
                 let include_history = args.get("include_history").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -401,7 +406,7 @@ impl McpToolRegistry {
                                 None,
                                 recall_t0.elapsed().as_micros() as i64,
                             );
-                            return Ok(out);
+                            return Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens));
                         }
                     }
                 }
@@ -430,7 +435,7 @@ impl McpToolRegistry {
                         top_score,
                         recall_t0.elapsed().as_micros() as i64,
                     );
-                    Ok(out)
+                    Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens))
                 } else {
                     let mm = MemoryManager::new(self.storage.clone());
                     let results = mm.search(query, limit)?;
@@ -447,7 +452,7 @@ impl McpToolRegistry {
                         None,
                         recall_t0.elapsed().as_micros() as i64,
                     );
-                    Ok(out)
+                    Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens))
                 }
             }
 

@@ -3,13 +3,33 @@ fn main() {
     println!("cargo:rerun-if-changed=.git/HEAD");
     println!("cargo:rerun-if-changed=.git/logs/HEAD");
 
-    // 编译时间 (UTC)
-    let now = std::process::Command::new("date")
-        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
-        .output()
+    // 可复现构建时间：优先 SOURCE_DATE_EPOCH，其次使用当前提交的提交时间。
+    let now = std::env::var("SOURCE_DATE_EPOCH")
         .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .and_then(|epoch| {
+            let gnu = std::process::Command::new("date")
+                .args(["-u", "-d", &format!("@{}", epoch), "+%Y-%m-%dT%H:%M:%SZ"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+            gnu.or_else(|| {
+                std::process::Command::new("date")
+                    .args(["-u", "-r", &epoch, "+%Y-%m-%dT%H:%M:%SZ"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            })
+        })
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["show", "-s", "--format=%cI", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=BUILD_TIMESTAMP={}", now);

@@ -15,7 +15,7 @@ Agent Body 支持两种核心交互通道：
 {
   "mcpServers": {
     "agent-body": {
-      "command": "/usr/local/bin/agent-body",
+      "command": "agent-body",
       "args": ["mcp"]
     }
   }

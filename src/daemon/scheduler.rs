@@ -23,6 +23,8 @@ pub struct SchedulerCycleReport {
     pub awr_snapshot_captured: bool,
     #[serde(default)]
     pub sleep_events_compacted: usize,
+    #[serde(default)]
+    pub expired_memories_archived: usize,
 }
 
 /// 后台巡查与增量调度引擎
@@ -55,6 +57,13 @@ impl BackgroundScheduler {
         let memory_conflicts = lifecycle.audit_memories()
             .map(|r| r.conflict_count)
             .unwrap_or(0);
+        let expired_memories_archived = match lifecycle.archive_expired() {
+            Ok(count) => count,
+            Err(err) => {
+                eprintln!("[Scheduler][WARN] 过期记忆归档失败: {}", err);
+                0
+            }
+        };
         match crate::memory::MemoryManager::new(self.storage.clone()).backfill_missing_embeddings(20) {
             Ok(_) => {}
             Err(e) => {
@@ -187,6 +196,7 @@ impl BackgroundScheduler {
             homeostasis_healed,
             awr_snapshot_captured,
             sleep_events_compacted,
+            expired_memories_archived,
         };
 
         crate::audit::AuditLogger::record_best_effort(

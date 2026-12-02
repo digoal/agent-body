@@ -342,7 +342,7 @@ pub(crate) enum CoordinationCommands {
         #[arg(short = 'a', long, help = "持有者 Agent 标识（当 --force=false 时用于权限校验）")]
         holder_agent: Option<String>,
 
-        #[arg(long, help = "是否强制释放", default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
+        #[arg(long, help = "是否强制释放（默认 false，需显式 --force=true）", default_value_t = false, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
         force: bool,
     },
     #[command(about = "手动回收所有已过期的死锁")]

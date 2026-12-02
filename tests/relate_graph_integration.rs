@@ -41,6 +41,9 @@ fn test_config_fallback_when_relate_disabled_or_library_missing() {
 #[test]
 fn test_storage_to_relate_5hop_impact_shortest_path_and_semantic_filter() {
     if !RelateGraphEngine::probe_library(None).available {
+        if std::env::var("AGENT_BODY_REQUIRE_RELATE").as_deref() == Ok("1") {
+            panic!("AGENT_BODY_REQUIRE_RELATE=1 但 librelate_ffi.so 不可用");
+        }
         eprintln!("⚠️ 跳过需 librelate_ffi.so 的集成测试");
         return;
     }

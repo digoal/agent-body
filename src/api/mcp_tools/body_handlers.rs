@@ -66,6 +66,13 @@ impl McpToolRegistry {
                             save,
                             None,
                         )?;
+                        if !report.sla_passed || !report.quality_non_degraded {
+                            anyhow::bail!(
+                                "Benchmark gate failed: sla_passed={}, quality_non_degraded={}",
+                                report.sla_passed,
+                                report.quality_non_degraded
+                            );
+                        }
                         Ok(serde_json::to_string_pretty(&report)?)
                     }
                     "report" => {
@@ -551,6 +558,63 @@ impl McpToolRegistry {
                             "configured_peers": client.peers(),
                             "results": peers,
                         }))?)
+                    }
+                    "memory_trust_update" => {
+                        let memory_id = args.get("memory_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        let trust_level = args.get("trust_level").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if memory_id.is_empty() || trust_level.is_empty() {
+                            bail!("action=memory_trust_update 必须提供 memory_id 与 trust_level");
+                        }
+                        let contradiction_refs = args.get("contradiction_refs").and_then(|v| v.as_array()).map(|items| {
+                            items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>()
+                        });
+                        let manager = crate::memory::MemoryManager::new(self.storage.clone());
+                        let updated = manager.update_trust(memory_id, trust_level, contradiction_refs.clone())?;
+                        crate::audit::AuditLogger::record_best_effort(
+                            &self.storage,
+                            crate::audit::AuditEventInput::in_agent("mcp", "state", "memory_trust_update")
+                                .with_target("memory_id", memory_id)
+                                .with_outcome("success")
+                                .with_delta(serde_json::json!({
+                                    "memory_id": memory_id,
+                                    "trust_level": updated.trust_level,
+                                    "contradiction_refs": updated.contradiction_refs,
+                                })),
+                        );
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "updated": true,
+                            "memory": updated,
+                        }))?)
+                    }
+                    "memory_quarantine" => {
+                        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                        let query = args.get("query").and_then(|v| v.as_str());
+                        let manager = crate::memory::MemoryManager::new(self.storage.clone());
+                        let items = manager.list_quarantined(limit, query)?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "count": items.len(),
+                            "items": items,
+                        }))?)
+                    }
+                    "audit_pending_intents" => {
+                        #[cfg(feature = "kernel-runtime")]
+                        {
+                            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                            let cfg = crate::config::Config::load_effective_or_default();
+                            let pending = crate::body::kernel_runtime::KernelRuntimeBridge::pending_audit_intents(
+                                &cfg.db_path,
+                                limit,
+                            )?;
+                            Ok(serde_json::to_string_pretty(&serde_json::json!({
+                                "count": pending.len(),
+                                "intents": pending,
+                            }))?)
+                        }
+                        #[cfg(not(feature = "kernel-runtime"))]
+                        {
+                            let _ = args;
+                            bail!("action=audit_pending_intents requires the kernel-runtime feature")
+                        }
                     }
                     "runtime_mode" => {
                         let mode_arg = args.get("mode").and_then(|v| v.as_str());

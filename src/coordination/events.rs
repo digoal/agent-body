@@ -26,6 +26,7 @@ fn append(
     payload: Value,
 ) -> Result<()> {
     let event = KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id: format!("coordination:{}", Uuid::new_v4()),
         stream: "coordination".to_string(),
         event_type: event_type.to_string(),

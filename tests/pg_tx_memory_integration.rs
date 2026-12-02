@@ -330,6 +330,12 @@ fn pg_tx_live_pg18_16thread_mvcc_stress_and_p99() {
     // 4. SQLite ⇄ PostgreSQL 双向热同步 + ContinuityCapsule 锚定真实 tx_epoch
     storage
         .insert_memory(&MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "sqlite-origin-1".to_string(),
             memory_type: "decision".to_string(),
             content: "Use pg_tx Scheme A as transactional memory core".to_string(),

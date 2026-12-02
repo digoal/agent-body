@@ -317,7 +317,7 @@ pub struct RuntimeConfig {
     #[serde(default = "default_runtime_mode")]
     pub mode: String,
 
-    /// MCP tools/list 工具暴露档位: "full" (默认43工具) | "core" (10核心工具) | "dev" (18工具) | "ops" (20工具)
+    /// MCP 工具暴露与调用档位: "core" (默认10核心工具) | "dev" (18工具) | "ops" (20工具) | "full" (43工具)
     #[serde(default = "default_mcp_profile")]
     pub mcp_profile: String,
 

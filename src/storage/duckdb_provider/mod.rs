@@ -178,6 +178,9 @@ impl StorageProvider for DuckDbStorageProvider {
     fn update_memory_status(&self, memory_id: &str, status: &str) -> Result<usize> {
         self.impl_update_memory_status(memory_id, status)
     }
+    fn archive_expired_memories(&self) -> Result<usize> {
+        self.impl_archive_expired_memories()
+    }
     fn record_change(&self, change: &ChangeRecord) -> Result<()> {
         self.impl_record_change(change)
     }

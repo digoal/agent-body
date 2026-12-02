@@ -10,10 +10,13 @@
 pub mod agent_identity;
 pub mod continuity;
 pub mod envelope;
+#[cfg(feature = "kernel-runtime")]
+pub mod kernel_runtime;
 pub mod live_search;
 pub mod manifest;
 pub mod obs_log;
 pub mod perf_awr;
+pub mod policy;
 pub mod runtime_ab;
 pub mod runtime_ab_report;
 pub mod vitals;
@@ -29,6 +32,7 @@ pub use perf_awr::{
     OperationStatRow, PerfTuneReport, WaitEventGuard, WaitEventId, WaitEventRegistry,
     WaitEventSnapshotRow,
 };
+pub use policy::{CapabilityScope, PolicyConfig, PolicyDecisionPoint, PolicyRequest};
 pub use runtime_ab::{
     AbAnalysisReport, AbBodyHitView, AbCompareOptions, AbDetailedCompareReport, AbKindStats,
     LiveAssetHit, ShadowAbComparison, ShadowAbEngine,

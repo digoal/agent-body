@@ -118,6 +118,12 @@ pub(crate) fn run_comp_c1_memory() -> Result<CompetitorComparisonResult> {
     for (id, content) in &samples {
         let redacted = SecretRedactor::redact(content);
         let rec = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: id.clone(),
             memory_type: "decision".into(),
             content: redacted,

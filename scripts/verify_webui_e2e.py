@@ -803,7 +803,7 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         page.wait_for_selector("#facts-qa-result:not(.hidden)")
         print("  ✅ [2/15] 运行时事实雷达与端口防撞诊断正常")
 
-        # 3. 协作锁申请 + 使用全局 Token 点击强制释放 (验证 releaseLock 鉴权修复)
+        # 3. 协作锁申请 + 使用全局 Token 按持有者释放 (验证 releaseLock 鉴权与 PDP 默认拒绝 force)
         page.click("button.nav-btn[data-view='locks']")
         page.wait_for_selector("#view-locks.active")
         page.fill("#lock-acq-id", "e2e-browser-lock-99")
@@ -812,12 +812,12 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('locks-active-list')?.innerText || '').includes('e2e-browser-lock-99')",
             timeout=10000,
         )
-        page.locator("#locks-active-list button:has-text('强制释放')").first.click()
+        page.locator("#locks-active-list button:has-text('释放')").first.click()
         page.wait_for_function(
             "() => !(document.getElementById('locks-active-list')?.innerText || '').includes('e2e-browser-lock-99')",
             timeout=10000,
         )
-        print("  ✅ [3/15] 多 Agent 协作锁申请与全局 Token 释放正常")
+        print("  ✅ [3/15] 多 Agent 协作锁申请与持有者释放正常")
 
         # 4. 生态防爆路由器 & Hook 门禁
         page.click("button.nav-btn[data-view='ecosystem']")

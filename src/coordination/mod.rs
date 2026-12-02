@@ -123,7 +123,7 @@ impl CoordinationEngine {
                     scope: req.scope.as_str().to_string(),
                     holder_agent: req.holder_agent.clone(),
                     holder_pid: req.holder_pid,
-                    acquired_at: existing.acquired_at,
+                    acquired_at: existing.acquired_at.clone(),
                     expires_at: new_expires.clone(),
                     metadata: req.metadata.clone(),
                 };
@@ -140,12 +140,18 @@ impl CoordinationEngine {
                             "expires_at": updated_lock.expires_at,
                         }),
                     );
+                    return Ok(LockResult::Granted {
+                        lock_id: existing.lock_id,
+                        resource_type: rt_str.to_string(),
+                        resource_id: norm_id,
+                        expires_at: new_expires,
+                    });
                 }
-                return Ok(LockResult::Granted {
-                    lock_id: existing.lock_id,
-                    resource_type: rt_str.to_string(),
-                    resource_id: norm_id,
-                    expires_at: new_expires,
+                return Ok(LockResult::Denied {
+                    holder_agent: existing.holder_agent,
+                    holder_since: existing.acquired_at,
+                    expires_at: existing.expires_at,
+                    suggestion: "锁升级或续期未通过原子写入，可能与其他共享持有者冲突".to_string(),
                 });
             }
 
@@ -221,6 +227,24 @@ impl CoordinationEngine {
                     expires_at: existing.expires_at.clone(),
                     suggestion: format!("并发竞争中资源被 Agent '{}' 优先获取。", existing.holder_agent),
                 })
+            } else if let Some(conflict) = self.storage.list_coordination_locks(None)?.into_iter().find(|lock| {
+                lock.holder_agent != req.holder_agent
+                    && crate::storage::capabilities::lock_paths_conflict(
+                        &lock.resource_type,
+                        &lock.resource_id,
+                        rt_str,
+                        &norm_id,
+                    )
+            }) {
+                Ok(LockResult::Denied {
+                    holder_agent: conflict.holder_agent.clone(),
+                    holder_since: conflict.acquired_at.clone(),
+                    expires_at: conflict.expires_at.clone(),
+                    suggestion: format!(
+                        "资源 '{}:{}' 与 Agent '{}' 持有的 '{}:{}' 存在父子路径冲突。",
+                        rt_str, norm_id, conflict.holder_agent, conflict.resource_type, conflict.resource_id
+                    ),
+                })
             } else {
                 Ok(LockResult::Error {
                     message: "协作锁写入失败".to_string(),
@@ -240,7 +264,7 @@ impl CoordinationEngine {
             }
             target_lock = Some(l.clone());
         }
-        let res = self.storage.delete_coordination_lock(lock_id)?;
+        let res = self.storage.delete_coordination_lock_if_holder(lock_id, holder_agent)?;
         if res {
             if let Some(l) = target_lock {
                 events::append_best_effort(

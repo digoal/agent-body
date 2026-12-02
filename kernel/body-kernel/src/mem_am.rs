@@ -223,15 +223,30 @@ impl TableAmRoutine for MemoryTableAm {
     }
 
     fn event_append(&self, stream: &str, event: &KernelEventRecord) -> anyhow::Result<()> {
+        event.validate().map_err(anyhow::Error::msg)?;
         let mut guard = self.write_store()?;
-        guard.next_epoch_seq += 1;
-        let seq = guard.next_epoch_seq;
         let mut rec = event.clone();
         if rec.stream.is_empty() {
             rec.stream = stream.to_string();
         }
+        if let Some((_, existing)) = guard.events.iter().find(|(_, item)| item.event_id == rec.event_id) {
+            if existing != &rec {
+                bail!("conflicting audit event_id: {}", rec.event_id);
+            }
+            return Ok(());
+        }
+        guard.next_epoch_seq += 1;
+        let seq = guard.next_epoch_seq;
         guard.events.push((seq, rec));
         Ok(())
+    }
+    fn event_get(&self, event_id: &str) -> anyhow::Result<Option<KernelEventRecord>> {
+        let guard = self.read_store()?;
+        Ok(guard
+            .events
+            .iter()
+            .find(|(_, event)| event.event_id == event_id)
+            .map(|(_, event)| event.clone()))
     }
 
     fn event_query(
@@ -388,6 +403,28 @@ impl TableAmRoutine for MemoryTableAm {
             .get(&(namespace.to_string(), key.to_string()))
             .cloned())
     }
+    fn kv_scan(
+        &self,
+        namespace: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
+        let guard = self.read_store()?;
+        let mut items = guard
+            .kv
+            .iter()
+            .filter(|((item_namespace, _), _)| item_namespace == namespace)
+            .map(|((_, key), value)| (key.clone(), value.clone()))
+            .collect::<Vec<_>>();
+        items.sort_by(|(left, _), (right, _)| left.cmp(right));
+        if limit > 0 {
+            items.truncate(limit);
+        }
+        Ok(items)
+    }
+    fn kv_delete(&self, namespace: &str, key: &str) -> anyhow::Result<bool> {
+        let mut guard = self.write_store()?;
+        Ok(guard.kv.remove(&(namespace.to_string(), key.to_string())).is_some())
+    }
 
     fn exec_scoped_migration(
         &self,
@@ -438,6 +475,43 @@ mod tests {
             .unwrap();
         assert_eq!(scanned.len(), 1);
         assert_eq!(am.entity_delete_by_source("demo", "a").unwrap(), 1);
+
+        am.kv_put("audit_outbox", "b", &serde_json::json!({"n": 2})).unwrap();
+        am.kv_put("audit_outbox", "a", &serde_json::json!({"n": 1})).unwrap();
+        am.kv_put("other", "x", &serde_json::json!({"n": 0})).unwrap();
+        let pending = am.kv_scan("audit_outbox", 0).unwrap();
+        assert_eq!(pending.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert_eq!(am.kv_get("audit_outbox", "a").unwrap(), Some(serde_json::json!({"n": 1})));
+        assert!(am.kv_delete("audit_outbox", "a").unwrap());
+        assert!(!am.kv_delete("audit_outbox", "a").unwrap());
+
+        let event = KernelEventRecord {
+            schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: "audit:test:ok".to_string(),
+            stream: "audit".to_string(),
+            event_type: "audit.in_agent".to_string(),
+            source_ext: "body_kernel".to_string(),
+            entity_id: None,
+            occurred_at: Utc::now().to_rfc3339(),
+            payload: serde_json::json!({"outcome": "ok"}),
+            evidence_sha256: "0".repeat(64),
+            action: None,
+        };
+        am.event_append("audit", &event).unwrap();
+        am.event_append("audit", &event).unwrap();
+        assert_eq!(am.event_get(&event.event_id).unwrap().unwrap().event_id, event.event_id);
+        assert_eq!(
+            am.event_query(
+                &EventQueryFilter {
+                    stream: Some("audit".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap()
+            .len(),
+            1
+        );
 
         am.exec_scoped_migration(
             "mem_ext",

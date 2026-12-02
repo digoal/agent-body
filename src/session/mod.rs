@@ -116,6 +116,12 @@ impl SessionManager {
 
         let mem_id = format!("mem-session-{}", uuid::Uuid::new_v4());
         let memory_rec = MemoryRecord {
+            provenance: "session:close".to_string(),
+            confidence: 0.85,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            contradiction_refs: Vec::new(),
             id: mem_id.clone(),
             memory_type: "task".to_string(),
             content: mem_content,

@@ -70,8 +70,8 @@ agent-body links impact <workspace_base>/shared_proj/test.py
 # 查看当前所有活跃的协作互斥锁
 agent-body coordination list
 
-# 异常超时锁管理员手动强制释放
-agent-body coordination release --lock-id "lock-port-8080"
+# 普通释放：必须匹配持有者；force 默认关闭且当前 PDP 拒绝强制释放
+agent-body coordination release --lock-id "lock-port-8080" --holder-agent "agent-1"
 ```
 
 ### 6. 会话完工结清：`agent-body close`
@@ -108,7 +108,7 @@ agent-body memory search "数据库连接池排障" --hybrid # 混合检索记�
 {
   "mcpServers": {
     "agent-body": {
-      "command": "/usr/local/bin/agent-body",
+      "command": "agent-body",
       "args": ["mcp"]
     }
   }
@@ -148,6 +148,6 @@ agent-body web --port 8765
 |:---|:---|:---|
 | **执行命令报 `agent-body: command not found`** | 编译产物在 `target/release/`，未加入系统 PATH | 执行 `export PATH="<workspace>/target/release:$PATH"` 或运行 `make restart` 安装至 `/usr/local/bin` |
 | **端口已被占用，本体如何处理？** | 内核 `/proc/net/tcp` 扫描到绑定记录 | `agent-body env port <PORT>` 会直接列出占用者的 PID、进程名及推荐的备选端口 |
-| **多 Agent 并发操作报 `CONFLICT` 锁冲突** | 另一 Agent 持有该资源排他锁或祖先目录排他锁 | 等待持锁 Agent 释放或租约到期；紧急情况下可用 `coordination release` 强制释放 |
+| **多 Agent 并发操作报 `CONFLICT` 锁冲突** | 另一 Agent 持有该资源排他锁或祖先目录排他锁 | 等待持锁 Agent 释放或租约到期；持有者可用 `coordination release --holder-agent` 正常释放，force 默认关闭 |
 | **Web 监控大屏在外部机器打不开** | 默认仅监听本地安全地址 `127.0.0.1` | 启动时添加 `--host 0.0.0.0` 允许跨网络访问：`agent-body web --host 0.0.0.0` |
 | **数据存放在哪里？如何备份？** | 默认全部持久化在 `~/.agent-body/` 目录下 | 备份 `~/.agent-body/body.db` 文件或通过 `agent-body storage migrate` 导出 |

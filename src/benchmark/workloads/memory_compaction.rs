@@ -70,6 +70,12 @@ pub(super) fn run_w21_sleep_time_compaction_pareto() -> Result<WorkloadResult> {
     let storage = Arc::new(Storage::open_in_memory()?);
     for (id, text, tag) in &raw_episodes {
         storage.insert_memory(&MemoryRecord {
+            provenance: "bench:w21".to_string(),
+            confidence: 0.6,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: (*id).to_string(),
             memory_type: "experience".to_string(),
             content: (*text).to_string(),
@@ -84,6 +90,12 @@ pub(super) fn run_w21_sleep_time_compaction_pareto() -> Result<WorkloadResult> {
         })?;
     }
     let high_decision = MemoryRecord {
+        provenance: "bench:w21:decision".to_string(),
+        confidence: 0.95,
+        trust_level: "high".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
         id: "dec-w21-core".to_string(),
         memory_type: "decision".to_string(),
         content: "PostgreSQL pool_size=8 and zero 2PL lock across LLM inference".to_string(),
@@ -103,6 +115,12 @@ pub(super) fn run_w21_sleep_time_compaction_pareto() -> Result<WorkloadResult> {
     let d_sal = MemoryLifecycleManager::score_memory_record(&high_decision, &["auto_sync routine ok"]);
     let n_sal = MemoryLifecycleManager::score_memory_record(
         &MemoryRecord {
+            provenance: "bench:w21".to_string(),
+            confidence: 0.6,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "auto_sync:ep-1".to_string(),
             memory_type: "note".to_string(),
             content: "auto_sync: routine check ok".to_string(),

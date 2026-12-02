@@ -41,7 +41,20 @@ pub const OPS_EXTRA_TOOL_NAMES: &[&str] = &[
     "body_benchmark",
 ];
 
-/// 按 MCP Profile 过滤暴露给客户端的工具 Schema（默认 Full 保持全部 43 工具）
+pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
+    match profile {
+        McpToolProfile::Full => true,
+        McpToolProfile::Core => CORE_TOOL_NAMES.contains(&name),
+        McpToolProfile::Dev => {
+            CORE_TOOL_NAMES.contains(&name) || DEV_EXTRA_TOOL_NAMES.contains(&name)
+        }
+        McpToolProfile::Ops => {
+            CORE_TOOL_NAMES.contains(&name) || OPS_EXTRA_TOOL_NAMES.contains(&name)
+        }
+    }
+}
+
+/// 按 MCP Profile 过滤暴露给客户端的工具 Schema
 pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
     let all = all_tool_schemas();
     match profile {
@@ -306,6 +319,7 @@ pub fn all_tool_schemas() -> Vec<Value> {
                         },
                         "content": { "type": "string", "description": "记忆正文" },
                         "summary": { "type": "string", "description": "一句话摘要" },
+                        "expires_at": { "type": "string", "description": "可选 RFC3339 过期时间；到期后停止召回并由后台归档" },
                         "fact_key": { "type": "string", "description": "可选逻辑主键（用于双时态版本链与写穿更新，如 file:/path 或 rule:port_policy）" },
                         "evidence_tier": {
                             "type": "string",
@@ -327,6 +341,7 @@ pub fn all_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "query": { "type": "string", "description": "搜索关键词或语义描述" },
                         "limit": { "type": "integer", "default": 10 },
+                        "budget_tokens": { "type": "integer", "default": 2000, "description": "召回文本 Token 预算，超出按完整行边界截断" },
                         "hybrid": { "type": "boolean", "default": true, "description": "是否启用 Ollama 向量+FTS5 混合重排" },
                         "as_of_epoch": { "type": "integer", "description": "可选逻辑纪元快照时间旅行 (tx_epoch <= as_of_epoch)" },
                         "include_history": { "type": "boolean", "default": false, "description": "是否包含已关闭/覆盖的历史双时态版本" },
@@ -487,4 +502,28 @@ pub fn all_tool_schemas() -> Vec<Value> {
     ];
     schemas.extend(super::mcp_schemas_ops::ops_tool_schemas());
     schemas
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_allowlist_matches_schema_exposure() {
+        for profile in [
+            McpToolProfile::Core,
+            McpToolProfile::Dev,
+            McpToolProfile::Ops,
+            McpToolProfile::Full,
+        ] {
+            for schema in tool_schemas_for_profile(profile) {
+                let name = schema["name"].as_str().expect("tool name");
+                assert!(tool_allowed_in_profile(profile, name), "{profile:?} missing {name}");
+            }
+        }
+        assert!(!tool_allowed_in_profile(McpToolProfile::Core, "body_links_audit"));
+        assert!(tool_allowed_in_profile(McpToolProfile::Dev, "body_links_audit"));
+        assert!(tool_allowed_in_profile(McpToolProfile::Ops, "body_lock_acquire"));
+        assert!(tool_allowed_in_profile(McpToolProfile::Full, "body_memory_audit"));
+    }
 }

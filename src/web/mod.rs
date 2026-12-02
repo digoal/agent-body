@@ -24,6 +24,94 @@ mod tests {
     use crate::web::http::{HttpRequest, Method, StatusCode};
 
     #[test]
+    fn test_web_write_boundary_requires_token_origin_and_json_content_type() {
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite memory init"));
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let req = HttpRequest {
+            method: Method::Post,
+            path: "/api/v1/links/repair".to_string(),
+            raw_query: String::new(),
+            query_params: Default::default(),
+            headers: [("content-type".to_string(), "application/json".to_string())]
+                .into_iter()
+                .collect(),
+            body: b"{}".to_vec(),
+        };
+
+        let denied = server::WebServer::route_request_arc_with_policy(
+            &req,
+            storage.clone(),
+            &start_time,
+            &None,
+            true,
+        );
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+
+        let token = Some("web-test-token".to_string());
+        let mut bad_origin = req.clone();
+        bad_origin.headers.insert("origin".to_string(), "https://evil.example".to_string());
+        let origin_resp = server::WebServer::route_request_arc_with_policy(
+            &bad_origin,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(origin_resp.status, StatusCode::FORBIDDEN);
+
+        let mut bad_content_type = req.clone();
+        bad_content_type.headers.insert("content-type".to_string(), "text/plain".to_string());
+        bad_content_type.headers.insert("authorization".to_string(), "Bearer web-test-token".to_string());
+        let content_type_resp = server::WebServer::route_request_arc_with_policy(
+            &bad_content_type,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(content_type_resp.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let mut runtime_req = req.clone();
+        runtime_req.path = "/api/v1/body/runtime-mode".to_string();
+        runtime_req.body = br#"{"mode":"bypass"}"#.to_vec();
+        runtime_req.headers.insert("authorization".to_string(), "Bearer web-test-token".to_string());
+        let runtime_resp = server::WebServer::route_request_arc_with_policy(
+            &runtime_req,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(runtime_resp.status, StatusCode::FORBIDDEN);
+        let policy_audits = crate::storage::Storage::new(storage.clone())
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                domain: Some("IN_AGENT".to_string()),
+                category: Some("web_api".to_string()),
+                outcome: Some("blocked".to_string()),
+                limit: 20,
+                ..Default::default()
+            })
+            .expect("query policy denial audit");
+        assert!(policy_audits.iter().any(|event| {
+            event.target_id.contains("/api/v1/body/runtime-mode")
+                && event.before_after_delta.get("policy").and_then(|v| v.as_str()) == Some("denied")
+                && event.actor_id != "anonymous"
+        }));
+
+        let mut authorized = req;
+        authorized.headers.insert("authorization".to_string(), "Bearer web-test-token".to_string());
+        let ok = server::WebServer::route_request_arc_with_policy(
+            &authorized,
+            storage,
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(ok.status, StatusCode::OK);
+    }
+
+    #[test]
     fn test_web_health_and_overview_routing() {
         let storage = SqliteStorageProvider::open_in_memory().expect("sqlite memory init");
         storage.init().expect("sqlite init");
@@ -455,7 +543,9 @@ mod tests {
                 path: path.to_string(),
                 raw_query: "".to_string(),
                 query_params: Default::default(),
-                headers: Default::default(),
+                headers: [("content-type".to_string(), "application/json".to_string())]
+                    .into_iter()
+                    .collect(),
                 body: serde_json::to_vec(&body).unwrap(),
             }
         };
@@ -499,7 +589,7 @@ mod tests {
         // 4. Links audit, repair & mermaid
         let r_laudit = server::WebServer::route_request_arc(&get_req("/api/v1/links/audit", &[]), storage.clone(), &start_time, &None);
         assert_eq!(r_laudit.status, StatusCode::OK);
-        let r_lrep = server::WebServer::route_request_arc(&get_req("/api/v1/links/repair", &[]), storage.clone(), &start_time, &None);
+        let r_lrep = server::WebServer::route_request_arc(&post_req("/api/v1/links/repair", serde_json::json!({})), storage.clone(), &start_time, &None);
         assert_eq!(r_lrep.status, StatusCode::OK);
         let r_lmer = server::WebServer::route_request_arc(&get_req("/api/v1/links/mermaid", &[]), storage.clone(), &start_time, &None);
         assert_eq!(r_lmer.status, StatusCode::OK);

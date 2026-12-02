@@ -7,7 +7,7 @@ use agent_body_sdk::{
     derive_aopcc_mode, AccessOp, AccessVerdict, ActionEnvelope, AopccMode, AuditEnvelope, AuthVerdict,
     AutonomyLevel, CallerIdentity, ClientAuthContext, FieldPathContext, FunctionCallInfo,
     GuardVerdict, KernelServices, ObjectAccessContext, ObservabilityProvider, PolicyDecision,
-    ProcRoutine, ProcVolatility, RedactDirection, RedactVerdict, TableAmRoutine,
+    ProcRoutine, ProcVolatility, RedactDirection, RedactVerdict, RowFilterPredicate, TableAmRoutine,
 };
 use anyhow::Context;
 use chrono::Utc;
@@ -93,6 +93,10 @@ pub(crate) fn execute_proc_pipeline(
     };
     action = action.with_caller(caller.clone());
 
+    let audit_required = matches!(
+        spec.autonomy_level,
+        AutonomyLevel::L2Supervised | AutonomyLevel::L3Forbidden
+    );
     let op = if spec.autonomy_level == AutonomyLevel::L0Observe
         && spec.volatility != ProcVolatility::Volatile
     {
@@ -100,7 +104,7 @@ pub(crate) fn execute_proc_pipeline(
     } else {
         AccessOp::Exec
     };
-    if let Err(err) = run_object_access_gate(
+    let rls_filter = match run_object_access_gate(
         &caller,
         op,
         "proc",
@@ -108,7 +112,38 @@ pub(crate) fn execute_proc_pipeline(
         hooks,
         waits,
     ) {
-        let reason = err.message();
+        Ok(rls) => rls,
+        Err(err) => {
+            let reason = err.message();
+            action = action.with_policy(PolicyDecision::Deny {
+                reason: reason.clone(),
+            });
+            emit_kernel_audit(
+                hooks,
+                waits,
+                &trace_id,
+                &caller,
+                "proc_exec",
+                spec.proc_name,
+                "access_denied",
+                Some(serde_json::json!({ "reason": reason })),
+                "",
+                Some(&action),
+            );
+            record_proc_outcome(
+                obs,
+                &trace_id,
+                spec.proc_name,
+                &caller.caller_id,
+                "access_denied",
+                op_start,
+                Some(reason),
+            );
+            return Err(err);
+        }
+    };
+    if rls_filter.is_some() && op != AccessOp::Read {
+        let reason = "RLS-constrained access cannot be enforced for Exec/Write proc calls".to_string();
         action = action.with_policy(PolicyDecision::Deny {
             reason: reason.clone(),
         });
@@ -131,9 +166,9 @@ pub(crate) fn execute_proc_pipeline(
             &caller.caller_id,
             "access_denied",
             op_start,
-            Some(reason),
+            Some(reason.clone()),
         );
-        return Err(err);
+        return Err(DispatchError::Forbidden { reason });
     }
 
     if aopcc_mode == AopccMode::Denied {
@@ -230,6 +265,7 @@ pub(crate) fn execute_proc_pipeline(
     }
 
     action = action.with_policy(PolicyDecision::Allow);
+    let args_digest = sha256_json(&args);
     let fcinfo = FunctionCallInfo {
         proc_name: spec.proc_name.to_string(),
         args,
@@ -239,9 +275,32 @@ pub(crate) fn execute_proc_pipeline(
     };
     let mut services = KernelServices::new(caller.clone(), trace_id.clone(), Arc::clone(table_am))
         .with_action(action.clone());
+    if let Some(rls) = rls_filter {
+        services = services.with_rls_filter(rls);
+    }
     if let Some(o) = obs {
         let provider: Arc<dyn ObservabilityProvider> = Arc::clone(o) as Arc<dyn ObservabilityProvider>;
         services = services.with_observability(provider);
+    }
+
+    if audit_required {
+        try_emit_kernel_audit(
+            hooks,
+            waits,
+            &trace_id,
+            &caller,
+            "proc_exec",
+            spec.proc_name,
+            "intent",
+            Some(serde_json::json!({ "args_sha256": args_digest })),
+            "",
+            Some(&action),
+        )
+        .map_err(|reason| DispatchError::ExecutionFailed {
+            message: format!("durable audit intent failed: {reason}"),
+            recovery: None,
+            hook_errors: vec![reason],
+        })?;
     }
 
     match routine.invoke(fcinfo, &services) {
@@ -280,7 +339,7 @@ pub(crate) fn execute_proc_pipeline(
                 return Err(DispatchError::Forbidden { reason });
             }
             let digest = sha256_json(&output);
-            emit_kernel_audit(
+            if let Err(reason) = try_emit_kernel_audit(
                 hooks,
                 waits,
                 &trace_id,
@@ -291,7 +350,16 @@ pub(crate) fn execute_proc_pipeline(
                 None,
                 &digest,
                 Some(&action),
-            );
+            ) {
+                if audit_required {
+                    return Err(DispatchError::ExecutionFailed {
+                        message: format!("durable audit completion failed: {reason}"),
+                        recovery: None,
+                        hook_errors: vec![reason],
+                    });
+                }
+                eprintln!("[Audit][WARN] {reason}");
+            }
             record_proc_outcome(obs, &trace_id, spec.proc_name, &caller.caller_id, "ok", op_start, None);
             Ok(DispatchSuccess {
                 proc_name: spec.proc_name.to_string(),
@@ -361,7 +429,7 @@ pub(crate) fn run_object_access_gate(
     proc_name: Option<&str>,
     hooks: &HookChain,
     waits: &KernelWaitRegistry,
-) -> Result<(), DispatchError> {
+) -> Result<Option<RowFilterPredicate>, DispatchError> {
     let _guard = waits.enter(KernelWaitEventId::HookDispatch);
     let ctx = ObjectAccessContext {
         caller: caller.clone(),
@@ -370,12 +438,53 @@ pub(crate) fn run_object_access_gate(
         proc_name: proc_name.map(str::to_string),
     };
     match hooks.run_object_access(&ctx) {
-        AccessVerdict::Allow | AccessVerdict::AllowWithRls(_) => Ok(()),
+        AccessVerdict::Allow => Ok(None),
+        AccessVerdict::AllowWithRls(predicate) => Ok(Some(predicate)),
         AccessVerdict::Deny { reason } => Err(DispatchError::Forbidden { reason }),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_body_sdk::{HookRegistration, ObjectAccessHook};
+
+    struct TenantRlsHook;
+
+    impl ObjectAccessHook for TenantRlsHook {
+        fn hook_id(&self) -> &'static str {
+            "test-tenant-rls"
+        }
+
+        fn authorize(&self, _ctx: &ObjectAccessContext) -> anyhow::Result<AccessVerdict> {
+            Ok(AccessVerdict::AllowWithRls(RowFilterPredicate {
+                tenant_id: Some("tenant-a".to_string()),
+                ..Default::default()
+            }))
+        }
+    }
+
+    #[test]
+    fn object_access_gate_returns_rls_predicate() {
+        let mut hooks = HookChain::new();
+        hooks.register(HookRegistration::ObjectAccess(Arc::new(TenantRlsHook)));
+        let caller = CallerIdentity::default();
+        let waits = KernelWaitRegistry::new();
+        let rls = run_object_access_gate(
+            &caller,
+            AccessOp::Read,
+            "proc",
+            Some("test_proc"),
+            &hooks,
+            &waits,
+        )
+        .expect("access gate")
+        .expect("rls predicate");
+        assert_eq!(rls.tenant_id.as_deref(), Some("tenant-a"));
+    }
+}
+
 pub(crate) fn emit_kernel_audit(
     hooks: &HookChain,
     waits: &KernelWaitRegistry,
@@ -388,19 +497,40 @@ pub(crate) fn emit_kernel_audit(
     sha256: &str,
     action: Option<&ActionEnvelope>,
 ) {
+    if let Err(err) = try_emit_kernel_audit(
+        hooks, waits, trace_id, caller, operation, target, outcome, delta, sha256, action,
+    ) {
+        eprintln!("[Audit][WARN] {err}");
+    }
+}
+
+pub(crate) fn try_emit_kernel_audit(
+    hooks: &HookChain,
+    waits: &KernelWaitRegistry,
+    trace_id: &str,
+    caller: &CallerIdentity,
+    operation: &str,
+    target: &str,
+    outcome: &str,
+    delta: Option<serde_json::Value>,
+    sha256: &str,
+    action: Option<&ActionEnvelope>,
+) -> Result<(), String> {
     let _guard = waits.enter(KernelWaitEventId::AuditEmit);
-    let _errs = hooks.run_emit_audit(&AuditEnvelope {
-        trace_id: trace_id.to_string(),
-        caller: caller.clone(),
-        domain: "IN_AGENT".to_string(),
-        operation: operation.to_string(),
-        target: target.to_string(),
-        outcome: outcome.to_string(),
-        before_after_delta: delta,
-        evidence_sha256: sha256.to_string(),
-        recorded_at: Utc::now().to_rfc3339(),
-        action: action.cloned(),
-    });
+    hooks
+        .run_emit_audit(&AuditEnvelope {
+            trace_id: trace_id.to_string(),
+            caller: caller.clone(),
+            domain: "IN_AGENT".to_string(),
+            operation: operation.to_string(),
+            target: target.to_string(),
+            outcome: outcome.to_string(),
+            before_after_delta: delta,
+            evidence_sha256: sha256.to_string(),
+            recorded_at: Utc::now().to_rfc3339(),
+            action: action.cloned(),
+        })
+        .map_err(|errs| errs.join("; "))
 }
 
 pub(crate) fn parse_cli_tail_args(tail: &[String]) -> anyhow::Result<serde_json::Value> {

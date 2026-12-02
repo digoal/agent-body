@@ -28,6 +28,9 @@
 1. **敏感文件与黑名单目录阻断**：`src/scanner/metadata.rs` 的 `is_sensitive_file()` 拦截 `/.ssh/`、`/.gnupg/`、`.env*`、`id_rsa`、`id_ed25519`、`*.pem`/`*.key`/`*.p12`/`*.pfx` 及含 `secret`/`credential`/`password` 的配置文件；黑名单目录（`node_modules`、`.git`、`.agent-body`、`target` 等）通过 `shallow` 策略绝不下钻。
 2. **局部脱敏能力**：`SecretRedactor::redact()` 在 `src/scanner/ollama_annotator.rs` 送入本地小模型前执行脱敏；`src/ecosystem/scanner.rs` 扫描客户端 MCP 配置时剥离 `env` 明文键值；`src/ecosystem/contacts.rs` 的 `validate_no_secret_leak()` 拒绝含 `sk-`/`ghp_`/`gho_`/`xoxb-`/`xoxp-`/`aiza` 及未参数化 `password=` 的服务登记，并将 PG URL 密码替换为 `***`。
 3. **局部鉴权与 GC 红线**：`src/env/gc.rs` 强制拒绝不包含 `/tmp` 或 `temp` 的 GC 路径；`src/web/locks_api.rs`、`src/web/parity_api.rs` 的锁申请/等待与 `src/mesh/mod.rs` 的 `/api/v1/mesh/locks/acquire` 支持 `auth_token` Bearer 校验（其中 Mesh 写操作未配置 Token 时直接返回 `403 Forbidden`）。
+4. **中央 PDP 垂直切片**：`src/body/policy.rs` 提供 `PolicyDecisionPoint` / `CapabilityScope` 与 `[policy]` 配置，MCP/CLI/HTTP 的文件外发、force 解锁、运行时配置修改、GC/修复 apply、记忆可信度修改等高风险调用共享 allowlist、自治上限与 L2 `confirm` 显式确认语义，并在分发前 fail-closed；HTTP 策略拒绝写入带 AgentId 的 `IN_AGENT` 审计。CLI `coordination release` 默认改为 `--force=false`。kernel 侧由 `HookChain` 集中执行认证、对象访问、RLS、ExecutorStart 与审计裁决，`ActionEnvelope.caller` 承载调用方身份。
+5. **记忆可信度召回屏障**：`MemoryRecord v2` 强制来源、置信度、信任等级与时间戳合法；SQLite/PG/DuckDB 与 Builtin/Hybrid/Web 召回仅放行未过期、`medium/high` 且无矛盾引用的活跃记录，低信任与矛盾记录保留在维护/迁移路径供审计。
+6. **canonical 审计 outbox**：L2 intent 失败阻断执行；completion/error 采用 write-ahead outbox，先把原 `KernelEventRecord` 写入 `kernel_checkpoints` 再 append。append 失败时按 audit-pending 返回业务成功，避免客户端因 500 重执副作用；watchdog 每 60 秒按原 `event_id` 直接查询并重放，已存在且一致的事件只清理 outbox，失败或毒记录刷新时间避免饥饿。重放不调用业务算子，因此不会重复执行业务副作用。
 
 ### 2.2 待治理的 5 大安全缺口清单 (`SEC-GAP-01` ~ `SEC-GAP-05`)
 

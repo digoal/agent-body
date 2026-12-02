@@ -744,6 +744,12 @@ mod tests {
         for idx in 1..=2 {
             storage
                 .insert_memory(&MemoryRecord {
+                    provenance: "unknown".to_string(),
+                    confidence: 0.0,
+                    trust_level: "low".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: Vec::new(),
                     id: format!("mem-dup-{}", idx),
                     memory_type: "note".into(),
                     content: format!("产出文件 `{}` 摘要:\nversion {}", live_str, idx),

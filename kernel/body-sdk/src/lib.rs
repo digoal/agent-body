@@ -74,4 +74,5 @@ pub use types::{
     derive_aopcc_mode, ActionEnvelope, AopccMode, AutonomyLevel, CallerIdentity, EntityScanFilter,
     EventQueryFilter, EvidenceTuple, KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph,
     LeaseAcquireReq, LeaseMode, LeaseOutcome, PolicyDecision, ProcVolatility, RowFilterPredicate,
+    ACTION_ENVELOPE_SCHEMA_VERSION, KERNEL_EVENT_SCHEMA_VERSION,
 };

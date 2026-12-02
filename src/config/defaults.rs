@@ -88,7 +88,7 @@ pub(super) fn default_runtime_mode() -> String {
 }
 
 pub(super) fn default_mcp_profile() -> String {
-    "full".to_string()
+    "core".to_string()
 }
 
 pub(super) fn default_shadow_primary() -> String {

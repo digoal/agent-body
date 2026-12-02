@@ -605,6 +605,12 @@ pub fn persist_experience(storage: &Storage, remedy: &SessionRemedy) -> Option<S
     }
 
     let record = MemoryRecord {
+        provenance: "eagle_remedy".to_string(),
+        confidence: 0.7,
+        trust_level: "medium".to_string(),
+        expires_at: None,
+        last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+        contradiction_refs: Vec::new(),
         id: id.clone(),
         memory_type: "experience".to_string(),
         content: sanitized,

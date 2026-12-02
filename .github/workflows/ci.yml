@@ -30,20 +30,23 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run quality gate (evolution, citizen-audit, arch, panic, hygiene, strict lint)
+      - name: Run quality gate (evolution, citizen-audit, arch, panic, hygiene, strict lint, tooling)
         run: make quality-gate
 
       - name: Run clippy with -D warnings across workspace
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run workspace unit tests (--lib)
-        run: RUST_TEST_THREADS=1 cargo test --workspace --lib
+        run: RUST_TEST_THREADS=1 cargo test --locked --workspace --lib
 
       - name: Run workspace integration tests (--tests)
-        run: RUST_TEST_THREADS=1 cargo test --workspace --tests
+        run: RUST_TEST_THREADS=1 cargo test --locked --workspace --tests
+
+      - name: Verify optional kernel runtime bridge
+        run: cargo test --locked --features kernel-runtime --lib body::kernel_runtime::tests
 
       - name: Build slim release distributions
-        run: cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+        run: cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
 
       - name: Verify slim distributions (self-check / metrics / diagnose)
         run: |
@@ -85,9 +88,161 @@ jobs:
 
       - name: Run required PostgreSQL integration tests
         run: |
-          RUST_TEST_THREADS=1 cargo test --test pg_tx_memory_integration -- --nocapture
-          RUST_TEST_THREADS=1 cargo test --test storage_spi_contract test_pg_narrow_store_contracts -- --nocapture
-          RUST_TEST_THREADS=1 cargo test --test canonical_projection_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test pg_tx_memory_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test storage_spi_contract test_pg_narrow_store_contracts -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test canonical_projection_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test fast_weight_m3_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test sleep_compaction_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked --test coordination_integration -- --nocapture
+
+  release-benchmark:
+    name: Release Benchmark & SLA Gate (required)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run release-mode benchmark tests
+        run: RUST_TEST_THREADS=1 cargo test --locked --release --test benchmarks -- --ignored --nocapture
+
+      - name: Build release binary
+        run: cargo build --locked --release --bin agent-body
+
+      - name: Run full benchmark suite
+        run: ./target/release/agent-body bench run --suite full | tee target/benchmark-report.md
+
+      - name: Verify SLA and quality gates
+        run: |
+          ./target/release/agent-body bench report --format json > target/benchmark-report.json
+          jq -e '.sla_passed and .quality_non_degraded' target/benchmark-report.json
+
+      - name: Upload benchmark artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-benchmark-report
+          path: |
+            target/benchmark-report.md
+            target/benchmark-report.json
+          if-no-files-found: error
+
+  relate-integration:
+    name: Relate live integration (required when RELATE_LIB is configured)
+    if: ${{ vars.RELATE_LIB != '' }}
+    runs-on: [self-hosted, linux, x64]
+    env:
+      AGENT_BODY_REQUIRE_RELATE: "1"
+      RELATE_LIB: ${{ vars.RELATE_LIB }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run required Relate integration tests
+        run: |
+          RUST_TEST_THREADS=1 cargo test --locked --test relate_graph_integration -- --nocapture
+          RUST_TEST_THREADS=1 cargo test --locked -p ext-graph-relate --test regress -- --nocapture
+
+  release-artifacts:
+    name: Build Release Artifacts (${{ matrix.target }})
+    needs: [quality-and-test, pg-integration, release-benchmark, security-audit]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_name: agent-body-linux-x86_64.tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_name: agent-body-linux-arm64.tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_name: agent-body-macos-arm64.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_name: agent-body-macos-x86_64.tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Ensure x86_64 smoke support on Apple Silicon
+        if: matrix.target == 'x86_64-apple-darwin' && runner.arch == 'ARM64'
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+
+      - name: Pin reproducible build timestamp
+        run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build release binaries
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} --bin agent-body
+          cargo build --locked --release --target ${{ matrix.target }} -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+
+      - name: Package deterministic tarball and SHA-256
+        run: |
+          mkdir -p dist
+          for bin in agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal; do
+            cp "target/${{ matrix.target }}/release/${bin}" "dist/${bin}"
+            chmod +x "dist/${bin}"
+          done
+          python3 scripts/package_release.py \
+            --dist dist \
+            --target ${{ matrix.target }} \
+            --asset-name ${{ matrix.asset_name }} \
+            --source-date-epoch "$SOURCE_DATE_EPOCH" \
+            --binaries agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: dist/
+          artifact-name: ${{ matrix.asset_name }}.sbom.json
+          output-file: dist/${{ matrix.asset_name }}.sbom.json
+          upload-release-artifacts: false
+
+      - name: Smoke-test packaged release binaries
+        shell: bash
+        run: |
+          mkdir -p smoke_unpack
+          tar -xzf "dist/${{ matrix.asset_name }}" -C smoke_unpack
+          file smoke_unpack/agent-body
+          ./smoke_unpack/agent-body --version
+          ./smoke_unpack/agent-body-kernel-minimal self-check
+          ./smoke_unpack/agent-body-probe self-check
+          ./smoke_unpack/agent-body-dba self-check
+          jq -n \
+            --arg asset "${{ matrix.asset_name }}" \
+            --arg target "${{ matrix.target }}" \
+            '{asset: $asset, target: $target, smoke_passed: true}' \
+            > "dist/${{ matrix.asset_name }}.smoke.json"
+
+      - name: Upload tested release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifact-${{ matrix.target }}
+          path: dist/${{ matrix.asset_name }}*
+          if-no-files-found: error
+          retention-days: 400
 
   security-audit:
     name: Supply-Chain Security Audit (RustSec)

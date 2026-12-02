@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+ACTIVE_ROADMAP = "roadmap-endgame-m0-m4.md"
 
 
 def extract_manifest() -> dict:
@@ -222,13 +223,18 @@ def check_drift(manifest: dict) -> list[str]:
         ROOT / "docs/src_doc/development.md",
         ROOT / "docs/markdown/why-agent-needs-agent-body.md",
     ] + sorted((ROOT / "presentation").glob("*.html")) + sorted((ROOT / "scripts").glob("build_*.py"))
+    obsolete_spi_counts = [
+        str(count) for count in (55, 61, 65, 74, 78, 81, 82, 87) if count != spi_cnt
+    ];
     stale_checks = [
         (
             re.compile(r"(?<!第\s)(?<!第)\b(39|40|41|42)\s*(?:个)?\s*(?:原生)?\s*(?:MCP\s*)?(?:工具|Tools?)"),
             f"MCP 工具数 (源码实测 {mcp_cnt})",
         ),
         (
-            re.compile(r"\b(55|61|65|74|78|82|87)\s*(?:个)?\s*(?:核心)?(?:语义)?(?:统一)?\s*(?:SPI|方法|接口)"),
+            re.compile(
+                r"\b(" + "|".join(obsolete_spi_counts) + r")\s*(?:个)?\s*(?:核心)?(?:语义)?(?:统一)?\s*(?:SPI|方法|接口)"
+            ),
             f"SPI 方法数 (源码实测 {spi_cnt})",
         ),
         (
@@ -264,22 +270,20 @@ def check_drift(manifest: dict) -> list[str]:
         if p.exists() and "Agent 本体" not in p.read_text(encoding="utf-8"):
             errors.append(f"{doc_rel} 缺少 Tier-1 定位表达「Agent 本体」")
 
-    # 校验 docs/README.md 与 EVOLUTION_GUIDE.md 均指向最新活跃路线图
-    roadmap_files = sorted(
-        (ROOT / "docs/src_doc").glob("roadmap-phase*.md"),
-        key=lambda p: max([int(n) for n in re.findall(r"\d+", p.stem)] or [0]),
-    )
-    if roadmap_files and guide_path.exists():
-        latest_roadmap = roadmap_files[-1].name
+    # 校验 docs/README.md 与 EVOLUTION_GUIDE.md 均指向唯一活跃路线图
+    active_roadmap = ROOT / "docs/src_doc" / ACTIVE_ROADMAP
+    if not active_roadmap.exists():
+        errors.append(f"唯一活跃路线图缺失: docs/src_doc/{ACTIVE_ROADMAP}")
+    elif guide_path.exists():
         guide_text = guide_path.read_text(encoding="utf-8")
-        if latest_roadmap not in guide_text:
+        if ACTIVE_ROADMAP not in guide_text:
             errors.append(
-                f"EVOLUTION_GUIDE.md 活跃路线图漂移: 最新路线图为 {latest_roadmap}，但未在 Tier-0 入口登记"
+                f"EVOLUTION_GUIDE.md 活跃路线图漂移: 唯一活跃路线图为 {ACTIVE_ROADMAP}，但未在 Tier-0 入口登记"
             )
         docs_readme = ROOT / "docs/README.md"
-        if docs_readme.exists() and latest_roadmap not in docs_readme.read_text(encoding="utf-8"):
+        if docs_readme.exists() and ACTIVE_ROADMAP not in docs_readme.read_text(encoding="utf-8"):
             errors.append(
-                f"docs/README.md 活跃路线图漂移: 最新路线图为 {latest_roadmap}，但未更新指向"
+                f"docs/README.md 活跃路线图漂移: 唯一活跃路线图为 {ACTIVE_ROADMAP}，但未更新指向"
             )
 
     # 校验核心活跃文档、演说与生成脚本同步最新 Benchmark 版本、W1~W{wl_cnt}/DQ1~DQ{dq_cnt} 计数与规格书登记

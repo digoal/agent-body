@@ -31,6 +31,9 @@ pub(super) fn handle_bench(action: BenchCommands, cfg: &Config, storage: Storage
                     None,
                 )?;
                 println!("{}", render_markdown_report(&report)?);
+                if !report.sla_passed || !report.quality_non_degraded {
+                    std::process::exit(1);
+                }
             }
             BenchCommands::Report { run_id, format } => {
                 let rec_opt = if let Some(id) = run_id {

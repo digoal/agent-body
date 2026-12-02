@@ -394,6 +394,83 @@ mod tests {
     }
 
     #[test]
+    fn test_mcp_memory_quarantine_lists_only_isolated_records() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let make_memory = |id: &str, trust_level: &str, contradiction_refs: Vec<String>| {
+            crate::storage::models::MemoryRecord {
+                provenance: "test:mcp_quarantine".to_string(),
+                confidence: 0.5,
+                trust_level: trust_level.to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs,
+                id: id.to_string(),
+                memory_type: "decision".to_string(),
+                content: format!("{id} PostgreSQL decision"),
+                summary: None,
+                source_agent: Some("test".to_string()),
+                source_session: None,
+                tags: vec!["postgresql".to_string()],
+                weight: 0.8,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: vec![],
+            }
+        };
+        storage.insert_memory(&make_memory("trusted", "high", Vec::new())).expect("insert trusted");
+        storage.insert_memory(&make_memory("low", "low", Vec::new())).expect("insert low");
+        storage.insert_memory(&make_memory("contradicted", "high", vec!["contra-1".to_string()])).expect("insert contradicted");
+        let server = McpServer::new(storage);
+        let response = server.handle_message(
+            r#"{"jsonrpc":"2.0","id":901,"method":"tools/call","params":{"name":"body_state","arguments":{"action":"memory_quarantine","limit":10}}}"#,
+        ).expect("response");
+        let value: Value = serde_json::from_str(&response).expect("json");
+        assert_eq!(value["result"]["isError"], false);
+        let text = value["result"]["content"][0]["text"].as_str().expect("text");
+        let report: Value = serde_json::from_str(text).expect("report json");
+        assert_eq!(report["count"], 2);
+        let ids = report["items"].as_array().expect("items").iter()
+            .map(|item| item["id"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>();
+        assert!(ids.contains(&"low"));
+        assert!(ids.contains(&"contradicted"));
+        assert!(!ids.contains(&"trusted"));
+    }
+
+    #[test]
+    fn test_mcp_memory_search_respects_token_budget() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        storage.insert_memory(&crate::storage::models::MemoryRecord {
+            provenance: "test:token_budget".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            id: "mem-token-budget".to_string(),
+            memory_type: "decision".to_string(),
+            content: format!("token-budget decision {}", "long memory content ".repeat(200)),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["budget".to_string()],
+            weight: 0.9,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        }).expect("insert memory");
+        let server = McpServer::new(storage);
+        let response = server.handle_message(
+            r#"{"jsonrpc":"2.0","id":902,"method":"tools/call","params":{"name":"body_memory_search","arguments":{"query":"token-budget","limit":5,"hybrid":false,"budget_tokens":20}}}"#,
+        ).expect("response");
+        let value: Value = serde_json::from_str(&response).expect("json");
+        assert_eq!(value["result"]["isError"], false);
+        let text = value["result"]["content"][0]["text"].as_str().expect("text");
+        assert!(text.contains("已截断"));
+        assert!(crate::benchmark::provenance::estimate_tokens(text) <= 30);
+    }
+
+    #[test]
     fn test_mcp_notification_no_response() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let server = McpServer::new(storage);
@@ -680,6 +757,44 @@ mod tests {
     }
 
     #[test]
+    fn test_mcp_memory_expiry_is_enforced() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Core);
+        let response = server.handle_message(r#"{
+            "jsonrpc": "2.0",
+            "id": 304,
+            "method": "tools/call",
+            "params": {
+                "name": "body_memory_add",
+                "arguments": {
+                    "type": "note",
+                    "content": "expired retention memory",
+                    "expires_at": "2000-01-01T00:00:00Z"
+                }
+            }
+        }"#).expect("memory add");
+        let value: Value = serde_json::from_str(&response).expect("json");
+        assert_eq!(value["result"]["isError"], false);
+        assert!(storage.search_memories_fts("expired retention", 5).expect("search").is_empty());
+
+        let invalid = server.handle_message(r#"{
+            "jsonrpc": "2.0",
+            "id": 305,
+            "method": "tools/call",
+            "params": {
+                "name": "body_memory_add",
+                "arguments": {
+                    "type": "note",
+                    "content": "invalid expiry memory",
+                    "expires_at": "not-a-timestamp"
+                }
+            }
+        }"#).expect("invalid memory add");
+        let invalid_value: Value = serde_json::from_str(&invalid).expect("json");
+        assert_eq!(invalid_value["result"]["isError"], true);
+    }
+
+    #[test]
     fn test_mcp_core_profile_reduces_tools_and_supports_runtime_ab_actions() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let full_server = McpServer::new(storage.clone());
@@ -701,6 +816,26 @@ mod tests {
         assert_eq!(core_tools.len(), 10);
         assert!(core_resp.len() < 12 * 1024, "Core tools/list payload 应小于 12KB, 实测 {}", core_resp.len());
         assert!(core_tools.iter().any(|t| t["name"] == "body_state"));
+        let body_state = core_tools.iter().find(|t| t["name"] == "body_state").expect("body_state schema");
+        assert!(body_state["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .expect("action enum")
+            .iter()
+            .any(|action| action == "audit_pending_intents"));
+
+        let denied_req = r#"{
+            "jsonrpc": "2.0",
+            "id": 4021,
+            "method": "tools/call",
+            "params": { "name": "body_links_audit", "arguments": {} }
+        }"#;
+        let denied_resp = core_server.handle_message(denied_req).expect("denied call");
+        let denied_v: Value = serde_json::from_str(&denied_resp).expect("parse denied");
+        assert_eq!(denied_v["result"]["isError"], true);
+        assert!(denied_v["result"]["content"][0]["text"]
+            .as_str()
+            .expect("denied text")
+            .contains("not available in MCP profile 'core'"));
 
         // 通过 body_state 查询 runtime_mode 与 ab_report
         let rt_req = r#"{
@@ -730,6 +865,27 @@ mod tests {
         let ab_v: Value = serde_json::from_str(&ab_resp).expect("parse ab");
         assert_eq!(ab_v["result"]["isError"], false);
         assert!(ab_v["result"]["content"][0]["text"].as_str().expect("txt").contains("shadow_comparisons"));
+    }
+
+    #[test]
+    fn test_mcp_m0_high_risk_actions_are_denied() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::new(storage);
+        let requests = [
+            r#"{"jsonrpc":"2.0","id":501,"method":"tools/call","params":{"name":"body_lock_release","arguments":{"lock_id":"any","force":true}}}"#,
+            r#"{"jsonrpc":"2.0","id":502,"method":"tools/call","params":{"name":"body_mesh_query","arguments":{"action":"transfer_send","peer":"peer","file_path":"/tmp/secret"}}}"#,
+            r#"{"jsonrpc":"2.0","id":503,"method":"tools/call","params":{"name":"body_state","arguments":{"action":"runtime_mode","mode":"bypass"}}}"#,
+            r#"{"jsonrpc":"2.0","id":504,"method":"tools/call","params":{"name":"body_state","arguments":{"action":"memory_trust_update","memory_id":"mem-any","trust_level":"high","confirm":true}}}"#,
+        ];
+        for raw in requests {
+            let resp = server.handle_message(raw).expect("safety response");
+            let value: Value = serde_json::from_str(&resp).expect("safety json");
+            assert_eq!(value["result"]["isError"], true);
+            assert!(value["result"]["content"][0]["text"]
+                .as_str()
+                .expect("safety text")
+                .contains("policy decision denied"));
+        }
     }
 
     #[test]

@@ -304,7 +304,7 @@ fn map_tool_parity(tool_name: &str) -> (&'static str, &'static str, &'static str
         "body_links_visualize" => ("agent-body links graph", "GET /api/v1/links/mermaid", "topology", "synced"),
         "body_links_impact" => ("agent-body links impact", "GET /api/v1/topology/impact", "topology", "synced"),
         "body_links_audit" => ("agent-body links audit", "GET /api/v1/links/audit", "topology", "synced"),
-        "body_links_repair" => ("agent-body links repair", "GET /api/v1/links/repair", "topology", "synced"),
+        "body_links_repair" => ("agent-body links repair", "POST /api/v1/links/repair", "topology", "synced"),
         "body_codegraph_bridge" => ("agent-body links codegraph", "GET /api/v1/links/codegraph", "topology", "synced"),
         "body_changes_since" => ("agent-body changes", "GET /api/v1/governance", "governance", "synced"),
         "body_port_check" => ("agent-body env port", "GET /api/v1/facts/port-check", "facts", "synced"),
@@ -452,7 +452,14 @@ pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>
         .unwrap_or_else(|| "full".to_string());
     let save = body.save.unwrap_or(true);
     match crate::benchmark::BenchmarkEngine::run_suite(storage, &suite, save, None) {
-        Ok(report) => WebResponse::success(report),
+        Ok(report) if report.sla_passed && report.quality_non_degraded => WebResponse::success(report),
+        Ok(report) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!(
+                "Benchmark gate failed: sla_passed={}, quality_non_degraded={}",
+                report.sla_passed, report.quality_non_degraded
+            ),
+        ),
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Benchmark run failed: {}", e),

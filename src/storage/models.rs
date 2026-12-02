@@ -79,6 +79,14 @@ pub struct ActiveProcessRecord {
     pub started_at: Option<String>,
 }
 
+fn default_memory_provenance() -> String {
+    "unknown".to_string()
+}
+
+fn default_memory_trust_level() -> String {
+    "low".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryRecord {
     pub id: String,
@@ -93,6 +101,72 @@ pub struct MemoryRecord {
     pub status: String,
     #[serde(default)]
     pub embedding: Vec<f32>,
+    #[serde(default = "default_memory_provenance")]
+    pub provenance: String,
+    #[serde(default)]
+    pub confidence: f32,
+    #[serde(default = "default_memory_trust_level")]
+    pub trust_level: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub last_verified_at: Option<String>,
+    #[serde(default)]
+    pub contradiction_refs: Vec<String>,
+}
+
+pub(crate) fn normalize_rfc3339(value: &str) -> anyhow::Result<String> {
+    Ok(chrono::DateTime::parse_from_rfc3339(value)?.to_rfc3339())
+}
+
+impl MemoryRecord {
+    pub fn validate_trust(&self) -> anyhow::Result<()> {
+        if self.provenance.trim().is_empty() {
+            anyhow::bail!("memory provenance must not be empty");
+        }
+        if !(0.0..=1.0).contains(&self.confidence) {
+            anyhow::bail!("memory confidence must be between 0 and 1");
+        }
+        if !matches!(self.trust_level.as_str(), "low" | "medium" | "high") {
+            anyhow::bail!("memory trust_level must be low, medium, or high");
+        }
+        for (field, value) in [
+            ("expires_at", &self.expires_at),
+            ("last_verified_at", &self.last_verified_at),
+        ] {
+            if let Some(value) = value {
+                if chrono::DateTime::parse_from_rfc3339(value).is_err() {
+                    anyhow::bail!("memory {field} must be an RFC3339 timestamp");
+                }
+            }
+        }
+        if self.contradiction_refs.iter().any(|id| id.trim().is_empty()) {
+            anyhow::bail!("memory contradiction_refs must not contain empty ids");
+        }
+        Ok(())
+    }
+
+    pub fn is_trusted(&self) -> bool {
+        matches!(self.trust_level.as_str(), "medium" | "high") && self.contradiction_refs.is_empty()
+    }
+
+    pub fn is_expired(&self) -> bool {
+        let Some(expires_at) = self.expires_at.as_deref() else {
+            return false;
+        };
+        match chrono::DateTime::parse_from_rfc3339(expires_at) {
+            Ok(expires_at) => expires_at.with_timezone(&chrono::Utc) <= chrono::Utc::now(),
+            Err(_) => true,
+        }
+    }
+
+    pub fn is_recallable(&self) -> bool {
+        self.status == "active" && self.is_trusted() && !self.is_expired()
+    }
+
+    pub fn is_quarantined(&self) -> bool {
+        self.status == "active" && !self.is_trusted()
+    }
 }
 
 

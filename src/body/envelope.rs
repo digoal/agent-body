@@ -12,6 +12,25 @@ pub enum AutonomyLevel {
 }
 
 impl AutonomyLevel {
+    pub const fn rank(&self) -> u8 {
+        match self {
+            Self::L0Observe => 0,
+            Self::L1Autonomic => 1,
+            Self::L2Supervised => 2,
+            Self::L3Forbidden => 3,
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "L0_OBSERVE" | "L0OBSERVE" => Some(Self::L0Observe),
+            "L1_AUTONOMIC" | "L1AUTONOMIC" => Some(Self::L1Autonomic),
+            "L2_SUPERVISED" | "L2SUPERVISED" => Some(Self::L2Supervised),
+            "L3_FORBIDDEN" | "L3FORBIDDEN" => Some(Self::L3Forbidden),
+            _ => None,
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::L0Observe => "L0_OBSERVE",
@@ -89,6 +108,15 @@ impl AutonomyEnvelope {
 
     /// 评估动作与目标路径的自治权限等级
     pub fn evaluate(action: &str, target: Option<&str>, dry_run: bool) -> EnvelopeDecision {
+        Self::evaluate_with_confirmation(action, target, dry_run, false)
+    }
+
+    pub fn evaluate_with_confirmation(
+        action: &str,
+        target: Option<&str>,
+        dry_run: bool,
+        confirmed: bool,
+    ) -> EnvelopeDecision {
         let act = action.trim().to_lowercase();
         let tgt_raw = target.unwrap_or("").trim();
         let tgt = tgt_raw.to_lowercase();
@@ -158,6 +186,7 @@ impl AutonomyEnvelope {
                 | "link_repair_apply"
                 | "links_repair"
                 | "mesh_transfer_accept"
+                | "memory_trust_update"
                 | "placement_rule_apply"
                 | "session_close_clean"
         ) {
@@ -166,7 +195,7 @@ impl AutonomyEnvelope {
                 target: tgt_raw.to_string(),
                 level: AutonomyLevel::L2Supervised,
                 level_code: AutonomyLevel::L2Supervised.as_str().to_string(),
-                allowed: dry_run,
+                allowed: dry_run || confirmed,
                 requires_confirmation: !dry_run,
                 reason: if dry_run {
                     "L2 受控操作处于 dry_run 预览模式，允许无副作用探测".to_string()
@@ -226,7 +255,7 @@ impl AutonomyEnvelope {
             target: tgt_raw.to_string(),
             level: AutonomyLevel::L2Supervised,
             level_code: AutonomyLevel::L2Supervised.as_str().to_string(),
-            allowed: dry_run,
+            allowed: dry_run || confirmed,
             requires_confirmation: !dry_run,
             reason: if dry_run {
                 "未知动作默认按 L2 受控模式处理，dry_run 预览允许执行".to_string()

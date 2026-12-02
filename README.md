@@ -5,7 +5,7 @@
 
 [![Version](https://img.shields.io/badge/Version-v1.1.0-245A6B.svg)](docs/releases/v1.1.0.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-721_Passed-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-744_Passed-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio-6B4C9A.svg)](https://modelcontextprotocol.io/)
@@ -63,8 +63,8 @@ flowchart LR
 |---|---|---|
 | **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `31` CLI / Web `1:1:1` 对齐 · `81` 核心 SPI + `3` 窄能力 SPI / `28` 表 · 微内核 `3` crates + `12` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
-| **代码质量与自愈硬化** | **721 项全工作区测试全绿**（根包 `663` + `kernel`/`protocol`/`sdk`/`dba` `34` + `contrib` `20` + `distributions` `4`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `0/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
-| **端到端无头视觉验真** | Playwright 9 大 WebUI 工作台 + 老库热迁移 E2E 回归（`verify-webui`）+ 9 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
+| **代码质量与自愈硬化** | **744 项全工作区测试全绿**（根包 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `0/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
+| **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
 
 ### 2. 真实 CLI 执行输出（`v1.1.0` 现网实跑捕获）
 
@@ -132,11 +132,12 @@ $ agent-body env port 8765
 export PATH="$HOME/.cargo/bin:$PATH"
 
 # 方式 A：编译安装全功能旗舰版（自动初始化 ~/.agent-body/body.db 并执行事务式 Schema 自愈）
-make build && sudo make install
+make build && make install
+export PATH="$HOME/.local/bin:$PATH"
 agent-body preflight && agent-body status
 
 # 方式 B：按需编译零 DuckDB / 零 C++ 运行时精简发行版并自检
-cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
 ./target/release/agent-body-probe self-check && ./target/release/agent-body-dba self-check
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose
@@ -165,7 +166,7 @@ agent-body memory search "数据库连接池故障应急" --hybrid
 agent-body body manifest && agent-body body vitals
 agent-body body metrics --format prometheus | head -n 20
 
-# 7. 启动单二进制 Web 2.0 监控大屏（9 大工作台 / 昼夜双主题 / SSE / 9 幕路演 / 默认 :8765）
+# 7. 启动单二进制 Web 2.0 监控大屏（14 大工作台 / 昼夜双主题 / SSE / 16 幕路演 / 默认 :8765）
 agent-body web --port 8765
 
 # 8. 会话完工自洁（清理临时测试文件并沉淀工单纪要进长期记忆）
@@ -174,13 +175,13 @@ agent-body close session-20261128-01 --clean-temp
 
 ### 3. AI Agent MCP 原生挂载（支持 `core` 减税档位）
 
-在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（默认 `full` 暴露全量 43 工具；可在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 仅暴露 18 个高频研发工具立减 `~51.6%` Schema 字节，或设 `"core"` 仅暴露 10 个核心工具立省 `~78%` Schema Context 税；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
+在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（默认 `core` 仅暴露并允许调用 10 个核心工具，立省 `~78%` Schema Context 税；可在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
 
 ```json
 {
   "mcpServers": {
     "agent-body": {
-      "command": "/usr/local/bin/agent-body",
+      "command": "agent-body",
       "args": ["mcp"]
     }
   }
@@ -191,10 +192,10 @@ agent-body close session-20261128-01 --clean-temp
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-make quality-gate                 # 六重确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict)
-RUST_TEST_THREADS=1 make test     # 全工作区 721 项单元/集成/契约/迁移/MCP/Web E2E 测试
-make verify-webui                 # Playwright 9 大 WebUI 工作台 + 老库无损迁移 E2E 验真
-make verify-decks                 # Playwright 9 份演说 HTML 视觉与快捷键全检
+make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
+RUST_TEST_THREADS=1 make test     # 全工作区 744 项单元/集成/契约/迁移/MCP/Web E2E 测试
+make verify-webui                 # Playwright 14 大 WebUI 工作台 + 老库无损迁移 E2E 验真
+make verify-decks                 # Playwright 16 份演说 HTML 视觉与快捷键全检
 ```
 
 ---
@@ -207,7 +208,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - **写穿保鲜与无损自愈**：`FreshnessReconciler` 周期对账物理磁盘、`/proc` 端口与 `.codegraph/`，自动重置变更向量与剪枝幽灵节点；[schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs) 启动即完成老库事务式列改名/补列、FTS5 脱同步自动重建与 SQLite WAL `64MB` 有界控容（详见 [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md)）。
   - **五点探针 × 双域审计 × Shadow A/B 证伪**：`P1~P5` 探针与 `IN_AGENT`/`OUT_OF_AGENT` 双域审计流驱动 AOPCC 乐观租约滑窗升降级与 `PlacementLearner` 目录聚类演化；三态 `[runtime]` 支持 `shadow_ab` 真实世界对照与 `H1~H5` 自动写穿自愈，异常证据自动去重入账 [user_feedback.md](user_feedback.md)（详见 [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md)）。
 - **工程态自进化（Engineering Self-Evolution · O(1) 一等公民传导）**：
-  - 任何战略、架构或源码变更就像公司下发指令，必须高效、精准穿透到全仓毛细血管而不漏一处。新会话遵循 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 **Tier-0 零重扫协议**，编码后执行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的 16 类一等公民毛细血管与最小验证命令，告别全仓盲扫），提交前由六重确定性门禁（含 `evolution-check` 与 `citizen-audit` 7 项动态交叉审计）自动守卫配置、测试、Rustdoc、CLI help、手册、发版说明、演说 HTML 与技术长文零漂移。
+  - 任何战略、架构或源码变更就像公司下发指令，必须高效、精准穿透到全仓毛细血管而不漏一处。新会话遵循 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 **Tier-0 零重扫协议**，编码后执行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的 16 类一等公民毛细血管与最小验证命令，告别全仓盲扫），提交前由 7 项确定性门禁（含 `evolution-check` 与 `citizen-audit` 7 项动态交叉审计）自动守卫配置、测试、Rustdoc、CLI help、手册、发版说明、演说 HTML 与技术长文零漂移。
 
 ---
 
@@ -256,9 +257,21 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 - **可重建、可验真**：新增 `storage projections rebuild|check`，支持删除投影后重建、幂等重放与首个差异定位；
 - **生命周期入账**：会话 started/closed 与协作锁、等待队列、GC 事件进入规范日志；
 - **边界不变**：43 MCP、31 顶层 CLI、现有 Web 交互与 `presentation/` 均保持不变；
-- **回归基线**：全工作区 **721 passed / 0 failed / 1 ignored**（PG 真机强制运行）。
+- **回归基线**：全工作区 **744 passed / 0 failed / 6 ignored**（PG 真机强制运行；5 项 release benchmark 与 1 项 doctest 按门禁忽略）。
 
 详见 [roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)。
+
+---
+
+## 当前活跃路线：M0–M4 终局演进
+
+首轮复盘后，项目从“持续扩面”转向“核心冻结、可信发布、真实任务验证”。当前唯一活跃路线图是 [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md)，kernel 战略见 [ADR](docs/design_doc/adr-kernel-runtime.md)。
+
+- **M0（0–8 周）**：core10 默认、零假绿 CI、可复现构建、非 root 安装、签名发布链、20 任务基线、`v1.2.0-rc1` canary。
+- **M1（2–4 月）**：中央 PDP、审计 outbox、事件 schema v1、Web/RLS/锁修复、kernel 首个垂直切片。
+- **M2（4–8 月）**：MemoryRecord v2、记忆屏障、Token Budget、渐进披露与真实任务 A/B。
+- **M3（8–12 月）**：完整 Phase100.4、一致性 kit、仓库外插件与参考集成。
+- **M4（12–24 月）**：配额调度、联邦身份、跨机租约与多 Agent 控制面。
 
 ---
 
@@ -306,9 +319,9 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（12 个标准五件套模块，含 `obs_telemetry` 可观测导出、`mem_pg_tx` PG 事务海马体与 `graph_relate` 嵌入式 openCypher 图谱）
 - `distributions/` : 零 C++/DuckDB 精简发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`）
-- `tests/` : 29 个自动化集成、契约、PG 18 百万事件/并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E 测试套件（721 项全绿）
+- `tests/` : 29 个自动化集成、契约、PG 18 百万事件/并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E 测试套件（744 项全绿）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py` 16 类一等公民增量路由与交叉审计、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、4 套演说生成器与向量回填）
-- `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align`）
+- `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
@@ -317,6 +330,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `docs/manual/` : 11 卷官方使用手册
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
   - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.1.0`）
+  - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
 - 根目录核心文件：
@@ -328,7 +342,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、六重质量门禁（`quality-gate` 含 `citizen-audit`）、`citizen-impact`、721 项测试（`test`）、WebUI 与演说 Playwright 验真（`verify-webui` / `verify-decks`）、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate` 含 `citizen-audit`）、`citizen-impact`、744 项测试（`test`）、WebUI 与演说 Playwright 验真（`verify-webui` / `verify-decks`）、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置（数据卷挂载、端口映射、健康检查与环境变量模板）
   - `config.example.toml` : 带完整参数注释的 `~/.agent-body/config.toml` 配置模板（存储后端、三态运行模式、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）
@@ -363,10 +377,10 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 
 11. **全量 16 类一等公民平权、O(1) 战略传导与发版对账**：源码注释/Rustdoc、四层测试、CLI `--help`、MCP/Web、配置与部署模板、Schema/迁移、Benchmark/PR 账本、门禁与 CI、演进地图/CodeGraph、设计规格与边界、ISSUE/反馈/路线图、开发/安装/架构指南、11 卷手册、`README.md`、发版说明、内置 `SKILL` 及演说 HTML/长文/SVG **全部视为一等公民**。变更须经 `make citizen-impact` 分级传导，提交前通过 `make citizen-audit` 与发版校验（二进制 `git_hash == HEAD` 且 `DQ5 >= 98%`）。
 12. **零 Panic 铁律**：生产代码路径严禁出现 `.unwrap()` 与 `.expect()`，统一以 `anyhow::Result` / `thiserror` 向上冒泡并受 `make lint-panic` 强制门禁守护。
-13. **测试驱动、无损自愈与六重确定性门禁**：新增特性或表结构变更必须同步补齐测试与无损迁移回归（`tests/schema_migration_regression.rs`、`tests/storage_spi_contract.rs`、`tests/canonical_projection_integration.rs`、`tests/pg_tx_memory_integration.rs`、`tests/sleep_compaction_integration.rs`、`tests/fast_weight_m3_integration.rs`、`tests/mcp_all_tools_e2e.rs`、`tests/web_full_e2e.rs`）；任何提交前须通过 `make quality-gate`（`evolution-check` + `citizen-audit` + `arch-check` + `lint-panic` + `lint-hygiene` + `lint-strict`）与 `RUST_TEST_THREADS=1 make test`（721 项全绿），前端/演说改动须追加通过 `make verify-webui` 与 `make verify-decks`。
+13. **测试驱动、无损自愈与六重确定性门禁**：新增特性或表结构变更必须同步补齐测试与无损迁移回归（`tests/schema_migration_regression.rs`、`tests/storage_spi_contract.rs`、`tests/canonical_projection_integration.rs`、`tests/pg_tx_memory_integration.rs`、`tests/sleep_compaction_integration.rs`、`tests/fast_weight_m3_integration.rs`、`tests/mcp_all_tools_e2e.rs`、`tests/web_full_e2e.rs`）；任何提交前须通过 `make quality-gate`（`evolution-check` + `citizen-audit` + `arch-check` + `lint-panic` + `lint-hygiene` + `lint-strict`）与 `RUST_TEST_THREADS=1 make test`（744 项全绿），前端/演说改动须追加通过 `make verify-webui` 与 `make verify-decks`。
 14. **断点续传与零碎片追踪**：大型演进在活跃 `docs/src_doc/roadmap-phase*.md` 维护原子检查点，收口同步更新 [docs/src_doc/progress.md](docs/src_doc/progress.md) 与 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 `Tier-0` 指针，确保任意中断可瞬间续传。
 15. **宏微联邦与不重复造轮子**：Agent 本体负责宏观拓扑与文件依赖上卷，微观 AST/符号调用通过 `CodeGraphBridge` 桥接 CodeGraph；长期记忆通过开放 SPI 兼容内置 SQLite、Phase 76~78 已全量落地的 PostgreSQL 事务海马体方案 A→B 闭环（`contrib/mem_pg_tx/` + `kernel/body-sdk/src/fast_weight.rs`，详见 [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)）及 Mem0 / Letta / PowerContext，一切快权重前向计算与后台神经合并留在旁路模型运行时。
-16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、31 组 CLI 命令、Web REST API 与 9 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
+16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、31 组 CLI 命令、Web REST API 与 14 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
 17. **真引擎路演与 Decks-as-Code 代码化演说**：Web 端 7 幕路演与黑屏 `body_demo_scenario` 同源且运行在 `demo:*` 沙盒；所有演说 HTML 均由确定性 Python 引擎（`scripts/deck_engine.py` + `scripts/deck_visuals.py` + `scripts/build_*.py`）动态读取架构快照生成，严禁手工打补丁，并经 `make verify-decks` Playwright 无头验真。
 
 ### 五、实证基准、安全防御与演进地图（#18 ~ #20）

@@ -15,7 +15,7 @@ Agent 本体采用 Rust 开发，核心设计理念是**“零外部强依赖、
 | **操作系统内核 / 监听** | **REQUIRED** | >= 4.5 (Linux) | Linux 原生使用 `inotify` + `/proc`；macOS 自动切换 `FSEvents` + `libproc/lsof`（支持 LaunchAgent）；Windows 自动切换跨平台探针 | 受限容器无 `/proc` 时进程与端口探针自动降级 |
 | **Linux procfs** | **REQUIRED** | — | `/proc/net/tcp` 端口占用、`/proc/[pid]/` 动态进程识别 | 无法进行端口防撞预警与动态任务识别 |
 | **C++ 运行时库** | **仅旗舰版必选** | GCC >= 9 (libstdc++.so.6) | 旗舰版 DuckDB 列存引擎动态调用（**精简发行版 `agent-body-probe` / `agent-body-dba` / `agent-body-kernel-minimal` 零 DuckDB、零 C++ 运行时依赖**） | 旗舰版极简 Alpine 容器若无 `libstdc++6` 将报找不到动态库；精简发行版可直接运行 |
-| **Rust 工具链** | *编译期* | >= 1.75.0 (推荐 1.82+) | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
+| **Rust 工具链** | *编译期* | >= 1.82.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
 | **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.1.0` 支持 `AGENT_BODY_CONFIG`、热切换 `runtime_mode.override` 与纯 Rust 多模态 L1A） | 仅信息提示 |
@@ -101,10 +101,12 @@ cd agent-body
 
 # 2. 执行全量编译 (生成工业级优化 release 二进制)
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --release
+cargo build --locked --release
 
-# 3. 安装到全局 PATH 路径
-sudo install -m 755 target/release/agent-body /usr/local/bin/agent-body
+# 3. 安装到当前用户目录（无需 root）
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/agent-body "$HOME/.local/bin/agent-body"
+export PATH="$HOME/.local/bin:$PATH"
 
 # 4. 执行一键运行环境依赖预检 (Preflight)
 agent-body preflight
@@ -114,14 +116,15 @@ agent-body preflight
 ```bash
 make build       # 编译 release
 make test        # 运行工作区全量测试 (推荐 RUST_TEST_THREADS=1)
-sudo make install # 安装到 /usr/local/bin
+make install     # 安装到 ~/.local/bin（无需 root）
+export PATH="$HOME/.local/bin:$PATH"
 make preflight   # 预检依赖
 ```
 
 ### 方案 C：按需编译零 C++ 依赖精简发行版（政务云探针 / DBA 哨兵 / 纯微内核）
 无需 CMake 与 `libstdc++6` / DuckDB 运行时，单二进制仅 `3.9~6.7 MB`：
 ```bash
-cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
 ./target/release/agent-body-kernel-minimal self-check
 ./target/release/agent-body-probe self-check
 ./target/release/agent-body-probe metrics | head -n 20
@@ -183,40 +186,42 @@ agent-body preflight
 
 在生产 Linux 宿主机上，推荐将Agent 本体配置为 Systemd 托管的开机自启常驻服务。
 
-### 1. 创建 Unit 配置文件
-在 `/etc/systemd/system/agent-body.service` 写入：
+### 1. 创建用户级 Unit 配置文件
+Agent Body 以普通用户运行，禁止使用 root 守护服务。先执行 `make install` 安装到 `~/.local/bin`，再以普通用户执行 `make restart`，或在 `~/.config/systemd/user/agent-body.service` 写入：
 
 ```ini
 [Unit]
-Description=Agent Body Daemon (Agent 本体后台守护)
+Description=Agent Body Daemon (User)
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/agent-body daemon
+ExecStart=%h/.local/bin/agent-body daemon
+WorkingDirectory=%h
 Restart=always
 RestartSec=5s
-User=root
-WorkingDirectory=/root
-Environment="RUST_LOG=info"
-Environment="PATH=/root/.cargo/bin:/root/.local/bin:/root/.nvm/versions/node/v24.20.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 LimitNOFILE=65535
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
 ```
 
 ### 2. 启用与管理命令
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable agent-body.service
-sudo systemctl start agent-body.service
+systemctl --user daemon-reload
+systemctl --user enable agent-body.service
+systemctl --user start agent-body.service
 
 # 查看服务状态
-systemctl status agent-body.service
+systemctl --user status agent-body.service
 
 # 查看实时日志
-journalctl -u agent-body.service -f
+journalctl --user -u agent-body.service -f
 ```
 
 ### 3. macOS 常驻 LaunchAgent 托管 (macOS 原生平台)
@@ -246,15 +251,15 @@ docker run -d \
   --restart unless-stopped \
   --pid host \
   -v /proc:/proc:ro \
-  -v /root/.agent-body:/root/.agent-body \
-  -v /root/new:/root/new \
+  -v /root/.agent-body:/home/agent-body/.agent-body \
+  -v /root/new:/workspace \
   agent-body:latest daemon
 ```
 
 > 💡 **参数关键点**:
 > - `--pid host`: 允许Agent 本体感知宿主机所有非系统活跃进程；
 > - `-v /proc:/proc:ro`: 赋予 `/proc/net/tcp` 监听端口采集权限；
-> - `-v /root/.agent-body:/root/.agent-body`: 持久化元数据库。
+> - `-v /root/.agent-body:/home/agent-body/.agent-body`: 持久化元数据库；容器内以非 root 用户 `agent-body` 运行。
 
 ### 2. 使用 Docker Compose 一键启动 (含可选 Ollama)
 直接运行 `docker compose up -d` 即可。详见仓库附带的 [docker-compose.yml](docker-compose.yml)。
@@ -309,7 +314,7 @@ docker run -d \
    ```
 2. **导出 `RIPGREP_CONFIG_PATH` 与按需开启 MCP 减税档位**：
    - 在 `~/.bashrc` / `~/.profile` 持久化 `export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"`；
-   - 在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"`（18 个研发工具，立省 **51.6%** Schema 字节）或 `"core"`（10 个核心工具）；
+   - 默认 `mcp_profile = "core"`（10 个核心工具）；需要研发扩展时设 `"dev"`（18 个工具），需要全量能力时显式设 `"full"`（43 个工具）；
    - 如需临时旁路 Token 守卫，可设置环境变量 `AGENT_BODY_TOKEN_GUARD=0` 或 `AGY_TOKEN_OPTIMIZER=0`。
 
 ---

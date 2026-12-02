@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use agent_body_sdk::{
-    AccessVerdict, AuditEnvelope, AuthVerdict, CallerIdentity, ClientAuthContext, ClientAuthHook,
+    AccessVerdict, AuditEnvelope, AuthVerdict, AutonomyLevel, CallerIdentity, ClientAuthContext, ClientAuthHook,
     EmitAuditHook, ExecutorEndHook, ExecutorStartHook, FailPolicy, FieldPathContext, GuardVerdict,
     HookRegistration, KernelServices, ObjectAccessContext, ObjectAccessHook, PlanRewriteVerdict,
     PlannerRewriteHook, ProbeContext, ProcSpec, RecoveryPrescription, RedactVerdict,
@@ -272,15 +272,28 @@ impl HookChain {
         }
     }
 
-    /// Hook 7: EmitAuditHook（FailOpen：异步降级记录异常不阻塞主业务）
-    pub fn run_emit_audit(&self, envelope: &AuditEnvelope) -> Vec<String> {
+    /// Hook 7: EmitAuditHook（L0/L1 FailOpen，L2/L3 FailClosed）
+    pub fn run_emit_audit(&self, envelope: &AuditEnvelope) -> Result<(), Vec<String>> {
+        let requires_durable_audit = matches!(
+            envelope.action.as_ref().and_then(|action| action.autonomy_level),
+            Some(AutonomyLevel::L2Supervised | AutonomyLevel::L3Forbidden)
+        );
         let mut errs = Vec::new();
         for hook in &self.emit_audit {
             if let Err(err) = hook.emit(envelope) {
-                errs.push(format!("EmitAuditHook '{}': {err}", hook.hook_id()));
+                let message = format!("EmitAuditHook '{}': {err}", hook.hook_id());
+                if requires_durable_audit || hook.fail_policy() == FailPolicy::FailClosed {
+                    errs.push(message);
+                } else {
+                    eprintln!("[Audit][WARN] {message}");
+                }
             }
         }
-        errs
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs)
+        }
     }
 }
 
@@ -506,8 +519,8 @@ mod tests {
             AccessVerdict::Allow
         );
 
-        // EmitAuditHook is FailOpen: error is captured, does not abort
-        let audit_errs = chain.run_emit_audit(&AuditEnvelope {
+        // EmitAuditHook defaults to FailOpen when no L2/L3 action is present.
+        assert!(chain.run_emit_audit(&AuditEnvelope {
             trace_id: "t-1".to_string(),
             caller: CallerIdentity::default(),
             domain: "IN_AGENT".to_string(),
@@ -518,8 +531,27 @@ mod tests {
             evidence_sha256: "0".repeat(64),
             recorded_at: "2026-11-27T16:00:00+08:00".to_string(),
             action: None,
-        });
-        assert_eq!(audit_errs.len(), 1);
+        }).is_ok());
+
+        let supervised = AuditEnvelope {
+            trace_id: "t-2".to_string(),
+            caller: CallerIdentity::default(),
+            domain: "IN_AGENT".to_string(),
+            operation: "write".to_string(),
+            target: "entity:host".to_string(),
+            outcome: "intent".to_string(),
+            before_after_delta: None,
+            evidence_sha256: "0".repeat(64),
+            recorded_at: "2026-11-27T16:00:00+08:00".to_string(),
+            action: Some(
+                agent_body_sdk::ActionEnvelope::new("t-2", "proc:write")
+                    .with_autonomy(
+                        agent_body_sdk::AutonomyLevel::L2Supervised,
+                        agent_body_sdk::AopccMode::PessimisticLock,
+                    ),
+            ),
+        };
+        assert!(chain.run_emit_audit(&supervised).is_err());
     }
 
     #[test]

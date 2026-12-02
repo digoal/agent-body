@@ -40,6 +40,30 @@ impl DuckDbStorageProvider {
             drop(rows);
             drop(stmt);
 
+            if matches!(lock.resource_type.as_str(), "file" | "directory") {
+                let mut hierarchy_stmt = conn.prepare(
+                    "SELECT resource_type, resource_id, holder_agent FROM coordination_locks
+                     WHERE resource_type IN ('file', 'directory')
+                       AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?1 AS TIMESTAMPTZ), expires_at > ?1)",
+                )?;
+                let mut hierarchy_rows = hierarchy_stmt.query(params![now])?;
+                while let Some(row) = hierarchy_rows.next()? {
+                    let existing_type: String = row.get(0)?;
+                    let existing_path: String = row.get(1)?;
+                    let existing_holder: String = row.get(2)?;
+                    if existing_holder != lock.holder_agent
+                        && crate::storage::capabilities::lock_paths_conflict(
+                            &existing_type,
+                            &existing_path,
+                            &lock.resource_type,
+                            &lock.resource_id,
+                        )
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+
             // 3. 插入新锁
             let metadata_str = lock
                 .metadata
@@ -95,6 +119,19 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_delete_coordination_lock(&self, lock_id: &str) -> Result<bool> {
         let conn = self.lock_conn()?;
         let affected = conn.execute("DELETE FROM coordination_locks WHERE lock_id = ?1", params![lock_id])?;
+        Ok(affected > 0)
+    }
+
+    pub(super) fn impl_delete_coordination_lock_if_holder(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+    ) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM coordination_locks WHERE lock_id = ?1 AND holder_agent = ?2",
+            params![lock_id, holder_agent],
+        )?;
         Ok(affected > 0)
     }
 
@@ -313,6 +350,14 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
 
     fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool> {
         self.impl_delete_coordination_lock(lock_id)
+    }
+
+    fn delete_coordination_lock_if_holder(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+    ) -> Result<bool> {
+        self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent)
     }
 
     fn get_coordination_lock(

@@ -2,7 +2,7 @@
 
 > **版本**: v1.1.0 (Rust Edition)
 > **更新时间**: 2026-12-01
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 81 核心 SPI + 3 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / AWR / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **721 项全工作区测试全绿**
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 82 核心 SPI + 3 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / AWR / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
 
 ---
 
@@ -38,7 +38,7 @@ agent-body/
 ├── Cargo.toml               # Rust Workspace 与旗舰依赖配置
 ├── Cargo.lock               # 依赖版本精确锁定
 ├── build.rs                 # 编译期 Git Hash / 构建时间 / 目标平台注入
-├── Makefile                 # 构建、六重门禁、721 测试、Playwright 双门禁、热重启与镜像同步
+├── Makefile                 # 构建、7 项门禁、744 测试、Playwright 双门禁、热重启与镜像同步
 ├── Dockerfile               # 多阶段镜像（旗舰版 + 零 C++ --target probe 精简镜像）
 ├── docker-compose.yml       # 容器化编排参考配置
 ├── config.example.toml      # 完整注释的配置模板（含 [workspace]、[memory].pg_tx 与三态/Token Guard [runtime]）
@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 29 个集成、契约、PG 18 压测/睡眠整理/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 721 项测试)
+├── tests/                   # 29 个集成、契约、PG 18 压测/睡眠整理/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 744 项测试)
 │   ├── superset_search_regression.rs  # Phase 79 超集检索、DB Trigram 模糊、5000+ 无截断与防噪门禁回归
 │   ├── relate_graph_integration.rs    # Relate openCypher 图谱扩展与多跳影响分析集成测试
 │   ├── schema_migration_regression.rs # 老库列改名/补列无损自愈、FTS5 重建、WAL 上限与 CJK 回退回归
@@ -82,7 +82,7 @@ agent-body/
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
     ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_handlers/
     ├── lib.rs / config/ / preflight/
-    ├── storage/             # 81 核心 SPI + 3 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
+    ├── storage/             # 82 核心 SPI + 3 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
     ├── audit/ / body/ / brief/ / changes/ / coordination/ / daemon/ / demo/
     ├── ecosystem/ / env/ / fact/ / feedback/ / hooks/ / links/ / memory/
     ├── mesh/ / placement/ / platform/ / scanner/ / session/ / tui/ / watcher/ / web/ / api/
@@ -92,47 +92,48 @@ agent-body/
 
 ## 三、常用构建、测试与质量门禁命令
 
-> 当前全工作区基线：721 项测试通过（根包 663 + kernel/protocol/sdk/dba 34 + contrib 20 + distributions 4）。
+> 当前全工作区基线：744 项测试通过（根包 674 + kernel/protocol/sdk/dba 46 + contrib 20 + distributions 4）。
 
-### 1. 六重确定性质量门禁（零警告 / 零漂移 / 零 Panic）
+### 1. 7 项确定性质量门禁（零警告 / 零漂移 / 零 Panic）
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate
-# 串联执行: evolution-check + arch-check + lint-panic + lint-hygiene + lint-strict
+# 串联执行: evolution-check + citizen-audit + arch-check + lint-panic + lint-hygiene + lint-strict + verify-tooling
 ```
 
-### 2. 全工作区 721 项测试（根包 `663` + `kernel`/`protocol`/`sdk`/`dba` `34` + `contrib` `20` + `distributions` `4`）
+### 2. 全工作区 744 项测试（根包 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）
 
 ```bash
 # 推荐设置 RUST_TEST_THREADS=1 避免微基准 SLA 断言受多核 CPU 争抢抖动
 RUST_TEST_THREADS=1 make test
-# 等价于: RUST_TEST_THREADS=1 cargo test --workspace
+# 等价于: RUST_TEST_THREADS=1 cargo test --locked --workspace
 
 # 定向运行高价值回归套件示例：
-cargo test --test schema_migration_regression
-cargo test --test mcp_all_tools_e2e
-cargo test --test web_full_e2e
-cargo test --test storage_spi_contract
-cargo test --test canonical_projection_integration
-cargo test --test pg_tx_memory_integration
+cargo test --locked --test schema_migration_regression
+cargo test --locked --test mcp_all_tools_e2e
+cargo test --locked --test web_full_e2e
+cargo test --locked --test storage_spi_contract
+cargo test --locked --test canonical_projection_integration
+cargo test --locked --test pg_tx_memory_integration
 ```
 
-### 3. Playwright 双端无头验真（WebUI 9 工作台 + 9 份演说 HTML）
+### 3. Playwright 双端无头验真（WebUI 14 工作台 + 16 份演说 HTML）
 
 ```bash
 # 验证真实老库无损迁移 + WebUI 9 大工作台交互零报错（scripts/verify_webui_e2e.py）
 make verify-webui
 
-# 验证全套 9 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）
+# 验证全套 16 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）
 make verify-decks
 ```
 
 ### 4. 编译、部署与现网对账
 
 ```bash
-# 编译旗舰 Release 并安装重启守护服务（自动平滑迁移现网库）
-make build && sudo make restart
+# 编译旗舰 Release 并安装重启用户级守护服务（自动平滑迁移现网库）
+make build && make restart
+export PATH="$HOME/.local/bin:$PATH"
 
 # 按需编译零 C++ 精简发行版并自检
 cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba

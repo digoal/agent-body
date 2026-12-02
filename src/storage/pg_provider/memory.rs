@@ -2,12 +2,45 @@ use super::PgStorageProvider;
 use anyhow::{Result};
 use crate::storage::models::*;
 
+fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
+    let tags_val: serde_json::Value = row.get(6);
+    let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
+    let emb_str: String = row.get(10);
+    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let refs_val: serde_json::Value = row.get(16);
+    let contradiction_refs: Vec<String> = serde_json::from_value(refs_val).unwrap_or_default();
+    let expires_at: Option<chrono::DateTime<chrono::Utc>> = row.get(14);
+    let last_verified_at: Option<chrono::DateTime<chrono::Utc>> = row.get(15);
+    Ok(MemoryRecord {
+        id: row.get(0),
+        memory_type: row.get(1),
+        content: row.get(2),
+        summary: row.get(3),
+        source_agent: row.get(4),
+        source_session: row.get(5),
+        tags,
+        weight: row.get(7),
+        pinned: row.get(8),
+        status: row.get(9),
+        embedding,
+        provenance: row.get(11),
+        confidence: row.get(12),
+        trust_level: row.get(13),
+        expires_at: expires_at.map(|dt| dt.to_rfc3339()),
+        last_verified_at: last_verified_at.map(|dt| dt.to_rfc3339()),
+        contradiction_refs,
+    })
+}
+
 impl PgStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
+        mem.validate_trust()?;
         let mut client = self.lock_client()?;
+        let expires_at = mem.expires_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
+        let last_verified_at = mem.last_verified_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
         client.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              ON CONFLICT (id) DO UPDATE SET
                 type = EXCLUDED.type,
                 content = EXCLUDED.content,
@@ -19,6 +52,12 @@ impl PgStorageProvider {
                 pinned = EXCLUDED.pinned,
                 status = EXCLUDED.status,
                 embedding = CASE WHEN EXCLUDED.embedding != '[]' THEN EXCLUDED.embedding ELSE memories.embedding END,
+                provenance = EXCLUDED.provenance,
+                confidence = EXCLUDED.confidence,
+                trust_level = EXCLUDED.trust_level,
+                expires_at = EXCLUDED.expires_at,
+                last_verified_at = EXCLUDED.last_verified_at,
+                contradiction_refs = EXCLUDED.contradiction_refs,
                 updated_at = NOW()",
             &[
                 &mem.id,
@@ -32,6 +71,12 @@ impl PgStorageProvider {
                 &mem.pinned,
                 &mem.status,
                 &serde_json::to_string(&mem.embedding)?,
+                &mem.provenance,
+                &mem.confidence,
+                &mem.trust_level,
+                &expires_at,
+                &last_verified_at,
+                &serde_json::to_value(&mem.contradiction_refs)?,
             ],
         )?;
         Ok(())
@@ -41,12 +86,15 @@ impl PgStorageProvider {
     pub(super) fn impl_search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE (fts_doc @@ plainto_tsquery('simple', $1)
                 OR content ILIKE '%' || $1 || '%'
                 OR summary ILIKE '%' || $1 || '%')
                AND status = 'active'
+               AND (expires_at IS NULL OR expires_at > NOW())
+               AND trust_level IN ('medium', 'high')
+               AND contradiction_refs = '[]'::jsonb
              ORDER BY 
                 CASE WHEN fts_doc @@ plainto_tsquery('simple', $1)
                      THEN ts_rank(fts_doc, plainto_tsquery('simple', $1)) + 1.0
@@ -59,24 +107,7 @@ impl PgStorageProvider {
 
         let mut results = Vec::new();
         for row in rows {
-            let tags_val: serde_json::Value = row.get(6);
-            let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
-            let emb_str: String = row.get(10);
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-            results.push(MemoryRecord {
-                id: row.get(0),
-                memory_type: row.get(1),
-                content: row.get(2),
-                summary: row.get(3),
-                source_agent: row.get(4),
-                source_session: row.get(5),
-                tags,
-                weight: row.get(7),
-                pinned: row.get(8),
-                status: row.get(9),
-                embedding,
-            });
+            results.push(map_memory_row(&row)?);
         }
         Ok(results)
     }
@@ -85,9 +116,10 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+               AND (expires_at IS NULL OR expires_at > NOW())
              ORDER BY updated_at DESC
              LIMIT $1",
             &[&(limit as i64)],
@@ -95,24 +127,7 @@ impl PgStorageProvider {
 
         let mut results = Vec::new();
         for row in rows {
-            let tags_val: serde_json::Value = row.get(6);
-            let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
-            let emb_str: String = row.get(10);
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-            results.push(MemoryRecord {
-                id: row.get(0),
-                memory_type: row.get(1),
-                content: row.get(2),
-                summary: row.get(3),
-                source_agent: row.get(4),
-                source_session: row.get(5),
-                tags,
-                weight: row.get(7),
-                pinned: row.get(8),
-                status: row.get(9),
-                embedding,
-            });
+            results.push(map_memory_row(&row)?);
         }
         Ok(results)
     }
@@ -121,7 +136,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              ORDER BY updated_at DESC
              LIMIT $1",
@@ -130,24 +145,7 @@ impl PgStorageProvider {
 
         let mut results = Vec::new();
         for row in rows {
-            let tags_val: serde_json::Value = row.get(6);
-            let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
-            let emb_str: String = row.get(10);
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-
-            results.push(MemoryRecord {
-                id: row.get(0),
-                memory_type: row.get(1),
-                content: row.get(2),
-                summary: row.get(3),
-                source_agent: row.get(4),
-                source_session: row.get(5),
-                tags,
-                weight: row.get(7),
-                pinned: row.get(8),
-                status: row.get(9),
-                embedding,
-            });
+            results.push(map_memory_row(&row)?);
         }
         Ok(results)
     }
@@ -158,6 +156,19 @@ impl PgStorageProvider {
         let count = client.execute(
             "UPDATE memories SET status = $2, updated_at = NOW() WHERE id = $1",
             &[&memory_id, &status],
+        )?;
+        Ok(count as usize)
+    }
+
+    pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
+        let mut client = self.lock_client()?;
+        let count = client.execute(
+            "UPDATE memories
+             SET status = 'archived', updated_at = NOW()
+             WHERE status = 'active'
+               AND expires_at IS NOT NULL
+               AND expires_at <= NOW()",
+            &[],
         )?;
         Ok(count as usize)
     }
@@ -221,9 +232,12 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+               AND (expires_at IS NULL OR expires_at > NOW())
+               AND trust_level IN ('medium', 'high')
+               AND contradiction_refs = '[]'::jsonb
                AND (content ILIKE $1 ESCAPE '\\' OR coalesce(summary, '') ILIKE $1 ESCAPE '\\' OR tags::text ILIKE $1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC
              LIMIT $2",
@@ -231,23 +245,7 @@ impl PgStorageProvider {
         )?;
         let mut results = Vec::with_capacity(rows.len());
         for row in rows {
-            let tags_val: serde_json::Value = row.get(6);
-            let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
-            let emb_str: String = row.get(10);
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-            results.push(MemoryRecord {
-                id: row.get(0),
-                memory_type: row.get(1),
-                content: row.get(2),
-                summary: row.get(3),
-                source_agent: row.get(4),
-                source_session: row.get(5),
-                tags,
-                weight: row.get(7),
-                pinned: row.get(8),
-                status: row.get(9),
-                embedding,
-            });
+            results.push(map_memory_row(&row)?);
         }
         Ok(results)
     }

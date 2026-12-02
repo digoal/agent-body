@@ -908,6 +908,8 @@ mod tests {
                 .expect("store sample");
         }
 
+        assert_eq!(provider.search("", 10, None).expect("provider list").len(), 5);
+        assert!(!provider.search("agent body", 10, None).expect("provider search").is_empty());
         let assembler = BriefAssembler::new(storage, Some(provider));
         let output = assembler
             .assemble(&BriefRequest {

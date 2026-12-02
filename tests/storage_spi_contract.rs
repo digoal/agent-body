@@ -158,6 +158,12 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
 
     // 4. Memories + FTS + Status transition
     let mem = MemoryRecord {
+        provenance: "contract:test".to_string(),
+        confidence: 0.88,
+        trust_level: "high".to_string(),
+        expires_at: None,
+        last_verified_at: Some(now_iso.clone()),
+        contradiction_refs: Vec::new(),
         id: "mem-contract-1".into(),
         memory_type: "decision".into(),
         content: "SQLite and DuckDB share identical SPI contract invariants".into(),
@@ -171,11 +177,121 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         embedding: vec![0.1, 0.2, 0.3],
     };
     p.insert_memory(&mem).expect("insert_memory");
-    assert!(p
+    let recalled = p
         .search_memories_fts("contract invariants", 10)
         .expect("search_memories_fts")
+        .into_iter()
+        .find(|m| m.id == mem.id)
+        .expect("recall contract memory");
+    assert_eq!(recalled.provenance, "contract:test");
+    assert_eq!(recalled.confidence, 0.88);
+    assert_eq!(recalled.trust_level, "high");
+    assert_eq!(recalled.last_verified_at, Some(now_iso.clone()));
+    assert!(recalled.contradiction_refs.is_empty());
+
+    let mut expired = mem.clone();
+    expired.id = "mem-contract-expired".into();
+    expired.content = "expired contract memory must not be recalled".into();
+    expired.expires_at = Some("2000-01-01T00:00:00Z".to_string());
+    p.insert_memory(&expired).expect("insert expired memory");
+    assert!(!p
+        .search_memories_fts("expired contract memory", 10)
+        .expect("search expired memory")
         .iter()
-        .any(|m| m.id == mem.id));
+        .any(|m| m.id == expired.id));
+    assert!(!p
+        .list_all_active_memories(50)
+        .expect("list active memories")
+        .iter()
+        .any(|m| m.id == expired.id));
+    assert!(p
+        .list_all_memories(50)
+        .expect("list all memories")
+        .iter()
+        .any(|m| m.id == expired.id));
+
+    let mut lowercase_expired = mem.clone();
+    lowercase_expired.id = "mem-contract-lowercase-expired".into();
+    lowercase_expired.content = "lowercase expired contract memory".into();
+    lowercase_expired.expires_at = Some("2000-01-01t00:00:00z".to_string());
+    p.insert_memory(&lowercase_expired).expect("insert lowercase expired memory");
+    assert!(!p
+        .search_memories_fts("lowercase expired contract", 10)
+        .expect("search lowercase expired memory")
+        .iter()
+        .any(|m| m.id == lowercase_expired.id));
+
+    let mut lowercase_future = mem.clone();
+    lowercase_future.id = "mem-contract-lowercase-future".into();
+    lowercase_future.content = "lowercase future contract memory".into();
+    lowercase_future.expires_at = Some(future_iso.to_lowercase());
+    p.insert_memory(&lowercase_future).expect("insert lowercase future memory");
+    assert!(p
+        .search_memories_fts("lowercase future contract", 10)
+        .expect("search lowercase future memory")
+        .iter()
+        .any(|m| m.id == lowercase_future.id));
+
+    assert_eq!(p.archive_expired_memories().expect("archive expired memories"), 2);
+    assert!(p
+        .list_all_memories(50)
+        .expect("list all memories after retention")
+        .iter()
+        .any(|m| m.id == expired.id && m.status == "archived"));
+    assert!(p
+        .list_all_memories(50)
+        .expect("list all memories after retention")
+        .iter()
+        .any(|m| m.id == lowercase_expired.id && m.status == "archived"));
+    assert!(p
+        .list_all_memories(50)
+        .expect("list all memories after retention")
+        .iter()
+        .any(|m| m.id == lowercase_future.id && m.status == "active"));
+    assert_eq!(p.archive_expired_memories().expect("idempotent retention"), 0);
+
+    let mut low_trust = mem.clone();
+    low_trust.id = "mem-contract-low".to_string();
+    low_trust.content = "low trust contract memory must stay quarantined".to_string();
+    low_trust.trust_level = "low".to_string();
+    p.insert_memory(&low_trust).expect("insert low trust memory");
+    assert!(!p
+        .search_memories_fts("low trust contract memory", 10)
+        .expect("search low trust memory")
+        .iter()
+        .any(|m| m.id == low_trust.id));
+    assert!(p
+        .list_all_active_memories(50)
+        .expect("list active memories")
+        .iter()
+        .any(|m| m.id == low_trust.id));
+
+    let mut contradicted = mem.clone();
+    contradicted.id = "mem-contract-contradicted".to_string();
+    contradicted.content = "contradicted contract memory must stay quarantined".to_string();
+    contradicted.contradiction_refs = vec!["contra-1".to_string()];
+    p.insert_memory(&contradicted).expect("insert contradicted memory");
+    assert!(!p
+        .search_memories_fts("contradicted contract memory", 10)
+        .expect("search contradicted memory")
+        .iter()
+        .any(|m| m.id == contradicted.id));
+    assert!(p
+        .list_all_active_memories(50)
+        .expect("list active memories")
+        .iter()
+        .any(|m| m.id == contradicted.id));
+    assert!(p
+        .list_all_memories(50)
+        .expect("list all memories")
+        .iter()
+        .any(|m| m.id == contradicted.id && m.contradiction_refs == vec!["contra-1".to_string()]));
+
+    let mut invalid = mem.clone();
+    invalid.id = "mem-contract-invalid".to_string();
+    invalid.provenance = String::new();
+    assert!(p.insert_memory(&invalid).is_err());
+
     assert_eq!(p.update_memory_status(&mem.id, "archived").expect("archive mem"), 1);
     assert!(!p
         .list_all_active_memories(50)
@@ -597,6 +713,7 @@ impl AuditStore for AuditOnlyStore {
 
 fn sample_event(event_id: &str) -> KernelEventRecord {
     KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id: event_id.to_string(),
         stream: "audit".to_string(),
         event_type: "audit.test".to_string(),
@@ -630,6 +747,10 @@ fn assert_event_log_roundtrip(store: &dyn EventLogStore, prefix: &str) {
     conflict.payload = serde_json::json!({ "changed": true });
     assert!(store.event_append("contract", &conflict).is_err());
 
+    let mut future = event.clone();
+    future.schema_version = 2;
+    assert!(store.event_append("contract", &future).is_err());
+
     let rows = store
         .event_query(&EventQueryFilter {
             stream: Some("contract".to_string()),
@@ -652,6 +773,15 @@ fn assert_event_log_roundtrip(store: &dyn EventLogStore, prefix: &str) {
     assert!(store.event_get(&event.event_id).expect("get replaced").is_none());
     assert_eq!(
         store.event_get(&replaced.event_id).expect("get replacement"),
+        Some(replaced.clone())
+    );
+    let mut future_replacement = replaced.clone();
+    future_replacement.schema_version = 2;
+    assert!(store
+        .event_replace_stream("contract", "contract_test", &[future_replacement])
+        .is_err());
+    assert_eq!(
+        store.event_get(&replaced.event_id).expect("get preserved replacement"),
         Some(replaced)
     );
     assert_eq!(
@@ -743,6 +873,67 @@ fn test_flagship_event_log_store_roundtrip_and_prune() {
     let duckdb = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
     assert_event_log_roundtrip(&sqlite, "sqlite");
     assert_event_log_roundtrip(&duckdb, "duckdb");
+}
+
+#[test]
+fn test_sqlite_legacy_event_rows_default_to_schema_v1() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("legacy-events.db");
+    {
+        let conn = rusqlite::Connection::open(&path).expect("open legacy sqlite");
+        conn.execute_batch(
+            "CREATE TABLE kernel_event_log (
+                epoch_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
+                stream TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                source_ext TEXT NOT NULL,
+                entity_id TEXT,
+                occurred_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                evidence_sha256 TEXT NOT NULL,
+                action_id TEXT,
+                action_json TEXT
+            );",
+        )
+        .expect("create legacy event table");
+        conn.execute(
+            "INSERT INTO kernel_event_log
+                (event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256, action_id, action_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                "legacy-event-1",
+                "audit",
+                "audit.test",
+                "test",
+                None::<String>,
+                "2026-12-01T00:00:00Z",
+                "{}",
+                "",
+                None::<String>,
+                None::<String>
+            ],
+        )
+        .expect("insert legacy event");
+    }
+
+    let provider = SqliteStorageProvider::open(&path).expect("migrate legacy sqlite");
+    let event = provider
+        .event_get("legacy-event-1")
+        .expect("read migrated event")
+        .expect("legacy event");
+    assert_eq!(event.schema_version, agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION);
+
+    {
+        let conn = provider.conn();
+        let conn = conn.lock().expect("lock sqlite");
+        conn.execute(
+            "UPDATE kernel_event_log SET schema_version = 2 WHERE event_id = ?1",
+            ["legacy-event-1"],
+        )
+        .expect("set future version");
+    }
+    assert!(provider.event_get("legacy-event-1").is_err());
 }
 
 #[test]
@@ -874,4 +1065,80 @@ fn test_pg_narrow_store_contracts() {
         .expect("update pg waiter"));
 
     assert_event_log_roundtrip(store, "pg");
+}
+
+#[test]
+fn test_pg_memory_trust_contract() {
+    let Some(temp_db) = pg::TempPgDatabase::try_create() else {
+        return;
+    };
+    let provider = PgStorageProvider::connect(&temp_db.pg_url).expect("connect pg provider");
+    let store: &dyn StorageProvider = &provider;
+    let mut memory = MemoryRecord {
+        id: "pg-memory-trust-1".to_string(),
+        memory_type: "fact".to_string(),
+        content: "PostgreSQL memory trust contract preserves provenance".to_string(),
+        summary: Some("memory trust".to_string()),
+        source_agent: Some("agent-pg".to_string()),
+        source_session: Some("session-pg".to_string()),
+        tags: vec!["trust".to_string()],
+        weight: 0.9,
+        pinned: false,
+        status: "active".to_string(),
+        embedding: vec![],
+        provenance: "pg:contract".to_string(),
+        confidence: 0.91,
+        trust_level: "high".to_string(),
+        expires_at: None,
+        last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+        contradiction_refs: Vec::new(),
+    };
+    store.insert_memory(&memory).expect("insert pg memory");
+    let recalled = store
+        .search_memories_fts("memory trust contract", 10)
+        .expect("search pg memory")
+        .into_iter()
+        .find(|item| item.id == memory.id)
+        .expect("recall pg memory");
+    assert_eq!(recalled.provenance, "pg:contract");
+    assert_eq!(recalled.confidence, 0.91);
+    assert_eq!(recalled.trust_level, "high");
+    assert!(recalled.contradiction_refs.is_empty());
+
+    let mut low_trust = memory.clone();
+    low_trust.id = "pg-memory-low".to_string();
+    low_trust.content = "low trust PostgreSQL memory must stay quarantined".to_string();
+    low_trust.trust_level = "low".to_string();
+    store.insert_memory(&low_trust).expect("insert low trust pg memory");
+    assert!(!store
+        .search_memories_fts("low trust PostgreSQL memory", 10)
+        .expect("search low trust pg memory")
+        .iter()
+        .any(|item| item.id == low_trust.id));
+
+    let mut contradicted = memory.clone();
+    contradicted.id = "pg-memory-contradicted".to_string();
+    contradicted.content = "contradicted PostgreSQL memory must stay quarantined".to_string();
+    contradicted.contradiction_refs = vec!["contra-pg".to_string()];
+    store.insert_memory(&contradicted).expect("insert contradicted pg memory");
+    assert!(!store
+        .search_memories_fts("contradicted PostgreSQL memory", 10)
+        .expect("search contradicted pg memory")
+        .iter()
+        .any(|item| item.id == contradicted.id));
+    assert!(store
+        .list_all_memories(50)
+        .expect("list all pg memories")
+        .iter()
+        .any(|item| item.id == contradicted.id && item.contradiction_refs == vec!["contra-pg".to_string()]));
+
+    memory.id = "pg-memory-expired".to_string();
+    memory.content = "expired PostgreSQL memory trust contract".to_string();
+    memory.expires_at = Some("2000-01-01T00:00:00Z".to_string());
+    store.insert_memory(&memory).expect("insert expired pg memory");
+    assert!(!store
+        .search_memories_fts("expired PostgreSQL memory", 10)
+        .expect("search expired pg memory")
+        .iter()
+        .any(|item| item.id == memory.id));
 }

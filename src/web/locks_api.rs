@@ -135,6 +135,14 @@ pub fn handle_lock_release(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let force = payload.force.unwrap_or(false);
+    if force {
+        let decision = crate::body::PolicyDecisionPoint::evaluate_action(
+            "lock_force_release",
+            payload.lock_id.as_deref(),
+            false,
+        );
+        return WebResponse::error(StatusCode::FORBIDDEN, &decision.reason);
+    }
 
     let lock_opt = if let Some(lid) = payload
         .lock_id
@@ -183,17 +191,22 @@ pub fn handle_lock_release(
 
     match lock_opt {
         Some(lock) => {
-            if !force {
-                if let Some(agent) = holder {
-                    if lock.holder_agent != agent && agent != "admin" && agent != "admin_web" {
-                        return WebResponse::error(
-                            StatusCode::FORBIDDEN,
-                            "Agent mismatch: lock held by another agent",
-                        );
-                    }
+            let holder = match holder {
+                Some(agent) => agent,
+                None => {
+                    return WebResponse::error(
+                        StatusCode::BAD_REQUEST,
+                        "holder_agent is required for non-force release",
+                    )
                 }
+            };
+            if lock.holder_agent != holder {
+                return WebResponse::error(
+                    StatusCode::FORBIDDEN,
+                    "Agent mismatch: lock held by another agent",
+                );
             }
-            match storage.delete_coordination_lock(&lock.lock_id) {
+            match storage.delete_coordination_lock_if_holder(&lock.lock_id, holder) {
                 Ok(true) => WebResponse::success(serde_json::json!({
                     "released": true,
                     "lock_id": lock.lock_id,

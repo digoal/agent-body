@@ -51,18 +51,70 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+fn is_state_changing_request(req: &HttpRequest) -> bool {
+    matches!(req.method, Method::Post | Method::Put | Method::Delete)
+        || req.path == "/api/v1/env/gc"
+        || (req.path == "/api/v1/links/mermaid"
+            && req
+                .query_params
+                .get("discover_semantic")
+                .map(|s| s == "true" || s == "1")
+                .unwrap_or(false))
+}
+
+fn enforce_http_policy(req: &HttpRequest, confirmed: bool) -> Option<HttpResponse> {
+    let action = match (req.method.clone(), req.path.as_str()) {
+        (Method::Post, "/api/v1/body/runtime-mode") => Some("runtime_mode_update"),
+        (Method::Get, "/api/v1/env/gc")
+            if req.query_params.get("apply").map(|v| v == "true" || v == "1").unwrap_or(false) =>
+        {
+            Some("env_gc")
+        }
+        (Method::Post, "/api/v1/links/repair")
+            if req.query_params.get("apply").map(|v| v == "true" || v == "1").unwrap_or(false) =>
+        {
+            Some("link_repair_apply")
+        }
+        _ => None,
+    }?;
+    let policy = crate::config::Config::load_effective_or_default().policy;
+    let decision = match crate::body::PolicyDecisionPoint::from_config(&policy) {
+        Ok(pdp) => pdp.evaluate(&crate::body::PolicyRequest {
+            action: action.to_string(),
+            target: None,
+            dry_run: false,
+            confirmed,
+        }),
+        Err(err) => crate::body::EnvelopeDecision {
+            action: action.to_string(),
+            target: String::new(),
+            level: crate::body::AutonomyLevel::L3Forbidden,
+            level_code: crate::body::AutonomyLevel::L3Forbidden.as_str().to_string(),
+            allowed: false,
+            requires_confirmation: false,
+            reason: format!("invalid policy configuration: {err}"),
+        },
+    };
+    if decision.allowed {
+        None
+    } else {
+        Some(HttpResponse::json(
+            StatusCode::FORBIDDEN,
+            &serde_json::json!({
+                "code": 403,
+                "error": "Forbidden",
+                "message": decision.reason,
+            }),
+        ))
+    }
+}
+
 /// 统一校验写端点与敏感端点的 Bearer Token 鉴权
 fn check_write_or_sensitive_auth(
     req: &HttpRequest,
     auth_token: &Option<String>,
     require_token_if_empty: bool,
 ) -> Option<HttpResponse> {
-    let is_mermaid_write = req.path == "/api/v1/links/mermaid"
-        && req
-            .query_params
-            .get("discover_semantic")
-            .map(|s| s == "true" || s == "1")
-            .unwrap_or(false);
     let is_public_read = req.method == Method::Get
         && (matches!(req.path.as_str(), "/" | "/index.html" | "/favicon.ico" | "/api/v1/health")
             || req.path.starts_with("/assets/"));
@@ -70,10 +122,7 @@ fn check_write_or_sensitive_auth(
         && req.method == Method::Get
         && !is_public_read
         && (req.path.starts_with("/api/") || req.path == "/metrics");
-    let is_protected = matches!(req.method, Method::Post | Method::Put | Method::Delete)
-        || req.path == "/api/v1/env/gc"
-        || is_mermaid_write
-        || is_non_loopback_read;
+    let is_protected = is_state_changing_request(req) || is_non_loopback_read;
     if !is_protected {
         return None;
     }
@@ -92,7 +141,7 @@ fn check_write_or_sensitive_auth(
         }
         None if require_token_if_empty => Some(crate::web::api::WebResponse::error(
             StatusCode::FORBIDDEN,
-            "Forbidden: write and sensitive endpoints require [web].auth_token when bound to non-loopback address",
+            "Forbidden: write and sensitive endpoints require [web].auth_token",
         )),
         None => None,
     }
@@ -146,13 +195,13 @@ impl WebServer {
             .as_deref()
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
-        if non_loopback && !has_token {
+        if !has_token {
             emit_obs_log(
                 "WARN",
                 "web",
                 None,
                 &format!(
-                    "服务绑定在非回环地址 `{}` 且未配置 [web].auth_token，所有写端点与 /api/v1/env/gc 将强制返回 403 Forbidden！",
+                    "服务绑定在 `{}` 且未配置 [web].auth_token；所有写端点与 /api/v1/env/gc 将强制返回 403 Forbidden（包括回环地址）。",
                     self.config.host
                 ),
                 None,
@@ -314,13 +363,14 @@ impl WebServer {
         let is_demo_run = req.method == Method::Post && req.path == "/api/v1/demo/run";
         let is_bench_run = req.method == Method::Post && req.path == "/api/v1/benchmark/run";
         let demo_path = req.path.clone();
+        let require_auth = enforce_token_for_writes || is_state_changing_request(&req);
         let mut resp = tokio::task::spawn_blocking(move || {
             Self::route_request_arc_with_policy(
                 &req,
                 storage,
                 &start_time,
                 &auth_token,
-                enforce_token_for_writes,
+                require_auth,
             )
         })
         .await?;
@@ -359,6 +409,18 @@ impl WebServer {
         auth_token: &Option<String>,
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
+        if let Some(origin) = req.headers.get("origin") {
+            if !crate::web::http::is_loopback_origin(origin) {
+                return HttpResponse::json(
+                    StatusCode::FORBIDDEN,
+                    &serde_json::json!({
+                        "code": 403,
+                        "error": "Forbidden",
+                        "message": "Untrusted Origin"
+                    }),
+                );
+            }
+        }
         let _identity_scope = crate::body::enter_identity_scope(crate::body::agent_identity::web_identity());
         let t0 = Instant::now();
         let (trace_id, traceparent) = resolve_trace_context(
@@ -415,6 +477,53 @@ impl WebServer {
                 return err_resp;
             }
         }
+        if is_state_changing_request(req) && !req.body.is_empty() {
+            let is_json = req
+                .headers
+                .get("content-type")
+                .and_then(|v| v.split(';').next())
+                .map(|v| {
+                    let mime = v.trim().to_ascii_lowercase();
+                    mime == "application/json" || mime.ends_with("+json")
+                })
+                .unwrap_or(false);
+            if !is_json {
+                return HttpResponse::json(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    &serde_json::json!({
+                        "code": 415,
+                        "error": "Unsupported Media Type",
+                        "message": "State-changing requests with a body require application/json"
+                    }),
+                );
+            }
+        }
+        if let Some(response) = enforce_http_policy(
+            req,
+            auth_token.as_deref().is_some_and(|token| !token.trim().is_empty()),
+        ) {
+            if let Some(st_arc) = audit_storage.clone() {
+                let st = crate::storage::Storage::new(st_arc);
+                crate::audit::AuditLogger::record_best_effort(
+                    &st,
+                    crate::audit::AuditEventInput::in_agent(
+                        if is_mesh { "mesh" } else { "web" },
+                        if is_mesh { "mesh_collab" } else { "web_api" },
+                        format!("{} {}", req.method.as_str(), req.path),
+                    )
+                    .with_target("endpoint", req.path.clone())
+                    .with_outcome("blocked")
+                    .with_elapsed_us(t0.elapsed().as_micros() as i64)
+                    .with_delta(serde_json::json!({
+                        "status": response.status.0,
+                        "trace_id": trace_id,
+                        "traceparent": traceparent,
+                        "policy": "denied",
+                    })),
+                );
+            }
+            return response;
+        }
         let mut resp = match (req.method.clone(), req.path.as_str()) {
             (Method::Get, "/api/v1/brief") => parity_api::handle_brief(req, storage),
             (Method::Post, "/api/v1/placement/suggest") => parity_api::handle_placement_suggest(req, storage),
@@ -425,7 +534,7 @@ impl WebServer {
             (Method::Get, "/api/v1/facts/port-check") => parity_api::handle_facts_port_check(req),
             (Method::Get, "/api/v1/facts/query") => parity_api::handle_facts_query(req),
             (Method::Get, "/api/v1/links/audit") => parity_api::handle_links_audit(storage),
-            (Method::Get, "/api/v1/links/repair") => parity_api::handle_links_repair(storage),
+            (Method::Post, "/api/v1/links/repair") => parity_api::handle_links_repair(storage),
             (Method::Get, "/api/v1/links/mermaid") => parity_api::handle_links_mermaid(req, storage),
             (Method::Get, "/api/v1/links/codegraph") => parity_api::handle_links_codegraph(req),
             (Method::Post, "/api/v1/hooks/pre") => parity_api::handle_hooks_pre(req, storage),

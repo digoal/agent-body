@@ -260,6 +260,41 @@ fn last_entry(path: &Path) -> Option<ChainEntry> {
     last
 }
 
+fn scan_append_state(path: &Path, event_id: &str) -> Result<(Option<ChainEntry>, Option<ChainEntry>)> {
+    if !path.exists() {
+        return Ok((None, None));
+    }
+    let file = fs::File::open(path)?;
+    let event_id_marker = format!("\"event_id\":\"{event_id}\"");
+    let mut existing = None;
+    let mut last_line = None;
+    for line in BufReader::new(file).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if existing.is_none() && line.contains(&event_id_marker) {
+            if let Ok(entry) = serde_json::from_str::<ChainEntry>(&line) {
+                if entry.event_id == event_id {
+                    existing = Some(entry);
+                }
+            }
+        }
+        last_line = Some(line);
+    }
+    let had_last_line = last_line.is_some();
+    let last = match last_line {
+        Some(line) => serde_json::from_str::<ChainEntry>(&line).ok(),
+        None => None,
+    };
+    let last = if last.is_none() && had_last_line {
+        last_entry(path)
+    } else {
+        last
+    };
+    Ok((existing, last))
+}
+
 fn record_principal(rec: &AuditEventRecord) -> String {
     rec.before_after_delta
         .get("agent_principal")
@@ -298,16 +333,14 @@ pub fn append_record_signed(
         fs::create_dir_all(parent)?;
     }
     let _guard = acquire_lock(path)?;
-    if let Some(existing) = read_entries(path, None)?
-        .into_iter()
-        .find(|entry| entry.event_id == rec.event_id)
-    {
+    let (existing, last) = scan_append_state(path, &rec.event_id)?;
+    if let Some(existing) = existing {
         if entry_matches_record(&existing, rec) {
             return Ok(Some(existing));
         }
         anyhow::bail!("审计链 event_id 内容冲突: {}", rec.event_id);
     }
-    let (seq, prev) = match last_entry(path) {
+    let (seq, prev) = match last {
         Some(e) => (e.seq + 1, e.hash),
         None => (1, GENESIS.to_string()),
     };
@@ -532,6 +565,21 @@ mod tests {
         let r = verify(&p).unwrap();
         assert!(!r.ok);
         assert_eq!(r.broken_at, Some(2));
+    }
+
+    #[test]
+    fn append_is_idempotent_and_rejects_conflicting_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("audit_chain.jsonl");
+        let record = rec("same-event", true);
+        append_record(&p, &record).unwrap();
+        append_record(&p, &record).unwrap();
+        assert_eq!(verify(&p).unwrap().total, 1);
+
+        let mut conflict = record;
+        conflict.outcome = "failed".to_string();
+        assert!(append_record(&p, &conflict).is_err());
+        assert_eq!(verify(&p).unwrap().total, 1);
     }
 
     #[test]

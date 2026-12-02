@@ -453,6 +453,10 @@ impl Storage {
         self.provider.update_memory_status(memory_id, status)
     }
 
+    pub fn archive_expired_memories(&self) -> Result<usize> {
+        self.provider.archive_expired_memories()
+    }
+
     // ─── Changes ─────────────────────────────────────────────────────
 
     pub fn record_change(&self, change: &ChangeRecord) -> Result<()> {
@@ -636,6 +640,14 @@ impl Storage {
 
     pub fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool> {
         self.provider.delete_coordination_lock(lock_id)
+    }
+
+    pub fn delete_coordination_lock_if_holder(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+    ) -> Result<bool> {
+        self.provider.delete_coordination_lock_if_holder(lock_id, holder_agent)
     }
 
     pub fn get_coordination_lock(&self, resource_type: &str, resource_id: &str) -> Result<Option<CoordinationLock>> {
@@ -1232,6 +1244,12 @@ mod tests {
     fn test_sqlite_memory_upsert_and_fts_active_filter() {
         let storage = Storage::open_in_memory().expect("open");
         let mem1 = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-upsert-1".to_string(),
             memory_type: "experience".to_string(),
             content: "Phase53 sqlite upsert alpha".to_string(),
@@ -1248,6 +1266,12 @@ mod tests {
 
         // 同一 ID 二次写入（空向量），应保留原向量并更新标签/权重/置顶
         let mem1_upd = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-upsert-1".to_string(),
             memory_type: "decision".to_string(),
             content: "Phase53 sqlite upsert uniquetok".to_string(),

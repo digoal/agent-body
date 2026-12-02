@@ -361,6 +361,12 @@ mod tests {
             .unwrap();
         storage
             .insert_memory(&MemoryRecord {
+                provenance: "unknown".to_string(),
+                confidence: 0.0,
+                trust_level: "low".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
                 id: "mem-del-1".to_string(),
                 memory_type: "note".to_string(),
                 content: format!("产出文件 `{}` 摘要:\nprint('hi')", path_str),

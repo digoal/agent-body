@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS kernel_event_log (
     payload_json    TEXT NOT NULL DEFAULT '{}',
     evidence_sha256 TEXT NOT NULL,
     action_id       TEXT,
-    action_json     TEXT
+    action_json     TEXT,
+    schema_version  INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_kernel_event_log_stream_time
     ON kernel_event_log(stream, occurred_at);
@@ -95,10 +96,12 @@ pub(crate) fn ensure_event_log_action_columns(conn: &Connection) -> anyhow::Resu
     let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
     let mut has_action_id = false;
     let mut has_action_json = false;
+    let mut has_schema_version = false;
     for column in columns {
         match column?.as_str() {
             "action_id" => has_action_id = true,
             "action_json" => has_action_json = true,
+            "schema_version" => has_schema_version = true,
             _ => {}
         }
     }
@@ -107,6 +110,12 @@ pub(crate) fn ensure_event_log_action_columns(conn: &Connection) -> anyhow::Resu
     }
     if !has_action_json {
         conn.execute("ALTER TABLE kernel_event_log ADD COLUMN action_json TEXT", [])?;
+    }
+    if !has_schema_version {
+        conn.execute(
+            "ALTER TABLE kernel_event_log ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
     }
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_kernel_event_log_action ON kernel_event_log(action_id)",

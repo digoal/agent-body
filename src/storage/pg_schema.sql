@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS kernel_event_log (
     payload_json    JSONB NOT NULL DEFAULT '{}'::jsonb,
     evidence_sha256 TEXT NOT NULL,
     action_id       TEXT,
-    action_json     JSONB
+    action_json     JSONB,
+    schema_version  INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_pg_kernel_event_log_stream_time
@@ -121,6 +122,12 @@ CREATE TABLE IF NOT EXISTS memories (
     updated_at      TIMESTAMPTZ DEFAULT NOW(),
     last_accessed_at TIMESTAMPTZ,
     access_count    INTEGER DEFAULT 0,
+    provenance      TEXT NOT NULL DEFAULT 'unknown',
+    confidence      REAL NOT NULL DEFAULT 0,
+    trust_level     TEXT NOT NULL DEFAULT 'low',
+    expires_at      TIMESTAMPTZ,
+    last_verified_at TIMESTAMPTZ,
+    contradiction_refs JSONB DEFAULT '[]'::jsonb,
     fts_doc         TSVECTOR GENERATED ALWAYS AS (
         to_tsvector('simple', coalesce(content, '') || ' ' || coalesce(summary, ''))
     ) STORED

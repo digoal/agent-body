@@ -407,6 +407,12 @@ impl SleepCompactionOrchestrator {
                     storage.update_memory_status(&src.id, "archived")?;
                 }
                 let rec = MemoryRecord {
+                    provenance: "sleep_compaction".to_string(),
+                    confidence: 0.85,
+                    trust_level: "high".to_string(),
+                    expires_at: None,
+                    last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                    contradiction_refs: Vec::new(),
                     id: format!("sleep-sum-{}", topic),
                     memory_type: "experience".to_string(),
                     content: clean_sum,

@@ -10,11 +10,12 @@ ifeq ($(UNAME_S),Darwin)
   # 防止宿主 shell 残留 SDK c++/v1 导致 Apple Clang 17+ 编译 libduckdb-sys 时 #include_next <stdint.h> 失效
   unexport CPLUS_INCLUDE_PATH
 else
-  INSTALL_PATH ?= /usr/local/bin/agent-body
+  INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
 endif
 MIRROR_DIR ?= $(HOME)/new/shared_git/agent-body
+DIST ?= .
 
-.PHONY: all build check test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui
+.PHONY: all build check test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling
 
 all: build
 
@@ -24,7 +25,7 @@ arch-check:
 
 # 语法与警告零容忍检查
 check:
-	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo check --workspace --all-targets
+	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo check --locked --workspace --all-targets
 
 # 生产代码零 Panic 门禁检查（禁止在 #[cfg(test)] 前出现 .unwrap( / .expect(）
 lint-panic:
@@ -36,25 +37,32 @@ lint-hygiene:
 
 # 严格零警告编译（仅对本 crate 启用 -D warnings，避免触发 libduckdb-sys 等三方依赖全量重编）
 lint-strict:
-	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --lib -- -D warnings && cargo rustc --bin agent-body -- -D warnings && cargo check --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --workspace --all-targets -- -D warnings; else echo "ℹ️  clippy 未安装，已通过 cargo rustc --lib/--bin -D warnings 严格编译门禁"; fi
+	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --workspace --all-targets -- -D warnings; else echo "ℹ️  clippy 未安装，已通过 cargo rustc --lib/--bin -D warnings 严格编译门禁"; fi
 
-# 六重确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警）
-quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict
+# 确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警 + 工具契约）
+quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict verify-tooling
 	@echo "✅ 全部质量门禁检查通过"
+
+verify-tooling:
+	python3 -m unittest discover -s tests/real_tasks -p 'test_*.py' -v
+
+# 校验发布资产包、SBOM、签名文件、冒烟结果与 SHA-256
+verify-release:
+	python3 scripts/verify_release.py --dist "$(DIST)"
 
 # 编译优化发布版二进制
 build:
-	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo build --release
+	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo build --locked --release
 
 # 运行全量单元与集成测试套件
 test:
-	export PATH="$$HOME/.cargo/bin:$$PATH" && RUST_TEST_THREADS=1 cargo test --workspace
+	export PATH="$$HOME/.cargo/bin:$$PATH" && RUST_TEST_THREADS=1 cargo test --locked --workspace
 
 # 运行宿主环境运行依赖预检
 preflight:
-	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo run -- preflight
+	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo run --locked -- preflight
 
-# 安装到全局 PATH
+# 安装到用户 PATH（默认 ~/.local/bin，无需 root）
 install: build
 	mkdir -p "$$(dirname "$(INSTALL_PATH)")"
 	install -m 755 $(TARGET) $(INSTALL_PATH)
@@ -112,56 +120,42 @@ else
 	  exit 0; \
 	fi; \
 	if [ "$$(id -u)" -eq 0 ]; then \
-	  UNIT_FILE="/etc/systemd/system/$(SYSTEMD_SERVICE)"; \
-	  if [ ! -f "$${UNIT_FILE}" ]; then \
-	    printf '%s\n' \
-	      '[Unit]' \
-	      'Description=Agent Body Daemon' \
-	      'After=network.target' \
-	      '' \
-	      '[Service]' \
-	      'Type=simple' \
-	      'ExecStart=$(INSTALL_PATH) daemon' \
-	      'Restart=always' \
-	      'RestartSec=5s' \
-	      'LimitNOFILE=65535' \
-	      '' \
-	      '[Install]' \
-	      'WantedBy=multi-user.target' > "$${UNIT_FILE}"; \
-	    systemctl daemon-reload; \
-	    systemctl enable "$(SYSTEMD_SERVICE)"; \
-	    echo "📝 已自动生成 systemd 服务: $${UNIT_FILE}"; \
-	  fi; \
-	  systemctl restart "$(SYSTEMD_SERVICE)"; \
-	  echo "✅ $(SYSTEMD_SERVICE) 守护服务已平滑重启"; \
-	elif systemctl list-unit-files "$(SYSTEMD_SERVICE)" 2>/dev/null | grep -q "$(SYSTEMD_SERVICE)"; then \
-	  sudo systemctl restart "$(SYSTEMD_SERVICE)"; \
-	  echo "✅ $(SYSTEMD_SERVICE) 守护服务已平滑重启"; \
-	else \
-	  USER_UNIT_DIR="$(HOME)/.config/systemd/user"; \
-	  UNIT_FILE="$${USER_UNIT_DIR}/$(SYSTEMD_SERVICE)"; \
-	  mkdir -p "$${USER_UNIT_DIR}"; \
-	  if [ ! -f "$${UNIT_FILE}" ]; then \
-	    printf '%s\n' \
-	      '[Unit]' \
-	      'Description=Agent Body Daemon (User)' \
-	      'After=network.target' \
-	      '' \
-	      '[Service]' \
-	      'Type=simple' \
-	      'ExecStart=$(INSTALL_PATH) daemon' \
-	      'Restart=always' \
-	      'RestartSec=5s' \
-	      '' \
-	      '[Install]' \
-	      'WantedBy=default.target' > "$${UNIT_FILE}"; \
-	    systemctl --user daemon-reload; \
-	    systemctl --user enable "$(SYSTEMD_SERVICE)"; \
-	    echo "📝 已自动生成用户级 systemd 服务: $${UNIT_FILE}"; \
-	  fi; \
-	  systemctl --user restart "$(SYSTEMD_SERVICE)"; \
-	  echo "✅ $(SYSTEMD_SERVICE) (user) 守护服务已平滑重启"; \
-	fi
+	  echo "❌ 禁止以 root 运行 Agent Body 守护服务；请以普通用户执行 make install && make restart"; \
+	  exit 1; \
+	fi; \
+	USER_UNIT_DIR="$(HOME)/.config/systemd/user"; \
+	UNIT_FILE="$${USER_UNIT_DIR}/$(SYSTEMD_SERVICE)"; \
+	mkdir -p "$${USER_UNIT_DIR}"; \
+	if [ -f "$${UNIT_FILE}" ] && ! grep -q "Managed by agent-body" "$${UNIT_FILE}"; then \
+	  echo "❌ 已存在非受管 unit: $${UNIT_FILE}；请人工合并后再执行"; \
+	  exit 1; \
+	fi; \
+	printf '%s\n' \
+	  '# Managed by agent-body' \
+	  '[Unit]' \
+	  'Description=Agent Body Daemon (User)' \
+	  'After=network.target' \
+	  '' \
+	  '[Service]' \
+	  'Type=simple' \
+	  'ExecStart=$(INSTALL_PATH) daemon' \
+	  'WorkingDirectory=%h' \
+	  'Restart=always' \
+	  'RestartSec=5s' \
+	  'LimitNOFILE=65535' \
+	  'NoNewPrivileges=true' \
+	  'PrivateTmp=true' \
+	  'ProtectSystem=full' \
+	  'ProtectKernelTunables=true' \
+	  'ProtectControlGroups=true' \
+	  '' \
+	  '[Install]' \
+	  'WantedBy=default.target' > "$${UNIT_FILE}"; \
+	systemctl --user daemon-reload; \
+	systemctl --user enable "$(SYSTEMD_SERVICE)"; \
+	echo "📝 已自动生成用户级 systemd 服务: $${UNIT_FILE}"; \
+	systemctl --user restart "$(SYSTEMD_SERVICE)"; \
+	echo "✅ $(SYSTEMD_SERVICE) (user) 守护服务已平滑重启"
 endif
 
 # 清理构建缓存产物

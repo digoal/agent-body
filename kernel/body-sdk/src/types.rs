@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::FixedOffset;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 /// 返回当前北京时区 (+08:00) RFC3339 时间戳
@@ -132,6 +132,43 @@ pub struct KernelSubGraph {
     pub truncated: bool,
 }
 
+pub const ACTION_ENVELOPE_SCHEMA_VERSION: u32 = 1;
+pub const KERNEL_EVENT_SCHEMA_VERSION: u32 = 1;
+
+fn default_schema_version() -> u32 {
+    KERNEL_EVENT_SCHEMA_VERSION
+}
+
+fn default_action_schema_version() -> u32 {
+    ACTION_ENVELOPE_SCHEMA_VERSION
+}
+
+fn deserialize_schema_version<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let version = u32::deserialize(deserializer)?;
+    if version != KERNEL_EVENT_SCHEMA_VERSION {
+        return Err(serde::de::Error::custom(format!(
+            "unsupported schema_version: {version}"
+        )));
+    }
+    Ok(version)
+}
+
+fn deserialize_action_schema_version<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let version = u32::deserialize(deserializer)?;
+    if version != ACTION_ENVELOPE_SCHEMA_VERSION {
+        return Err(serde::de::Error::custom(format!(
+            "unsupported action schema_version: {version}"
+        )));
+    }
+    Ok(version)
+}
+
 /// 单次动作的统一策略裁决
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -145,6 +182,8 @@ pub enum PolicyDecision {
 /// 单次动作信封：身份、能力、策略、幂等、fencing 与 trace 的唯一归一载体
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionEnvelope {
+    #[serde(default = "default_action_schema_version", deserialize_with = "deserialize_action_schema_version")]
+    pub schema_version: u32,
     pub action_id: String,
     pub capability: String,
     pub caller: CallerIdentity,
@@ -167,6 +206,7 @@ impl ActionEnvelope {
             .unwrap_or_default();
         let seq = NEXT_ACTION_ID.fetch_add(1, Ordering::Relaxed);
         Self {
+            schema_version: ACTION_ENVELOPE_SCHEMA_VERSION,
             action_id: format!("action-{nanos}-{seq}"),
             capability: capability.into(),
             caller: CallerIdentity::default(),
@@ -212,6 +252,9 @@ impl ActionEnvelope {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self.schema_version != ACTION_ENVELOPE_SCHEMA_VERSION {
+            return Err("unsupported action schema_version");
+        }
         if self.action_id.trim().is_empty() {
             return Err("action_id 不能为空");
         }
@@ -228,6 +271,8 @@ impl ActionEnvelope {
 /// Append-Only 通用事件与审计流记录
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KernelEventRecord {
+    #[serde(default = "default_schema_version", deserialize_with = "deserialize_schema_version")]
+    pub schema_version: u32,
     pub event_id: String,
     pub stream: String,
     pub event_type: String,
@@ -238,6 +283,18 @@ pub struct KernelEventRecord {
     pub evidence_sha256: String,
     #[serde(default)]
     pub action: Option<ActionEnvelope>,
+}
+
+impl KernelEventRecord {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.schema_version != KERNEL_EVENT_SCHEMA_VERSION {
+            return Err("unsupported kernel event schema_version");
+        }
+        if let Some(action) = &self.action {
+            action.validate()?;
+        }
+        Ok(())
+    }
 }
 
 /// 事件流时间窗与过滤条件
@@ -575,6 +632,40 @@ mod tests {
         let encoded = serde_json::to_string(&action).unwrap();
         let decoded: ActionEnvelope = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, action);
+    }
+
+    #[test]
+    fn schema_version_defaults_to_v1_and_rejects_unknown_versions() {
+        let action = ActionEnvelope::new("trace-1", "proc:read");
+        let mut old_action = serde_json::to_value(&action).unwrap();
+        old_action.as_object_mut().unwrap().remove("schema_version");
+        let decoded_action: ActionEnvelope = serde_json::from_value(old_action).unwrap();
+        assert_eq!(decoded_action.schema_version, ACTION_ENVELOPE_SCHEMA_VERSION);
+
+        let mut future_action = serde_json::to_value(&action).unwrap();
+        future_action["schema_version"] = serde_json::json!(2);
+        assert!(serde_json::from_value::<ActionEnvelope>(future_action).is_err());
+
+        let event = KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: "event-1".to_string(),
+            stream: "audit".to_string(),
+            event_type: "audit.test".to_string(),
+            source_ext: "test".to_string(),
+            entity_id: None,
+            occurred_at: "2026-12-01T00:00:00Z".to_string(),
+            payload: serde_json::json!({}),
+            evidence_sha256: String::new(),
+            action: None,
+        };
+        let mut old_event = serde_json::to_value(&event).unwrap();
+        old_event.as_object_mut().unwrap().remove("schema_version");
+        let decoded_event: KernelEventRecord = serde_json::from_value(old_event).unwrap();
+        assert_eq!(decoded_event.schema_version, KERNEL_EVENT_SCHEMA_VERSION);
+
+        let mut future_event = serde_json::to_value(&event).unwrap();
+        future_event["schema_version"] = serde_json::json!(2);
+        assert!(serde_json::from_value::<KernelEventRecord>(future_event).is_err());
     }
 
     #[test]

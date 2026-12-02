@@ -102,6 +102,7 @@ pub(crate) fn event_append(
     stream: &str,
     event: &KernelEventRecord,
 ) -> anyhow::Result<()> {
+    event.validate().map_err(anyhow::Error::msg)?;
     let payload_json = serde_json::to_string(&event.payload)?;
     let action_json = event
         .action
@@ -114,11 +115,12 @@ pub(crate) fn event_append(
     } else {
         event.stream.as_str()
     };
-    conn.execute(
+    let inserted = conn.execute(
         "INSERT INTO kernel_event_log (
             event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
-            action_id, action_json
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            action_id, action_json, schema_version
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(event_id) DO NOTHING",
         params![
             event.event_id,
             target_stream,
@@ -129,10 +131,83 @@ pub(crate) fn event_append(
             payload_json,
             event.evidence_sha256,
             action_id,
-            action_json
+            action_json,
+            event.schema_version
         ],
     )?;
+    if inserted == 0 {
+        let existing = event_get(conn, &event.event_id)?
+            .ok_or_else(|| anyhow::anyhow!("event insert conflicted without existing row"))?;
+        let mut expected = event.clone();
+        if expected.stream.is_empty() {
+            expected.stream = target_stream.to_string();
+        }
+        if existing != expected {
+            bail!("conflicting audit event_id: {}", event.event_id);
+        }
+    }
     Ok(())
+}
+
+fn map_event_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KernelEventRecord> {
+    let payload_raw: String = r.get(6)?;
+    let payload = serde_json::from_str(&payload_raw).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            6,
+            rusqlite::types::Type::Text,
+            Box::new(e),
+        )
+    })?;
+    let action_raw: Option<String> = r.get(9)?;
+    let action = action_raw
+        .map(|raw| {
+            serde_json::from_str(&raw).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })
+        })
+        .transpose()?;
+    let schema_version: u32 = r.get(10)?;
+    if schema_version != agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION {
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            10,
+            rusqlite::types::Type::Integer,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("unsupported schema_version: {}", schema_version),
+            )),
+        ));
+    }
+    Ok(KernelEventRecord {
+        schema_version,
+        event_id: r.get(0)?,
+        stream: r.get(1)?,
+        event_type: r.get(2)?,
+        source_ext: r.get(3)?,
+        entity_id: r.get(4)?,
+        occurred_at: r.get(5)?,
+        payload,
+        evidence_sha256: r.get(7)?,
+        action,
+    })
+}
+
+pub(crate) fn event_get(
+    conn: &Connection,
+    event_id: &str,
+) -> anyhow::Result<Option<KernelEventRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
+                action_id, action_json, schema_version
+         FROM kernel_event_log WHERE event_id = ?1",
+    )?;
+    let event = stmt
+        .query_row(params![event_id], map_event_row)
+        .optional()?;
+    Ok(event)
 }
 
 pub(crate) fn event_query(
@@ -142,7 +217,7 @@ pub(crate) fn event_query(
 ) -> anyhow::Result<Vec<KernelEventRecord>> {
     let mut sql = String::from(
         "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
-                action_id, action_json
+                action_id, action_json, schema_version
          FROM kernel_event_log WHERE 1=1",
     );
     let mut params_vec: Vec<SqlValue> = Vec::new();
@@ -173,22 +248,7 @@ pub(crate) fn event_query(
     sql.push_str(" ORDER BY epoch_seq ASC");
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), |r| {
-        let payload_raw: String = r.get(6)?;
-        let action_raw: Option<String> = r.get(9)?;
-        let action = action_raw.and_then(|raw| serde_json::from_str(&raw).ok());
-        Ok(KernelEventRecord {
-            event_id: r.get(0)?,
-            stream: r.get(1)?,
-            event_type: r.get(2)?,
-            source_ext: r.get(3)?,
-            entity_id: r.get(4)?,
-            occurred_at: r.get(5)?,
-            payload: serde_json::from_str(&payload_raw).unwrap_or(serde_json::Value::Null),
-            evidence_sha256: r.get(7)?,
-            action,
-        })
-    })?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params_vec.iter()), map_event_row)?;
     let mut out = Vec::new();
     for row in rows {
         let ev = row?;
@@ -372,6 +432,40 @@ pub(crate) fn kv_get(
         .optional()?;
     raw.map(|s| serde_json::from_str(&s).map_err(anyhow::Error::from))
         .transpose()
+}
+
+pub(crate) fn kv_scan(
+    conn: &Connection,
+    namespace: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<(String, serde_json::Value)>> {
+    let sql_limit = if limit == 0 { -1 } else { limit as i64 };
+    let mut stmt = conn.prepare(
+        "SELECT k, val_json FROM kernel_checkpoints
+         WHERE namespace = ?1
+         ORDER BY updated_at ASC, k ASC
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![namespace, sql_limit], |row| {
+        let key: String = row.get(0)?;
+        let raw: String = row.get(1)?;
+        let value = serde_json::from_str(&raw)
+            .map_err(|err| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(err)))?;
+        Ok((key, value))
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(anyhow::Error::from)
+}
+
+pub(crate) fn kv_delete(
+    conn: &Connection,
+    namespace: &str,
+    key: &str,
+) -> anyhow::Result<bool> {
+    let deleted = conn.execute(
+        "DELETE FROM kernel_checkpoints WHERE namespace = ?1 AND k = ?2",
+        params![namespace, key],
+    )?;
+    Ok(deleted > 0)
 }
 
 pub(crate) fn exec_scoped_migration(

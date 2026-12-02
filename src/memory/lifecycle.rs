@@ -165,6 +165,25 @@ impl<'a> MemoryLifecycleManager<'a> {
         Ok(())
     }
 
+    pub fn archive_expired(&self) -> Result<usize> {
+        let archived = self.storage.archive_expired_memories()?;
+        if archived > 0 {
+            crate::audit::AuditLogger::record_best_effort(
+                self.storage,
+                crate::audit::AuditEventInput::out_of_agent(
+                    "daemon_scheduler",
+                    "memory_lifecycle",
+                    "memory_retention",
+                    "archive_expired",
+                )
+                .with_target("table", "memories")
+                .with_outcome("success")
+                .with_delta(serde_json::json!({ "archived_count": archived })),
+            );
+        }
+        Ok(archived)
+    }
+
     /// 对本地 SQLite 记忆条目计算 STC 突触显著性评分 (`SalienceScore`)
     pub fn score_memory_record(rec: &MemoryRecord, peers: &[&str]) -> SalienceScore {
         let novelty = if peers.is_empty() {
@@ -215,6 +234,12 @@ pub mod tests {
         let storage = Storage::open(&db_path)?;
 
         let mem1 = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-01".to_string(),
             memory_type: "decision".to_string(),
             content: "废弃旧编译方式，禁止使用 debug 构建".to_string(),
@@ -229,6 +254,12 @@ pub mod tests {
         };
 
         let mem2 = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-02".to_string(),
             memory_type: "decision".to_string(),
             content: "推荐在本地调试时采用 debug 构建以获取完整栈追踪".to_string(),
@@ -266,8 +297,51 @@ pub mod tests {
     }
 
     #[test]
+    fn test_archive_expired_removes_only_expired_active_memories() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let make_memory = |id: &str, expires_at: Option<&str>, pinned: bool| MemoryRecord {
+            provenance: "test:retention".to_string(),
+            confidence: 0.8,
+            trust_level: "high".to_string(),
+            expires_at: expires_at.map(str::to_string),
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            id: id.to_string(),
+            memory_type: "note".to_string(),
+            content: format!("{id} retention memory"),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["retention".to_string()],
+            weight: 0.8,
+            pinned,
+            status: "active".to_string(),
+            embedding: vec![],
+        };
+        storage.insert_memory(&make_memory("expired", Some("2000-01-01T00:00:00Z"), false))?;
+        storage.insert_memory(&make_memory("expired-pinned", Some("2000-01-01T00:00:00Z"), true))?;
+        storage.insert_memory(&make_memory("future", Some("2999-01-01T00:00:00Z"), false))?;
+
+        let manager = MemoryLifecycleManager::new(&storage);
+        assert_eq!(manager.archive_expired()?, 2);
+        assert_eq!(manager.archive_expired()?, 0);
+
+        let memories = storage.list_all_memories(10)?;
+        assert_eq!(memories.iter().find(|m| m.id == "expired").unwrap().status, "archived");
+        assert_eq!(memories.iter().find(|m| m.id == "expired-pinned").unwrap().status, "archived");
+        assert_eq!(memories.iter().find(|m| m.id == "future").unwrap().status, "active");
+        Ok(())
+    }
+
+    #[test]
     fn test_salience_scorer_separates_decisions_from_auto_sync_noise() {
         let decision = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "mem-dec-1".to_string(),
             memory_type: "decision".to_string(),
             content: "PostgreSQL pool_size 必须设为 8 且禁用跨推理 2PL 长锁".to_string(),
@@ -281,6 +355,12 @@ pub mod tests {
             embedding: vec![],
         };
         let noise = MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: "auto_sync:123".to_string(),
             memory_type: "note".to_string(),
             content: "auto_sync: 产出文件 `/tmp/a.log` 摘要: routine check ok".to_string(),

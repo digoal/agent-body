@@ -464,6 +464,12 @@ pub(super) fn run_w12_freshness_and_staleness_healing(_storage: Arc<dyn StorageP
         .enumerate()
     {
         sandbox.insert_memory(&crate::storage::models::MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
             id: format!("w12-mem-{}", idx + 1),
             memory_type: "note".into(),
             content: format!("产出文件 `{}` 摘要:\nv{} snapshot", app_str, idx + 1),

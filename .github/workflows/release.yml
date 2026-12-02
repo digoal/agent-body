@@ -6,82 +6,116 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-release:
-    name: Build Release (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            asset_name: agent-body-linux-x86_64.tar.gz
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            asset_name: agent-body-linux-arm64.tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            asset_name: agent-body-macos-arm64.tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset_name: agent-body-macos-x86_64.tar.gz
+  verify-ci:
+    name: Verify CI for tagged commit
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run-id: ${{ steps.ci.outputs.run-id }}
+    steps:
+      - name: Require successful main-branch CI for the same SHA
+        id: ci
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${COMMIT_SHA}&event=push&branch=main&per_page=100" \
+            --jq '[.workflow_runs[] | select(.status == "completed")] | sort_by(.created_at) | reverse | .[0].id')
+          conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion')
+          if [ "$conclusion" != "success" ]; then
+            echo "CI for ${COMMIT_SHA} is not successful: ${conclusion:-missing}"
+            exit 1
+          fi
+          artifact_count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" \
+            --jq '[.artifacts[] | select(.name | startswith("release-artifact-"))] | length')
+          if [ "$artifact_count" -lt 4 ]; then
+            echo "CI release artifacts are missing or expired; re-run ci.yml for ${COMMIT_SHA} and retry the tag release"
+            exit 1
+          fi
+          echo "run-id=${run_id}" >> "$GITHUB_OUTPUT"
 
+  release:
+    name: Promote verified release artifacts
+    needs: verify-ci
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download CI-tested release artifacts
+        uses: actions/download-artifact@v4
         with:
-          targets: ${{ matrix.target }}
+          run-id: ${{ needs.verify-ci.outputs.run-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: release-artifact-*
+          path: dist
+          merge-multiple: true
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Verify unsigned CI artifact bundle
+        run: python3 scripts/verify_release.py --dist dist --unsigned
 
-      - name: Verify architecture & hygiene gate
-        run: python3 scripts/evolution_manifest.py --check && python3 scripts/arch_boundary_check.py --check && python3 scripts/code_hygiene.py --check
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
 
-      - name: Build flagship and slim release binaries
-        run: |
-          cargo build --release --target ${{ matrix.target }} --bin agent-body
-          cargo build --release --target ${{ matrix.target }} -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-
-      - name: Package tarballs and SHA-256
+      - name: Sign promoted release assets
         shell: bash
         run: |
-          mkdir -p dist
-          for bin in agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal; do
-            cp "target/${{ matrix.target }}/release/${bin}" "dist/${bin}"
-            chmod +x "dist/${bin}"
+          for asset in dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.tar.gz.sbom.json; do
+            cosign sign-blob --yes \
+              --output-signature "${asset}.sig" \
+              --output-certificate "${asset}.pem" \
+              "$asset"
           done
-          tar -C dist -czf "${{ matrix.asset_name }}" agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal
-          if command -v shasum >/dev/null 2>&1; then
-            shasum -a 256 "${{ matrix.asset_name }}" > "${{ matrix.asset_name }}.sha256"
-            shasum -a 256 -c "${{ matrix.asset_name }}.sha256"
-          else
-            sha256sum "${{ matrix.asset_name }}" > "${{ matrix.asset_name }}.sha256"
-            sha256sum -c "${{ matrix.asset_name }}.sha256"
-          fi
 
-      - name: Smoke-test packaged release binaries
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sbom.json
+
+      - name: Verify keyless signatures
+        env:
+          COSIGN_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+          COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
         shell: bash
         run: |
-          mkdir -p smoke_unpack
-          tar -xzf "${{ matrix.asset_name }}" -C smoke_unpack
-          file smoke_unpack/agent-body
-          if [ "${{ matrix.target }}" != "x86_64-apple-darwin" ]; then
-            ./smoke_unpack/agent-body --version
-            ./smoke_unpack/agent-body-kernel-minimal self-check
-            ./smoke_unpack/agent-body-probe self-check
-            ./smoke_unpack/agent-body-dba self-check
-          fi
+          for asset in dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.tar.gz.sbom.json; do
+            cosign verify-blob \
+              --certificate "${asset}.pem" \
+              --signature "${asset}.sig" \
+              --certificate-identity "$COSIGN_IDENTITY" \
+              --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+              "$asset"
+          done
 
-      - name: Upload GitHub Release assets
+      - name: Verify uploaded provenance attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          for subject in dist/*.tar.gz dist/*.tar.gz.sbom.json; do
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" --format json > /dev/null
+          done
+
+      - name: Verify complete release trust bundle
+        run: make verify-release DIST=dist
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ${{ matrix.asset_name }}
-            ${{ matrix.asset_name }}.sha256
+          files: dist/*
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          make_latest: ${{ !contains(github.ref_name, '-rc') }}

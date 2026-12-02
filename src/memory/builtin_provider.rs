@@ -20,6 +20,19 @@ impl BuiltinMemoryProvider {
         extra.insert("weight".to_string(), rec.weight.to_string());
         extra.insert("pinned".to_string(), rec.pinned.to_string());
         extra.insert("status".to_string(), rec.status.clone());
+        extra.insert("provenance".to_string(), rec.provenance);
+        extra.insert("confidence".to_string(), rec.confidence.to_string());
+        extra.insert("trust_level".to_string(), rec.trust_level.clone());
+        if let Some(expires_at) = rec.expires_at {
+            extra.insert("expires_at".to_string(), expires_at);
+        }
+        if let Some(last_verified_at) = rec.last_verified_at {
+            extra.insert("last_verified_at".to_string(), last_verified_at);
+        }
+        extra.insert(
+            "contradiction_refs".to_string(),
+            serde_json::to_string(&rec.contradiction_refs).unwrap_or_else(|_| "[]".to_string()),
+        );
 
         MemoryItem {
             id: rec.id,
@@ -48,6 +61,12 @@ impl BuiltinMemoryProvider {
             .unwrap_or_else(|| "active".to_string());
 
         MemoryRecord {
+            provenance: item.extra.get("provenance").cloned().unwrap_or_else(|| "memory_item".to_string()),
+            confidence: item.extra.get("confidence").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5),
+            trust_level: item.extra.get("trust_level").cloned().unwrap_or_else(|| "medium".to_string()),
+            expires_at: item.extra.get("expires_at").cloned(),
+            last_verified_at: item.extra.get("last_verified_at").cloned(),
+            contradiction_refs: item.extra.get("contradiction_refs").and_then(|v| serde_json::from_str(v).ok()).unwrap_or_default(),
             id: if item.id.is_empty() {
                 format!("mem-{}", uuid::Uuid::new_v4())
             } else {
@@ -87,8 +106,7 @@ impl MemoryProvider for BuiltinMemoryProvider {
         let mut items = Vec::new();
 
         for rec in records {
-            // 过滤状态
-            if rec.status == "archived" || rec.status == "deleted" {
+            if !rec.is_recallable() {
                 continue;
             }
 
@@ -186,6 +204,7 @@ mod tests {
     fn test_builtin_memory_provider() -> Result<()> {
         let storage = Storage::open_in_memory()?;
         let provider = BuiltinMemoryProvider::new(storage);
+        let now_iso = chrono::Utc::now().to_rfc3339();
 
         assert_eq!(provider.provider_name(), "builtin");
 
@@ -200,7 +219,13 @@ mod tests {
             source_session: Some("sess-20261117".to_string()),
             created_at: "2026-11-17 18:00:00".to_string(),
             score: None,
-            extra: HashMap::new(),
+            extra: HashMap::from([
+                ("provenance".to_string(), "test:decision".to_string()),
+                ("confidence".to_string(), "0.92".to_string()),
+                ("trust_level".to_string(), "high".to_string()),
+                ("last_verified_at".to_string(), now_iso.clone()),
+                ("contradiction_refs".to_string(), "[]".to_string()),
+            ]),
         };
 
         let id = provider.store(&item)?;
@@ -211,6 +236,24 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, "mem-test-1");
         assert_eq!(results[0].memory_type, "decision");
+        assert_eq!(results[0].extra.get("provenance").map(String::as_str), Some("test:decision"));
+        assert_eq!(results[0].extra.get("confidence").map(String::as_str), Some("0.92"));
+        assert_eq!(results[0].extra.get("trust_level").map(String::as_str), Some("high"));
+        assert_eq!(results[0].extra.get("last_verified_at").map(String::as_str), Some(now_iso.as_str()));
+
+        let mut quarantined = item.clone();
+        quarantined.id = "mem-test-low".to_string();
+        quarantined.content = "low trust shared_buffers memory".to_string();
+        quarantined.extra.insert("trust_level".to_string(), "low".to_string());
+        provider.store(&quarantined)?;
+        let mut contradicted = item.clone();
+        contradicted.id = "mem-test-contradicted".to_string();
+        contradicted.content = "contradicted shared_buffers memory".to_string();
+        contradicted.extra.insert("contradiction_refs".to_string(), "[\"contra-1\"]".to_string());
+        provider.store(&contradicted)?;
+        let recalled = provider.search("shared_buffers", 10, None)?;
+        assert_eq!(recalled.len(), 1);
+        assert_eq!(recalled[0].id, "mem-test-1");
 
         // 3. 过滤检索
         let filter = MemoryFilter {

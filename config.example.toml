@@ -195,8 +195,8 @@ host = "127.0.0.1"
 # 默认: 8765
 port = 8765
 
-# 管理员受控运维操作鉴权 Token (可选)
-# 若留空，则 Web 看板为只读监控模式；配置后，POST /api/v1/locks/release 等写端点需携带该 Bearer Token
+# 管理员受控运维操作鉴权 Token（写端点必需）
+# 若留空，Web 看板仅允许只读访问，所有写端点返回 403；配置后写请求需携带 Authorization: Bearer <token>
 # 可观测说明 (Phase 74): Web 端内置暴露 GET /metrics (OpenMetrics 0.0.4) 与全响应 X-Trace-Id / traceparent；
 # 设置环境变量 AGENT_BODY_LOG_FORMAT=json 可切换守护进程与 Web 关键事件为单行 JSONL 日志
 # auth_token = "agent-body-admin-secret"
@@ -346,6 +346,16 @@ multimodal_tools_enabled = true
 multimodal_tool_timeout_ms = 500
 
 # ==============================================================================
+# [policy] 跨入口能力范围与自治等级上限 (M1)
+# ==============================================================================
+# 默认空 allowlist：文件外发、force 解锁、运行时配置修改、GC/修复 apply、记忆可信度修改等
+# 高风险动作保持 fail-closed。只有显式登记的动作才进入 CapabilityScope 裁决；L2 真实执行还需 confirm=true。
+[policy]
+allowed_actions = []
+# 可选: "L0_OBSERVE" | "L1_AUTONOMIC" | "L2_SUPERVISED" | "L3_FORBIDDEN"
+max_autonomy = "L2_SUPERVISED"
+
+# ==============================================================================
 # 12. 三态运行模式、真实世界 A/B 对照与 MCP 工具档位配置 (Phase 58 - ISSUE #43)
 # ==============================================================================
 [runtime]
@@ -356,12 +366,12 @@ multimodal_tool_timeout_ms = 500
 #                  异步落盘延时/Token/命中差异/陈旧率至 audit_events 供 DuckDB 分析）
 mode = "body_only"
 
-# MCP tools/list 工具暴露档位 (亦可通过环境变量 AGENT_BODY_MCP_PROFILE 覆盖):
-#   - "full": 暴露全部 43 个原生 MCP 工具（默认，向后兼容）
-#   - "core": 仅暴露 10 个高频核心工具（Schema 体积压降 ~78%，大幅减少每轮上下文工具税）
+# MCP 工具暴露与调用档位 (亦可通过环境变量 AGENT_BODY_MCP_PROFILE 覆盖):
+#   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~78%）
 #   - "dev":  研发常用 18 个工具
 #   - "ops":  运维/治理常用 20 个工具
-mcp_profile = "full"
+#   - "full": 显式暴露并允许调用全部 43 个原生 MCP 工具
+mcp_profile = "core"
 
 # shadow_ab 模式下返回给 Agent 的主结果侧 ("live" | "body")
 # 默认 "live"：以实时搜索为主响应保证零陈旧风险，同时在后台收集 body 对比数据

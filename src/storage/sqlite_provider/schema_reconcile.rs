@@ -200,6 +200,12 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                 ("embedding", "TEXT DEFAULT '[]'"),
                 ("last_accessed_at", "TEXT"),
                 ("access_count", "INTEGER DEFAULT 0"),
+                ("provenance", "TEXT NOT NULL DEFAULT 'unknown'"),
+                ("confidence", "REAL NOT NULL DEFAULT 0"),
+                ("trust_level", "TEXT NOT NULL DEFAULT 'low'"),
+                ("expires_at", "TEXT"),
+                ("last_verified_at", "TEXT"),
+                ("contradiction_refs", "TEXT DEFAULT '[]'"),
             ],
         ),
         (
@@ -263,7 +269,11 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         ),
         (
             "kernel_event_log",
-            &[("action_id", "TEXT"), ("action_json", "TEXT")],
+            &[
+                ("action_id", "TEXT"),
+                ("action_json", "TEXT"),
+                ("schema_version", "INTEGER NOT NULL DEFAULT 1"),
+            ],
         ),
     ];
 

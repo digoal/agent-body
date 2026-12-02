@@ -142,6 +142,7 @@ impl StatusCode {
     pub const CREATED: StatusCode = StatusCode(201, "Created");
     pub const NO_CONTENT: StatusCode = StatusCode(204, "No Content");
     pub const BAD_REQUEST: StatusCode = StatusCode(400, "Bad Request");
+    pub const UNSUPPORTED_MEDIA_TYPE: StatusCode = StatusCode(415, "Unsupported Media Type");
     pub const UNAUTHORIZED: StatusCode = StatusCode(401, "Unauthorized");
     pub const FORBIDDEN: StatusCode = StatusCode(403, "Forbidden");
     pub const NOT_FOUND: StatusCode = StatusCode(404, "Not Found");

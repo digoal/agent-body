@@ -535,7 +535,7 @@ fn test_three_backend_schema_parity_contract() {
     let pg_tables = parse_create_tables_columns(include_str!("../src/storage/pg_schema.sql"));
     let duck_tables = parse_create_tables_columns(include_str!("../src/storage/duckdb_schema.sql"));
 
-    // 21 张核心跨后端共享域表必须在 SQLite / PostgreSQL / DuckDB 三端保持表名与列名 100% 一致
+    // 22 张核心跨后端共享域表必须在 SQLite / PostgreSQL / DuckDB 三端保持表名与列名 100% 一致
     let shared_domain_tables = [
         "placement_rules",
         "scan_policies",
@@ -558,6 +558,7 @@ fn test_three_backend_schema_parity_contract() {
         "mesh_transfers",
         "audit_events",
         "body_checkpoints",
+        "kernel_event_log",
     ];
 
     for table in shared_domain_tables {

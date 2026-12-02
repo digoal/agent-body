@@ -3,16 +3,49 @@ use anyhow::{Result};
 use duckdb::params;
 use crate::storage::models::*;
 
+fn map_memory_row(row: &duckdb::Row<'_>) -> duckdb::Result<MemoryRecord> {
+    let tags_str: String = row.get(6)?;
+    let emb_str: String = row.get(10)?;
+    let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let weight_f: f64 = row.get(7)?;
+    let refs_str: String = row.get(16)?;
+    let contradiction_refs: Vec<String> = serde_json::from_str(&refs_str).unwrap_or_default();
+    Ok(MemoryRecord {
+        id: row.get(0)?,
+        memory_type: row.get(1)?,
+        content: row.get(2)?,
+        summary: row.get(3)?,
+        source_agent: row.get(4)?,
+        source_session: row.get(5)?,
+        tags,
+        weight: weight_f as f32,
+        pinned: row.get(8)?,
+        status: row.get(9)?,
+        embedding,
+        provenance: row.get(11)?,
+        confidence: row.get(12)?,
+        trust_level: row.get(13)?,
+        expires_at: row.get(14)?,
+        last_verified_at: row.get(15)?,
+        contradiction_refs,
+    })
+}
+
 impl DuckDbStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
+        mem.validate_trust()?;
         let conn = self.lock_conn()?;
         let tags_str = serde_json::to_string(&mem.tags)?;
         let embedding_str = serde_json::to_string(&mem.embedding)?;
+        let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
+        let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
+        let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -24,6 +57,12 @@ impl DuckDbStorageProvider {
                 pinned = excluded.pinned,
                 status = excluded.status,
                 embedding = CASE WHEN excluded.embedding != '[]' THEN excluded.embedding ELSE memories.embedding END,
+                provenance = excluded.provenance,
+                confidence = excluded.confidence,
+                trust_level = excluded.trust_level,
+                expires_at = excluded.expires_at,
+                last_verified_at = excluded.last_verified_at,
+                contradiction_refs = excluded.contradiction_refs,
                 updated_at = excluded.updated_at",
             params![
                 mem.id,
@@ -37,6 +76,12 @@ impl DuckDbStorageProvider {
                 mem.pinned,
                 mem.status,
                 embedding_str,
+                mem.provenance,
+                mem.confidence as f64,
+                mem.trust_level,
+                expires_at.as_deref(),
+                last_verified_at.as_deref(),
+                refs_str,
                 now,
             ],
         )?;
@@ -48,34 +93,16 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let query_pattern = format!("%{}%", query);
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
-             WHERE (content ILIKE ?1 OR summary ILIKE ?1 OR tags ILIKE ?1) AND status = 'active'
+             WHERE (content ILIKE ?1 OR summary ILIKE ?1 OR tags ILIKE ?1) AND status = 'active' AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
+               AND trust_level IN ('medium', 'high')
+               AND contradiction_refs = '[]'
              ORDER BY updated_at DESC
              LIMIT ?2"
         )?;
 
-        let rows = stmt.query_map(params![query_pattern, limit as i64], |row| {
-            let tags_str: String = row.get(6)?;
-            let emb_str: String = row.get(10)?;
-            let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-            let weight_f: f64 = row.get(7)?;
-
-            Ok(MemoryRecord {
-                id: row.get(0)?,
-                memory_type: row.get(1)?,
-                content: row.get(2)?,
-                summary: row.get(3)?,
-                source_agent: row.get(4)?,
-                source_session: row.get(5)?,
-                tags,
-                weight: weight_f as f32,
-                pinned: row.get(8)?,
-                status: row.get(9)?,
-                embedding,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt.query_map(params![query_pattern, limit as i64], map_memory_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(rows)
     }
@@ -84,34 +111,15 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+               AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
              ORDER BY updated_at DESC
              LIMIT ?1"
         )?;
 
-        let rows = stmt.query_map(params![limit as i64], |row| {
-            let tags_str: String = row.get(6)?;
-            let emb_str: String = row.get(10)?;
-            let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-            let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-            let weight_f: f64 = row.get(7)?;
-
-            Ok(MemoryRecord {
-                id: row.get(0)?,
-                memory_type: row.get(1)?,
-                content: row.get(2)?,
-                summary: row.get(3)?,
-                source_agent: row.get(4)?,
-                source_session: row.get(5)?,
-                tags,
-                weight: weight_f as f32,
-                pinned: row.get(8)?,
-                status: row.get(9)?,
-                embedding,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let rows = stmt.query_map(params![limit as i64], map_memory_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(rows)
     }
@@ -120,34 +128,14 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
         )?;
 
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let emb_str: String = row.get(10)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-                let weight_f: f64 = row.get(7)?;
-
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: weight_f as f32,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            })?
+            .query_map(params![limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(rows)
@@ -160,6 +148,20 @@ impl DuckDbStorageProvider {
         let rows = conn.execute(
             "UPDATE memories SET status = ?1, updated_at = ?3 WHERE id = ?2",
             params![status, memory_id, now],
+        )?;
+        Ok(rows)
+    }
+
+    pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let rows = conn.execute(
+            "UPDATE memories
+             SET status = 'archived', updated_at = ?1
+             WHERE status = 'active'
+               AND expires_at IS NOT NULL
+               AND TRY_CAST(expires_at AS TIMESTAMPTZ) <= TRY_CAST(?1 AS TIMESTAMPTZ)",
+            params![now],
         )?;
         Ok(rows)
     }
@@ -224,34 +226,18 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
              FROM memories
              WHERE status = 'active'
+               AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
+               AND trust_level IN ('medium', 'high')
+               AND contradiction_refs = '[]'
                AND (content ILIKE ?1 ESCAPE '\\' OR COALESCE(summary, '') ILIKE ?1 ESCAPE '\\' OR tags ILIKE ?1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC
              LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![pat, limit as i64], |row| {
-                let tags_str: String = row.get(6)?;
-                let emb_str: String = row.get(10)?;
-                let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-                let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
-                let weight_f: f64 = row.get(7)?;
-                Ok(MemoryRecord {
-                    id: row.get(0)?,
-                    memory_type: row.get(1)?,
-                    content: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_agent: row.get(4)?,
-                    source_session: row.get(5)?,
-                    tags,
-                    weight: weight_f as f32,
-                    pinned: row.get(8)?,
-                    status: row.get(9)?,
-                    embedding,
-                })
-            })?
+            .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }

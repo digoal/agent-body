@@ -27,11 +27,18 @@ FROM debian:bookworm-slim AS probe
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     procps \
- && rm -rf /var/lib/apt/lists/*
+    passwd \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -g 10001 agent-body \
+ && useradd -m -u 10001 -g agent-body agent-body \
+ && mkdir -p /home/agent-body/.agent-body \
+ && chown -R agent-body:agent-body /home/agent-body
 
 COPY --from=builder-probe /usr/src/agent-body/target/release/agent-body-probe /usr/local/bin/agent-body-probe
 COPY --from=builder-probe /usr/src/agent-body/target/release/agent-body-dba /usr/local/bin/agent-body-dba
 
+USER agent-body
+WORKDIR /home/agent-body
 ENTRYPOINT ["agent-body-probe"]
 CMD ["self-check"]
 
@@ -72,11 +79,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     procps \
- && rm -rf /var/lib/apt/lists/*
+    passwd \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -g 10001 agent-body \
+ && useradd -m -u 10001 -g agent-body agent-body \
+ && mkdir -p /home/agent-body/.agent-body \
+ && chown -R agent-body:agent-body /home/agent-body
 
 COPY --from=builder /usr/src/agent-body/target/release/agent-body /usr/local/bin/agent-body
 
-VOLUME ["/root/.agent-body"]
+VOLUME ["/home/agent-body/.agent-body"]
+USER agent-body
+WORKDIR /home/agent-body
 
 EXPOSE 8765
 

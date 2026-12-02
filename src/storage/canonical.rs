@@ -52,6 +52,7 @@ pub fn audit_event_to_kernel_event(
     }
     let payload = CanonicalAuditPayload::new(rec.clone(), action.cloned(), origin);
     Ok(KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id: rec.event_id.clone(),
         stream: "audit".to_string(),
         event_type: format!("audit.{}", rec.domain.to_ascii_lowercase()),
@@ -77,6 +78,7 @@ pub fn decode_audit_event(event: &KernelEventRecord) -> Result<Option<CanonicalA
     if event.source_ext != CANONICAL_AUDIT_SOURCE {
         return Ok(None);
     }
+    event.validate().map_err(anyhow::Error::msg)?;
     let payload: CanonicalAuditPayload = serde_json::from_value(event.payload.clone())
         .context("解析旗舰规范审计事件载荷失败")?;
     if payload.schema_version != CANONICAL_AUDIT_SCHEMA_VERSION {
@@ -132,6 +134,7 @@ pub fn backfill_legacy_audit(provider: &dyn StorageProvider) -> Result<usize> {
         appended += 1;
     }
     let marker = KernelEventRecord {
+        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
         event_id: MARKER_EVENT_ID.to_string(),
         stream: "system".to_string(),
         event_type: "canonical.audit.backfill".to_string(),

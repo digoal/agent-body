@@ -224,6 +224,12 @@ fn test_sync_pipeline_incremental() {
     let dst_provider = DuckDbStorageProvider::open_in_memory().expect("open duckdb");
 
     let mem = MemoryRecord {
+        provenance: "test:sync".to_string(),
+        confidence: 0.9,
+        trust_level: "medium".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
         id: "mem-sync-1".to_string(),
         memory_type: "experience".to_string(),
         content: "DuckDB 列存分析同步验证成功".to_string(),
@@ -436,6 +442,12 @@ fn test_sync_pipeline_timestamps_all_tables_olap_and_export() {
     src.upsert_asset(&asset_old).expect("upsert old");
 
     let mem_archived_old = MemoryRecord {
+        provenance: "unknown".to_string(),
+        confidence: 0.0,
+        trust_level: "low".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
         id: "m-old-arch".to_string(),
         memory_type: "fact".to_string(),
         content: "40 天前已归档的历史记忆".to_string(),
@@ -666,6 +678,12 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     .expect("proc");
 
     src.insert_memory(&MemoryRecord {
+        provenance: "unknown".to_string(),
+        confidence: 0.0,
+        trust_level: "low".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
         id: "mig-mem-arch".to_string(),
         memory_type: "note".to_string(),
         content: "archived mig memory".to_string(),

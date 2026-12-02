@@ -1115,7 +1115,7 @@ async function runLinksAuditModal() {
   title.innerText = "🩺 断链审计 & 修复推演";
   body.innerHTML = '<div class="muted-text">正在扫描依赖图...</div>';
   try {
-    const [audit, repair] = await Promise.all([apiGet("/api/v1/links/audit"), apiGet("/api/v1/links/repair")]);
+    const [audit, repair] = await Promise.all([apiGet("/api/v1/links/audit"), apiPost("/api/v1/links/repair", {})]);
     mirrorBlackScreen("agent-body links audit && agent-body links repair", "body_links_audit", { fix_dangling: false });
     const score = audit.health_score ?? 100;
     const issues = audit.issues || [];

@@ -373,7 +373,7 @@ Go 生态可用 `yanyiwu/gojieba` 或 `go-ego/gse`（纯 Go，无 cgo 依赖）�
 
 ### 4.1 进程生命周期
 
-1. **安装**: `curl -sSL https://agent-body.dev/install | sh` 下载二进制到 `/usr/local/bin/agent-body`
+1. **安装**: `make install` 下载或编译二进制到 `~/.local/bin/agent-body`（无需 root）
 2. **初始化**: `agent-body init` → 创建 `~/.agent-body/` 目录、初始化 SQLite 数据库、生成默认配置
 3. **启动**: `agent-body start` → 以 daemon 模式运行，同时启动 MCP/REST/Scheduler
 4. **连接**: Agent 通过 `agent-body mcp` 子命令获得 stdio MCP 通道

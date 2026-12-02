@@ -170,7 +170,13 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
     }
 
     if q.trim().is_empty() {
-        let items = storage.list_all_active_memories(limit).unwrap_or_default();
+        let items = storage
+            .list_all_active_memories(limit.saturating_mul(2))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|memory| memory.is_recallable())
+            .take(limit)
+            .collect::<Vec<_>>();
         return WebResponse::success(serde_json::json!({
             "mode": "recent",
             "items": items,

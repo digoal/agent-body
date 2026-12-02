@@ -180,7 +180,7 @@ impl SyncPipeline {
                 app.flush()?;
             }
 
-            // 3. memories (16 cols: 第 11 列保留真实 embedding，第 12 列保留真实 created_at，第 16 列 sensitive)
+            // 3. memories (22 cols: 保留 embedding、时间戳、sensitive 与可信度契约)
             let mut memories_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(memories.len());
@@ -191,6 +191,7 @@ impl SyncPipeline {
                     }
                     let tags = serde_json::to_string(&m.tags).unwrap_or_else(|_| "[]".into());
                     let emb = serde_json::to_string(&m.embedding).unwrap_or_else(|_| "[]".into());
+                    let refs = serde_json::to_string(&m.contradiction_refs).unwrap_or_else(|_| "[]".into());
                     let created_ts = mem_ts.get(&m.id).map(String::as_str).unwrap_or(&now_str);
                     app.append_row(duckdb::params![
                         m.id,
@@ -208,7 +209,13 @@ impl SyncPipeline {
                         now_str,
                         now_str,
                         0i32,
-                        false
+                        false,
+                        m.provenance,
+                        m.confidence as f64,
+                        m.trust_level,
+                        m.expires_at,
+                        m.last_verified_at,
+                        refs
                     ])?;
                     memories_synced += 1;
                 }

@@ -118,11 +118,11 @@ rg "^CREATE TABLE" src/storage/schema.sql | wc -l
 |---|---|---|
 | `make evolution-check` → `W/M/DQ/COMP/PR` 计数 | README 写了 "Benchmark v4.1 (W:22, M:6, DQ:12, COMP:4, PR:16)"，实际工作负载数不符 | **计数纠错**→ 修 README + MANIFEST 注释；**有规划但未实现的负载**→ 追加 roadmap |
 
-#### **C08 — 六重确定性质量门禁与 CI/CD**
+#### **C08 — 7 项确定性质量门禁与 CI/CD**
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| `make quality-gate` 实际执行内容 vs README 描述 | README 说"六重"但实际 Makefile 只有 N 重；或某门禁 README 有描述但脚本不存在 | **文档超前代码**→ 追加 roadmap 实现缺失门禁；**代码门禁多于文档**→ 修 README 补充说明 |
+| `make quality-gate` 实际执行内容 vs README 描述 | README 说"7 项"但实际 Makefile 只有 N 项；或某门禁 README 有描述但脚本不存在 | **文档超前代码**→ 追加 roadmap 实现缺失门禁；**代码门禁多于文档**→ 修 README 补充说明 |
 
 ```bash
 grep -E "^quality-gate|evolution-check|citizen-audit|arch-check|lint-" Makefile | head -20
@@ -152,11 +152,11 @@ grep -oE 'docs/design_doc/[^)]+' README.md | sort -u | while read f; do [ -f "./
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| README 中引用的 roadmap 文件版本 vs 实际最新 roadmap | README Quick Start / 演进路线 章节引用了旧 roadmap 链接 | **纠错**→ 修 README 链接指向最新 `roadmap-phase*.md` |
+| README / EVOLUTION_GUIDE 引用 vs 唯一活跃路线图 | 仍按 `roadmap-phase*.md` 排序找最新，或指向旧 Phase 台账 | **纠错**→ 以 `docs/src_doc/roadmap-endgame-m0-m4.md` 为唯一活跃入口；Phase 文件仅作实现台账 |
 
 ```bash
-ls docs/src_doc/roadmap-phase*.md | sort -V | tail -1   # 找最新 roadmap
-grep "roadmap-phase" README.md | grep -v "#\|//"        # README 中引用情况
+test -f docs/src_doc/roadmap-endgame-m0-m4.md
+grep -n "roadmap-endgame-m0-m4.md" README.md EVOLUTION_GUIDE.md docs/README.md
 ```
 
 #### **C12 — 开发指南、安装手册与三视角指南**
@@ -305,21 +305,21 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `721 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `744 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `31 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
 | C06 | 存储表数 | `29 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
-| C08 | 质量门禁数 | `六重` | `grep quality-gate Makefile` | — | — |
+| C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |
 | C10 | 架构规格书链接 | `design_doc/05~22` | `ls docs/design_doc/` | — | — |
 | C11 | 活跃路线图引用 | README 中 roadmap 链接 | `ls roadmap-phase*.md` | — | — |
 | C12 | 安装手册/开发指南 | INSTALL.md / docs/arch/ | 文件存在性核查 | — | — |
 | C13 | 官方手册卷数 | `10 卷` | `ls docs/manual/*.md` | — | — |
 | C14 | 版本 badge | README badge 版本 | `Cargo.toml version` | — | — |
-| C15 | 内置 Skill 数 | `4 个 Skill` | `ls skills/*/SKILL.md` | — | — |
-| C16 | 演说 HTML / SVG | `9 份演说` / `architecture.svg` | `ls presentation/*.html` | — | — |
+| C15 | 内置 Skill 数 | `5 个 Skill` | `ls skills/*/SKILL.md` | — | — |
+| C16 | 演说 HTML / SVG | `16 份演说` / `architecture.svg` | `ls presentation/*.html` | — | — |
 
 ---
 

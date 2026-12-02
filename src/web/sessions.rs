@@ -654,7 +654,7 @@ mod tests {
         let row = rows.iter().find(|r| r.session_id == "sess-live").unwrap();
         // Phase 89 修正：5s 内有成功事件即视为活跃（此前被误判为 idle）
         assert_eq!(row.status, SessionStatus::Active);
-        assert_eq!(row.idle_secs, 0);
+        assert!(row.idle_secs < 5, "刚插入的成功事件应保持在活跃窗口内");
     }
 
     #[test]
