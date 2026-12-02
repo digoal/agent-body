@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**M0 进行中（W1–W6 代码与发布链已实现；四平台 CI、双 clean build、W7–W8 真实任务与 rc1 验收待完成）**
-> 立项日期：2026-12-01（Asia/Shanghai）
+> 状态：**M0 阻塞待解封（第 2 轮复盘重校准：`074ed44` 完成多项代码改造，但 GitHub RustSec 与 ARM quality-gate 红灯卡死制品链、0 release、0 真实任务跑分；已重开被虚标的 M1 主路径闭环项）**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-02（`main@1cdb416`）
 > 对应 ISSUE：#65
-> 承接：[首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -41,6 +41,8 @@ M0 核心冻结与可信 canary
 
 可并行：HTML 维护、真实任务招募、M1 威胁建模/ADR、M3 适配器原型。发布必须等 M0 全绿；M4 必须等 M1 锁/审计与 M3 协议冻结。
 
+> **阶段门控铁律（第 2 轮复盘强制加锁）**：上一阶段的全部硬退出门真实通过前，冻结下一阶段非紧急功能开发；严禁只建原型/opt-in feature 即在路线图勾选 `[x]`；严禁在单个提交内混写跨里程碑新特性；本地合入前必须运行与 CI 同口径的 `clippy` 与 `cargo-audit`。
+
 | 阶段 | 时间 | 核心交付 | 退出指标 |
 |---|---|---|---|
 | M0 | 0–8 周 | core10 默认、零假绿 CI、可复现构建、非 root 安装、签名发布链、20 任务基线、rc1 canary | full gate 绿；0 静默 skip；四平台 smoke；安装 <5 分钟；回滚 <5 分钟 |
@@ -70,12 +72,13 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] 协作锁修复 shared→exclusive 失败不得返回 `Granted`；release 改条件删除；祖先/后代冲突进入同一事务。
 - [x] 统一 PG helper，所有 live 测试识别 `AGENT_BODY_REQUIRE_PG`；CI 强制 PG，Relate 在配置 `RELATE_LIB` 时强制，缺依赖直接失败。
 - [x] benchmark 改用 release 模式；SLA 失败在 CLI/MCP/Web 均非零/错误退出；CI 保存性能制品。
+- [ ] **[R2 阻断 P0]** 修复 `Cargo.lock` RustSec 漏洞告警与 `ubuntu-24.04-arm` CI quality-gate 失败（对齐本地 `clippy` 与 `cargo-audit`），使 GitHub Actions 四平台 `release-artifacts` 真正变绿；明确 `Relate live integration` 在公有 CI 中的实验级可选策略。（本地进展：3 项 RustSec 漏洞、严格 `clippy` 0 告警与全量工作区测试已本地全绿，待提交推送后验证远端 GitHub Actions 4/4 平台通过）
 
 验收：P0 负测全绿；`AGENT_BODY_REQUIRE_PG=1 AGENT_BODY_REQUIRE_RELATE=1 RUST_TEST_THREADS=1 cargo test --workspace --locked` 无 skip；release benchmark 的 SLA 失败能让 CI 红。
 
 ### W5–W6：可复现构建与可信发布链
 
-- [x] 增加 `rust-version = 1.82`，CI/开发命令统一 `--locked`；`build.rs` 改用 `SOURCE_DATE_EPOCH`/提交时间。
+- [x] 增加 `rust-version = 1.89`（从 `1.82` 升级以消除 `rusqlite`/`libsqlite3-sys` 安全漏洞），CI/开发命令统一 `--locked`；`build.rs` 改用 `SOURCE_DATE_EPOCH`/提交时间。
 - [x] systemd 改用户级非 root，补 `NoNewPrivileges`、`ProtectSystem` 等最小权限加固；安装手册同步。
 - [x] release 增加同 SHA CI 成功校验与 `release` environment；只晋升已测试 artifact，不重新构建。
 - [x] release 工作流生成 SBOM、keyless 签名、SLSA provenance、SHA-256，并包含四平台解包冒烟（含 macOS Intel）。
@@ -87,28 +90,31 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 ### W7–W8：真实任务基线与 rc1 Go/No-Go
 
-- [x] 新增 `tests/real_tasks/` 与 `scripts/real_task_eval.py`，固定 20 个真实任务，支持至少 2 个模型 × 2 个客户端、重复 3 次的完整矩阵校验、全成本统计、成功率非劣与 Token 中位降 ≥30% 判定。
+- [x] 新增 `tests/real_tasks/` 与 `scripts/real_task_eval.py`，固定 20 个任务与 2 模型 × 2 客户端 × 3 次复跑矩阵门禁（第 2 轮审计发现 17/20 题为仓库自指题且缺配对臂）。
+- [x] **[R2 新增]** 重构 `tests/real_tasks/tasks.json`（自检题已降至 3/20，新增 17 题外部独立工程/DBA/研究任务），并在 `scripts/real_task_eval.py` 内置 `arm=control|treatment` 配对对比（`tests/real_tasks/test_tooling.py` 6/6 通过）。
 - [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。
-- [ ] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练；[发布说明草案](../releases/v1.2.0-rc1.md)已建立。
-- [ ] Go/No-Go：full gate、零 skip、四平台 smoke、20 任务成功率不降、回滚 <5 分钟全部满足才晋升；否则延期。
+- [ ] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练（同步补齐 `Cargo.toml` 版本对齐与 `release` Environment 保护）；[发布说明草案](../releases/v1.2.0-rc1.md)已建立。
+- [ ] Go/No-Go：full gate、CI 4/4 全绿、签名验签通过、20 外部任务真实配对基线、回滚 <5 分钟全部满足才晋升；否则延期并触发止损冻结。
 
 ## 五、M1–M4 工作包
 
-### M1：信任与身份契约
+### M1：信任与身份契约（第 2 轮重校准：底座代码已在 `074ed44` 起步，但旗舰默认主路径与安全边界尚未真正闭环，故重新打开未达标项）
 
-- [x] 中央 PDP 统一裁决 MCP/CLI/HTTP；新增 `[policy]` Capability Scope、自治上限与 L2 `confirm` 显式确认语义，三入口高风险动作共享配置。CLI/MCP/Web 进入 AgentId 身份作用域，HTTP 策略拒绝写入 `IN_AGENT` 审计；kernel Hook/FDW/BgWorker 由 `HookChain` 与 `ActionEnvelope.caller` 承载身份和访问裁决。
-- [x] L2/L3 FailClosed；审计 intent 先持久化，canonical completion/error 采用 write-ahead outbox：先写 `kernel_checkpoints` 再 append，append 失败时按 audit-pending 返回业务成功，避免客户端因 500 重执副作用。watchdog 每 60 秒按原 `event_id` 直接查询并重放，已存在且一致的事件只清理 outbox；失败/毒记录刷新时间避免饥饿。空证据哈希补算、append 3 次重试、pending intent 恢复查询、60 秒告警 worker 与 24 小时 dead-letter 均已落地。
+- [ ] **中央 PDP 全量覆盖与去自证确认**（已实现 `[policy]` 配置与 `classify_mcp_high_risk` 7 条规则、CLI/Web 审计身份域与 `HookChain` 原型；**未闭环**：废除 `policy.rs:150` 直接采信 `args.get("confirm")` 的自证确认，改为带外一次性审批凭证；将窄黑名单改为全量写操作/外部通信显式分级；补齐 `body_state` 写动作/`body_mesh_query`/`body_memory_add`/`body_session_close` 与全部 HTTP 写端点；将 `/api/v1/env/gc?apply=true` 改为 POST；`locks_api.rs` 统一走 `from_config`）。
+- [ ] **Mesh SSRF、文件根白名单与协作锁强不变量**（已实现事务锁与条件删除；**未闭环**：`MeshClient::request` 补齐 peer 白名单与内网/元数据 IP 拒绝，`send_transfer` 补根目录白名单与 `canonicalize()`；`LockResult::Granted` 增加单调 `fencing_token`，规范化 `..`/symlink，层级冲突区分 `shared` 与 `exclusive`）。
+- [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型；**未闭环**：旗舰 `mcp_tools/mod.rs:69` 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行且默认未启用，需将默认 L2/L3 主路径真正切入 kernel Outbox 并覆盖 SQLite/PostgreSQL）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
-- [x] 旗舰以 `kernel-runtime` feature 接入 `body-kernel` / `body-protocol`，完成审计读路径垂直切片（`body_state(action="audit_pending_intents")`），默认构建与旧 adapter 保持不变。
+- [ ] **冻结并收敛 `StorageProvider` SPI + 默认可信内核切流**（`kernel-runtime` 审计读切片已落地；但 SPI 方法数反增至 82，需冻结只减不增并规划下一批写路径切片迁移）。
 
-### M2：记忆可信与上下文代谢
+### M2：记忆可信与上下文代谢（M0/M1 硬退出门通过前冻结功能扩张）
 
-- [x] MemoryRecord v2 additive 增加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`；老记录默认 unknown/low trust。三端 Schema/迁移/mapper、生产写入来源与契约测试已落地。
-- [x] 写入与召回屏障：拒绝空来源、非法置信度/信任等级/时间戳；SQLite/PG/DuckDB 召回仅返回 `active`、`medium/high`、无矛盾引用且未过期的记录；Builtin/Hybrid/Web 路径保持一致，隔离记录仍可由维护与迁移路径审计。
-- [x] 隔离区管理与过期遗忘：`body_state(action="memory_quarantine")` 支持低信任/矛盾记录列表与关键词复核；`memory_trust_update` 支持经 `[policy]` 授权且 `confirm=true` 的可信度提升与矛盾解除，并写入审计；`body_memory_add(expires_at)` 支持 RFC3339 硬过期时间，SQLite/PG/DuckDB 到期停止召回，后台巡检通过存储端口原子归档过期记录并写入审计。
+- [x] MemoryRecord v2 additive 增加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`；老记录默认 unknown/low trust；三端 Schema/迁移与契约测试已落地。
+- [ ] **写入可信分级与自动化矛盾隔离闭环**（已实现召回过滤 SQL 与人工接口；**未闭环**：生产写入器目前全写死 `trust_level="medium"` 与空 `contradiction_refs`，自动采集需默认入观察/低信区；`MemoryLifecycleManager` 需真实落盘 `contradiction_refs` 并自动隔离污染记忆；用索引 SQL 替换 `list_all_memories(100_000)` 全表扫描）。
+- [x] 隔离区管理与过期遗忘手工/巡检接口：`body_state(action="memory_quarantine")`、`memory_trust_update` 与 `body_memory_add(expires_at)` 到期原子归档已落地。
+- [ ] **[R2 新增] 拆解 `body_state` God-Tool 瘦身 `core10`**：将 `core10` 中的 `body_state` 削回 ≤6 个基础动作，迁出 `perf_awr`/`ab_report`/`peers`/`audit_pending_intents` 等非核心/未编译 feature 枚举。
 - [ ] 长期保留归档：按年龄、显著性与容量上限归档或清理 `archived` 记录，并验证 30 天磁盘增长有界。
-- [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；真实任务 A/B 验证。（已有：`body_brief` 情境预算、core10 渐进工具披露、按需记忆检索、睡眠整理与审计链热路径优化；新增：`body_memory_search(budget_tokens)` 召回文本预算；待完成：真实任务 A/B 与更细粒度 JIT Recall）
+- [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；外部真实任务配对 A/B 验证达标（Token 中位降 ≥30%，成功率不降）。
 
 ### M3：生态契约
 

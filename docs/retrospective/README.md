@@ -14,14 +14,16 @@
 | 日期 | 复盘主题 | 核心结论 | 文档 |
 |---|---|---|---|
 | 2026-12-01 | Agent Body 终局反推与首轮项目复盘 | 项目方向正确，但工程复杂度、安全正确性和发布可信度跑在产品验证度前面；下一阶段应冻结核心、补信任、发 release、做真实任务 A/B | [2026-12-01-agent-body-endgame-review.md](2026-12-01-agent-body-endgame-review.md) |
+| 2026-12-02 | 第二轮复盘：Canary 发布受阻、双轨割裂与治理再校准 | `074ed44` 修复了 core 默认、Web 鉴权与原子目录锁，但 RustSec/ARM CI 红灯阻断发版、M1 出现虚勾与双轨割裂、`body_state` 胀至 23 动作、评测 17/20 自指；必须冻结扩张、先过 M0 再真闭环 M1 | [2026-12-02-agent-body-r2-canary-and-gap-review.md](2026-12-02-agent-body-r2-canary-and-gap-review.md) |
 
 ## 执行计划
 
-- 首轮复盘已进入执行阶段，唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)。
+- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 2 轮复盘重校准）。
 - kernel 战略决策：[`docs/design_doc/adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md)。
 
 ## 使用方式
 
-- 触发复盘任务时，使用项目内置 Skill：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
-- 新会话按需读取本目录，禁止无目的全量扫描历史复盘。
-- 每次复盘完成后更新本索引。
+- 触发复盘任务时，使用项目内置 Skill（v2）：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
+- 每次复盘前先运行确定性事实快照脚本采集基线与增量证据：`python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --github`。
+- 新会话按需读取本目录，禁止无目的全量扫描历史复盘；严禁修改历史复盘正文。
+- 每次复盘完成后更新本索引与 [`docs/README.md`](../README.md)。
