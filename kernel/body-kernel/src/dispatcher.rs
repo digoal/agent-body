@@ -22,7 +22,7 @@ use crate::observability::KernelObservability;
 use crate::wait_events::KernelWaitRegistry;
 use pipeline::{
     emit_kernel_audit, execute_proc_pipeline, parse_cli_tail_args, query_catalog_extensions,
-    run_auth_gate, run_object_access_gate,
+    run_auth_gate, run_object_access_gate, KernelAuditInput,
 };
 
 /// HTTP REST 请求入参抽象（与具体 HTTP 传输框架解耦）
@@ -286,14 +286,16 @@ impl KernelDispatcher {
                     emit_kernel_audit(
                         hooks,
                         waits,
-                        &trace_id,
-                        &caller,
-                        "mcp_tools_list",
-                        "body_cat_proc",
-                        "ok",
-                        None,
-                        "",
-                        Some(&action),
+                        KernelAuditInput {
+                            trace_id: &trace_id,
+                            caller: &caller,
+                            operation: "mcp_tools_list",
+                            target: "body_cat_proc",
+                            outcome: "ok",
+                            delta: None,
+                            sha256: "",
+                            action: Some(&action),
+                        },
                     );
                     record_transport_obs(obs, &trace_id, "mcp", "tools/list", &caller.caller_id, "ok", started, None);
                     RpcResponse::ok(req.id, self.mcp_tools_list())
@@ -467,7 +469,20 @@ impl KernelDispatcher {
                     let action = ActionEnvelope::new(trace_id.clone(), "http.health")
                         .with_caller(caller.clone())
                         .with_policy(PolicyDecision::Allow);
-                    emit_kernel_audit(hooks, waits, &trace_id, &caller, "http_health", "/api/v1/health", "ok", None, "", Some(&action));
+                    emit_kernel_audit(
+                        hooks,
+                        waits,
+                        KernelAuditInput {
+                            trace_id: &trace_id,
+                            caller: &caller,
+                            operation: "http_health",
+                            target: "/api/v1/health",
+                            outcome: "ok",
+                            delta: None,
+                            sha256: "",
+                            action: Some(&action),
+                        },
+                    );
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/health", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(
                         200,
@@ -509,14 +524,16 @@ impl KernelDispatcher {
                         emit_kernel_audit(
                             hooks,
                             waits,
-                            &trace_id,
-                            &caller,
-                            "http_catalog_extensions",
-                            "/api/v1/catalog/extensions",
-                            "access_denied",
-                            Some(serde_json::json!({ "reason": reason })),
-                            "",
-                            Some(&action),
+                            KernelAuditInput {
+                                trace_id: &trace_id,
+                                caller: &caller,
+                                operation: "http_catalog_extensions",
+                                target: "/api/v1/catalog/extensions",
+                                outcome: "access_denied",
+                                delta: Some(serde_json::json!({ "reason": reason })),
+                                sha256: "",
+                                action: Some(&action),
+                            },
                         );
                         record_transport_obs(obs, &trace_id, "http", "/api/v1/catalog/extensions", &caller.caller_id, "access_denied", started, Some(err.message()));
                         return HttpResponse::json(
@@ -531,14 +548,16 @@ impl KernelDispatcher {
                     emit_kernel_audit(
                         hooks,
                         waits,
-                        &trace_id,
-                        &caller,
-                        "http_catalog_extensions",
-                        "/api/v1/catalog/extensions",
-                        "ok",
-                        None,
-                        "",
-                        Some(&action),
+                        KernelAuditInput {
+                            trace_id: &trace_id,
+                            caller: &caller,
+                            operation: "http_catalog_extensions",
+                            target: "/api/v1/catalog/extensions",
+                            outcome: "ok",
+                            delta: None,
+                            sha256: "",
+                            action: Some(&action),
+                        },
                     );
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/catalog/extensions", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(200, serde_json::json!({ "trace_id": trace_id, "extensions": extensions }))
@@ -570,14 +589,16 @@ impl KernelDispatcher {
                         emit_kernel_audit(
                             hooks,
                             waits,
-                            &trace_id,
-                            &caller,
-                            "http_parity_matrix",
-                            "/api/v1/parity/matrix",
-                            "access_denied",
-                            Some(serde_json::json!({ "reason": reason })),
-                            "",
-                            Some(&action),
+                            KernelAuditInput {
+                                trace_id: &trace_id,
+                                caller: &caller,
+                                operation: "http_parity_matrix",
+                                target: "/api/v1/parity/matrix",
+                                outcome: "access_denied",
+                                delta: Some(serde_json::json!({ "reason": reason })),
+                                sha256: "",
+                                action: Some(&action),
+                            },
                         );
                         record_transport_obs(obs, &trace_id, "http", "/api/v1/parity/matrix", &caller.caller_id, "access_denied", started, Some(err.message()));
                         return HttpResponse::json(
@@ -592,14 +613,16 @@ impl KernelDispatcher {
                     emit_kernel_audit(
                         hooks,
                         waits,
-                        &trace_id,
-                        &caller,
-                        "http_parity_matrix",
-                        "/api/v1/parity/matrix",
-                        "ok",
-                        None,
-                        "",
-                        Some(&action),
+                        KernelAuditInput {
+                            trace_id: &trace_id,
+                            caller: &caller,
+                            operation: "http_parity_matrix",
+                            target: "/api/v1/parity/matrix",
+                            outcome: "ok",
+                            delta: None,
+                            sha256: "",
+                            action: Some(&action),
+                        },
                     );
                     record_transport_obs(obs, &trace_id, "http", "/api/v1/parity/matrix", &caller.caller_id, "ok", started, None);
                     HttpResponse::json(
@@ -699,14 +722,16 @@ fn record_http_deny_audit_and_obs(
     emit_kernel_audit(
         hooks,
         waits,
-        trace_id,
-        &anon,
-        "http_dispatch",
-        path,
-        outcome,
-        Some(serde_json::json!({ "status": err.status_code(), "reason": msg })),
-        "",
-        Some(&action),
+        KernelAuditInput {
+            trace_id,
+            caller: &anon,
+            operation: "http_dispatch",
+            target: path,
+            outcome,
+            delta: Some(serde_json::json!({ "status": err.status_code(), "reason": msg })),
+            sha256: "",
+            action: Some(&action),
+        },
     );
     record_transport_obs(obs, trace_id, "http", path, &anon.caller_id, outcome, started, Some(msg));
 }

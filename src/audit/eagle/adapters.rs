@@ -171,7 +171,7 @@ pub fn discover_sessions(client_filter: Option<&str>, limit: usize) -> Vec<Disco
         }
     }
 
-    out.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs));
+    out.sort_by_key(|a| std::cmp::Reverse(a.modified_secs));
     if limit > 0 && out.len() > limit {
         out.truncate(limit);
     }

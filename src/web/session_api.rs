@@ -182,7 +182,7 @@ Connection: keep-alive\r\n\
         interval.tick().await;
         ticks += 1;
 
-        let want_dashboard = ticks % DASHBOARD_PUSH_TICKS == 0;
+        let want_dashboard = ticks.is_multiple_of(DASHBOARD_PUSH_TICKS);
         let st_poll = storage.clone();
         let polled = tokio::task::spawn_blocking(move || {
             let events = fetch_window_events(st_poll.as_ref(), ttl_secs);
@@ -255,7 +255,7 @@ Connection: keep-alive\r\n\
         }
 
         if outbound.is_empty() {
-            if ticks % 30 == 0 {
+            if ticks.is_multiple_of(30) {
                 let ping = b": keepalive-ping\n\n";
                 if stream.write_all(ping).await.is_err() || stream.flush().await.is_err() {
                     break;

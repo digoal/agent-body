@@ -328,7 +328,7 @@ impl ReplayRunner {
             saved_bytes: saved,
         });
         self.highlights
-            .sort_by(|a, b| b.saved_bytes.cmp(&a.saved_bytes));
+            .sort_by_key(|a| std::cmp::Reverse(a.saved_bytes));
         self.highlights.truncate(12);
     }
 

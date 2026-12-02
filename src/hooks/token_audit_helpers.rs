@@ -491,7 +491,7 @@ fn record_tool_output(
         });
         state
             .heaviest_calls
-            .sort_by(|a, b| b.output_bytes.cmp(&a.output_bytes));
+            .sort_by_key(|a| std::cmp::Reverse(a.output_bytes));
         state.heaviest_calls.truncate(12);
     }
 }
@@ -618,7 +618,7 @@ pub(crate) fn summarize_epoch(acc: &EpochAccumulator) -> EpochSummary {
             }
         })
         .collect();
-    items.sort_by(|a, b| b.output_bytes.cmp(&a.output_bytes));
+    items.sort_by_key(|a| std::cmp::Reverse(a.output_bytes));
 
     EpochSummary {
         planner_turns: acc.planner_turns,

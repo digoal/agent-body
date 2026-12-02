@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn window_stats_counts_repeats() {
-        let events = vec![
+        let events = [
             ev("tool_call", "edit_file", "/a", "success", 1000, serde_json::json!({})),
             ev("tool_call", "edit_file", "/a", "success", 1010, serde_json::json!({})),
             ev("tool_call", "edit_file", "/a", "success", 1020, serde_json::json!({})),
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn window_stats_respects_time_bounds() {
-        let events = vec![ev(
+        let events = [ev(
             "tool_call",
             "edit_file",
             "/a",

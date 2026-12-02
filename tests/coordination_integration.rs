@@ -429,13 +429,13 @@ fn test_cross_connection_exclusive_lock_is_atomic() {
     }
 
     let mut granted_per_round = vec![0usize; rounds];
-    for round in 0..rounds {
+    for (round, granted_count) in granted_per_round.iter_mut().enumerate() {
         barrier.wait();
         for _ in 0..2 {
             let (result_round, granted) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("receive result");
             assert_eq!(result_round, round);
             if granted {
-                granted_per_round[round] += 1;
+                *granted_count += 1;
             }
         }
     }

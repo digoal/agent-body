@@ -33,6 +33,16 @@ pub struct MemoryManager {
     storage: Storage,
 }
 
+struct SanitizedMemoryDraft<'a> {
+    memory_type: &'a str,
+    content: String,
+    summary: Option<String>,
+    source_agent: Option<&'a str>,
+    tags: Vec<String>,
+    weight: f32,
+    expires_at: Option<String>,
+}
+
 impl MemoryManager {
     pub fn new(storage: Storage) -> Self {
         Self { storage }
@@ -83,15 +93,15 @@ impl MemoryManager {
         let filter = MemoryIntakeFilter::default();
         let eval = filter.evaluate(canonical_type, &sanitized_content);
         let weight = if eval.accepted { eval.calculated_weight } else { 0.5 };
-        self.insert_sanitized_record(
-            canonical_type,
-            sanitized_content,
-            sanitized_summary,
+        self.insert_sanitized_record(SanitizedMemoryDraft {
+            memory_type: canonical_type,
+            content: sanitized_content,
+            summary: sanitized_summary,
             source_agent,
             tags,
             weight,
             expires_at,
-        )
+        })
     }
 
     /// 智能门禁入库：经过脱敏、重要性评估与噪声过滤后写入，返回 (Option<id>, 评估报告)
@@ -112,47 +122,38 @@ impl MemoryManager {
             return Ok((None, eval));
         }
 
-        let id = self.insert_sanitized_record(
-            canonical_type,
-            sanitized_content,
-            sanitized_summary,
+        let id = self.insert_sanitized_record(SanitizedMemoryDraft {
+            memory_type: canonical_type,
+            content: sanitized_content,
+            summary: sanitized_summary,
             source_agent,
             tags,
-            eval.calculated_weight,
-            None,
-        )?;
+            weight: eval.calculated_weight,
+            expires_at: None,
+        })?;
         Ok((Some(id), eval))
     }
 
-    fn insert_sanitized_record(
-        &self,
-        memory_type: &str,
-        content: String,
-        summary: Option<String>,
-        source_agent: Option<&str>,
-        tags: Vec<String>,
-        weight: f32,
-        expires_at: Option<String>,
-    ) -> Result<String> {
+    fn insert_sanitized_record(&self, draft: SanitizedMemoryDraft<'_>) -> Result<String> {
         // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
         let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
-        let source_agent: Option<&str> = source_agent.or(ambient_agent.as_deref());
+        let source_agent: Option<&str> = draft.source_agent.or(ambient_agent.as_deref());
         let id = format!("mem-{}", uuid::Uuid::new_v4());
         let mut record = MemoryRecord {
             provenance: source_agent.map(|agent| format!("agent:{agent}")).unwrap_or_else(|| "user".to_string()),
-            confidence: weight,
+            confidence: draft.weight,
             trust_level: "medium".to_string(),
-            expires_at,
+            expires_at: draft.expires_at,
             last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
             contradiction_refs: Vec::new(),
             id: id.clone(),
-            memory_type: memory_type.to_string(),
-            content,
-            summary,
+            memory_type: draft.memory_type.to_string(),
+            content: draft.content,
+            summary: draft.summary,
             source_agent: source_agent.map(|s| s.to_string()),
             source_session: None,
-            tags,
-            weight,
+            tags: draft.tags,
+            weight: draft.weight,
             pinned: false,
             status: "active".to_string(),
             embedding: Vec::new(),

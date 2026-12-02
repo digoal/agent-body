@@ -86,7 +86,7 @@ fn get_event(client: &mut Client, event_id: &str) -> Result<Option<KernelEventRe
          FROM kernel_event_log WHERE event_id = $1",
         &[&event_id],
     )?;
-    Ok(rows.first().map(map_event_row).transpose()?)
+    rows.first().map(map_event_row).transpose()
 }
 
 impl EventLogStore for PgStorageProvider {
@@ -96,7 +96,7 @@ impl EventLogStore for PgStorageProvider {
         let event = normalized_event(stream, event);
         let inserted = insert_event(&mut *client, &event, true)?;
         if inserted == 0 {
-            let existing = get_event(&mut *client, &event.event_id)?
+            let existing = get_event(&mut client, &event.event_id)?
                 .ok_or_else(|| anyhow::anyhow!("规范事件写入冲突且无法读取: {}", event.event_id))?;
             if existing != event {
                 bail!("规范事件 event_id 内容冲突: {}", event.event_id);
@@ -107,7 +107,7 @@ impl EventLogStore for PgStorageProvider {
 
     fn event_get(&self, event_id: &str) -> Result<Option<KernelEventRecord>> {
         let mut client = self.lock_client()?;
-        get_event(&mut *client, event_id)
+        get_event(&mut client, event_id)
     }
 
     fn event_query(&self, filter: &EventQueryFilter) -> Result<Vec<KernelEventRecord>> {

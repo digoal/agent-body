@@ -640,11 +640,9 @@ pub fn run_distill_cli(
     let log_path_disp = persist_full_output(&combined, &cmd_label)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| "(persist_failed)".to_string());
-    let saved_pct = if res.raw_bytes > 0 {
-        100usize.saturating_sub((res.out_bytes * 100) / res.raw_bytes)
-    } else {
-        0
-    };
+    let saved_pct = (res.out_bytes * 100)
+        .checked_div(res.raw_bytes)
+        .map_or(0, |pct| 100usize.saturating_sub(pct));
 
     print!("{}", res.text);
     println!(

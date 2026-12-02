@@ -249,11 +249,7 @@ pub fn build_efficiency_profile(
             let p95 = percentile(&lat, 0.95);
             let total_time_ms =
                 round2(acc.latencies_us.iter().map(|v| *v as f64).sum::<f64>() / 1000.0);
-            let avg_tokens = if acc.calls > 0 {
-                acc.total_est_tokens / acc.calls
-            } else {
-                0
-            };
+            let avg_tokens = acc.total_est_tokens.checked_div(acc.calls).unwrap_or(0);
             let repeat = repeat_by_fp.get(&key).copied().unwrap_or(0);
             let waste_tokens = repeat.saturating_mul(avg_tokens);
             ActionFingerprint {
@@ -346,7 +342,7 @@ pub fn build_efficiency_profile(
             est_tokens: f.total_est_tokens,
         })
         .collect();
-    body_tools.sort_by(|a, b| b.calls.cmp(&a.calls));
+    body_tools.sort_by_key(|a| std::cmp::Reverse(a.calls));
     body_tools.truncate(top_n);
 
     let body = BodyDependence {

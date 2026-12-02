@@ -695,7 +695,7 @@ impl EventLogStore for MemoryEventLogStore {
                 filter
                     .stream
                     .as_ref()
-                    .map_or(true, |stream| &event.stream == stream)
+                    .is_none_or(|stream| &event.stream == stream)
             })
             .take(limit)
             .cloned()

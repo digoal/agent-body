@@ -60,9 +60,15 @@ impl CodeGraphBridge {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         ).with_context(|| format!("打开 CodeGraph SQLite 失败: {:?}", db_path))?;
 
-        let node_count: usize = conn.query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0)).unwrap_or(0);
-        let edge_count: usize = conn.query_row("SELECT COUNT(*) FROM edges", [], |r| r.get(0)).unwrap_or(0);
-        let file_count: usize = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0)).unwrap_or(0);
+        let count_query = |sql: &str| -> usize {
+            conn.query_row(sql, [], |r| r.get::<_, i64>(0))
+                .ok()
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(0)
+        };
+        let node_count = count_query("SELECT COUNT(*) FROM nodes");
+        let edge_count = count_query("SELECT COUNT(*) FROM edges");
+        let file_count = count_query("SELECT COUNT(*) FROM files");
 
         Ok(Some(CodeGraphProjectInfo {
             root_dir,

@@ -15,7 +15,7 @@ Agent 本体采用 Rust 开发，核心设计理念是**“零外部强依赖、
 | **操作系统内核 / 监听** | **REQUIRED** | >= 4.5 (Linux) | Linux 原生使用 `inotify` + `/proc`；macOS 自动切换 `FSEvents` + `libproc/lsof`（支持 LaunchAgent）；Windows 自动切换跨平台探针 | 受限容器无 `/proc` 时进程与端口探针自动降级 |
 | **Linux procfs** | **REQUIRED** | — | `/proc/net/tcp` 端口占用、`/proc/[pid]/` 动态进程识别 | 无法进行端口防撞预警与动态任务识别 |
 | **C++ 运行时库** | **仅旗舰版必选** | GCC >= 9 (libstdc++.so.6) | 旗舰版 DuckDB 列存引擎动态调用（**精简发行版 `agent-body-probe` / `agent-body-dba` / `agent-body-kernel-minimal` 零 DuckDB、零 C++ 运行时依赖**） | 旗舰版极简 Alpine 容器若无 `libstdc++6` 将报找不到动态库；精简发行版可直接运行 |
-| **Rust 工具链** | *编译期* | >= 1.82.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
+| **Rust 工具链** | *编译期* | >= 1.89.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
 | **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.1.0` 支持 `AGENT_BODY_CONFIG`、热切换 `runtime_mode.override` 与纯 Rust 多模态 L1A） | 仅信息提示 |

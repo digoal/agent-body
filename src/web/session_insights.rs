@@ -460,7 +460,7 @@ fn compute_insights(
         .iter()
         .filter(|r| r.idle_secs >= stall_threshold)
         .collect();
-    stalled.sort_by(|a, b| b.idle_secs.cmp(&a.idle_secs));
+    stalled.sort_by_key(|a| std::cmp::Reverse(a.idle_secs));
     if !stalled.is_empty() {
         let longest = stalled[0];
         insights.push(SessionInsight {
@@ -520,7 +520,7 @@ fn compute_insights(
                 && stat.errors as f64 * 100.0 / stat.calls as f64 >= th.error_concentration_pct
         })
         .collect();
-    error_agents.sort_by(|a, b| b.1.errors.cmp(&a.1.errors));
+    error_agents.sort_by_key(|a| std::cmp::Reverse(a.1.errors));
     for (agent_id, stat) in error_agents.iter().take(3) {
         let rate = stat.errors as f64 * 100.0 / stat.calls.max(1) as f64;
         insights.push(SessionInsight {
@@ -635,7 +635,7 @@ fn compute_insights(
         }
     }
     let mut fanout_items: Vec<(&String, &Vec<String>)> = fanout.iter().collect();
-    fanout_items.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    fanout_items.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
     for (parent, children) in fanout_items.iter() {
         if children.len() < th.subagent_fanout_min {
             continue;

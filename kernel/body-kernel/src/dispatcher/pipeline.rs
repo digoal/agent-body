@@ -70,14 +70,16 @@ pub(crate) fn execute_proc_pipeline(
             emit_kernel_audit(
                 hooks,
                 waits,
-                &trace_id,
-                &anon,
-                "proc_exec",
-                spec.proc_name,
-                "auth_denied",
-                Some(serde_json::json!({ "status": err.status_code(), "reason": reason })),
-                "",
-                Some(&action),
+                KernelAuditInput {
+                    trace_id: &trace_id,
+                    caller: &anon,
+                    operation: "proc_exec",
+                    target: spec.proc_name,
+                    outcome: "auth_denied",
+                    delta: Some(serde_json::json!({ "status": err.status_code(), "reason": reason })),
+                    sha256: "",
+                    action: Some(&action),
+                },
             );
             record_proc_outcome(
                 obs,
@@ -121,14 +123,16 @@ pub(crate) fn execute_proc_pipeline(
             emit_kernel_audit(
                 hooks,
                 waits,
-                &trace_id,
-                &caller,
-                "proc_exec",
-                spec.proc_name,
-                "access_denied",
-                Some(serde_json::json!({ "reason": reason })),
-                "",
-                Some(&action),
+                KernelAuditInput {
+                    trace_id: &trace_id,
+                    caller: &caller,
+                    operation: "proc_exec",
+                    target: spec.proc_name,
+                    outcome: "access_denied",
+                    delta: Some(serde_json::json!({ "reason": reason })),
+                    sha256: "",
+                    action: Some(&action),
+                },
             );
             record_proc_outcome(
                 obs,
@@ -150,14 +154,16 @@ pub(crate) fn execute_proc_pipeline(
         emit_kernel_audit(
             hooks,
             waits,
-            &trace_id,
-            &caller,
-            "proc_exec",
-            spec.proc_name,
-            "access_denied",
-            Some(serde_json::json!({ "reason": reason })),
-            "",
-            Some(&action),
+            KernelAuditInput {
+                trace_id: &trace_id,
+                caller: &caller,
+                operation: "proc_exec",
+                target: spec.proc_name,
+                outcome: "access_denied",
+                delta: Some(serde_json::json!({ "reason": reason })),
+                sha256: "",
+                action: Some(&action),
+            },
         );
         record_proc_outcome(
             obs,
@@ -182,14 +188,16 @@ pub(crate) fn execute_proc_pipeline(
         emit_kernel_audit(
             hooks,
             waits,
-            &trace_id,
-            &caller,
-            "proc_exec",
-            spec.proc_name,
-            "aopcc_denied",
-            Some(serde_json::json!({ "reason": reason })),
-            "",
-            Some(&action),
+            KernelAuditInput {
+                trace_id: &trace_id,
+                caller: &caller,
+                operation: "proc_exec",
+                target: spec.proc_name,
+                outcome: "aopcc_denied",
+                delta: Some(serde_json::json!({ "reason": reason })),
+                sha256: "",
+                action: Some(&action),
+            },
         );
         record_proc_outcome(
             obs,
@@ -214,14 +222,16 @@ pub(crate) fn execute_proc_pipeline(
                 emit_kernel_audit(
                     hooks,
                     waits,
-                    &trace_id,
-                    &caller,
-                    "proc_exec",
-                    spec.proc_name,
-                    "guard_blocked",
-                    Some(serde_json::json!({ "reason": reason })),
-                    "",
-                    Some(&action),
+                    KernelAuditInput {
+                        trace_id: &trace_id,
+                        caller: &caller,
+                        operation: "proc_exec",
+                        target: spec.proc_name,
+                        outcome: "guard_blocked",
+                        delta: Some(serde_json::json!({ "reason": reason })),
+                        sha256: "",
+                        action: Some(&action),
+                    },
                 );
                 record_proc_outcome(
                     obs,
@@ -241,14 +251,16 @@ pub(crate) fn execute_proc_pipeline(
                 emit_kernel_audit(
                     hooks,
                     waits,
-                    &trace_id,
-                    &caller,
-                    "proc_exec",
-                    spec.proc_name,
-                    "require_confirm",
-                    Some(serde_json::json!({ "prompt": prompt })),
-                    "",
-                    Some(&action),
+                    KernelAuditInput {
+                        trace_id: &trace_id,
+                        caller: &caller,
+                        operation: "proc_exec",
+                        target: spec.proc_name,
+                        outcome: "require_confirm",
+                        delta: Some(serde_json::json!({ "prompt": prompt })),
+                        sha256: "",
+                        action: Some(&action),
+                    },
                 );
                 record_proc_outcome(
                     obs,
@@ -287,14 +299,16 @@ pub(crate) fn execute_proc_pipeline(
         try_emit_kernel_audit(
             hooks,
             waits,
-            &trace_id,
-            &caller,
-            "proc_exec",
-            spec.proc_name,
-            "intent",
-            Some(serde_json::json!({ "args_sha256": args_digest })),
-            "",
-            Some(&action),
+            KernelAuditInput {
+                trace_id: &trace_id,
+                caller: &caller,
+                operation: "proc_exec",
+                target: spec.proc_name,
+                outcome: "intent",
+                delta: Some(serde_json::json!({ "args_sha256": args_digest })),
+                sha256: "",
+                action: Some(&action),
+            },
         )
         .map_err(|reason| DispatchError::ExecutionFailed {
             message: format!("durable audit intent failed: {reason}"),
@@ -318,14 +332,16 @@ pub(crate) fn execute_proc_pipeline(
                 emit_kernel_audit(
                     hooks,
                     waits,
-                    &trace_id,
-                    &caller,
-                    "proc_exec",
-                    spec.proc_name,
-                    "redact_blocked",
-                    Some(serde_json::json!({ "reason": reason })),
-                    "",
-                    Some(&action),
+                    KernelAuditInput {
+                        trace_id: &trace_id,
+                        caller: &caller,
+                        operation: "proc_exec",
+                        target: spec.proc_name,
+                        outcome: "redact_blocked",
+                        delta: Some(serde_json::json!({ "reason": reason })),
+                        sha256: "",
+                        action: Some(&action),
+                    },
                 );
                 record_proc_outcome(
                     obs,
@@ -342,14 +358,16 @@ pub(crate) fn execute_proc_pipeline(
             if let Err(reason) = try_emit_kernel_audit(
                 hooks,
                 waits,
-                &trace_id,
-                &caller,
-                "proc_exec",
-                spec.proc_name,
-                "ok",
-                None,
-                &digest,
-                Some(&action),
+                KernelAuditInput {
+                    trace_id: &trace_id,
+                    caller: &caller,
+                    operation: "proc_exec",
+                    target: spec.proc_name,
+                    outcome: "ok",
+                    delta: None,
+                    sha256: &digest,
+                    action: Some(&action),
+                },
             ) {
                 if audit_required {
                     return Err(DispatchError::ExecutionFailed {
@@ -377,14 +395,16 @@ pub(crate) fn execute_proc_pipeline(
             emit_kernel_audit(
                 hooks,
                 waits,
-                &trace_id,
-                &caller,
-                "proc_exec",
-                spec.proc_name,
-                "error",
-                Some(serde_json::json!({"error": err_msg, "recovery": recovery})),
-                "",
-                Some(&action),
+                KernelAuditInput {
+                    trace_id: &trace_id,
+                    caller: &caller,
+                    operation: "proc_exec",
+                    target: spec.proc_name,
+                    outcome: "error",
+                    delta: Some(serde_json::json!({"error": err_msg, "recovery": recovery})),
+                    sha256: "",
+                    action: Some(&action),
+                },
             );
             record_proc_outcome(
                 obs,
@@ -444,62 +464,23 @@ pub(crate) fn run_object_access_gate(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use agent_body_sdk::{HookRegistration, ObjectAccessHook};
-
-    struct TenantRlsHook;
-
-    impl ObjectAccessHook for TenantRlsHook {
-        fn hook_id(&self) -> &'static str {
-            "test-tenant-rls"
-        }
-
-        fn authorize(&self, _ctx: &ObjectAccessContext) -> anyhow::Result<AccessVerdict> {
-            Ok(AccessVerdict::AllowWithRls(RowFilterPredicate {
-                tenant_id: Some("tenant-a".to_string()),
-                ..Default::default()
-            }))
-        }
-    }
-
-    #[test]
-    fn object_access_gate_returns_rls_predicate() {
-        let mut hooks = HookChain::new();
-        hooks.register(HookRegistration::ObjectAccess(Arc::new(TenantRlsHook)));
-        let caller = CallerIdentity::default();
-        let waits = KernelWaitRegistry::new();
-        let rls = run_object_access_gate(
-            &caller,
-            AccessOp::Read,
-            "proc",
-            Some("test_proc"),
-            &hooks,
-            &waits,
-        )
-        .expect("access gate")
-        .expect("rls predicate");
-        assert_eq!(rls.tenant_id.as_deref(), Some("tenant-a"));
-    }
+pub(crate) struct KernelAuditInput<'a> {
+    pub trace_id: &'a str,
+    pub caller: &'a CallerIdentity,
+    pub operation: &'a str,
+    pub target: &'a str,
+    pub outcome: &'a str,
+    pub delta: Option<serde_json::Value>,
+    pub sha256: &'a str,
+    pub action: Option<&'a ActionEnvelope>,
 }
 
 pub(crate) fn emit_kernel_audit(
     hooks: &HookChain,
     waits: &KernelWaitRegistry,
-    trace_id: &str,
-    caller: &CallerIdentity,
-    operation: &str,
-    target: &str,
-    outcome: &str,
-    delta: Option<serde_json::Value>,
-    sha256: &str,
-    action: Option<&ActionEnvelope>,
+    input: KernelAuditInput<'_>,
 ) {
-    if let Err(err) = try_emit_kernel_audit(
-        hooks, waits, trace_id, caller, operation, target, outcome, delta, sha256, action,
-    ) {
+    if let Err(err) = try_emit_kernel_audit(hooks, waits, input) {
         eprintln!("[Audit][WARN] {err}");
     }
 }
@@ -507,28 +488,21 @@ pub(crate) fn emit_kernel_audit(
 pub(crate) fn try_emit_kernel_audit(
     hooks: &HookChain,
     waits: &KernelWaitRegistry,
-    trace_id: &str,
-    caller: &CallerIdentity,
-    operation: &str,
-    target: &str,
-    outcome: &str,
-    delta: Option<serde_json::Value>,
-    sha256: &str,
-    action: Option<&ActionEnvelope>,
+    input: KernelAuditInput<'_>,
 ) -> Result<(), String> {
     let _guard = waits.enter(KernelWaitEventId::AuditEmit);
     hooks
         .run_emit_audit(&AuditEnvelope {
-            trace_id: trace_id.to_string(),
-            caller: caller.clone(),
+            trace_id: input.trace_id.to_string(),
+            caller: input.caller.clone(),
             domain: "IN_AGENT".to_string(),
-            operation: operation.to_string(),
-            target: target.to_string(),
-            outcome: outcome.to_string(),
-            before_after_delta: delta,
-            evidence_sha256: sha256.to_string(),
+            operation: input.operation.to_string(),
+            target: input.target.to_string(),
+            outcome: input.outcome.to_string(),
+            before_after_delta: input.delta,
+            evidence_sha256: input.sha256.to_string(),
             recorded_at: Utc::now().to_rfc3339(),
-            action: action.cloned(),
+            action: input.action.cloned(),
         })
         .map_err(|errs| errs.join("; "))
 }
@@ -609,4 +583,44 @@ fn sha256_json(val: &serde_json::Value) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_body_sdk::{HookRegistration, ObjectAccessHook};
+
+    struct TenantRlsHook;
+
+    impl ObjectAccessHook for TenantRlsHook {
+        fn hook_id(&self) -> &'static str {
+            "test-tenant-rls"
+        }
+
+        fn authorize(&self, _ctx: &ObjectAccessContext) -> anyhow::Result<AccessVerdict> {
+            Ok(AccessVerdict::AllowWithRls(RowFilterPredicate {
+                tenant_id: Some("tenant-a".to_string()),
+                ..Default::default()
+            }))
+        }
+    }
+
+    #[test]
+    fn object_access_gate_returns_rls_predicate() {
+        let mut hooks = HookChain::new();
+        hooks.register(HookRegistration::ObjectAccess(Arc::new(TenantRlsHook)));
+        let caller = CallerIdentity::default();
+        let waits = KernelWaitRegistry::new();
+        let rls = run_object_access_gate(
+            &caller,
+            AccessOp::Read,
+            "proc",
+            Some("test_proc"),
+            &hooks,
+            &waits,
+        )
+        .expect("access gate")
+        .expect("rls predicate");
+        assert_eq!(rls.tenant_id.as_deref(), Some("tenant-a"));
+    }
 }

@@ -505,7 +505,7 @@ pub fn summarize(records: &[ContributionRecord]) -> ContributionSummary {
             )
         })
         .collect();
-    decidable.sort_by(|a, b| a.pushed_ts.cmp(&b.pushed_ts));
+    decidable.sort_by_key(|a| a.pushed_ts);
     let series: Vec<(u64, f64)> = decidable.iter().map(|r| (1u64, r.net_avoided_calls)).collect();
     let (trend, note) = classify_trend(&series);
     s.trend = trend;
@@ -653,7 +653,7 @@ pub fn build_report_from_effects(
 
     // 全量排序（保留最近 MAX_EFFECTS_SCANNED 条），超限显式披露
     let mut sorted: Vec<&RemedyEffect> = effects.iter().collect();
-    sorted.sort_by(|a, b| b.pushed_ts.cmp(&a.pushed_ts));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.pushed_ts));
 
     // 窗口内谓词（截断前后共用，保证「被上限截断的条数」精确）
     let in_window_total = sorted
@@ -735,11 +735,7 @@ pub fn build_report_from_effects(
             a_from,
             a_to,
         );
-        let per_call = if token_calls > 0 {
-            token_total / token_calls
-        } else {
-            0
-        };
+        let per_call = token_total.checked_div(token_calls).unwrap_or(0);
 
         records.push(estimate_record(&attr, eff.pushed_ts, per_call));
     }
