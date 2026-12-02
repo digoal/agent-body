@@ -67,6 +67,83 @@ class RealTaskEvalTests(unittest.TestCase):
             self.assertEqual(incomplete.returncode, 2, incomplete.stdout + incomplete.stderr)
             self.assertIn("incomplete real-task coverage", incomplete.stderr)
 
+    def test_paired_control_vs_treatment_evaluation(self) -> None:
+        tasks = json.loads((ROOT / "tests/real_tasks/tasks.json").read_text(encoding="utf-8"))
+        subset = tasks[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "tasks.json"
+            manifest.write_text(json.dumps(subset), encoding="utf-8")
+            runs_dir = Path(tmp) / "runs"
+
+            for task in subset:
+                for arm, tokens, ok in (("control", 1000, True), ("treatment", 650, True)):
+                    rec = run_script(
+                        "real_task_eval.py",
+                        "record",
+                        "--runs-dir", str(runs_dir),
+                        "--task-manifest", str(manifest),
+                        "--arm", arm,
+                        "--task-id", task["id"],
+                        "--model", "model-a",
+                        "--client", "client-a",
+                        "--repeat", "1",
+                        "--success" if ok else "--no-success",
+                        "--tokens", str(tokens),
+                        "--latency-ms", "120",
+                    )
+                    self.assertEqual(rec.returncode, 0, rec.stderr)
+
+            base_args = (
+                "report",
+                "--runs-dir", str(runs_dir),
+                "--task-manifest", str(manifest),
+                "--tasks", "2",
+                "--models", "1",
+                "--clients", "1",
+                "--repeat", "1",
+                "--paired",
+            )
+            passed = run_script("real_task_eval.py", *base_args)
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+            payload = json.loads(passed.stdout)
+            self.assertTrue(payload["paired_mode"])
+            self.assertTrue(payload["passed"])
+            self.assertEqual(payload["claim_scope"], "paired control vs treatment canary")
+            self.assertEqual(payload["arms"]["control"]["tokens_median"], 1000.0)
+            self.assertEqual(payload["arms"]["treatment"]["tokens_median"], 650.0)
+            self.assertAlmostEqual(payload["token_reduction_actual"], 0.35, places=4)
+
+            # Fails when target reduction cannot be met
+            too_strict = run_script("real_task_eval.py", *base_args, "--token-reduction-target", "0.50")
+            self.assertEqual(too_strict.returncode, 1, too_strict.stdout + too_strict.stderr)
+            self.assertFalse(json.loads(too_strict.stdout)["passed"])
+
+            # Fails with exit code 2 when control arm is incomplete under --paired
+            for p in runs_dir.glob("control-*.json"):
+                p.unlink()
+                break
+            missing_ctrl = run_script("real_task_eval.py", *base_args)
+            self.assertEqual(missing_ctrl.returncode, 2, missing_ctrl.stdout + missing_ctrl.stderr)
+            self.assertFalse(json.loads(missing_ctrl.stdout)["coverage_ok"])
+
+    def test_real_tasks_manifest_is_mostly_external(self) -> None:
+        import re
+
+        tasks = json.loads((ROOT / "tests/real_tasks/tasks.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(tasks), 20)
+        self.assertEqual(len({t["id"] for t in tasks}), 20)
+        self.assertGreaterEqual(len({t["category"] for t in tasks}), 4)
+        self_ref_pat = re.compile(
+            r"(agent[-\s_]?body|Agent\s*本体|body_[a-z_]+|\bSPI\b|build\.rs|M0|core10|MemoryRecord|首轮复盘|MCP\s*tools/call|协作锁|Web\s*写端点|release\s*benchmark|verify_release|AGENT_BODY_REQUIRE|verify-ci|canonical\s*event\s*log|systemd)",
+            re.I,
+        )
+        self_ref = [
+            t["id"]
+            for t in tasks
+            if self_ref_pat.search(f"{t.get('prompt', '')} {t.get('acceptance', '')}")
+        ]
+        self.assertLessEqual(len(self_ref), 3, f"too many self-referential tasks: {self_ref}")
+
 
 class ReleaseToolingTests(unittest.TestCase):
     def test_release_workflow_promotes_same_ci_run_artifacts(self) -> None:

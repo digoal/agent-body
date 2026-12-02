@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TASKS = ROOT / "tests/real_tasks/tasks.json"
 DEFAULT_RUNS = Path.home() / "new/tmp/agent-body-real-task-eval"
+VALID_ARMS = ("control", "treatment")
 
 
 def safe_component(value: str) -> str:
@@ -59,6 +60,8 @@ def record_run(args: argparse.Namespace) -> int:
     valid_ids = {task["id"] for task in tasks}
     if args.task_id not in valid_ids:
         raise ValueError(f"unknown task id: {args.task_id}")
+    if args.arm not in VALID_ARMS:
+        raise ValueError(f"arm must be one of {VALID_ARMS}")
     if args.repeat < 1:
         raise ValueError("repeat must be >= 1")
     for name in ("tokens", "disk_bytes", "corrections", "rework", "rollback", "latency_ms"):
@@ -70,6 +73,7 @@ def record_run(args: argparse.Namespace) -> int:
     record = {
         "run_id": uuid.uuid4().hex,
         "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "arm": args.arm,
         "task_id": args.task_id,
         "model": args.model,
         "client": args.client,
@@ -85,6 +89,7 @@ def record_run(args: argparse.Namespace) -> int:
     }
     filename = "-".join(
         [
+            safe_component(args.arm),
             safe_component(args.task_id),
             safe_component(args.model),
             safe_component(args.client),
@@ -98,11 +103,14 @@ def record_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def validate_run(run: dict, task_ids: set[str]) -> None:
+def validate_run(run: dict, task_ids: set[str]) -> str:
     required = {"task_id", "model", "client", "repeat", "success", "tokens", "disk_bytes", "latency_ms"}
     missing = required - run.keys()
     if missing:
         raise ValueError(f"run {run.get('run_id', '<unknown>')} missing fields: {sorted(missing)}")
+    arm = run.get("arm", "treatment")
+    if arm not in VALID_ARMS:
+        raise ValueError(f"run {run.get('run_id', '<unknown>')} invalid arm: {arm}")
     if run["task_id"] not in task_ids:
         raise ValueError(f"unknown task id in run: {run['task_id']}")
     if not isinstance(run["success"], bool):
@@ -112,74 +120,66 @@ def validate_run(run: dict, task_ids: set[str]) -> None:
         raise ValueError(f"run {run.get('run_id', '<unknown>')} repeat must be a positive integer")
     for field in ("tokens", "disk_bytes", "corrections", "rework", "rollback", "latency_ms"):
         value = run.get(field, 0)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or (isinstance(value, float) and not math.isfinite(value)):
-            raise ValueError(f"run {run.get('run_id', '<unknown>')} {field} must be a finite non-negative number")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or value < 0
+            or (isinstance(value, float) and not math.isfinite(value))
+        ):
+            raise ValueError(
+                f"run {run.get('run_id', '<unknown>')} {field} must be a finite non-negative number"
+            )
+    return arm
 
 
-def report(args: argparse.Namespace) -> int:
-    if args.repeat < 1 or args.models < 1 or args.clients < 1:
-        raise ValueError("repeat, models, and clients must be >= 1")
-    if not 0.0 <= args.non_inferiority_margin <= 1.0:
-        raise ValueError("non_inferiority_margin must be between 0 and 1")
-    tasks = load_tasks(Path(args.task_manifest))
-    task_ids = {task["id"] for task in tasks}
-    runs = load_runs(Path(args.runs_dir))
-    if not runs:
-        raise ValueError(f"no run records found in {args.runs_dir}")
-
-    seen_run_ids: set[str] = set()
-    for run in runs:
-        validate_run(run, task_ids)
-        run_id = run.get("run_id")
-        if run_id is not None:
-            if run_id in seen_run_ids:
-                raise ValueError(f"duplicate run_id: {run_id}")
-            seen_run_ids.add(run_id)
-
-    models = {run["model"] for run in runs}
-    clients = {run["client"] for run in runs}
+def evaluate_arm(
+    arm_runs: list[dict],
+    task_ids: set[str],
+    required_models: int,
+    required_clients: int,
+    required_repeat: int,
+) -> dict:
+    models = {run["model"] for run in arm_runs}
+    clients = {run["client"] for run in arm_runs}
     by_task: dict[str, list[dict]] = defaultdict(list)
     by_task_pair: dict[str, dict[tuple[str, str], list[dict]]] = defaultdict(lambda: defaultdict(list))
-    for run in runs:
+    for run in arm_runs:
         by_task[run["task_id"]].append(run)
         by_task_pair[run["task_id"]][(run["model"], run["client"])].append(run)
 
     coverage_errors: list[str] = []
+    if not arm_runs:
+        coverage_errors.append("no run records present for arm")
     for task_id in sorted(task_ids):
         task_runs = by_task[task_id]
         pairs = by_task_pair[task_id]
         task_models = {model for model, _ in pairs}
         task_clients = {client for _, client in pairs}
-        if len(task_models) < args.models:
-            coverage_errors.append(f"{task_id}: models {len(task_models)} < required {args.models}")
-        if len(task_clients) < args.clients:
-            coverage_errors.append(f"{task_id}: clients {len(task_clients)} < required {args.clients}")
+        if len(task_models) < required_models:
+            coverage_errors.append(f"{task_id}: models {len(task_models)} < required {required_models}")
+        if len(task_clients) < required_clients:
+            coverage_errors.append(f"{task_id}: clients {len(task_clients)} < required {required_clients}")
         for (model, client), pair_runs in sorted(pairs.items()):
             repeats = [run["repeat"] for run in pair_runs]
             if len(repeats) != len(set(repeats)):
                 coverage_errors.append(f"{task_id}: {model}/{client}: duplicate repeat indices")
-            if len(pair_runs) < args.repeat:
+            if len(pair_runs) < required_repeat:
                 coverage_errors.append(
-                    f"{task_id}: {model}/{client}: {len(pair_runs)} runs < required {args.repeat}"
+                    f"{task_id}: {model}/{client}: {len(pair_runs)} runs < required {required_repeat}"
                 )
-        if len(task_runs) < args.repeat * args.models * args.clients:
+        if len(task_runs) < required_repeat * required_models * required_clients:
             coverage_errors.append(
-                f"{task_id}: {len(task_runs)} runs < required {args.repeat * args.models * args.clients}"
+                f"{task_id}: {len(task_runs)} runs < required {required_repeat * required_models * required_clients}"
             )
-    if len(models) < args.models:
-        coverage_errors.append(f"models: {len(models)} < required {args.models}")
-    if len(clients) < args.clients:
-        coverage_errors.append(f"clients: {len(clients)} < required {args.clients}")
+    if len(models) < required_models:
+        coverage_errors.append(f"models: {len(models)} < required {required_models}")
+    if len(clients) < required_clients:
+        coverage_errors.append(f"clients: {len(clients)} < required {required_clients}")
 
-    success_count = sum(bool(run["success"]) for run in runs)
-    success_rate = success_count / len(runs)
-    tokens = [float(run["tokens"]) for run in runs]
-    tokens_median = statistics.median(tokens)
-    latency = [float(run["latency_ms"]) for run in runs]
-    disk_values = [float(run["disk_bytes"]) for run in runs]
-    corrections = sum(int(run.get("corrections", 0)) for run in runs)
-    rework = sum(int(run.get("rework", 0)) for run in runs)
-    rollback = sum(int(run.get("rollback", 0)) for run in runs)
+    expected_runs = len(task_ids) * required_models * required_clients * required_repeat
+    tokens = [float(run["tokens"]) for run in arm_runs]
+    latency = [float(run["latency_ms"]) for run in arm_runs]
+    disk_values = [float(run["disk_bytes"]) for run in arm_runs]
 
     per_task = {}
     for task_id in sorted(task_ids):
@@ -190,48 +190,183 @@ def report(args: argparse.Namespace) -> int:
             "tokens_median": statistics.median([float(run["tokens"]) for run in task_runs]) if task_runs else None,
         }
 
-    report = {
-        "task_count": len(tasks),
-        "run_count": len(runs),
+    return {
+        "run_count": len(arm_runs),
+        "expected_runs": expected_runs,
         "models": sorted(models),
         "clients": sorted(clients),
         "coverage_ok": not coverage_errors,
         "coverage_errors": coverage_errors,
-        "success_rate": success_rate,
-        "tokens_median": tokens_median,
+        "success_rate": (sum(bool(run["success"]) for run in arm_runs) / len(arm_runs)) if arm_runs else 0.0,
+        "tokens_median": statistics.median(tokens) if tokens else None,
+        "tokens_p95": percentile(tokens, 0.95),
         "tokens_total": sum(tokens),
         "disk_bytes_total": sum(disk_values),
-        "disk_bytes_median": statistics.median(disk_values),
+        "disk_bytes_median": statistics.median(disk_values) if disk_values else None,
         "latency_ms_p50": percentile(latency, 0.50),
         "latency_ms_p95": percentile(latency, 0.95),
-        "corrections": corrections,
-        "rework": rework,
-        "rollback": rollback,
+        "corrections": sum(int(run.get("corrections", 0)) for run in arm_runs),
+        "rework": sum(int(run.get("rework", 0)) for run in arm_runs),
+        "rollback": sum(int(run.get("rollback", 0)) for run in arm_runs),
         "per_task": per_task,
-        "claim_scope": "canary baseline only; no causal claim without a registered control",
     }
-    if args.baseline_success_rate is not None:
-        if not 0.0 <= args.baseline_success_rate <= 1.0:
-            raise ValueError("baseline_success_rate must be between 0 and 1")
-        report["baseline_success_rate"] = args.baseline_success_rate
-        report["success_rate_non_inferior"] = success_rate >= args.baseline_success_rate - args.non_inferiority_margin
-    else:
-        report["success_rate_non_inferior"] = None
 
-    if args.baseline_tokens_median is not None:
-        if args.baseline_tokens_median <= 0:
-            raise ValueError("baseline_tokens_median must be > 0")
-        if not 0.0 <= args.token_reduction_target <= 1.0:
-            raise ValueError("token_reduction_target must be between 0 and 1")
-        reduction = 1.0 - tokens_median / args.baseline_tokens_median
-        report["baseline_tokens_median"] = args.baseline_tokens_median
-        report["token_reduction_actual"] = reduction
-        report["token_reduction_target"] = args.token_reduction_target
-        report["token_target_met"] = reduction >= args.token_reduction_target
-    else:
-        report["token_target_met"] = None
 
-    rendered = json.dumps(report, ensure_ascii=False, indent=2)
+def validate_report_args(args: argparse.Namespace) -> None:
+    if args.repeat < 1 or args.models < 1 or args.clients < 1:
+        raise ValueError("repeat, models, and clients must be >= 1")
+    if not 0.0 <= args.non_inferiority_margin <= 1.0:
+        raise ValueError("non_inferiority_margin must be between 0 and 1")
+    if not 0.0 <= args.token_reduction_target <= 1.0:
+        raise ValueError("token_reduction_target must be between 0 and 1")
+    if args.baseline_success_rate is not None and not 0.0 <= args.baseline_success_rate <= 1.0:
+        raise ValueError("baseline_success_rate must be between 0 and 1")
+    if args.baseline_tokens_median is not None and args.baseline_tokens_median <= 0:
+        raise ValueError("baseline_tokens_median must be > 0")
+
+
+def report(args: argparse.Namespace) -> int:
+    validate_report_args(args)
+    tasks = load_tasks(Path(args.task_manifest))
+    task_ids = {task["id"] for task in tasks}
+    runs = load_runs(Path(args.runs_dir))
+    if not runs:
+        raise ValueError(f"no run records found in {args.runs_dir}")
+
+    seen_run_ids: set[str] = set()
+    control_runs: list[dict] = []
+    treatment_runs: list[dict] = []
+    for run in runs:
+        arm = validate_run(run, task_ids)
+        run_id = run.get("run_id")
+        if run_id is not None:
+            if run_id in seen_run_ids:
+                raise ValueError(f"duplicate run_id: {run_id}")
+            seen_run_ids.add(run_id)
+        if arm == "control":
+            control_runs.append(run)
+        else:
+            treatment_runs.append(run)
+
+    paired_mode = bool(args.paired or control_runs)
+    treatment_eval = evaluate_arm(treatment_runs, task_ids, args.models, args.clients, args.repeat)
+
+    if not paired_mode:
+        coverage_errors = treatment_eval["coverage_errors"]
+        success_rate = treatment_eval["success_rate"]
+        tokens_median = treatment_eval["tokens_median"]
+        out: dict = {
+            "task_count": len(tasks),
+            "run_count": treatment_eval["run_count"],
+            "expected_runs": treatment_eval["expected_runs"],
+            "paired_mode": False,
+            "models": treatment_eval["models"],
+            "clients": treatment_eval["clients"],
+            "coverage_ok": treatment_eval["coverage_ok"],
+            "coverage_errors": coverage_errors,
+            "success_rate": success_rate,
+            "tokens_median": tokens_median,
+            "tokens_total": treatment_eval["tokens_total"],
+            "disk_bytes_total": treatment_eval["disk_bytes_total"],
+            "disk_bytes_median": treatment_eval["disk_bytes_median"],
+            "latency_ms_p50": treatment_eval["latency_ms_p50"],
+            "latency_ms_p95": treatment_eval["latency_ms_p95"],
+            "corrections": treatment_eval["corrections"],
+            "rework": treatment_eval["rework"],
+            "rollback": treatment_eval["rollback"],
+            "per_task": treatment_eval["per_task"],
+            "claim_scope": "canary baseline only; no causal claim without a registered control",
+        }
+        baseline_sr = args.baseline_success_rate
+        baseline_tok = args.baseline_tokens_median
+    else:
+        control_eval = evaluate_arm(control_runs, task_ids, args.models, args.clients, args.repeat)
+        coverage_errors = [f"[control] {msg}" for msg in control_eval["coverage_errors"]] + [
+            f"[treatment] {msg}" for msg in treatment_eval["coverage_errors"]
+        ]
+        success_rate = treatment_eval["success_rate"]
+        tokens_median = treatment_eval["tokens_median"]
+        baseline_sr = (
+            args.baseline_success_rate
+            if args.baseline_success_rate is not None
+            else (control_eval["success_rate"] if control_runs else None)
+        )
+        baseline_tok = (
+            args.baseline_tokens_median
+            if args.baseline_tokens_median is not None
+            else control_eval["tokens_median"]
+        )
+        out = {
+            "task_count": len(tasks),
+            "run_count": len(runs),
+            "expected_runs": treatment_eval["expected_runs"] * 2,
+            "paired_mode": True,
+            "models": sorted({run["model"] for run in runs}),
+            "clients": sorted({run["client"] for run in runs}),
+            "coverage_ok": not coverage_errors,
+            "coverage_errors": coverage_errors,
+            "success_rate": success_rate,
+            "tokens_median": tokens_median,
+            "tokens_total": treatment_eval["tokens_total"],
+            "disk_bytes_total": treatment_eval["disk_bytes_total"],
+            "disk_bytes_median": treatment_eval["disk_bytes_median"],
+            "latency_ms_p50": treatment_eval["latency_ms_p50"],
+            "latency_ms_p95": treatment_eval["latency_ms_p95"],
+            "corrections": treatment_eval["corrections"],
+            "rework": treatment_eval["rework"],
+            "rollback": treatment_eval["rollback"],
+            "per_task": treatment_eval["per_task"],
+            "arms": {"control": control_eval, "treatment": treatment_eval},
+        }
+
+    if baseline_sr is not None and treatment_runs:
+        out["baseline_success_rate"] = baseline_sr
+        out["success_rate_non_inferior"] = success_rate >= baseline_sr - args.non_inferiority_margin
+    else:
+        out["success_rate_non_inferior"] = None
+
+    if baseline_tok is not None and baseline_tok > 0 and tokens_median is not None:
+        reduction = 1.0 - tokens_median / baseline_tok
+        out["baseline_tokens_median"] = baseline_tok
+        out["token_reduction_actual"] = reduction
+        out["token_reduction_target"] = args.token_reduction_target
+        out["token_target_met"] = reduction >= args.token_reduction_target
+    else:
+        out["token_target_met"] = None
+
+    if paired_mode:
+        disk_delta = (
+            treatment_eval["disk_bytes_median"] - out["arms"]["control"]["disk_bytes_median"]
+            if (
+                treatment_eval["disk_bytes_median"] is not None
+                and out["arms"]["control"]["disk_bytes_median"] is not None
+            )
+            else None
+        )
+        out["treatment_vs_control"] = {
+            "success_rate_delta": (
+                round(success_rate - baseline_sr, 6)
+                if baseline_sr is not None and treatment_runs
+                else None
+            ),
+            "token_reduction_actual": out.get("token_reduction_actual"),
+            "disk_bytes_median_delta": disk_delta,
+        }
+        if coverage_errors:
+            out["claim_scope"] = "incomplete paired experiment (blocked); both control and treatment arms required"
+        elif out["success_rate_non_inferior"] is False or out["token_target_met"] is False:
+            out["claim_scope"] = "paired canary failed gate (blocked)"
+        else:
+            out["claim_scope"] = "paired control vs treatment canary"
+
+    out["passed"] = (
+        not coverage_errors
+        and out["success_rate_non_inferior"] is not False
+        and out["token_target_met"] is not False
+        and (not paired_mode or (bool(control_runs) and bool(treatment_runs)))
+    )
+
+    rendered = json.dumps(out, ensure_ascii=False, indent=2)
     if args.json_out:
         Path(args.json_out).write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
@@ -239,10 +374,10 @@ def report(args: argparse.Namespace) -> int:
     if coverage_errors:
         print("ERROR: incomplete real-task coverage", file=sys.stderr)
         return 2
-    if report["success_rate_non_inferior"] is False:
+    if out["success_rate_non_inferior"] is False:
         print("ERROR: task success rate is below the registered non-inferiority margin", file=sys.stderr)
         return 1
-    if report["token_target_met"] is False:
+    if out["token_target_met"] is False:
         print("ERROR: median token usage is below the registered reduction target", file=sys.stderr)
         return 1
     return 0
@@ -255,6 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     record = subparsers.add_parser("record", help="record one externally observed task run")
     record.add_argument("--runs-dir", default=str(DEFAULT_RUNS))
     record.add_argument("--task-manifest", default=str(DEFAULT_TASKS))
+    record.add_argument("--arm", choices=VALID_ARMS, default="treatment")
     record.add_argument("--task-id", required=True)
     record.add_argument("--model", required=True)
     record.add_argument("--client", required=True)
@@ -275,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     report_parser.add_argument("--models", type=int, default=2)
     report_parser.add_argument("--clients", type=int, default=2)
     report_parser.add_argument("--repeat", type=int, default=3)
+    report_parser.add_argument(
+        "--paired",
+        action="store_true",
+        help="require complete coverage for both control and treatment arms",
+    )
     report_parser.add_argument("--baseline-success-rate", type=float)
     report_parser.add_argument("--non-inferiority-margin", type=float, default=0.05)
     report_parser.add_argument("--baseline-tokens-median", type=float)
