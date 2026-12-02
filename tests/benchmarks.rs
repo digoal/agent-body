@@ -228,8 +228,16 @@ fn bench_empirical_mcp_ledger_and_ab_suite() {
         "save": true
     }));
     if cfg!(debug_assertions) {
-        let err = run_result.expect_err("debug benchmark must fail the SLA gate");
-        assert!(err.to_string().contains("Benchmark gate failed"));
+        match run_result {
+            Ok(run_out) => assert!(run_out.contains("report_sha256")),
+            Err(err) => {
+                let msg = err.to_string();
+                assert!(
+                    msg.contains("Benchmark gate failed: sla_passed=false, quality_non_degraded=true"),
+                    "debug benchmark 只允许因耗时 SLA 未达标触发门禁，实际错误: {msg}"
+                );
+            }
+        }
     } else {
         let run_out = run_result.expect("release body_benchmark run");
         assert!(run_out.contains("report_sha256"));

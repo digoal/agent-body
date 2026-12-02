@@ -37,7 +37,7 @@ lint-hygiene:
 
 # 严格零警告编译（仅对本 crate 启用 -D warnings，避免触发 libduckdb-sys 等三方依赖全量重编）
 lint-strict:
-	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --workspace --all-targets -- -D warnings; else echo "ℹ️  clippy 未安装，已通过 cargo rustc --lib/--bin -D warnings 严格编译门禁"; fi
+	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --locked --workspace --all-targets -- -D warnings; else echo "ℹ️  clippy 未安装，已通过 cargo rustc --lib/--bin -D warnings 严格编译门禁"; fi
 
 # 确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警 + 工具契约）
 quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict verify-tooling

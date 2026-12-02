@@ -104,7 +104,7 @@ unsafe fn put_json_value(
             let ptr = if bytes.is_empty() {
                 ptr::null()
             } else {
-                bytes.as_ptr() as *const c_char
+                bytes.as_ptr().cast::<c_char>()
             };
             (lib.syms.relate_params_put_string)(builder, name_ptr, ptr, bytes.len(), &mut err)
         }
@@ -155,7 +155,7 @@ unsafe fn read_owned_bytes_str(ptr: *const c_char, len: usize) -> String {
     if ptr.is_null() || len == 0 {
         return String::new();
     }
-    let slice = std::slice::from_raw_parts(ptr as *const u8, len);
+    let slice = std::slice::from_raw_parts(ptr.cast::<u8>(), len);
     String::from_utf8_lossy(slice).into_owned()
 }
 

@@ -333,13 +333,44 @@ mod tests {
 
     #[test]
     fn test_scan_repos_real_host() {
-        let repos = AssetsCatalogEngine::scan_repos(None).expect("扫描本地源码应该成功");
-        assert!(!repos.is_empty(), "宿主机上应该存在已克隆的源码仓库");
-        println!("扫描到宿主机源码仓库数量: {}", repos.len());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repos_root = dir.path();
 
-        // 验证当前 agent-body 或 duckdb 是否被探测到
-        let has_agent_body = repos.iter().any(|r| r.name == "agent-body");
-        println!("是否包含 agent-body 仓库: {}", has_agent_body);
+        let rust_repo = repos_root.join("agent-body");
+        fs::create_dir_all(rust_repo.join(".git")).expect("mkdir rust .git");
+        fs::write(rust_repo.join(".git/HEAD"), "ref: refs/heads/main\n").expect("write rust HEAD");
+        fs::write(rust_repo.join("Cargo.toml"), "[package]\nname = \"agent-body\"\n")
+            .expect("write Cargo.toml");
+
+        let py_repo = repos_root.join("demo-py");
+        fs::create_dir_all(py_repo.join(".git")).expect("mkdir py .git");
+        fs::write(py_repo.join(".git/HEAD"), "ref: refs/heads/dev\n").expect("write py HEAD");
+        fs::write(py_repo.join("pyproject.toml"), "[project]\nname = \"demo-py\"\n")
+            .expect("write pyproject.toml");
+
+        let root_str = repos_root.to_string_lossy().to_string();
+        let repos = AssetsCatalogEngine::scan_repos(Some(&[root_str.as_str()]))
+            .expect("扫描沙盒源码应该成功");
+        assert_eq!(repos.len(), 2);
+
+        let rust_entry = repos
+            .iter()
+            .find(|r| r.name == "agent-body")
+            .expect("应包含 agent-body 仓库");
+        assert!(rust_entry.is_git_repo);
+        assert_eq!(rust_entry.primary_lang.as_deref(), Some("Rust"));
+        assert_eq!(rust_entry.current_branch.as_deref(), Some("main"));
+
+        let py_entry = repos
+            .iter()
+            .find(|r| r.name == "demo-py")
+            .expect("应包含 demo-py 仓库");
+        assert!(py_entry.is_git_repo);
+        assert_eq!(py_entry.primary_lang.as_deref(), Some("Python"));
+        assert_eq!(py_entry.current_branch.as_deref(), Some("dev"));
+
+        let _ = AssetsCatalogEngine::scan_repos(None)
+            .expect("默认宿主机路径扫描应成功返回（允许空集合）");
     }
 
     #[test]
