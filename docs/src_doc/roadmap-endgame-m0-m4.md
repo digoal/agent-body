@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**M0 阻塞待解封（第 2 轮复盘重校准：`074ed44` 完成多项代码改造，但 GitHub RustSec 与 ARM quality-gate 红灯卡死制品链、0 release、0 真实任务跑分；已重开被虚标的 M1 主路径闭环项）**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-02（`main@1cdb416`）
+> 状态：**M0 临门收官（第 3 轮复盘重校准：GitHub CI `Run 47014694363` @ `d15504e` 已首次 10/10 绿灯并产出 4 平台制品，本机已补齐 `clippy`、真实任务已外部化至 3/20 自指；但发现 SBOM 格式/空壳错配与 `Cargo.toml 1.1.0` 版本漂移 2 颗打 tag 必炸地雷，且真实 A/B 仍为 0 实跑；继续冻结 M1/M2 新扩张）**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-03（`main@d15504e`）
 > 对应 ISSUE：#65
-> 承接：[第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -72,7 +72,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] 协作锁修复 shared→exclusive 失败不得返回 `Granted`；release 改条件删除；祖先/后代冲突进入同一事务。
 - [x] 统一 PG helper，所有 live 测试识别 `AGENT_BODY_REQUIRE_PG`；CI 强制 PG，Relate 在配置 `RELATE_LIB` 时强制，缺依赖直接失败。
 - [x] benchmark 改用 release 模式；SLA 失败在 CLI/MCP/Web 均非零/错误退出；CI 保存性能制品。
-- [ ] **[R2 阻断 P0]** 修复 `Cargo.lock` RustSec 漏洞告警与 `ubuntu-24.04-arm` CI quality-gate 失败（对齐本地 `clippy` 与 `cargo-audit`），使 GitHub Actions 四平台 `release-artifacts` 真正变绿；明确 `Relate live integration` 在公有 CI 中的实验级可选策略。（本地进展：3 项 RustSec 漏洞、严格 `clippy` 0 告警与全量工作区测试已本地全绿，待提交推送后验证远端 GitHub Actions 4/4 平台通过）
+- [x] **[R2 阻断 P0]** 修复 `Cargo.lock` RustSec 漏洞告警与 `ubuntu-24.04-arm` CI quality-gate 失败（对齐本地 `clippy` 与 `cargo-audit`），使 GitHub Actions 四平台 `release-artifacts` 真正变绿；明确 `Relate live integration` 在公有 CI 中的实验级可选策略。（已实证：Run `47014694363` @ `d15504e` 实现 10/10 活跃 Job 全绿与 4 平台 `release-artifacts` 产出，RustSec 0 漏洞，本机已补齐 `/root/.cargo/bin/cargo-clippy`）
 
 验收：P0 负测全绿；`AGENT_BODY_REQUIRE_PG=1 AGENT_BODY_REQUIRE_RELATE=1 RUST_TEST_THREADS=1 cargo test --workspace --locked` 无 skip；release benchmark 的 SLA 失败能让 CI 红。
 
@@ -83,7 +83,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] release 增加同 SHA CI 成功校验与 `release` environment；只晋升已测试 artifact，不重新构建。
 - [x] release 工作流生成 SBOM、keyless 签名、SLSA provenance、SHA-256，并包含四平台解包冒烟（含 macOS Intel）。
 - [x] 新增 `make verify-release`，统一校验资产包、SBOM、签名文件与 smoke 结果。
-- [ ] 在 GitHub CI 实跑 4/4 平台解包冒烟、签名与 provenance 校验。
+- [ ] **[R3 阻断 P0]** 修复 CI SBOM 生成与验签错配（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml#L223-L229) 改扫源码/`Cargo.lock` 输出完整依赖树并固定格式，[`scripts/verify_release.py`](../../scripts/verify_release.py#L52-L60) 兼容校验且补强非 mock 测试），并将 [`Cargo.toml`](../../Cargo.toml#L3) / [`scripts/citizen_sync.py`](../../scripts/citizen_sync.py#L171) 版本对齐至 `1.2.0-rc.1` 后重跑 `main` CI 绿灯，确保 tag 触发 `release.yml` 不在 `verify_release.py` 失败。
+- [ ] 在 GitHub CI/Release 实跑 4/4 平台签名与 provenance 校验（Run `47014694363` 已完成 4/4 平台解包冒烟，`release.yml` cosign/SLSA 待修完 SBOM 与打 tag 后首次实跑）。
 - [ ] 最终代码冻结后执行两次 clean release build 并比对 SHA-256。
 
 验收：两次 clean build 哈希一致；失败 CI 不能发版；校验签名和 provenance 通过；4/4 平台 smoke；安装 <5 分钟。
@@ -92,7 +93,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - [x] 新增 `tests/real_tasks/` 与 `scripts/real_task_eval.py`，固定 20 个任务与 2 模型 × 2 客户端 × 3 次复跑矩阵门禁（第 2 轮审计发现 17/20 题为仓库自指题且缺配对臂）。
 - [x] **[R2 新增]** 重构 `tests/real_tasks/tasks.json`（自检题已降至 3/20，新增 17 题外部独立工程/DBA/研究任务），并在 `scripts/real_task_eval.py` 内置 `arm=control|treatment` 配对对比（`tests/real_tasks/test_tooling.py` 6/6 通过）。
-- [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。
+- [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。（**[R3 校准]** 需先补齐外部任务最小沙箱夹具并将 [`scripts/real_task_eval.py`](../../scripts/real_task_eval.py#L19) 默认账本目录迁出易失临时目录；支持分层推进：先跑 Tier-1 最小外部配对样本验证止损线 2，再在 GA 前补齐 20×2×2×3 全矩阵）。
 - [ ] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练（同步补齐 `Cargo.toml` 版本对齐与 `release` Environment 保护）；[发布说明草案](../releases/v1.2.0-rc1.md)已建立。
 - [ ] Go/No-Go：full gate、CI 4/4 全绿、签名验签通过、20 外部任务真实配对基线、回滚 <5 分钟全部满足才晋升；否则延期并触发止损冻结。
 
@@ -173,6 +174,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - M2 过期保留：`body_memory_add(expires_at)` 写入与非法时间戳拒绝、RFC3339 规范化（含小写 `t/z`）、core10 Schema <12KB、SQLite/PG/DuckDB 原子过期归档及幂等契约通过；后台巡检报告新增 `expired_memories_archived`。
 - M1 事件契约补强：`event_replace_stream` 同样拒绝未知 schema version 且回滚保留原流；ActionEnvelope 与 KernelEventRecord 使用各自版本常量。
 - 发布治理待办：需在 GitHub 仓库设置中为 `release` environment 配置 required reviewers，并保护 `v*` tag；代码工作流已引用该 environment，但不能替代仓库侧权限配置。
+- 第 3 轮远端 CI 全绿实证（`2026-12-03T10:33:09+08:00`）：GitHub Actions Run `47014694363`（`main@d15504e`）`10/10` 活跃 Job 全绿（`RustSec`、`PostgreSQL 18`、`Release Benchmark & SLA Gate`、`ubuntu-latest`、`ubuntu-24.04-arm`、`macos-latest` 与 `Build Release Artifacts` 四平台全部 `success`，`Relate` 按预期 `skipped`），产出 9 份制品（4 平台压缩包 34.6–41.0 MB + 4 份 SBOM + benchmark 报告）；同时排查确认 CI SBOM 仅 781–784B（SPDX JSON）且与 `verify_release.py`（CycloneDX）错配、待修复。
+- 第 3 轮复盘本地复检（`2026-12-03` CST）：`retro_snapshot.py --markdown --github` exit 0，`make quality-gate`（含 `evolution-check`、`citizen-audit` CC-1~CC-8、`arch-check`、`lint-panic`、`lint-hygiene`、`lint-strict` 与 `/root/.cargo/bin/cargo-clippy --workspace --all-targets -D warnings`、`verify-tooling` 6/6）全绿通过。
 
 现有门禁：
 
