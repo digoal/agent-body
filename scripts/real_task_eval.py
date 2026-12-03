@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TASKS = ROOT / "tests/real_tasks/tasks.json"
-DEFAULT_RUNS = Path.home() / "new/tmp/agent-body-real-task-eval"
+DEFAULT_RUNS = Path.home() / ".agent-body" / "eval" / "real_tasks"
 VALID_ARMS = ("control", "treatment")
 
 

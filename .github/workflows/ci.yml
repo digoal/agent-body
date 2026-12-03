@@ -220,12 +220,21 @@ jobs:
             --source-date-epoch "$SOURCE_DATE_EPOCH" \
             --binaries agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal
 
+      - name: Stage Cargo manifests for SBOM
+        shell: bash
+        run: |
+          rm -rf sbom_input
+          mkdir -p sbom_input
+          cp Cargo.toml Cargo.lock sbom_input/
+
       - name: Generate SBOM
         uses: anchore/sbom-action@v0
         with:
-          path: dist/
+          path: sbom_input/
+          format: cyclonedx-json
           artifact-name: ${{ matrix.asset_name }}.sbom.json
           output-file: dist/${{ matrix.asset_name }}.sbom.json
+          upload-artifact: false
           upload-release-artifacts: false
 
       - name: Smoke-test packaged release binaries
@@ -243,6 +252,10 @@ jobs:
             --arg target "${{ matrix.target }}" \
             '{asset: $asset, target: $target, smoke_passed: true}' \
             > "dist/${{ matrix.asset_name }}.smoke.json"
+
+      - name: Verify unsigned release artifact bundle
+        shell: bash
+        run: python3 scripts/verify_release.py --dist dist --unsigned
 
       - name: Upload tested release artifacts
         uses: actions/upload-artifact@v4

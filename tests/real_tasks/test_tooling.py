@@ -184,7 +184,18 @@ class ReleaseToolingTests(unittest.TestCase):
             asset.write_bytes(b"tarball")
             checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
             Path(f"{asset}.sha256").write_text(f"{checksum}  {asset.name}\n", encoding="utf-8")
-            Path(f"{asset}.sbom.json").write_text(json.dumps({"bomFormat": "CycloneDX"}), encoding="utf-8")
+            Path(f"{asset}.sbom.json").write_text(
+                json.dumps(
+                    {
+                        "bomFormat": "CycloneDX",
+                        "specVersion": "1.5",
+                        "components": [
+                            {"type": "library", "name": "agent-body", "version": "1.2.0-rc1"}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
             Path(f"{asset}.smoke.json").write_text(
                 json.dumps({"asset": asset.name, "target": "test-target", "smoke_passed": True}),
                 encoding="utf-8",
@@ -204,6 +215,50 @@ class ReleaseToolingTests(unittest.TestCase):
             missing = run_script("verify_release.py", "--dist", tmp, "--unsigned")
             self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
             self.assertNotIn("Traceback", missing.stderr)
+
+    def test_verify_release_sbom_accepts_spdx_and_rejects_hollow_sboms(self) -> None:
+        cases = [
+            ({"spdxVersion": "SPDX-2.3", "packages": [{"name": "agent-body"}]}, 0),
+            ({"bomFormat": "CycloneDX", "specVersion": "1.5", "components": []}, 1),
+            ({"spdxVersion": "SPDX-2.3", "packages": []}, 1),
+            ({"foo": "bar"}, 1),
+        ]
+        for sbom_payload, expected_rc in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                dist = Path(tmp)
+                asset = dist / "agent-body-test.tar.gz"
+                asset.write_bytes(b"tarball")
+                checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
+                Path(f"{asset}.sha256").write_text(f"{checksum}  {asset.name}\n", encoding="utf-8")
+                Path(f"{asset}.sbom.json").write_text(json.dumps(sbom_payload), encoding="utf-8")
+                Path(f"{asset}.smoke.json").write_text(
+                    json.dumps({"asset": asset.name, "target": "test-target", "smoke_passed": True}),
+                    encoding="utf-8",
+                )
+                result = run_script("verify_release.py", "--dist", tmp, "--unsigned")
+                self.assertEqual(
+                    result.returncode,
+                    expected_rc,
+                    f"payload={sbom_payload} stdout={result.stdout} stderr={result.stderr}",
+                )
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_ci_workflow_sbom_and_bundle_gate(self) -> None:
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("format: cyclonedx-json", ci_text)
+        self.assertIn("path: sbom_input/", ci_text)
+        self.assertIn("upload-artifact: false", ci_text)
+        self.assertNotIn("path: dist/\n", ci_text)
+        self.assertIn("python3 scripts/verify_release.py --dist dist --unsigned", ci_text)
+
+    def test_eval_default_ledger_path_is_persistent_and_synced(self) -> None:
+        eval_text = (ROOT / "scripts/real_task_eval.py").read_text(encoding="utf-8")
+        retro_text = (ROOT / "skills/agent-body-retrospective/scripts/retro_snapshot.py").read_text(encoding="utf-8")
+        self.assertNotIn("new/tmp", eval_text)
+        self.assertNotIn('/ "tmp" /', retro_text)
+        expected_tail = 'Path.home() / ".agent-body" / "eval" / "real_tasks"'
+        self.assertIn(expected_tail, eval_text)
+        self.assertIn(expected_tail, retro_text)
 
 
 if __name__ == "__main__":

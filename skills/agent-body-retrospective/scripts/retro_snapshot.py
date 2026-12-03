@@ -300,7 +300,7 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
         if self_ref_pat.search(f"{t.get('prompt', '')} {t.get('acceptance', '')}")
     ]
 
-    target_eval_dir = eval_dir or (Path.home() / "new" / "tmp" / "agent-body-real-task-eval")
+    target_eval_dir = eval_dir or (Path.home() / ".agent-body" / "eval" / "real_tasks")
     run_files = 0
     if target_eval_dir.exists():
         run_files = sum(

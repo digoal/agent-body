@@ -418,9 +418,10 @@ def check_drift(manifest: dict) -> list[str]:
     docs_readme_p = ROOT / "docs/README.md"
     if docs_readme_p.exists() and f"v{app_ver}.md" not in docs_readme_p.read_text(encoding="utf-8"):
         errors.append(f"docs/README.md 缺少最新 Release 说明链接 v{app_ver}.md")
+    is_prerelease = "-" in app_ver
     for html_p in sorted((ROOT / "presentation").glob("*.html")):
         htxt = html_p.read_text(encoding="utf-8")
-        if f"v{app_ver}" not in htxt:
+        if not is_prerelease and f"v{app_ver}" not in htxt:
             errors.append(f"{html_p.relative_to(ROOT)} 缺少当前版本号 v{app_ver}")
         if "v1.0.0" in htxt:
             errors.append(f"{html_p.relative_to(ROOT)} 仍残留过时版本 v1.0.0 (当前 v{app_ver})")

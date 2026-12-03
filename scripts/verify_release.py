@@ -53,8 +53,18 @@ def verify_asset(asset: Path, unsigned: bool = False) -> list[str]:
     if sbom_path.is_file():
         try:
             sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
-            if not sbom.get("bomFormat") and not sbom.get("specVersion"):
-                errors.append(f"invalid SBOM: {sbom_path.name}")
+            if not isinstance(sbom, dict):
+                errors.append(f"invalid SBOM object: {sbom_path.name}")
+            elif sbom.get("bomFormat") == "CycloneDX" and sbom.get("specVersion"):
+                components = sbom.get("components")
+                if not isinstance(components, list) or len(components) == 0:
+                    errors.append(f"empty CycloneDX SBOM components: {sbom_path.name}")
+            elif sbom.get("spdxVersion"):
+                packages = sbom.get("packages")
+                if not isinstance(packages, list) or len(packages) == 0:
+                    errors.append(f"empty SPDX SBOM packages: {sbom_path.name}")
+            else:
+                errors.append(f"invalid SBOM (expected CycloneDX or SPDX): {sbom_path.name}")
         except Exception as exc:
             errors.append(f"invalid SBOM JSON: {sbom_path.name}: {exc}")
 
