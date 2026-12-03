@@ -394,6 +394,8 @@ pub(crate) enum StorageCommands {
     },
     #[command(about = "查看当前生效的存储后端技术栈与配置")]
     Info,
+    #[command(about = "压缩历史 SQLite TEXT 向量为二进制 BLOB、清理归档记忆向量并执行 VACUUM")]
+    Compact,
     #[command(about = "从规范事件日志重建或检查审计投影")]
     Projections {
         #[command(subcommand)]

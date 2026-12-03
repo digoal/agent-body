@@ -15,6 +15,32 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         println!("配置 PostgreSQL URL: {}", pg);
                     }
                 }
+                StorageCommands::Compact => {
+                    if storage.provider_name() != "sqlite" {
+                        println!("当前存储后端为 {}，仅 SQLite 后端支持历史向量压缩与 VACUUM。", storage.provider_name());
+                        return Ok(());
+                    }
+                    if !cfg.db_path.exists() {
+                        anyhow::bail!("SQLite 数据库文件不存在: {:?}", cfg.db_path);
+                    }
+                    drop(storage);
+                    let before_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+                    let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
+                    let compact = provider.compact_legacy_storage()?;
+                    drop(provider);
+                    let after_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+                    println!("🗜️ SQLite 存储压缩与 VACUUM 完成:");
+                    println!(
+                        "  - 转换向量记录:   assets={} | memories={} | facts={}",
+                        compact.assets_converted, compact.memories_converted, compact.facts_converted
+                    );
+                    println!("  - 清理归档记忆向量: {} 条", compact.archived_memories_cleared);
+                    println!(
+                        "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB",
+                        before_bytes as f64 / (1024.0 * 1024.0),
+                        after_bytes as f64 / (1024.0 * 1024.0)
+                    );
+                }
                 StorageCommands::Projections { action } => {
                     crate::cli_handlers::projections::handle_projections(action, cfg, storage)?;
                 }
