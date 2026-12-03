@@ -364,7 +364,9 @@ fn test_gc_cleans_expired_only() {
 #[test]
 fn test_pg_advisory_lock_cross_connection() {
     use agent_body::storage::PgStorageProvider;
-    let temp_db = pg::TempPgDatabase::try_create().expect("PostgreSQL test database");
+    let Some(temp_db) = pg::TempPgDatabase::try_create() else {
+        return;
+    };
     let p1 = PgStorageProvider::connect(&temp_db.pg_url).expect("connect p1");
     let p2 = PgStorageProvider::connect(&temp_db.pg_url).expect("connect p2");
 
