@@ -183,6 +183,43 @@ pub fn is_loopback_origin(origin: &str) -> bool {
     false
 }
 
+fn has_invalid_authority_chars(s: &str) -> bool {
+    s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '?' | '#'))
+}
+
+fn strip_default_port(authority: &str, default_port_suffix: &str) -> String {
+    let lower = authority.to_ascii_lowercase();
+    lower
+        .strip_suffix(default_port_suffix)
+        .unwrap_or(&lower)
+        .to_string()
+}
+
+/// 校验请求 Origin 是否受信任：放行本机回环 Origin，以及与 Host 请求头严格同源的非回环 Origin
+pub fn is_trusted_origin(origin: &str, host_header: Option<&str>) -> bool {
+    if is_loopback_origin(origin) {
+        return true;
+    }
+    let trimmed = origin.trim();
+    let (authority, default_port_suffix) = if let Some(rest) = trimmed.strip_prefix("http://") {
+        (rest, ":80")
+    } else if let Some(rest) = trimmed.strip_prefix("https://") {
+        (rest, ":443")
+    } else {
+        return false;
+    };
+    if has_invalid_authority_chars(authority) {
+        return false;
+    }
+    let Some(host) = host_header.map(str::trim).filter(|s| !has_invalid_authority_chars(s)) else {
+        return false;
+    };
+    strip_default_port(authority, default_port_suffix)
+        == strip_default_port(host, default_port_suffix)
+}
+
 impl HttpResponse {
     pub fn new(status: StatusCode) -> Self {
         let mut headers = HashMap::new();

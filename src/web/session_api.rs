@@ -133,6 +133,7 @@ pub async fn handle_sessions_stream(
 Content-Type: text/event-stream\r\n\
 Cache-Control: no-cache\r\n\
 Connection: keep-alive\r\n\
+X-Accel-Buffering: no\r\n\
 {}\r\n",
         cors_line
     );

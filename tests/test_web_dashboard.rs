@@ -518,3 +518,113 @@ async fn test_web_server_fragmented_and_large_headers() {
     let text3 = String::from_utf8_lossy(&resp3);
     assert!(text3.contains("400 Bad Request"), "超 32KB 头必须返回 400: {}", text3);
 }
+
+#[tokio::test]
+async fn test_non_loopback_sse_requires_bearer_token_and_streams_events() {
+    let storage = Arc::new(SqliteStorageProvider::open_in_memory().expect("open memory db"));
+    storage.init().expect("init storage");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind free port");
+    let bound_port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+
+    // host 设为 0.0.0.0 以启用非回环强制鉴权策略（run() 内仍可通过 127.0.0.1 连上 0.0.0.0 监听端口）
+    let config = WebConfig {
+        host: "0.0.0.0".to_string(),
+        port: bound_port,
+        auth_token: Some("sse-secret-token".to_string()),
+    };
+    let server = WebServer::new(config, storage);
+    tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    // 1. 不带 Authorization 访问 /api/v1/stream 必须返回 401，并带 loopback CORS 头
+    let mut unauth_stream = TcpStream::connect(format!("127.0.0.1:{}", bound_port))
+        .await
+        .expect("connect unauth sse");
+    unauth_stream
+        .write_all(
+            b"GET /api/v1/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:8756\r\n\r\n",
+        )
+        .await
+        .expect("write unauth sse");
+    unauth_stream.flush().await.expect("flush unauth sse");
+    let mut unauth_resp = Vec::new();
+    unauth_stream.read_to_end(&mut unauth_resp).await.expect("read unauth sse");
+    let unauth_text = String::from_utf8_lossy(&unauth_resp);
+    assert!(
+        unauth_text.contains("401 Unauthorized"),
+        "missing token on non-loopback SSE must return 401: {}",
+        unauth_text
+    );
+    assert!(
+        unauth_text.contains("Access-Control-Allow-Origin: http://127.0.0.1:8756"),
+        "401 SSE response must carry loopback CORS header: {}",
+        unauth_text
+    );
+
+    // 2. 带 Authorization: Bearer 访问 /api/v1/stream 应返回 200 + welcome 事件
+    let mut sse_stream = TcpStream::connect(format!("127.0.0.1:{}", bound_port))
+        .await
+        .expect("connect auth sse");
+    sse_stream
+        .write_all(
+            b"GET /api/v1/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer sse-secret-token\r\n\r\n",
+        )
+        .await
+        .expect("write auth sse");
+    sse_stream.flush().await.expect("flush auth sse");
+
+    let mut sse_buf = [0u8; 4096];
+    let mut sse_welcome = String::new();
+    for _ in 0..10 {
+        let n = tokio::time::timeout(Duration::from_secs(2), sse_stream.read(&mut sse_buf))
+            .await
+            .expect("sse read timeout")
+            .expect("sse read ok");
+        if n == 0 {
+            break;
+        }
+        sse_welcome.push_str(&String::from_utf8_lossy(&sse_buf[..n]));
+        if sse_welcome.contains("Connected to Agent Body Event Stream") {
+            break;
+        }
+    }
+    assert!(sse_welcome.contains("HTTP/1.1 200 OK"), "{}", sse_welcome);
+    assert!(sse_welcome.contains("Content-Type: text/event-stream"), "{}", sse_welcome);
+    assert!(sse_welcome.contains("X-Accel-Buffering: no"), "{}", sse_welcome);
+    assert!(sse_welcome.contains("Connected to Agent Body Event Stream"), "{}", sse_welcome);
+
+    // 3. 带 Authorization: Bearer 访问 /api/v1/sessions/stream 应返回 200 + snapshot 事件
+    let mut sess_stream = TcpStream::connect(format!("127.0.0.1:{}", bound_port))
+        .await
+        .expect("connect auth sessions sse");
+    sess_stream
+        .write_all(
+            b"GET /api/v1/sessions/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer sse-secret-token\r\n\r\n",
+        )
+        .await
+        .expect("write auth sessions sse");
+    sess_stream.flush().await.expect("flush auth sessions sse");
+
+    let mut sess_snapshot = String::new();
+    for _ in 0..10 {
+        let n = tokio::time::timeout(Duration::from_secs(2), sess_stream.read(&mut sse_buf))
+            .await
+            .expect("sessions sse read timeout")
+            .expect("sessions sse read ok");
+        if n == 0 {
+            break;
+        }
+        sess_snapshot.push_str(&String::from_utf8_lossy(&sse_buf[..n]));
+        if sess_snapshot.contains("\"type\":\"snapshot\"") {
+            break;
+        }
+    }
+    assert!(sess_snapshot.contains("HTTP/1.1 200 OK"), "{}", sess_snapshot);
+    assert!(sess_snapshot.contains("Content-Type: text/event-stream"), "{}", sess_snapshot);
+    assert!(sess_snapshot.contains("X-Accel-Buffering: no"), "{}", sess_snapshot);
+    assert!(sess_snapshot.contains("\"type\":\"snapshot\""), "{}", sess_snapshot);
+}

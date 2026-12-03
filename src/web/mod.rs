@@ -112,6 +112,86 @@ mod tests {
     }
 
     #[test]
+    fn test_web_same_origin_non_loopback_allowed_and_cross_origin_denied() {
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite memory init"));
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let token = Some("web-test-token".to_string());
+
+        let make_post = |host: &str, origin: &str| HttpRequest {
+            method: Method::Post,
+            path: "/api/v1/links/repair".to_string(),
+            raw_query: String::new(),
+            query_params: Default::default(),
+            headers: [
+                ("host".to_string(), host.to_string()),
+                ("origin".to_string(), origin.to_string()),
+                ("content-type".to_string(), "application/json".to_string()),
+                ("authorization".to_string(), "Bearer web-test-token".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            body: b"{}".to_vec(),
+        };
+
+        // 1. 同源非回环 POST（如局域网 IP 访问 WebUI 点击实验/修复）必须放行
+        let same_origin = make_post("192.168.1.50:8756", "http://192.168.1.50:8756");
+        let ok = server::WebServer::route_request_arc_with_policy(
+            &same_origin,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(ok.status, StatusCode::OK);
+
+        // 2. 同机不同端口必须拒绝 403 Untrusted Origin
+        let diff_port = make_post("192.168.1.50:8756", "http://192.168.1.50:3000");
+        let resp_port = server::WebServer::route_request_arc_with_policy(
+            &diff_port,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(resp_port.status, StatusCode::FORBIDDEN);
+        assert!(std::str::from_utf8(&resp_port.body).unwrap().contains("Untrusted Origin"));
+
+        // 3. 跨站恶意 Origin 必须拒绝 403
+        let cross_origin = make_post("192.168.1.50:8756", "https://evil.example");
+        let resp_cross = server::WebServer::route_request_arc_with_policy(
+            &cross_origin,
+            storage.clone(),
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(resp_cross.status, StatusCode::FORBIDDEN);
+
+        // 4. 畸形 userinfo 注入 Origin 必须拒绝 403
+        let injected = make_post("192.168.1.50:8756", "http://evil.example@192.168.1.50:8756");
+        let resp_inj = server::WebServer::route_request_arc_with_policy(
+            &injected,
+            storage,
+            &start_time,
+            &token,
+            true,
+        );
+        assert_eq!(resp_inj.status, StatusCode::FORBIDDEN);
+
+        // 5. 默认端口规范化匹配
+        assert!(http::is_trusted_origin(
+            "https://body.example.com",
+            Some("body.example.com:443")
+        ));
+        assert!(http::is_trusted_origin(
+            "http://body.example.com:80",
+            Some("body.example.com")
+        ));
+        assert!(!http::is_trusted_origin("https://body.example.com", None));
+    }
+
+    #[test]
     fn test_web_health_and_overview_routing() {
         let storage = SqliteStorageProvider::open_in_memory().expect("sqlite memory init");
         storage.init().expect("sqlite init");
@@ -765,5 +845,162 @@ mod tests {
         assert!(std::str::from_utf8(&api_resp.body)
             .expect("utf8 api")
             .contains("agent_body_homeostasis_score"));
+    }
+
+    fn strip_js_comments(src: &str) -> String {
+        let mut out = String::with_capacity(src.len());
+        let mut chars = src.chars().peekable();
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        while let Some(c) = chars.next() {
+            if let Some(q) = quote {
+                out.push(c);
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+                continue;
+            }
+            if c == '"' || c == '\'' || c == '`' {
+                quote = Some(c);
+                out.push(c);
+                continue;
+            }
+            if c == '/' {
+                match chars.peek().copied() {
+                    Some('/') => {
+                        chars.next();
+                        for nc in chars.by_ref() {
+                            if nc == '\n' {
+                                out.push('\n');
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    Some('*') => {
+                        chars.next();
+                        let mut prev = '\0';
+                        for nc in chars.by_ref() {
+                            if nc == '\n' {
+                                out.push('\n');
+                            }
+                            if prev == '*' && nc == '/' {
+                                break;
+                            }
+                            prev = nc;
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            out.push(c);
+        }
+        out
+    }
+
+    fn extract_fetch_arg_slices(cleaned: &str) -> Vec<(usize, String)> {
+        let bytes = cleaned.as_bytes();
+        let mut results = Vec::new();
+        let mut i = 0usize;
+        while i + 5 <= bytes.len() {
+            if bytes[i..].starts_with(b"fetch") {
+                let prev_ok = i == 0 || !matches!(bytes[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$' | b'.');
+                if prev_ok {
+                    let mut j = i + 5;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] == b'(' {
+                        let start = i;
+                        let mut depth = 0i32;
+                        let mut k = j;
+                        let mut quote: Option<u8> = None;
+                        let mut escaped = false;
+                        while k < bytes.len() {
+                            let b = bytes[k];
+                            if let Some(q) = quote {
+                                if escaped {
+                                    escaped = false;
+                                } else if b == b'\\' {
+                                    escaped = true;
+                                } else if b == q {
+                                    quote = None;
+                                }
+                            } else if b == b'"' || b == b'\'' || b == b'`' {
+                                quote = Some(b);
+                            } else if b == b'(' {
+                                depth += 1;
+                            } else if b == b')' {
+                                depth -= 1;
+                                if depth == 0 {
+                                    k += 1;
+                                    break;
+                                }
+                            }
+                            k += 1;
+                        }
+                        let line = cleaned[..start].matches('\n').count() + 1;
+                        results.push((line, cleaned[start..k.min(cleaned.len())].to_string()));
+                        i = k;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+        results
+    }
+
+    #[test]
+    fn test_web_frontend_auth_and_sse_contract() {
+        let modules = [
+            ("01_core.js", assets::JS_CORE),
+            ("02_topology_facts.js", assets::JS_TOPOLOGY_FACTS),
+            ("03_locks_eco_gov.js", assets::JS_LOCKS_ECO_GOV),
+            ("04_demo_bench_audit.js", assets::JS_DEMO_BENCH_AUDIT),
+            ("05_body.js", assets::JS_BODY),
+            ("06_active_sessions.js", assets::JS_ACTIVE_SESSIONS),
+        ];
+
+        for (name, raw) in modules {
+            let cleaned = strip_js_comments(raw);
+            let compact: String = cleaned.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(
+                !compact.contains("newEventSource("),
+                "{name} 禁止使用原生 EventSource（无法携带 Authorization: Bearer），请改用 createAuthSSE()"
+            );
+
+            if name != "01_core.js" {
+                for (line, call_slice) in extract_fetch_arg_slices(&cleaned) {
+                    assert!(
+                        call_slice.contains("buildAuthHeaders") || call_slice.contains("Authorization"),
+                        "{name}:{line} 发现未携带 buildAuthHeaders()/Authorization 的裸 fetch 调用: {call_slice}"
+                    );
+                }
+            }
+        }
+
+        let bundle = strip_js_comments(assets::app_js());
+        assert!(
+            bundle.contains("createAuthSSE(\"/api/v1/stream\""),
+            "全局 SSE 必须通过 createAuthSSE(\"/api/v1/stream\", ...) 建连"
+        );
+        assert!(
+            bundle.contains("createAuthSSE(") && bundle.contains("/api/v1/sessions/stream"),
+            "活跃会话 SSE 必须通过 createAuthSSE(..., ...) 订阅 /api/v1/sessions/stream"
+        );
+        let prompt_start = bundle
+            .find("function promptAuthToken(")
+            .expect("01_core.js must define promptAuthToken");
+        let prompt_tail: String = bundle[prompt_start..].chars().take(800).collect();
+        assert!(
+            prompt_tail.contains("initSSE") && prompt_tail.contains("reconnectSessionsSSE"),
+            "promptAuthToken 更新 Token 后必须触发 initSSE() 与 reconnectSessionsSSE() 自动重连"
+        );
     }
 }

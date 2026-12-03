@@ -338,7 +338,8 @@ impl WebServer {
 
         // 处理 SSE 实时流；非回环暴露时先执行与 REST 统一的鉴权。
         if req.method == Method::Get && matches!(req.path.as_str(), "/api/v1/stream" | "/api/v1/sessions/stream") {
-            if let Some(resp) = check_write_or_sensitive_auth(&req, &auth_token, enforce_token_for_writes) {
+            if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, enforce_token_for_writes) {
+                resp.apply_cors_for_origin(origin_hdr.as_deref());
                 stream.write_all(&resp.to_bytes()).await?;
                 stream.flush().await?;
                 return Ok(());
@@ -410,7 +411,8 @@ impl WebServer {
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
         if let Some(origin) = req.headers.get("origin") {
-            if !crate::web::http::is_loopback_origin(origin) {
+            let host = req.headers.get("host").map(String::as_str);
+            if !crate::web::http::is_trusted_origin(origin, host) {
                 return HttpResponse::json(
                     StatusCode::FORBIDDEN,
                     &serde_json::json!({
@@ -738,6 +740,7 @@ impl WebServer {
 Content-Type: text/event-stream\r\n\
 Cache-Control: no-cache\r\n\
 Connection: keep-alive\r\n\
+X-Accel-Buffering: no\r\n\
 {}\r\n",
             cors_line
         );
@@ -756,17 +759,25 @@ Connection: keep-alive\r\n\
 
         let mut rx = event_tx.subscribe();
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(15));
+        // 跳过首次立即触发的 tick，避免刚发完 welcome 又立即发空心跳
+        interval.tick().await;
 
         loop {
             tokio::select! {
-                // 监听广播事件
-                Ok(msg) = rx.recv() => {
-                    let sse_line = format!("data: {}\n\n", msg);
-                    if stream.write_all(sse_line.as_bytes()).await.is_err() {
-                        break;
-                    }
-                    if stream.flush().await.is_err() {
-                        break;
+                // 监听广播事件（显式处理 Lagged/Closed，避免分支被 refutable pattern 静默禁用）
+                recv_res = rx.recv() => {
+                    match recv_res {
+                        Ok(msg) => {
+                            let sse_line = format!("data: {}\n\n", msg);
+                            if stream.write_all(sse_line.as_bytes()).await.is_err() {
+                                break;
+                            }
+                            if stream.flush().await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
                     }
                 }
                 // 定时保活心跳

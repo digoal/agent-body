@@ -232,7 +232,9 @@
 
   async function fetchSnapshotFallback() {
     try {
-      const resp = await fetch(`/api/v1/sessions/active?ttl_secs=${sessionsState.ttlSecs}&limit=50`);
+      const resp = await fetch(`/api/v1/sessions/active?ttl_secs=${sessionsState.ttlSecs}&limit=50`, {
+        headers: buildAuthHeaders(),
+      });
       if (!resp.ok) return;
       const data = await resp.json();
       sessionsState.map.clear();
@@ -253,50 +255,52 @@
       sessionsState.es = null;
     }
 
-    if (typeof EventSource === "undefined") {
-      updateConnBadge(false, "浏览器不支持 SSE");
+    if (typeof ReadableStream === "undefined") {
+      updateConnBadge(false, "浏览器不支持流式 SSE");
       fetchSnapshotFallback();
       return;
     }
 
     const url = `/api/v1/sessions/stream?ttl_secs=${sessionsState.ttlSecs}&limit=50`;
-    const es = new EventSource(url);
-    sessionsState.es = es;
-
-    es.onopen = () => {
-      sessionsState.connected = true;
-      updateConnBadge(true, "SSE 实时连接");
-    };
-
-    es.onmessage = (ev) => {
-      if (!ev.data) return;
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === "snapshot") {
-          sessionsState.map.clear();
-          for (const row of msg.sessions || []) {
-            sessionsState.map.set(row.session_id, row);
+    const es = createAuthSSE(url, {
+      onOpen() {
+        sessionsState.connected = true;
+        updateConnBadge(true, "SSE 实时连接");
+      },
+      onMessage(ev) {
+        if (!ev.data) return;
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "snapshot") {
+            sessionsState.map.clear();
+            for (const row of msg.sessions || []) {
+              sessionsState.map.set(row.session_id, row);
+            }
+            renderSessions();
+            if (msg.dashboard) applyDashboard(msg.dashboard);
+          } else if (msg.type === "delta" && msg.session) {
+            sessionsState.map.set(msg.session.session_id, msg.session);
+            renderSessions();
+          } else if (msg.type === "gone" && msg.session_id) {
+            sessionsState.map.delete(msg.session_id);
+            renderSessions();
+          } else if (msg.type === "dashboard" && msg.dashboard) {
+            applyDashboard(msg.dashboard);
           }
-          renderSessions();
-          if (msg.dashboard) applyDashboard(msg.dashboard);
-        } else if (msg.type === "delta" && msg.session) {
-          sessionsState.map.set(msg.session.session_id, msg.session);
-          renderSessions();
-        } else if (msg.type === "gone" && msg.session_id) {
-          sessionsState.map.delete(msg.session_id);
-          renderSessions();
-        } else if (msg.type === "dashboard" && msg.dashboard) {
-          applyDashboard(msg.dashboard);
+        } catch (e) {
+          console.warn("[Sessions] SSE parse error:", e);
         }
-      } catch (e) {
-        console.warn("[Sessions] SSE parse error:", e);
-      }
-    };
-
-    es.onerror = () => {
-      sessionsState.connected = false;
-      updateConnBadge(false, "SSE 重连中...");
-    };
+      },
+      onAuthError(status) {
+        sessionsState.connected = false;
+        updateConnBadge(false, `SSE 需 Token (${status})`);
+      },
+      onError() {
+        sessionsState.connected = false;
+        updateConnBadge(false, "SSE 重连中...");
+      },
+    });
+    sessionsState.es = es;
   }
 
   // ─── Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 ────────
@@ -412,7 +416,7 @@
   async function loadStatementsReport() {
     try {
       const url = `/api/v1/sessions/statements?window_secs=${sessionsState.stmtWindowSecs}&top_n=10&buckets=8&sort_by=${encodeURIComponent(sessionsState.stmtSortBy)}`;
-      const resp = await fetch(url);
+      const resp = await fetch(url, { headers: buildAuthHeaders() });
       if (!resp.ok) return;
       const rep = await resp.json();
       const badge = document.getElementById("statements-summary-badge");
@@ -611,7 +615,7 @@
   async function fetchDashboard() {
     try {
       const url = `/api/v1/sessions/dashboard?ttl_secs=${sessionsState.ttlSecs}&limit=50&top_n=${sessionsState.dashTopN}`;
-      const resp = await fetch(url);
+      const resp = await fetch(url, { headers: buildAuthHeaders() });
       if (!resp.ok) return;
       applyDashboard(await resp.json());
     } catch (e) {
@@ -699,6 +703,12 @@
       });
     }
   }
+
+  window.reconnectSessionsSSE = function () {
+    connectSessionsSSE();
+    loadStatementsReport();
+    fetchDashboard();
+  };
 
   window.loadActiveSessionsView = function () {
     bindSessionControls();

@@ -536,44 +536,63 @@ async function loadParityMatrix() {
 function initSSE() {
   const badge = document.getElementById("sse-badge");
   const stream = document.getElementById("event-stream");
+  if (!badge || !stream) return;
+  if (state.sseClient) {
+    try { state.sseClient.close(); } catch (_) {}
+    state.sseClient = null;
+  }
   try {
-    const es = new EventSource("/api/v1/stream");
-    es.onopen = () => {
-      badge.className = "sse-pill";
-      badge.innerText = "SSE 在线";
-    };
-    es.onmessage = (event) => {
-      let evType = "EVENT";
-      let evBody = event.data;
-      let evTime = new Date().toLocaleTimeString("zh-CN", { hour12: false });
-      try {
-        const parsed = JSON.parse(event.data);
-        evType = String(parsed.type || "event").toUpperCase();
-        evBody = parsed.message || parsed.path || event.data;
-        if (parsed.timestamp) {
-          evTime = new Date(parsed.timestamp).toLocaleTimeString("zh-CN", { hour12: false });
-        }
-      } catch (_) {}
-      const div = document.createElement("div");
-      div.className = "event-item ok";
-      div.innerHTML = `<div class="ev-head"><span class="badge">${esc(evType)}</span><span class="ev-time">${esc(evTime)}</span></div><div class="ev-body">${esc(evBody)}</div>`;
-      stream.prepend(div);
-      while (stream.children.length > 80) stream.removeChild(stream.lastChild);
+    state.sseClient = createAuthSSE("/api/v1/stream", {
+      onOpen() {
+        badge.dataset.needAuth = "0";
+        badge.style.cursor = "";
+        badge.className = "sse-pill";
+        badge.innerText = "SSE 在线";
+        badge.title = "实时事件流已连接";
+      },
+      onMessage(event) {
+        let evType = "EVENT";
+        let evBody = event.data;
+        let evTime = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+        try {
+          const parsed = JSON.parse(event.data);
+          evType = String(parsed.type || "event").toUpperCase();
+          evBody = parsed.message || parsed.path || event.data;
+          if (parsed.timestamp) {
+            evTime = new Date(parsed.timestamp).toLocaleTimeString("zh-CN", { hour12: false });
+          }
+        } catch (_) {}
+        const div = document.createElement("div");
+        div.className = "event-item ok";
+        div.innerHTML = `<div class="ev-head"><span class="badge">${esc(evType)}</span><span class="ev-time">${esc(evTime)}</span></div><div class="ev-body">${esc(evBody)}</div>`;
+        stream.prepend(div);
+        while (stream.children.length > 80) stream.removeChild(stream.lastChild);
 
-      const sb = document.getElementById("sse-sidebar");
-      const ub = document.getElementById("sse-unread-badge");
-      if (sb && sb.classList.contains("collapsed") && ub) {
-        state.unreadSse = (state.unreadSse || 0) + 1;
-        ub.innerText = String(state.unreadSse);
-        ub.classList.remove("hidden");
-      }
-      loadOverview();
-      if (state.activeView === "locks") loadLocks();
-    };
-    es.onerror = () => {
-      badge.className = "sse-pill connecting";
-      badge.innerText = "SSE 重连中";
-    };
+        const sb = document.getElementById("sse-sidebar");
+        const ub = document.getElementById("sse-unread-badge");
+        if (sb && sb.classList.contains("collapsed") && ub) {
+          state.unreadSse = (state.unreadSse || 0) + 1;
+          ub.innerText = String(state.unreadSse);
+          ub.classList.remove("hidden");
+        }
+        loadOverview();
+        if (state.activeView === "locks") loadLocks();
+      },
+      onAuthError(status) {
+        badge.dataset.needAuth = "1";
+        badge.style.cursor = "pointer";
+        badge.className = "sse-pill connecting";
+        badge.innerText = "SSE 需 Token";
+        badge.title = `SSE 鉴权失败 (HTTP ${status})，点击配置 [web].auth_token`;
+      },
+      onError() {
+        badge.dataset.needAuth = "0";
+        badge.style.cursor = "";
+        badge.className = "sse-pill connecting";
+        badge.innerText = "SSE 重连中";
+        badge.title = "实时事件流断开，正在自动重连...";
+      },
+    });
   } catch (e) {
     badge.innerText = "SSE 不可用";
   }

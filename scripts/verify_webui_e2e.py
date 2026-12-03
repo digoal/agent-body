@@ -747,7 +747,12 @@ def wait_for_health(base_url: str, timeout_sec: float = 15.0) -> None:
     raise RuntimeError(f"WebUI 服务未在 {timeout_sec}s 内就绪: {last_err}")
 
 
-def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
+def run_browser_checks(
+    base_url: str,
+    auth_token: str,
+    browser_args: list[str] | None = None,
+    verify_unauth_flow: bool = False,
+) -> list[str]:
     from playwright.sync_api import sync_playwright
 
     errors: list[str] = []
@@ -756,7 +761,50 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
     http_errors: list[str] = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        # 避免容器或宿主环境的 HTTP_PROXY 劫持合成域名 agentbody.lan
+        browser_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")
+        }
+        browser = p.chromium.launch(headless=True, args=browser_args or [], env=browser_env)
+
+        # Stage 0: 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线
+        if verify_unauth_flow:
+            unauth_page_errors: list[str] = []
+            unauth_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            unauth_page = unauth_ctx.new_page()
+            unauth_page.set_default_timeout(20000)
+            unauth_page.on("pageerror", lambda err: unauth_page_errors.append(str(err)))
+            unauth_page.goto(base_url, wait_until="domcontentloaded")
+            unauth_page.wait_for_function(
+                """() => {
+                    const b = document.getElementById('sse-badge');
+                    return b && (b.innerText || '').includes('SSE 需 Token') && b.dataset.needAuth === '1';
+                }""",
+                timeout=15000,
+            )
+            unauth_page.once("dialog", lambda d: d.accept(auth_token))
+            unauth_page.click("#sse-badge")
+            unauth_page.wait_for_function(
+                "() => (document.getElementById('sse-badge')?.innerText || '').includes('SSE 在线')",
+                timeout=15000,
+            )
+            unauth_page.wait_for_function(
+                "() => (document.getElementById('k-host')?.innerText || '-') !== '-'",
+                timeout=15000,
+            )
+            unauth_page.wait_for_function(
+                "() => (document.getElementById('parity-badge')?.innerText || '').includes('43/43')",
+                timeout=15000,
+            )
+            if unauth_page_errors:
+                errors.append(
+                    f"非回环未鉴权降级阶段 JS Page Errors ({len(unauth_page_errors)}): {unauth_page_errors[:5]}"
+                )
+            unauth_ctx.close()
+            print("  ✅ [0/15] 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线正常")
+
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         context.add_init_script(
             f'window.localStorage.setItem("agent_body_auth_token", "{auth_token}");'
@@ -774,11 +822,12 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         page.on(
             "response",
             lambda resp: http_errors.append(f"{resp.status} {resp.url}")
-            if resp.status >= 400 and "/api/v1/" in resp.url
+            if resp.status >= 400
+            and ("/api/v1/" in resp.url or resp.url.rstrip("/").endswith("/metrics"))
             else None,
         )
 
-        # 1. 打开首页并校验顶部栏 KPI 与 43/43 对齐徽章
+        # 1. 打开首页并校验顶部栏 KPI、43/43 对齐徽章与 SSE 在线状态
         page.goto(base_url, wait_until="domcontentloaded")
         page.wait_for_function(
             "() => (document.getElementById('k-host')?.innerText || '-') !== '-'",
@@ -788,7 +837,11 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('parity-badge')?.innerText || '').includes('43/43')",
             timeout=15000,
         )
-        print("  ✅ [1/15] 首页拓扑与 43/43 对齐徽章渲染正常")
+        page.wait_for_function(
+            "() => (document.getElementById('sse-badge')?.innerText || '').includes('SSE 在线')",
+            timeout=15000,
+        )
+        print("  ✅ [1/15] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
 
         # 主题切换测试
         page.click("#btn-theme-toggle")
@@ -869,7 +922,12 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
             "() => (document.getElementById('body-perf-awr-box')?.innerText || '').includes('AWR 诊断报告')",
             timeout=15000,
         )
-        print("  ✅ [6/15] 本体中枢体征、黄金基准快照与 AWR 差分报告正常")
+        page.click("#btn-body-perf-metrics")
+        page.wait_for_function(
+            "() => (document.getElementById('body-perf-metrics-box')?.innerText || '').includes('agent_body_homeostasis_score')",
+            timeout=15000,
+        )
+        print("  ✅ [6/15] 本体中枢体征、黄金基准快照、AWR 差分报告与 /metrics 实时拉取正常")
 
         # 7. 双域行为审计
         page.click("button.nav-btn[data-view='audit']")
@@ -926,9 +984,13 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
         )
         print("  ✅ [9/15] 路演演示剧场真引擎执行与渲染正常")
 
-        # 10. 活跃会话实时视图：会话维度 Top-N 排行 + 实时洞察 + 健康分 (Phase 89)
+        # 10. 活跃会话实时视图：会话维度 Top-N 排行 + 实时洞察 + 健康分 + SSE 实时连接 (Phase 89)
         page.click("button.nav-btn[data-view='sessions']")
         page.wait_for_selector("#view-sessions.active")
+        page.wait_for_function(
+            "() => (document.getElementById('sessions-sse-status')?.innerText || '').includes('SSE 实时连接')",
+            timeout=15000,
+        )
         page.wait_for_function(
             "() => (document.getElementById('dashboard-rank-box')?.innerText || '').includes('e2e-sess')",
             timeout=15000,
@@ -1102,16 +1164,23 @@ def run_browser_checks(base_url: str, auth_token: str) -> list[str]:
     return errors
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body WebUI Playwright E2E 回归验证")
-    parser.add_argument("--bin", help="指定 agent-body 二进制路径")
-    args = parser.parse_args()
-
-    binary = find_binary(args.bin)
+def run_mode(binary: Path, mode: str) -> int:
     port = pick_free_port()
     auth_token = "e2e-browser-token"
-    base_url = f"http://127.0.0.1:{port}"
-    tmp_dir = Path(tempfile.mkdtemp(prefix="agent_body_webui_e2e_"))
+    if mode == "non-loopback":
+        bind_host = "0.0.0.0"
+        health_url = f"http://127.0.0.1:{port}"
+        base_url = f"http://agentbody.lan:{port}"
+        browser_args = ["--host-resolver-rules=MAP agentbody.lan 127.0.0.1"]
+        verify_unauth_flow = True
+    else:
+        bind_host = "127.0.0.1"
+        health_url = f"http://127.0.0.1:{port}"
+        base_url = f"http://127.0.0.1:{port}"
+        browser_args = []
+        verify_unauth_flow = False
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"agent_body_webui_e2e_{mode}_"))
     proc: subprocess.Popen | None = None
 
     try:
@@ -1154,7 +1223,7 @@ roots = ["{ws_dir / "work"}"]
 
 [web]
 enabled = true
-host = "127.0.0.1"
+host = "{bind_host}"
 port = {port}
 auth_token = "{auth_token}"
 
@@ -1164,14 +1233,16 @@ enabled = false
             encoding="utf-8",
         )
 
-        print(f"🚀 启动隔离测试 WebUI 服务: {base_url} (bin={binary.relative_to(ROOT) if binary.is_relative_to(ROOT) else binary})")
+        print(
+            f"🚀 启动隔离测试 WebUI 服务 [{mode}]: {base_url} (bind={bind_host}:{port}, bin={binary.relative_to(ROOT) if binary.is_relative_to(ROOT) else binary})"
+        )
         proc = subprocess.Popen(
-            [str(binary), "--config", str(cfg_path), "web", "--host", "127.0.0.1", "--port", str(port)],
+            [str(binary), "--config", str(cfg_path), "web", "--host", bind_host, "--port", str(port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env={**os.environ, "RUST_LOG": "warn", "AGENT_BODY_EAGLE_SNAPSHOTS": str(snapshot_ledger), "AGENT_BODY_EAGLE_EFFECTS": str(effect_ledger), "AGENT_BODY_EAGLE_INJECTIONS": str(injection_ledger), "AGENT_BODY_EAGLE_AB": str(ab_ledger), "AGENT_BODY_MECH_DIR": str(mech_dir), "AGENT_BODY_MECH_INTERVENTIONS": str(mech_ledger)},
         )
-        wait_for_health(base_url, timeout_sec=15.0)
+        wait_for_health(health_url, timeout_sec=15.0)
         seed_session_events(db_path)
         seed_attribution_session(db_path, push_ts)
         seed_contribution_sessions(db_path, push_day_a, push_day_b)
@@ -1180,13 +1251,18 @@ enabled = false
         seed_experiment_sessions(db_path, push_ts)
         seed_experiment_ledger(ab_ledger, injection_ledger, push_ts)
         seed_mechanism_state(mech_dir, mech_ledger, push_ts)
-        errors = run_browser_checks(base_url, auth_token)
+        errors = run_browser_checks(
+            base_url,
+            auth_token,
+            browser_args=browser_args,
+            verify_unauth_flow=verify_unauth_flow,
+        )
         if errors:
-            print("❌ WebUI Playwright E2E 发现异常:")
+            print(f"❌ WebUI Playwright E2E [{mode}] 发现异常:")
             for e in errors:
                 print(f"  - {e}")
             return 1
-        print("✅ WebUI Playwright 14 大工作台 E2E 全检通过 (0 Console Error / 0 JS Error / 0 HTTP 4xx-5xx)")
+        print(f"✅ WebUI Playwright [{mode}] 全检通过 (0 Console Error / 0 JS Error / 0 HTTP 4xx-5xx)")
         return 0
     finally:
         if proc is not None and proc.poll() is None:
@@ -1196,6 +1272,26 @@ enabled = false
             except subprocess.TimeoutExpired:
                 proc.kill()
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Agent Body WebUI Playwright E2E 回归验证")
+    parser.add_argument("--bin", help="指定 agent-body 二进制路径")
+    parser.add_argument(
+        "--mode",
+        choices=("non-loopback", "loopback", "both"),
+        default="non-loopback",
+        help="拓扑验证模式（默认 non-loopback，覆盖 0.0.0.0 域外同源与 SSE Bearer 鉴权）",
+    )
+    args = parser.parse_args()
+
+    binary = find_binary(args.bin)
+    modes = ["non-loopback", "loopback"] if args.mode == "both" else [args.mode]
+    for mode in modes:
+        rc = run_mode(binary, mode)
+        if rc != 0:
+            return rc
+    return 0
 
 
 if __name__ == "__main__":

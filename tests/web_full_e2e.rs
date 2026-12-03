@@ -540,3 +540,433 @@ fn test_web_non_loopback_sensitive_reads_require_configured_token() {
     let resp = WebServer::route_request_arc_with_policy(&req, storage, &start, &token, true);
     assert_eq!(resp.status, StatusCode::OK);
 }
+
+async fn spawn_test_server_on_host(
+    host: &str,
+    storage: Arc<dyn StorageProvider>,
+    auth_token: Option<&str>,
+) -> u16 {
+    let listener = tokio::net::TcpListener::bind(format!("{}:0", host))
+        .await
+        .expect("bind ephemeral port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+
+    let server = WebServer::new(
+        WebConfig {
+            host: host.to_string(),
+            port,
+            auth_token: auth_token.map(String::from),
+        },
+        storage,
+    );
+    tokio::spawn(async move {
+        let _ = server.run().await;
+    });
+    for _ in 0..40 {
+        if TcpStream::connect(format!("127.0.0.1:{}", port))
+            .await
+            .is_ok()
+        {
+            return port;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("server failed to become ready on {}:{}", host, port);
+}
+
+async fn http_call_with_headers(
+    port: u16,
+    method: &str,
+    path: &str,
+    host_hdr: &str,
+    origin: Option<&str>,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .expect("connect server");
+    let payload = body.unwrap_or("");
+    let origin_hdr = match origin {
+        Some(o) => format!("Origin: {}\r\n", o),
+        None => String::new(),
+    };
+    let auth_hdr = match token {
+        Some(t) => format!("Authorization: Bearer {}\r\n", t),
+        None => String::new(),
+    };
+    let ct_hdr = if body.is_some() {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        )
+    } else {
+        String::new()
+    };
+    let req = format!(
+        "{} {} HTTP/1.1\r\nHost: {}\r\n{}{}{}Connection: close\r\n\r\n{}",
+        method, path, host_hdr, origin_hdr, auth_hdr, ct_hdr, payload
+    );
+    stream.write_all(req.as_bytes()).await.expect("write");
+    stream.flush().await.expect("flush");
+
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), stream.read(&mut chunk)).await {
+            Ok(Ok(0)) | Err(_) => break,
+            Ok(Ok(n)) => buf.extend_from_slice(&chunk[..n]),
+            Ok(Err(_)) => break,
+        }
+    }
+    let full = String::from_utf8_lossy(&buf).to_string();
+    let (hdrs, body_str) = full.split_once("\r\n\r\n").unwrap_or((&full, ""));
+    let status = hdrs
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, hdrs.to_string(), body_str.to_string())
+}
+
+async fn http_call_sse_head(
+    port: u16,
+    path: &str,
+    host_hdr: &str,
+    origin: Option<&str>,
+    token: Option<&str>,
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .expect("connect sse server");
+    let origin_hdr = match origin {
+        Some(o) => format!("Origin: {}\r\n", o),
+        None => String::new(),
+    };
+    let auth_hdr = match token {
+        Some(t) => format!("Authorization: Bearer {}\r\n", t),
+        None => String::new(),
+    };
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\n{}{}Accept: text/event-stream\r\nConnection: close\r\n\r\n",
+        path, host_hdr, origin_hdr, auth_hdr
+    );
+    stream.write_all(req.as_bytes()).await.expect("write sse req");
+    stream.flush().await.expect("flush sse req");
+
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(rem, stream.read(&mut chunk)).await {
+            Ok(Ok(0)) | Err(_) => break,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf);
+                if let Some((hdrs, body_str)) = text.split_once("\r\n\r\n") {
+                    let status = hdrs
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .unwrap_or(0);
+                    if status != 200 || (body_str.contains("data:") && body_str.contains("\n\n")) {
+                        break;
+                    }
+                }
+            }
+            Ok(Err(_)) => break,
+        }
+    }
+    let full = String::from_utf8_lossy(&buf).to_string();
+    let (hdrs, body_str) = full.split_once("\r\n\r\n").unwrap_or((&full, ""));
+    let status = hdrs
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, hdrs.to_string(), body_str.to_string())
+}
+
+#[tokio::test]
+async fn test_web_non_loopback_browser_protocol_matrix() {
+    // 2x2 部署拓扑 × 浏览器真实协议头矩阵:
+    //   1. 0.0.0.0 + auth_token: 无 Token -> 401; 同源 + Bearer (GET/POST/SSE//metrics) -> 200; 恶意 Origin -> 403
+    //   2. 0.0.0.0 + auth_token=None: /health -> 200; 其余 API/SSE/POST -> 403
+    //   3. 127.0.0.1 + auth_token: 读 GET/SSE -> 200; 无 Token POST -> 401; 有 Token 同源 POST -> 200; 恶意 Origin -> 403
+    //   4. 127.0.0.1 + auth_token=None: GET/SSE -> 200; 无 Token POST -> 403; 恶意 Origin POST -> 403
+
+    // --- Quadrant 1: 0.0.0.0 + auth_token ---
+    {
+        let storage: Arc<dyn StorageProvider> =
+            Arc::new(SqliteStorageProvider::open_in_memory().expect("q1 mem db"));
+        let port = spawn_test_server_on_host("0.0.0.0", storage, Some("lan-matrix-tok")).await;
+        let host_hdr = format!("192.0.2.10:{}", port);
+        let same_origin = format!("http://192.0.2.10:{}", port);
+
+        let (st_health, _, _) =
+            http_call_with_headers(port, "GET", "/api/v1/health", &host_hdr, None, None, None)
+                .await;
+        assert_eq!(st_health, 200, "Q1 health must be public");
+
+        for (method, path, body) in [
+            ("GET", "/api/v1/overview", None),
+            ("GET", "/metrics", None),
+            ("POST", "/api/v1/links/repair", Some("{}")),
+            ("POST", "/api/v1/benchmark/run", Some(r#"{"suite":"W1","save":false}"#)),
+        ] {
+            let (st, _, b) = http_call_with_headers(
+                port,
+                method,
+                path,
+                &host_hdr,
+                Some(&same_origin),
+                None,
+                body,
+            )
+            .await;
+            assert_eq!(st, 401, "Q1 missing token {} {} -> {}, body={}", method, path, st, b);
+        }
+        for sse_path in ["/api/v1/stream", "/api/v1/sessions/stream"] {
+            let (st, _, b) =
+                http_call_sse_head(port, sse_path, &host_hdr, Some(&same_origin), None).await;
+            assert_eq!(st, 401, "Q1 missing token SSE {} -> {}, body={}", sse_path, st, b);
+        }
+
+        // Same-origin + valid Bearer Token positive checks
+        for path in [
+            "/api/v1/overview",
+            "/api/v1/sessions/active",
+            "/api/v1/sessions/statements",
+            "/api/v1/sessions/dashboard",
+        ] {
+            let (st, _, b) = http_call_with_headers(
+                port,
+                "GET",
+                path,
+                &host_hdr,
+                Some(&same_origin),
+                Some("lan-matrix-tok"),
+                None,
+            )
+            .await;
+            assert_eq!(st, 200, "Q1 auth GET {} -> {}, body={}", path, st, b);
+        }
+
+        let (st_metrics, _, body_metrics) = http_call_with_headers(
+            port,
+            "GET",
+            "/metrics",
+            &host_hdr,
+            Some(&same_origin),
+            Some("lan-matrix-tok"),
+            None,
+        )
+        .await;
+        assert_eq!(st_metrics, 200, "Q1 /metrics -> {}", st_metrics);
+        assert!(body_metrics.contains("agent_body_homeostasis_score"));
+
+        for (path, payload) in [
+            ("/api/v1/links/repair", "{}"),
+            ("/api/v1/benchmark/run", r#"{"suite":"W1","save":false}"#),
+            ("/api/v1/memories/add", r#"{"memory_type":"fact","content":"non-loopback matrix test"}"#),
+        ] {
+            let (st, _, b) = http_call_with_headers(
+                port,
+                "POST",
+                path,
+                &host_hdr,
+                Some(&same_origin),
+                Some("lan-matrix-tok"),
+                Some(payload),
+            )
+            .await;
+            assert_eq!(st, 200, "Q1 same-origin POST {} -> {}, body={}", path, st, b);
+        }
+
+        let (st_sse1, hdr_sse1, body_sse1) = http_call_sse_head(
+            port,
+            "/api/v1/stream",
+            &host_hdr,
+            Some(&same_origin),
+            Some("lan-matrix-tok"),
+        )
+        .await;
+        assert_eq!(st_sse1, 200, "Q1 /api/v1/stream -> {}", st_sse1);
+        assert!(hdr_sse1.to_ascii_lowercase().contains("x-accel-buffering: no"));
+        assert!(body_sse1.contains("welcome"), "unexpected sse1 body: {}", body_sse1);
+
+        let (st_sse2, hdr_sse2, body_sse2) = http_call_sse_head(
+            port,
+            "/api/v1/sessions/stream",
+            &host_hdr,
+            Some(&same_origin),
+            Some("lan-matrix-tok"),
+        )
+        .await;
+        assert_eq!(st_sse2, 200, "Q1 /api/v1/sessions/stream -> {}", st_sse2);
+        assert!(hdr_sse2.to_ascii_lowercase().contains("x-accel-buffering: no"));
+        assert!(body_sse2.contains("snapshot"), "unexpected sse2 body: {}", body_sse2);
+
+        // Hostile Origins even with valid Bearer Token -> 403 Untrusted Origin
+        for bad_origin in [
+            "https://evil.example".to_string(),
+            "http://192.0.2.10:9999".to_string(),
+            format!("http://evil.example@192.0.2.10:{}", port),
+        ] {
+            let (st_bad, _, body_bad) = http_call_with_headers(
+                port,
+                "POST",
+                "/api/v1/links/repair",
+                &host_hdr,
+                Some(&bad_origin),
+                Some("lan-matrix-tok"),
+                Some("{}"),
+            )
+            .await;
+            assert_eq!(st_bad, 403, "Q1 hostile origin {} must be 403", bad_origin);
+            assert!(body_bad.contains("Untrusted Origin"), "unexpected body: {}", body_bad);
+        }
+    }
+
+    // --- Quadrant 2: 0.0.0.0 + auth_token=None ---
+    {
+        let storage: Arc<dyn StorageProvider> =
+            Arc::new(SqliteStorageProvider::open_in_memory().expect("q2 mem db"));
+        let port = spawn_test_server_on_host("0.0.0.0", storage, None).await;
+        let host_hdr = format!("192.0.2.10:{}", port);
+        let same_origin = format!("http://192.0.2.10:{}", port);
+
+        let (st_health, _, _) =
+            http_call_with_headers(port, "GET", "/api/v1/health", &host_hdr, None, None, None)
+                .await;
+        assert_eq!(st_health, 200);
+
+        for (method, path, body) in [
+            ("GET", "/api/v1/overview", None),
+            ("GET", "/metrics", None),
+            ("POST", "/api/v1/links/repair", Some("{}")),
+        ] {
+            let (st, _, _) = http_call_with_headers(
+                port,
+                method,
+                path,
+                &host_hdr,
+                Some(&same_origin),
+                None,
+                body,
+            )
+            .await;
+            assert_eq!(st, 403, "Q2 no-token 0.0.0.0 {} {} must be 403", method, path);
+        }
+        for sse_path in ["/api/v1/stream", "/api/v1/sessions/stream"] {
+            let (st, _, _) =
+                http_call_sse_head(port, sse_path, &host_hdr, Some(&same_origin), None).await;
+            assert_eq!(st, 403, "Q2 no-token 0.0.0.0 SSE {} must be 403", sse_path);
+        }
+    }
+
+    // --- Quadrant 3: 127.0.0.1 + auth_token ---
+    {
+        let storage: Arc<dyn StorageProvider> =
+            Arc::new(SqliteStorageProvider::open_in_memory().expect("q3 mem db"));
+        let port = spawn_test_server_on_host("127.0.0.1", storage, Some("loop-matrix-tok")).await;
+        let host_hdr = format!("127.0.0.1:{}", port);
+        let same_origin = format!("http://127.0.0.1:{}", port);
+
+        for path in ["/api/v1/overview", "/metrics"] {
+            let (st, _, _) =
+                http_call_with_headers(port, "GET", path, &host_hdr, None, None, None).await;
+            assert_eq!(st, 200, "Q3 loopback GET {} without token should be 200", path);
+        }
+        let (st_sse, _, body_sse) =
+            http_call_sse_head(port, "/api/v1/stream", &host_hdr, None, None).await;
+        assert_eq!(st_sse, 200);
+        assert!(body_sse.contains("welcome"));
+
+        let (st_unauth_post, _, _) = http_call_with_headers(
+            port,
+            "POST",
+            "/api/v1/links/repair",
+            &host_hdr,
+            Some(&same_origin),
+            None,
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(st_unauth_post, 401);
+
+        let (st_auth_post, _, _) = http_call_with_headers(
+            port,
+            "POST",
+            "/api/v1/links/repair",
+            &host_hdr,
+            Some(&same_origin),
+            Some("loop-matrix-tok"),
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(st_auth_post, 200);
+
+        let (st_evil, _, _) = http_call_with_headers(
+            port,
+            "POST",
+            "/api/v1/links/repair",
+            &host_hdr,
+            Some("https://evil.example"),
+            Some("loop-matrix-tok"),
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(st_evil, 403);
+    }
+
+    // --- Quadrant 4: 127.0.0.1 + auth_token=None ---
+    {
+        let storage: Arc<dyn StorageProvider> =
+            Arc::new(SqliteStorageProvider::open_in_memory().expect("q4 mem db"));
+        let port = spawn_test_server_on_host("127.0.0.1", storage, None).await;
+        let host_hdr = format!("127.0.0.1:{}", port);
+        let same_origin = format!("http://127.0.0.1:{}", port);
+
+        for path in ["/api/v1/overview", "/metrics"] {
+            let (st, _, _) =
+                http_call_with_headers(port, "GET", path, &host_hdr, None, None, None).await;
+            assert_eq!(st, 200);
+        }
+        let (st_sse, _, _) =
+            http_call_sse_head(port, "/api/v1/stream", &host_hdr, None, None).await;
+        assert_eq!(st_sse, 200);
+
+        let (st_post, _, _) = http_call_with_headers(
+            port,
+            "POST",
+            "/api/v1/links/repair",
+            &host_hdr,
+            Some(&same_origin),
+            None,
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(st_post, 403);
+
+        let (st_evil, _, _) = http_call_with_headers(
+            port,
+            "POST",
+            "/api/v1/links/repair",
+            &host_hdr,
+            Some("https://evil.example"),
+            None,
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(st_evil, 403);
+    }
+}

@@ -8,6 +8,7 @@
   4. 模块化复杂度红线: 严格禁止任何生产 Rust 文件超过 1000 行 (>1000L 清零)
   5. WaitEventId 全埋点红线: 所有 WaitEventId 枚举变体必须在生产路径中具备 WaitEventGuard::enter / WaitEventRegistry::record_us 埋点
   6. 全仓统一命名红线: 源码、测试、脚本、Skills、文档与演说文件严禁残留旧项目命名（统一为 agent-body / Agent Body / Agent 本体）
+  7. WebUI 前端鉴权/SSE 契约与 JS 语法门禁: 禁止原生 EventSource、禁止 01_core.js 之外出现无鉴权裸 fetch、校验 node --check
 """
 
 from __future__ import annotations
@@ -15,7 +16,10 @@ from __future__ import annotations
 import argparse
 import glob
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -215,6 +219,136 @@ def run_checks() -> tuple[list[str], list[str]]:
         sample = ", ".join(legacy_hits[:8])
         errors.append(f"存在 {len(legacy_hits)} 处旧命名残留（应统一为 Agent 本体 / agent-body）: {sample}")
     notes.append(f"旧命名残留: {len(legacy_hits)} 处")
+
+    # 7. WebUI 前端鉴权/SSE 契约与 JS 语法门禁
+    js_dir = ROOT / "src/web/assets/js"
+    js_order = [
+        "01_core.js",
+        "02_topology_facts.js",
+        "03_locks_eco_gov.js",
+        "04_demo_bench_audit.js",
+        "05_body.js",
+        "06_active_sessions.js",
+    ]
+
+    def _strip_js_comments(src: str) -> str:
+        out: list[str] = []
+        i = 0
+        n = len(src)
+        quote: str | None = None
+        escaped = False
+        while i < n:
+            ch = src[i]
+            if quote is not None:
+                out.append(ch)
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch in ('"', "'", "`"):
+                quote = ch
+                out.append(ch)
+                i += 1
+                continue
+            if ch == "/" and i + 1 < n:
+                nxt = src[i + 1]
+                if nxt == "/":
+                    i += 2
+                    while i < n and src[i] != "\n":
+                        i += 1
+                    continue
+                if nxt == "*":
+                    i += 2
+                    while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                        if src[i] == "\n":
+                            out.append("\n")
+                        i += 1
+                    i += 2
+                    continue
+            out.append(ch)
+            i += 1
+        return "".join(out)
+
+    js_bundle_parts: list[str] = []
+    js_clean_parts: list[str] = []
+    missing_js: list[str] = []
+    for fname in js_order:
+        fp = js_dir / fname
+        if not fp.exists():
+            missing_js.append(fname)
+            continue
+        raw = fp.read_text(encoding="utf-8")
+        js_bundle_parts.append(raw)
+        cleaned = _strip_js_comments(raw)
+        js_clean_parts.append(cleaned)
+
+        if re.search(r"\bnew\s+EventSource\s*\(", cleaned):
+            errors.append(f"src/web/assets/js/{fname} 禁止使用原生 EventSource（请改用 createAuthSSE）")
+
+        if fname != "01_core.js":
+            for m in re.finditer(r"(?<![A-Za-z0-9_$.])fetch\s*\(", cleaned):
+                start = m.start()
+                j = m.end() - 1
+                depth = 0
+                quote_c: str | None = None
+                esc = False
+                while j < len(cleaned):
+                    c = cleaned[j]
+                    if quote_c is not None:
+                        if esc:
+                            esc = False
+                        elif c == "\\":
+                            esc = True
+                        elif c == quote_c:
+                            quote_c = None
+                    elif c in ('"', "'", "`"):
+                        quote_c = c
+                    elif c == "(":
+                        depth += 1
+                    elif c == ")":
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+                call_span = cleaned[start:j]
+                if "buildAuthHeaders" not in call_span and "Authorization" not in call_span:
+                    ln = cleaned[:start].count("\n") + 1
+                    errors.append(
+                        f"src/web/assets/js/{fname}:{ln} 发现未携带 buildAuthHeaders()/Authorization 的裸 fetch 调用"
+                    )
+
+    if missing_js:
+        errors.append(f"WebUI JS 模块缺失: {', '.join(missing_js)}")
+    else:
+        cleaned_bundle = "\n".join(js_clean_parts)
+        if 'createAuthSSE("/api/v1/stream"' not in cleaned_bundle:
+            errors.append('WebUI 全局 SSE 必须使用 createAuthSSE("/api/v1/stream", ...)')
+        if not ("createAuthSSE(" in cleaned_bundle and "/api/v1/sessions/stream" in cleaned_bundle):
+            errors.append("WebUI 活跃会话 SSE 必须使用 createAuthSSE 订阅 /api/v1/sessions/stream")
+
+        node_bin = shutil.which("node")
+        syntax_note = "跳过 node --check: 未安装 node"
+        if node_bin:
+            with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=True) as tf:
+                tf.write("\n".join(js_bundle_parts))
+                tf.flush()
+                proc = subprocess.run(
+                    [node_bin, "--check", tf.name],
+                    capture_output=True,
+                    text=True,
+                )
+            if proc.returncode != 0:
+                err_txt = (proc.stderr or proc.stdout).strip()
+                errors.append(f"WebUI 拼接 JS 语法检查 (node --check) 失败: {err_txt[:300]}")
+                syntax_note = "node --check FAIL"
+            else:
+                syntax_note = "node --check OK"
+        notes.append(f"WebUI JS 契约与语法: {len(js_order)} 文件 ({syntax_note})")
 
     return errors, notes
 

@@ -32,6 +32,7 @@ const state = {
   panning: false,
   panStart: { x: 0, y: 0 },
   unreadSse: 0,
+  sseClient: null,
 };
 
 const NODE_COLORS_DARK = {
@@ -121,6 +122,114 @@ function getStoredAuthToken() {
   }
 }
 
+function buildAuthHeaders(extra) {
+  const headers = Object.assign({}, extra || {});
+  const tok = getStoredAuthToken();
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  return headers;
+}
+
+/**
+ * 基于 fetch + ReadableStream 的带鉴权 SSE 客户端。
+ * 浏览器原生 EventSource 无法携带 Authorization: Bearer 头，非回环开启 auth_token 时会陷入 401 重连死循环。
+ */
+function createAuthSSE(url, handlers) {
+  const h = handlers || {};
+  let closed = false;
+  let readyState = 0; // 0=CONNECTING, 1=OPEN, 2=CLOSED
+  let retryMs = 1000;
+  let retryTimer = null;
+  let controller = null;
+
+  function scheduleReconnect(err) {
+    if (closed) return;
+    readyState = 0;
+    if (typeof h.onError === "function") h.onError(err);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      if (!closed) connect();
+    }, retryMs);
+    retryMs = Math.min(retryMs * 2, 10000);
+  }
+
+  async function connect() {
+    if (closed) return;
+    readyState = 0;
+    controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    try {
+      const headers = buildAuthHeaders({ Accept: "text/event-stream" });
+      const fetchOpts = { headers, cache: "no-store" };
+      if (controller) fetchOpts.signal = controller.signal;
+      const resp = await fetch(url, fetchOpts);
+
+      if (resp.status === 401 || resp.status === 403) {
+        readyState = 2;
+        if (typeof h.onAuthError === "function") h.onAuthError(resp.status);
+        return;
+      }
+      if (!resp.ok || !resp.body) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      readyState = 1;
+      retryMs = 1000;
+      if (typeof h.onOpen === "function") h.onOpen();
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+
+      while (!closed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+        let sep;
+        while ((sep = buf.indexOf("\n\n")) !== -1) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          if (!block) continue;
+
+          const dataLines = [];
+          for (const line of block.split("\n")) {
+            if (!line || line.startsWith(":")) continue;
+            if (line.startsWith("data:")) {
+              dataLines.push(line.startsWith("data: ") ? line.slice(6) : line.slice(5));
+            }
+          }
+          if (dataLines.length > 0 && typeof h.onMessage === "function") {
+            h.onMessage({ data: dataLines.join("\n") });
+          }
+        }
+      }
+
+      if (!closed) {
+        scheduleReconnect(new Error("SSE stream closed"));
+      }
+    } catch (err) {
+      if (closed || (err && err.name === "AbortError")) return;
+      scheduleReconnect(err);
+    }
+  }
+
+  connect();
+
+  return {
+    close() {
+      closed = true;
+      readyState = 2;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (controller) {
+        try { controller.abort(); } catch (_) {}
+      }
+    },
+    get readyState() {
+      return readyState;
+    },
+  };
+}
+
 function updateAuthTokenButton() {
   const btn = document.getElementById("btn-auth-token");
   if (!btn) return;
@@ -148,6 +257,12 @@ function promptAuthToken() {
     else localStorage.removeItem("agent_body_auth_token");
   } catch (_) {}
   updateAuthTokenButton();
+  if (typeof initSSE === "function") initSSE();
+  if (typeof window.reconnectSessionsSSE === "function" && state.activeView === "sessions") {
+    window.reconnectSessionsSSE();
+  }
+  refreshAll();
+  loadParityBadge();
 }
 
 async function apiGet(url) {
@@ -339,6 +454,14 @@ function bindNavigation() {
 function bindOtherControls() {
   updateAuthTokenButton();
   document.getElementById("btn-auth-token")?.addEventListener("click", promptAuthToken);
+  document.getElementById("sse-badge")?.addEventListener("click", () => {
+    const badge = document.getElementById("sse-badge");
+    if (badge && badge.dataset.needAuth === "1") {
+      promptAuthToken();
+    } else if (state.sseClient && state.sseClient.readyState === 2 && typeof initSSE === "function") {
+      initSSE();
+    }
+  });
   document.getElementById("btn-theme-toggle")?.addEventListener("click", toggleTheme);
   document.getElementById("btn-global-refresh")?.addEventListener("click", refreshAll);
   document.getElementById("btn-toggle-sse")?.addEventListener("click", () => {
@@ -418,6 +541,9 @@ async function refreshAll() {
   if (state.activeView === "locks") await loadLocks();
   if (state.activeView === "ecosystem") await loadEcosystem();
   if (state.activeView === "governance") await loadGovernance();
+  if (state.activeView === "sessions" && typeof window.loadActiveSessionsView === "function") {
+    window.loadActiveSessionsView();
+  }
 }
 
 async function loadOverview() {

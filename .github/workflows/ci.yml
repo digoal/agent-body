@@ -161,9 +161,33 @@ jobs:
           RUST_TEST_THREADS=1 cargo test --locked --test relate_graph_integration -- --nocapture
           RUST_TEST_THREADS=1 cargo test --locked -p ext-graph-relate --test regress -- --nocapture
 
+  webui-e2e:
+    name: WebUI Non-Loopback Playwright E2E (required)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build agent-body binary for WebUI E2E
+        run: cargo build --locked --bin agent-body
+
+      - name: Install Playwright Chromium
+        run: |
+          python3 -m pip install --upgrade playwright
+          python3 -m playwright install chromium --with-deps
+
+      - name: Run non-loopback real-browser WebUI E2E
+        run: python3 scripts/verify_webui_e2e.py --mode non-loopback --bin target/debug/agent-body
+
   release-artifacts:
     name: Build Release Artifacts (${{ matrix.target }})
-    needs: [quality-and-test, pg-integration, release-benchmark, security-audit]
+    needs: [quality-and-test, pg-integration, release-benchmark, webui-e2e, security-audit]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

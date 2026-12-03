@@ -477,7 +477,7 @@ async function loadBodyPrometheusMetrics() {
   box.style.display = "block";
   box.innerHTML = `<div class="muted-text">⏳ 正在拉取 /metrics (OpenMetrics 0.0.4)...</div>`;
   try {
-    const resp = await fetch("/metrics");
+    const resp = await fetch("/metrics", { headers: buildAuthHeaders() });
     const text = await resp.text();
     const traceId = resp.headers.get("X-Trace-Id") || "-";
     const traceparent = resp.headers.get("traceparent") || "-";
