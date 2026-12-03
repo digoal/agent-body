@@ -490,6 +490,28 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     println!("    诊断: {}", proc_.reason);
                 }
             }
+
+            if !dry_run && storage.provider_name() == "sqlite" && cfg.db_path.exists() {
+                drop(storage);
+                let before_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+                let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
+                let compact = provider.compact_legacy_storage()?;
+                drop(provider);
+                let after_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);
+                println!("\n🗜️ SQLite 存储压缩与 VACUUM 完成:");
+                println!(
+                    "  - 转换向量记录:   assets={} | memories={} | facts={}",
+                    compact.assets_converted, compact.memories_converted, compact.facts_converted
+                );
+                println!("  - 清理归档记忆向量: {} 条", compact.archived_memories_cleared);
+                println!(
+                    "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB",
+                    before_bytes as f64 / (1024.0 * 1024.0),
+                    after_bytes as f64 / (1024.0 * 1024.0)
+                );
+            } else if dry_run && storage.provider_name() == "sqlite" {
+                println!("  💡 提示: 添加 --apply 时还将就地压缩历史 TEXT 向量并执行 SQLite VACUUM。");
+            }
         }
 
         Commands::Fact { query, fact_type } => {
