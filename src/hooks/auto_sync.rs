@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use anyhow::Result;
 use crate::storage::Storage;
-use crate::storage::models::{AssetRecord, MemoryRecord, FactNodeRecord};
+use crate::storage::models::{AssetRecord, ChangeRecord, FactNodeRecord};
 use crate::scanner::importance::{ImportanceScorer, RuleBasedImportanceScorer};
 
 /// 自动回写同步报告
@@ -157,63 +157,41 @@ impl AutoSyncEngine {
             }
         }
 
-        // 3. 自动记忆沉淀门禁 (规约 #4 摄入门禁、#2 禁止外部 LLM、#21 同文件记忆幂等去重归档)
-        if ext == "md" || ext == "toml" || ext == "json" || path_str.contains("SKILL.md") {
-            let score = self.scorer.score_asset(path, asset_type, size_bytes, None);
-
-            // 只要不是被明确判定为噪音垃圾 (is_noise = false)，对于显式产出的知识文档或配置，提取关键首部沉淀为长期记忆
-            if !score.is_noise {
-                if let Ok(content) = fs::read_to_string(path) {
-                    let prefix_marker = format!("产出文件 `{}` 摘要:", path_str);
-                    if let Ok(active_mems) = self.storage.list_all_active_memories(500) {
-                        for old_mem in active_mems {
-                            if old_mem.content.contains(&prefix_marker) {
-                                if let Err(e) = self.storage.update_memory_status(&old_mem.id, "archived") {
-                                    eprintln!("[AutoSync][WARN] 归档旧摘要记忆失败 ({}): {}", old_mem.id, e);
-                                }
-                            }
-                        }
-                    }
-
-                    let mut summary_lines = Vec::new();
-                    for line in content.lines().take(5) {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            summary_lines.push(trimmed);
-                        }
-                    }
-                    let summary_str = summary_lines.join(" ");
-
-                    let mem_id = format!("mem-hook-{}", uuid::Uuid::new_v4());
-                    let mem_rec = MemoryRecord {
-                        provenance: "hook:auto_sync".to_string(),
-                        confidence: 0.6,
-                        trust_level: "medium".to_string(),
-                        expires_at: None,
-                        last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
-                        contradiction_refs: Vec::new(),
-                        id: mem_id.clone(),
-                        memory_type: "note".to_string(),
-                        content: format!("{}\n{}", prefix_marker, summary_str),
-                        summary: Some(format!("文件产出沉淀: {}", file_name)),
-                        source_agent: Some(format!("hook:{}", tool_name)),
-                        source_session: None,
-                        tags: vec!["auto_sync".to_string(), ext.to_string()],
-                        weight: 0.7,
-                        pinned: false,
-                        status: "active".to_string(),
-                        embedding: vec![],
-                    };
-
-                    match self.storage.insert_memory(&mem_rec) {
-                        Ok(_) => {
-                            res.memory_created = Some(mem_id);
-                        }
-                        Err(e) => {
-                            eprintln!("AutoSyncEngine failed to insert memory: {}", e);
-                        }
+        // 3. 记录结构化文件变更台账至 changes（不再向长期记忆 memories 灌水文件流水账）
+        let score = self.scorer.score_asset(path, asset_type, size_bytes, None);
+        if !score.is_noise {
+            let change_type = if tool_name.contains("write") {
+                "file_written"
+            } else if tool_name.contains("edit") {
+                "file_edited"
+            } else {
+                "file_synced"
+            };
+            let mut summary_lines = Vec::new();
+            if let Ok(content) = fs::read_to_string(path) {
+                for line in content.lines().take(5) {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        summary_lines.push(trimmed.to_string());
                     }
                 }
+            }
+            let change_rec = ChangeRecord {
+                id: None,
+                change_type: change_type.to_string(),
+                target: path_str.to_string(),
+                description: Some(format!("文件产出同步 ({}): {}", tool_name, file_name)),
+                details: serde_json::json!({
+                    "asset_type": asset_type,
+                    "ext": ext,
+                    "size_bytes": size_bytes,
+                    "summary_preview": summary_lines.join(" "),
+                }),
+                source: format!("hook:{}", tool_name),
+                created_at: None,
+            };
+            if let Err(e) = self.storage.record_change(&change_rec) {
+                eprintln!("[AutoSync][WARN] 记录文件变更台账失败 ({}): {}", path_str, e);
             }
         }
 
@@ -235,7 +213,7 @@ impl AutoSyncEngine {
             eprintln!("[AutoSync][WARN] 刷新属性图节点失败 ({}): {}", node_id, e);
         }
         res.topology_updated = true;
-        res.reason = "产出文件自动完成资产入库、记忆沉淀与属性图关联".to_string();
+        res.reason = "产出文件自动完成资产入库、变更台账记录与属性图关联".to_string();
 
         Ok(res)
     }
@@ -250,7 +228,7 @@ mod tests {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let engine = AutoSyncEngine::new(storage.clone());
 
-        // 创建带 /work/ 目录且 .md 后缀的临时文件，确保通过重要性门禁
+        // 创建带 /work/ 目录且 .md 后缀的临时文件，验证同步仅落资产、拓扑与 changes 台账，不再污染 memories
         let temp_dir = tempfile::tempdir().expect("temp dir");
         let work_dir = temp_dir.path().join("work");
         fs::create_dir_all(&work_dir).expect("create dir");
@@ -261,31 +239,28 @@ mod tests {
         let sync_res = engine.sync_file_output(path, "write_file").expect("sync");
         assert!(sync_res.asset_registered);
         assert!(sync_res.topology_updated);
-        assert!(sync_res.memory_created.is_some());
+        assert!(sync_res.memory_created.is_none(), "auto_sync 不应再向 memories 灌水文件流水账");
 
         // 验证资产已注册
         let asset = storage.get_asset_by_path(path).unwrap().expect("asset");
         assert_eq!(asset.asset_type, "document");
 
-        // 验证记忆已沉淀
-        let mems = storage.list_all_active_memories(5).unwrap();
-        assert!(!mems.is_empty());
-        assert!(mems[0].content.contains("架构重构决策记录"));
+        // 验证 memories 未被污染，changes 正确记账
+        let mems = storage.list_all_active_memories(10).unwrap();
+        assert!(mems.is_empty(), "auto_sync 不应写入 memories 表");
+        let changes = storage.list_changes(10).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].target, path);
+        assert_eq!(changes[0].change_type, "file_written");
 
-        // 验证 FTS 检索
-        let fts_mems = storage.search_memories_fts("Architecture", 5).unwrap();
-        assert!(!fts_mems.is_empty());
-
-        // 再次编辑同一文件，应自动归档旧记忆且活跃记忆只保留最新 1 条
+        // 再次编辑同一文件，changes 追加 edit 记录，memories 仍保持干净
         fs::write(&file_path, "# Architecture v2 架构演进\n全新 Phase 38 更新").expect("rewrite");
         let sync_res2 = engine.sync_file_output(path, "edit_file").expect("sync2");
-        assert!(sync_res2.memory_created.is_some());
-        let active_after = storage.list_all_active_memories(20).unwrap();
-        let same_file_count = active_after
-            .iter()
-            .filter(|m| m.content.contains(&format!("产出文件 `{}` 摘要:", path)))
-            .count();
-        assert_eq!(same_file_count, 1, "同一文件多次编辑应只保留 1 条最新活跃摘要记忆");
+        assert!(sync_res2.memory_created.is_none());
+        assert!(storage.list_all_active_memories(20).unwrap().is_empty());
+        let changes_after = storage.list_changes(10).unwrap();
+        assert_eq!(changes_after.len(), 2);
+        assert!(changes_after.iter().any(|c| c.change_type == "file_edited"));
     }
 
     #[test]

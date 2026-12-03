@@ -6,8 +6,7 @@ use crate::storage::models::*;
 fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
     let tags_str: String = row.get(6)?;
     let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-    let emb_str: String = row.get(10)?;
-    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let embedding = super::decode_embedding_value(row.get_ref(10)?);
     let refs_str: String = row.get(16)?;
     let contradiction_refs: Vec<String> = serde_json::from_str(&refs_str).unwrap_or_default();
     Ok(MemoryRecord {
@@ -37,7 +36,11 @@ impl SqliteStorageProvider {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteWrite);
         let conn = self.lock_conn()?;
         let tags_str = serde_json::to_string(&mem.tags)?;
-        let emb_str = serde_json::to_string(&mem.embedding)?;
+        let emb_blob: Vec<u8> = if mem.status == "archived" {
+            Vec::new()
+        } else {
+            super::encode_embedding_blob(&mem.embedding)
+        };
         let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
         let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
         let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
@@ -55,7 +58,11 @@ impl SqliteStorageProvider {
                 weight = excluded.weight,
                 pinned = excluded.pinned,
                 status = excluded.status,
-                embedding = CASE WHEN excluded.embedding != '[]' THEN excluded.embedding ELSE memories.embedding END,
+                embedding = CASE
+                    WHEN excluded.status = 'archived' THEN X''
+                    WHEN length(excluded.embedding) > 0 AND excluded.embedding != '[]' THEN excluded.embedding
+                    ELSE memories.embedding
+                END,
                 provenance = excluded.provenance,
                 confidence = excluded.confidence,
                 trust_level = excluded.trust_level,
@@ -74,7 +81,7 @@ impl SqliteStorageProvider {
                 mem.weight,
                 mem.pinned,
                 mem.status,
-                emb_str,
+                emb_blob,
                 mem.provenance,
                 mem.confidence,
                 mem.trust_level,
@@ -107,14 +114,14 @@ impl SqliteStorageProvider {
 
         let mut merged: Vec<MemoryRecord> = Vec::new();
         let mut seen_ids = std::collections::HashSet::new();
-        for fts_q in &candidates {
+        'fts_loop: for fts_q in &candidates {
             let mapped = stmt.query_map(params![fts_q, limit as i64], map_memory_row)?;
             for row in mapped {
                 let row = row?;
                 if seen_ids.insert(row.id.clone()) {
                     merged.push(row);
                     if merged.len() >= limit {
-                        return Ok(merged);
+                        break 'fts_loop;
                     }
                 }
             }
@@ -148,6 +155,7 @@ impl SqliteStorageProvider {
             }
         }
 
+        touch_memories_accessed(&conn, &merged);
         Ok(merged)
     }
 
@@ -175,6 +183,7 @@ impl SqliteStorageProvider {
         let rows = stmt
             .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 
@@ -216,7 +225,11 @@ impl SqliteStorageProvider {
     pub(super) fn impl_update_memory_status(&self, memory_id: &str, status: &str) -> Result<usize> {
         let conn = self.lock_conn()?;
         let rows = conn.execute(
-            "UPDATE memories SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE id = ?1",
+            "UPDATE memories
+             SET status = ?2,
+                 embedding = CASE WHEN ?2 = 'archived' THEN X'' ELSE embedding END,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+             WHERE id = ?1",
             params![memory_id, status],
         )?;
         Ok(rows)
@@ -227,7 +240,9 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let rows = conn.execute(
             "UPDATE memories
-             SET status = 'archived', updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+             SET status = 'archived',
+                 embedding = X'',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
              WHERE status = 'active'
                AND expires_at IS NOT NULL
                AND julianday(expires_at) <= julianday('now')",
@@ -282,4 +297,24 @@ impl SqliteStorageProvider {
     }
 
 
+}
+
+/// 记忆召回后轻量递增访问热度计数与最近访问时间，为生命周期衰减/升阶提供真实信号。
+fn touch_memories_accessed(conn: &rusqlite::Connection, hits: &[MemoryRecord]) {
+    if hits.is_empty() {
+        return;
+    }
+    let sql = "UPDATE memories
+               SET access_count = COALESCE(access_count, 0) + 1,
+                   last_accessed_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+               WHERE id = ?1";
+    let Ok(mut stmt) = conn.prepare_cached(sql) else {
+        return;
+    };
+    for m in hits {
+        if let Err(e) = stmt.execute(params![m.id]) {
+            eprintln!("[SQLite][WARN] 更新记忆访问计数失败 ({}): {}", m.id, e);
+            break;
+        }
+    }
 }

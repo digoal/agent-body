@@ -354,7 +354,7 @@ impl SqliteStorageProvider {
                 file_count = excluded.file_count,
                 tags = excluded.tags,
                 status = excluded.status,
-                embedding = CASE WHEN ?14 != 0 THEN '[]' ELSE assets.embedding END,
+                embedding = CASE WHEN ?14 != 0 THEN X'' ELSE assets.embedding END,
                 content_text = CASE WHEN excluded.status = 'missing' THEN '' ELSE assets.content_text END,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
@@ -728,10 +728,10 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_update_asset_embedding(&self, path: &str, embedding: &[f32]) -> Result<()> {
         let conn = self.lock_conn()?;
-        let emb_str = serde_json::to_string(embedding)?;
+        let emb_blob = super::encode_embedding_blob(embedding);
         conn.execute(
             "UPDATE assets SET embedding = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE path = ?2",
-            params![emb_str, path],
+            params![emb_blob, path],
         )?;
         Ok(())
     }
@@ -739,11 +739,10 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_get_asset_embedding(&self, path: &str) -> Result<Vec<f32>> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare("SELECT COALESCE(embedding, '[]') FROM assets WHERE path = ?1")?;
+        let mut stmt = conn.prepare("SELECT embedding FROM assets WHERE path = ?1")?;
         let mut rows = stmt.query(params![path])?;
         if let Some(row) = rows.next()? {
-            let s: String = row.get(0)?;
-            Ok(serde_json::from_str(&s).unwrap_or_default())
+            Ok(super::decode_embedding_value(row.get_ref(0)?))
         } else {
             Ok(Vec::new())
         }

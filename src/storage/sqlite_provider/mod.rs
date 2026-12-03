@@ -62,6 +62,116 @@ impl SqliteStorageProvider {
         crate::body::WaitEventRegistry::record_us(crate::body::WaitEventId::LockSqliteMutex, us);
         Ok(guard)
     }
+
+    /// 将历史遗留的 TEXT JSON 向量与已归档记忆向量就地压缩为紧凑小端 `f32` BLOB 并执行 `VACUUM` 回收空间。
+    pub fn compact_legacy_storage(&self) -> Result<StorageCompactReport> {
+        let mut conn = self.lock_conn()?;
+        let mut report = StorageCompactReport::default();
+
+        {
+            let tx = conn.transaction()?;
+
+            let cleared = tx.execute(
+                "UPDATE memories SET embedding = X''
+                 WHERE status = 'archived'
+                   AND (embedding IS NULL OR length(embedding) > 0 OR typeof(embedding) = 'text')",
+                [],
+            )?;
+            report.archived_memories_cleared = cleared;
+
+            report.assets_converted = compact_table_text_embeddings(
+                &tx,
+                "SELECT path, embedding FROM assets WHERE typeof(embedding) = 'text'",
+                "UPDATE assets SET embedding = ?1 WHERE path = ?2",
+            )?;
+
+            report.memories_converted = compact_table_text_embeddings(
+                &tx,
+                "SELECT id, embedding FROM memories WHERE status != 'archived' AND typeof(embedding) = 'text'",
+                "UPDATE memories SET embedding = ?1 WHERE id = ?2",
+            )?;
+
+            report.facts_converted = compact_table_text_embeddings(
+                &tx,
+                "SELECT id, embedding FROM fact_nodes WHERE typeof(embedding) = 'text'",
+                "UPDATE fact_nodes SET embedding = ?1 WHERE id = ?2",
+            )?;
+
+            tx.commit()?;
+        }
+
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        Ok(report)
+    }
+}
+
+/// 历史库向量压缩与归档清理报告
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StorageCompactReport {
+    pub assets_converted: usize,
+    pub memories_converted: usize,
+    pub facts_converted: usize,
+    pub archived_memories_cleared: usize,
+}
+
+fn compact_table_text_embeddings(
+    tx: &rusqlite::Transaction<'_>,
+    select_sql: &str,
+    update_sql: &str,
+) -> Result<usize> {
+    let mut pairs: Vec<(String, Vec<u8>)> = Vec::new();
+    {
+        let mut stmt = tx.prepare(select_sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let raw: String = row.get(1)?;
+            let parsed = serde_json::from_str::<Vec<f32>>(raw.trim()).unwrap_or_default();
+            pairs.push((key, encode_embedding_blob(&parsed)));
+        }
+    }
+    let mut upd = tx.prepare(update_sql)?;
+    for (key, blob) in &pairs {
+        upd.execute(rusqlite::params![blob.as_slice(), key])?;
+    }
+    Ok(pairs.len())
+}
+
+/// 将 `f32` 向量编码为紧凑小端字节序 BLOB（空向量返回 0 字节）。
+pub(super) fn encode_embedding_blob(embedding: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(embedding.len() * 4);
+    for &val in embedding {
+        bytes.extend_from_slice(&val.to_le_bytes());
+    }
+    bytes
+}
+
+/// 双模读取 SQLite 向量列：优先解码小端 `f32` BLOB，同时兼容历史 TEXT JSON。
+pub(super) fn decode_embedding_value(val: rusqlite::types::ValueRef<'_>) -> Vec<f32> {
+    match val {
+        rusqlite::types::ValueRef::Blob(bytes) => {
+            if bytes.is_empty() || bytes.len() % 4 != 0 {
+                return Vec::new();
+            }
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect()
+        }
+        rusqlite::types::ValueRef::Text(bytes) => {
+            let Ok(s) = std::str::from_utf8(bytes) else {
+                return Vec::new();
+            };
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed == "[]" {
+                return Vec::new();
+            }
+            serde_json::from_str(trimmed).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// 将驼峰/蛇形/连字符技术标识拆分为干净词元，生成多组 FTS5 安全查询候选（精确 AND 优先，宽松 OR 兜底）

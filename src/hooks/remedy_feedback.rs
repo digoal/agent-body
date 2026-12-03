@@ -11,7 +11,7 @@
 //!
 //! 边界：只对**会话自身**的行为开处方；不阻断任何动作、不改配置。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +104,44 @@ pub fn load_state(conv_id: &str) -> RemedyState {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
+const MAX_REMEDY_STATE_FILES: usize = 64;
+
+fn prune_old_remedy_states(dir: &Path, max_files: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|ent| {
+            let p = ent.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".json") {
+                return None;
+            }
+            let modified = ent
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((modified, name, p))
+        })
+        .collect();
+    if files.len() <= max_files {
+        return;
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, _, old_path) in files.into_iter().skip(max_files) {
+        if let Err(e) = std::fs::remove_file(&old_path) {
+            eprintln!(
+                "[RemedyFeedback][WARN] 清理旧处方状态文件失败 ({:?}): {}",
+                old_path, e
+            );
+        }
+    }
+}
+
 /// 写回回灌状态
 pub fn save_state(conv_id: &str, state: &RemedyState) -> bool {
     let path = state_path(conv_id);
@@ -117,7 +155,12 @@ pub fn save_state(conv_id: &str, state: &RemedyState) -> bool {
         return false;
     };
     match std::fs::write(&path, body) {
-        Ok(()) => true,
+        Ok(()) => {
+            if let Some(parent) = path.parent() {
+                prune_old_remedy_states(parent, MAX_REMEDY_STATE_FILES);
+            }
+            true
+        }
         Err(e) => {
             eprintln!("[RemedyFeedback][WARN] 写入处方状态失败 ({:?}): {}", path, e);
             false
@@ -610,5 +653,21 @@ mod tests {
         let _ = std::fs::remove_file(state_path(conv));
         let _ = std::fs::remove_file(&snap);
         std::env::remove_var("AGENT_BODY_EAGLE_SNAPSHOTS");
+    }
+
+    #[test]
+    fn prune_old_remedy_states_caps_directory_at_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for i in 0..70 {
+            let p = dir.path().join(format!("conv-{:03}.json", i));
+            std::fs::write(&p, format!(r#"{{"last_scan_ts":{}}}"#, i)).expect("write dummy");
+        }
+        prune_old_remedy_states(dir.path(), 64);
+        let remaining: usize = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("json"))
+            .count();
+        assert_eq!(remaining, 64, "tmp/remedy states should be capped at 64");
     }
 }

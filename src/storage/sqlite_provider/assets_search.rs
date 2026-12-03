@@ -175,22 +175,29 @@ fn trigram_fts_expr(tokens: &[String]) -> Option<String> {
     }
 }
 
-fn trigram_typo_or_expr(q_trim: &str) -> Option<String> {
+fn trigram_typo_anchors(q_trim: &str) -> Vec<String> {
     let chars: Vec<char> = q_trim.chars().collect();
     if chars.len() < 5 {
-        return None;
+        return Vec::new();
     }
-    let mut grams = Vec::new();
+    let mut anchors = Vec::new();
     let mid = chars.len() / 2;
     for start in [0usize, mid.saturating_sub(1), chars.len().saturating_sub(3)] {
         if start + 3 <= chars.len() {
             let g: String = chars[start..start + 3].iter().collect();
-            let quoted = format!("\"{}\"", g.replace('"', "\"\""));
-            if !grams.contains(&quoted) {
-                grams.push(quoted);
+            if !anchors.contains(&g) {
+                anchors.push(g);
             }
         }
     }
+    anchors
+}
+
+fn trigram_typo_or_expr(q_trim: &str) -> Option<String> {
+    let grams: Vec<String> = trigram_typo_anchors(q_trim)
+        .into_iter()
+        .map(|g| format!("\"{}\"", g.replace('"', "\"\"")))
+        .collect();
     (!grams.is_empty()).then(|| grams.join(" OR "))
 }
 
@@ -221,23 +228,27 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         if enabled {
             conn.execute_batch(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS assets_trigram_fts USING fts5(
-                     path, description, desc_kv, tags, content_text,
+                "DROP TRIGGER IF EXISTS assets_trigram_fts_insert;
+                 DROP TRIGGER IF EXISTS assets_trigram_fts_delete;
+                 DROP TRIGGER IF EXISTS assets_trigram_fts_update;
+                 DROP TABLE IF EXISTS assets_trigram_fts;
+                 CREATE VIRTUAL TABLE IF NOT EXISTS assets_trigram_fts USING fts5(
+                     path, description, tags,
                      content=assets, content_rowid=rowid, tokenize='trigram'
                  );
                  CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_insert AFTER INSERT ON assets BEGIN
-                     INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-                     VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+                     INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+                     VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
                  END;
                  CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_delete AFTER DELETE ON assets BEGIN
-                     INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-                     VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
+                     INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+                     VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
                  END;
                  CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_update AFTER UPDATE ON assets BEGIN
-                     INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-                     VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
-                     INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-                     VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+                     INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+                     VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
+                     INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+                     VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
                  END;
                  INSERT INTO assets_trigram_fts(assets_trigram_fts) VALUES ('rebuild');",
             )?;
@@ -323,12 +334,18 @@ impl SqliteStorageProvider {
                         }
                     }
                 }
-                return Ok(hits);
+                if !hits.is_empty() {
+                    return Ok(hits);
+                }
             }
         }
 
         // DB-side SQL LIKE fallback (short <3 char queries, trigram disabled, or non-indexed fallback)
-        self.query_like_fuzzy_db(&conn, &tokens, &q_lower, scope_like.as_deref(), limit)
+        let like_hits = self.query_like_fuzzy_db(&conn, &tokens, &q_lower, scope_like.as_deref(), limit)?;
+        if !like_hits.is_empty() || tokens.len() != 1 {
+            return Ok(like_hits);
+        }
+        self.query_like_typo_fallback_db(&conn, &q_lower, scope_like.as_deref(), limit)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -495,6 +512,67 @@ impl SqliteStorageProvider {
         Ok(out)
     }
 
+    fn query_like_typo_fallback_db(
+        &self,
+        conn: &rusqlite::Connection,
+        q_lower: &str,
+        scope_like: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DbFuzzyAssetHit>> {
+        let anchors = trigram_typo_anchors(q_lower);
+        if anchors.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from(
+            "SELECT id, path, type, owner, security_level, scan_tier,
+                    description, desc_kv, usage, size_bytes, file_count, tags, status, content_text
+             FROM assets WHERE status = 'active'",
+        );
+        let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
+        let mut idx = 1usize;
+        if let Some(sc) = scope_like {
+            sql.push_str(&format!(" AND path LIKE ?{} ESCAPE '\\'", idx));
+            dyn_params.push(Box::new(sc.to_string()));
+            idx += 1;
+        }
+        let mut or_clauses = Vec::with_capacity(anchors.len());
+        for anchor in &anchors {
+            let pat = format!("%{}%", escape_sql_like(anchor));
+            or_clauses.push(format!(
+                "(LOWER(COALESCE(desc_kv,'')) LIKE ?{0} ESCAPE '\\' OR LOWER(content_text) LIKE ?{0} ESCAPE '\\' OR LOWER(path) LIKE ?{0} ESCAPE '\\' OR LOWER(COALESCE(description,'')) LIKE ?{0} ESCAPE '\\' OR LOWER(COALESCE(usage,'')) LIKE ?{0} ESCAPE '\\' OR LOWER(COALESCE(tags,'')) LIKE ?{0} ESCAPE '\\')",
+                idx
+            ));
+            dyn_params.push(Box::new(pat));
+            idx += 1;
+        }
+        sql.push_str(&format!(
+            " AND ({}) ORDER BY updated_at DESC LIMIT 200",
+            or_clauses.join(" OR ")
+        ));
+
+        let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), |row| {
+            Ok((map_asset_row(row, 0)?, row.get::<_, String>(13)?))
+        })?;
+        let mut out = Vec::new();
+        for row_res in rows {
+            let (asset, content_text) = row_res?;
+            if let Some((rank_score, note)) = best_typo_match_score(&asset, &content_text, q_lower) {
+                out.push(DbFuzzyAssetHit {
+                    asset,
+                    match_mode: "db_fuzzy_scan".to_string(),
+                    rank_score,
+                    matched_line: None,
+                    matched_snippet: Some(note),
+                });
+            }
+        }
+        out.sort_by(|a, b| b.rank_score.total_cmp(&a.rank_score));
+        out.truncate(limit);
+        Ok(out)
+    }
+
     pub(super) fn impl_search_assets_scalar_db(
         &self,
         filter: &AssetScalarFilter,
@@ -570,7 +648,11 @@ impl SqliteStorageProvider {
             "SELECT id, path, type, owner, security_level, scan_tier,
                     description, desc_kv, usage, size_bytes, file_count, tags, status, embedding
              FROM assets
-             WHERE status = 'active' AND embedding IS NOT NULL AND embedding != '' AND embedding != '[]'",
+             WHERE status = 'active'
+               AND embedding IS NOT NULL
+               AND embedding != ''
+               AND embedding != '[]'
+               AND length(embedding) > 0",
         );
         let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
         if let Some(sc) = scope_like {
@@ -582,15 +664,12 @@ impl SqliteStorageProvider {
         let mut scored: Vec<(AssetRecord, f32)> = Vec::new();
         let rows = stmt.query_map(refs.as_slice(), |row| {
             let asset = map_asset_row(row, 0)?;
-            let emb_str: String = row.get(13)?;
-            Ok((asset, emb_str))
+            let vec = super::decode_embedding_value(row.get_ref(13)?);
+            Ok((asset, vec))
         })?;
         for r in rows {
-            let (asset, emb_str) = r?;
-            let Ok(vec) = serde_json::from_str::<Vec<f32>>(&emb_str) else {
-                continue;
-            };
-            if vec.len() != query_vec.len() {
+            let (asset, vec) = r?;
+            if vec.is_empty() || vec.len() != query_vec.len() {
                 continue;
             }
             let sim = cosine_similarity(query_vec, &vec);

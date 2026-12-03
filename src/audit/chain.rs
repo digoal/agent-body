@@ -20,6 +20,103 @@ use crate::storage::models::AuditEventRecord;
 
 pub const GENESIS: &str = "GENESIS";
 const LOCK_STALE: Duration = Duration::from_secs(2);
+const DEFAULT_MAX_CHAIN_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_CHAIN_ARCHIVES: usize = 5;
+
+fn max_chain_bytes() -> u64 {
+    std::env::var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(DEFAULT_MAX_CHAIN_BYTES)
+}
+
+fn prune_old_chain_archives(dir: &Path, stem: &str, ext: &str, max_archives: usize) {
+    let prefix = format!("{}.", stem);
+    let suffix = format!(".{}", ext);
+    let active_name = format!("{}.{}", stem, ext);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut archives: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|ent| {
+            let p = ent.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name != active_name && name.starts_with(&prefix) && name.ends_with(&suffix) {
+                Some((name, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if archives.len() <= max_archives {
+        return;
+    }
+    archives.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old_path) in archives.into_iter().skip(max_archives) {
+        if let Err(err) = fs::remove_file(&old_path) {
+            eprintln!(
+                "[AuditChain] 清理超限历史账本归档失败 ({}): {}",
+                old_path.display(),
+                err
+            );
+        }
+    }
+}
+
+fn rotate_chain_if_needed(path: &Path) -> Result<()> {
+    let max_bytes = max_chain_bytes();
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(());
+    };
+    if meta.len() < max_bytes {
+        return Ok(());
+    }
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audit_chain");
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("jsonl");
+    let ts_ms = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    for idx in 0u32..1000 {
+        let candidate = parent.join(format!("{}.{:015}.{}.{}", stem, ts_ms, idx, ext));
+        if !candidate.exists() {
+            fs::rename(path, &candidate)?;
+            prune_old_chain_archives(parent, stem, ext, MAX_CHAIN_ARCHIVES);
+            return Ok(());
+        }
+    }
+    anyhow::bail!("审计链归档命名冲突: {}", path.display())
+}
+
+/// 判定事件是否应进入强防篡改 `audit_chain.jsonl`（过滤高频只读/心跳成功噪音，保留高风险与失败事件）。
+pub fn should_record_in_chain(rec: &AuditEventRecord) -> bool {
+    if rec.domain != "IN_AGENT" {
+        return false;
+    }
+    if rec.outcome != "success" {
+        return true;
+    }
+    !matches!(
+        (rec.category.as_str(), rec.action.as_str()),
+        ("hook_pre_guard", "read_file")
+            | ("perf_awr", "perf_snapshot")
+            | ("memory_op", "pg_tx_append")
+    )
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChainEntry {
@@ -333,6 +430,7 @@ pub fn append_record_signed(
         fs::create_dir_all(parent)?;
     }
     let _guard = acquire_lock(path)?;
+    rotate_chain_if_needed(path)?;
     let (existing, last) = scan_append_state(path, &rec.event_id)?;
     if let Some(existing) = existing {
         if entry_matches_record(&existing, rec) {
@@ -373,6 +471,9 @@ pub fn append_record_signed(
 
 /// 尽力追加到默认账本，失败只记 stderr，绝不中断主流程
 pub fn append_best_effort(rec: &AuditEventRecord) {
+    if !should_record_in_chain(rec) {
+        return;
+    }
     if let Some(p) = default_path() {
         if let Err(e) = append_record(&p, rec) {
             eprintln!("[AuditChain] 追加失败(已降级忽略): {}", e);
@@ -693,6 +794,67 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&kp).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn chain_noise_filter_skips_routine_reads_but_keeps_failures_and_mutations() {
+        let read_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("hook", "hook_pre_guard", "read_file"),
+        );
+        assert!(!should_record_in_chain(&read_ok));
+
+        let read_blocked = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("hook", "hook_pre_guard", "read_file")
+                .with_outcome("blocked"),
+        );
+        assert!(should_record_in_chain(&read_blocked));
+
+        let awr_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("awr", "perf_awr", "perf_snapshot"),
+        );
+        assert!(!should_record_in_chain(&awr_ok));
+
+        let pg_tx_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("mem", "memory_op", "pg_tx_append"),
+        );
+        assert!(!should_record_in_chain(&pg_tx_ok));
+
+        let edit_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("hook", "hook_pre_guard", "edit_file"),
+        );
+        assert!(should_record_in_chain(&edit_ok));
+    }
+
+    #[test]
+    fn append_rotates_and_caps_archives_keeping_valid_chains() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("audit_chain.jsonl");
+        std::env::set_var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES", "250");
+        for i in 0..16 {
+            let mut r = rec(&format!("rot-{}", i), true);
+            r.event_id = format!("rot-ev-{}", i);
+            append_record_signed(&p, &r, None).unwrap();
+        }
+        std::env::remove_var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES");
+
+        let active_verify = verify(&p).unwrap();
+        assert!(active_verify.ok, "active rotated chain must verify: {:?}", active_verify);
+
+        let archives: Vec<PathBuf> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|fp| {
+                let name = fp.file_name().unwrap().to_string_lossy();
+                name.starts_with("audit_chain.") && name != "audit_chain.jsonl" && name.ends_with(".jsonl")
+            })
+            .collect();
+        assert!(!archives.is_empty(), "size limit should trigger chain rotation");
+        assert!(archives.len() <= MAX_CHAIN_ARCHIVES, "archives capped at 5, got {}", archives.len());
+        for arc in &archives {
+            let vr = verify(arc).unwrap();
+            assert!(vr.ok, "archived chain {} must verify: {:?}", arc.display(), vr);
         }
     }
 }

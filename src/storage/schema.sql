@@ -152,29 +152,27 @@ END;
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_trigram_fts USING fts5(
     path,
     description,
-    desc_kv,
     tags,
-    content_text,
     content=assets,
     content_rowid=rowid,
     tokenize='trigram'
 );
 
 CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_insert AFTER INSERT ON assets BEGIN
-    INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-    VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+    INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+    VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
 END;
 
 CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_delete AFTER DELETE ON assets BEGIN
-    INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-    VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
+    INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+    VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
 END;
 
 CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_update AFTER UPDATE ON assets BEGIN
-    INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-    VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
-    INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-    VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+    INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+    VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
+    INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+    VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
 END;
 
 CREATE TABLE IF NOT EXISTS placement_rules (

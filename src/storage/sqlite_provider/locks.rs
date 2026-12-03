@@ -307,14 +307,25 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_gc_expired_lock_waits(&self) -> Result<usize> {
         let conn = self.lock_conn()?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now_dt = chrono::Utc::now();
+        let now = now_dt.to_rfc3339();
         let affected = conn.execute(
             "UPDATE lock_wait_queue SET status = 'expired'
              WHERE status IN ('waiting','notified')
                AND COALESCE(julianday(timeout_at) <= julianday(?1), timeout_at <= ?1)",
             params![now],
         )?;
-        Ok(affected)
+        let stale_cutoff = (now_dt - chrono::Duration::hours(24)).to_rfc3339();
+        let purged = conn.execute(
+            "DELETE FROM lock_wait_queue
+             WHERE status IN ('expired', 'cancelled', 'granted')
+               AND COALESCE(
+                   julianday(COALESCE(timeout_at, enqueued_at)) <= julianday(?1),
+                   COALESCE(timeout_at, enqueued_at) <= ?1
+               )",
+            params![stale_cutoff],
+        )?;
+        Ok(affected + purged)
     }
 
 

@@ -6,7 +6,7 @@ use agent_body::body::BodyPerfEngine;
 use agent_body::memory::MemoryManager;
 use agent_body::storage::duckdb_provider::DuckDbStorageProvider;
 use agent_body::storage::sqlite_provider::SqliteStorageProvider;
-use agent_body::storage::{CoordinationStore, Storage, StorageProvider};
+use agent_body::storage::{AuditStore, CoordinationStore, EventLogStore, Storage, StorageProvider};
 
 /// 构造历史重命名前列前缀（运行时拼装，避免源码出现旧名称字面量）
 fn legacy_col_prefix() -> String {
@@ -711,4 +711,375 @@ fn test_legacy_duplicate_exclusive_locks_converge_and_unique_index_is_enforced()
         [],
     );
     assert!(duplicate.is_err(), "排他资源唯一索引必须拒绝重复持锁");
+}
+
+#[test]
+fn test_r4_embedding_blob_dual_read_archived_clear_and_compact() {
+    use agent_body::storage::models::{AssetRecord, FactNodeRecord, MemoryRecord};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("r4_blob.db");
+    let provider = SqliteStorageProvider::open(&db_path).expect("open db");
+
+    // 1. 写入 asset / memory / fact_node 向量并验证以二进制 BLOB 落盘（非 TEXT）
+    provider
+        .upsert_asset(&AssetRecord {
+            id: "a1".to_string(),
+            path: "/tmp/r4_vec.rs".to_string(),
+            asset_type: "script".to_string(),
+            owner: "tester".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("binary embedding test".to_string()),
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: None,
+            tags: vec!["rust".to_string()],
+            status: "active".to_string(),
+        })
+        .expect("upsert asset");
+    let vec_a = vec![1.0_f32, 0.0, -0.5, 0.25];
+    provider
+        .update_asset_embedding("/tmp/r4_vec.rs", &vec_a)
+        .expect("update asset emb");
+    assert_eq!(
+        provider.get_asset_embedding("/tmp/r4_vec.rs").expect("get asset emb"),
+        vec_a
+    );
+
+    provider
+        .upsert_fact_node(&FactNodeRecord {
+            id: "f1".to_string(),
+            node_type: "domain_term".to_string(),
+            name: "r4".to_string(),
+            label: "R4".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        })
+        .expect("upsert fact");
+    provider
+        .update_fact_node_embedding("f1", &[0.5, 0.5])
+        .expect("update fact emb");
+    assert_eq!(
+        provider.get_fact_node_embedding("f1").expect("get fact emb"),
+        vec![0.5, 0.5]
+    );
+
+    provider
+        .insert_memory(&MemoryRecord {
+            id: "m-active".to_string(),
+            memory_type: "decision".to_string(),
+            content: "active vector memory".to_string(),
+            summary: None,
+            source_agent: Some("cli".to_string()),
+            source_session: None,
+            tags: vec!["r4".to_string()],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![0.1, 0.2, 0.3],
+            provenance: "cli:test".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+        })
+        .expect("insert active mem");
+
+    provider
+        .insert_memory(&MemoryRecord {
+            id: "m-archive".to_string(),
+            memory_type: "note".to_string(),
+            content: "to be archived".to_string(),
+            summary: None,
+            source_agent: Some("cli".to_string()),
+            source_session: None,
+            tags: Vec::new(),
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![0.9; 8],
+            provenance: "cli:test".to_string(),
+            confidence: 0.8,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+        })
+        .expect("insert archive mem");
+    provider
+        .update_memory_status("m-archive", "archived")
+        .expect("archive mem");
+
+    // 验证 typeof(embedding) = 'blob' 且向量检索正常、归档记录 embedding 被清空
+    {
+        let conn_arc = provider.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let asset_type: String = conn
+            .query_row(
+                "SELECT typeof(embedding) FROM assets WHERE path = '/tmp/r4_vec.rs'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("typeof asset");
+        assert_eq!(asset_type, "blob");
+        let archived_len: i64 = conn
+            .query_row(
+                "SELECT length(embedding) FROM memories WHERE id = 'm-archive'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("archived len");
+        assert_eq!(archived_len, 0);
+
+        // 注入一条遗留 TEXT JSON 向量，验证双模读取 + compact_legacy_storage 转换
+        conn.execute(
+            "UPDATE assets SET embedding = '[0.25, 0.75, 0.0, 0.0]' WHERE path = '/tmp/r4_vec.rs'",
+            [],
+        )
+        .expect("inject legacy text json");
+    }
+
+    assert_eq!(
+        provider.get_asset_embedding("/tmp/r4_vec.rs").expect("dual-read text"),
+        vec![0.25, 0.75, 0.0, 0.0]
+    );
+    let hits = provider
+        .search_assets_vector_db(&[0.25, 0.75, 0.0, 0.0], 0.5, 5, None)
+        .expect("vector search on text");
+    assert_eq!(hits.len(), 1);
+
+    let report = provider.compact_legacy_storage().expect("compact legacy");
+    assert_eq!(report.assets_converted, 1);
+    assert_eq!(
+        provider.get_asset_embedding("/tmp/r4_vec.rs").expect("read after compact"),
+        vec![0.25, 0.75, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn test_r4_trigram_3col_migration_preserves_content_fallback() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("trigram_5to3.db");
+    {
+        let raw = rusqlite::Connection::open(&db_path).expect("raw open");
+        raw.execute_batch(
+            "CREATE TABLE assets (
+                id TEXT PRIMARY KEY,
+                path TEXT NOT NULL UNIQUE,
+                type TEXT NOT NULL,
+                owner TEXT NOT NULL DEFAULT 'user:unknown',
+                security_level TEXT NOT NULL DEFAULT 'internal',
+                scan_tier TEXT NOT NULL DEFAULT 'quick',
+                description TEXT,
+                desc_kv TEXT NOT NULL DEFAULT '{}',
+                usage TEXT,
+                size_bytes INTEGER,
+                file_count INTEGER,
+                tags TEXT DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'active',
+                embedding TEXT DEFAULT '[]',
+                content_text TEXT NOT NULL DEFAULT '',
+                last_scanned_at TEXT,
+                last_modified_at TEXT,
+                created_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO assets (id, path, type, description, desc_kv, tags, content_text)
+            VALUES ('a-5to3', '/tmp/service.rs', 'script', 'pg pooler', '{\"owner_team\":\"kernel_storage_team\"}', '[\"pg\"]', 'fn unique_internal_symbol_v4() {}');
+            CREATE VIRTUAL TABLE assets_trigram_fts USING fts5(
+                path, description, desc_kv, tags, content_text,
+                content=assets, content_rowid=rowid, tokenize='trigram'
+            );
+            INSERT INTO assets_trigram_fts(assets_trigram_fts) VALUES ('rebuild');",
+        )
+        .expect("seed 5-col trigram");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("open triggers 5->3 migration");
+    {
+        let conn_arc = provider.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(assets_trigram_fts)")
+            .expect("table_info");
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .expect("cols")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect cols");
+        assert_eq!(cols, vec!["path", "description", "tags"]);
+    }
+
+    // 正文符号 & desc_kv 在 3 列 trigram 未命中时必须自动回退 LIKE 命中
+    let hits_content = provider
+        .search_assets_fuzzy_db("unique_internal_symbol_v4", 5, true, None)
+        .expect("content fallback");
+    assert_eq!(hits_content.len(), 1);
+    assert_eq!(hits_content[0].asset.path, "/tmp/service.rs");
+
+    let hits_kv = provider
+        .search_assets_fuzzy_db("kernel_storage_team", 5, true, None)
+        .expect("desc_kv fallback");
+    assert_eq!(hits_kv.len(), 1);
+}
+
+#[test]
+fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
+    use agent_body::storage::models::MemoryRecord;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("legacy_amnesia.db");
+    build_realistic_legacy_sqlite_db(&db_path);
+    {
+        let raw = rusqlite::Connection::open(&db_path).expect("raw open");
+        raw.execute_batch(
+            "INSERT INTO memories (id, type, content, tags, weight, pinned, status)
+             VALUES
+                ('leg-decision', 'decision', 'DuckDB stays mandatory as multi-source connector', '[\"duckdb\"]', 1.0, 0, 'active'),
+                ('leg-note-pinned', 'note', 'Pinned production checkpoint note', '[\"ops\"]', 1.0, 1, 'active'),
+                ('leg-hook-noise', 'note', 'Routine edit file capture', '[\"hook\"]', 0.5, 0, 'active');",
+        )
+        .expect("seed legacy memories");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("upgrade legacy db");
+    let mems = provider.list_all_memories(20).expect("list memories");
+    let decision = mems.iter().find(|m| m.id == "leg-decision").expect("decision");
+    assert_eq!(decision.trust_level, "medium");
+    assert_eq!(decision.provenance, "legacy:backfill_v6");
+
+    let pinned = mems.iter().find(|m| m.id == "leg-note-pinned").expect("pinned");
+    assert_eq!(pinned.trust_level, "medium");
+
+    // 升阶后立刻可被默认 FTS 与 Fuzzy 召回，且 access_count 真实递增
+    let fts_hits = provider
+        .search_memories_fts("DuckDB", 5)
+        .expect("fts recall after upgrade");
+    assert!(fts_hits.iter().any(|m| m.id == "leg-decision"));
+    let fz_hits = provider
+        .search_memories_fuzzy_db("checkpoint", 5)
+        .expect("fuzzy recall after upgrade");
+    assert!(fz_hits.iter().any(|m| m.id == "leg-note-pinned"));
+
+    // v6 幂等性：再次打开后，显式写入的 low 记录不会被错误升阶
+    provider
+        .insert_memory(&MemoryRecord {
+            id: "new-hook-low".to_string(),
+            memory_type: "decision".to_string(),
+            content: "explicitly untrusted capture".to_string(),
+            summary: None,
+            source_agent: Some("hook:edit_file".to_string()),
+            source_session: None,
+            tags: Vec::new(),
+            weight: 0.4,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: Vec::new(),
+            provenance: "hook:edit_file".to_string(),
+            confidence: 0.3,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+        })
+        .expect("insert low record");
+    drop(provider);
+
+    let reopened = SqliteStorageProvider::open(&db_path).expect("reopen db");
+    let new_low = reopened
+        .list_all_memories(30)
+        .expect("list reopened")
+        .into_iter()
+        .find(|m| m.id == "new-hook-low")
+        .expect("new_low exists");
+    assert_eq!(new_low.trust_level, "low");
+
+    let conn_arc = reopened.conn();
+    let conn = conn_arc.lock().expect("lock");
+    let (acc_cnt, last_acc): (i64, Option<String>) = conn
+        .query_row(
+            "SELECT access_count, last_accessed_at FROM memories WHERE id = 'leg-decision'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("query access_count");
+    assert!(acc_cnt >= 1, "access_count must increment on recall");
+    assert!(last_acc.is_some(), "last_accessed_at must be stamped on recall");
+}
+
+#[test]
+fn test_r4_canonical_audit_backfill_resumes_after_marker() {
+    use agent_body::audit::{AuditEventInput, AuditLogger};
+    use agent_body::storage::canonical::backfill_legacy_audit;
+
+    let provider = SqliteStorageProvider::open_in_memory().expect("open mem");
+    let first = AuditLogger::build_sanitized_record(
+        AuditEventInput::in_agent("cli", "asset_op", "register").with_actor("u1"),
+    );
+    provider.insert_audit_event(&first).expect("insert first");
+    assert_eq!(backfill_legacy_audit(&provider).expect("first backfill"), 1);
+
+    // 即使 canonical:audit:backfill:v1 marker 已存在，新写入 audit_events 的事件仍必须被增量追补
+    let second = AuditLogger::build_sanitized_record(
+        AuditEventInput::in_agent("cli", "asset_op", "scan").with_actor("u2"),
+    );
+    let second_id = second.event_id.clone();
+    provider.insert_audit_event(&second).expect("insert second");
+    assert_eq!(backfill_legacy_audit(&provider).expect("incremental backfill"), 1);
+    assert!(
+        provider
+            .event_get(&second_id)
+            .expect("event_get")
+            .is_some(),
+        "marker present must not block incremental canonical backfill"
+    );
+}
+
+#[test]
+fn test_r4_gc_expired_lock_waits_purges_stale_terminal_rows() {
+    use agent_body::storage::CoordinationStore;
+
+    let provider = SqliteStorageProvider::open_in_memory().expect("open mem");
+    {
+        let conn_arc = provider.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let old_ts = (chrono::Utc::now() - chrono::Duration::hours(48)).to_rfc3339();
+        let fresh_ts = (chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339();
+        conn.execute(
+            "INSERT INTO lock_wait_queue (wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status)
+             VALUES (?1, 'file', '/tmp/a', 'exclusive', 'agt-old', 0, ?2, ?2, 'expired')",
+            rusqlite::params!["w-stale", old_ts],
+        )
+        .expect("insert stale row");
+        conn.execute(
+            "INSERT INTO lock_wait_queue (wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status)
+             VALUES (?1, 'file', '/tmp/b', 'exclusive', 'agt-fresh', 0, ?2, ?2, 'waiting')",
+            rusqlite::params!["w-fresh", fresh_ts],
+        )
+        .expect("insert fresh waiting row");
+    }
+
+    let cleaned = provider.gc_expired_lock_waits().expect("gc waits");
+    assert!(cleaned >= 2);
+    let conn_arc = provider.conn();
+    let conn = conn_arc.lock().expect("lock");
+    let stale_cnt: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM lock_wait_queue WHERE wait_id = 'w-stale'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count stale");
+    assert_eq!(stale_cnt, 0, ">24h terminal lock wait rows must be purged");
+    let fresh_status: String = conn
+        .query_row(
+            "SELECT status FROM lock_wait_queue WHERE wait_id = 'w-fresh'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("fresh status");
+    assert_eq!(fresh_status, "expired", "freshly expired row kept for observability");
 }

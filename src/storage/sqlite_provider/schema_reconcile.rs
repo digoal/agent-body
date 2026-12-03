@@ -332,43 +332,45 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         migrated_any = true;
     }
 
-    let trigram_exists: bool = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='assets_trigram_fts'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-        > 0;
-    if !trigram_exists {
+    let trigram_cols = list_table_columns(conn, "assets_trigram_fts")?;
+    let trigram_has_bloat_cols = !trigram_cols.is_empty()
+        && trigram_cols
+            .iter()
+            .any(|c| c == "content_text" || c == "desc_kv");
+    if trigram_cols.is_empty() || trigram_has_bloat_cols {
         conn.execute_batch(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS assets_trigram_fts USING fts5(
+            "DROP TRIGGER IF EXISTS assets_trigram_fts_insert;
+             DROP TRIGGER IF EXISTS assets_trigram_fts_delete;
+             DROP TRIGGER IF EXISTS assets_trigram_fts_update;
+             DROP TABLE IF EXISTS assets_trigram_fts;
+             CREATE VIRTUAL TABLE IF NOT EXISTS assets_trigram_fts USING fts5(
                  path,
                  description,
-                 desc_kv,
                  tags,
-                 content_text,
                  content=assets,
                  content_rowid=rowid,
                  tokenize='trigram'
              );
              CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_insert AFTER INSERT ON assets BEGIN
-                 INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-                 VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+                 INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+                 VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
              END;
              CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_delete AFTER DELETE ON assets BEGIN
-                 INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-                 VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
+                 INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+                 VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
              END;
              CREATE TRIGGER IF NOT EXISTS assets_trigram_fts_update AFTER UPDATE ON assets BEGIN
-                 INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, desc_kv, tags, content_text)
-                 VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.desc_kv, OLD.tags, OLD.content_text);
-                 INSERT INTO assets_trigram_fts(rowid, path, description, desc_kv, tags, content_text)
-                 VALUES (NEW.rowid, NEW.path, NEW.description, NEW.desc_kv, NEW.tags, NEW.content_text);
+                 INSERT INTO assets_trigram_fts(assets_trigram_fts, rowid, path, description, tags)
+                 VALUES ('delete', OLD.rowid, OLD.path, OLD.description, OLD.tags);
+                 INSERT INTO assets_trigram_fts(rowid, path, description, tags)
+                 VALUES (NEW.rowid, NEW.path, NEW.description, NEW.tags);
              END;
              INSERT INTO assets_trigram_fts(assets_trigram_fts) VALUES ('rebuild');",
         )
-        .context("创建并重建历史库 assets_trigram_fts 虚表失败")?;
+        .context("创建并重建瘦身版 3 列 assets_trigram_fts 虚表失败")?;
+        if trigram_has_bloat_cols {
+            eprintln!("[SQLite][MIGRATE] 已将 assets_trigram_fts 从 5 列瘦身为 3 列 (path, description, tags)");
+        }
         migrated_any = true;
     }
 
@@ -443,6 +445,50 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             "schema reconciler v5: canonical kernel event log + action envelope columns"
         ],
     )?;
+
+    let v6_done: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM migrations WHERE version = 6",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if v6_done == 0 {
+        // R4 升级即失忆止血：一次性将老库活跃的高价值/人工记忆从 DEFAULT 'low' 升阶至 'medium'，保留 hook:* 在 low 隔离池
+        let promoted = conn.execute(
+            "UPDATE memories
+             SET trust_level = 'medium',
+                 confidence = CASE WHEN COALESCE(confidence, 0) < 0.6 THEN 0.6 ELSE confidence END,
+                 provenance = CASE
+                     WHEN COALESCE(provenance, 'unknown') = 'unknown' THEN 'legacy:backfill_v6'
+                     ELSE provenance
+                 END
+             WHERE status = 'active'
+               AND trust_level = 'low'
+               AND COALESCE(provenance, 'unknown') NOT LIKE 'hook:%'
+               AND (
+                   type IN ('decision', 'rule', 'preference', 'architecture', 'fact')
+                   OR pinned = 1
+                   OR source_agent IN ('user_feedback.md', 'cli', 'session_close', 'sleep_time_compactor')
+               )",
+            [],
+        )?;
+        if promoted > 0 {
+            eprintln!(
+                "[SQLite][MIGRATE] 已将 {} 条历史高价值/人工活跃记忆从 trust_level='low' 升阶至 'medium'",
+                promoted
+            );
+            migrated_any = true;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+            params![
+                6i64,
+                "schema reconciler v6: promote legacy curated memories to medium trust and 3-col trigram FTS"
+            ],
+        )?;
+    }
+
     conn.execute(
         "INSERT INTO config(key, value, updated_at)
          VALUES ('body_version', ?1, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))

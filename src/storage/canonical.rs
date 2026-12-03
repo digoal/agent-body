@@ -110,9 +110,6 @@ pub fn load_canonical_audit_events(
 
 pub fn backfill_legacy_audit(provider: &dyn StorageProvider) -> Result<usize> {
     const MARKER_EVENT_ID: &str = "canonical:audit:backfill:v1";
-    if provider.event_get(MARKER_EVENT_ID)?.is_some() {
-        return Ok(0);
-    }
     let audits = provider.list_all_audit_events()?;
     let existing = provider.event_query(&EventQueryFilter {
         stream: Some("audit".to_string()),
@@ -133,21 +130,25 @@ pub fn backfill_legacy_audit(provider: &dyn StorageProvider) -> Result<usize> {
         provider.event_append("audit", &event)?;
         appended += 1;
     }
-    let marker = KernelEventRecord {
-        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
-        event_id: MARKER_EVENT_ID.to_string(),
-        stream: "system".to_string(),
-        event_type: "canonical.audit.backfill".to_string(),
-        source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
-        entity_id: None,
-        occurred_at: chrono::Utc::now().to_rfc3339(),
-        payload: serde_json::json!({
-            "schema_version": CANONICAL_AUDIT_SCHEMA_VERSION,
-            "legacy_events": audits.len(),
-        }),
-        evidence_sha256: String::new(),
-        action: None,
-    };
-    provider.event_replace_stream("system", CANONICAL_AUDIT_SOURCE, &[marker])?;
+    let marker_missing = provider.event_get(MARKER_EVENT_ID)?.is_none();
+    if appended > 0 || marker_missing {
+        let marker = KernelEventRecord {
+            schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: MARKER_EVENT_ID.to_string(),
+            stream: "system".to_string(),
+            event_type: "canonical.audit.backfill".to_string(),
+            source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
+            entity_id: None,
+            occurred_at: chrono::Utc::now().to_rfc3339(),
+            payload: serde_json::json!({
+                "schema_version": CANONICAL_AUDIT_SCHEMA_VERSION,
+                "legacy_events": audits.len(),
+                "last_appended": appended,
+            }),
+            evidence_sha256: String::new(),
+            action: None,
+        };
+        provider.event_replace_stream("system", CANONICAL_AUDIT_SOURCE, &[marker])?;
+    }
     Ok(appended)
 }
