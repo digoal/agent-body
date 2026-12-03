@@ -16,10 +16,11 @@
 | 2026-12-01 | Agent Body 终局反推与首轮项目复盘 | 项目方向正确，但工程复杂度、安全正确性和发布可信度跑在产品验证度前面；下一阶段应冻结核心、补信任、发 release、做真实任务 A/B | [2026-12-01-agent-body-endgame-review.md](2026-12-01-agent-body-endgame-review.md) |
 | 2026-12-02 | 第二轮复盘：Canary 发布受阻、双轨割裂与治理再校准 | `074ed44` 修复了 core 默认、Web 鉴权与原子目录锁，但 RustSec/ARM CI 红灯阻断发版、M1 出现虚勾与双轨割裂、`body_state` 胀至 23 动作、评测 17/20 自指；必须冻结扩张、先过 M0 再真闭环 M1 | [2026-12-02-agent-body-r2-canary-and-gap-review.md](2026-12-02-agent-body-r2-canary-and-gap-review.md) |
 | 2026-12-03 | 第三轮复盘：CI 全线解封后的发版排雷与实证收敛 | 严格守住 M1/M2 冻结纪律，GitHub CI Run `47014694363`（`d15504e`）首次拿下 10/10 全绿与 4 平台制品；但查出 SBOM 781B 错配、`Cargo.toml 1.1.0` 漂移与外部 A/B 缺夹具 0 实跑三颗发版地雷，需先用最小 PR 修 SBOM+版本后实打 `v1.2.0-rc1` 再跑分层 A/B | [2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md](2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) |
+| 2026-12-03 | 第四轮复盘：18 天活体狗粮系统深剖与架构减法双轨裁决 | `5d6e1aa` 与 Run `47031916338` 解封发版链后转向内部体检：发现活体库 536.35 MiB（JSON 向量 5.18× + trigram 152.37 MiB）、`98.8%` 归档与老库 `trust_level='low'` 升级即失忆、`access_count=0`、`kernel_event_log` 因 `canonical:audit:backfill:v1` 早退与混跑自 12-02 静默断流；已拍板保留 `duckdb` 强制依赖并推进 R4-A 活体止血与 R4-B 双轨收敛 | [2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md](2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) |
 
 ## 执行计划
 
-- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 3 轮复盘重校准）。
+- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 4 轮复盘重校准）。
 - kernel 战略决策：[`docs/design_doc/adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md)。
 
 ## 使用方式

@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**M0 临门收官（第 3 轮复盘重校准：GitHub CI `Run 47014694363` @ `d15504e` 已首次 10/10 绿灯并产出 4 平台制品，本机已补齐 `clippy`、真实任务已外部化至 3/20 自指；但发现 SBOM 格式/空壳错配与 `Cargo.toml 1.1.0` 版本漂移 2 颗打 tag 必炸地雷，且真实 A/B 仍为 0 实跑；继续冻结 M1/M2 新扩张）**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-03（`main@d15504e`）
+> 状态：**M0 工程发版底座已全绿解封，转入活体狗粮止血与架构减法校准（`5d6e1aa` + Run `47031916338` `10/10` 全绿，CycloneDX SBOM/`1.2.0-rc1`/持久化评测路径已闭环；第 4 轮复盘基于 `~/.agent-body/` 18 天活体实测发现 536 MiB 膨胀、升级即失忆与 `kernel_event_log` 静默断流三大隐患，并启动 `duckdb` / 微内核双轨 / `eagle/` 架构减法裁决；继续冻结 M1/M2 新扩张）**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-03（`main@5d6e1aa`，第 4 轮复盘）
 > 对应 ISSUE：#65
-> 承接：[第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -83,8 +83,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] release 增加同 SHA CI 成功校验与 `release` environment；只晋升已测试 artifact，不重新构建。
 - [x] release 工作流生成 SBOM、keyless 签名、SLSA provenance、SHA-256，并包含四平台解包冒烟（含 macOS Intel）。
 - [x] 新增 `make verify-release`，统一校验资产包、SBOM、签名文件与 smoke 结果。
-- [ ] **[R3 阻断 P0]** 修复 CI SBOM 生成与验签错配（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml#L223-L229) 改扫源码/`Cargo.lock` 输出完整依赖树并固定格式，[`scripts/verify_release.py`](../../scripts/verify_release.py#L52-L60) 兼容校验且补强非 mock 测试），并将 [`Cargo.toml`](../../Cargo.toml#L3) / [`scripts/citizen_sync.py`](../../scripts/citizen_sync.py#L171) 版本对齐至 `1.2.0-rc.1` 后重跑 `main` CI 绿灯，确保 tag 触发 `release.yml` 不在 `verify_release.py` 失败。
-- [ ] 在 GitHub CI/Release 实跑 4/4 平台签名与 provenance 校验（Run `47014694363` 已完成 4/4 平台解包冒烟，`release.yml` cosign/SLSA 待修完 SBOM 与打 tag 后首次实跑）。
+- [x] **[R3 阻断 P0]** 修复 CI SBOM 生成与验签错配（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) `Stage Cargo manifests for SBOM` 改扫独立 manifest 目录并输出 `cyclonedx-json` 完整依赖树，[`scripts/verify_release.py`](../../scripts/verify_release.py) 强制校验非空 components/packages），并将 [`Cargo.toml`](../../Cargo.toml#L3) / `schema.sql` / `index.html` / `INSTALL.md` 版本对齐至 `1.2.0-rc1`（`5d6e1aa` + GitHub Actions Run `47031916338` `10/10` 活跃 Job 全绿、5 份干净制品、0 空壳 SBOM、四平台 `--unsigned` 验签通过）。
+- [ ] 在 GitHub CI/Release 实跑 4/4 平台签名与 provenance 校验（Run `47031916338` 已完成 4/4 平台解包冒烟与无签名 SBOM 验签，`release.yml` cosign/SLSA 待打 tag 后实跑；当前按 R4 共识暂缓 tag/release，优先治理活体狗粮与架构减法）。
 - [ ] 最终代码冻结后执行两次 clean release build 并比对 SHA-256。
 
 验收：两次 clean build 哈希一致；失败 CI 不能发版；校验签名和 provenance 通过；4/4 平台 smoke；安装 <5 分钟。
@@ -93,7 +93,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - [x] 新增 `tests/real_tasks/` 与 `scripts/real_task_eval.py`，固定 20 个任务与 2 模型 × 2 客户端 × 3 次复跑矩阵门禁（第 2 轮审计发现 17/20 题为仓库自指题且缺配对臂）。
 - [x] **[R2 新增]** 重构 `tests/real_tasks/tasks.json`（自检题已降至 3/20，新增 17 题外部独立工程/DBA/研究任务），并在 `scripts/real_task_eval.py` 内置 `arm=control|treatment` 配对对比（`tests/real_tasks/test_tooling.py` 6/6 通过）。
-- [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。（**[R3 校准]** 需先补齐外部任务最小沙箱夹具并将 [`scripts/real_task_eval.py`](../../scripts/real_task_eval.py#L19) 默认账本目录迁出易失临时目录；支持分层推进：先跑 Tier-1 最小外部配对样本验证止损线 2，再在 GA 前补齐 20×2×2×3 全矩阵）。
+- [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。（**[R3 校准 → R4 跟进]** `5d6e1aa` 已将默认评测账本目录迁至持久化路径 `~/.agent-body/eval/real_tasks` 且 `test_tooling.py` 9/9 通过；仍需补齐外部任务最小沙箱夹具，支持先跑 Tier-1 最小外部配对样本再在 GA 前补齐 20×2×2×3 全矩阵）。
 - [ ] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练（同步补齐 `Cargo.toml` 版本对齐与 `release` Environment 保护）；[发布说明草案](../releases/v1.2.0-rc1.md)已建立。
 - [ ] Go/No-Go：full gate、CI 4/4 全绿、签名验签通过、20 外部任务真实配对基线、回滚 <5 分钟全部满足才晋升；否则延期并触发止损冻结。
 
@@ -103,18 +103,18 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - [ ] **中央 PDP 全量覆盖与去自证确认**（已实现 `[policy]` 配置与 `classify_mcp_high_risk` 7 条规则、CLI/Web 审计身份域与 `HookChain` 原型；**未闭环**：废除 `policy.rs:150` 直接采信 `args.get("confirm")` 的自证确认，改为带外一次性审批凭证；将窄黑名单改为全量写操作/外部通信显式分级；补齐 `body_state` 写动作/`body_mesh_query`/`body_memory_add`/`body_session_close` 与全部 HTTP 写端点；将 `/api/v1/env/gc?apply=true` 改为 POST；`locks_api.rs` 统一走 `from_config`）。
 - [ ] **Mesh SSRF、文件根白名单与协作锁强不变量**（已实现事务锁与条件删除；**未闭环**：`MeshClient::request` 补齐 peer 白名单与内网/元数据 IP 拒绝，`send_transfer` 补根目录白名单与 `canonicalize()`；`LockResult::Granted` 增加单调 `fencing_token`，规范化 `..`/symlink，层级冲突区分 `shared` 与 `exclusive`）。
-- [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型；**未闭环**：旗舰 `mcp_tools/mod.rs:69` 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行且默认未启用，需将默认 L2/L3 主路径真正切入 kernel Outbox 并覆盖 SQLite/PostgreSQL）。
+- [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型；**未闭环**：旗舰 `mcp_tools/mod.rs:69` 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行生产代码且默认未启用，需将默认 L2/L3 主路径真正切入 kernel Outbox 并覆盖 SQLite/PostgreSQL；**[R4 新增 P0]** 排查并根治活体库 `kernel_event_log` 自 `2026-12-02T00:44:23Z` 起相对 `audit_events` 静默断流漏洞，将 `read_file`/`perf_snapshot` 等只读高频噪音移出 `audit_chain.jsonl` 并补齐按天数/大小轮转）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
-- [ ] **冻结并收敛 `StorageProvider` SPI + 默认可信内核切流**（`kernel-runtime` 审计读切片已落地；但 SPI 方法数反增至 82，需冻结只减不增并规划下一批写路径切片迁移）。
+- [ ] **冻结并收敛 `StorageProvider` SPI + 架构减法与双轨收口**（`kernel-runtime` 审计读切片已落地；但 SPI 方法数达 82，需硬冻结只拆不增并逐步剥离 `Mesh`/`Bench`/`AWR` 等辅助子 trait；**[R4 已拍板]** 保留 [`Cargo.toml:58`](../../Cargo.toml#L58) `duckdb` 强制依赖作为多数据源连接器与分析引擎；清理 0 消费者孤儿 `contrib/gov_placement`、冻结未接入旗舰的 9 个 `contrib/` 与 3 个瘦发行版，并功能冻结 10,417 行 `src/audit/eagle/` 直至外部 A/B 证伪或证实）。
 
-### M2：记忆可信与上下文代谢（M0/M1 硬退出门通过前冻结功能扩张）
+### M2：记忆可信与上下文代谢（M0/M1 硬退出门通过前冻结功能扩张；R4 活体止血专项优先）
 
 - [x] MemoryRecord v2 additive 增加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`；老记录默认 unknown/low trust；三端 Schema/迁移与契约测试已落地。
-- [ ] **写入可信分级与自动化矛盾隔离闭环**（已实现召回过滤 SQL 与人工接口；**未闭环**：生产写入器目前全写死 `trust_level="medium"` 与空 `contradiction_refs`，自动采集需默认入观察/低信区；`MemoryLifecycleManager` 需真实落盘 `contradiction_refs` 并自动隔离污染记忆；用索引 SQL 替换 `list_all_memories(100_000)` 全表扫描）。
+- [ ] **写入可信分级与自动化矛盾隔离闭环 + [R4 新增 P0] 修复升级即失忆与自动编辑灌水**（已实现召回过滤 SQL 与人工接口；**未闭环**：① [`schema_reconcile.rs:205`](../../src/storage/sqlite_provider/schema_reconcile.rs#L205) 对老库全量回填 `trust_level='low'` 而 [`memory.rs:102,133,167`](../../src/storage/sqlite_provider/memory.rs#L102-L167) 强过滤 `('medium','high')`，导致老用户升级瞬间默认召回归零，需建立高价值历史记忆继承规则；② [`auto_sync.rs:161-215`](../../src/hooks/auto_sync.rs#L161-L215) 每次编辑文件都向 `memories` 插入 `note` 并归档旧版，实测制造了 `98.8%` 归档与 `1,006` 条 `hook:edit_file` 碎片，应切断文件流水账写海马体并改留 `assets`/`changes`；③ `access_count` 在 `src/` 中仅 [`lifecycle.rs:91`](../../src/memory/lifecycle.rs#L91) 写死 `0` 且无任何 `UPDATE` 语句，需在召回热路径真实递增；④ `MemoryLifecycleManager` 需真实落盘 `contradiction_refs` 并替换全表扫描）。
 - [x] 隔离区管理与过期遗忘手工/巡检接口：`body_state(action="memory_quarantine")`、`memory_trust_update` 与 `body_memory_add(expires_at)` 到期原子归档已落地。
 - [ ] **[R2 新增] 拆解 `body_state` God-Tool 瘦身 `core10`**：将 `core10` 中的 `body_state` 削回 ≤6 个基础动作，迁出 `perf_awr`/`ab_report`/`peers`/`audit_pending_intents` 等非核心/未编译 feature 枚举。
-- [ ] 长期保留归档：按年龄、显著性与容量上限归档或清理 `archived` 记录，并验证 30 天磁盘增长有界。
+- [ ] **[R4 新增 P0]** 活体存储瘦身与长期保留归档：将 `assets`/`memories`/`fact_nodes` 的 `embedding` 从 JSON 文本改存小端 `f32` `BLOB`（读双兼容，`5.18×` 压缩）并剥离 `archived` 废行向量；收缩 `assets_trigram_fts`（[`schema.sql:152-178`](../../src/storage/schema.sql#L152-L178) 仅索引短字段，踢出 `desc_kv`/`content_text`）；治理 `tmp/remedy/`（复用 `distill.rs` 滚动淘汰）与孤儿 `lock_wait_queue`；验证 30 天磁盘增长有界且活体库体积压降 ≥65%。
 - [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；外部真实任务配对 A/B 验证达标（Token 中位降 ≥30%，成功率不降）。
 
 ### M3：生态契约
@@ -176,6 +176,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - 发布治理待办：需在 GitHub 仓库设置中为 `release` environment 配置 required reviewers，并保护 `v*` tag；代码工作流已引用该 environment，但不能替代仓库侧权限配置。
 - 第 3 轮远端 CI 全绿实证（`2026-12-03T10:33:09+08:00`）：GitHub Actions Run `47014694363`（`main@d15504e`）`10/10` 活跃 Job 全绿（`RustSec`、`PostgreSQL 18`、`Release Benchmark & SLA Gate`、`ubuntu-latest`、`ubuntu-24.04-arm`、`macos-latest` 与 `Build Release Artifacts` 四平台全部 `success`，`Relate` 按预期 `skipped`），产出 9 份制品（4 平台压缩包 34.6–41.0 MB + 4 份 SBOM + benchmark 报告）；同时排查确认 CI SBOM 仅 781–784B（SPDX JSON）且与 `verify_release.py`（CycloneDX）错配、待修复。
 - 第 3 轮复盘本地复检（`2026-12-03` CST）：`retro_snapshot.py --markdown --github` exit 0，`make quality-gate`（含 `evolution-check`、`citizen-audit` CC-1~CC-8、`arch-check`、`lint-panic`、`lint-hygiene`、`lint-strict` 与 `/root/.cargo/bin/cargo-clippy --workspace --all-targets -D warnings`、`verify-tooling` 6/6）全绿通过。
+- R3-A 发版修补与远端全绿闭环（`5d6e1aa`，`2026-12-03 12:00:06–12:24:46 CST`）：GitHub Actions Run `47031916338` `10/10` 活跃 Job 再次全绿（`Relate` 实验轨按预期跳过），产出 5 份干净制品（4 平台包 34.62–40.99 MB + benchmark 报告，0 重复空壳 SBOM）；CycloneDX SBOM 生成/非空校验、`1.2.0-rc1` 全仓对齐、持久化外部评测账本路径（`~/.agent-body/eval/real_tasks`）与 `test_tooling.py`（`9/9`）全部验证通过。
+- 第 4 轮活体狗粮与仓库审计基线（`2026-12-03 16:48 CST`，`main@5d6e1aa`）：只读审计 `~/.agent-body/`（18 天运行态，脱敏聚合统计）确认 `body.db = 536.35 MiB`（JSON 向量 `226.78 MiB` + `assets_trigram_fts_data` `152.37 MiB`）、`memories` `98.76%` 归档（`1,270/1,286`）与全量 `trust_level='low'` / `SUM(access_count)=0`、`kernel_event_log` 自 `2026-12-02T00:44:23Z` 静默断流、`audit_chain.jsonl` `13.73 MiB`（`28,846` 行）；全仓 `227,785` 行核验双轨零重叠（旗舰仅用 `2/12` `contrib/`，微内核发行版用 `9/12`，`ext-gov-placement` `0` 消费者）、三存储后端 `12,280` 行（`StorageProvider` `82` 方法、`duckdb` 默认捆绑）与 `src/audit/eagle/` `10,417` 行（活体 `eagle_effects.jsonl` 仅 `4` 行）。
 
 现有门禁：
 
