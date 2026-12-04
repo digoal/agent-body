@@ -1,6 +1,6 @@
 ---
 name: agent-body-guide
-description: 专门帮助新接手、外部接入或初次接触本项目的 Agent 大脑快速建立全局认知、理解「脑体分离 · Agent 本体（宿主机具身底座）」核心定位、掌握环境依赖准备与一键部署流程（含单二进制、Systemd 常驻服务、Docker 编排与 preflight 依赖预检）、以及熟悉日常使用（CLI 命令行实操、43 个原生 MCP 工具全景、跨大脑接力胶囊、图智能与 CodeGraph 宏微联邦、多 Agent 协作锁、开工协同心法）的入门指南与全能向导技能。适用于：当 Agent 询问“这个项目是干什么的”、“如何部署运行”、“怎么接入当前 Agent”、“有哪些常用命令和 MCP 工具”、“如何进行宏微代码穿透”时触发。
+description: 专门帮助新接手、外部接入或初次接触本项目的 Agent 大脑快速建立全局认知、理解「脑体分离 · Agent 本体（宿主机具身底座）」核心定位、掌握环境依赖准备与一键部署流程（含单二进制、Antigravity `agy` MCP/Hooks/SKILL 全局挂载、Systemd/LaunchAgent 按需守护、Docker 编排与 preflight 依赖预检）、以及熟悉日常使用（CLI 命令行实操、43 个原生 MCP 工具全景、跨大脑接力胶囊、图智能与 CodeGraph 宏微联邦、多 Agent 协作锁、开工协同心法）的入门指南与全能向导技能。适用于：当 Agent 询问“这个项目是干什么的”、“如何部署运行”、“怎么接入当前 Agent / agy”、“有哪些常用命令和 MCP 工具”、“如何进行宏微代码穿透”时触发。
 ---
 
 # Agent Body (Agent 本体) 全景向导与部署使用技能 (agent-body-guide)
@@ -22,14 +22,14 @@ description: 专门帮助新接手、外部接入或初次接触本项目的 Age
 
 ### 1.3 它的核心作用（解决什么核心痛点）
 1. **彻底解决“跨会话失忆”**：Agent 开工第一秒，无需人工反复交代机器上有啥，调用 `body_brief` 瞬间获取全局上下文（硬件规格、活跃进程、最近变动、长期记忆）；
-2. **规范文件存放（放置建议 Placement Advice）**：当 Agent 产生新脚本、新工程、临时测试文件或重要笔记时，Agent 本体主动推荐存放目录与命名模式（工具进 `/root/new/shared_proj/`、项目进 `/root/new/work/`、临时进 `/root/new/tmp/`、技能进 `/root/new/skills/`），终结散落污染；
+2. **规范文件存放（放置建议 Placement Advice）**：当 Agent 产生新脚本、新工程、临时测试文件或重要笔记时，Agent 本体主动推荐存放目录与命名模式（工具进 `~/new/shared_proj/`、项目进 `~/new/work/`、临时进 `~/new/tmp/`、技能进 `~/new/skills/`），终结散落污染；
 3. **分级颗粒度扫描（Granularity Tiering）**：白名单深挖到底建立 FTS5 全文索引，黑名单（`node_modules`, `.cache`, `.git`, `.ssh`）**严格止于当前目录层级仅记标量，绝不下钻**，保护数据库不被垃圾碎片扫爆；
 4. **动态任务与进程感知**：采集非 systemd 的 Python 脚本、构建 Worker 进程与端口占用，过滤内核系统底噪，排查后台死锁与僵尸任务；
 5. **事前防撞与影响面推演**：启动测试服务前用 `body_port_check` 防端口踩踏；改动核心代码前用 `body_links_impact` 推演多跳爆炸半径；
 6. **图智能与宏微双层联邦（CodeGraph Bridge）**：
    - Agent 本体管理**宏观宿主依赖**（文件、服务、端口、定时任务间的依赖网络），支持 `body_links_audit` 拓扑断链体检；
    - 跨层下钻微观代码符号（函数、调用方、定义）时，无缝桥接调用 **CodeGraph**，实现宏观拓扑与微观符号的联邦联动；
-7. **会话生命周期自洁**：任务完成调用 `body_session_close`，自动回收 `/root/new/tmp/` 临时文件并沉淀会话纪要进长期记忆。
+7. **会话生命周期自洁**：任务完成调用 `body_session_close`，自动回收 `~/new/tmp/` 临时文件并沉淀会话纪要进长期记忆。
 
 ---
 
@@ -44,7 +44,7 @@ Agent 本体采用 **Rust** 编写，原生单二进制交付，依赖极简、�
 | 依赖组件 | 规格要求 | 用途与说明 |
 |---|---|---|
 | **操作系统与架构** | Linux & macOS（`x86_64` & `ARM64/aarch64`） | Linux 使用 `/proc` + `inotify`；macOS 自动切换 `FSEvents` + `lsof` + `LaunchAgent`；提供四平台预编译发版包 |
-| **C/C++ 工具链 (旗舰版编译期)** | GCC/G++ >= 9 或 Apple Clang (Xcode CLT), CMake >= 3.15, make | 旗舰版 DuckDB bundled 构建必须（macOS 请勿设置 `CPLUS_INCLUDE_PATH` 指向 SDK `c++/v1`）；精简发行版（`probe`/`dba`/`kernel-minimal`）无需 CMake/DuckDB |
+| **C/C++ 工具链 (旗舰版编译期)** | GCC/G++ >= 9 或 Apple Clang (Xcode CLT), CMake >= 3.15, make | 旗舰版 DuckDB bundled 构建必须；macOS 请勿设置 `CPLUS_INCLUDE_PATH` 指向 SDK `c++/v1`（`Makefile` 已自动清理并在需要时注入 `xcrun --show-sdk-path` 头文件；直接跑 `cargo test` 若遇 `<memory>` 缺失请改用 `make test` 或显式传 `CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"`）；精简发行版无需 CMake/DuckDB |
 | **C++ 运行时 (`libstdc++.so.6`)** | 仅旗舰全功能版必选 | 精简发行版 `agent-body-probe` (6.7M) / `agent-body-dba` (6.4M) / `agent-body-kernel-minimal` (3.9M) **零 C++ 运行时依赖** |
 | **Rust 工具链 (编译期)** | Rust >= 1.88 (实测 1.99+) + Cargo | 源码编译构建工具（`Cargo.lock` 依赖 `edition = "2024"` crate），安装于 `$HOME/.cargo/bin` |
 | **SQLite3 运行环境** | 内置 Bundled FTS5 (无需外装系统级动态库) | `rusqlite` 以 bundled 特性编译，单二进制自包含 |
@@ -68,21 +68,28 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose
 
-# 3. 运行全工作区 744 项自动化测试验证环境（及可选 WebUI Playwright E2E）
-RUST_TEST_THREADS=1 make test
-# 或: RUST_TEST_THREADS=1 cargo test --workspace
+# 3. 运行全工作区自动化测试验证环境（若本机开启本地 HTTP/SOCKS 代理，建议先 unset 代理环境变量）
+env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY RUST_TEST_THREADS=1 make test
+# 或按需仅验证单个模块（macOS 推荐经 Makefile 环境变量参数编译）:
+# RUST_TEST_THREADS=1 cargo test --locked --lib ecosystem::scanner
 # 可选 WebUI 9 工作台 + 老库无损迁移验真: make verify-webui
 
-# 4. 运行环境与依赖完整性预检 (Preflight)
-agent-body preflight
+# 4. 安装 Release 优化版至用户 PATH（默认 ~/.local/bin/agent-body，无需 root）
+#    - 仅通过 AGY / Claude MCP stdio 与 Hooks 按需调用（不启动空闲常驻守护）:
+make install
+#    - 或同时自动注册并启动后台守护服务（macOS LaunchAgent / Linux systemd）:
+# make restart
 
-# 5. 安装到用户 PATH 并自动注册/重启守护服务（macOS LaunchAgent / Linux systemd）
-make restart           # 默认安装至 ~/.local/bin/agent-body，无需 root
 export PATH="$HOME/.local/bin:$PATH"
-
+which agent-body
 agent-body --version
-# 输出: agent-body 1.1.0 (git-hash, macos/aarch64 | macos/x86_64 | linux/x86_64 | linux/aarch64)
+# 输出示例: agent-body 1.2.0-rc1
+
+# 5. 运行环境与依赖完整性预检 (Preflight)
+agent-body preflight
 ```
+
+> ⚡ **性能铁律（务必使用 Release 二进制挂载 Hook）**：实测 macOS 上 `./target/debug/agent-body hooks bridge pre_invocation` 单次耗时约 `~1000ms`，而 Release 版仅约 `~90~110ms`（快 **10x+**）。挂载进客户端 `PreToolUse` / `PreInvocation` 链路前，务必先执行 `make install` 确认 `command -v agent-body` 指向 `~/.local/bin/agent-body` Release 产物。
 
 ### 2.3 配置文件与初始化存储
 
@@ -90,13 +97,18 @@ Agent 本体首次启动或跨版本升级时会自动在用户家目录初始�
 - **数据存储**: `~/.agent-body/body.db`（SQLite WAL 模式，集成 FTS5 全文虚拟表与触发器）；
 - **主配置文件**: `~/.agent-body/config.toml`（支持通过 `AGENT_BODY_CONFIG` 指定自定义路径；参数详解见 [config.example.toml](../../config.example.toml)）。
 
+> ⚠️ **`config.toml` 两个高频踩坑点**：
+> 1. **`data_dir` 与 `db_path` 均为顶层（Top-Level）字段**，**千万不要**放进 `[storage]` 表下——否则会被 TOML 解析器静默忽略并回退到默认 `~/.agent-body/body.db`；
+> 2. **Rust `toml::from_str` 不会自动展开 `PathBuf` 中的 `~/`**：如需自定义 `db_path`，请填写**完整绝对路径**（例如 `/Users/you/.agent-body/body.db`）；若使用默认位置，直接省略 `db_path` 即可（程序自动使用 `$HOME/.agent-body/body.db`）。
+
 核心配置参数示例：
 ```toml
-db_path = "~/.agent-body/body.db"
+# db_path 与 data_dir 必须写在顶层（勿放在 [storage] 下）；默认省略即指向 $HOME/.agent-body/body.db
+# db_path = "/path/to/your/.agent-body/body.db"
 
 [workspace]
 # 留空自动探测 $AGENT_BODY_WORKSPACE / $HOME；可显式配置工作区根目录
-# base_dir = "~/workspace"
+# base_dir = "/path/to/your/workspace"
 
 [storage]
 provider = "sqlite"
@@ -106,7 +118,8 @@ provider = "sqlite"
 provider = "builtin"
 
 [assets]
-auto_scan_dirs = ["~/workspace/work", "~/workspace/shared_proj"]
+# 建议使用完整绝对路径，避免 ~ 未展开问题
+# auto_scan_dirs = ["/path/to/work", "/path/to/shared_proj"]
 
 [embedding]
 ollama_url = "http://localhost:11434"
@@ -131,11 +144,12 @@ auto_heal_on_hindering = true
 token_guard_enabled = true
 ```
 
-### 2.4 Systemd 后台常驻守护服务（生产托管）
+### 2.4 后台常驻守护服务（Linux Systemd / macOS LaunchAgent，按需启用）
 
-本体守护服务已实装 Systemd 服务单元（全功能常驻含 Web/DuckDB 内存 `< 90 MB`，inotify 300ms 防抖监听）：
+> 💡 **按需决策**：若仅通过 Antigravity (`agy`) / Claude / Cursor 等客户端使用 **MCP (`agent-body mcp`) + 生命周期 Hooks (`agent-body hooks bridge`)**，所有读写均可直接直连 SQLite/CLI，**无需**常驻后台 `daemon`（避免闲置内存占用）。需要 24h 文件系统实时监听（Linux `inotify` / macOS `FSEvents`）或自动定期巡检时，再启用守护服务（全功能常驻含 Web/DuckDB 内存 `< 90 MB`）。
 
-配置文件路径：`~/.config/systemd/user/agent-body.service`（普通用户运行，禁止 root）
+#### Linux Systemd（普通用户单元）
+配置文件路径：`~/.config/systemd/user/agent-body.service`（禁止 root 运行）：
 ```ini
 [Unit]
 Description=Agent Body Daemon (User)
@@ -163,6 +177,20 @@ WantedBy=default.target
 systemctl --user daemon-reload
 systemctl --user enable --now agent-body
 systemctl --user status agent-body
+```
+
+#### macOS LaunchAgent（`launchd` 用户级托管）
+执行 `make restart` 时会自动生成 `~/Library/LaunchAgents/com.digoal.agent-body.plist` 并完成加载；常用按需启停与巡检命令：
+```bash
+# 查看守护状态
+launchctl print "gui/$(id -u)/com.digoal.agent-body"
+
+# 启动 / 重启
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.digoal.agent-body.plist"
+launchctl kickstart -k "gui/$(id -u)/com.digoal.agent-body"
+
+# 停用并卸载常驻守护（保留二进制与 MCP/Hooks 按需运行）
+launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 ```
 
 ---
@@ -200,7 +228,7 @@ agent-body env port 8080
 
 #### 场景 4: 修改核心代码前推演变更爆炸半径（Blast Radius）
 ```bash
-agent-body links impact /root/new/shared_proj/sec_fetcher/utils.py
+agent-body links impact ~/new/shared_proj/sec_fetcher/utils.py
 ```
 > 返回直接依赖该脚本的程序、下游定时任务及风险评级（LOW / HIGH / CRITICAL）。
 
@@ -266,7 +294,7 @@ agent-body asset scan /path/to/repo --mine-knowledge --extract-knowhow --backfil
 ```bash
 agent-body close session-20261115-01 --clean-temp
 ```
-> 自动清理 `/root/new/tmp/` 下临时残留文件，生成变更摘要并沉淀进长期记忆。
+> 自动清理 `~/new/tmp/` 下临时残留文件，生成变更摘要并沉淀进长期记忆。
 
 ---
 
@@ -274,15 +302,74 @@ agent-body close session-20261115-01 --clean-temp
 
 本项目原生支持 **Model Context Protocol (MCP)**，通过标准 JSON-RPC 2.0 stdio 协议与任何 Agent 宿主环境无缝通信。
 
-#### 步骤 1: Agent 客户端配置挂载
-在 Agent 工具配置文件（例如 `claude_desktop_config.json` 或 Antigravity MCP 配置文件）中追加：
+#### 步骤 1: Antigravity (`agy`) 全局一键接入实战（MCP + Hooks + SKILL）
+
+Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`**（包括 `mcp_config.json`、`hooks.json`、`skills.json`；**不是** `~/.gemini/antigravity-cli/mcp_config.json`）。推荐按以下 4 步完成生产级挂载：
+
+1. **挂载全局 MCP Server（推荐使用官方 `agy mcp add` + 绝对路径 + `core` 档位）**：
+   ```bash
+   # 仅暴露 10 个高频核心工具（core 档位，大幅降低 Tool Schema Token 税），并与 shadow_ab 模式联动
+   agy mcp add \
+     --env AGENT_BODY_MCP_PROFILE=core \
+     --env AGENT_BODY_MODE=shadow_ab \
+     agent-body "$HOME/.local/bin/agent-body" mcp
+
+   # 核验已注册 MCP 列表（应同时看到既有的 codegraph 与新增的 agent-body）
+   agy mcp list
+   ```
+2. **生成 5 事件原生生命周期 Hooks（先 `--dry-run` 预览防覆盖）**：
+   > ⚠️ **覆盖提示**：`agent-body hooks generate --client agy --out-dir "$HOME"` 会直接写入 `~/.gemini/config/hooks.json`、`~/.gemini/config/hooks/body_bridge.py`、`~/.gemini/config/hooks/token_optimizer.py` 与 `~/.ripgreprc`。若宿主机**已存在**自定义的 `hooks.json` 或 `.ripgreprc`，请先执行 `--dry-run` 并将 `"agent-body"` 顶层对象手动合并进既有 `hooks.json`！
+   ```bash
+   # 先确认目标文件无冲突，或用 --dry-run 预览模板
+   agent-body hooks generate --client agy --dry-run
+   # 无冲突时直接落地（会在 $HOME 下生成 ~/.gemini/config/hooks.json 等 4 个文件）
+   agent-body hooks generate --client agy --out-dir "$HOME"
+   # 确保交互 shell 与非登录 sh -c 均能解析 agent-body（hooks.json 通过 sh -c 执行）
+   sh -c 'command -v agent-body'
+   ```
+   > 💡 若目标机器的非登录 `sh -c` `PATH` 不含 `~/.local/bin`，请将 `~/.gemini/config/hooks.json` 中的 `"command": "agent-body hooks bridge ..."` 改为绝对路径 `"$HOME/.local/bin/agent-body hooks bridge ..."`。
+3. **全局注册 `agent-body-guide` SKILL（按需仅暴露本指南，避免污染其他项目上下文）**：
+   在 `~/.gemini/config/skills.json` 中使用 `include_only` 精准引入（使仓库内 `skills/agent-body-guide/SKILL.md` 的更新自动全局生效，同时不把维护者内部技能带入无关工程）：
+   ```json
+   {
+     "entries": [
+       {
+         "path": "<你的仓库绝对路径>/agent-body/skills",
+         "include_only": ["agent-body-guide"]
+       }
+     ]
+   }
+   ```
+4. **端到端冒烟验真（必做）**：
+   ```bash
+   # (a) 验证版本、依赖预检与 MCP 目录自动发现（应发现 antigravity 下的 agent-body 与 codegraph）
+   agent-body --version && agent-body preflight && agent-body mcp-catalog scan
+
+   # (b) 验证 MCP stdio JSON-RPC initialize + tools/list 握手（core 档位应返回 10 个工具）
+   printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
+     | AGENT_BODY_MCP_PROFILE=core "$HOME/.local/bin/agent-body" mcp
+
+   # (c) 模拟 AGY camelCase Hook stdin 验证 5 大事件快路径响应（耗时应 < 250ms）
+   printf '{"conversationId":"smoke-1","cwd":"%s","hookEventName":"PreToolUse","stepIdx":1,"toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"rm -rf / "}}}' "$PWD" \
+     | sh -c 'agent-body hooks bridge pre_tool'
+   # 预期输出包含 "decision":"deny"；随后清理测试 ReadLedger（若产生）：
+   # agent-body hooks read-ledger smoke-1 --clear
+   ```
+   > 🔄 **生效时机**：AGY 在会话启动时加载全局 `mcp_config.json`、`hooks.json` 与 `skills.json`；配置完成后请**新开一个 `agy` 会话（或重启 `agy`）**使其正式生效。
+
+#### 步骤 1.5: 通用 MCP 客户端挂载参考（Claude Desktop / Cursor 等）
+在对应客户端配置（如 `claude_desktop_config.json`）中追加（建议 `command` 填绝对路径 `~/.local/bin/agent-body`）：
 
 ```json
 {
   "mcpServers": {
     "agent-body": {
-      "command": "agent-body",
-      "args": ["mcp"]
+      "command": "/path/to/home/.local/bin/agent-body",
+      "args": ["mcp"],
+      "env": {
+        "AGENT_BODY_MCP_PROFILE": "core",
+        "AGENT_BODY_MODE": "shadow_ab"
+      }
     }
   }
 }
@@ -357,7 +444,7 @@ sequenceDiagram
 
     Note over Agent, S: 2. 规范放置
     Agent->>S: body_placement_suggest(object_type="script", name="spider")
-    S-->>Agent: 建议目录: /root/new/shared_proj/spider/
+    S-->>Agent: 建议目录: ~/new/shared_proj/spider/
 
     Note over Agent, S: 3. 依赖体检与端口防撞
     Agent->>S: body_port_check(port=8080)
@@ -377,12 +464,12 @@ sequenceDiagram
 
     Note over Agent, Host: 6. 完工自洁
     Agent->>S: body_session_close(session_id="task-01")
-    S->>Host: 自动清除 /root/new/tmp/ 垃圾临时文件
+    S->>Host: 自动清除 ~/new/tmp/ 垃圾临时文件
     S-->>Agent: 释放空间，工单纪要沉淀入库完毕
 ```
 
 1. **进门先问候并领租约（body_brief）**：接手任务第一件事，调用 brief 看一眼宿主机运行状态、历史经验与 **⚡ AOPCC 乐观直通契约**；
-2. **乐观直通省轮次，碰壁交由后置自愈**：拥有高置信乐观租约的客户端直连（如本机 `:5432` PostgreSQL、已就绪 CLI 与 `/root/new/tmp/` 沙盒）可直接执行，省去整轮对话税；一旦执行报错，由 `body_hook_post(success=false)` `<2ms` 注入宿主机替代处方；
+2. **乐观直通省轮次，碰壁交由后置自愈**：拥有高置信乐观租约的客户端直连（如本机 `:5432` PostgreSQL、已就绪 CLI 与 `~/new/tmp/` 沙盒）可直接执行，省去整轮对话税；一旦执行报错，由 `body_hook_post(success=false)` `<2ms` 注入宿主机替代处方；
 3. **动刀先请教（placement_suggest）**：产生任何新脚本、新工程、新技能先问放置建议，禁止散落；
 4. **写前与起网守悲观红线（hook_pre / port_check / links_impact）**：绑定服务端监听端口、修改高爆炸半径或系统高危路径前坚守悲观前置门禁，防止端口打架与破坏依赖；
 5. **遇码穿宏微（links_query & codegraph_bridge）**：宏观分层拓扑（`L1/L2/L3`）看 `agent-body`，微观代码符号穿透调用 CodeGraph；

@@ -29,6 +29,7 @@ impl McpConfigScanner {
         let home_path = PathBuf::from(home);
         let candidates = vec![
             ("hermes", home_path.join(".hermes/config.yaml")),
+            ("antigravity", home_path.join(".gemini/config/mcp_config.json")),
             ("antigravity", home_path.join(".gemini/antigravity-cli/mcp_config.json")),
             ("claude", home_path.join(".config/claude/claude_desktop_config.json")),
             ("cursor", home_path.join(".cursor/mcp.json")),
@@ -392,6 +393,51 @@ mcp_servers:
         let json_str = serde_json::to_string(&recs).expect("serialize");
         assert!(!json_str.contains("tvly-secret-do-not-store"), "绝不能存储明文密钥");
         assert!(json_str.contains("TAVILY_API_KEY"), "应保留环境变量名");
+    }
+
+    #[test]
+    fn test_mcp_json_parse_agy_and_strips_env_values() {
+        let tmp = std::env::temp_dir().join(format!("agent_body_agy_mcp_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).expect("mkdir");
+        let cfg_path = tmp.join("mcp_config.json");
+        fs::write(
+            &cfg_path,
+            r#"{
+  "mcpServers": {
+    "codegraph": {
+      "command": "/Users/digoal/.local/bin/codegraph",
+      "args": ["mcp"]
+    },
+    "agent-body": {
+      "command": "/Users/digoal/.local/bin/agent-body",
+      "args": ["mcp"],
+      "env": {
+        "AGENT_BODY_MCP_PROFILE": "core",
+        "API_KEY": "super-secret-token-value"
+      }
+    }
+  }
+}"#,
+        )
+        .expect("write");
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let scanner = McpConfigScanner::new(storage.clone());
+        let (count, sanitized) = scanner
+            .scan_config_file("antigravity", &cfg_path)
+            .expect("scan_config_file");
+        assert_eq!(count, 2);
+        assert_eq!(sanitized, 2);
+
+        let catalog = storage.list_mcp_catalog().expect("list_mcp_catalog");
+        assert_eq!(catalog.len(), 2);
+        let serialized = serde_json::to_string(&catalog).expect("serialize");
+        assert!(!serialized.contains("super-secret-token-value"), "绝不能存储明文密钥");
+        assert!(serialized.contains("API_KEY"), "应保留环境变量名");
+        assert!(catalog.iter().any(|r| r.server_name == "codegraph"));
+        assert!(catalog.iter().any(|r| r.server_name == "agent-body"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

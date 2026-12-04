@@ -132,6 +132,8 @@ pub fn default_skills_dirs() -> Vec<PathBuf> {
     let candidates = [
         default_workspace_base().join("skills"),
         home.join(".agent-body").join("skills"),
+        home.join(".gemini/config/skills"),
+        home.join(".agents/skills"),
         home.join(".gemini/antigravity-cli/skills"),
         home.join(".gemini/antigravity-cli/builtin/skills"),
     ];
