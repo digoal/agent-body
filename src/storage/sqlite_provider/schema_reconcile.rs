@@ -285,7 +285,9 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
 
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_kernel_event_log_action
-         ON kernel_event_log(action_id);",
+         ON kernel_event_log(action_id);
+         CREATE INDEX IF NOT EXISTS idx_audit_created_at
+         ON audit_events(created_at DESC);",
     )?;
 
     if ensure_exclusive_lock_unique_index(conn)? {

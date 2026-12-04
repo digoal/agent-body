@@ -405,6 +405,7 @@ CREATE INDEX IF NOT EXISTS idx_pg_audit_domain_time ON audit_events(domain, crea
 CREATE INDEX IF NOT EXISTS idx_pg_audit_trace ON audit_events(trace_id);
 CREATE INDEX IF NOT EXISTS idx_pg_audit_actor_cat ON audit_events(actor_kind, category, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pg_audit_target ON audit_events(target_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pg_audit_created_at ON audit_events(created_at DESC);
 
 -- ─── Phase 44: Agent 本体跨大脑连续性接力胶囊 (ContinuityCapsule) ──────────
 CREATE TABLE IF NOT EXISTS body_checkpoints (

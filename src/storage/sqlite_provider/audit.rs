@@ -673,6 +673,30 @@ impl SqliteStorageProvider {
 
 
     pub(super) fn impl_query_audit_events(&self, filter: &AuditQueryFilter) -> Result<Vec<AuditEventRecord>> {
+        fn map_audit_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEventRecord> {
+            let delta_str: String = r.get(13)?;
+            Ok(AuditEventRecord {
+                event_id: r.get(0)?,
+                trace_id: r.get(1)?,
+                session_id: r.get(2)?,
+                domain: r.get(3)?,
+                actor_kind: r.get(4)?,
+                actor_id: r.get(5)?,
+                source_channel: r.get(6)?,
+                category: r.get(7)?,
+                action: r.get(8)?,
+                target_type: r.get(9)?,
+                target_id: r.get(10)?,
+                concurrency_mode: r.get(11)?,
+                outcome: r.get(12)?,
+                before_after_delta: serde_json::from_str(&delta_str)
+                    .unwrap_or_else(|_| serde_json::json!({})),
+                elapsed_us: r.get(14)?,
+                evidence_sha256: r.get(15)?,
+                created_at: r.get(16)?,
+            })
+        }
+
         let conn = self.lock_conn()?;
         let domain = filter.domain.as_deref().unwrap_or("");
         let actor_kind = filter.actor_kind.as_deref().unwrap_or("");
@@ -688,6 +712,31 @@ impl SqliteStorageProvider {
             .and_then(crate::storage::window_to_cutoff_iso)
             .unwrap_or_default();
         let lim = if filter.limit == 0 { 50 } else { filter.limit.min(100_000) } as i64;
+
+        let unfiltered = domain.is_empty()
+            && actor_kind.is_empty()
+            && category.is_empty()
+            && action.is_empty()
+            && outcome.is_empty()
+            && trace_id.is_empty()
+            && session_id.is_empty()
+            && target_kw.is_empty()
+            && cutoff.is_empty();
+
+        if unfiltered {
+            let mut stmt = conn.prepare(
+                "SELECT event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                        source_channel, category, action, target_type, target_id,
+                        concurrency_mode, outcome, before_after_delta, elapsed_us,
+                        evidence_sha256, created_at
+                 FROM audit_events
+                 ORDER BY created_at DESC LIMIT ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![lim], map_audit_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            return Ok(rows);
+        }
 
         let mut stmt = conn.prepare(
             "SELECT event_id, trace_id, session_id, domain, actor_kind, actor_id,
@@ -709,29 +758,7 @@ impl SqliteStorageProvider {
         let rows = stmt
             .query_map(
                 params![domain, actor_kind, category, action, outcome, trace_id, session_id, target_kw, cutoff, lim],
-                |r| {
-                    let delta_str: String = r.get(13)?;
-                    Ok(AuditEventRecord {
-                        event_id: r.get(0)?,
-                        trace_id: r.get(1)?,
-                        session_id: r.get(2)?,
-                        domain: r.get(3)?,
-                        actor_kind: r.get(4)?,
-                        actor_id: r.get(5)?,
-                        source_channel: r.get(6)?,
-                        category: r.get(7)?,
-                        action: r.get(8)?,
-                        target_type: r.get(9)?,
-                        target_id: r.get(10)?,
-                        concurrency_mode: r.get(11)?,
-                        outcome: r.get(12)?,
-                        before_after_delta: serde_json::from_str(&delta_str)
-                            .unwrap_or_else(|_| serde_json::json!({})),
-                        elapsed_us: r.get(14)?,
-                        evidence_sha256: r.get(15)?,
-                        created_at: r.get(16)?,
-                    })
-                },
+                map_audit_row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)

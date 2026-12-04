@@ -598,25 +598,46 @@ impl PgStorageProvider {
             .and_then(crate::storage::window_to_cutoff_iso)
             .unwrap_or_default();
         let lim = if filter.limit == 0 { 50 } else { filter.limit.min(100_000) } as i64;
+        let unfiltered = domain.is_empty()
+            && actor_kind.is_empty()
+            && category.is_empty()
+            && action.is_empty()
+            && outcome.is_empty()
+            && trace_id.is_empty()
+            && session_id.is_empty()
+            && target_kw.is_empty()
+            && cutoff.is_empty();
 
-        let rows = client.query(
-            "SELECT event_id, trace_id, session_id, domain, actor_kind, actor_id,
-                    source_channel, category, action, target_type, target_id,
-                    concurrency_mode, outcome, before_after_delta, elapsed_us,
-                    evidence_sha256, created_at
-             FROM audit_events
-             WHERE ($1 = '' OR domain = $1)
-               AND ($2 = '' OR actor_kind = $2)
-               AND ($3 = '' OR category = $3)
-               AND ($4 = '' OR action = $4)
-               AND ($5 = '' OR outcome = $5)
-               AND ($6 = '' OR trace_id = $6)
-               AND ($7 = '' OR session_id = $7)
-               AND ($8 = '' OR target_id LIKE '%' || $8 || '%')
-               AND ($9 = '' OR created_at >= $9)
-             ORDER BY created_at DESC LIMIT $10",
-            &[&domain, &actor_kind, &category, &action, &outcome, &trace_id, &session_id, &target_kw, &cutoff, &lim],
-        )?;
+        let rows = if unfiltered {
+            client.query(
+                "SELECT event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                        source_channel, category, action, target_type, target_id,
+                        concurrency_mode, outcome, before_after_delta, elapsed_us,
+                        evidence_sha256, created_at
+                 FROM audit_events
+                 ORDER BY created_at DESC LIMIT $1",
+                &[&lim],
+            )?
+        } else {
+            client.query(
+                "SELECT event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                        source_channel, category, action, target_type, target_id,
+                        concurrency_mode, outcome, before_after_delta, elapsed_us,
+                        evidence_sha256, created_at
+                 FROM audit_events
+                 WHERE ($1 = '' OR domain = $1)
+                   AND ($2 = '' OR actor_kind = $2)
+                   AND ($3 = '' OR category = $3)
+                   AND ($4 = '' OR action = $4)
+                   AND ($5 = '' OR outcome = $5)
+                   AND ($6 = '' OR trace_id = $6)
+                   AND ($7 = '' OR session_id = $7)
+                   AND ($8 = '' OR target_id LIKE '%' || $8 || '%')
+                   AND ($9 = '' OR created_at >= $9)
+                 ORDER BY created_at DESC LIMIT $10",
+                &[&domain, &actor_kind, &category, &action, &outcome, &trace_id, &session_id, &target_kw, &cutoff, &lim],
+            )?
+        };
 
         Ok(rows
             .into_iter()
