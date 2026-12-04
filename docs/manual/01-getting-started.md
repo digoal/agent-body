@@ -46,6 +46,11 @@ cargo build --release
 编译完成后，产物二进制文件位于：
 `target/release/agent-body`（静态内嵌 SQLite FTS5、DuckDB 列存引擎与 Web UI 2.0，单二进制约 79MB）。
 
+> [!NOTE]
+> **macOS 源码编译与零编译安装提示**:
+> - 若在 macOS 上从源码编译全量版（含内嵌 `libduckdb-sys` C++ 源码），推荐直接使用 `make build` / `make test`——`Makefile` 会自动探测 Apple CommandLineTools C++ SDK 头文件并在需要时注入 `-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1`；
+> - 若仅希望快速上手、跳过漫长的 DuckDB C++ 本地编译，可直接从 GitHub Releases 下载对应平台的预编译二进制包并执行校验。
+
 ### 2.2 (可选) 安装到用户可执行路径
 为了方便在任意目录直接使用 `agent-body` 命令，可以安装到当前用户目录（无需 root）：
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import ssl
 import subprocess
 import sys
 import urllib.error
@@ -324,7 +325,7 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
     }
 
 
-def http_get_json(url: str, timeout: int = 8) -> tuple[Any | None, str | None]:
+def http_get_json(url: str, timeout: int = 12) -> tuple[Any | None, str | None]:
     req = urllib.request.Request(
         url,
         headers={
@@ -337,6 +338,28 @@ def http_get_json(url: str, timeout: int = 8) -> tuple[Any | None, str | None]:
             return json.loads(resp.read().decode("utf-8")), None
     except urllib.error.HTTPError as exc:
         return None, f"HTTP {exc.code}: {exc.reason}"
+    except (urllib.error.URLError, ssl.SSLError) as exc:
+        # macOS 常见系统 Python 缺少根证书链时退回 curl 读取系统信任库
+        rc, out, err = run_cmd(
+            [
+                "curl",
+                "-fsSL",
+                "--max-time",
+                str(timeout),
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                "User-Agent: agent-body-retro-snapshot",
+                url,
+            ],
+            timeout=timeout + 2,
+        )
+        if rc == 0 and out:
+            try:
+                return json.loads(out), None
+            except json.JSONDecodeError as jexc:
+                return None, f"curl JSON decode failed: {jexc}"
+        return None, f"{exc} (curl fallback failed: {err or f'exit {rc}'})"
     except Exception as exc:
         return None, str(exc)
 

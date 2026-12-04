@@ -7,8 +7,23 @@ UNAME_S := $(shell uname -s)
 TARGET := target/release/agent-body
 ifeq ($(UNAME_S),Darwin)
   INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
-  # 防止宿主 shell 残留 SDK c++/v1 导致 Apple Clang 17+ 编译 libduckdb-sys 时 #include_next <stdint.h> 失效
+  # 防止宿主 shell 残留 CPLUS_INCLUDE_PATH 导致 Apple Clang 17+ 编译 libduckdb-sys 时 #include_next <stdint.h> 失效
   unexport CPLUS_INCLUDE_PATH
+  # 部分 macOS 宿主机存在残留 CommandLineTools stub c++/v1 目录，导致默认 clang++ 找不到 <memory>；
+  # 仅在探测失败时自动向 CXXFLAGS 追加当前 SDK 的 -isystem <sdk>/usr/include/c++/v1
+  MACOS_CXX_NEEDS_SDK := $(shell printf '%b' '\043include <memory>\n' | env -u CPLUS_INCLUDE_PATH clang++ -x c++ -fsyntax-only - >/dev/null 2>&1 || echo 1)
+  ifeq ($(MACOS_CXX_NEEDS_SDK),1)
+    MACOS_SDK_PATH := $(shell xcrun --show-sdk-path 2>/dev/null)
+    MACOS_SDK_CXX := $(MACOS_SDK_PATH)/usr/include/c++/v1
+    ifneq ($(wildcard $(MACOS_SDK_CXX)/memory),)
+      ifeq ($(findstring $(MACOS_SDK_CXX),$(CXXFLAGS)),)
+        CXXFLAGS := $(strip $(CXXFLAGS) -isystem $(MACOS_SDK_CXX))
+      endif
+      export CXXFLAGS
+    else
+      $(warning macOS C++ <memory> header check failed and SDK headers not found ($(MACOS_SDK_CXX)); run xcode-select --install or download a prebuilt binary)
+    endif
+  endif
 else
   INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
 endif

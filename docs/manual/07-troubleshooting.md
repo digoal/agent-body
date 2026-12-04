@@ -22,6 +22,18 @@
   cargo build --release -j 2
   ```
 
+### Q2.5: macOS 编译 `libduckdb-sys` 时报错 `fatal error: 'memory' file not found`
+- **原因**: 部分 macOS 宿主机 `/Library/Developer/CommandLineTools/usr/include/c++/v1` 残留不完整目录（仅含 `__cxx_version`），导致 Apple Clang 17+ 停止继续搜索系统 SDK 中的 `libc++` 头文件。**注意：切勿直接设置 `CPLUS_INCLUDE_PATH`**，否则会破坏 `#include_next <stdint.h>`。
+- **解决方法**（任选其一）:
+  1. **推荐**：直接使用仓库 `make build` / `make test` / `make lint-strict`（`Makefile` 已内置探测并自动追加 `-isystem`）；
+  2. 直接调用 `cargo` 时使用 `-isystem` 并清空 `CPLUS_INCLUDE_PATH`：
+     ```bash
+     env -u CPLUS_INCLUDE_PATH \
+       CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1" \
+       cargo build --locked --release
+     ```
+  3. 根治 CLT 或零编译使用：重装 CommandLineTools（`sudo rm -rf /Library/Developer/CommandLineTools && xcode-select --install`），或直接下载 GitHub Releases 预编译二进制。
+
 ---
 
 ## 2. 数据库与存储问题
