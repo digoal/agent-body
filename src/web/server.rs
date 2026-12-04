@@ -182,6 +182,15 @@ impl WebServer {
     pub async fn run(&self) -> anyhow::Result<()> {
         let addr = format!("{}:{}", self.config.host, self.config.port);
         let listener = TcpListener::bind(&addr).await?;
+        self.run_with_listener(listener).await
+    }
+
+    /// 基于已绑定的 `TcpListener` 启动 HTTP 服务主循环（消除随机端口探测到重新绑定之间的竞争窗口）
+    pub async fn run_with_listener(&self, listener: TcpListener) -> anyhow::Result<()> {
+        let addr = listener
+            .local_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|_| format!("{}:{}", self.config.host, self.config.port));
 
         println!("╭────────────────────────────────────────────────────────────╮");
         println!("│  🌐 Agent Body Web Dashboard                       │");

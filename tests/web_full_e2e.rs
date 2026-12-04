@@ -17,7 +17,6 @@ async fn spawn_test_server(
         .await
         .expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
-    drop(listener);
 
     let server = WebServer::new(
         WebConfig {
@@ -28,9 +27,9 @@ async fn spawn_test_server(
         storage,
     );
     tokio::spawn(async move {
-        let _ = server.run().await;
+        let _ = server.run_with_listener(listener).await;
     });
-    tokio::time::sleep(Duration::from_millis(45)).await;
+    tokio::task::yield_now().await;
     port
 }
 
@@ -550,7 +549,6 @@ async fn spawn_test_server_on_host(
         .await
         .expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
-    drop(listener);
 
     let server = WebServer::new(
         WebConfig {
@@ -561,18 +559,10 @@ async fn spawn_test_server_on_host(
         storage,
     );
     tokio::spawn(async move {
-        let _ = server.run().await;
+        let _ = server.run_with_listener(listener).await;
     });
-    for _ in 0..40 {
-        if TcpStream::connect(format!("127.0.0.1:{}", port))
-            .await
-            .is_ok()
-        {
-            return port;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("server failed to become ready on {}:{}", host, port);
+    tokio::task::yield_now().await;
+    port
 }
 
 async fn http_call_with_headers(

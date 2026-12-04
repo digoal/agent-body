@@ -26,11 +26,10 @@ async fn test_web_dashboard_e2e_lifecycle() {
     };
     storage.insert_coordination_lock(&test_lock).expect("insert coordination lock");
 
-    // 2. 选择一个可用的随机端口启动 Web 服务器
+    // 2. 直接保留已绑定的随机端口 TcpListener，消除 drop->rebind 竞态窗口
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind free port");
     let bound_addr = listener.local_addr().expect("local addr");
     let bound_port = bound_addr.port();
-    drop(listener); // 释放端口供 WebServer 使用
 
     let config = WebConfig {
         host: "127.0.0.1".to_string(),
@@ -41,13 +40,11 @@ async fn test_web_dashboard_e2e_lifecycle() {
     let server = WebServer::new(config, storage.clone());
     let broadcaster = server.event_broadcaster();
 
-    // 在后台任务中启动 Web 服务器
+    // 在后台任务中启动 Web 服务器（使用同一监听套接字）
     tokio::spawn(async move {
-        let _ = server.run().await;
+        let _ = server.run_with_listener(listener).await;
     });
-
-    // 稍微等待服务器监听完成
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::task::yield_now().await;
 
     // 辅助函数: 发送 HTTP 请求并完整读取响应体
     async fn send_http_request(host: &str, port: u16, raw_req: &str) -> String {
@@ -438,7 +435,14 @@ Content-Length: 75\r\n\r\n\
     let resp_ab_cmp_unauth = send_http_request("127.0.0.1", bound_port, ab_cmp_unauth).await;
     assert!(resp_ab_cmp_unauth.contains("HTTP/1.1 401 Unauthorized"));
 
-    // 通过广播通道触发一次外部事件
+    // 通过广播通道触发一次外部事件前先确认 SSE 订阅者已就绪
+    for _ in 0..200 {
+        if broadcaster.receiver_count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(broadcaster.receiver_count() > 0, "SSE client did not subscribe in time");
     broadcaster.send("{\"event\":\"test_alert\",\"detail\":\"Host port scan complete\"}".to_string()).expect("send broadcast");
 
     let mut sse_event = String::new();
@@ -466,7 +470,6 @@ async fn test_web_server_fragmented_and_large_headers() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind free port");
     let bound_port = listener.local_addr().expect("local addr").port();
-    drop(listener);
 
     let config = WebConfig {
         host: "127.0.0.1".to_string(),
@@ -475,9 +478,9 @@ async fn test_web_server_fragmented_and_large_headers() {
     };
     let server = WebServer::new(config, storage);
     tokio::spawn(async move {
-        let _ = server.run().await;
+        let _ = server.run_with_listener(listener).await;
     });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::task::yield_now().await;
 
     // 1. 分包发送 HTTP 请求头（两次独立 TCP write）
     let mut s1 = TcpStream::connect(format!("127.0.0.1:{}", bound_port)).await.expect("connect s1");
@@ -524,11 +527,10 @@ async fn test_non_loopback_sse_requires_bearer_token_and_streams_events() {
     let storage = Arc::new(SqliteStorageProvider::open_in_memory().expect("open memory db"));
     storage.init().expect("init storage");
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind free port");
+    // host 设为 0.0.0.0 以启用非回环强制鉴权策略（仍可通过 127.0.0.1 连上 0.0.0.0 监听端口）
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.expect("bind free port");
     let bound_port = listener.local_addr().expect("local addr").port();
-    drop(listener);
 
-    // host 设为 0.0.0.0 以启用非回环强制鉴权策略（run() 内仍可通过 127.0.0.1 连上 0.0.0.0 监听端口）
     let config = WebConfig {
         host: "0.0.0.0".to_string(),
         port: bound_port,
@@ -536,9 +538,9 @@ async fn test_non_loopback_sse_requires_bearer_token_and_streams_events() {
     };
     let server = WebServer::new(config, storage);
     tokio::spawn(async move {
-        let _ = server.run().await;
+        let _ = server.run_with_listener(listener).await;
     });
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    tokio::task::yield_now().await;
 
     // 1. 不带 Authorization 访问 /api/v1/stream 必须返回 401，并带 loopback CORS 头
     let mut unauth_stream = TcpStream::connect(format!("127.0.0.1:{}", bound_port))

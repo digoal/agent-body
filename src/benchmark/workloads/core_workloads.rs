@@ -157,7 +157,12 @@ pub(super) fn run_w2_port_collision(storage: Arc<dyn StorageProvider>) -> Result
     let st = Storage::new(storage);
     let hook_engine = AgentHookEngine::new(st);
     let t_body = Instant::now();
-    let pre = hook_engine.pre_tool_call("bind_port", &serde_json::json!({"port": target_port}));
+    let pre = hook_engine.pre_tool_call_with_runtime(
+        "bind_port",
+        &serde_json::json!({"port": target_port}),
+        crate::config::RuntimeMode::BodyOnly,
+        "body",
+    );
     let report = PortChecker::check_port(target_port, 3)?;
     let recommended = report
         .recommended_free_ports
@@ -415,7 +420,12 @@ pub(super) fn run_w4_placement_governance(storage: Arc<dyn StorageProvider>) -> 
     let mut placement_us = 0u128;
     for (obj_type, name, intent, bad_path) in &cases {
         let pre_start = Instant::now();
-        let _pre = hook.pre_tool_call("write_file", &serde_json::json!({"file_path": bad_path}));
+        let _pre = hook.pre_tool_call_with_runtime(
+            "write_file",
+            &serde_json::json!({"file_path": bad_path}),
+            crate::config::RuntimeMode::BodyOnly,
+            "body",
+        );
         pre_hook_us += pre_start.elapsed().as_micros();
         let suggest_start = Instant::now();
         let sug = engine.suggest(&PlacementRequestV2 {
