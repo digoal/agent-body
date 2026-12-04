@@ -27,6 +27,8 @@ fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
         expires_at: row.get(14)?,
         last_verified_at: row.get(15)?,
         contradiction_refs,
+        access_count: row.get(17)?,
+        last_accessed_at: row.get(18)?,
     })
 }
 
@@ -44,10 +46,14 @@ impl SqliteStorageProvider {
         let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
         let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
         let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
+        let last_accessed_at = mem
+            .last_accessed_at
+            .as_deref()
+            .map(|s| normalize_rfc3339(s).unwrap_or_else(|_| s.to_string()));
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -69,6 +75,8 @@ impl SqliteStorageProvider {
                 expires_at = excluded.expires_at,
                 last_verified_at = excluded.last_verified_at,
                 contradiction_refs = excluded.contradiction_refs,
+                access_count = MAX(COALESCE(memories.access_count, 0), excluded.access_count),
+                last_accessed_at = COALESCE(excluded.last_accessed_at, memories.last_accessed_at),
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
                 mem.id,
@@ -88,6 +96,8 @@ impl SqliteStorageProvider {
                 expires_at.as_deref(),
                 last_verified_at.as_deref(),
                 refs_str,
+                mem.access_count,
+                last_accessed_at.as_deref(),
             ],
         )?;
         Ok(())
@@ -101,7 +111,7 @@ impl SqliteStorageProvider {
         }
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding, m.provenance, m.confidence, m.trust_level, m.expires_at, m.last_verified_at, m.contradiction_refs
+            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding, m.provenance, m.confidence, m.trust_level, m.expires_at, m.last_verified_at, m.contradiction_refs, COALESCE(m.access_count, 0), m.last_accessed_at
              FROM memories_fts f
              JOIN memories m ON f.rowid = m.rowid
              WHERE memories_fts MATCH ?1 AND m.status = 'active'
@@ -133,7 +143,7 @@ impl SqliteStorageProvider {
         if merged.is_empty() {
             let kw = format!("%{}%", query.trim().to_lowercase());
             let mut like_stmt = conn.prepare(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
                  FROM memories
                  WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
@@ -168,7 +178,7 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", super::assets_search::escape_sql_like(&q_trim.to_lowercase()));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
              FROM memories
              WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
@@ -191,7 +201,7 @@ impl SqliteStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
              FROM memories
              WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
@@ -208,7 +218,7 @@ impl SqliteStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
@@ -299,21 +309,43 @@ impl SqliteStorageProvider {
 
 }
 
-/// 记忆召回后轻量递增访问热度计数与最近访问时间，为生命周期衰减/升阶提供真实信号。
+/// 记忆召回后轻量递增访问热度计数与最近访问时间，带 1 秒冷却防重复计数且单语句批量更新。
 fn touch_memories_accessed(conn: &rusqlite::Connection, hits: &[MemoryRecord]) {
     if hits.is_empty() {
         return;
     }
-    let sql = "UPDATE memories
-               SET access_count = COALESCE(access_count, 0) + 1,
-                   last_accessed_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
-               WHERE id = ?1";
-    let Ok(mut stmt) = conn.prepare_cached(sql) else {
+    let mut seen = std::collections::HashSet::with_capacity(hits.len());
+    let unique_ids: Vec<&str> = hits
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if unique_ids.is_empty() {
         return;
-    };
-    for m in hits {
-        if let Err(e) = stmt.execute(params![m.id]) {
-            eprintln!("[SQLite][WARN] 更新记忆访问计数失败 ({}): {}", m.id, e);
+    }
+    let now = chrono::Utc::now();
+    let now_iso = now.to_rfc3339();
+    let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
+    for chunk in unique_ids.chunks(500) {
+        let placeholders = (0..chunk.len())
+            .map(|idx| format!("?{}", idx + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "UPDATE memories
+             SET access_count = COALESCE(access_count, 0) + 1,
+                 last_accessed_at = ?1
+             WHERE id IN ({placeholders})
+               AND (last_accessed_at IS NULL OR julianday(last_accessed_at) <= julianday(?2))"
+        );
+        let mut sql_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
+        sql_params.push(&now_iso);
+        sql_params.push(&cutoff_iso);
+        for id in chunk {
+            sql_params.push(id);
+        }
+        if let Err(e) = conn.execute(&sql, sql_params.as_slice()) {
+            eprintln!("[SQLite][WARN] 批量更新记忆访问计数失败: {e}");
             break;
         }
     }

@@ -750,6 +750,8 @@ mod tests {
                     expires_at: None,
                     last_verified_at: None,
                     contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
                     id: format!("mem-dup-{}", idx),
                     memory_type: "note".into(),
                     content: format!("产出文件 `{}` 摘要:\nversion {}", live_str, idx),

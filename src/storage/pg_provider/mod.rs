@@ -633,6 +633,8 @@ mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: mem_id.clone(),
             memory_type: "experience".to_string(),
             content: format!("PG upsert memory token {}", uid),

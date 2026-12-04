@@ -785,6 +785,8 @@ fn test_r4_embedding_blob_dual_read_archived_clear_and_compact() {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
         })
         .expect("insert active mem");
 
@@ -807,6 +809,8 @@ fn test_r4_embedding_blob_dual_read_archived_clear_and_compact() {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
         })
         .expect("insert archive mem");
     provider
@@ -984,6 +988,8 @@ fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
         })
         .expect("insert low record");
     drop(provider);

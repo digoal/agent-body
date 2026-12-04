@@ -75,20 +75,20 @@ impl<'a> MemoryLifecycleManager<'a> {
             }
         }
 
-        // 2. 衰减候选分析 (非 pinned 且低权重的记忆)
+        // 2. 衰减候选分析 (非 pinned 且低权重的记忆，高频召回给予对数热度保留加成)
         for m in &active_list {
             if m.pinned {
                 continue;
             }
-            // 基础权重衰减计算
-            let decayed_weight = m.weight * 0.85; // 周期性温和衰减
+            let heat = 1.0 + ((m.access_count.max(0) as f32).ln_1p() * 0.08).min(0.30);
+            let decayed_weight = (m.weight * 0.85 * heat).clamp(0.0, 1.0); // 周期性温和衰减 + 热度护航
             if decayed_weight < 0.35 {
                 decay_candidates.push(MemoryDecayCandidate {
                     memory_id: m.id.clone(),
                     content: m.content.clone(),
                     current_weight: m.weight,
                     decayed_weight,
-                    access_count: 0,
+                    access_count: m.access_count,
                     recommendation: "记忆热度过低且未被常驻固定，建议归档以净化上下文".to_string(),
                 });
             }
@@ -203,7 +203,8 @@ impl<'a> MemoryLifecycleManager<'a> {
             content: rec.content.clone(),
             memory_type: rec.memory_type.clone(),
             evidence_tier: tier.to_string(),
-            cross_session_reuses: if rec.pinned { 2 } else { 0 },
+            cross_session_reuses: (if rec.pinned { 2u32 } else { 0u32 })
+                .max(rec.access_count.clamp(0, 100) as u32),
             conflict_corrections: 0,
             novelty_ratio: novelty,
             age_hours: if is_auto { 48.0 } else { 4.0 },
@@ -240,6 +241,8 @@ pub mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "mem-01".to_string(),
             memory_type: "decision".to_string(),
             content: "废弃旧编译方式，禁止使用 debug 构建".to_string(),
@@ -260,6 +263,8 @@ pub mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "mem-02".to_string(),
             memory_type: "decision".to_string(),
             content: "推荐在本地调试时采用 debug 构建以获取完整栈追踪".to_string(),
@@ -306,6 +311,8 @@ pub mod tests {
             expires_at: expires_at.map(str::to_string),
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: id.to_string(),
             memory_type: "note".to_string(),
             content: format!("{id} retention memory"),
@@ -342,6 +349,8 @@ pub mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "mem-dec-1".to_string(),
             memory_type: "decision".to_string(),
             content: "PostgreSQL pool_size 必须设为 8 且禁用跨推理 2PL 长锁".to_string(),
@@ -361,6 +370,8 @@ pub mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "auto_sync:123".to_string(),
             memory_type: "note".to_string(),
             content: "auto_sync: 产出文件 `/tmp/a.log` 摘要: routine check ok".to_string(),
@@ -380,5 +391,80 @@ pub mod tests {
         assert!(d_score.score >= 0.85, "decision score={}", d_score.score);
         assert_eq!(n_score.tier, SalienceTier::Low);
         assert!(n_score.score < 0.35, "noise score={}", n_score.score);
+    }
+
+    #[test]
+    fn test_audit_memories_heat_retention_and_real_access_count() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("lifecycle_heat.db");
+        let storage = Storage::open(&db_path).expect("open");
+
+        let make_mem = |id: &str, content: &str, weight: f32, access_count: i64| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "experience".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("tester".to_string()),
+            source_session: None,
+            tags: vec![],
+            weight,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "test:lifecycle".to_string(),
+            confidence: 0.7,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count,
+            last_accessed_at: None,
+        };
+
+        // cold vs hot: both weight 0.36; cold decays below 0.35, hot is retained by heat boost
+        storage
+            .insert_memory(&make_mem("mem-cold", "cold memory entry", 0.36, 0))
+            .expect("insert cold");
+        storage
+            .insert_memory(&make_mem("mem-hot", "hot memory entry", 0.36, 20))
+            .expect("insert hot");
+        // recalled low-weight entry: FTS recall increments access_count to 1
+        storage
+            .insert_memory(&make_mem("mem-recalled-low", "kaleidoscope unique recall token", 0.30, 0))
+            .expect("insert recalled low");
+
+        let recalled = storage
+            .search_memories_fts("kaleidoscope", 5)
+            .expect("fts recall");
+        assert_eq!(recalled.len(), 1);
+
+        let mgr = MemoryLifecycleManager::new(&storage);
+        let report = mgr.audit_memories().expect("audit_memories");
+
+        assert!(
+            report.decay_candidates.iter().any(|c| c.memory_id == "mem-cold" && c.access_count == 0),
+            "cold memory should enter decay candidates with access_count=0"
+        );
+        assert!(
+            !report.decay_candidates.iter().any(|c| c.memory_id == "mem-hot"),
+            "hot memory with access_count=20 should be retained"
+        );
+        let low_cand = report
+            .decay_candidates
+            .iter()
+            .find(|c| c.memory_id == "mem-recalled-low")
+            .expect("recalled low-weight memory still decays below 0.35");
+        assert_eq!(low_cand.access_count, 1);
+
+        let cold_note = make_mem("note-cold", "reuse signal verification", 0.5, 0);
+        let hot_note = make_mem("note-hot", "reuse signal verification", 0.5, 10);
+        let s_cold = MemoryLifecycleManager::score_memory_record(&cold_note, &[]);
+        let s_hot = MemoryLifecycleManager::score_memory_record(&hot_note, &[]);
+        assert!(
+            s_hot.score > s_cold.score,
+            "hot record score ({}) must exceed cold score ({})",
+            s_hot.score,
+            s_cold.score
+        );
     }
 }

@@ -124,6 +124,8 @@ pub(crate) fn run_comp_c1_memory() -> Result<CompetitorComparisonResult> {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: id.clone(),
             memory_type: "decision".into(),
             content: redacted,

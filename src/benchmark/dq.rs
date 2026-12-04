@@ -887,6 +887,8 @@ mod tests {
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: "sleep-sum-bad".to_string(),
                 memory_type: "experience".to_string(),
                 content: "leaked api_key=sk-proj-BadLeakSleepSummary12345678".to_string(),

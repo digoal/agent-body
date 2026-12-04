@@ -413,6 +413,8 @@ impl SleepCompactionOrchestrator {
                     expires_at: None,
                     last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
                     contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
                     id: format!("sleep-sum-{}", topic),
                     memory_type: "experience".to_string(),
                     content: clean_sum,

@@ -33,6 +33,10 @@ impl BuiltinMemoryProvider {
             "contradiction_refs".to_string(),
             serde_json::to_string(&rec.contradiction_refs).unwrap_or_else(|_| "[]".to_string()),
         );
+        extra.insert("access_count".to_string(), rec.access_count.to_string());
+        if let Some(last_accessed_at) = rec.last_accessed_at {
+            extra.insert("last_accessed_at".to_string(), last_accessed_at);
+        }
 
         MemoryItem {
             id: rec.id,
@@ -67,6 +71,8 @@ impl BuiltinMemoryProvider {
             expires_at: item.extra.get("expires_at").cloned(),
             last_verified_at: item.extra.get("last_verified_at").cloned(),
             contradiction_refs: item.extra.get("contradiction_refs").and_then(|v| serde_json::from_str(v).ok()).unwrap_or_default(),
+            access_count: item.extra.get("access_count").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
+            last_accessed_at: item.extra.get("last_accessed_at").cloned(),
             id: if item.id.is_empty() {
                 format!("mem-{}", uuid::Uuid::new_v4())
             } else {

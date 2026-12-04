@@ -231,7 +231,8 @@ impl HybridSearchEngine {
                 .get(&id)
                 .map(|m| {
                     let pin = if m.pinned { 0.15 } else { 0.0 };
-                    (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin).clamp(0.6, 1.4)
+                    let heat = ((m.access_count.max(0) as f32).ln_1p() * 0.04).min(0.15);
+                    (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45)
                 })
                 .unwrap_or(1.0);
             let total_rrf = (score_fts + score_vec + score_fuzzy + score_graph) * scalar_mod;
@@ -384,6 +385,8 @@ mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "mem-test-1".to_string(),
             memory_type: "decision".to_string(),
             content: "PostgreSQL pool failover plan".to_string(),
@@ -414,6 +417,8 @@ mod tests {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs,
+            access_count: 0,
+            last_accessed_at: None,
             id: id.to_string(),
             memory_type: "decision".to_string(),
             content: format!("{id} PostgreSQL shared_buffers decision"),
@@ -478,6 +483,8 @@ mod tests {
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: "mem-wal-1".to_string(),
                 memory_type: "decision".to_string(),
                 content: "Checkpointer spike causes WAL bloat on OLTP writes".to_string(),
@@ -516,6 +523,8 @@ mod tests {
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: "sleep-sum-pg".to_string(),
                 memory_type: "experience".to_string(),
                 content: "[sleep_summary:pg] primary port=5432 max_wal_size=2GB".to_string(),
@@ -537,6 +546,8 @@ mod tests {
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: "raw-orig-1".to_string(),
                 memory_type: "experience".to_string(),
                 content: "Root trace in PgTxEngine::search_raw_bypass hit SQLSTATE 40001 during burst".to_string(),
@@ -562,5 +573,57 @@ mod tests {
             .expect("bypass");
         assert!(rare_dec.bypass_compacted);
         assert!(rare_hits.iter().any(|h| h.memory.id == "raw-orig-1"));
+    }
+
+    #[tokio::test]
+    async fn test_search_hybrid_does_not_double_count_access_count_and_boosts_heat() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+
+        let make_mem = |id: &str, access_count: i64| MemoryRecord {
+            provenance: "test:hybrid".to_string(),
+            confidence: 0.85,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count,
+            last_accessed_at: None,
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: "zyxwvu heatboost benchmark tuning parameter".to_string(),
+            summary: Some("zyxwvu heatboost summary".to_string()),
+            source_agent: Some("tester".to_string()),
+            source_session: None,
+            tags: vec!["zyxwvu".to_string()],
+            weight: 0.7,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: Vec::new(),
+        };
+
+        storage.insert_memory(&make_mem("mem-cold", 0)).expect("insert cold");
+        storage.insert_memory(&make_mem("mem-hot", 25)).expect("insert hot");
+
+        let engine = HybridSearchEngine::new(storage.clone());
+        let results = engine
+            .search_hybrid("zyxwvu heatboost", 5)
+            .await
+            .expect("hybrid search");
+        assert_eq!(results.len(), 2);
+        assert_eq!(
+            results[0].memory.id, "mem-hot",
+            "frequently accessed memory should rank higher on equal textual match"
+        );
+
+        let after = storage.list_all_active_memories(10).expect("list active");
+        let cold_after = after.iter().find(|m| m.id == "mem-cold").expect("cold exists");
+        let hot_after = after.iter().find(|m| m.id == "mem-hot").expect("hot exists");
+        assert_eq!(
+            cold_after.access_count, 1,
+            "single search_hybrid call must increment access_count by 1 (not double-counted by FTS+fuzzy)"
+        );
+        assert_eq!(hot_after.access_count, 26);
+        assert!(cold_after.last_accessed_at.is_some());
+        assert!(hot_after.last_accessed_at.is_some());
     }
 }

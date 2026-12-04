@@ -11,6 +11,8 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
     let contradiction_refs: Vec<String> = serde_json::from_value(refs_val).unwrap_or_default();
     let expires_at: Option<chrono::DateTime<chrono::Utc>> = row.get(14);
     let last_verified_at: Option<chrono::DateTime<chrono::Utc>> = row.get(15);
+    let access_count: i64 = row.get(17);
+    let last_accessed_at: Option<chrono::DateTime<chrono::Utc>> = row.get(18);
     Ok(MemoryRecord {
         id: row.get(0),
         memory_type: row.get(1),
@@ -29,7 +31,34 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
         expires_at: expires_at.map(|dt| dt.to_rfc3339()),
         last_verified_at: last_verified_at.map(|dt| dt.to_rfc3339()),
         contradiction_refs,
+        access_count,
+        last_accessed_at: last_accessed_at.map(|dt| dt.to_rfc3339()),
     })
+}
+
+fn touch_memories_accessed(client: &mut postgres::Client, hits: &[MemoryRecord]) {
+    if hits.is_empty() {
+        return;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(hits.len());
+    let unique_ids: Vec<&str> = hits
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if unique_ids.is_empty() {
+        return;
+    }
+    if let Err(e) = client.execute(
+        "UPDATE memories
+         SET access_count = COALESCE(access_count, 0) + 1,
+             last_accessed_at = NOW()
+         WHERE id = ANY($1)
+           AND (last_accessed_at IS NULL OR last_accessed_at <= NOW() - INTERVAL '1 second')",
+        &[&unique_ids],
+    ) {
+        eprintln!("[PG][WARN] 批量更新记忆访问计数失败: {e}");
+    }
 }
 
 impl PgStorageProvider {
@@ -38,9 +67,11 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let expires_at = mem.expires_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
         let last_verified_at = mem.last_verified_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
+        let last_accessed_at = mem.last_accessed_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
+        let access_count_i32 = mem.access_count.clamp(0, i32::MAX as i64) as i32;
         client.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
              ON CONFLICT (id) DO UPDATE SET
                 type = EXCLUDED.type,
                 content = EXCLUDED.content,
@@ -58,6 +89,8 @@ impl PgStorageProvider {
                 expires_at = EXCLUDED.expires_at,
                 last_verified_at = EXCLUDED.last_verified_at,
                 contradiction_refs = EXCLUDED.contradiction_refs,
+                access_count = GREATEST(COALESCE(memories.access_count, 0), EXCLUDED.access_count),
+                last_accessed_at = COALESCE(EXCLUDED.last_accessed_at, memories.last_accessed_at),
                 updated_at = NOW()",
             &[
                 &mem.id,
@@ -77,6 +110,8 @@ impl PgStorageProvider {
                 &expires_at,
                 &last_verified_at,
                 &serde_json::to_value(&mem.contradiction_refs)?,
+                &access_count_i32,
+                &last_accessed_at,
             ],
         )?;
         Ok(())
@@ -86,7 +121,7 @@ impl PgStorageProvider {
     pub(super) fn impl_search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
              FROM memories
              WHERE (fts_doc @@ plainto_tsquery('simple', $1)
                 OR content ILIKE '%' || $1 || '%'
@@ -109,6 +144,7 @@ impl PgStorageProvider {
         for row in rows {
             results.push(map_memory_row(&row)?);
         }
+        touch_memories_accessed(&mut client, &results);
         Ok(results)
     }
 
@@ -116,7 +152,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
@@ -136,7 +172,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT $1",
@@ -232,7 +268,7 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
@@ -247,6 +283,7 @@ impl PgStorageProvider {
         for row in rows {
             results.push(map_memory_row(&row)?);
         }
+        touch_memories_accessed(&mut client, &results);
         Ok(results)
     }
 

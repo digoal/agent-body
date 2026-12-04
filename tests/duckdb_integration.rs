@@ -230,6 +230,8 @@ fn test_sync_pipeline_incremental() {
         expires_at: None,
         last_verified_at: None,
         contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
         id: "mem-sync-1".to_string(),
         memory_type: "experience".to_string(),
         content: "DuckDB 列存分析同步验证成功".to_string(),
@@ -448,6 +450,8 @@ fn test_sync_pipeline_timestamps_all_tables_olap_and_export() {
         expires_at: None,
         last_verified_at: None,
         contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
         id: "m-old-arch".to_string(),
         memory_type: "fact".to_string(),
         content: "40 天前已归档的历史记忆".to_string(),
@@ -684,6 +688,8 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         expires_at: None,
         last_verified_at: None,
         contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
         id: "mig-mem-arch".to_string(),
         memory_type: "note".to_string(),
         content: "archived mig memory".to_string(),
@@ -1015,4 +1021,50 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
             .len(),
         1
     );
+}
+
+#[test]
+fn test_duckdb_touch_memories_accessed_and_cooldown() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("duckdb_touch.duckdb");
+    let duck = DuckDbStorageProvider::open(&db_path).expect("open duckdb");
+
+    let mem = MemoryRecord {
+        provenance: "test:duckdb".to_string(),
+        confidence: 0.9,
+        trust_level: "high".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
+        id: "duck-touch-1".to_string(),
+        memory_type: "decision".to_string(),
+        content: "duckdb_cooldown_token single update check".to_string(),
+        summary: Some("duckdb cooldown summary".to_string()),
+        source_agent: Some("tester".to_string()),
+        source_session: None,
+        tags: vec!["duckdb".to_string()],
+        weight: 0.8,
+        pinned: false,
+        status: "active".to_string(),
+        embedding: Vec::new(),
+    };
+    duck.insert_memory(&mem).expect("insert mem");
+
+    let fts_hits = duck
+        .search_memories_fts("duckdb_cooldown_token", 5)
+        .expect("fts search");
+    assert_eq!(fts_hits.len(), 1);
+
+    // Immediate fuzzy recall within 1s cooldown must not double-count
+    let fuzzy_hits = duck
+        .search_memories_fuzzy_db("duckdb_cooldown_token", 5)
+        .expect("fuzzy search");
+    assert_eq!(fuzzy_hits.len(), 1);
+
+    let all = duck.list_all_memories(10).expect("list all");
+    let row = all.iter().find(|m| m.id == "duck-touch-1").expect("row");
+    assert_eq!(row.access_count, 1);
+    assert!(row.last_accessed_at.is_some());
 }

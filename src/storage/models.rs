@@ -113,6 +113,10 @@ pub struct MemoryRecord {
     pub last_verified_at: Option<String>,
     #[serde(default)]
     pub contradiction_refs: Vec<String>,
+    #[serde(default)]
+    pub access_count: i64,
+    #[serde(default)]
+    pub last_accessed_at: Option<String>,
 }
 
 pub(crate) fn normalize_rfc3339(value: &str) -> anyhow::Result<String> {

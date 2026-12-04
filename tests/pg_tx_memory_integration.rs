@@ -367,6 +367,8 @@ fn pg_tx_live_pg18_16thread_mvcc_stress_and_p99() {
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: "sqlite-origin-1".to_string(),
             memory_type: "decision".to_string(),
             content: "Use pg_tx Scheme A as transactional memory core".to_string(),

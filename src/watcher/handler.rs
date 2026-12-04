@@ -367,6 +367,8 @@ mod tests {
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: "mem-del-1".to_string(),
                 memory_type: "note".to_string(),
                 content: format!("产出文件 `{}` 摘要:\nprint('hi')", path_str),

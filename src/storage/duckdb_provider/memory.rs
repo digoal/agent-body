@@ -29,7 +29,50 @@ fn map_memory_row(row: &duckdb::Row<'_>) -> duckdb::Result<MemoryRecord> {
         expires_at: row.get(14)?,
         last_verified_at: row.get(15)?,
         contradiction_refs,
+        access_count: row.get(17)?,
+        last_accessed_at: row.get(18)?,
     })
+}
+
+fn touch_memories_accessed(conn: &duckdb::Connection, hits: &[MemoryRecord]) {
+    if hits.is_empty() {
+        return;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(hits.len());
+    let unique_ids: Vec<&str> = hits
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| seen.insert(*id))
+        .collect();
+    if unique_ids.is_empty() {
+        return;
+    }
+    let now = chrono::Utc::now();
+    let now_iso = now.to_rfc3339();
+    let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
+    for chunk in unique_ids.chunks(500) {
+        let placeholders = (0..chunk.len())
+            .map(|idx| format!("?{}", idx + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "UPDATE memories
+             SET access_count = COALESCE(access_count, 0) + 1,
+                 last_accessed_at = ?1
+             WHERE id IN ({placeholders})
+               AND (last_accessed_at IS NULL OR TRY_CAST(last_accessed_at AS TIMESTAMPTZ) <= TRY_CAST(?2 AS TIMESTAMPTZ))"
+        );
+        let mut sql_params: Vec<&dyn duckdb::ToSql> = Vec::with_capacity(chunk.len() + 2);
+        sql_params.push(&now_iso);
+        sql_params.push(&cutoff_iso);
+        for id in chunk {
+            sql_params.push(id);
+        }
+        if let Err(e) = conn.execute(&sql, sql_params.as_slice()) {
+            eprintln!("[DuckDB][WARN] 批量更新记忆访问计数失败: {e}");
+            break;
+        }
+    }
 }
 
 impl DuckDbStorageProvider {
@@ -41,11 +84,15 @@ impl DuckDbStorageProvider {
         let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
         let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
         let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
+        let last_accessed_at = mem
+            .last_accessed_at
+            .as_deref()
+            .map(|s| normalize_rfc3339(s).unwrap_or_else(|_| s.to_string()));
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -63,6 +110,8 @@ impl DuckDbStorageProvider {
                 expires_at = excluded.expires_at,
                 last_verified_at = excluded.last_verified_at,
                 contradiction_refs = excluded.contradiction_refs,
+                access_count = GREATEST(COALESCE(memories.access_count, 0), excluded.access_count),
+                last_accessed_at = COALESCE(excluded.last_accessed_at, memories.last_accessed_at),
                 updated_at = excluded.updated_at",
             params![
                 mem.id,
@@ -82,6 +131,8 @@ impl DuckDbStorageProvider {
                 expires_at.as_deref(),
                 last_verified_at.as_deref(),
                 refs_str,
+                mem.access_count,
+                last_accessed_at.as_deref(),
                 now,
             ],
         )?;
@@ -93,7 +144,7 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let query_pattern = format!("%{}%", query);
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
              FROM memories
              WHERE (content ILIKE ?1 OR summary ILIKE ?1 OR tags ILIKE ?1) AND status = 'active' AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
                AND trust_level IN ('medium', 'high')
@@ -103,7 +154,7 @@ impl DuckDbStorageProvider {
         )?;
 
         let rows = stmt.query_map(params![query_pattern, limit as i64], map_memory_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
-
+        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 
@@ -111,7 +162,7 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
@@ -128,7 +179,7 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
@@ -226,7 +277,7 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
@@ -239,6 +290,7 @@ impl DuckDbStorageProvider {
         let rows = stmt
             .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 

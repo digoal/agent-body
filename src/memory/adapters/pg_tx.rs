@@ -184,6 +184,8 @@ impl PgTxMemoryAdapter {
                 expires_at: None,
                 last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: format!("pgtx-{}", row.fact_key.replace(':', "_")),
                 memory_type: crate::memory::MemoryManager::normalize_memory_type(&row.memory_type)
                     .unwrap_or("fact")
@@ -253,6 +255,8 @@ impl PgTxMemoryAdapter {
                 expires_at: None,
                 last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
                 contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
                 id: format!("pgtx-{}", sanitized.fact_key.replace(':', "_")),
                 memory_type: sanitized.memory_type.clone(),
                 content: sanitized.content.clone(),
@@ -463,6 +467,8 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
             expires_at: None,
             last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
             contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
             id: format!("fallback-{}", input.fact_key.replace(':', "_")),
             memory_type: crate::memory::MemoryManager::normalize_memory_type(&input.memory_type)
                 .unwrap_or("fact")
