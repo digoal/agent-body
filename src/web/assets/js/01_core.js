@@ -303,7 +303,12 @@ async function apiPost(url, body, authToken) {
   if (res.status === 401 || json.code === 401) {
     throw new Error(`${errMsg}（请点击右上角「🔑 Token」填入 ~/.agent-body/config.toml 中的 [web].auth_token）`);
   }
-  if (res.status >= 400 || (json.code && json.code !== 200)) throw new Error(errMsg);
+  if (res.status >= 400 || (json.code && json.code !== 200)) {
+    const err = new Error(errMsg);
+    err.status = res.status;
+    err.data = json.data;
+    throw err;
+  }
   return json.data;
 }
 

@@ -35,10 +35,18 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
     };
     results.push(dq1);
 
-    // DQ2: 事实节点与资产本地 Embedding 向量覆盖率（采样检查）
+    // DQ2: 事实节点与活跃资产本地 Embedding 向量覆盖率（采样检查，过滤已删除墓碑与沙盒记录）
     let fact_nodes = storage.list_all_fact_nodes(500).unwrap_or_default();
+    let active_assets: Vec<_> = assets
+        .iter()
+        .filter(|a| {
+            a.status == "active"
+                && !a.path.starts_with("bench:")
+                && !a.path.starts_with("demo:")
+        })
+        .collect();
     const DQ2_TARGET_PCT: f64 = 95.0;
-    let dq2 = if fact_nodes.is_empty() && assets.is_empty() {
+    let dq2 = if fact_nodes.is_empty() && active_assets.is_empty() {
         DataQualityResult {
             id: "DQ2".into(),
             name: "embedding_vector_coverage".into(),
@@ -49,10 +57,19 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
             detail: "空沙盒库（0 节点），基线通过".into(),
         }
     } else {
-        let sample_assets: Vec<_> = assets.iter().take(100).collect();
+        let sample_assets: Vec<_> = active_assets.iter().copied().take(100).collect();
         let asset_emb_ok = sample_assets
             .iter()
             .filter(|a| !storage.get_asset_embedding(&a.path).unwrap_or_default().is_empty())
+            .count();
+        let pending_or_stale = sample_assets
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.desc_kv.get("embedding_status").and_then(|v| v.as_str()),
+                    Some("stale" | "pending")
+                )
+            })
             .count();
         let sample_facts: Vec<_> = fact_nodes.iter().take(100).collect();
         let fact_emb_ok = sample_facts
@@ -66,14 +83,37 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
         } else {
             ((ok as f64 / total as f64) * 100.0 * 100.0).round() / 100.0
         };
+        let passed = pct >= DQ2_TARGET_PCT;
+        let detail = if passed {
+            format!(
+                "抽样 {} 项 (活跃资产 {}/{} + 事实节点 {}/{}) 中 {} 个已生成向量",
+                total,
+                asset_emb_ok,
+                sample_assets.len(),
+                fact_emb_ok,
+                sample_facts.len(),
+                ok
+            )
+        } else {
+            format!(
+                "抽样 {} 项 (活跃资产 {}/{} + 事实节点 {}/{}) 中 {} 个已生成向量；待补齐(stale/pending)={}，请确认本地 Ollama 在线后运行 python3 scripts/backfill_embeddings.py",
+                total,
+                asset_emb_ok,
+                sample_assets.len(),
+                fact_emb_ok,
+                sample_facts.len(),
+                ok,
+                pending_or_stale
+            )
+        };
         DataQualityResult {
             id: "DQ2".into(),
             name: "embedding_vector_coverage".into(),
             title: "本地 Ollama Embedding 覆盖率".into(),
             measured_pct: pct,
             target_pct: DQ2_TARGET_PCT,
-            passed: pct >= DQ2_TARGET_PCT,
-            detail: format!("抽样 {} 个资产+事实节点中 {} 个已生成向量", total, ok),
+            passed,
+            detail,
         }
     };
     results.push(dq2);
@@ -982,5 +1022,78 @@ mod tests {
         let dq6 = results.iter().find(|r| r.id == "DQ6").expect("DQ6");
         assert!(dq6.passed, "DQ6 应识别 project:demo 连通: {}", dq6.detail);
         assert!(dq6.detail.contains("1/1 (100.0%)"), "实测: {}", dq6.detail);
+    }
+
+    #[test]
+    fn test_dq2_ignores_missing_assets_and_reports_breakdown() {
+        let storage = SqliteStorageProvider::open_in_memory().expect("sqlite");
+        storage
+            .upsert_asset(&crate::storage::models::AssetRecord {
+                id: "dq2-active-ok".into(),
+                path: "/tmp/dq2-active-ok.rs".into(),
+                asset_type: "script".into(),
+                owner: "digoal".into(),
+                security_level: "public".into(),
+                scan_tier: "deep".into(),
+                description: Some("active with vec".into()),
+                desc_kv: serde_json::json!({ "embedding_status": "ready" }),
+                usage: None,
+                size_bytes: Some(128),
+                file_count: Some(1),
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert active asset");
+        storage
+            .update_asset_embedding("/tmp/dq2-active-ok.rs", &[0.1_f32, 0.2_f32, 0.3_f32, 0.4_f32])
+            .expect("update asset vec");
+
+        storage
+            .upsert_asset(&crate::storage::models::AssetRecord {
+                id: "dq2-missing-tombstone".into(),
+                path: "/tmp/dq2-missing-tombstone.rs".into(),
+                asset_type: "script".into(),
+                owner: "digoal".into(),
+                security_level: "public".into(),
+                scan_tier: "deep".into(),
+                description: Some("missing asset".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(64),
+                file_count: Some(1),
+                tags: vec![],
+                status: "missing".into(),
+            })
+            .expect("upsert missing asset");
+
+        let results = run_data_quality_checks(&storage);
+        let dq2 = results.iter().find(|r| r.id == "DQ2").expect("DQ2");
+        assert_eq!(dq2.measured_pct, 100.0, "missing 墓碑资产不应拉低 DQ2: {}", dq2.detail);
+        assert!(dq2.passed);
+
+        storage
+            .upsert_asset(&crate::storage::models::AssetRecord {
+                id: "dq2-active-stale".into(),
+                path: "/tmp/dq2-active-stale.rs".into(),
+                asset_type: "script".into(),
+                owner: "digoal".into(),
+                security_level: "public".into(),
+                scan_tier: "deep".into(),
+                description: Some("stale asset".into()),
+                desc_kv: serde_json::json!({ "embedding_status": "stale" }),
+                usage: None,
+                size_bytes: Some(256),
+                file_count: Some(1),
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert stale asset");
+
+        let results2 = run_data_quality_checks(&storage);
+        let dq2_2 = results2.iter().find(|r| r.id == "DQ2").expect("DQ2");
+        assert_eq!(dq2_2.measured_pct, 50.0, "detail={}", dq2_2.detail);
+        assert!(!dq2_2.passed);
+        assert!(dq2_2.detail.contains("活跃资产 1/2"), "detail={}", dq2_2.detail);
+        assert!(dq2_2.detail.contains("backfill_embeddings.py"), "detail={}", dq2_2.detail);
     }
 }

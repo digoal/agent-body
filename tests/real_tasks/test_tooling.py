@@ -1,11 +1,16 @@
 import hashlib
+import importlib.util
 import json
 import os
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -259,6 +264,157 @@ class ReleaseToolingTests(unittest.TestCase):
         expected_tail = 'Path.home() / ".agent-body" / "eval" / "real_tasks"'
         self.assertIn(expected_tail, eval_text)
         self.assertIn(expected_tail, retro_text)
+
+
+class BackfillEmbeddingsTests(unittest.TestCase):
+    @staticmethod
+    def _load_module():
+        spec = importlib.util.spec_from_file_location(
+            "backfill_embeddings", ROOT / "scripts/backfill_embeddings.py"
+        )
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_encode_embedding_blob_matches_rust_le_f32(self) -> None:
+        mod = self._load_module()
+        blob = mod.encode_embedding_blob([0.5, -1.25, 3.0])
+        self.assertEqual(len(blob), 12)
+        self.assertEqual(struct.unpack("<3f", blob), (0.5, -1.25, 3.0))
+
+    def test_loopback_opener_bypasses_proxy(self) -> None:
+        mod = self._load_module()
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:22222"}):
+            local_opener = mod._build_opener("http://127.0.0.1:11434")
+            local_proxies = [h for h in local_opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertEqual(local_proxies, [])
+
+            remote_opener = mod._build_opener("http://example.com")
+            remote_proxies = [h for h in remote_opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            self.assertTrue(remote_proxies)
+
+    def test_backfill_detects_zero_blob_writes_le_f32_and_filters_scopes(self) -> None:
+        mod = self._load_module()
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(
+            """
+            CREATE TABLE assets (
+                id TEXT PRIMARY KEY,
+                path TEXT UNIQUE NOT NULL,
+                type TEXT NOT NULL,
+                description TEXT,
+                desc_kv TEXT DEFAULT '{}',
+                status TEXT DEFAULT 'active',
+                embedding TEXT DEFAULT '[]',
+                updated_at TEXT DEFAULT '2026-12-05T00:00:00Z'
+            );
+            CREATE TABLE fact_nodes (
+                id TEXT PRIMARY KEY,
+                node_type TEXT NOT NULL,
+                name TEXT NOT NULL,
+                label TEXT NOT NULL,
+                properties TEXT DEFAULT '{}',
+                embedding TEXT DEFAULT '[]',
+                updated_at TEXT DEFAULT '2026-12-05T00:00:00Z'
+            );
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY,
+                type TEXT NOT NULL,
+                content TEXT NOT NULL,
+                summary TEXT,
+                status TEXT DEFAULT 'active',
+                embedding TEXT DEFAULT '[]',
+                updated_at TEXT DEFAULT '2026-12-05T00:00:00Z'
+            );
+            """
+        )
+        valid_blob = mod.encode_embedding_blob([0.1, 0.2, 0.3, 0.4])
+        conn.execute(
+            "INSERT INTO assets (id, path, type, description, desc_kv, status, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("a1", "/tmp/zero-blob.py", "script", "zero blob asset", '{"embedding_status":"pending"}', "active", b""),
+        )
+        conn.execute(
+            "INSERT INTO assets (id, path, type, description, desc_kv, status, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("a2", "/tmp/stale-vec.py", "script", "stale vec asset", '{"embedding_status":"stale"}', "active", valid_blob),
+        )
+        conn.execute(
+            "INSERT INTO assets (id, path, type, description, desc_kv, status, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("a3", "/tmp/missing.py", "script", "tombstone", '{}', "missing", b""),
+        )
+        conn.execute(
+            "INSERT INTO fact_nodes (id, node_type, name, label, properties, embedding) VALUES (?, ?, ?, ?, ?, ?)",
+            ("file:/tmp/f.py", "file", "f.py", "f.py", "{}", b""),
+        )
+        conn.execute(
+            "INSERT INTO fact_nodes (id, node_type, name, label, properties, embedding) VALUES (?, ?, ?, ?, ?, ?)",
+            ("term:ignored", "domain_term", "ignored", "ignored", "{}", b""),
+        )
+        conn.execute(
+            "INSERT INTO memories (id, type, content, summary, status, embedding) VALUES (?, ?, ?, ?, ?, ?)",
+            ("m1", "note", "active mem", "sum", "active", b""),
+        )
+        conn.execute(
+            "INSERT INTO memories (id, type, content, summary, status, embedding) VALUES (?, ?, ?, ?, ?, ?)",
+            ("m2", "note", "archived mem", "sum", "archived", b""),
+        )
+        conn.commit()
+
+        fake_vec = [0.25, 0.5, -0.75, 1.0]
+        with mock.patch.object(mod, "fetch_ollama_embedding", return_value=fake_vec) as mocked_fetch:
+            upd_a, fail_a = mod.backfill_table(
+                conn,
+                "http://127.0.0.1:11434",
+                "nomic-embed-text",
+                "assets",
+                "path",
+                "COALESCE(type, '') || ' ' || COALESCE(path, '') || ' ' || COALESCE(description, '')",
+                50,
+                False,
+            )
+            upd_f, fail_f = mod.backfill_table(
+                conn,
+                "http://127.0.0.1:11434",
+                "nomic-embed-text",
+                "fact_nodes",
+                "id",
+                "COALESCE(node_type, '') || ' ' || COALESCE(name, '') || ' ' || COALESCE(properties, '')",
+                50,
+                False,
+            )
+            upd_m, fail_m = mod.backfill_table(
+                conn,
+                "http://127.0.0.1:11434",
+                "nomic-embed-text",
+                "memories",
+                "id",
+                "COALESCE(type, '') || ' ' || COALESCE(summary, '') || ' ' || COALESCE(content, '')",
+                50,
+                False,
+            )
+
+        self.assertEqual((upd_a, fail_a), (2, 0))
+        self.assertEqual((upd_f, fail_f), (1, 0))
+        self.assertEqual((upd_m, fail_m), (1, 0))
+        self.assertEqual(mocked_fetch.call_count, 4)
+
+        row_a1 = conn.execute("SELECT typeof(embedding), embedding, json_extract(desc_kv, '$.embedding_status') FROM assets WHERE id='a1'").fetchone()
+        self.assertEqual(row_a1[0], "blob")
+        self.assertEqual(row_a1[1], mod.encode_embedding_blob(fake_vec))
+        self.assertEqual(row_a1[2], "ready")
+
+        row_missing = conn.execute("SELECT length(embedding) FROM assets WHERE id='a3'").fetchone()
+        self.assertEqual(row_missing[0], 0)
+
+        row_term = conn.execute("SELECT length(embedding) FROM fact_nodes WHERE id='term:ignored'").fetchone()
+        self.assertEqual(row_term[0], 0)
+
+        row_arch = conn.execute("SELECT length(embedding) FROM memories WHERE id='m2'").fetchone()
+        self.assertEqual(row_arch[0], 0)
+
+        rem = mod.count_remaining_missing(conn)
+        self.assertEqual(rem, (0, 0, 0))
+        conn.close()
 
 
 if __name__ == "__main__":

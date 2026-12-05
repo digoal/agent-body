@@ -438,6 +438,36 @@ pub struct BenchmarkRunBody {
     pub save: Option<bool>,
 }
 
+fn collect_failed_benchmark_gates(
+    report: &crate::benchmark::report::BenchmarkReportPayload,
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    for w in &report.workloads {
+        if !w.sla_passed {
+            failed.push(format!("{}({})", w.id, w.name));
+        }
+    }
+    for m in &report.micro_benchmarks {
+        if !m.passed {
+            failed.push(format!(
+                "{}(avg={}us>{}us,p95={}us)",
+                m.id, m.avg_us, m.sla_limit_us, m.p95_us
+            ));
+        }
+    }
+    for dq in &report.data_quality {
+        if !dq.passed {
+            failed.push(format!("{}({:.1}%<{:.1}%)", dq.id, dq.measured_pct, dq.target_pct));
+        }
+    }
+    for c in &report.competitors {
+        if !c.passed {
+            failed.push(format!("{}({})", c.id, c.competitor_name));
+        }
+    }
+    failed
+}
+
 pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let body: BenchmarkRunBody = match req.json() {
         Ok(b) => b,
@@ -453,13 +483,17 @@ pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>
     let save = body.save.unwrap_or(true);
     match crate::benchmark::BenchmarkEngine::run_suite(storage, &suite, save, None) {
         Ok(report) if report.sla_passed && report.quality_non_degraded => WebResponse::success(report),
-        Ok(report) => WebResponse::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!(
+        Ok(report) => {
+            let failed_gates = collect_failed_benchmark_gates(&report);
+            let mut msg = format!(
                 "Benchmark gate failed: sla_passed={}, quality_non_degraded={}",
                 report.sla_passed, report.quality_non_degraded
-            ),
-        ),
+            );
+            if !failed_gates.is_empty() {
+                msg.push_str(&format!(" | failed_gates=[{}]", failed_gates.join(", ")));
+            }
+            WebResponse::error_with_data(StatusCode::INTERNAL_SERVER_ERROR, &msg, report)
+        }
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Benchmark run failed: {}", e),
@@ -572,6 +606,63 @@ pub fn handle_benchmark_competitors(req: &HttpRequest, storage: Arc<dyn StorageP
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Competitor benchmark failed: {}", e),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::models::AssetRecord;
+    use crate::storage::SqliteStorageProvider;
+    use crate::web::http::Method;
+    use std::collections::HashMap;
+
+    #[test]
+    fn test_handle_benchmark_run_gate_failure_preserves_report_data() {
+        let storage = Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite"));
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "test-no-vec-asset".to_string(),
+                path: "/tmp/no-vec-asset.rs".to_string(),
+                asset_type: "script".to_string(),
+                owner: "digoal".to_string(),
+                security_level: "public".to_string(),
+                scan_tier: "deep".to_string(),
+                description: Some("asset without embedding".to_string()),
+                desc_kv: serde_json::json!({ "embedding_status": "stale" }),
+                usage: None,
+                size_bytes: Some(42),
+                file_count: Some(1),
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .expect("upsert asset");
+
+        let req = HttpRequest {
+            method: Method::Post,
+            path: "/api/v1/benchmark/run".to_string(),
+            raw_query: String::new(),
+            query_params: HashMap::new(),
+            headers: HashMap::new(),
+            body: br#"{"suite":"dq","save":false}"#.to_vec(),
+        };
+        let resp = handle_benchmark_run(&req, storage);
+        assert_eq!(resp.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let body_str = String::from_utf8(resp.body).expect("utf8");
+        let parsed: serde_json::Value = serde_json::from_str(&body_str).expect("json");
+        let msg = parsed["message"].as_str().unwrap_or("");
+        assert!(msg.contains("Benchmark gate failed"), "msg={msg}");
+        assert!(msg.contains("DQ2"), "msg={msg}");
+
+        let dqs = parsed["data"]["data_quality"]
+            .as_array()
+            .expect("data_quality array");
+        let dq2 = dqs
+            .iter()
+            .find(|item| item["id"] == "DQ2")
+            .expect("DQ2 entry");
+        assert_eq!(dq2["passed"], serde_json::json!(false));
     }
 }
 

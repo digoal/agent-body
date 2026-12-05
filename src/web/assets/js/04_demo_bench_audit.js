@@ -414,7 +414,22 @@ async function runBenchmarkSuiteFromUi() {
     renderBenchmarkReportPayload(rep);
     await loadBenchmarkReport();
   } catch (e) {
-    if (box) box.innerHTML = `<div class="empty">运行失败: ${esc(e.message)}</div>`;
+    if (e && e.data && (e.data.workloads || e.data.data_quality || e.data.micro_benchmarks || e.data.competitors)) {
+      try { await loadBenchmarkReport(); } catch (_) {}
+      renderBenchmarkReportPayload(e.data);
+      if (box) {
+        const notice = document.createElement("div");
+        notice.className = "card";
+        notice.style.cssText = "padding:10px;margin-bottom:8px;border:1px solid var(--orange);background:var(--orange-soft);color:var(--orange);";
+        notice.textContent = `⚠️ 基准已运行完成，但部分 SLA 门禁未通过：${e.message}（详见下方各子项与 DQ1~DQ12 明细）`;
+        box.prepend(notice);
+      }
+      if (typeof showToast === "function") {
+        showToast(`基准门禁未全过: ${e.message}`, true);
+      }
+    } else if (box) {
+      box.innerHTML = `<div class="empty">运行失败: ${esc(e.message)}</div>`;
+    }
   }
 }
 
@@ -452,8 +467,18 @@ function renderBenchmarkReportPayload(rep) {
     const qDelta = Number(rep.overall_quality_delta || 0).toFixed(1);
     const dens = Number(rep.overall_info_density_gain || 1).toFixed(1);
     const qHint = rep.overall_baseline_quality_score ? ` · 质量 ${qBase}→${qBody} (+${qDelta}) · 密度 ${dens}x` : ` · D6 ${qBody}分`;
-    sla.innerText = rep.sla_passed ? `✅ 帕累托 PASS${qHint}` : "❌ SLA FAIL";
-    sla.className = rep.sla_passed ? "badge badge-ok" : "badge badge-err";
+    if (rep.sla_passed) {
+      sla.innerText = `✅ 帕累托 PASS${qHint}`;
+      sla.className = "badge badge-ok";
+    } else {
+      const failedIds = []
+        .concat((rep.workloads || []).filter((w) => !w.sla_passed).map((w) => w.id))
+        .concat((rep.micro_benchmarks || []).filter((m) => !m.passed).map((m) => m.id))
+        .concat((rep.data_quality || []).filter((d) => !d.passed).map((d) => d.id))
+        .concat((rep.competitors || []).filter((c) => !c.passed).map((c) => c.id));
+      sla.innerText = failedIds.length ? `❌ SLA FAIL (${failedIds.join(", ")})` : "❌ SLA FAIL";
+      sla.className = "badge badge-err";
+    }
   }
 
   const wbox = document.getElementById("bench-workloads-box");

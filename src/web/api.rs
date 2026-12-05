@@ -30,6 +30,16 @@ impl<T: Serialize> WebResponse<T> {
         };
         HttpResponse::json(StatusCode::OK, &resp)
     }
+
+    pub fn error_with_data(status: StatusCode, message: &str, data: T) -> HttpResponse {
+        let resp = Self {
+            code: status.0,
+            message: message.to_string(),
+            data: Some(data),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+        };
+        HttpResponse::json(status, &resp)
+    }
 }
 
 impl WebResponse<()> {
