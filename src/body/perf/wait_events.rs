@@ -1,4 +1,4 @@
-//! 本体等待事件 (`WaitEventRegistry`)、`/proc/self` 内核探针、AWR 快照基线差分与 ADDM 自优化引擎
+//! 本体等待事件 (`WaitEventRegistry`)、`/proc/self` 内核探针、性能快照差分与瓶颈自诊断引擎
 //!
 //! 对应设计规格书: `docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md` (Phase 50 · ISSUE #32)
 //! 对齐规约: #2 (递弱代偿), #8 (L1_AUTONOMIC 自调优), #9 (<100ns 极速探针 & <90MB 内存), #16 (黑白屏 1:1:1), #26 (双域审计), #27 (本体稳态)
@@ -32,7 +32,7 @@ pub const LATENCY_BUCKET_LABELS: [&str; 8] = [
     ">=1s",
 ];
 
-/// 6 大类 18 种本体标准等待/执行事件（对标 PostgreSQL pg_stat_activity.wait_event）
+/// 6 大类 18 种本体标准等待/执行事件（记录并发锁、存储 IO、推理网络、CPU 计算与 IPC 等待）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(usize)]
 pub enum WaitEventId {

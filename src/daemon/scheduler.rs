@@ -19,8 +19,8 @@ pub struct SchedulerCycleReport {
     pub homeostasis_score: f64,
     #[serde(default)]
     pub homeostasis_healed: bool,
-    #[serde(default)]
-    pub awr_snapshot_captured: bool,
+    #[serde(default, alias = "awr_snapshot_captured")]
+    pub perf_snapshot_captured: bool,
     #[serde(default)]
     pub sleep_events_compacted: usize,
     #[serde(default)]
@@ -155,8 +155,8 @@ impl BackgroundScheduler {
             }
         }
 
-        // 10. 周期性 AWR 性能快照采样 (>=60 分钟或尚无历史快照时自动留档；若尚无基线则自动设为黄金基线)
-        let mut awr_snapshot_captured = false;
+        // 10. 周期性性能快照采样 (>=60 分钟或尚无历史快照时自动留档；若尚无基线则自动设为黄金基线)
+        let mut perf_snapshot_captured = false;
         let (snap_metas, baseline_meta) =
             crate::body::BodyPerfEngine::list_snapshots_meta(self.storage.provider().as_ref());
         let snapshot_due = if let Some(newest) = snap_metas.first() {
@@ -178,9 +178,9 @@ impl BackgroundScheduler {
                 Some("daemon-auto"),
                 set_baseline,
             ) {
-                eprintln!("[Scheduler][PerfAWR][WARN] 周期抓取 AWR 快照失败: {}", e);
+                eprintln!("[Scheduler][Perf][WARN] 周期抓取性能快照失败: {}", e);
             } else {
-                awr_snapshot_captured = true;
+                perf_snapshot_captured = true;
             }
         }
 
@@ -194,7 +194,7 @@ impl BackgroundScheduler {
             assets_enriched,
             homeostasis_score: vitals.overall_score,
             homeostasis_healed,
-            awr_snapshot_captured,
+            perf_snapshot_captured,
             sleep_events_compacted,
             expired_memories_archived,
         };

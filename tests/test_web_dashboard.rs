@@ -290,7 +290,7 @@ Content-Length: 75\r\n\r\n\
     let resp_reset = send_http_request("127.0.0.1", bound_port, reset_req).await;
     assert!(resp_reset.contains("HTTP/1.1 200 OK"));
 
-    // 4.10 验证 Phase 50 内生 AWR 性能快照、差分报告与 L1 自调优 Web API (写接口鉴权 + 读接口响应)
+    // 4.10 验证 Phase 50 内生性能快照、差分体检报告与 L1 自调优 Web API (写接口鉴权 + 读接口响应，含旧路径 /awr 兼容)
     let snap_unauth = "POST /api/v1/body/perf/snapshot HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
     let resp_snap_unauth = send_http_request("127.0.0.1", bound_port, snap_unauth).await;
     assert!(resp_snap_unauth.contains("HTTP/1.1 401 Unauthorized"));
@@ -305,38 +305,47 @@ Content-Length: 75\r\n\r\n\
     assert!(resp_snap.contains("HTTP/1.1 200 OK"));
     assert!(resp_snap.contains("\"is_baseline\":true"));
 
-    let resp_awr = send_http_request(
+    let resp_perf = send_http_request(
+        "127.0.0.1",
+        bound_port,
+        "GET /api/v1/body/perf/report?vs_baseline=true HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    )
+    .await;
+    assert!(resp_perf.contains("HTTP/1.1 200 OK"));
+    assert!(resp_perf.contains("\"findings\""));
+    assert!(resp_perf.contains("\"reports_meta\":[]"), "只读 GET 不应持久化性能体检报告");
+
+    // 兼容旧路由 /api/v1/body/perf/awr
+    let resp_perf_compat = send_http_request(
         "127.0.0.1",
         bound_port,
         "GET /api/v1/body/perf/awr?vs_baseline=true HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
     )
     .await;
-    assert!(resp_awr.contains("HTTP/1.1 200 OK"));
-    assert!(resp_awr.contains("\"addm_findings\""));
-    assert!(resp_awr.contains("\"reports_meta\":[]"), "只读 GET 不应持久化 AWR 报告");
+    assert!(resp_perf_compat.contains("HTTP/1.1 200 OK"));
 
-    let awr_post_unauth = "POST /api/v1/body/perf/awr HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
-    let resp_awr_post_unauth = send_http_request("127.0.0.1", bound_port, awr_post_unauth).await;
-    assert!(resp_awr_post_unauth.contains("HTTP/1.1 401 Unauthorized"));
+    let perf_post_unauth = "POST /api/v1/body/perf/report HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+    let resp_perf_post_unauth = send_http_request("127.0.0.1", bound_port, perf_post_unauth).await;
+    assert!(resp_perf_post_unauth.contains("HTTP/1.1 401 Unauthorized"));
 
-    let awr_post_body = "{\"vs_baseline\":true}";
-    let awr_post_auth = format!(
-        "POST /api/v1/body/perf/awr HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-        awr_post_body.len(),
-        awr_post_body
+    let perf_post_body = "{\"vs_baseline\":true}";
+    let perf_post_auth = format!(
+        "POST /api/v1/body/perf/report HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        perf_post_body.len(),
+        perf_post_body
     );
-    let resp_awr_post = send_http_request("127.0.0.1", bound_port, &awr_post_auth).await;
-    assert!(resp_awr_post.contains("HTTP/1.1 200 OK"));
-    assert!(resp_awr_post.contains("\"reports_meta\":[{"));
+    let resp_perf_post = send_http_request("127.0.0.1", bound_port, &perf_post_auth).await;
+    assert!(resp_perf_post.contains("HTTP/1.1 200 OK"));
+    assert!(resp_perf_post.contains("\"reports_meta\":[{"));
 
     // 从响应体中提取 report_id 并验证 /api/v1/body/perf/delete 受鉴权保护且同步清理索引
-    let del_unauth = "POST /api/v1/body/perf/delete HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 31\r\n\r\n{\"kind\":\"report\",\"id\":\"awr-xx\"}";
+    let del_unauth = "POST /api/v1/body/perf/delete HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 32\r\n\r\n{\"kind\":\"report\",\"id\":\"perf-xx\"}";
     let resp_del_unauth = send_http_request("127.0.0.1", bound_port, del_unauth).await;
     assert!(resp_del_unauth.contains("HTTP/1.1 401 Unauthorized"));
 
-    let json_start = resp_awr_post.find("\r\n\r\n").expect("http body") + 4;
-    let parsed_awr: serde_json::Value = serde_json::from_str(&resp_awr_post[json_start..]).expect("awr json");
-    let created_rid = parsed_awr["data"]["report"]["report_id"].as_str().expect("report_id");
+    let json_start = resp_perf_post.find("\r\n\r\n").expect("http body") + 4;
+    let parsed_perf: serde_json::Value = serde_json::from_str(&resp_perf_post[json_start..]).expect("perf json");
+    let created_rid = parsed_perf["data"]["report"]["report_id"].as_str().expect("report_id");
     let del_body = serde_json::json!({ "kind": "report", "id": created_rid }).to_string();
     let del_auth = format!(
         "POST /api/v1/body/perf/delete HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer secret123\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",

@@ -41,7 +41,7 @@ impl TuiDashboard {
         let (snap_metas, baseline_meta) =
             crate::body::BodyPerfEngine::list_snapshots_meta(self.storage.provider().as_ref());
         let report_metas =
-            crate::body::BodyPerfEngine::list_awr_reports_meta(self.storage.provider().as_ref());
+            crate::body::BodyPerfEngine::list_perf_reports_meta(self.storage.provider().as_ref());
         let audit_sum = self
             .storage
             .audit_domain_summary("24h")
@@ -109,7 +109,7 @@ impl TuiDashboard {
             c_cyan, c_reset, vital_color, vitals.overall_score, vitals.status, c_reset, dim_brief
         ));
 
-        // 内核 RSS / FDs / WaitEvents & AWR 遥测
+        // 内核 RSS / FDs / WaitEvents & 性能遥测
         let top_waits: String = wait_rows
             .iter()
             .filter(|w| w.calls > 0)
@@ -123,7 +123,7 @@ impl TuiDashboard {
             top_waits
         };
         out.push_str(&format!(
-            "│ {}AWR遥测{}: RSS={}KB HWM={}KB FDs={} | 快照: {} (基线:{}) 报告: {} | TopWait: {}\n",
+            "│ {}性能遥测{}: RSS={}KB HWM={}KB FDs={} | 快照: {} (基线:{}) 报告: {} | TopWait: {}\n",
             c_cyan,
             c_reset,
             kernel.rss_kb,
@@ -281,7 +281,7 @@ pub mod tests {
         assert!(frame.contains("系统硬件"));
         assert!(frame.contains("内存使用"));
         assert!(frame.contains("稳态体征"));
-        assert!(frame.contains("AWR遥测"));
+        assert!(frame.contains("性能遥测"));
         assert!(frame.contains("双域审计"));
         assert!(frame.contains("接力胶囊"));
         assert!(frame.contains("协作锁"));

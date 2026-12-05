@@ -21,8 +21,8 @@
 | 组件 | 位置 | 对标概念 | 核心能力 |
 |---|---|---|---|
 | `ObservabilityProvider` | `kernel/body-sdk/src/observability.rs` | 只读视图目录 | 向 `KernelServices` 挂载 `.observability_snapshot()`，保障 `contrib/` 仅单向依赖 `body-sdk` |
-| `KernelStatsRegistry` | `kernel/body-kernel/src/observability.rs` | `pg_stat_statements` | 按 `(kind, target)` 聚合 `calls` / `ok` / `error` / `denied` / `timeout` / `total_us` / `max_us` |
-| `InFlightRegistry` + `InFlightGuard` | `kernel/body-kernel/src/observability.rs` | `pg_stat_activity` | RAII 自动登记与退出清理活跃调用（`proc` / `fdw` / `bgworker`），防止异常泄漏 |
+| `KernelStatsRegistry` | `kernel/body-kernel/src/observability.rs` | 工具调用耗时分布统计 | 按 `(kind, target)` 聚合 `calls` / `ok` / `error` / `denied` / `timeout` / `total_us` / `max_us` |
+| `InFlightRegistry` + `InFlightGuard` | `kernel/body-kernel/src/observability.rs` | 实时在飞调用追踪 | RAII 自动登记与退出清理活跃调用（`proc` / `fdw` / `bgworker`），防止异常泄漏 |
 | `SlowOpRing` | `kernel/body-kernel/src/observability.rs` | `auto_explain` | 256 条有界环，默认阈值 `50_000us` (50ms)，自动捕获慢调用与所有非 `ok` 调用 |
 
 ---
@@ -43,7 +43,7 @@
 ## 四、旗舰版 `src/` 可观测闭环 (`GET /metrics` & W3C Trace & JSONL)
 
 1. **Prometheus / OpenMetrics 0.0.4 端点 (`GET /metrics` / `/api/v1/metrics`)**：
-   - [metrics_export.rs](../../src/body/perf_awr/metrics_export.rs) 聚合现有 18 种 `WaitEventId` 直方图（`agent_body_wait_event_duration_seconds_bucket`）、`KernelSelfTelemetry`（RSS/HWM/FD/SQLite DB & WAL 字节）、活跃协作锁数、五维稳态分及 24h 双域审计分布，零新增重型三方 Crate。
+   - [metrics_export.rs](../../src/body/perf/metrics_export.rs) 聚合现有 18 种 `WaitEventId` 直方图（`agent_body_wait_event_duration_seconds_bucket`）、`KernelSelfTelemetry`（RSS/HWM/FD/SQLite DB & WAL 字节）、活跃协作锁数、五维稳态分及 24h 双域审计分布，零新增重型三方 Crate。
 2. **W3C `traceparent` 与 `X-Trace-Id` 全响应头透传**：
    - [obs_log.rs](../../src/body/obs_log.rs) 与 [server.rs](../../src/web/server.rs) 自动解析入站 `traceparent`（延用 `trace_id` 并轮换 16 位 `span_id`）或 `X-Trace-Id`，并在所有 HTTP 响应头及写操作审计 `delta` 注入跟踪标识；Web 工作台内置 **📊 Prometheus /metrics** 实时预览卡片。
 3. **环境变量控制结构化 JSONL 日志 (`AGENT_BODY_LOG_FORMAT=json`)**：

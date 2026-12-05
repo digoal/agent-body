@@ -16,7 +16,7 @@
 | [`src/scanner/metadata.rs`](../../src/scanner/metadata.rs) (`1274L`) | `src/scanner/{metadata,redactor}.rs` | 独立 `SecretRedactor`、`PromptInjectionScanner` 与 `is_sensitive_file` |
 | [`src/fact/knowledge_graph.rs`](../../src/fact/knowledge_graph.rs) (`1183L`) | `src/fact/{knowledge_graph,knowledge_terms}.rs` | 独立 `HeadingChunker`、`AliasCanonicalizer` 与中英文分词/锚点函数 |
 | [`src/cli_args.rs`](../../src/cli_args.rs) (`1111L`) | `src/cli_args.rs` + [`src/cli_subcommands.rs`](../../src/cli_subcommands.rs) | 保留 `Commands` 于 `cli_args.rs`（兼容清单提取），拆出 `Mesh`..`Memory` 枚举 |
-| [`src/body/perf_awr/awr_engine.rs`](../../src/body/perf_awr/awr_engine.rs) (`1101L`) | `src/body/perf_awr/{awr_engine,addm_tuner}.rs` | 独立 AWR 指标结构体与 `evaluate_addm_rules` / `run_l1_auto_tune` |
+| [`src/body/perf/diff_engine.rs`](../../src/body/perf/diff_engine.rs) (`1101L`) | `src/body/perf/{diff_engine,diag_tuner}.rs` | 独立性能快照指标结构体与 `evaluate_diag_rules` / `run_l1_auto_tune` |
 | [`src/preflight/mod.rs`](../../src/preflight/mod.rs) (`1066L`) | `src/preflight/{mod,checks}.rs` | 拆出外部工具、存储后端、磁盘水位与平台系统信息检查 |
 
 ---

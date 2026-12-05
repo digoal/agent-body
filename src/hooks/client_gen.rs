@@ -208,7 +208,7 @@ impl ClientHookGenerator {
   - Quick helpers: `python3 .hermes/hooks/body_bridge.py distill|outline|read-ledger|token-audit|replay-bench ...`
   - Configure `[runtime].mcp_profile = "dev"`/`"core"` and `~/.ripgreprc` to avoid scanning `node_modules`/`dist`/`target`.
 - **Multi-Agent Coordination**: Acquire/release locks via `agent-body coordination acquire` / `agent-body coordination release` (`body_lock_acquire` / `body_lock_release`).
-- **Telemetry & AWR Diagnostics**: Inspect host health with `agent-body body vitals` and `agent-body body perf-awr`.
+- **Telemetry & Perf Diagnostics**: Inspect host health with `agent-body body vitals` and `agent-body body perf-report`.
 "#,
                 false,
             ),

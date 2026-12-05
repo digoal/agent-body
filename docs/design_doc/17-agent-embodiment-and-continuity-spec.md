@@ -24,7 +24,7 @@
 
 ## 二、五大本体原生新能力详细技术规格
 
-Phase 44 在 `src/` 下新增第 27 个顶层模块 **`src/body/`**，下设 `manifest.rs`、`continuity.rs`、`vitals.rs`、`envelope.rs`，并于 Phase 50/56 演进为 `perf_awr/{mod,wait_events,awr_engine}.rs`（内生 18/18 Wait Events / `/proc/self` / AWR / ADDM），把本体能力收敛为清晰的「Agent 本体中枢」。
+Phase 44 在 `src/` 下新增第 27 个顶层模块 **`src/body/`**，下设 `manifest.rs`、`continuity.rs`、`vitals.rs`、`envelope.rs`，并于 Phase 50/56 演进为 `perf/{mod,wait_events,diff_engine,diag_tuner,metrics_export}.rs`（内生 18/18 Wait Events / `/proc/self` / 快照差分体检 / `DIAG` 瓶颈自诊），把本体能力收敛为清晰的「Agent 本体中枢」。
 
 ```mermaid
 flowchart LR
@@ -142,10 +142,10 @@ flowchart LR
 
 | 端侧 | 接口签名 / 入口 | 覆盖动作（1:1:1 Action Parity） |
 |---|---|---|
-| **MCP 工具 (`src/api/mcp_tools.rs`)** | `body_state` | `action`: `manifest` \| `vitals` \| `envelope` \| `handoff_save` \| `handoff_resume` \| `heal` \| `peers` \| `perf_snapshot` \| `perf_awr` \| `perf_tune` \| `delete_snapshot` \| `delete_awr_report` |
-| **CLI (`src/cli_args.rs` / `src/cli_handlers/*`)** | `agent-body body <subcmd>` | `manifest` \| `vitals` \| `envelope` \| `handoff` \| `resume` \| `heal` \| `peers` \| `perf-snapshot` \| `perf-awr` \| `perf-tune` \| `perf-delete` |
-| **Web REST (`src/web/server.rs` & `parity_api/*`)** | `GET /api/v1/body/{manifest,vitals,envelope,checkpoints,peers,perf/awr}`<br/>`POST /api/v1/body/{handoff,resume,heal,perf/snapshot,perf/awr,perf/tune,perf/delete}` | 写端点强制校验 `check_auth`；`parity/matrix` 升级为 `43/43 (100%)` |
-| **Web UI (`src/web/assets/{index.html,style.css,js/*.js}`)** | 顶栏品牌升维 + 第 9 工作台「🧬 本体中枢与生命体征」 | 展示脑体分离拓扑、六器官卡片、五维稳态雷达、跨大脑接力胶囊时间线、L0~L3 权限包络表 + AWR 报告库删除 + CLI/MCP 镜像器 |
+| **MCP 工具 (`src/api/mcp_tools.rs`)** | `body_state` | `action`: `manifest` \| `vitals` \| `envelope` \| `handoff_save` \| `handoff_resume` \| `heal` \| `peers` \| `perf_snapshot` \| `perf_report`（兼容 `perf_awr`） \| `perf_tune` \| `delete_snapshot` \| `delete_perf_report`（兼容 `delete_awr_report`） |
+| **CLI (`src/cli_args.rs` / `src/cli_handlers/*`)** | `agent-body body <subcmd>` | `manifest` \| `vitals` \| `envelope` \| `handoff` \| `resume` \| `heal` \| `peers` \| `perf-snapshot` \| `perf-report`（兼容 `perf-awr`） \| `perf-tune` \| `perf-delete` |
+| **Web REST (`src/web/server.rs` & `parity_api/*`)** | `GET /api/v1/body/{manifest,vitals,envelope,checkpoints,peers,perf/report}`<br/>`POST /api/v1/body/{handoff,resume,heal,perf/snapshot,perf/report,perf/tune,perf/delete}`（兼容 `/perf/awr`） | 写端点强制校验 `check_auth`；`parity/matrix` 升级为 `43/43 (100%)` |
+| **Web UI (`src/web/assets/{index.html,style.css,js/*.js}`)** | 顶栏品牌升维 + 第 9 工作台「🧬 本体中枢与生命体征」 | 展示脑体分离拓扑、六器官卡片、五维稳态雷达、跨大脑接力胶囊时间线、L0~L3 权限包络表 + 性能报告库删除 + CLI/MCP 镜像器 |
 
 ---
 

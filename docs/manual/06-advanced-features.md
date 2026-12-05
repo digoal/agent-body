@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.1.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/AWR 与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
+> **章节目标**: 详细介绍 Agent Body (`v1.1.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
 
 ---
 
@@ -146,7 +146,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 - **写穿失效与现实对账 (`FreshnessReconciler`)**：内容变化立即重置旧向量为 `stale`，文件删除级联净化 FTS/图谱/记忆，并通过 `agent-body feedback reconcile`（及守护进程 30 分钟周期）核销幽灵端口节点、归档同路径重复 `auto_sync` 记忆与检测 `.codegraph` 滞后；
 - **五点对比探针 (`agent-body feedback probes`)**：在 `P1 开工 Brief` / `P2 事前 Pre-Hook` / `P3 检索效用` / `P4 事后漂移` / `P5 周期回归` 以物理真值量化 Before/After/Delta 差值并自动自愈或去重写入 `user_feedback.md`；
 - **AOPCC 悲观-乐观自适应并发控制**：`body_brief` 在开工时签发 `<= 120 tok` 乐观直通租约（如本机 `:5432` PostgreSQL、已装 CLI、`<temp_dir>`）；高危端口绑定与共享资源写维持悲观前置拦截；若乐观直连碰壁失败，`body_hook_post(success=false)` 在 `< 2ms` 内注入宿主机替代处方并自适应降级租约；
-- **内生 Wait Events、`/proc/self` 与 AWR/ADDM 自调优**：覆盖 6 大类 `18/18` 标准等待事件、AWR 快照黄金基线差分与 `L1_AUTONOMIC` 一键自调优（`perf-snapshot`/`perf-awr`/`perf-tune`/`perf-delete`）；
+- **内生 Wait Events、`/proc/self` 与瓶颈自诊自调优**：覆盖 6 大类 `18/18` 标准等待事件、性能快照黄金基线差分与 `L1_AUTONOMIC` 一键自调优（`perf-snapshot`/`perf-report`/`perf-tune`/`perf-delete`）；
 - **实证 Benchmark 与存证账本 (`v4.1`)**：关于 A/B 对照负载（`W1`~`W22`）、内核微基准 SLA（`M1`~`M6`）、质量与 Shadow A/B/睡眠整理/快权重血缘门禁（`DQ1`~`DQ12`）、竞品对标（`COMP-C1`~`C4`）及 `PR-01`~`PR-16` 生产效能存证流水，请直接阅读专题章节 [10-benchmark-and-roi.md](10-benchmark-and-roi.md)。
 - **三态运行模式、纯 Rust 多模态 L1A (`schema_version=2.0`) 与全信号 Omni-RRF 知识网络 (Phase 58~63)**：支持 `bypass`/`shadow_ab`/`body_only` 三态动态切换与 `H1~H5` Shadow A/B 自主自愈、MCP `core`/`dev`/`ops`/`full` Schema 减税档位、纯 Rust 多模态解析与 `asset_chunk` 分块，以及 BM25 + Fuzzy + Semantic + 属性图 + 层级 + `links` + 标量调制的 7 路 Omni-RRF 召回。
 - **原生 PreToolUse Token 守卫 (`[runtime].token_guard_*`, Phase 80~84)**：无需额外第三方 MCP，原生支持在 `[runtime]` 配置 `token_guard_enabled`（默认 `true`）、`token_guard_max_full_read_bytes`（默认 `36864`）、`token_guard_max_full_read_lines`（默认 `600`）、`token_guard_auto_slice_lines`（默认 `250`）、`token_guard_search_max_lines`（默认 `180`）、`token_guard_distill_*`（Phase 81）、`token_guard_read_ledger_*`/`token_guard_outline_*`（Phase 82），以及 Phase 83 动态水位档位参数 `token_guard_watermark_enabled`（默认 `true`）、`token_guard_context_window_tokens`（默认 `1000000`）、`token_guard_watermark_compact_pct`（默认 `50`）与 `token_guard_watermark_emergency_pct`（默认 `75`），并可通过 `AGENT_BODY_TOKEN_GUARD=0`、`AGENT_BODY_DISTILL=0`、`AGENT_BODY_READ_LEDGER=0`、`AGENT_BODY_WATERMARK=0` 或 `AGENT_BODY_CONTEXT_WINDOW` 环境变量热覆盖或旁路；Phase 84 进一步通过 `agent-body hooks bridge <event> --client agy|claude|cursor|codex|hermes` 与 `ClientHookGenerator` 将整套零 DB 蒸馏/读账本/动态水位同步覆盖 5 大客户端，并提供离线回放 Benchmark（CLI `agent-body hooks replay-bench` / Web `GET /api/v1/hooks/replay-bench`）。

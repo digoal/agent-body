@@ -961,7 +961,7 @@ async function loadEagleEfficiency() {
       : `<tr><td colspan="7"><div class="empty">窗口内暂无 Agent 动作</div></td></tr>`;
 
     const fpTable = `
-      <div class="sub-label mb-6">📊 动作指纹 Top-N（pg_stat_statements 风格）</div>
+      <div class="sub-label mb-6">📊 动作指纹 Top-N（耗时画像）</div>
       <div class="table-wrap">
         <table class="statements-table">
           <thead><tr><th class="num">#</th><th>动作指纹 / 作用域</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">P95(ms)</th><th class="num">Token</th><th class="num">重复</th></tr></thead>

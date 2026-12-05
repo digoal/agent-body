@@ -573,7 +573,7 @@
             <div class="view-toolbar mt-12" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);">
               <div class="toolbar-left">
                 <select id="bench-suite-select" class="input" style="width:260px;">
-                  <option value="full">全量套件 v4.1 (省Token×提质量帕累托 + 睡眠整理 + 快权重M3 + 竞品 + AOPCC + AWR)</option>
+                  <option value="full">全量套件 v4.1 (省Token×提质量帕累托 + 睡眠整理 + 快权重M3 + 竞品 + AOPCC + 性能自诊)</option>
                   <option value="competitors">🏆 热门竞品横向对标 (COMP-C1~C4)</option>
                   <option value="macro">宏观业务 A/B (W1~W22)</option>
                   <option value="micro">内核微基准 SLA (M1~M6)</option>
@@ -595,7 +595,7 @@
                   <option value="W15">W15 · AOPCC 乐观直通与碰壁自愈回路</option>
                   <option value="W16">W16 · 双域行为审计脱敏防洪与租约自进化</option>
                   <option value="W17">W17 · 跨大脑连续性接力与本体器官自省</option>
-                  <option value="W18">W18 · 内生等待事件与 AWR/ADDM 自诊断闭环</option>
+                  <option value="W18">W18 · 内生等待事件与性能差分自诊闭环</option>
                   <option value="W19">W19 · 弱向量 Know-How 网络与 Omni-RRF 融合召回</option>
                   <option value="W20">W20 · PG 事务记忆 MVCC 写穿、透明降级与防脏读自愈</option>
                   <option value="W21">W21 · L1 空闲睡眠整理、可预测旁路与 3x~5x 降本</option>
@@ -787,7 +787,7 @@
 
             <div class="card mt-12">
               <div class="item-top" style="flex-wrap:wrap;gap:8px;">
-                <strong>📈 内生等待事件 (Wait Events)、<code>/proc/self</code> 内核遥测与 AWR 差分诊断工作台 (Phase 50)</strong>
+                <strong>📈 内生等待事件 (Wait Events)、<code>/proc/self</code> 内核遥测与性能体检工作台 (Phase 50)</strong>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                   <input id="body-perf-snap-label" class="input input-xs" type="text" placeholder="快照标签 (如 压测前/调优后)" style="width:165px;" value="manual-snap" />
                   <button id="btn-body-perf-snap" class="btn btn-ghost btn-xs">📸 抓取性能快照</button>
@@ -798,7 +798,7 @@
               </div>
               <div id="body-perf-metrics-box" class="mt-8" style="display:none;padding:10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;"></div>
 
-              <!-- 第一栏：AWR 双快照差分对比选择器 (Begin Snapshot A vs End Snapshot B) -->
+              <!-- 第一栏：性能双快照差分对比选择器 (Begin Snapshot A vs End Snapshot B) -->
               <div class="mt-8" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
                 <span class="badge">1. 选择对比快照</span>
                 <label class="muted-text" style="font-size:12px;">起始快照 (Begin A):</label>
@@ -810,21 +810,21 @@
                 <select id="body-perf-snap-b" class="input input-xs" style="min-width:240px;flex:1;">
                   <option value="live">⚡ 实时当前态 (Live Current)</option>
                 </select>
-                <button id="btn-body-perf-awr" class="btn btn-primary btn-xs">📈 生成 AWR 差分报告</button>
+                <button id="btn-body-perf-report" class="btn btn-primary btn-xs">📈 生成性能体检报告</button>
               </div>
 
-              <!-- 第二栏：已生成 AWR 历史报告选择器与复制工具栏 -->
+              <!-- 第二栏：已生成性能体检历史报告选择器与复制工具栏 -->
               <div class="mt-8" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
                 <span class="badge">2. 选择已存报告展示</span>
                 <select id="body-perf-report-select" class="input input-xs" style="min-width:320px;flex:1;">
-                  <option value="">-- 暂无历史 AWR 报告，点击上方「📈 生成 AWR 差分报告」创建 --</option>
+                  <option value="">-- 暂无历史性能体检报告，点击上方「📈 生成性能体检报告」创建 --</option>
                 </select>
                 <button id="btn-body-perf-copy-md" class="btn btn-ghost btn-xs">📋 复制完整 Markdown 报告</button>
                 <button id="btn-body-perf-del-report" class="btn btn-ghost btn-xs">🗑️ 删除所选报告</button>
               </div>
 
               <div id="body-perf-action-banner" class="mt-8" style="display:none;padding:8px 12px;border-radius:6px;font-size:12px;font-weight:600;"></div>
-              <div id="body-perf-awr-box" class="mt-8"><div class="empty">正在加载快照库与历史 AWR 诊断报告...</div></div>
+              <div id="body-perf-report-box" class="mt-8"><div class="empty">正在加载快照库与历史性能诊断报告...</div></div>
             </div>
 
             <div class="card mt-12">
@@ -901,11 +901,11 @@
           </div>
         </section>
 
-        <!-- 视图 10: Phase 87 活跃会话实时视图 (pg_stat_activity) -->
+        <!-- 视图 10: Phase 87 实时会话活动视图 -->
         <section id="view-sessions" class="view">
           <div class="view-toolbar">
             <div class="toolbar-left">
-              <strong style="font-size:14px;">⚡ 活跃会话实时视图 (pg_stat_activity)</strong>
+              <strong style="font-size:14px;">⚡ 实时会话活动</strong>
               <span id="sessions-count-badge" class="badge">0 活跃会话</span>
               <span id="sessions-sse-status" class="sse-pill connecting">未连接</span>
             </div>
@@ -976,11 +976,11 @@
               <div class="card empty">切换到此视图后自动建立 SSE 实时连接...</div>
             </div>
 
-            <!-- Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 -->
+            <!-- Phase 88: 工具耗时画像 Top-N & 跨 Agent P95 趋势 -->
             <div class="card statements-section mt-12">
               <div class="statements-head">
                 <div>
-                  <strong style="font-size:13px;">📊 慢工具 Top-N (pg_stat_statements) &amp; 跨 Agent P95 趋势</strong>
+                  <strong style="font-size:13px;">📊 工具耗时画像 Top-N &amp; 跨 Agent P95 趋势</strong>
                   <span id="statements-summary-badge" class="badge mono ml-6">0 事件</span>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">

@@ -34,7 +34,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 ![Agent Body 分层架构与微内核全景图](svg/architecture.svg)
 
 1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `dev` 18 工具减税 `-51.6%` Schema 字节与 `core` 10 工具）、**30 组顶层 CLI 命令**（含 `body metrics`）、自动化 Hook 引擎（Antigravity / Claude / Cursor / Codex / Hermes + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` 噪音目录/压缩文件拦截与大文件首屏切片）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
-2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、AWR 黄金基线差分、ADDM 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
+2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
 3. **三后端存储 SPI（82 核心方法 + 3 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 29 表 WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
 ---
@@ -105,10 +105,10 @@ agent-body preflight && agent-body body manifest && agent-body body vitals
 # 2. 分级扫描核心工作区（黑名单毫秒级 Depth=0 跳过）
 agent-body asset scan ./your-workspace
 
-# 3. 端口防撞、AWR 性能诊断与 OpenMetrics 导出
+# 3. 端口防撞、性能体检诊断与 OpenMetrics 导出
 agent-body env port 8080
 agent-body body perf-snapshot --label baseline --set-baseline
-agent-body body perf-awr --vs-baseline true
+agent-body body perf-report --vs-baseline true
 agent-body body metrics --format prometheus | head -n 25
 
 # 4. 打开单二进制内嵌 Web 指挥舱（9 大工作台 · 昼夜双主题 · 7 幕沙盒路演）

@@ -346,7 +346,7 @@ def build_talk_01() -> None:
         },
         {
             "eyebrow": "05 · 实证成绩单",
-            "title": f"Benchmark v{BENCH_VER} 全绿基线：W18 AWR · W21 睡眠整理 · W22 快权重门禁",
+            "title": f"Benchmark v{BENCH_VER} 全绿基线：W18 性能自诊 · W21 睡眠整理 · W22 快权重门禁",
             "lead": "所有数据均来自本机实跑持久化存证，M3 在 PostgreSQL 18.6 百万事件流实测 P99 仅 <b>4.42 ms</b>。",
             "svg": svg_metrics_table(
                 [

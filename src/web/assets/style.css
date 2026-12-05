@@ -1438,7 +1438,7 @@ body.presenter-mode .demo-origin-banner { display: none !important; }
 .session-log-line .ev-dur { color: var(--muted); margin-left: auto; flex-shrink: 0; }
 .session-log-empty { font-size: 11px; color: var(--muted); }
 
-/* ─── Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 ──────── */
+/* ─── Phase 88: 工具耗时画像 Top-N & 跨 Agent P95 趋势 ──────── */
 .statements-section {
   display: flex;
   flex-direction: column;

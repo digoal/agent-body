@@ -331,10 +331,12 @@ impl EffectivenessLedger {
                 elapsed_us,
                 evidence_summary: format!("PR-12: 双域行为审计溯源与自进化闭环 ({} tok)", body_tokens),
             },
-            "body_state" | "body_perf_awr" => {
-                let is_perf_action = tool_or_action == "body_perf_awr"
+            "body_state" | "body_perf_report" | "body_perf_awr" => {
+                let is_perf_action = tool_or_action == "body_perf_report"
+                    || tool_or_action == "body_perf_awr"
                     || output_text.contains("snapshot_id")
                     || output_text.contains("report_id")
+                    || output_text.contains("\"findings\"")
                     || output_text.contains("addm_findings")
                     || output_text.contains("before_rss_kb")
                     || output_text.contains("perf_deleted")
@@ -346,7 +348,7 @@ impl EffectivenessLedger {
                         session_id,
                         source_channel: channel.into(),
                         tool_or_action: tool_or_action.into(),
-                        rule: ProvenanceRule::Pr14PerfAwrDiagnosticsSaved,
+                        rule: ProvenanceRule::Pr14PerfDiagnosticsSaved,
                         baseline_tokens: body_tokens.saturating_mul(4).max(1200),
                         body_tokens,
                         baseline_rounds: 5,
@@ -354,7 +356,7 @@ impl EffectivenessLedger {
                         hazard_intercepted: 0,
                         noise_blocked: 0,
                         elapsed_us,
-                        evidence_summary: format!("PR-14: 内生等待事件与 AWR/ADDM 自诊断 ({} tok)", body_tokens),
+                        evidence_summary: format!("PR-14: 内生等待事件与性能体检自诊 ({} tok)", body_tokens),
                     }
                 } else {
                     LedgerEventInput {
@@ -531,7 +533,7 @@ mod tests {
             &provider,
             "mcp",
             "body_state",
-            r#"{"report_id":"awr-20261122","addm_findings":[]}"#,
+            r#"{"report_id":"perf-20261122","findings":[]}"#,
             45,
         );
         let s = provider

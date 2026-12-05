@@ -315,34 +315,34 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "生成本体 AWR 快照/黄金基线差分性能报告与 ADDM 瓶颈诊断处方")]
-    PerfAwr {
+    #[command(name = "perf-report", alias = "perf-awr", about = "生成本体性能快照/黄金基线差分体检报告与瓶颈自诊处方")]
+    PerfReport {
         #[arg(long)]
         snap_a: Option<String>,
         #[arg(long)]
         snap_b: Option<String>,
-        #[arg(long, help = "查看已保存的历史 AWR 报告 ID (如 awr-...)")]
+        #[arg(long, help = "查看已保存的历史体检报告 ID (如 perf-... / awr-...)")]
         report_id: Option<String>,
         #[arg(long, default_value_t = true, num_args = 0..=1, default_missing_value = "true", action = clap::ArgAction::Set)]
         vs_baseline: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "列出已保存的 AWR 性能快照库元数据与黄金基线标识")]
+    #[command(about = "列出已保存的性能快照库元数据与黄金基线标识")]
     PerfSnapshots {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "列出已保存的历史 AWR 差分诊断报告清单")]
+    #[command(about = "列出已保存的历史性能体检差分报告清单")]
     PerfReports {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "删除指定 AWR 性能快照或历史诊断报告（同步清理索引）")]
+    #[command(about = "删除指定性能快照或历史体检报告（同步清理索引）")]
     PerfDelete {
         #[arg(long, default_value = "auto", help = "删除目标类型: auto | snapshot | report")]
         kind: String,
-        #[arg(long, help = "快照 ID (snap-...) 或 AWR 报告 ID (awr-...)")]
+        #[arg(long, help = "快照 ID (snap-...) 或体检报告 ID (perf-... / awr-...)")]
         id: String,
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -398,7 +398,7 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    /// Phase 87: 活跃会话实时视图（灵感来自 pg_stat_activity）
+    /// Phase 87: 活跃会话实时视图
     #[command(about = "活跃会话实时视图：列出当前 TTL 窗口内的 Agent 会话 (Phase 87, ISSUE #61)")]
     Sessions {
         #[arg(long, default_value_t = 60, help = "活跃时间窗口（秒，默认 60）")]
@@ -408,9 +408,9 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
         json: bool,
     },
-    /// Phase 88: 慢工具 Top-N 与跨 Agent P95 趋势统计（灵感来自 pg_stat_statements）
-    #[command(about = "慢工具 Top-N 与跨 Agent P95 趋势统计 (pg_stat_statements 风格, Phase 88)")]
-    Statements {
+    /// Phase 88: 工具耗时画像 Top-N 与跨 Agent P95 趋势统计
+    #[command(name = "tool-stats", alias = "statements", about = "工具耗时画像 Top-N 与跨 Agent P95 趋势统计 (Phase 88)")]
+    ToolStats {
         #[arg(long, default_value_t = 3600, help = "统计时间窗口（秒，默认 3600）")]
         window_secs: u64,
         #[arg(long, default_value_t = 10, help = "慢工具返回 Top-N 条数")]
@@ -422,8 +422,8 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
         json: bool,
     },
-    /// Phase 89: 会话维度 Top-N 排行 + 实时洞察诊断（perfinsight 风格）
-    #[command(about = "会话维度 Top-N 排行 + 实时洞察 + 健康分 (perfinsight 风格, Phase 89)")]
+    /// Phase 89: 会话维度 Top-N 排行 + 实时洞察诊断
+    #[command(about = "会话维度 Top-N 排行 + 实时洞察 + 健康分 (Phase 89)")]
     Dashboard {
         #[arg(long, default_value_t = 60, help = "统计时间窗口（秒，默认 60）")]
         ttl_secs: u64,

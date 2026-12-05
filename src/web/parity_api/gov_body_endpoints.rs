@@ -416,15 +416,15 @@ pub fn handle_body_perf_snapshot(req: &HttpRequest, storage: Arc<dyn StorageProv
 }
 
 #[derive(Debug, Deserialize, Default)]
-pub struct BodyPerfAwrBody {
+pub struct BodyPerfReportBody {
     pub snap_a: Option<String>,
     pub snap_b: Option<String>,
     pub vs_baseline: Option<bool>,
 }
 
-fn render_body_perf_awr_response(
+fn render_body_perf_report_response(
     storage_ref: Arc<dyn StorageProvider>,
-    rep_res: anyhow::Result<crate::body::AwrDiffReport>,
+    rep_res: anyhow::Result<crate::body::PerfDiffReport>,
     t0: std::time::Instant,
 ) -> HttpResponse {
     match rep_res {
@@ -432,7 +432,7 @@ fn render_body_perf_awr_response(
             let (snapshots_meta, baseline_meta) =
                 crate::body::BodyPerfEngine::list_snapshots_meta(storage_ref.as_ref());
             let reports_meta =
-                crate::body::BodyPerfEngine::list_awr_reports_meta(storage_ref.as_ref());
+                crate::body::BodyPerfEngine::list_perf_reports_meta(storage_ref.as_ref());
             let snapshot_ids: Vec<String> =
                 snapshots_meta.iter().map(|m| m.snapshot_id.clone()).collect();
             let baseline_id = baseline_meta.as_ref().map(|m| m.snapshot_id.clone());
@@ -456,8 +456,8 @@ fn render_body_perf_awr_response(
     }
 }
 
-/// GET /api/v1/body/perf/awr —— 严格只读（查询已保存历史报告或实时内存预览差分，零写库）
-pub fn handle_body_perf_awr(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+/// GET /api/v1/body/perf/report (兼容 /api/v1/body/perf/awr) —— 严格只读（查询已保存历史报告或实时内存预览差分，零写库）
+pub fn handle_body_perf_report(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
     let report_id = req
         .query_params
@@ -489,15 +489,15 @@ pub fn handle_body_perf_awr(req: &HttpRequest, storage: Arc<dyn StorageProvider>
     let st = Storage::new(storage);
 
     let rep_res = if let Some(rid) = report_id {
-        crate::body::BodyPerfEngine::load_awr_report(storage_ref.as_ref(), rid)
-            .ok_or_else(|| anyhow::anyhow!("未找到历史 AWR 报告: {}", rid))
+        crate::body::BodyPerfEngine::load_perf_report(storage_ref.as_ref(), rid)
+            .ok_or_else(|| anyhow::anyhow!("未找到历史性能体检报告: {}", rid))
     } else if view_only {
-        let existing_reports = crate::body::BodyPerfEngine::list_awr_reports_meta(storage_ref.as_ref());
+        let existing_reports = crate::body::BodyPerfEngine::list_perf_reports_meta(storage_ref.as_ref());
         if let Some(first) = existing_reports.first() {
-            crate::body::BodyPerfEngine::load_awr_report(storage_ref.as_ref(), &first.report_id)
-                .ok_or_else(|| anyhow::anyhow!("加载最新历史 AWR 报告失败"))
+            crate::body::BodyPerfEngine::load_perf_report(storage_ref.as_ref(), &first.report_id)
+                .ok_or_else(|| anyhow::anyhow!("加载最新历史性能体检报告失败"))
         } else {
-            crate::body::BodyPerfEngine::generate_awr_report_with_options(
+            crate::body::BodyPerfEngine::generate_perf_report_with_options(
                 &st,
                 snap_a,
                 snap_b,
@@ -506,7 +506,7 @@ pub fn handle_body_perf_awr(req: &HttpRequest, storage: Arc<dyn StorageProvider>
             )
         }
     } else {
-        crate::body::BodyPerfEngine::generate_awr_report_with_options(
+        crate::body::BodyPerfEngine::generate_perf_report_with_options(
             &st,
             snap_a,
             snap_b,
@@ -515,13 +515,13 @@ pub fn handle_body_perf_awr(req: &HttpRequest, storage: Arc<dyn StorageProvider>
         )
     };
 
-    render_body_perf_awr_response(storage_ref, rep_res, t0)
+    render_body_perf_report_response(storage_ref, rep_res, t0)
 }
 
-/// POST /api/v1/body/perf/awr —— 生成并持久化保存 AWR 差分报告（受 write auth 保护）
-pub fn handle_body_perf_awr_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+/// POST /api/v1/body/perf/report (兼容 /api/v1/body/perf/awr) —— 生成并持久化保存性能体检差分报告（受 write auth 保护）
+pub fn handle_body_perf_report_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyPerfAwrBody = req.json().unwrap_or_default();
+    let body: BodyPerfReportBody = req.json().unwrap_or_default();
     let snap_a_q = req
         .query_params
         .get("snap_a")
@@ -553,8 +553,8 @@ pub fn handle_body_perf_awr_post(req: &HttpRequest, storage: Arc<dyn StorageProv
 
     let storage_ref = storage.clone();
     let st = Storage::new(storage);
-    let rep_res = crate::body::BodyPerfEngine::generate_awr_report(&st, snap_a, snap_b, vs_baseline);
-    render_body_perf_awr_response(storage_ref, rep_res, t0)
+    let rep_res = crate::body::BodyPerfEngine::generate_perf_report(&st, snap_a, snap_b, vs_baseline);
+    render_body_perf_report_response(storage_ref, rep_res, t0)
 }
 
 pub fn handle_body_perf_tune(storage: Arc<dyn StorageProvider>) -> HttpResponse {
@@ -586,7 +586,7 @@ pub struct BodyPerfDeleteBody {
     pub snapshot_id: Option<String>,
 }
 
-/// POST/DELETE /api/v1/body/perf/delete —— 删除指定 AWR 快照或历史诊断报告（受 write auth 保护）
+/// POST/DELETE /api/v1/body/perf/delete —— 删除指定性能快照或历史诊断报告（受 write auth 保护）
 pub fn handle_body_perf_delete(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
     let body: BodyPerfDeleteBody = req.json().unwrap_or_default();
@@ -622,7 +622,7 @@ pub fn handle_body_perf_delete(req: &HttpRequest, storage: Arc<dyn StorageProvid
             let (snapshots_meta, baseline_meta) =
                 crate::body::BodyPerfEngine::list_snapshots_meta(storage_ref.as_ref());
             let reports_meta =
-                crate::body::BodyPerfEngine::list_awr_reports_meta(storage_ref.as_ref());
+                crate::body::BodyPerfEngine::list_perf_reports_meta(storage_ref.as_ref());
             let out_str = serde_json::to_string(&res).unwrap_or_default();
             crate::benchmark::ledger::EffectivenessLedger::record_channel_call(
                 storage_ref.as_ref(),

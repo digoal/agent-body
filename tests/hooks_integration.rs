@@ -41,7 +41,7 @@ fn test_hook_engine_pre_guard_and_post_auto_sync() {
 
     // Verify AutoSyncEngine directly on Markdown note creates memory
     let md_path = tmp.path().join("architecture_note.md");
-    std::fs::write(&md_path, "# 架构备忘\nAgent Body 双域审计与 AWR 基线闭环完成。\n").expect("write md");
+    std::fs::write(&md_path, "# 架构备忘\nAgent Body 双域审计与性能基线闭环完成。\n").expect("write md");
     let sync_res = AutoSyncEngine::new(storage.clone())
         .sync_file_output(&md_path.to_string_lossy(), "write_file")
         .expect("auto sync");

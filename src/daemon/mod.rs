@@ -282,7 +282,7 @@ impl BodyDaemon {
                                                 "graph_nodes": report.graph_nodes_updated,
                                                 "graph_edges": report.graph_edges_updated,
                                                 "expired_locks_cleaned": report.expired_locks_cleaned,
-                                                "awr_snapshot_captured": report.awr_snapshot_captured,
+                                                "perf_snapshot_captured": report.perf_snapshot_captured,
                                                 "timestamp": chrono::Local::now().to_rfc3339(),
                                             }
                                         });

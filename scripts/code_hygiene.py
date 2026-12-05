@@ -146,13 +146,13 @@ def run_checks() -> tuple[list[str], list[str]]:
         notes.append(f">{MAX_PROD_LOC}L 生产文件: 0 个")
 
     # 5. WaitEventId 全枚举埋点覆盖率检查
-    we_file = ROOT / "src/body/perf_awr/wait_events.rs"
+    we_file = ROOT / "src/body/perf/wait_events.rs"
     if we_file.exists():
         we_src = we_file.read_text(encoding="utf-8")
         enum_m = re.search(r"pub enum WaitEventId\s*\{(.*?)\}", we_src, flags=re.S)
         if enum_m:
             variants = re.findall(r"^\s*([A-Z][A-Za-z0-9]+)\s*(?:=\s*\d+)?,", enum_m.group(1), flags=re.M)
-            non_we_prod = "\n".join(prod for rel, prod in all_prod_texts if rel != "src/body/perf_awr/wait_events.rs")
+            non_we_prod = "\n".join(prod for rel, prod in all_prod_texts if rel != "src/body/perf/wait_events.rs")
             missing_we = [
                 v for v in variants
                 if not re.search(rf"WaitEvent(?:Guard::enter|Registry::record_us)\([^)]*WaitEventId::{v}\b", non_we_prod)
@@ -349,6 +349,43 @@ def run_checks() -> tuple[list[str], list[str]]:
             else:
                 syntax_note = "node --check OK"
         notes.append(f"WebUI JS 契约与语法: {len(js_order)} 文件 ({syntax_note})")
+
+    # 8. 原生命名门禁：禁止在对用户可见的前端 UI / CLI / MCP / 核心源码中直接照搬外部数据库专有名词
+    db_jargon_re = re.compile(r"\b(?:AWR|ADDM)\b|pg_stat_activity|pg_stat_statements|perfinsight")
+    compat_allow_re = re.compile(
+        r"(?:compat|兼容|LEGACY_|\"awr:|\"awr-|awr_internal|addm_findings|ADDM-00"
+        r"|perf-awr|perf_awr|body_perf_awr|/perf/awr|/sessions/statements"
+        r"|awr_snapshot_captured|Pr14PerfAwrDiagnosticsSaved"
+        r"|18-wait-events-and-awr-perf-diagnostics-spec|test_legacy_awr_compat"
+        r"|\"/pg_stat/\"|pg_stat_statements 实战指南)"
+    )
+    jargon_hits: list[str] = []
+    for sub in ("src", "kernel", "contrib", "skills"):
+        base = ROOT / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or any(part in skip_dirs for part in p.parts):
+                continue
+            if p.suffix not in (".rs", ".html", ".js", ".css", ".md", ".toml"):
+                continue
+            rel = p.relative_to(ROOT).as_posix()
+            try:
+                lines = p.read_text(encoding="utf-8").splitlines()
+            except Exception:
+                continue
+            for idx, line in enumerate(lines, start=1):
+                if not db_jargon_re.search(line):
+                    continue
+                if compat_allow_re.search(line):
+                    continue
+                jargon_hits.append(f"{rel}:{idx}")
+    if jargon_hits:
+        sample = ", ".join(jargon_hits[:8])
+        errors.append(
+            f"存在 {len(jargon_hits)} 处直接照搬数据库术语（应改用 Agent Body 原生命名）: {sample}"
+        )
+    notes.append(f"原生命名门禁 (无 AWR/ADDM/pg_stat_*/perfinsight 照搬): {len(jargon_hits)} 处")
 
     return errors, notes
 

@@ -33,7 +33,7 @@ graph TD
             ENV["src/env/ (内核proc采集/端口防撞/安全GC)"]
             BENCH["src/benchmark/ (三轨 Benchmark v4.1 / PR-01~16 账本)"]
             FB["src/feedback/ (使用反馈总账 / 新鲜度对账 / P1~P5 探针)"]
-            BODY["src/body/ (Agent 本体中枢: 身份证/接力胶囊/五维稳态/L0~L3/18 AWR)"]
+            BODY["src/body/ (Agent 本体中枢: 身份证/接力胶囊/五维稳态/L0~L3/18 等待事件性能体检)"]
         end
 
     subgraph Infrastructure["系统基础设施"]
@@ -55,7 +55,7 @@ graph TD
 | 目录/模块 | 核心职责 | 关键数据类型 / 入口结构 |
 |:---|:---|:---|
 | `src/storage/` | 存储中枢、多后端分域 SPI (82 核心方法 + 3 窄能力 SPI，29 表)、三端规范事件日志与事务式老库无损自愈 (`schema_reconcile.rs`) | `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `SqliteStorageProvider`, `PgStorageProvider`, `DuckDbStorageProvider` |
-| `src/body/` | Agent 本体中枢（身份证、跨大脑接力胶囊、五维稳态、`L0~L3` 包络、三态运行模式与 Shadow A/B 证伪、`18/18` Wait Events AWR/ADDM） | `BodyManifestEngine`, `ContinuityManager`, `HomeostasisVitalsEngine`, `AutonomyEnvelope`, `BodyPerfEngine`, `ShadowAbEngine` |
+| `src/body/` | Agent 本体中枢（身份证、跨大脑接力胶囊、五维稳态、`L0~L3` 包络、三态运行模式与 Shadow A/B 证伪、`18/18` Wait Events 性能体检与瓶颈自诊） | `BodyManifestEngine`, `ContinuityManager`, `HomeostasisVitalsEngine`, `AutonomyEnvelope`, `BodyPerfEngine`, `ShadowAbEngine` |
 | `src/audit/` | 双域全链路行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、60s 折叠与自进化 | `AuditLogger`, `AuditEvolutionAnalyzer` |
 | `src/fact/` | 宿主机只读物理事实采集、L1~L3 属性图与行业 Know-How/Hierarchy 知识网络 | `FactFacade`, `CapabilityAnnotation`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeNetworkEngine` |
 | `src/coordination/`| 多 Agent 协作锁、排队唤醒与 WFG 死锁检测 | `CoordinationEngine`, `CoordinationLock`, `DeadlockDetector` |

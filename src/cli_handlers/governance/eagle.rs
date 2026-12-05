@@ -185,7 +185,7 @@ pub(super) fn handle_eagle(subcommand: EagleCommands, storage: &Storage) -> Resu
                     if rep.active_sessions.is_empty() {
                         println!("  (当前无活跃会话)");
                     }
-                    println!("-- 动作指纹 Top-{} (pg_stat_statements 风格) --", rep.fingerprints.len());
+                    println!("-- 动作指纹 Top-{} (耗时画像) --", rep.fingerprints.len());
                     for (i, f) in rep.fingerprints.iter().enumerate() {
                         println!(
                             "  #{:<2} {:<32} [{}] calls={:<5} err={:<3} p95={:.1}ms tok={} 重复={} 浪费≈{}",

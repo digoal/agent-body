@@ -28,7 +28,7 @@ struct OpStatAccum {
     max_us: u64,
 }
 
-/// 按 `(kind, target)` 分组的操作计数与延迟统计注册表（对标 `pg_stat_statements`）
+/// 按 `(kind, target)` 分组的操作计数与延迟统计注册表
 #[derive(Default)]
 pub struct KernelStatsRegistry {
     rows: Mutex<BTreeMap<(String, String), OpStatAccum>>,
@@ -108,7 +108,7 @@ struct InFlightEntry {
     started_instant: Instant,
 }
 
-/// 活跃执行中请求注册表（对标 `pg_stat_activity`）
+/// 活跃执行中请求注册表
 #[derive(Default)]
 pub struct InFlightRegistry {
     next_id: AtomicU64,

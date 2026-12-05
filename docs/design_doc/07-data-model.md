@@ -16,7 +16,7 @@
 Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-body/body.db`），同时通过 81 个核心方法 + `EventLogStore` / `AuditStore` / `CoordinationStore` 三个窄能力 SPI 支持热迁移与同步至 PostgreSQL 和 DuckDB；`kernel_event_log` 是审计、会话、协作与 SIEM 投影的规范事实源：
 
 - **SQLite (`schema.sql`, 29 张表/虚表)**：
-  - 系统配置与状态：`config`, `migrations`, `kernel_event_log`（规范审计/会话/协作事件事实源，外层 `schema_version=1`，老行启动时补为 v1；注：AWR 快照/报告与优化状态以 `awr:*` 键存入 `system_meta`/KV 迁移表，与用户记忆严格隔离）
+  - 系统配置与状态：`config`, `migrations`, `kernel_event_log`（规范审计/会话/协作事件事实源，外层 `schema_version=1`，老行启动时补为 v1；注：性能快照/体检报告与优化状态以 `perf:*`（兼容历史 `awr:*`）键存入 `system_meta`/KV 迁移表，与用户记忆严格隔离）
   - 资产与扫描：`assets`, `assets_fts` (FTS5), `placement_rules`, `scan_policies`, `scan_jobs`, `links`, `changes`
   - 记忆与检索：`memories`, `memories_fts` (FTS5)；当前 `MemoryRecord v2` 附加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`，老行默认 `unknown/low`。召回仅允许 `active` 且信任为 `medium/high`、无矛盾引用的记录；过期记录同样不召回。`body_memory_add(expires_at)` 可写入 RFC3339 硬过期时间，三端存储写入时规范化时间戳（含小写 `t/z`），并通过 `archive_expired_memories` 原子归档到期记录，后台巡检记录数量并写入审计。低信任与矛盾记录保留在维护/迁移读取路径，并可通过 `body_state(action="memory_quarantine")` 列表与关键词复核；经 `[policy]` 授权且 `confirm=true` 的 `memory_trust_update` 可提升信任或解除矛盾，并写入审计。
   - 宿主环境与事实图谱：`active_processes`, `fact_nodes`, `fact_edges`

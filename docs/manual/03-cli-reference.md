@@ -41,7 +41,7 @@ agent-body [OPTIONS] <COMMAND>
 | `bench` | 运行 `v4.1` 实证 Benchmark（`W1~W22` / `M1~M6` / `DQ1~DQ12` / `COMP-C1~C4`）与 `PR-01~16` 账本 | 实证效能评测与回归对比 |
 | `feedback` | `user_feedback.md` 双向管理、`reconcile` 新鲜度对账与 `P1~P5` 五点自进化探针 | 反馈闭环与自进化体检 |
 | `audit` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、DuckDB OLAP 与自进化 | 行为溯源与数据驱动进化 |
-| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` | 跨大脑连续性、稳态治理与 AWR 诊断 |
+| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` | 跨大脑连续性、稳态治理与性能体检诊断 |
 
 ---
 
@@ -575,7 +575,7 @@ agent-body [OPTIONS] <COMMAND>
   | **事前拦截风险数** | - | - | **16 次** |
   | **阻断垃圾噪音文件** | - | - | **379 个** |
   ```
-  > 💡 **指标解读**: 当前 Benchmark 已演进至 **`v4.1`**，覆盖 `W1~W22`（含分层图谱 `W13`、Mesh 防重放 `W14`、AOPCC 自适应并发 `W15`、双域审计 `W16`、跨大脑连续性 `W17`、AWR/ADDM 诊断 `W18`、多模态/Know-How 回填 `W19`、PG 事务记忆 MVCC 写穿与透明降级 `W20`、`L1_AUTONOMIC` 空闲期睡眠整理与不可预测查询自动旁路 `W21`、方案 B 快权重血缘门禁/定向遗忘/epoch 回滚与 `Continuity v2` 热挂 `W22`）、6 项微基准（`M1~M6`）、12 项质量/AWR/Shadow A/B/睡眠整理纯净度/快权重血缘门禁（`DQ1~DQ12`）及 `COMP-C1~C4` 竞品同机对标，全量满足「既省 Token × 上下文质量不降反升」帕累托双门禁。
+  > 💡 **指标解读**: 当前 Benchmark 已演进至 **`v4.1`**，覆盖 `W1~W22`（含分层图谱 `W13`、Mesh 防重放 `W14`、AOPCC 自适应并发 `W15`、双域审计 `W16`、跨大脑连续性 `W17`、性能体检快照差分与 `DIAG` 瓶颈自诊 `W18`、多模态/Know-How 回填 `W19`、PG 事务记忆 MVCC 写穿与透明降级 `W20`、`L1_AUTONOMIC` 空闲期睡眠整理与不可预测查询自动旁路 `W21`、方案 B 快权重血缘门禁/定向遗忘/epoch 回滚与 `Continuity v2` 热挂 `W22`）、6 项微基准（`M1~M6`）、12 项质量/性能体检/Shadow A/B/睡眠整理纯净度/快权重血缘门禁（`DQ1~DQ12`）及 `COMP-C1~C4` 竞品同机对标，全量满足「既省 Token × 上下文质量不降反升」帕累托双门禁。
 
 ---
 
@@ -623,7 +623,7 @@ agent-body [OPTIONS] <COMMAND>
   - `audit eagle trend [--agent-id <ID>] [--latest 10] [--window 30d] [--json]`: 按日趋势（calls / failures / out_bytes / est_tokens）。
   - `audit eagle diagnose [--path <FILE>] [--client ...] [--agent-id <ID>] [--latest 5] [--json]`: 运行 R1~R7 确定性规则并输出 `efficiency` / `stability` / `context_quality` 三项透明评分（公式与扣分项公开）。
   - `audit eagle export --output <FILE> [...]`: 导出标准化 `EagleEvent` JSON（只含元数据与 `ref_hash`，不含会话正文）。
-  - `audit eagle efficiency [--agent-id <ID>] [--window 7d] [--top-n 10] [--json]`: **Agent 效能画像与浪费点归因**（Phase 90）：Token 账（审计事件口径与有效性账本口径分列，禁止相加）+ 任务 Loop 画像（动作重复率 / 失败重试 / 本体依赖度）+ Context 质量（召回零命中 / 大输出 / 蒸馏率）+ `pg_stat_statements` 风格动作指纹 Top-N + 浪费点 Top-N（每条含证据与处置处方）。
+  - `audit eagle efficiency [--agent-id <ID>] [--window 7d] [--top-n 10] [--json]`: **Agent 效能画像与浪费点归因**（Phase 90）：Token 账（审计事件口径与有效性账本口径分列，禁止相加）+ 任务 Loop 画像（动作重复率 / 失败重试 / 本体依赖度）+ Context 质量（召回零命中 / 大输出 / 蒸馏率）+ 工具级耗时归因的动作指纹 Top-N + 浪费点 Top-N（每条含证据与处置处方）。
   - `audit eagle remedy --conv-id <ID> [--apply] [--json]`: **会话级效能处方**（Phase 91）：对指定会话（`conversationId`）做浪费归因，输出带数字证据与面向动作性质的处置处方；`--apply` 会把处方写入既有 `rx_cache` 通道（下一轮 `PreInvocation` 注入 Agent 上下文）并沉淀为 `memories(type=experience)`。本体占位会话（`mcp-live` / `hook-live` / `default`）无回灌通道，不开处方。
   - `audit eagle effect [--conv-id <ID>] [--json]`: **处方疗效度量**（Phase 92）：回答「处方回灌后浪费形态是否真的下降」。按对齐观测窗（before `[T-300s,T]` / after `[T+1s,T+301s]`）比较同一浪费形态的命中率，输出六类判定（有效 / 改善 / 无效 / 恶化 / 数据不足 / 待观测）与**可判定有效率**。口径：前后对比、非严格 A/B（无对照组、无随机化）；after 窗未走满或样本不足一律判「数据不足」，绝不把「没数据」当成「有效」。疗效账本落 `~/.agent-body/eagle_effects.jsonl`。
   - `audit eagle baseline [--agent-id <ID>] [--capture] [--json]`: **Agent 级画像基线与劣化告警**（Phase 93）：把「此刻的画像」与「历史基线」对比，回答「这个 Agent 是变好了还是变差了」。当前画像（固定 `24h` 滚动窗口）与历史快照**各指标中位数**基线逐项比较，输出总判定（劣化 / 改善 / 稳定 / 基线不足 / 数据不足）+ 判定理由 + 逐指标偏差表 + 劣化告警清单（每条带证据与处置处方）。口径纪律：**双闸门**判定（相对变化率 ≥1.3x 且绝对变化量达标才算劣化）、基线快照 <3 份或当前事件 <20 条一律不下结论、滚动窗口相互重叠故偏差偏保守。`--capture` 先采集一条快照再出报告（默认只读）；快照账本落 `~/.agent-body/eagle_snapshots.jsonl`。
@@ -650,17 +650,17 @@ agent-body [OPTIONS] <COMMAND>
   - `heal [--json]`: 严格在 `L1_AUTONOMIC` 包络内执行过期锁清理、租约校准与新鲜度对账。
   - `peers [--json]`: 拉取多机 Mesh 节点 `/api/v1/mesh/body_manifest` 本体名片。
   - `perf-snapshot [--label <NAME>] [--set-baseline] [--json]`: 抓取本体内生 6 类 18 种等待事件与 `/proc/self` 内核性能快照（可选设为 `Golden Baseline` 黄金性能基准）。
-  - `perf-awr [--snap-a <ID>] [--snap-b <ID>] [--vs-baseline true|false] [--json]`: 生成 AWR 快照/黄金基线差分性能报告与 ADDM 瓶颈诊断处方。
+  - `perf-report [--snap-a <ID>] [--snap-b <ID>] [--vs-baseline true|false] [--json]`（兼容别名 `perf-awr`）: 生成性能体检快照/黄金基线差分报告与 `DIAG-00~05` 瓶颈自诊调优处方。
   - `perf-tune [--json]`: 在 `L1_AUTONOMIC` 包络内执行一键性能与内存自优化（`PRAGMA optimize` + `wal_checkpoint` + `shrink_memory` + `malloc_trim(0)`）。
   - `metrics [--format prometheus|json] [--json]`: 导出与 Web `GET /metrics` 同源的 OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件、RSS/FD/WAL 与 24h 审计汇总）。
-  - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定 AWR 快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_awr_report`）。
+  - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
   - `runtime-status [--json]`: 查看当前生效的三态运行模式（`bypass`/`shadow_ab`/`body_only`）、`AGENT_BODY_MODE` 热覆盖状态、`mcp_profile` 减税档位与 `shadow_primary` 配置。
   - `runtime-mode --mode <bypass|shadow_ab|body_only> [--mcp-profile <core|dev|ops|full>] [--shadow-primary <body|live>] [--persist]`: 切换三态运行模式与 MCP 减税档位（`--persist` 写回 `config.toml`）。
   - `ab-compare <QUERY> [--limit 10] [--window 7d]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
   - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率与自愈统计。
-  - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 活跃会话实时视图（`pg_stat_activity` 风格），逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
-  - `statements [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`: `pg_stat_statements` 风格的慢工具 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
-  - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（perfinsight 风格，Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
+  - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
+  - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
+  - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
 - **调用示例**:
   ```bash
   agent-body body manifest
@@ -673,11 +673,11 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body ab-compare "MultimodalExtractor" --limit 10
   agent-body body ab-report --window 7d
   agent-body body perf-snapshot --label golden-v1 --set-baseline
-  agent-body body perf-awr --vs-baseline true
+  agent-body body perf-report --vs-baseline true
   agent-body body perf-tune
   agent-body body metrics --format prometheus
   agent-body body sessions --ttl-secs 60
-  agent-body body statements --window-secs 3600 --sort-by p95
+  agent-body body tool-stats --window-secs 3600 --sort-by p95
   agent-body body dashboard --ttl-secs 60 --top-n 5
   ```
 

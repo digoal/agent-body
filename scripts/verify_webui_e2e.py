@@ -6,7 +6,7 @@
      effectiveness_ledger 历史漂移场景）；
   2. 启动真实编译产物 `agent-body --config <tmp> web`，验证老库自动无损迁移；
   3. 驱动 Chromium 逐一点击 14 大工作台、测试主题切换、协作锁申请与释放、记忆写入、
-     AWR 快照与报告、路演剧场、双域审计，并在实证 Benchmark 工作台点击真实运行按钮；
+     性能快照与诊断报告、路演剧场、双域审计，并在实证 Benchmark 工作台点击真实运行按钮；
   4. 严格断言: 0 浏览器 Console Error、0 未捕获 JS 异常、0 HTTP 4xx/5xx API 报错。
 """
 
@@ -767,7 +767,12 @@ def run_browser_checks(
             for k, v in os.environ.items()
             if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")
         }
-        browser = p.chromium.launch(headless=True, args=browser_args or [], env=browser_env)
+        try:
+            browser = p.chromium.launch(headless=True, args=browser_args or [], env=browser_env)
+        except Exception:
+            browser = p.chromium.launch(
+                channel="chrome", headless=True, args=browser_args or [], env=browser_env
+            )
 
         # Stage 0: 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线
         if verify_unauth_flow:
@@ -905,7 +910,7 @@ def run_browser_checks(
         )
         print("  ✅ [5/15] 规约推导、记忆写入与 43/43 对齐矩阵正常")
 
-        # 6. 本体中枢、五维稳态与 AWR 性能快照/差分报告（验证老库迁移后 benchmark_runs AWR 正常）
+        # 6. 本体中枢、五维稳态与性能体检快照/差分报告（验证老库迁移后 benchmark_runs 性能快照正常）
         page.click("button.nav-btn[data-view='body']")
         page.wait_for_selector("#view-body.active")
         page.wait_for_function(
@@ -917,9 +922,9 @@ def run_browser_checks(
             "() => (document.getElementById('body-perf-action-banner')?.innerText || '').includes('黄金基准')",
             timeout=15000,
         )
-        page.click("#btn-body-perf-awr")
+        page.click("#btn-body-perf-report")
         page.wait_for_function(
-            "() => (document.getElementById('body-perf-awr-box')?.innerText || '').includes('AWR 诊断报告')",
+            "() => (document.getElementById('body-perf-report-box')?.innerText || '').includes('性能体检报告')",
             timeout=15000,
         )
         page.click("#btn-body-perf-metrics")
@@ -927,7 +932,7 @@ def run_browser_checks(
             "() => (document.getElementById('body-perf-metrics-box')?.innerText || '').includes('agent_body_homeostasis_score')",
             timeout=15000,
         )
-        print("  ✅ [6/15] 本体中枢体征、黄金基准快照、AWR 差分报告与 /metrics 实时拉取正常")
+        print("  ✅ [6/15] 本体中枢体征、黄金基准快照、性能体检报告与 /metrics 实时拉取正常")
 
         # 7. 双域行为审计
         page.click("button.nav-btn[data-view='audit']")

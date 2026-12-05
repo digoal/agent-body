@@ -9,14 +9,17 @@ use crate::body::manifest::compute_body_id;
 use crate::body::vitals::HomeostasisVitalsEngine;
 use crate::storage::{Storage, StorageProvider};
 
+pub use super::diag_tuner::*;
 
-pub use super::addm_tuner::*;
-
-const META_SNAP_INDEX: &str = "awr:index";
-const META_REPORT_INDEX: &str = "awr:report_index";
-const META_BASELINE_KEY: &str = "awr:baseline";
-const META_LATEST_SNAP_KEY: &str = "awr:latest";
-pub(super) const META_PRAGMA_OPTIMIZE: &str = "awr:pragma_optimize";
+const META_SNAP_INDEX: &str = "perf:index";
+const LEGACY_SNAP_INDEX: &str = "awr:index";
+const META_REPORT_INDEX: &str = "perf:report_index";
+const LEGACY_REPORT_INDEX: &str = "awr:report_index";
+const META_BASELINE_KEY: &str = "perf:baseline";
+const LEGACY_BASELINE_KEY: &str = "awr:baseline";
+const META_LATEST_SNAP_KEY: &str = "perf:latest";
+const LEGACY_LATEST_SNAP_KEY: &str = "awr:latest";
+pub(super) const META_PRAGMA_OPTIMIZE: &str = "perf:pragma_optimize";
 pub(super) const MAX_RETAINED_SNAPSHOTS: usize = 32;
 pub(super) const MAX_RETAINED_REPORTS: usize = 32;
 
@@ -27,7 +30,7 @@ impl BodyPerfEngine {
         let now = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
         let rec = crate::storage::models::BenchmarkRunRecord {
             run_id: key.to_string(),
-            suite_name: "awr_internal".to_string(),
+            suite_name: "perf_internal".to_string(),
             git_commit: crate::BUILD_GIT_HASH.to_string(),
             app_version: crate::VERSION.to_string(),
             host_fingerprint: serde_json::json!({}),
@@ -40,7 +43,7 @@ impl BodyPerfEngine {
             total_noise_blocked: 0,
             sla_passed: true,
             results_json: val,
-            report_sha256: "awr".to_string(),
+            report_sha256: "perf".to_string(),
             duration_ms: 0,
             created_at: now,
         };
@@ -54,7 +57,24 @@ impl BodyPerfEngine {
             .flatten()
             .map(|r| r.results_json)
     }
-    /// 从 `audit_events` 聚合 Top-N 操作级统计（对标 `pg_stat_statements`）
+
+    fn load_meta_json_with_fallback(
+        provider: &dyn StorageProvider,
+        primary_key: &str,
+        legacy_key: &str,
+    ) -> Option<serde_json::Value> {
+        Self::load_meta_json(provider, primary_key)
+            .or_else(|| Self::load_meta_json(provider, legacy_key))
+    }
+
+    fn load_snapshot_by_id(storage: &dyn StorageProvider, id: &str) -> Option<PerfSnapshot> {
+        let primary_key = format!("perf:snap:{}", id);
+        let legacy_key = format!("awr:snap:{}", id);
+        let val = Self::load_meta_json_with_fallback(storage, &primary_key, &legacy_key)?;
+        serde_json::from_value(val).ok()
+    }
+
+    /// 从 `audit_events` 聚合 Top-N 操作级耗时画像（工具与动作指纹统计）
     pub fn collect_operation_stats(storage: &dyn StorageProvider, limit: usize) -> Vec<OperationStatRow> {
         let events = storage
             .query_audit_events(&crate::storage::models::AuditQueryFilter {
@@ -101,12 +121,12 @@ impl BodyPerfEngine {
         rows
     }
 
-    /// 抓取当前本体 AWR 性能快照并持久化至 `system_meta`（可选设为黄金性能基准）
+    /// 抓取当前本体性能快照并持久化至存储元数据表（可选设为黄金性能基准）
     pub fn capture_snapshot(
         storage: &Storage,
         label: Option<&str>,
         set_baseline: bool,
-    ) -> Result<AwrSnapshot> {
+    ) -> Result<PerfSnapshot> {
         let _guard = WaitEventGuard::enter(WaitEventId::IoSqliteRead);
         let provider = storage.provider();
         let snap_id = format!("snap-{}", Local::now().format("%Y%m%d-%H%M%S-%3f"));
@@ -116,7 +136,7 @@ impl BodyPerfEngine {
         let kernel_telemetry = KernelSelfTelemetry::collect(None);
         let vitals = HomeostasisVitalsEngine::assess_provider(provider.as_ref());
 
-        let snap = AwrSnapshot {
+        let snap = PerfSnapshot {
             snapshot_id: snap_id.clone(),
             body_id: compute_body_id(),
             label: label.unwrap_or("manual").to_string(),
@@ -130,7 +150,7 @@ impl BodyPerfEngine {
         };
 
         let snap_val = serde_json::to_value(&snap)?;
-        let snap_key = format!("awr:snap:{}", snap_id);
+        let snap_key = format!("perf:snap:{}", snap_id);
         Self::save_meta_json(provider.as_ref(), &snap_key, snap_val.clone())?;
         Self::save_meta_json(
             provider.as_ref(),
@@ -143,15 +163,18 @@ impl BodyPerfEngine {
 
         // 维护最近 32 份滚动索引，同时物理清理被淘汰的孤儿快照行（黄金基线豁免）
         let baseline_snap_id = Self::load_snapshot(provider.as_ref(), "baseline").map(|s| s.snapshot_id);
-        let mut idx_list: Vec<String> = Self::load_meta_json(provider.as_ref(), META_SNAP_INDEX)
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+        let mut idx_list: Vec<String> =
+            Self::load_meta_json_with_fallback(provider.as_ref(), META_SNAP_INDEX, LEGACY_SNAP_INDEX)
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
         idx_list.push(snap_id.clone());
         while idx_list.len() > MAX_RETAINED_SNAPSHOTS {
             let oldest = idx_list.remove(0);
             if baseline_snap_id.as_deref() != Some(oldest.as_str()) {
-                if let Err(e) = provider.delete_benchmark_run(&format!("awr:snap:{}", oldest)) {
-                    eprintln!("[PerfAWR][WARN] 清理淘汰快照 awr:snap:{} 失败: {}", oldest, e);
+                for key in [format!("perf:snap:{}", oldest), format!("awr:snap:{}", oldest)] {
+                    if let Err(e) = provider.delete_benchmark_run(&key) {
+                        eprintln!("[Perf][WARN] 清理淘汰快照 {} 失败: {}", key, e);
+                    }
                 }
             }
         }
@@ -161,8 +184,8 @@ impl BodyPerfEngine {
 
         AuditLogger::record_best_effort(
             storage,
-            AuditEventInput::in_agent("body", "perf_awr", "perf_snapshot")
-                .with_target("awr_snapshot", &snap_id)
+            AuditEventInput::in_agent("body", "perf", "perf_snapshot")
+                .with_target("perf_snapshot", &snap_id)
                 .with_outcome("success")
                 .with_delta(serde_json::json!({
                     "label": snap.label,
@@ -176,25 +199,34 @@ impl BodyPerfEngine {
         Ok(snap)
     }
 
-    /// 读取指定快照或黄金基线
-    pub fn load_snapshot(storage: &dyn StorageProvider, id_or_tag: &str) -> Option<AwrSnapshot> {
-        let key = if id_or_tag == "baseline" {
-            META_BASELINE_KEY.to_string()
-        } else if id_or_tag == "latest" {
-            let v = Self::load_meta_json(storage, META_LATEST_SNAP_KEY)?;
+    /// 读取指定快照或黄金基线（兼容 `perf:snap:*` 与历史 `awr:snap:*`）
+    pub fn load_snapshot(storage: &dyn StorageProvider, id_or_tag: &str) -> Option<PerfSnapshot> {
+        if id_or_tag == "baseline" {
+            let val = Self::load_meta_json_with_fallback(
+                storage,
+                META_BASELINE_KEY,
+                LEGACY_BASELINE_KEY,
+            )?;
+            return serde_json::from_value(val).ok();
+        }
+        if id_or_tag == "latest" {
+            let v = Self::load_meta_json_with_fallback(
+                storage,
+                META_LATEST_SNAP_KEY,
+                LEGACY_LATEST_SNAP_KEY,
+            )?;
             let latest_id = v.get("latest_id")?.as_str()?;
-            format!("awr:snap:{}", latest_id)
-        } else if id_or_tag.starts_with("awr:snap:") {
-            id_or_tag.to_string()
-        } else {
-            format!("awr:snap:{}", id_or_tag)
-        };
-        let val = Self::load_meta_json(storage, &key)?;
-        serde_json::from_value(val).ok()
+            return Self::load_snapshot_by_id(storage, latest_id);
+        }
+        let clean_id = id_or_tag
+            .strip_prefix("perf:snap:")
+            .or_else(|| id_or_tag.strip_prefix("awr:snap:"))
+            .unwrap_or(id_or_tag);
+        Self::load_snapshot_by_id(storage, clean_id)
     }
 
     /// 构造内存瞬时快照（不写入快照历史列表，避免查看报告时污染用户快照库）
-    pub fn sample_transient_snapshot(storage: &Storage, label: &str) -> AwrSnapshot {
+    pub fn sample_transient_snapshot(storage: &Storage, label: &str) -> PerfSnapshot {
         let provider = storage.provider();
         let snap_id = format!("live-{}", Local::now().format("%H%M%S"));
         let wait_events = WaitEventRegistry::snapshot_all();
@@ -203,7 +235,7 @@ impl BodyPerfEngine {
         let kernel_telemetry = KernelSelfTelemetry::collect(None);
         let vitals = HomeostasisVitalsEngine::assess_provider(provider.as_ref());
 
-        AwrSnapshot {
+        PerfSnapshot {
             snapshot_id: snap_id,
             body_id: compute_body_id(),
             label: label.to_string(),
@@ -219,29 +251,31 @@ impl BodyPerfEngine {
 
     /// 列出已保存的快照 ID 列表与当前是否已设定黄金基线
     pub fn list_snapshot_ids(storage: &dyn StorageProvider) -> (Vec<String>, Option<String>) {
-        let idx_list: Vec<String> = Self::load_meta_json(storage, META_SNAP_INDEX)
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+        let idx_list: Vec<String> =
+            Self::load_meta_json_with_fallback(storage, META_SNAP_INDEX, LEGACY_SNAP_INDEX)
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
         let baseline_id = Self::load_snapshot(storage, "baseline").map(|s| s.snapshot_id);
         (idx_list, baseline_id)
     }
 
-    /// 列出全部已保存快照的详细元数据（按时间倒序，过滤旧版 awr-probe 临时项）及黄金基线元数据
+    /// 列出全部已保存快照的详细元数据（按时间倒序，过滤旧版临时探针项）及黄金基线元数据
     pub fn list_snapshots_meta(
         storage: &dyn StorageProvider,
-    ) -> (Vec<AwrSnapshotMeta>, Option<AwrSnapshotMeta>) {
+    ) -> (Vec<PerfSnapshotMeta>, Option<PerfSnapshotMeta>) {
         let baseline_snap = Self::load_snapshot(storage, "baseline");
         let baseline_id = baseline_snap.as_ref().map(|s| s.snapshot_id.clone());
         let baseline_meta = baseline_snap.map(|s| s.to_meta());
 
-        let idx_list: Vec<String> = Self::load_meta_json(storage, META_SNAP_INDEX)
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+        let idx_list: Vec<String> =
+            Self::load_meta_json_with_fallback(storage, META_SNAP_INDEX, LEGACY_SNAP_INDEX)
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
 
         let mut metas = Vec::new();
         for id in idx_list.iter().rev() {
             if let Some(mut snap) = Self::load_snapshot(storage, id) {
-                if snap.label == "awr-probe" {
+                if snap.label == "perf-probe" || snap.label == "awr-probe" {
                     continue;
                 }
                 if baseline_id.as_deref() == Some(snap.snapshot_id.as_str()) {
@@ -259,26 +293,28 @@ impl BodyPerfEngine {
         (metas, baseline_meta)
     }
 
-    /// 读取已保存的历史 AWR 差分报告
-    pub fn load_awr_report(storage: &dyn StorageProvider, report_id: &str) -> Option<AwrDiffReport> {
-        let key = if report_id.starts_with("awr:report:") {
-            report_id.to_string()
-        } else {
-            format!("awr:report:{}", report_id)
-        };
-        let val = Self::load_meta_json(storage, &key)?;
+    /// 读取已保存的历史性能差分报告（兼容 `perf:report:*` 与历史 `awr:report:*`）
+    pub fn load_perf_report(storage: &dyn StorageProvider, report_id: &str) -> Option<PerfDiffReport> {
+        let clean_id = report_id
+            .strip_prefix("perf:report:")
+            .or_else(|| report_id.strip_prefix("awr:report:"))
+            .unwrap_or(report_id);
+        let primary_key = format!("perf:report:{}", clean_id);
+        let legacy_key = format!("awr:report:{}", clean_id);
+        let val = Self::load_meta_json_with_fallback(storage, &primary_key, &legacy_key)?;
         serde_json::from_value(val).ok()
     }
 
-    /// 列出已保存的历史 AWR 诊断报告摘要列表（最新在前）
-    pub fn list_awr_reports_meta(storage: &dyn StorageProvider) -> Vec<AwrReportMeta> {
-        let list: Vec<AwrReportMeta> = Self::load_meta_json(storage, META_REPORT_INDEX)
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+    /// 列出已保存的历史性能诊断报告摘要列表（最新在前）
+    pub fn list_perf_reports_meta(storage: &dyn StorageProvider) -> Vec<PerfReportMeta> {
+        let list: Vec<PerfReportMeta> =
+            Self::load_meta_json_with_fallback(storage, META_REPORT_INDEX, LEGACY_REPORT_INDEX)
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
         list
     }
 
-    /// 删除指定 AWR 性能快照（同步维护索引、`awr:latest` 与黄金基线引用）
+    /// 删除指定性能快照（同步维护新旧索引、`latest` 与黄金基线引用）
     pub fn delete_snapshot(storage: &Storage, snapshot_id: &str) -> Result<bool> {
         let raw = snapshot_id.trim();
         if raw.is_empty() {
@@ -292,49 +328,68 @@ impl BodyPerfEngine {
                 None => return Ok(false),
             }
         } else {
-            raw.strip_prefix("awr:snap:").unwrap_or(raw).to_string()
+            raw.strip_prefix("perf:snap:")
+                .or_else(|| raw.strip_prefix("awr:snap:"))
+                .unwrap_or(raw)
+                .to_string()
         };
 
-        let mut deleted = provider.delete_benchmark_run(&format!("awr:snap:{}", resolved_id))?;
-        if (raw == "baseline"
+        let mut deleted = provider.delete_benchmark_run(&format!("perf:snap:{}", resolved_id))?;
+        if provider.delete_benchmark_run(&format!("awr:snap:{}", resolved_id))? {
+            deleted = true;
+        }
+        if raw == "baseline"
             || baseline_snap
                 .as_ref()
                 .map(|b| b.snapshot_id == resolved_id)
-                .unwrap_or(false))
-            && provider.delete_benchmark_run(META_BASELINE_KEY)? {
+                .unwrap_or(false)
+        {
+            if provider.delete_benchmark_run(META_BASELINE_KEY)? {
                 deleted = true;
             }
-
-        let mut idx_list: Vec<String> = Self::load_meta_json(provider.as_ref(), META_SNAP_INDEX)
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        let before_len = idx_list.len();
-        idx_list.retain(|id| id != &resolved_id);
-        if idx_list.len() != before_len {
-            deleted = true;
-            if let Ok(idx_val) = serde_json::to_value(&idx_list) {
-                Self::save_meta_json(provider.as_ref(), META_SNAP_INDEX, idx_val)?;
+            if provider.delete_benchmark_run(LEGACY_BASELINE_KEY)? {
+                deleted = true;
             }
         }
 
-        let latest_pointed = Self::load_meta_json(provider.as_ref(), META_LATEST_SNAP_KEY)
-            .and_then(|v| v.get("latest_id").and_then(|x| x.as_str()).map(str::to_string));
-        if latest_pointed.as_deref() == Some(resolved_id.as_str()) {
-            if let Some(new_latest) = idx_list.last() {
-                Self::save_meta_json(
-                    provider.as_ref(),
-                    META_LATEST_SNAP_KEY,
-                    serde_json::json!({ "latest_id": new_latest }),
-                )?;
-            } else {
-                let _deleted_latest = provider.delete_benchmark_run(META_LATEST_SNAP_KEY)?;
+        let mut latest_replacement: Option<String> = None;
+        for idx_key in [META_SNAP_INDEX, LEGACY_SNAP_INDEX] {
+            if let Some(val) = Self::load_meta_json(provider.as_ref(), idx_key) {
+                let mut idx_list: Vec<String> = serde_json::from_value(val).unwrap_or_default();
+                let before_len = idx_list.len();
+                idx_list.retain(|id| id != &resolved_id);
+                if latest_replacement.is_none() {
+                    latest_replacement = idx_list.last().cloned();
+                }
+                if idx_list.len() != before_len {
+                    deleted = true;
+                    if let Ok(idx_val) = serde_json::to_value(&idx_list) {
+                        Self::save_meta_json(provider.as_ref(), idx_key, idx_val)?;
+                    }
+                }
+            }
+        }
+
+        for latest_key in [META_LATEST_SNAP_KEY, LEGACY_LATEST_SNAP_KEY] {
+            let latest_pointed = Self::load_meta_json(provider.as_ref(), latest_key)
+                .and_then(|v| v.get("latest_id").and_then(|x| x.as_str()).map(str::to_string));
+            if latest_pointed.as_deref() == Some(resolved_id.as_str()) {
+                if let Some(ref new_latest) = latest_replacement {
+                    Self::save_meta_json(
+                        provider.as_ref(),
+                        latest_key,
+                        serde_json::json!({ "latest_id": new_latest }),
+                    )?;
+                } else {
+                    let _deleted_latest = provider.delete_benchmark_run(latest_key)?;
+                }
             }
         }
 
         AuditLogger::record_best_effort(
             storage,
-            AuditEventInput::in_agent("body", "perf_awr", "perf_delete")
-                .with_target("awr_snapshot", &resolved_id)
+            AuditEventInput::in_agent("body", "perf", "perf_delete")
+                .with_target("perf_snapshot", &resolved_id)
                 .with_outcome(if deleted { "success" } else { "warn" })
                 .with_delta(serde_json::json!({ "kind": "snapshot", "deleted": deleted })),
         );
@@ -342,29 +397,40 @@ impl BodyPerfEngine {
         Ok(deleted)
     }
 
-    /// 删除指定已保存的历史 AWR 诊断报告（同步维护 `awr:report_index`）
-    pub fn delete_awr_report(storage: &Storage, report_id: &str) -> Result<bool> {
+    /// 删除指定已保存的历史性能诊断报告（同步维护 `perf:report_index` 与兼容索引）
+    pub fn delete_perf_report(storage: &Storage, report_id: &str) -> Result<bool> {
         let raw = report_id.trim();
         if raw.is_empty() {
             anyhow::bail!("report_id 不能为空");
         }
-        let resolved_id = raw.strip_prefix("awr:report:").unwrap_or(raw).to_string();
+        let resolved_id = raw
+            .strip_prefix("perf:report:")
+            .or_else(|| raw.strip_prefix("awr:report:"))
+            .unwrap_or(raw)
+            .to_string();
         let provider = storage.provider();
-        let mut deleted = provider.delete_benchmark_run(&format!("awr:report:{}", resolved_id))?;
-
-        let mut list = Self::list_awr_reports_meta(provider.as_ref());
-        let before_len = list.len();
-        list.retain(|r| r.report_id != resolved_id);
-        if list.len() != before_len {
+        let mut deleted = provider.delete_benchmark_run(&format!("perf:report:{}", resolved_id))?;
+        if provider.delete_benchmark_run(&format!("awr:report:{}", resolved_id))? {
             deleted = true;
-            let idx_val = serde_json::to_value(&list)?;
-            Self::save_meta_json(provider.as_ref(), META_REPORT_INDEX, idx_val)?;
+        }
+
+        for idx_key in [META_REPORT_INDEX, LEGACY_REPORT_INDEX] {
+            if let Some(val) = Self::load_meta_json(provider.as_ref(), idx_key) {
+                let mut list: Vec<PerfReportMeta> = serde_json::from_value(val).unwrap_or_default();
+                let before_len = list.len();
+                list.retain(|r| r.report_id != resolved_id);
+                if list.len() != before_len {
+                    deleted = true;
+                    let idx_val = serde_json::to_value(&list)?;
+                    Self::save_meta_json(provider.as_ref(), idx_key, idx_val)?;
+                }
+            }
         }
 
         AuditLogger::record_best_effort(
             storage,
-            AuditEventInput::in_agent("body", "perf_awr", "perf_delete")
-                .with_target("awr_report", &resolved_id)
+            AuditEventInput::in_agent("body", "perf", "perf_delete")
+                .with_target("perf_report", &resolved_id)
                 .with_outcome(if deleted { "success" } else { "warn" })
                 .with_delta(serde_json::json!({ "kind": "report", "deleted": deleted })),
         );
@@ -385,11 +451,16 @@ impl BodyPerfEngine {
         let k_norm = kind.trim().to_ascii_lowercase();
         let resolved_kind = match k_norm.as_str() {
             "snapshot" | "snap" => "snapshot",
-            "report" | "awr" => "report",
+            "report" | "perf" | "awr" => "report",
             "auto" | "" => {
-                if tid.starts_with("awr-") || tid.starts_with("awr:report:") {
+                if tid.starts_with("perf-")
+                    || tid.starts_with("perf:report:")
+                    || tid.starts_with("awr-")
+                    || tid.starts_with("awr:report:")
+                {
                     "report"
                 } else if tid.starts_with("snap-")
+                    || tid.starts_with("perf:snap:")
                     || tid.starts_with("awr:snap:")
                     || tid == "baseline"
                 {
@@ -404,7 +475,7 @@ impl BodyPerfEngine {
         let deleted = if resolved_kind == "snapshot" {
             Self::delete_snapshot(storage, tid)?
         } else {
-            Self::delete_awr_report(storage, tid)?
+            Self::delete_perf_report(storage, tid)?
         };
 
         Ok(serde_json::json!({
@@ -415,18 +486,23 @@ impl BodyPerfEngine {
         }))
     }
 
-    fn save_awr_report(provider: &dyn StorageProvider, report: &AwrDiffReport) -> Result<()> {
-        let key = format!("awr:report:{}", report.report_id);
+    fn save_perf_report(provider: &dyn StorageProvider, report: &PerfDiffReport) -> Result<()> {
+        let key = format!("perf:report:{}", report.report_id);
         let val = serde_json::to_value(report)?;
         Self::save_meta_json(provider, &key, val)?;
 
-        let mut list = Self::list_awr_reports_meta(provider);
+        let mut list = Self::list_perf_reports_meta(provider);
         list.retain(|r| r.report_id != report.report_id);
         list.insert(0, report.to_meta());
         while list.len() > MAX_RETAINED_REPORTS {
             if let Some(evicted) = list.pop() {
-                if let Err(e) = provider.delete_benchmark_run(&format!("awr:report:{}", evicted.report_id)) {
-                    eprintln!("[PerfAWR][WARN] 清理淘汰报告 awr:report:{} 失败: {}", evicted.report_id, e);
+                for ev_key in [
+                    format!("perf:report:{}", evicted.report_id),
+                    format!("awr:report:{}", evicted.report_id),
+                ] {
+                    if let Err(e) = provider.delete_benchmark_run(&ev_key) {
+                        eprintln!("[Perf][WARN] 清理淘汰报告 {} 失败: {}", ev_key, e);
+                    }
                 }
             }
         }
@@ -435,24 +511,24 @@ impl BodyPerfEngine {
         Ok(())
     }
 
-    /// 生成 AWR 快照差分报告与 ADDM 瓶颈诊断处方（自动持久化保存至历史报告库）
-    pub fn generate_awr_report(
+    /// 生成性能快照差分报告与瓶颈自诊处方（自动持久化保存至历史报告库）
+    pub fn generate_perf_report(
         storage: &Storage,
         snap_a_opt: Option<&str>,
         snap_b_opt: Option<&str>,
         vs_baseline: bool,
-    ) -> Result<AwrDiffReport> {
-        Self::generate_awr_report_with_options(storage, snap_a_opt, snap_b_opt, vs_baseline, true)
+    ) -> Result<PerfDiffReport> {
+        Self::generate_perf_report_with_options(storage, snap_a_opt, snap_b_opt, vs_baseline, true)
     }
 
-    /// 生成 AWR 快照差分报告（`persist=false` 用于只读 GET 实时预览，不落库污染报告库）
-    pub fn generate_awr_report_with_options(
+    /// 生成性能快照差分报告（`persist=false` 用于只读 GET 实时预览，不落库污染报告库）
+    pub fn generate_perf_report_with_options(
         storage: &Storage,
         snap_a_opt: Option<&str>,
         snap_b_opt: Option<&str>,
         vs_baseline: bool,
         persist: bool,
-    ) -> Result<AwrDiffReport> {
+    ) -> Result<PerfDiffReport> {
         let provider = storage.provider();
         let current_live = Self::sample_transient_snapshot(storage, "实时当前态");
 
@@ -577,10 +653,10 @@ impl BodyPerfEngine {
         let io_write_bytes_delta = target_snap.kernel_telemetry.io_write_bytes as i64
             - base_snap.kernel_telemetry.io_write_bytes as i64;
 
-        let addm_findings = Self::evaluate_addm_rules(&delta_time_model, &delta_waits, &target_snap.kernel_telemetry);
+        let findings = Self::evaluate_diag_rules(&delta_time_model, &delta_waits, &target_snap.kernel_telemetry);
         let regression_detected = rss_drift_pct > 25.0
             || target_snap.kernel_telemetry.rss_kb > 90_000
-            || addm_findings.iter().any(|f| f.severity == "CRITICAL");
+            || findings.iter().any(|f| f.severity == "CRITICAL");
 
         let top_wait_events: Vec<WaitEventSnapshotRow> = delta_waits
             .into_iter()
@@ -590,11 +666,11 @@ impl BodyPerfEngine {
         let top_slow_operations: Vec<OperationStatRow> =
             target_snap.top_operations.into_iter().take(6).collect();
 
-        let report_id = format!("awr-{}", Local::now().format("%Y%m%d-%H%M%S-%3f"));
+        let report_id = format!("perf-{}", Local::now().format("%Y%m%d-%H%M%S-%3f"));
         let generated_at = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
 
         let mut md = String::new();
-        writeln!(md, "# 📈 Agent Body 内生 AWR 性能诊断报告 ({})\n", report_id)?;
+        writeln!(md, "# 📈 Agent Body 性能体检与快照差分报告 ({})\n", report_id)?;
         writeln!(
             md,
             "- **起始快照 (Begin Snap A)**: `{}` (`{}` · `{}`)",
@@ -656,8 +732,8 @@ impl BodyPerfEngine {
             )?;
         }
 
-        writeln!(md, "\n## 二、ADDM 自动根因诊断与调优处方\n")?;
-        for f in &addm_findings {
+        writeln!(md, "\n## 二、瓶颈自诊与调优处方\n")?;
+        for f in &findings {
             writeln!(
                 md,
                 "- **[{} | {} | {}]** {} — *证据*: {} → **处方**: {}",
@@ -665,7 +741,7 @@ impl BodyPerfEngine {
             )?;
         }
 
-        let report = AwrDiffReport {
+        let report = PerfDiffReport {
             report_id,
             body_id: compute_body_id(),
             mode,
@@ -686,18 +762,17 @@ impl BodyPerfEngine {
             delta_time_model,
             top_wait_events,
             top_slow_operations,
-            addm_findings,
+            findings,
             base_kernel: base_snap.kernel_telemetry,
             target_kernel: target_snap.kernel_telemetry,
             markdown_summary: md,
         };
         if persist {
-            if let Err(e) = Self::save_awr_report(provider.as_ref(), &report) {
-                eprintln!("[AWR][WARN] 保存历史 AWR 报告失败: {}", e);
+            if let Err(e) = Self::save_perf_report(provider.as_ref(), &report) {
+                eprintln!("[Perf][WARN] 保存历史性能报告失败: {}", e);
             }
         }
 
         Ok(report)
     }
-
 }

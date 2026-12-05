@@ -246,7 +246,7 @@ impl StorageMigrator {
             ext_svc_count += 1;
         }
 
-        // 14. 迁移 Benchmark Runs (含 AWR snapshots/reports 内部元数据) 与效能存证账本
+        // 14. 迁移 Benchmark Runs (含性能快照/报告内部元数据) 与效能存证账本
         let runs = source.list_all_benchmark_runs(100_000)?;
         let mut runs_count = 0;
         for run in &runs {

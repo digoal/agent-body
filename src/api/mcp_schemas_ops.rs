@@ -414,13 +414,13 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             }),
             serde_json::json!({
                 "name": "body_state",
-                "description": "Agent 本体中枢：manifest/vitals/envelope/接力/自愈/peers/runtime_mode/A-B/metrics/记忆隔离与可信度/审计待办/AWR 调优。",
+                "description": "Agent 本体中枢：manifest/vitals/envelope/接力/自愈/peers/runtime_mode/A-B/metrics/记忆隔离与可信度/审计待办/性能体检调优。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "audit_pending_intents", "perf_snapshot", "perf_awr", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "statements", "dashboard"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard"],
                             "default": "manifest",
                             "description": "操作类型"
                         },

@@ -3,7 +3,7 @@
 
 Decks-as-Code generator using bespoke vector diagrams & iconic blueprints.
 Grounded 100% in Agent Body v1.1.0 source code, live Benchmark v4.1,
-and live AWR telemetry.
+and live performance telemetry.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from deck_engine import (
     svg_closing,
     vis_agent_usage_mcp_hook_skill,
     vis_aopcc_highway,
-    vis_awr_telemetry,
+    vis_perf_telemetry,
     vis_benchmark_pareto,
     vis_blind_agent_scene,
     vis_brain_body_anatomy,
@@ -275,25 +275,25 @@ def build_roadshow_deck() -> None:
                 "Step 1/2：左侧四道铁闸——全链路脱敏、抗提示词投毒、防命令注入、0600 最小权限",
                 "Step 2/2：右侧双域监控——大脑调用 + 后台守护进程同步汇聚 60s 漏斗并盖 SHA-256 钢印",
             ],
-            "next": "单机安全稳如磐石后，看本体自身如何像数据库内核一样内置 AWR 自我体检。",
+            "next": "单机安全稳如磐石后，看本体自身如何通过内生等待事件与基线差分完成自我体检。",
             "script": (
                 "把一台机器托付给 Agent 本体，安全与透明是底线。左边是四道安全铁闸：密钥零落盘、清洗外部仓库提示词投毒、POSIX 转义防注入、/etc/shadow 和 ~/.ssh 物理禁区 100% 拦停。\n"
                 "右边是双域审计黑匣子：不只审大模型，连本体自己的后台巡检、GC 和自愈也 100% 经过 60 秒折叠防洪后盖上 SHA-256 指纹记账，彻底消灭黑盒自治。"
             ),
         },
-        # 10 器官 6 · 内生数据库级 AWR 与 600% CPU 根治曲线
+        # 10 器官 6 · 内生性能体检与 600% CPU 根治曲线
         {
-            "eyebrow": "11 · ORGAN 6 · BUILT-IN AWR & TELEMETRY",
-            "title": "内生代谢：把数据库级 AWR 装进本体，根治 600% CPU 尖峰",
+            "eyebrow": "11 · ORGAN 6 · BUILT-IN PERF & TELEMETRY",
+            "title": "内生代谢：把无锁等待事件与基线体检装进本体，根治 600% CPU 尖峰",
             "lead": "6 类 18 等待事件 (&lt;100ns) · <b>Prometheus /metrics + W3C Trace</b>",
-            "svg": vis_awr_telemetry(animated=True),
+            "svg": vis_perf_telemetry(animated=True),
             "anim_caps": [
                 "Step 1/2：左侧 6 类 18 等待事件无锁直方图 (<100ns) + /proc/self 零特权实时探针",
-                "Step 2/2：右侧真实事故曲线——ADDM 秒级定位 600% CPU / 1.3G 尖峰并 L1 压降至 <2%",
+                "Step 2/2：右侧真实事故曲线——DIAG 秒级定位 600% CPU / 1.3G 尖峰并 L1 压降至 <2%",
             ],
             "next": f"架构图讲得再透，最终要拿真机实测说话。看 Benchmark v{BENCH_VER} 帕累托成绩单。",
             "script": (
-                "作为 PostgreSQL 老兵，我们在生产排查过一次 DuckDB 并发把 CPU 打到 600%、内存冲到 1.3G 的事故后，决定把数据库最精华的 Wait Events、AWR 黄金基线和 ADDM 诊断原生写进本体。\n"
+                "作为系统老兵，我们在生产排查过一次 DuckDB 并发把 CPU 打到 600%、内存冲到 1.3G 的事故后，决定将无锁 Wait Events、性能黄金基线快照差分和 DIAG 瓶颈自诊原生写进本体。\n"
                 "看右边这条真实压降曲线：不到 100 纳秒的无锁埋点精准定位锁与内存瓶颈，一键 L1 调优触发内存收缩与堆页归还，常驻压回 2% CPU 与 90MB 以内。"
             ),
         },
@@ -389,7 +389,7 @@ def build_roadshow_deck() -> None:
             "lead": "越基础的能力越被深度依赖 · <b>绝不膨胀成臃肿全栈框架</b>",
             "svg": vis_do_dont_wall(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧蓝绿堡垒——死磕物理感官、反射门禁、保鲜海马体、AWR 与轻量联邦",
+                "Step 1/3：左侧蓝绿堡垒——死磕物理感官、反射门禁、保鲜海马体、性能体检与轻量联邦",
                 "Step 2/3：中央警戒红线——递弱代偿克制法则，严防底座沦为大泥球框架",
                 "Step 3/3：右侧红叉禁区——不做主战大脑、不替代编排器、不造重型 Raft 与沙箱",
             ],

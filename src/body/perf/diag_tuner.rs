@@ -3,13 +3,13 @@ use anyhow::Result;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 
-use super::awr_engine::{BodyPerfEngine, META_PRAGMA_OPTIMIZE};
+use super::diff_engine::{BodyPerfEngine, META_PRAGMA_OPTIMIZE};
 use super::wait_events::*;
 use crate::audit::{AuditEventInput, AuditLogger};
 use crate::body::manifest::compute_body_id;
 use crate::storage::Storage;
 
-/// 操作级性能画像行（对标 PostgreSQL `pg_stat_statements`）
+/// 操作级耗时画像行（工具与动作指纹聚合统计）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperationStatRow {
     pub operation: String,
@@ -70,9 +70,9 @@ impl BodyTimeModel {
     }
 }
 
-/// AWR 性能快照完整载荷
+/// 性能基线快照完整载荷
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AwrSnapshot {
+pub struct PerfSnapshot {
     pub snapshot_id: String,
     pub body_id: String,
     pub label: String,
@@ -85,9 +85,9 @@ pub struct AwrSnapshot {
     pub kernel_telemetry: KernelSelfTelemetry,
 }
 
-/// AWR 快照轻量摘要（供前端/CLI 快照下拉选择器展示）
+/// 性能快照轻量摘要（供前端/CLI 快照下拉选择器展示）
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AwrSnapshotMeta {
+pub struct PerfSnapshotMeta {
     pub snapshot_id: String,
     pub label: String,
     pub is_baseline: bool,
@@ -99,9 +99,9 @@ pub struct AwrSnapshotMeta {
     pub homeostasis_score: f64,
 }
 
-impl AwrSnapshot {
-    pub fn to_meta(&self) -> AwrSnapshotMeta {
-        AwrSnapshotMeta {
+impl PerfSnapshot {
+    pub fn to_meta(&self) -> PerfSnapshotMeta {
+        PerfSnapshotMeta {
             snapshot_id: self.snapshot_id.clone(),
             label: self.label.clone(),
             is_baseline: self.is_baseline,
@@ -115,9 +115,9 @@ impl AwrSnapshot {
     }
 }
 
-/// ADDM 自动性能瓶颈诊断发现项
+/// 瓶颈自诊发现项与调优处方
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AddmFinding {
+pub struct PerfFinding {
     pub rule_id: String,
     pub severity: String, // "INFO" | "WARN" | "CRITICAL"
     pub bottleneck_class: String,
@@ -127,9 +127,9 @@ pub struct AddmFinding {
     pub auto_tunable_l1: bool,
 }
 
-/// 已保存的 AWR 诊断报告轻量摘要（供历史报告下拉选择器展示）
+/// 已保存的性能体检报告轻量摘要（供历史报告下拉选择器展示）
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AwrReportMeta {
+pub struct PerfReportMeta {
     pub report_id: String,
     pub mode: String,
     pub base_snapshot_id: String,
@@ -142,9 +142,9 @@ pub struct AwrReportMeta {
     pub total_body_time_us: u64,
 }
 
-/// AWR 快照差分对比与 ADDM 诊断报告
+/// 性能快照差分对比与瓶颈自诊报告
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AwrDiffReport {
+pub struct PerfDiffReport {
     pub report_id: String,
     pub body_id: String,
     pub mode: String, // "baseline_vs_current" | "snap_a_vs_snap_b" | "single_snapshot"
@@ -169,16 +169,17 @@ pub struct AwrDiffReport {
     pub delta_time_model: BodyTimeModel,
     pub top_wait_events: Vec<WaitEventSnapshotRow>,
     pub top_slow_operations: Vec<OperationStatRow>,
-    pub addm_findings: Vec<AddmFinding>,
+    #[serde(alias = "addm_findings")]
+    pub findings: Vec<PerfFinding>,
     #[serde(default)]
     pub base_kernel: KernelSelfTelemetry,
     pub target_kernel: KernelSelfTelemetry,
     pub markdown_summary: String,
 }
 
-impl AwrDiffReport {
-    pub fn to_meta(&self) -> AwrReportMeta {
-        AwrReportMeta {
+impl PerfDiffReport {
+    pub fn to_meta(&self) -> PerfReportMeta {
+        PerfReportMeta {
             report_id: self.report_id.clone(),
             mode: self.mode.clone(),
             base_snapshot_id: self.base_snapshot_id.clone(),
@@ -210,22 +211,21 @@ pub struct PerfTuneReport {
     pub elapsed_us: u64,
 }
 
-
 impl BodyPerfEngine {
-    /// ADDM 5 大确定性瓶颈诊断规则引擎
-    pub fn evaluate_addm_rules(
+    /// 5 大确定性瓶颈自诊规则引擎 (`DIAG-00 ~ DIAG-05`)
+    pub fn evaluate_diag_rules(
         tm: &BodyTimeModel,
         waits: &[WaitEventSnapshotRow],
         kernel: &KernelSelfTelemetry,
-    ) -> Vec<AddmFinding> {
+    ) -> Vec<PerfFinding> {
         let mut findings = Vec::new();
 
-        // ADDM-01: Lock 争用
+        // DIAG-01: Lock 争用
         let sqlite_lock = waits.iter().find(|w| w.event_name == "Lock::SqliteMutex");
         let lock_max = sqlite_lock.map(|w| w.max_us).unwrap_or(0);
         if tm.lock_pct > 20.0 || lock_max > 50_000 {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-01".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-01".to_string(),
                 severity: if tm.lock_pct > 40.0 { "CRITICAL" } else { "WARN" }.to_string(),
                 bottleneck_class: "Lock Contention".to_string(),
                 summary: "SQLite/DuckDB 互斥锁等待占比偏高".to_string(),
@@ -235,10 +235,10 @@ impl BodyPerfEngine {
             });
         }
 
-        // ADDM-02: 进程 RSS 内存水位
+        // DIAG-02: 进程 RSS 内存水位
         if kernel.rss_kb > 75_000 {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-02".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-02".to_string(),
                 severity: if kernel.rss_kb > 90_000 { "WARN" } else { "INFO" }.to_string(),
                 bottleneck_class: "Memory Watermark".to_string(),
                 summary: "进程驻留内存 (VmRSS) 接近或高于 75MB 警戒线".to_string(),
@@ -248,15 +248,15 @@ impl BodyPerfEngine {
             });
         }
 
-        // ADDM-03: SQLite WAL 体积或读取延迟
+        // DIAG-03: SQLite WAL 体积或读取延迟
         let sqlite_read_p95 = waits
             .iter()
             .find(|w| w.event_name == "IO::SqliteRead")
             .map(|w| w.est_p95_us)
             .unwrap_or(0);
         if kernel.sqlite_wal_bytes > 16 * 1024 * 1024 || sqlite_read_p95 > 10_000 {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-03".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-03".to_string(),
                 severity: "WARN".to_string(),
                 bottleneck_class: "Storage IO / WAL".to_string(),
                 summary: "SQLite WAL 日志累积或查询 P95 偏高".to_string(),
@@ -270,10 +270,10 @@ impl BodyPerfEngine {
             });
         }
 
-        // ADDM-04: FD / inotify 句柄水位
+        // DIAG-04: FD / inotify 句柄水位
         if kernel.open_fds > 1024 {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-04".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-04".to_string(),
                 severity: "WARN".to_string(),
                 bottleneck_class: "File Descriptors".to_string(),
                 summary: "进程打开文件/inotify 句柄数偏高".to_string(),
@@ -283,10 +283,10 @@ impl BodyPerfEngine {
             });
         }
 
-        // ADDM-05: 本地 Ollama 网络推理延迟
+        // DIAG-05: 本地 Ollama 网络推理延迟
         if tm.net_pct > 40.0 {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-05".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-05".to_string(),
                 severity: "INFO".to_string(),
                 bottleneck_class: "Local LLM Network IO".to_string(),
                 summary: "本地 Ollama 向量/标注 HTTP 推理占主导耗时".to_string(),
@@ -297,8 +297,8 @@ impl BodyPerfEngine {
         }
 
         if findings.is_empty() {
-            findings.push(AddmFinding {
-                rule_id: "ADDM-00".to_string(),
+            findings.push(PerfFinding {
+                rule_id: "DIAG-00".to_string(),
                 severity: "INFO".to_string(),
                 bottleneck_class: "Healthy".to_string(),
                 summary: "全部等待事件、锁争用、FD 句柄与内存水位均处于黄金 SLA 包络内".to_string(),

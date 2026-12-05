@@ -84,8 +84,8 @@ async fn http_call(
 }
 
 #[tokio::test]
-async fn test_web_benchmark_and_awr_on_migrated_legacy_db() {
-    // 精准复现用户实证场景：打开含旧版列名的历史 body.db -> 启动 WebServer -> 运行 Benchmark & 查询报告/账本/AWR
+async fn test_web_benchmark_and_perf_on_migrated_legacy_db() {
+    // 精准复现用户实证场景：打开含旧版列名的历史 body.db -> 启动 WebServer -> 运行 Benchmark & 查询报告/账本/性能体检
     let tmp = tempfile::tempdir().expect("tempdir");
     let db_path = tmp.path().join("web_legacy.db");
     let lp = ["st", "ew", "ard"].concat();
@@ -170,27 +170,37 @@ async fn test_web_benchmark_and_awr_on_migrated_legacy_db() {
     assert!(led_json["data"]["total_events"].as_u64().unwrap_or(0) >= 1);
     assert!(led_json["data"]["total_body_tokens"].as_i64().unwrap_or(0) >= 300);
 
-    // 5. AWR 快照 + 生成差分报告 + L1 自调优在迁移后老库全部 200 OK
+    // 5. 性能快照 + 生成差分体检报告 (+ 兼容 /awr 路由) + L1 自调优在迁移后老库全部 200 OK
     let (st_snap, _, body_snap) = http_call(
         port,
         "POST",
         "/api/v1/body/perf/snapshot",
         Some("tok-web-e2e"),
-        Some(r#"{"label":"legacy-awr","set_baseline":true}"#),
+        Some(r#"{"label":"legacy-perf","set_baseline":true}"#),
     )
     .await;
     assert_eq!(st_snap, 200, "perf snapshot failed: {}", body_snap);
 
-    let (st_awr, _, body_awr) = http_call(
+    let (st_perf, _, body_perf) = http_call(
         port,
         "POST",
-        "/api/v1/body/perf/awr",
+        "/api/v1/body/perf/report",
         Some("tok-web-e2e"),
         Some(r#"{"vs_baseline":true}"#),
     )
     .await;
-    assert_eq!(st_awr, 200, "perf awr failed: {}", body_awr);
-    assert!(body_awr.contains("\"report_id\""));
+    assert_eq!(st_perf, 200, "perf report failed: {}", body_perf);
+    assert!(body_perf.contains("\"report_id\""));
+
+    let (st_compat, _, body_compat) = http_call(
+        port,
+        "GET",
+        "/api/v1/body/perf/awr?view_only=true",
+        Some("tok-web-e2e"),
+        None,
+    )
+    .await;
+    assert_eq!(st_compat, 200, "perf awr compat failed: {}", body_compat);
 }
 
 #[tokio::test]
@@ -734,6 +744,7 @@ async fn test_web_non_loopback_browser_protocol_matrix() {
         for path in [
             "/api/v1/overview",
             "/api/v1/sessions/active",
+            "/api/v1/sessions/tool-stats",
             "/api/v1/sessions/statements",
             "/api/v1/sessions/dashboard",
         ] {

@@ -62,7 +62,7 @@ flowchart TB
 
 | 审计域 (`domain`) | 行为主体 (`actor_kind`) | 典型行为分类 (`category`) | 必须留痕的关键载体 (`before_after_delta`) |
 |---|---|---|---|
-| **`IN_AGENT`** | `agent_session` / `mcp_client` / `cli_user` / `web_user` / `mesh_peer` | `brief_lease`、`hook_pre_guard`、`hook_post_recovery`、`tool_call`、`lock_lifecycle`、`memory_op`、`mesh_collab`、`ab_shadow`、`perf_awr`、`session_close` | 触发工具与脱敏参数摘要、AOPCC 模式、风险告警条数、碰壁处方与 `session_id` / `trace_id` |
+| **`IN_AGENT`** | `agent_session` / `mcp_client` / `cli_user` / `web_user` / `mesh_peer` | `brief_lease`、`hook_pre_guard`、`hook_post_recovery`、`tool_call`、`lock_lifecycle`、`memory_op`、`mesh_collab`、`ab_shadow`、`perf_report` | 触发工具与脱敏参数摘要、AOPCC 模式、风险告警条数、碰壁处方与 `session_id` / `trace_id` |
 | **`OUT_OF_AGENT`** | `daemon_scheduler` | `daemon_cycle`、`freshness_reconcile`、`lock_gc`、`memory_audit`、`ollama_enrich`、`vector_backfill` | 各阶段变更计数、标记失踪/刷新/剪枝对象列表、耗时微秒数 |
 | **`OUT_OF_AGENT`** | `watcher_inotify` | `fs_watch_sync`、`fs_watch_delete` | **60 秒时间窗防抖折叠**：`folded_events` 折叠次数、路径、写穿失效标记 |
 | **`OUT_OF_AGENT`** | `governance_engine` | `host_gc`、`link_repair`、`placement_learn`、`rule_apply` | **可逆核对清单**：删除文件清单与字节数、文件替换 `patch_diff`、新增/变更规则前后对比 |

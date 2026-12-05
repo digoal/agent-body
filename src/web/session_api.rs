@@ -71,8 +71,8 @@ pub fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) 
     HttpResponse::json(StatusCode::OK, &body)
 }
 
-/// Phase 88: GET /api/v1/sessions/statements — 慢工具 Top-N 与跨 Agent P95 趋势（只读）
-pub fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
+/// Phase 88: GET /api/v1/sessions/tool-stats (兼容 /api/v1/sessions/statements) — 工具耗时画像 Top-N 与跨 Agent P95 趋势（只读）
+pub fn handle_sessions_tool_stats(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
     let window_secs = req
         .query_params
         .get("window_secs")
@@ -96,6 +96,11 @@ pub fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvid
 
     let report = build_statements_report(storage, window_secs, top_n, buckets, sort_by);
     HttpResponse::json(StatusCode::OK, &report)
+}
+
+/// 兼容旧函数名
+pub fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
+    handle_sessions_tool_stats(req, storage)
 }
 
 /// Phase 87: GET /api/v1/sessions/stream — 活跃会话 SSE 实时推送（500ms diff 增量）

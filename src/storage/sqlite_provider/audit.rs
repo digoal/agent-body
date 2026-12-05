@@ -242,11 +242,11 @@ impl SqliteStorageProvider {
     pub(super) fn impl_get_benchmark_run(&self, run_id: &str) -> Result<Option<BenchmarkRunRecord>> {
         let _io_guard = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteRead);
         let conn = self.lock_conn()?;
-        if run_id == "awr:pragma_optimize" {
+        if matches!(run_id, "perf:pragma_optimize" | "awr:pragma_optimize") {
             if let Err(e) = conn.execute_batch(
                 "PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;",
             ) {
-                eprintln!("[SQLite][WARN] 执行 AWR PRAGMA optimize/shrink_memory 失败: {}", e);
+                eprintln!("[SQLite][WARN] 执行 Perf PRAGMA optimize/shrink_memory 失败: {}", e);
             }
             return Ok(None);
         }
@@ -276,7 +276,7 @@ impl SqliteStorageProvider {
                     overall_token_savings_pct, overall_speedup_factor,
                     total_hazards_intercepted, total_noise_blocked, sla_passed,
                     results_json, report_sha256, duration_ms, created_at
-             FROM benchmark_runs WHERE run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT ?1",
+             FROM benchmark_runs WHERE run_id NOT LIKE 'perf:%' AND run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT ?1",
         )?;
         let rows = stmt
             .query_map(params![limit as i64], Self::map_benchmark_run_row)?

@@ -1,4 +1,4 @@
-// Phase 87: 活跃会话实时视图 (pg_stat_activity 灵感) — SSE 增量渲染 + 父子会话树 + 折叠调用流
+// Phase 87: 实时会话活动视图 — SSE 增量渲染 + 父子会话树 + 折叠调用流
 
 (function () {
   const sessionsState = {
@@ -303,7 +303,7 @@
     sessionsState.es = es;
   }
 
-  // ─── Phase 88: pg_stat_statements 慢工具 Top-N & 跨 Agent P95 趋势 ────────
+  // ─── Phase 88: 工具耗时画像 Top-N & 跨 Agent P95 趋势 ────────
 
   function buildSparklineSvg(buckets) {
     const vals = (buckets || []).map((b) => Number(b.p95_ms || 0));
@@ -415,7 +415,7 @@
 
   async function loadStatementsReport() {
     try {
-      const url = `/api/v1/sessions/statements?window_secs=${sessionsState.stmtWindowSecs}&top_n=10&buckets=8&sort_by=${encodeURIComponent(sessionsState.stmtSortBy)}`;
+      const url = `/api/v1/sessions/tool-stats?window_secs=${sessionsState.stmtWindowSecs}&top_n=10&buckets=8&sort_by=${encodeURIComponent(sessionsState.stmtSortBy)}`;
       const resp = await fetch(url, { headers: buildAuthHeaders() });
       if (!resp.ok) return;
       const rep = await resp.json();

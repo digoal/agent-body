@@ -10,7 +10,7 @@ AI 基础设施最容易陷入“自说自话”的宣传陷阱：写死几个�
 
 1. **轨道 A — 实验室可复现 A/B 对照基准 (`BenchmarkEngine`)**：
    - 在同一宿主机上真实运行 **Without Agent Body（裸奔等价命令/遍历/绑定碰撞）** 与 **With Agent Body（Agent 本体引擎）**；
-   - 覆盖 **22 大标准宿主业务负载（`W1`~`W22`）**、**6 大内核微基准 SLA（`M1`~`M6`）** 与 **12 大现网数据、AWR、Shadow A/B、双时态睡眠整理与快权重血缘门禁（`DQ1`~`DQ12`）**，全量满足「既省 Token × 上下文质量不降反升」帕累托双门禁；
+   - 覆盖 **22 大标准宿主业务负载（`W1`~`W22`）**、**6 大内核微基准 SLA（`M1`~`M6`）** 与 **12 大现网数据、性能快照诊断、Shadow A/B、双时态睡眠整理与快权重血缘门禁（`DQ1`~`DQ12`）**，全量满足「既省 Token × 上下文质量不降反升」帕累托双门禁；
    - 每次跑批输出带宿主机指纹与 **SHA-256 防篡改签名** 的报告并落库 `benchmark_runs`。
 2. **轨道 B — 生产运行态效能存证账本 (`EffectivenessLedger`)**：
    - 日常每一次 MCP/CLI/Web/Hook 调用与分级扫描都会以 `<100 μs` 极低开销自动记账至 `effectiveness_ledger`；
@@ -88,7 +88,7 @@ agent-body bench reset
 - **`v3.5` AOPCC 并发回路门禁（Phase 42 · ISSUE #25）**：新增 `W15`（`optimistic_vs_pessimistic_execution_loop`：同场对比全悲观前置查询 vs 裸奔盲猜 vs AOPCC 乐观直通+碰壁秒级自愈，考核整轮对话税 `rounds_saved` 与 100% 事实恢复）与 `PR-11`（乐观直通租约命中与 `<2ms` 自愈处方存证规则）。
 - **`v3.6` 双域行为审计与自进化飞轮门禁（Phase 43 · ISSUE #26）**：新增 `W16`（`dual_domain_audit_and_lease_self_evolution`：验证 `IN_AGENT` 脱敏防泄露、`Watcher` 60s 折叠 10→1、`OUT_OF_AGENT` 守护巡检留痕与 AOPCC 租约滑窗升降级）、`DQ7`（`audit_completeness_and_redaction_hygiene`）与 `PR-12`（`AuditDrivenSelfEvolution`）。
 - **`v3.7` Agent 本体连续性与五维稳态门禁（Phase 44 · ISSUE #27）**：新增 `W17`（`cross_brain_continuity_and_body_proprioception`：验证大脑 A→B `<=300 tok` 脱敏抗投毒接力胶囊、6 器官 `BodyManifest` 与 `L3_FORBIDDEN` 包络拦截，确保 `rounds_saved >= 2` 与 `+ΔQ > 0`）、`DQ8`（`body_homeostasis_and_envelope_hygiene`：校验五维稳态评分、零泄露及 `/etc/shadow` 拦截率 100%）与 `PR-13`（`CrossBrainContinuitySaved`）。
-- **`v3.8` 内生 Wait Events、AWR 基线与 ADDM 自调优门禁（Phase 50~54 · ISSUE #32, #38）**：新增 `W18`（`wait_events_awr_and_addm_tune`：验证 18/18 WaitEvent 全埋点采集、AWR 快照/黄金基线差分与 `L1` 自调优）、`M6`（`wait_event_probe_latency` 亚微秒无锁探针微基准）、`DQ9`（`kernel_telemetry_and_awr_integrity` 现网内核水位与 18/18 埋点覆盖检查）与 `PR-14`（`BodyPerfAwrAnalyzed`）。
+- **`v3.8` 内生 Wait Events、性能快照基线与瓶颈自调优门禁（Phase 50~54 · ISSUE #32, #38）**：新增 `W18`（`run_w18_perf_and_self_diagnostics`：验证 18/18 WaitEvent 全埋点采集、性能快照/黄金基线差分与 `DIAG` `L1` 自调优）、`M6`（`wait_event_probe_latency` 亚微秒无锁探针微基准）、`DQ9`（`telemetry_perf_and_storage_integrity` 现网内核水位与 18/18 埋点覆盖检查）与 `PR-14`（`Pr14PerfDiagnosticsSaved`）。
 - **`v3.9` 多模态纯 Rust 元数据/Know-How 回填与 Shadow A/B 证伪自愈门禁（Phase 63 · `v1.1.0`）**：新增 **`W19` (`multimodal_metadata_and_knowhow_backfill`)**（验证纯 Rust 多模态 L1A `schema_version=2.0` 与 `Omni-RRF` 在弱向量下的跨文档 Know-How 召回，要求帕累托净胜）及 **`DQ10` (`shadow_ab_falsification_and_zero_panic_probe`)**（验证多模态扫描/回填零 Panic、`Shadow A/B` 帮倒忙率监控与 `H1~H5` 自主自愈健康度）。
 - **`v4.0` PG 事务海马体 MVCC + 空闲期睡眠整理与自动旁路（Phase 76~77）**：新增 **`W20` (`pg_tx_mvcc_concurrency_and_write_through`)**、**`W21` (`sleep_time_compaction_and_bypass_pareto`)**（实测压缩 `3.73×`、`Fact Recall = 100%`、探索型高熵查询自动旁路 0 退化）、**`DQ11` (`bitemporal_sleep_compaction_purity`)** 与 **`PR-15` (`SleepCompactedTokens`)** 睡眠省 Token 存证规则。
 - **`v4.1` 方案 B 旁路快权重血缘控制面、三门禁与定向遗忘（Phase 78）**：新增 **`W22` (`fast_weight_lineage_gates_and_unlearn_rollback`)**（实测三门禁原子切换、3 类故障注入 100% 拦截回退、`selective_unlearn` 与 `tx_epoch` 回滚及 `ContinuityCapsule v2` 热挂，Token `320→48`）、**`DQ12` (`fast_weight_lineage_integrity`)** 血缘锚定质量检查与 **`PR-16` (`FastWeightCompactedAndUnlearned`)** 存证规则（PG 18.6 1,000,003 事件实测 `search_tx P99 = 4.42 ms`、`lineage P99 = 1.94 ms`、回滚 `24 ms`）。

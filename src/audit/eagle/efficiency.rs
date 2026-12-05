@@ -1,7 +1,7 @@
 //! Phase 90: Agent 效能画像与浪费点归因（Eagle Efficiency Profile）
 //!
-//! 灵感来自 PostgreSQL `pg_stat_statements`（把开销归因到**具体动作指纹**）与
-//! Oracle AWR / perfinsight（基线对比与偏差诊断）。但本模块比数据库多一层：
+//! 借鉴慢查询统计归因思路（把开销归因到**具体动作指纹**）与
+//! 性能体检基线对比思路（基线对比与偏差诊断）。但本模块比外部诊断多一层：
 //! **浪费点必须带处置处方**——因为 agent-body 的终局不是"给人看报表"，
 //! 而是**让 Agent 自己少花 token、少绕路、不爆上下文**。
 //!
@@ -272,7 +272,7 @@ pub fn build_efficiency_profile(
         .collect();
 
     // 排序：token 消耗降序 → 调用次数降序 → 耗时降序
-    // （无 token 计量时退化为「谁被调用得最多」，对标 pg_stat_statements 的 calls 维度）
+    // （无 token 计量时退化为「谁被调用得最多」，按调用频次归因）
     fingerprints.sort_by(|a, b| {
         b.total_est_tokens
             .cmp(&a.total_est_tokens)
@@ -466,7 +466,7 @@ pub fn build_efficiency_profile(
             ),
             waste_tokens: 0,
             wasted_calls: f.calls,
-            prescription: "下钻该动作的慢查询明细（pg_stat_statements 风格），优先优化最慢路径".to_string(),
+            prescription: "下钻该动作的慢调用明细，优先优化最慢路径".to_string(),
         });
     }
 

@@ -374,7 +374,7 @@ def _cover_illustration(theme: str) -> str:
             ("小脑反射", "AOPCC / 锁", "bolt", C_CLAY, 595, 376),
             ("海马体", "记忆 / 胶囊", "capsule", C_GREEN, 130, 480),
             ("规约脊柱", "放置 / 防爆", "spine", C_GOLD, 630, 480),
-            ("免疫代谢", "安全 / AWR", "shield", C_TEAL_2, 185, 582),
+            ("免疫代谢", "安全 / 体检", "shield", C_TEAL_2, 185, 582),
             ("多体联邦", "Mesh v1.0", "mesh", C_TEAL_D, 575, 582),
         ]
         for _, _, _, col, ox, oy in organs:
@@ -659,7 +659,7 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
         ("02 小脑反射", "AOPCC 与协作锁", "乐观直通 · <2ms 自愈 · WFG", "bolt", C_CLAY, 514, 336),
         ("03 海马体", "保鲜与跨脑接力", "写穿失效 · <=300t 胶囊", "capsule", C_GREEN, 984, 336),
         ("04 规约脊柱", "放置与防爆路由", "41μs 放置 · 60万→358t", "spine", C_GOLD, 44, 482),
-        ("05 免疫代谢", "安全审计与 AWR", "脱敏 0 漏 · 18 等待事件", "shield", C_TEAL_2, 514, 482),
+        ("05 免疫代谢", "安全审计与性能体检", "脱敏 0 漏 · 18 等待事件", "shield", C_TEAL_2, 514, 482),
         ("06 多体联邦", "跨机零信任协同", "HMAC 签名 · 沙盒收件箱", "mesh", C_TEAL, 984, 482),
     ]
     for tag, title, metric, ic, col, ox, oy in organs:
@@ -1434,11 +1434,11 @@ def vis_vitals_radar_autonomy(animated: bool = True) -> str:
     return "".join(parts)
 
 
-def vis_awr_telemetry(animated: bool = True) -> str:
-    """Database-grade Built-in AWR Dashboard: 6-Class 18 Wait Events + 600% CPU Postmortem Curve."""
+def vis_perf_telemetry(animated: bool = True) -> str:
+    """Built-in Performance Telemetry Dashboard: 6-Class 18 Wait Events + 600% CPU Postmortem Curve."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
-    parts = [f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">', _arrow_defs("awr")]
+    parts = [f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">', _arrow_defs("perf")]
 
     # Step 1: Left Wait Events & /proc/self Dashboard
     parts.append(s(1))
@@ -1467,7 +1467,7 @@ def vis_awr_telemetry(animated: bool = True) -> str:
         parts.append(f'<text x="{kx + 102}" y="512" font-family="var(--f-s)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">{kl}</text>')
     parts.append("</g>")
 
-    # Step 2: Right 600% CPU Postmortem Curve -> ADDM + L1 Self-Tune
+    # Step 2: Right 600% CPU Postmortem Curve -> DIAG + L1 Self-Tune
     parts.append(s(2))
     parts.append(f'<rect x="742" y="14" width="714" height="536" rx="20" fill="{C_WHITE}" stroke="{C_CLAY}" stroke-width="2"/>')
     parts.append(f'<text x="770" y="48" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700" letter-spacing="1.6">REAL POSTMORTEM · 600% CPU / 1.3G 内存尖峰根治曲线</text>')
@@ -1488,7 +1488,7 @@ def vis_awr_telemetry(animated: bool = True) -> str:
     # Intervention vertical line
     parts.append(f'<line x1="1114" y1="88" x2="1114" y2="368" stroke="{C_TEAL}" stroke-width="2.4" stroke-dasharray="6 4"/>')
     parts.append(f'<rect x="1054" y="218" width="124" height="34" rx="17" fill="{C_TEAL_D}"/>')
-    parts.append(f'<text x="1116" y="240" font-family="var(--f-m)" font-size="12" fill="{C_PAPER}" font-weight="700" text-anchor="middle">ADDM 定位</text>')
+    parts.append(f'<text x="1116" y="240" font-family="var(--f-m)" font-size="12" fill="{C_PAPER}" font-weight="700" text-anchor="middle">DIAG 自诊</text>')
     # Green flat stable line after fix
     parts.append(
         f'<path d="M 1114,348 L 1170,356 L 1260,358 L 1396,356 L 1396,364 L 1114,364 Z" fill="{C_GREEN}" fill-opacity="0.22"/>'
@@ -1505,11 +1505,11 @@ def vis_awr_telemetry(animated: bool = True) -> str:
     parts.append(f'<rect x="1112" y="410" width="312" height="114" rx="14" fill="{C_GREEN_L}" stroke="{C_GREEN}" stroke-width="1.5"/>')
     parts.append(f'<text x="1134" y="446" font-family="var(--f-r)" font-size="18" fill="{C_GREEN}" font-weight="700">DuckDB 受控限流</text>')
     parts.append(f'<text x="1134" y="476" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">threads = 2 · mem = 256MB</text>')
-    parts.append(f'<text x="1134" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">AWR Golden Baseline 差分</text>')
+    parts.append(f'<text x="1134" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">黄金基线快照差分</text>')
     parts.append("</g>")
 
     parts.append(f'<rect x="16" y="568" width="1440" height="56" rx="14" fill="{C_TEAL_D}"/>')
-    parts.append(f'<text x="48" y="602" font-family="var(--f-r)" font-size="19" fill="{C_PAPER}" font-weight="700">把 Oracle / PostgreSQL 三十年数据库内核级 AWR 性能工程，原生装进 Agent 本体。</text>')
+    parts.append(f'<text x="48" y="602" font-family="var(--f-r)" font-size="19" fill="{C_PAPER}" font-weight="700">内生 18 类等待事件与基线差分自诊，让性能体检原生融入 Agent 本体。</text>')
     parts.append(f'<text x="1426" y="602" font-family="var(--f-m)" font-size="12.5" fill="#A6CFD5" text-anchor="end">W18 实测：2,200→60 tok · M6 = 7 μs</text>')
     parts.append("</svg>")
     return "".join(parts)
@@ -1538,7 +1538,7 @@ def vis_evolution_flywheel(animated: bool = True) -> str:
         ("P2 召回退化", "FTS / 向量命中率", "microscope", C_GREEN),
         ("P3 租约碰壁", "近 24h AOPCC 升降级", "bolt", C_CLAY),
         ("P4 规则摩擦", "手动搬移聚类学习", "spine", C_GOLD),
-        ("P5 遥测稳态", "AWR 等待与内存峰值", "gauge", C_TEAL_2),
+        ("P5 遥测稳态", "等待事件与内存峰值", "gauge", C_TEAL_2),
     ]
     for i, (pt, ps, ic, col) in enumerate(probes):
         ang = math.radians(-90 + i * 72)
@@ -1835,7 +1835,7 @@ def vis_do_dont_wall(animated: bool = True) -> str:
         ("零幻觉物理感官", "/proc · 端口 · L1/L2/L3 图谱", "eye", C_TEAL_D),
         ("毫秒反射防撞", "AOPCC 租约 · 锁 · 放置规约", "bolt", C_TEAL),
         ("保鲜海马体", "写穿失效 · <=300t 跨脑胶囊", "capsule", C_GREEN),
-        ("稳态与审计", "双域留痕 · AWR · 轻量 Mesh", "shield", C_TEAL_2),
+        ("稳态与审计", "双域留痕 · 性能体检 · 轻量 Mesh", "shield", C_TEAL_2),
     ]
     for i, (dt, ds, ic, col) in enumerate(dos):
         dy = 112 + i * 106
@@ -1962,7 +1962,7 @@ def vis_parity_console(animated: bool = True) -> str:
     # Terminal visual pills
     term_items = [
         ("43 原生 MCP 工具", "JSON-RPC 2.0 stdio · body_*", 112, "#357B92"),
-        ("30 顶层 CLI 命令", "$ agent-body brief / links / perf-awr", 222, "#2E7B64"),
+        ("30 顶层 CLI 命令", "$ agent-body brief / links / perf-report", 222, "#2E7B64"),
         ("7 大确定性 Hook", "SessionStart · PreToolUse · PostToolUse", 332, "#B86B43"),
         ("3 套内置 SKILL", "guide / developer / doc-writer", 442, "#9B7B32"),
     ]
@@ -1995,7 +1995,7 @@ def vis_parity_console(animated: bool = True) -> str:
     # 9 workbenches visual grid (3x3 mini tiles)
     benches = [
         ("拓扑图", C_TEAL), ("事实雷达", C_TEAL_2), ("协作锁", C_CLAY),
-        ("规约栈", C_GOLD), ("双域审计", C_TEAL_D), ("AWR 大屏", C_GREEN),
+        ("规约栈", C_GOLD), ("双域审计", C_TEAL_D), ("性能体检", C_GREEN),
         ("Bench", C_TEAL), ("生态 SPI", C_GREEN), ("7 幕剧场", C_CLAY),
     ]
     for i, (bn, col) in enumerate(benches):
@@ -2376,7 +2376,7 @@ def vis_env_change_to_db_pipeline(animated: bool = True) -> str:
         (410, "④ 1800s 巡检 BackgroundScheduler", "clock", C_GREEN, C_GREEN_L, [
             "独立 OS 线程防阻塞 Tokio 循环",
             "FreshnessReconciler 现实对账",
-            "重扫 MCP/SKILL + 锁 GC + AWR 快照",
+            "重扫 MCP/SKILL + 锁 GC + 性能快照",
         ]),
     ]
     for cy, ctitle, cic, ccol, cbg, clines in channels:

@@ -591,8 +591,12 @@ impl WebServer {
             (Method::Post, "/api/v1/body/resume") => parity_api::handle_body_resume(req, storage.clone()),
             (Method::Post, "/api/v1/body/heal") => parity_api::handle_body_heal(storage.clone()),
             (Method::Post, "/api/v1/body/perf/snapshot") => parity_api::handle_body_perf_snapshot(req, storage.clone()),
-            (Method::Get, "/api/v1/body/perf/awr") => parity_api::handle_body_perf_awr(req, storage.clone()),
-            (Method::Post, "/api/v1/body/perf/awr") => parity_api::handle_body_perf_awr_post(req, storage.clone()),
+            (Method::Get, "/api/v1/body/perf/report") | (Method::Get, "/api/v1/body/perf/awr") => {
+                parity_api::handle_body_perf_report(req, storage.clone())
+            }
+            (Method::Post, "/api/v1/body/perf/report") | (Method::Post, "/api/v1/body/perf/awr") => {
+                parity_api::handle_body_perf_report_post(req, storage.clone())
+            }
             (Method::Post, "/api/v1/body/perf/delete") => parity_api::handle_body_perf_delete(req, storage.clone()),
             (Method::Delete, "/api/v1/body/perf/delete") => parity_api::handle_body_perf_delete(req, storage.clone()),
             (Method::Post, "/api/v1/body/perf/tune") => parity_api::handle_body_perf_tune(storage.clone()),
@@ -622,7 +626,7 @@ impl WebServer {
             (Method::Delete, "/api/v1/scan-policies") => parity_api::handle_scan_policies_delete(req, storage),
             (Method::Post, "/api/v1/mesh/locks/acquire") => crate::mesh::handle_mesh_lock_acquire(req, storage, auth_token),
             (Method::Get, "/metrics") | (Method::Get, "/api/v1/metrics") => {
-                let text = crate::body::perf_awr::render_flagship_prometheus_metrics(
+                let text = crate::body::perf::render_flagship_prometheus_metrics(
                     storage.as_ref(),
                     start_time.elapsed().as_secs_f64(),
                 );
@@ -726,8 +730,10 @@ impl WebServer {
             (Method::Post, "/api/v1/mesh/transfer") => crate::mesh::handle_mesh_transfer_http(req, storage, auth_token),
             // Phase 87: Active Session Live View
             (Method::Get, "/api/v1/sessions/active") => crate::web::session_api::handle_sessions_active(req, storage),
-            // Phase 88: pg_stat_statements 风格慢工具 Top-N & 跨 Agent P95 趋势
-            (Method::Get, "/api/v1/sessions/statements") => crate::web::session_api::handle_sessions_statements(req, storage),
+            // Phase 88: 工具耗时画像 Top-N & 跨 Agent P95 趋势
+            (Method::Get, "/api/v1/sessions/tool-stats") | (Method::Get, "/api/v1/sessions/statements") => {
+                crate::web::session_api::handle_sessions_tool_stats(req, storage)
+            }
             // Phase 89: 会话维度 Top-N 排行 + 实时洞察 + 健康分
             (Method::Get, "/api/v1/sessions/dashboard") => crate::web::session_api::handle_sessions_dashboard(req, storage),
             _ => HttpResponse::not_found(&format!("Endpoint not found: {} {}", req.method.as_str(), req.path)),

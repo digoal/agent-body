@@ -251,7 +251,7 @@ fn test_mcp_benchmark_and_body_state_on_migrated_legacy_db() {
     let provider = Arc::new(SqliteStorageProvider::open(&db_path).expect("open & migrate"));
     let server = McpServer::new(Storage::new(provider));
 
-    // 通过 MCP 调用 body_benchmark run (micro, save=true) & ledger & body_state perf_snapshot/perf_awr
+    // 通过 MCP 调用 body_benchmark run (micro, save=true) & ledger & body_state perf_snapshot/perf_report (+ 旧动作 perf_awr 兼容)
     let (err_run, out_run) = call_tool(
         &server,
         201,
@@ -277,14 +277,23 @@ fn test_mcp_benchmark_and_body_state_on_migrated_legacy_db() {
     );
     assert!(!err_snap, "body_state perf_snapshot failed: {}", out_snap);
 
-    let (err_awr, out_awr) = call_tool(
+    let (err_perf, out_perf) = call_tool(
         &server,
         204,
         "body_state",
+        json!({"action": "perf_report", "vs_baseline": true}),
+    );
+    assert!(!err_perf, "body_state perf_report failed: {}", out_perf);
+    assert!(out_perf.contains("report_id"));
+
+    let (err_perf_compat, out_perf_compat) = call_tool(
+        &server,
+        205,
+        "body_state",
         json!({"action": "perf_awr", "vs_baseline": true}),
     );
-    assert!(!err_awr, "body_state perf_awr failed: {}", out_awr);
-    assert!(out_awr.contains("report_id"));
+    assert!(!err_perf_compat, "body_state perf_awr compat failed: {}", out_perf_compat);
+    assert!(out_perf_compat.contains("report_id"));
 }
 
 #[test]

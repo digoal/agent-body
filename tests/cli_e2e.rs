@@ -56,7 +56,7 @@ enabled = false
         serde_json::from_slice(&vitals_out.stdout).expect("parse vitals json");
     assert!(vitals_json.get("overall_score").is_some());
 
-    // 3. body perf-snapshot + body perf-awr
+    // 3. body perf-snapshot + body perf-report (含旧别名 perf-awr 兼容)
     let snap_out = Command::new(bin)
         .args([
             "--config",
@@ -72,7 +72,25 @@ enabled = false
         .expect("run perf-snapshot");
     assert!(snap_out.status.success());
 
-    let awr_out = Command::new(bin)
+    let perf_out = Command::new(bin)
+        .args([
+            "--config",
+            cfg_path.to_str().expect("utf8"),
+            "body",
+            "perf-report",
+            "--vs-baseline",
+            "true",
+            "--json",
+        ])
+        .output()
+        .expect("run perf-report");
+    assert!(perf_out.status.success());
+    let perf_json: serde_json::Value =
+        serde_json::from_slice(&perf_out.stdout).expect("parse perf json");
+    assert!(perf_json.get("report_id").is_some());
+
+    // 兼容旧别名 perf-awr
+    let perf_alias_out = Command::new(bin)
         .args([
             "--config",
             cfg_path.to_str().expect("utf8"),
@@ -83,11 +101,8 @@ enabled = false
             "--json",
         ])
         .output()
-        .expect("run perf-awr");
-    assert!(awr_out.status.success());
-    let awr_json: serde_json::Value =
-        serde_json::from_slice(&awr_out.stdout).expect("parse awr json");
-    assert!(awr_json.get("report_id").is_some());
+        .expect("run perf-awr compat alias");
+    assert!(perf_alias_out.status.success());
 
     // 4. audit summary --json (should record CLI calls above!)
     let audit_out = Command::new(bin)

@@ -223,7 +223,7 @@ impl PgStorageProvider {
                     overall_token_savings_pct, overall_speedup_factor,
                     total_hazards_intercepted, total_noise_blocked, sla_passed,
                     results_json, report_sha256, duration_ms, created_at
-             FROM benchmark_runs WHERE run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT $1",
+             FROM benchmark_runs WHERE run_id NOT LIKE 'perf:%' AND run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT $1",
             &[&(limit as i64)],
         )?;
         Ok(rows.iter().map(Self::row_to_benchmark_run).collect())

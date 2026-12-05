@@ -113,6 +113,7 @@ pub fn should_record_in_chain(rec: &AuditEventRecord) -> bool {
     !matches!(
         (rec.category.as_str(), rec.action.as_str()),
         ("hook_pre_guard", "read_file")
+            | ("perf", "perf_snapshot")
             | ("perf_awr", "perf_snapshot")
             | ("memory_op", "pg_tx_append")
     )
@@ -810,10 +811,14 @@ mod tests {
         );
         assert!(should_record_in_chain(&read_blocked));
 
-        let awr_ok = AuditLogger::build_sanitized_record(
-            AuditEventInput::in_agent("awr", "perf_awr", "perf_snapshot"),
+        let perf_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("perf", "perf", "perf_snapshot"),
         );
-        assert!(!should_record_in_chain(&awr_ok));
+        assert!(!should_record_in_chain(&perf_ok));
+        let legacy_awr_ok = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("perf", "perf_awr", "perf_snapshot"),
+        );
+        assert!(!should_record_in_chain(&legacy_awr_ok));
 
         let pg_tx_ok = AuditLogger::build_sanitized_record(
             AuditEventInput::in_agent("mem", "memory_op", "pg_tx_append"),

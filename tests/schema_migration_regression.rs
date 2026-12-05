@@ -180,7 +180,7 @@ fn build_realistic_legacy_sqlite_db(db_path: &std::path::Path) {
 }
 
 #[test]
-fn test_legacy_sqlite_db_auto_migrates_losslessly_and_runs_benchmark_and_awr() {
+fn test_legacy_sqlite_db_auto_migrates_losslessly_and_runs_benchmark_and_perf() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db_path = tmp.path().join("legacy_body.db");
     build_realistic_legacy_sqlite_db(&db_path);
@@ -239,14 +239,14 @@ fn test_legacy_sqlite_db_auto_migrates_losslessly_and_runs_benchmark_and_awr() {
         .expect("query ledger after insert");
     assert!(ledger_after.total_events >= 2);
 
-    // 6. 验证 AWR 快照与差分报告（也落在 benchmark_runs 表）在迁移后老库 100% 可用
+    // 6. 验证性能快照与差分体检报告（也落在 benchmark_runs 表）在迁移后老库 100% 可用
     let storage = Storage::new(provider.clone());
     let snap = BodyPerfEngine::capture_snapshot(&storage, Some("post-migrate-base"), true)
-        .expect("capture AWR baseline on migrated DB");
+        .expect("capture perf baseline on migrated DB");
     assert!(snap.is_baseline);
-    let awr = BodyPerfEngine::generate_awr_report(&storage, None, None, true)
-        .expect("generate AWR report on migrated DB");
-    assert!(!awr.report_id.is_empty());
+    let perf_rep = BodyPerfEngine::generate_perf_report(&storage, None, None, true)
+        .expect("generate perf report on migrated DB");
+    assert!(!perf_rep.report_id.is_empty());
 
     // 7. 验证 fact_nodes / fact_edges 升级后支持 Phase 61 新节点类型和语义边，且旧边保留
     let old_edge_list = provider.list_all_fact_edges(100).expect("list old fact_edges");

@@ -707,17 +707,17 @@ impl McpToolRegistry {
                         )?;
                         Ok(serde_json::to_string_pretty(&snap)?)
                     }
-                    "perf_awr" => {
+                    "perf_report" | "perf_awr" => {
                         if let Some(rid) = args
                             .get("report_id")
                             .and_then(|v| v.as_str())
                             .filter(|s| !s.trim().is_empty())
                         {
-                            let rep = crate::body::BodyPerfEngine::load_awr_report(
+                            let rep = crate::body::BodyPerfEngine::load_perf_report(
                                 self.storage.provider().as_ref(),
                                 rid,
                             )
-                            .ok_or_else(|| anyhow::anyhow!("未找到历史 AWR 报告: {}", rid))?;
+                            .ok_or_else(|| anyhow::anyhow!("未找到历史性能体检报告: {}", rid))?;
                             return Ok(serde_json::to_string_pretty(&rep)?);
                         }
                         let snap_a = args.get("snap_a").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
@@ -726,7 +726,7 @@ impl McpToolRegistry {
                             .get("vs_baseline")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(true);
-                        let rep = crate::body::BodyPerfEngine::generate_awr_report(
+                        let rep = crate::body::BodyPerfEngine::generate_perf_report(
                             &self.storage,
                             snap_a,
                             snap_b,
@@ -745,7 +745,7 @@ impl McpToolRegistry {
                     }
                     "perf_reports" => {
                         let reports =
-                            crate::body::BodyPerfEngine::list_awr_reports_meta(self.storage.provider().as_ref());
+                            crate::body::BodyPerfEngine::list_perf_reports_meta(self.storage.provider().as_ref());
                         Ok(serde_json::to_string_pretty(&serde_json::json!({
                             "reports": reports,
                             "count": reports.len(),
@@ -820,7 +820,7 @@ impl McpToolRegistry {
                             "ttl_secs": ttl_secs,
                         }))?)
                     }
-                    "statements" => {
+                    "tool_stats" | "statements" => {
                         let window_secs = args
                             .get("window_secs")
                             .and_then(|v| v.as_u64())

@@ -15,7 +15,7 @@ pub mod kernel_runtime;
 pub mod live_search;
 pub mod manifest;
 pub mod obs_log;
-pub mod perf_awr;
+pub mod perf;
 pub mod policy;
 pub mod runtime_ab;
 pub mod runtime_ab_report;
@@ -26,11 +26,11 @@ pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};
 pub use live_search::{LiveSearchHit, LiveSearchRun};
 pub use manifest::{compute_body_id, BodyManifest, BodyManifestEngine, OrganStatus};
-pub use perf_awr::{
-    flagship_metrics_json_value, render_flagship_prometheus_metrics, AddmFinding, AwrDiffReport,
-    AwrReportMeta, AwrSnapshot, AwrSnapshotMeta, BodyPerfEngine, BodyTimeModel, KernelSelfTelemetry,
-    OperationStatRow, PerfTuneReport, WaitEventGuard, WaitEventId, WaitEventRegistry,
-    WaitEventSnapshotRow,
+pub use perf::{
+    flagship_metrics_json_value, render_flagship_prometheus_metrics, BodyPerfEngine,
+    BodyTimeModel, KernelSelfTelemetry, OperationStatRow, PerfDiffReport, PerfFinding,
+    PerfReportMeta, PerfSnapshot, PerfSnapshotMeta, PerfTuneReport, WaitEventGuard, WaitEventId,
+    WaitEventRegistry, WaitEventSnapshotRow,
 };
 pub use policy::{CapabilityScope, PolicyConfig, PolicyDecisionPoint, PolicyRequest};
 pub use runtime_ab::{

@@ -6,7 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-resume")?.addEventListener("click", triggerBodyResume);
   document.getElementById("btn-body-perf-snap")?.addEventListener("click", () => triggerBodyPerfSnapshot(false));
   document.getElementById("btn-body-perf-base")?.addEventListener("click", () => triggerBodyPerfSnapshot(true));
-  document.getElementById("btn-body-perf-awr")?.addEventListener("click", () => generateSelectedBodyPerfAwr());
+  document.getElementById("btn-body-perf-report")?.addEventListener("click", () => generateSelectedBodyPerfReport());
   document.getElementById("btn-body-perf-tune")?.addEventListener("click", triggerBodyPerfTune);
   document.getElementById("btn-body-perf-metrics")?.addEventListener("click", loadBodyPrometheusMetrics);
   document.getElementById("body-perf-report-select")?.addEventListener("change", (ev) => {
@@ -94,7 +94,7 @@ async function loadBodyWorkbench() {
         </div>
       `).join("");
     }
-    loadBodyPerfAwr(true);
+    loadBodyPerfReport(true);
     loadBodyRuntimeAndAb();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
@@ -161,7 +161,7 @@ async function triggerBodyPerfSnapshot(setBaseline) {
     setPerfActionBanner(msg, false);
     showToast(msg, false);
     // 刷新快照下拉列表，并将新抓的快照自动设为结束快照 B（若设为基线则设为起始快照 A）
-    await loadBodyPerfAwr(true, setBaseline ? snap.snapshot_id : null, !setBaseline ? snap.snapshot_id : null);
+    await loadBodyPerfReport(true, setBaseline ? snap.snapshot_id : null, !setBaseline ? snap.snapshot_id : null);
   } catch (e) {
     setPerfActionBanner(`❌ 抓取快照失败: ${e.message}`, true);
     showToast(`抓取快照失败: ${e.message}`, true);
@@ -234,23 +234,23 @@ function populateBodyPerfSelectors(data, preferSnapA, preferSnapB, selectedRepor
   }
 }
 
-function renderBodyPerfAwrReport(rep, snapshotsCount) {
-  const box = document.getElementById("body-perf-awr-box");
+function renderBodyPerfReport(rep, snapshotsCount) {
+  const box = document.getElementById("body-perf-report-box");
   if (!box) return;
-  window.__currentAwrMarkdown = rep.markdown_summary || "";
+  window.__currentPerfReportMarkdown = rep.markdown_summary || "";
   const tm = rep.delta_time_model || {};
   const bk = rep.base_kernel || {};
   const tk = rep.target_kernel || {};
   const waits = rep.top_wait_events || [];
   const ops = rep.top_slow_operations || [];
-  const findings = rep.addm_findings || [];
+  const findings = rep.findings || rep.addm_findings || [];
   const fmtDelta = (d, unit = "") => `${d >= 0 ? "+" : ""}${d}${unit}`;
 
   box.innerHTML = `
     <div class="list-item" style="border-left:3px solid ${rep.regression_detected ? "var(--orange)" : "var(--green)"};">
       <div class="item-top">
         <div>
-          <strong style="font-size:14px;">📊 AWR 诊断报告: <code>${esc(rep.report_id || "awr")}</code></strong>
+          <strong style="font-size:14px;">📊 性能体检报告: <code>${esc(rep.report_id || "perf")}</code></strong>
           <span class="muted-text" style="font-size:12px;margin-left:8px;">生成时间: ${esc(rep.generated_at || "-")} · 快照库: ${snapshotsCount} 份</span>
         </div>
         <span class="badge ${rep.regression_detected ? "badge-warn" : "badge-ok"}">${rep.regression_detected ? "⚠️ 检测到性能/资源水位退化" : "✅ 0 退化健康稳态"}</span>
@@ -311,7 +311,7 @@ function renderBodyPerfAwrReport(rep, snapshotsCount) {
       </div>
     </div>
 
-    <!-- 3. Top 等待事件与 ADDM 根因诊断双栏 -->
+    <!-- 3. Top 等待事件与瓶颈自诊处方双栏 -->
     <div class="panel-grid-2 mt-8">
       <div class="card" style="padding:10px;">
         <div class="item-top"><strong>⏳ Top 等待与执行事件 (Wait Events · 8 档对数分位桶)</strong></div>
@@ -325,7 +325,7 @@ function renderBodyPerfAwrReport(rep, snapshotsCount) {
         </div>
       </div>
       <div class="card" style="padding:10px;">
-        <div class="item-top"><strong>🩺 ADDM 自动瓶颈诊断与调优处方 &amp; Top 操作耗时</strong></div>
+        <div class="item-top"><strong>🩺 瓶颈自诊与调优处方 &amp; Top 操作耗时</strong></div>
         <div class="mt-8">
           ${findings.map((f) => `
             <div class="list-item">
@@ -343,10 +343,10 @@ function renderBodyPerfAwrReport(rep, snapshotsCount) {
       </div>
     </div>
 
-    <!-- 4. 完整 AWR Markdown 报告原文展示区 -->
+    <!-- 4. 完整性能体检与差分报告全文展示区 -->
     <div class="card mt-8" style="padding:10px;">
       <div class="item-top">
-        <strong>📄 完整 AWR 性能诊断报告全文 (Markdown 原文 · 可直接复制归档)</strong>
+        <strong>📄 完整性能体检与差分报告全文 (Markdown 原文 · 可直接复制归档)</strong>
         <span class="badge mono">${esc(rep.report_id || "")}</span>
       </div>
       <pre id="body-perf-md-pre" class="md-pre mt-8" style="max-height:320px;overflow-y:auto;padding:10px;background:var(--panel-2);border:1px solid var(--border);border-radius:6px;">${esc(rep.markdown_summary || "")}</pre>
@@ -354,45 +354,45 @@ function renderBodyPerfAwrReport(rep, snapshotsCount) {
   `;
 }
 
-async function loadBodyPerfAwr(viewOnly, preferSnapA, preferSnapB) {
-  const box = document.getElementById("body-perf-awr-box");
+async function loadBodyPerfReport(viewOnly, preferSnapA, preferSnapB) {
+  const box = document.getElementById("body-perf-report-box");
   try {
-    const url = viewOnly ? "/api/v1/body/perf/awr?view_only=true" : "/api/v1/body/perf/awr?vs_baseline=true";
+    const url = viewOnly ? "/api/v1/body/perf/report?view_only=true" : "/api/v1/body/perf/report?vs_baseline=true";
     const data = await apiGet(url);
     populateBodyPerfSelectors(data, preferSnapA, preferSnapB, data.report?.report_id);
-    renderBodyPerfAwrReport(data.report || {}, (data.snapshots_meta || []).length);
+    renderBodyPerfReport(data.report || {}, (data.snapshots_meta || []).length);
   } catch (e) {
-    setPerfActionBanner(`❌ 加载 AWR 报告失败: ${e.message}`, true);
-    if (box) box.innerHTML = `<div class="empty">加载 AWR 报告失败: ${esc(e.message)}</div>`;
+    setPerfActionBanner(`❌ 加载性能体检报告失败: ${e.message}`, true);
+    if (box) box.innerHTML = `<div class="empty">加载性能体检报告失败: ${esc(e.message)}</div>`;
   }
 }
 
-async function generateSelectedBodyPerfAwr() {
-  const btn = document.getElementById("btn-body-perf-awr");
+async function generateSelectedBodyPerfReport() {
+  const btn = document.getElementById("btn-body-perf-report");
   const oldText = btn ? btn.innerText : "";
   const snapA = document.getElementById("body-perf-snap-a")?.value || "baseline";
   const snapB = document.getElementById("body-perf-snap-b")?.value || "live";
   if (btn) { btn.disabled = true; btn.innerText = "⏳ 正在差分分析..."; }
   mirrorBlackScreen(
-    `agent-body body perf-awr --snap-a "${snapA}" --snap-b "${snapB}"`,
+    `agent-body body perf-report --snap-a "${snapA}" --snap-b "${snapB}"`,
     "body_state",
-    { action: "perf_awr", snap_a: snapA, snap_b: snapB, vs_baseline: snapA === "baseline" }
+    { action: "perf_report", snap_a: snapA, snap_b: snapB, vs_baseline: snapA === "baseline" }
   );
   try {
-    const data = await apiPost("/api/v1/body/perf/awr", {
+    const data = await apiPost("/api/v1/body/perf/report", {
       snap_a: snapA,
       snap_b: snapB,
       vs_baseline: snapA === "baseline",
     });
     const rep = data.report || {};
     populateBodyPerfSelectors(data, snapA, snapB, rep.report_id);
-    renderBodyPerfAwrReport(rep, (data.snapshots_meta || []).length);
-    const msg = `📈 已生成并保存 AWR 差分报告 ${rep.report_id} [起点 ${rep.base_snapshot_id} (${rep.base_label}) → 终点 ${rep.target_snapshot_id} (${rep.target_label})]`;
+    renderBodyPerfReport(rep, (data.snapshots_meta || []).length);
+    const msg = `📈 已生成并保存性能体检报告 ${rep.report_id} [起点 ${rep.base_snapshot_id} (${rep.base_label}) → 终点 ${rep.target_snapshot_id} (${rep.target_label})]`;
     setPerfActionBanner(msg, false);
     showToast(msg, false);
   } catch (e) {
-    setPerfActionBanner(`❌ 生成 AWR 差分报告失败: ${e.message}`, true);
-    showToast(`生成 AWR 差分报告失败: ${e.message}`, true);
+    setPerfActionBanner(`❌ 生成性能体检报告失败: ${e.message}`, true);
+    showToast(`生成性能体检报告失败: ${e.message}`, true);
   } finally {
     if (btn) { btn.disabled = false; btn.innerText = oldText; }
   }
@@ -400,16 +400,16 @@ async function generateSelectedBodyPerfAwr() {
 
 async function loadSavedBodyPerfReport(reportId) {
   mirrorBlackScreen(
-    `agent-body body perf-awr --report-id "${reportId}"`,
+    `agent-body body perf-report --report-id "${reportId}"`,
     "body_state",
-    { action: "perf_awr", report_id: reportId }
+    { action: "perf_report", report_id: reportId }
   );
   try {
-    const data = await apiGet(`/api/v1/body/perf/awr?report_id=${encodeURIComponent(reportId)}`);
+    const data = await apiGet(`/api/v1/body/perf/report?report_id=${encodeURIComponent(reportId)}`);
     const rep = data.report || {};
     populateBodyPerfSelectors(data, rep.base_snapshot_id, rep.target_snapshot_id, rep.report_id);
-    renderBodyPerfAwrReport(rep, (data.snapshots_meta || []).length);
-    const msg = `📜 已切换展示历史 AWR 报告 ${rep.report_id} (${rep.base_snapshot_id} → ${rep.target_snapshot_id})`;
+    renderBodyPerfReport(rep, (data.snapshots_meta || []).length);
+    const msg = `📜 已切换展示历史性能体检报告 ${rep.report_id} (${rep.base_snapshot_id} → ${rep.target_snapshot_id})`;
     setPerfActionBanner(msg, false);
     showToast(msg, false);
   } catch (e) {
@@ -422,7 +422,7 @@ async function deleteSelectedBodyPerfReport() {
   const repSel = document.getElementById("body-perf-report-select");
   const reportId = repSel?.value || "";
   if (!reportId) {
-    showToast("请先选择要删除的历史 AWR 报告", true);
+    showToast("请先选择要删除的历史性能体检报告", true);
     return;
   }
   mirrorBlackScreen(
@@ -437,21 +437,21 @@ async function deleteSelectedBodyPerfReport() {
     });
     const deletedOk = res.result?.deleted;
     const msg = deletedOk
-      ? `🗑️ 已删除 AWR 历史报告 ${reportId}`
-      : `⚠️ 未找到或已删除 AWR 报告 ${reportId}`;
+      ? `🗑️ 已删除性能体检历史报告 ${reportId}`
+      : `⚠️ 未找到或已删除性能体检报告 ${reportId}`;
     setPerfActionBanner(msg, !deletedOk);
     showToast(msg, !deletedOk);
-    await loadBodyPerfAwr(true);
+    await loadBodyPerfReport(true);
   } catch (e) {
-    setPerfActionBanner(`❌ 删除 AWR 报告失败: ${e.message}`, true);
-    showToast(`删除 AWR 报告失败: ${e.message}`, true);
+    setPerfActionBanner(`❌ 删除性能体检报告失败: ${e.message}`, true);
+    showToast(`删除性能体检报告失败: ${e.message}`, true);
   }
 }
 
 async function copyBodyPerfMarkdown() {
-  const md = window.__currentAwrMarkdown || document.getElementById("body-perf-md-pre")?.innerText || "";
+  const md = window.__currentPerfReportMarkdown || document.getElementById("body-perf-md-pre")?.innerText || "";
   if (!md) {
-    showToast("当前暂无可复制的 AWR 报告内容", true);
+    showToast("当前暂无可复制的性能体检报告内容", true);
     return;
   }
   try {
@@ -460,8 +460,8 @@ async function copyBodyPerfMarkdown() {
       showToast("复制失败，请手动选中内容复制", true);
       return;
     }
-    setPerfActionBanner(`📋 已复制完整 AWR Markdown 报告 (${md.length} 字符) 到剪贴板`, false);
-    showToast(`📋 已复制 AWR Markdown 报告 (${md.length} 字符)`, false);
+    setPerfActionBanner(`📋 已复制完整性能体检 Markdown 报告 (${md.length} 字符) 到剪贴板`, false);
+    showToast(`📋 已复制性能体检 Markdown 报告 (${md.length} 字符)`, false);
   } catch (e) {
     showToast(`复制失败: ${e.message}`, true);
   }
@@ -503,7 +503,7 @@ async function triggerBodyPerfTune() {
     const msg = `⚡ L1 性能自调优完成 (${rep.elapsed_us ?? 0} μs): VmRSS ${rep.before_rss_kb ?? 0} → ${rep.after_rss_kb ?? 0} KB (释放 ${rep.rss_freed_kb ?? 0} KB) · 检查资产 ${rep.reconciled_assets_checked ?? 0}`;
     setPerfActionBanner(msg, false);
     showToast(msg, false);
-    await loadBodyPerfAwr(true);
+    await loadBodyPerfReport(true);
   } catch (e) {
     setPerfActionBanner(`❌ L1 性能自调优失败: ${e.message}`, true);
     showToast(`L1 性能自调优失败: ${e.message}`, true);

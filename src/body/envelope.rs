@@ -136,6 +136,7 @@ impl AutonomyEnvelope {
                 | "envelope"
                 | "mesh_body_manifest"
                 | "status"
+                | "perf_report"
                 | "perf_awr"
                 | "perf_snapshot"
                 | "perf_snapshots"

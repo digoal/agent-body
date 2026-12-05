@@ -75,7 +75,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 
 1. **勾选漂移**：Roadmap 标 `[x]`，但默认旗舰运行路径仍调用 `record_best_effort` 或旧适配器。
 2. **跳级扩张**：M0 发布与真实评测退出门未过，却在一个大提交里混写 M1/M2 功能代码。
-3. **God-Tool 膨胀**：对外号称冻结 `core10`，实际把 AWR、Mesh、Fast-Weight 等 20+ 动作塞进单工具（如 `body_state`）的 `action` 枚举。
+3. **God-Tool 膨胀**：对外号称冻结 `core10`，实际把性能诊断、Mesh、Fast-Weight 等 20+ 动作塞进单工具（如 `body_state`）的 `action` 枚举。
 4. **SPI 反向膨胀**：架构宣称向极简端口收敛，实测 `StorageProvider` 方法数持续增长。
 5. **自证式审批**：PDP 直接采信 LLM/MCP 调用方传入的 `confirm: true` 作为 L2 人类确认凭证。
 6. **无生产者的防御层**：增加了 `trust_level` / `contradiction_refs` 等隔离字段与召回过滤，但所有生产写入路径永远填硬编码默认值与空向量，且审计模块只报告不落盘。

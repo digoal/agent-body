@@ -1,4 +1,4 @@
-//! 内核自诊断规则引擎（PG `pg_stat_activity` + `pg_stat_statements` + Top-N 慢调用 + 5 条异常规则）
+//! 内核自诊断规则引擎（实时活动追踪 + 操作统计归因 + Top-N 慢调用 + 5 条异常规则）
 
 use agent_body_sdk::KernelObservabilitySnapshot;
 use serde::{Deserialize, Serialize};

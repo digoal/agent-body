@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体（宿主机具身底座）
 
 > **脑体分离架构**：大语言模型与客户端是可随时切换的**瞬态大脑**，本项目是永驻物理宿主机的 **Agent 本体（Agent Embodiment Substrate）**。  
-> **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · AWR 稳态代谢与自进化 · 多体联邦 Mesh。
+> **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态代谢与自进化 · 多体联邦 Mesh。
 
 [![Version](https://img.shields.io/badge/Version-v1.1.0-245A6B.svg)](docs/releases/v1.1.0.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
@@ -43,7 +43,7 @@ flowchart LR
         S["感官与知识网络<br/>(分级扫盘 / 多模态 L1A / Omni-RRF / L1~L3 图谱)"]
         C["小脑与规约脊柱<br/>(AOPCC 乐观租约 / 悲观防撞 / 放置自演化 / L0~L3)"]
         H["海马体与社会协同<br/>(FTS5+向量 RRF / 跨脑胶囊 / WFG 协作锁 / Mesh v1.0)"]
-        E["免疫稳态与自进化<br/>(双域审计 / 18 Wait Events AWR / P1~P5 探针 / Schema 自愈)"]
+        E["免疫稳态与自进化<br/>(双域审计 / 18 Wait Events 性能体检 / P1~P5 探针 / Schema 自愈)"]
     end
     HOST["物理宿主机 & 微观符号<br/>(/proc · inotify · Systemd · Cron · CodeGraph)"]
 
@@ -308,7 +308,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 |---|---|
 | **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) 功能规格 · [05-architecture.md](docs/design_doc/05-architecture.md) 分层架构 · [06-api-spec.md](docs/design_doc/06-api-spec.md) API/MCP 契约 · [07-data-model.md](docs/design_doc/07-data-model.md) 29 表模型 · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) 模块化路线 |
 | **安全、并发与图谱联邦** | [11-security-spec.md](docs/design_doc/11-security-spec.md) 五层纵深安全与抗投毒 · [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md) `L1~L3` 图谱与 `MeshEnvelope v1.0` · [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md) AOPCC 乐观-悲观自适应并发 · [19-knowledge-network-and-graph-recall-spec.md](docs/design_doc/19-knowledge-network-and-graph-recall-spec.md) 行业 Know-How 知识网络与 Omni-RRF |
-| **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) 新鲜度对账、Schema 自愈与 `P1~P5` 探针 · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) 双域全链路审计与数据驱动自进化 · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) 本体身份证、跨脑接力与 `L0~L3` 包络 · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) 18 等待事件与内生 AWR/ADDM |
+| **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) 新鲜度对账、Schema 自愈与 `P1~P5` 探针 · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) 双域全链路审计与数据驱动自进化 · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) 本体身份证、跨脑接力与 `L0~L3` 包络 · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) 18 等待事件与内生性能体检 |
 | **实证评测、微内核、可观测与事务记忆** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) 实证基准 v4.0 与效能账本 · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) 四赛道竞品同机对标 · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) 纯微内核 `kernel/` 与 `contrib/` 插件体系 · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) 全栈可观测闭环（`/metrics` + W3C Trace + `OBS-01~05`） · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) PostgreSQL SPI 事务级海马体（方案 A → 方案 B） · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) 超集检索 × DB 模糊索引 × 真基线 A/B |
 
 ---
@@ -397,7 +397,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 24. **零信任 Mesh 线协议与沙盒收件箱**：跨机协同强制采用 `MeshEnvelope v1.0`（`HMAC-SHA256` + `+-300s` 时间窗 + `NonceCache` 防重放 + 最小 Scope）；文件传输限额 `<= 10MB` 校验 SHA-256 并隔离落盘 `~/.agent-body/mesh_inbox/`（`0600`）待显式审批（详见 [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md)）。
 25. **AOPCC 乐观-悲观自适应并发与秒级碰壁自愈**：只读/客户端直连/已授权工具消费开工乐观租约（`P_valid >= 0.90`）零前置查询直行，省去整轮 LLM 对话税；高危写/端口 bind/共享锁坚守 `PESSIMISTIC_LOCK`；乐观碰壁由 `body_hook_post(success=false)` `< 2ms` 反查宿主机注入替代处方（详见 [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md)）。
 26. **双域全链路行为审计与因果存证**：全量覆盖 `IN_AGENT`（Brief/Hook/MCP/CLI/Web/Mesh）与 `OUT_OF_AGENT`（Daemon/Watcher/GC/LinkRepair/Reconciler/Learner），每条 `audit_events` 携带 `trace_id`、`before_after_delta`（`<= 4KB` 脱敏）与 `evidence_sha256`，`< 80 μs` 非阻塞落盘并支持 DuckDB OLAP 与安全导出（详见 [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md)）。
-27. **五维稳态自治、内生 AWR 与全栈可观测**：聚合五维生命体征（`0~100`）；内置 `< 100 ns` 无锁 18 等待事件直方图、`/proc/self` 探针、AWR 黄金基线差分与 ADDM `L1` 自调优；全栈暴露 Prometheus `/metrics`、W3C `traceparent`、`AGENT_BODY_LOG_FORMAT=json` 与 `contrib/obs_telemetry` `OBS-01~05` 自诊断（详见 [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) 与 [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md)）。
+27. **五维稳态自治、内生性能体检与全栈可观测**：聚合五维生命体征（`0~100`）；内置 `< 100 ns` 无锁 18 等待事件直方图、`/proc/self` 探针、性能快照黄金基线差分与瓶颈自诊 `L1` 自调优；全栈暴露 Prometheus `/metrics`、W3C `traceparent`、`AGENT_BODY_LOG_FORMAT=json` 与 `contrib/obs_telemetry` `OBS-01~05` 自诊断（详见 [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) 与 [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md)）。
 28. **位置无关交付、`<1000L` 模块化与错误可观测性**：生产路径 `0` 处 `env!("CARGO_MANIFEST_DIR")` 及宿主机硬编码，单二进制搬移任意目录 100% 通过全量基准；所有生产 `.rs` 文件严格 `< 1,000` 行；核心自治、微内核与周边路径静默 `let _ =` 清零（全仓预算 `<= 15`，当前实测 `0/15`）。
 
 ---

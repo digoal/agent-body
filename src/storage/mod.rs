@@ -1314,7 +1314,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sqlite_benchmark_awr_isolation_and_delete() {
+    fn test_sqlite_benchmark_perf_isolation_and_delete() {
         let storage = Storage::open_in_memory().expect("open");
         let mk = |run_id: &str, suite: &str| BenchmarkRunRecord {
             run_id: run_id.to_string(),
@@ -1336,11 +1336,13 @@ mod tests {
             created_at: chrono::Utc::now().to_rfc3339(),
         };
         storage.insert_benchmark_run(&mk("bench:normal-1", "full")).expect("insert normal");
-        storage.insert_benchmark_run(&mk("awr:snap:snap-1", "awr_internal")).expect("insert awr");
+        storage.insert_benchmark_run(&mk("perf:snap:snap-1", "perf_internal")).expect("insert perf");
+        storage.insert_benchmark_run(&mk("awr:snap:snap-legacy", "awr_internal")).expect("insert legacy awr");
 
         assert_eq!(storage.list_benchmark_runs(10).expect("filtered").len(), 1);
-        assert_eq!(storage.list_all_benchmark_runs(10).expect("all").len(), 2);
-        assert!(storage.delete_benchmark_run("awr:snap:snap-1").expect("delete awr"));
-        assert!(storage.get_benchmark_run("awr:snap:snap-1").expect("get deleted").is_none());
+        assert_eq!(storage.list_all_benchmark_runs(10).expect("all").len(), 3);
+        assert!(storage.delete_benchmark_run("perf:snap:snap-1").expect("delete perf"));
+        assert!(storage.get_benchmark_run("perf:snap:snap-1").expect("get deleted").is_none());
+        assert!(storage.delete_benchmark_run("awr:snap:snap-legacy").expect("delete legacy"));
     }
 }

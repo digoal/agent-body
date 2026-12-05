@@ -1,6 +1,6 @@
 //! Phase 87 / ISSUE #61: Active Session Live View
 //!
-//! 灵感来自 PostgreSQL `pg_stat_activity`：只读、低开销、实时聚合。
+//! 灵感来自高并发系统的实时活动监视视图：只读、低开销、实时聚合。
 //!
 //! ## 数据来源
 //! - `audit_events` 表（TTL 窗口内，按 `session_id` 分组）

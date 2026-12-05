@@ -36,7 +36,7 @@ PostgreSQL 之所以能在保持相对克制、稳健内核的同时，孕育出
 |---|---|---|
 | `src/config/` | 内核基础配置加载、校验与目录权限收敛 | 各 `contrib` 自持独立配置节（由 `.control.toml` 与配置反序列化器加载） |
 | `src/storage/` | `TableAmRoutine`、8 张 `body_cat_*` 目录、核心基表与 `storage-sqlite` / `storage-memory` | `contrib/am_postgres`（PG + pgvector）、`contrib/am_duckdb_olap`（DuckDB 列存与同步） |
-| `src/body/` | `BodyManifest` 骨架（含 `host_labels`）、`ContinuityCapsule` 槽位、`AutonomyEnvelope`、`WaitEventRegistry` | `contrib/diag_awr_addm`（AWR 报表库/ADDM 诊断）、`contrib/shadow_ab_probe`（Shadow A/B 对照） |
+| `src/body/` | `BodyManifest` 骨架（含 `host_labels`）、`ContinuityCapsule` 槽位、`AutonomyEnvelope`、`WaitEventRegistry` | `contrib/obs_telemetry`（性能体检报表库/瓶颈自诊）、`contrib/shadow_ab_probe`（Shadow A/B 对照） |
 | `src/coordination/` | `CoordinationEngine`（租约锁 CAS + 层次互斥 + WFG 死锁消解 + WaitQueue） | 跨机锁协调透传迁移至 `contrib/fed_peer_mesh` |
 | `src/brief/` | 预算裁剪组装骨架与 `AOPCC` 乐观租约数学判定引擎 | 具体简报块数据源由已挂载的 `contrib` 探针与索引通道提供 |
 | `src/hooks/` | 7 大 Hook 插槽调度链、`EventBus` 开放事件总线、规则/Pipeline 执行器 | `contrib/hooks_client_gen`（Claude/Cursor/Codex 客户端配置生成）、`contrib/hook_*` |
@@ -100,7 +100,7 @@ agent-body/
 │   ├── gov_host_gc/                   # UDF/BgWorker 扩展：宿主垃圾清理与过期资产代谢
 │   ├── gov_ecosystem/                 # UDF 扩展：MCP/SKILL 通讯录与 Context 防爆路由
 │   ├── fed_peer_mesh/                 # UDF/HTTP 扩展：MeshEnvelope v1.0 跨机对话与沙盒投递
-│   ├── diag_awr_addm/                 # UDF/BgWorker 扩展：AWR 黄金基线、快照差分与 ADDM 诊断
+│   ├── diag_perf_tuner/               # UDF/BgWorker 扩展：性能黄金基线、快照差分与瓶颈自诊
 │   ├── ui_web_console/                # HTTP 扩展：Web UI 2.0 控制台与可视化拓扑大屏
 │   ├── demo_roadshow/                 # UDF 扩展：7 大路演演示剧场沙盒
 │   └── bench_empirical/               # UDF 扩展：Benchmark v4.1 全套评测负载
@@ -228,7 +228,7 @@ CREATE TABLE IF NOT EXISTS body_cat_hook (
     fail_policy     TEXT NOT NULL CHECK (fail_policy IN ('fail_closed','fail_open'))
 );
 
--- 8. body_cat_bgworker: 后台自治协程登记表 (对标 pg_stat_activity 后台工作进程视图)
+-- 8. body_cat_bgworker: 后台自治协程登记表 (活跃工作协程视图)
 CREATE TABLE IF NOT EXISTS body_cat_bgworker (
     worker_id       TEXT PRIMARY KEY,
     owner_ext_id    TEXT NOT NULL REFERENCES body_cat_extension(ext_id) ON DELETE CASCADE,
@@ -546,7 +546,7 @@ sequenceDiagram
 | `contrib/gov_placement` | `src/placement/` | `ProcRoutine` + `ExecutorStartHook` + `BgWorker` | `ext_gov_placement__rules`；个人工作区 8 大放置规范 |
 | `contrib/gov_host_gc` & `gov_ecosystem` & `gov_feedback` | `src/env/gc.rs`, `src/ecosystem/`, `src/feedback/` | `ProcRoutine` + `BgWorker` | `ext_gov_eco__*`；宿主清理、MCP/SKILL 通讯录与反馈同步 |
 | `contrib/fed_peer_mesh` | `src/mesh/` | `ProcRoutine` + HTTP 扩展路由 | `ext_fed_mesh__dialogues`, `ext_fed_mesh__transfers` |
-| `contrib/diag_awr_addm` | `src/body/perf_awr/` (报表与调优部分) | `ProcRoutine` + `BgWorker` | `ext_diag_awr__snapshots`；消费内核 `WaitEventRegistry` 原子计数生成 AWR 报告 |
+| `contrib/diag_perf_tuner` | `src/body/perf/` (报表与调优部分) | `ProcRoutine` + `BgWorker` | `ext_diag_perf__snapshots`；消费内核 `WaitEventRegistry` 原子计数生成性能体检报告 |
 | `contrib/ui_web_console` & `demo_roadshow` & `bench_empirical` | `src/web/assets/`, `src/demo/`, `src/benchmark/` | HTTP 静态挂载 + `ProcRoutine` | `ext_bench__runs`；Web 2.0 工作台、7 大路演与 Benchmark `v4.1` 全部外置 |
 
 ### 6.2 重构完成后在 `contrib/` 新增的场景 GAP 模块（`Phase K4`：内核 0 行改动）

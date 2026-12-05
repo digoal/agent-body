@@ -204,7 +204,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     println!("{}", out);
                 } else {
                     println!(
-                        "📸 已抓取本体 AWR 性能快照 `{}` (label={}, baseline={}) | RSS={} KB | HWM={} KB | FDs={} | 稳态分={:.1}",
+                        "📸 已抓取本体性能快照 `{}` (label={}, baseline={}) | RSS={} KB | HWM={} KB | FDs={} | 稳态分={:.1}",
                         snap.snapshot_id,
                         snap.label,
                         snap.is_baseline,
@@ -215,15 +215,15 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     );
                 }
             }
-            BodyCommands::PerfAwr { snap_a, snap_b, report_id, vs_baseline, json } => {
+            BodyCommands::PerfReport { snap_a, snap_b, report_id, vs_baseline, json } => {
                 let rep = if let Some(rid) = report_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    agent_body::body::BodyPerfEngine::load_awr_report(
+                    agent_body::body::BodyPerfEngine::load_perf_report(
                         storage.provider().as_ref(),
                         rid,
                     )
-                    .ok_or_else(|| anyhow::anyhow!("未找到历史 AWR 报告: {}", rid))?
+                    .ok_or_else(|| anyhow::anyhow!("未找到历史性能体检报告: {}", rid))?
                 } else {
-                    agent_body::body::BodyPerfEngine::generate_awr_report(
+                    agent_body::body::BodyPerfEngine::generate_perf_report(
                         &storage,
                         snap_a.as_deref(),
                         snap_b.as_deref(),
@@ -263,9 +263,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 if json {
                     println!("{}", out);
                 } else if snapshots.is_empty() {
-                    println!("ℹ️ 快照库暂无已保存的 AWR 性能快照。");
+                    println!("ℹ️ 快照库暂无已保存的性能快照。");
                 } else {
-                    println!("📸 已保存 {} 份本体 AWR 性能快照：", snapshots.len());
+                    println!("📸 已保存 {} 份本体性能快照：", snapshots.len());
                     for s in &snapshots {
                         println!(
                             "  - `{}` [{}] {} | RSS={} KB | FDs={} | BodyTime={} μs | 稳态={:.1}",
@@ -282,7 +282,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             }
             BodyCommands::PerfReports { json } => {
                 let reports =
-                    agent_body::body::BodyPerfEngine::list_awr_reports_meta(storage.provider().as_ref());
+                    agent_body::body::BodyPerfEngine::list_perf_reports_meta(storage.provider().as_ref());
                 let payload = serde_json::json!({
                     "reports": reports,
                     "count": reports.len(),
@@ -298,9 +298,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 if json {
                     println!("{}", out);
                 } else if reports.is_empty() {
-                    println!("ℹ️ 报告库暂无已保存的 AWR 差分诊断报告。");
+                    println!("ℹ️ 报告库暂无已保存的性能体检差分报告。");
                 } else {
-                    println!("📈 已保存 {} 份 AWR 历史诊断报告：", reports.len());
+                    println!("📈 已保存 {} 份性能体检历史报告：", reports.len());
                     for r in &reports {
                         println!(
                             "  - `{}` [{} → {}] {} | RSS漂移={:+.1}% | 退化={}",
@@ -332,7 +332,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     println!("{}", out);
                 } else {
                     println!(
-                        "🗑️ 已处理 AWR 清理请求: kind={}, target_id={}, deleted={}",
+                        "🗑️ 已处理性能资产清理请求: kind={}, target_id={}, deleted={}",
                         res.get("kind").and_then(|v| v.as_str()).unwrap_or(&kind),
                         id,
                         res.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false)
@@ -604,7 +604,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 }
             }
         }
-        BodyCommands::Statements {
+        BodyCommands::ToolStats {
             window_secs,
             top_n,
             buckets,
@@ -622,10 +622,10 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 println!(
-                    "╔═ Session Statements (window={}s, events={}, sort={}) ═╗",
+                    "╔═ 工具耗时画像 (window={}s, events={}, sort={}) ═╗",
                     report.window_secs, report.total_events, report.sort_by
                 );
-                println!("-- Top-{} Slow Tools (pg_stat_statements) --", report.top_slow_tools.len());
+                println!("-- Top-{} 工具耗时排行 --", report.top_slow_tools.len());
                 for (i, t) in report.top_slow_tools.iter().enumerate() {
                     println!(
                         "  #{:<2} {:<26} [{}] calls={} err={}({:.0}%) mean={:.1}ms p95={:.1}ms max={:.1}ms stddev={:.1}ms total={:.1}ms",

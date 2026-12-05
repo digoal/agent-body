@@ -257,7 +257,7 @@ impl FreshnessReconciler {
 
         drop(active_memories);
         drop(fact_nodes);
-        if let Err(e) = storage.provider().get_benchmark_run("awr:pragma_optimize") {
+        if let Err(e) = storage.provider().get_benchmark_run("perf:pragma_optimize") {
             eprintln!("[Reconcile][WARN] 读取 pragma_optimize 状态失败: {}", e);
         }
         let _trimmed = crate::platform::trim_glibc_heap();

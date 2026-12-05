@@ -78,7 +78,7 @@ flowchart TD
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划与四大发行版装配规格；
 - `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 30 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；
-- `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf_awr/*`）；
+- `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf/*`）；
 - `src/config/mod.rs`：当前的 `config.toml` 配置项结构体（含 `AGENT_BODY_CONFIG`、`[workspace]` 与三态 `[runtime]`）；
 - `src/storage/schema.sql` & `src/storage/sqlite_provider/schema_reconcile.rs`：预置的 8 大放置规则、分级扫描策略与老库事务式无损自愈；
 - `src/links/` & `src/fact/`：`L1_EXPLICIT`/`L2_STRUCTURAL`/`L3_SEMANTIC` 分层加权图谱、断链体检规则与 CodeGraph 穿透接口；

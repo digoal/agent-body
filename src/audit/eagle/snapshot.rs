@@ -9,7 +9,7 @@
 //! Agent 的画像会漂移——昨天健康的 Agent，今天可能开始重复调用、烧 token、
 //! 失败率上升；而这些劣化**不会触发任何告警**，因为画像本身没有基线。
 //!
-//! 对标 Oracle AWR / perfinsight：**基线（Baseline）**——把「表现良好时的状态」
+//! 借鉴历史性能报告机制：**基线（Baseline）**——把「表现良好时的状态」
 //! 存下来，之后拿当前状态与之对比，找出显著偏差（degradation）。
 //!
 //! ## 诚实性纪律（严守，否则就是自欺）
@@ -123,7 +123,7 @@ const METRICS: &[MetricSpec] = &[
 
 // ─────────────────────────── 对外数据结构 ────────────────────────────
 
-/// Phase 93: Agent 级画像快照（AWR snapshot 语义）
+/// Phase 93: Agent 级画像快照（基线差分语义）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileSnapshot {
     /// 快照 ID（agent + window + 时间桶的确定性哈希）

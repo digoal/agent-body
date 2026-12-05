@@ -108,7 +108,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         report.external_services_migrated
                     );
                     println!(
-                        "  - 存证与审计:   Bench/AWR {} / 账本 {} / 审计 {} / 规范事件 {} / 胶囊 {}",
+                        "  - 存证与审计:   Bench/Perf {} / 账本 {} / 审计 {} / 规范事件 {} / 胶囊 {}",
                         report.benchmark_runs_migrated,
                         report.effectiveness_ledger_migrated,
                         report.audit_events_migrated,

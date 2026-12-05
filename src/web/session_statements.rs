@@ -1,4 +1,4 @@
-//! Phase 88: `pg_stat_statements` 风格慢工具 Top-N 与跨 Agent P95 趋势聚合引擎
+//! Phase 88: 工具耗时画像 Top-N 与跨 Agent P95 趋势聚合引擎
 
 use std::collections::HashMap;
 
@@ -13,7 +13,7 @@ use crate::web::sessions::{
     resolve_tool_identity, round2, unix_now_secs,
 };
 
-/// Phase 88: `pg_stat_statements` 风格慢工具统计行
+/// Phase 88: 工具耗时画像统计行
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolStatRow {
     /// 聚合主键：`category:tool_name`
@@ -40,7 +40,7 @@ pub struct ToolStatRow {
     pub p95_time_ms: f64,
     /// P99 耗时（毫秒）
     pub p99_time_ms: f64,
-    /// 标准差（毫秒，对标 `pg_stat_statements.stddev_exec_time`）
+    /// 标准差（毫秒）
     pub stddev_time_ms: f64,
     /// 累计输出字节数
     pub total_out_bytes: u64,
@@ -92,7 +92,7 @@ pub struct AgentP95Trend {
     pub delta_pct: f64,
 }
 
-/// Phase 88: `pg_stat_statements` 风格会话级慢工具与跨 Agent P95 趋势报告
+/// Phase 88: 会话级工具耗时画像与跨 Agent P95 趋势报告
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionStatementsReport {
     /// 统计时间窗口（秒）
@@ -109,7 +109,7 @@ pub struct SessionStatementsReport {
     pub generated_at: String,
 }
 
-/// Phase 88: 聚合 `pg_stat_statements` 风格的慢工具 Top-N 与跨 Agent P95 趋势统计
+/// Phase 88: 聚合工具耗时画像 Top-N 与跨 Agent P95 趋势统计
 pub fn build_statements_report(
     storage: &dyn StorageProvider,
     window_secs: u64,
@@ -150,7 +150,7 @@ pub fn build_statements_report(
 
     let total_events = filtered.len() as u64;
 
-    // 1) 按 tool_key 聚合（pg_stat_statements 维度）
+    // 1) 按 tool_key 聚合工具耗时画像
     struct ToolAcc {
         category: String,
         tool_name: String,

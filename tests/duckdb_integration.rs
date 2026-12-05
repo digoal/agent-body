@@ -257,7 +257,7 @@ fn test_sync_pipeline_incremental() {
 }
 
 #[test]
-fn test_duckdb_provider_parity_rules_links_stale_emb_awr_sandbox() {
+fn test_duckdb_provider_parity_rules_links_stale_emb_perf_sandbox() {
     use agent_body::storage::{
         AuditEventRecord, BenchmarkRunRecord, LinkRecord, ScanPolicy,
     };
@@ -355,10 +355,10 @@ fn test_duckdb_provider_parity_rules_links_stale_emb_awr_sandbox() {
     provider.upsert_asset(&asset_stale).expect("upsert stale");
     assert!(provider.get_asset_embedding(&asset.path).expect("emb").is_empty());
 
-    // benchmark_runs awr:% 过滤与 delete_bench_sandbox_records 清理 audit_events
-    let awr = BenchmarkRunRecord {
-        run_id: "awr:snap:duck-1".to_string(),
-        suite_name: "awr_internal".to_string(),
+    // benchmark_runs perf:% 与 awr:% 过滤与 delete_bench_sandbox_records 清理 audit_events
+    let perf_rec = BenchmarkRunRecord {
+        run_id: "perf:snap:duck-1".to_string(),
+        suite_name: "perf_internal".to_string(),
         git_commit: "c".to_string(),
         app_version: "0.4.0".to_string(),
         host_fingerprint: serde_json::json!({}),
@@ -371,14 +371,21 @@ fn test_duckdb_provider_parity_rules_links_stale_emb_awr_sandbox() {
         total_noise_blocked: 0,
         sla_passed: true,
         results_json: serde_json::json!({}),
-        report_sha256: "awr".to_string(),
+        report_sha256: "perf".to_string(),
         duration_ms: 0,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
-    provider.insert_benchmark_run(&awr).expect("insert awr");
+    provider.insert_benchmark_run(&perf_rec).expect("insert perf");
+    let legacy_awr = BenchmarkRunRecord {
+        run_id: "awr:snap:duck-legacy".to_string(),
+        suite_name: "awr_internal".to_string(),
+        ..perf_rec.clone()
+    };
+    provider.insert_benchmark_run(&legacy_awr).expect("insert legacy awr");
     assert!(provider.list_benchmark_runs(10).expect("list").is_empty());
-    assert_eq!(provider.list_all_benchmark_runs(10).expect("list all").len(), 1);
-    assert!(provider.delete_benchmark_run("awr:snap:duck-1").expect("del awr"));
+    assert_eq!(provider.list_all_benchmark_runs(10).expect("list all").len(), 2);
+    assert!(provider.delete_benchmark_run("perf:snap:duck-1").expect("del perf"));
+    assert!(provider.delete_benchmark_run("awr:snap:duck-legacy").expect("del legacy awr"));
 
     provider
         .insert_audit_event(&AuditEventRecord {
@@ -848,8 +855,8 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     .expect("svc");
 
     src.insert_benchmark_run(&BenchmarkRunRecord {
-        run_id: "awr:snap:mig-1".to_string(),
-        suite_name: "awr_internal".to_string(),
+        run_id: "perf:snap:mig-1".to_string(),
+        suite_name: "perf_internal".to_string(),
         git_commit: "g".to_string(),
         app_version: "0.4.0".to_string(),
         host_fingerprint: serde_json::json!({}),
@@ -862,11 +869,11 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         total_noise_blocked: 0,
         sla_passed: true,
         results_json: serde_json::json!({}),
-        report_sha256: "awr".to_string(),
+        report_sha256: "perf".to_string(),
         duration_ms: 0,
         created_at: now.clone(),
     })
-    .expect("awr run");
+    .expect("perf run");
     src.insert_effectiveness_event(&EffectivenessLedgerRecord {
         event_id: "eff-mig-1".to_string(),
         session_id: "s".to_string(),
@@ -1006,7 +1013,7 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
     assert_eq!(dst.list_mcp_catalog().expect("mcps").len(), 1);
     assert_eq!(dst.list_skills_catalog().expect("skills").len(), 1);
     assert_eq!(dst.list_external_services(None).expect("svcs").len(), 1);
-    assert_eq!(dst.list_all_benchmark_runs(10).expect("awr migrated").len(), 1);
+    assert_eq!(dst.list_all_benchmark_runs(10).expect("perf migrated").len(), 1);
     assert_eq!(dst.list_mesh_dialogues(10).expect("dlgs").len(), 1);
     assert_eq!(dst.list_mesh_transfers(10).expect("trs").len(), 1);
     assert_eq!(dst.list_body_checkpoints(None, 10).expect("cps").len(), 1);

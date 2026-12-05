@@ -2,7 +2,7 @@
 
 > **版本**: v1.1.0 (Rust Edition)
 > **更新时间**: 2026-12-01
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 82 核心 SPI + 3 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / AWR / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 82 核心 SPI + 3 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
 
 ---
 
@@ -75,7 +75,7 @@ agent-body/
 │   ├── ecosystem_integration.rs       # MCP/SKILL 生态目录与防爆路由测试
 │   ├── mesh_integration.rs            # 多机 MeshEnvelope HMAC 签名防重放与收件箱隔离测试
 │   ├── audit_integration.rs           # 双域审计脱敏、防洪与统计测试
-│   ├── body_awr_integration.rs        # 本体身份证、AWR 快照、黄金基线与 L0~L3 包络测试
+│   ├── body_perf_integration.rs       # 本体身份证、性能体检快照、黄金基线与 L0~L3 包络测试
 │   ├── hooks_integration.rs           # Hook 自动同步、Token Guard deny/overwrite 与 <2ms 碰壁处方自愈测试
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件

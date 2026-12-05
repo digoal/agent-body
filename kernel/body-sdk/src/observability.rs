@@ -40,7 +40,7 @@ pub struct KernelWaitSnapshotRow {
     pub histogram_buckets: [u64; 8],
 }
 
-/// 算子/探针/Hook/协程执行聚合统计行（对标 PostgreSQL `pg_stat_statements`）
+/// 算子/探针/Hook/协程执行聚合统计行
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KernelOpStatsRow {
     pub kind: String,
@@ -55,7 +55,7 @@ pub struct KernelOpStatsRow {
     pub avg_us: f64,
 }
 
-/// 当前正在执行中的活跃操作快照（对标 PostgreSQL `pg_stat_activity`）
+/// 当前正在执行中的活跃操作快照
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlightOpSnapshot {
     pub trace_id: String,

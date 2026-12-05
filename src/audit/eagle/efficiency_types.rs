@@ -41,7 +41,7 @@ pub fn scope_of(category: &str) -> Scope {
 
 // ─────────────────────────── 对外数据结构 ────────────────────────────
 
-/// Phase 90: 动作指纹（`pg_stat_statements` 风格）
+/// Phase 90: 动作指纹（耗时与频率聚合画像）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionFingerprint {
     /// 指纹键：`category:action`

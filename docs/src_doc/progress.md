@@ -14,7 +14,7 @@
 | **Phase 21~28** | 黑白屏 1:1 Parity、7 幕路演演示剧场、Ollama L1/L2 分层语义、比较优势思想起源、实证 Benchmark 内核 | Benchmark `v1.0` / `COMP` 基础框架 / 昼夜蓝图主题 | [archive/roadmap-phase21-22.md](archive/roadmap-phase21-22.md) ~ [28](archive/roadmap-phase27-28.md) |
 | **Phase 29~39** | 全景属性字典、反馈总账与新鲜度写穿 (`FreshnessReconciler`)、`SecretRedactor` & 抗投毒、`EVOLUTION_GUIDE.md`、竞品对标 `v3.0`、帕累托双门禁 `v3.1~v3.3` | 零重扫活地图 + `P1~P5` 五点探针 + `DQ1~DQ5` | [archive/roadmap-phase29.md](archive/roadmap-phase29.md) ~ [39](archive/roadmap-phase38-39.md) |
 | **Phase 40~43** | 多维证据分层图谱 (`L1~L3`)、`MeshEnvelope v1.0` HMAC 防重放、AOPCC 乐观-悲观并发控制 (`<2ms` 自愈)、双域全链路审计与 Watcher 60s 折叠 | `W13~W16` / `DQ6~DQ7` / `PR-11~12` | [archive/roadmap-phase40-41.md](archive/roadmap-phase40-41.md) ~ [43](archive/roadmap-phase43.md) |
-| **Phase 44~51** | 升维「脑体分离 · Agent 本体」(`src/body/` 第 43 工具)、全面硬切 `agent-body`、600% CPU 根治、内生 18 Wait Events + AWR/ADDM、体系化演说 HTML 矩阵 | 9 份演说 HTML + 确定性质量门禁 + `W17` / `DQ8` | [archive/roadmap-phase44-45.md](archive/roadmap-phase44-45.md) ~ [51](archive/roadmap-phase51.md) |
+| **Phase 44~51** | 升维「脑体分离 · Agent 本体」(`src/body/` 第 43 工具)、全面硬切 `agent-body`、600% CPU 根治、内生 18 Wait Events + 性能快照与瓶颈自诊、体系化演说 HTML 矩阵 | 9 份演说 HTML + 确定性质量门禁 + `W17` / `DQ8` | [archive/roadmap-phase44-45.md](archive/roadmap-phase44-45.md) ~ [51](archive/roadmap-phase51.md) |
 
 ---
 
@@ -23,8 +23,8 @@
 | Phase / 里程碑 | 主题 | 核心交付摘要 | 对应 ISSUE | 路线图 / 凭证 | 状态 |
 |:---:|---|---|---:|---|:---:|
 | **Phase 52** | 方案 A Stage 1 — P0 安全止血与运行时排雷 | 修复 `Dockerfile`/`docker-compose`/`build.rs`、MCP `spawn_blocking` 与防 Panic、`body_bridge.py` 破坏命令与 Web `GET` 写库鉴权、`ledger` 死锁误报/拒锁、`cli_args` 布尔参数与文档断链 | `#36` | [roadmap-phase52.md](roadmap-phase52.md) | ✅ **已完成** |
-| **Phase 53** | 方案 A Stage 2 — 三后端存储对齐与 OLAP 真修复 | SPI `82→87`，消除 PG `pgvector` 强依赖、`memories.sensitive` 对齐、`awr:%` 隔离与淘汰、20 实体热迁移、`SyncPipeline` 10 表与真实 DuckDB 时间窗分析 | `#37` | [roadmap-phase53.md](roadmap-phase53.md) | ✅ **已完成** |
-| **Phase 54** | 方案 A Stage 3 — Telemetry 18/18 与动作级真 Parity | SPI #88 修复过期锁检测、18/18 WaitEvent 全埋点、`perf-delete`/AWR 报告检索全端 1:1:1、Web DQ1~9、`codex`/`hermes` Hook、全维 TUI 与 Benchmark `v3.8` (`W18`/`M6`/`DQ9`/`PR-14`) | `#38` | [roadmap-phase54.md](roadmap-phase54.md) | ✅ **已完成** |
+| **Phase 53** | 方案 A Stage 2 — 三后端存储对齐与 OLAP 真修复 | SPI `82→87`，消除 PG `pgvector` 强依赖、`memories.sensitive` 对齐、`perf:%`/`awr:%` 隔离与淘汰、20 实体热迁移、`SyncPipeline` 10 表与真实 DuckDB 时间窗分析 | `#37` | [roadmap-phase53.md](roadmap-phase53.md) | ✅ **已完成** |
+| **Phase 54** | 方案 A Stage 3 — Telemetry 18/18 与动作级真 Parity | SPI #88 修复过期锁检测、18/18 WaitEvent 全埋点、`perf-delete`/性能报告检索全端 1:1:1、Web DQ1~9、`codex`/`hermes` Hook、全维 TUI 与 Benchmark `v3.8` (`W18`/`M6`/`DQ9`/`PR-14`) | `#38` | [roadmap-phase54.md](roadmap-phase54.md) | ✅ **已完成** |
 | **Phase 55** | 方案 A Stage 4 — 可移植解耦与跨平台加固 | `[workspace]` 抽象、三后端动态种子去硬编码、打通 `AGENT_BODY_CONFIG`/`MemoryFactory`/`[[hooks]]`/`[[pipelines]]`/`ignore_patterns`、`gnu` 条件编译、Windows `netstat` 与 32KB 有界 HTTP 读取 | `#39` | [roadmap-phase55.md](roadmap-phase55.md) | ✅ **已完成** |
 | **Phase 56** | 架构治理 — 拆 God File、压吞错、补集成测试与升级门禁 | `>1500L` 生产文件 `7→0`；`let _ =` 降为 `43/50`（核心自治模块 `0`）+ `RunningFlagGuard`；新增 5 组跨模块集成测试；质量门禁升级 | `#40` | [roadmap-phase56.md](roadmap-phase56.md) | ✅ **已完成** |
 | **Phase 57** | **全物料大一统与 `v1.0.0 GA` 正式发版** | 损毁规格修复、3 SKILL + 10 卷手册 + 架构文档刷新、历史文档归档、9/9 演说对齐与公众长文重写、`Cargo.toml` 升 `1.0.0` + `v1.0.0.md` 发布验收 | `#41` | [roadmap-phase57.md](roadmap-phase57.md) | ✅ **已完成** |

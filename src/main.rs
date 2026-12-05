@@ -253,7 +253,10 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "audit", "summary", "--window", "7d"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "audit", "evolve", "--auto-feedback"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-snapshot", "--label", "gold", "--set-baseline"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "perf-report", "--vs-baseline", "true"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-awr", "--vs-baseline", "true"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "tool-stats", "--top-n", "5"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "body", "statements", "--top-n", "5"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-tune"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "manifest"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "vitals"]).is_ok());

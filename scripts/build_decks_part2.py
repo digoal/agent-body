@@ -895,7 +895,7 @@ def build_talk_06() -> None:
                         "accent": C_TEAL_D,
                         "bg": C_TEAL_L,
                         "lines": [
-                            f"W1~W{WL_CNT} 覆盖 6 大器官与 PG18 AWR/M1~M3",
+                            f"W1~W{WL_CNT} 覆盖 6 大器官与 PG18 体检/M1~M3",
                             f"M1~M{MICRO_CNT} 锁定微秒级内核与无锁探针 SLA",
                             f"DQ1~DQ{DQ_CNT} 直查宿主机库与快权重血缘",
                             ("一键全量回归，帕累托质量零降级", True),
@@ -1311,7 +1311,7 @@ def build_index_hub() -> None:
       <g transform="translate(714,90)">
         <rect x="0" y="0" width="84" height="90" rx="10" fill="#FFFFFF" stroke="#2D7187" stroke-width="1.3"/>
         {icon_badge("shield", 42, 34, 18, C_TEAL_2)}
-        <text x="42" y="74" font-family="var(--f-s)" font-size="12" fill="#162A33" font-weight="700" text-anchor="middle">免疫 AWR</text>
+        <text x="42" y="74" font-family="var(--f-s)" font-size="12" fill="#162A33" font-weight="700" text-anchor="middle">免疫体检</text>
       </g>
       <g transform="translate(808,90)">
         <rect x="0" y="0" width="84" height="90" rx="10" fill="#FFFFFF" stroke="#1F5E73" stroke-width="1.3"/>
@@ -1420,7 +1420,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
         <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">去Skills目录路由</span><span class="chip">四通道入库机制</span><span class="chip">三层有向图</span><span class="chip">目录锁 + WFG</span>
-        <span class="chip">写穿净水器</span><span class="chip">600% CPU AWR 曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
+        <span class="chip">写穿净水器</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>

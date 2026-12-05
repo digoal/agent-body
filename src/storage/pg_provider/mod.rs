@@ -691,11 +691,11 @@ mod tests {
                 >= 1
         );
 
-        // 5. benchmark_runs awr:% 过滤与删除
-        let awr_id = format!("awr:snap:pg-{}", uid);
-        let awr_run = BenchmarkRunRecord {
-            run_id: awr_id.clone(),
-            suite_name: "awr_internal".to_string(),
+        // 5. benchmark_runs perf:% 与 awr:% 过滤与删除
+        let perf_id = format!("perf:snap:pg-{}", uid);
+        let perf_run = BenchmarkRunRecord {
+            run_id: perf_id.clone(),
+            suite_name: "perf_internal".to_string(),
             git_commit: "pg".to_string(),
             app_version: crate::VERSION.to_string(),
             host_fingerprint: serde_json::json!({}),
@@ -708,26 +708,26 @@ mod tests {
             total_noise_blocked: 0,
             sla_passed: true,
             results_json: serde_json::json!({}),
-            report_sha256: "awr".to_string(),
+            report_sha256: "perf".to_string(),
             duration_ms: 0,
             created_at: chrono::Utc::now().to_rfc3339(),
         };
-        provider.insert_benchmark_run(&awr_run).expect("insert awr");
+        provider.insert_benchmark_run(&perf_run).expect("insert perf");
         assert!(
             provider
                 .list_benchmark_runs(100)
                 .expect("filtered")
                 .iter()
-                .all(|r| !r.run_id.starts_with("awr:"))
+                .all(|r| !r.run_id.starts_with("perf:") && !r.run_id.starts_with("awr:"))
         );
         assert!(
             provider
                 .list_all_benchmark_runs(100)
                 .expect("all")
                 .iter()
-                .any(|r| r.run_id == awr_id)
+                .any(|r| r.run_id == perf_id)
         );
-        assert!(provider.delete_benchmark_run(&awr_id).expect("del awr"));
+        assert!(provider.delete_benchmark_run(&perf_id).expect("del perf"));
 
         // 6. Preflight PostgreSQL 连通性探针通过
         let mut cfg = crate::config::Config::default();

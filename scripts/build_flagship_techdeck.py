@@ -2,7 +2,7 @@
 """Build presentation/agent-body-deck.html (25-slide Visual-First Deep Technical Deck).
 
 Decks-as-Code generator using bespoke architectural SVG diagrams & visual code maps.
-Grounded 100% in Agent Body v1.1.0 source code, live Benchmark v4.1, and AWR telemetry.
+Grounded 100% in Agent Body v1.1.0 source code, live Benchmark v4.1, and built-in performance telemetry.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from deck_engine import (
     svg_pipeline,
     vis_agent_usage_mcp_hook_skill,
     vis_aopcc_highway,
-    vis_awr_telemetry,
+    vis_perf_telemetry,
     vis_benchmark_pareto,
     vis_blind_agent_scene,
     vis_competitor_arena,
@@ -94,7 +94,7 @@ def build_tech_deck() -> None:
             ),
             "script": (
                 "各位技术同行好，这份 27 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 45 到 60 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、AOPCC 期望代价数学边界、内生 Wait Events / AWR / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、AOPCC 期望代价数学边界、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -513,7 +513,7 @@ def build_tech_deck() -> None:
             "title": "内生性能工程①：无锁 6 类 18 等待事件 × /proc/self 探针",
             "lead": "零堆分配 RAII 埋点 (&lt;100ns) · <b>单二进制零 eBPF / OTel 依赖</b>",
             "svg": svg_code_and_flow(
-                left_title="无锁等待事件直方图 (src/body/perf_awr/)",
+                left_title="无锁等待事件直方图 (src/body/perf/)",
                 file_ref="ISSUE #32 · Phase 50",
                 code_lines=[
                     "// 6 大类 18 种子事件: Lock / IO / Net / CPU / IPC / Idle",
@@ -528,7 +528,7 @@ def build_tech_deck() -> None:
                 right_title="BODY TIME MODEL & ZERO OVERHEAD",
                 right_cards=[
                     ("Body Time 正交分解", "CPU / Lock / IO / Net / IPC 一眼定位真瓶颈", "杜绝把 SQLite 锁争用误判成 Ollama 慢"),
-                    ("操作级 P50 / P95 / P99", "对标 pg_stat_statements 聚合高频工具延迟", "18/18 WaitEventId 全覆盖 (hygiene 强检)"),
+                    ("操作级 P50 / P95 / P99", "原生工具耗时画像聚合高频调用分位延迟", "18/18 WaitEventId 全覆盖 (hygiene 强检)"),
                     ("零特权单二进制移植", "无需 root / libbpf，非特权容器直接开箱生效", "M6 无锁探针实测 P50 仅 7 μs"),
                 ],
                 animated=True,
@@ -539,24 +539,24 @@ def build_tech_deck() -> None:
                 "Step 3/4：操作级分位统计直连 SQLite / LinksEngine / Reconciler",
                 "Step 4/4：零特权直读 /proc/self 获取 VmRSS 与 FD，兼容任意容器环境",
             ],
-            "next": "看 AWR 黄金基线、ADDM 自调优以及 600% CPU 生产事故的真实压降曲线。",
+            "next": "看性能黄金基线、DIAG 瓶颈自调优以及 600% CPU 生产事故的真实压降曲线。",
             "script": (
                 "左边短短 8 行代码就是核心机密：纯 AtomicU64 加 8 档对数桶，RAII 埋点不到 100 纳秒、零堆分配，配合零特权 /proc/self 探针，把数据库内核的等待事件模型原生搬进了单二进制本体。"
             ),
         },
-        # 19 内生性能工程② · AWR 仪表盘与 600% CPU 根治曲线
+        # 19 内生性能工程② · 性能体检仪表盘与 600% CPU 根治曲线
         {
-            "eyebrow": "20 · BUILT-IN PERF II · AWR & 600% CPU POSTMORTEM",
-            "title": "内生性能工程②：AWR 黄金基线 × 600% CPU 事故压降曲线",
-            "lead": "32 份滚动快照 · <b>ADDM 5 规则自动定位 · L1 一键内存回收</b>",
-            "svg": vis_awr_telemetry(animated=True),
+            "eyebrow": "20 · BUILT-IN PERF II · BASELINE DIFF & 600% CPU POSTMORTEM",
+            "title": "内生性能工程②：性能黄金基线 × 600% CPU 事故压降曲线",
+            "lead": "32 份滚动快照 · <b>DIAG 5 规则自动定位 · L1 一键内存回收</b>",
+            "svg": vis_perf_telemetry(animated=True),
             "anim_caps": [
                 "Step 1/2：左侧 6 类 18 等待事件占比条 + /proc/self + Prometheus /metrics 遥测底座",
                 "Step 2/2：右侧真实事故复盘——DuckDB 8 线程+3.5万单事务导致 600% CPU，三层根治压回 <2%",
             ],
             "next": f"六大器官与内核性能工程全景看完，进入 Benchmark v{BENCH_VER} 实证评测。",
             "script": (
-                "看右边这条真实复盘曲线：Phase 48 曾抓到 Web 页触发 DuckDB 8 线程和 3.5 万次独立事务把 CPU 打爆到 600%、内存 1.3G。三层收敛后常驻降到 2% 以下，并把整套体检固化成 AWR 黄金基线与 ADDM 一键 L1 自调优。"
+                "看右边这条真实复盘曲线：Phase 48 曾抓到 Web 页触发 DuckDB 8 线程和 3.5 万次独立事务把 CPU 打爆到 600%、内存 1.3G。三层收敛后常驻降到 2% 以下，并把整套体检固化成黄金基线快照差分与 DIAG 一键 L1 自调优。"
             ),
         },
         # 20 实证评测① · Benchmark v4.1 帕累托二维象限
@@ -631,7 +631,7 @@ def build_tech_deck() -> None:
             "lead": "100% 位置无关交付 · <b>三层命名零破坏承诺 · 绝不沦为重框架</b>",
             "svg": vis_do_dont_wall(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧深耕护城河——物理感官、反射门禁、保鲜记忆、双域 AWR 与轻量联邦",
+                "Step 1/3：左侧深耕护城河——物理感官、反射门禁、保鲜记忆、双域体检与轻量联邦",
                 "Step 2/3：中央递弱代偿红线——保持极简克制，微内核 0 业务污染",
                 "Step 3/3：右侧绝不越界——不抢大脑推理、不替代编排器、不重造沙箱与共识",
             ],

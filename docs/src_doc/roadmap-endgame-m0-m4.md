@@ -17,7 +17,7 @@
 - 不新增 MCP 工具、CLI 顶层命令、Web 工作台；
 - 不重写旗舰运行时，不一次性拆完现有 StorageProvider SPI；
 - 不自建编排器、IAM、沙箱、通用向量数据库或 SIEM；
-- 不把 fast-weight、AWR、Eagle、Mesh 全部塞进核心路径；
+- 不把 fast-weight、性能诊断、Eagle、Mesh 全部塞进核心路径；
 - 不机械同步所有历史 HTML 和 roadmap；
 - 四平台发布链路未稳前，不扩 Windows 和新发行版。
 
@@ -107,7 +107,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型，R4-A [`audit/chain.rs`](../../src/audit/chain.rs) 已踢除 `read_file`/`perf_snapshot`/`pg_tx_append` 成功态高频噪音并补齐 10 MiB/5 归档轮转；**未闭环**：① 旗舰 [`mcp_tools/mod.rs:69`](../../src/api/mcp_tools/mod.rs#L69) 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行生产代码且默认未启用，需在 **R5-2** 将 L2/L3 主路径切入 kernel Outbox；② **[R5-0 P0 尾伤]** R4-A 修复 `kernel_event_log` 断流时删掉了 [`canonical.rs:111-154`](../../src/storage/canonical.rs#L111-L154) 早退逻辑，导致每次 [`SqliteStorageProvider::open()`](../../src/storage/sqlite_provider/mod.rs#L37) -> [`assets.rs:187`](../../src/storage/sqlite_provider/assets.rs#L187) 全量拉取两表进 `HashSet`，须立即改为基于水位游标的 O(1) 增量追补）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
-- [ ] **冻结并收敛 `StorageProvider` SPI + 架构减法与双轨收口**（截至 R5 **进度 0%**，统一排入 **R5-2**）：`spi.rs` 仍为 82 方法（硬冻结只拆不增并剥离 `Mesh`/`Bench`/`AWR` 等子 trait）；维持 R4 裁决保留 [`Cargo.toml:58`](../../Cargo.toml#L58) `duckdb` 强制依赖，但需回应 **R5 macOS `libduckdb-sys@1.20000.2` `<memory>` 编译阻断新反证**（R5-0 补 SDK 诊断指引 + 预编译优先 + 设定 30 天内 ≥2 次阻断则二审转 opt-in 的触发阀）；清理 0 消费者孤儿 `contrib/gov_placement`、冻结未接入旗舰的 9 个 `contrib/` 与 3 个瘦发行版，继续冻结 10,417 行 `src/audit/eagle/` 直至 **R5-1** 外部 A/B 证伪或证实。
+- [ ] **冻结并收敛 `StorageProvider` SPI + 架构减法与双轨收口**（截至 R5 **进度 0%**，统一排入 **R5-2**）：`spi.rs` 仍为 82 方法（硬冻结只拆不增并剥离 `Mesh`/`Bench`/`Perf` 等子 trait）；维持 R4 裁决保留 [`Cargo.toml:58`](../../Cargo.toml#L58) `duckdb` 强制依赖，但需回应 **R5 macOS `libduckdb-sys@1.20000.2` `<memory>` 编译阻断新反证**（R5-0 补 SDK 诊断指引 + 预编译优先 + 设定 30 天内 ≥2 次阻断则二审转 opt-in 的触发阀）；清理 0 消费者孤儿 `contrib/gov_placement`、冻结未接入旗舰的 9 个 `contrib/` 与 3 个瘦发行版，继续冻结 10,417 行 `src/audit/eagle/` 直至 **R5-1** 外部 A/B 证伪或证实。
 
 ### M2：记忆可信与上下文代谢（M0/M1 硬退出门通过前冻结功能扩张；R5-0 优先收口 R4-A 尾伤）
 

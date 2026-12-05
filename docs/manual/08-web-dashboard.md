@@ -33,7 +33,7 @@
 8. **📜 双域行为审计与自进化工作台 (Dual-Domain Audit & Self-Evolution · Phase 43)**：
    - 支持按 `IN_AGENT` / `OUT_OF_AGENT` 双域过滤审计流水、`trace_id` 因果链路钻取、DuckDB OLAP 聚合视图、一键触发审计自进化（AOPCC 租约滑窗升降级 + Placement/Feedback 反哺）与 Parquet/CSV 导出，同步回显等价 `agent-body audit` CLI 与 `body_audit_query` MCP 请求体。
 9. **🧬 本体中枢与稳态工作台 (Agent Embodiment Center · Phase 44~64)**：
-   - 展示确定性 `body_id`、六大生理器官实时自省、五维生命体征雷达与一键 `L1_AUTONOMIC` 稳态自愈、`L0~L3` 四级自治权限包络表、跨大脑 `ContinuityCapsule (<=300 tok)` 接力保存/恢复表单、内生 Wait Events (18/18) + `/proc/self` + AWR 快照黄金基线差分/报告库（含 `delete_snapshot` / `delete_awr_report`）、`ADDM` `L1` 自调优、多本体 `/api/v1/mesh/body_manifest` 联邦名片视图，以及 **Phase 58/63 三态运行模式（`bypass`/`shadow_ab`/`body_only`）、MCP Schema 减税档位（`core`/`dev`/`ops`/`full`）与 Shadow A/B 证伪自愈（`H1~H5`）交互控制台**；
+   - 展示确定性 `body_id`、六大生理器官实时自省、五维生命体征雷达与一键 `L1_AUTONOMIC` 稳态自愈、`L0~L3` 四级自治权限包络表、跨大脑 `ContinuityCapsule (<=300 tok)` 接力保存/恢复表单、内生 Wait Events (18/18) + `/proc/self` + 性能快照黄金基线差分/报告库（含 `delete_snapshot` / `delete_perf_report`）、`DIAG` `L1` 自调优、多本体 `/api/v1/mesh/body_manifest` 联邦名片视图，以及 **Phase 58/63 三态运行模式（`bypass`/`shadow_ab`/`body_only`）、MCP Schema 减税档位（`core`/`dev`/`ops`/`full`）与 Shadow A/B 证伪自愈（`H1~H5`）交互控制台**；
    - 拓扑/资产雷达同步支持按 `modality`、`asset_type`、`kv_filter`（如 `schema_version=2.0`）、`fuzzy`、`include_links` 过滤 Omni-RRF 召回，并支持一键触发 `--extract-knowhow` / `--backfill-multimodal` 扫描。
 
 ### 1.1 ☀️ 白天工程蓝图（默认） / 🌙 夜间深空双色调切换 (Phase 25+)
@@ -90,13 +90,13 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 | `GET` | `/api/v1/parity/matrix` | 黑白屏 43 工具 100% 映射对齐自检矩阵 | 开放 |
 | `GET` | `/api/v1/audit/events` / `summary` / `trace/:id` / `olap` | 双域审计流水查询、时间窗统计、因果链钻取与 DuckDB OLAP 聚合 | 开放 |
 | `POST` | `/api/v1/audit/evolve` / `export` | 手动触发审计驱动自进化飞轮与 Parquet/CSV 安全导出 | Bearer Token |
-| `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/awr` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与 AWR 报告 | 开放 |
+| `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
 | `GET` | `/api/v1/body/runtime-mode` / `ab-report?window=7d` | 读取当前三态运行模式（`mode`/`mcp_profile`/`shadow_primary`）与 Shadow A/B 证伪/自愈统计 | 开放 |
 | `POST` | `/api/v1/body/runtime-mode` / `ab-compare` | 切换三态运行模式与 MCP 减税档位；实时跑一次 Shadow A/B 对比并返回 `H1~H5` 自愈计数 | Bearer Token |
 | `GET` | `/api/v1/assets/search?q=<kw>&kv_filter=...` | 全信号 Omni-RRF 检索纳管资产（支持 `modality`/`asset_type`/`kv_filter`/`graph_hops`/`fuzzy`/`include_links`） | 开放 |
 | `POST` | `/api/v1/assets/scan` | 触发指定目录白黑名单扫描（支持 `extract_knowhow`/`backfill_multimodal`/`enrich_with_ollama`） | Bearer Token |
 | `POST` | `/api/v1/links/repair` | 执行拓扑断链修复预览；写操作统一鉴权 | Bearer Token |
-| `POST` | `/api/v1/body/handoff` / `resume` / `heal` / `perf/snapshot` / `perf/awr` / `perf/tune` / `perf/delete` | 保存/恢复接力胶囊、`L1` 自愈、抓取/对比 AWR 快照、ADDM 调优与删除报告/快照 | Bearer Token |
+| `POST` | `/api/v1/body/handoff` / `resume` / `heal` / `perf/snapshot` / `perf/report` / `perf/tune` / `perf/delete` | 保存/恢复接力胶囊、`L1` 自愈、抓取/对比性能快照、瓶颈自诊调优与删除报告/快照（兼容 `/perf/awr`） | Bearer Token |
 | `GET` | `/api/v1/demo/scenarios` / `/api/v1/demo/roi` | 7 大路演剧目列表与实时 ROI 商业价值核算 | 开放 |
 | `POST` | `/api/v1/demo/run` / `/api/v1/demo/reset` | 真引擎实跑指定路演剧目与一键重置 `demo:*` 沙盒 | Bearer Token |
 | `GET` | `/api/v1/benchmark/workloads` | 获取 22 大标准 A/B 负载 (`W1~W22`) 与 `PR-01~16` 规则字典 | 开放 |
@@ -116,9 +116,9 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 
 ---
 
-## 活跃会话实时视图（Active Session Live View · Phase 87）
+## 实时会话活动（Active Session Live View · Phase 87）
 
-Web 驾驶舱左侧导航「**活跃会话实时视图**」灵感来自 PostgreSQL `pg_stat_activity`，用于实时观测当前 TTL 窗口（默认 60s）内在线的 Agent 与 SubAgent 会话：
+Web 驾驶舱左侧导航「**⚡ 实时会话活动**」用于实时观测当前 TTL 窗口（默认 60s）内在线的 Agent 与 SubAgent 会话：
 
 - **SSE 实时推送**：`GET /api/v1/sessions/stream?ttl_secs=60&limit=50` 每 500ms 增量 diff 推送 `snapshot` / `delta` / `gone` 事件；离线降级/快照接口为 `GET /api/v1/sessions/active`。
 - **父子会话树与状态着色**：主会话与 SubAgent（通过 `parent_session_id` 识别）自动缩进成树；绿色表示活跃（`active`）、灰色表示空闲（`idle`）、红色高亮表示最近 10s 存在失败/拦截事件（`error`）。
@@ -128,21 +128,21 @@ Web 驾驶舱左侧导航「**活跃会话实时视图**」灵感来自 PostgreS
   - MCP：`body_state(action="sessions", ttl_secs=60, limit=50)`（不新增 MCP 工具数，保持 43 个）
 
 
-## Phase 88：慢工具 Top-N 与跨 Agent P95 趋势（pg_stat_statements 风格）
+## Phase 88：工具耗时画像 Top-N 与跨 Agent P95 趋势
 
-在 Phase 87 活跃会话视图的基础上，Phase 88 引入了 **pg_stat_statements 风格**的工具级性能分析面板，对标 PostgreSQL 的慢查询统计，让 Agent 执行路径的性能瓶颈一眼可见。
+在 Phase 87 实时会话活动的基础上，Phase 88 引入了原生的工具级性能分析面板，聚合每次调用的频率、错误率与分位数延迟，让 Agent 执行路径的性能瓶颈一眼可见。
 
 ### 新增 HTTP 端点
 
 ```
-GET /api/v1/sessions/statements
+GET /api/v1/sessions/tool-stats   # 兼容别名 /api/v1/sessions/statements
   ?window_secs=3600   # 统计窗口（秒），默认 3600
   &top_n=10           # 返回最慢 Top-N 工具，默认 10
   &buckets=8          # 趋势时间桶数，默认 8
   &sort_by=p95        # 排序字段：p95 | total | calls | errors
 ```
 
-返回 JSON 结构 `SessionStatementsReport`：
+返回 JSON 结构 `SessionToolStatsReport`：
 
 | 字段 | 说明 |
 |---|---|
@@ -173,16 +173,16 @@ GET /api/v1/sessions/statements
 ### CLI
 
 ```bash
-# 表格模式（默认）
-agent-body body statements --window-secs 3600 --top-n 10 --sort-by p95
+# 表格模式（默认，兼容别名 statements）
+agent-body body tool-stats --window-secs 3600 --top-n 10 --sort-by p95
 
 # JSON 输出（供脚本消费）
-agent-body body statements --window-secs 7200 --top-n 5 --buckets 12 --json
+agent-body body tool-stats --window-secs 7200 --top-n 5 --buckets 12 --json
 ```
 
 ### MCP
 
-`body_state` 工具新增 `action="statements"` 分支，支持参数：
+`body_state` 工具新增 `action="tool_stats"` 分支（兼容别名 `"statements"`），支持参数：
 
 | 参数 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -193,9 +193,9 @@ agent-body body statements --window-secs 7200 --top-n 5 --buckets 12 --json
 
 > [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、MCP 工具数仍为 43。
 
-## Phase 89：会话维度 Top-N 排行 + 实时洞察诊断（perfinsight 风格）
+## Phase 89：会话维度 Top-N 排行 + 实时洞察诊断
 
-Phase 87 解决「谁在跑」、Phase 88 解决「工具/Agent 维度谁慢」，但活跃会话视图本身仍是一张**平铺的卡片列表**——没有排名、没有结论。Phase 89 补上第三块拼图：**会话维度排行** + **确定性洞察** + **可复算健康分**，对标 Oracle AWR / perfinsight。
+Phase 87 解决「谁在跑」、Phase 88 解决「工具/Agent 维度谁慢」，但实时会话活动本身仍是一张**平铺的卡片列表**——没有排名、没有结论。Phase 89 补上第三块拼图：**会话维度排行** + **确定性洞察** + **可复算健康分**，形成完整的运行态瓶颈诊断闭环。
 
 ### 新增 HTTP 端点
 
@@ -282,7 +282,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## Phase 90：Eagle 效能画像与浪费点归因（Agent 本体的「成本自知」观测面）
 
-Phase 87~89 解决「**看得见**」，Phase 90 解决「**看得懂 + 怎么改**」：把鹰眼从行为诊断扩展为**效能画像**——Token 账、任务 Loop 画像、Context 质量、本体依赖度，并用 `pg_stat_statements` 风格把开销**归因到具体动作指纹**，最终产出**带处置处方的浪费点 Top-N**。
+Phase 87~89 解决「**看得见**」，Phase 90 解决「**看得懂 + 怎么改**」：把鹰眼从行为诊断扩展为**效能画像**——Token 账、任务 Loop 画像、Context 质量、本体依赖度，并用动作指纹耗时统计把开销**归因到具体操作模式**，最终产出**带处置处方的浪费点 Top-N**。
 
 ### 新增 HTTP 端点
 
@@ -343,7 +343,7 @@ agent-body audit eagle efficiency --agent-id agt-xxxx --window 24h --json
 
 Phase 90 解决「**看得懂 + 怎么改**」，Phase 91 解决「**改了没有**」——结论停在报表里，Agent 自己看不见，浪费形态无法自我纠正。
 
-对标 Oracle **ADDM**：不只是发现问题，还要把发现翻译成**可执行建议**并落到执行路径上。agent-body 的落点就是 Agent 的下一轮上下文。
+核心原则不只是发现问题，还要把发现翻译成**可执行建议**并落到执行路径上。agent-body 的落点就是 Agent 的下一轮上下文。
 
 ### 数据流
 
@@ -407,7 +407,7 @@ agent-body audit eagle remedy --conv-id <conversationId> --apply    # 回灌 + �
 Phase 91 打通了 `观测 → 归因 → 处方 → 回灌`，但**链路存在 ≠ 链路有效**。
 Phase 92 回答本体最该被问的问题：**处方开出去之后，Agent 的浪费形态真的下降了吗？**
 
-对标 Oracle **AWR 基线对比**——基线是效果的前置条件，不是附属品。
+没有**基线对比**的疗效统计容易陷入自证偏差——基线是效果的前置条件，不是附属品。
 
 ### 度量口径（严守，否则就是自欺）
 
@@ -470,7 +470,7 @@ Phase 90~92 都是「单点闭环」：画像只有「此刻」，疗效只有�
 但**画像会漂移**——昨天健康的 Agent，今天可能开始重复调用、烧 token、失败率上升；
 没有基线，这些劣化**不会触发任何告警**。
 
-对标 Oracle **AWR / perfinsight**：核心不是快照本身，而是**基线**——
+核心不是快照本身，而是**基线**——
 存下「表现良好时的状态」，再与当前状态比出显著偏差。
 
 ### 快照口径
@@ -505,7 +505,7 @@ Phase 90~92 都是「单点闭环」：画像只有「此刻」，疗效只有�
 - 当前样本不足 / 基线样本不足 → **不下结论即不告警**（本体不做噪音源）
 - 滚动窗口相互重叠 → 偏差只会**低估**劣化（偏保守），不会高估
 - 只报现象不报因果：「相对基线劣化」是观测结论，不是归因结论
-- **基线冷启动**：快照按小时桶积累，需 ≥3 个小时桶才出结论（AWR 同理，默认快照间隔 1 小时）——宁可晚说，也不瞎说
+- **基线冷启动**：快照按小时桶积累，需 ≥3 个小时桶才出结论（默认快照间隔 1 小时）——宁可晚说，也不瞎说
 
 ### Web UI
 
