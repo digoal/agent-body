@@ -565,6 +565,10 @@ pub struct MeshConfig {
     /// 跨机接收文件隔离沙盒收件箱路径（默认 ~/.agent-body/mesh_inbox）
     #[serde(default)]
     pub inbox_dir: Option<String>,
+
+    /// 允许 transfer_send 读取本地源文件的根目录白名单（为空时默认仅允许当前工作目录与 ~/.agent-body）
+    #[serde(default)]
+    pub transfer_allowed_roots: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

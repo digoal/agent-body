@@ -379,6 +379,7 @@ impl Default for MeshConfig {
             replay_window_secs: default_mesh_replay_window_secs(),
             max_transfer_bytes: default_mesh_max_transfer_bytes(),
             inbox_dir: None,
+            transfer_allowed_roots: vec![],
         }
     }
 }

@@ -316,7 +316,9 @@ impl AuditLogger {
         let actor_id = SecretRedactor::redact_single_line(&input.actor_id);
         let target_id = SecretRedactor::redact_single_line(&input.target_id);
         let outcome = match input.outcome.as_str() {
-            "success" | "warn" | "blocked" | "failed" | "recovered" | "dry_run" => input.outcome,
+            "success" | "warn" | "blocked" | "failed" | "recovered" | "dry_run" | "intent" => {
+                input.outcome
+            }
             _ => "success".to_string(),
         };
 

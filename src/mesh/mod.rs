@@ -11,6 +11,7 @@
 pub mod auth;
 pub mod dialogue;
 pub mod protocol;
+pub mod security;
 pub mod transfer;
 
 use std::sync::Arc;
@@ -398,17 +399,36 @@ impl MeshClient {
 
     fn request(&self, peer: &str, method: &str, path: &str, body: Option<Value>) -> PeerResult {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::NetMeshRpc);
-        let url = format!("{}{}", peer, path);
+        let peer_owned = peer.trim_end_matches('/').to_string();
+        let peer_url = match crate::mesh::security::validate_peer_url(&peer_owned, &self.peers) {
+            Ok(u) => u,
+            Err(e) => {
+                return PeerResult {
+                    peer: peer_owned,
+                    ok: false,
+                    latency_ms: 0,
+                    data: None,
+                    error: Some(e.to_string()),
+                };
+            }
+        };
+        let is_loopback = crate::mesh::security::is_loopback_peer(peer_url.as_str());
+        let url = format!("{}{}", peer_url.as_str().trim_end_matches('/'), path);
         let token = self.token.clone();
         let node_id = self.node_id.clone();
         let timeout = std::time::Duration::from_millis(self.timeout_ms);
         let method = method.to_string();
-        let peer_owned = peer.to_string();
         let start = Instant::now();
 
         let outcome: Result<Value> = std::thread::scope(|s| {
             s.spawn(|| -> Result<Value> {
-                let client = reqwest::blocking::Client::builder().timeout(timeout).build()?;
+                let mut builder = reqwest::blocking::Client::builder()
+                    .timeout(timeout)
+                    .redirect(reqwest::redirect::Policy::none());
+                if is_loopback {
+                    builder = builder.no_proxy();
+                }
+                let client = builder.build()?;
                 let mut rb = if method == "POST" { client.post(&url) } else { client.get(&url) };
                 rb = rb.header("x-body-node", node_id.clone());
                 if let Some(t) = token {
@@ -524,21 +544,32 @@ impl MeshClient {
         Ok(self.request(peer.trim_end_matches('/'), "POST", "/api/v1/mesh/dialogue", Some(body)))
     }
 
-    /// 向指定对等节点投递受控文件（自动校验体积上限、敏感文件名、SHA-256 并使用 MeshEnvelope 签名）
+    /// 向指定对等节点投递受控文件（自动校验 peer 白名单、源文件规范路径/L3 防护/白名单、体积上限、敏感文件名、SHA-256 并签名）
     pub fn send_transfer(
         &self,
         peer: &str,
         file_path: &std::path::Path,
         from_agent: &str,
     ) -> Result<PeerResult> {
+        let peer_url = crate::mesh::security::validate_peer_url(peer, &self.peers)?;
         let secret = self.resolve_signing_secret()?;
+        let canonical_path = crate::mesh::security::validate_transfer_source_file(
+            file_path,
+            &self.cfg.transfer_allowed_roots,
+        )?;
         let raw_name = file_path
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| anyhow!("无效文件路径: {}", file_path.display()))?;
         let safe_name = crate::mesh::transfer::validate_safe_file_name(raw_name)
             .map_err(|e| anyhow!(e))?;
-        let bytes = std::fs::read(file_path)?;
+        let canon_name = canonical_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("无效规范文件路径: {}", canonical_path.display()))?;
+        let _safe_canon_name = crate::mesh::transfer::validate_safe_file_name(canon_name)
+            .map_err(|e| anyhow!(e))?;
+        let bytes = std::fs::read(&canonical_path)?;
         if bytes.len() > self.cfg.max_transfer_bytes {
             anyhow::bail!(
                 "文件大小 {} 超过上限 {} 字节",
@@ -564,7 +595,12 @@ impl MeshClient {
             &secret,
         )?;
         let body = serde_json::to_value(&env)?;
-        Ok(self.request(peer.trim_end_matches('/'), "POST", "/api/v1/mesh/transfer", Some(body)))
+        Ok(self.request(
+            peer_url.as_str().trim_end_matches('/'),
+            "POST",
+            "/api/v1/mesh/transfer",
+            Some(body),
+        ))
     }
 
     /// 跨机拉取对等宿主机 Agent 本体名片 (`/api/v1/mesh/body_manifest`)
@@ -818,5 +854,32 @@ mod tests {
         let mut allowed_req = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
         allowed_req.headers.insert("x-body-node".to_string(), "node-x".to_string());
         assert!(check_peer_read_scope_with_cfg(&allowed_req, "exchange:dialogue", &mesh_cfg).is_none());
+    }
+
+    #[test]
+    fn test_mesh_client_blocks_unregistered_peer_and_disallowed_transfer_source() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let outside_file = tmp.path().join("outside.sql");
+        std::fs::write(&outside_file, b"SELECT 1;").expect("write outside");
+
+        let cfg = MeshConfig {
+            enabled: true,
+            peers: vec!["http://127.0.0.1:18765".to_string()],
+            shared_secret: Some("mesh-secret".to_string()),
+            transfer_allowed_roots: vec![tmp.path().join("allowed").to_string_lossy().to_string()],
+            ..Default::default()
+        };
+        let client = MeshClient::new(&cfg, Some("mesh-secret".to_string()));
+
+        // 未列入 [mesh].peers 的对端必须直接本地拒绝
+        let unregistered = client.request("http://169.254.169.254", "GET", "/latest/meta-data/", None);
+        assert!(!unregistered.ok);
+        assert!(unregistered.error.unwrap_or_default().contains("白名单"));
+
+        // 不在 transfer_allowed_roots 内的源文件必须被拦截
+        let transfer_err = client
+            .send_transfer("http://127.0.0.1:18765", &outside_file, "agent-a")
+            .unwrap_err();
+        assert!(transfer_err.to_string().contains("transfer_allowed_roots"));
     }
 }

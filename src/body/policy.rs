@@ -132,37 +132,118 @@ impl PolicyDecisionPoint {
     }
 
     pub fn evaluate_mcp(&self, name: &str, args: &serde_json::Value) -> EnvelopeDecision {
-        let Some((action, target, dry_run)) = classify_mcp_high_risk(name, args) else {
-            return EnvelopeDecision {
-                action: name.to_string(),
-                target: String::new(),
-                level: AutonomyLevel::L0Observe,
-                level_code: AutonomyLevel::L0Observe.as_str().to_string(),
-                allowed: true,
-                requires_confirmation: false,
-                reason: "MCP handler policy applies".to_string(),
-            };
-        };
-        self.evaluate(&PolicyRequest {
-            action,
-            target,
+        self.evaluate_mcp_with_store(name, args, None).0
+    }
+
+    pub fn evaluate_with_approval_token(
+        &self,
+        action: &str,
+        target: Option<&str>,
+        dry_run: bool,
+        approval_token: Option<&str>,
+        provider: Option<&dyn crate::storage::capabilities::EventLogStore>,
+    ) -> (EnvelopeDecision, Option<String>) {
+        let mut decision = self.evaluate(&PolicyRequest {
+            action: action.to_string(),
+            target: target.map(str::to_string),
             dry_run,
-            confirmed: args.get("confirm").and_then(|v| v.as_bool()).unwrap_or(false),
-        })
+            confirmed: false,
+        });
+        if decision.allowed
+            || dry_run
+            || !decision.requires_confirmation
+            || decision.level == AutonomyLevel::L3Forbidden
+            || decision.level.rank() > self.scope.max_autonomy.rank()
+            || !self.scope.allows(action)
+        {
+            return (decision, None);
+        }
+
+        let Some(raw_token) = approval_token.map(str::trim).filter(|s| !s.is_empty()) else {
+            return (decision, None);
+        };
+        let Some(store) = provider else {
+            decision.reason = format!(
+                "{} (缺少审计存储实例，无法核验 approval_token)",
+                decision.reason
+            );
+            return (decision, None);
+        };
+        let consumer = super::agent_identity::current()
+            .map(|id| id.agent_id)
+            .unwrap_or_else(|| "agent".to_string());
+        match super::approval::consume_approval_token(store, raw_token, action, target, &consumer) {
+            Ok(ticket) => {
+                let allowed_decision = self.evaluate(&PolicyRequest {
+                    action: action.to_string(),
+                    target: target.map(str::to_string),
+                    dry_run: false,
+                    confirmed: true,
+                });
+                (allowed_decision, Some(ticket.issued_by))
+            }
+            Err(err) => {
+                decision.reason = format!(
+                    "{} (approval_token 校验失败: {})",
+                    decision.reason, err
+                );
+                (decision, None)
+            }
+        }
+    }
+
+    pub fn evaluate_mcp_with_store(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+        provider: Option<&dyn crate::storage::capabilities::EventLogStore>,
+    ) -> (EnvelopeDecision, Option<String>) {
+        let Some((action, target, dry_run)) = classify_mcp_action(name, args) else {
+            return (
+                EnvelopeDecision {
+                    action: name.to_string(),
+                    target: String::new(),
+                    level: AutonomyLevel::L0Observe,
+                    level_code: AutonomyLevel::L0Observe.as_str().to_string(),
+                    allowed: true,
+                    requires_confirmation: false,
+                    reason: "MCP handler policy applies".to_string(),
+                },
+                None,
+            );
+        };
+        let approval_token = args.get("approval_token").and_then(|v| v.as_str());
+        let (mut decision, approved_by) = self.evaluate_with_approval_token(
+            &action,
+            target.as_deref(),
+            dry_run,
+            approval_token,
+            provider,
+        );
+        if !decision.allowed
+            && approval_token.is_none()
+            && args.get("confirm").and_then(|v| v.as_bool()) == Some(true)
+        {
+            decision.reason
+                .push_str("（已废除 confirm=true 自确认，请提供带外签发的一次性 approval_token）");
+        }
+        (decision, approved_by)
     }
 }
 
-fn classify_mcp_high_risk(
+pub fn classify_mcp_action(
     name: &str,
     args: &serde_json::Value,
 ) -> Option<(String, Option<String>, bool)> {
     let target = args
         .get("path")
         .or_else(|| args.get("file_path"))
+        .or_else(|| args.get("source_file"))
         .or_else(|| args.get("target"))
         .or_else(|| args.get("memory_id"))
         .or_else(|| args.get("resource_id"))
         .or_else(|| args.get("dest_dir"))
+        .or_else(|| args.get("peer"))
         .and_then(|value| value.as_str())
         .map(str::to_string);
     match name {
@@ -174,6 +255,9 @@ fn classify_mcp_high_risk(
         }
         "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("transfer_accept") => {
             Some(("mesh_transfer_accept".to_string(), target, false))
+        }
+        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("dialogue_send") => {
+            Some(("mesh_dialogue_send".to_string(), target, false))
         }
         "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("memory_trust_update") => {
             Some(("memory_trust_update".to_string(), target, false))
@@ -191,6 +275,25 @@ fn classify_mcp_high_risk(
         }
         "body_links_repair" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("link_repair_apply".to_string(), target, false))
+        }
+        "body_session_close" => {
+            let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
+            let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+            if clean_temp && !dry_run {
+                Some(("session_close_clean".to_string(), target, false))
+            } else {
+                None
+            }
+        }
+        "body_memory_add" => {
+            for key in ["source_file", "path", "target"] {
+                if let Some(candidate) = args.get(key).and_then(|v| v.as_str()) {
+                    if AutonomyEnvelope::is_forbidden_target(candidate).is_some() {
+                        return Some(("memory_add".to_string(), Some(candidate.to_string()), false));
+                    }
+                }
+            }
+            None
         }
         _ => None,
     }
@@ -263,11 +366,23 @@ mod tests {
             ),
             ("body_env_gc", serde_json::json!({"apply": true})),
             (
+                "body_mesh_query",
+                serde_json::json!({"action": "dialogue_send", "peer": "http://127.0.0.1:8765"}),
+            ),
+            (
+                "body_session_close",
+                serde_json::json!({"session_id": "s-1", "clean_temp": true, "dry_run": false}),
+            ),
+            (
+                "body_memory_add",
+                serde_json::json!({"type": "decision", "content": "test", "source_file": "~/.ssh/id_rsa"}),
+            ),
+            (
                 "body_links_repair",
                 serde_json::json!({"apply": true}),
             ),
         ] {
-            assert!(!pdp.evaluate_mcp(name, &args).allowed);
+            assert!(!pdp.evaluate_mcp(name, &args).allowed, "{} should be denied", name);
         }
         assert!(pdp
             .evaluate_mcp(
@@ -275,6 +390,68 @@ mod tests {
                 &serde_json::json!({"apply": false})
             )
             .allowed);
+        assert!(pdp
+            .evaluate_mcp(
+                "body_session_close",
+                &serde_json::json!({"session_id": "s-1", "clean_temp": false})
+            )
+            .allowed);
+    }
+
+    #[test]
+    fn mcp_confirm_true_is_abolished_and_oob_approval_token_is_single_use() {
+        let storage = crate::storage::Storage::open_in_memory().expect("open_in_memory");
+        let pdp = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: vec!["memory_trust_update".to_string()],
+            max_autonomy: AutonomyLevel::L2Supervised,
+        });
+
+        let self_confirm = pdp.evaluate_mcp_with_store(
+            "body_state",
+            &serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": "mem-1",
+                "trust_level": "high",
+                "confirm": true,
+            }),
+            Some(storage.provider().as_ref()),
+        );
+        assert!(!self_confirm.0.allowed, "confirm=true must never unlock L2");
+        assert!(self_confirm.0.reason.contains("approval_token"));
+
+        let issued = super::super::approval::issue_approval_token(
+            storage.provider().as_ref(),
+            "memory_trust_update",
+            Some("mem-1"),
+            "operator:digoal",
+            120,
+        )
+        .expect("issue token");
+
+        let (first_dec, first_approver) = pdp.evaluate_mcp_with_store(
+            "body_state",
+            &serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": "mem-1",
+                "trust_level": "high",
+                "approval_token": issued.token,
+            }),
+            Some(storage.provider().as_ref()),
+        );
+        assert!(first_dec.allowed);
+        assert_eq!(first_approver.as_deref(), Some("operator:digoal"));
+
+        let (replay_dec, _) = pdp.evaluate_mcp_with_store(
+            "body_state",
+            &serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": "mem-1",
+                "trust_level": "high",
+                "approval_token": issued.token,
+            }),
+            Some(storage.provider().as_ref()),
+        );
+        assert!(!replay_dec.allowed, "replayed approval_token must be denied");
     }
 
     #[test]

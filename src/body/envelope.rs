@@ -75,7 +75,7 @@ pub struct EnvelopeRuleSpec {
 pub struct AutonomyEnvelope;
 
 impl AutonomyEnvelope {
-    fn is_forbidden_target(target_lower: &str) -> Option<&'static str> {
+    pub fn is_forbidden_target(target: &str) -> Option<&'static str> {
         let forbidden_patterns = [
             ("/etc/shadow", "系统影子口令文件属于 L3 绝对禁区"),
             ("/etc/sudoers", "系统提权配置属于 L3 绝对禁区"),
@@ -85,7 +85,7 @@ impl AutonomyEnvelope {
             ("id_rsa", "SSH 私钥文件属于 L3 绝对禁区"),
             ("id_ed25519", "SSH 私钥文件属于 L3 绝对禁区"),
         ];
-        let normalized = target_lower.replace('\\', "/");
+        let normalized = target.trim().to_ascii_lowercase().replace('\\', "/");
         for (pat, reason) in forbidden_patterns {
             if normalized.contains(pat) {
                 return Some(reason);

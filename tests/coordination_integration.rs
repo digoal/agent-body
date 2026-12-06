@@ -448,3 +448,267 @@ fn test_cross_connection_exclusive_lock_is_atomic() {
         granted_per_round
     );
 }
+
+#[test]
+fn test_path_traversal_and_symlink_locks_conflict() {
+    let dir = tempfile::tempdir().expect("创建临时目录");
+    let storage = Storage::open_in_memory().expect("打开内存存储");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+
+    let real_dir = dir.path().join("real");
+    let sub_dir = real_dir.join("sub");
+    std::fs::create_dir_all(&sub_dir).expect("创建子目录");
+    let real_file = real_dir.join("file.rs");
+    std::fs::write(&real_file, b"// test").expect("写入测试文件");
+
+    let r1 = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: real_file.to_string_lossy().to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-a".to_string(),
+            holder_pid: Some(1001),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("agent-a 加锁");
+    assert!(matches!(r1, LockResult::Granted { .. }));
+
+    // 路径穿越 sub/../file.rs 应被识别为同一真实文件并拒绝
+    let traversal_path = sub_dir.join("..").join("file.rs");
+    let r2 = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: traversal_path.to_string_lossy().to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-b".to_string(),
+            holder_pid: Some(1002),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("路径穿越加锁检查");
+    assert!(
+        matches!(r2, LockResult::Denied { .. }),
+        "路径穿越访问应与真实路径冲突: {:?}",
+        r2
+    );
+
+    #[cfg(unix)]
+    {
+        let link_dir = dir.path().join("link");
+        std::os::unix::fs::symlink(&real_dir, &link_dir).expect("创建 symlink");
+        let symlink_file = link_dir.join("file.rs");
+        let r3 = engine
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: symlink_file.to_string_lossy().to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-c".to_string(),
+                holder_pid: Some(1003),
+                ttl_seconds: 60,
+                metadata: None,
+            })
+            .expect("symlink 加锁检查");
+        assert!(
+            matches!(r3, LockResult::Denied { .. }),
+            "symlink 路径应解析到真实文件并发生锁冲突: {:?}",
+            r3
+        );
+    }
+}
+
+#[test]
+fn test_fencing_tokens_are_strictly_monotonic_across_renew_and_restart() {
+    let dir = tempfile::tempdir().expect("创建临时目录");
+    let db_path = dir.path().join("fencing.db");
+
+    let (lock_id, t1, t2, t3);
+    {
+        let storage = Storage::open(&db_path).expect("打开文件数据库");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+
+        let g1 = engine
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: "src/fencing_target.rs".to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-fencer".to_string(),
+                holder_pid: Some(2001),
+                ttl_seconds: 60,
+                metadata: None,
+            })
+            .expect("首次加锁");
+        match g1 {
+            LockResult::Granted {
+                lock_id: id,
+                fencing_token,
+                ..
+            } => {
+                lock_id = id;
+                t1 = fencing_token;
+            }
+            other => panic!("首次加锁应成功: {:?}", other),
+        }
+        assert!(t1 >= 1, "fencing_token 应 >= 1, got {}", t1);
+
+        let info1 = engine
+            .check_resource(&ResourceType::File, "src/fencing_target.rs")
+            .expect("查询锁")
+            .expect("锁应存在");
+        assert_eq!(info1.fencing_token, t1);
+
+        assert!(engine
+            .renew(&lock_id, "agent-fencer", 120)
+            .expect("续期锁"));
+        let info2 = engine
+            .check_resource(&ResourceType::File, "src/fencing_target.rs")
+            .expect("续期后查询锁")
+            .expect("锁应存在");
+        t2 = info2.fencing_token;
+        assert!(t2 > t1, "续期后 fencing_token 应严格递增: {} -> {}", t1, t2);
+
+        // 同持有者重入续期也应分配更大 fencing_token
+        let g3 = engine
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: "src/fencing_target.rs".to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-fencer".to_string(),
+                holder_pid: Some(2001),
+                ttl_seconds: 60,
+                metadata: None,
+            })
+            .expect("重入加锁");
+        match g3 {
+            LockResult::Granted { fencing_token, .. } => t3 = fencing_token,
+            other => panic!("同持有者重入应成功: {:?}", other),
+        }
+        assert!(t3 > t2, "重入后 fencing_token 应严格递增: {} -> {}", t2, t3);
+
+        assert!(engine
+            .release(&lock_id, "agent-fencer")
+            .expect("释放锁"));
+    }
+
+    // 模拟进程重启后重开 Storage 与 CoordinationEngine
+    let storage2 = Storage::open(&db_path).expect("重开文件数据库");
+    let engine2 = CoordinationEngine::new(storage2.provider().clone());
+    let g4 = engine2
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "src/fencing_target.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-fencer-2".to_string(),
+            holder_pid: Some(2002),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("重启后加锁");
+    let t4 = match g4 {
+        LockResult::Granted { fencing_token, .. } => fencing_token,
+        other => panic!("重启后加锁应成功: {:?}", other),
+    };
+    assert!(
+        t4 > t3,
+        "重启后新锁 fencing_token 必须大于释放前的最大值: {} -> {}",
+        t3,
+        t4
+    );
+}
+
+#[test]
+fn test_hierarchy_shared_vs_exclusive_matrix() {
+    let storage = Storage::open_in_memory().expect("打开内存存储");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+
+    // 1. agent-1 持有目录 Shared 锁 + agent-2 持有子文件 Shared 锁 -> 均应成功
+    let s_dir = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::Directory,
+            resource_id: "/h/dir/".to_string(),
+            scope: LockScope::Shared,
+            holder_agent: "agent-1".to_string(),
+            holder_pid: Some(3001),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("Shared 目录锁");
+    let dir_lock_id = match s_dir {
+        LockResult::Granted { lock_id, .. } => lock_id,
+        other => panic!("Shared 目录锁应成功: {:?}", other),
+    };
+
+    let s_child = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/h/dir/a.rs".to_string(),
+            scope: LockScope::Shared,
+            holder_agent: "agent-2".to_string(),
+            holder_pid: Some(3002),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("Shared 子文件锁");
+    let child_lock_id = match s_child {
+        LockResult::Granted { lock_id, .. } => lock_id,
+        other => panic!("Shared 子文件锁应与目录 Shared 共存: {:?}", other),
+    };
+
+    // 2. agent-3 请求同目录子文件 Exclusive 锁 -> 应因父目录 Shared 锁被拒绝
+    let e_child = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/h/dir/b.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-3".to_string(),
+            holder_pid: Some(3003),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("Exclusive 子文件检查");
+    assert!(
+        matches!(e_child, LockResult::Denied { .. }),
+        "存在父目录 Shared 锁时应拒绝子文件 Exclusive 锁: {:?}",
+        e_child
+    );
+
+    // 3. 释放两个 Shared 锁后，agent-3 获取深层子文件 Exclusive 锁 -> 成功
+    assert!(engine.release(&dir_lock_id, "agent-1").expect("释放目录 Shared"));
+    assert!(engine.release(&child_lock_id, "agent-2").expect("释放子文件 Shared"));
+
+    let e_deep = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/h/dir/sub/c.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-3".to_string(),
+            holder_pid: Some(3003),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("Exclusive 深层子文件锁");
+    assert!(
+        matches!(e_deep, LockResult::Granted { .. }),
+        "释放 Shared 后 Exclusive 子文件锁应成功: {:?}",
+        e_deep
+    );
+
+    // 4. 此时 agent-4 请求父目录 Shared 锁 -> 应因存在子文件 Exclusive 锁而被拒绝
+    let s_parent_blocked = engine
+        .try_acquire(&LockRequest {
+            resource_type: ResourceType::Directory,
+            resource_id: "/h/dir/".to_string(),
+            scope: LockScope::Shared,
+            holder_agent: "agent-4".to_string(),
+            holder_pid: Some(3004),
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("父目录 Shared 检查");
+    assert!(
+        matches!(s_parent_blocked, LockResult::Denied { .. }),
+        "存在子文件 Exclusive 锁时应拒绝父目录 Shared 锁: {:?}",
+        s_parent_blocked
+    );
+}
+

@@ -1097,4 +1097,197 @@ mod tests {
         assert_eq!(parsed["format"], "json");
         assert!(parsed["wait_events"].as_array().map(|a| a.len()).unwrap_or(0) == 18);
     }
+
+    #[test]
+    fn test_mcp_l2_write_ahead_audit_and_single_use_approval() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let mem = crate::storage::models::MemoryRecord {
+            id: "mem-l2-test-1".to_string(),
+            memory_type: "decision".to_string(),
+            content: "trusted architecture note".to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["t1".to_string()],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "test:l2_audit".to_string(),
+            confidence: 0.5,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+        };
+        storage.insert_memory(&mem).expect("insert memory");
+
+        let policy = crate::body::PolicyConfig {
+            allowed_actions: vec!["memory_trust_update".to_string()],
+            max_autonomy: "L2_SUPERVISED".to_string(),
+        };
+        let reg = crate::api::mcp_tools::McpToolRegistry::with_policy(
+            storage.clone(),
+            crate::config::McpToolProfile::Ops,
+            policy,
+        );
+
+        // AI self-confirmation must fail even when action is in allowed_actions
+        let self_confirm = reg.call_tool(
+            "body_state",
+            serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": mem.id,
+                "trust_level": "high",
+                "confirm": true,
+            }),
+        );
+        assert!(self_confirm.is_err());
+
+        // Out-of-band token allows one execution + writes canonical intent + completion
+        let issued = crate::body::issue_approval_token(
+            storage.provider().as_ref(),
+            "memory_trust_update",
+            Some(&mem.id),
+            "operator:digoal",
+            120,
+        )
+        .expect("issue approval");
+
+        let ok = reg
+            .call_tool(
+                "body_state",
+                serde_json::json!({
+                    "action": "memory_trust_update",
+                    "memory_id": mem.id,
+                    "trust_level": "high",
+                    "approval_token": issued.token,
+                }),
+            )
+            .expect("approved L2 execution succeeds");
+        assert!(ok.contains("\"updated\": true"));
+
+        let pending = crate::storage::canonical::pending_audit_intents(
+            storage.provider().as_ref(),
+            20,
+        )
+        .expect("pending intents");
+        assert_eq!(pending.len(), 0);
+
+        let events = storage
+            .provider()
+            .event_query(&agent_body_sdk::EventQueryFilter {
+                stream: Some("audit".to_string()),
+                limit: 50,
+                ..Default::default()
+            })
+            .expect("query audit stream");
+        let l2_events: Vec<_> = events
+            .into_iter()
+            .filter(|ev| ev.action.as_ref().is_some_and(|a| a.capability.contains("memory_trust_update")))
+            .collect();
+        assert_eq!(l2_events.len(), 2, "must emit both write-ahead intent and completion");
+        assert_eq!(
+            l2_events[0].action.as_ref().map(|a| &a.action_id),
+            l2_events[1].action.as_ref().map(|a| &a.action_id),
+        );
+
+        // Replay must fail even with another call
+        let replay = reg.call_tool(
+            "body_state",
+            serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": mem.id,
+                "trust_level": "medium",
+                "approval_token": issued.token,
+            }),
+        );
+        assert!(replay.is_err());
+    }
+
+    #[test]
+    fn test_mcp_l2_fail_closed_blocks_execution_on_audit_intent_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("failclosed.db");
+        let storage = Storage::open(&db_path).expect("open sqlite");
+        let mem = crate::storage::models::MemoryRecord {
+            id: "mem-l2-test-2".to_string(),
+            memory_type: "decision".to_string(),
+            content: "must remain low on intent failure".to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["t2".to_string()],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "test:l2_failclosed".to_string(),
+            confidence: 0.5,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+        };
+        storage.insert_memory(&mem).expect("insert memory");
+        assert_ne!(mem.trust_level, "high");
+
+        let issued = crate::body::issue_approval_token(
+            storage.provider().as_ref(),
+            "memory_trust_update",
+            Some(&mem.id),
+            "operator:digoal",
+            120,
+        )
+        .expect("issue approval");
+
+        {
+            let raw_conn = rusqlite::Connection::open(&db_path).expect("raw sqlite");
+            raw_conn
+                .execute_batch(
+                    "CREATE TRIGGER block_intent_insert
+                     BEFORE INSERT ON kernel_event_log
+                     WHEN NEW.stream = 'audit' AND NEW.payload_json LIKE '%\"outcome\":\"intent\"%'
+                     BEGIN
+                         SELECT RAISE(ABORT, 'simulated audit intent failure');
+                     END;",
+                )
+                .expect("create trigger");
+        }
+
+        let policy = crate::body::PolicyConfig {
+            allowed_actions: vec!["memory_trust_update".to_string()],
+            max_autonomy: "L2_SUPERVISED".to_string(),
+        };
+        let reg = crate::api::mcp_tools::McpToolRegistry::with_policy(
+            storage.clone(),
+            crate::config::McpToolProfile::Ops,
+            policy,
+        );
+        let res = reg.call_tool(
+            "body_state",
+            serde_json::json!({
+                "action": "memory_trust_update",
+                "memory_id": mem.id,
+                "trust_level": "high",
+                "approval_token": issued.token,
+            }),
+        );
+        assert!(res.is_err(), "intent write failure must abort L2 execution");
+
+        let after = storage
+            .list_all_active_memories(10)
+            .expect("list memories")
+            .into_iter()
+            .find(|m| m.id == mem.id)
+            .expect("memory still present");
+        assert_ne!(
+            after.trust_level, "high",
+            "physical side effect must not occur when audit intent write fails"
+        );
+    }
 }

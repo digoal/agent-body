@@ -38,7 +38,7 @@ impl SqliteStorageProvider {
 
             if matches!(lock.resource_type.as_str(), "file" | "directory") {
                 let mut hierarchy_stmt = conn.prepare(
-                    "SELECT resource_type, resource_id, holder_agent FROM coordination_locks
+                    "SELECT resource_type, resource_id, holder_agent, scope FROM coordination_locks
                      WHERE resource_type IN ('file', 'directory')
                        AND COALESCE(julianday(expires_at) > julianday(?1), expires_at > ?1)",
                 )?;
@@ -47,7 +47,9 @@ impl SqliteStorageProvider {
                     let existing_type: String = row.get(0)?;
                     let existing_path: String = row.get(1)?;
                     let existing_holder: String = row.get(2)?;
+                    let existing_scope: String = row.get(3)?;
                     if existing_holder != lock.holder_agent
+                        && (lock.scope == "exclusive" || existing_scope == "exclusive")
                         && crate::storage::capabilities::lock_paths_conflict(
                             &existing_type,
                             &existing_path,

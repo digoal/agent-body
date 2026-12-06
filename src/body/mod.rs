@@ -8,6 +8,7 @@
 //! - `HomeostasisVitals`：五维生命体征雷达与 `L1` 可逆稳态自愈反射。
 
 pub mod agent_identity;
+pub mod approval;
 pub mod continuity;
 pub mod envelope;
 #[cfg(feature = "kernel-runtime")]
@@ -22,6 +23,7 @@ pub mod runtime_ab_report;
 pub mod vitals;
 
 pub use agent_identity::{derive_agent_id, enter as enter_identity_scope, IdentityScope, AgentIdentity, IdentityConfig, ANONYMOUS_AGENT_ID};
+pub use approval::{consume_approval_token, issue_approval_token, ApprovalTicket, IssuedApproval, APPROVAL_STREAM, DEFAULT_APPROVAL_TTL_SECS};
 pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};
 pub use live_search::{LiveSearchHit, LiveSearchRun};
@@ -32,7 +34,7 @@ pub use perf::{
     PerfReportMeta, PerfSnapshot, PerfSnapshotMeta, PerfTuneReport, WaitEventGuard, WaitEventId,
     WaitEventRegistry, WaitEventSnapshotRow,
 };
-pub use policy::{CapabilityScope, PolicyConfig, PolicyDecisionPoint, PolicyRequest};
+pub use policy::{classify_mcp_action, CapabilityScope, PolicyConfig, PolicyDecisionPoint, PolicyRequest};
 pub use runtime_ab::{
     AbAnalysisReport, AbBodyHitView, AbCompareOptions, AbDetailedCompareReport, AbKindStats,
     LiveAssetHit, ShadowAbComparison, ShadowAbEngine,

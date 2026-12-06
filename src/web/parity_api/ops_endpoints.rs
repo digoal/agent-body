@@ -122,18 +122,124 @@ pub fn handle_analytics_export(req: &HttpRequest, storage: Arc<dyn StorageProvid
 }
 
 
+#[derive(Debug, Default, Deserialize)]
+pub struct EnvGcPostBody {
+    pub max_age_hours: Option<u64>,
+    pub apply: Option<bool>,
+}
+
 pub fn handle_env_gc(req: &HttpRequest) -> HttpResponse {
     let max_age_hours = query_str(req, "max_age_hours", "72")
         .parse::<u64>()
         .unwrap_or(72)
         .clamp(1, 8760);
     let tmp_dir = Config::load_effective_or_default().effective_temp_dir();
-    // Web 端默认强制 dry_run=true，绝不静默硬删除
+    // GET /api/v1/env/gc 严格只读 dry_run=true，绝不执行写操作
     match HostGarbageCollector::run_gc(&tmp_dir, max_age_hours, true) {
         Ok(rep) => WebResponse::success(rep),
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("GC dry-run failed: {}", e),
+        ),
+    }
+}
+
+pub fn handle_env_gc_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let body: EnvGcPostBody = if req.body.is_empty() {
+        EnvGcPostBody::default()
+    } else {
+        match req.json() {
+            Ok(b) => b,
+            Err(e) => {
+                return WebResponse::error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("Invalid JSON body: {}", e),
+                )
+            }
+        }
+    };
+    let apply = body.apply.unwrap_or(false)
+        || matches!(
+            req.query_params.get("apply").map(|v| v.trim()),
+            Some("true" | "1")
+        );
+    let max_age_hours = body
+        .max_age_hours
+        .unwrap_or_else(|| query_str(req, "max_age_hours", "72").parse::<u64>().unwrap_or(72))
+        .clamp(1, 8760);
+    let tmp_dir = Config::load_effective_or_default().effective_temp_dir();
+    if !apply {
+        return match HostGarbageCollector::run_gc(&tmp_dir, max_age_hours, true) {
+            Ok(rep) => WebResponse::success(rep),
+            Err(e) => WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("GC dry-run failed: {}", e),
+            ),
+        };
+    }
+
+    let trace_id = uuid::Uuid::new_v4().to_string();
+    let envelope = agent_body_sdk::ActionEnvelope::new(trace_id.clone(), "web:env_gc")
+        .with_policy(agent_body_sdk::PolicyDecision::Allow)
+        .with_autonomy(
+            agent_body_sdk::AutonomyLevel::L2Supervised,
+            agent_body_sdk::AopccMode::PessimisticLock,
+        );
+    let intent_rec = crate::audit::AuditLogger::build_sanitized_record(
+        crate::audit::AuditEventInput::in_agent("web", "env_gc", "POST /api/v1/env/gc")
+            .with_trace(&trace_id)
+            .with_target("tmp_dir", tmp_dir.to_string_lossy().to_string())
+            .with_outcome("intent")
+            .with_action(envelope.clone())
+            .with_delta(serde_json::json!({
+                "max_age_hours": max_age_hours,
+                "apply": true,
+            })),
+    );
+    if let Err(err) =
+        crate::storage::canonical::record_audit_intent(storage.as_ref(), &intent_rec, &envelope)
+    {
+        return WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("GC fail-closed: 预写审计 intent 失败，已阻断执行: {}", err),
+        );
+    }
+
+    let t0 = std::time::Instant::now();
+    let res = HostGarbageCollector::run_gc(&tmp_dir, max_age_hours, false);
+    let elapsed_us = t0.elapsed().as_micros() as i64;
+    let completion_rec = crate::audit::AuditLogger::build_sanitized_record(
+        crate::audit::AuditEventInput::in_agent("web", "env_gc", "POST /api/v1/env/gc")
+            .with_trace(&trace_id)
+            .with_target("tmp_dir", tmp_dir.to_string_lossy().to_string())
+            .with_outcome(if res.is_ok() { "success" } else { "failed" })
+            .with_elapsed_us(elapsed_us)
+            .with_action(envelope.clone())
+            .with_delta(serde_json::json!({
+                "max_age_hours": max_age_hours,
+                "apply": true,
+                "ok": res.is_ok(),
+                "error": res.as_ref().err().map(|e| e.to_string()),
+            })),
+    );
+    if let Err(err) = crate::storage::canonical::record_audit_completion_with_outbox(
+        storage.as_ref(),
+        &completion_rec,
+        &envelope,
+        &crate::storage::canonical::default_audit_outbox_path(),
+    ) {
+        eprintln!("[EnvGc][WARN] 规范审计 completion/outbox 写入失败: {}", err);
+    }
+    if let Err(err) = storage.insert_audit_event(&completion_rec) {
+        eprintln!("[EnvGc][WARN] 审计事件写入失败: {}", err);
+    }
+    crate::audit::chain::append_best_effort(&completion_rec);
+
+    match res {
+        Ok(rep) => WebResponse::success(rep),
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("GC apply failed: {}", e),
         ),
     }
 }
@@ -296,7 +402,7 @@ fn map_tool_parity(tool_name: &str) -> (&'static str, &'static str, &'static str
         "body_asset_scan" => ("agent-body asset scan", "POST /api/v1/assets/scan", "facts", "synced"),
         "body_env_processes" => ("agent-body env processes", "GET /api/v1/facts", "facts", "synced"),
         "body_env_show" => ("agent-body env show", "GET /api/v1/overview", "topbar", "synced"),
-        "body_env_gc" => ("agent-body gc", "GET /api/v1/env/gc", "governance", "synced"),
+        "body_env_gc" => ("agent-body gc", "GET/POST /api/v1/env/gc", "governance", "synced"),
         "body_memory_add" => ("agent-body memory add", "POST /api/v1/memories/add", "governance", "synced"),
         "body_memory_search" => ("agent-body memory search", "GET /api/v1/memories/search", "governance", "synced"),
         "body_memory_audit" => ("agent-body memory audit", "GET /api/v1/memories/audit", "governance", "synced"),

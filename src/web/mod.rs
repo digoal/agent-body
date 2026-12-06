@@ -1003,4 +1003,85 @@ mod tests {
             "promptAuthToken 更新 Token 后必须触发 initSSE() 与 reconnectSessionsSSE() 自动重连"
         );
     }
+
+    #[test]
+    fn test_web_env_gc_read_only_get_and_post_policy() {
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite memory init"));
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let token = Some("gc-test-token".to_string());
+
+        let make_req = |method: Method, path: &str, raw_query: &str, body: Vec<u8>| -> HttpRequest {
+            let mut headers = std::collections::HashMap::new();
+            headers.insert("authorization".to_string(), "Bearer gc-test-token".to_string());
+            if !body.is_empty() {
+                headers.insert("content-type".to_string(), "application/json".to_string());
+            }
+            let mut query_params = std::collections::HashMap::new();
+            if !raw_query.is_empty() {
+                for pair in raw_query.split('&') {
+                    let mut kv = pair.splitn(2, '=');
+                    query_params.insert(
+                        kv.next().unwrap_or("").to_string(),
+                        kv.next().unwrap_or("").to_string(),
+                    );
+                }
+            }
+            HttpRequest {
+                method,
+                path: path.to_string(),
+                raw_query: raw_query.to_string(),
+                query_params,
+                headers,
+                body,
+            }
+        };
+
+        // 1. GET /api/v1/env/gc?apply=true 必须被 405 Method Not Allowed 拦截，并携带 Allow: POST
+        let r_get_apply = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/env/gc", "apply=true", vec![]),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_get_apply.status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(r_get_apply.headers.get("Allow").map(String::as_str), Some("POST"));
+
+        // 2. GET /api/v1/env/gc 严格只读 dry_run=true 返回 200
+        let r_get_dry = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/env/gc", "", vec![]),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_get_dry.status, StatusCode::OK);
+
+        // 3. POST /api/v1/env/gc {"apply": false} 走 dry-run 返回 200
+        let r_post_dry = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/env/gc", "", br#"{"apply":false}"#.to_vec()),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_post_dry.status, StatusCode::OK);
+
+        // 4. POST /api/v1/env/gc {"apply": true} 无一次性 approval_token 必须返回 403 且审计 blocked
+        let r_post_apply = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/env/gc", "", br#"{"apply":true}"#.to_vec()),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_post_apply.status, StatusCode::FORBIDDEN);
+        let audits = crate::storage::Storage::new(storage)
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                domain: Some("IN_AGENT".to_string()),
+                category: Some("web_api".to_string()),
+                outcome: Some("blocked".to_string()),
+                limit: 20,
+                ..Default::default()
+            })
+            .expect("query gc blocked audit");
+        assert!(audits.iter().any(|e| e.target_id == "/api/v1/env/gc"));
+    }
 }

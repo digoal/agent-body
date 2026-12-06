@@ -2,6 +2,7 @@ pub mod lock_registry;
 pub mod deadlock;
 mod events;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use anyhow::Result;
 use chrono::{Duration, Utc};
@@ -41,6 +42,7 @@ pub enum LockResult {
         resource_type: String,
         resource_id: String,
         expires_at: String,
+        fencing_token: u64,
     },
     Denied {
         holder_agent: String,
@@ -72,11 +74,18 @@ pub struct LockInfo {
     pub holder_pid: Option<u32>,
     pub acquired_at: String,
     pub expires_at: String,
+    pub fencing_token: u64,
     pub metadata: Option<serde_json::Value>,
 }
 
 impl From<CoordinationLock> for LockInfo {
     fn from(c: CoordinationLock) -> Self {
+        let fencing_token = c
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("fencing_token"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
         Self {
             lock_id: c.lock_id,
             resource_type: c.resource_type,
@@ -86,8 +95,57 @@ impl From<CoordinationLock> for LockInfo {
             holder_pid: c.holder_pid,
             acquired_at: c.acquired_at,
             expires_at: c.expires_at,
+            fencing_token,
             metadata: c.metadata,
         }
+    }
+}
+
+static NEXT_FENCING_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+fn allocate_fencing_token(base_metadata: Option<serde_json::Value>) -> (u64, serde_json::Value) {
+    let token = NEXT_FENCING_TOKEN.fetch_add(1, Ordering::SeqCst);
+    let merged = match base_metadata {
+        Some(serde_json::Value::Object(mut map)) => {
+            map.insert("fencing_token".to_string(), serde_json::json!(token));
+            serde_json::Value::Object(map)
+        }
+        Some(other) => serde_json::json!({
+            "raw_metadata": other,
+            "fencing_token": token,
+        }),
+        None => serde_json::json!({ "fencing_token": token }),
+    };
+    (token, merged)
+}
+
+fn seed_fencing_token(storage: &dyn StorageProvider) {
+    let mut max_seen = 0u64;
+    if let Ok(locks) = storage.list_coordination_locks(None) {
+        for lock in locks {
+            if let Some(tok) = lock
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("fencing_token"))
+                .and_then(|v| v.as_u64())
+            {
+                max_seen = max_seen.max(tok);
+            }
+        }
+    }
+    if let Ok(events) = storage.event_query(&agent_body_sdk::EventQueryFilter {
+        stream: Some("coordination".to_string()),
+        limit: 0,
+        ..Default::default()
+    }) {
+        for ev in events {
+            if let Some(tok) = ev.payload.get("fencing_token").and_then(|v| v.as_u64()) {
+                max_seen = max_seen.max(tok);
+            }
+        }
+    }
+    if max_seen > 0 {
+        NEXT_FENCING_TOKEN.fetch_max(max_seen.saturating_add(1), Ordering::SeqCst);
     }
 }
 
@@ -98,10 +156,12 @@ pub struct CoordinationEngine {
 
 impl CoordinationEngine {
     pub fn new(storage: Arc<dyn StorageProvider>) -> Self {
+        seed_fencing_token(storage.as_ref());
         Self { storage, event_bus: None }
     }
 
     pub fn with_event_bus(storage: Arc<dyn StorageProvider>, event_bus: crate::hooks::EventBusHandle) -> Self {
+        seed_fencing_token(storage.as_ref());
         Self { storage, event_bus: Some(event_bus) }
     }
 
@@ -116,6 +176,8 @@ impl CoordinationEngine {
             // 如果已经被同一 Agent 持有，允许重入并续期
             if existing.holder_agent == req.holder_agent {
                 let new_expires = (Utc::now() + Duration::seconds(req.ttl_seconds.min(3600) as i64)).to_rfc3339();
+                let (fencing_token, meta_val) =
+                    allocate_fencing_token(req.metadata.clone().or(existing.metadata.clone()));
                 let updated_lock = CoordinationLock {
                     lock_id: existing.lock_id.clone(),
                     resource_type: rt_str.to_string(),
@@ -125,7 +187,7 @@ impl CoordinationEngine {
                     holder_pid: req.holder_pid,
                     acquired_at: existing.acquired_at.clone(),
                     expires_at: new_expires.clone(),
-                    metadata: req.metadata.clone(),
+                    metadata: Some(meta_val),
                 };
                 let renewed = self.storage.insert_coordination_lock(&updated_lock)?;
                 if renewed {
@@ -138,6 +200,7 @@ impl CoordinationEngine {
                             "resource_id": updated_lock.resource_id,
                             "holder_agent": updated_lock.holder_agent,
                             "expires_at": updated_lock.expires_at,
+                            "fencing_token": fencing_token,
                         }),
                     );
                     return Ok(LockResult::Granted {
@@ -145,6 +208,7 @@ impl CoordinationEngine {
                         resource_type: rt_str.to_string(),
                         resource_id: norm_id,
                         expires_at: new_expires,
+                        fencing_token,
                     });
                 }
                 return Ok(LockResult::Denied {
@@ -174,6 +238,7 @@ impl CoordinationEngine {
         let now = Utc::now();
         let ttl = req.ttl_seconds.clamp(5, 3600); // 最小 5 秒，最大 1 小时
         let expires_at = (now + Duration::seconds(ttl as i64)).to_rfc3339();
+        let (fencing_token, meta_val) = allocate_fencing_token(req.metadata.clone());
 
         let lock = CoordinationLock {
             lock_id: lock_id.clone(),
@@ -184,7 +249,7 @@ impl CoordinationEngine {
             holder_pid: req.holder_pid,
             acquired_at: now.to_rfc3339(),
             expires_at: expires_at.clone(),
-            metadata: req.metadata.clone(),
+            metadata: Some(meta_val),
         };
 
         let granted = self.storage.insert_coordination_lock(&lock)?;
@@ -199,6 +264,7 @@ impl CoordinationEngine {
                     "scope": lock.scope,
                     "holder_agent": lock.holder_agent,
                     "expires_at": lock.expires_at,
+                    "fencing_token": fencing_token,
                 }),
             );
             if let Some(ref bus) = self.event_bus {
@@ -217,6 +283,7 @@ impl CoordinationEngine {
                 resource_type: rt_str.to_string(),
                 resource_id: norm_id,
                 expires_at,
+                fencing_token,
             })
         } else {
             // 并发竞争下被其他 Agent 先手拿走
@@ -229,6 +296,7 @@ impl CoordinationEngine {
                 })
             } else if let Some(conflict) = self.storage.list_coordination_locks(None)?.into_iter().find(|lock| {
                 lock.holder_agent != req.holder_agent
+                    && (req.scope == LockScope::Exclusive || lock.scope == "exclusive")
                     && crate::storage::capabilities::lock_paths_conflict(
                         &lock.resource_type,
                         &lock.resource_id,
@@ -377,7 +445,9 @@ impl CoordinationEngine {
             let new_exp = (current_exp + Duration::seconds(add_sec as i64)).to_rfc3339();
 
             let mut updated = l;
+            let (fencing_token, meta_val) = allocate_fencing_token(updated.metadata.take());
             updated.expires_at = new_exp;
+            updated.metadata = Some(meta_val);
             let renewed = self.storage.insert_coordination_lock(&updated)?;
             if renewed {
                 events::append_best_effort(
@@ -389,6 +459,7 @@ impl CoordinationEngine {
                         "resource_id": updated.resource_id,
                         "holder_agent": updated.holder_agent,
                         "expires_at": updated.expires_at,
+                        "fencing_token": fencing_token,
                     }),
                 );
             }
@@ -571,7 +642,14 @@ impl CoordinationEngine {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
 
         loop {
-            if let LockResult::Granted { lock_id, resource_type, resource_id, expires_at } = self.try_acquire(req)? {
+            if let LockResult::Granted {
+                lock_id,
+                resource_type,
+                resource_id,
+                expires_at,
+                fencing_token,
+            } = self.try_acquire(req)?
+            {
                 if let Err(e) = self.storage.update_lock_wait_status(&wait_id, "acquired") {
                     eprintln!("[Coordination][WARN] 更新等待状态为 acquired 失败 ({}): {}", wait_id, e);
                 }
@@ -584,9 +662,16 @@ impl CoordinationEngine {
                         "resource_type": resource_type,
                         "resource_id": resource_id,
                         "expires_at": expires_at,
+                        "fencing_token": fencing_token,
                     }),
                 );
-                return Ok(LockResult::Granted { lock_id, resource_type, resource_id, expires_at });
+                return Ok(LockResult::Granted {
+                    lock_id,
+                    resource_type,
+                    resource_id,
+                    expires_at,
+                    fencing_token,
+                });
             }
 
             let now_inst = std::time::Instant::now();

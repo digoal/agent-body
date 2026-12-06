@@ -448,7 +448,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "memory_id": { "type": "string", "description": "记忆 ID" },
                         "trust_level": { "type": "string", "enum": ["low", "medium", "high"] },
                         "contradiction_refs": { "type": "array", "items": { "type": "string" }, "description": "矛盾引用；空数组解除" },
-                        "confirm": { "type": "boolean", "default": false, "description": "L2 显式确认；仍受 [policy] 约束" },
+                        "approval_token": { "type": "string", "description": "带外签发的一次性 L2 审批令牌（已废除 AI 自确认 confirm=true）" },
                         "dry_run": { "type": "boolean", "default": true },
                         "label": { "type": "string" },
                         "set_baseline": { "type": "boolean", "default": false },

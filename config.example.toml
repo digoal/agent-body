@@ -287,6 +287,8 @@ replay_window_secs = 300
 max_transfer_bytes = 10485760
 # 跨机文件隔离沙盒收件箱路径（默认 ~/.agent-body/mesh_inbox，严格 0700 权限）
 # inbox_dir = "~/.agent-body/mesh_inbox"
+# 允许 transfer_send 读取本地源文件的根目录白名单（为空时默认仅允许当前工作目录与 ~/.agent-body）
+transfer_allowed_roots = []
 # 按节点独立共享密钥与最小作用域授权（可选）
 # [mesh.peer_keys]
 # "node-gpu-02" = "peer-specific-secret"
@@ -349,7 +351,7 @@ multimodal_tool_timeout_ms = 500
 # [policy] 跨入口能力范围与自治等级上限 (M1)
 # ==============================================================================
 # 默认空 allowlist：文件外发、force 解锁、运行时配置修改、GC/修复 apply、记忆可信度修改等
-# 高风险动作保持 fail-closed。只有显式登记的动作才进入 CapabilityScope 裁决；L2 真实执行还需 confirm=true。
+# 高风险动作保持 fail-closed。只有显式登记的动作才进入 CapabilityScope 裁决；L2 真实执行还需带外一次性 approval_token。
 [policy]
 allowed_actions = []
 # 可选: "L0_OBSERVE" | "L1_AUTONOMIC" | "L2_SUPERVISED" | "L3_FORBIDDEN"

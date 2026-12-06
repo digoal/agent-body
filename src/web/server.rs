@@ -62,29 +62,72 @@ fn is_state_changing_request(req: &HttpRequest) -> bool {
                 .unwrap_or(false))
 }
 
-fn enforce_http_policy(req: &HttpRequest, confirmed: bool) -> Option<HttpResponse> {
+fn enforce_http_policy(
+    req: &HttpRequest,
+    storage: &dyn crate::storage::spi::StorageProvider,
+) -> Option<HttpResponse> {
+    if req.method == Method::Get
+        && req.path == "/api/v1/env/gc"
+        && req
+            .query_params
+            .get("apply")
+            .map(|v| v == "true" || v == "1")
+            .unwrap_or(false)
+    {
+        let mut resp = HttpResponse::json(
+            StatusCode::METHOD_NOT_ALLOWED,
+            &serde_json::json!({
+                "code": 405,
+                "error": "Method Not Allowed",
+                "message": "GET /api/v1/env/gc is strictly read-only; use POST /api/v1/env/gc to apply cleanup",
+            }),
+        );
+        resp.headers.insert("Allow".to_string(), "POST".to_string());
+        return Some(resp);
+    }
+
+    let body_json: Option<serde_json::Value> = if req.body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(&req.body).ok()
+    };
+    let apply_in_query = req
+        .query_params
+        .get("apply")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    let apply_in_body = body_json
+        .as_ref()
+        .and_then(|v| v.get("apply"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let apply_requested = apply_in_query || apply_in_body;
+
     let action = match (req.method.clone(), req.path.as_str()) {
         (Method::Post, "/api/v1/body/runtime-mode") => Some("runtime_mode_update"),
-        (Method::Get, "/api/v1/env/gc")
-            if req.query_params.get("apply").map(|v| v == "true" || v == "1").unwrap_or(false) =>
-        {
-            Some("env_gc")
-        }
-        (Method::Post, "/api/v1/links/repair")
-            if req.query_params.get("apply").map(|v| v == "true" || v == "1").unwrap_or(false) =>
-        {
-            Some("link_repair_apply")
-        }
+        (Method::Post, "/api/v1/env/gc") if apply_requested => Some("env_gc"),
+        (Method::Post, "/api/v1/links/repair") if apply_requested => Some("link_repair_apply"),
         _ => None,
     }?;
+
+    let approval_token = req
+        .headers
+        .get("x-approval-token")
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            body_json
+                .as_ref()
+                .and_then(|v| v.get("approval_token"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        });
+
     let policy = crate::config::Config::load_effective_or_default().policy;
     let decision = match crate::body::PolicyDecisionPoint::from_config(&policy) {
-        Ok(pdp) => pdp.evaluate(&crate::body::PolicyRequest {
-            action: action.to_string(),
-            target: None,
-            dry_run: false,
-            confirmed,
-        }),
+        Ok(pdp) => pdp
+            .evaluate_with_approval_token(action, None, false, approval_token, Some(storage))
+            .0,
         Err(err) => crate::body::EnvelopeDecision {
             action: action.to_string(),
             target: String::new(),
@@ -104,6 +147,7 @@ fn enforce_http_policy(req: &HttpRequest, confirmed: bool) -> Option<HttpRespons
                 "code": 403,
                 "error": "Forbidden",
                 "message": decision.reason,
+                "requires_approval_token": decision.requires_confirmation,
             }),
         ))
     }
@@ -509,10 +553,7 @@ impl WebServer {
                 );
             }
         }
-        if let Some(response) = enforce_http_policy(
-            req,
-            auth_token.as_deref().is_some_and(|token| !token.trim().is_empty()),
-        ) {
+        if let Some(response) = enforce_http_policy(req, storage.as_ref()) {
             if let Some(st_arc) = audit_storage.clone() {
                 let st = crate::storage::Storage::new(st_arc);
                 crate::audit::AuditLogger::record_best_effort(
@@ -559,6 +600,7 @@ impl WebServer {
             (Method::Get, "/api/v1/memories/audit") => parity_api::handle_memories_audit(storage),
             (Method::Post, "/api/v1/memories/audit") => parity_api::handle_memories_audit_action(req, storage),
             (Method::Get, "/api/v1/env/gc") => parity_api::handle_env_gc(req),
+            (Method::Post, "/api/v1/env/gc") => parity_api::handle_env_gc_post(req, storage),
             (Method::Post, "/api/v1/session/close") => parity_api::handle_session_close(req, storage),
             (Method::Post, "/api/v1/locks/acquire") => parity_api::handle_locks_acquire(req, storage, auth_token),
             (Method::Post, "/api/v1/locks/wait") => parity_api::handle_locks_wait(req, storage, auth_token),

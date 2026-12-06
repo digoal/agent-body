@@ -1,3 +1,8 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +14,27 @@ use crate::storage::StorageProvider;
 
 pub const CANONICAL_AUDIT_SOURCE: &str = "agent_body";
 pub const CANONICAL_AUDIT_SCHEMA_VERSION: u32 = 1;
+pub const AUDIT_COMPLETION_MAX_RETRIES: usize = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditOutboxEntry {
+    pub record: AuditEventRecord,
+    pub action: ActionEnvelope,
+    pub failed_at: String,
+    pub last_error: String,
+}
+
+pub fn default_audit_outbox_path() -> PathBuf {
+    if let Ok(custom) = std::env::var("AGENT_BODY_AUDIT_OUTBOX_PATH") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    crate::config::home_dir()
+        .join(".agent-body")
+        .join("audit-outbox.jsonl")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,8 +97,150 @@ pub fn record_audit_event(
     rec: &AuditEventRecord,
     action: Option<&ActionEnvelope>,
 ) -> Result<()> {
+    record_audit_event_store(provider, rec, action)
+}
+
+pub fn record_audit_event_store<P: EventLogStore + ?Sized>(
+    provider: &P,
+    rec: &AuditEventRecord,
+    action: Option<&ActionEnvelope>,
+) -> Result<()> {
     let event = audit_event_to_kernel_event(rec, action, CanonicalAuditOrigin::Live)?;
     provider.event_append("audit", &event)
+}
+
+/// 预写规范审计 `intent`（FailClosed：写入失败必须返回 Err 物理阻断 L2/L3 动作执行）
+pub fn record_audit_intent(
+    provider: &dyn StorageProvider,
+    rec: &AuditEventRecord,
+    action: &ActionEnvelope,
+) -> Result<()> {
+    record_audit_intent_store(provider, rec, action)
+}
+
+pub fn record_audit_intent_store<P: EventLogStore + ?Sized>(
+    provider: &P,
+    rec: &AuditEventRecord,
+    action: &ActionEnvelope,
+) -> Result<()> {
+    if rec.outcome != "intent" {
+        bail!("record_audit_intent 要求 AuditEventRecord.outcome == \"intent\"");
+    }
+    record_audit_event_store(provider, rec, Some(action))
+        .context("L2/L3 规范审计 intent 预写失败")
+}
+
+fn spill_audit_outbox(outbox_path: &Path, entry: &AuditOutboxEntry) -> Result<()> {
+    if let Some(parent) = outbox_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("创建审计 outbox 目录失败: {}", parent.display()))?;
+    }
+    let line = serde_json::to_string(entry)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(outbox_path)
+        .with_context(|| format!("打开审计 outbox 失败: {}", outbox_path.display()))?;
+    writeln!(file, "{}", line)?;
+    file.sync_data()?;
+    Ok(())
+}
+
+/// 写入规范审计 completion：最多重试 3 次，仍失败时持久化溢流至 JSONL outbox 供补偿重放
+pub fn record_audit_completion_with_outbox(
+    provider: &dyn StorageProvider,
+    rec: &AuditEventRecord,
+    action: &ActionEnvelope,
+    outbox_path: &Path,
+) -> Result<bool> {
+    record_audit_completion_with_outbox_store(provider, rec, action, outbox_path)
+}
+
+pub fn record_audit_completion_with_outbox_store<P: EventLogStore + ?Sized>(
+    provider: &P,
+    rec: &AuditEventRecord,
+    action: &ActionEnvelope,
+    outbox_path: &Path,
+) -> Result<bool> {
+    if rec.outcome == "intent" {
+        bail!("completion 审计记录 outcome 不能为 \"intent\"");
+    }
+    let event = audit_event_to_kernel_event(rec, Some(action), CanonicalAuditOrigin::Live)?;
+    let mut last_err = None;
+    for attempt in 0..AUDIT_COMPLETION_MAX_RETRIES {
+        match provider.event_append("audit", &event) {
+            Ok(()) => return Ok(true),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt + 1 < AUDIT_COMPLETION_MAX_RETRIES {
+                    std::thread::sleep(Duration::from_millis(5 * (attempt as u64 + 1)));
+                }
+            }
+        }
+    }
+    let err_msg = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "unknown error".to_string());
+    let entry = AuditOutboxEntry {
+        record: rec.clone(),
+        action: action.clone(),
+        failed_at: chrono::Utc::now().to_rfc3339(),
+        last_error: err_msg.clone(),
+    };
+    spill_audit_outbox(outbox_path, &entry)?;
+    eprintln!(
+        "[Audit][WARN] completion 审计写入重试 {} 次仍失败，已溢流落盘至 {}: {}",
+        AUDIT_COMPLETION_MAX_RETRIES,
+        outbox_path.display(),
+        err_msg
+    );
+    Ok(false)
+}
+
+/// 扫描并重放 JSONL outbox 中积压的 completion 审计事件
+pub fn flush_audit_outbox(provider: &dyn StorageProvider, outbox_path: &Path) -> Result<usize> {
+    flush_audit_outbox_store(provider, outbox_path)
+}
+
+pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
+    provider: &P,
+    outbox_path: &Path,
+) -> Result<usize> {
+    if !outbox_path.exists() {
+        return Ok(0);
+    }
+    let raw = fs::read_to_string(outbox_path)
+        .with_context(|| format!("读取审计 outbox 失败: {}", outbox_path.display()))?;
+    let mut replayed = 0usize;
+    let mut remaining = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<AuditOutboxEntry>(trimmed) else {
+            remaining.push(trimmed.to_string());
+            continue;
+        };
+        let event = audit_event_to_kernel_event(
+            &entry.record,
+            Some(&entry.action),
+            CanonicalAuditOrigin::Live,
+        )?;
+        match provider.event_append("audit", &event) {
+            Ok(()) => replayed += 1,
+            Err(_) => remaining.push(trimmed.to_string()),
+        }
+    }
+    if remaining.is_empty() {
+        let _ = fs::remove_file(outbox_path);
+    } else {
+        let tmp_path = outbox_path.with_extension("jsonl.tmp");
+        let content = format!("{}\n", remaining.join("\n"));
+        fs::write(&tmp_path, content)?;
+        fs::rename(&tmp_path, outbox_path)?;
+    }
+    Ok(replayed)
 }
 
 pub fn decode_audit_event(event: &KernelEventRecord) -> Result<Option<CanonicalAuditPayload>> {
@@ -112,6 +280,13 @@ pub fn load_canonical_audit_events(
 /// 从规范审计流恢复尚未完成 completion 的 L2/L3 intent（默认构建可用，无需 kernel-runtime feature）
 pub fn pending_audit_intents(
     provider: &dyn StorageProvider,
+    limit: usize,
+) -> Result<Vec<ActionEnvelope>> {
+    pending_audit_intents_store(provider, limit)
+}
+
+pub fn pending_audit_intents_store<P: EventLogStore + ?Sized>(
+    provider: &P,
     limit: usize,
 ) -> Result<Vec<ActionEnvelope>> {
     let events = provider.event_query(&EventQueryFilter {
@@ -400,5 +575,121 @@ mod tests {
             .event_get("a4")
             .expect("get")
             .is_some());
+    }
+
+    struct FlakyAuditStore {
+        fail_intent: std::sync::atomic::AtomicBool,
+        fail_completion: std::sync::atomic::AtomicBool,
+        appended: Mutex<Vec<KernelEventRecord>>,
+    }
+
+    impl FlakyAuditStore {
+        fn new(fail_intent: bool, fail_completion: bool) -> Self {
+            Self {
+                fail_intent: std::sync::atomic::AtomicBool::new(fail_intent),
+                fail_completion: std::sync::atomic::AtomicBool::new(fail_completion),
+                appended: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl EventLogStore for FlakyAuditStore {
+        fn event_append(&self, _stream: &str, event: &KernelEventRecord) -> Result<()> {
+            let outcome = event
+                .payload
+                .get("audit_record")
+                .and_then(|r| r.get("outcome"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if outcome == "intent" && self.fail_intent.load(Ordering::SeqCst) {
+                bail!("simulated intent failure");
+            }
+            if outcome != "intent" && self.fail_completion.load(Ordering::SeqCst) {
+                bail!("simulated completion failure");
+            }
+            self.appended.lock().expect("lock").push(event.clone());
+            Ok(())
+        }
+
+        fn event_get(&self, event_id: &str) -> Result<Option<KernelEventRecord>> {
+            Ok(self
+                .appended
+                .lock()
+                .expect("lock")
+                .iter()
+                .find(|e| e.event_id == event_id)
+                .cloned())
+        }
+
+        fn event_query(&self, _filter: &EventQueryFilter) -> Result<Vec<KernelEventRecord>> {
+            Ok(self.appended.lock().expect("lock").clone())
+        }
+
+        fn event_replace_stream(
+            &self,
+            _stream: &str,
+            _source_ext: &str,
+            events: &[KernelEventRecord],
+        ) -> Result<usize> {
+            Ok(events.len())
+        }
+    }
+
+    #[test]
+    fn fail_closed_intent_blocks_and_completion_spills_to_outbox() {
+        let trace_id = "trace-failclosed-1";
+        let action = ActionEnvelope::new(trace_id, "mcp:test:env_gc");
+        let intent_rec = AuditEventRecord {
+            outcome: "intent".to_string(),
+            ..sample_audit("aud-intent-1", "2026-12-06T00:00:01+00:00")
+        };
+        let intent_rec = AuditEventRecord {
+            trace_id: trace_id.to_string(),
+            ..intent_rec
+        };
+
+        // 1. Intent write failure must fail-closed before handler runs.
+        let store_fail_intent = FlakyAuditStore::new(true, false);
+        let err = record_audit_intent_store(&store_fail_intent, &intent_rec, &action);
+        assert!(err.is_err());
+        assert!(store_fail_intent.appended.lock().expect("lock").is_empty());
+
+        // 2. Intent succeeds, completion fails 3x -> spills to JSONL outbox; intent stays pending.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let outbox = tmp.path().join("audit-outbox.jsonl");
+        let store_fail_comp = FlakyAuditStore::new(false, true);
+        record_audit_intent_store(&store_fail_comp, &intent_rec, &action).expect("intent ok");
+        let comp_rec = AuditEventRecord {
+            trace_id: trace_id.to_string(),
+            outcome: "success".to_string(),
+            ..sample_audit("aud-comp-1", "2026-12-06T00:00:02+00:00")
+        };
+        let wrote_inline = record_audit_completion_with_outbox_store(
+            &store_fail_comp,
+            &comp_rec,
+            &action,
+            &outbox,
+        )
+        .expect("outbox spill succeeds");
+        assert!(!wrote_inline);
+        assert!(outbox.exists());
+        assert_eq!(
+            pending_audit_intents_store(&store_fail_comp, 10)
+                .expect("pending")
+                .len(),
+            1
+        );
+
+        // 3. Recovery: flush_audit_outbox replays completion & clears pending intent.
+        store_fail_comp.fail_completion.store(false, Ordering::SeqCst);
+        let replayed = flush_audit_outbox_store(&store_fail_comp, &outbox).expect("flush");
+        assert_eq!(replayed, 1);
+        assert!(!outbox.exists());
+        assert_eq!(
+            pending_audit_intents_store(&store_fail_comp, 10)
+                .expect("pending after flush")
+                .len(),
+            0
+        );
     }
 }
