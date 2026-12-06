@@ -1,6 +1,6 @@
 use super::SqliteStorageProvider;
-use anyhow::{Result};
-use rusqlite::params;
+use anyhow::Result;
+use rusqlite::{params, OptionalExtension};
 use crate::storage::models::*;
 
 fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
@@ -348,5 +348,84 @@ impl SqliteStorageProvider {
 impl crate::storage::MemoryTouchStore for SqliteStorageProvider {
     fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
         self.impl_touch_memories_accessed(ids)
+    }
+}
+
+impl SqliteStorageProvider {
+    pub(super) fn impl_get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        let id_trim = id.trim();
+        if id_trim.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+             FROM memories
+             WHERE id = ?1",
+        )?;
+        let row = stmt.query_row(params![id_trim], map_memory_row).optional()?;
+        Ok(row)
+    }
+
+    pub(super) fn impl_list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let q_trim = query.unwrap_or("").trim().to_lowercase();
+        let conn = self.lock_conn()?;
+        if q_trim.is_empty() {
+            let mut stmt = conn.prepare(
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+                 FROM memories
+                 WHERE status = 'active'
+                   AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                        OR COALESCE(NULLIF(TRIM(contradiction_refs), ''), '[]') <> '[]')
+                 ORDER BY updated_at DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![limit as i64], map_memory_row)?
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(rows);
+        }
+        let pat = format!(
+            "%{}%",
+            crate::storage::sqlite_provider::assets_search::escape_sql_like(&q_trim)
+        );
+        let mut stmt = conn.prepare(
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+             FROM memories
+             WHERE status = 'active'
+               AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                    OR COALESCE(NULLIF(TRIM(contradiction_refs), ''), '[]') <> '[]')
+               AND (LOWER(COALESCE(id, '')) LIKE ?1 ESCAPE '\\'
+                    OR LOWER(COALESCE(content, '')) LIKE ?1 ESCAPE '\\'
+                    OR LOWER(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\'
+                    OR LOWER(COALESCE(tags, '[]')) LIKE ?1 ESCAPE '\\')
+             ORDER BY updated_at DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![pat, limit as i64], map_memory_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+impl crate::storage::MemoryGovernanceStore for SqliteStorageProvider {
+    fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        self.impl_get_memory_by_id(id)
+    }
+
+    fn list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.impl_list_quarantined_memories(limit, query)
     }
 }

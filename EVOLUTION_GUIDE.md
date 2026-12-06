@@ -149,7 +149,7 @@ flowchart LR
 | `src/preflight/` | `PreflightChecker`, `PreflightReport` | 依赖预检、磁盘水位预警与 `0600/0700` 安全基线检查 |
 | `src/scanner/` | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `OllamaAnnotator`, `AssetSearchEngine`, `multimodal`, `multimodal_ext` | 白黑灰分级扫描、纯 Rust 多模态 L1A & 魔数统一分类、Omni-RRF + `kv_filter` 检索及三层语义标注 |
 | `src/session/` | `SessionManager`, `SessionLifecycleManager` | 会话绑定、完工结清与临时垃圾回收 |
-| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 64 方法核心 SPI + 7 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
+| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 64 方法核心 SPI + 8 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
 | `src/tui/` | `TuiDashboard` | 终端单屏实时看板 |
 | `src/watcher/` | `FileWatcher`, `ChangeHandler` | `inotify` 剪枝监听、300ms 防抖与 60s 审计防洪同步 |
 | `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 9 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |

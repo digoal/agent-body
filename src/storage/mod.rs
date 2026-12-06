@@ -16,7 +16,7 @@ use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
     AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
-    MemoryTouchStore, MeshStore,
+    MemoryGovernanceStore, MemoryTouchStore, MeshStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -447,6 +447,18 @@ impl Storage {
 
     pub fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
         self.provider.touch_memories_accessed(ids)
+    }
+
+    pub fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        self.provider.get_memory_by_id(id)
+    }
+
+    pub fn list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.provider.list_quarantined_memories(limit, query)
     }
 
     pub fn list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {

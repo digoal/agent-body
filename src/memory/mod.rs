@@ -2,6 +2,7 @@ use anyhow::Result;
 use crate::storage::Storage;
 use crate::storage::models::MemoryRecord;
 
+pub mod contradiction;
 pub mod hybrid;
 pub mod lifecycle;
 pub mod spi;
@@ -31,6 +32,14 @@ pub use lifecycle::{
 
 pub struct MemoryManager {
     storage: Storage,
+}
+
+/// 写入一条长期记忆的结果摘要（包含写入 ID 与自动触发的冲突隔离记录）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryWriteOutcome {
+    pub id: String,
+    pub contradiction_ids: Vec<String>,
+    pub reasons: Vec<String>,
 }
 
 struct SanitizedMemoryDraft<'a> {
@@ -87,6 +96,28 @@ impl MemoryManager {
         tags: Vec<String>,
         expires_at: Option<String>,
     ) -> Result<String> {
+        Ok(self
+            .add_with_expiry_detailed(
+                memory_type,
+                content,
+                summary,
+                source_agent,
+                tags,
+                expires_at,
+            )?
+            .id)
+    }
+
+    /// 写入一条长期记忆（含自动写时矛盾检测与隔离标记回写），返回写入结果与冲突详情。
+    pub fn add_with_expiry_detailed(
+        &self,
+        memory_type: &str,
+        content: &str,
+        summary: Option<&str>,
+        source_agent: Option<&str>,
+        tags: Vec<String>,
+        expires_at: Option<String>,
+    ) -> Result<MemoryWriteOutcome> {
         let canonical_type = Self::normalize_memory_type(memory_type)?;
         let sanitized_content = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
         let sanitized_summary = summary.map(crate::scanner::metadata::SecretRedactor::redact_single_line);
@@ -122,7 +153,7 @@ impl MemoryManager {
             return Ok((None, eval));
         }
 
-        let id = self.insert_sanitized_record(SanitizedMemoryDraft {
+        let outcome = self.insert_sanitized_record(SanitizedMemoryDraft {
             memory_type: canonical_type,
             content: sanitized_content,
             summary: sanitized_summary,
@@ -131,20 +162,21 @@ impl MemoryManager {
             weight: eval.calculated_weight,
             expires_at: None,
         })?;
-        Ok((Some(id), eval))
+        Ok((Some(outcome.id), eval))
     }
 
-    fn insert_sanitized_record(&self, draft: SanitizedMemoryDraft<'_>) -> Result<String> {
+    fn insert_sanitized_record(&self, draft: SanitizedMemoryDraft<'_>) -> Result<MemoryWriteOutcome> {
         // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
         let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
         let source_agent: Option<&str> = draft.source_agent.or(ambient_agent.as_deref());
         let id = format!("mem-{}", uuid::Uuid::new_v4());
+        let now_iso = chrono::Utc::now().to_rfc3339();
         let mut record = MemoryRecord {
             provenance: source_agent.map(|agent| format!("agent:{agent}")).unwrap_or_else(|| "user".to_string()),
             confidence: draft.weight,
             trust_level: "medium".to_string(),
             expires_at: draft.expires_at,
-            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            last_verified_at: Some(now_iso.clone()),
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
@@ -163,8 +195,106 @@ impl MemoryManager {
         record.validate_trust()?;
         record.embedding = Self::try_embed_memory(&record.content, record.summary.as_deref());
 
+        let (matched_candidates, contradiction_ids, reasons) =
+            self.find_write_contradictions(&record.id, &record.content);
+        record.contradiction_refs = contradiction_ids.clone();
+
         self.storage.insert_memory(&record)?;
-        Ok(id)
+
+        if !matched_candidates.is_empty() {
+            for mut cand in matched_candidates {
+                if !cand.contradiction_refs.iter().any(|r| r == &record.id) {
+                    cand.contradiction_refs.push(record.id.clone());
+                }
+                cand.last_verified_at = Some(now_iso.clone());
+                self.storage.insert_memory(&cand)?;
+            }
+            let event = crate::audit::AuditEventInput::in_agent(
+                "memory_contradiction",
+                "memory",
+                "memory.contradiction.quarantine",
+            )
+            .with_target("memory_id", &record.id)
+            .with_outcome("warn")
+            .with_delta(serde_json::json!({
+                "phase": "write",
+                "new_memory_id": record.id,
+                "contradiction_ids": contradiction_ids,
+                "reasons": reasons,
+            }));
+            crate::audit::AuditLogger::record_best_effort(&self.storage, event);
+        }
+
+        Ok(MemoryWriteOutcome {
+            id,
+            contradiction_ids,
+            reasons,
+        })
+    }
+
+    fn find_write_contradictions(
+        &self,
+        new_id: &str,
+        content: &str,
+    ) -> (Vec<MemoryRecord>, Vec<String>, Vec<String>) {
+        const MAX_WRITE_CANDIDATES: usize = 32;
+        let anchors = contradiction::extract_search_anchors(content);
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut candidates = Vec::new();
+
+        for anchor in anchors.iter().take(5) {
+            if candidates.len() >= MAX_WRITE_CANDIDATES {
+                break;
+            }
+            if let Ok(rows) = self.storage.search_memories_fts(anchor, 8) {
+                for r in rows {
+                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                        candidates.push(r);
+                        if candidates.len() >= MAX_WRITE_CANDIDATES {
+                            break;
+                        }
+                    }
+                }
+            }
+            if candidates.len() >= MAX_WRITE_CANDIDATES {
+                break;
+            }
+            if let Ok(rows) = self.storage.search_memories_fuzzy_db(anchor, 8) {
+                for r in rows {
+                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                        candidates.push(r);
+                        if candidates.len() >= MAX_WRITE_CANDIDATES {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if candidates.len() < 16 {
+            if let Ok(recent) = self.storage.list_all_active_memories(16) {
+                for r in recent {
+                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                        candidates.push(r);
+                        if candidates.len() >= MAX_WRITE_CANDIDATES {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut matched = Vec::new();
+        let mut matched_ids = Vec::new();
+        let mut reasons = Vec::new();
+        for cand in candidates {
+            if let Some(m) = contradiction::detect_contradiction_match(content, &cand.content) {
+                matched_ids.push(cand.id.clone());
+                reasons.push(m.reason);
+                matched.push(cand);
+            }
+        }
+        (matched, matched_ids, reasons)
     }
 
     /// 全文检索记忆
@@ -185,10 +315,9 @@ impl MemoryManager {
         trust_level: &str,
         contradiction_refs: Option<Vec<String>>,
     ) -> Result<MemoryRecord> {
-        let mut memories = self.storage.list_all_memories(100_000)?;
-        let memory = memories
-            .iter_mut()
-            .find(|memory| memory.id == memory_id)
+        let mut memory = self
+            .storage
+            .get_memory_by_id(memory_id)?
             .ok_or_else(|| anyhow::anyhow!("memory not found: {memory_id}"))?;
         memory.trust_level = trust_level.to_string();
         if let Some(contradiction_refs) = contradiction_refs {
@@ -196,23 +325,12 @@ impl MemoryManager {
         }
         memory.last_verified_at = Some(chrono::Utc::now().to_rfc3339());
         memory.validate_trust()?;
-        self.storage.insert_memory(memory)?;
-        Ok(memory.clone())
+        self.storage.insert_memory(&memory)?;
+        Ok(memory)
     }
 
     pub fn list_quarantined(&self, limit: usize, query: Option<&str>) -> Result<Vec<MemoryRecord>> {
-        let query = query.unwrap_or("").trim().to_lowercase();
-        let mut records = self.storage.list_all_memories(100_000)?;
-        records.retain(|memory| {
-            memory.is_quarantined()
-                && (query.is_empty()
-                    || memory.id.to_lowercase().contains(&query)
-                    || memory.content.to_lowercase().contains(&query)
-                    || memory.summary.as_deref().unwrap_or("").to_lowercase().contains(&query)
-                    || memory.tags.iter().any(|tag| tag.to_lowercase().contains(&query)))
-        });
-        records.truncate(limit);
-        Ok(records)
+        self.storage.list_quarantined_memories(limit, query)
     }
 
     fn try_embed_memory(content: &str, summary: Option<&str>) -> Vec<f32> {
@@ -397,5 +515,85 @@ mod tests {
         assert!(!rec.content.contains("MyPgSecret77"));
         assert!(!rec.content.contains("sk-1234567890abcdef"));
         assert!(!rec.summary.as_deref().unwrap_or("").contains("ghp_1234567890abcdef"));
+    }
+
+    #[test]
+    fn test_write_time_contradiction_quarantines_both_and_allows_operator_release() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage.clone());
+
+        let first = mm.add_with_expiry_detailed(
+            "decision",
+            "禁止使用端口 8000 启动后端服务",
+            None,
+            Some("agent:a"),
+            vec!["port".to_string()],
+            None,
+        )?;
+        assert!(first.contradiction_ids.is_empty());
+        assert_eq!(mm.search("8000", 5)?.len(), 1);
+
+        let second = mm.add_with_expiry_detailed(
+            "decision",
+            "允许使用端口 8000 启动后端服务",
+            None,
+            Some("agent:b"),
+            vec!["port".to_string()],
+            None,
+        )?;
+        assert_eq!(second.contradiction_ids, vec![first.id.clone()]);
+        assert!(!second.reasons.is_empty());
+
+        // Both records are quarantined bidirectionally and excluded from recall.
+        let rec_first = storage.get_memory_by_id(&first.id)?.expect("first exists");
+        let rec_second = storage.get_memory_by_id(&second.id)?.expect("second exists");
+        assert!(rec_first.contradiction_refs.contains(&second.id));
+        assert!(rec_second.contradiction_refs.contains(&first.id));
+        assert!(rec_first.is_quarantined());
+        assert!(rec_second.is_quarantined());
+
+        assert!(mm.search("8000", 5)?.is_empty());
+        let hybrid = crate::memory::hybrid::HybridSearchEngine::new(std::sync::Arc::new(storage.clone()));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        assert!(rt.block_on(hybrid.search_hybrid("端口 8000", 5))?.is_empty());
+
+        let quarantined = mm.list_quarantined(10, Some("8000"))?;
+        assert_eq!(quarantined.len(), 2);
+
+        // Operator resolves quarantine on the newer decision.
+        let resolved = mm.update_trust(&second.id, "high", Some(Vec::new()))?;
+        assert!(!resolved.is_quarantined());
+        assert_eq!(mm.search("8000", 5)?.len(), 1);
+        assert_eq!(mm.list_quarantined(10, Some("8000"))?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn test_write_time_compatible_memories_remain_recallable() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage);
+
+        let r1 = mm.add_with_expiry_detailed(
+            "fact",
+            "生产数据库连接池 pg_pool_max=20",
+            None,
+            None,
+            vec![],
+            None,
+        )?;
+        let r2 = mm.add_with_expiry_detailed(
+            "fact",
+            "生产环境开启慢日志阈值 slow_query_ms=200",
+            None,
+            None,
+            vec![],
+            None,
+        )?;
+        assert!(r1.contradiction_ids.is_empty());
+        assert!(r2.contradiction_ids.is_empty());
+        assert!(mm.list_quarantined(10, None)?.is_empty());
+        Ok(())
     }
 }

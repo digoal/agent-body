@@ -134,6 +134,25 @@ pub trait MemoryTouchStore: Send + Sync {
     }
 }
 
+/// R6-3 Slice 1: 记忆治理与下推查询窄能力（按 ID 精准读取与隔离态 SQL 下推列表，
+/// 消除 update_trust / list_quarantined 对 list_all_memories(100_000) 的全表扫描）。
+pub trait MemoryGovernanceStore: Send + Sync {
+    /// 按 ID 精确读取单条记忆记录，不存在则返回 Ok(None)。
+    fn get_memory_by_id(&self, _id: &str) -> Result<Option<MemoryRecord>> {
+        Ok(None)
+    }
+
+    /// SQL 下推列出处于隔离态的活跃记忆（status = 'active' 且 trust_level 非 medium/high 或 contradiction_refs 非空），
+    /// 支持可选关键字模糊过滤（id / content / summary / tags）与 limit 截断。
+    fn list_quarantined_memories(
+        &self,
+        _limit: usize,
+        _query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        Ok(Vec::new())
+    }
+}
+
 /// R6-2 T4: Benchmark 运行记录与效能总账存储窄能力。
 pub trait BenchmarkStore: Send + Sync {
     fn insert_benchmark_run(&self, _run: &BenchmarkRunRecord) -> Result<()> {

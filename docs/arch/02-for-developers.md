@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体开发者全景开发指南 (面向开发者)
 
 > **目标受众**：Rust 研发工程师、开源贡献者、智能体插件与 MCP 工具生态开发者  
-> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，27 模块 / 43 MCP / 64 核心 SPI + 7 窄能力 SPI / 29 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
+> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，27 模块 / 43 MCP / 64 核心 SPI + 8 窄能力 SPI / 29 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
 > **工程要求**：严格类型安全 · 零内存泄漏 · 100% 测试全绿门禁 · 工业级可调试性
 
 ---
@@ -37,7 +37,7 @@ graph TD
         end
 
     subgraph Infrastructure["系统基础设施"]
-        STORAGE["src/storage/ (统一存储门面/64 核心+7 窄 SPI/SQLite/PG/DuckDB)"]
+        STORAGE["src/storage/ (统一存储门面/64 核心+8 窄 SPI/SQLite/PG/DuckDB)"]
         PRE["src/preflight/ (环境依赖三级预检引擎)"]
         WEB["src/web/ (内嵌HTTP/REST API/SSE推流/9大工作台)"]
         MCP["src/api/ (MCP stdio 服务端 43 Tools / AOPCC Hook门面)"]
@@ -54,7 +54,7 @@ graph TD
 
 | 目录/模块 | 核心职责 | 关键数据类型 / 入口结构 |
 |:---|:---|:---|
-| `src/storage/` | 存储中枢、多后端分域 SPI (64 核心方法 + 7 窄能力 SPI，29 表)、三端规范事件日志与事务式老库无损自愈 (`schema_reconcile.rs`) | `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `SqliteStorageProvider`, `PgStorageProvider`, `DuckDbStorageProvider` |
+| `src/storage/` | 存储中枢、多后端分域 SPI (64 核心方法 + 8 窄能力 SPI，29 表)、三端规范事件日志与事务式老库无损自愈 (`schema_reconcile.rs`) | `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `SqliteStorageProvider`, `PgStorageProvider`, `DuckDbStorageProvider` |
 | `src/body/` | Agent 本体中枢（身份证、跨大脑接力胶囊、五维稳态、`L0~L3` 包络、三态运行模式与 Shadow A/B 证伪、`18/18` Wait Events 性能体检与瓶颈自诊） | `BodyManifestEngine`, `ContinuityManager`, `HomeostasisVitalsEngine`, `AutonomyEnvelope`, `BodyPerfEngine`, `ShadowAbEngine` |
 | `src/audit/` | 双域全链路行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、60s 折叠与自进化 | `AuditLogger`, `AuditEvolutionAnalyzer` |
 | `src/fact/` | 宿主机只读物理事实采集、L1~L3 属性图与行业 Know-How/Hierarchy 知识网络 | `FactFacade`, `CapabilityAnnotation`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeNetworkEngine` |
@@ -180,7 +180,7 @@ sequenceDiagram
 
     Dev->>Impl: 创建 MyStorageProvider 结构体
     Dev->>Impl: 实现 impl StorageProvider for MyStorageProvider
-    Note over Impl: 实现 64 个核心方法，并按能力实现 EventLogStore / AuditStore / CoordinationStore / MemoryTouchStore / BenchmarkStore / MeshStore / ContinuityStore
+    Note over Impl: 实现 64 个核心方法，并按能力实现 EventLogStore / AuditStore / CoordinationStore / MemoryGovernanceStore / MemoryTouchStore / BenchmarkStore / MeshStore / ContinuityStore
     Dev->>Facade: 在 Storage::from_config 中注册分支匹配
     Dev->>Dev: 编写单元测试验证 CRUD 与 FTS 行为
 ```
@@ -189,7 +189,7 @@ sequenceDiagram
 ```rust
 use crate::storage::{
     AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
-    MemoryTouchStore, MeshStore, StorageProvider,
+    MemoryGovernanceStore, MemoryTouchStore, MeshStore, StorageProvider,
 };
 use anyhow::Result;
 
@@ -198,6 +198,7 @@ pub struct MyCustomProvider { /* 连接句柄 */ }
 impl EventLogStore for MyCustomProvider {}
 impl AuditStore for MyCustomProvider {}
 impl CoordinationStore for MyCustomProvider {}
+impl MemoryGovernanceStore for MyCustomProvider {}
 impl MemoryTouchStore for MyCustomProvider {}
 impl BenchmarkStore for MyCustomProvider {}
 impl MeshStore for MyCustomProvider {}
@@ -208,7 +209,7 @@ impl ContinuityStore for MyCustomProvider {
 impl StorageProvider for MyCustomProvider {
     fn init(&self) -> Result<()> { /* 创建 schema */ Ok(()) }
     fn provider_name(&self) -> &'static str { "custom" }
-    // 实现其余核心方法；七大窄能力默认明确返回 Unsupported。
+    // 实现其余核心方法；八大窄能力默认明确返回 Unsupported。
 }
 ```
 

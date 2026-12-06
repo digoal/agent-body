@@ -310,3 +310,82 @@ impl crate::storage::MemoryTouchStore for PgStorageProvider {
         self.impl_touch_memories_accessed(ids)
     }
 }
+
+impl PgStorageProvider {
+    pub(super) fn impl_get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        let id_trim = id.trim();
+        if id_trim.is_empty() {
+            return Ok(None);
+        }
+        let mut client = self.lock_client()?;
+        let row = client.query_opt(
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+             FROM memories
+             WHERE id = $1",
+            &[&id_trim],
+        )?;
+        row.as_ref().map(map_memory_row).transpose()
+    }
+
+    pub(super) fn impl_list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let q_trim = query.unwrap_or("").trim();
+        let mut client = self.lock_client()?;
+        let rows = if q_trim.is_empty() {
+            client.query(
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+                 FROM memories
+                 WHERE status = 'active'
+                   AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                        OR COALESCE(contradiction_refs, '[]'::jsonb) <> '[]'::jsonb)
+                 ORDER BY updated_at DESC
+                 LIMIT $1",
+                &[&(limit as i64)],
+            )?
+        } else {
+            let pat = format!(
+                "%{}%",
+                crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim)
+            );
+            client.query(
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+                 FROM memories
+                 WHERE status = 'active'
+                   AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                        OR COALESCE(contradiction_refs, '[]'::jsonb) <> '[]'::jsonb)
+                   AND (id ILIKE $1 ESCAPE '\\'
+                        OR content ILIKE $1 ESCAPE '\\'
+                        OR COALESCE(summary, '') ILIKE $1 ESCAPE '\\'
+                        OR COALESCE(tags::text, '[]') ILIKE $1 ESCAPE '\\')
+                 ORDER BY updated_at DESC
+                 LIMIT $2",
+                &[&pat, &(limit as i64)],
+            )?
+        };
+        let mut results = Vec::with_capacity(rows.len());
+        for row in rows {
+            results.push(map_memory_row(&row)?);
+        }
+        Ok(results)
+    }
+}
+
+impl crate::storage::MemoryGovernanceStore for PgStorageProvider {
+    fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        self.impl_get_memory_by_id(id)
+    }
+
+    fn list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.impl_list_quarantined_memories(limit, query)
+    }
+}

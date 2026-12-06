@@ -55,14 +55,26 @@ impl<'a> MemoryLifecycleManager<'a> {
         let mut conflicts = Vec::new();
         let mut decay_candidates = Vec::new();
 
-        // 1. 冲突矛盾检测 (双重循环配对分析)
+        // 1. 冲突矛盾检测 (双重循环配对分析，对仍可召回的活跃冲突对回写隔离标记)
         let active_list: Vec<&MemoryRecord> = memories.iter().filter(|m| m.status == "active").collect();
+        let mut quarantine_links: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
         for i in 0..active_list.len() {
             for j in (i + 1)..active_list.len() {
                 let m1 = active_list[i];
                 let m2 = active_list[j];
 
                 if let Some(reason) = Self::detect_contradiction(&m1.content, &m2.content) {
+                    if m1.is_recallable() && m2.is_recallable() {
+                        quarantine_links
+                            .entry(m1.id.clone())
+                            .or_default()
+                            .push(m2.id.clone());
+                        quarantine_links
+                            .entry(m2.id.clone())
+                            .or_default()
+                            .push(m1.id.clone());
+                    }
                     conflicts.push(MemoryConflictIssue {
                         memory_id_a: m1.id.clone(),
                         content_a: m1.content.clone(),
@@ -72,6 +84,40 @@ impl<'a> MemoryLifecycleManager<'a> {
                         suggested_resolution: "建议将较旧或已被覆盖的条目标记为 'outdated'，保留最新有效决策".to_string(),
                     });
                 }
+            }
+        }
+
+        if !quarantine_links.is_empty() {
+            let now_iso = chrono::Utc::now().to_rfc3339();
+            let mut quarantined_ids = Vec::new();
+            for (mem_id, peer_ids) in quarantine_links {
+                if let Some(mut rec) = self.storage.get_memory_by_id(&mem_id)? {
+                    let mut changed = false;
+                    for peer_id in peer_ids {
+                        if !rec.contradiction_refs.iter().any(|r| r == &peer_id) {
+                            rec.contradiction_refs.push(peer_id);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        rec.last_verified_at = Some(now_iso.clone());
+                        self.storage.insert_memory(&rec)?;
+                        quarantined_ids.push(mem_id);
+                    }
+                }
+            }
+            if !quarantined_ids.is_empty() {
+                let event = crate::audit::AuditEventInput::in_agent(
+                    "memory_contradiction",
+                    "memory",
+                    "memory.contradiction.quarantine",
+                )
+                .with_outcome("warn")
+                .with_delta(serde_json::json!({
+                    "phase": "audit",
+                    "quarantined_ids": quarantined_ids,
+                }));
+                crate::audit::AuditLogger::record_best_effort(self.storage, event);
             }
         }
 
@@ -128,35 +174,7 @@ impl<'a> MemoryLifecycleManager<'a> {
 
     /// 检测两段文本是否包含语义对立或相互矛盾的断言
     pub fn detect_contradiction(text1: &str, text2: &str) -> Option<String> {
-        let t1 = text1.to_lowercase();
-        let t2 = text2.to_lowercase();
-
-        // 常见极性反转关键词对
-        let polarity_pairs = [
-            ("禁止", "允许"),
-            ("禁用", "启用"),
-            ("废弃", "推荐"),
-            ("不支持", "支持"),
-            ("关闭", "开启"),
-            ("拒绝", "接受"),
-            ("弃用", "采用"),
-        ];
-
-        for (neg, pos) in polarity_pairs {
-            let (has_neg1, has_pos1) = (t1.contains(neg), t1.contains(pos));
-            let (has_neg2, has_pos2) = (t2.contains(neg), t2.contains(pos));
-
-            if (has_neg1 && has_pos2) || (has_pos1 && has_neg2) {
-                // 计算共有词汇重叠度，确保讨论的是同一实体
-                let words1: Vec<&str> = text1.split_whitespace().collect();
-                let overlap = words1.iter().any(|w| w.len() >= 2 && text2.contains(w));
-                if overlap || t1.contains("8000") && t2.contains("8000") || t1.contains("端口") && t2.contains("端口") {
-                    return Some(format!("包含对立语义词: '{}' 与 '{}'", neg, pos));
-                }
-            }
-        }
-
-        None
+        crate::memory::contradiction::detect_contradiction(text1, text2)
     }
 
     /// 归档某条过时冲突记忆
@@ -470,5 +488,59 @@ pub mod tests {
             s_hot.score,
             s_cold.score
         );
+    }
+
+    #[test]
+    fn test_audit_memories_persists_quarantine_idempotently() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let make_recallable = |id: &str, content: &str| MemoryRecord {
+            provenance: "agent:test".to_string(),
+            confidence: 0.9,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec!["policy".to_string()],
+            weight: 0.9,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: Vec::new(),
+        };
+
+        // Insert directly via storage to simulate legacy/bulk-imported recallable records
+        storage.insert_memory(&make_recallable("mem-legacy-a", "禁止使用端口 7001 暴露调试端点"))?;
+        storage.insert_memory(&make_recallable("mem-legacy-b", "允许使用端口 7001 暴露调试端点"))?;
+
+        let mgr = MemoryLifecycleManager::new(&storage);
+        let report1 = mgr.audit_memories()?;
+        assert_eq!(report1.conflict_count, 1);
+
+        let a = storage.get_memory_by_id("mem-legacy-a")?.expect("a exists");
+        let b = storage.get_memory_by_id("mem-legacy-b")?.expect("b exists");
+        assert!(a.contradiction_refs.contains(&"mem-legacy-b".to_string()));
+        assert!(b.contradiction_refs.contains(&"mem-legacy-a".to_string()));
+        assert!(a.is_quarantined());
+        assert!(b.is_quarantined());
+
+        // Re-running audit is idempotent and does not break already quarantined state
+        let report2 = mgr.audit_memories()?;
+        assert_eq!(report2.conflict_count, 1);
+
+        // Operator releases `mem-legacy-b`; subsequent audit must NOT re-quarantine it against quarantined `a`
+        let mm = crate::memory::MemoryManager::new(storage.clone());
+        let released = mm.update_trust("mem-legacy-b", "high", Some(Vec::new()))?;
+        assert!(!released.is_quarantined());
+        let _report3 = mgr.audit_memories()?;
+        let b_after = storage.get_memory_by_id("mem-legacy-b")?.expect("b exists");
+        assert!(!b_after.is_quarantined());
+        Ok(())
     }
 }

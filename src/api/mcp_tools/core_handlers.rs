@@ -348,8 +348,24 @@ impl McpToolRegistry {
                     }
                 }
 
-                let id = mm.add_with_expiry(mem_type, content, summary, Some("mcp"), vec![], expires_at)?;
-                Ok(format!("✅ 长期记忆已录入, ID: {}", id))
+                let outcome = mm.add_with_expiry_detailed(
+                    mem_type,
+                    content,
+                    summary,
+                    Some("mcp"),
+                    vec![],
+                    expires_at,
+                )?;
+                if outcome.contradiction_ids.is_empty() {
+                    Ok(format!("✅ 长期记忆已录入, ID: {}", outcome.id))
+                } else {
+                    Ok(format!(
+                        "⚠️ 长期记忆已录入但因冲突自动进入隔离区 (quarantined), ID: {} | 冲突记忆: [{}] | 原因: {}",
+                        outcome.id,
+                        outcome.contradiction_ids.join(", "),
+                        outcome.reasons.join("; ")
+                    ))
+                }
             }
 
             "body_memory_search" => {

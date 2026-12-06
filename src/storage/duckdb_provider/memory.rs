@@ -311,3 +311,83 @@ impl crate::storage::MemoryTouchStore for DuckDbStorageProvider {
         self.impl_touch_memories_accessed(ids)
     }
 }
+
+impl DuckDbStorageProvider {
+    pub(super) fn impl_get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        let id_trim = id.trim();
+        if id_trim.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+             FROM memories
+             WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map(params![id_trim], map_memory_row)?;
+        let row = rows.next().transpose()?;
+        Ok(row)
+    }
+
+    pub(super) fn impl_list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let q_trim = query.unwrap_or("").trim();
+        let conn = self.lock_conn()?;
+        if q_trim.is_empty() {
+            let mut stmt = conn.prepare(
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+                 FROM memories
+                 WHERE status = 'active'
+                   AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                        OR COALESCE(NULLIF(TRIM(contradiction_refs), ''), '[]') <> '[]')
+                 ORDER BY updated_at DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![limit as i64], map_memory_row)?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            return Ok(rows);
+        }
+        let pat = format!(
+            "%{}%",
+            crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim)
+        );
+        let mut stmt = conn.prepare(
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+             FROM memories
+             WHERE status = 'active'
+               AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
+                    OR COALESCE(NULLIF(TRIM(contradiction_refs), ''), '[]') <> '[]')
+               AND (id ILIKE ?1 ESCAPE '\\'
+                    OR content ILIKE ?1 ESCAPE '\\'
+                    OR COALESCE(summary, '') ILIKE ?1 ESCAPE '\\'
+                    OR COALESCE(tags, '[]') ILIKE ?1 ESCAPE '\\')
+             ORDER BY updated_at DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![pat, limit as i64], map_memory_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+}
+
+impl crate::storage::MemoryGovernanceStore for DuckDbStorageProvider {
+    fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
+        self.impl_get_memory_by_id(id)
+    }
+
+    fn list_quarantined_memories(
+        &self,
+        limit: usize,
+        query: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
+        self.impl_list_quarantined_memories(limit, query)
+    }
+}

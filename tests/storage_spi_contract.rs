@@ -5,9 +5,9 @@ use agent_body::storage::{
     BenchmarkRunRecord, BenchmarkStore, BodyCheckpointRecord, ChangeRecord, ContinuityStore,
     CoordinationLock, DuckDbStorageProvider, EffectivenessLedgerRecord, EventLogStore,
     EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord, KernelEventRecord,
-    LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord, MeshDialogueRecord, MeshStore,
-    MeshTransferRecord, PgStorageProvider, PlacementRule, ScanJobRecord, ScanPolicy,
-    SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
+    LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord,
+    MeshDialogueRecord, MeshStore, MeshTransferRecord, PgStorageProvider, PlacementRule,
+    ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
 };
 
 #[path = "common/pg.rs"]
@@ -317,6 +317,30 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         .expect("list all memories")
         .iter()
         .any(|m| m.id == contradicted.id && m.contradiction_refs == vec!["contra-1".to_string()]));
+
+    // R6-3 Slice 1: MemoryGovernanceStore SQL pushdown & get_memory_by_id contract
+    let got_contra = p
+        .get_memory_by_id(&contradicted.id)
+        .expect("get_memory_by_id hit")
+        .expect("contradicted memory present");
+    assert_eq!(got_contra.contradiction_refs, vec!["contra-1".to_string()]);
+    assert!(p.get_memory_by_id("nonexistent-memory-id").expect("miss").is_none());
+    assert!(p.get_memory_by_id("   ").expect("blank miss").is_none());
+
+    let quarantined_all = p
+        .list_quarantined_memories(20, None)
+        .expect("list quarantined all");
+    assert!(quarantined_all.iter().any(|m| m.id == contradicted.id));
+    assert!(!quarantined_all.iter().any(|m| m.id == mem.id));
+    let quarantined_filtered = p
+        .list_quarantined_memories(20, Some("contradicted contract"))
+        .expect("list quarantined filtered");
+    assert!(quarantined_filtered.iter().any(|m| m.id == contradicted.id));
+    assert!(p
+        .list_quarantined_memories(20, Some("100%_literal_no_match"))
+        .expect("like wildcard escaped")
+        .is_empty());
+    assert!(p.list_quarantined_memories(0, None).expect("limit zero").is_empty());
 
     let mut invalid = mem.clone();
     invalid.id = "mem-contract-invalid".to_string();
@@ -1225,6 +1249,24 @@ fn test_pg_memory_trust_contract() {
         .expect("list all pg memories")
         .iter()
         .any(|item| item.id == contradicted.id && item.contradiction_refs == vec!["contra-pg".to_string()]));
+
+    // R6-3 Slice 1: PG MemoryGovernanceStore contract
+    let pg_got = store
+        .get_memory_by_id(&contradicted.id)
+        .expect("pg get_memory_by_id hit")
+        .expect("pg contradicted present");
+    assert_eq!(pg_got.contradiction_refs, vec!["contra-pg".to_string()]);
+    assert!(store.get_memory_by_id("pg-nonexistent-id").expect("pg miss").is_none());
+    let pg_q = store
+        .list_quarantined_memories(20, Some("PostgreSQL"))
+        .expect("pg quarantined filtered");
+    assert!(pg_q.iter().any(|m| m.id == contradicted.id));
+    assert!(pg_q.iter().all(|m| m.is_quarantined()));
+    assert!(store
+        .list_quarantined_memories(20, Some("100%_literal_no_match"))
+        .expect("pg like wildcard escaped")
+        .is_empty());
+    assert!(store.list_quarantined_memories(0, None).expect("pg limit zero").is_empty());
 
     memory.id = "pg-memory-expired".to_string();
     memory.content = "expired PostgreSQL memory trust contract".to_string();

@@ -799,6 +799,46 @@ mod tests {
     }
 
     #[test]
+    fn test_mcp_memory_write_time_contradiction_quarantine() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Core);
+        let first = server.handle_message(r#"{
+            "jsonrpc": "2.0",
+            "id": 306,
+            "method": "tools/call",
+            "params": {
+                "name": "body_memory_add",
+                "arguments": {
+                    "type": "decision",
+                    "content": "禁止在网关端口 8123 开启明文调试"
+                }
+            }
+        }"#).expect("first add");
+        let v1: Value = serde_json::from_str(&first).expect("json1");
+        assert_eq!(v1["result"]["isError"], false);
+        assert!(v1["result"]["content"][0]["text"].as_str().unwrap_or("").contains("长期记忆已录入"));
+
+        let second = server.handle_message(r#"{
+            "jsonrpc": "2.0",
+            "id": 307,
+            "method": "tools/call",
+            "params": {
+                "name": "body_memory_add",
+                "arguments": {
+                    "type": "decision",
+                    "content": "允许在网关端口 8123 开启明文调试"
+                }
+            }
+        }"#).expect("second add");
+        let v2: Value = serde_json::from_str(&second).expect("json2");
+        assert_eq!(v2["result"]["isError"], false);
+        let txt2 = v2["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(txt2.contains("隔离区"), "expected quarantine notice, got: {}", txt2);
+        assert!(storage.search_memories_fts("8123", 5).expect("fts").is_empty());
+        assert_eq!(storage.list_quarantined_memories(10, Some("8123")).expect("q").len(), 2);
+    }
+
+    #[test]
     fn test_mcp_core_profile_reduces_tools_and_supports_runtime_ab_actions() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let full_server = McpServer::new(storage.clone());
