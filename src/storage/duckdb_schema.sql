@@ -372,3 +372,9 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
     fast_weight_snapshot_id VARCHAR,
     fast_weight_base_model  VARCHAR
 );
+
+CREATE TABLE IF NOT EXISTS migrations (
+    version INTEGER PRIMARY KEY,
+    description VARCHAR NOT NULL,
+    applied_at VARCHAR DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ'))
+);

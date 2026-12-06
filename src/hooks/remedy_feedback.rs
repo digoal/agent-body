@@ -670,4 +670,17 @@ mod tests {
             .count();
         assert_eq!(remaining, 64, "tmp/remedy states should be capped at 64");
     }
+
+    #[test]
+    fn default_config_disables_eagle_remedy_push_per_adr() {
+        let cfg = Config::default();
+        assert!(
+            !cfg.runtime.token_guard_eagle_remedy_enabled,
+            "R6-2 T6-3 ADR: token_guard_eagle_remedy_enabled must default to false"
+        );
+        let storage = Storage::open_in_memory().expect("in-memory storage");
+        let out = maybe_push_remedy(&storage, &cfg, "conv-default-off").expect("outcome");
+        assert!(!out.pushed);
+        assert_eq!(out.reason, "disabled");
+    }
 }

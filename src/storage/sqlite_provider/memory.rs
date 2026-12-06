@@ -165,7 +165,6 @@ impl SqliteStorageProvider {
             }
         }
 
-        touch_memories_accessed(&conn, &merged);
         Ok(merged)
     }
 
@@ -193,7 +192,6 @@ impl SqliteStorageProvider {
         let rows = stmt
             .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 
@@ -307,46 +305,48 @@ impl SqliteStorageProvider {
     }
 
 
+    pub(super) fn impl_touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let unique_ids: Vec<&str> = ids
+            .iter()
+            .copied()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.lock_conn()?;
+        let now = chrono::Utc::now();
+        let now_iso = now.to_rfc3339();
+        let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
+        let mut total_updated = 0usize;
+        for chunk in unique_ids.chunks(500) {
+            let placeholders = (0..chunk.len())
+                .map(|idx| format!("?{}", idx + 3))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "UPDATE memories
+                 SET access_count = COALESCE(access_count, 0) + 1,
+                     last_accessed_at = ?1
+                 WHERE id IN ({placeholders})
+                   AND (last_accessed_at IS NULL OR julianday(last_accessed_at) <= julianday(?2))"
+            );
+            let mut sql_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
+            sql_params.push(&now_iso);
+            sql_params.push(&cutoff_iso);
+            for id in chunk {
+                sql_params.push(id);
+            }
+            total_updated += conn.execute(&sql, sql_params.as_slice())?;
+        }
+        Ok(total_updated)
+    }
 }
 
-/// 记忆召回后轻量递增访问热度计数与最近访问时间，带 1 秒冷却防重复计数且单语句批量更新。
-fn touch_memories_accessed(conn: &rusqlite::Connection, hits: &[MemoryRecord]) {
-    if hits.is_empty() {
-        return;
-    }
-    let mut seen = std::collections::HashSet::with_capacity(hits.len());
-    let unique_ids: Vec<&str> = hits
-        .iter()
-        .map(|m| m.id.as_str())
-        .filter(|id| seen.insert(*id))
-        .collect();
-    if unique_ids.is_empty() {
-        return;
-    }
-    let now = chrono::Utc::now();
-    let now_iso = now.to_rfc3339();
-    let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
-    for chunk in unique_ids.chunks(500) {
-        let placeholders = (0..chunk.len())
-            .map(|idx| format!("?{}", idx + 3))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "UPDATE memories
-             SET access_count = COALESCE(access_count, 0) + 1,
-                 last_accessed_at = ?1
-             WHERE id IN ({placeholders})
-               AND (last_accessed_at IS NULL OR julianday(last_accessed_at) <= julianday(?2))"
-        );
-        let mut sql_params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 2);
-        sql_params.push(&now_iso);
-        sql_params.push(&cutoff_iso);
-        for id in chunk {
-            sql_params.push(id);
-        }
-        if let Err(e) = conn.execute(&sql, sql_params.as_slice()) {
-            eprintln!("[SQLite][WARN] 批量更新记忆访问计数失败: {e}");
-            break;
-        }
+impl crate::storage::MemoryTouchStore for SqliteStorageProvider {
+    fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        self.impl_touch_memories_accessed(ids)
     }
 }

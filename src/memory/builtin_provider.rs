@@ -144,6 +144,13 @@ impl MemoryProvider for BuiltinMemoryProvider {
             }
         }
 
+        if !q_trimmed.is_empty() && !items.is_empty() {
+            let ids: Vec<&str> = items.iter().map(|it| it.id.as_str()).collect();
+            if let Err(e) = self.storage.touch_memories_accessed(&ids) {
+                eprintln!("[BuiltinMemoryProvider][WARN] 检索命中记忆热度回写失败: {}", e);
+            }
+        }
+
         Ok(items)
     }
 

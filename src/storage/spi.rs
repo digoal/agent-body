@@ -2,11 +2,11 @@ use anyhow::Result;
 
 use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
-use crate::storage::{AuditStore, CoordinationStore, EventLogStore};
+use crate::storage::{AuditStore, CoordinationStore, EventLogStore, MemoryTouchStore};
 
 /// 存储提供者核心 SPI 契约 (Storage Provider Service Provider Interface)
 /// 支撑多后端适配（SQLite / PostgreSQL / DuckDB），统一规范全文、标量、图与任务流存储接口
-pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore {
+pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore + MemoryTouchStore {
     // ─── 生命周期与元数据 ───────────────────────────────────────────────
     fn init(&self) -> Result<()>;
     fn provider_name(&self) -> &'static str;

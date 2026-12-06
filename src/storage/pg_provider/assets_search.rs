@@ -210,9 +210,10 @@ impl PgStorageProvider {
         for row in rows {
             let asset = map_pg_asset_row(&row, 0);
             let emb_str: String = row.get(13);
-            let Ok(vec) = serde_json::from_str::<Vec<f32>>(&emb_str) else {
+            let vec = crate::storage::embedding_codec::decode_embedding_compact_str(&emb_str);
+            if vec.is_empty() {
                 continue;
-            };
+            }
             if vec.len() != query_vec.len() {
                 continue;
             }

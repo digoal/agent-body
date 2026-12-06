@@ -220,7 +220,7 @@ impl Default for RuntimeConfig {
             token_guard_context_window_tokens: default_token_guard_context_window_tokens(),
             token_guard_watermark_compact_pct: default_token_guard_watermark_compact_pct(),
             token_guard_watermark_emergency_pct: default_token_guard_watermark_emergency_pct(),
-            token_guard_eagle_remedy_enabled: default_true_flag(),
+            token_guard_eagle_remedy_enabled: default_false_flag(),
             token_guard_eagle_ab_enabled: default_false_flag(),
             token_guard_eagle_ab_control_pct: default_token_guard_eagle_ab_control_pct(),
             token_guard_eagle_ab_defer_seconds: default_token_guard_eagle_ab_defer_seconds(),

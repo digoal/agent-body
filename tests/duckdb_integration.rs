@@ -1063,15 +1063,234 @@ fn test_duckdb_touch_memories_accessed_and_cooldown() {
         .search_memories_fts("duckdb_cooldown_token", 5)
         .expect("fts search");
     assert_eq!(fts_hits.len(), 1);
-
-    // Immediate fuzzy recall within 1s cooldown must not double-count
     let fuzzy_hits = duck
         .search_memories_fuzzy_db("duckdb_cooldown_token", 5)
         .expect("fuzzy search");
     assert_eq!(fuzzy_hits.len(), 1);
 
+    // 底层 FTS / Fuzzy DB 检索保持纯读
+    let before_touch = duck.list_all_memories(10).expect("list before touch");
+    assert_eq!(
+        before_touch
+            .iter()
+            .find(|m| m.id == "duck-touch-1")
+            .expect("row")
+            .access_count,
+        0
+    );
+
+    // 显式通过 MemoryTouchStore 批量回写，带 1s 冷却防重计数
+    use agent_body::storage::MemoryTouchStore;
+    assert_eq!(
+        duck.touch_memories_accessed(&["duck-touch-1", "duck-touch-1"])
+            .expect("first touch"),
+        1
+    );
+    assert_eq!(
+        duck.touch_memories_accessed(&["duck-touch-1"])
+            .expect("immediate repeat touch within 1s cooldown"),
+        0
+    );
+
     let all = duck.list_all_memories(10).expect("list all");
     let row = all.iter().find(|m| m.id == "duck-touch-1").expect("row");
     assert_eq!(row.access_count, 1);
     assert!(row.last_accessed_at.is_some());
+}
+
+#[test]
+fn test_duckdb_v6_curated_memory_promotion_and_idempotency() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("duckdb_v6_legacy.duckdb");
+
+    // 预构造缺少 v6 迁移记录的历史 DuckDB 库
+    {
+        let conn = duckdb::Connection::open(&db_path).expect("open raw duckdb");
+        conn.execute_batch(agent_body::storage::DUCKDB_SCHEMA_SQL)
+            .expect("init raw duckdb schema");
+        let now = "2025-01-01T00:00:00Z";
+        conn.execute(
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, contradiction_refs, access_count, created_at, updated_at)
+             VALUES ('duck-leg-decision', 'decision', 'Prefer DuckDB for OLAP queries', NULL, NULL, NULL, '[]', 0.8, FALSE, 'active', '[]', 'unknown', 0.0, 'low', '[]', 0, ?1, ?1)",
+            duckdb::params![now],
+        )
+        .expect("insert legacy curated decision");
+        conn.execute(
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, contradiction_refs, access_count, created_at, updated_at)
+             VALUES ('duck-leg-pinned', 'note', 'pinned architectural checkpoint', NULL, NULL, NULL, '[]', 0.7, TRUE, 'active', '[]', '', 0.3, 'low', '[]', 0, ?1, ?1)",
+            duckdb::params![now],
+        )
+        .expect("insert legacy pinned note");
+        conn.execute(
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, contradiction_refs, access_count, created_at, updated_at)
+             VALUES ('duck-leg-hook', 'experience', 'unverified hook capture', NULL, 'hook:post', NULL, '[]', 0.4, FALSE, 'active', '[]', 'hook:post', 0.2, 'low', '[]', 0, ?1, ?1)",
+            duckdb::params![now],
+        )
+        .expect("insert legacy hook capture");
+    }
+
+    let duck = DuckDbStorageProvider::open(&db_path).expect("open migrated duckdb");
+    let all = duck.list_all_memories(20).expect("list after migration");
+    let leg_dec = all.iter().find(|m| m.id == "duck-leg-decision").expect("decision");
+    assert_eq!(leg_dec.trust_level, "medium");
+    assert!(leg_dec.confidence >= 0.6);
+    assert_eq!(leg_dec.provenance, "legacy:backfill_v6");
+
+    let leg_pin = all.iter().find(|m| m.id == "duck-leg-pinned").expect("pinned");
+    assert_eq!(leg_pin.trust_level, "medium");
+    assert!(leg_pin.confidence >= 0.6);
+    assert_eq!(leg_pin.provenance, "legacy:backfill_v6");
+
+    let leg_hook = all.iter().find(|m| m.id == "duck-leg-hook").expect("hook");
+    assert_eq!(leg_hook.trust_level, "low", "hook:* records must stay low");
+
+    // 写入一条新的显式 low-trust 决策，再次打开不得被二次提升（幂等）
+    duck.insert_memory(&MemoryRecord {
+        id: "duck-new-explicit-low".to_string(),
+        memory_type: "decision".to_string(),
+        content: "explicitly unverified decision after v6".to_string(),
+        summary: None,
+        source_agent: Some("tester".to_string()),
+        source_session: None,
+        tags: Vec::new(),
+        weight: 0.5,
+        pinned: false,
+        status: "active".to_string(),
+        embedding: Vec::new(),
+        provenance: "cli:test".to_string(),
+        confidence: 0.4,
+        trust_level: "low".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
+    })
+    .expect("insert explicit low");
+    drop(duck);
+
+    let reopened = DuckDbStorageProvider::open(&db_path).expect("reopen duckdb");
+    let reopened_all = reopened.list_all_memories(20).expect("list reopened");
+    let explicit_low = reopened_all
+        .iter()
+        .find(|m| m.id == "duck-new-explicit-low")
+        .expect("explicit low exists");
+    assert_eq!(
+        explicit_low.trust_level, "low",
+        "v6 migration must be recorded idempotently and never re-run"
+    );
+}
+
+#[test]
+fn test_duckdb_archived_memory_clears_embedding_and_compact_codec_dual_read() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("duckdb_emb_archive.duckdb");
+    let duck = DuckDbStorageProvider::open(&db_path).expect("open duckdb");
+
+    let vec = vec![0.25_f32, -0.5, 1.0, 0.125];
+    let mut active_mem = MemoryRecord {
+        id: "duck-emb-active".to_string(),
+        memory_type: "decision".to_string(),
+        content: "active memory with compact embedding".to_string(),
+        summary: None,
+        source_agent: Some("tester".to_string()),
+        source_session: None,
+        tags: Vec::new(),
+        weight: 0.8,
+        pinned: false,
+        status: "active".to_string(),
+        embedding: vec.clone(),
+        provenance: "cli:test".to_string(),
+        confidence: 0.9,
+        trust_level: "high".to_string(),
+        expires_at: None,
+        last_verified_at: None,
+        contradiction_refs: Vec::new(),
+        access_count: 0,
+        last_accessed_at: None,
+    };
+    duck.insert_memory(&active_mem).expect("insert active with vec");
+
+    let loaded_active = duck
+        .list_all_memories(20)
+        .expect("list")
+        .into_iter()
+        .find(|m| m.id == "duck-emb-active")
+        .expect("active exists");
+    assert_eq!(loaded_active.embedding, vec);
+
+    // update_memory_status(..., "archived") 必须同步清空 embedding
+    assert_eq!(duck.update_memory_status("duck-emb-active", "archived").expect("archive"), 1);
+    let archived_row = duck
+        .list_all_memories(20)
+        .expect("list")
+        .into_iter()
+        .find(|m| m.id == "duck-emb-active")
+        .expect("archived exists");
+    assert!(archived_row.embedding.is_empty(), "update_memory_status('archived') must clear embedding");
+
+    // insert_memory(status="archived") 与 archive_expired_memories() 都必须清空 embedding
+    active_mem.id = "duck-emb-direct-archived".to_string();
+    active_mem.status = "archived".to_string();
+    duck.insert_memory(&active_mem).expect("insert direct archived");
+    let direct_archived = duck
+        .list_all_memories(20)
+        .expect("list")
+        .into_iter()
+        .find(|m| m.id == "duck-emb-direct-archived")
+        .expect("direct archived exists");
+    assert!(direct_archived.embedding.is_empty());
+
+    let mut expired_mem = active_mem.clone();
+    expired_mem.id = "duck-emb-expired".to_string();
+    expired_mem.status = "active".to_string();
+    expired_mem.expires_at = Some("2000-01-01T00:00:00Z".to_string());
+    duck.insert_memory(&expired_mem).expect("insert expired active");
+    assert_eq!(duck.archive_expired_memories().expect("archive expired"), 1);
+    let expired_after = duck
+        .list_all_memories(20)
+        .expect("list")
+        .into_iter()
+        .find(|m| m.id == "duck-emb-expired")
+        .expect("expired exists");
+    assert!(expired_after.embedding.is_empty(), "archive_expired_memories() must clear embedding");
+    drop(duck);
+
+    // 验证表内确实存储了紧凑 f32le: 格式，同时历史 JSON "[...]" 字符串也能双模读取
+    {
+        let conn = duckdb::Connection::open(&db_path).expect("reopen raw duckdb");
+        conn.execute(
+            "INSERT INTO memories (id, type, content, status, embedding, trust_level, provenance, confidence, contradiction_refs, access_count)
+             VALUES ('duck-emb-legacy-json', 'fact', 'legacy json emb', 'active', '[0.5, -1.25]', 'high', 'cli:test', 0.9, '[]', 0)",
+            [],
+        )
+        .expect("insert legacy json row");
+    }
+    let duck2 = DuckDbStorageProvider::open(&db_path).expect("reopen duckdb");
+    duck2
+        .insert_memory(&MemoryRecord {
+            id: "duck-emb-compact-check".to_string(),
+            status: "active".to_string(),
+            embedding: vec.clone(),
+            ..expired_mem
+        })
+        .expect("insert compact check");
+    let legacy_row = duck2
+        .list_all_memories(20)
+        .expect("list")
+        .into_iter()
+        .find(|m| m.id == "duck-emb-legacy-json")
+        .expect("legacy json row");
+    assert_eq!(legacy_row.embedding, vec![0.5_f32, -1.25]);
+    drop(duck2);
+
+    let conn = duckdb::Connection::open(&db_path).expect("inspect compact format");
+    let stored_raw: String = conn
+        .query_row(
+            "SELECT embedding FROM memories WHERE id = 'duck-emb-compact-check'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("select raw embedding");
+    assert!(stored_raw.starts_with("f32le:"), "DuckDB must persist compact f32le encoding, got: {stored_raw}");
 }

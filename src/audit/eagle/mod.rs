@@ -1,5 +1,9 @@
 //! 鹰眼 (Agent Eagle-Eye · Phase 86 / ISSUE #60)
 //!
+//! > **R6-2 T6-3 冻结状态说明**：本模块（16 文件 / ~10.4k 行）已按 `docs/design_doc/adr-eagle-adjudication.md`
+//! > 裁决为 **Frozen / Opt-in Only**——默认关闭 `token_guard_eagle_remedy_enabled = false`，暂停一切新特征、
+//! > 新端点与新检测器开发，仅保留既有只读诊断与 R6-3 A/B 仲裁能力。
+//!
 //! 确定性 Agent 行为全景诊断引擎：
 //! - 微观（单会话时间线、工具/Token 归因、水位曲线、重复/重试片段）
 //! - 宏观（按 `agent_id` 的跨会话趋势与对比，无归属历史数据归入 `legacy`）

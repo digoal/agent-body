@@ -1,5 +1,6 @@
 use super::{PgStorageProvider, PG_SCHEMA_SQL};
 use anyhow::{Context, Result};
+use crate::storage::embedding_codec::{decode_embedding_compact_str, encode_embedding_compact_str};
 use crate::storage::models::*;
 
 impl PgStorageProvider {
@@ -83,6 +84,46 @@ impl PgStorageProvider {
                  ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS fast_weight_base_model TEXT DEFAULT NULL;
              END $$;",
         ) { eprintln!("[PG][WARN] 增量列/索引热迁移告警: {}", e); }
+
+        // v6 幂等信任回填：与 SQLite schema_reconcile.rs 对齐，历史手工/沉淀高价值低信任记忆一次性升阶为 medium
+        let v6_done: i64 = client
+            .query_one(
+                "SELECT COUNT(*)::BIGINT FROM migrations WHERE version = 6",
+                &[],
+            )
+            .context("检查 PostgreSQL v6 迁移标记失败")?
+            .get(0);
+        if v6_done == 0 {
+            client
+                .execute(
+                    "UPDATE memories
+                     SET trust_level = 'medium',
+                         confidence = CASE WHEN COALESCE(confidence, 0.0) < 0.6 THEN 0.6 ELSE confidence END,
+                         provenance = CASE
+                             WHEN provenance IS NULL OR provenance = '' OR provenance = 'unknown'
+                             THEN 'legacy:backfill_v6'
+                             ELSE provenance
+                         END
+                     WHERE status = 'active'
+                       AND trust_level = 'low'
+                       AND COALESCE(provenance, 'unknown') NOT LIKE 'hook:%'
+                       AND (
+                           type IN ('decision', 'rule', 'preference', 'architecture', 'fact')
+                           OR pinned = TRUE
+                           OR source_agent IN ('user_feedback.md', 'cli', 'session_close', 'sleep_time_compactor')
+                       )",
+                    &[],
+                )
+                .context("执行 PostgreSQL v6 历史高价值记忆信任回填失败")?;
+            client
+                .execute(
+                    "INSERT INTO migrations (version, description)
+                     VALUES (6, 'promote curated legacy low-trust memories to medium')
+                     ON CONFLICT (version) DO NOTHING",
+                    &[],
+                )
+                .context("记录 PostgreSQL v6 迁移版本失败")?;
+        }
 
         let base = crate::config::default_workspace_base();
         let home = crate::config::home_dir();
@@ -654,7 +695,7 @@ impl PgStorageProvider {
 
     pub(super) fn impl_update_asset_embedding(&self, path: &str, embedding: &[f32]) -> Result<()> {
         let mut client = self.lock_client()?;
-        let emb_str = serde_json::to_string(embedding)?;
+        let emb_str = encode_embedding_compact_str(embedding);
         client.execute(
             "UPDATE assets SET embedding = $1, updated_at = NOW() WHERE path = $2",
             &[&emb_str, &path],
@@ -671,7 +712,7 @@ impl PgStorageProvider {
         )?;
         if let Some(row) = rows.first() {
             let s: String = row.get(0);
-            Ok(serde_json::from_str(&s).unwrap_or_default())
+            Ok(decode_embedding_compact_str(&s))
         } else {
             Ok(Vec::new())
         }

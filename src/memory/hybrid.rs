@@ -95,6 +95,22 @@ impl HybridSearchEngine {
 
     /// 混合检索核心方法：Omni-RRF (BM25/FTS5 + Fuzzy + 向量余弦 + Know-How 图谱扩散 + 标量调制)
     pub async fn search_hybrid(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
+        let final_results = self.search_hybrid_inner(query, limit).await?;
+        self.touch_final_results(&final_results);
+        Ok(final_results)
+    }
+
+    fn touch_final_results(&self, results: &[HybridSearchResult]) {
+        let ids: Vec<&str> = results.iter().map(|r| r.memory.id.as_str()).collect();
+        if !ids.is_empty() {
+            if let Err(e) = self.storage.touch_memories_accessed(&ids) {
+                eprintln!("[HybridSearch][WARN] 最终 Top-K 记忆热度回写失败: {}", e);
+            }
+        }
+    }
+
+    /// 纯读内部混合检索（不触发 access_count / last_accessed_at 写入，避免非 Top-K 候选污染）
+    async fn search_hybrid_inner(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -296,7 +312,9 @@ impl HybridSearchEngine {
         limit: usize,
     ) -> Result<(Vec<HybridSearchResult>, ext_mem_pg_tx::PredictabilityDecision)> {
         let dec = self.evaluate_predictability(query, None, false);
-        let mut results = self.search_hybrid(query, limit.saturating_mul(2).max(6)).await?;
+        let mut results = self
+            .search_hybrid_inner(query, limit.saturating_mul(2).max(6))
+            .await?;
 
         if !dec.bypass_compacted {
             for r in &mut results {
@@ -311,6 +329,7 @@ impl HybridSearchEngine {
             }
             results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
             results.truncate(limit);
+            self.touch_final_results(&results);
             return Ok((results, dec));
         }
 
@@ -344,6 +363,7 @@ impl HybridSearchEngine {
         }
         results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(limit);
+        self.touch_final_results(&results);
         Ok((results, dec))
     }
 }
@@ -625,5 +645,316 @@ mod tests {
         assert_eq!(hot_after.access_count, 26);
         assert!(cold_after.last_accessed_at.is_some());
         assert!(hot_after.last_accessed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn test_search_hybrid_only_touches_final_top_k_not_dropped_candidates() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        for idx in 1..=4 {
+            storage
+                .insert_memory(&MemoryRecord {
+                    provenance: "test:topk".to_string(),
+                    confidence: 0.9,
+                    trust_level: "high".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
+                    id: format!("topk-cand-{idx}"),
+                    memory_type: "decision".to_string(),
+                    content: "qlmtopk isolation database indexing strategy".to_string(),
+                    summary: None,
+                    source_agent: Some("tester".to_string()),
+                    source_session: None,
+                    tags: vec!["qlmtopk".to_string()],
+                    // 明确拉开权重，保证 Top-2 稳定选中前两名，其余两名仅作为候选被丢弃
+                    weight: (5 - idx) as f32 * 0.2,
+                    pinned: idx <= 2,
+                    status: "active".to_string(),
+                    embedding: Vec::new(),
+                })
+                .expect("insert candidate");
+        }
+
+        let engine = HybridSearchEngine::with_endpoint(storage.clone(), "http://127.0.0.1:1", "none");
+        let results = engine.search_hybrid("qlmtopk", 2).await.expect("top 2");
+        assert_eq!(results.len(), 2);
+
+        let hit_ids: std::collections::HashSet<&str> =
+            results.iter().map(|r| r.memory.id.as_str()).collect();
+        for m in storage.list_all_active_memories(10).expect("list") {
+            if hit_ids.contains(m.id.as_str()) {
+                assert_eq!(m.access_count, 1, "Top-K hit {} must be touched once", m.id);
+            } else {
+                assert_eq!(
+                    m.access_count, 0,
+                    "dropped candidate {} must NOT be polluted with access_count",
+                    m.id
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_search_hybrid_vector_cosine_only_hit_touches_access_count() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock ollama");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"embedding":[1.0,0.0,0.0]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        // 文本与查询词完全无关（0 FTS / 0 Fuzzy / 0 Graph 命中），仅靠向量余弦 1.0 命中
+        storage
+            .insert_memory(&MemoryRecord {
+                provenance: "test:vec".to_string(),
+                confidence: 0.9,
+                trust_level: "high".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                id: "vec-only-hit".to_string(),
+                memory_type: "decision".to_string(),
+                content: "aurora borealis magnetosphere observation".to_string(),
+                summary: None,
+                source_agent: Some("tester".to_string()),
+                source_session: None,
+                tags: vec!["astronomy".to_string()],
+                weight: 0.9,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: vec![1.0, 0.0, 0.0],
+            })
+            .expect("insert vec mem");
+
+        let mut engine = HybridSearchEngine::with_endpoint(
+            storage.clone(),
+            &format!("http://{}", addr),
+            "mock-embed",
+        );
+        engine.http_client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .expect("no-proxy client");
+
+        let results = engine
+            .search_hybrid("completely unrelated orthogonal probe", 3)
+            .await
+            .expect("vector hybrid search");
+        let _ = server.await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].memory.id, "vec-only-hit");
+        assert!(results[0].vec_rank.is_some());
+
+        let updated = storage
+            .list_all_active_memories(10)
+            .expect("list")
+            .into_iter()
+            .find(|m| m.id == "vec-only-hit")
+            .expect("exists");
+        assert_eq!(updated.access_count, 1, "vector-only Top-K hit must increment access_count");
+    }
+
+    #[tokio::test]
+    async fn test_search_hybrid_pure_fuzzy_and_knowhow_graph_hits_touch_access_count() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        // 1) Pure-Rust Fuzzy 容错拼写命中（FTS 不匹配 "Checkpont"）
+        storage
+            .insert_memory(&MemoryRecord {
+                provenance: "test:fuzzy".to_string(),
+                confidence: 0.85,
+                trust_level: "high".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                id: "fuzzy-only-hit".to_string(),
+                memory_type: "decision".to_string(),
+                content: "Checkpointer spike causes WAL bloat".to_string(),
+                summary: None,
+                source_agent: Some("tester".to_string()),
+                source_session: None,
+                tags: vec!["wal".to_string()],
+                weight: 0.9,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: Vec::new(),
+            })
+            .expect("insert fuzzy mem");
+
+        let engine = HybridSearchEngine::with_endpoint(storage.clone(), "http://127.0.0.1:1", "none");
+        // edit distance = 1 ("Checkpointer" 缺失 'e')，触发 Pure-Rust Fuzzy 通道且不被 FTS/DB LIKE 命中
+        let fuzzy_res = engine.search_hybrid("Checkpointr", 3).await.expect("fuzzy search");
+        assert!(fuzzy_res.iter().any(|r| r.memory.id == "fuzzy-only-hit"));
+        let fuzzy_after = storage
+            .list_all_active_memories(10)
+            .expect("list")
+            .into_iter()
+            .find(|m| m.id == "fuzzy-only-hit")
+            .expect("fuzzy exists");
+        assert_eq!(fuzzy_after.access_count, 1, "Pure-Rust Fuzzy hit must increment access_count");
+
+        // 2) Know-How 图谱扩散唯一命中（文本与查询词 "quantumbypass" 完全无关）
+        storage
+            .insert_memory(&MemoryRecord {
+                provenance: "test:kg".to_string(),
+                confidence: 0.9,
+                trust_level: "high".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                id: "kg-only-hit".to_string(),
+                memory_type: "fact".to_string(),
+                content: "Deterministic kernel routing boundary handbook".to_string(),
+                summary: None,
+                source_agent: Some("tester".to_string()),
+                source_session: None,
+                tags: vec!["kernel".to_string()],
+                weight: 0.95,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: Vec::new(),
+            })
+            .expect("insert kg mem");
+
+        use crate::storage::models::{FactEdgeRecord, FactNodeRecord};
+        storage
+            .provider()
+            .upsert_fact_node(&FactNodeRecord {
+                id: "term:quantumbypass".to_string(),
+                node_type: "domain_term".to_string(),
+                name: "quantumbypass".to_string(),
+                label: "quantumbypass".to_string(),
+                properties: serde_json::json!({}),
+                updated_at: Some(chrono::Utc::now().to_rfc3339()),
+            })
+            .expect("upsert term node");
+        storage
+            .provider()
+            .upsert_fact_node(&FactNodeRecord {
+                id: "memnode:kg-only-hit".to_string(),
+                node_type: "knowhow".to_string(),
+                name: "kg-only-hit".to_string(),
+                label: "kg-only-hit".to_string(),
+                properties: serde_json::json!({"memory_id": "kg-only-hit"}),
+                updated_at: Some(chrono::Utc::now().to_rfc3339()),
+            })
+            .expect("upsert mem node");
+        storage
+            .provider()
+            .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                "term:quantumbypass",
+                "memnode:kg-only-hit",
+                "mentions",
+                serde_json::json!({"source": "unit_test"}),
+                1.0,
+            ))
+            .expect("upsert edge");
+
+        let graph_res = engine.search_hybrid("quantumbypass", 3).await.expect("graph search");
+        assert_eq!(graph_res.len(), 1);
+        assert_eq!(graph_res[0].memory.id, "kg-only-hit");
+        let kg_after = storage
+            .list_all_active_memories(10)
+            .expect("list")
+            .into_iter()
+            .find(|m| m.id == "kg-only-hit")
+            .expect("kg exists");
+        assert_eq!(kg_after.access_count, 1, "Know-How Graph hit must increment access_count");
+    }
+
+    #[tokio::test]
+    async fn test_search_hybrid_with_gate_touches_archived_bypass_hit_without_polluting_truncated() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        storage
+            .insert_memory(&MemoryRecord {
+                provenance: "test:gate".to_string(),
+                confidence: 0.9,
+                trust_level: "high".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                id: "gate-archived-hit".to_string(),
+                memory_type: "experience".to_string(),
+                content: "Root trace in PgTxEngine::gate_bypass_token SQLSTATE 40001".to_string(),
+                summary: None,
+                source_agent: Some("hook".to_string()),
+                source_session: None,
+                tags: vec!["pg".to_string()],
+                weight: 0.9,
+                pinned: false,
+                status: "archived".to_string(),
+                embedding: vec![],
+            })
+            .expect("insert archived hit");
+        for idx in 1..=2 {
+            storage
+                .insert_memory(&MemoryRecord {
+                    provenance: "test:gate".to_string(),
+                    confidence: 0.9,
+                    trust_level: "high".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
+                    id: format!("gate-lowrank-{idx}"),
+                    memory_type: "experience".to_string(),
+                    content: "SQLSTATE 40001 background note".to_string(),
+                    summary: None,
+                    source_agent: Some("hook".to_string()),
+                    source_session: None,
+                    tags: vec!["pg".to_string()],
+                    weight: 0.1,
+                    pinned: false,
+                    status: "archived".to_string(),
+                    embedding: vec![],
+                })
+                .expect("insert lower archived");
+        }
+
+        let engine = HybridSearchEngine::with_endpoint(storage.clone(), "http://127.0.0.1:1", "none");
+        let (hits, dec) = engine
+            .search_hybrid_with_gate("PgTxEngine::gate_bypass_token SQLSTATE 40001", 1)
+            .await
+            .expect("gate search");
+        assert!(dec.bypass_compacted);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].memory.id, "gate-archived-hit");
+
+        let all = storage.list_all_memories(10).expect("list all");
+        assert_eq!(
+            all.iter().find(|m| m.id == "gate-archived-hit").expect("hit").access_count,
+            1,
+            "archived bypass Top-K hit must be touched once"
+        );
+        assert_eq!(
+            all.iter().find(|m| m.id == "gate-lowrank-1").expect("low1").access_count,
+            0,
+            "truncated candidate must NOT be touched"
+        );
     }
 }

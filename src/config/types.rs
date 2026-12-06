@@ -401,8 +401,8 @@ pub struct RuntimeConfig {
     #[serde(default = "default_token_guard_watermark_emergency_pct")]
     pub token_guard_watermark_emergency_pct: u8,
 
-    /// Phase 91: 是否启用 Eagle 效能处方回灌（把会话浪费画像转成 Agent 下一轮可执行指令）
-    #[serde(default = "default_true_flag")]
+    /// Phase 91 (R6-2 T6-3 裁决冻结为 Opt-in): 是否启用 Eagle 效能处方自动回灌（默认 false；需显式开启）
+    #[serde(default = "default_false_flag")]
     pub token_guard_eagle_remedy_enabled: bool,
 
     /// Phase 97: 是否启用 Eagle 随机化对照组实验（默认关闭；开启即代表知情同意）

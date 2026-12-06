@@ -597,6 +597,12 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
             self.storage.search_memories_fts(query, opts.limit)?
         };
         let now = Utc::now().to_rfc3339();
+        if !query.trim().is_empty() && !local.is_empty() {
+            let ids: Vec<&str> = local.iter().map(|m| m.id.as_str()).collect();
+            if let Err(e) = self.storage.touch_memories_accessed(&ids) {
+                eprintln!("[PgTxMemoryAdapter][WARN] 降级检索命中记忆热度回写失败: {}", e);
+            }
+        }
         let hits = local
             .into_iter()
             .enumerate()

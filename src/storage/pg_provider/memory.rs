@@ -1,12 +1,13 @@
 use super::PgStorageProvider;
-use anyhow::{Result};
+use anyhow::Result;
+use crate::storage::embedding_codec::{decode_embedding_compact_str, encode_embedding_compact_str};
 use crate::storage::models::*;
 
 fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
     let tags_val: serde_json::Value = row.get(6);
     let tags: Vec<String> = serde_json::from_value(tags_val).unwrap_or_default();
     let emb_str: String = row.get(10);
-    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let embedding = decode_embedding_compact_str(&emb_str);
     let refs_val: serde_json::Value = row.get(16);
     let contradiction_refs: Vec<String> = serde_json::from_value(refs_val).unwrap_or_default();
     let expires_at: Option<chrono::DateTime<chrono::Utc>> = row.get(14);
@@ -36,31 +37,6 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
     })
 }
 
-fn touch_memories_accessed(client: &mut postgres::Client, hits: &[MemoryRecord]) {
-    if hits.is_empty() {
-        return;
-    }
-    let mut seen = std::collections::HashSet::with_capacity(hits.len());
-    let unique_ids: Vec<&str> = hits
-        .iter()
-        .map(|m| m.id.as_str())
-        .filter(|id| seen.insert(*id))
-        .collect();
-    if unique_ids.is_empty() {
-        return;
-    }
-    if let Err(e) = client.execute(
-        "UPDATE memories
-         SET access_count = COALESCE(access_count, 0) + 1,
-             last_accessed_at = NOW()
-         WHERE id = ANY($1)
-           AND (last_accessed_at IS NULL OR last_accessed_at <= NOW() - INTERVAL '1 second')",
-        &[&unique_ids],
-    ) {
-        eprintln!("[PG][WARN] 批量更新记忆访问计数失败: {e}");
-    }
-}
-
 impl PgStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
         mem.validate_trust()?;
@@ -69,6 +45,11 @@ impl PgStorageProvider {
         let last_verified_at = mem.last_verified_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
         let last_accessed_at = mem.last_accessed_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
         let access_count_i32 = mem.access_count.clamp(0, i32::MAX as i64) as i32;
+        let emb_str = if mem.status == "archived" {
+            "[]".to_string()
+        } else {
+            encode_embedding_compact_str(&mem.embedding)
+        };
         client.execute(
             "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
@@ -82,7 +63,11 @@ impl PgStorageProvider {
                 weight = EXCLUDED.weight,
                 pinned = EXCLUDED.pinned,
                 status = EXCLUDED.status,
-                embedding = CASE WHEN EXCLUDED.embedding != '[]' THEN EXCLUDED.embedding ELSE memories.embedding END,
+                embedding = CASE
+                    WHEN EXCLUDED.status = 'archived' THEN '[]'
+                    WHEN EXCLUDED.embedding != '[]' AND EXCLUDED.embedding != '' THEN EXCLUDED.embedding
+                    ELSE memories.embedding
+                END,
                 provenance = EXCLUDED.provenance,
                 confidence = EXCLUDED.confidence,
                 trust_level = EXCLUDED.trust_level,
@@ -103,7 +88,7 @@ impl PgStorageProvider {
                 &mem.weight,
                 &mem.pinned,
                 &mem.status,
-                &serde_json::to_string(&mem.embedding)?,
+                &emb_str,
                 &mem.provenance,
                 &mem.confidence,
                 &mem.trust_level,
@@ -144,7 +129,6 @@ impl PgStorageProvider {
         for row in rows {
             results.push(map_memory_row(&row)?);
         }
-        touch_memories_accessed(&mut client, &results);
         Ok(results)
     }
 
@@ -190,7 +174,11 @@ impl PgStorageProvider {
     pub(super) fn impl_update_memory_status(&self, memory_id: &str, status: &str) -> Result<usize> {
         let mut client = self.lock_client()?;
         let count = client.execute(
-            "UPDATE memories SET status = $2, updated_at = NOW() WHERE id = $1",
+            "UPDATE memories
+             SET status = $2,
+                 embedding = CASE WHEN $2 = 'archived' THEN '[]' ELSE embedding END,
+                 updated_at = NOW()
+             WHERE id = $1",
             &[&memory_id, &status],
         )?;
         Ok(count as usize)
@@ -200,7 +188,9 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let count = client.execute(
             "UPDATE memories
-             SET status = 'archived', updated_at = NOW()
+             SET status = 'archived',
+                 embedding = '[]',
+                 updated_at = NOW()
              WHERE status = 'active'
                AND expires_at IS NOT NULL
                AND expires_at <= NOW()",
@@ -283,9 +273,40 @@ impl PgStorageProvider {
         for row in rows {
             results.push(map_memory_row(&row)?);
         }
-        touch_memories_accessed(&mut client, &results);
         Ok(results)
     }
 
+    pub(super) fn impl_touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let unique_ids: Vec<&str> = ids
+            .iter()
+            .copied()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut client = self.lock_client()?;
+        let mut total_updated = 0usize;
+        for chunk in unique_ids.chunks(500) {
+            let chunk_vec: Vec<&str> = chunk.to_vec();
+            let affected = client.execute(
+                "UPDATE memories
+                 SET access_count = COALESCE(access_count, 0) + 1,
+                     last_accessed_at = NOW()
+                 WHERE id = ANY($1)
+                   AND (last_accessed_at IS NULL OR last_accessed_at <= NOW() - INTERVAL '1 second')",
+                &[&chunk_vec],
+            )?;
+            total_updated += affected as usize;
+        }
+        Ok(total_updated)
+    }
+}
 
+impl crate::storage::MemoryTouchStore for PgStorageProvider {
+    fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        self.impl_touch_memories_accessed(ids)
+    }
 }

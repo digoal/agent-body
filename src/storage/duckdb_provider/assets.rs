@@ -1,6 +1,7 @@
 use super::{DuckDbStorageProvider, DUCKDB_SCHEMA_SQL};
 use anyhow::{Context, Result};
 use duckdb::params;
+use crate::storage::embedding_codec::{decode_embedding_compact_str, encode_embedding_compact_str};
 use crate::storage::models::*;
 
 impl DuckDbStorageProvider {
@@ -64,6 +65,44 @@ impl DuckDbStorageProvider {
             if let Err(e) = conn.execute(ddl, []) {
                 eprintln!("[DuckDB][WARN] 增量补列 body_checkpoints ({}) 告警: {}", ddl, e);
             }
+        }
+
+        // v6 幂等信任回填：与 SQLite schema_reconcile.rs 对齐，历史手工/沉淀高价值低信任记忆一次性升阶为 medium
+        let v6_done: i64 = conn
+            .query_row(
+                "SELECT CAST(COUNT(*) AS BIGINT) FROM migrations WHERE version = 6",
+                [],
+                |row| row.get(0),
+            )
+            .context("检查 DuckDB v6 迁移标记失败")?;
+        if v6_done == 0 {
+            conn.execute(
+                "UPDATE memories
+                 SET trust_level = 'medium',
+                     confidence = CASE WHEN COALESCE(confidence, 0.0) < 0.6 THEN 0.6 ELSE confidence END,
+                     provenance = CASE
+                         WHEN provenance IS NULL OR provenance = '' OR provenance = 'unknown'
+                         THEN 'legacy:backfill_v6'
+                         ELSE provenance
+                     END
+                 WHERE status = 'active'
+                   AND trust_level = 'low'
+                   AND COALESCE(provenance, 'unknown') NOT LIKE 'hook:%'
+                   AND (
+                       type IN ('decision', 'rule', 'preference', 'architecture', 'fact')
+                       OR pinned = TRUE
+                       OR source_agent IN ('user_feedback.md', 'cli', 'session_close', 'sleep_time_compactor')
+                   )",
+                [],
+            )
+            .context("执行 DuckDB v6 历史高价值记忆信任回填失败")?;
+            conn.execute(
+                "INSERT INTO migrations (version, description)
+                 VALUES (6, 'promote curated legacy low-trust memories to medium')
+                 ON CONFLICT DO NOTHING",
+                [],
+            )
+            .context("记录 DuckDB v6 迁移版本失败")?;
         }
 
         let now = chrono::Utc::now().to_rfc3339();
@@ -637,7 +676,7 @@ impl DuckDbStorageProvider {
 
     pub(super) fn impl_update_asset_embedding(&self, path: &str, embedding: &[f32]) -> Result<()> {
         let conn = self.lock_conn()?;
-        let emb_str = serde_json::to_string(embedding)?;
+        let emb_str = encode_embedding_compact_str(embedding);
         conn.execute(
             "UPDATE assets SET embedding = ?1, updated_at = strftime(now(), '%Y-%m-%dT%H:%M:%SZ') WHERE path = ?2",
             params![emb_str, path],
@@ -652,7 +691,7 @@ impl DuckDbStorageProvider {
         let mut rows = stmt.query(params![path])?;
         if let Some(row) = rows.next()? {
             let s: String = row.get(0)?;
-            Ok(serde_json::from_str(&s).unwrap_or_default())
+            Ok(decode_embedding_compact_str(&s))
         } else {
             Ok(Vec::new())
         }

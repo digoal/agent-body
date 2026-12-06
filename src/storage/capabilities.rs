@@ -123,3 +123,13 @@ pub trait CoordinationStore: Send + Sync {
     fn update_lock_wait_status(&self, wait_id: &str, status: &str) -> Result<bool>;
     fn gc_expired_lock_waits(&self) -> Result<usize>;
 }
+
+/// R6-2 T6-1: 记忆访问热度批量回写窄能力（仅由最终 Top-K 命中入口显式调用，
+/// 使底层 FTS/Fuzzy DB 检索保持纯读，不污染非 Top-K 候选并覆盖全路径召回）。
+pub trait MemoryTouchStore: Send + Sync {
+    /// 批量回写最终命中记忆的 access_count / last_accessed_at（内置 1s 冷却防重计数）。
+    /// 返回本次实际递增的记忆条数。
+    fn touch_memories_accessed(&self, _ids: &[&str]) -> Result<usize> {
+        Ok(0)
+    }
+}

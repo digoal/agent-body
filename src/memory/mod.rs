@@ -169,7 +169,14 @@ impl MemoryManager {
 
     /// 全文检索记忆
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
-        self.storage.search_memories_fts(query, limit)
+        let hits = self.storage.search_memories_fts(query, limit)?;
+        let ids: Vec<&str> = hits.iter().map(|m| m.id.as_str()).collect();
+        if !ids.is_empty() {
+            if let Err(e) = self.storage.touch_memories_accessed(&ids) {
+                eprintln!("[MemoryManager][WARN] 检索命中记忆热度回写失败: {}", e);
+            }
+        }
+        Ok(hits)
     }
 
     pub fn update_trust(

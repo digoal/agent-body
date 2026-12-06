@@ -278,6 +278,34 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         .expect("search contradicted memory")
         .iter()
         .any(|m| m.id == contradicted.id));
+
+    // R6-2 T6-1 / T6-2: 底层 FTS 纯读，MemoryTouchStore 带 1s 冷却，archive_expired_memories & update_memory_status('archived') 清空向量
+    let mut emb_mem = mem.clone();
+    emb_mem.id = "mem-contract-emb-archive".to_string();
+    emb_mem.content = "contract embedding archive clearing token".to_string();
+    emb_mem.embedding = vec![0.25, -0.5, 0.75];
+    p.insert_memory(&emb_mem).expect("insert emb mem");
+    assert_eq!(
+        p.search_memories_fts("contract embedding archive clearing", 5)
+            .expect("pure read fts")
+            .iter()
+            .find(|m| m.id == emb_mem.id)
+            .expect("fts found")
+            .access_count,
+        0,
+        "底层 search_memories_fts 必须保持纯读"
+    );
+    assert_eq!(p.touch_memories_accessed(&[&emb_mem.id]).expect("touch once"), 1);
+    assert_eq!(p.touch_memories_accessed(&[&emb_mem.id]).expect("cooldown skips"), 0);
+    assert_eq!(p.update_memory_status(&emb_mem.id, "archived").expect("archive mem"), 1);
+    let archived_emb_mem = p
+        .list_all_memories(100)
+        .expect("list after archive")
+        .into_iter()
+        .find(|m| m.id == emb_mem.id)
+        .expect("archived exists");
+    assert!(archived_emb_mem.embedding.is_empty(), "update_memory_status('archived') 必须清空向量");
+    assert_eq!(archived_emb_mem.access_count, 1);
     assert!(p
         .list_all_active_memories(50)
         .expect("list active memories")
@@ -1145,4 +1173,28 @@ fn test_pg_memory_trust_contract() {
         .expect("search expired pg memory")
         .iter()
         .any(|item| item.id == memory.id));
+
+    // R6-2 T6-1 / T6-2 PG 契约校验：纯读 FTS + MemoryTouchStore + archive 清向量 + f32le 向量往返
+    let mut pg_emb = memory.clone();
+    pg_emb.id = "pg-memory-emb-contract".to_string();
+    pg_emb.expires_at = None;
+    pg_emb.content = "pg compact vector archive clearing contract".to_string();
+    pg_emb.embedding = vec![0.125, -0.75, 1.5];
+    store.insert_memory(&pg_emb).expect("insert pg emb mem");
+    let pg_fts = store
+        .search_memories_fts("pg compact vector archive clearing", 10)
+        .expect("fts pg emb");
+    let pg_hit = pg_fts.iter().find(|item| item.id == pg_emb.id).expect("pg fts hit");
+    assert_eq!(pg_hit.access_count, 0, "PG FTS 必须保持纯读");
+    assert_eq!(pg_hit.embedding, vec![0.125, -0.75, 1.5]);
+    assert_eq!(store.touch_memories_accessed(&[&pg_emb.id]).expect("pg touch"), 1);
+    assert_eq!(store.touch_memories_accessed(&[&pg_emb.id]).expect("pg cooldown"), 0);
+    assert_eq!(store.update_memory_status(&pg_emb.id, "archived").expect("pg archive"), 1);
+    let pg_archived = store
+        .list_all_memories(100)
+        .expect("pg list archived")
+        .into_iter()
+        .find(|item| item.id == pg_emb.id)
+        .expect("pg archived exists");
+    assert!(pg_archived.embedding.is_empty(), "PG 归档必须清空向量");
 }

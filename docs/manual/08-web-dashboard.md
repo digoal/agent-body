@@ -395,7 +395,7 @@ agent-body audit eagle remedy --conv-id <conversationId> --apply    # 回灌 + �
 - **零 DB 保证**：Hook 进程只读节流状态文件判断是否到期；实际扫描在派生子进程（`agent-body audit eagle remedy --conv-id <id> --apply`）中完成，Hook 侧绝不打开 SQLite
 - **节流**：60s/会话，状态落 `~/.agent-body/tmp/remedy/<conv>.json`
 - **去重**：处方指纹不变则不重复回灌、不重复沉淀（本体不能自己成为新的上下文浪费源）
-- **开关**：`[runtime].token_guard_eagle_remedy_enabled`（默认开启）
+- **开关**：`[runtime].token_guard_eagle_remedy_enabled`（默认关闭，Opt-in 显式开启；详见 `docs/design_doc/adr-eagle-adjudication.md`）
 - **范围**：只对真实客户端会话开处方；本体占位会话（`mcp-live` / `hook-live` / `default`）无 rx_cache 通道
 
 > [!NOTE] 零新增 SQLite 表 / Cargo 依赖 / MCP 顶层工具（维持 43 / 28 / 43）。与 Phase 90 的只读画像不同，Phase 91 **有写入行为**（写 rx_cache 与 `memories`），但**不阻断任何动作、不改配置**。

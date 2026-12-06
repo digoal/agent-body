@@ -433,3 +433,9 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
 
 CREATE INDEX IF NOT EXISTS idx_pg_body_checkpoints_status_time
     ON body_checkpoints(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS migrations (
+    version INTEGER PRIMARY KEY,
+    description TEXT NOT NULL,
+    applied_at TIMESTAMPTZ DEFAULT NOW()
+);

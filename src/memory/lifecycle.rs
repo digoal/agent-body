@@ -428,7 +428,7 @@ pub mod tests {
         storage
             .insert_memory(&make_mem("mem-hot", "hot memory entry", 0.36, 20))
             .expect("insert hot");
-        // recalled low-weight entry: FTS recall increments access_count to 1
+        // recalled low-weight entry: pure-read FTS plus explicit MemoryTouchStore increments access_count to 1
         storage
             .insert_memory(&make_mem("mem-recalled-low", "kaleidoscope unique recall token", 0.30, 0))
             .expect("insert recalled low");
@@ -437,6 +437,10 @@ pub mod tests {
             .search_memories_fts("kaleidoscope", 5)
             .expect("fts recall");
         assert_eq!(recalled.len(), 1);
+        assert_eq!(
+            storage.touch_memories_accessed(&["mem-recalled-low"]).expect("touch recalled low"),
+            1
+        );
 
         let mgr = MemoryLifecycleManager::new(&storage);
         let report = mgr.audit_memories().expect("audit_memories");

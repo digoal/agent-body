@@ -425,11 +425,12 @@ token_guard_context_window_tokens = 1000000
 token_guard_watermark_compact_pct = 50
 # 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（范围 30..=95，默认 75，且须大于 compact 阈值）
 token_guard_watermark_emergency_pct = 75
-# Phase 91: 是否启用 Eagle 效能处方回灌
+# Phase 91 (R6-2 T6-3 裁决冻结为 Opt-in): 是否启用 Eagle 效能处方回灌
 # 把会话级浪费画像（重复调用 / 失败重试 / 零命中召回 / 大输出）转成可执行处方，
 # 经既有 rx_cache 通道注入 Agent 下一轮上下文，并沉淀为 memories(type=experience)。
-# 关闭后不再自动回灌处方（观测与画像不受影响）。
-token_guard_eagle_remedy_enabled = true
+# 默认关闭（R6-1 T3 Canary A/B 与线上 18 天仅 4 条账本表明默认开启净开销大于收益）；
+# 仅在需要对照实验或显式调优时开启。
+token_guard_eagle_remedy_enabled = false
 
 # Phase 97: Eagle 随机化对照组（严格 A/B · 因果校准）
 # 把「处方是否真的让 Agent 少浪费」从观察性相关升级为随机实验因果：

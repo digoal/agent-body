@@ -443,7 +443,7 @@ impl DuckDbStorageProvider {
 
     pub(super) fn impl_update_fact_node_embedding(&self, id: &str, embedding: &[f32]) -> Result<()> {
         let conn = self.lock_conn()?;
-        let emb_str = serde_json::to_string(embedding)?;
+        let emb_str = crate::storage::embedding_codec::encode_embedding_compact_str(embedding);
         conn.execute(
             "UPDATE fact_nodes SET embedding = ?1, updated_at = strftime(now(), '%Y-%m-%dT%H:%M:%SZ') WHERE id = ?2",
             params![emb_str, id],
@@ -458,7 +458,7 @@ impl DuckDbStorageProvider {
         let mut rows = stmt.query(params![id])?;
         if let Some(row) = rows.next()? {
             let s: String = row.get(0)?;
-            Ok(serde_json::from_str(&s).unwrap_or_default())
+            Ok(crate::storage::embedding_codec::decode_embedding_compact_str(&s))
         } else {
             Ok(Vec::new())
         }

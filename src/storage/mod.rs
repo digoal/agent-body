@@ -1,6 +1,7 @@
 pub mod models;
 pub mod capabilities;
 pub mod canonical;
+pub(crate) mod embedding_codec;
 pub mod spi;
 pub mod sqlite_provider;
 pub mod pg_provider;
@@ -13,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 use anyhow::Result;
 pub use models::*;
-pub use capabilities::{AuditStore, CoordinationStore, EventLogStore};
+pub use capabilities::{AuditStore, CoordinationStore, EventLogStore, MemoryTouchStore};
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
 pub use sqlite_provider::{SqliteStorageProvider, SCHEMA_SQL};
@@ -439,6 +440,10 @@ impl Storage {
 
     pub fn search_memories_fuzzy_db(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         self.provider.search_memories_fuzzy_db(query, limit)
+    }
+
+    pub fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        self.provider.touch_memories_accessed(ids)
     }
 
     pub fn list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {

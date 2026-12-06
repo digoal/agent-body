@@ -1,13 +1,14 @@
 use super::DuckDbStorageProvider;
-use anyhow::{Result};
+use anyhow::Result;
 use duckdb::params;
+use crate::storage::embedding_codec::{decode_embedding_compact_str, encode_embedding_compact_str};
 use crate::storage::models::*;
 
 fn map_memory_row(row: &duckdb::Row<'_>) -> duckdb::Result<MemoryRecord> {
     let tags_str: String = row.get(6)?;
     let emb_str: String = row.get(10)?;
     let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-    let embedding: Vec<f32> = serde_json::from_str(&emb_str).unwrap_or_default();
+    let embedding = decode_embedding_compact_str(&emb_str);
     let weight_f: f64 = row.get(7)?;
     let refs_str: String = row.get(16)?;
     let contradiction_refs: Vec<String> = serde_json::from_str(&refs_str).unwrap_or_default();
@@ -34,53 +35,16 @@ fn map_memory_row(row: &duckdb::Row<'_>) -> duckdb::Result<MemoryRecord> {
     })
 }
 
-fn touch_memories_accessed(conn: &duckdb::Connection, hits: &[MemoryRecord]) {
-    if hits.is_empty() {
-        return;
-    }
-    let mut seen = std::collections::HashSet::with_capacity(hits.len());
-    let unique_ids: Vec<&str> = hits
-        .iter()
-        .map(|m| m.id.as_str())
-        .filter(|id| seen.insert(*id))
-        .collect();
-    if unique_ids.is_empty() {
-        return;
-    }
-    let now = chrono::Utc::now();
-    let now_iso = now.to_rfc3339();
-    let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
-    for chunk in unique_ids.chunks(500) {
-        let placeholders = (0..chunk.len())
-            .map(|idx| format!("?{}", idx + 3))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "UPDATE memories
-             SET access_count = COALESCE(access_count, 0) + 1,
-                 last_accessed_at = ?1
-             WHERE id IN ({placeholders})
-               AND (last_accessed_at IS NULL OR TRY_CAST(last_accessed_at AS TIMESTAMPTZ) <= TRY_CAST(?2 AS TIMESTAMPTZ))"
-        );
-        let mut sql_params: Vec<&dyn duckdb::ToSql> = Vec::with_capacity(chunk.len() + 2);
-        sql_params.push(&now_iso);
-        sql_params.push(&cutoff_iso);
-        for id in chunk {
-            sql_params.push(id);
-        }
-        if let Err(e) = conn.execute(&sql, sql_params.as_slice()) {
-            eprintln!("[DuckDB][WARN] 批量更新记忆访问计数失败: {e}");
-            break;
-        }
-    }
-}
-
 impl DuckDbStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
         mem.validate_trust()?;
         let conn = self.lock_conn()?;
         let tags_str = serde_json::to_string(&mem.tags)?;
-        let embedding_str = serde_json::to_string(&mem.embedding)?;
+        let embedding_str = if mem.status == "archived" {
+            "[]".to_string()
+        } else {
+            encode_embedding_compact_str(&mem.embedding)
+        };
         let refs_str = serde_json::to_string(&mem.contradiction_refs)?;
         let expires_at = mem.expires_at.as_deref().map(normalize_rfc3339).transpose()?;
         let last_verified_at = mem.last_verified_at.as_deref().map(normalize_rfc3339).transpose()?;
@@ -103,7 +67,11 @@ impl DuckDbStorageProvider {
                 weight = excluded.weight,
                 pinned = excluded.pinned,
                 status = excluded.status,
-                embedding = CASE WHEN excluded.embedding != '[]' THEN excluded.embedding ELSE memories.embedding END,
+                embedding = CASE
+                    WHEN excluded.status = 'archived' THEN '[]'
+                    WHEN excluded.embedding != '[]' AND excluded.embedding != '' THEN excluded.embedding
+                    ELSE memories.embedding
+                END,
                 provenance = excluded.provenance,
                 confidence = excluded.confidence,
                 trust_level = excluded.trust_level,
@@ -154,7 +122,6 @@ impl DuckDbStorageProvider {
         )?;
 
         let rows = stmt.query_map(params![query_pattern, limit as i64], map_memory_row)?.collect::<std::result::Result<Vec<_>, _>>()?;
-        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 
@@ -197,7 +164,11 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let now = chrono::Utc::now().to_rfc3339();
         let rows = conn.execute(
-            "UPDATE memories SET status = ?1, updated_at = ?3 WHERE id = ?2",
+            "UPDATE memories
+             SET status = ?1,
+                 embedding = CASE WHEN ?1 = 'archived' THEN '[]' ELSE embedding END,
+                 updated_at = ?3
+             WHERE id = ?2",
             params![status, memory_id, now],
         )?;
         Ok(rows)
@@ -208,7 +179,9 @@ impl DuckDbStorageProvider {
         let now = chrono::Utc::now().to_rfc3339();
         let rows = conn.execute(
             "UPDATE memories
-             SET status = 'archived', updated_at = ?1
+             SET status = 'archived',
+                 embedding = '[]',
+                 updated_at = ?1
              WHERE status = 'active'
                AND expires_at IS NOT NULL
                AND TRY_CAST(expires_at AS TIMESTAMPTZ) <= TRY_CAST(?1 AS TIMESTAMPTZ)",
@@ -290,9 +263,51 @@ impl DuckDbStorageProvider {
         let rows = stmt
             .query_map(params![pat, limit as i64], map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        touch_memories_accessed(&conn, &rows);
         Ok(rows)
     }
 
+    pub(super) fn impl_touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let unique_ids: Vec<&str> = ids
+            .iter()
+            .copied()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.lock_conn()?;
+        let now = chrono::Utc::now();
+        let now_iso = now.to_rfc3339();
+        let cutoff_iso = (now - chrono::Duration::seconds(1)).to_rfc3339();
+        let mut total_updated = 0usize;
+        for chunk in unique_ids.chunks(500) {
+            let placeholders = (0..chunk.len())
+                .map(|idx| format!("?{}", idx + 3))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "UPDATE memories
+                 SET access_count = COALESCE(access_count, 0) + 1,
+                     last_accessed_at = ?1
+                 WHERE id IN ({placeholders})
+                   AND (last_accessed_at IS NULL OR TRY_CAST(last_accessed_at AS TIMESTAMPTZ) <= TRY_CAST(?2 AS TIMESTAMPTZ))"
+            );
+            let mut sql_params: Vec<&dyn duckdb::ToSql> = Vec::with_capacity(chunk.len() + 2);
+            sql_params.push(&now_iso);
+            sql_params.push(&cutoff_iso);
+            for id in chunk {
+                sql_params.push(id);
+            }
+            total_updated += conn.execute(&sql, sql_params.as_slice())?;
+        }
+        Ok(total_updated)
+    }
+}
 
+impl crate::storage::MemoryTouchStore for DuckDbStorageProvider {
+    fn touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
+        self.impl_touch_memories_accessed(ids)
+    }
 }

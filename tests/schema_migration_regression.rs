@@ -958,7 +958,7 @@ fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
     let pinned = mems.iter().find(|m| m.id == "leg-note-pinned").expect("pinned");
     assert_eq!(pinned.trust_level, "medium");
 
-    // 升阶后立刻可被默认 FTS 与 Fuzzy 召回，且 access_count 真实递增
+    // 升阶后立刻可被默认 FTS 与 Fuzzy 召回；且底层 DB FTS/Fuzzy 保持纯读，不直接改写 access_count
     let fts_hits = provider
         .search_memories_fts("DuckDB", 5)
         .expect("fts recall after upgrade");
@@ -1005,6 +1005,29 @@ fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
 
     let conn_arc = reopened.conn();
     let conn = conn_arc.lock().expect("lock");
+    let acc_before: i64 = conn
+        .query_row(
+            "SELECT access_count FROM memories WHERE id = 'leg-decision'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("query access_count before explicit touch");
+    assert_eq!(
+        acc_before, 0,
+        "raw search_memories_fts/fuzzy_db must remain pure read without mutating access_count"
+    );
+    drop(conn);
+
+    // 经 MemoryTouchStore 显式回写最终命中 Top-K，access_count 真实递增且带 1s 冷却防重计数
+    use agent_body::storage::MemoryTouchStore;
+    assert_eq!(reopened.touch_memories_accessed(&["leg-decision"]).expect("touch"), 1);
+    assert_eq!(
+        reopened
+            .touch_memories_accessed(&["leg-decision"])
+            .expect("cooldown skips duplicate increment"),
+        0
+    );
+    let conn = conn_arc.lock().expect("lock after touch");
     let (acc_cnt, last_acc): (i64, Option<String>) = conn
         .query_row(
             "SELECT access_count, last_accessed_at FROM memories WHERE id = 'leg-decision'",
@@ -1012,8 +1035,8 @@ fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .expect("query access_count");
-    assert!(acc_cnt >= 1, "access_count must increment on recall");
-    assert!(last_acc.is_some(), "last_accessed_at must be stamped on recall");
+    assert_eq!(acc_cnt, 1, "access_count must increment once on explicit touch");
+    assert!(last_acc.is_some(), "last_accessed_at must be stamped on explicit touch");
 }
 
 #[test]
