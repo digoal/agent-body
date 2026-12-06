@@ -87,6 +87,18 @@ provider = "sqlite"
 # DuckDB 数据库文件路径 (若不填则默认为 {data_dir}/body.duckdb)
 # duckdb_path = "~/.agent-body/body.duckdb"
 
+# 内核事件流无损冷归档开关（先写入 .jsonl.gz + .sha256 + manifest.jsonl，再安全裁剪热库）
+# 默认: true
+event_archive_enabled = true
+
+# 热库内核事件保留天数（超时前迁移至冷归档并安全裁剪；设为 0 则禁用自动归档与裁剪）
+# 默认: 30
+event_retention_days = 30
+
+# 单轮巡检单个事件流最多归档条数（遇到同时间戳边界时自动对齐截断防丢失；0 表示不限）
+# 默认: 2000
+event_archive_max_per_cycle = 2000
+
 # ==============================================================================
 # [embedding] 语义向量嵌入服务配置 (可选，与下方 [annotation] 职责严格分离)
 # ==============================================================================

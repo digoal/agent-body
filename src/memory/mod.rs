@@ -4,6 +4,7 @@ use crate::storage::models::MemoryRecord;
 
 pub mod contradiction;
 pub mod hybrid;
+pub mod jit_pack;
 pub mod lifecycle;
 pub mod spi;
 pub mod builtin_provider;
@@ -26,6 +27,9 @@ pub use sleep_compaction::{
     IdleWindowStatus, SleepCompactionOrchestrator, SleepCompactionStatus,
 };
 pub use fast_weight::{FastWeightOrchestrator, FastWeightStatusReport};
+pub use jit_pack::{
+    is_critical_memory, pack_memory_entries, JitMemoryEntry, JitPackResult, MemoryDetailLevel,
+};
 pub use lifecycle::{
     SalienceBreakdown, SalienceInput, SalienceScore, SalienceScorer, SalienceTier,
 };

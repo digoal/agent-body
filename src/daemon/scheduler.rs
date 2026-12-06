@@ -25,6 +25,8 @@ pub struct SchedulerCycleReport {
     pub sleep_events_compacted: usize,
     #[serde(default)]
     pub expired_memories_archived: usize,
+    #[serde(default)]
+    pub events_archived_pruned: usize,
 }
 
 /// 后台巡查与增量调度引擎
@@ -145,6 +147,16 @@ impl BackgroundScheduler {
                 .map(|r| r.events_compacted)
                 .unwrap_or(0);
 
+        // 8.6 内核事件流无损归档（.jsonl.gz + .sha256 + manifest）与安全裁剪 (R6-3 M2)
+        let events_archived_pruned =
+            match crate::storage::archive_and_prune_events(self.storage.provider().as_ref(), &cfg) {
+                Ok(r) => r.events_pruned,
+                Err(e) => {
+                    eprintln!("[Scheduler][WARN] 事件无损归档裁剪失败: {}", e);
+                    0
+                }
+            };
+
         // 9. 五维本体稳态体检与 L1 自主自愈反射 (Phase 44)
         let mut vitals = crate::body::HomeostasisVitalsEngine::assess(&self.storage);
         let mut homeostasis_healed = false;
@@ -197,6 +209,7 @@ impl BackgroundScheduler {
             perf_snapshot_captured,
             sleep_events_compacted,
             expired_memories_archived,
+            events_archived_pruned,
         };
 
         crate::audit::AuditLogger::record_best_effort(

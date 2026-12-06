@@ -103,6 +103,14 @@ impl McpToolRegistry {
             "body_asset_search" => {
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
+                let budget_tokens = args
+                    .get("budget_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1200) as usize;
+                let explicit_detail = args
+                    .get("detail_level")
+                    .and_then(|v| v.as_str())
+                    .is_some();
                 let detail = crate::scanner::DetailLevel::from_str_opt(
                     args.get("detail_level").and_then(|v| v.as_str()),
                 );
@@ -152,7 +160,12 @@ impl McpToolRegistry {
                             "mcp-live",
                             query,
                         );
-                        Ok(crate::body::ShadowAbEngine::format_live_hits_text(&hits, query))
+                        let raw_hits = crate::body::ShadowAbEngine::format_live_hits_text(&hits, query);
+                        if budget_tokens > 0 {
+                            Ok(crate::brief::truncate_to_budget_clean(raw_hits, budget_tokens))
+                        } else {
+                            Ok(raw_hits)
+                        }
                     }
                     crate::config::RuntimeMode::ShadowAb => {
                         let (cmp, live_hits, body_hits) =
@@ -167,9 +180,27 @@ impl McpToolRegistry {
                             crate::body::ShadowAbEngine::format_live_hits_text(&live_hits, query)
                         } else {
                             let mut buf = format!("资产搜索匹配结果 (共 {} 条, detail={:?}):\n", body_hits.len(), detail);
-                            for a in body_hits {
-                                buf.push_str(&crate::scanner::format_asset_line(&a, detail));
+                            for a in &body_hits {
+                                buf.push_str(&crate::scanner::format_asset_line(a, detail));
                                 buf.push('\n');
+                            }
+                            if budget_tokens > 0
+                                && !explicit_detail
+                                && detail != crate::scanner::DetailLevel::Micro
+                                && crate::brief::estimate_tokens(&buf) > budget_tokens
+                            {
+                                let mut micro_buf = format!(
+                                    "资产搜索匹配结果 (共 {} 条, detail=Micro/JIT):\n",
+                                    body_hits.len()
+                                );
+                                for a in &body_hits {
+                                    micro_buf.push_str(&crate::scanner::format_asset_line(
+                                        a,
+                                        crate::scanner::DetailLevel::Micro,
+                                    ));
+                                    micro_buf.push('\n');
+                                }
+                                buf = micro_buf;
                             }
                             buf
                         };
@@ -177,14 +208,31 @@ impl McpToolRegistry {
                             "[shadow_ab: verdict={}, live={}μs/{}hits, body={}μs/{}hits, recall={:.1}%]\n",
                             cmp.verdict, cmp.live_elapsed_us, cmp.live_hit_count, cmp.body_elapsed_us, cmp.body_hit_count, cmp.recall_vs_live_pct
                         ));
-                        Ok(out)
+                        if budget_tokens > 0 {
+                            Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens))
+                        } else {
+                            Ok(out)
+                        }
                     }
                     crate::config::RuntimeMode::BodyOnly => {
                         let hits = crate::scanner::AssetSearchEngine::search(
                             self.storage.provider().as_ref(),
                             &search_opts,
                         )?;
-                        Ok(crate::scanner::format_search_results(&hits, detail))
+                        let mut rendered = crate::scanner::format_search_results(&hits, detail);
+                        if budget_tokens > 0 {
+                            if !explicit_detail
+                                && detail != crate::scanner::DetailLevel::Micro
+                                && crate::brief::estimate_tokens(&rendered) > budget_tokens
+                            {
+                                rendered = crate::scanner::format_search_results(
+                                    &hits,
+                                    crate::scanner::DetailLevel::Micro,
+                                );
+                            }
+                            rendered = crate::brief::truncate_to_budget_clean(rendered, budget_tokens);
+                        }
+                        Ok(rendered)
                     }
                 }
             }
@@ -372,7 +420,10 @@ impl McpToolRegistry {
                 let recall_t0 = std::time::Instant::now();
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
-                let budget_tokens = args.get("budget_tokens").and_then(|v| v.as_u64()).unwrap_or(2000) as usize;
+                let budget_tokens = args.get("budget_tokens").and_then(|v| v.as_u64()).unwrap_or(1200) as usize;
+                let detail = crate::memory::MemoryDetailLevel::from_str_opt(
+                    args.get("detail_level").and_then(|v| v.as_str()),
+                );
                 let use_hybrid = args.get("hybrid").and_then(|v| v.as_bool()).unwrap_or(true);
                 let as_of_epoch = args.get("as_of_epoch").and_then(|v| v.as_i64());
                 let include_history = args.get("include_history").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -397,23 +448,38 @@ impl McpToolRegistry {
                         let snap = tx_prov.search_tx(query, &opts)?;
                         if !snap.fallback_active || as_of_epoch.is_some() || include_history {
                             let hit_count = snap.hits.len();
-                            let mut out = format!(
+                            let header = format!(
                                 "记忆检索结果 (事务快照 {}, snapshot_epoch={}, 共 {} 条):\n",
                                 snap.backend,
                                 snap.snapshot_epoch,
                                 hit_count
                             );
-                            for ev in snap.hits {
-                                out.push_str(&format!(
-                                    "  - [{}|epoch:{}|{}] {} (fact_key: {}, status: {})\n",
-                                    ev.memory_type,
-                                    ev.tx_epoch,
-                                    ev.evidence_tier,
-                                    ev.content,
-                                    ev.fact_key,
-                                    ev.embedding_status
-                                ));
-                            }
+                            let entries: Vec<crate::memory::JitMemoryEntry<'_>> = snap
+                                .hits
+                                .iter()
+                                .map(|ev| crate::memory::JitMemoryEntry {
+                                    id: &ev.fact_key,
+                                    memory_type: &ev.memory_type,
+                                    content: &ev.content,
+                                    summary: None,
+                                    pinned: ev.evidence_tier == "L1_EXPLICIT",
+                                    trust_level: if ev.evidence_tier == "L1_EXPLICIT" {
+                                        "high"
+                                    } else {
+                                        "medium"
+                                    },
+                                    meta_suffix: format!(
+                                        " [epoch:{}|{}|{}]",
+                                        ev.tx_epoch, ev.evidence_tier, ev.embedding_status
+                                    ),
+                                })
+                                .collect();
+                            let packed = crate::memory::pack_memory_entries(
+                                &header,
+                                &entries,
+                                budget_tokens,
+                                detail,
+                            );
                             crate::audit::eagle::record_memory_recall(
                                 &self.storage,
                                 query,
@@ -422,7 +488,7 @@ impl McpToolRegistry {
                                 None,
                                 recall_t0.elapsed().as_micros() as i64,
                             );
-                            return Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens));
+                            return Ok(packed.text);
                         }
                     }
                 }
@@ -430,19 +496,68 @@ impl McpToolRegistry {
                 if use_hybrid {
                     let arc_storage = Arc::new(self.storage.clone());
                     let engine = crate::memory::hybrid::HybridSearchEngine::new(arc_storage);
-                    let rt = tokio::runtime::Handle::current();
-                    let results = tokio::task::block_in_place(|| {
-                        rt.block_on(engine.search_hybrid(query, limit))
-                    })?;
+                    let (results, gate_dec) = match tokio::runtime::Handle::try_current() {
+                        Ok(rt) => {
+                            if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+                                tokio::task::block_in_place(|| {
+                                    rt.block_on(engine.search_hybrid_with_gate(query, limit))
+                                })?
+                            } else {
+                                std::thread::scope(|s| {
+                                    s.spawn(|| -> Result<_> {
+                                        let local_rt = tokio::runtime::Builder::new_current_thread()
+                                            .enable_all()
+                                            .build()?;
+                                        local_rt.block_on(engine.search_hybrid_with_gate(query, limit))
+                                    })
+                                    .join()
+                                    .map_err(|_| anyhow::anyhow!("hybrid gate worker thread panicked"))?
+                                })?
+                            }
+                        }
+                        Err(_) => {
+                            let rt = tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()?;
+                            rt.block_on(engine.search_hybrid_with_gate(query, limit))?
+                        }
+                    };
 
                     let top_score = results.first().map(|r| r.rrf_score as f64);
                     let hit_count = results.len();
-                    let mut out = format!("记忆检索结果 (混合模式 RRF, 共 {} 条):\n", hit_count);
-                    for r in results {
-                        let sim_str = r.cosine_similarity.map(|s| format!(" (语义相似度: {:.2})", s)).unwrap_or_default();
-                        out.push_str(&format!("  - [{}] {} [RRF: {:.4}]{} (ID: {})\n",
-                            r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, r.memory.id));
-                    }
+                    let gate_tag = if gate_dec.bypass_compacted {
+                        "bypass"
+                    } else {
+                        "summary"
+                    };
+                    let header = format!(
+                        "记忆检索结果 (混合模式 RRF, gate={}, 共 {} 条):\n",
+                        gate_tag, hit_count
+                    );
+                    let entries: Vec<crate::memory::JitMemoryEntry<'_>> = results
+                        .iter()
+                        .map(|r| {
+                            let sim_str = r
+                                .cosine_similarity
+                                .map(|s| format!(" (语义相似度: {:.2})", s))
+                                .unwrap_or_default();
+                            crate::memory::JitMemoryEntry {
+                                id: &r.memory.id,
+                                memory_type: &r.memory.memory_type,
+                                content: &r.memory.content,
+                                summary: r.memory.summary.as_deref(),
+                                pinned: r.memory.pinned,
+                                trust_level: &r.memory.trust_level,
+                                meta_suffix: format!(" [RRF: {:.4}]{}", r.rrf_score, sim_str),
+                            }
+                        })
+                        .collect();
+                    let packed = crate::memory::pack_memory_entries(
+                        &header,
+                        &entries,
+                        budget_tokens,
+                        detail,
+                    );
                     crate::audit::eagle::record_memory_recall(
                         &self.storage,
                         query,
@@ -451,15 +566,30 @@ impl McpToolRegistry {
                         top_score,
                         recall_t0.elapsed().as_micros() as i64,
                     );
-                    Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens))
+                    Ok(packed.text)
                 } else {
                     let mm = MemoryManager::new(self.storage.clone());
                     let results = mm.search(query, limit)?;
                     let hit_count = results.len();
-                    let mut out = format!("记忆检索结果 (FTS 纯文本, 共 {} 条):\n", hit_count);
-                    for m in results {
-                        out.push_str(&format!("  - [{}] {} (ID: {})\n", m.memory_type, m.content, m.id));
-                    }
+                    let header = format!("记忆检索结果 (FTS 纯文本, 共 {} 条):\n", hit_count);
+                    let entries: Vec<crate::memory::JitMemoryEntry<'_>> = results
+                        .iter()
+                        .map(|m| crate::memory::JitMemoryEntry {
+                            id: &m.id,
+                            memory_type: &m.memory_type,
+                            content: &m.content,
+                            summary: m.summary.as_deref(),
+                            pinned: m.pinned,
+                            trust_level: &m.trust_level,
+                            meta_suffix: String::new(),
+                        })
+                        .collect();
+                    let packed = crate::memory::pack_memory_entries(
+                        &header,
+                        &entries,
+                        budget_tokens,
+                        detail,
+                    );
                     crate::audit::eagle::record_memory_recall(
                         &self.storage,
                         query,
@@ -468,7 +598,7 @@ impl McpToolRegistry {
                         None,
                         recall_t0.elapsed().as_micros() as i64,
                     );
-                    Ok(crate::brief::truncate_to_budget_clean(out, budget_tokens))
+                    Ok(packed.text)
                 }
             }
 

@@ -119,54 +119,99 @@ impl BriefAssembler {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuBriefAssemble);
         let now = Local::now().format("%Y-%m-%dT%H:%M CST").to_string();
         let budget = req.budget_tokens.max(300); // 至少 300 tokens
-
-        // 三模块预算分配
-        let fact_budget = budget * 30 / 100;
-        let pref_budget = budget * 30 / 100;
-        let mem_budget = budget * 40 / 100;
-
-        // ── 1. 事实模块采样 ───────────────────────────────────────────────
-        let (fact_section, fact_score) = self.build_fact_section(&req.query, fact_budget);
-
-        // ── 1.5 开工乐观直通租约签发 (Phase 42 AOPCC) ─────────────────────
-        let lease_report = OptimisticLeaseEngine::issue_leases(&self.storage, &req.query);
-        let lease_section = if budget <= 350 {
-            String::new()
-        } else {
-            lease_report.markdown_section.clone()
-        };
-
-        // ── 2. 偏好规约采样 ───────────────────────────────────────────────
-        let (pref_section, pref_score) = self.build_pref_section(&req.query, pref_budget);
-
-        // ── 3. 记忆经验采样 ───────────────────────────────────────────────
-        let (mem_section, mem_score) = self.build_memory_section(
-            &req.query,
-            &req.session_id,
-            mem_budget,
-        );
-
-        // ── 4. 按需生态路由 (Phase 16 Context 防爆按需披露) ─────────────
-        let eco_section = self.build_ecosystem_section(&req.query, (budget * 20 / 100).min(350));
-
-        // ── 4.5 跨大脑连续性接力胶囊 (Phase 44 Agent 本体，仅在非沙盒且预算充足时注入) ──
         let body_id = crate::body::manifest::compute_body_id();
+        let header_reserve = 55usize;
+        let mut rem = budget.saturating_sub(header_reserve);
+
+        // ── 0.5 跨大脑连续性接力胶囊 (按实际预算先预扣) ────────────────────
         let (capsule_section, active_capsule_id) = if budget >= 800
+            && rem >= 300
             && !req.session_id.starts_with("bench:")
             && !req.session_id.starts_with("demo:")
         {
             match self.storage.get_latest_active_body_checkpoint(&body_id) {
-                Ok(Some(cp)) => (
-                    format!("{}\n", crate::body::ContinuityManager::render_brief_snippet(&cp, 150)),
-                    Some(cp.checkpoint_id),
-                ),
+                Ok(Some(cp)) => {
+                    let cap_budget = (rem * 12 / 100).min(120);
+                    let raw_cap = format!(
+                        "{}\n",
+                        crate::body::ContinuityManager::render_brief_snippet(&cp, cap_budget)
+                    );
+                    let bounded = if estimate_tokens(&raw_cap) > cap_budget {
+                        format::truncate_to_budget_clean(raw_cap, cap_budget)
+                    } else {
+                        raw_cap
+                    };
+                    (bounded, Some(cp.checkpoint_id))
+                }
                 _ => (String::new(), None),
             }
         } else {
             (String::new(), None)
         };
+        if !capsule_section.is_empty() {
+            rem = rem.saturating_sub(estimate_tokens(&capsule_section));
+        }
 
-        // ── 5. 拼装最终 Markdown ─────────────────────────────────────────
+        // ── 1.5 开工乐观直通租约签发 (Phase 42 AOPCC，先计算并预扣预算) ──────
+        let lease_report = OptimisticLeaseEngine::issue_leases(&self.storage, &req.query);
+        let lease_section = if budget > 350 && rem >= 220 && !lease_report.markdown_section.is_empty() {
+            let lease_cap = (rem * 15 / 100).min(120);
+            if estimate_tokens(&lease_report.markdown_section) > lease_cap {
+                format::truncate_to_budget_clean(lease_report.markdown_section.clone(), lease_cap)
+            } else {
+                lease_report.markdown_section.clone()
+            }
+        } else {
+            String::new()
+        };
+        if !lease_section.is_empty() {
+            rem = rem.saturating_sub(estimate_tokens(&lease_section));
+        }
+
+        // ── 2. 核心三模块按需分配 + 未用预算自动再分配 ──────────────────────
+        let eco_reserve = if !req.query.trim().is_empty() && rem >= 400 {
+            (rem * 12 / 100).min(220)
+        } else {
+            0
+        };
+        let core_rem = rem.saturating_sub(eco_reserve);
+
+        let fact_budget = (core_rem * 30 / 100).max(40);
+        let (fact_section, fact_score) = self.build_fact_section(&req.query, fact_budget);
+        let fact_used = estimate_tokens(&fact_section);
+
+        let pref_budget = (core_rem * 25 / 100).max(40);
+        let (pref_section, pref_score) = self.build_pref_section(&req.query, pref_budget);
+        let pref_used = estimate_tokens(&pref_section);
+
+        // Fact / Pref 未耗尽的预算自动再分配给 Memory，提升核心记忆召回率
+        let mem_budget = core_rem
+            .saturating_sub(fact_used)
+            .saturating_sub(pref_used)
+            .max(40);
+        let (mem_section, mem_score) = self.build_memory_section(
+            &req.query,
+            &req.session_id,
+            mem_budget,
+        );
+        let mem_used = estimate_tokens(&mem_section);
+
+        // ── 3. 按需生态路由 (仅消费剩余预算) ─────────────────────────────
+        let actual_eco_budget = rem
+            .saturating_sub(fact_used + pref_used + mem_used)
+            .min(260);
+        let eco_section = if actual_eco_budget >= 100 {
+            let raw_eco = self.build_ecosystem_section(&req.query, actual_eco_budget);
+            if estimate_tokens(&raw_eco) > actual_eco_budget {
+                format::truncate_to_budget_clean(raw_eco, actual_eco_budget)
+            } else {
+                raw_eco
+            }
+        } else {
+            String::new()
+        };
+
+        // ── 4. 拼装最终 Markdown 并执行端到端硬预算守卫 ──────────────────
         let quality = BriefQuality::compute(fact_score, mem_score, pref_score);
         let session_disp = if req.session_id.is_empty() {
             "未指定".to_string()
@@ -174,7 +219,7 @@ impl BriefAssembler {
             req.session_id.chars().take(16).collect::<String>()
         };
 
-        let markdown = format!(
+        let raw_markdown = format!(
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
              **时间**: {now} | **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100\n\n\
              {capsule_section}\
@@ -195,6 +240,11 @@ impl BriefAssembler {
             eco_section = eco_section,
         );
 
+        let markdown = if estimate_tokens(&raw_markdown) > budget {
+            format::truncate_to_budget_clean(raw_markdown, budget)
+        } else {
+            raw_markdown
+        };
         let tokens_used = estimate_tokens(&markdown);
         let leases_count = lease_report.leases.len();
 
@@ -251,6 +301,11 @@ impl BriefAssembler {
         let port_nodes: Vec<_> = all_nodes.iter().filter(|n| n.node_type == "port").collect();
         let proj_nodes: Vec<_> = all_nodes.iter().filter(|n| n.node_type == "project").collect();
 
+        let tight_mode = budget_tokens <= 120;
+        let max_tools = if tight_mode { 3 } else { 5 };
+        let max_ports = if tight_mode { 3 } else { 5 };
+        let max_repos = if tight_mode { 2 } else { 3 };
+
         // 1. 工具能力：优先消费 fact_nodes(tool)，空库时走免子进程路径探测
         if !tool_nodes.is_empty() {
             let mut scored_tools: Vec<(usize, &crate::storage::models::FactNodeRecord)> = tool_nodes
@@ -273,7 +328,7 @@ impl BriefAssembler {
             scored_tools.sort_by_key(|a| std::cmp::Reverse(a.0));
             let tool_line = scored_tools
                 .iter()
-                .take(5)
+                .take(max_tools)
                 .map(|(_, n)| {
                     let desc = n
                         .properties
@@ -295,7 +350,7 @@ impl BriefAssembler {
                 let tool_line = res
                     .all_matching_tools
                     .iter()
-                    .take(5)
+                    .take(max_tools)
                     .map(|t| format!("{} ({})", t.tool_name, format::truncate_clean(&t.description, 36)))
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -310,7 +365,7 @@ impl BriefAssembler {
         if !port_nodes.is_empty() {
             let port_line = port_nodes
                 .iter()
-                .take(5)
+                .take(max_ports)
                 .map(|n| {
                     let port_str = n
                         .properties
@@ -335,7 +390,7 @@ impl BriefAssembler {
                 Ok(ports) if !ports.is_empty() => {
                     let port_line = ports
                         .iter()
-                        .take(5)
+                        .take(max_ports)
                         .map(|p| format!(":{} ({})", p.port, p.process_name.as_deref().unwrap_or("未知").chars().take(20).collect::<String>()))
                         .collect::<Vec<_>>()
                         .join(", ");
@@ -376,7 +431,7 @@ impl BriefAssembler {
             scored_proj.sort_by_key(|a| std::cmp::Reverse(a.0));
             let repo_line = scored_proj
                 .iter()
-                .take(3)
+                .take(max_repos)
                 .map(|(_, n)| {
                     let path_str = n
                         .properties
@@ -416,7 +471,7 @@ impl BriefAssembler {
                 if !repos.is_empty() {
                     let repo_line = repos
                         .iter()
-                        .take(3)
+                        .take(max_repos)
                         .map(|a| format::truncate_clean(&a.path, 64))
                         .collect::<Vec<_>>()
                         .join(", ");
@@ -451,8 +506,11 @@ impl BriefAssembler {
         let mut lines: Vec<String> = vec!["## 📐 工程偏好\n".to_string()];
         let mut score: u8 = 50;
 
-        // 核心工程纪律（取前 3 条最相关）
-        for conv in conventions.iter().take(3) {
+        let conv_take = if budget_tokens <= 100 { 2 } else { 3 };
+        let summary_chars = if budget_tokens <= 100 { 80 } else { 120 };
+
+        // 核心工程纪律
+        for conv in conventions.iter().take(conv_take) {
             let desc = format!("{}: {}", conv.rule_title, conv.requirement);
             let short = format::truncate_clean(&desc, 96);
             lines.push(format!("- {}\n", short));
@@ -464,7 +522,7 @@ impl BriefAssembler {
         if !rules_summary.is_empty() {
             lines.push(format!(
                 "- **放置规则摘要**: {}\n",
-                format::truncate_clean(&rules_summary, 140)
+                format::truncate_clean(&rules_summary, summary_chars)
             ));
             score = score.saturating_add(20);
         }
@@ -576,6 +634,7 @@ impl BriefAssembler {
                     });
                 }
             }
+            let preview_chars = if budget_tokens <= 180 { 64 } else { 120 };
             let mut search_shown = 0usize;
             for item in items.iter() {
                 if search_shown >= 5 {
@@ -587,7 +646,7 @@ impl BriefAssembler {
                 }
                 shown_count += 1;
                 search_shown += 1;
-                let preview = format::truncate_clean(&clean, 120);
+                let preview = format::truncate_clean(&clean, preview_chars);
                 let score_str = item.score.map(|s| format!(" ({:.2})", s)).unwrap_or_default();
                 lines.push(format!(
                     "{}. [{}]{} {}\n",
@@ -633,18 +692,9 @@ impl BriefAssembler {
 
 // ─── Token 估算工具 ──────────────────────────────────────────────────────────
 
-/// 快速 Token 估算：中文字符 ×1.5 / 其他字符 ÷4
+/// 统一分词估算：委托至 canonical `benchmark::provenance::estimate_tokens` (ASCII / 4, 中文 * 1.5)
 pub fn estimate_tokens(text: &str) -> usize {
-    let mut tokens = 0usize;
-    for ch in text.chars() {
-        if ch as u32 > 0x4E00 {
-            // 中日韩字符
-            tokens += 2; // 约 1.5 tokens，乘以 2 再除以 3（整数近似）
-        } else {
-            tokens += 1;
-        }
-    }
-    tokens / 4 + 1
+    crate::benchmark::provenance::estimate_tokens(text).max(0) as usize
 }
 
 // ─── 单元测试 ─────────────────────────────────────────────────────────────────
@@ -712,10 +762,10 @@ mod tests {
         let output = assembler.assemble(&req).expect("assemble 应成功");
         // 极小预算下也应生成合理简报
         assert!(!output.markdown.is_empty());
-        // token 消耗不应超出预算太多（允许合理边界）
+        // 严格端到端硬预算：实际估算消耗不得超过请求预算 300
         assert!(
-            output.tokens_used < 600,
-            "token 消耗 {} 超出 300 预算过多",
+            output.tokens_used <= 300,
+            "token 消耗 {} 严禁超出 300 硬预算",
             output.tokens_used
         );
     }
@@ -935,5 +985,65 @@ mod tests {
             mem_block
         );
         assert!(mem_block.contains("1. ") && mem_block.contains("2. ") && mem_block.contains("3. "));
+    }
+
+    #[test]
+    fn test_brief_hard_budget_and_redistribution_under_heavy_cjk_corpus() {
+        use crate::memory::builtin_provider::BuiltinMemoryProvider;
+        use crate::memory::spi::MemoryItem;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let provider = Arc::new(BuiltinMemoryProvider::new(storage.clone()));
+        for idx in 0..15 {
+            provider
+                .store(&MemoryItem {
+                    id: format!("mem-cjk-{idx:02}"),
+                    memory_type: "decision".to_string(),
+                    content: format!(
+                        "高密度中文关键架构决策 #{idx}：数据库并发控制与事务隔离策略必须在压力下严格守住预算。"
+                    ),
+                    summary: None,
+                    tags: vec!["cjk".to_string(), "budget".to_string()],
+                    source_agent: Some("test".to_string()),
+                    source_session: None,
+                    created_at: format!("2026-12-06 10:{:02}:00", idx),
+                    score: Some(1.0),
+                    extra: HashMap::new(),
+                })
+                .expect("store cjk memory");
+        }
+
+        let assembler = BriefAssembler::new(storage, Some(provider));
+        for budget in [300usize, 600, 1200] {
+            let output = assembler
+                .assemble(&BriefRequest {
+                    query: "高密度中文关键架构决策".to_string(),
+                    session_id: "sess-heavy-cjk".to_string(),
+                    budget_tokens: budget,
+                })
+                .expect("assemble");
+            assert!(
+                output.tokens_used <= budget,
+                "budget={budget} 被突破，实际 {}",
+                output.tokens_used
+            );
+            assert!(output.markdown.contains("Agent 本体开工简报"));
+        }
+
+        let out_1200 = assembler
+            .assemble(&BriefRequest {
+                query: "高密度中文关键架构决策".to_string(),
+                session_id: "sess-heavy-cjk".to_string(),
+                budget_tokens: 1200,
+            })
+            .expect("assemble 1200");
+        let mem_block = out_1200
+            .markdown
+            .split("## 🧠 相关历史经验")
+            .nth(1)
+            .expect("memory section");
+        assert!(mem_block.contains("5. "), "未用预算再分配后应能容纳至少 5 条记忆:\n{}", mem_block);
     }
 }

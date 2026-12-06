@@ -596,6 +596,15 @@ pub struct StorageConfig {
 
     #[serde(default = "default_duckdb_path")]
     pub duckdb_path: Option<PathBuf>,
+
+    #[serde(default = "default_event_archive_enabled")]
+    pub event_archive_enabled: bool,
+
+    #[serde(default = "default_event_retention_days")]
+    pub event_retention_days: u32,
+
+    #[serde(default = "default_event_archive_max_per_cycle")]
+    pub event_archive_max_per_cycle: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

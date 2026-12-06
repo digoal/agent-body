@@ -9,6 +9,7 @@ pub mod duckdb_provider;
 pub mod duckdb_analytics;
 pub mod sync_pipeline;
 pub mod migration;
+pub mod event_archive;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,6 +27,10 @@ pub use duckdb_provider::{DuckDbStorageProvider, DUCKDB_SCHEMA_SQL};
 pub use duckdb_analytics::{AnalyticsProvider, DuckDbAnalyticsEngine, HeatmapCell, TrendPoint, ChangeFrequency, DecayPoint, GraphStats, ExportSummary};
 pub use sync_pipeline::{SyncPipeline, SyncReport};
 pub use migration::{StorageMigrator, MigrationReport};
+pub use event_archive::{
+    ARCHIVABLE_EVENT_STREAMS, EventArchiveReport, archive_and_prune_events,
+    archive_and_prune_events_with_now,
+};
 
 /// 统一存储中枢门面 (Storage Facade)
 /// 屏蔽底层具体的存储引擎实现（SQLite / PostgreSQL / DuckDB），向上层各业务模块提供一致接口

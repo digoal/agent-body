@@ -210,34 +210,87 @@ fn extract_file_output_anchor(core: &str) -> Option<String> {
     Some(format!("file_output:{}", path))
 }
 
-/// 按完整行边界将文本裁剪至 `budget_tokens` 以内，避免半截列表项
+fn token_counts(s: &str) -> (usize, usize) {
+    let mut ascii_bytes = 0usize;
+    let mut non_ascii_chars = 0usize;
+    for ch in s.chars() {
+        if ch.is_ascii() {
+            ascii_bytes += ch.len_utf8();
+        } else {
+            non_ascii_chars += 1;
+        }
+    }
+    (ascii_bytes, non_ascii_chars)
+}
+
+fn estimate_tokens_from_counts(ascii_bytes: usize, non_ascii_chars: usize) -> usize {
+    if ascii_bytes == 0 && non_ascii_chars == 0 {
+        return 0;
+    }
+    (ascii_bytes.div_ceil(4) + (non_ascii_chars * 3).div_ceil(2)).max(1)
+}
+
+/// 按完整行边界与真实分词估算将文本裁剪至 `budget_tokens` 以内，避免半截列表项与中文预算膨胀
 pub(crate) fn truncate_to_budget_clean(text: String, budget_tokens: usize) -> String {
-    let max_chars = budget_tokens * 4;
-    if text.chars().count() <= max_chars {
+    if budget_tokens == 0 {
+        return String::new();
+    }
+    if crate::brief::estimate_tokens(&text) <= budget_tokens {
         return text;
     }
 
     let suffix = "…（已截断）\n";
-    let limit = max_chars.saturating_sub(suffix.chars().count());
+    let (suf_ascii, suf_non_ascii) = token_counts(suffix);
+    if budget_tokens < estimate_tokens_from_counts(suf_ascii, suf_non_ascii) {
+        return suffix.to_string();
+    }
+
     let mut out = String::new();
-    let mut used_chars = 0usize;
+    let mut used_ascii = 0usize;
+    let mut used_non_ascii = 0usize;
 
     for line in text.split_inclusive('\n') {
-        let line_chars = line.chars().count();
-        if used_chars > 0 && used_chars + line_chars > limit {
+        let (line_ascii, line_non_ascii) = token_counts(line);
+        let extra_nl = usize::from(!line.ends_with('\n'));
+        let total_with_suffix = estimate_tokens_from_counts(
+            used_ascii + line_ascii + extra_nl + suf_ascii,
+            used_non_ascii + line_non_ascii + suf_non_ascii,
+        );
+        if used_ascii + used_non_ascii > 0 && total_with_suffix > budget_tokens {
             break;
         }
-        if used_chars == 0 && line_chars > limit {
-            let trimmed = truncate_clean(line, limit.max(8));
-            out.push_str(&trimmed);
-            out.push('\n');
+        if used_ascii + used_non_ascii == 0 && total_with_suffix > budget_tokens {
+            // 首行即超预算时，按字符上限逐步收缩并保留整词/反引号边界
+            let mut max_chars = line.chars().count().min(budget_tokens * 4);
+            let mut fitted = String::new();
+            while max_chars >= 4 {
+                let candidate_line = truncate_clean(line, max_chars);
+                let (c_ascii, c_non_ascii) = token_counts(&candidate_line);
+                if estimate_tokens_from_counts(
+                    c_ascii + 1 + suf_ascii,
+                    c_non_ascii + suf_non_ascii,
+                ) <= budget_tokens
+                {
+                    fitted = candidate_line;
+                    break;
+                }
+                max_chars = (max_chars * 3) / 4;
+                if max_chars < 4 {
+                    break;
+                }
+            }
+            if !fitted.is_empty() {
+                out.push_str(&fitted);
+                out.push('\n');
+            }
             break;
         }
         out.push_str(line);
-        used_chars += line_chars;
+        used_ascii += line_ascii;
+        used_non_ascii += line_non_ascii;
     }
 
-    if !out.ends_with('\n') {
+    if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
     out.push_str(suffix);
@@ -293,9 +346,19 @@ mod tests {
     #[test]
     fn test_truncate_to_budget_clean_cuts_at_line_boundary() {
         let text = "## 标题\n- 第一条完整内容 abcdefghij\n- 第二条完整内容 klmnopqrst\n- 第三条完整内容 uvwxyz1234\n".to_string();
-        let out = truncate_to_budget_clean(text, 15); // 60 chars
+        let out = truncate_to_budget_clean(text, 44);
         assert!(out.contains("- 第一条完整内容 abcdefghij\n"));
         assert!(!out.contains("第三条"), "超预算行应整行略过: {}", out);
+        assert!(out.ends_with("…（已截断）\n"));
+        assert!(crate::brief::estimate_tokens(&out) <= 44);
+    }
+
+    #[test]
+    fn test_truncate_to_budget_clean_enforces_cjk_hard_token_budget() {
+        let text = "这是一段高密度中文测试文本，用于验证真实分词预算上限不会被低估。\n".repeat(12);
+        let out = truncate_to_budget_clean(text, 40);
+        let used = crate::brief::estimate_tokens(&out);
+        assert!(used <= 40, "高密度中文截断后不应超预算 40，实际 {}", used);
         assert!(out.ends_with("…（已截断）\n"));
     }
 }

@@ -16,6 +16,20 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     }
                 }
                 StorageCommands::Compact => {
+                    let archive_report = agent_body::storage::archive_and_prune_events(
+                        storage.provider().as_ref(),
+                        cfg,
+                    )?;
+                    if archive_report.events_archived > 0 || archive_report.events_pruned > 0 {
+                        println!(
+                            "📦 事件无损归档完成: 归档 {} 条 (写入 {} 个 .jsonl.gz，共 {} B，裁剪热库 {} 条) -> {:?}",
+                            archive_report.events_archived,
+                            archive_report.files_written,
+                            archive_report.bytes_written,
+                            archive_report.events_pruned,
+                            archive_report.archive_dir
+                        );
+                    }
                     if storage.provider_name() != "sqlite" {
                         println!("当前存储后端为 {}，仅 SQLite 后端支持历史向量压缩与 VACUUM。", storage.provider_name());
                         return Ok(());

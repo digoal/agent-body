@@ -159,6 +159,10 @@ impl McpToolRegistry {
             }
 
             "body_fact_query" => {
+                let budget_tokens = args
+                    .get("budget_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1500) as usize;
                 if let Some(cypher) = args
                     .get("cypher")
                     .and_then(|v| v.as_str())
@@ -182,7 +186,12 @@ impl McpToolRegistry {
                                 cypher,
                                 Some(cfg.knowledge_graph.relate_max_rows),
                             )?;
-                            return Ok(serde_json::to_string_pretty(&val)?);
+                            let pretty = serde_json::to_string_pretty(&val)?;
+                            return Ok(if budget_tokens > 0 {
+                                crate::brief::truncate_to_budget_clean(pretty, budget_tokens)
+                            } else {
+                                pretty
+                            });
                         }
                         Err(e) => {
                             return Ok(serde_json::to_string_pretty(&serde_json::json!({
@@ -195,7 +204,12 @@ impl McpToolRegistry {
                 }
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("all");
                 let fact_type = args.get("fact_type").and_then(|v| v.as_str()).unwrap_or("auto");
-                crate::fact::FactFacade::query_facts(fact_type, query)
+                let out = crate::fact::FactFacade::query_facts(fact_type, query)?;
+                Ok(if budget_tokens > 0 {
+                    crate::brief::truncate_to_budget_clean(out, budget_tokens)
+                } else {
+                    out
+                })
             }
 
             "body_hook_pre" => {

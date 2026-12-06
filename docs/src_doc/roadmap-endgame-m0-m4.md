@@ -116,7 +116,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] 隔离区管理与过期遗忘手工/巡检接口：`body_state(action="memory_quarantine")`、`memory_trust_update` 与 `body_memory_add(expires_at)` 到期原子归档已落地。
 - [ ] **[R2 新增 → R6-2 执行] 拆解 `body_state` God-Tool 瘦身 `core10`**：截至 R6 仍为 `23` 动作 / `41` 参数（[`mcp_schemas_ops.rs:423`](../../src/api/mcp_schemas_ops.rs#L423)），且 `audit_pending_intents` 在默认构建下直接报错（[`body_handlers.rs:616`](../../src/api/mcp_tools/body_handlers.rs#L616)），需削回 `≤6` 个基础动作。
 - [ ] **[R4-A → R6-2 收口] 活体存储瘦身与长期保留归档**（SQLite 已落地小端 `f32` BLOB 双兼容、归档清向量、3 列 `assets_trigram_fts` 与 `storage compact` CLI，本机 macOS 活体库 `90.48 MiB` 已验证 648 条全 BLOB 与归档清零；**未闭环**：Linux `536.35 MiB` 活体库 `storage compact` 前后对照仍缺、降为非阻塞顺手补录项，PG/DuckDB 向量格式对齐排入 **R6-2**）。
-- [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；外部真实任务配对 A/B 验证达标（Token 中位降 ≥30%，成功率不降）。
+- [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；外部真实任务配对 A/B 验证达标（Token 中位降 ≥30%，成功率不降）。 *(Slice 2A 已落地代码与单测：统一 CJK/ASCII 严格预算分配、`core10` `<3.5KB` 瘦身披露、JIT 分级打包 + `search_hybrid_with_gate` + 检索预算守卫、`.jsonl.gz + .sha256` 无损事件归档与调度压缩；待 Slice 2B 外部真实 LLM A/B 验收)*
 
 ### M3：生态契约
 
@@ -157,7 +157,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 | **T4** ✅ | **R6-2（2–3 周 · 全量收口）** | 兑现 R4-B 架构减法：Slice 1（`14f249e`）已将 `body_state` 削回 `≤6` 动作并修 `audit_pending_intents`；Slice 4 完成删 `contrib/gov_placement/`（`-625L`）、ADR 冻结 9 `contrib/`+3 发行版、[`spi.rs`](../../src/storage/spi.rs) 瘦身 `82→64`（拆出 `BenchmarkStore`/`MeshStore`/`ContinuityStore`）与 HTML `--include-decks` 默认解耦 | `[x]` 全仓 Rust 净减 **`534`** 行（`162,602→162,068` 行，`370→367` 文件）；`quality-gate` 零漂移；**R6-2（`T4 + T5 + T6`）全量收口**，下一里程碑推进 **R6-3（`T7`）** |
 | **T5** ✅ | **R6-2（2–3 周）** | 兑现 M1 信任垂直切片：废 `policy.rs:150` `confirm`；`mcp_tools/mod.rs:69` 切 `body-kernel` Outbox；修 `GET /env/gc`→POST、`locks_api.rs:139` `from_config`、`mesh/mod.rs:528-568` 与 `lock_registry.rs:64-93` | `[x]` Slice 2（`bd64ee9`）已落地：OOB 单次审批令牌、L2/L3 WAL+Outbox、SSRF/symlink/路径规范化与 `fencing_token` 全负测及 `make test` 通过 |
 | **T6** ✅ | **R6-2（2–3 周）** | 修 [`hybrid.rs`](../../src/memory/hybrid.rs) 仅最终 Top-K 批量 `touch_memories_accessed`；对齐 PG/DuckDB 与 v6 信任升阶；按 `T3` 数据裁决 `src/audit/eagle/` 去留 | `[x]` Slice 3 已落地：`MemoryTouchStore` + 纯读 DB 检索 + 全路径 Top-K 回写；PG/DuckDB v6 升阶、归档清向量与 `f32le:` 紧凑编码对齐；[ADR](../design_doc/adr-eagle-adjudication.md) 裁决 `eagle/` 冻结并默认关闭自动处方回灌 |
-| **T7** 🔄（Slice 1 已落地） | **R6-3（M2 & GA）** | Slice 1 已落地 [`MemoryGovernanceStore`](../../src/storage/capabilities.rs) 三端下推消除 [`memory/mod.rs`](../../src/memory/mod.rs) 2 处 `100_000` 全扫并闭环写时/巡检时 `contradiction_refs` 自动隔离；Slice 2 继续调优 Token Budget/JIT Recall，补齐 `20×2×2×3` 全矩阵外部 A/B | Token 中位降 `≥30%`、关键召回 `≥95%`、成功率非劣、两次 clean build 哈希一致 |
+| **T7** 🔄（Slice 1 与 Slice 2A 工程已落地） | **R6-3（M2 & GA）** | Slice 1 已落地 [`MemoryGovernanceStore`](../../src/storage/capabilities.rs) 三端下推消除 [`memory/mod.rs`](../../src/memory/mod.rs) 2 处 `100_000` 全扫并闭环写时/巡检时 `contradiction_refs` 自动隔离；Slice 2A 已落地统一 CJK 严格 Token 预算分配、[`core10`](../../src/api/mcp_schemas.rs) `<3.5KB` 披露瘦身、[`jit_pack`](../../src/memory/jit_pack.rs) + `search_hybrid_with_gate` + 搜索/事实预算守卫、[`event_archive`](../../src/storage/event_archive.rs) `.jsonl.gz + .sha256` 无损归档裁剪；Slice 2B 待执行 `20×2×2×3` 全矩阵外部 A/B 与两次 clean build 哈希校验 | Token 中位降 `≥30%`、关键召回 `≥95%`、成功率非劣、两次 clean build 哈希一致 |
 
 ## 七、30 / 60 / 90 天
 

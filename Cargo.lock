@@ -22,6 +22,7 @@ dependencies = [
  "ed25519-dalek",
  "ext-graph-relate",
  "ext-mem-pg-tx",
+ "flate2",
  "globset",
  "notify",
  "postgres",

@@ -1330,4 +1330,141 @@ mod tests {
             "physical side effect must not occur when audit intent write fails"
         );
     }
+
+    #[test]
+    fn test_mcp_jit_recall_gate_and_asset_fact_token_budgets() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        storage
+            .insert_memory(&crate::storage::models::MemoryRecord {
+                id: "mem-jit-crit".to_string(),
+                memory_type: "decision".to_string(),
+                content: "jitgate critical architecture invariant postgresql wal archive"
+                    .to_string(),
+                summary: Some("jitgate critical invariant".to_string()),
+                source_agent: Some("test".to_string()),
+                source_session: None,
+                tags: vec!["jitgate".to_string()],
+                weight: 1.0,
+                pinned: true,
+                status: "active".to_string(),
+                embedding: vec![],
+                provenance: "test:jit_gate".to_string(),
+                confidence: 0.99,
+                trust_level: "high".to_string(),
+                expires_at: None,
+                last_verified_at: None,
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+            })
+            .expect("insert critical memory");
+
+        for i in 0..3 {
+            storage
+                .insert_memory(&crate::storage::models::MemoryRecord {
+                    id: format!("mem-jit-noise-{}", i),
+                    memory_type: "note".to_string(),
+                    content: format!("jitgate noise {} {}", i, "verbose filler log ".repeat(60)),
+                    summary: None,
+                    source_agent: Some("test".to_string()),
+                    source_session: None,
+                    tags: vec!["jitgate".to_string()],
+                    weight: 0.3,
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                    provenance: "test:jit_gate".to_string(),
+                    confidence: 0.5,
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
+                })
+                .expect("insert noise memory");
+        }
+
+        for i in 0..3 {
+            storage
+                .upsert_asset(&crate::storage::AssetRecord {
+                    id: format!("asset-jit-{}", i),
+                    path: format!("/tmp/jitbudget/service_{}.rs", i),
+                    asset_type: "script".to_string(),
+                    owner: "user:tester".to_string(),
+                    security_level: "internal".to_string(),
+                    scan_tier: "deep".to_string(),
+                    description: Some(format!(
+                        "jitbudget verbose asset {} {}",
+                        i,
+                        "long architectural module metadata ".repeat(30)
+                    )),
+                    desc_kv: serde_json::json!({ "service": format!("svc-{}", i) }),
+                    usage: None,
+                    size_bytes: Some(1024),
+                    file_count: None,
+                    tags: vec!["jitbudget".to_string()],
+                    status: "active".to_string(),
+                })
+                .expect("upsert asset");
+        }
+
+        let server = McpServer::new(storage);
+
+        // 1. body_memory_search (hybrid=true, standard, budget_tokens=90): 触发 Recall Gate 并优先保关键记忆
+        let mem_std_resp = server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":910,"method":"tools/call","params":{"name":"body_memory_search","arguments":{"query":"jitgate","limit":10,"hybrid":true,"detail_level":"standard","budget_tokens":90}}}"#,
+            )
+            .expect("mem std resp");
+        let mem_std_v: Value = serde_json::from_str(&mem_std_resp).expect("mem std json");
+        assert_eq!(mem_std_v["result"]["isError"], false);
+        let mem_std_text = mem_std_v["result"]["content"][0]["text"]
+            .as_str()
+            .expect("mem std text");
+        assert!(mem_std_text.contains("混合模式 RRF, gate="));
+        assert!(mem_std_text.contains("mem-jit-crit"));
+        assert!(crate::benchmark::provenance::estimate_tokens(mem_std_text) <= 90);
+
+        // 2. body_memory_search (hybrid=true, micro, budget_tokens=60)
+        let mem_micro_resp = server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":911,"method":"tools/call","params":{"name":"body_memory_search","arguments":{"query":"jitgate","limit":10,"hybrid":true,"detail_level":"micro","budget_tokens":60}}}"#,
+            )
+            .expect("mem micro resp");
+        let mem_micro_v: Value = serde_json::from_str(&mem_micro_resp).expect("mem micro json");
+        assert_eq!(mem_micro_v["result"]["isError"], false);
+        let mem_micro_text = mem_micro_v["result"]["content"][0]["text"]
+            .as_str()
+            .expect("mem micro text");
+        assert!(mem_micro_text.contains("mem-jit-crit"));
+        assert!(crate::benchmark::provenance::estimate_tokens(mem_micro_text) <= 60);
+
+        // 3. body_asset_search (tight budget_tokens=60): 未显式指定 detail_level 时自动降档至 Micro 并严控预算
+        let asset_resp = server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":912,"method":"tools/call","params":{"name":"body_asset_search","arguments":{"query":"jitbudget","limit":10,"budget_tokens":60}}}"#,
+            )
+            .expect("asset resp");
+        let asset_v: Value = serde_json::from_str(&asset_resp).expect("asset json");
+        assert_eq!(asset_v["result"]["isError"], false);
+        let asset_text = asset_v["result"]["content"][0]["text"]
+            .as_str()
+            .expect("asset text");
+        assert!(asset_text.contains("detail=Micro"));
+        assert!(crate::benchmark::provenance::estimate_tokens(asset_text) <= 60);
+
+        // 4. body_fact_query (tight budget_tokens=25): 输出严格 <= 25 tokens
+        let fact_resp = server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":913,"method":"tools/call","params":{"name":"body_fact_query","arguments":{"query":"","fact_type":"capability","budget_tokens":25}}}"#,
+            )
+            .expect("fact resp");
+        let fact_v: Value = serde_json::from_str(&fact_resp).expect("fact json");
+        assert_eq!(fact_v["result"]["isError"], false);
+        let fact_text = fact_v["result"]["content"][0]["text"]
+            .as_str()
+            .expect("fact text");
+        assert!(crate::benchmark::provenance::estimate_tokens(fact_text) <= 25);
+    }
 }

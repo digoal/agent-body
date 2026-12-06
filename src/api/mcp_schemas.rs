@@ -73,16 +73,40 @@ pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
 
 fn core_compact_description(name: &str) -> Option<&'static str> {
     match name {
-        "body_brief" => Some("自适应开工简报(宿主事实/规约/记忆/接力胶囊)"),
-        "body_fact_query" => Some("宿主机事实只读查询(capability/port/automation/repo/doc/graph)"),
-        "body_asset_search" => Some("检索已纳管资产(渐进披露 micro/standard/full)"),
-        "body_placement_suggest" => Some("新建项目/脚本/笔记/临时文件的规范放置路径建议"),
-        "body_port_check" => Some("端口占用检测与空闲端口推荐"),
-        "body_links_impact" => Some("文件/服务/项目变更影响范围与依赖推演"),
-        "body_memory_search" => Some("检索长期记忆与历史决策(支持混合重排/时间旅行)"),
-        "body_memory_add" => Some("写入长期记忆(支持 fact_key 双时态与 CAS 纪元)"),
-        "body_hook_pre" => Some("工具调用前置风险与 Token 守卫检查"),
-        "body_state" => Some("本体状态与接力(manifest/vitals/envelope/handoff_save/handoff_resume/heal)"),
+        "body_brief" => Some("自适应开工简报"),
+        "body_fact_query" => Some("宿主事实查询"),
+        "body_asset_search" => Some("检索宿主机资产"),
+        "body_placement_suggest" => Some("规范放置路径建议"),
+        "body_port_check" => Some("端口检测推荐"),
+        "body_links_impact" => Some("变更影响推演"),
+        "body_memory_search" => Some("检索长期记忆"),
+        "body_memory_add" => Some("写入长期记忆"),
+        "body_hook_pre" => Some("调用前置检查"),
+        "body_state" => Some("本体状态与接力"),
+        _ => None,
+    }
+}
+
+fn core_allowed_properties(tool_name: &str) -> Option<&'static [&'static str]> {
+    match tool_name {
+        "body_asset_search" => Some(&[
+            "query",
+            "limit",
+            "detail_level",
+            "scope_path",
+            "asset_type",
+            "budget_tokens",
+        ]),
+        "body_memory_search" => Some(&[
+            "query",
+            "limit",
+            "budget_tokens",
+            "detail_level",
+            "hybrid",
+        ]),
+        "body_memory_add" => Some(&["type", "content", "summary", "expires_at"]),
+        "body_fact_query" => Some(&["query", "fact_type", "budget_tokens"]),
+        "body_links_impact" => Some(&["target", "max_depth"]),
         _ => None,
     }
 }
@@ -128,16 +152,29 @@ fn compact_core_schema(mut schema: Value) -> Value {
         return schema;
     }
 
+    let allowed_props = core_allowed_properties(&tool_name);
     if let Some(props) = schema
         .get_mut("inputSchema")
         .and_then(|s| s.get_mut("properties"))
         .and_then(|p| p.as_object_mut())
     {
+        if let Some(allow) = allowed_props {
+            props.retain(|k, _| allow.contains(&k.as_str()));
+        }
         for prop_schema in props.values_mut() {
             if let Some(prop_obj) = prop_schema.as_object_mut() {
                 prop_obj.remove("description");
             }
         }
+    }
+    if let (Some(allow), Some(req)) = (
+        allowed_props,
+        schema
+            .get_mut("inputSchema")
+            .and_then(|s| s.get_mut("required"))
+            .and_then(|r| r.as_array_mut()),
+    ) {
+        req.retain(|v| v.as_str().map(|s| allow.contains(&s)).unwrap_or(false));
     }
     schema
 }
@@ -314,6 +351,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "type": "boolean",
                             "default": true,
                             "description": "是否包含 links 文档互链扩展通道"
+                        },
+                        "budget_tokens": {
+                            "type": "integer",
+                            "default": 1200,
+                            "description": "返回文本 Token 预算上限，超出时自动渐进降档并截断"
                         }
                     },
                     "required": ["query"]
@@ -430,7 +472,13 @@ pub fn all_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "query": { "type": "string", "description": "搜索关键词或语义描述" },
                         "limit": { "type": "integer", "default": 10 },
-                        "budget_tokens": { "type": "integer", "default": 2000, "description": "召回文本 Token 预算，超出按完整行边界截断" },
+                        "budget_tokens": { "type": "integer", "default": 1200, "description": "召回文本 Token 预算，超出时按关键优先级自适应压缩" },
+                        "detail_level": {
+                            "type": "string",
+                            "enum": ["micro", "standard", "full"],
+                            "default": "standard",
+                            "description": "披露粒度: micro(单行摘要+ID)|standard(JIT自适应压缩)|full(全文)"
+                        },
                         "hybrid": { "type": "boolean", "default": true, "description": "是否启用 Ollama 向量+FTS5 混合重排" },
                         "as_of_epoch": { "type": "integer", "description": "可选逻辑纪元快照时间旅行 (tx_epoch <= as_of_epoch)" },
                         "include_history": { "type": "boolean", "default": false, "description": "是否包含已关闭/覆盖的历史双时态版本" },
@@ -622,9 +670,34 @@ mod tests {
         assert_eq!(core.len(), 10);
         let serialized = serde_json::to_string(&core).expect("serialize core schemas");
         assert!(
-            serialized.len() < 5_000,
-            "Core schemas should stay < 5000 B, got {} B",
+            serialized.len() < 3_500,
+            "Core schemas should stay < 3500 B, got {} B",
             serialized.len()
+        );
+
+        let core_asset = core
+            .iter()
+            .find(|s| s["name"] == "body_asset_search")
+            .expect("core body_asset_search");
+        assert_eq!(
+            core_asset["inputSchema"]["properties"].as_object().expect("props").len(),
+            6
+        );
+        let core_mem_search = core
+            .iter()
+            .find(|s| s["name"] == "body_memory_search")
+            .expect("core body_memory_search");
+        assert_eq!(
+            core_mem_search["inputSchema"]["properties"].as_object().expect("props").len(),
+            5
+        );
+        let core_mem_add = core
+            .iter()
+            .find(|s| s["name"] == "body_memory_add")
+            .expect("core body_memory_add");
+        assert_eq!(
+            core_mem_add["inputSchema"]["properties"].as_object().expect("props").len(),
+            4
         );
 
         let core_body_state = core
@@ -651,6 +724,15 @@ mod tests {
             .as_array()
             .expect("full action enum");
         assert_eq!(full_actions.len(), 23);
+        assert!(full_body_state["inputSchema"]["properties"].is_object());
+        let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
+        assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
+        let full_mem_search = full.iter().find(|s| s["name"] == "body_memory_search").expect("full mem_search");
+        assert!(full_mem_search["inputSchema"]["properties"]["as_of_epoch"].is_object());
+        let full_mem_add = full.iter().find(|s| s["name"] == "body_memory_add").expect("full mem_add");
+        assert!(full_mem_add["inputSchema"]["properties"]["fact_key"].is_object());
+        let full_fact = full.iter().find(|s| s["name"] == "body_fact_query").expect("full fact_query");
+        assert!(full_fact["inputSchema"]["properties"]["cypher"].is_object());
 
         for a in CORE_BODY_STATE_ACTIONS {
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Core, a));

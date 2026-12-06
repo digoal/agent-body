@@ -22,6 +22,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "cypher": {
                             "type": "string",
                             "description": "可选只读 openCypher 查询语句（启用 knowledge_graph.relate_enabled 时在嵌入式 Relate 图库上执行）"
+                        },
+                        "budget_tokens": {
+                            "type": "integer",
+                            "default": 1500,
+                            "description": "返回文本 Token 预算上限"
                         }
                     },
                     "required": ["query"]

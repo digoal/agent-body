@@ -419,12 +419,27 @@ pub(super) fn default_duckdb_path() -> Option<PathBuf> {
     None
 }
 
+pub(super) fn default_event_archive_enabled() -> bool {
+    true
+}
+
+pub(super) fn default_event_retention_days() -> u32 {
+    30
+}
+
+pub(super) fn default_event_archive_max_per_cycle() -> usize {
+    2000
+}
+
 impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             provider: default_storage_provider(),
             pg_url: default_pg_url(),
             duckdb_path: default_duckdb_path(),
+            event_archive_enabled: default_event_archive_enabled(),
+            event_retention_days: default_event_retention_days(),
+            event_archive_max_per_cycle: default_event_archive_max_per_cycle(),
         }
     }
 }
