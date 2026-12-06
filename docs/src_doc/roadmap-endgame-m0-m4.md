@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**Sprint R4-A SQLite 活体止血落地（`d6378b2` Run `47100933775` `10/10` 全绿），但随后 `e968985`（PG18 `exit 101`）与 `f6bf6a4`（`+1,345` 行非回环 WebUI 改造触发 `ubuntu-latest` `--tests` `exit 101`、取消 `macos-latest` 并跳过 4 平台制品）导致 `main` 远端 CI 连续双红；R5 深剖同步揪出 `backfill_legacy_audit` 每次 `open()` O(N) 双全表扫、`access_count` 只写不读与 macOS `libduckdb-sys` C++ 阻断，且 R4-B 架构减法（0%）、`v1.2.0-rc1` tag/release（0）与真实外部 A/B（0）仍未破零。本轮起强制执行 R5-0（CI 复绿+R4-A 尾伤闭环）→ R5-1（`rc1` Canary+Tier-1 外部 A/B）→ R5-2（R4-B 减法+M1 信任切片）三段锁门推进，继续严冻非门控扩张。**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-04（`main@f6bf6a4`，第 5 轮复盘）
+> 状态：**R5-0 工程止血圆满收口（`a5a67d5`、`f29c22f`、`53a4300`、`724ecc7` 一夜打通 Web/PG18 竞态、O(1) 审计探针、`access_count` 主闭环与 macOS `libduckdb-sys` C++ SDK 编译链路，并在 `c913f6c`/`835342e` 收获 GitHub Actions 连续 2 次 `11/11` 全绿与 4 平台制品，本机 macOS `make quality-gate` 含 `clippy 0.1.100` 2 分 33 秒一次通过）；但发版大门敞开后团队第三次绕道——`v1.2.0-rc1` tag/release（`0`）、社区三文件（`0`）与外部真实 A/B（`0`）仍全数为零，且 `b26f49a` 在发版窗内插队落地了 `103` 文件 + 全部 9 份 HTML 的全局原生术语重构（HEAD Run `47582897849` 测试门禁已 7/7 绿、4 平台打包进行中）。本轮起切换至 R6-1（72 小时零 `src/` 重构硬锁发版 + 5 题 Tier-1 外部 A/B）→ R6-2（R4-B 减法 + M1 信任切片 + `hybrid`/三端暗缝收口）→ R6-3（M2 记忆代谢与 20 任务 GA）三段锁门推进。**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-06（`main@b26f49a`，第 6 轮复盘）
 > 对应 ISSUE：#65
-> 承接：[第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -73,7 +73,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] 统一 PG helper，所有 live 测试识别 `AGENT_BODY_REQUIRE_PG`；CI 强制 PG，Relate 在配置 `RELATE_LIB` 时强制，缺依赖直接失败。
 - [x] benchmark 改用 release 模式；SLA 失败在 CLI/MCP/Web 均非零/错误退出；CI 保存性能制品。
 - [x] **[R2 阻断 P0]** 修复 `Cargo.lock` RustSec 漏洞告警与 `ubuntu-24.04-arm` CI quality-gate 失败（对齐本地 `clippy` 与 `cargo-audit`），使 GitHub Actions 四平台 `release-artifacts` 真正变绿；明确 `Relate live integration` 在公有 CI 中的实验级可选策略。（已实证：Run `47014694363` @ `d15504e` 实现 10/10 活跃 Job 全绿与 4 平台 `release-artifacts` 产出，RustSec 0 漏洞，本机已补齐 `/root/.cargo/bin/cargo-clippy`）
-- [ ] **[R5 阻断 P0]** 根治 `main` 远端 CI 连续回退（Run `47132761773` `ubuntu-latest` `--tests` 失败取消 `macos-latest`、`47114328207` PG18 偶发失败），消除 Web 测试（`tests/test_web_dashboard.rs` 等）端口抢占与固定毫秒 sleep 竞态并评估平台矩阵 `fail-fast: false`，恢复连续 2 次全平台绿色与 `Build Release Artifacts`；同步补齐 macOS `libduckdb-sys` C++ SDK 路径诊断指引。
+- [x] **[R5 阻断 P0]** 根治 `main` 远端 CI 连续回退并恢复 macOS 本机完整编译门禁（已实证：`f29c22f` 通过 [`run_with_listener`](../../src/web/server.rs#L189) 消除 Web 测试 bind-drop 与固定 sleep 竞态并校准 PG18 预热 SLA，`.github/workflows/ci.yml:22` 保持 `fail-fast: false`；`a5a67d5` 在 [`Makefile:12-26`](../../Makefile#L12-L26) 自动探测 macOS SDK C++ 路径并修好 `retro_snapshot.py` SSL 回退；GitHub Actions Runs `47443396920` & `47516416513` 连续两次 `11/11` 全绿并产齐 4 平台制品，本机 macOS `make quality-gate` 含 `clippy 0.1.100` 2 分 33 秒全过；HEAD Run `47582897849` 截至 `2026-12-06T07:43 CST` 7/7 测试与门禁均已 `success`，4 平台打包进行中）。
 
 验收：P0 负测全绿；`AGENT_BODY_REQUIRE_PG=1 AGENT_BODY_REQUIRE_RELATE=1 RUST_TEST_THREADS=1 cargo test --workspace --locked` 无 skip；release benchmark 的 SLA 失败能让 CI 红。
 
@@ -85,7 +85,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] release 工作流生成 SBOM、keyless 签名、SLSA provenance、SHA-256，并包含四平台解包冒烟（含 macOS Intel）。
 - [x] 新增 `make verify-release`，统一校验资产包、SBOM、签名文件与 smoke 结果。
 - [x] **[R3 阻断 P0]** 修复 CI SBOM 生成与验签错配（[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) `Stage Cargo manifests for SBOM` 改扫独立 manifest 目录并输出 `cyclonedx-json` 完整依赖树，[`scripts/verify_release.py`](../../scripts/verify_release.py) 强制校验非空 components/packages），并将 [`Cargo.toml`](../../Cargo.toml#L3) / `schema.sql` / `index.html` / `INSTALL.md` 版本对齐至 `1.2.0-rc1`（`5d6e1aa` + GitHub Actions Run `47031916338` `10/10` 活跃 Job 全绿、5 份干净制品、0 空壳 SBOM、四平台 `--unsigned` 验签通过）。
-- [ ] 在 GitHub CI/Release 实跑 4/4 平台签名与 provenance 校验（Run `47031916338` 与 `47100933775` 已完成 4/4 平台解包冒烟与无签名 SBOM 验签，`release.yml` cosign/SLSA 待 **R5-0** 恢复 CI 绿灯后于 **R5-1** 实打 `v1.2.0-rc1` tag 实跑）。
+- [ ] 在 GitHub CI/Release 实跑 4/4 平台签名与 provenance 校验（Run `47443396920`、`47516416513` 与 `47582897849` 已连续 3 轮完成 `11/11` 活跃 Job 全绿与 4/4 平台产物打包；`release.yml` cosign/SLSA 待本机解锁 SSH 推送并实打 `v1.2.0-rc1` tag 触发实跑）。
 - [ ] 最终代码冻结后执行两次 clean release build 并比对 SHA-256。
 
 验收：两次 clean build 哈希一致；失败 CI 不能发版；校验签名和 provenance 通过；4/4 平台 smoke；安装 <5 分钟。
@@ -94,8 +94,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - [x] 新增 `tests/real_tasks/` 与 `scripts/real_task_eval.py`，固定 20 个任务与 2 模型 × 2 客户端 × 3 次复跑矩阵门禁（第 2 轮审计发现 17/20 题为仓库自指题且缺配对臂）。
 - [x] **[R2 新增]** 重构 `tests/real_tasks/tasks.json`（自检题已降至 3/20，新增 17 题外部独立工程/DBA/研究任务），并在 `scripts/real_task_eval.py` 内置 `arm=control|treatment` 配对对比（`tests/real_tasks/test_tooling.py` 6/6 通过）。
-- [ ] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。（**[R3 校准 → R5-1 执行]** `5d6e1aa` 已将默认评测账本迁至持久化路径 `~/.agent-body/eval/real_tasks` 且 `test_tooling.py` 9/9 通过，但截至 R5 真实跑测目录仍为空 `0` 份；**R5-1** 优先补齐首批 5 题 Tier-1 外部任务最小沙箱夹具并产出实跑配对基线，GA 前扩齐 20×2×2×3 全矩阵）。
-- [ ] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练（同步补齐 `CONTRIBUTING.md`/`SECURITY.md`/`CODE_OF_CONDUCT.md` 社区治理最低基线与 `release` Environment 保护）；[发布说明草案](../releases/v1.2.0-rc1.md)已建立，待 **R5-0** CI 复绿后由 **R5-1** 立即落地。
+- [~] 记录成功率、Token、延迟、磁盘、人工纠错、返工、回滚；预注册非劣界值，样本不足只报基线。（**[R6-1 实测落地 Tier-1]** `835342e` 已将 `test_tooling.py` 扩至 `12/12`；R6-1 已对 `code-02`、`db-02`、`ops-02`、`research-02`、`security-02` 完成 `1 模型 × 1 客户端 × 1 轮次` 共 10 次真实无头配对运行并持久化至 `~/.agent-body/eval/real_tasks`：`control` 与 `treatment` 成功率均为 `100%`（5/5），但 `treatment` 中位总 Token 反增 `+7.67%`（`33,134 → 35,675`，主要源于 1-turn 冷启动 `input_tokens` `+2.8k~+4.5k` 固定开销，4/5 题 `output_tokens` 下降），触发**止损红线 #3**，暂缓扩张 M2/M3 并待 R6-2 优化 Schema/渐进披露后再扩跑 `20×2×2×3` 全矩阵）。
+- [~] 发布 `v1.2.0-rc1` canary，完成安装、升级、回滚演练（同步补齐 `CONTRIBUTING.md`/`SECURITY.md`/`CODE_OF_CONDUCT.md` 社区治理最低基线与 `release` Environment 保护）；[发布说明草案](../releases/v1.2.0-rc1.md)已建立，R6-1 已落盘社区三文件并实测非 root 沙箱安装/升级/回滚总耗时 **`4.788s`**（`<5m` 达标），待宿主解锁 `~/.ssh/id_ed25519` 后推送 `main` 并打 `v1.2.0-rc1` tag 跑通 `release.yml`。
 - [ ] Go/No-Go：full gate、CI 4/4 全绿、签名验签通过、20 外部任务真实配对基线、回滚 <5 分钟全部满足才晋升；否则延期并触发止损冻结。
 
 ## 五、M1–M4 工作包
@@ -104,18 +104,18 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 - [ ] **中央 PDP 全量覆盖与去自证确认**（已实现 `[policy]` 配置与 `classify_mcp_high_risk` 7 条规则、CLI/Web 审计身份域与 `HookChain` 原型；**未闭环**：废除 `policy.rs:150` 直接采信 `args.get("confirm")` 的自证确认，改为带外一次性审批凭证；将窄黑名单改为全量写操作/外部通信显式分级；补齐 `body_state` 写动作/`body_mesh_query`/`body_memory_add`/`body_session_close` 与全部 HTTP 写端点；将 `/api/v1/env/gc?apply=true` 改为 POST；`locks_api.rs` 统一走 `from_config`）。
 - [ ] **Mesh SSRF、文件根白名单与协作锁强不变量**（已实现事务锁与条件删除；**未闭环**：`MeshClient::request` 补齐 peer 白名单与内网/元数据 IP 拒绝，`send_transfer` 补根目录白名单与 `canonicalize()`；`LockResult::Granted` 增加单调 `fencing_token`，规范化 `..`/symlink，层级冲突区分 `shared` 与 `exclusive`）。
-- [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型，R4-A [`audit/chain.rs`](../../src/audit/chain.rs) 已踢除 `read_file`/`perf_snapshot`/`pg_tx_append` 成功态高频噪音并补齐 10 MiB/5 归档轮转；**未闭环**：① 旗舰 [`mcp_tools/mod.rs:69`](../../src/api/mcp_tools/mod.rs#L69) 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行生产代码且默认未启用，需在 **R5-2** 将 L2/L3 主路径切入 kernel Outbox；② **[R5-0 P0 尾伤]** R4-A 修复 `kernel_event_log` 断流时删掉了 [`canonical.rs:111-154`](../../src/storage/canonical.rs#L111-L154) 早退逻辑，导致每次 [`SqliteStorageProvider::open()`](../../src/storage/sqlite_provider/mod.rs#L37) -> [`assets.rs:187`](../../src/storage/sqlite_provider/assets.rs#L187) 全量拉取两表进 `HashSet`，须立即改为基于水位游标的 O(1) 增量追补）。
+- [ ] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化**（已实现 `body-kernel` 写前 Outbox 与 60 秒 watchdog 原型，R4-A [`audit/chain.rs`](../../src/audit/chain.rs) 已踢除高频噪音并补 10 MiB 轮转，R5-0 `53a4300` 已闭环 [`canonical.rs:112-213`](../../src/storage/canonical.rs#L112-L213) 8 行尾探针 O(1) 增量追补与三端 `created_at` 索引、本机活体 2,143 条 1:1 对齐；**未闭环**：旗舰 [`mcp_tools/mod.rs:69`](../../src/api/mcp_tools/mod.rs#L69) 仍在调用 `AuditLogger::record_best_effort`，`KernelRuntimeBridge` 仅 16 行生产代码且默认未启用，待 **R6-2** 将 L2/L3 主路径切入 kernel Outbox）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
-- [ ] **冻结并收敛 `StorageProvider` SPI + 架构减法与双轨收口**（截至 R5 **进度 0%**，统一排入 **R5-2**）：`spi.rs` 仍为 82 方法（硬冻结只拆不增并剥离 `Mesh`/`Bench`/`Perf` 等子 trait）；维持 R4 裁决保留 [`Cargo.toml:58`](../../Cargo.toml#L58) `duckdb` 强制依赖，但需回应 **R5 macOS `libduckdb-sys@1.20000.2` `<memory>` 编译阻断新反证**（R5-0 补 SDK 诊断指引 + 预编译优先 + 设定 30 天内 ≥2 次阻断则二审转 opt-in 的触发阀）；清理 0 消费者孤儿 `contrib/gov_placement`、冻结未接入旗舰的 9 个 `contrib/` 与 3 个瘦发行版，继续冻结 10,417 行 `src/audit/eagle/` 直至 **R5-1** 外部 A/B 证伪或证实。
+- [ ] **冻结并收敛 `StorageProvider` SPI + 架构减法与双轨收口**（截至 R6 **进度仍 0%**，整体排入 **R6-2**）：`spi.rs` 仍为 82 方法（只拆不增并剥离 `Mesh`/`Bench`/`Perf` 子 trait），全仓 Rust 反向增至 `146,079` 行（`+1,095`）；`a5a67d5` 已解决 macOS `libduckdb-sys` C++ 构建阻断，继续维持保留 [`Cargo.toml:58`](../../Cargo.toml#L58) `duckdb` 强制依赖（保留 30 天内 ≥2 次阻断二审触发阀）；清理 0 消费者 `contrib/gov_placement`、冻结未接入旗舰的 9 个 `contrib/` 与 3 发行版，并依据 **R6-1** 外部 A/B 实测裁决 `10,419` 行 `src/audit/eagle/` 去留。
 
 ### M2：记忆可信与上下文代谢（M0/M1 硬退出门通过前冻结功能扩张；R5-0 优先收口 R4-A 尾伤）
 
 - [x] MemoryRecord v2 additive 增加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`；老记录默认 unknown/low trust；三端 Schema/迁移与契约测试已落地。
-- [ ] **写入可信分级与自动化矛盾隔离闭环 + [R4-A → R5-0 尾伤收口]**（R4-A `d6378b2` 已在 SQLite 落地 [`auto_sync.rs:160-200`](../../src/hooks/auto_sync.rs#L160-L200) 改写 `changes` 与 [`schema_reconcile.rs:449-486`](../../src/storage/sqlite_provider/schema_reconcile.rs#L449-L486) v6 老库高价值记忆升阶至 `medium`；**未闭环**：① [`sqlite_provider/memory.rs:158,186,303-320`](../../src/storage/sqlite_provider/memory.rs#L303-L320) 虽写入 `access_count`，但 [`models.rs:91-116`](../../src/storage/models.rs#L91-L116) 缺该字段、[`lifecycle.rs:91`](../../src/memory/lifecycle.rs#L91) 仍写死 `0`、[`hybrid.rs`](../../src/memory/hybrid.rs) 向量命中与 PG/DuckDB 未接通（纯读白白加写锁），需在 **R5-0** 闭环；② PG/DuckDB 缺老库信任继承对齐；③ `MemoryManager` 仍有 2 处 `list_all_memories(100_000)` 全表扫且生产 `contradiction_refs` 写入点为 0）。
+- [ ] **写入可信分级与自动化矛盾隔离闭环 + `hybrid`/三端残尾收口**（R4-A 已在 SQLite 落地 [`auto_sync.rs:160-200`](../../src/hooks/auto_sync.rs#L160-L200) 与 v6 老库高价值升阶；R5-0 `724ecc7` 已三端补齐 `MemoryRecord` `access_count`/`last_accessed_at` 与 1 秒批量冷却 `touch_memories_accessed` 并接入 [`lifecycle.rs:83,91`](../../src/memory/lifecycle.rs#L83-L91)；**未闭环**：① **R6 新查暗缝**：[`hybrid.rs:102,121-265`](../../src/memory/hybrid.rs#L102-L265) 仅 FTS（`limit*2`）/ DB fuzzy（`limit*3`）候选取样阶段触达 `touch`，纯向量余弦、Pure-Rust fuzzy 与 Know-How 图谱命中均未写回，需在 **R6-2** 改为仅对最终 Top-K 统一批量触达；② [`pg_provider/memory.rs:8-9,106`](../../src/storage/pg_provider/memory.rs#L8-L9) 与 [`duckdb_provider/memory.rs:8-10,83`](../../src/storage/duckdb_provider/memory.rs#L8-L10) 仍为 JSON 向量且缺 v6 老库信任升阶，排入 **R6-2**；③ [`memory/mod.rs:181,198`](../../src/memory/mod.rs#L181-L198) 仍有 2 处 `list_all_memories(100_000)` 全表扫且生产 `contradiction_refs` 写入点为 0，排入 **R6-3**）。
 - [x] 隔离区管理与过期遗忘手工/巡检接口：`body_state(action="memory_quarantine")`、`memory_trust_update` 与 `body_memory_add(expires_at)` 到期原子归档已落地。
-- [ ] **[R2 新增 → R5-2 执行] 拆解 `body_state` God-Tool 瘦身 `core10`**：截至 R5 仍为 `23` 动作 / `41` 参数，且 `audit_pending_intents` 在默认构建下直接报错，需削回 ≤6 个基础动作。
-- [ ] **[R4-A → R5-0 验收闭环] 活体存储瘦身与长期保留归档**（`d6378b2`/`f5cf04d`/`e968985` 已在 SQLite 落地小端 `f32` BLOB 双兼容、归档清向量、3 列 `assets_trigram_fts`、`tmp/remedy/` 64 文件封顶、`lock_wait_queue` 24h 清理与 `storage compact` CLI；**未闭环**：尚无 Linux 536 MiB 活体库实跑 `storage compact` 的前后压缩体积台账，且 PG/DuckDB 仍为 JSON 文本向量，须在 **R5-0** 补录实测压降 ≥65% 回执）。
+- [ ] **[R2 新增 → R6-2 执行] 拆解 `body_state` God-Tool 瘦身 `core10`**：截至 R6 仍为 `23` 动作 / `41` 参数（[`mcp_schemas_ops.rs:423`](../../src/api/mcp_schemas_ops.rs#L423)），且 `audit_pending_intents` 在默认构建下直接报错（[`body_handlers.rs:616`](../../src/api/mcp_tools/body_handlers.rs#L616)），需削回 `≤6` 个基础动作。
+- [ ] **[R4-A → R6-2 收口] 活体存储瘦身与长期保留归档**（SQLite 已落地小端 `f32` BLOB 双兼容、归档清向量、3 列 `assets_trigram_fts` 与 `storage compact` CLI，本机 macOS 活体库 `90.48 MiB` 已验证 648 条全 BLOB 与归档清零；**未闭环**：Linux `536.35 MiB` 活体库 `storage compact` 前后对照仍缺、降为非阻塞顺手补录项，PG/DuckDB 向量格式对齐排入 **R6-2**）。
 - [ ] Token Budget、渐进工具披露、JIT Recall、事件归档/压缩；外部真实任务配对 A/B 验证达标（Token 中位降 ≥30%，成功率不降）。
 
 ### M3：生态契约
@@ -128,9 +128,9 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [ ] 资源调度、配额、联邦身份、Mesh 密钥轮换/撤销、跨机租约、租户隔离。
 - [ ] 以 100 并发 Agent、0 冲突、P95 锁 <10ms、审计完整重放为验收。
 
-## 六、可执行任务规划（M0 基础已落地 + R5 当前三段推进队列）
+## 六、可执行任务规划（M0 基础已落地 + R6 当前三段推进队列）
 
-### M0 第一批 10 个基础任务（底座已落实，未完成项已转入 R5 队列跟踪）
+### M0 第一批 10 个基础任务（底座已落实，未完成项已转入 R6 队列跟踪）
 
 | # | 任务 | 验收条件 | 复用/映射 |
 |---|---|---|---|
@@ -145,21 +145,19 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 | 9 | 事件 schema v1 + 审计 outbox | 老事件兼容；L2/L3 审计失败可重试/告警 | #64 follow-up |
 | 10 | 20 任务外部评测 harness | 固定套件、3 次复跑、全成本账本、非劣判定 | #43 follow-up |
 
-### R5 当前三段门控执行队列（Sprint R5-0 → R5-1 → R5-2）
+### R6 当前三段门控执行队列（Sprint R6-1 → R6-2 → R6-3）
 
-> 止损红线：① **R5-0 未连续 2 次绿灯前，禁止合入任何非修 CI/非修 R4-A 尾伤功能 PR**；② **T7 首批外部 A/B 实测入账前，禁止解锁 M2 新特性或修改 `src/audit/eagle/` 业务逻辑**；③ **三阶段严禁在同一提交内混写**。
+> 止损红线：① **72 小时零重构硬锁**：`v1.2.0-rc1` tag/release 上线且 `~/.agent-body/eval/real_tasks` 落盘 ≥5 题 Tier-1 外部 A/B 前，禁止合入任何非修 CI 崩溃的 `src/`、`kernel/`、`contrib/` 或 `presentation/*.html` 提交；② **HTML 永久解耦**：核心 PR 严禁混改多套 `presentation/*.html`；③ **外部 A/B 否决权**：若 `T3` 未见降本或成功率退化，立即停滞 M2/M3 并优先审视核心价值假设与 `eagle/` 去留。
 
 | 编号 | 所属阶段 | 任务与精确范围 | 退出验收标准 |
 |---|---|---|---|
-| **T1** | **R5-0（1–2天）** | 根治 `ubuntu-latest` `--tests` 与 PG18 脆弱性；消除 `tests/test_web_dashboard.rs`/`web_full_e2e.rs` bind-drop+固定 sleep 竞态，评估 CI 矩阵 `fail-fast: false` | Web 测试循环 20 次 `0` 失败；远端 `main` CI 连续 2 次全绿并产齐 4 平台制品 |
-| **T2** | **R5-0（1–2天）** | 修复 [`canonical.rs:111-154`](../../src/storage/canonical.rs#L111-L154) `backfill_legacy_audit` 每次 `open()` O(N) 双全表扫，改为水位游标增量对账 | 1.6 万行+ DB 二次打开 O(1) 判空返回，混跑新增行仍可自动增量追补 |
-| **T3** | **R5-0（1–2天）** | 闭环 `access_count`（`models.rs`+`lifecycle.rs:91`+`hybrid.rs`+PG/DuckDB，防纯读加写锁放大）并在 Linux 活体库实跑 `storage compact` 入账压缩结果 | `lifecycle` 单测覆盖热度加减分；Linux 活体库压降 ≥65% 数据写入 R6 基线 |
-| **T4** | **R5-0（1–2天）** | 补全 macOS `libduckdb-sys` C++ SDK 诊断报错提示与构建说明（维持 R4 裁决 1，设 30 天 ≥2 次阻断二审触发阀）；修 `retro_snapshot.py` macOS SSL 回退 `curl` | macOS SDK 诊断清晰且 `retro_snapshot.py --github` 无 SSL 报错 |
-| **T5** | **R5-1（3–5天）** | 补齐开源社区最低治理文件：`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` | 仓库根目录三文件就位，构建/门禁与漏洞上报通道完整 |
-| **T6** | **R5-1（3–5天）** | 打通首个真实 canary：`release` environment 审查与 `v*` 保护确认后实打 `v1.2.0-rc1` tag，跑通 `release.yml` 签名/SLSA/SBOM 与 `<5m` 安装回滚演练 | `make verify-release` 带签名模式全绿，安装与回滚耗时实测 `<5 分钟` |
-| **T7** | **R5-1（3–5天）** | 跑完 Tier-1 首批 5 题外部独立任务配对 A/B（沙箱夹具 + `control` vs `treatment` 真机运行）并落盘 `~/.agent-body/eval/real_tasks` | `~/.agent-body/eval/real_tasks` 存证 5 题×真模型配对原始记录与成本摘要 |
-| **T8** | **R5-2（2–3周）** | 兑现 R4-B 架构减法：删 `contrib/gov_placement`、冻结 9 `contrib/`+3 发行版、拆分 `spi.rs` 辅助 trait、`body_state` 削回 ≤6 动作 | `arch-check` & `evolution-check` 更新清单零漂移，默认编译与 MCP 门面显式瘦身 |
-| **T9** | **R5-2（2–3周）** | 兑现 M1 安全信任垂直切片：废除 `policy.rs:150` `args.get("confirm")` 自证确认；将 `mcp_tools/mod.rs:69` L2/L3 动作默认切入 `body-kernel` Outbox | 负测拒绝 AI 自传 `confirm: true`；模拟审计落盘失败时阻断 L2/L3 执行并可恢复无丢账 |
+| **T1** ✅ | **R6-1（72h 硬锁 · ≤2h）** | 仅写纯文档：仓库根目录补齐 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` | `[x]` 三文件就位并登记 `README.md`；`quality-gate` 与 `verify-tooling` 通过，0 `src/` 改动 |
+| **T2** ⏳ | **R6-1（72h 硬锁 · 1 天）** | 确认 HEAD CI（`47582897849`）全绿及 `release` environment / `v*` 保护生效后，实打 `v1.2.0-rc1` tag 跑通 `release.yml` 与安装/回滚 | `[~]` CI `47582897849` 已 `11/11` 全绿且本地非 root 安装/升级/回滚耗时 `4.788s`（`<5m`）；待解锁 SSH 推送并打 `v1.2.0-rc1` tag 实跑 `release.yml` 与签名 `verify-release` |
+| **T3** ✅（Canary 触发止损#3） | **R6-1（72h 硬锁 · 1–2 天）** | 跑完 Tier-1 首批 5 题外部独立任务（`code-02`、`db-02`、`ops-02`、`research-02`、`security-02`）最小沙箱配对 A/B | `[x]` `~/.agent-body/eval/real_tasks` 已存证 10 次真实运行；`5/5` 全通过，`treatment` 中位总 Token `+7.67%`（未达 `-30%` 门限），触发止损红线 #3 |
+| **T4** | **R6-2（2–3 周）** | 兑现 R4-B 架构减法：删 `contrib/gov_placement`、冻结 9 `contrib/`+3 发行版、拆分 `spi.rs` 辅助 trait、`body_state` 削回 `≤6` 动作并修 `audit_pending_intents` 默认报错 | Rust 总行数净减少；`arch-check` / `evolution-check` 零漂移；默认编译与 MCP 门面显式瘦身 |
+| **T5** | **R6-2（2–3 周）** | 兑现 M1 信任垂直切片：废 `policy.rs:150` `confirm`；`mcp_tools/mod.rs:69` 切 `body-kernel` Outbox；修 `GET /env/gc`→POST、`locks_api.rs:139` `from_config`、`mesh/mod.rs:528-568` 与 `lock_registry.rs:64-93` | 负测拦截 AI 自传 `confirm: true`、`..`/symlink 逃逸、SSRF 与 GET 写；审计落盘失败物理阻断 L2/L3 |
+| **T6** | **R6-2（2–3 周）** | 修 [`hybrid.rs:102,121-265`](../../src/memory/hybrid.rs#L102-L265) 仅最终 Top-K 批量 `touch_memories_accessed`；对齐 PG/DuckDB 与 v6 信任升阶；按 `T3` 数据裁决 `src/audit/eagle/` 去留 | `hybrid` 向量/fuzzy/图谱单测通过；三端契约一致；`eagle/` 留存或剥离决议落地 |
+| **T7** | **R6-3（M2 & GA）** | 消 `memory/mod.rs:181,198` `100_000` 全扫、落盘 `contradiction_refs` 自动回写、调优 Token Budget/JIT Recall，补齐 `20×2×2×3` 全矩阵外部 A/B | Token 中位降 `≥30%`、关键召回 `≥95%`、成功率非劣、两次 clean build 哈希一致 |
 
 ## 七、30 / 60 / 90 天
 
@@ -199,6 +197,9 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - 第 4 轮活体狗粮与仓库审计基线（`2026-12-03 16:48 CST`，`main@5d6e1aa`）：只读审计 `~/.agent-body/`（18 天运行态，脱敏聚合统计）确认 `body.db = 536.35 MiB`（JSON 向量 `226.78 MiB` + `assets_trigram_fts_data` `152.37 MiB`）、`memories` `98.76%` 归档（`1,270/1,286`）与全量 `trust_level='low'` / `SUM(access_count)=0`、`kernel_event_log` 自 `2026-12-02T00:44:23Z` 静默断流、`audit_chain.jsonl` `13.73 MiB`（`28,846` 行）；全仓 `227,785` 行核验双轨零重叠（旗舰仅用 `2/12` `contrib/`，微内核发行版用 `9/12`，`ext-gov-placement` `0` 消费者）、三存储后端 `12,280` 行（`StorageProvider` `82` 方法、`duckdb` 默认捆绑）与 `src/audit/eagle/` `10,417` 行（活体 `eagle_effects.jsonl` 仅 `4` 行）。
 - 第 5 轮远端 CI 与增量核查实证（`2026-12-04 17:31–17:32 CST`，`main@f6bf6a4`）：R4 后新增 5 commits（`472b5b0`、`d6378b2` R4-A、`f5cf04d` `gc --apply`、`e968985` `storage compact`、`f6bf6a4` 非回环 WebUI+Playwright CI）；Run `47100933775`（`d6378b2`）`10/10` 全绿，但 Run `47114328207`（`e968985`）在必填 `PostgreSQL 18` 集成测试以 `exit code 101` 失败，Run `47132761773`（`f6bf6a4`）在 `ubuntu-latest` 工作区 `--tests` 以 `exit code 101` 失败并触发 `macos-latest` 取消、`Build Release Artifacts` 跳过（同提交 `arm64`/PG18/Bench/RustSec/Playwright E2E 通过）；GitHub 现状 `17` stars / `3` forks / `0` open issues / `0` tags / `0` releases / 缺 3 个社区治理文件，`~/.agent-body/eval/real_tasks` 不存在（`0` 份真实 A/B 账本）。
 - 第 5 轮本机 macOS 实测门禁记录（`2026-12-04 CST`，`main@f6bf6a4`）：`retro_snapshot.py --markdown` exit 0（`--github` 在 macOS Python 缺系统根证书触发 SSL 校验失败，改用 `curl` 成功采集）；`make evolution-check`（`0 drift`）、`make citizen-audit`（`CC-1..CC-8 PASS`）、`make arch-check`（PASS）、`make lint-panic`（`0` unwrap/expect）、`make lint-hygiene`（PASS，6 JS 文件 `node --check OK`）与 `make verify-tooling`（`9/9` OK）全部通过；但 `make quality-gate` 在 `lint-strict` 阶段以 `exit 101` 失败于 `libduckdb-sys@1.20000.2` C++ 编译报错（Apple CLT `-mmacosx-version-min=26.2` 下提示 `fatal error: 'memory' file not found` / `'type_traits'` / `'bitset'`）。
+- 第 6 轮远端 CI 与增量核查实证（`2026-12-06 07:43 CST`，`main@b26f49a`）：R5 后新增 `8` 提交（`3582ceb`、`a5a67d5`、`f29c22f`、`53a4300`、`724ecc7`、`c913f6c`、`835342e`、`b26f49a`，`143 files, +3,107/-1,083`）；Run `47385768997`（`724ecc7`）7 项测试与门禁及 3 项制品全绿、仅 `x86_64-apple-darwin` 打包呈 `completed/cancelled`（`0` 失败步骤）；Run `47443396920`（`c913f6c`）与 Run `47516416513`（`835342e`）连续两轮 **`11/11` 活跃 Job 全绿 + `5/5` 制品**；HEAD Run `47582897849`（`b26f49a`，103 文件+9 HTML 全局重构）截至 `2026-12-06T07:43:17+08:00` 呈 `in_progress`（7/7 测试与门禁已 `success`、`Relate` `skipped`、4 平台打包进行中）；GitHub 现状仍为 `17` stars / `3` forks / `0` open issues / `0` tags / `0` releases / 缺 3 个社区治理文件，`~/.agent-body/eval/real_tasks` 不存在（`0` 份真实 A/B）。
+- 第 6 轮本机 macOS 全量门禁与活体库复检（`2026-12-06 CST`，`main@b26f49a`）：`retro_snapshot.py --markdown --github` exit 0；`make quality-gate` **`2m33s` 全绿退出**（`evolution-check` `0 drift`、`citizen-audit` PASS、`arch-check` PASS、`lint-panic` PASS、`lint-hygiene` 含 Check 8 原生命名 0 违规 PASS、`lint-strict` 含 `clippy 0.1.100` 全目标 `-D warnings` PASS、`verify-tooling` `12/12` OK），注本机未装 `cargo-audit`（由 CI RustSec 覆盖）；只读审计 `~/.agent-body/body.db` 确认本机已跑 `agent-body 1.2.0-rc1`、`body.db = 90.48 MiB`、`assets` `648` 条全小端 `f32` BLOB（`1.90 MiB`）、`memories` 活跃 `2` / 归档 `26`（`access_count` 累计已生效且归档向量全空）、`assets_trigram_fts_data` 原始载荷 `0.56 MiB`、`fact_nodes` `54,260` / `fact_edges` `138,354`、`audit_events (2,143) == kernel_event_log stream='audit' (2,143)` 精确 `1:1` 对齐。
+- R6-1 社区基线、`<5m` 非 root 演练与 Tier-1 5 题外部配对 A/B 实测回执（`2026-12-06 08:16 CST`）：① GitHub Actions Run `47582897849`（`b26f49a`）已于 `2026-12-06T00:02:40Z` 呈 `completed / success`（`11/11` 活跃 Job 全绿、`5` 份制品）；② 新增根文件 `CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md` 并登记 `README.md`，保持 `0` 处 `src/`/`kernel/`/`contrib/`/`distributions/`/`presentation/` 修改；③ 独立沙箱非 root 安装（`2.145s`）→ 原子升级（`1.313s`）→ SHA-256 校验回滚（`1.251s`）→ 清理（`0.078s`）总耗时 **`4.788s`**（`<300s` 通过）；④ Tier-1 5 题（`code-02`/`db-02`/`ops-02`/`research-02`/`security-02`，`agy` + `gemini-4-hydrogen-medium` × 1 轮，共 10 次无头执行）落盘 `~/.agent-body/eval/real_tasks`：`control` vs `treatment` 成功率均为 **`100%` (5/5)**；`control` 中位 Token `33,134`（总 `166,131`，P50 `38.50s`），`treatment` 中位 Token `35,675`（总 `180,419`，P50 `40.38s`），中位差 **`+7.67%`**（4/5 题输出 Token 下降，但 1-turn 冷启动 `input_tokens` 增加 `+806 ~ +4,556` 拉高总量），`scripts/real_task_eval.py report` 诚实判定 `paired canary failed gate (blocked)`，按止损红线 #3 要求在 R6-2 先优化冷启动 Schema/Hook 注入开销。
 
 现有门禁：
 
