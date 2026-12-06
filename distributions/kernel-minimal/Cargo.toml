@@ -1,3 +1,4 @@
+# FROZEN (maintenance-only): see docs/design_doc/adr-contrib-distributions-freeze.md
 [package]
 name = "agent-body-kernel-minimal"
 version = "2.0.0"

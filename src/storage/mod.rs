@@ -14,7 +14,10 @@ use std::path::Path;
 use std::sync::Arc;
 use anyhow::Result;
 pub use models::*;
-pub use capabilities::{AuditStore, CoordinationStore, EventLogStore, MemoryTouchStore};
+pub use capabilities::{
+    AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
+    MemoryTouchStore, MeshStore,
+};
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
 pub use sqlite_provider::{SqliteStorageProvider, SCHEMA_SQL};

@@ -133,3 +133,91 @@ pub trait MemoryTouchStore: Send + Sync {
         Ok(0)
     }
 }
+
+/// R6-2 T4: Benchmark 运行记录与效能总账存储窄能力。
+pub trait BenchmarkStore: Send + Sync {
+    fn insert_benchmark_run(&self, _run: &BenchmarkRunRecord) -> Result<()> {
+        unsupported("BenchmarkStore", "insert_benchmark_run")
+    }
+    fn get_benchmark_run(&self, _run_id: &str) -> Result<Option<BenchmarkRunRecord>> {
+        unsupported("BenchmarkStore", "get_benchmark_run")
+    }
+    fn list_benchmark_runs(&self, _limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
+        unsupported("BenchmarkStore", "list_benchmark_runs")
+    }
+    fn list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
+        self.list_benchmark_runs(limit)
+    }
+    fn delete_benchmark_run(&self, _run_id: &str) -> Result<bool> {
+        unsupported("BenchmarkStore", "delete_benchmark_run")
+    }
+    fn insert_effectiveness_event(&self, _event: &EffectivenessLedgerRecord) -> Result<()> {
+        unsupported("BenchmarkStore", "insert_effectiveness_event")
+    }
+    fn query_effectiveness_ledger(
+        &self,
+        _window: &str,
+        _tool_filter: Option<&str>,
+        _limit: usize,
+    ) -> Result<EffectivenessSummary> {
+        unsupported("BenchmarkStore", "query_effectiveness_ledger")
+    }
+    fn delete_bench_sandbox_records(&self) -> Result<usize> {
+        unsupported("BenchmarkStore", "delete_bench_sandbox_records")
+    }
+}
+
+/// R6-2 T4: Mesh Protocol v1.0 联邦对话与沙盒文件投递存储窄能力。
+pub trait MeshStore: Send + Sync {
+    fn insert_mesh_dialogue(&self, _rec: &MeshDialogueRecord) -> Result<()> {
+        unsupported("MeshStore", "insert_mesh_dialogue")
+    }
+    fn list_mesh_dialogues(&self, _limit: usize) -> Result<Vec<MeshDialogueRecord>> {
+        unsupported("MeshStore", "list_mesh_dialogues")
+    }
+    fn update_mesh_dialogue_status(&self, _dialogue_id: &str, _status: &str) -> Result<bool> {
+        unsupported("MeshStore", "update_mesh_dialogue_status")
+    }
+    fn insert_mesh_transfer(&self, _rec: &MeshTransferRecord) -> Result<()> {
+        unsupported("MeshStore", "insert_mesh_transfer")
+    }
+    fn list_mesh_transfers(&self, _limit: usize) -> Result<Vec<MeshTransferRecord>> {
+        unsupported("MeshStore", "list_mesh_transfers")
+    }
+    fn update_mesh_transfer_status(
+        &self,
+        _transfer_id: &str,
+        _status: &str,
+        _accepted_path: Option<&str>,
+    ) -> Result<bool> {
+        unsupported("MeshStore", "update_mesh_transfer_status")
+    }
+}
+
+/// R6-2 T4: Agent 本体跨大脑接力胶囊（Continuity Capsules）存储窄能力。
+pub trait ContinuityStore: Send + Sync {
+    fn insert_body_checkpoint(&self, _rec: &BodyCheckpointRecord) -> Result<()> {
+        unsupported("ContinuityStore", "insert_body_checkpoint")
+    }
+    fn get_latest_active_body_checkpoint(
+        &self,
+        _body_id: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        unsupported("ContinuityStore", "get_latest_active_body_checkpoint")
+    }
+    fn list_body_checkpoints(
+        &self,
+        _status_filter: Option<&str>,
+        _limit: usize,
+    ) -> Result<Vec<BodyCheckpointRecord>> {
+        unsupported("ContinuityStore", "list_body_checkpoints")
+    }
+    fn mark_body_checkpoint_resumed(
+        &self,
+        _checkpoint_id: &str,
+        _by_brain: &str,
+        _resumed_at: &str,
+    ) -> Result<bool> {
+        unsupported("ContinuityStore", "mark_body_checkpoint_resumed")
+    }
+}

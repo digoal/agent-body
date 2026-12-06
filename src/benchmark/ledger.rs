@@ -461,7 +461,7 @@ impl EffectivenessLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::SqliteStorageProvider;
+    use crate::storage::{BenchmarkStore, SqliteStorageProvider};
 
     #[test]
     fn test_record_channel_call_cli_web_pr09_pr10() {

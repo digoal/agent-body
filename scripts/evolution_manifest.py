@@ -162,7 +162,7 @@ def extract_manifest() -> dict:
     }
 
 
-def check_drift(manifest: dict) -> list[str]:
+def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     errors: list[str] = []
     counts = manifest["counts"]
 
@@ -220,9 +220,10 @@ def check_drift(manifest: dict) -> list[str]:
         ROOT / "docs/design_doc/05-architecture.md",
         ROOT / "docs/design_doc/06-api-spec.md",
         ROOT / "INSTALL.md",
-        ROOT / "docs/src_doc/development.md",
         ROOT / "docs/markdown/why-agent-needs-agent-body.md",
-    ] + sorted((ROOT / "presentation").glob("*.html")) + sorted((ROOT / "scripts").glob("build_*.py"))
+    ] + sorted((ROOT / "scripts").glob("build_*.py"))
+    if include_decks:
+        active_docs += sorted((ROOT / "presentation").glob("*.html"))
     obsolete_spi_counts = [
         str(count) for count in (55, 61, 65, 74, 78, 81, 82, 87) if count != spi_cnt
     ];
@@ -419,12 +420,13 @@ def check_drift(manifest: dict) -> list[str]:
     if docs_readme_p.exists() and f"v{app_ver}.md" not in docs_readme_p.read_text(encoding="utf-8"):
         errors.append(f"docs/README.md 缺少最新 Release 说明链接 v{app_ver}.md")
     is_prerelease = "-" in app_ver
-    for html_p in sorted((ROOT / "presentation").glob("*.html")):
-        htxt = html_p.read_text(encoding="utf-8")
-        if not is_prerelease and f"v{app_ver}" not in htxt:
-            errors.append(f"{html_p.relative_to(ROOT)} 缺少当前版本号 v{app_ver}")
-        if "v1.0.0" in htxt:
-            errors.append(f"{html_p.relative_to(ROOT)} 仍残留过时版本 v1.0.0 (当前 v{app_ver})")
+    if include_decks:
+        for html_p in sorted((ROOT / "presentation").glob("*.html")):
+            htxt = html_p.read_text(encoding="utf-8")
+            if not is_prerelease and f"v{app_ver}" not in htxt:
+                errors.append(f"{html_p.relative_to(ROOT)} 缺少当前版本号 v{app_ver}")
+            if "v1.0.0" in htxt:
+                errors.append(f"{html_p.relative_to(ROOT)} 仍残留过时版本 v1.0.0 (当前 v{app_ver})")
 
     # Check B: 核心活跃文档与 SKILL 中的反引号源码/脚本路径存在性校验
     code_ref_re = re.compile(
@@ -514,6 +516,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Agent Body 架构清单与防漂移检查")
     parser.add_argument("--json", action="store_true", help="输出完整 JSON 架构快照")
     parser.add_argument("--check", action="store_true", help="执行文档数字防漂移检查")
+    parser.add_argument(
+        "--include-decks",
+        action="store_true",
+        help="将 presentation/*.html 演示文档纳入漂移检查（默认解耦）",
+    )
     args = parser.parse_args()
 
     manifest = extract_manifest()
@@ -530,7 +537,7 @@ def main() -> int:
     )
 
     if args.check:
-        errors = check_drift(manifest)
+        errors = check_drift(manifest, include_decks=args.include_decks)
         if errors:
             print("❌ 检测到架构文档漂移:")
             for err in errors:

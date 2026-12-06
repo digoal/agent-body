@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=82 tables=29 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=12 distributions=3 verified_tests=744 -->
+<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=64 tables=29 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=744 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -111,7 +111,7 @@ flowchart LR
 | **2. 新增 / 修改数据库表、列或 FTS 索引** | 1. `src/storage/{schema,pg_schema,duckdb_schema}.sql` + `contrib/mem_pg_tx/src/schema.rs`<br/>2. `src/storage/sqlite_provider/schema_reconcile.rs`（老库无损补列/改名 + FTS5 自愈）<br/>3. `src/storage/{models,spi,migration}.rs` + `{sqlite,pg,duckdb}_provider/*` | `tests/{schema_migration_regression,storage_spi_contract,duckdb_integration}.rs` + `docs/design_doc/07-data-model.md` + `make citizen-audit` |
 | **3. 新增 / 修改 Benchmark 负载 / DQ / PR 规则** | 1. `src/benchmark/{mod,micro,dq,provenance,ledger,report,competitors}.rs` & `workloads/*`<br/>2. `src/cli_args.rs` (`bench` help) + `src/feedback/probes.rs` + `src/benchmark/ledger.rs` (注释) | `tests/benchmarks.rs` + `docs/design_doc/10-benchmark-spec.md` + `docs/manual/10-benchmark-and-roi.md` + `docs/markdown/{why-*,svg/architecture.svg}` + 重生成演说 HTML |
 | **4. 新增 / 修改安全脱敏与 Pre-Hook 门禁** | 1. `src/scanner/redactor.rs` (`SecretRedactor` / `PromptInjectionScanner`)<br/>2. `src/api/hooks.rs` (`pre_tool_call`) + `src/hooks/dispatcher.rs` + `src/web/server.rs` (`check_auth`) | `W11` + `DQ4` + `docs/design_doc/11-security-spec.md` + `docs/src_doc/product-boundaries-and-governance.md` |
-| **5. 新增 / 修改资产放置规约** | 1. `src/storage/schema.sql` (`placement_rules` 预置)<br/>2. `src/placement/{engine_v2,conventions,learner}.rs` + `contrib/gov_placement/` | `src/placement/` 单测 + `contrib/gov_placement/tests/regress.rs` + `README.md` 放置规范 |
+| **5. 新增 / 修改资产放置规约** | 1. `src/storage/schema.sql` (`placement_rules` 预置)<br/>2. `src/placement/{engine_v2,conventions,learner}.rs` | `src/placement/` 单测 + `README.md` 放置规范 |
 | **6. 新增 / 修改宿主机物理事实探针** | 1. `src/fact/` (`capability`/`process_net`/`automation`/`knowledge_graph`) + `src/platform/`<br/>2. `src/brief/assembler.rs` (`Index-First`) + 对应 `contrib/probe_*` | `src/fact/` 单测 + `W1`/`W2`/`W8` Benchmark 回归 + `docs/arch/01~03` |
 | **7. 新增 / 修改效能存证规则 `PR-XX`** | 1. `src/benchmark/{provenance,ledger}.rs`（`PR-XX` 枚举 + Rustdoc 注释）<br/>2. `src/cli_args.rs` + 对应 CLI/MCP/Web 入口埋点 | `src/benchmark/ledger.rs` 单测 + `docs/manual/10` + `docs/design_doc/10` + `make citizen-audit` |
 | **8. 新增 / 修改配置项或外部依赖** | 1. `src/config/{types,mod}.rs` (`Config` + `validate()`)<br/>2. `config.example.toml` + `src/preflight/mod.rs` + `Dockerfile`/`docker-compose.yml` | `INSTALL.md` + `skills/agent-body-guide/SKILL.md` + `agent-body preflight` + `citizen-audit (CC-2)` |
@@ -149,7 +149,7 @@ flowchart LR
 | `src/preflight/` | `PreflightChecker`, `PreflightReport` | 依赖预检、磁盘水位预警与 `0600/0700` 安全基线检查 |
 | `src/scanner/` | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `OllamaAnnotator`, `AssetSearchEngine`, `multimodal`, `multimodal_ext` | 白黑灰分级扫描、纯 Rust 多模态 L1A & 魔数统一分类、Omni-RRF + `kv_filter` 检索及三层语义标注 |
 | `src/session/` | `SessionManager`, `SessionLifecycleManager` | 会话绑定、完工结清与临时垃圾回收 |
-| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 82 方法核心 SPI + 3 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
+| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 64 方法核心 SPI + 7 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
 | `src/tui/` | `TuiDashboard` | 终端单屏实时看板 |
 | `src/watcher/` | `FileWatcher`, `ChangeHandler` | `inotify` 剪枝监听、300ms 防抖与 60s 审计防洪同步 |
 | `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 9 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |
@@ -159,7 +159,7 @@ flowchart LR
 | 层次 | 成员清单 | 防腐门禁与自检命令 |
 |---|---|---|
 | **微内核 `kernel/` (3 Crates)** | `body-sdk` · `body-protocol` · `body-kernel`（8 张 `body_cat_*` 目录 + 7 Hook + 6 Routine + `ObservabilityProvider` + 轨 B 沙盒 + 持久化扩展幂等重装/版本升级 + 指定 Worker 单次执行 + `ActionEnvelope` 与规范审计事件日志） | `make arch-check`（单向依赖，0 业务词/观测协议词污染） |
-| **周边 `contrib/` (12 五件套)** | `idx_fts_fuzzy` · `gov_placement` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
+| **周边 `contrib/` (11 五件套)** | `idx_fts_fuzzy` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | `kernel-minimal` (`~3.9M`) · `aiops-probe` (`~6.7M`) · `dba-sentinel` (`~6.4M`) | 零 DuckDB / 零 C++ 运行时；内置 `self-check` / `metrics` / `diagnose` |
 
 ### 4.3 29 套自动化集成与回归测试矩阵（全工作区 `744` 项测试）

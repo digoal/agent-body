@@ -2,11 +2,25 @@ use anyhow::Result;
 
 use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
-use crate::storage::{AuditStore, CoordinationStore, EventLogStore, MemoryTouchStore};
+use crate::storage::{
+    AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
+    MemoryTouchStore, MeshStore,
+};
 
 /// 存储提供者核心 SPI 契约 (Storage Provider Service Provider Interface)
-/// 支撑多后端适配（SQLite / PostgreSQL / DuckDB），统一规范全文、标量、图与任务流存储接口
-pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore + MemoryTouchStore {
+/// 支撑多后端适配（SQLite / PostgreSQL / DuckDB），统一规范全文、标量、图与任务流存储接口。
+/// 约束（R6-2 T4）：核心方法列表只拆不增；外围领域能力已剥离至 `capabilities.rs` 窄能力 trait。
+pub trait StorageProvider:
+    EventLogStore
+    + AuditStore
+    + CoordinationStore
+    + MemoryTouchStore
+    + BenchmarkStore
+    + MeshStore
+    + ContinuityStore
+    + Send
+    + Sync
+{
     // ─── 生命周期与元数据 ───────────────────────────────────────────────
     fn init(&self) -> Result<()>;
     fn provider_name(&self) -> &'static str;
@@ -200,57 +214,4 @@ pub trait StorageProvider: EventLogStore + AuditStore + CoordinationStore + Memo
     fn upsert_external_service(&self, rec: &ExternalServiceRecord) -> Result<()>;
     fn list_external_services(&self, category: Option<&str>) -> Result<Vec<ExternalServiceRecord>>;
     fn search_external_services(&self, query: &str, limit: usize) -> Result<Vec<ExternalServiceRecord>>;
-
-    // ─── Empirical Benchmark & Effectiveness Ledger (Phase 27) ─────────
-    fn insert_benchmark_run(&self, run: &BenchmarkRunRecord) -> Result<()>;
-    fn get_benchmark_run(&self, run_id: &str) -> Result<Option<BenchmarkRunRecord>>;
-    fn list_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>>;
-    fn list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.list_benchmark_runs(limit)
-    }
-    fn delete_benchmark_run(&self, _run_id: &str) -> Result<bool> {
-        unsupported("StorageProvider", "delete_benchmark_run")
-    }
-    fn insert_effectiveness_event(&self, event: &EffectivenessLedgerRecord) -> Result<()>;
-    fn query_effectiveness_ledger(&self, window: &str, tool_filter: Option<&str>, limit: usize) -> Result<EffectivenessSummary>;
-    fn delete_bench_sandbox_records(&self) -> Result<usize>;
-
-    // ─── Mesh Protocol v1.0 Dialogues & Sandboxed Transfers (Phase 41) ──
-    fn insert_mesh_dialogue(&self, _rec: &MeshDialogueRecord) -> Result<()> {
-        unsupported("StorageProvider", "insert_mesh_dialogue")
-    }
-    fn list_mesh_dialogues(&self, _limit: usize) -> Result<Vec<MeshDialogueRecord>> {
-        unsupported("StorageProvider", "list_mesh_dialogues")
-    }
-    fn update_mesh_dialogue_status(&self, _dialogue_id: &str, _status: &str) -> Result<bool> {
-        unsupported("StorageProvider", "update_mesh_dialogue_status")
-    }
-    fn insert_mesh_transfer(&self, _rec: &MeshTransferRecord) -> Result<()> {
-        unsupported("StorageProvider", "insert_mesh_transfer")
-    }
-    fn list_mesh_transfers(&self, _limit: usize) -> Result<Vec<MeshTransferRecord>> {
-        unsupported("StorageProvider", "list_mesh_transfers")
-    }
-    fn update_mesh_transfer_status(
-        &self,
-        _transfer_id: &str,
-        _status: &str,
-        _accepted_path: Option<&str>,
-    ) -> Result<bool> {
-        unsupported("StorageProvider", "update_mesh_transfer_status")
-    }
-
-    // ─── Agent Embodiment Cross-Brain Continuity Capsules (Phase 44) ─────
-    fn insert_body_checkpoint(&self, _rec: &BodyCheckpointRecord) -> Result<()> {
-        unsupported("StorageProvider", "insert_body_checkpoint")
-    }
-    fn get_latest_active_body_checkpoint(&self, _body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
-        unsupported("StorageProvider", "get_latest_active_body_checkpoint")
-    }
-    fn list_body_checkpoints(&self, _status_filter: Option<&str>, _limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
-        unsupported("StorageProvider", "list_body_checkpoints")
-    }
-    fn mark_body_checkpoint_resumed(&self, _checkpoint_id: &str, _by_brain: &str, _resumed_at: &str) -> Result<bool> {
-        unsupported("StorageProvider", "mark_body_checkpoint_resumed")
-    }
 }

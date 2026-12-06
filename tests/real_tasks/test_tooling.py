@@ -265,6 +265,21 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertIn(expected_tail, eval_text)
         self.assertIn(expected_tail, retro_text)
 
+    def test_html_decks_decoupled_by_default_with_opt_in_flag(self) -> None:
+        evo_help = run_script("evolution_manifest.py", "--help")
+        self.assertEqual(evo_help.returncode, 0, evo_help.stderr)
+        self.assertIn("--include-decks", evo_help.stdout)
+
+        cit_help = run_script("citizen_sync.py", "--help")
+        self.assertEqual(cit_help.returncode, 0, cit_help.stderr)
+        self.assertIn("--include-decks", cit_help.stdout)
+
+        evo_chk = run_script("evolution_manifest.py", "--check")
+        self.assertEqual(evo_chk.returncode, 0, evo_chk.stdout + evo_chk.stderr)
+
+        cit_chk = run_script("citizen_sync.py", "--audit")
+        self.assertEqual(cit_chk.returncode, 0, cit_chk.stdout + cit_chk.stderr)
+
 
 class BackfillEmbeddingsTests(unittest.TestCase):
     @staticmethod

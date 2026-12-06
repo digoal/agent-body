@@ -311,7 +311,7 @@ impl BenchmarkEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::SqliteStorageProvider;
+    use crate::storage::{BenchmarkStore, SqliteStorageProvider};
 
     #[test]
     fn test_benchmark_engine_full_suite_and_sandbox_reset() {

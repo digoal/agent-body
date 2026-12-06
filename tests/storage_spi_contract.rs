@@ -2,11 +2,12 @@ use std::sync::Mutex;
 
 use agent_body::storage::{
     ActiveProcessRecord, AssetRecord, AuditEventRecord, AuditQueryFilter, AuditStore,
-    BenchmarkRunRecord, BodyCheckpointRecord, ChangeRecord, CoordinationLock, DuckDbStorageProvider,
-    EffectivenessLedgerRecord, EventLogStore, EventQueryFilter, ExternalServiceRecord,
-    FactEdgeRecord, FactNodeRecord, KernelEventRecord, LinkRecord, LockWaitEntry, McpCatalogRecord,
-    MemoryRecord, MeshDialogueRecord, MeshTransferRecord, PgStorageProvider, PlacementRule,
-    ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
+    BenchmarkRunRecord, BenchmarkStore, BodyCheckpointRecord, ChangeRecord, ContinuityStore,
+    CoordinationLock, DuckDbStorageProvider, EffectivenessLedgerRecord, EventLogStore,
+    EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord, KernelEventRecord,
+    LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord, MeshDialogueRecord, MeshStore,
+    MeshTransferRecord, PgStorageProvider, PlacementRule, ScanJobRecord, ScanPolicy,
+    SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
 };
 
 #[path = "common/pg.rs"]
@@ -693,12 +694,72 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
 fn test_sqlite_storage_spi_contract() {
     let provider = SqliteStorageProvider::open_in_memory().expect("sqlite in-memory");
     run_shared_spi_contract(&provider, "sqlite");
+    assert_auxiliary_narrow_stores_roundtrip(&provider, &provider, &provider, "sqlite");
 }
 
 #[test]
 fn test_duckdb_storage_spi_contract() {
     let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
     run_shared_spi_contract(&provider, "duckdb");
+    assert_auxiliary_narrow_stores_roundtrip(&provider, &provider, &provider, "duckdb");
+}
+
+fn assert_auxiliary_narrow_stores_roundtrip(
+    bench: &dyn BenchmarkStore,
+    mesh: &dyn MeshStore,
+    cont: &dyn ContinuityStore,
+    tag: &str,
+) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let run_id = format!("bench-aux-{tag}");
+    bench
+        .insert_benchmark_run(&BenchmarkRunRecord {
+            run_id: run_id.clone(), suite_name: "narrow".into(), git_commit: "deadbeef".into(),
+            app_version: "1.2.0".into(), host_fingerprint: serde_json::json!({"os": "test"}),
+            workload_count: 1, total_baseline_tokens: 100, total_body_tokens: 20,
+            overall_token_savings_pct: 80.0, overall_speedup_factor: 5.0,
+            total_hazards_intercepted: 0, total_noise_blocked: 1, sla_passed: true,
+            results_json: serde_json::json!({"ok": true}), report_sha256: "c".repeat(64),
+            duration_ms: 4, created_at: now.clone(),
+        })
+        .expect("narrow insert_benchmark_run");
+    assert!(bench.get_benchmark_run(&run_id).expect("narrow get_benchmark_run").is_some());
+    assert!(!bench.list_all_benchmark_runs(10).expect("narrow list_all_benchmark_runs").is_empty());
+    assert!(bench.delete_benchmark_run(&run_id).expect("narrow delete_benchmark_run"));
+
+    let dlg_id = format!("dlg-aux-{tag}");
+    mesh.insert_mesh_dialogue(&MeshDialogueRecord {
+        dialogue_id: dlg_id.clone(), thread_id: "th-aux".into(), from_node: "n1".into(),
+        from_agent: "a1".into(), to_node: "n2".into(), to_agent: "a2".into(),
+        intent: "ASK_CONTEXT".into(), content: "ping".into(), redaction_hits: 0,
+        injection_flagged: false, verified_signature: true, status: "received".into(),
+        created_at: now.clone(),
+    }).expect("narrow insert_mesh_dialogue");
+    assert!(mesh.update_mesh_dialogue_status(&dlg_id, "acked").expect("narrow update_mesh_dialogue_status"));
+
+    let tx_id = format!("tx-aux-{tag}");
+    mesh.insert_mesh_transfer(&MeshTransferRecord {
+        transfer_id: tx_id.clone(), from_node: "n1".into(), from_agent: "a1".into(),
+        to_node: "n2".into(), file_name: "note.md".into(), size_bytes: 16,
+        sha256: "d".repeat(64), inbox_path: "/tmp/note.md".into(), secret_warnings: 0,
+        verified_signature: true, status: "quarantined".into(), accepted_path: None,
+        created_at: now.clone(), updated_at: now.clone(),
+    }).expect("narrow insert_mesh_transfer");
+    assert!(mesh.update_mesh_transfer_status(&tx_id, "accepted", Some("/tmp/accepted/note.md")).expect("narrow update_mesh_transfer_status"));
+
+    let cp_id = format!("cp-aux-{tag}");
+    let body_id = format!("body-aux-{tag}");
+    cont.insert_body_checkpoint(&BodyCheckpointRecord {
+        checkpoint_id: cp_id.clone(), body_id: body_id.clone(), from_brain: "codex".into(),
+        session_id: "sess-aux".into(), goal_summary: "narrow continuity".into(),
+        active_files: vec![], active_locks: vec![], verified_facts: vec![],
+        open_blockers: vec![], next_step_hint: "done".into(), token_budget: 100,
+        status: "active".into(), evidence_sha256: "e".repeat(64), created_at: now.clone(),
+        resumed_by_brain: None, resumed_at: None, tx_epoch: 1,
+        fast_weight_snapshot_id: None, fast_weight_base_model: None,
+    }).expect("narrow insert_body_checkpoint");
+    assert!(cont.get_latest_active_body_checkpoint(&body_id).expect("narrow get_latest_active_body_checkpoint").is_some());
+    assert!(cont.mark_body_checkpoint_resumed(&cp_id, "agy", &now).expect("narrow mark_body_checkpoint_resumed"));
 }
 
 #[derive(Default)]
@@ -1095,6 +1156,7 @@ fn test_pg_narrow_store_contracts() {
         .expect("update pg waiter"));
 
     assert_event_log_roundtrip(store, "pg");
+    assert_auxiliary_narrow_stores_roundtrip(&provider, &provider, &provider, "pg");
 }
 
 #[test]

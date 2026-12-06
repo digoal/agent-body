@@ -135,7 +135,7 @@ R2 首次点出“微内核与旗舰双轨割裂”，R4 通过解析全仓所�
 - **世界 B（微内核 + 3 个瘦发行版）**
   `distributions/aiops-probe`、`distributions/dba-sentinel`、`distributions/kernel-minimal` 消费 `kernel/`（`11,258` 行）与 **另外 9 个 `contrib/` crate**（`fdw_cmdb_ticket` `611`、`hook_audit_siem` `546`、`hook_auth_mtls_rbac` `476`、`hook_gov_compliance` `404`、`idx_fts_fuzzy` `911`、`obs_telemetry` `876`、`probe_db_engines` `871`、`probe_jvm_middleware` `736`、`probe_linux_ops` `1,428`，合计 **`6,859` 行**）——而这 9 个 crate 在旗舰 `agent-body` 里 **0 消费者**！
 - **彻底孤儿（0 消费者）**
-  [`contrib/gov_placement`](../../contrib/gov_placement/Cargo.toml)（`ext-gov-placement`，`696` 行）：在**整个 Workspace 所有二进制与库中没有任何包依赖它**。
+  `contrib/gov_placement`（`ext-gov-placement`，`696` 行）：在**整个 Workspace 所有二进制与库中没有任何包依赖它**。
 
 这意味着目前整个 `kernel/` + 9 个 `contrib/` + 3 个 `distributions/` 加起来超过 **两万行代码**，在日常真实狗粮场景和旗舰默认运行链路中**处于“只参与编译和测试、不承担任何生产控制面责任”的悬浮状态**。
 
@@ -165,7 +165,7 @@ R2 首次点出“微内核与旗舰双轨割裂”，R4 通过解析全仓所�
 | **R4-2** | **P0** | **`kernel_event_log` 静默断流 + 审计三写无界 + `read_file` 污染防篡改链**<br>活体库 `2026-12-02T00:44:23Z` 断流 / [`audit/chain.rs:318-375`](../../src/audit/chain.rs#L318-L375) | `kernel_event_log` 漏记 `12-02` 后期及 `12-03` 全部事件；`41+ MiB` 无轮转审计里一半是 `pg_tx_append`/`read_file` 噪音 | 排查并修复 `kernel_event_log` 断流根因；`read_file` 移出强哈希链并设定天数/大小轮转与归档保留 |
 | **R4-3** | **P0** | **向量 JSON 文本膨胀 `5.18×` + Trigram FTS5 吞掉 `152.37 MiB`**<br>[`assets.rs:731`](../../src/storage/sqlite_provider/assets.rs#L731) / [`memory.rs:40`](../../src/storage/sqlite_provider/memory.rs#L40) / [`facts.rs:424`](../../src/storage/sqlite_provider/facts.rs#L424) / [`schema.sql:152-178`](../../src/storage/schema.sql#L152-L178) | 半个月单机 `body.db` 涨至 `536.35 MiB`（`embedding` `226.78 MiB` + `trigram` `152.37 MiB` 占 70%+） | 新写入切换小端 `f32` BLOB（读取双兼容 JSON/BLOB）+ 提供迁移压缩路径；`assets_trigram_fts` 移出 `desc_kv`/`content_text`；单机狗粮体积压降 ≥65% |
 | **R4-4** | **P1** | **默认捆绑 `duckdb` C++ 巨兽与三存储后端税**<br>[`Cargo.toml:58`](../../Cargo.toml#L58) / `12,280` 行三后端 + [`spi.rs`](../../src/storage/spi.rs) `82` 方法 | 拖累 Linux/macOS CI 内存与编译时间、单包 35–41 MB、每次表改动承三倍工程税 | 裁决并落地 `duckdb` 降级为 opt-in feature；硬冻结 `StorageProvider` 只拆不增，逐步剥离非核心辅助子 trait |
-| **R4-5** | **P1** | **双轨平行宇宙割裂 & `ext-gov-placement` 0 消费者孤儿**<br>[`kernel_runtime.rs`](../../src/body/kernel_runtime.rs)（`16` 生产行） / [`contrib/gov_placement`](../../contrib/gov_placement) | 旗舰与 9 个 `contrib/`+3 个发行版完全不相交；`696` 行孤儿无人引用；L2/L3 仍走 `record_best_effort` | 清理 0 消费者孤儿；冻结或划入 `experimental/`，全力打通旗舰 L2/L3 写主路径向 `body-kernel` Outbox 切流 |
+| **R4-5** | **P1** | **双轨平行宇宙割裂 & `ext-gov-placement` 0 消费者孤儿**<br>[`kernel_runtime.rs`](../../src/body/kernel_runtime.rs)（`16` 生产行） / `contrib/gov_placement` | 旗舰与 9 个 `contrib/`+3 个发行版完全不相交；`696` 行孤儿无人引用；L2/L3 仍走 `record_best_effort` | 清理 0 消费者孤儿；冻结或划入 `experimental/`，全力打通旗舰 L2/L3 写主路径向 `body-kernel` Outbox 切流 |
 | **R4-6** | **P2** | **10.4k 行 `eagle/` 零实证、临时/孤儿表残留、历史遗留命名**<br>[`src/audit/eagle/`](../../src/audit/eagle)（`10,417` 行 vs `4` 效果行）/ `tmp/remedy/`（`164` 文件）/ `lock_wait_queue=38` | 高维护面分散重心；磁盘垃圾与孤儿队列行长期滞留 | 冻结 `eagle/`；复用 `distill.rs` 清理机制管住 `tmp/remedy/`；定时清理孤儿 `lock_wait_queue`；收敛更名前的旧项目前缀键名 |
 
 ---

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use tempfile::tempdir;
 use agent_body::storage::{
-    AssetRecord, AuditEventRecord, AuditStore, ChangeRecord, DuckDbAnalyticsEngine, DuckDbStorageProvider,
-    FactNodeRecord, MemoryRecord, PlacementRule, Storage,
-    StorageMigrator, SyncPipeline, AnalyticsProvider, StorageProvider,
+    AssetRecord, AuditEventRecord, AuditStore, BenchmarkStore, ChangeRecord, DuckDbAnalyticsEngine,
+    DuckDbStorageProvider, FactNodeRecord, MemoryRecord, PlacementRule, Storage, StorageMigrator,
+    SyncPipeline, AnalyticsProvider, StorageProvider,
 };
 
 fn record_canonical_audit(storage: &Storage, rec: &AuditEventRecord) {

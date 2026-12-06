@@ -619,6 +619,7 @@ mod tests {
     use super::*;
     use crate::coordination::{LockScope, ResourceType};
     use crate::storage::sqlite_provider::SqliteStorageProvider;
+    use crate::storage::MeshStore;
     use crate::web::http::Method;
 
     fn make_req(method: Method, path: &str, token: Option<&str>, body: Vec<u8>) -> HttpRequest {

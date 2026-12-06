@@ -1,6 +1,6 @@
 use agent_body::storage::models::{MeshDialogueRecord, MeshTransferRecord};
 use agent_body::storage::sqlite_provider::SqliteStorageProvider;
-use agent_body::storage::StorageProvider;
+use agent_body::storage::{MeshStore, StorageProvider};
 use agent_body::web::http::{HttpRequest, Method, StatusCode};
 use agent_body::web::{WebConfig, WebServer};
 use serde_json::{json, Value};

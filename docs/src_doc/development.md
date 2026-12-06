@@ -2,7 +2,7 @@
 
 > **版本**: v1.1.0 (Rust Edition)
 > **更新时间**: 2026-12-01
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 82 核心 SPI + 3 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 12 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 31 CLI · 64 核心 SPI + 7 窄能力 SPI · 29 表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
 
 ---
 
@@ -47,7 +47,7 @@ agent-body/
 ├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.1.0)
 ├── docs/src_doc/            # 研发指南、边界治理、进度总表、活跃路线图与 archive/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
-├── contrib/                 # 12 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
+├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
 ├── tests/                   # 29 个集成、契约、PG 18 压测/睡眠整理/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 744 项测试)
 │   ├── superset_search_regression.rs  # Phase 79 超集检索、DB Trigram 模糊、5000+ 无截断与防噪门禁回归
@@ -82,7 +82,7 @@ agent-body/
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
     ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_handlers/
     ├── lib.rs / config/ / preflight/
-    ├── storage/             # 82 核心 SPI + 3 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
+    ├── storage/             # 64 核心 SPI + 7 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
     ├── audit/ / body/ / brief/ / changes/ / coordination/ / daemon/ / demo/
     ├── ecosystem/ / env/ / fact/ / feedback/ / hooks/ / links/ / memory/
     ├── mesh/ / placement/ / platform/ / scanner/ / session/ / tui/ / watcher/ / web/ / api/

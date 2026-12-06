@@ -260,6 +260,9 @@ impl StorageProvider for PgStorageProvider {
     fn search_external_services(&self, query: &str, limit: usize) -> Result<Vec<ExternalServiceRecord>> {
         self.impl_search_external_services(query, limit)
     }
+}
+
+impl crate::storage::BenchmarkStore for PgStorageProvider {
     fn insert_benchmark_run(&self, run: &BenchmarkRunRecord) -> Result<()> {
         self.impl_insert_benchmark_run(run)
     }
@@ -284,6 +287,9 @@ impl StorageProvider for PgStorageProvider {
     fn delete_bench_sandbox_records(&self) -> Result<usize> {
         self.impl_delete_bench_sandbox_records()
     }
+}
+
+impl crate::storage::MeshStore for PgStorageProvider {
     fn insert_mesh_dialogue(&self, rec: &MeshDialogueRecord) -> Result<()> {
         self.impl_insert_mesh_dialogue(rec)
     }
@@ -302,6 +308,9 @@ impl StorageProvider for PgStorageProvider {
     fn update_mesh_transfer_status( &self, transfer_id: &str, status: &str, accepted_path: Option<&str>, ) -> Result<bool> {
         self.impl_update_mesh_transfer_status(transfer_id, status, accepted_path)
     }
+}
+
+impl crate::storage::ContinuityStore for PgStorageProvider {
     fn insert_body_checkpoint(&self, rec: &BodyCheckpointRecord) -> Result<()> {
         self.impl_insert_body_checkpoint(rec)
     }
@@ -452,7 +461,7 @@ impl PgStorageProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::CoordinationStore;
+    use crate::storage::{BenchmarkStore, CoordinationStore};
 
     const PG_TEST_URL: &str = "postgresql://postgres@127.0.0.1:5432/agent_body_test";
 

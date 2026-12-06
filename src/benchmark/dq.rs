@@ -824,6 +824,7 @@ mod tests {
     use super::*;
     use crate::storage::models::LinkRecord;
     use crate::storage::sqlite_provider::SqliteStorageProvider;
+    use crate::storage::ContinuityStore;
 
     #[test]
     fn test_dq3_detects_physically_missing_dangling_links() {

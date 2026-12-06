@@ -442,7 +442,7 @@ def _ver_tuple(ver_str: str) -> tuple[int, ...]:
     return tuple(int(p) for p in re.findall(r"\d+", ver_str))
 
 
-def run_cross_citizen_audit() -> dict:
+def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     manifest = extract_manifest()
     c = manifest["counts"]
     app_ver = manifest["app_version"]
@@ -487,7 +487,7 @@ def run_cross_citizen_audit() -> dict:
             + list((ROOT / "skills").rglob("*.md"))
             + list((ROOT / "scripts").glob("build_*.py"))
             + list((ROOT / "scripts").glob("deck_*.py"))
-            + list((ROOT / "presentation").glob("*.html"))
+            + (list((ROOT / "presentation").glob("*.html")) if include_decks else [])
         )
     )
     hist_tokens = (
@@ -771,6 +771,11 @@ def main() -> int:
     parser.add_argument("--base", help="git diff 基准引用 (默认同时含工作区改动)")
     parser.add_argument("--files", nargs="*", default=[], help="显式指定变更文件路径")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    parser.add_argument(
+        "--include-decks",
+        action="store_true",
+        help="将 presentation/*.html 纳入 CC-1 审计（默认解耦）",
+    )
     args = parser.parse_args()
 
     if not (args.registry or args.impact or args.audit):
@@ -805,7 +810,7 @@ def main() -> int:
                 print(f"  $ {cmd}")
         return 0
 
-    audit_rep = run_cross_citizen_audit()
+    audit_rep = run_cross_citizen_audit(include_decks=args.include_decks)
     if args.json:
         print(json.dumps(audit_rep, ensure_ascii=False, indent=2))
     else:
