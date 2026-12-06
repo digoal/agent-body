@@ -349,6 +349,9 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `.gitignore` : Git 版本控制忽略清单（排除 `target/` 构建产物、本地缓存、临时数据与敏感文件）
   - `.dockerignore` : Docker 构建上下文排除清单（排除 `target/`、`.git/`、`.codegraph/` 等大目录以加速镜像构建）
   - `LICENSE` : 本项目开源许可协议全文（Apache License 2.0）
+  - `CONTRIBUTING.md` : 开源贡献指南（架构红线、本地开发环境、PR 提交流程与 `make quality-gate` / `make test` 必过门禁）
+  - `SECURITY.md` : 安全漏洞私密披露流程、受支持版本矩阵、非 root 安全模型与签名发版校验说明
+  - `CODE_OF_CONDUCT.md` : 开源社区行为准则（基于 Contributor Covenant v2.1）
 
 ---
 
