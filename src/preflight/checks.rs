@@ -913,19 +913,35 @@ mod tests {
 
         // 3. 本地临时 TcpListener 响应有效 JSON-RPC 2.0 -> Optional Pass
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local mock listener");
+        listener.set_nonblocking(true).expect("nonblocking");
         let addr = listener.local_addr().expect("listener addr");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_srv = std::sync::Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 2048];
-                let _read_res = stream.read(&mut buf);
-                let body = r#"{"jsonrpc":"2.0","id":"preflight","result":{"runtime_kind":"mock","endpoint":"http://127.0.0.1","reachable":true,"active_base_models":["qwen3-coder-next"],"detail":"ok"}}"#;
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _write_res = stream.write_all(resp.as_bytes());
-                let _flush_res = stream.flush();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !stop_srv.load(std::sync::atomic::Ordering::Relaxed)
+                && std::time::Instant::now() < deadline
+            {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut buf = [0u8; 2048];
+                        let _read_res = stream.read(&mut buf);
+                        let body = r#"{"jsonrpc":"2.0","id":"preflight","result":{"runtime_kind":"mock","endpoint":"http://127.0.0.1","reachable":true,"active_base_models":["qwen3-coder-next"],"detail":"ok"}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _write_res = stream.write_all(resp.as_bytes());
+                        let _flush_res = stream.flush();
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
             }
         });
 
@@ -934,6 +950,7 @@ mod tests {
         cfg_ok.memory.fast_weight_runtime_url = format!("http://{}/rpc", addr);
         let mut rep_ok = PreflightReport::new();
         PreflightChecker::check_memory_backend(&mut rep_ok, &cfg_ok);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
         handle.join().expect("mock server thread join");
 
         assert!(rep_ok.passed_required);

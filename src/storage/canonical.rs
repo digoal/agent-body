@@ -109,6 +109,50 @@ pub fn load_canonical_audit_events(
     Ok(out)
 }
 
+/// 从规范审计流恢复尚未完成 completion 的 L2/L3 intent（默认构建可用，无需 kernel-runtime feature）
+pub fn pending_audit_intents(
+    provider: &dyn StorageProvider,
+    limit: usize,
+) -> Result<Vec<ActionEnvelope>> {
+    let events = provider.event_query(&EventQueryFilter {
+        stream: Some("audit".to_string()),
+        limit: 0,
+        ..Default::default()
+    })?;
+    let mut pending = std::collections::BTreeMap::new();
+    let mut completed = std::collections::HashSet::new();
+    for event in events {
+        let Some(action) = event.action else {
+            continue;
+        };
+        let outcome = event
+            .payload
+            .get("outcome")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                event
+                    .payload
+                    .get("audit_record")
+                    .and_then(|r| r.get("outcome"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("");
+        if outcome == "intent" {
+            pending.insert(action.action_id.clone(), action);
+        } else {
+            completed.insert(action.action_id.clone());
+        }
+    }
+    let mut out = pending
+        .into_iter()
+        .filter_map(|(action_id, action)| (!completed.contains(&action_id)).then_some(action))
+        .collect::<Vec<_>>();
+    if limit > 0 {
+        out.truncate(limit);
+    }
+    Ok(out)
+}
+
 const MARKER_EVENT_ID: &str = "canonical:audit:backfill:v1";
 const BACKFILL_PROBE_LIMIT: usize = 8;
 

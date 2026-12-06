@@ -802,7 +802,8 @@ mod tests {
     fn test_mcp_core_profile_reduces_tools_and_supports_runtime_ab_actions() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let full_server = McpServer::new(storage.clone());
-        let core_server = McpServer::with_profile(storage, crate::config::McpToolProfile::Core);
+        let core_server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Core);
+        let ops_server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Ops);
 
         let full_resp = full_server
             .handle_message(r#"{"jsonrpc":"2.0","id":401,"method":"tools/list"}"#)
@@ -818,14 +819,15 @@ mod tests {
 
         assert_eq!(full_tools.len(), 43);
         assert_eq!(core_tools.len(), 10);
-        assert!(core_resp.len() < 12 * 1024, "Core tools/list payload 应小于 12KB, 实测 {}", core_resp.len());
+        assert!(core_resp.len() < 5 * 1024, "Core tools/list payload 应小于 5KB, 实测 {}", core_resp.len());
         assert!(core_tools.iter().any(|t| t["name"] == "body_state"));
         let body_state = core_tools.iter().find(|t| t["name"] == "body_state").expect("body_state schema");
-        assert!(body_state["inputSchema"]["properties"]["action"]["enum"]
+        let core_actions = body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
-            .expect("action enum")
-            .iter()
-            .any(|action| action == "audit_pending_intents"));
+            .expect("action enum");
+        assert_eq!(core_actions.len(), 6);
+        assert!(!core_actions.iter().any(|action| action == "audit_pending_intents"));
+        assert!(!core_actions.iter().any(|action| action == "runtime_mode"));
 
         let denied_req = r#"{
             "jsonrpc": "2.0",
@@ -841,7 +843,32 @@ mod tests {
             .expect("denied text")
             .contains("not available in MCP profile 'core'"));
 
-        // 通过 body_state 查询 runtime_mode 与 ab_report
+        // Core profile rejects non-core body_state actions
+        for blocked_action in ["runtime_mode", "audit_pending_intents"] {
+            let blocked_req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 4022,
+                "method": "tools/call",
+                "params": { "name": "body_state", "arguments": { "action": blocked_action } }
+            })
+            .to_string();
+            let blocked_resp = core_server.handle_message(&blocked_req).expect("blocked core action");
+            let blocked_v: Value = serde_json::from_str(&blocked_resp).expect("parse blocked");
+            assert_eq!(blocked_v["result"]["isError"], true);
+            assert!(blocked_v["result"]["content"][0]["text"]
+                .as_str()
+                .expect("blocked text")
+                .contains("not available in MCP profile 'core'"));
+        }
+
+        // Core profile allows manifest
+        let manifest_resp = core_server
+            .handle_message(r#"{"jsonrpc":"2.0","id":4023,"method":"tools/call","params":{"name":"body_state","arguments":{"action":"manifest"}}}"#)
+            .expect("core manifest");
+        let manifest_v: Value = serde_json::from_str(&manifest_resp).expect("parse manifest");
+        assert_eq!(manifest_v["result"]["isError"], false);
+
+        // Ops profile retains runtime_mode, ab_report, and default-build audit_pending_intents
         let rt_req = r#"{
             "jsonrpc": "2.0",
             "id": 403,
@@ -851,7 +878,7 @@ mod tests {
                 "arguments": { "action": "runtime_mode" }
             }
         }"#;
-        let rt_resp = core_server.handle_message(rt_req).expect("runtime_mode");
+        let rt_resp = ops_server.handle_message(rt_req).expect("runtime_mode");
         let rt_v: Value = serde_json::from_str(&rt_resp).expect("parse rt");
         assert_eq!(rt_v["result"]["isError"], false);
         assert!(rt_v["result"]["content"][0]["text"].as_str().expect("txt").contains("schema_reduction_pct"));
@@ -865,10 +892,81 @@ mod tests {
                 "arguments": { "action": "ab_report", "window": "7d" }
             }
         }"#;
-        let ab_resp = core_server.handle_message(ab_req).expect("ab_report");
+        let ab_resp = ops_server.handle_message(ab_req).expect("ab_report");
         let ab_v: Value = serde_json::from_str(&ab_resp).expect("parse ab");
         assert_eq!(ab_v["result"]["isError"], false);
         assert!(ab_v["result"]["content"][0]["text"].as_str().expect("txt").contains("shadow_comparisons"));
+
+        let pending_action = agent_body_sdk::ActionEnvelope::new("trace-pending", "proc:test");
+        let done_action = agent_body_sdk::ActionEnvelope::new("trace-done", "proc:test");
+        storage
+            .provider()
+            .event_append(
+                "audit",
+                &agent_body_sdk::KernelEventRecord {
+                    schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+                    event_id: "audit:pending:1".to_string(),
+                    stream: "audit".to_string(),
+                    event_type: "audit.in_agent".to_string(),
+                    source_ext: "test".to_string(),
+                    entity_id: None,
+                    occurred_at: chrono::Utc::now().to_rfc3339(),
+                    payload: serde_json::json!({ "outcome": "intent" }),
+                    evidence_sha256: "0".repeat(64),
+                    action: Some(pending_action.clone()),
+                },
+            )
+            .expect("append pending intent");
+        storage
+            .provider()
+            .event_append(
+                "audit",
+                &agent_body_sdk::KernelEventRecord {
+                    schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+                    event_id: "audit:done:1".to_string(),
+                    stream: "audit".to_string(),
+                    event_type: "audit.in_agent".to_string(),
+                    source_ext: "test".to_string(),
+                    entity_id: None,
+                    occurred_at: chrono::Utc::now().to_rfc3339(),
+                    payload: serde_json::json!({ "outcome": "intent" }),
+                    evidence_sha256: "0".repeat(64),
+                    action: Some(done_action.clone()),
+                },
+            )
+            .expect("append done intent");
+        storage
+            .provider()
+            .event_append(
+                "audit",
+                &agent_body_sdk::KernelEventRecord {
+                    schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+                    event_id: "audit:done:2".to_string(),
+                    stream: "audit".to_string(),
+                    event_type: "audit.in_agent".to_string(),
+                    source_ext: "test".to_string(),
+                    entity_id: None,
+                    occurred_at: chrono::Utc::now().to_rfc3339(),
+                    payload: serde_json::json!({ "outcome": "success" }),
+                    evidence_sha256: "0".repeat(64),
+                    action: Some(done_action),
+                },
+            )
+            .expect("append done completion");
+
+        let pending_resp = ops_server
+            .handle_message(r#"{"jsonrpc":"2.0","id":405,"method":"tools/call","params":{"name":"body_state","arguments":{"action":"audit_pending_intents"}}}"#)
+            .expect("audit_pending_intents");
+        let pending_v: Value = serde_json::from_str(&pending_resp).expect("parse pending");
+        assert_eq!(pending_v["result"]["isError"], false);
+        let pending_json: Value = serde_json::from_str(
+            pending_v["result"]["content"][0]["text"]
+                .as_str()
+                .expect("pending text"),
+        )
+        .expect("parse pending payload");
+        assert_eq!(pending_json["count"], 1);
+        assert_eq!(pending_json["intents"][0]["action_id"], pending_action.action_id);
     }
 
     #[test]

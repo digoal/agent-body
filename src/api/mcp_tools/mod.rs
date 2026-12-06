@@ -92,6 +92,19 @@ impl McpToolRegistry {
                 self.profile.as_str()
             );
         }
+        if name == "body_state" {
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("manifest");
+            if !crate::api::mcp_schemas::body_state_action_allowed_in_profile(self.profile, action) {
+                bail!(
+                    "body_state action '{}' is not available in MCP profile '{}' (switch to 'ops' or 'full')",
+                    action,
+                    self.profile.as_str()
+                );
+            }
+        }
         self.enforce_policy(name, &args)?;
         if let Some(res) = self.call_core_tool(name, &args) {
             return res;

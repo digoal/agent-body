@@ -497,18 +497,44 @@ fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
     .expect("cursor bridge");
     assert_eq!(cursor_read["permission"], "deny");
 
-    let codex_sess = handle_bridge_with_storage_for_client(
+    let codex_cold = handle_bridge_with_storage_for_client(
         "session_start",
         BridgeClient::Codex,
         &serde_json::json!({ "thread_id": "codex-int-1" }).to_string(),
         &cfg,
         &storage,
     )
-    .expect("codex session_start");
-    assert!(codex_sess["additional_context"]
-        .as_str()
-        .unwrap_or("")
-        .contains("Agent Body"));
+    .expect("codex cold session_start");
+    assert_eq!(codex_cold, serde_json::json!({}));
+
+    agent_body::body::ContinuityManager::save_capsule(
+        &storage,
+        agent_body::body::ContinuityInput {
+            from_brain: "codex".to_string(),
+            session_id: "codex-int-1".to_string(),
+            goal_summary: "继续调试 Codex SessionStart 接力胶囊".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "run checks".to_string(),
+            token_budget: Some(120),
+        },
+    )
+    .expect("save codex capsule");
+
+    let codex_sess = handle_bridge_with_storage_for_client(
+        "session_start",
+        BridgeClient::Codex,
+        &serde_json::json!({ "thread_id": "codex-int-2" }).to_string(),
+        &cfg,
+        &storage,
+    )
+    .expect("codex capsule session_start");
+    let ctx = codex_sess["additional_context"].as_str().unwrap_or("");
+    assert!(ctx.contains("Agent Body"));
+    assert!(ctx.contains("继续调试 Codex SessionStart 接力胶囊"));
+    assert!(ctx.chars().count() <= 600);
 
     let hermes_post = handle_bridge_with_storage_for_client(
         "post_tool",

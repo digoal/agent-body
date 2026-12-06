@@ -5,6 +5,7 @@ pub mod ab_experiment;
 pub mod auto_sync;
 pub mod bridge;
 pub mod bridge_clients;
+pub(crate) mod bridge_helpers;
 pub mod client_gen;
 pub(crate) mod client_templates;
 pub(crate) mod client_templates_ext;

@@ -597,24 +597,15 @@ impl McpToolRegistry {
                         }))?)
                     }
                     "audit_pending_intents" => {
-                        #[cfg(feature = "kernel-runtime")]
-                        {
-                            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
-                            let cfg = crate::config::Config::load_effective_or_default();
-                            let pending = crate::body::kernel_runtime::KernelRuntimeBridge::pending_audit_intents(
-                                &cfg.db_path,
-                                limit,
-                            )?;
-                            Ok(serde_json::to_string_pretty(&serde_json::json!({
-                                "count": pending.len(),
-                                "intents": pending,
-                            }))?)
-                        }
-                        #[cfg(not(feature = "kernel-runtime"))]
-                        {
-                            let _ = args;
-                            bail!("action=audit_pending_intents requires the kernel-runtime feature")
-                        }
+                        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                        let pending = crate::storage::canonical::pending_audit_intents(
+                            self.storage.provider().as_ref(),
+                            limit,
+                        )?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "count": pending.len(),
+                            "intents": pending,
+                        }))?)
                     }
                     "runtime_mode" => {
                         let mode_arg = args.get("mode").and_then(|v| v.as_str());

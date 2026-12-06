@@ -238,6 +238,21 @@ pub struct HttpFastWeightRuntime {
     client: reqwest::blocking::Client,
 }
 
+fn is_loopback_endpoint(ep: &str) -> bool {
+    let rest = ep
+        .strip_prefix("http://")
+        .or_else(|| ep.strip_prefix("https://"))
+        .unwrap_or(ep);
+    let authority = rest.split('/').next().unwrap_or("");
+    let host_part = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(after_bracket) = host_part.strip_prefix('[') {
+        after_bracket.split(']').next().unwrap_or("")
+    } else {
+        host_part.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
 impl HttpFastWeightRuntime {
     pub fn new(
         endpoint: impl Into<String>,
@@ -251,8 +266,12 @@ impl HttpFastWeightRuntime {
                 ep
             );
         }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(timeout_ms.clamp(500, 120_000)))
+        let mut builder = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_millis(timeout_ms.clamp(500, 120_000)));
+        if is_loopback_endpoint(&ep) {
+            builder = builder.no_proxy();
+        }
+        let client = builder
             .build()
             .context("构建 HttpFastWeightRuntime 客户端失败")?;
         Ok(Self {

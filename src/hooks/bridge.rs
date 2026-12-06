@@ -16,22 +16,13 @@ use crate::config::{Config, RuntimeMode};
 use crate::hooks::bridge_clients::{
     attach_agent_identity, normalize_incoming_payload, render_outgoing_response, BridgeClient,
 };
+use crate::hooks::bridge_helpers::extract_failure_text;
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
     TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
 };
 use crate::storage::Storage;
 
-
-const FAILURE_SIGNATURES: &[&str] = &[
-    "Connection refused",
-    "ECONNREFUSED",
-    "could not connect to server",
-    "password authentication failed",
-    "command not found",
-    "Address already in use",
-    "EADDRINUSE",
-];
 
 const DESTRUCTIVE_PATTERNS: &[&str] = &[
     "rm -rf / ",
@@ -766,9 +757,6 @@ fn spawn_async_remedy_scan(conv_id: &str) {
 }
 
 fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Result<Value> {
-    let provider = cfg.build_memory_provider(storage.clone());
-    let assembler = BriefAssembler::new(storage.clone(), Some(provider));
-    let out = assembler.assemble(&BriefRequest::default())?;
     if let Some(session_id) = payload
         .get("conversationId")
         .and_then(|v| v.as_str())
@@ -783,14 +771,48 @@ fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Res
             serde_json::json!({ "source": "hook_session_start" }),
         );
     }
-    let truncated: String = out.markdown.chars().take(2500).collect();
-    Ok(json!({
-        "injectSteps": [{
-            "systemMessage": {
-                "systemMessage": format!("[Agent Body 自动开工简报]\n{}", truncated)
-            }
-        }]
-    }))
+
+    let full_brief_enabled = std::env::var("AGENT_BODY_SESSION_BRIEF")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        .map(|v| v.eq_ignore_ascii_case("full"))
+        .unwrap_or(false);
+    if full_brief_enabled {
+        let provider = cfg.build_memory_provider(storage.clone());
+        let assembler = BriefAssembler::new(storage.clone(), Some(provider));
+        let out = assembler.assemble(&BriefRequest::default())?;
+        let truncated: String = out.markdown.chars().take(1200).collect();
+        return Ok(json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": format!("[Agent Body 自动开工简报]\n{}", truncated)
+                }
+            }]
+        }));
+    }
+
+    let body_id = crate::body::manifest::compute_body_id();
+    let active_cp = storage
+        .get_latest_active_body_checkpoint(&body_id)
+        .ok()
+        .flatten()
+        .or_else(|| storage.get_latest_active_body_checkpoint("").ok().flatten());
+    if let Some(cp) = active_cp {
+        let rendered = crate::body::ContinuityManager::render_brief_snippet(&cp, 120);
+        let truncated: String = rendered.chars().take(500).collect();
+        if !truncated.trim().is_empty() {
+            return Ok(json!({
+                "injectSteps": [{
+                    "systemMessage": {
+                        "systemMessage": format!("[Agent Body 接力胶囊]\n{}", truncated)
+                    }
+                }]
+            }));
+        }
+    }
+
+    Ok(json!({}))
 }
 
 fn handle_pre_invocation(payload: &Value) -> Value {
@@ -926,57 +948,6 @@ fn extract_listen_port(cmd: &str) -> Option<u16> {
                 if port >= 1 {
                     return Some(port);
                 }
-            }
-        }
-    }
-    None
-}
-
-fn extract_failure_text(payload: &Value) -> Option<String> {
-    if let Some(err_obj) = payload.get("error") {
-        if !err_obj.is_null() {
-            let txt = err_obj
-                .as_str()
-                .map(|s| s.to_string())
-                .or_else(|| err_obj.get("message").and_then(|v| v.as_str()).map(|s| s.to_string()))
-                .or_else(|| err_obj.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()))
-                .unwrap_or_else(|| err_obj.to_string());
-            if !txt.trim().is_empty() {
-                return Some(txt.chars().take(800).collect());
-            }
-        }
-    }
-    for key in ["toolResult", "response", "result", "output"] {
-        let Some(val) = payload.get(key) else {
-            continue;
-        };
-        if let Some(obj) = val.as_object() {
-            let code_val = obj
-                .get("exitCode")
-                .or_else(|| obj.get("returncode"))
-                .or_else(|| obj.get("exit_code"));
-            let nonzero = code_val
-                .and_then(|v| v.as_i64())
-                .map(|n| n != 0)
-                .unwrap_or(false);
-            let txt = obj
-                .get("stderr")
-                .or_else(|| obj.get("output"))
-                .or_else(|| obj.get("error"))
-                .or_else(|| obj.get("content"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if nonzero || FAILURE_SIGNATURES.iter().any(|sig| txt.contains(sig)) {
-                let out = if txt.is_empty() {
-                    format!("exitCode={}", code_val.map(|v| v.to_string()).unwrap_or_default())
-                } else {
-                    txt.chars().take(800).collect()
-                };
-                return Some(out);
-            }
-        } else if let Some(s) = val.as_str() {
-            if FAILURE_SIGNATURES.iter().any(|sig| s.contains(sig)) {
-                return Some(s.chars().take(800).collect());
             }
         }
     }
@@ -1455,5 +1426,62 @@ mod tests {
         )
         .expect("stop");
         assert_eq!(res, json!({}));
+    }
+
+    #[test]
+    fn test_session_start_cold_start_is_empty_and_capsule_is_lean() {
+        let cfg = Config::default();
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+
+        let cold = handle_session_start(
+            &cfg,
+            &storage,
+            &json!({ "conversationId": "conv-cold-start-1" }),
+        )
+        .expect("cold session_start");
+        assert_eq!(cold, json!({}));
+
+        let session_events = storage
+            .provider()
+            .event_query(&agent_body_sdk::EventQueryFilter {
+                stream: Some("session".to_string()),
+                ..Default::default()
+            })
+            .expect("query session events");
+        assert!(
+            session_events
+                .iter()
+                .any(|ev| ev.event_type == "session.started"),
+            "session.started should still be recorded on cold start"
+        );
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "codex".to_string(),
+                session_id: "conv-cold-start-1".to_string(),
+                goal_summary: "完成 R6-2 Slice 1 冷启动降噪".to_string(),
+                active_files: vec!["src/hooks/bridge.rs".to_string()],
+                active_locks: vec![],
+                verified_facts: vec!["core10 已压缩".to_string()],
+                open_blockers: vec![],
+                next_step_hint: "运行 quality-gate".to_string(),
+                token_budget: Some(120),
+            },
+        )
+        .expect("save capsule");
+
+        let resumed = handle_session_start(
+            &cfg,
+            &storage,
+            &json!({ "conversationId": "conv-cold-start-2" }),
+        )
+        .expect("capsule session_start");
+        let msg = resumed["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .expect("capsule message");
+        assert!(msg.contains("[Agent Body 接力胶囊]"));
+        assert!(msg.contains("完成 R6-2 Slice 1 冷启动降噪"));
+        assert!(msg.chars().count() <= 600);
     }
 }

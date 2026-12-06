@@ -41,6 +41,23 @@ pub const OPS_EXTRA_TOOL_NAMES: &[&str] = &[
     "body_benchmark",
 ];
 
+/// Core 档位允许的 body_state 操作子集（6 个核心动作，拆解 23-action God Tool 膨胀）
+pub const CORE_BODY_STATE_ACTIONS: &[&str] = &[
+    "manifest",
+    "vitals",
+    "envelope",
+    "handoff_save",
+    "handoff_resume",
+    "heal",
+];
+
+pub fn body_state_action_allowed_in_profile(profile: McpToolProfile, action: &str) -> bool {
+    match profile {
+        McpToolProfile::Core => CORE_BODY_STATE_ACTIONS.contains(&action),
+        McpToolProfile::Dev | McpToolProfile::Ops | McpToolProfile::Full => true,
+    }
+}
+
 pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
     match profile {
         McpToolProfile::Full => true,
@@ -52,6 +69,77 @@ pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
             CORE_TOOL_NAMES.contains(&name) || OPS_EXTRA_TOOL_NAMES.contains(&name)
         }
     }
+}
+
+fn core_compact_description(name: &str) -> Option<&'static str> {
+    match name {
+        "body_brief" => Some("自适应开工简报(宿主事实/规约/记忆/接力胶囊)"),
+        "body_fact_query" => Some("宿主机事实只读查询(capability/port/automation/repo/doc/graph)"),
+        "body_asset_search" => Some("检索已纳管资产(渐进披露 micro/standard/full)"),
+        "body_placement_suggest" => Some("新建项目/脚本/笔记/临时文件的规范放置路径建议"),
+        "body_port_check" => Some("端口占用检测与空闲端口推荐"),
+        "body_links_impact" => Some("文件/服务/项目变更影响范围与依赖推演"),
+        "body_memory_search" => Some("检索长期记忆与历史决策(支持混合重排/时间旅行)"),
+        "body_memory_add" => Some("写入长期记忆(支持 fact_key 双时态与 CAS 纪元)"),
+        "body_hook_pre" => Some("工具调用前置风险与 Token 守卫检查"),
+        "body_state" => Some("本体状态与接力(manifest/vitals/envelope/handoff_save/handoff_resume/heal)"),
+        _ => None,
+    }
+}
+
+fn compact_core_schema(mut schema: Value) -> Value {
+    let tool_name = schema
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if let (Some(desc), Some(obj)) = (core_compact_description(&tool_name), schema.as_object_mut()) {
+        obj.insert("description".to_string(), Value::String(desc.to_string()));
+    }
+
+    if tool_name == "body_state" {
+        if let Some(obj) = schema.as_object_mut() {
+            obj.insert(
+                "inputSchema".to_string(),
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": CORE_BODY_STATE_ACTIONS,
+                            "default": "manifest"
+                        },
+                        "check_action": { "type": "string" },
+                        "target": { "type": "string" },
+                        "dry_run": { "type": "boolean", "default": true },
+                        "from_brain": { "type": "string" },
+                        "session_id": { "type": "string" },
+                        "goal_summary": { "type": "string" },
+                        "active_files": { "type": "array", "items": { "type": "string" } },
+                        "verified_facts": { "type": "array", "items": { "type": "string" } },
+                        "open_blockers": { "type": "array", "items": { "type": "string" } },
+                        "next_step_hint": { "type": "string" },
+                        "checkpoint_id": { "type": "string" }
+                    }
+                }),
+            );
+        }
+        return schema;
+    }
+
+    if let Some(props) = schema
+        .get_mut("inputSchema")
+        .and_then(|s| s.get_mut("properties"))
+        .and_then(|p| p.as_object_mut())
+    {
+        for prop_schema in props.values_mut() {
+            if let Some(prop_obj) = prop_schema.as_object_mut() {
+                prop_obj.remove("description");
+            }
+        }
+    }
+    schema
 }
 
 /// 按 MCP Profile 过滤暴露给客户端的工具 Schema
@@ -67,6 +155,7 @@ pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
                     .map(|name| CORE_TOOL_NAMES.contains(&name))
                     .unwrap_or(false)
             })
+            .map(compact_core_schema)
             .collect(),
         McpToolProfile::Dev => all
             .into_iter()
@@ -525,5 +614,60 @@ mod tests {
         assert!(tool_allowed_in_profile(McpToolProfile::Dev, "body_links_audit"));
         assert!(tool_allowed_in_profile(McpToolProfile::Ops, "body_lock_acquire"));
         assert!(tool_allowed_in_profile(McpToolProfile::Full, "body_memory_audit"));
+    }
+
+    #[test]
+    fn core_profile_slims_body_state_and_compacts_payload() {
+        let core = tool_schemas_for_profile(McpToolProfile::Core);
+        assert_eq!(core.len(), 10);
+        let serialized = serde_json::to_string(&core).expect("serialize core schemas");
+        assert!(
+            serialized.len() < 5_000,
+            "Core schemas should stay < 5000 B, got {} B",
+            serialized.len()
+        );
+
+        let core_body_state = core
+            .iter()
+            .find(|s| s["name"] == "body_state")
+            .expect("core body_state");
+        let core_actions = core_body_state["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .expect("core action enum");
+        assert_eq!(core_actions.len(), CORE_BODY_STATE_ACTIONS.len());
+        assert_eq!(core_actions.len(), 6);
+        let core_props = core_body_state["inputSchema"]["properties"]
+            .as_object()
+            .expect("core body_state props");
+        assert_eq!(core_props.len(), 12);
+
+        let full = tool_schemas_for_profile(McpToolProfile::Full);
+        assert_eq!(full.len(), 43);
+        let full_body_state = full
+            .iter()
+            .find(|s| s["name"] == "body_state")
+            .expect("full body_state");
+        let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .expect("full action enum");
+        assert_eq!(full_actions.len(), 23);
+
+        for a in CORE_BODY_STATE_ACTIONS {
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Core, a));
+        }
+        for disallowed in ["runtime_mode", "audit_pending_intents", "perf_snapshot"] {
+            assert!(!body_state_action_allowed_in_profile(
+                McpToolProfile::Core,
+                disallowed
+            ));
+            assert!(body_state_action_allowed_in_profile(
+                McpToolProfile::Ops,
+                disallowed
+            ));
+            assert!(body_state_action_allowed_in_profile(
+                McpToolProfile::Full,
+                disallowed
+            ));
+        }
     }
 }
