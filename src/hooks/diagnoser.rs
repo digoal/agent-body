@@ -692,23 +692,37 @@ fn extract_port_hint(args: &Value, err_text: &str, cmd_str: &str) -> Option<u16>
 }
 
 fn extract_missing_binary(err_text: &str, cmd_str: &str) -> Option<String> {
-    // 典型报错：bash: wkhtmltopdf: command not found / sh: 1: jq: not found
+    // 典型报错：
+    // - zsh:1: command not found: gh / zsh: command not found: rg
+    // - bash: wkhtmltopdf: command not found / sh: 1: jq: not found
+    // - bash: line 3: /usr/local/bin/foo: command not found
     let patterns = [
-        r"(?i)(?:bash|sh|zsh):\s*(?:\d+:\s*)?([a-zA-Z0-9_.\-]+):\s*(?:command )?not found",
-        r"(?i)([a-zA-Z0-9_.\-]+):\s*command not found",
+        r"(?i)(?:bash|sh|zsh):[^\n]*?(?:command )?not found:\s*([a-zA-Z0-9_.\-/]+)",
+        r"(?i)(?:bash|sh|zsh):\s*(?:(?:line\s+)?\d+:\s*)?([a-zA-Z0-9_.\-/]+):\s*(?:command )?not found",
+        r"(?i)([a-zA-Z0-9_.\-/]+):\s*command not found",
     ];
     for pat in patterns {
         if let Ok(re) = regex::Regex::new(pat) {
             if let Some(cap) = re.captures(err_text) {
                 if let Some(m) = cap.get(1) {
-                    return Some(m.as_str().to_string());
+                    if let Some(bin) = sanitize_missing_binary(m.as_str()) {
+                        return Some(bin);
+                    }
                 }
             }
         }
     }
     let first = cmd_str.split_whitespace().next()?;
-    let bin = first.rsplit('/').next().unwrap_or(first);
-    if bin.is_empty() {
+    sanitize_missing_binary(first)
+}
+
+fn sanitize_missing_binary(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '`' | '\'' | '"'));
+    let bin = trimmed.rsplit('/').next().unwrap_or(trimmed).trim();
+    if bin.is_empty()
+        || bin.chars().all(|c| c.is_ascii_digit())
+        || matches!(bin.to_ascii_lowercase().as_str(), "bash" | "sh" | "zsh")
+    {
         None
     } else {
         Some(bin.to_string())
@@ -823,5 +837,32 @@ mod tests {
         .expect("应返回 PORT_ADDR_IN_USE 自愈处方");
         assert_eq!(rx_port.failure_kind, "PORT_ADDR_IN_USE");
         assert_eq!(rx_port.target, "port:8080");
+    }
+
+    #[test]
+    fn test_extract_missing_binary_handles_zsh_sh_and_bash_formats() {
+        assert_eq!(
+            extract_missing_binary("zsh:1: command not found: gh", "gh run list"),
+            Some("gh".to_string())
+        );
+        assert_eq!(
+            extract_missing_binary("zsh: command not found: rg", "rg foo src/"),
+            Some("rg".to_string())
+        );
+        assert_eq!(
+            extract_missing_binary("bash: wkhtmltopdf: command not found", "wkhtmltopdf a b"),
+            Some("wkhtmltopdf".to_string())
+        );
+        assert_eq!(
+            extract_missing_binary("sh: 1: jq: not found", "jq . foo.json"),
+            Some("jq".to_string())
+        );
+        assert_eq!(
+            extract_missing_binary(
+                "bash: line 3: /usr/local/bin/foo: command not found",
+                "/usr/local/bin/foo --bar"
+            ),
+            Some("foo".to_string())
+        );
     }
 }

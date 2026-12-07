@@ -140,17 +140,34 @@ fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
     if let Some(resp) = raw.get("tool_response").or_else(|| raw.get("toolResult")) {
         if let Some(obj) = resp.as_object() {
             let is_err = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+            let interrupted = obj.get("interrupted").and_then(|v| v.as_bool()) == Some(true);
+            let explicit_err_exit = obj
+                .get("exitCode")
+                .or_else(|| obj.get("exit_code"))
+                .and_then(|v| v.as_i64())
+                .is_some_and(|code| code != 0);
+            let err_field = obj
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
             let stderr = obj
                 .get("stderr")
                 .or_else(|| obj.get("error"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let content = obj.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            if is_err || !stderr.trim().is_empty() {
+            if is_err || interrupted || explicit_err_exit || !err_field.is_empty() {
+                let code = obj
+                    .get("exitCode")
+                    .or_else(|| obj.get("exit_code"))
+                    .and_then(|v| v.as_i64())
+                    .filter(|c| *c != 0)
+                    .unwrap_or(1);
                 out.insert(
                     "toolResult".to_string(),
                     json!({
-                        "exitCode": 1,
+                        "exitCode": code,
                         "stderr": if stderr.is_empty() { content } else { stderr },
                         "content": content,
                     }),
@@ -802,5 +819,39 @@ mod tests {
         assert_eq!(ia.session_id, "s-9");
         assert_eq!(ia.client, "claude");
         assert!(payload_agent_identity(&json!({})).is_anonymous());
+    }
+
+    #[test]
+    fn test_claude_post_tool_stderr_without_error_does_not_force_exit_code_one() {
+        let ok_with_stderr = json!({
+            "session_id": "c-post-1",
+            "tool_name": "Bash",
+            "tool_input": { "command": "make test" },
+            "tool_response": {
+                "stdout": "Ran 60 tests in 0.002s\nOK\n",
+                "stderr": "Ran 60 tests in 0.002s\nOK\n",
+                "interrupted": false,
+                "isImage": false,
+                "noOutputExpected": false
+            }
+        });
+        let norm_ok = normalize_incoming_payload(BridgeClient::Claude, "post_tool", &ok_with_stderr);
+        assert!(norm_ok["toolResult"].get("exitCode").is_none());
+        assert_eq!(norm_ok["toolResult"]["stderr"], "Ran 60 tests in 0.002s\nOK\n");
+
+        let real_err = json!({
+            "session_id": "c-post-2",
+            "tool_name": "Bash",
+            "tool_input": { "command": "make test" },
+            "tool_response": {
+                "stdout": "",
+                "stderr": "command failed",
+                "is_error": true,
+                "interrupted": false
+            }
+        });
+        let norm_err = normalize_incoming_payload(BridgeClient::Claude, "post_tool", &real_err);
+        assert_eq!(norm_err["toolResult"]["exitCode"], 1);
+        assert_eq!(norm_err["toolResult"]["stderr"], "command failed");
     }
 }

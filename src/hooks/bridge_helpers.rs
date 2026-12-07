@@ -36,10 +36,12 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
                 .get("exitCode")
                 .or_else(|| obj.get("returncode"))
                 .or_else(|| obj.get("exit_code"));
-            let nonzero = code_val
-                .and_then(|v| v.as_i64())
-                .map(|n| n != 0)
-                .unwrap_or(false);
+            let exit_code = code_val.and_then(|v| v.as_i64());
+            let is_error = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+            if exit_code == Some(0) && !is_error {
+                continue;
+            }
+            let nonzero = exit_code.map(|n| n != 0).unwrap_or(false);
             let txt = obj
                 .get("stderr")
                 .or_else(|| obj.get("output"))
@@ -47,9 +49,14 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
                 .or_else(|| obj.get("content"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            if nonzero || FAILURE_SIGNATURES.iter().any(|sig| txt.contains(sig)) {
+            let matched_sig =
+                exit_code.is_none() && FAILURE_SIGNATURES.iter().any(|sig| txt.contains(sig));
+            if is_error || nonzero || matched_sig {
                 let out = if txt.is_empty() {
-                    format!("exitCode={}", code_val.map(|v| v.to_string()).unwrap_or_default())
+                    format!(
+                        "exitCode={}",
+                        code_val.map(|v| v.to_string()).unwrap_or_default()
+                    )
                 } else {
                     txt.chars().take(800).collect()
                 };
@@ -62,4 +69,41 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_failure_text;
+    use serde_json::json;
+
+    #[test]
+    fn test_extract_failure_text_skips_zero_exit_stdout_keywords() {
+        let ok_grep = json!({
+            "toolResult": {
+                "exitCode": 0,
+                "output": "src/hooks/diagnoser.rs: EADDRINUSE command not found"
+            }
+        });
+        assert_eq!(extract_failure_text(&ok_grep), None);
+
+        let nonzero_err = json!({
+            "toolResult": {
+                "exitCode": 127,
+                "stderr": "zsh:1: command not found: gh"
+            }
+        });
+        assert!(extract_failure_text(&nonzero_err)
+            .unwrap_or_default()
+            .contains("command not found: gh"));
+
+        let missing_code_sig = json!({
+            "toolResult": {
+                "stderr": "Connection refused"
+            }
+        });
+        assert_eq!(
+            extract_failure_text(&missing_code_sig).as_deref(),
+            Some("Connection refused")
+        );
+    }
 }

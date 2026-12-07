@@ -222,10 +222,12 @@ pub fn distill_output(
     };
 
     let joined_distilled = distilled_lines.join("\n");
-    let mut final_text = if resolved_kind == DistillKind::BuildTest && exit_code == 0 {
-        cap_bytes_tail_utf8(&joined_distilled, max_bytes)
-    } else {
-        cap_bytes_utf8(&joined_distilled, max_bytes)
+    let mut final_text = match resolved_kind {
+        DistillKind::BuildTest if exit_code == 0 => cap_bytes_tail_utf8(&joined_distilled, max_bytes),
+        DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => {
+            cap_bytes_head_tail_utf8(&joined_distilled, max_bytes)
+        }
+        _ => cap_bytes_utf8(&joined_distilled, max_bytes),
     };
     if !final_text.ends_with('\n') && !final_text.is_empty() {
         final_text.push('\n');
@@ -550,6 +552,55 @@ fn cap_bytes_tail_utf8(text: &str, max_bytes: usize) -> String {
     text[start..].to_string()
 }
 
+/// 首尾均衡 UTF-8 字节截断：适用于复合命令/`http_fetch`/`generic`，在预算受限时同时保留头部与尾部关键结论
+fn cap_bytes_head_tail_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let marker = "\n... [按字节预算省略中间内容] ...\n";
+    if max_bytes <= marker.len() + 64 {
+        return cap_bytes_utf8(text, max_bytes);
+    }
+    let avail = max_bytes - marker.len();
+    let head_budget = (avail * 55) / 100;
+    let tail_budget = avail.saturating_sub(head_budget);
+
+    let mut head_end = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > head_budget {
+            break;
+        }
+        head_end = next;
+    }
+    if let Some(last_nl) = text[..head_end].rfind('\n') {
+        if last_nl > head_end / 2 {
+            head_end = last_nl;
+        }
+    }
+
+    let mut tail_start = text.len().saturating_sub(tail_budget);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if tail_start <= head_end {
+        return cap_bytes_utf8(text, max_bytes);
+    }
+    if let Some(rel_nl) = text[tail_start..].find('\n') {
+        let candidate = tail_start + rel_nl + 1;
+        if candidate < text.len() && rel_nl < (text.len() - tail_start) / 2 {
+            tail_start = candidate;
+        }
+    }
+
+    let combined = format!("{}{}{}", &text[..head_end], marker, &text[tail_start..]);
+    if combined.len() <= max_bytes {
+        combined
+    } else {
+        cap_bytes_utf8(&combined, max_bytes)
+    }
+}
+
 fn distill_log_dir() -> PathBuf {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
@@ -841,5 +892,26 @@ mod tests {
         assert!(capped.len() <= 512);
         assert!(capped.contains("Ran 40 tests in 0.004s"));
         assert!(capped.lines().any(|l| l.trim() == "OK"));
+    }
+
+    #[test]
+    fn test_http_fetch_compound_output_preserves_head_and_tail_under_byte_cap() {
+        let mut lines = vec!["HEADER_START_MARKER: claude-help-usage".to_string()];
+        for i in 0..90 {
+            lines.push(format!(
+                "  --option-{:03}  Long description line about CLI flags and 中文帮助文档 padding padding",
+                i
+            ));
+        }
+        lines.push("---CI---".to_string());
+        lines.push("47724920794 d9c737a completed success CI".to_string());
+        let raw = lines.join("\n");
+
+        let res = distill_output(&raw, DistillKind::HttpFetch, 0, 80, 1024);
+        assert!(res.distilled);
+        assert!(res.out_bytes <= 1024);
+        assert!(res.text.contains("HEADER_START_MARKER: claude-help-usage"));
+        assert!(res.text.contains("---CI---"));
+        assert!(res.text.contains("47724920794 d9c737a completed success CI"));
     }
 }
