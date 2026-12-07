@@ -260,6 +260,158 @@ class RealTaskEvalTests(unittest.TestCase):
         ]
         self.assertEqual(self_ref, [], f"unexpected self-referential Track 3 tasks: {self_ref}")
 
+    def test_dual_metric_cache_inclusive_and_workflow_telemetry(self) -> None:
+        tasks = json.loads((ROOT / "tests/real_tasks/track3_cross_session.json").read_text(encoding="utf-8"))
+        subset = tasks[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "tasks.json"
+            manifest.write_text(json.dumps(subset), encoding="utf-8")
+            runs_dir = Path(tmp) / "runs"
+
+            # Reject negative optional telemetry values
+            bad_rec = run_script(
+                "real_task_eval.py",
+                "record",
+                "--runs-dir", str(runs_dir),
+                "--task-manifest", str(manifest),
+                "--arm", "control",
+                "--task-id", subset[0]["id"],
+                "--model", "model-a",
+                "--client", "client-a",
+                "--repeat", "1",
+                "--success",
+                "--tokens", "10000",
+                "--cache-read-tokens", "-1",
+            )
+            self.assertEqual(bad_rec.returncode, 2, bad_rec.stdout + bad_rec.stderr)
+
+            # Paired dataset: uncached -17% (10000 -> 8300), cache_inclusive -40% (400000 -> 240000),
+            # turns -35% (20 -> 13), latency -40% (60000 -> 36000)
+            for task in subset:
+                for arm, tokens, cache_read, turns, latency in (
+                    ("control", 10000, 390000, 20, 60000),
+                    ("treatment", 8300, 231700, 13, 36000),
+                ):
+                    rec = run_script(
+                        "real_task_eval.py",
+                        "record",
+                        "--runs-dir", str(runs_dir),
+                        "--task-manifest", str(manifest),
+                        "--arm", arm,
+                        "--task-id", task["id"],
+                        "--model", "model-a",
+                        "--client", "client-a",
+                        "--repeat", "1",
+                        "--success",
+                        "--tokens", str(tokens),
+                        "--cache-read-tokens", str(cache_read),
+                        "--cache-creation-tokens", "0",
+                        "--input-tokens", str(tokens - 2000),
+                        "--output-tokens", "2000",
+                        "--turns", str(turns),
+                        "--turn1-input-tokens", "600",
+                        "--latency-ms", str(latency),
+                    )
+                    self.assertEqual(rec.returncode, 0, rec.stderr)
+
+            recorded = json.loads(next(runs_dir.glob("treatment-*.json")).read_text(encoding="utf-8"))
+            self.assertEqual(recorded["cache_read_tokens"], 231700)
+            self.assertEqual(recorded["turns"], 13)
+            self.assertEqual(recorded["turn1_input_tokens"], 600)
+
+            base_args = (
+                "report",
+                "--runs-dir", str(runs_dir),
+                "--task-manifest", str(manifest),
+                "--tasks", "2",
+                "--models", "1",
+                "--clients", "1",
+                "--repeat", "1",
+                "--paired",
+                "--track", "cross_session",
+            )
+
+            # Default (--token-metric uncached): fails >=30% gate, while still emitting dual telemetry
+            uncached_proc = run_script("real_task_eval.py", *base_args)
+            self.assertEqual(uncached_proc.returncode, 1, uncached_proc.stdout + uncached_proc.stderr)
+            uncached_payload = json.loads(uncached_proc.stdout)
+            self.assertFalse(uncached_payload["passed"])
+            self.assertEqual(uncached_payload["token_metric"], "uncached")
+            self.assertTrue(uncached_payload["cache_coverage_ok"])
+            self.assertAlmostEqual(uncached_payload["uncached_token_reduction_actual"], 0.17, places=4)
+            self.assertAlmostEqual(uncached_payload["cache_inclusive_token_reduction_actual"], 0.40, places=4)
+            self.assertAlmostEqual(uncached_payload["treatment_vs_control"]["turns_reduction_actual"], 0.35, places=4)
+            self.assertAlmostEqual(uncached_payload["treatment_vs_control"]["latency_reduction_actual"], 0.40, places=4)
+
+            # Explicit --token-metric cache_inclusive: passes >=30% gate with transparent uncached figure & scope
+            ci_proc = run_script("real_task_eval.py", *base_args, "--token-metric", "cache_inclusive")
+            self.assertEqual(ci_proc.returncode, 0, ci_proc.stdout + ci_proc.stderr)
+            ci_payload = json.loads(ci_proc.stdout)
+            self.assertTrue(ci_payload["passed"])
+            self.assertEqual(ci_payload["token_metric"], "cache_inclusive")
+            self.assertTrue(ci_payload["token_target_met"])
+            self.assertFalse(ci_payload["uncached_token_target_met"])
+            self.assertTrue(ci_payload["cache_coverage_ok"])
+            self.assertAlmostEqual(ci_payload["token_reduction_actual"], 0.40, places=4)
+            self.assertIn("cache-inclusive", ci_payload["claim_scope"])
+            self.assertIn("uncached reported separately", ci_payload["claim_scope"])
+
+            # Under --token-metric cache_inclusive, a <30% cache-inclusive delta still fails (rc=1)
+            fail_runs_dir = Path(tmp) / "runs_ci_fail"
+            for task in subset:
+                for arm, tokens, cache_read in (("control", 10000, 390000), ("treatment", 9000, 311000)):
+                    rec = run_script(
+                        "real_task_eval.py",
+                        "record",
+                        "--runs-dir", str(fail_runs_dir),
+                        "--task-manifest", str(manifest),
+                        "--arm", arm,
+                        "--task-id", task["id"],
+                        "--model", "model-a",
+                        "--client", "client-a",
+                        "--repeat", "1",
+                        "--success",
+                        "--tokens", str(tokens),
+                        "--cache-read-tokens", str(cache_read),
+                        "--latency-ms", "50000",
+                    )
+                    self.assertEqual(rec.returncode, 0, rec.stderr)
+            ci_fail_proc = run_script(
+                "real_task_eval.py",
+                "report",
+                "--runs-dir", str(fail_runs_dir),
+                "--task-manifest", str(manifest),
+                "--tasks", "2",
+                "--models", "1",
+                "--clients", "1",
+                "--repeat", "1",
+                "--paired",
+                "--track", "cross_session",
+                "--token-metric", "cache_inclusive",
+            )
+            self.assertEqual(ci_fail_proc.returncode, 1, ci_fail_proc.stdout + ci_fail_proc.stderr)
+            self.assertFalse(json.loads(ci_fail_proc.stdout)["passed"])
+
+            # Anti-gaming: removing cache_read_tokens from one run fails --token-metric cache_inclusive with rc=2,
+            # while default --token-metric uncached remains valid and marks cache_coverage_ok=False
+            partial_path = next(runs_dir.glob("treatment-*.json"))
+            partial_record = json.loads(partial_path.read_text(encoding="utf-8"))
+            del partial_record["cache_read_tokens"]
+            partial_path.write_text(json.dumps(partial_record), encoding="utf-8")
+
+            missing_cache_proc = run_script("real_task_eval.py", *base_args, "--token-metric", "cache_inclusive")
+            self.assertEqual(missing_cache_proc.returncode, 2, missing_cache_proc.stdout + missing_cache_proc.stderr)
+            missing_cache_payload = json.loads(missing_cache_proc.stdout)
+            self.assertFalse(missing_cache_payload["coverage_ok"])
+            self.assertFalse(missing_cache_payload["passed"])
+            self.assertIn("cache_read_tokens", " ".join(missing_cache_payload["coverage_errors"]))
+
+            legacy_compat_proc = run_script("real_task_eval.py", *base_args, "--token-reduction-target", "0.15")
+            self.assertEqual(legacy_compat_proc.returncode, 0, legacy_compat_proc.stdout + legacy_compat_proc.stderr)
+            legacy_payload = json.loads(legacy_compat_proc.stdout)
+            self.assertFalse(legacy_payload["cache_coverage_ok"])
+            self.assertIsNone(legacy_payload["cache_inclusive_tokens_median"])
+
 
 class ReleaseToolingTests(unittest.TestCase):
     def test_release_workflow_promotes_same_ci_run_artifacts(self) -> None:

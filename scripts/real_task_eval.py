@@ -19,6 +19,15 @@ DEFAULT_TASKS = ROOT / "tests/real_tasks/tasks.json"
 DEFAULT_RUNS = Path.home() / ".agent-body" / "eval" / "real_tasks"
 VALID_ARMS = ("control", "treatment")
 VALID_TRACKS = ("default", "cold_start", "long_horizon", "cross_session")
+VALID_TOKEN_METRICS = ("uncached", "cache_inclusive")
+OPTIONAL_TELEMETRY_FIELDS = (
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "input_tokens",
+    "output_tokens",
+    "turns",
+    "turn1_input_tokens",
+)
 
 
 def safe_component(value: str) -> str:
@@ -68,10 +77,14 @@ def record_run(args: argparse.Namespace) -> int:
     for name in ("tokens", "disk_bytes", "corrections", "rework", "rollback", "latency_ms"):
         if getattr(args, name) < 0:
             raise ValueError(f"{name} must be >= 0")
+    for name in OPTIONAL_TELEMETRY_FIELDS:
+        val = getattr(args, name, None)
+        if val is not None and val < 0:
+            raise ValueError(f"{name} must be >= 0")
 
     runs_dir = Path(args.runs_dir)
     runs_dir.mkdir(parents=True, exist_ok=True)
-    record = {
+    record: dict = {
         "run_id": uuid.uuid4().hex,
         "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "arm": args.arm,
@@ -86,8 +99,12 @@ def record_run(args: argparse.Namespace) -> int:
         "rework": args.rework,
         "rollback": args.rollback,
         "latency_ms": args.latency_ms,
-        "notes": args.notes,
     }
+    for name in OPTIONAL_TELEMETRY_FIELDS:
+        val = getattr(args, name, None)
+        if val is not None:
+            record[name] = val
+    record["notes"] = args.notes
     filename = "-".join(
         [
             safe_component(args.arm),
@@ -130,6 +147,18 @@ def validate_run(run: dict, task_ids: set[str]) -> str:
             raise ValueError(
                 f"run {run.get('run_id', '<unknown>')} {field} must be a finite non-negative number"
             )
+    for field in OPTIONAL_TELEMETRY_FIELDS:
+        if field in run and run[field] is not None:
+            value = run[field]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or value < 0
+                or (isinstance(value, float) and not math.isfinite(value))
+            ):
+                raise ValueError(
+                    f"run {run.get('run_id', '<unknown>')} {field} must be a finite non-negative number"
+                )
     return arm
 
 
@@ -182,13 +211,35 @@ def evaluate_arm(
     latency = [float(run["latency_ms"]) for run in arm_runs]
     disk_values = [float(run["disk_bytes"]) for run in arm_runs]
 
+    cache_read_vals = [float(run["cache_read_tokens"]) for run in arm_runs if run.get("cache_read_tokens") is not None]
+    cache_coverage_ok = bool(arm_runs) and len(cache_read_vals) == len(arm_runs)
+    cache_inclusive_vals = (
+        [float(run["tokens"]) + float(run["cache_read_tokens"]) for run in arm_runs]
+        if cache_coverage_ok
+        else []
+    )
+    turns_vals = [float(run["turns"]) for run in arm_runs if run.get("turns") is not None]
+    turns_coverage_ok = bool(arm_runs) and len(turns_vals) == len(arm_runs)
+
     per_task = {}
     for task_id in sorted(task_ids):
         task_runs = by_task[task_id]
+        task_cache_ok = bool(task_runs) and all(run.get("cache_read_tokens") is not None for run in task_runs)
+        task_turns_ok = bool(task_runs) and all(run.get("turns") is not None for run in task_runs)
         per_task[task_id] = {
             "runs": len(task_runs),
             "success_rate": sum(bool(run["success"]) for run in task_runs) / len(task_runs) if task_runs else 0.0,
             "tokens_median": statistics.median([float(run["tokens"]) for run in task_runs]) if task_runs else None,
+            "cache_inclusive_tokens_median": (
+                statistics.median([float(run["tokens"]) + float(run["cache_read_tokens"]) for run in task_runs])
+                if task_cache_ok
+                else None
+            ),
+            "turns_median": (
+                statistics.median([float(run["turns"]) for run in task_runs])
+                if task_turns_ok
+                else None
+            ),
         }
 
     return {
@@ -200,10 +251,23 @@ def evaluate_arm(
         "coverage_errors": coverage_errors,
         "success_rate": (sum(bool(run["success"]) for run in arm_runs) / len(arm_runs)) if arm_runs else 0.0,
         "tokens_median": statistics.median(tokens) if tokens else None,
+        "tokens_mean": statistics.mean(tokens) if tokens else None,
         "tokens_p95": percentile(tokens, 0.95),
         "tokens_total": sum(tokens),
+        "cache_coverage_ok": cache_coverage_ok,
+        "cache_recorded_runs": len(cache_read_vals),
+        "cache_read_tokens_median": statistics.median(cache_read_vals) if cache_coverage_ok else None,
+        "cache_read_tokens_total": sum(cache_read_vals) if cache_coverage_ok else None,
+        "cache_inclusive_tokens_median": statistics.median(cache_inclusive_vals) if cache_coverage_ok else None,
+        "cache_inclusive_tokens_mean": statistics.mean(cache_inclusive_vals) if cache_coverage_ok else None,
+        "cache_inclusive_tokens_p95": percentile(cache_inclusive_vals, 0.95) if cache_coverage_ok else None,
+        "cache_inclusive_tokens_total": sum(cache_inclusive_vals) if cache_coverage_ok else None,
+        "turns_coverage_ok": turns_coverage_ok,
+        "turns_median": statistics.median(turns_vals) if turns_coverage_ok else None,
+        "turns_total": sum(turns_vals) if turns_coverage_ok else None,
         "disk_bytes_total": sum(disk_values),
         "disk_bytes_median": statistics.median(disk_values) if disk_values else None,
+        "latency_ms_median": statistics.median(latency) if latency else None,
         "latency_ms_p50": percentile(latency, 0.50),
         "latency_ms_p95": percentile(latency, 0.95),
         "corrections": sum(int(run.get("corrections", 0)) for run in arm_runs),
@@ -226,6 +290,18 @@ def validate_report_args(args: argparse.Namespace) -> None:
         raise ValueError("baseline_success_rate must be between 0 and 1")
     if args.baseline_tokens_median is not None and args.baseline_tokens_median <= 0:
         raise ValueError("baseline_tokens_median must be > 0")
+    token_metric = getattr(args, "token_metric", "uncached")
+    if token_metric not in VALID_TOKEN_METRICS:
+        raise ValueError(f"token_metric must be one of {VALID_TOKEN_METRICS}")
+    baseline_ci = getattr(args, "baseline_cache_inclusive_tokens_median", None)
+    if baseline_ci is not None and baseline_ci <= 0:
+        raise ValueError("baseline_cache_inclusive_tokens_median must be > 0")
+
+
+def _ratio_reduction(treatment_val: float | None, baseline_val: float | None) -> float | None:
+    if treatment_val is None or baseline_val is None or baseline_val <= 0:
+        return None
+    return 1.0 - treatment_val / baseline_val
 
 
 def report(args: argparse.Namespace) -> int:
@@ -255,6 +331,7 @@ def report(args: argparse.Namespace) -> int:
         raise ValueError("--max-overhead-pct must be >= 0")
 
     track = getattr(args, "track", "default")
+    token_metric = getattr(args, "token_metric", "uncached")
     if args.token_reduction_target is not None:
         effective_target = args.token_reduction_target
     elif track == "cold_start":
@@ -266,24 +343,37 @@ def report(args: argparse.Namespace) -> int:
     treatment_eval = evaluate_arm(treatment_runs, task_ids, args.models, args.clients, args.repeat)
 
     if not paired_mode:
-        coverage_errors = treatment_eval["coverage_errors"]
+        coverage_errors = list(treatment_eval["coverage_errors"])
+        if token_metric == "cache_inclusive" and treatment_runs and not treatment_eval["cache_coverage_ok"]:
+            coverage_errors.append(
+                "cache_read_tokens missing on one or more runs (required for --token-metric cache_inclusive)"
+            )
         success_rate = treatment_eval["success_rate"]
         tokens_median = treatment_eval["tokens_median"]
+        cache_coverage_ok = treatment_eval["cache_coverage_ok"]
         out: dict = {
             "track": track,
+            "token_metric": token_metric,
             "task_count": len(tasks),
             "run_count": treatment_eval["run_count"],
             "expected_runs": treatment_eval["expected_runs"],
             "paired_mode": False,
             "models": treatment_eval["models"],
             "clients": treatment_eval["clients"],
-            "coverage_ok": treatment_eval["coverage_ok"],
+            "coverage_ok": not coverage_errors,
             "coverage_errors": coverage_errors,
             "success_rate": success_rate,
             "tokens_median": tokens_median,
+            "tokens_mean": treatment_eval["tokens_mean"],
             "tokens_total": treatment_eval["tokens_total"],
+            "cache_coverage_ok": cache_coverage_ok,
+            "cache_inclusive_tokens_median": treatment_eval["cache_inclusive_tokens_median"],
+            "cache_inclusive_tokens_total": treatment_eval["cache_inclusive_tokens_total"],
+            "turns_median": treatment_eval["turns_median"],
+            "turns_total": treatment_eval["turns_total"],
             "disk_bytes_total": treatment_eval["disk_bytes_total"],
             "disk_bytes_median": treatment_eval["disk_bytes_median"],
+            "latency_ms_median": treatment_eval["latency_ms_median"],
             "latency_ms_p50": treatment_eval["latency_ms_p50"],
             "latency_ms_p95": treatment_eval["latency_ms_p95"],
             "corrections": treatment_eval["corrections"],
@@ -294,13 +384,24 @@ def report(args: argparse.Namespace) -> int:
         }
         baseline_sr = args.baseline_success_rate
         baseline_tok = args.baseline_tokens_median
+        baseline_ci_tok = getattr(args, "baseline_cache_inclusive_tokens_median", None)
     else:
         control_eval = evaluate_arm(control_runs, task_ids, args.models, args.clients, args.repeat)
         coverage_errors = [f"[control] {msg}" for msg in control_eval["coverage_errors"]] + [
             f"[treatment] {msg}" for msg in treatment_eval["coverage_errors"]
         ]
+        if token_metric == "cache_inclusive":
+            if control_runs and not control_eval["cache_coverage_ok"]:
+                coverage_errors.append(
+                    "[control] cache_read_tokens missing on one or more runs (required for --token-metric cache_inclusive)"
+                )
+            if treatment_runs and not treatment_eval["cache_coverage_ok"]:
+                coverage_errors.append(
+                    "[treatment] cache_read_tokens missing on one or more runs (required for --token-metric cache_inclusive)"
+                )
         success_rate = treatment_eval["success_rate"]
         tokens_median = treatment_eval["tokens_median"]
+        cache_coverage_ok = control_eval["cache_coverage_ok"] and treatment_eval["cache_coverage_ok"]
         baseline_sr = (
             args.baseline_success_rate
             if args.baseline_success_rate is not None
@@ -311,8 +412,14 @@ def report(args: argparse.Namespace) -> int:
             if args.baseline_tokens_median is not None
             else control_eval["tokens_median"]
         )
+        baseline_ci_tok = (
+            args.baseline_cache_inclusive_tokens_median
+            if getattr(args, "baseline_cache_inclusive_tokens_median", None) is not None
+            else control_eval["cache_inclusive_tokens_median"]
+        )
         out = {
             "track": track,
+            "token_metric": token_metric,
             "task_count": len(tasks),
             "run_count": len(runs),
             "expected_runs": treatment_eval["expected_runs"] * 2,
@@ -323,9 +430,16 @@ def report(args: argparse.Namespace) -> int:
             "coverage_errors": coverage_errors,
             "success_rate": success_rate,
             "tokens_median": tokens_median,
+            "tokens_mean": treatment_eval["tokens_mean"],
             "tokens_total": treatment_eval["tokens_total"],
+            "cache_coverage_ok": cache_coverage_ok,
+            "cache_inclusive_tokens_median": treatment_eval["cache_inclusive_tokens_median"],
+            "cache_inclusive_tokens_total": treatment_eval["cache_inclusive_tokens_total"],
+            "turns_median": treatment_eval["turns_median"],
+            "turns_total": treatment_eval["turns_total"],
             "disk_bytes_total": treatment_eval["disk_bytes_total"],
             "disk_bytes_median": treatment_eval["disk_bytes_median"],
+            "latency_ms_median": treatment_eval["latency_ms_median"],
             "latency_ms_p50": treatment_eval["latency_ms_p50"],
             "latency_ms_p95": treatment_eval["latency_ms_p95"],
             "corrections": treatment_eval["corrections"],
@@ -344,14 +458,26 @@ def report(args: argparse.Namespace) -> int:
     else:
         out["success_rate_non_inferior"] = None
 
-    if baseline_tok is not None and baseline_tok > 0 and tokens_median is not None:
-        reduction = 1.0 - tokens_median / baseline_tok
+    uncached_reduction = _ratio_reduction(tokens_median, baseline_tok)
+    if uncached_reduction is not None:
         out["baseline_tokens_median"] = baseline_tok
-        out["token_reduction_actual"] = reduction
+        out["uncached_token_reduction_actual"] = uncached_reduction
+        out["uncached_token_target_met"] = (uncached_reduction + 1e-12) >= effective_target
+
+    cache_inclusive_reduction = _ratio_reduction(
+        treatment_eval["cache_inclusive_tokens_median"], baseline_ci_tok
+    )
+    if cache_inclusive_reduction is not None:
+        out["baseline_cache_inclusive_tokens_median"] = baseline_ci_tok
+        out["cache_inclusive_token_reduction_actual"] = cache_inclusive_reduction
+
+    active_reduction = uncached_reduction if token_metric == "uncached" else cache_inclusive_reduction
+    if active_reduction is not None:
+        out["token_reduction_actual"] = active_reduction
         out["token_reduction_target"] = effective_target
-        out["token_target_met"] = (reduction + 1e-12) >= effective_target
+        out["token_target_met"] = (active_reduction + 1e-12) >= effective_target
         if track == "cold_start":
-            out["token_overhead_actual"] = -reduction
+            out["token_overhead_actual"] = -active_reduction
             out["overhead_guard_met"] = out["token_target_met"]
     else:
         out["token_target_met"] = None
@@ -365,19 +491,51 @@ def report(args: argparse.Namespace) -> int:
             )
             else None
         )
+        turns_reduction = _ratio_reduction(
+            treatment_eval["turns_median"], out["arms"]["control"]["turns_median"]
+        )
+        latency_reduction = _ratio_reduction(
+            treatment_eval["latency_ms_median"], out["arms"]["control"]["latency_ms_median"]
+        )
         out["treatment_vs_control"] = {
             "success_rate_delta": (
                 round(success_rate - baseline_sr, 6)
                 if baseline_sr is not None and treatment_runs
                 else None
             ),
+            "token_metric": token_metric,
             "token_reduction_actual": out.get("token_reduction_actual"),
+            "uncached_token_reduction_actual": uncached_reduction,
+            "cache_inclusive_token_reduction_actual": cache_inclusive_reduction,
+            "turns_reduction_actual": turns_reduction,
+            "latency_reduction_actual": latency_reduction,
             "disk_bytes_median_delta": disk_delta,
         }
         if coverage_errors:
             out["claim_scope"] = "incomplete paired experiment (blocked); both control and treatment arms required"
         elif out["success_rate_non_inferior"] is False or out["token_target_met"] is False:
             out["claim_scope"] = "paired canary failed gate (blocked)"
+        elif token_metric == "cache_inclusive":
+            if track == "cold_start":
+                out["claim_scope"] = (
+                    "paired cold-start cache-inclusive non-inferiority & overhead guard "
+                    "(NOT a >=30% reduction claim; uncached reported separately)"
+                )
+            elif track == "long_horizon":
+                out["claim_scope"] = (
+                    "paired long-horizon/high-noise cache-inclusive total-context reduction benchmark "
+                    "(uncached reported separately)"
+                )
+            elif track == "cross_session":
+                out["claim_scope"] = (
+                    "paired cross-session cache-inclusive total-context reduction benchmark "
+                    "(uncached reported separately)"
+                )
+            else:
+                out["claim_scope"] = (
+                    "paired control vs treatment cache-inclusive total-context canary "
+                    "(uncached reported separately)"
+                )
         elif track == "cold_start":
             out["claim_scope"] = "paired cold-start non-inferiority & overhead guard (NOT a >=30% reduction claim)"
         elif track == "long_horizon":
@@ -428,6 +586,27 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--repeat", type=int, default=1)
     record.add_argument("--success", action=argparse.BooleanOptionalAction, required=True)
     record.add_argument("--tokens", type=int, default=0)
+    record.add_argument(
+        "--cache-read-tokens",
+        type=int,
+        default=None,
+        help="prompt-cache read tokens, separate from --tokens; cache_inclusive = tokens + cache_read_tokens",
+    )
+    record.add_argument(
+        "--cache-creation-tokens",
+        type=int,
+        default=None,
+        help="optional prompt-cache creation tokens",
+    )
+    record.add_argument("--input-tokens", type=int, default=None, help="optional uncached input tokens")
+    record.add_argument("--output-tokens", type=int, default=None, help="optional output tokens")
+    record.add_argument("--turns", type=int, default=None, help="optional LLM reasoning turns")
+    record.add_argument(
+        "--turn1-input-tokens",
+        type=int,
+        default=None,
+        help="optional Turn-1 uncached input tokens",
+    )
     record.add_argument("--disk-bytes", type=int, default=0)
     record.add_argument("--corrections", type=int, default=0)
     record.add_argument("--rework", type=int, default=0)
@@ -454,6 +633,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="evaluation track: default/long_horizon/cross_session require >=30% reduction; cold_start guards non-inferiority & overhead",
     )
     report_parser.add_argument(
+        "--token-metric",
+        choices=VALID_TOKEN_METRICS,
+        default="uncached",
+        help="token gate metric: uncached (default, backwards compatible) or cache_inclusive (requires cache_read_tokens on every run)",
+    )
+    report_parser.add_argument(
         "--max-overhead-pct",
         type=float,
         default=0.05,
@@ -462,6 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
     report_parser.add_argument("--baseline-success-rate", type=float)
     report_parser.add_argument("--non-inferiority-margin", type=float, default=0.05)
     report_parser.add_argument("--baseline-tokens-median", type=float)
+    report_parser.add_argument("--baseline-cache-inclusive-tokens-median", type=float)
     report_parser.add_argument(
         "--token-reduction-target",
         type=float,
