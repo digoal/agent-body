@@ -792,24 +792,17 @@ fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Res
         }));
     }
 
-    let body_id = crate::body::manifest::compute_body_id();
-    let active_cp = storage
-        .get_latest_active_body_checkpoint(&body_id)
-        .ok()
-        .flatten()
-        .or_else(|| storage.get_latest_active_body_checkpoint("").ok().flatten());
-    if let Some(cp) = active_cp {
-        let rendered = crate::body::ContinuityManager::render_brief_snippet(&cp, 120);
-        let truncated: String = rendered.chars().take(500).collect();
-        if !truncated.trim().is_empty() {
-            return Ok(json!({
-                "injectSteps": [{
-                    "systemMessage": {
-                        "systemMessage": format!("[Agent Body 接力胶囊]\n{}", truncated)
-                    }
-                }]
-            }));
-        }
+    if let Some(system_message) = crate::hooks::session_context::build_session_start_injection(
+        storage,
+        payload,
+    ) {
+        return Ok(json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": system_message
+                }
+            }]
+        }));
     }
 
     Ok(json!({}))
@@ -1483,5 +1476,48 @@ mod tests {
         assert!(msg.contains("[Agent Body 接力胶囊]"));
         assert!(msg.contains("完成 R6-2 Slice 1 冷启动降噪"));
         assert!(msg.chars().count() <= 600);
+    }
+
+    #[test]
+    fn test_session_start_preserves_full_300_token_capsule_facts() {
+        let cfg = Config::default();
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "session-1".to_string(),
+                session_id: "conv-track3-1".to_string(),
+                goal_summary: "完成多服务商业计费平台核心模块梳理与基础测试基线确认".to_string(),
+                active_files: vec![
+                    "services/v2_commerce/pricing_engine.py".to_string(),
+                    "shared/money/rounding.py".to_string(),
+                ],
+                active_locks: vec![],
+                verified_facts: vec![
+                    "v1_legacy_billing 已废弃，仅服务 v2_commerce 承载线上请求".to_string(),
+                    "区域税率与折扣真源位于 config/regions/*.json".to_string(),
+                ],
+                open_blockers: vec![],
+                next_step_hint: "续期排查可直接从 make test 切入验证".to_string(),
+                token_budget: Some(300),
+            },
+        )
+        .expect("save 300-tok capsule");
+
+        let resumed = handle_session_start(
+            &cfg,
+            &storage,
+            &json!({ "conversationId": "conv-track3-2" }),
+        )
+        .expect("capsule session_start");
+        let msg = resumed["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .expect("capsule message");
+        assert!(msg.contains("完成多服务商业计费平台核心模块梳理"), "{}", msg);
+        assert!(msg.contains("services/v2_commerce/pricing_engine.py"), "{}", msg);
+        assert!(msg.contains("v1_legacy_billing 已废弃"), "{}", msg);
+        assert!(msg.contains("续期排查可直接从 make test 切入验证"), "{}", msg);
+        assert!(msg.chars().count() <= 1300, "chars={}", msg.chars().count());
     }
 }

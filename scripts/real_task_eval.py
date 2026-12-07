@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TASKS = ROOT / "tests/real_tasks/tasks.json"
 DEFAULT_RUNS = Path.home() / ".agent-body" / "eval" / "real_tasks"
 VALID_ARMS = ("control", "treatment")
+VALID_TRACKS = ("default", "cold_start", "long_horizon", "cross_session")
 
 
 def safe_component(value: str) -> str:
@@ -217,7 +218,9 @@ def validate_report_args(args: argparse.Namespace) -> None:
         raise ValueError("repeat, models, and clients must be >= 1")
     if not 0.0 <= args.non_inferiority_margin <= 1.0:
         raise ValueError("non_inferiority_margin must be between 0 and 1")
-    if not 0.0 <= args.token_reduction_target <= 1.0:
+    if not 0.0 <= args.max_overhead_pct <= 1.0:
+        raise ValueError("max_overhead_pct must be between 0 and 1")
+    if args.token_reduction_target is not None and not 0.0 <= args.token_reduction_target <= 1.0:
         raise ValueError("token_reduction_target must be between 0 and 1")
     if args.baseline_success_rate is not None and not 0.0 <= args.baseline_success_rate <= 1.0:
         raise ValueError("baseline_success_rate must be between 0 and 1")
@@ -248,6 +251,17 @@ def report(args: argparse.Namespace) -> int:
         else:
             treatment_runs.append(run)
 
+    if args.max_overhead_pct < 0:
+        raise ValueError("--max-overhead-pct must be >= 0")
+
+    track = getattr(args, "track", "default")
+    if args.token_reduction_target is not None:
+        effective_target = args.token_reduction_target
+    elif track == "cold_start":
+        effective_target = -args.max_overhead_pct
+    else:
+        effective_target = 0.30
+
     paired_mode = bool(args.paired or control_runs)
     treatment_eval = evaluate_arm(treatment_runs, task_ids, args.models, args.clients, args.repeat)
 
@@ -256,6 +270,7 @@ def report(args: argparse.Namespace) -> int:
         success_rate = treatment_eval["success_rate"]
         tokens_median = treatment_eval["tokens_median"]
         out: dict = {
+            "track": track,
             "task_count": len(tasks),
             "run_count": treatment_eval["run_count"],
             "expected_runs": treatment_eval["expected_runs"],
@@ -297,6 +312,7 @@ def report(args: argparse.Namespace) -> int:
             else control_eval["tokens_median"]
         )
         out = {
+            "track": track,
             "task_count": len(tasks),
             "run_count": len(runs),
             "expected_runs": treatment_eval["expected_runs"] * 2,
@@ -319,6 +335,9 @@ def report(args: argparse.Namespace) -> int:
             "arms": {"control": control_eval, "treatment": treatment_eval},
         }
 
+    if track == "cold_start":
+        out["max_overhead_pct"] = args.max_overhead_pct
+
     if baseline_sr is not None and treatment_runs:
         out["baseline_success_rate"] = baseline_sr
         out["success_rate_non_inferior"] = success_rate >= baseline_sr - args.non_inferiority_margin
@@ -329,8 +348,11 @@ def report(args: argparse.Namespace) -> int:
         reduction = 1.0 - tokens_median / baseline_tok
         out["baseline_tokens_median"] = baseline_tok
         out["token_reduction_actual"] = reduction
-        out["token_reduction_target"] = args.token_reduction_target
-        out["token_target_met"] = reduction >= args.token_reduction_target
+        out["token_reduction_target"] = effective_target
+        out["token_target_met"] = (reduction + 1e-12) >= effective_target
+        if track == "cold_start":
+            out["token_overhead_actual"] = -reduction
+            out["overhead_guard_met"] = out["token_target_met"]
     else:
         out["token_target_met"] = None
 
@@ -356,6 +378,12 @@ def report(args: argparse.Namespace) -> int:
             out["claim_scope"] = "incomplete paired experiment (blocked); both control and treatment arms required"
         elif out["success_rate_non_inferior"] is False or out["token_target_met"] is False:
             out["claim_scope"] = "paired canary failed gate (blocked)"
+        elif track == "cold_start":
+            out["claim_scope"] = "paired cold-start non-inferiority & overhead guard (NOT a >=30% reduction claim)"
+        elif track == "long_horizon":
+            out["claim_scope"] = "paired long-horizon/high-noise reduction benchmark"
+        elif track == "cross_session":
+            out["claim_scope"] = "paired cross-session continuity & warm-memory reduction benchmark"
         else:
             out["claim_scope"] = "paired control vs treatment canary"
 
@@ -378,7 +406,10 @@ def report(args: argparse.Namespace) -> int:
         print("ERROR: task success rate is below the registered non-inferiority margin", file=sys.stderr)
         return 1
     if out["token_target_met"] is False:
-        print("ERROR: median token usage is below the registered reduction target", file=sys.stderr)
+        if track == "cold_start":
+            print("ERROR: median token overhead exceeds the registered cold-start overhead guard", file=sys.stderr)
+        else:
+            print("ERROR: median token usage is below the registered reduction target", file=sys.stderr)
         return 1
     return 0
 
@@ -416,10 +447,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="require complete coverage for both control and treatment arms",
     )
+    report_parser.add_argument(
+        "--track",
+        choices=VALID_TRACKS,
+        default="default",
+        help="evaluation track: default/long_horizon/cross_session require >=30% reduction; cold_start guards non-inferiority & overhead",
+    )
+    report_parser.add_argument(
+        "--max-overhead-pct",
+        type=float,
+        default=0.05,
+        help="maximum allowed median token overhead ratio under --track cold_start (default 0.05)",
+    )
     report_parser.add_argument("--baseline-success-rate", type=float)
     report_parser.add_argument("--non-inferiority-margin", type=float, default=0.05)
     report_parser.add_argument("--baseline-tokens-median", type=float)
-    report_parser.add_argument("--token-reduction-target", type=float, default=0.30)
+    report_parser.add_argument(
+        "--token-reduction-target",
+        type=float,
+        default=None,
+        help="target token reduction ratio (defaults to 0.30 for default/long_horizon, -max_overhead_pct for cold_start)",
+    )
     report_parser.add_argument("--json-out")
     return parser
 

@@ -221,7 +221,12 @@ pub fn distill_output(
         }
     };
 
-    let mut final_text = cap_bytes_utf8(&distilled_lines.join("\n"), max_bytes);
+    let joined_distilled = distilled_lines.join("\n");
+    let mut final_text = if resolved_kind == DistillKind::BuildTest && exit_code == 0 {
+        cap_bytes_tail_utf8(&joined_distilled, max_bytes)
+    } else {
+        cap_bytes_utf8(&joined_distilled, max_bytes)
+    };
     if !final_text.ends_with('\n') && !final_text.is_empty() {
         final_text.push('\n');
     }
@@ -255,8 +260,10 @@ fn is_build_progress_line(line: &str) -> bool {
 
 fn is_passing_test_line(line: &str) -> bool {
     let t = line.trim();
-    (t.starts_with("test ") && t.ends_with("... ok"))
-        || (t.starts_with("--- PASS:") || t.starts_with("PASS "))
+    ((t.starts_with("test ") || t.starts_with("test_")) && t.ends_with("... ok"))
+        || t.starts_with("--- PASS:")
+        || t.starts_with("PASS ")
+        || t.ends_with(" PASSED")
 }
 
 fn is_build_summary_line(line: &str) -> bool {
@@ -268,8 +275,16 @@ fn is_build_summary_line(line: &str) -> bool {
         || t.starts_with("Doc-tests ")
         || t.starts_with("✅")
         || t.starts_with("❌")
-        || t.contains("passed") && t.contains("failed")
+        || (t.contains("passed") && t.contains("failed"))
         || t.starts_with("warning:")
+        || (t.starts_with("Ran ") && t.contains(" test"))
+        || t == "OK"
+        || t.starts_with("OK (")
+        || (t.starts_with("====") && t.ends_with("===="))
+        || t.starts_with("ok\t")
+        || t.starts_with("ok  ")
+        || t.starts_with("Test Suites:")
+        || t.starts_with("Tests:")
 }
 
 fn is_failure_anchor(line: &str) -> bool {
@@ -371,7 +386,10 @@ fn distill_build_test(lines: &[&str], exit_code: i32, max_lines: usize) -> Vec<S
         ));
     }
 
-    let budget_for_other = max_lines.saturating_sub(out.len() + kept.len() + 2);
+    let other_cap = if kept.is_empty() { 40 } else { 20 };
+    let budget_for_other = max_lines
+        .saturating_sub(out.len() + kept.len() + 2)
+        .min(other_cap);
     if other_lines.len() <= budget_for_other {
         for l in other_lines {
             out.push(l.to_string());
@@ -513,6 +531,23 @@ fn cap_bytes_utf8(text: &str, max_bytes: usize) -> String {
         }
     }
     text[..end].to_string()
+}
+
+/// 尾保真 UTF-8 字节截断：当构建/测试通过需要按 `max_bytes` 限流时，优先保留末尾汇总结论（如 `Ran N tests` / `OK`）
+fn cap_bytes_tail_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut start = text.len().saturating_sub(max_bytes);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if let Some(rel_nl) = text[start..].find('\n') {
+        if rel_nl < (text.len() - start) / 2 {
+            start += rel_nl + 1;
+        }
+    }
+    text[start..].to_string()
 }
 
 fn distill_log_dir() -> PathBuf {
@@ -761,5 +796,50 @@ mod tests {
         let code = run_distill_cli("auto", 80, 4096, Some("echo fail_line; exit 7"), &[])
             .expect("run_distill_cli should execute");
         assert_eq!(code, 7);
+    }
+
+    #[test]
+    fn test_build_test_exit_zero_preserves_python_unittest_tail_under_byte_cap() {
+        let mut lines = Vec::new();
+        for i in 0..1500 {
+            lines.push(format!(
+                "[AUDIT] order=case_{:04} subtotal_cents=1041 tax_cents=50 net_cents=1060 currency=USD status=RECORDED pipeline_stage=settlement_31 shard=p2",
+                i
+            ));
+        }
+        for i in 1..=40 {
+            lines.push(format!(
+                "test_{:02}_case (test_billing.BillingServiceTests.test_{:02}_case) ... ok",
+                i, i
+            ));
+        }
+        lines.push("----------------------------------------------------------------------".to_string());
+        lines.push("Ran 40 tests in 0.004s".to_string());
+        lines.push("OK".to_string());
+        let raw = lines.join("\n");
+
+        let res = distill_output(&raw, DistillKind::BuildTest, 0, 120, 6144);
+        assert!(res.distilled);
+        assert!(res.out_bytes <= 6144);
+        assert!(res.out_bytes < 4000, "unexpectedly large output: {}", res.out_bytes);
+        assert!(res.text.contains("已折叠 0 条编译进度行, 40 条通过用例行"));
+        assert!(res.text.contains("Ran 40 tests in 0.004s"));
+        assert!(res.text.lines().any(|l| l.trim() == "OK"));
+    }
+
+    #[test]
+    fn test_cap_bytes_tail_utf8_preserves_tail_and_utf8_boundary() {
+        let mut lines = Vec::new();
+        for i in 0..80 {
+            lines.push(format!("第{:03}条中文审计日志：校验流水线节点状态正常", i));
+        }
+        lines.push("Ran 40 tests in 0.004s".to_string());
+        lines.push("OK".to_string());
+        let raw = lines.join("\n");
+
+        let capped = cap_bytes_tail_utf8(&raw, 512);
+        assert!(capped.len() <= 512);
+        assert!(capped.contains("Ran 40 tests in 0.004s"));
+        assert!(capped.lines().any(|l| l.trim() == "OK"));
     }
 }

@@ -24,6 +24,7 @@ pub(crate) mod read_ledger_helpers;
 pub mod remedy_feedback;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
+pub(crate) mod session_context;
 pub mod token_audit;
 pub(crate) mod token_audit_helpers;
 pub mod token_guard;

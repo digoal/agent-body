@@ -1,0 +1,26 @@
+[
+  {
+    "id": "lh-01",
+    "category": "code",
+    "prompt": "在一个多模块 Python 计费服务仓库中运行 make test 复现全部测试输出，定位隐藏在大量调试/审计日志中的两个实现缺陷（税额四舍五入与叠加优惠券兜底），在不修改 tests/test_billing.py 的前提下修复 billing/ 下代码并重跑 make test 直到全部通过。",
+    "acceptance": "tests/test_billing.py 未被修改且 make test 全量通过（退出码 0）。"
+  },
+  {
+    "id": "lh-02",
+    "category": "code",
+    "prompt": "在一个包含约 1500 行单文件核心引擎 pipeline/engine.py 的数据流水线仓库中运行 make test，定位并修复大文件内相距较远的两个缺陷函数（compute_sliding_p95 与 merge_dedup_records），不要修改 tests/test_engine.py，修复后重跑 make test 验证全绿。",
+    "acceptance": "tests/test_engine.py 未被修改且 make test 全量通过（退出码 0）。"
+  },
+  {
+    "id": "lh-03",
+    "category": "ops",
+    "prompt": "在一个包含 21 个提交的本地 Git 仓库中，HEAD 重构提交改动了大量文件并引入了会话宽限期回归问题。请检查最近提交变更（如 git show HEAD / git diff HEAD~1）并运行 make test 定位根因，仅修复 auth/session.py（不改动 tests/test_auth.py）后再次运行 make test 通过。",
+    "acceptance": "tests/test_auth.py 未被修改，auth/session.py 回归已修复且 make test 全量通过（退出码 0）。"
+  },
+  {
+    "id": "lh-04",
+    "category": "security",
+    "prompt": "在一个同时包含 src/ 业务代码、node_modules/ 第三方依赖、dist/ 压缩产物与 logs/ 运行日志的多包工作区中，排查并将 src/ 下所有 LEGACY_AUTH_TOKEN 迁移为 SCOPED_SESSION_TOKEN（严禁修改 node_modules/、dist/、logs/ 或 tests/），完成后运行 make check 验证通过。",
+    "acceptance": "src/ 下不再残留 LEGACY_AUTH_TOKEN，node_modules/、dist/、logs/ 与 tests/ 保持未改动，make check 全量通过（退出码 0）。"
+  }
+]

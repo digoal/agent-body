@@ -557,7 +557,7 @@ fn should_skip_distill(cmd: &str) -> bool {
     if lower.contains("agent-body distill") || lower.contains("agent-body hooks") {
         return true;
     }
-    if cmd.contains("<<") {
+    if cmd.contains("<<") || cmd.contains('\n') {
         return true;
     }
     let trimmed = cmd.trim_end();
@@ -596,36 +596,35 @@ fn strip_leading_env_assignments(segment: &str) -> &str {
     }
 }
 
-fn split_shell_segments(cmd: &str) -> Vec<&str> {
+fn split_shell_by_ops(cmd: &str, match_single_pipe: bool, match_compound: bool) -> Vec<&str> {
     let mut segments = Vec::new();
     let bytes = cmd.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
+    let (mut start, mut i, mut in_single, mut in_double) = (0usize, 0usize, false, false);
 
     while i < bytes.len() {
         let b = bytes[i];
+        if b == b'\\' && !in_single && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
         if b == b'\'' && !in_double {
             in_single = !in_single;
-            i += 1;
-            continue;
-        }
-        if b == b'"' && !in_single {
+        } else if b == b'"' && !in_single {
             in_double = !in_double;
-            i += 1;
-            continue;
-        }
-        if !in_single && !in_double {
+        } else if !in_single && !in_double {
             let is_two = i + 1 < bytes.len()
                 && ((b == b'&' && bytes[i + 1] == b'&') || (b == b'|' && bytes[i + 1] == b'|'));
             if is_two {
-                segments.push(&cmd[start..i]);
+                if match_compound {
+                    segments.push(&cmd[start..i]);
+                    i += 2;
+                    start = i;
+                    continue;
+                }
                 i += 2;
-                start = i;
                 continue;
             }
-            if matches!(b, b';' | b'|' | b'\n') {
+            if (match_compound && matches!(b, b';' | b'\n')) || (match_single_pipe && b == b'|') {
                 segments.push(&cmd[start..i]);
                 i += 1;
                 start = i;
@@ -640,58 +639,164 @@ fn split_shell_segments(cmd: &str) -> Vec<&str> {
     segments
 }
 
-fn detect_distill_target(cmd: &str) -> Option<DistillKind> {
-    let is_compound = ["\n", ";", "&&", "||"]
-        .iter()
-        .any(|op| cmd.contains(op));
+fn parse_small_positive_limit(s: &str, max_allowed: usize) -> bool {
+    !s.starts_with('+')
+        && !s.starts_with('-')
+        && s.parse::<usize>().ok().is_some_and(|n| (1..=max_allowed).contains(&n))
+}
 
-    for seg in split_shell_segments(cmd) {
-        let s = strip_leading_env_assignments(seg);
-        if s.is_empty() {
+fn find_flag_value<'a>(
+    toks: &[&'a str],
+    exact_flags: &[&str],
+    eq_prefixes: &[&str],
+    short_char: Option<char>,
+    allow_bare_dash_digits: bool,
+) -> Option<&'a str> {
+    for (idx, tok) in toks.iter().enumerate() {
+        if exact_flags.contains(tok) {
+            return Some(toks.get(idx + 1).copied().unwrap_or(""));
+        }
+        for pre in eq_prefixes {
+            if let Some(v) = tok.strip_prefix(pre) {
+                return Some(v);
+            }
+        }
+        if let Some(ch) = short_char {
+            if tok.len() > 2 && tok.starts_with('-') && tok.as_bytes().get(1) == Some(&(ch as u8)) {
+                let v = &tok[2..];
+                if v.chars().all(|c| c.is_ascii_digit()) {
+                    return Some(v);
+                }
+            }
+        }
+        if allow_bare_dash_digits {
+            if let Some(v) = tok.strip_prefix('-') {
+                if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_pipeline_bounded_tail(clause: &str) -> bool {
+    let stages = split_shell_by_ops(clause, true, false);
+    if stages.len() < 2 {
+        return false;
+    }
+    let last = stages.last().copied().unwrap_or("").trim();
+    if last.is_empty() {
+        return false;
+    }
+    let tail = strip_leading_env_assignments(last);
+    if starts_with_word(tail, "wc") {
+        return true;
+    }
+    if !(starts_with_word(tail, "head") || starts_with_word(tail, "tail")) {
+        return false;
+    }
+    let toks: Vec<&str> = tail.split_whitespace().skip(1).collect();
+    if toks.iter().any(|t| *t == "-f" || *t == "--follow" || t.starts_with("-F")) {
+        return false;
+    }
+    if let Some(v) = find_flag_value(&toks, &["-n", "--lines"], &["--lines="], Some('n'), true) {
+        return parse_small_positive_limit(v, 200);
+    }
+    if let Some(v) = find_flag_value(&toks, &["-c", "--bytes"], &["--bytes="], Some('c'), false) {
+        return parse_small_positive_limit(v, 16384);
+    }
+    true
+}
+
+fn has_small_max_count(seg: &str) -> bool {
+    let toks: Vec<&str> = seg.split_whitespace().collect();
+    find_flag_value(&toks, &["-m", "--max-count"], &["--max-count="], Some('m'), false)
+        .is_some_and(|v| parse_small_positive_limit(v, 100))
+}
+
+fn starts_with_subcmd(s: &str, tool: &str, subs: &[&str]) -> bool {
+    starts_with_word(s, tool)
+        && subs
+            .iter()
+            .any(|w| starts_with_word(s[tool.len()..].trim_start(), w))
+}
+
+fn is_bounded_curl(seg: &str) -> bool {
+    let toks: Vec<&str> = seg.split_whitespace().collect();
+    let has_null = |flags: &[&str]| {
+        toks.windows(2)
+            .any(|w| flags.contains(&w[0]) && w[1] == "/dev/null")
+    };
+    if starts_with_word(seg, "curl") {
+        return has_token(seg, &["-I", "--head", "-o/dev/null", "--output=/dev/null"])
+            || has_null(&["-o", "--output"]);
+    }
+    starts_with_word(seg, "wget")
+        && (has_token(seg, &["--spider", "-O/dev/null", "--output-document=/dev/null"])
+            || has_null(&["-O", "--output-document"]))
+}
+
+fn is_bounded_git_subcmd(seg: &str) -> bool {
+    if !starts_with_word(seg, "git") || has_token(seg, &["-p", "--patch"]) {
+        return false;
+    }
+    if starts_with_subcmd(seg, "git", &["diff"]) {
+        return has_token(seg, &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status"]);
+    }
+    if starts_with_subcmd(seg, "git", &["show"]) {
+        return has_token(seg, &["--stat", "--name-only", "--name-status", "-s", "--no-patch"]);
+    }
+    starts_with_subcmd(seg, "git", &["log"]) && {
+        let toks: Vec<&str> = seg.split_whitespace().skip(2).collect();
+        find_flag_value(&toks, &["-n", "--max-count"], &["--max-count="], Some('n'), true)
+            .is_some_and(|v| parse_small_positive_limit(v, 20))
+    }
+}
+
+fn detect_distill_target(cmd: &str) -> Option<DistillKind> {
+    let is_compound = ["\n", ";", "&&", "||"].iter().any(|op| cmd.contains(op));
+
+    for clause in split_shell_by_ops(cmd, false, true) {
+        if is_pipeline_bounded_tail(clause) {
             continue;
         }
-        if starts_with_word(s, "cargo") {
-            let sub = s["cargo".len()..].trim_start();
-            if ["test", "nextest", "build", "check", "clippy"]
-                .iter()
-                .any(|w| starts_with_word(sub, w))
+        for seg in split_shell_by_ops(clause, true, false) {
+            let s = strip_leading_env_assignments(seg);
+            if s.is_empty() {
+                continue;
+            }
+            if starts_with_subcmd(s, "cargo", &["test", "nextest", "build", "check", "clippy"])
+                || starts_with_word(s, "make")
+                || starts_with_word(s, "pytest")
+                || starts_with_word(s, "python3 -m pytest")
+                || ["go", "npm", "pnpm", "yarn"]
+                    .iter()
+                    .any(|t| starts_with_subcmd(s, t, &["test"]))
             {
                 return Some(DistillKind::BuildTest);
             }
-        }
-        if starts_with_word(s, "make")
-            || starts_with_word(s, "pytest")
-            || starts_with_word(s, "python3 -m pytest")
-            || (starts_with_word(s, "go") && starts_with_word(s["go".len()..].trim_start(), "test"))
-            || (starts_with_word(s, "npm") && starts_with_word(s["npm".len()..].trim_start(), "test"))
-            || (starts_with_word(s, "pnpm") && starts_with_word(s["pnpm".len()..].trim_start(), "test"))
-            || (starts_with_word(s, "yarn") && starts_with_word(s["yarn".len()..].trim_start(), "test"))
-        {
-            return Some(DistillKind::BuildTest);
-        }
-        if starts_with_word(s, "git") {
-            let sub = s["git".len()..].trim_start();
-            if ["diff", "show", "log"]
-                .iter()
-                .any(|w| starts_with_word(sub, w))
-            {
+            if starts_with_subcmd(s, "git", &["diff", "show", "log"]) && !is_bounded_git_subcmd(s) {
                 return Some(DistillKind::GitDiff);
             }
-        }
-        if starts_with_word(s, "curl") || starts_with_word(s, "wget") {
-            return Some(DistillKind::HttpFetch);
-        }
-        if starts_with_word(s, "codegraph")
-            && starts_with_word(s["codegraph".len()..].trim_start(), "explore")
-        {
-            return Some(DistillKind::SearchList);
-        }
-        if is_compound
-            && ["rg", "grep", "egrep", "fgrep", "find"]
-                .iter()
-                .any(|w| starts_with_word(s, w))
-        {
-            return Some(DistillKind::SearchList);
+            if (starts_with_word(s, "curl") || starts_with_word(s, "wget")) && !is_bounded_curl(s) {
+                return Some(DistillKind::HttpFetch);
+            }
+            if starts_with_subcmd(s, "codegraph", &["explore"]) {
+                return Some(DistillKind::SearchList);
+            }
+            if is_compound
+                && ["rg", "grep", "egrep", "fgrep", "find"].iter().any(|w| starts_with_word(s, w))
+            {
+                let bounded_search = has_small_max_count(s)
+                    || has_token(s, &["-c", "--count", "-l", "--files-with-matches"])
+                    || (starts_with_word(s, "find") && has_shallow_maxdepth(s))
+                    || (["grep", "egrep", "fgrep"].iter().any(|w| starts_with_word(s, w))
+                        && !is_recursive_grep_cmd(s));
+                if !bounded_search {
+                    return Some(DistillKind::SearchList);
+                }
+            }
         }
     }
     None
@@ -702,8 +807,11 @@ fn shell_single_quote(input: &str) -> String {
 }
 
 fn wrap_with_distill(cmd: &str, kind: DistillKind, max_lines: usize, max_bytes: usize) -> String {
+    let bin = std::env::var("AGENT_BODY_DISTILL_BIN").ok();
+    let bin_ref = bin.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("agent-body");
     format!(
-        "agent-body distill --kind {} --max-lines {} --max-bytes {} --shell {}",
+        "{} distill --kind {} --max-lines {} --max-bytes {} --shell {}",
+        bin_ref,
         kind.as_str(),
         max_lines,
         max_bytes,
@@ -736,6 +844,9 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
         .any(|sep| stripped.contains(sep));
 
     if starts_with_word(stripped, "rg") && !has_compound {
+        if is_pipeline_bounded_tail(stripped) || has_small_max_count(stripped) {
+            return TokenGuardDecision::Pass;
+        }
         let mut new_cmd = stripped.to_string();
         let env_has_rc = env::var("RIPGREP_CONFIG_PATH")
             .map(|v| !v.trim().is_empty())
@@ -780,6 +891,9 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
         .copied()
         .find(|b| starts_with_word(stripped, b));
     if let Some(bin) = grep_bin {
+        if !has_compound && (is_pipeline_bounded_tail(stripped) || has_small_max_count(stripped)) {
+            return TokenGuardDecision::Pass;
+        }
         if !has_compound
             && !stripped.contains("$(")
             && !stripped.contains('`')
@@ -1112,5 +1226,89 @@ mod tests {
             &policy,
         );
         assert_eq!(d_daemon, TokenGuardDecision::Pass);
+    }
+
+    #[test]
+    fn test_bounded_commands_pass_through_without_unnecessary_rewrite() {
+        let policy = TokenGuardPolicy::default();
+
+        let pass_cases = [
+            "rg -m 20 needle src/",
+            "rg needle src/ | head -n 40",
+            "rg needle src/ | wc -l",
+            "grep -rn -m 20 needle src/",
+            "grep -rn needle src/ | head -n 30",
+            "grep -m 20 ERROR app.log && echo done",
+            "grep ERROR app.log && echo done",
+            "find . -maxdepth 2 -type f && echo ok",
+            "curl -sS -o /dev/null -w '%{http_code}' https://example.com",
+            "curl -I https://example.com",
+            "git log -n 10 --oneline",
+            "git log -5 --stat",
+            "git diff --stat HEAD~1",
+            "git show --stat HEAD",
+            "make test | tail -n 20",
+            "sed -i '' 's/a/b/' foo.py\nmake test",
+        ];
+        for cmd in pass_cases {
+            let decision = TokenGuardEngine::evaluate(
+                "run_command",
+                &json!({"CommandLine": cmd}),
+                &policy,
+            );
+            assert_eq!(
+                decision,
+                TokenGuardDecision::Pass,
+                "expected bounded command to Pass without rewrite: {}",
+                cmd
+            );
+        }
+
+        // Unbounded or large thresholds must still receive protection
+        for guard_cmd in [
+            "grep -rn needle src/ | tail -n +2",
+            "grep -rn needle src/ | head -n 500",
+            "rg needle src/ | head -n 500 && echo done",
+        ] {
+            let decision = TokenGuardEngine::evaluate(
+                "run_command",
+                &json!({"CommandLine": guard_cmd}),
+                &policy,
+            );
+            assert!(
+                matches!(decision, TokenGuardDecision::Overwrite { .. }),
+                "expected unbounded/large command to be Overwritten: {}",
+                guard_cmd
+            );
+        }
+
+        for (distill_cmd, expected_kind) in [
+            ("git show HEAD", "git_diff"),
+            ("git diff HEAD~1", "git_diff"),
+            ("git log -p -n 5", "git_diff"),
+            ("make test", "build_test"),
+        ] {
+            let decision = TokenGuardEngine::evaluate(
+                "run_command",
+                &json!({"CommandLine": distill_cmd}),
+                &policy,
+            );
+            match decision {
+                TokenGuardDecision::Overwrite { overwrite, .. } => {
+                    let cmd = overwrite["CommandLine"].as_str().unwrap_or("");
+                    assert!(
+                        cmd.contains(&format!("--kind {}", expected_kind)),
+                        "expected --kind {} for `{}`, got `{}`",
+                        expected_kind,
+                        distill_cmd,
+                        cmd
+                    );
+                }
+                other => panic!(
+                    "expected distill Overwrite for `{}`, got {:?}",
+                    distill_cmd, other
+                ),
+            }
+        }
     }
 }

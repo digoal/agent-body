@@ -149,6 +149,117 @@ class RealTaskEvalTests(unittest.TestCase):
         ]
         self.assertLessEqual(len(self_ref), 3, f"too many self-referential tasks: {self_ref}")
 
+    def test_dual_track_cold_start_and_long_horizon_gates(self) -> None:
+        tasks = json.loads((ROOT / "tests/real_tasks/tasks.json").read_text(encoding="utf-8"))
+        subset = tasks[:2]
+
+        def run_case(ctrl_tok: int, treat_tok: int, treat_ok: bool, extra_args: tuple[str, ...]) -> tuple[int, dict, str]:
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = Path(tmp) / "tasks.json"
+                manifest.write_text(json.dumps(subset), encoding="utf-8")
+                runs_dir = Path(tmp) / "runs"
+                for task in subset:
+                    for arm, tokens, ok in (("control", ctrl_tok, True), ("treatment", treat_tok, treat_ok)):
+                        rec = run_script(
+                            "real_task_eval.py",
+                            "record",
+                            "--runs-dir", str(runs_dir),
+                            "--task-manifest", str(manifest),
+                            "--arm", arm,
+                            "--task-id", task["id"],
+                            "--model", "model-a",
+                            "--client", "client-a",
+                            "--repeat", "1",
+                            "--success" if ok else "--no-success",
+                            "--tokens", str(tokens),
+                            "--latency-ms", "100",
+                        )
+                        self.assertEqual(rec.returncode, 0, rec.stderr)
+                proc = run_script(
+                    "real_task_eval.py",
+                    "report",
+                    "--runs-dir", str(runs_dir),
+                    "--task-manifest", str(manifest),
+                    "--tasks", "2",
+                    "--models", "1",
+                    "--clients", "1",
+                    "--repeat", "1",
+                    "--paired",
+                    *extra_args,
+                )
+                return proc.returncode, json.loads(proc.stdout), proc.stderr
+
+        rc_cold_ok, cold_ok, _ = run_case(1000, 1034, True, ("--track", "cold_start"))
+        self.assertEqual(rc_cold_ok, 0)
+        self.assertTrue(cold_ok["passed"])
+        self.assertTrue(cold_ok["overhead_guard_met"])
+        self.assertIn("NOT a >=30% reduction claim", cold_ok["claim_scope"])
+
+        rc_cold_boundary, cold_boundary, _ = run_case(1000, 1050, True, ("--track", "cold_start"))
+        self.assertEqual(rc_cold_boundary, 0)
+        self.assertTrue(cold_boundary["passed"])
+
+        rc_cold_fail, cold_fail, cold_fail_err = run_case(1000, 1080, True, ("--track", "cold_start"))
+        self.assertEqual(rc_cold_fail, 1)
+        self.assertFalse(cold_fail["passed"])
+        self.assertFalse(cold_fail["overhead_guard_met"])
+        self.assertIn("overhead guard", cold_fail_err)
+
+        rc_cold_sr_fail, cold_sr_fail, _ = run_case(1000, 1010, False, ("--track", "cold_start"))
+        self.assertEqual(rc_cold_sr_fail, 1)
+        self.assertFalse(cold_sr_fail["passed"])
+        self.assertFalse(cold_sr_fail["success_rate_non_inferior"])
+
+        rc_lh_ok, lh_ok, _ = run_case(1000, 650, True, ("--track", "long_horizon"))
+        self.assertEqual(rc_lh_ok, 0)
+        self.assertTrue(lh_ok["passed"])
+        self.assertEqual(lh_ok["claim_scope"], "paired long-horizon/high-noise reduction benchmark")
+
+        rc_lh_fail, lh_fail, _ = run_case(1000, 850, True, ("--track", "long_horizon"))
+        self.assertEqual(rc_lh_fail, 1)
+        self.assertFalse(lh_fail["passed"])
+
+        rc_cs_ok, cs_ok, _ = run_case(1000, 680, True, ("--track", "cross_session"))
+        self.assertEqual(rc_cs_ok, 0)
+        self.assertTrue(cs_ok["passed"])
+        self.assertEqual(cs_ok["claim_scope"], "paired cross-session continuity & warm-memory reduction benchmark")
+
+        rc_cs_fail, cs_fail, _ = run_case(1000, 850, True, ("--track", "cross_session"))
+        self.assertEqual(rc_cs_fail, 1)
+        self.assertFalse(cs_fail["passed"])
+
+    def test_track2_long_horizon_manifest_is_external(self) -> None:
+        import re
+
+        tasks = json.loads((ROOT / "tests/real_tasks/track2_long_horizon.json").read_text(encoding="utf-8"))
+        self.assertEqual([t["id"] for t in tasks], ["lh-01", "lh-02", "lh-03", "lh-04"])
+        self_ref_pat = re.compile(
+            r"(agent[-\s_]?body|Agent\s*本体|body_[a-z_]+|\bSPI\b|build\.rs|M0|core10|MemoryRecord|首轮复盘|MCP\s*tools/call|协作锁|Web\s*写端点|release\s*benchmark|verify_release|AGENT_BODY_REQUIRE|verify-ci|canonical\s*event\s*log|systemd)",
+            re.I,
+        )
+        self_ref = [
+            t["id"]
+            for t in tasks
+            if self_ref_pat.search(f"{t.get('prompt', '')} {t.get('acceptance', '')}")
+        ]
+        self.assertEqual(self_ref, [], f"unexpected self-referential Track 2 tasks: {self_ref}")
+
+    def test_track3_cross_session_manifest_is_external(self) -> None:
+        import re
+
+        tasks = json.loads((ROOT / "tests/real_tasks/track3_cross_session.json").read_text(encoding="utf-8"))
+        self.assertEqual([t["id"] for t in tasks], ["cs-01", "cs-02", "cs-03", "cs-04"])
+        self_ref_pat = re.compile(
+            r"(agent[-\s_]?body|Agent\s*本体|body_[a-z_]+|\bSPI\b|build\.rs|M0|core10|MemoryRecord|首轮复盘|MCP\s*tools/call|协作锁|Web\s*写端点|release\s*benchmark|verify_release|AGENT_BODY_REQUIRE|verify-ci|canonical\s*event\s*log|systemd)",
+            re.I,
+        )
+        self_ref = [
+            t["id"]
+            for t in tasks
+            if self_ref_pat.search(f"{t.get('prompt', '')} {t.get('acceptance', '')}")
+        ]
+        self.assertEqual(self_ref, [], f"unexpected self-referential Track 3 tasks: {self_ref}")
+
 
 class ReleaseToolingTests(unittest.TestCase):
     def test_release_workflow_promotes_same_ci_run_artifacts(self) -> None:
