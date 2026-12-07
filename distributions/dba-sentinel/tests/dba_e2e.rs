@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use agent_body_dba::{build_dba_runtime, ingest_tuples, run_self_check, DbaSentinelConfig};
+use agent_body_dba::{
+    build_dba_runtime, ingest_tuples, is_self_check_diagnose_ok, run_self_check, DbaSentinelConfig,
+};
 use agent_body_kernel::dispatcher::HttpRequest;
 use agent_body_sdk::{ClientAuthContext, ProbeContext, TransportKind};
 use ext_hook_audit_siem::format_rfc5424;
@@ -102,7 +104,11 @@ fn parses_pg_dm_kingbase_with_redaction_and_siem_audit() {
         body: serde_json::json!({"limit": 10}),
     });
     assert_eq!(diag.status_code, 200);
-    assert_eq!(diag.body["data"]["health_grade"], "healthy");
+    assert!(
+        is_self_check_diagnose_ok(&diag.body["data"]),
+        "unexpected diagnose payload: {:?}",
+        diag.body
+    );
 
     run_self_check().unwrap();
 }

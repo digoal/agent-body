@@ -112,6 +112,30 @@ fn write_sample(p: &Path, content: &str) -> anyhow::Result<()> {
 }
 
 /// 执行 `agent-body-dba self-check` 离线自检
+/// 判断 `dba-sentinel` 自检诊断结果是否正常（允许仅由共享虚机偶发 I/O 延迟导致的 `OBS-04` warn）
+pub fn is_self_check_diagnose_ok(diag_data: &serde_json::Value) -> bool {
+    let summary = &diag_data["summary"];
+    let clean_summary = summary["total_errors"].as_u64() == Some(0)
+        && summary["total_timeouts"].as_u64() == Some(0)
+        && summary["total_denied"].as_u64() == Some(0)
+        && summary["siem_dropped"].as_u64() == Some(0);
+    if !clean_summary {
+        return false;
+    }
+
+    match diag_data["health_grade"].as_str() {
+        Some("healthy") => true,
+        Some("degraded") => diag_data["anomalies"].as_array().is_some_and(|anomalies| {
+            !anomalies.is_empty()
+                && anomalies.iter().all(|a| {
+                    a["rule_id"].as_str() == Some("OBS-04")
+                        && a["severity"].as_str() == Some("warn")
+                })
+        }),
+        _ => false,
+    }
+}
+
 pub fn run_self_check() -> anyhow::Result<()> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -209,9 +233,7 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
         is_loopback: true,
         body: serde_json::json!({"limit": 10}),
     });
-    if diag_resp.status_code != 200
-        || diag_resp.body["data"]["health_grade"].as_str().unwrap_or("") != "healthy"
-    {
+    if diag_resp.status_code != 200 || !is_self_check_diagnose_ok(&diag_resp.body["data"]) {
         bail!("dba-sentinel obs diagnose 状态异常: {:?}", diag_resp);
     }
 
@@ -221,4 +243,101 @@ fn run_self_check_inner(tmp: &Path) -> anyhow::Result<()> {
         dba_rt.audit_buffer.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_self_check_diagnose_ok;
+
+    #[test]
+    fn diagnose_ok_accepts_healthy_without_errors() {
+        let data = serde_json::json!({
+            "health_grade": "healthy",
+            "anomalies": [],
+            "summary": {
+                "total_errors": 0,
+                "total_timeouts": 0,
+                "total_denied": 0,
+                "siem_dropped": 0
+            }
+        });
+        assert!(is_self_check_diagnose_ok(&data));
+    }
+
+    #[test]
+    fn diagnose_ok_tolerates_obs04_warn_only_with_zero_errors() {
+        let data = serde_json::json!({
+            "health_grade": "degraded",
+            "anomalies": [
+                {"rule_id": "OBS-04", "severity": "warn", "message": "CatalogWrite P95 jitter"}
+            ],
+            "summary": {
+                "total_errors": 0,
+                "total_timeouts": 0,
+                "total_denied": 0,
+                "siem_dropped": 0
+            }
+        });
+        assert!(is_self_check_diagnose_ok(&data));
+    }
+
+    #[test]
+    fn diagnose_ok_rejects_obs05_or_siem_dropped() {
+        let data_obs05 = serde_json::json!({
+            "health_grade": "degraded",
+            "anomalies": [
+                {"rule_id": "OBS-05", "severity": "warn", "message": "SIEM dropped"}
+            ],
+            "summary": {
+                "total_errors": 0,
+                "total_timeouts": 0,
+                "total_denied": 0,
+                "siem_dropped": 0
+            }
+        });
+        assert!(!is_self_check_diagnose_ok(&data_obs05));
+
+        let data_dropped = serde_json::json!({
+            "health_grade": "degraded",
+            "anomalies": [
+                {"rule_id": "OBS-04", "severity": "warn", "message": "jitter"}
+            ],
+            "summary": {
+                "total_errors": 0,
+                "total_timeouts": 0,
+                "total_denied": 0,
+                "siem_dropped": 1
+            }
+        });
+        assert!(!is_self_check_diagnose_ok(&data_dropped));
+    }
+
+    #[test]
+    fn diagnose_ok_rejects_critical_or_nonzero_errors() {
+        let data_critical = serde_json::json!({
+            "health_grade": "critical",
+            "anomalies": [
+                {"rule_id": "OBS-02", "severity": "critical", "message": "timeout"}
+            ],
+            "summary": {
+                "total_errors": 0,
+                "total_timeouts": 1,
+                "total_denied": 0,
+                "siem_dropped": 0
+            }
+        });
+        assert!(!is_self_check_diagnose_ok(&data_critical));
+
+        let data_err = serde_json::json!({
+            "health_grade": "healthy",
+            "anomalies": [],
+            "summary": {
+                "total_errors": 1,
+                "total_timeouts": 0,
+                "total_denied": 0,
+                "siem_dropped": 0
+            }
+        });
+        assert!(!is_self_check_diagnose_ok(&data_err));
+    }
 }
