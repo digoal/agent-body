@@ -13,7 +13,8 @@
 | [**v1.0.0 GA**](v1.0.0.md) | **2026-11-23** | **脑体分离 Agent 本体完整体：43 工具 · 88 SPI · 18 等待事件/性能体检 · AOPCC · 3 层图谱 · Mesh v1.0 · 双域审计 · Benchmark v3.8 · >1500L=0 模块化 · 320+ 全测全绿** | **43** | **320+** |
 | [**v1.1.0**](v1.1.0.md) | **2026-12-01** | **Phase 58~99 完整体：三态 `shadow_ab` · Know-How & Omni-RRF · 超集检索 × DB 模糊 · 微内核 3+12+3 · PG 18 事务海马体方案 A→B · 原生 PreToolUse Token Guard · Eagle 效能画像/处方/DiD 归因/净值账/机制级随机实验 · 四平台发版 (`Linux/macOS × x86_64/ARM64`) · Bench v4.1 (`W1~W22`, `DQ1~DQ12`, `PR-01~16`) · 16 类一等公民 CC-1~CC-8 对齐 · Phase 99 信任收敛与运行时正确性基线 · Phase 100.1 ActionEnvelope 与规范审计事件日志 · Phase 100.2 窄能力 SPI · Phase 100.3 旗舰规范源与可重建投影** | **43** | **721** |
 | [v1.2.0-rc1](v1.2.0-rc1.md) | 2026-12-06 | M0 canary：core10 默认、P0 止血、CI 零假绿、可复现构建、非 root 部署、SBOM/签名/provenance 发布链 | 43（默认暴露 10） | 744 |
-| [**v1.2.0 GA**](v1.2.0.md) | **2026-12-07** | **M0 + M1 内置信任切片 + M2 记忆代谢：R6-1/2/3 全量收口、OOB 审批、WAL+Outbox、`MemoryRecord v2`、Token Guard / 作用域热水合与跨会话评测** | **43（默认暴露 10）** | **待 Step 5 实测回填** |
+| [**v1.2.0 GA**](v1.2.0.md) | **2026-12-07** | **M0 + M1 内置信任切片 + M2 记忆代谢：R6-1/2/3 全量收口、OOB 审批、WAL+Outbox、`MemoryRecord v2`、Token Guard / 作用域热水合与跨会话评测** | **43（默认暴露 10）** | **832** |
+| [**v1.2.1**](v1.2.1.md) | **2026-12-08** | **安全与 M1 闭环补丁版：升级 `serde_json 1.0.157` 修复 `RUSTSEC-2026-0650`；补齐 `approval_token` 带外签发、`AuditOutbox` 生产排空与跨进程持久 `fencing_token` 下游校验；修复 macOS `/tmp` 符号链接 CI 单测兼容与 `OBS-04` 抖动容忍** | **43（默认暴露 10）** | **846** |
 
 ## 版本编号规则
 
