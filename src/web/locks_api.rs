@@ -15,6 +15,8 @@ pub struct LockViewItem {
     pub acquired_at: String,
     pub expires_at: String,
     pub remaining_ttl_secs: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fencing_token: Option<u64>,
 }
 
 impl From<CoordinationLock> for LockViewItem {
@@ -25,6 +27,7 @@ impl From<CoordinationLock> for LockViewItem {
         } else {
             0
         };
+        let fencing_token = crate::coordination::CoordinationEngine::extract_fencing_token(&rec);
 
         Self {
             lock_id: rec.lock_id,
@@ -35,6 +38,7 @@ impl From<CoordinationLock> for LockViewItem {
             acquired_at: rec.acquired_at,
             expires_at: rec.expires_at,
             remaining_ttl_secs: remaining,
+            fencing_token,
         }
     }
 }
@@ -50,6 +54,8 @@ pub struct ReleaseLockRequest {
     pub force: Option<bool>,
     #[serde(default)]
     pub approval_token: Option<String>,
+    #[serde(default)]
+    pub fencing_token: Option<u64>,
 }
 
 fn record_lock_audit_best_effort(
@@ -369,6 +375,19 @@ pub(crate) fn handle_lock_release_with_policy(
                     "Agent mismatch: lock held by another agent",
                 );
             }
+            if let Some(req_tok) = payload.fencing_token {
+                let active_tok =
+                    crate::coordination::CoordinationEngine::extract_fencing_token(&lock);
+                if active_tok != Some(req_tok) {
+                    return WebResponse::error(
+                        StatusCode::CONFLICT,
+                        &format!(
+                            "fencing_token mismatch: provided {}, active {:?}",
+                            req_tok, active_tok
+                        ),
+                    );
+                }
+            }
             match storage.delete_coordination_lock_if_holder(&lock.lock_id, holder) {
                 Ok(true) => WebResponse::success(serde_json::json!({
                     "released": true,
@@ -534,5 +553,67 @@ mod tests {
         }));
         let resp_replay = handle_lock_release_with_policy(&req_replay, &storage, &None, &policy);
         assert_eq!(resp_replay.status, StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn test_lock_view_exposes_fencing_token_and_release_rejects_stale_token() {
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("open"));
+        storage.init().expect("init");
+        let engine = crate::coordination::CoordinationEngine::new(storage.clone());
+
+        let (lock_id, active_token) = match engine
+            .try_acquire(&crate::coordination::LockRequest {
+                resource_type: crate::coordination::ResourceType::File,
+                resource_id: "/tmp/web-fencing-lock.rs".to_string(),
+                scope: crate::coordination::LockScope::Exclusive,
+                holder_agent: "web-holder".to_string(),
+                holder_pid: None,
+                ttl_seconds: 120,
+                metadata: None,
+            })
+            .expect("acquire")
+        {
+            crate::coordination::LockResult::Granted {
+                lock_id,
+                fencing_token,
+                ..
+            } => (lock_id, fencing_token),
+            other => panic!("expected granted, got {:?}", other),
+        };
+
+        // 1. LockViewItem 暴露 fencing_token
+        let list_resp = handle_locks_list(storage.as_ref());
+        assert_eq!(list_resp.status, StatusCode::OK);
+        let list_json: serde_json::Value =
+            serde_json::from_slice(&list_resp.body).expect("list json");
+        assert_eq!(list_json["data"][0]["fencing_token"], active_token);
+
+        // 2. 陈旧/错误的 fencing_token 返回 409 CONFLICT 且锁不被删除
+        let stale_req = post_release_req(serde_json::json!({
+            "lock_id": lock_id,
+            "holder_agent": "web-holder",
+            "fencing_token": active_token + 10
+        }));
+        let policy = PolicyConfig::default();
+        let stale_resp =
+            handle_lock_release_with_policy(&stale_req, storage.as_ref(), &None, &policy);
+        assert_eq!(stale_resp.status, StatusCode::CONFLICT);
+        assert!(storage
+            .get_coordination_lock("file", "/tmp/web-fencing-lock.rs")
+            .expect("lock still exists")
+            .is_some());
+
+        // 3. 匹配的 fencing_token 返回 200 OK 并释放锁
+        let ok_req = post_release_req(serde_json::json!({
+            "lock_id": lock_id,
+            "holder_agent": "web-holder",
+            "fencing_token": active_token
+        }));
+        let ok_resp = handle_lock_release_with_policy(&ok_req, storage.as_ref(), &None, &policy);
+        assert_eq!(ok_resp.status, StatusCode::OK);
+        assert!(storage
+            .get_coordination_lock("file", "/tmp/web-fencing-lock.rs")
+            .expect("lock released")
+            .is_none());
     }
 }

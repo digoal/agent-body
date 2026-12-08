@@ -309,6 +309,41 @@ impl PgStorageProvider {
         Ok(affected as usize)
     }
 
+    pub(super) fn impl_next_fencing_token(&self) -> Result<u64> {
+        let mut client = self.lock_client()?;
+        client.batch_execute("CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;")?;
+        let row = client.query_one("SELECT nextval('coordination_fencing_token_seq')", &[])?;
+        let val: i64 = row.get(0);
+        if val <= 1 {
+            // 首次写入序列时扫描现存锁 metadata（PG 侧为 JSONB）中的最大 fencing_token，防止历史库令牌倒退
+            let rows = client.query(
+                "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
+                &[],
+            )?;
+            let mut max_seen = 0i64;
+            for r in rows {
+                let meta_opt: Option<serde_json::Value> = r.get(0);
+                if let Some(tok) = meta_opt
+                    .as_ref()
+                    .and_then(|v| v.get("fencing_token"))
+                    .and_then(|x| x.as_u64())
+                {
+                    if let Ok(tok_i64) = i64::try_from(tok) {
+                        max_seen = max_seen.max(tok_i64);
+                    }
+                }
+            }
+            if max_seen >= val {
+                let next_row = client.query_one(
+                    "SELECT setval('coordination_fencing_token_seq', $1, true)",
+                    &[&(max_seen + 1)],
+                )?;
+                let bumped: i64 = next_row.get(0);
+                return Ok(u64::try_from(bumped).unwrap_or(1).max(1));
+            }
+        }
+        Ok(u64::try_from(val).unwrap_or(1).max(1))
+    }
 
 }
 
@@ -375,5 +410,9 @@ impl crate::storage::CoordinationStore for PgStorageProvider {
 
     fn gc_expired_lock_waits(&self) -> Result<usize> {
         self.impl_gc_expired_lock_waits()
+    }
+
+    fn next_fencing_token(&self) -> Result<u64> {
+        self.impl_next_fencing_token()
     }
 }

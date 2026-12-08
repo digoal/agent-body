@@ -243,6 +243,27 @@ impl McpToolRegistry {
                     bail!("缺少必填参数 path（资产绝对路径不能为空）");
                 }
                 let asset_type = args.get("type").and_then(|v| v.as_str()).unwrap_or("other");
+                let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
+                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+                let holder_agent = args
+                    .get("holder_agent")
+                    .or_else(|| args.get("agent_id"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(ambient_agent.as_deref());
+                let lock_res_type = if asset_type == "directory" {
+                    "directory"
+                } else {
+                    "file"
+                };
+                crate::coordination::CoordinationEngine::guard_resource_write_store(
+                    self.storage.provider().as_ref(),
+                    lock_res_type,
+                    path,
+                    holder_agent,
+                    fencing_token,
+                )?;
                 let default_owner = crate::config::Config::load_effective_or_default().effective_default_owner();
                 let owner = args.get("owner").and_then(|v| v.as_str()).unwrap_or(&default_owner);
                 let security_level = args.get("security_level").and_then(|v| v.as_str()).unwrap_or("internal");

@@ -122,6 +122,10 @@ pub trait CoordinationStore: Send + Sync {
     ) -> Result<Option<LockWaitEntry>>;
     fn update_lock_wait_status(&self, wait_id: &str, status: &str) -> Result<bool>;
     fn gc_expired_lock_waits(&self) -> Result<usize>;
+    /// 跨进程持久单调递增分配 fencing_token（消除进程级静态原子计数器重启回退风险）
+    fn next_fencing_token(&self) -> Result<u64> {
+        unsupported("CoordinationStore", "next_fencing_token")
+    }
 }
 
 /// R6-2 T6-1: 记忆访问热度批量回写窄能力（仅由最终 Top-K 命中入口显式调用，

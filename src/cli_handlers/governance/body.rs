@@ -735,6 +735,79 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 }
             }
         }
+        BodyCommands::Approve {
+            action,
+            target,
+            issued_by,
+            ttl_secs,
+            json,
+        } => {
+            let env_user = std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let issuer = issued_by
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or(env_user)
+                .unwrap_or_else(|| "cli-operator".to_string());
+            let issued = agent_body::body::issue_approval_token(
+                storage.provider().as_ref(),
+                &action,
+                target.as_deref(),
+                &issuer,
+                ttl_secs,
+            )?;
+            agent_body::audit::AuditLogger::record_best_effort(
+                &storage,
+                agent_body::audit::AuditEventInput::in_agent(
+                    "cli",
+                    "policy",
+                    "issue_approval_token",
+                )
+                .with_target(
+                    "action",
+                    format!(
+                        "{}{}",
+                        issued.ticket.action,
+                        issued
+                            .ticket
+                            .target
+                            .as_deref()
+                            .map(|t| format!(":{}", t))
+                            .unwrap_or_default()
+                    ),
+                )
+                .with_outcome("success")
+                .with_elapsed_us(t0.elapsed().as_micros() as i64)
+                .with_delta(serde_json::json!({
+                    "token_hash": issued.ticket.token_hash,
+                    "action": issued.ticket.action,
+                    "target": issued.ticket.target,
+                    "issued_by": issued.ticket.issued_by,
+                    "expires_at": issued.ticket.expires_at,
+                })),
+            );
+            let payload = serde_json::json!({
+                "approval_token": issued.token,
+                "ticket": issued.ticket,
+            });
+            if json {
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                println!("🔐 已签发带外一次性 L2 审批令牌 (SHA-256={}...)", &issued.ticket.token_hash[..12.min(issued.ticket.token_hash.len())]);
+                println!("  - action:     {}", issued.ticket.action);
+                if let Some(ref t) = issued.ticket.target {
+                    println!("  - target:     {}", t);
+                }
+                println!("  - issued_by:  {}", issued.ticket.issued_by);
+                println!("  - expires_at: {}", issued.ticket.expires_at);
+                println!("  - token:      {}", payload["approval_token"].as_str().unwrap_or(""));
+            }
+        }
     }
 
     Ok(())

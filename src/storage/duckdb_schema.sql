@@ -6,6 +6,7 @@ CREATE SEQUENCE IF NOT EXISTS changes_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS links_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS fact_edges_seq START 1;
 CREATE SEQUENCE IF NOT EXISTS kernel_event_log_seq START 1;
+CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;
 
 CREATE TABLE IF NOT EXISTS kernel_event_log (
     epoch_seq       BIGINT PRIMARY KEY DEFAULT nextval('kernel_event_log_seq'),

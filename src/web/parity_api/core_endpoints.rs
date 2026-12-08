@@ -209,6 +209,10 @@ pub struct AssetRegisterBody {
     pub owner: Option<String>,
     pub security_level: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub fencing_token: Option<u64>,
+    #[serde(default)]
+    pub holder_agent: Option<String>,
 }
 
 pub fn handle_assets_register(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
@@ -219,10 +223,35 @@ pub fn handle_assets_register(req: &HttpRequest, storage: &dyn StorageProvider) 
     if body.path.trim().is_empty() {
         return WebResponse::error(StatusCode::BAD_REQUEST, "path must not be empty");
     }
+    let trimmed_path = body.path.trim().to_string();
+    let lock_res_type = if body.asset_type.as_deref() == Some("directory") {
+        "directory"
+    } else {
+        "file"
+    };
+    let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+    let holder = body
+        .holder_agent
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(ambient_agent.as_deref());
+    if let Err(err) = crate::coordination::CoordinationEngine::guard_resource_write_store(
+        storage,
+        lock_res_type,
+        &trimmed_path,
+        holder,
+        body.fencing_token,
+    ) {
+        return WebResponse::error(
+            StatusCode::CONFLICT,
+            &format!("Coordination fencing guard rejected asset register: {}", err),
+        );
+    }
     let default_owner = Config::load_effective_or_default().effective_default_owner();
     let rec = AssetRecord {
         id: uuid::Uuid::new_v4().to_string(),
-        path: body.path.trim().to_string(),
+        path: trimmed_path,
         asset_type: body.asset_type.unwrap_or_else(|| "other".to_string()),
         owner: body.owner.unwrap_or(default_owner),
         security_level: body.security_level.unwrap_or_else(|| "internal".to_string()),
@@ -507,6 +536,75 @@ pub fn handle_hooks_generate(req: &HttpRequest) -> HttpResponse {
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Hook generate failed: {}", e),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordination::{CoordinationEngine, LockRequest, LockResult, LockScope, ResourceType};
+    use crate::storage::sqlite_provider::SqliteStorageProvider;
+    use crate::web::http::Method;
+    use std::collections::HashMap;
+
+    fn post_json_req(path: &str, body: serde_json::Value) -> HttpRequest {
+        let mut headers = HashMap::new();
+        headers.insert("content-type".to_string(), "application/json".to_string());
+        HttpRequest {
+            method: Method::Post,
+            path: path.to_string(),
+            raw_query: String::new(),
+            query_params: HashMap::new(),
+            headers,
+            body: serde_json::to_vec(&body).expect("serialize"),
+        }
+    }
+
+    #[test]
+    fn test_web_assets_register_enforces_fencing_guard() {
+        let storage = Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite"));
+        storage.init().expect("init");
+        let engine = CoordinationEngine::new(storage.clone());
+
+        let token = match engine
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: "/tmp/web-guarded-asset.rs".to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "owner-agent".to_string(),
+                holder_pid: None,
+                ttl_seconds: 120,
+                metadata: None,
+            })
+            .expect("acquire")
+        {
+            LockResult::Granted { fencing_token, .. } => fencing_token,
+            other => panic!("expected granted, got {:?}", other),
+        };
+
+        let stale_req = post_json_req(
+            "/api/v1/assets/register",
+            serde_json::json!({
+                "path": "/tmp/web-guarded-asset.rs",
+                "asset_type": "script",
+                "holder_agent": "owner-agent",
+                "fencing_token": token + 1
+            }),
+        );
+        let stale_resp = handle_assets_register(&stale_req, storage.as_ref());
+        assert_eq!(stale_resp.status, StatusCode::CONFLICT);
+
+        let ok_req = post_json_req(
+            "/api/v1/assets/register",
+            serde_json::json!({
+                "path": "/tmp/web-guarded-asset.rs",
+                "asset_type": "script",
+                "holder_agent": "owner-agent",
+                "fencing_token": token
+            }),
+        );
+        let ok_resp = handle_assets_register(&ok_req, storage.as_ref());
+        assert_eq!(ok_resp.status, StatusCode::OK);
     }
 }
 

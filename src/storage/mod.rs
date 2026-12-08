@@ -749,6 +749,10 @@ impl Storage {
         self.provider.gc_expired_lock_waits()
     }
 
+    pub fn next_fencing_token(&self) -> Result<u64> {
+        self.provider.next_fencing_token()
+    }
+
     // ─── Phase 27: Empirical Benchmark & Effectiveness Ledger ─────────
     pub fn insert_benchmark_run(&self, run: &BenchmarkRunRecord) -> Result<()> {
         self.provider.insert_benchmark_run(run)

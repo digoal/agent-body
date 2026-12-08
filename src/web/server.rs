@@ -648,6 +648,12 @@ impl WebServer {
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => audit_api::handle_audit_agent_trace(req),
             (Method::Get, "/api/v1/audit/chain/verify") => audit_api::handle_audit_chain_verify(),
+            (Method::Post, "/api/v1/policy/approve") => {
+                audit_api::handle_policy_approve(req, storage.as_ref(), auth_token)
+            }
+            (Method::Post, "/api/v1/audit/outbox/flush") => {
+                audit_api::handle_audit_outbox_flush(req, storage.as_ref())
+            }
             (Method::Get, "/api/v1/eagle/session") => audit_api::handle_eagle_endpoint(req, &storage, "session"),
             (Method::Get, "/api/v1/eagle/agent") => audit_api::handle_eagle_endpoint(req, &storage, "agent"),
             (Method::Get, "/api/v1/eagle/diagnose") => audit_api::handle_eagle_endpoint(req, &storage, "diagnose"),

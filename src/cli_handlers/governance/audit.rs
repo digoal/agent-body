@@ -210,6 +210,39 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     );
                 }
             }
+            AuditCommands::FlushOutbox { path, json } => {
+                let outbox_path = path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(agent_body::storage::canonical::default_audit_outbox_path);
+                let flushed = agent_body::storage::canonical::flush_audit_outbox(
+                    storage.provider().as_ref(),
+                    &outbox_path,
+                )?;
+                let remaining_pending = agent_body::storage::canonical::pending_audit_intents(
+                    storage.provider().as_ref(),
+                    200,
+                )
+                .map(|v| v.len())
+                .unwrap_or(0);
+                let out = serde_json::json!({
+                    "flushed": flushed,
+                    "path": outbox_path.display().to_string(),
+                    "remaining_pending_intents": remaining_pending,
+                });
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    println!(
+                        "🔁 规范审计 outbox 回放完成: flushed={} | 剩余挂起 intent={} | path={}",
+                        flushed,
+                        remaining_pending,
+                        outbox_path.display()
+                    );
+                }
+            }
         }
 
     Ok(())

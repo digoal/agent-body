@@ -2,7 +2,6 @@ pub mod lock_registry;
 pub mod deadlock;
 mod events;
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use anyhow::Result;
 use chrono::{Duration, Utc};
@@ -101,11 +100,17 @@ impl From<CoordinationLock> for LockInfo {
     }
 }
 
-static NEXT_FENCING_TOKEN: AtomicU64 = AtomicU64::new(1);
+fn is_lock_expired_at(expires_at: &str, now: chrono::DateTime<Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(expires_at)
+        .map(|dt| dt.with_timezone(&Utc) <= now)
+        .unwrap_or(false)
+}
 
-fn allocate_fencing_token(base_metadata: Option<serde_json::Value>) -> (u64, serde_json::Value) {
-    let token = NEXT_FENCING_TOKEN.fetch_add(1, Ordering::SeqCst);
-    let merged = match base_metadata {
+fn merge_fencing_token_metadata(
+    base_metadata: Option<serde_json::Value>,
+    token: u64,
+) -> serde_json::Value {
+    match base_metadata {
         Some(serde_json::Value::Object(mut map)) => {
             map.insert("fencing_token".to_string(), serde_json::json!(token));
             serde_json::Value::Object(map)
@@ -115,37 +120,6 @@ fn allocate_fencing_token(base_metadata: Option<serde_json::Value>) -> (u64, ser
             "fencing_token": token,
         }),
         None => serde_json::json!({ "fencing_token": token }),
-    };
-    (token, merged)
-}
-
-fn seed_fencing_token(storage: &dyn StorageProvider) {
-    let mut max_seen = 0u64;
-    if let Ok(locks) = storage.list_coordination_locks(None) {
-        for lock in locks {
-            if let Some(tok) = lock
-                .metadata
-                .as_ref()
-                .and_then(|m| m.get("fencing_token"))
-                .and_then(|v| v.as_u64())
-            {
-                max_seen = max_seen.max(tok);
-            }
-        }
-    }
-    if let Ok(events) = storage.event_query(&agent_body_sdk::EventQueryFilter {
-        stream: Some("coordination".to_string()),
-        limit: 0,
-        ..Default::default()
-    }) {
-        for ev in events {
-            if let Some(tok) = ev.payload.get("fencing_token").and_then(|v| v.as_u64()) {
-                max_seen = max_seen.max(tok);
-            }
-        }
-    }
-    if max_seen > 0 {
-        NEXT_FENCING_TOKEN.fetch_max(max_seen.saturating_add(1), Ordering::SeqCst);
     }
 }
 
@@ -156,13 +130,168 @@ pub struct CoordinationEngine {
 
 impl CoordinationEngine {
     pub fn new(storage: Arc<dyn StorageProvider>) -> Self {
-        seed_fencing_token(storage.as_ref());
         Self { storage, event_bus: None }
     }
 
     pub fn with_event_bus(storage: Arc<dyn StorageProvider>, event_bus: crate::hooks::EventBusHandle) -> Self {
-        seed_fencing_token(storage.as_ref());
         Self { storage, event_bus: Some(event_bus) }
+    }
+
+    fn allocate_fencing_token(
+        &self,
+        base_metadata: Option<serde_json::Value>,
+    ) -> Result<(u64, serde_json::Value)> {
+        let token = self.storage.next_fencing_token()?;
+        let merged = merge_fencing_token_metadata(base_metadata, token);
+        Ok((token, merged))
+    }
+
+    /// 从锁 metadata 中提取单调 fencing_token
+    pub fn extract_fencing_token(lock: &CoordinationLock) -> Option<u64> {
+        lock.metadata
+            .as_ref()
+            .and_then(|m| m.get("fencing_token"))
+            .and_then(|v| v.as_u64())
+    }
+
+    /// 校验指定 lock_id 的活动锁是否持有匹配的 fencing_token
+    pub fn verify_lock_id_fencing_token_store(
+        storage: &dyn crate::storage::CoordinationStore,
+        lock_id: &str,
+        expected_token: u64,
+    ) -> Result<()> {
+        let now = Utc::now();
+        let active = storage
+            .list_coordination_locks(None)?
+            .into_iter()
+            .find(|l| l.lock_id == lock_id && !is_lock_expired_at(&l.expires_at, now));
+        let Some(lock) = active else {
+            anyhow::bail!(
+                "stale or expired lock '{}': fencing_token {} is no longer active",
+                lock_id,
+                expected_token
+            );
+        };
+        match Self::extract_fencing_token(&lock) {
+            Some(actual) if actual == expected_token => Ok(()),
+            Some(actual) => anyhow::bail!(
+                "fencing_token mismatch for lock '{}': expected {}, active {}",
+                lock_id,
+                expected_token,
+                actual
+            ),
+            None => anyhow::bail!(
+                "fencing_token mismatch for lock '{}': active lock has no fencing_token",
+                lock_id
+            ),
+        }
+    }
+
+    pub fn verify_fencing_token(&self, lock_id: &str, expected_token: u64) -> Result<()> {
+        Self::verify_lock_id_fencing_token_store(self.storage.as_ref(), lock_id, expected_token)
+    }
+
+    /// 下游写入/变更保护：若调用方携带 fencing_token 则强校验仍匹配活动锁且未过期/未易主；
+    /// 若未携带 fencing_token，当目标资源或其父路径被其他持有者排他锁定时拒绝写入。
+    pub fn guard_resource_write_store(
+        storage: &dyn crate::storage::CoordinationStore,
+        resource_type: &str,
+        resource_id: &str,
+        holder_agent: Option<&str>,
+        fencing_token: Option<u64>,
+    ) -> Result<()> {
+        let rt_enum = ResourceType::from_str_loose(resource_type);
+        let norm_id = LockRegistry::normalize_resource_id(&rt_enum, resource_id);
+        let norm_rt = rt_enum.as_str();
+        let now = Utc::now();
+        let active_locks: Vec<CoordinationLock> = storage
+            .list_coordination_locks(None)?
+            .into_iter()
+            .filter(|l| !is_lock_expired_at(&l.expires_at, now))
+            .collect();
+
+        let matching: Vec<&CoordinationLock> = active_locks
+            .iter()
+            .filter(|l| {
+                (l.resource_type == norm_rt && l.resource_id == norm_id)
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        norm_rt,
+                        &norm_id,
+                        &l.resource_type,
+                        &l.resource_id,
+                    )
+            })
+            .collect();
+
+        if let Some(tok) = fencing_token {
+            let Some(matched) = matching
+                .iter()
+                .copied()
+                .find(|l| Self::extract_fencing_token(l) == Some(tok))
+            else {
+                anyhow::bail!(
+                    "stale or invalid fencing_token {} for {}:{}",
+                    tok,
+                    norm_rt,
+                    norm_id
+                );
+            };
+            if let Some(holder) = holder_agent.map(str::trim).filter(|s| !s.is_empty()) {
+                if matched.scope == "exclusive" && matched.holder_agent != holder {
+                    anyhow::bail!(
+                        "fencing_token {} belongs to holder '{}', not '{}'",
+                        tok,
+                        matched.holder_agent,
+                        holder
+                    );
+                }
+            }
+            for other in &matching {
+                if other.scope == "exclusive" && other.holder_agent != matched.holder_agent {
+                    anyhow::bail!(
+                        "resource {}:{} has conflicting exclusive lock held by '{}'",
+                        norm_rt,
+                        norm_id,
+                        other.holder_agent
+                    );
+                }
+            }
+            return Ok(());
+        }
+
+        let clean_holder = holder_agent.map(str::trim).filter(|s| !s.is_empty());
+        for lock in matching {
+            if lock.scope == "exclusive"
+                && clean_holder
+                    .map(|h| h != lock.holder_agent)
+                    .unwrap_or(true)
+            {
+                anyhow::bail!(
+                    "resource {}:{} is exclusively locked by '{}' (lock_id={}); provide matching holder/fencing_token",
+                    norm_rt,
+                    norm_id,
+                    lock.holder_agent,
+                    lock.lock_id
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn guard_resource_write(
+        &self,
+        resource_type: &str,
+        resource_id: &str,
+        holder_agent: Option<&str>,
+        fencing_token: Option<u64>,
+    ) -> Result<()> {
+        Self::guard_resource_write_store(
+            self.storage.as_ref(),
+            resource_type,
+            resource_id,
+            holder_agent,
+            fencing_token,
+        )
     }
 
     /// 尝试获取资源协作互斥/共享锁（非阻塞）
@@ -177,7 +306,7 @@ impl CoordinationEngine {
             if existing.holder_agent == req.holder_agent {
                 let new_expires = (Utc::now() + Duration::seconds(req.ttl_seconds.min(3600) as i64)).to_rfc3339();
                 let (fencing_token, meta_val) =
-                    allocate_fencing_token(req.metadata.clone().or(existing.metadata.clone()));
+                    self.allocate_fencing_token(req.metadata.clone().or(existing.metadata.clone()))?;
                 let updated_lock = CoordinationLock {
                     lock_id: existing.lock_id.clone(),
                     resource_type: rt_str.to_string(),
@@ -238,7 +367,7 @@ impl CoordinationEngine {
         let now = Utc::now();
         let ttl = req.ttl_seconds.clamp(5, 3600); // 最小 5 秒，最大 1 小时
         let expires_at = (now + Duration::seconds(ttl as i64)).to_rfc3339();
-        let (fencing_token, meta_val) = allocate_fencing_token(req.metadata.clone());
+        let (fencing_token, meta_val) = self.allocate_fencing_token(req.metadata.clone())?;
 
         let lock = CoordinationLock {
             lock_id: lock_id.clone(),
@@ -406,6 +535,26 @@ impl CoordinationEngine {
         holder_agent: Option<&str>,
         force: bool,
     ) -> Result<(Option<String>, bool)> {
+        self.release_flexible_with_fencing(
+            lock_id,
+            resource_type,
+            resource_id,
+            holder_agent,
+            force,
+            None,
+        )
+    }
+
+    /// 带可选 `fencing_token` 校验的统一释放入口：非强制释放且显式提供 `fencing_token` 时强校验令牌与活动锁一致
+    pub fn release_flexible_with_fencing(
+        &self,
+        lock_id: Option<&str>,
+        resource_type: Option<&str>,
+        resource_id: Option<&str>,
+        holder_agent: Option<&str>,
+        force: bool,
+        fencing_token: Option<u64>,
+    ) -> Result<(Option<String>, bool)> {
         let explicit_id = lock_id.map(str::trim).filter(|s| !s.is_empty());
         let resolved_id = if let Some(id) = explicit_id {
             id.to_string()
@@ -416,12 +565,32 @@ impl CoordinationEngine {
             let rt_enum = ResourceType::from_str_loose(rt);
             let norm_id = LockRegistry::normalize_resource_id(&rt_enum, rid);
             let Some(existing) = self.storage.get_coordination_lock(rt_enum.as_str(), &norm_id)? else {
+                if !force {
+                    if let Some(tok) = fencing_token {
+                        anyhow::bail!(
+                            "stale or invalid fencing_token {} for {}:{}: no active lock found",
+                            tok,
+                            rt_enum.as_str(),
+                            norm_id
+                        );
+                    }
+                }
                 return Ok((None, false));
             };
             existing.lock_id
         } else {
             anyhow::bail!("必须提供 lock_id 或 (resource_type + resource_id)");
         };
+
+        if !force {
+            if let Some(tok) = fencing_token {
+                Self::verify_lock_id_fencing_token_store(
+                    self.storage.as_ref(),
+                    &resolved_id,
+                    tok,
+                )?;
+            }
+        }
 
         let released = if force {
             self.force_release(&resolved_id)?
@@ -445,7 +614,7 @@ impl CoordinationEngine {
             let new_exp = (current_exp + Duration::seconds(add_sec as i64)).to_rfc3339();
 
             let mut updated = l;
-            let (fencing_token, meta_val) = allocate_fencing_token(updated.metadata.take());
+            let (fencing_token, meta_val) = self.allocate_fencing_token(updated.metadata.take())?;
             updated.expires_at = new_exp;
             updated.metadata = Some(meta_val);
             let renewed = self.storage.insert_coordination_lock(&updated)?;
@@ -876,5 +1045,191 @@ mod tests {
             .expect("rel3");
         assert_eq!(id3.as_deref(), Some(lock_id2.as_str()));
         assert!(rel3);
+    }
+
+    #[test]
+    fn test_fencing_token_persists_monotonic_across_reopen_sqlite() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("fencing-persist.db");
+
+        let t1 = {
+            let s1 = crate::storage::Storage::open(&db_path).expect("open db 1");
+            let e1 = CoordinationEngine::new(s1.provider().clone());
+            let res = e1
+                .try_acquire(&LockRequest {
+                    resource_type: ResourceType::File,
+                    resource_id: "/tmp/persist_lock.rs".to_string(),
+                    scope: LockScope::Exclusive,
+                    holder_agent: "proc-1".to_string(),
+                    holder_pid: None,
+                    ttl_seconds: 60,
+                    metadata: None,
+                })
+                .expect("acquire 1");
+            match res {
+                LockResult::Granted { fencing_token, .. } => fencing_token,
+                other => panic!("expected granted 1, got {:?}", other),
+            }
+        };
+
+        let t2 = {
+            let s2 = crate::storage::Storage::open(&db_path).expect("open db 2");
+            let e2 = CoordinationEngine::new(s2.provider().clone());
+            let res = e2
+                .try_acquire(&LockRequest {
+                    resource_type: ResourceType::File,
+                    resource_id: "/tmp/persist_lock.rs".to_string(),
+                    scope: LockScope::Exclusive,
+                    holder_agent: "proc-1".to_string(),
+                    holder_pid: None,
+                    ttl_seconds: 60,
+                    metadata: None,
+                })
+                .expect("acquire 2");
+            match res {
+                LockResult::Granted { fencing_token, .. } => fencing_token,
+                other => panic!("expected granted 2, got {:?}", other),
+            }
+        };
+
+        assert!(t1 >= 1);
+        assert!(t2 > t1, "expected t2 ({}) > t1 ({}) across DB reopen", t2, t1);
+    }
+
+    #[test]
+    fn test_fencing_token_concurrent_sqlite_threads_unique_monotonic() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("fencing-concurrent.db");
+        let storage = crate::storage::Storage::open(&db_path).expect("open db");
+        let provider = storage.provider().clone();
+
+        let mut handles = Vec::new();
+        for idx in 0..4 {
+            let p = provider.clone();
+            handles.push(std::thread::spawn(move || {
+                let engine = CoordinationEngine::new(p);
+                let mut tokens = Vec::new();
+                for iter in 0..5 {
+                    let res = engine
+                        .try_acquire(&LockRequest {
+                            resource_type: ResourceType::Custom,
+                            resource_id: format!("res-{}-{}", idx, iter),
+                            scope: LockScope::Exclusive,
+                            holder_agent: format!("worker-{}", idx),
+                            holder_pid: None,
+                            ttl_seconds: 60,
+                            metadata: None,
+                        })
+                        .expect("acquire");
+                    if let LockResult::Granted { fencing_token, .. } = res {
+                        tokens.push(fencing_token);
+                    }
+                }
+                tokens
+            }));
+        }
+
+        let mut all_tokens = Vec::new();
+        for h in handles {
+            all_tokens.extend(h.join().expect("join"));
+        }
+        assert_eq!(all_tokens.len(), 20);
+        all_tokens.sort_unstable();
+        all_tokens.dedup();
+        assert_eq!(all_tokens.len(), 20);
+        assert_eq!(all_tokens.last().copied().unwrap_or(0), 20);
+    }
+
+    #[test]
+    fn test_duckdb_next_fencing_token_monotonic() {
+        use crate::storage::CoordinationStore;
+        let duck = crate::storage::DuckDbStorageProvider::open_in_memory().expect("duckdb");
+        let t1 = duck.next_fencing_token().expect("t1");
+        let t2 = duck.next_fencing_token().expect("t2");
+        let t3 = duck.next_fencing_token().expect("t3");
+        assert_eq!((t1, t2, t3), (1, 2, 3));
+    }
+
+    #[test]
+    fn test_guard_resource_write_and_release_flexible_fencing_enforcement() {
+        let storage = Arc::new(crate::storage::SqliteStorageProvider::open_in_memory().expect("open"));
+        storage.init().expect("init");
+        let engine = CoordinationEngine::new(storage.clone());
+
+        let (dir_lock_id, dir_tok) = match engine
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::Directory,
+                resource_id: "/tmp/guarded-ws".to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-alpha".to_string(),
+                holder_pid: None,
+                ttl_seconds: 60,
+                metadata: None,
+            })
+            .expect("acquire dir lock")
+        {
+            LockResult::Granted {
+                lock_id,
+                fencing_token,
+                ..
+            } => (lock_id, fencing_token),
+            other => panic!("expected granted, got {:?}", other),
+        };
+
+        // 1. 合法 fencing_token 对子文件路径写入校验通过
+        engine
+            .guard_resource_write(
+                "file",
+                "/tmp/guarded-ws/main.rs",
+                Some("agent-alpha"),
+                Some(dir_tok),
+            )
+            .expect("valid token should pass");
+
+        // 2. 错误/陈旧 fencing_token 或不同 holder 无 token 写入子文件均被拒绝
+        assert!(engine
+            .guard_resource_write(
+                "file",
+                "/tmp/guarded-ws/main.rs",
+                Some("agent-alpha"),
+                Some(dir_tok + 99),
+            )
+            .is_err());
+        assert!(engine
+            .guard_resource_write("file", "/tmp/guarded-ws/main.rs", Some("agent-beta"), None)
+            .is_err());
+
+        // 3. 释放时错误 fencing_token 拒绝，正确 fencing_token 成功
+        assert!(engine
+            .release_flexible_with_fencing(
+                Some(&dir_lock_id),
+                None,
+                None,
+                Some("agent-alpha"),
+                false,
+                Some(dir_tok + 1),
+            )
+            .is_err());
+        let (_, released) = engine
+            .release_flexible_with_fencing(
+                Some(&dir_lock_id),
+                None,
+                None,
+                Some("agent-alpha"),
+                false,
+                Some(dir_tok),
+            )
+            .expect("release with valid token");
+        assert!(released);
+
+        // 4. 锁释放后，原 fencing_token 即成为 stale token，必须继续拒绝写入
+        assert!(engine
+            .guard_resource_write(
+                "file",
+                "/tmp/guarded-ws/main.rs",
+                Some("agent-alpha"),
+                Some(dir_tok),
+            )
+            .is_err());
     }
 }

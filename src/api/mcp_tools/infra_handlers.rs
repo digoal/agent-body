@@ -324,13 +324,15 @@ impl McpToolRegistry {
                     .or(ambient_agent.as_deref())
                     .or(Some("current-agent"));
                 let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+                let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
                 let engine = CoordinationEngine::new(self.storage.provider().clone());
-                let (resolved_id, released) = engine.release_flexible(
+                let (resolved_id, released) = engine.release_flexible_with_fencing(
                     lock_id,
                     resource_type,
                     resource_id,
                     holder,
                     force,
+                    fencing_token,
                 )?;
                 Ok(serde_json::to_string_pretty(&serde_json::json!({
                     "lock_id": resolved_id.unwrap_or_default(),

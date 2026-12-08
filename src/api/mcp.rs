@@ -1467,4 +1467,116 @@ mod tests {
             .expect("fact text");
         assert!(crate::benchmark::provenance::estimate_tokens(fact_text) <= 25);
     }
+
+    #[test]
+    fn test_mcp_body_lock_release_and_asset_register_enforce_fencing_token() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::new(storage);
+
+        let acq_resp = server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":950,"method":"tools/call","params":{"name":"body_lock_acquire","arguments":{"resource_type":"file","resource_id":"/tmp/mcp-fenced-asset.rs","holder_agent":"agent-fence","ttl_seconds":120}}}"#,
+            )
+            .expect("acquire");
+        let acq_v: Value = serde_json::from_str(&acq_resp).expect("acq json");
+        assert_eq!(acq_v["result"]["isError"], false);
+        let granted: Value = serde_json::from_str(
+            acq_v["result"]["content"][0]["text"]
+                .as_str()
+                .expect("acq text"),
+        )
+        .expect("granted json");
+        let lock_id = granted["lock_id"].as_str().expect("lock_id").to_string();
+        let active_tok = granted["fencing_token"].as_u64().expect("fencing_token");
+
+        // 1. body_asset_register 传入过期/错误 fencing_token 必须失败
+        let stale_asset_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 951,
+            "method": "tools/call",
+            "params": {
+                "name": "body_asset_register",
+                "arguments": {
+                    "path": "/tmp/mcp-fenced-asset.rs",
+                    "type": "script",
+                    "holder_agent": "agent-fence",
+                    "fencing_token": active_tok + 7
+                }
+            }
+        });
+        let stale_asset_v: Value = serde_json::from_str(
+            &server
+                .handle_message(&stale_asset_req.to_string())
+                .expect("stale asset"),
+        )
+        .expect("stale asset json");
+        assert_eq!(stale_asset_v["result"]["isError"], true);
+
+        // 2. 传入合法 fencing_token 注册资产成功
+        let ok_asset_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 952,
+            "method": "tools/call",
+            "params": {
+                "name": "body_asset_register",
+                "arguments": {
+                    "path": "/tmp/mcp-fenced-asset.rs",
+                    "type": "script",
+                    "holder_agent": "agent-fence",
+                    "fencing_token": active_tok
+                }
+            }
+        });
+        let ok_asset_v: Value = serde_json::from_str(
+            &server
+                .handle_message(&ok_asset_req.to_string())
+                .expect("ok asset"),
+        )
+        .expect("ok asset json");
+        assert_eq!(ok_asset_v["result"]["isError"], false);
+
+        // 3. body_lock_release 传入错误 fencing_token 必须被拒绝
+        let stale_rel_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 953,
+            "method": "tools/call",
+            "params": {
+                "name": "body_lock_release",
+                "arguments": {
+                    "lock_id": lock_id,
+                    "holder_agent": "agent-fence",
+                    "fencing_token": active_tok + 7
+                }
+            }
+        });
+        let stale_rel_v: Value = serde_json::from_str(
+            &server
+                .handle_message(&stale_rel_req.to_string())
+                .expect("stale rel"),
+        )
+        .expect("stale rel json");
+        assert_eq!(stale_rel_v["result"]["isError"], true);
+
+        // 4. 传入匹配 fencing_token 释放锁成功
+        let ok_rel_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 954,
+            "method": "tools/call",
+            "params": {
+                "name": "body_lock_release",
+                "arguments": {
+                    "lock_id": lock_id,
+                    "holder_agent": "agent-fence",
+                    "fencing_token": active_tok
+                }
+            }
+        });
+        let ok_rel_v: Value = serde_json::from_str(
+            &server
+                .handle_message(&ok_rel_req.to_string())
+                .expect("ok rel"),
+        )
+        .expect("ok rel json");
+        assert_eq!(ok_rel_v["result"]["isError"], false);
+    }
 }

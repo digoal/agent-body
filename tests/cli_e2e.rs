@@ -449,6 +449,64 @@ fn test_cli_memory_placement_locks_and_demo_commands() {
         .output()
         .expect("demo reset");
     assert!(demo_rst.status.success());
+
+    // 5. body approve --action lock_force_release --target lock-demo --json
+    let appr_out = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "body",
+            "approve",
+            "--action",
+            "lock_force_release",
+            "--target",
+            "lock-demo",
+            "--issued-by",
+            "cli-tester",
+            "--json",
+        ])
+        .output()
+        .expect("body approve");
+    assert!(
+        appr_out.status.success(),
+        "body approve failed: {}",
+        String::from_utf8_lossy(&appr_out.stderr)
+    );
+    let appr_json: serde_json::Value =
+        serde_json::from_slice(&appr_out.stdout).expect("parse approve json");
+    let tok = appr_json["approval_token"]
+        .as_str()
+        .expect("approval_token in cli json");
+    assert!(tok.starts_with("ab_appr_"));
+    assert_eq!(appr_json["ticket"]["action"], "lock_force_release");
+    assert_eq!(appr_json["ticket"]["target"], "lock-demo");
+    assert!(appr_json["ticket"]["token_hash"]
+        .as_str()
+        .map(|s| s.len() == 64)
+        .unwrap_or(false));
+
+    // 6. audit flush-outbox --path <tmp> --json
+    let outbox_path = tmp.path().join("cli-audit-outbox.jsonl");
+    let flush_empty = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "audit",
+            "flush-outbox",
+            "--path",
+            outbox_path.to_str().expect("utf8"),
+            "--json",
+        ])
+        .output()
+        .expect("audit flush-outbox");
+    assert!(
+        flush_empty.status.success(),
+        "audit flush-outbox failed: {}",
+        String::from_utf8_lossy(&flush_empty.stderr)
+    );
+    let flush_json: serde_json::Value =
+        serde_json::from_slice(&flush_empty.stdout).expect("parse flush-outbox json");
+    assert_eq!(flush_json["flushed"], 0);
 }
 
 #[test]

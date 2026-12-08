@@ -27,6 +27,8 @@ pub struct SchedulerCycleReport {
     pub expired_memories_archived: usize,
     #[serde(default)]
     pub events_archived_pruned: usize,
+    #[serde(default)]
+    pub audit_outbox_flushed: usize,
 }
 
 /// 后台巡查与增量调度引擎
@@ -157,6 +159,19 @@ impl BackgroundScheduler {
                 }
             };
 
+        // 8.7 规范审计降级 outbox 自动回放清空 (R7-1 M1 闭环)
+        let outbox_path = crate::storage::canonical::default_audit_outbox_path();
+        let audit_outbox_flushed = match crate::storage::canonical::flush_audit_outbox(
+            self.storage.provider().as_ref(),
+            &outbox_path,
+        ) {
+            Ok(count) => count,
+            Err(e) => {
+                eprintln!("[Scheduler][WARN] 审计 outbox 回放失败: {}", e);
+                0
+            }
+        };
+
         // 9. 五维本体稳态体检与 L1 自主自愈反射 (Phase 44)
         let mut vitals = crate::body::HomeostasisVitalsEngine::assess(&self.storage);
         let mut homeostasis_healed = false;
@@ -210,6 +225,7 @@ impl BackgroundScheduler {
             sleep_events_compacted,
             expired_memories_archived,
             events_archived_pruned,
+            audit_outbox_flushed,
         };
 
         crate::audit::AuditLogger::record_best_effort(
@@ -245,5 +261,64 @@ mod tests {
         let report = scheduler.run_inspection_cycle().expect("run_cycle");
         // 验证巡检报告结构与指标
         assert!(report.graph_nodes_updated > 0 || report.synced_processes > 0);
+        assert!(report.audit_outbox_flushed < usize::MAX);
+    }
+
+    #[test]
+    fn test_scheduler_flushes_audit_outbox_integration() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let outbox_path = tmp.path().join("audit-outbox.jsonl");
+        let trace_id = "trace-sched-outbox-1";
+        let action = agent_body_sdk::ActionEnvelope::new(trace_id, "daemon:test:outbox");
+        let intent_rec = crate::audit::AuditLogger::build_sanitized_record(
+            crate::audit::AuditEventInput::out_of_agent("daemon", "scheduler", "audit", "outbox_test")
+                .with_trace(trace_id)
+                .with_target("file", outbox_path.display().to_string())
+                .with_outcome("intent")
+                .with_action(action.clone()),
+        );
+        crate::storage::canonical::record_audit_intent(
+            storage.provider().as_ref(),
+            &intent_rec,
+            &action,
+        )
+        .expect("record intent");
+        let comp_rec = crate::audit::AuditLogger::build_sanitized_record(
+            crate::audit::AuditEventInput::out_of_agent("daemon", "scheduler", "audit", "outbox_test")
+                .with_trace(trace_id)
+                .with_target("file", outbox_path.display().to_string())
+                .with_outcome("success")
+                .with_action(action.clone()),
+        );
+        let entry = crate::storage::canonical::AuditOutboxEntry {
+            record: comp_rec,
+            action,
+            failed_at: chrono::Utc::now().to_rfc3339(),
+            last_error: "simulated spill".to_string(),
+        };
+        std::fs::write(
+            &outbox_path,
+            format!("{}\n", serde_json::to_string(&entry).expect("json")),
+        )
+        .expect("write outbox");
+
+        let scheduler = BackgroundScheduler::new(storage.clone());
+        let flushed = crate::storage::canonical::flush_audit_outbox(
+            scheduler.storage.provider().as_ref(),
+            &outbox_path,
+        )
+        .expect("flush outbox");
+        assert_eq!(flushed, 1);
+        assert!(!outbox_path.exists());
+        assert_eq!(
+            crate::storage::canonical::pending_audit_intents(
+                scheduler.storage.provider().as_ref(),
+                10,
+            )
+            .expect("pending after")
+            .len(),
+            0
+        );
     }
 }

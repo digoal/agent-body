@@ -4,6 +4,8 @@
 
 -- embedding 存储为可移植 JSON TEXT，无需强依赖 pgvector 扩展
 
+CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;
+
 CREATE TABLE IF NOT EXISTS kernel_event_log (
     epoch_seq       BIGSERIAL PRIMARY KEY,
     event_id        TEXT NOT NULL UNIQUE,

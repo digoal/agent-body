@@ -380,7 +380,16 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "default": "internal"
                         },
                         "description": { "type": "string", "description": "文字描述" },
-                        "desc_kv": { "type": "object", "description": "结构化键值 (如 {'purpose': '抓取', 'status': 'ready'})" }
+                        "desc_kv": { "type": "object", "description": "结构化键值 (如 {'purpose': '抓取', 'status': 'ready'})" },
+                        "fencing_token": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "可选协作锁 fencing_token；提供时强校验仍匹配活动锁，否则阻断过期/stale 写入"
+                        },
+                        "holder_agent": {
+                            "type": "string",
+                            "description": "可选操作主体 Agent ID，用于校验目标路径排他锁归属"
+                        }
                     },
                     "required": ["path", "type"]
                 }

@@ -432,6 +432,25 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false, help = "JSON 输出（默认表格）")]
         json: bool,
     },
+    /// 签发带外一次性 L2 审批令牌（防 AI 自确认，原子防重放）
+    #[command(about = "签发带外一次性 L2 审批令牌（防 AI 自确认，原子防重放）")]
+    Approve {
+        /// 待授权动作标识（如 lock_force_release / env_gc / link_repair_apply / runtime_mode_update）
+        #[arg(long)]
+        action: String,
+        /// 可选目标资源标识（例如 lock_id 或路径）
+        #[arg(long)]
+        target: Option<String>,
+        /// 签发操作人标识（默认取环境变量 USER/USERNAME 或 "cli-operator"）
+        #[arg(long)]
+        issued_by: Option<String>,
+        /// 令牌有效期（秒，范围 5..=3600，默认 300）
+        #[arg(long, default_value_t = 300)]
+        ttl_secs: i64,
+        /// 以 JSON 格式输出完整签发回执
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -514,6 +533,13 @@ pub(crate) enum AuditCommands {
     Export {
         #[arg(long, help = "导出路径 (缺省导出到 [workspace].temp_dir/audit_events_export.csv)")]
         output_path: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "flush-outbox", about = "手动回放并清空规范审计降级 outbox 文件 (R7-1 M1 闭环)")]
+    FlushOutbox {
+        #[arg(long, help = "可选 outbox JSONL 路径（默认 ~/.agent-body/audit-outbox.jsonl）")]
+        path: Option<String>,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

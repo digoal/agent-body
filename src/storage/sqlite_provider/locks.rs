@@ -330,6 +330,86 @@ impl SqliteStorageProvider {
         Ok(affected + purged)
     }
 
+    pub(super) fn impl_next_fencing_token(&self) -> Result<u64> {
+        let conn = self.lock_conn()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let res: Result<u64> = (|| {
+            let mut current = match conn.query_row(
+                "SELECT value FROM config WHERE key = 'coordination.fencing_token_seq'",
+                [],
+                |row| row.get::<_, String>(0),
+            ) {
+                Ok(raw) => raw.trim().parse::<u64>().unwrap_or(0),
+                Err(rusqlite::Error::QueryReturnedNoRows) => 0,
+                Err(e) => return Err(e.into()),
+            };
+
+            // 首次写入序列键时扫描历史锁与 coordination 事件，防止升级/重启后 fencing_token 回退
+            if current == 0 {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
+                ) {
+                    if let Ok(mut rows) = stmt.query([]) {
+                        while let Ok(Some(row)) = rows.next() {
+                            if let Ok(meta_str) = row.get::<_, String>(0) {
+                                if let Ok(val) =
+                                    serde_json::from_str::<serde_json::Value>(&meta_str)
+                                {
+                                    if let Some(tok) =
+                                        val.get("fencing_token").and_then(|v| v.as_u64())
+                                    {
+                                        current = current.max(tok);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut ev_stmt) = conn.prepare(
+                    "SELECT payload_json FROM kernel_event_log WHERE stream = 'coordination'",
+                ) {
+                    if let Ok(mut ev_rows) = ev_stmt.query([]) {
+                        while let Ok(Some(row)) = ev_rows.next() {
+                            if let Ok(payload_str) = row.get::<_, String>(0) {
+                                if let Ok(val) =
+                                    serde_json::from_str::<serde_json::Value>(&payload_str)
+                                {
+                                    if let Some(tok) =
+                                        val.get("fencing_token").and_then(|v| v.as_u64())
+                                    {
+                                        current = current.max(tok);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let next = current.saturating_add(1).max(1);
+            conn.execute(
+                "INSERT INTO config (key, value, updated_at)
+                 VALUES ('coordination.fencing_token_seq', ?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![next.to_string(), now],
+            )?;
+            Ok(next)
+        })();
+
+        match res {
+            Ok(token) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(token)
+            }
+            Err(e) => {
+                if let Err(rb_err) = conn.execute_batch("ROLLBACK;") {
+                    eprintln!("[SqliteLocks][WARN] next_fencing_token ROLLBACK 失败: {}", rb_err);
+                }
+                Err(e)
+            }
+        }
+    }
 
 }
 
@@ -396,5 +476,9 @@ impl crate::storage::CoordinationStore for SqliteStorageProvider {
 
     fn gc_expired_lock_waits(&self) -> Result<usize> {
         self.impl_gc_expired_lock_waits()
+    }
+
+    fn next_fencing_token(&self) -> Result<u64> {
+        self.impl_next_fencing_token()
     }
 }

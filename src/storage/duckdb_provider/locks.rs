@@ -342,6 +342,50 @@ impl DuckDbStorageProvider {
         Ok(affected)
     }
 
+    pub(super) fn impl_next_fencing_token(&self) -> Result<u64> {
+        let conn = self.lock_conn()?;
+        conn.execute_batch("CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;")?;
+        let val: i64 = conn.query_row(
+            "SELECT nextval('coordination_fencing_token_seq')",
+            [],
+            |r| r.get(0),
+        )?;
+        if val <= 1 {
+            // 首次创建序列时扫描现存锁 metadata 中的最大 fencing_token，防止历史库令牌倒退
+            let mut stmt = conn.prepare(
+                "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
+            )?;
+            let mut rows = stmt.query([])?;
+            let mut max_seen = 0u64;
+            while let Some(row) = rows.next()? {
+                let meta_opt: Option<String> = row.get(0)?;
+                if let Some(val_json) = meta_opt
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                {
+                    if let Some(tok) = val_json.get("fencing_token").and_then(|v| v.as_u64()) {
+                        max_seen = max_seen.max(tok);
+                    }
+                }
+            }
+            drop(rows);
+            drop(stmt);
+            if max_seen >= 1 {
+                let next_start = max_seen.saturating_add(1);
+                conn.execute_batch(&format!(
+                    "DROP SEQUENCE IF EXISTS coordination_fencing_token_seq; CREATE SEQUENCE coordination_fencing_token_seq START {};",
+                    next_start
+                ))?;
+                let bumped: i64 = conn.query_row(
+                    "SELECT nextval('coordination_fencing_token_seq')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                return Ok(u64::try_from(bumped).unwrap_or(next_start).max(1));
+            }
+        }
+        Ok(u64::try_from(val).unwrap_or(1).max(1))
+    }
 
 }
 
@@ -408,5 +452,9 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
 
     fn gc_expired_lock_waits(&self) -> Result<usize> {
         self.impl_gc_expired_lock_waits()
+    }
+
+    fn next_fencing_token(&self) -> Result<u64> {
+        self.impl_next_fencing_token()
     }
 }

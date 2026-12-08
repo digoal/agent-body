@@ -226,6 +226,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                             "type": "boolean",
                             "default": false,
                             "description": "是否强制释放（管理员运维免持有者校验）"
+                        },
+                        "fencing_token": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "可选单调 fencing_token；非强制释放时若提供则必须与当前活动锁一致"
                         }
                     }
                 }
