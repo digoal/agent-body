@@ -561,7 +561,7 @@ mod tests {
         storage.init().expect("init");
         let engine = crate::coordination::CoordinationEngine::new(storage.clone());
 
-        let (lock_id, active_token) = match engine
+        let (lock_id, normalized_resource_id, active_token) = match engine
             .try_acquire(&crate::coordination::LockRequest {
                 resource_type: crate::coordination::ResourceType::File,
                 resource_id: "/tmp/web-fencing-lock.rs".to_string(),
@@ -575,9 +575,10 @@ mod tests {
         {
             crate::coordination::LockResult::Granted {
                 lock_id,
+                resource_id,
                 fencing_token,
                 ..
-            } => (lock_id, fencing_token),
+            } => (lock_id, resource_id, fencing_token),
             other => panic!("expected granted, got {:?}", other),
         };
 
@@ -599,7 +600,7 @@ mod tests {
             handle_lock_release_with_policy(&stale_req, storage.as_ref(), &None, &policy);
         assert_eq!(stale_resp.status, StatusCode::CONFLICT);
         assert!(storage
-            .get_coordination_lock("file", "/tmp/web-fencing-lock.rs")
+            .get_coordination_lock("file", &normalized_resource_id)
             .expect("lock still exists")
             .is_some());
 
@@ -612,7 +613,7 @@ mod tests {
         let ok_resp = handle_lock_release_with_policy(&ok_req, storage.as_ref(), &None, &policy);
         assert_eq!(ok_resp.status, StatusCode::OK);
         assert!(storage
-            .get_coordination_lock("file", "/tmp/web-fencing-lock.rs")
+            .get_coordination_lock("file", &normalized_resource_id)
             .expect("lock released")
             .is_none());
     }
