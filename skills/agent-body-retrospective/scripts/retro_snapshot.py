@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Deterministic evidence-snapshot collector for Agent Body retrospectives.
+"""Deterministic evidence-snapshot collector (v3) for Agent Body retrospectives.
 
-Collects objective repository, manifest, MCP surface, runtime-parity,
-real-task eval, community health, and optional live GitHub CI/Release signals
-without modifying workspace state.
+Collects objective repository, manifest, per-directory Rust LOC breakdown, MCP surface
+(core vs full), half-wired runtime/security parity probes, real-task eval & roadmap
+consistency checks, and optional live GitHub CI/Release/Tag signals without modifying state.
 """
 
 from __future__ import annotations
@@ -18,11 +18,12 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 ROOT = Path(__file__).resolve().parents[3]
 CST = timezone(timedelta(hours=8))
 GITHUB_API_BASE = "https://api.github.com/repos/digoal/agent-body"
+RUST_TREES = ("src", "kernel", "contrib", "distributions")
 
 
 def run_cmd(args: list[str], cwd: Path = ROOT, timeout: int = 20) -> tuple[int, str, str]:
@@ -44,6 +45,54 @@ def read_text_safe(path: Path) -> str:
     if not path.exists():
         return ""
     return path.read_text(encoding="utf-8")
+
+
+def prod_part(text: str) -> str:
+    m = re.search(r"(?m)^#\[cfg\(test\)\]", text)
+    return text[: m.start()] if m else text
+
+
+def iter_rust_files(*trees: str) -> Iterator[Path]:
+    for tree in trees or RUST_TREES:
+        base = ROOT / tree
+        if not base.exists():
+            continue
+        for p in base.rglob("*.rs"):
+            if "target" not in p.parts:
+                yield p
+
+
+def count_prod_callers(
+    fn_names: tuple[str, ...],
+    *,
+    exclude_files: set[str] | None = None,
+) -> dict[str, Any]:
+    """Count non-test callers of function(s) across all Rust trees, excluding defs/re-exports."""
+    exclude = exclude_files or set()
+    call_pat = re.compile(r"\b(" + "|".join(re.escape(n) for n in fn_names) + r")\s*(?:::<[^>]+>)?\s*\(")
+    def_pat = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?fn\s+(" + "|".join(re.escape(n) for n in fn_names) + r")\b")
+    hits: list[str] = []
+    for p in iter_rust_files():
+        rel = str(p.relative_to(ROOT))
+        if rel in exclude:
+            continue
+        prod = prod_part(read_text_safe(p))
+        for lineno, line in enumerate(prod.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "///", "//!")):
+                continue
+            if def_pat.search(line) or stripped.startswith("pub use "):
+                continue
+            # Ignore direct forwarding shim inside canonical.rs itself
+            if (
+                rel == "src/storage/canonical.rs"
+                and "fn flush_audit_outbox(" in prod
+                and "flush_audit_outbox_store(provider, outbox_path)" in line
+            ):
+                continue
+            if call_pat.search(line):
+                hits.append(f"{rel}:{lineno}")
+    return {"count": len(hits), "sites": hits}
 
 
 def find_latest_retro_file() -> Path | None:
@@ -91,6 +140,7 @@ def collect_git(since_rev: str | None) -> dict[str, Any]:
 
     commits_since: list[dict[str, str]] = []
     shortstat_since = ""
+    historical_retro_mutations: list[str] = []
     if baseline:
         rc, log_out, _ = run_cmd(
             ["git", "log", "--oneline", "--no-decorate", f"{baseline}..HEAD"]
@@ -104,6 +154,22 @@ def collect_git(since_rev: str | None) -> dict[str, Any]:
         rc, stat_out, _ = run_cmd(["git", "diff", "--shortstat", f"{baseline}..HEAD"])
         if rc == 0:
             shortstat_since = stat_out
+        rc, mut_out, _ = run_cmd(
+            [
+                "git",
+                "diff",
+                "--diff-filter=M",
+                "--name-only",
+                f"{baseline}..HEAD",
+                "--",
+                "docs/retrospective/",
+            ]
+        )
+        if rc == 0 and mut_out:
+            for path_str in mut_out.splitlines():
+                name = Path(path_str).name
+                if re.match(r"^\d{4}-\d{2}-\d{2}-.+\.md$", name):
+                    historical_retro_mutations.append(path_str)
 
     return {
         "branch": branch,
@@ -111,13 +177,23 @@ def collect_git(since_rev: str | None) -> dict[str, Any]:
         "head_short": head_short,
         "head_date": head_date,
         "dirty_files_count": len(status_out.splitlines()) if status_out else 0,
-        "tags": tags_out.splitlines() if tags_out else [],
+        "local_tags": tags_out.splitlines() if tags_out else [],
         "latest_retro_file": str(latest_retro.relative_to(ROOT)) if latest_retro else None,
         "since_commit": baseline[:12] if baseline else None,
         "commits_since_count": len(commits_since),
         "commits_since": commits_since,
         "diff_shortstat_since": shortstat_since,
+        "historical_retro_mutations": historical_retro_mutations,
     }
+
+
+def _count_tree_loc(subtree: str) -> dict[str, int]:
+    files = 0
+    lines = 0
+    for p in iter_rust_files(subtree):
+        files += 1
+        lines += len(read_text_safe(p).splitlines())
+    return {"files": files, "lines": lines}
 
 
 def collect_manifest_and_loc() -> dict[str, Any]:
@@ -133,22 +209,23 @@ def collect_manifest_and_loc() -> dict[str, Any]:
     else:
         manifest = {"error": err or "failed to run evolution_manifest.py"}
 
-    rs_dirs = ("src", "kernel", "contrib", "distributions")
-    rs_files = 0
-    rs_lines = 0
-    for d in rs_dirs:
-        base = ROOT / d
-        if not base.exists():
-            continue
-        for p in base.rglob("*.rs"):
-            if "target" in p.parts:
-                continue
-            rs_files += 1
-            rs_lines += len(p.read_text(encoding="utf-8").splitlines())
+    by_dir = {
+        "src": _count_tree_loc("src"),
+        "src/audit/eagle": _count_tree_loc("src/audit/eagle"),
+        "kernel": _count_tree_loc("kernel"),
+        "contrib": _count_tree_loc("contrib"),
+        "distributions": _count_tree_loc("distributions"),
+    }
+    total_files = sum(by_dir[k]["files"] for k in RUST_TREES)
+    total_lines = sum(by_dir[k]["lines"] for k in RUST_TREES)
 
     return {
         "manifest": manifest,
-        "rust_code": {"files": rs_files, "lines": rs_lines},
+        "rust_code": {
+            "files": total_files,
+            "lines": total_lines,
+            "by_dir": by_dir,
+        },
     }
 
 
@@ -176,8 +253,14 @@ def collect_mcp_surface() -> dict[str, Any]:
     m_core = re.search(r"pub\s+const\s+CORE_TOOL_NAMES[^=]*=\s*&\[(.*?)\];", schemas_text, re.S)
     core_tools = re.findall(r'"([^"]+)"', m_core.group(1)) if m_core else []
 
+    m_core_bs = re.search(
+        r"pub\s+const\s+CORE_BODY_STATE_ACTIONS[^=]*=\s*&\[(.*?)\];", schemas_text, re.S
+    )
+    core_body_state_actions = re.findall(r'"([^"]+)"', m_core_bs.group(1)) if m_core_bs else []
+    core_profile_enforced = "McpToolProfile::Core => CORE_BODY_STATE_ACTIONS.contains" in schemas_text
+
     ops_text = read_text_safe(ROOT / "src" / "api" / "mcp_schemas_ops.rs")
-    body_state_actions: list[str] = []
+    full_body_state_actions: list[str] = []
     body_state_params: list[str] = []
     idx = ops_text.find('"name": "body_state"')
     if idx != -1:
@@ -186,36 +269,86 @@ def collect_mcp_surface() -> dict[str, Any]:
             block = extract_balanced_block(ops_text, ops_text.find("{", block_start), "{", "}")
             m_enum = re.search(r'"action"\s*:\s*\{[^}]*?"enum"\s*:\s*\[([^\]]+)\]', block, re.S)
             if m_enum:
-                body_state_actions = re.findall(r'"([^"]+)"', m_enum.group(1))
+                full_body_state_actions = re.findall(r'"([^"]+)"', m_enum.group(1))
             props_pos = block.find('"properties"')
             if props_pos != -1:
                 brace_pos = block.find("{", props_pos)
                 if brace_pos != -1:
                     props_block = extract_balanced_block(block, brace_pos, "{", "}")
-                    # Match keys at top indentation level inside properties
                     body_state_params = re.findall(r'^\s{24}"([a-z0-9_]+)"\s*:', props_block, re.M)
                     if not body_state_params:
                         body_state_params = re.findall(r'"([a-z0-9_]+)"\s*:\s*\{', props_block)
 
+    handlers_text = prod_part(read_text_safe(ROOT / "src" / "api" / "mcp_tools" / "body_handlers.rs"))
+    body_state_handler_arms = 0
+    bs_match_idx = handlers_text.find('"body_state" =>')
+    if bs_match_idx != -1:
+        arm_block = extract_balanced_block(
+            handlers_text, handlers_text.find("{", bs_match_idx), "{", "}"
+        )
+        m_act = re.search(r"match\s+action(?:\.as_str\(\))?\s*\{", arm_block)
+        if m_act:
+            act_block = extract_balanced_block(
+                arm_block, arm_block.find("{", m_act.start()), "{", "}"
+            )
+            for arm_line in re.findall(r'^\s*("[a-z0-9_]+"(?:\s*\|\s*"[a-z0-9_]+")*)\s*=>', act_block, re.M):
+                body_state_handler_arms += len(re.findall(r'"([a-z0-9_]+)"', arm_line))
+
     audit_intent_fails_without_feature = (
-        'action=audit_pending_intents requires the kernel-runtime feature'
-        in read_text_safe(ROOT / "src" / "api" / "mcp_tools" / "body_handlers.rs")
+        "action=audit_pending_intents requires the kernel-runtime feature" in handlers_text
     )
 
     return {
         "default_mcp_profile": default_profile,
         "core_tools_count": len(core_tools),
         "core_tools": core_tools,
-        "body_state_action_count": len(body_state_actions),
-        "body_state_actions": body_state_actions,
+        "core_profile_enforced_for_body_state": core_profile_enforced,
+        "body_state_core_action_count": len(core_body_state_actions),
+        "body_state_core_actions": core_body_state_actions,
+        "body_state_full_action_count": len(full_body_state_actions),
+        "body_state_action_count": len(full_body_state_actions),
+        "body_state_actions": full_body_state_actions,
+        "body_state_handler_arms": body_state_handler_arms,
         "body_state_param_count": len(body_state_params),
         "body_state_audit_pending_requires_opt_in_feature": audit_intent_fails_without_feature,
     }
 
 
-def prod_part(text: str) -> str:
-    m = re.search(r"(?m)^#\[cfg\(test\)\]", text)
-    return text[: m.start()] if m else text
+def _count_contradiction_writers() -> int:
+    writers = 0
+    for p in iter_rust_files("src"):
+        prod = prod_part(read_text_safe(p))
+        for m in re.finditer(r"contradiction_refs\s*:\s*([^,\n}]+)", prod):
+            rhs = m.group(1).strip()
+            if (
+                rhs in ("Vec::new()", "vec![]", "contradiction_refs", "Default::default()")
+                or rhs.startswith(("row", "serde_json::", "item.", "Vec<", "Option<"))
+            ):
+                continue
+            writers += 1
+        for m in re.finditer(r"\.contradiction_refs\s*=\s*([^;\n]+)", prod):
+            rhs = m.group(1).strip()
+            if rhs in ("Vec::new()", "vec![]", "Default::default()"):
+                continue
+            writers += 1
+        writers += len(re.findall(r"\.contradiction_refs\.push\(", prod))
+    return writers
+
+
+def _count_downstream_fencing_enforcers() -> dict[str, Any]:
+    hits: list[str] = []
+    for p in iter_rust_files():
+        rel = str(p.relative_to(ROOT))
+        if rel.startswith("src/coordination/"):
+            continue
+        prod = prod_part(read_text_safe(p))
+        for lineno, line in enumerate(prod.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "///", "//!")):
+                continue
+            if "fencing_token" in line:
+                hits.append(f"{rel}:{lineno}")
+    return {"count": len(hits), "sites": hits}
 
 
 def collect_runtime_parity() -> dict[str, Any]:
@@ -249,39 +382,111 @@ def collect_runtime_parity() -> dict[str, Any]:
     policy_text = prod_part(read_text_safe(ROOT / "src" / "body" / "policy.rs"))
     mem_mod = prod_part(read_text_safe(ROOT / "src" / "memory" / "mod.rs"))
     mem_lifecycle = prod_part(read_text_safe(ROOT / "src" / "memory" / "lifecycle.rs"))
+    coord_mod = prod_part(read_text_safe(ROOT / "src" / "coordination" / "mod.rs"))
+    defaults_text = prod_part(read_text_safe(ROOT / "src" / "config" / "defaults.rs"))
 
     pdp_arms = len(re.findall(r"Some\(\(", policy_text))
     mem_100k_scans = len(re.findall(r"list_all_memories\(\s*100_000\s*\)", mem_mod))
-
-    # Count non-test production MemoryRecord initializers with non-empty contradiction_refs
-    nonempty_contradiction_writers = 0
-    src_root = ROOT / "src"
-    for p in src_root.rglob("*.rs"):
-        prod = prod_part(read_text_safe(p))
-        for m in re.finditer(r"contradiction_refs\s*:\s*([^,\n}]+)", prod):
-            rhs = m.group(1).strip()
-            if (
-                rhs in ("Vec::new()", "vec![]", "contradiction_refs")
-                or rhs.startswith(("row", "serde_json::", "item.", "Vec<", "Option<"))
-            ):
-                continue
-            nonempty_contradiction_writers += 1
-
     default_features_enabled = bool(
         re.search(r'(?m)^default\s*=\s*\[[^\]]*"kernel-runtime"', cargo_text)
     )
 
+    # confirm=true self-approval check: only return True if policy parses confirm to approve rather than reject
+    confirm_mentions = 'args.get("confirm")' in policy_text
+    confirm_only_rejected = confirm_mentions and "已废除 confirm=true 自确认" in policy_text
+    pdp_allows_confirm_self_approval = confirm_mentions and not confirm_only_rejected
+
+    approval_callers = count_prod_callers(("issue_approval_token",))
+    outbox_callers = count_prod_callers(("flush_audit_outbox", "flush_audit_outbox_store"))
+    fencing_enforcers = _count_downstream_fencing_enforcers()
+
+    m_eagle_default = re.search(
+        r"token_guard_eagle_remedy_enabled:\s*([a-zA-Z0-9_()]+)", defaults_text
+    )
+    eagle_default_enabled = (
+        m_eagle_default.group(1) == "true" if m_eagle_default else False
+    )
+    eagle_loc = _count_tree_loc("src/audit/eagle")["lines"]
+
     return {
         "roadmap_checkboxes": checkboxes,
         "mcp_call_uses_record_best_effort": "AuditLogger::record_best_effort" in mcp_mod,
+        "mcp_l2_uses_write_ahead_audit": "call_tool_with_write_ahead_audit" in mcp_mod,
+        "mcp_l2_uses_body_kernel": bool(re.search(r"\b(body_kernel|kernel_runtime)\b", mcp_mod)),
         "kernel_runtime_prod_lines": len(kernel_bridge.splitlines()) if kernel_bridge else 0,
         "kernel_runtime_default_enabled": default_features_enabled,
-        "pdp_reads_untrusted_args_confirm": 'args.get("confirm")' in policy_text,
+        "pdp_allows_confirm_self_approval": pdp_allows_confirm_self_approval,
+        "pdp_rejects_confirm_self_approval": confirm_only_rejected,
+        "approval_token_prod_callers": approval_callers["count"],
+        "approval_token_prod_caller_sites": approval_callers["sites"],
+        "audit_outbox_prod_flush_callers": outbox_callers["count"],
+        "audit_outbox_prod_flush_sites": outbox_callers["sites"],
+        "fencing_token_uses_process_local_atomic": bool(
+            re.search(r"static\s+NEXT_FENCING_TOKEN\s*:\s*AtomicU64", coord_mod)
+        ),
+        "fencing_token_downstream_enforcers": fencing_enforcers["count"],
+        "fencing_token_downstream_sites": fencing_enforcers["sites"],
         "pdp_high_risk_match_arms": pdp_arms,
         "memory_list_all_100k_calls": mem_100k_scans,
-        "memory_prod_nonempty_contradiction_writers": nonempty_contradiction_writers,
+        "memory_prod_nonempty_contradiction_writers": _count_contradiction_writers(),
         "memory_lifecycle_persists_contradiction_refs": "update_trust" in mem_lifecycle
         or "contradiction_refs" in mem_lifecycle,
+        "eagle_default_enabled": eagle_default_enabled,
+        "eagle_rs_loc": eagle_loc,
+    }
+
+
+def _detect_roadmap_split_brain(roadmap_text: str) -> dict[str, Any]:
+    lines = roadmap_text.splitlines()
+    m1_lines: list[str] = []
+    m2_lines: list[str] = []
+    queue_lines: list[str] = []
+    section = ""
+    for line in lines:
+        if line.startswith("### M1"):
+            section = "M1"
+        elif line.startswith("### M2"):
+            section = "M2"
+        elif line.startswith("### M3"):
+            section = "M3"
+        elif line.startswith("## 六、"):
+            section = "Q"
+        elif line.startswith("## 七、"):
+            section = "OTHER"
+
+        if section == "M1":
+            m1_lines.append(line)
+        elif section == "M2":
+            m2_lines.append(line)
+        elif section == "Q":
+            queue_lines.append(line)
+
+    m1_text = "\n".join(m1_lines)
+    m2_text = "\n".join(m2_lines)
+    queue_text = "\n".join(queue_lines)
+
+    warnings: list[str] = []
+    if re.search(r"\*\*T5\*\*\s*✅", queue_text) and (
+        "policy.rs:150" in m1_text or "仍在调用 `AuditLogger::record_best_effort`" in m1_text
+    ):
+        warnings.append("Queue T5 ✅ conflicts with stale M1 unchecked claims (policy.rs:150 / record_best_effort)")
+    if re.search(r"\*\*T4\*\*\s*✅", queue_text) and "截至 R6 仍为 `23` 动作" in m2_text:
+        warnings.append("Queue T4 ✅ conflicts with stale M2 claim saying body_state is still 23 actions at R6")
+    if (
+        re.search(r"\*\*T6\*\*\s*✅", queue_text)
+        and "Linux `536.35 MiB`" in m2_text
+        and "- [ ] **[R4-A" in m2_text
+    ):
+        # Flag only if queue appears strictly post-R6 while M2 keeps old R6-2 forward label
+        if "R6-2 执行" in m2_text or "排入 **R6-2**" in m2_text:
+            warnings.append("Queue claims R6-2/R6-3 closed while M2 checkboxes still say pending 'R6-2'")
+
+    queue_done_count = len(re.findall(r"\|[^\n]*✅[^\n]*\|", queue_text))
+    m1_unchecked = sum(1 for ln in m1_lines if re.match(r"^\s*-\s+\[ \]", ln))
+    return {
+        "m1_unchecked": m1_unchecked,
+        "queue_done_count": queue_done_count,
+        "warnings": warnings,
     }
 
 
@@ -310,6 +515,12 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
             if p.is_file() and p.suffix in (".json", ".jsonl")
         )
 
+    rc, ls_eval_out, _ = run_cmd(["git", "ls-files", "docs/eval"])
+    repo_tracked_eval = ls_eval_out.splitlines() if (rc == 0 and ls_eval_out) else []
+
+    roadmap_text = read_text_safe(ROOT / "docs" / "src_doc" / "roadmap-endgame-m0-m4.md")
+    roadmap_consistency = _detect_roadmap_split_brain(roadmap_text)
+
     community = {
         name: (ROOT / name).exists()
         for name in ("CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md", "LICENSE")
@@ -321,6 +532,9 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
         "real_tasks_self_referential_ids": self_ref_ids,
         "eval_runs_dir_exists": target_eval_dir.exists(),
         "eval_run_files_count": run_files,
+        "repo_tracked_eval_artifacts_count": len(repo_tracked_eval),
+        "repo_tracked_eval_artifacts": repo_tracked_eval,
+        "roadmap_consistency": roadmap_consistency,
         "community_files": community,
     }
 
@@ -339,7 +553,6 @@ def http_get_json(url: str, timeout: int = 12) -> tuple[Any | None, str | None]:
     except urllib.error.HTTPError as exc:
         return None, f"HTTP {exc.code}: {exc.reason}"
     except (urllib.error.URLError, ssl.SSLError) as exc:
-        # macOS 常见系统 Python 缺少根证书链时退回 curl 读取系统信任库
         rc, out, err = run_cmd(
             [
                 "curl",
@@ -371,25 +584,54 @@ def collect_github() -> dict[str, Any]:
         return {"enabled": True, "checked_at_cst": checked_at, "error": repo_err or "empty"}
 
     rel_data, rel_err = http_get_json(f"{GITHUB_API_BASE}/releases?per_page=10")
-    runs_data, runs_err = http_get_json(f"{GITHUB_API_BASE}/actions/runs?per_page=5")
+    tags_data, tags_err = http_get_json(f"{GITHUB_API_BASE}/tags?per_page=10")
+    runs_data, runs_err = http_get_json(f"{GITHUB_API_BASE}/actions/runs?per_page=8")
+
+    remote_tags: list[dict[str, str]] = []
+    if isinstance(tags_data, list):
+        for t in tags_data[:10]:
+            remote_tags.append(
+                {
+                    "name": str(t.get("name") or ""),
+                    "sha": str((t.get("commit") or {}).get("sha") or "")[:7],
+                }
+            )
+
+    releases_summary: list[dict[str, Any]] = []
+    latest_ga_release: dict[str, Any] | None = None
+    if isinstance(rel_data, list):
+        for rel in rel_data[:10]:
+            item = {
+                "tag_name": rel.get("tag_name"),
+                "prerelease": bool(rel.get("prerelease")),
+                "published_at": rel.get("published_at"),
+                "assets_count": len(rel.get("assets") or []),
+            }
+            releases_summary.append(item)
+            if not item["prerelease"] and latest_ga_release is None:
+                latest_ga_release = item
 
     runs_summary: list[dict[str, Any]] = []
     latest_jobs: list[dict[str, Any]] = []
+    latest_ci_run: dict[str, Any] | None = None
+    latest_ci_failed_job: str | None = None
     if isinstance(runs_data, dict):
-        for r in runs_data.get("workflow_runs", [])[:5]:
-            runs_summary.append(
-                {
-                    "id": r.get("id"),
-                    "name": r.get("name"),
-                    "head_sha": (r.get("head_sha") or "")[:7],
-                    "status": r.get("status"),
-                    "conclusion": r.get("conclusion"),
-                    "created_at": r.get("created_at"),
-                }
-            )
-        if runs_summary:
-            latest_id = runs_summary[0]["id"]
-            jobs_data, _ = http_get_json(f"{GITHUB_API_BASE}/actions/runs/{latest_id}/jobs")
+        for r in runs_data.get("workflow_runs", [])[:8]:
+            entry = {
+                "id": r.get("id"),
+                "name": r.get("name"),
+                "head_sha": (r.get("head_sha") or "")[:7],
+                "status": r.get("status"),
+                "conclusion": r.get("conclusion"),
+                "created_at": r.get("created_at"),
+            }
+            runs_summary.append(entry)
+            if latest_ci_run is None and str(r.get("name") or "").upper() == "CI":
+                latest_ci_run = entry
+
+        inspect_run = runs_summary[0] if runs_summary else None
+        if inspect_run is not None:
+            jobs_data, _ = http_get_json(f"{GITHUB_API_BASE}/actions/runs/{inspect_run['id']}/jobs")
             if isinstance(jobs_data, dict):
                 for j in jobs_data.get("jobs", []):
                     failed_steps = [
@@ -397,14 +639,21 @@ def collect_github() -> dict[str, Any]:
                         for s in j.get("steps", [])
                         if s.get("conclusion") == "failure"
                     ]
-                    latest_jobs.append(
-                        {
-                            "name": j.get("name"),
-                            "status": j.get("status"),
-                            "conclusion": j.get("conclusion"),
-                            "failed_steps": failed_steps,
-                        }
-                    )
+                    job_info = {
+                        "name": j.get("name"),
+                        "status": j.get("status"),
+                        "conclusion": j.get("conclusion"),
+                        "failed_steps": failed_steps,
+                    }
+                    latest_jobs.append(job_info)
+                    if j.get("conclusion") == "failure" and latest_ci_failed_job is None:
+                        latest_ci_failed_job = str(j.get("name"))
+
+    head_ci_failed_after_release = bool(
+        latest_ga_release
+        and latest_ci_run
+        and latest_ci_run.get("conclusion") == "failure"
+    )
 
     return {
         "enabled": True,
@@ -413,10 +662,16 @@ def collect_github() -> dict[str, Any]:
         "forks": repo_data.get("forks_count"),
         "open_issues": repo_data.get("open_issues_count"),
         "releases_count": len(rel_data) if isinstance(rel_data, list) else None,
+        "releases_summary": releases_summary,
+        "latest_ga_release": latest_ga_release,
+        "remote_tags": remote_tags,
+        "tags_error": tags_err,
         "releases_error": rel_err,
         "runs_error": runs_err,
-        "recent_runs": runs_summary,
+        "recent_runs": runs_summary[:5],
         "latest_run_jobs": latest_jobs,
+        "latest_ci_failed_job": latest_ci_failed_job,
+        "head_ci_failed_after_release": head_ci_failed_after_release,
     }
 
 
@@ -425,49 +680,66 @@ def render_markdown(snap: dict[str, Any]) -> str:
     man = snap["manifest_and_loc"]["manifest"]
     counts = man.get("counts", {})
     loc = snap["manifest_and_loc"]["rust_code"]
+    by_dir = loc.get("by_dir", {})
     mcp = snap["mcp_surface"]
     rt = snap["runtime_parity"]
     ev = snap["eval_and_governance"]
+    rc = ev["roadmap_consistency"]
     gh = snap["github"]
 
+    by_dir_str = ", ".join(
+        f"{k}={by_dir[k]['lines']}L({by_dir[k]['files']}f)" for k in ("src", "src/audit/eagle", "kernel", "contrib", "distributions") if k in by_dir
+    )
+
     lines = [
-        f"# Agent Body Retrospective Snapshot ({snap['generated_at_cst']})",
+        f"# Agent Body Retrospective Snapshot v3 ({snap['generated_at_cst']})",
         "",
         "## 1. Git & Baseline",
         f"- Branch / HEAD: `{git['branch']}@{git['head_short']}` ({git['head_date']})",
-        f"- Dirty files: `{git['dirty_files_count']}` | Tags: `{len(git['tags'])}` ({', '.join(git['tags']) or 'none'})",
+        f"- Dirty files: `{git['dirty_files_count']}` | Local tags: `{len(git['local_tags'])}` ({', '.join(git['local_tags']) or 'none'})",
         f"- Previous retro: `{git['latest_retro_file']}` (baseline `{git['since_commit']}`)",
         f"- Commits since baseline: `{git['commits_since_count']}` | Diff: `{git['diff_shortstat_since'] or 'n/a'}`",
+        f"- Historical retro mutations since baseline: `{len(git['historical_retro_mutations'])}` ({', '.join(git['historical_retro_mutations']) or 'none'})",
         "",
         "## 2. Manifest & Footprint",
         f"- App version: `{man.get('app_version')}` | Bench spec: `{man.get('bench_spec_version')}`",
         f"- Counts: modules=`{counts.get('modules')}`, mcp_tools=`{counts.get('mcp_tools')}`, cli_commands=`{counts.get('cli_commands')}`, spi_methods=`{counts.get('spi_methods')}`, tables=`{counts.get('tables')}`, verified_tests=`{counts.get('verified_tests')}`",
         f"- Rust footprint (`src/kernel/contrib/distributions`): `{loc['files']}` files / `{loc['lines']}` lines",
+        f"- Rust LOC by tree: {by_dir_str}",
         "",
         "## 3. MCP Surface & God-Tool Probes",
-        f"- Default MCP profile: `{mcp['default_mcp_profile']}` | Core tools: `{mcp['core_tools_count']}`",
-        f"- `body_state` actions: `{mcp['body_state_action_count']}` | params: `{mcp['body_state_param_count']}` | `audit_pending_intents` fails without opt-in feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
+        f"- Default MCP profile: `{mcp['default_mcp_profile']}` | Core tools: `{mcp['core_tools_count']}` | `core` filters `body_state`: `{mcp['core_profile_enforced_for_body_state']}`",
+        f"- `body_state` actions: core=`{mcp['body_state_core_action_count']}`, full=`{mcp['body_state_full_action_count']}`, handler_arms=`{mcp['body_state_handler_arms']}` | params=`{mcp['body_state_param_count']}` | `audit_pending_intents` fails without feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
         "",
-        "## 4. Runtime-vs-Narrative Parity Probes",
+        "## 4. Runtime-vs-Narrative & Half-Wired Control Probes",
         f"- Roadmap checkboxes: `{json.dumps(rt['roadmap_checkboxes'], ensure_ascii=False)}`",
-        f"- Flagship MCP `record_best_effort`: `{rt['mcp_call_uses_record_best_effort']}` | `KernelRuntimeBridge` prod LOC: `{rt['kernel_runtime_prod_lines']}` | `kernel-runtime` default feature: `{rt['kernel_runtime_default_enabled']}`",
-        f"- PDP reads `args.get(\"confirm\")`: `{rt['pdp_reads_untrusted_args_confirm']}` | High-risk match arms: `{rt['pdp_high_risk_match_arms']}`",
-        f"- `MemoryManager` `list_all_memories(100_000)` calls: `{rt['memory_list_all_100k_calls']}` | Non-empty prod `contradiction_refs` writers: `{rt['memory_prod_nonempty_contradiction_writers']}`",
+        f"- MCP `record_best_effort`: `{rt['mcp_call_uses_record_best_effort']}` | L2 `write_ahead_audit`: `{rt['mcp_l2_uses_write_ahead_audit']}` | MCP calls `body_kernel`: `{rt['mcp_l2_uses_body_kernel']}`",
+        f"- `KernelRuntimeBridge` prod LOC: `{rt['kernel_runtime_prod_lines']}` | `kernel-runtime` default feature: `{rt['kernel_runtime_default_enabled']}`",
+        f"- PDP allows `confirm=true`: `{rt['pdp_allows_confirm_self_approval']}` (rejects `confirm=true`: `{rt['pdp_rejects_confirm_self_approval']}`) | High-risk match arms: `{rt['pdp_high_risk_match_arms']}`",
+        f"- Half-wired probes: `issue_approval_token` prod callers=`{rt['approval_token_prod_callers']}` | `flush_audit_outbox` prod callers=`{rt['audit_outbox_prod_flush_callers']}` | process-local `NEXT_FENCING_TOKEN`: `{rt['fencing_token_uses_process_local_atomic']}` (downstream enforcers=`{rt['fencing_token_downstream_enforcers']}`)",
+        f"- `MemoryManager` `100k` scans: `{rt['memory_list_all_100k_calls']}` | Prod non-empty `contradiction_refs` writers: `{rt['memory_prod_nonempty_contradiction_writers']}` | Eagle default enabled: `{rt['eagle_default_enabled']}` (`eagle/` LOC=`{rt['eagle_rs_loc']}`)",
         "",
-        "## 5. Eval & Community Governance",
-        f"- `tests/real_tasks/tasks.json`: `{ev['real_tasks_self_referential_count']}/{ev['real_tasks_total']}` self-referential | Eval run files: `{ev['eval_run_files_count']}` (dir exists: `{ev['eval_runs_dir_exists']}`)",
+        "## 5. Eval, Roadmap Consistency & Community Governance",
+        f"- `tests/real_tasks/tasks.json`: `{ev['real_tasks_self_referential_count']}/{ev['real_tasks_total']}` self-referential | Local eval run files: `{ev['eval_run_files_count']}` (dir exists: `{ev['eval_runs_dir_exists']}`) | Repo-tracked `docs/eval/`: `{ev['repo_tracked_eval_artifacts_count']}`",
+        f"- Roadmap ledger: M1 unchecked=`{rc['m1_unchecked']}`, Queue `✅`=`{rc['queue_done_count']}`, split-brain warnings=`{len(rc['warnings'])}`",
         f"- Community files: `{json.dumps(ev['community_files'], ensure_ascii=False)}`",
     ]
+    for w in rc["warnings"]:
+        lines.append(f"  - WARNING: {w}")
 
     if gh.get("enabled"):
         lines.extend(["", "## 6. Live GitHub Status"])
         if gh.get("error"):
             lines.append(f"- GitHub API error ({gh['checked_at_cst']}): `{gh['error']}`")
         else:
+            tags_str = ", ".join(f"{t['name']}@{t['sha']}" for t in gh.get("remote_tags", [])[:5]) or "none"
             lines.append(
-                f"- Checked at `{gh['checked_at_cst']}`: stars=`{gh['stars']}`, forks=`{gh['forks']}`, open_issues=`{gh['open_issues']}`, releases=`{gh['releases_count']}`"
+                f"- Checked at `{gh['checked_at_cst']}`: stars=`{gh['stars']}`, forks=`{gh['forks']}`, open_issues=`{gh['open_issues']}`, releases=`{gh['releases_count']}`, tags=`[{tags_str}]`"
             )
-            for r in gh.get("recent_runs", [])[:3]:
+            lines.append(
+                f"- Head CI failed after release: `{gh['head_ci_failed_after_release']}` | Latest CI failed job: `{gh['latest_ci_failed_job'] or 'none'}`"
+            )
+            for r in gh.get("recent_runs", [])[:4]:
                 lines.append(
                     f"- Run `{r['id']}` (`{r['head_sha']}` · {r['name']}): `{r['status']}` / `{r['conclusion']}`"
                 )
@@ -480,6 +752,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
 
 def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None) -> dict[str, Any]:
     return {
+        "schema_version": "retro_snapshot.v3",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
         "git": collect_git(since),
         "manifest_and_loc": collect_manifest_and_loc(),
@@ -491,10 +764,10 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器")
+    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v3)")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
-    parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/CI 实时状态")
+    parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")
     fmt = parser.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true", help="输出 JSON 格式（默认）")
     fmt.add_argument("--markdown", action="store_true", help="输出 Markdown 摘要格式")

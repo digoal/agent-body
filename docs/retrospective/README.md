@@ -19,15 +19,16 @@
 | 2026-12-03 | 第四轮复盘：18 天活体狗粮系统深剖与架构减法双轨裁决 | `5d6e1aa` 与 Run `47031916338` 解封发版链后转向内部体检：发现活体库 536.35 MiB（JSON 向量 5.18× + trigram 152.37 MiB）、`98.8%` 归档与老库 `trust_level='low'` 升级即失忆、`access_count=0`、`kernel_event_log` 因 `canonical:audit:backfill:v1` 早退与混跑自 12-02 静默断流；已拍板保留 `duckdb` 强制依赖并推进 R4-A 活体止血与 R4-B 双轨收敛 | [2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md](2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) |
 | 2026-12-04 | 第五轮复盘：R4-A 止血后 CI 回归、历史债复燃与双轨减法零推进裁决 | `d6378b2`（R4-A）拿下 10/10 全绿后，`e968985`（PG18 红灯）与 `f6bf6a4`（`+1,345` 行非回环 WebUI SSE/鉴权致 Ubuntu `--tests` 红灯）导致发布链再度中断；同时查出 `backfill_legacy_audit` 改为每次 `open()` 全表 O(N) 扫库、`access_count` 半闭环且只改 SQLite、macOS 本机 `libduckdb-sys@1.20000.2` 编译断链新反证、R4-B 减法 0% 推进；确立 R5-0（48h 止血恢复 CI）→ R5-1（7 天删旧债、真基准与 RC 发版）→ R5-2（14 天外跑真任务 A/B 淘汰赛）三段门控路线 | [2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md](2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) |
 | 2026-12-06 | 第六轮复盘：R5-0 止血兑现后的发版逃避症、非门控百文件重构与 72 小时硬锁发版裁决 | `a5a67d5`/`f29c22f`/`53a4300`/`724ecc7` 一夜平完 R5-0 四雷并收获连续两轮 `11/11` 全绿与 macOS `make quality-gate` 2m33s 绿灯；但 `v1.2.0-rc1` tag/release（0）、社区三文件（0）与外部 A/B（0）仍未破零，团队反而推进 `b26f49a`（103 文件+9 份 HTML 全局术语重构）三度绕开发版出口并暴露 `hybrid.rs` 热度暗缝；拍板立即实施 R6-1 72 小时零重构硬锁发版与 5 题 Tier-1 外部 A/B，再入 R6-2（R4-B 减法+M1 信任+三端收口）与 R6-3 GA | [2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md](2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) |
+| 2026-12-08 | 第七轮复盘：GA 破冰之后，半接线 M1 假闭环、Post-GA 供应链红灯与零外部牵引体检 | 打破发版心魔并兑现 `v1.2.0` GA 签名发布与 Linux 宿主机库 `536.35→218.66 MiB`（`-59.23%`）实测瘦身、SPI `82→64` 与 SQL 下推；但查明 ① M1 三处半接线假闭环（`issue_approval_token` 与 `flush_audit_outbox` 全仓 `0` 生产调用、`NEXT_FENCING_TOKEN` 内存原子且 `0` 下游校验、`T5` 绕过 `body-kernel`）；② `v1.2.0` 同日遭 `RUSTSEC-2026-0650`（`serde_json 1.0.154`）击穿致 `4c08d31` 红灯；③ 4 棵 Rust 树净增 `+7,347L` 至 `153,426L`（`eagle/` `10,423L` 逾期未剥离）；④ 外部仅 `18 stars / 0 open issues` 且 `docs/eval/` 仓库留白。切换至 R7-1（72h `v1.2.1` 热修）→ R7-2（`eagle/` 物理移除 + 30 天外部 Canary）→ R7-3（双轨裁决或定位收敛） | [2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md](2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) |
 
 ## 执行计划
 
-- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 6 轮复盘重校准）。
+- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 7 轮复盘重校准）。
 - kernel 战略决策：[`docs/design_doc/adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md)。
 
 ## 使用方式
 
-- 触发复盘任务时，使用项目内置 Skill（v2）：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
+- 触发复盘任务时，使用项目内置 Skill（v3，覆盖 Post-GA 与半接线核查、10 大反模式清单）：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
 - 每次复盘前先运行确定性事实快照脚本采集基线与增量证据：`python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --github`。
 - 新会话按需读取本目录，禁止无目的全量扫描历史复盘；严禁修改历史复盘正文。
 - 每次复盘完成后更新本索引与 [`docs/README.md`](../README.md)。
