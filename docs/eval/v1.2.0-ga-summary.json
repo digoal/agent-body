@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "archive_id": "v1.2.0-ga-summary",
+  "source_release_doc": "docs/releases/v1.2.0.md",
+  "release_tag": "v1.2.0",
+  "release_commit_short": "3d5b453",
+  "published_at_utc": "2026-12-07T09:37:33Z",
+  "sanitized": true,
+  "local_raw_reports_excluded": true,
+  "engineering_baseline": {
+    "clean_release_parity_identical": true,
+    "release_assets_count": 40,
+    "verified_platform_archives": 4,
+    "sbom_components_per_archive": 353,
+    "make_test": {
+      "suites": 83,
+      "passed": 832,
+      "failed": 0,
+      "ignored": 6,
+      "proxy_unset_required": true
+    },
+    "sandbox_upgrade_rollback_ms": {
+      "upgrade_ms": 1544.4,
+      "rollback_ms": 1367.2,
+      "roundtrip_ms": 2911.6,
+      "under_5min_sla": true
+    },
+    "disk_bound_30d_simulation": {
+      "retention_days": 7,
+      "events_total": 7500,
+      "hot_rows_remaining": 1750,
+      "archived_events": 5750,
+      "archive_gzip_files": 15,
+      "archive_total_bytes": 352020,
+      "db_bytes_by_day": {
+        "d7": 1646592,
+        "d14": 1654784,
+        "d21": 1650688,
+        "d30": 1658880
+      },
+      "lossless_conservation_ok": true,
+      "bounded_disk_growth_ok": true
+    },
+    "benchmark_v4_1_full": {
+      "workloads": 22,
+      "total_ms": 2382.9,
+      "workloads_ms": 2285.0,
+      "d1_tokens_before": 98807,
+      "d1_tokens_after": 4685,
+      "d1_reduction_pct": -95.26,
+      "d3_latency_ratio": 0.72,
+      "d3_query_guard_ratio": 1.21,
+      "d6_quality_before": 34.2,
+      "d6_quality_after": 99.9,
+      "density_multiplier": 87.9,
+      "sla_passed": true,
+      "quality_non_degraded": true
+    }
+  },
+  "real_task_ab": {
+    "track3_cross_session": {
+      "manifest": "tests/real_tasks/track3_cross_session.json",
+      "tasks_count": 4,
+      "client": "agy",
+      "repeat": 3,
+      "paired_runs": 48,
+      "coverage_ok": true,
+      "control_success": "24/24",
+      "treatment_success": "24/24",
+      "scoped_recall_hits": "24/24",
+      "decoy_leaks": 0,
+      "median_turns_control": 6.0,
+      "median_turns_treatment": 4.0,
+      "median_turns_delta_pct": -33.33,
+      "median_latency_ms_control": 30543.5,
+      "median_latency_ms_treatment": 23689.0,
+      "median_latency_delta_pct": -22.44,
+      "p95_latency_ms_control": 38224.0,
+      "p95_latency_ms_treatment": 35051.0,
+      "cache_inclusive": {
+        "median_control": 131563.0,
+        "median_treatment": 69364.5,
+        "median_delta_pct": -47.28,
+        "mean_control": 133397.46,
+        "mean_treatment": 81816.375,
+        "total_control": 3201539,
+        "total_treatment": 1963593,
+        "target_reduction_pct": -30.0,
+        "passed": true
+      },
+      "uncached": {
+        "pooled_median_control": 30775.5,
+        "pooled_median_treatment": 24840.0,
+        "pooled_median_delta_pct": -19.29,
+        "mean_control": 30003.29,
+        "mean_treatment": 22788.58,
+        "total_control": 720079,
+        "total_treatment": 546926,
+        "claude_median_delta_pct": -27.36,
+        "gemini_median_delta_pct": -26.36,
+        "target_reduction_pct": -30.0,
+        "passed": false
+      }
+    },
+    "track1_cold_start": {
+      "manifest": "tests/real_tasks/tasks.json",
+      "tasks_count": 10,
+      "model": "gemini-4-hydrogen-medium",
+      "client": "agy",
+      "paired_runs": 20,
+      "coverage_ok": true,
+      "control_success": "10/10",
+      "treatment_success": "10/10",
+      "uncached": {
+        "median_control": 36408.5,
+        "median_treatment": 36813.5,
+        "median_delta_pct": 1.11,
+        "total_control": 419530,
+        "total_treatment": 416673,
+        "max_overhead_pct": 5.0,
+        "passed": true
+      },
+      "cache_inclusive": {
+        "median_control": 124976.5,
+        "median_treatment": 132375.5,
+        "median_delta_pct": 5.92,
+        "total_control": 1482851,
+        "total_treatment": 1554694,
+        "max_overhead_pct": 5.0,
+        "overhead_guard_met": false
+      }
+    },
+    "track2_long_horizon": {
+      "manifest": "tests/real_tasks/track2_long_horizon.json",
+      "status": "not_run_in_v1_2_0_ga_archive"
+    }
+  },
+  "external_canary_30d": {
+    "status": "pending_external_canary",
+    "protocol_doc": "docs/eval/CANARY-30D.md",
+    "issue_template": ".github/ISSUE_TEMPLATE/canary_feedback.yml"
+  }
+}

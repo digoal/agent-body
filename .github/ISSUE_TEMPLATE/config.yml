@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 30-Day Canary Protocol & Setup Guide
+    url: https://github.com/digoal/agent-body/blob/main/docs/eval/CANARY-30D.md
+    about: Setup instructions, dual-metric reporting format, and exit criteria before filing canary feedback.
+  - name: Security Vulnerability Reporting
+    url: https://github.com/digoal/agent-body/blob/main/SECURITY.md
+    about: Please follow responsible disclosure in SECURITY.md instead of public issues for security vulnerabilities.

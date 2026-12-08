@@ -1,0 +1,88 @@
+name: "30-Day Canary Field Feedback"
+description: "Report real-world multi-day Agent Body usage feedback, friction, or Track 3 A/B observations"
+title: "[Canary-30D] "
+labels: ["canary-feedback", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢参与 Agent Body 30 天外部 Canary 试用（详见 `docs/eval/CANARY-30D.md`）。
+        请勿在 Issue 中粘贴任何 API Key、`.env`、内网 IP/域名或私有业务代码。
+  - type: dropdown
+    id: platform
+    attributes:
+      label: OS / Architecture
+      options:
+        - linux-x86_64
+        - linux-arm64
+        - macos-arm64
+        - macos-x86_64
+        - other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Agent Body Version / Commit
+      placeholder: "e.g. v1.2.1 or main@855c896"
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Primary MCP / CLI Client
+      options:
+        - claude-code
+        - codex
+        - gemini-cli
+        - cursor
+        - agy
+        - cli-only
+        - other
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: MCP Tool Profile Used
+      options:
+        - core (default 10 tools)
+        - dev
+        - ops
+        - full
+    validations:
+      required: true
+  - type: input
+    id: days_used
+    attributes:
+      label: Consecutive / Active Trial Days
+      placeholder: "e.g. 7 days"
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Real Workload & Cross-Session Usage Summary
+      description: Briefly describe what repos/tasks you used Agent Body on (remember to redact private names).
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: Optional Quantitative Observations (Dual-Metric Preferred)
+      description: If you ran paired comparisons or `real_task_eval.py`, please include both `uncached` (`in+out`) and `cache_inclusive` (`in+out+cache_read`), turns, latency, or disk bounds. Leave blank if qualitative only.
+      required: false
+  - type: textarea
+    id: friction
+    attributes:
+      label: Friction, Bugs, False Positives, or Safety Blocks Encountered
+      description: Setup pain points, unexpected hook denials, memory recall misses, or docs gaps.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Sanitization Checklist
+      options:
+        - label: I confirm this report contains no secrets, tokens, private internal hosts, or proprietary code.
+          required: true
