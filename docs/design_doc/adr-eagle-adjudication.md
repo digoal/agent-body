@@ -28,5 +28,6 @@
 2. **代码资产冻结契约（Asset Freeze）**：
    - 自本 ADR 生效起，`src/audit/eagle/`（除安全缺陷/编译修复外）**禁止新增检测规则、处方模板、Web API 或配置项**。
    - 既有 CLI 只读诊断（`agent-body audit eagle ...`）、Web 只读工作台及随机化对照实验开关（`token_guard_eagle_remedy_enabled` / `token_guard_eagle_ab_enabled`）予以保留，以支撑 R6-3 完整矩阵复测。
-3. **R6-3 日落退出条件（v1.3.0 物理剥离触发线）**：
-   - 在 **R6-3 T7（20 任务 × 2 模型 × 2 客户端 × 3 轮次）** 外部评测完成后，若启用 Eagle 处方相对于关闭臂仍无法证明**统计学显著的净 Token 下降（且不降低任务成功率）**，则在 `v1.3.0` 周期中将 `src/audit/eagle/` 连同对应 Web Audit API/配置键整体剥离归档。
+3. **R6-3 / R7-2 日落退出执行（2026-12-08 已物理剥离）**：
+   - 在 **R6-3 T7（20 任务 × 2 模型 × 2 客户端 × 3 轮次）** 外部评测完成后，若启用 Eagle 处方相对于关闭臂仍无法证明**统计学显著的净 Token 下降（且不降低任务成功率）**，则在后续周期中将 `src/audit/eagle/` 连同对应 Web Audit API/配置键整体剥离归档。
+   - **R7-2 执行落地（R7-T4）**：已正式触发日落条款，在仓库内物理删除 `src/audit/eagle/`（16 文件）、Eagle CLI (`audit eagle *`)、8 个 `/api/v1/eagle/*` Web 端点、WebUI Eagle 面板与 JS、10 个 `token_guard_eagle_*` / `token_guard_mech_ab_*` 配置项，以及 dead A/B scaffolding（`ab_experiment.rs`、`mech_experiment.rs`、`mech_gate.rs`、`remedy_feedback.rs` 与 7 套测试文件），同步将 `src/hooks/prescription.rs` 解耦为通用 `prescription_injections.jsonl`。

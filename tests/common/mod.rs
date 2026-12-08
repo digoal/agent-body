@@ -23,14 +23,7 @@ pub fn env_lock() -> MutexGuard<'static, ()> {
 const ISOLATED_SCALAR_VARS: &[(&str, &str)] = &[("AGENT_BODY_AUDIT_SIGN", "0")];
 
 const ISOLATED_LEDGER_VARS: &[(&str, &str)] = &[
-    ("AGENT_BODY_EAGLE_SNAPSHOTS", "eagle_snapshots.jsonl"),
-    ("AGENT_BODY_EAGLE_EFFECTS", "eagle_effects.jsonl"),
-    ("AGENT_BODY_EAGLE_INJECTIONS", "eagle_injections.jsonl"),
-    ("AGENT_BODY_EAGLE_AB", "eagle_ab.jsonl"),
-    ("AGENT_BODY_EAGLE_CACHE", "eagle_cache.json"),
-    ("AGENT_BODY_DEFER_DIR", "defer"),
-    ("AGENT_BODY_MECH_DIR", "mech"),
-    ("AGENT_BODY_MECH_INTERVENTIONS", "mech_interventions.jsonl"),
+    ("AGENT_BODY_PRESCRIPTION_INJECTIONS", "prescription_injections.jsonl"),
     ("AGENT_BODY_READ_LEDGER", "read_ledger"),
     ("AGENT_BODY_AUDIT_CHAIN", "audit_chain.jsonl"),
     ("AGENT_BODY_TMP_DIR", "tmp"),

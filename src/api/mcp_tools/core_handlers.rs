@@ -438,7 +438,6 @@ impl McpToolRegistry {
             }
 
             "body_memory_search" => {
-                let recall_t0 = std::time::Instant::now();
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
                 let budget_tokens = args.get("budget_tokens").and_then(|v| v.as_u64()).unwrap_or(1200) as usize;
@@ -501,14 +500,6 @@ impl McpToolRegistry {
                                 budget_tokens,
                                 detail,
                             );
-                            crate::audit::eagle::record_memory_recall(
-                                &self.storage,
-                                query,
-                                "pg_tx",
-                                hit_count,
-                                None,
-                                recall_t0.elapsed().as_micros() as i64,
-                            );
                             return Ok(packed.text);
                         }
                     }
@@ -544,7 +535,6 @@ impl McpToolRegistry {
                         }
                     };
 
-                    let top_score = results.first().map(|r| r.rrf_score as f64);
                     let hit_count = results.len();
                     let gate_tag = if gate_dec.bypass_compacted {
                         "bypass"
@@ -579,14 +569,6 @@ impl McpToolRegistry {
                         budget_tokens,
                         detail,
                     );
-                    crate::audit::eagle::record_memory_recall(
-                        &self.storage,
-                        query,
-                        "hybrid",
-                        hit_count,
-                        top_score,
-                        recall_t0.elapsed().as_micros() as i64,
-                    );
                     Ok(packed.text)
                 } else {
                     let mm = MemoryManager::new(self.storage.clone());
@@ -610,14 +592,6 @@ impl McpToolRegistry {
                         &entries,
                         budget_tokens,
                         detail,
-                    );
-                    crate::audit::eagle::record_memory_recall(
-                        &self.storage,
-                        query,
-                        "fts",
-                        hit_count,
-                        None,
-                        recall_t0.elapsed().as_micros() as i64,
                     );
                     Ok(packed.text)
                 }

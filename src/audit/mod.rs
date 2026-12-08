@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 pub mod chain;
 pub mod chain_projection;
-pub mod eagle;
 pub mod evolution;
 pub mod projections;
 pub mod siem;

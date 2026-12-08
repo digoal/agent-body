@@ -447,17 +447,13 @@ fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
         BridgeClient, ReplayBenchEngine, ReplayBenchOptions, TokenAuditAnalyzer, TokenGuardPolicy,
     };
 
-    // 生产账本隔离——bridge 的 post_tool 会触发 Phase 91 处方回灌，
-    // 其中画像快照采集会写 `~/.agent-body/eagle_snapshots.jsonl`（测试不得污染真实基线账本）
+    // 生产账本隔离——处方注入账本按环境变量定向至临时目录
     let _env = common::env_lock();
     let ledger_dir = tempfile::TempDir::new().expect("ledger tempdir");
-    for (var, name) in [
-        ("AGENT_BODY_EAGLE_SNAPSHOTS", "snapshots.jsonl"),
-        ("AGENT_BODY_EAGLE_EFFECTS", "effects.jsonl"),
-        ("AGENT_BODY_EAGLE_INJECTIONS", "injections.jsonl"),
-    ] {
-        std::env::set_var(var, ledger_dir.path().join(name));
-    }
+    std::env::set_var(
+        "AGENT_BODY_PRESCRIPTION_INJECTIONS",
+        ledger_dir.path().join("injections.jsonl"),
+    );
 
     let cfg = Config::default();
     let storage = Storage::open_in_memory().expect("open mem storage");
@@ -623,12 +619,6 @@ fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
     assert_eq!(rep.dynamic_watermark.failure_stack_preservation_pct, 100.0);
     assert!(rep.watermark_extra_saved_bytes > 0);
 
-    for var in [
-        "AGENT_BODY_EAGLE_SNAPSHOTS",
-        "AGENT_BODY_EAGLE_EFFECTS",
-        "AGENT_BODY_EAGLE_INJECTIONS",
-    ] {
-        std::env::remove_var(var);
-    }
+    std::env::remove_var("AGENT_BODY_PRESCRIPTION_INJECTIONS");
 }
 

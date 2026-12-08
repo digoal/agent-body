@@ -92,9 +92,6 @@ pub fn pop_rx_cache(payload: &Value) -> Option<String> {
         .get("conversationId")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
-    // Phase 97: 随机化对照组的延迟投递——**必须先于读取信箱**。
-    // 信箱为空时下方会早退返回 None，若把投递放在早退之后，延迟处方将永远投不出去。
-    crate::hooks::ab_experiment::flush_due(conv_id, chrono::Utc::now().timestamp());
     let path = rx_cache_path_for_conv(conv_id);
     if !path.exists() {
         return None;
@@ -129,18 +126,18 @@ pub struct InjectionRecord {
     pub bytes: u64,
     /// 注入文本 token 估算
     pub est_tokens: u64,
-    /// Phase 98: 提示来源（`eagle_remedy` / `outline` / `watermark` / `aopcc_recovery` / `unknown`）
+    /// Phase 98: 提示来源（`remedy` / `outline` / `watermark` / `aopcc_recovery` / `unknown`）
     ///
     /// 老账本行没有此字段——必须 `serde(default)`，否则整本历史账本读不出来。
     #[serde(default)]
     pub source: String,
 }
 
-/// 注入账本路径：`~/.agent-body/eagle_injections.jsonl`
+/// 注入账本路径：`~/.agent-body/prescription_injections.jsonl`
 ///
-/// 可用 `AGENT_BODY_EAGLE_INJECTIONS` 覆盖（测试与多实例隔离）。
+/// 可用 `AGENT_BODY_PRESCRIPTION_INJECTIONS` 覆盖（测试与多实例隔离）。
 pub fn injections_path() -> PathBuf {
-    if let Ok(p) = std::env::var("AGENT_BODY_EAGLE_INJECTIONS") {
+    if let Ok(p) = std::env::var("AGENT_BODY_PRESCRIPTION_INJECTIONS") {
         let t = p.trim();
         if !t.is_empty() {
             return PathBuf::from(t);
@@ -151,7 +148,7 @@ pub fn injections_path() -> PathBuf {
         .unwrap_or_else(|_| "/tmp".to_string());
     PathBuf::from(home)
         .join(".agent-body")
-        .join("eagle_injections.jsonl")
+        .join("prescription_injections.jsonl")
 }
 
 /// 是否运行在测试二进制中（`cargo test` 的可执行文件位于 `target/*/deps/` 下）
@@ -172,7 +169,7 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
     } else if hint.contains("[agent-body AOPCC 自愈处方") {
         "aopcc_recovery"
     } else if hint.contains("[agent-body 效能处方]") {
-        "eagle_remedy"
+        "remedy"
     } else {
         "unknown"
     }
@@ -181,8 +178,8 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
 /// 追加一条注入记录（失败只告警，**绝不阻断注入主链路**）
 pub fn record_injection(conv_id: &str, hint: &str) {
     // 测试二进制默认**不写生产账本**——否则一次 `cargo test` 就会污染用户的真实数据；
-    // 显式设置 `AGENT_BODY_EAGLE_INJECTIONS` 时以显式路径为准（测试可自行断言账本内容）。
-    if std::env::var_os("AGENT_BODY_EAGLE_INJECTIONS").is_none() && is_test_binary() {
+    // 显式设置 `AGENT_BODY_PRESCRIPTION_INJECTIONS` 时以显式路径为准（测试可自行断言账本内容）。
+    if std::env::var_os("AGENT_BODY_PRESCRIPTION_INJECTIONS").is_none() && is_test_binary() {
         return;
     }
     let now = chrono::Utc::now();

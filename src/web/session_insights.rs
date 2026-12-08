@@ -136,7 +136,7 @@ pub struct SessionRankBoard {
     pub entries: Vec<SessionRankEntry>,
 }
 
-/// Phase 89: 单条洞察结论（对齐 `audit::eagle::Finding` 风格）
+/// Phase 89: 单条洞察结论
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInsight {
     /// 规则编号（S1~S8）
@@ -155,7 +155,7 @@ pub struct SessionInsight {
     pub refs: Vec<String>,
 }
 
-/// Phase 89: 可复算健康分（对齐 `audit::eagle::ScoreBreakdown` 风格）
+/// Phase 89: 可复算健康分
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionHealthScore {
     /// 健康分（0~100）

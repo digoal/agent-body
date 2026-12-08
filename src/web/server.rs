@@ -654,19 +654,6 @@ impl WebServer {
             (Method::Post, "/api/v1/audit/outbox/flush") => {
                 audit_api::handle_audit_outbox_flush(req, storage.as_ref())
             }
-            (Method::Get, "/api/v1/eagle/session") => audit_api::handle_eagle_endpoint(req, &storage, "session"),
-            (Method::Get, "/api/v1/eagle/agent") => audit_api::handle_eagle_endpoint(req, &storage, "agent"),
-            (Method::Get, "/api/v1/eagle/diagnose") => audit_api::handle_eagle_endpoint(req, &storage, "diagnose"),
-            // Phase 90: 效能画像与浪费点归因（token 账 / loop / 上下文质量 / 本体依赖）
-            (Method::Get, "/api/v1/eagle/efficiency") => audit_api::handle_eagle_endpoint(req, &storage, "efficiency"),
-            // Phase 95: 本体净贡献趋势（DiD 归因按 UTC 日 / 按 Agent 的时间序列）
-            (Method::Get, "/api/v1/eagle/contribution") => audit_api::handle_eagle_endpoint(req, &storage, "contribution"),
-            // Phase 96: 本体净值账（本体自身开销 vs 本体收益，同口径对比）
-            (Method::Get, "/api/v1/eagle/roi") => audit_api::handle_eagle_endpoint(req, &storage, "roi"),
-            // Phase 97: 随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准）
-            (Method::Get, "/api/v1/eagle/experiment") => audit_api::handle_eagle_endpoint(req, &storage, "experiment"),
-            // Phase 98: 机制级随机实验（本体节流机制的随机化因果节省 + 反事实偏差校准）
-            (Method::Get, "/api/v1/eagle/mechanism") => audit_api::handle_eagle_endpoint(req, &storage, "mechanism"),
             (Method::Get, "/api/v1/hooks/token-audit") => audit_api::handle_hooks_token_audit(req),
             (Method::Get, "/api/v1/hooks/replay-bench") => audit_api::handle_hooks_replay_bench(req),
             (Method::Get, "/api/v1/scan-policies") => parity_api::handle_scan_policies_list(storage),

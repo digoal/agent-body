@@ -401,12 +401,6 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "action": { "type": "string", "enum": ["query", "summary", "trace", "evolve", "export"], "default": "query" },
-                        "view": { "type": "string", "enum": ["eagle", "efficiency", "baseline", "attribution", "contribution", "roi", "experiment", "mechanism"], "description": "view=eagle 鹰眼行为诊断；view=efficiency 效能画像与浪费点归因（token 账 / 任务 loop / 上下文质量 / 本体依赖）；view=baseline Agent 级画像基线与劣化告警（Phase 93：当前画像 vs 历史快照中位数基线）；view=attribution 处方归因（Phase 94：DiD 净贡献，区分处方作用与会话自身漂移）；view=contribution 本体净贡献趋势（Phase 95：把 DiD 归因按 UTC 日/按 Agent 聚合成时间序列，产出累计净贡献）；view=roi 本体净值账（Phase 96：本体自身开销 vs 本体收益，严格同口径成对对比）；view=experiment 随机化对照组（Phase 97：真随机 A/B 的因果效应 + 观察性 DiD 偏差校准 + 安慰剂估计）；view=mechanism 机制级随机实验（Phase 98：本体节流机制的随机化因果节省 + 反事实偏差校准 + 标签打乱安慰剂）" },
-                        "agent_id": { "type": "string", "description": "按 Agent 过滤（view=efficiency / view=baseline 时可选）" },
-                        "conv_id": { "type": "string", "description": "按会话过滤（view=attribution 时可选，对应 conversationId）" },
-                        "mechanism": { "type": "string", "enum": ["guard", "distill", "read_ledger"], "default": "guard", "description": "view=mechanism 时要考察的机制" },
-                        "mode": { "type": "string", "enum": ["session", "agent", "diagnose"], "default": "diagnose", "description": "view=eagle 的聚合模式" },
-                        "top_n": { "type": "integer", "default": 10, "description": "view=efficiency 的动作指纹 / 浪费点条数" },
                         "domain": { "type": "string", "enum": ["IN_AGENT", "OUT_OF_AGENT"], "description": "审计域过滤" },
                         "actor_kind": { "type": "string" },
                         "category": { "type": "string" },
@@ -415,7 +409,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "session_id": { "type": "string" },
                         "target_contains": { "type": "string" },
                         "window": { "type": "string", "enum": ["24h", "7d", "30d", "all"], "default": "7d" },
-                        "days": { "type": "integer", "default": 7, "description": "view=contribution 时的统计窗口天数（1~90，缺省 7）；其余视图下用于审计汇总窗口" },
+                        "days": { "type": "integer", "default": 7, "description": "审计汇总窗口天数" },
                         "limit": { "type": "integer", "default": 30 },
                         "auto_feedback": { "type": "boolean", "default": false, "description": "action=evolve 时是否将高频摩擦热点自动沉淀至 user_feedback.md" },
                         "output_path": { "type": "string", "description": "action=export 时输出路径（仅允许受信任临时目录，如 [workspace].temp_dir 或 /tmp/）" }

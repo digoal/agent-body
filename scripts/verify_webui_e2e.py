@@ -197,542 +197,6 @@ def seed_session_events(db_path: Path) -> None:
             time.sleep(0.3)
 
 
-def seed_attribution_session(db_path: Path, push_ts: int) -> None:
-    """注入归因对照组场景（Phase 94 DiD）
-
-    处理组 = 反复改写同一文件（before 窗命中、after 窗不再重复）；
-    对照组 = 反复读取同一文件（before/after 窗都命中）。
-    两窗等长 300s，净差应显著为负 → 判定「可归因」。
-    """
-    rows = []
-
-    def add(action: str, target: str, epoch: int) -> None:
-        rows.append(
-            (
-                f"e2e-attr-evt-{action}-{target}-{epoch}",
-                f"e2e-attr-trace-{action}-{epoch}",
-                "e2e-attr-0",
-                "IN_AGENT",
-                "agent_session",
-                "e2e-agent-attr",
-                "hook",
-                "hook_pre_guard",
-                action,
-                "tool_arg",
-                target,
-                "success",
-                '{"agent_client":"agy"}',
-                1200,
-                "e2e",
-                datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
-            )
-        )
-
-    for i in range(6):
-        add("edit_file", "e2e-attr-target-a", push_ts - 290 + i * 10)
-        add("read_file", "e2e-attr-target-b", push_ts - 290 + i * 10)
-    for i in range(6):
-        add("edit_file", "e2e-attr-target-a" if i == 0 else f"e2e-attr-target-a-{i}", push_ts + 10 + i * 10)
-        add("read_file", "e2e-attr-target-b", push_ts + 10 + i * 10)
-
-    for attempt in range(5):
-        try:
-            conn = sqlite3.connect(str(db_path), timeout=5.0)
-            conn.executemany(
-                "INSERT OR REPLACE INTO audit_events "
-                "(event_id, trace_id, session_id, domain, actor_kind, actor_id, source_channel, "
-                "category, action, target_type, target_id, outcome, before_after_delta, elapsed_us, "
-                "evidence_sha256, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
-            conn.commit()
-            conn.close()
-            return
-        except sqlite3.OperationalError:
-            if attempt == 4:
-                raise
-            time.sleep(0.3)
-
-
-def seed_attribution_ledger(ledger_path: Path, push_ts: int) -> None:
-    """注入一条待测疗效记录（Phase 92 → Phase 94 归因链路的起点）"""
-    fingerprint = "hook_pre_guard:edit_file"
-    effect_id = hashlib.sha256(
-        f"e2e-attr-0|{fingerprint}|repeat_call|{push_ts}".encode()
-    ).hexdigest()
-    record = {
-        "effect_id": effect_id,
-        "conv_id": "e2e-attr-0",
-        "agent_id": "e2e-agent-attr",
-        "kind": "repeat_call",
-        "action_fingerprint": fingerprint,
-        "target_id": "e2e-attr-target-a",
-        "pushed_at": datetime.fromtimestamp(push_ts, timezone.utc).isoformat(),
-        "pushed_ts": push_ts,
-        "baseline_calls": 6,
-        "baseline_hits": 5,
-        "measured_at": "",
-        "after_calls": 0,
-        "after_hits": 0,
-        "verdict": "pending",
-        "note": "after 观测窗尚未走满，暂不下结论",
-    }
-    ledger_path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-CONTRIB_FINGERPRINT = "hook_pre_guard:edit_file"
-
-
-def _contrib_rows(
-    conv: str, agent: str, push_ts: int, treatment_flat: bool, control_flat: bool
-) -> list[tuple]:
-    """构造一个会话的 before/after 两窗事件（Phase 95 净贡献趋势）
-
-    - treatment_flat=True  → after 窗处理组仍重复同一目标（浪费未下降）
-    - treatment_flat=False → after 窗处理组改写不同目标（浪费下降）
-    - control_flat=True    → after 窗对照组仍重复同一目标（持平）
-    - control_flat=False   → after 窗对照组不再重复（下降得比处理组更多 → 反向归因）
-    """
-    rows = []
-
-    def add(action: str, target: str, epoch: int) -> None:
-        rows.append(
-            (
-                f"e2e-contrib-evt-{conv}-{action}-{target}-{epoch}",
-                f"e2e-contrib-trace-{conv}-{epoch}",
-                conv,
-                "IN_AGENT",
-                "agent_session",
-                agent,
-                "hook",
-                "hook_pre_guard",
-                action,
-                "tool_arg",
-                target,
-                "success",
-                '{"agent_client":"agy"}',
-                1200,
-                "e2e",
-                datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
-            )
-        )
-
-    def after_target(base: str, flat: bool, i: int) -> str:
-        if flat:
-            return base
-        return base if i == 0 else f"{base}-{i}"
-
-    for i in range(6):
-        add("edit_file", f"{conv}-target-a", push_ts - 290 + i * 10)
-        add("read_file", f"{conv}-target-b", push_ts - 290 + i * 10)
-    for i in range(6):
-        add("edit_file", after_target(f"{conv}-target-a", treatment_flat, i), push_ts + 10 + i * 10)
-        add("read_file", after_target(f"{conv}-target-b", control_flat, i), push_ts + 10 + i * 10)
-    return rows
-
-
-def seed_contribution_sessions(db_path: Path, push_day_a: int, push_day_b: int) -> None:
-    """注入 4 个会话的处方场景（Phase 95 净贡献趋势）
-
-    - day A（2 天前，2 个会话）：处理组不降、对照组大幅下降 → 反向归因（净贡献为负）
-    - day B（昨天，2 个会话）：处理组不再重复、对照组维持重复 → 可归因（净贡献为正）
-    → 日度曲线跨 2 个 UTC 日，窗口趋势应判「增强」
-    """
-    rows: list[tuple] = []
-    for i in range(2):
-        rows += _contrib_rows(
-            f"e2e-contrib-a{i}", "e2e-agent-contrib-a", push_day_a, True, False
-        )
-    for i in range(2):
-        rows += _contrib_rows(
-            f"e2e-contrib-b{i}", "e2e-agent-contrib-b", push_day_b, False, True
-        )
-
-    for attempt in range(5):
-        try:
-            conn = sqlite3.connect(str(db_path), timeout=5.0)
-            conn.executemany(
-                "INSERT OR REPLACE INTO audit_events "
-                "(event_id, trace_id, session_id, domain, actor_kind, actor_id, source_channel, "
-                "category, action, target_type, target_id, outcome, before_after_delta, elapsed_us, "
-                "evidence_sha256, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
-            conn.commit()
-            conn.close()
-            return
-        except sqlite3.OperationalError:
-            if attempt == 4:
-                raise
-            time.sleep(0.3)
-
-
-def seed_contribution_ledger(ledger_path: Path, push_day_a: int, push_day_b: int) -> None:
-    """注入 4 条待测疗效记录（Phase 95 净贡献趋势的处方来源）"""
-    records = []
-    for i in range(2):
-        conv = f"e2e-contrib-a{i}"
-        records.append((conv, "e2e-agent-contrib-a", push_day_a))
-    for i in range(2):
-        conv = f"e2e-contrib-b{i}"
-        records.append((conv, "e2e-agent-contrib-b", push_day_b))
-
-    lines = []
-    for conv, agent, push_ts in records:
-        effect_id = hashlib.sha256(
-            f"{conv}|{CONTRIB_FINGERPRINT}|repeat_call|{push_ts}".encode()
-        ).hexdigest()
-        lines.append(
-            json.dumps(
-                {
-                    "effect_id": effect_id,
-                    "conv_id": conv,
-                    "agent_id": agent,
-                    "kind": "repeat_call",
-                    "action_fingerprint": CONTRIB_FINGERPRINT,
-                    "target_id": f"{conv}-target-a",
-                    "pushed_at": datetime.fromtimestamp(push_ts, timezone.utc).isoformat(),
-                    "pushed_ts": push_ts,
-                    "baseline_calls": 6,
-                    "baseline_hits": 5,
-                    "measured_at": "",
-                    "after_calls": 0,
-                    "after_hits": 0,
-                    "verdict": "pending",
-                    "note": "after 观测窗尚未走满，暂不下结论",
-                },
-                ensure_ascii=False,
-            )
-        )
-    with ledger_path.open("a", encoding="utf-8") as fh:
-        for line in lines:
-            fh.write(line + "\n")
-
-
-def seed_roi_ledgers(db_path: Path, injection_ledger: Path, push_ts: int) -> None:
-    """注入本体净值账场景（Phase 96：成本侧数据）
-
-    - 有效性账本：规则基线节省 5000 tok（收益 B 口径）
-    - 注入账本：300 tok 注入（成本 ① 实测口径）
-    - 审计事件：本体自身 MCP 调用输出 200 tok（成本 ②）+ hook 延迟（成本 ③）
-    """
-    now = int(datetime.now(timezone.utc).timestamp())
-    lines = []
-    for conv in ("e2e-roi-0", "e2e-roi-1"):
-        lines.append(
-            json.dumps(
-                {
-                    "conv_id": conv,
-                    "injected_at": datetime.fromtimestamp(now - 60, timezone.utc).isoformat(),
-                    "injected_ts": now - 60,
-                    "bytes": 900,
-                    "est_tokens": 300,
-                },
-                ensure_ascii=False,
-            )
-        )
-    injection_ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    rows = [
-        (
-            "e2e-roi-ledger-0",
-            "e2e-roi-0",
-            "mcp",
-            "body_skill_route",
-            "PR-01",
-            5100,
-            100,
-            5000,
-            3,
-            1,
-            2,
-            0,
-            0,
-            450,
-            "Routed 3/121 skills",
-            datetime.fromtimestamp(now - 120, timezone.utc).isoformat(),
-        )
-    ]
-    for attempt in range(5):
-        try:
-            conn = sqlite3.connect(str(db_path), timeout=5.0)
-            conn.executemany(
-                "INSERT OR REPLACE INTO effectiveness_ledger "
-                "(event_id, session_id, source_channel, tool_or_action, provenance_rule, "
-                "baseline_tokens, body_tokens, tokens_saved, baseline_rounds, body_rounds, "
-                "rounds_saved, hazard_intercepted, noise_blocked, elapsed_us, evidence_summary, "
-                "created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
-            conn.commit()
-            conn.close()
-            return
-        except sqlite3.OperationalError:
-            if attempt == 4:
-                raise
-            time.sleep(0.3)
-
-
-def seed_roi_body_calls(db_path: Path, push_ts: int) -> None:
-    """注入本体自身调用输出（成本 ②）与 hook 延迟（成本 ③）事件"""
-    rows = [
-        (
-            "e2e-roi-evt-body-call",
-            "e2e-roi-trace",
-            "e2e-roi-0",
-            "IN_AGENT",
-            "mcp",
-            "e2e-agent-roi",
-            "mcp",
-            "tool_call",
-            "body_asset_search",
-            "tool_arg",
-            "e2e-roi-target",
-            "success",
-            '{"out_bytes":800,"est_tokens":200}',
-            1200,
-            "e2e",
-            datetime.fromtimestamp(push_ts - 30, timezone.utc).isoformat(),
-        ),
-        (
-            "e2e-roi-evt-hook",
-            "e2e-roi-trace",
-            "e2e-roi-0",
-            "IN_AGENT",
-            "agent_session",
-            "e2e-agent-roi",
-            "hook",
-            "hook_pre_guard",
-            "read_file",
-            "tool_arg",
-            "e2e-roi-target",
-            "success",
-            '{"hits":1}',
-            1500,
-            "e2e",
-            datetime.fromtimestamp(push_ts - 20, timezone.utc).isoformat(),
-        ),
-    ]
-    for attempt in range(5):
-        try:
-            conn = sqlite3.connect(str(db_path), timeout=5.0)
-            conn.executemany(
-                "INSERT OR REPLACE INTO audit_events "
-                "(event_id, trace_id, session_id, domain, actor_kind, actor_id, source_channel, "
-                "category, action, target_type, target_id, outcome, before_after_delta, elapsed_us, "
-                "evidence_sha256, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
-            conn.commit()
-            conn.close()
-            return
-        except sqlite3.OperationalError:
-            if attempt == 4:
-                raise
-            time.sleep(0.3)
-
-
-def seed_experiment_sessions(db_path: Path, push_ts: int) -> None:
-    """注入随机化对照组场景（Phase 97 严格 A/B）
-
-    立即臂 6 个会话：处方生效后 after 窗不再重复同一文件（浪费下降）；
-    延迟臂 6 个会话：无处方，after 窗继续重复同一文件（浪费不变）。
-    两臂用同一套指纹级统计口径重算 → 随机化 ATE 应显著为负。
-    """
-    rows = []
-
-    def add(conv: str, action: str, target: str, epoch: int, seq: int) -> None:
-        rows.append(
-            (
-                f"e2e-ab-evt-{conv}-{action}-{seq}",
-                f"e2e-ab-trace-{conv}-{seq}",
-                conv,
-                "IN_AGENT",
-                "agent_session",
-                "e2e-agent-ab",
-                "hook",
-                "hook_pre_guard",
-                action,
-                "tool_arg",
-                target,
-                "success",
-                '{"agent_client":"agy"}',
-                1200,
-                "e2e",
-                datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
-            )
-        )
-
-    seq = 0
-    for idx in range(6):
-        t_conv = f"e2e-ab-t-{idx}"
-        c_conv = f"e2e-ab-c-{idx}"
-        for conv in (t_conv, c_conv):
-            for i in range(6):
-                seq += 1
-                add(conv, "edit_file", f"{conv}-target-a", push_ts - 290 + i * 10, seq)
-                add(conv, "read_file", f"{conv}-target-b", push_ts - 290 + i * 10, seq)
-        for i in range(6):
-            seq += 1
-            add(t_conv, "edit_file", f"{t_conv}-target-a-{i}", push_ts + 10 + i * 10, seq)
-            add(t_conv, "read_file", f"{t_conv}-target-b", push_ts + 10 + i * 10, seq)
-            seq += 1
-            add(c_conv, "edit_file", f"{c_conv}-target-a", push_ts + 10 + i * 10, seq)
-            add(c_conv, "read_file", f"{c_conv}-target-b", push_ts + 10 + i * 10, seq)
-
-    for attempt in range(5):
-        try:
-            conn = sqlite3.connect(str(db_path), timeout=5.0)
-            conn.executemany(
-                "INSERT OR REPLACE INTO audit_events "
-                "(event_id, trace_id, session_id, domain, actor_kind, actor_id, source_channel, "
-                "category, action, target_type, target_id, outcome, before_after_delta, elapsed_us, "
-                "evidence_sha256, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                rows,
-            )
-            conn.commit()
-            conn.close()
-            return
-        except sqlite3.OperationalError:
-            if attempt == 4:
-                raise
-            time.sleep(0.3)
-
-
-def seed_experiment_ledger(ab_ledger: Path, injection_ledger: Path, push_ts: int) -> None:
-    """写入随机化对照组账本（12 条分配：立即臂 6 + 延迟臂 6）
-
-    立即臂另配注入账本行——治疗落地核实以「同会话分配时刻之后的首条注入」为基准。
-    """
-    ab_lines = []
-    inj_lines = []
-    for idx in range(6):
-        for arm, conv in (("treatment", f"e2e-ab-t-{idx}"), ("control", f"e2e-ab-c-{idx}")):
-            ab_lines.append(
-                json.dumps(
-                    {
-                        "exp_id": f"e2e-ab-exp-{conv}",
-                        "conv_id": conv,
-                        "agent_id": "e2e-agent-ab",
-                        "arm": arm,
-                        "kind": "repeat_call",
-                        "action_fingerprint": "hook_pre_guard:edit_file",
-                        "target_id": f"{conv}-target-a",
-                        "assigned_ts": push_ts,
-                        "assigned_at": datetime.fromtimestamp(push_ts, timezone.utc).isoformat(),
-                        "deliver_at": push_ts,
-                        "delivered_ts": push_ts,
-                        "delivered_bytes": 320,
-                        "status": "delivered",
-                        "salt": "v1",
-                        "control_pct": 50,
-                    },
-                    ensure_ascii=False,
-                )
-            )
-        inj_lines.append(
-            json.dumps(
-                {
-                    "conv_id": f"e2e-ab-t-{idx}",
-                    "injected_at": datetime.fromtimestamp(push_ts + 20, timezone.utc).isoformat(),
-                    "injected_ts": push_ts + 20,
-                    "bytes": 320,
-                    "est_tokens": 128,
-                },
-                ensure_ascii=False,
-            )
-        )
-    ab_ledger.write_text("\n".join(ab_lines) + "\n", encoding="utf-8")
-    with injection_ledger.open("a", encoding="utf-8") as fh:
-        fh.write("\n".join(inj_lines) + "\n")
-
-
-def seed_mechanism_state(mech_dir: Path, mech_ledger: Path, push_ts: int) -> None:
-    """写入机制级随机实验状态（Phase 98）
-
-    分配状态：每个会话每个机制一个 JSON（`~/.agent-body/tmp/mech/<conv>__<mech>.json`）；
-    干预账本：本地 JSONL（`~/.agent-body/mech_interventions.jsonl`）。
-    立即臂 6 个会话 + 延迟臂 6 个会话，均为 guard 机制。
-    """
-    mech_dir.mkdir(parents=True, exist_ok=True)
-    mech_ledger.parent.mkdir(parents=True, exist_ok=True)
-    lines = []
-    for idx in range(6):
-        for arm, conv in (("treatment", f"e2e-mech-t-{idx}"), ("control", f"e2e-mech-c-{idx}")):
-            defer = 0 if arm == "treatment" else 600
-            state = {
-                "exp_id": f"e2e-mech-exp-{conv}",
-                "mechanism": "guard",
-                "conv_id": conv,
-                "agent_id": "e2e-agent-mech",
-                "arm": arm,
-                "salt": "v1|guard",
-                "control_pct": 50,
-                "assigned_ts": push_ts,
-                "assigned_at": datetime.fromtimestamp(push_ts, timezone.utc).isoformat(),
-                "deliver_at": push_ts + defer,
-                "status": "delivered" if arm == "treatment" else "deferred",
-                "defer_seconds": 600,
-            }
-            (mech_dir / f"{conv}__guard.json").write_text(
-                json.dumps(state, ensure_ascii=False), encoding="utf-8"
-            )
-            lines.append(
-                json.dumps(
-                    {
-                        "mechanism": "guard",
-                        "conv_id": conv,
-                        "agent_id": "e2e-agent-mech",
-                        "arm": arm,
-                        "ts": push_ts + 10,
-                        "decision": "overwrite",
-                        "estimated_saved_bytes": 4000 if arm == "treatment" else 0,
-                        "applied": arm == "treatment",
-                        "target": f"{conv}-target",
-                    },
-                    ensure_ascii=False,
-                )
-            )
-    mech_ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def seed_snapshot_ledger(ledger_path: Path) -> None:
-    """注入 3 份健康画像快照（Phase 93 画像基线的历史基线）
-
-    口径固定 24h 滚动窗口；基线取历史快照中位数。当前窗口若出现浪费形态，
-    面板应判「劣化」并给出告警处方。
-    """
-    now = int(datetime.now(timezone.utc).timestamp())
-    rows = []
-    for i in range(3):
-        ts = now - (i + 1) * 3600
-        rows.append(
-            json.dumps(
-                {
-                    "snapshot_id": f"e2e-snapshot-{i}",
-                    "agent_id": "all",
-                    "window": "24h",
-                    "captured_at": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
-                    "captured_ts": ts,
-                    "events": 120,
-                    "sessions": 6,
-                    "failed_calls": 0,
-                    "failed_ratio": 0.0,
-                    "wasted_calls": 0,
-                    "wasted_ratio": 0.0,
-                    "repeat_ratio": 0.0,
-                    "zero_hit_rate": 0.0,
-                    "body_dependence": 0.0,
-                    "est_tokens": 0,
-                    "avg_tokens_per_event": 0.0,
-                    "large_output_calls": 0,
-                },
-                ensure_ascii=False,
-            )
-        )
-    ledger_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-
 def wait_for_health(base_url: str, timeout_sec: float = 15.0) -> None:
     deadline = time.time() + timeout_sec
     last_err = ""
@@ -808,7 +272,7 @@ def run_browser_checks(
                     f"非回环未鉴权降级阶段 JS Page Errors ({len(unauth_page_errors)}): {unauth_page_errors[:5]}"
                 )
             unauth_ctx.close()
-            print("  ✅ [0/15] 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线正常")
+            print("  ✅ [0/10] 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线正常")
 
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         context.add_init_script(
@@ -846,7 +310,7 @@ def run_browser_checks(
             "() => (document.getElementById('sse-badge')?.innerText || '').includes('SSE 在线')",
             timeout=15000,
         )
-        print("  ✅ [1/15] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
+        print("  ✅ [1/10] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
 
         # 主题切换测试
         page.click("#btn-theme-toggle")
@@ -859,7 +323,7 @@ def run_browser_checks(
         page.wait_for_selector("#view-facts.active")
         page.click("#btn-pc-run")
         page.wait_for_selector("#facts-qa-result:not(.hidden)")
-        print("  ✅ [2/15] 运行时事实雷达与端口防撞诊断正常")
+        print("  ✅ [2/10] 运行时事实雷达与端口防撞诊断正常")
 
         # 3. 协作锁申请 + 使用全局 Token 按持有者释放 (验证 releaseLock 鉴权与 PDP 默认拒绝 force)
         page.click("button.nav-btn[data-view='locks']")
@@ -875,7 +339,7 @@ def run_browser_checks(
             "() => !(document.getElementById('locks-active-list')?.innerText || '').includes('e2e-browser-lock-99')",
             timeout=10000,
         )
-        print("  ✅ [3/15] 多 Agent 协作锁申请与持有者释放正常")
+        print("  ✅ [3/10] 多 Agent 协作锁申请与持有者释放正常")
 
         # 4. 生态防爆路由器 & Hook 门禁
         page.click("button.nav-btn[data-view='ecosystem']")
@@ -885,7 +349,7 @@ def run_browser_checks(
             "() => (document.getElementById('hook-result')?.innerText || '').includes('Pre-Hook')",
             timeout=10000,
         )
-        print("  ✅ [4/15] 生态防爆路由与 Pre-Hook 演练正常")
+        print("  ✅ [4/10] 生态防爆路由与 Pre-Hook 演练正常")
 
         # 5. 规约、记忆、DuckDB 分析与对齐矩阵
         page.click("button.nav-btn[data-view='governance']")
@@ -908,7 +372,7 @@ def run_browser_checks(
             "() => (document.getElementById('parity-matrix-box')?.innerText || '').includes('body_benchmark')",
             timeout=10000,
         )
-        print("  ✅ [5/15] 规约推导、记忆写入与 43/43 对齐矩阵正常")
+        print("  ✅ [5/10] 规约推导、记忆写入与 43/43 对齐矩阵正常")
 
         # 6. 本体中枢、五维稳态与性能体检快照/差分报告（验证老库迁移后 benchmark_runs 性能快照正常）
         page.click("button.nav-btn[data-view='body']")
@@ -932,7 +396,7 @@ def run_browser_checks(
             "() => (document.getElementById('body-perf-metrics-box')?.innerText || '').includes('agent_body_homeostasis_score')",
             timeout=15000,
         )
-        print("  ✅ [6/15] 本体中枢体征、黄金基准快照、性能体检报告与 /metrics 实时拉取正常")
+        print("  ✅ [6/10] 本体中枢体征、黄金基准快照、性能体检报告与 /metrics 实时拉取正常")
 
         # 7. 双域行为审计
         page.click("button.nav-btn[data-view='audit']")
@@ -941,7 +405,7 @@ def run_browser_checks(
             "() => (document.getElementById('aud-kpi-total')?.innerText || '-') !== '-'",
             timeout=10000,
         )
-        print("  ✅ [7/15] 双域行为审计与 DuckDB OLAP 面板正常")
+        print("  ✅ [7/10] 双域行为审计与 DuckDB OLAP 面板正常")
 
         # 8. 实证 Benchmark 与效能账本（核心回归：在迁移后的老库上点击真实运行按钮！）
         page.click("button.nav-btn[data-view='benchmark']")
@@ -976,7 +440,7 @@ def run_browser_checks(
             "() => (document.getElementById('bench-micro-box')?.innerText || '').includes('M1')",
             timeout=25000,
         )
-        print("  ✅ [8/15] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
+        print("  ✅ [8/10] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
 
         # 9. 路演演示剧场
         page.click("button.nav-btn[data-view='demo']")
@@ -987,7 +451,7 @@ def run_browser_checks(
             "() => (document.getElementById('demo-stage')?.innerText || '').includes('真引擎实测')",
             timeout=15000,
         )
-        print("  ✅ [9/15] 路演演示剧场真引擎执行与渲染正常")
+        print("  ✅ [9/10] 路演演示剧场真引擎执行与渲染正常")
 
         # 10. 活跃会话实时视图：会话维度 Top-N 排行 + 实时洞察 + 健康分 + SSE 实时连接 (Phase 89)
         page.click("button.nav-btn[data-view='sessions']")
@@ -1017,146 +481,7 @@ def run_browser_checks(
         rank_txt = page.inner_text("#dashboard-rank-box")
         if "e2e-sess" not in rank_txt:
             errors.append(f"会话排行表未渲染会话行: {rank_txt[:200]}")
-        print("  ✅ [10/15] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
-
-        # 11. Eagle 效能画像（token 账 / loop / 活跃会话 / 浪费点处方 · Phase 90）
-        page.click("button.nav-btn[data-view='audit']")
-        page.wait_for_selector("#view-audit.active")
-        page.click('button:has-text("效能画像")')
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('Token 账')",
-            timeout=20000,
-        )
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('动作指纹')",
-            timeout=10000,
-        )
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('会话级处方')",
-            timeout=10000,
-        )
-        eff_txt = page.inner_text("#eagle-box")
-        if "Context 质量" not in eff_txt or "当前活跃会话" not in eff_txt:
-            errors.append(f"Eagle 效能画像面板缺少维度区块: {eff_txt[:200]}")
-        # Phase 91: 会话级处方必须渲染出「重复调用」证据与处置处方
-        if "会话级处方" not in eff_txt:
-            errors.append(f"Eagle 效能画像面板缺少会话级处方区块: {eff_txt[:200]}")
-        if "重复调用" not in eff_txt:
-            errors.append(f"会话级处方未渲染重复调用发现: {eff_txt[:300]}")
-        if "e2e-sess-0" not in eff_txt:
-            errors.append(f"会话级处方未渲染目标会话: {eff_txt[:300]}")
-        # Phase 92: 疗效区块（观测闭环是否成立）
-        if "处方疗效" not in eff_txt:
-            errors.append(f"Eagle 效能画像面板缺少处方疗效区块: {eff_txt[:300]}")
-        if "可判定有效率" not in eff_txt:
-            errors.append(f"处方疗效区块缺少有效率指标: {eff_txt[:300]}")
-        # Phase 93: 画像基线与劣化告警区块
-        if "画像基线" not in eff_txt:
-            errors.append(f"Eagle 效能画像面板缺少画像基线区块: {eff_txt[:300]}")
-        if "基线判定" not in eff_txt:
-            errors.append(f"画像基线区块缺少基线判定指标: {eff_txt[:300]}")
-        if "基线候选快照" not in eff_txt:
-            errors.append(f"画像基线区块缺少基线候选快照指标: {eff_txt[:300]}")
-        if "口径：固定 24h 滚动窗口" not in eff_txt:
-            errors.append(f"画像基线区块缺少口径声明: {eff_txt[:300]}")
-        # Phase 94: 处方归因（DiD 净贡献）区块
-        if "处方归因" not in eff_txt:
-            errors.append(f"Eagle 效能画像面板缺少处方归因区块: {eff_txt[:300]}")
-        if "净贡献率" not in eff_txt:
-            errors.append(f"处方归因区块缺少净贡献率指标: {eff_txt[:300]}")
-        if "DiD = 处理组变化 − 对照组变化" not in eff_txt:
-            errors.append(f"处方归因区块缺少口径声明: {eff_txt[:300]}")
-        if "可归因" not in eff_txt:
-            errors.append(f"处方归因区块未渲染归因判定: {eff_txt[:300]}")
-        print(
-            "  ✅ [11/15] Eagle 效能画像（Token 账 / Loop / 活跃会话 / 浪费点处方 / 会话级处方 / 处方疗效 / 处方归因 / 画像基线）面板正常"
-        )
-
-        # 12. 本体净贡献趋势（DiD 归因按 UTC 日 / 按 Agent 的时间序列 · Phase 95）
-        page.fill("#eagle-days", "30")
-        page.click('button:has-text("效能画像")')
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('本体净贡献趋势')",
-            timeout=20000,
-        )
-        contrib_txt = page.inner_text("#eagle-box")
-        for token, label in (
-            ("累计净贡献（次）", "累计净贡献 KPI"),
-            ("净避免 token", "净避免 token KPI"),
-            ("归因率", "归因率 KPI"),
-            ("净避免次数", "日度净避免列"),
-            ("日期 (UTC)", "日度表头"),
-            ("Agent 维度", "Agent 维度区块"),
-            ("诚实性纪律", "诚实性纪律区块"),
-        ):
-            if token not in contrib_txt:
-                errors.append(f"净贡献趋势面板缺少{label}: {contrib_txt[:300]}")
-        days = sorted(set(re.findall(r"20\d{2}-\d{2}-\d{2}", contrib_txt)))
-        if len(days) < 2:
-            errors.append(f"净贡献趋势日度桶不足 2 个（跨 UTC 日分桶失效）: {days}")
-        print("  ✅ [12/15] 本体净贡献趋势（累计净额 / 日度曲线 / Agent 维度 / 诚实性纪律）面板正常")
-
-        # 13. 本体净值账（本体自身开销 vs 本体收益 · Phase 96）
-        page.click('button:has-text("效能画像")')
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('本体净值账')",
-            timeout=20000,
-        )
-        roi_txt = page.inner_text("#eagle-box")
-        for token, label in (
-            ("全本体净收益", "全本体净收益 KPI"),
-            ("处方链自净收益", "处方链自净收益 KPI"),
-            ("全本体 ROI", "ROI KPI"),
-            ("注入成本", "注入成本 KPI"),
-            ("本体调用输出", "本体调用输出 KPI"),
-            ("规则裸奔基线", "收益口径表"),
-            ("本体处理延迟", "成本项表"),
-            ("诚实性纪律", "诚实性纪律区块"),
-        ):
-            if token not in roi_txt:
-                errors.append(f"净值账面板缺少{label}: {roi_txt[:300]}")
-        print("  ✅ [13/15] 本体净值账（收益两口径 / 成本三项 / 净值与 ROI / 诚实性纪律）面板正常")
-
-        # 14. 随机化对照组（严格 A/B · 因果校准 · Phase 97）
-        page.click('button:has-text("效能画像")')
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('随机化对照组')",
-            timeout=20000,
-        )
-        exp_txt = page.inner_text("#eagle-box")
-        for token, label in (
-            ("随机化因果效应", "随机化因果效应 KPI"),
-            ("观察性 DiD 估计", "观察性 DiD 估计 KPI"),
-            ("安慰剂估计", "安慰剂估计 KPI"),
-            ("偏差（② − ①）", "偏差校准 KPI"),
-            ("立即臂", "分组样本表"),
-            ("延迟臂", "分组样本表"),
-            ("诚实性纪律", "诚实性纪律区块"),
-        ):
-            if token not in exp_txt:
-                errors.append(f"随机化对照组面板缺少{label}: {exp_txt[:300]}")
-        print("  ✅ [14/15] 随机化对照组（三个数 / 偏差校准 / 分组样本 / 诚实性纪律）面板正常")
-
-        # 15. 机制级随机实验（本体节流机制的因果节省 · Phase 98）
-        page.click('button:has-text("效能画像")')
-        page.wait_for_function(
-            "() => (document.getElementById('eagle-box')?.innerText || '').includes('机制随机实验')",
-            timeout=20000,
-        )
-        mech_txt = page.inner_text("#eagle-box")
-        for token, label in (
-            ("随机化 ATE", "随机化 ATE KPI"),
-            ("干净对比", "干净对比 KPI"),
-            ("反事实估算", "反事实估算 KPI"),
-            ("安慰剂 95 分位", "安慰剂 KPI"),
-            ("偏差（② − ①）", "偏差校准 KPI"),
-            ("立即臂", "分组样本表"),
-            ("延迟臂", "分组样本表"),
-            ("诚实性纪律", "诚实性纪律区块"),
-        ):
-            if token not in mech_txt:
-                errors.append(f"机制随机实验面板缺少{label}: {mech_txt[:300]}")
-        print("  ✅ [15/15] 机制随机实验（三个数 / 干净对比 / 偏差校准 / 分组样本 / 诚实性纪律）面板正常")
+        print("  ✅ [10/10] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
 
         browser.close()
 
@@ -1196,27 +521,6 @@ def run_mode(binary: Path, mode: str) -> int:
         (ws_dir / "tmp").mkdir(parents=True)
         db_path = data_dir / "body.db"
         seed_legacy_sqlite_db(db_path)
-        # Phase 93: 画像快照账本隔离到临时文件，并注入 3 份健康历史基线
-        snapshot_ledger = tmp_dir / "eagle_snapshots.jsonl"
-        seed_snapshot_ledger(snapshot_ledger)
-        # Phase 94: 疗效账本隔离到临时文件，并注入一条待测记录（归因链路起点）
-        effect_ledger = tmp_dir / "eagle_effects.jsonl"
-        push_ts = int(datetime.now(timezone.utc).timestamp()) - 600
-        seed_attribution_ledger(effect_ledger, push_ts)
-        # Phase 95: 净贡献趋势场景——跨 2 个 UTC 日、4 个会话、3 个 Agent
-        now_utc = int(datetime.now(timezone.utc).timestamp())
-        day_start = now_utc - now_utc % 86400
-        push_day_a = day_start - 2 * 86400 + 12 * 3600
-        push_day_b = day_start - 1 * 86400 + 12 * 3600
-        seed_contribution_ledger(effect_ledger, push_day_a, push_day_b)
-        # Phase 96: 本体净值账——注入账本隔离到临时文件，并注入有效性账本与本体调用事件
-        injection_ledger = tmp_dir / "eagle_injections.jsonl"
-        # Phase 97: 随机化对照组——AB 账本隔离到临时文件，并注入 12 条随机分配记录
-        ab_ledger = tmp_dir / "eagle_ab.jsonl"
-        # Phase 98: 机制级随机实验——机制分配状态目录与干预账本隔离到临时文件
-        mech_dir = tmp_dir / "mech_state"
-        mech_ledger = tmp_dir / "mech_interventions.jsonl"
-
         cfg_path = tmp_dir / "config.toml"
         cfg_path.write_text(
             f'''data_dir = "{data_dir}"
@@ -1245,17 +549,10 @@ enabled = false
             [str(binary), "--config", str(cfg_path), "web", "--host", bind_host, "--port", str(port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env={**os.environ, "RUST_LOG": "warn", "AGENT_BODY_EAGLE_SNAPSHOTS": str(snapshot_ledger), "AGENT_BODY_EAGLE_EFFECTS": str(effect_ledger), "AGENT_BODY_EAGLE_INJECTIONS": str(injection_ledger), "AGENT_BODY_EAGLE_AB": str(ab_ledger), "AGENT_BODY_MECH_DIR": str(mech_dir), "AGENT_BODY_MECH_INTERVENTIONS": str(mech_ledger)},
+            env={**os.environ, "RUST_LOG": "warn"},
         )
         wait_for_health(health_url, timeout_sec=15.0)
         seed_session_events(db_path)
-        seed_attribution_session(db_path, push_ts)
-        seed_contribution_sessions(db_path, push_day_a, push_day_b)
-        seed_roi_ledgers(db_path, injection_ledger, push_ts)
-        seed_roi_body_calls(db_path, push_ts)
-        seed_experiment_sessions(db_path, push_ts)
-        seed_experiment_ledger(ab_ledger, injection_ledger, push_ts)
-        seed_mechanism_state(mech_dir, mech_ledger, push_ts)
         errors = run_browser_checks(
             base_url,
             auth_token,

@@ -162,12 +162,12 @@ flowchart LR
 | **周边 `contrib/` (11 五件套)** | `idx_fts_fuzzy` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | `kernel-minimal` (`~3.9M`) · `aiops-probe` (`~6.7M`) · `dba-sentinel` (`~6.4M`) | 零 DuckDB / 零 C++ 运行时；内置 `self-check` / `metrics` / `diagnose` |
 
-### 4.3 29 套自动化集成与回归测试矩阵（全工作区 `744` 项测试）
+### 4.3 22 套自动化集成与回归测试矩阵（全工作区 `744` 项测试）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
 | **存储契约、事务记忆与无损迁移** | `tests/schema_migration_regression.rs` · `tests/storage_spi_contract.rs` · `tests/duckdb_integration.rs` · `tests/canonical_projection_integration.rs` · `tests/pg_tx_memory_integration.rs` · `tests/sleep_compaction_integration.rs` · `tests/fast_weight_m3_integration.rs` | 老库列改名/补列无损自愈（含 `tx_epoch` 与 `Continuity v2` 快权重列）、重复排他锁收敛与部分唯一索引、FTS5 重建、WAL 控容、SQLite/DuckDB 12 域等价、三端规范事件 roundtrip/prune、投影删除后重建/幂等/首差定位、PG 18 MVCC 压测、M2 睡眠整理、M3 百万事件流与三门禁回滚 |
-| **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` · `tests/eagle_remedy_effect.rs` · `tests/eagle_baseline.rs` · `tests/eagle_attribution.rs` · `tests/eagle_contribution.rs` · `tests/eagle_roi.rs` · `tests/eagle_experiment.rs` · `tests/mechanism_experiment.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、非回环敏感读/SSE 鉴权、CLI 端到端行为、Eagle 处方回灌 → 记忆沉淀 → 疗效基线闭环、画像快照基线 → 劣化告警回灌闭环、处方归因 DiD 净贡献（处理组 vs 未受处方对照组）、本体净贡献趋势（DiD 归因按 UTC 日/按 Agent 聚合的累计净额与日度曲线）、本体净值账（本体自身开销 vs 本体收益的同口径净值与 ROI）、随机化对照组（真随机 A/B 的因果效应 + 观察性 DiD 偏差校准 + 安慰剂估计）、机制级随机实验（会话级机制闸门 + 结局窗实测输出 token 的因果节省 + 反事实偏差校准 + 标签打乱安慰剂） |
+| **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、非回环敏感读/SSE 鉴权、CLI 端到端行为 |
 | **核心引擎与协同安全** | `tests/coordination_integration.rs` · `tests/deadlock_wait_integration.rs` · `tests/mesh_integration.rs` · `tests/ecosystem_integration.rs` · `tests/hooks_integration.rs` · `tests/relate_graph_integration.rs` | 跨连接排他锁原子竞争、目录祖先/后代互斥锁、WFG 死锁唤醒、Mesh Scope 强制来源与 HMAC 防重放、Hook L3 fail-closed/Token Guard `deny`+`overwrite`/`<2ms` 碰壁自愈与 Relate 图谱集成 |
 | **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_perf_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` | 双域审计脱敏与自进化、性能体检快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA |
 

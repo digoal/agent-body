@@ -388,6 +388,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             "docs/src_doc/archive" in rel_s
             or "docs/src_doc/progress-phase" in rel_s
             or "docs/design_doc/review" in rel_s
+            or re.match(r"^docs/retrospective/\d{4}-\d{2}-\d{2}-", rel_s)
             or re.search(r"roadmap-phase([0-9]|[1-4][0-9]|5[01])\b", rel_s)
         ):
             continue

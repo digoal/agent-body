@@ -234,16 +234,7 @@ pub fn handle_bridge_with_storage_for_client(
         "stop" => handle_stop(&payload),
         "session_start" => handle_session_start(cfg, storage, &payload)?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
-        "post_tool" => {
-            let resp = handle_post_tool_with_storage(&payload, storage);
-            // Phase 91: 本轮动作已落审计轨迹，浪费形态可见 → 生成处方并回灌到下一轮上下文
-            let conv_id = payload
-                .get("conversationId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            crate::hooks::remedy_feedback::maybe_push_remedy(storage, cfg, conv_id);
-            resp
-        }
+        "post_tool" => handle_post_tool_with_storage(&payload, storage),
         _ => json!({}),
     };
     Ok(render_outgoing_response(
@@ -355,17 +346,6 @@ where
             }
         }
         "post_tool" => {
-            let conv_id = payload
-                .get("conversationId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            // Phase 91: 本轮动作已落审计轨迹，浪费形态可见 → 派生零 DB 子进程开处方并回灌
-            if crate::hooks::remedy_feedback::should_scan(
-                conv_id,
-                cfg.runtime.token_guard_eagle_remedy_enabled,
-            ) {
-                spawn_async_remedy_scan(conv_id);
-            }
             if let Some(fast) = try_post_tool_fast(&payload, ledger_store) {
                 fast
             } else {
@@ -447,11 +427,7 @@ fn try_pre_tool_fast(
         }
         "read_file" | "view_file" | "read" => {
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            let upstream_ow = match crate::hooks::mech_gate::apply_gate(
-                payload,
-                TokenGuardEngine::evaluate(tname, args, &policy),
-                cfg,
-            ) {
+            let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Deny { .. } => return None,
                 TokenGuardDecision::Overwrite { overwrite, .. } => Some(overwrite),
                 TokenGuardDecision::Pass => None,
@@ -474,7 +450,6 @@ fn try_pre_tool_fast(
                 upstream_overwrite: upstream_ow.as_ref(),
                 policy: &policy,
             });
-            let ledger_decision = crate::hooks::mech_gate::apply_ledger_gate(payload, ledger_decision, cfg);
             match ledger_decision {
                 ReadLedgerDecision::DenyDuplicate { reason, .. } => {
                     Some(json!({ "decision": "deny", "reason": reason }))
@@ -507,7 +482,7 @@ fn try_pre_tool_fast(
         }
         "grep_search" | "find_by_name" | "grep" | "glob" => {
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match crate::hooks::mech_gate::apply_gate(payload, TokenGuardEngine::evaluate(tname, args, &policy), cfg) {
+            match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
                 TokenGuardDecision::Overwrite { overwrite, .. } => {
                     Some(json!({ "decision": "allow", "overwrite": overwrite }))
@@ -528,7 +503,7 @@ fn try_pre_tool_fast(
                 return None;
             }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match crate::hooks::mech_gate::apply_gate(payload, TokenGuardEngine::evaluate(tname, args, &policy), cfg) {
+            match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
                 TokenGuardDecision::Overwrite { overwrite, .. } => {
                     Some(json!({ "decision": "allow", "overwrite": overwrite }))
@@ -730,30 +705,6 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
         }
     }
     json!({})
-}
-
-/// Phase 91: 派生子进程执行 Eagle 处方扫描（保持 Hook 进程零 DB）
-fn spawn_async_remedy_scan(conv_id: &str) {
-    if cfg!(test) || conv_id.trim().is_empty() {
-        return;
-    }
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-    if let Err(e) = Command::new(exe)
-        .args([
-            "audit",
-            "eagle",
-            "remedy",
-            "--conv-id",
-            conv_id,
-            "--apply",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        eprintln!("[HooksBridge][WARN] 后台派生处方扫描失败: {}", e);
-    }
 }
 
 fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Result<Value> {

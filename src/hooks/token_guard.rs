@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 use crate::config::Config;
 use crate::hooks::distill::DistillKind;
 
+pub const MECH_GUARD: &str = "guard";
+pub const MECH_DISTILL: &str = "distill";
+
 const NOISE_DIR_SEGMENTS: &[&str] = &[
     "node_modules",
     "__pycache__",
@@ -375,7 +378,7 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                 suggestion: "请先用 `rg` 定位行号，或显式传入 StartLine/EndLine (<=200 行) 定点读取。"
                     .to_string(),
                 target: path_str.to_string(),
-                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                mechanism: MECH_GUARD,
                 estimated_saved_bytes: file_size_of(path_str),
             };
         }
@@ -415,7 +418,7 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                         ),
                         suggestion: "请改用 `rg -o` / `jq` / `python3` 提取目标片段。".to_string(),
                         target: path_str.to_string(),
-                        mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                        mechanism: MECH_GUARD,
                         estimated_saved_bytes: size as u64,
                     };
                 }
@@ -437,7 +440,7 @@ fn evaluate_read(_tool_lower: &str, args: &Value, policy: &TokenGuardPolicy) -> 
                 policy.auto_slice_lines
             ),
             target: path_str.to_string(),
-            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            mechanism: MECH_GUARD,
             estimated_saved_bytes: saved,
         };
     }
@@ -879,7 +882,7 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                 overwrite: json!({ cmd_key: new_cmd }),
                 suggestion: "已为 `rg` 注入全局忽略配置与输出行数上限。".to_string(),
                 target: stripped.chars().take(120).collect(),
-                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                mechanism: MECH_GUARD,
                 estimated_saved_bytes: 0,
             };
         }
@@ -911,7 +914,7 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                 overwrite: json!({ cmd_key: new_cmd }),
                 suggestion: "已为递归 `grep` 自动注入噪音目录排除与输出行数上限。".to_string(),
                 target: stripped.chars().take(120).collect(),
-                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                mechanism: MECH_GUARD,
                 estimated_saved_bytes: 0,
             };
         }
@@ -933,7 +936,7 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
             overwrite: json!({ cmd_key: new_cmd }),
             suggestion: "已为独立 `find` 自动追加输出行数上限保护。".to_string(),
             target: stripped.chars().take(120).collect(),
-            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            mechanism: MECH_GUARD,
             estimated_saved_bytes: 0,
         };
     }
@@ -957,7 +960,7 @@ fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecisi
                     kind.as_str()
                 ),
                 target: stripped.chars().take(120).collect(),
-                mechanism: crate::hooks::mech_experiment::MECH_DISTILL,
+                mechanism: MECH_DISTILL,
                 estimated_saved_bytes: 0,
             };
         }
@@ -986,7 +989,7 @@ fn evaluate_search_tool(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDe
             ),
             suggestion: "请缩小 SearchPath 至源码目录。".to_string(),
             target: target.to_string(),
-            mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+            mechanism: MECH_GUARD,
             estimated_saved_bytes: 0,
         };
     }
@@ -1075,7 +1078,7 @@ mod tests {
                 overwrite: json!({"StartLine": 1, "EndLine": 250}),
                 suggestion: "大文件已自动切片为第 1~250 行（如需后文请先 `rg -n` 定位行号再传 StartLine/EndLine）。".to_string(),
                 target: large.to_string_lossy().to_string(),
-                mechanism: crate::hooks::mech_experiment::MECH_GUARD,
+                mechanism: MECH_GUARD,
                 estimated_saved_bytes: match &d_large {
                     TokenGuardDecision::Overwrite { estimated_saved_bytes, .. } => {
                         *estimated_saved_bytes

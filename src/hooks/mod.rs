@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub mod ab_experiment;
 pub mod auto_sync;
 pub mod bridge;
 pub mod bridge_clients;
@@ -13,15 +12,12 @@ pub mod diagnoser;
 pub mod dispatcher;
 pub mod distill;
 pub mod event_bus;
-pub mod mech_experiment;
-pub mod mech_gate;
 pub mod outline;
 pub mod pipeline;
 pub mod prescription;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
-pub mod remedy_feedback;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub(crate) mod session_context;
@@ -43,7 +39,6 @@ pub use diagnoser::{
 pub use dispatcher::{HookAction, HookDispatcher, HookFilter, HookRule};
 pub use distill::{distill_output, run_distill_cli, DistillKind, DistillOutput};
 pub use event_bus::{EventBus, EventBusHandle};
-pub use mech_experiment::{Gate, Mechanism};
 pub use outline::{extract_file_outline, format_outline_compact, FileOutline, OutlineItem};
 pub use pipeline::{
     HookAuditRecord, HookPipeline, HookPipelineEngine, HookStep, OnFailureStrategy,

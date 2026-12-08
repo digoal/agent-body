@@ -61,13 +61,6 @@ agent-body/
 │   ├── mcp_all_tools_e2e.rs           # 43/43 原生 MCP 工具全矩阵调用与必填参数校验 E2E
 │   ├── web_full_e2e.rs                # Web 写鉴权、Benchmark 报错透传、Mesh 路由与记忆类型归一 E2E
 │   ├── test_web_dashboard.rs          # Web UI 2.0 端点与 SSE 推流测试
-│   ├── eagle_remedy_effect.rs         # Eagle 处方回灌 → 记忆沉淀 → 疗效基线闭环（Phase 92）
-│   ├── eagle_baseline.rs              # Eagle 画像快照基线 → 劣化告警回灌闭环（Phase 93）
-│   ├── eagle_attribution.rs           # Eagle 处方归因：DiD 净贡献，处理组 vs 未受处方对照组（Phase 94）
-│   ├── eagle_contribution.rs           # Eagle 本体净贡献趋势：DiD 归因按 UTC 日/按 Agent 聚合的累计净额（Phase 95）
-│   ├── eagle_roi.rs                    # Eagle 本体净值账：本体自身开销 vs 本体收益，同口径净值与 ROI（Phase 96）
-│   ├── eagle_experiment.rs               # Eagle 随机化对照组：真随机 A/B 因果效应 + 观察性 DiD 偏差校准（Phase 97）
-│   ├── mechanism_experiment.rs          # 机制级随机实验：本体节流机制的因果节省 + 反事实偏差校准 + 安慰剂（Phase 98）
 │   ├── cli_e2e.rs                     # CLI 全链路端到端集成测试
 │   ├── coordination_integration.rs    # 多 Agent 协作锁并发与层级互斥测试
 │   ├── deadlock_wait_integration.rs   # WFG 死锁检测与等待队列唤醒测试

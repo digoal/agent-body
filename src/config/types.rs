@@ -400,46 +400,6 @@ pub struct RuntimeConfig {
     /// Phase 83: 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（默认 75%）
     #[serde(default = "default_token_guard_watermark_emergency_pct")]
     pub token_guard_watermark_emergency_pct: u8,
-
-    /// Phase 91 (R6-2 T6-3 裁决冻结为 Opt-in): 是否启用 Eagle 效能处方自动回灌（默认 false；需显式开启）
-    #[serde(default = "default_false_flag")]
-    pub token_guard_eagle_remedy_enabled: bool,
-
-    /// Phase 97: 是否启用 Eagle 随机化对照组实验（默认关闭；开启即代表知情同意）
-    #[serde(default = "default_false_flag")]
-    pub token_guard_eagle_ab_enabled: bool,
-
-    /// Phase 97: 随机分入延迟臂的会话比例（%）；分数由 sha256(salt|conv_id) 决定，改阈值不重排历史分组
-    #[serde(default = "default_token_guard_eagle_ab_control_pct")]
-    pub token_guard_eagle_ab_control_pct: u8,
-
-    /// Phase 97: 延迟臂的处方延迟投递时长（秒）；程序强制下限为「结局窗 + 60s」
-    #[serde(default = "default_token_guard_eagle_ab_defer_seconds")]
-    pub token_guard_eagle_ab_defer_seconds: u64,
-
-    /// Phase 97: 随机化盐（换盐即换一轮实验，不同盐的记录不混池）
-    #[serde(default = "default_token_guard_eagle_ab_salt")]
-    pub token_guard_eagle_ab_salt: String,
-
-    /// Phase 98: 是否启用机制级随机化实验（默认关闭；开启即代表知情同意）
-    #[serde(default = "default_false_flag")]
-    pub token_guard_mech_ab_enabled: bool,
-
-    /// Phase 98: 随机分入延迟臂的会话比例（%）；分数由 sha256(salt|mechanism|conv_id) 决定
-    #[serde(default = "default_token_guard_mech_ab_control_pct")]
-    pub token_guard_mech_ab_control_pct: u8,
-
-    /// Phase 98: 延迟臂的机制延迟生效时长（秒）；程序强制下限为「结局窗 + 60s」
-    #[serde(default = "default_token_guard_mech_ab_defer_seconds")]
-    pub token_guard_mech_ab_defer_seconds: u64,
-
-    /// Phase 98: 机制随机化盐（与 Eagle 处方盐相互独立，不混池）
-    #[serde(default = "default_token_guard_mech_ab_salt")]
-    pub token_guard_mech_ab_salt: String,
-
-    /// Phase 98: 参与随机化的机制清单（逗号分隔：guard / distill / read_ledger）
-    #[serde(default = "default_token_guard_mech_ab_mechanisms")]
-    pub token_guard_mech_ab_mechanisms: String,
 }
 
 /// 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (`[knowledge_graph]`, Phase 61 / ISSUE #44)

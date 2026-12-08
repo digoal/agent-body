@@ -112,9 +112,6 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     }
                 }
             }
-            AuditCommands::Eagle { subcommand } => {
-                super::eagle::handle_eagle(subcommand, &storage)?;
-            }
             AuditCommands::Summary { window, days, json } => {
                 let summary = storage.audit_domain_summary(&window)?;
                 let olap = DuckDbAnalyticsEngine::from_synced_audit_events(storage.provider().clone())
