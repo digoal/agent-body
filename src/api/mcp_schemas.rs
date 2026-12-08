@@ -51,10 +51,25 @@ pub const CORE_BODY_STATE_ACTIONS: &[&str] = &[
     "heal",
 ];
 
+/// Dev 档位允许的 body_state 操作子集（开发调试相关只读与稳态操作，排除运维模式切换与性能写操作）
+pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
+    "manifest",
+    "vitals",
+    "envelope",
+    "handoff_save",
+    "handoff_resume",
+    "heal",
+    "memory_quarantine",
+    "sessions",
+    "tool_stats",
+    "dashboard",
+];
+
 pub fn body_state_action_allowed_in_profile(profile: McpToolProfile, action: &str) -> bool {
     match profile {
         McpToolProfile::Core => CORE_BODY_STATE_ACTIONS.contains(&action),
-        McpToolProfile::Dev | McpToolProfile::Ops | McpToolProfile::Full => true,
+        McpToolProfile::Dev => DEV_BODY_STATE_ACTIONS.contains(&action),
+        McpToolProfile::Ops | McpToolProfile::Full => true,
     }
 }
 
@@ -179,6 +194,20 @@ fn compact_core_schema(mut schema: Value) -> Value {
     schema
 }
 
+fn narrow_dev_body_state_schema(mut schema: Value) -> Value {
+    if schema.get("name").and_then(|v| v.as_str()) == Some("body_state") {
+        if let Some(action_obj) = schema
+            .get_mut("inputSchema")
+            .and_then(|s| s.get_mut("properties"))
+            .and_then(|p| p.get_mut("action"))
+            .and_then(|a| a.as_object_mut())
+        {
+            action_obj.insert("enum".to_string(), serde_json::json!(DEV_BODY_STATE_ACTIONS));
+        }
+    }
+    schema
+}
+
 /// 按 MCP Profile 过滤暴露给客户端的工具 Schema
 pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
     let all = all_tool_schemas();
@@ -202,6 +231,7 @@ pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
                     .map(|name| CORE_TOOL_NAMES.contains(&name) || DEV_EXTRA_TOOL_NAMES.contains(&name))
                     .unwrap_or(false)
             })
+            .map(narrow_dev_body_state_schema)
             .collect(),
         McpToolProfile::Ops => all
             .into_iter()
@@ -760,5 +790,33 @@ mod tests {
                 disallowed
             ));
         }
+
+        for a in DEV_BODY_STATE_ACTIONS {
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, a));
+        }
+        for dev_blocked in [
+            "runtime_mode",
+            "memory_trust_update",
+            "peers",
+            "audit_pending_intents",
+            "perf_delete",
+            "perf_tune",
+        ] {
+            assert!(
+                !body_state_action_allowed_in_profile(McpToolProfile::Dev, dev_blocked),
+                "Dev profile must block body_state action {}",
+                dev_blocked
+            );
+        }
+        let dev = tool_schemas_for_profile(McpToolProfile::Dev);
+        let dev_body_state = dev
+            .iter()
+            .find(|s| s["name"] == "body_state")
+            .expect("dev body_state");
+        let dev_actions = dev_body_state["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .expect("dev action enum");
+        assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
+        assert_eq!(dev_actions.len(), 10);
     }
 }

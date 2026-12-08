@@ -63,3 +63,11 @@
 - 旗舰至少一个入口真实运行在 kernel adapter 上；
 - 旧 adapter 保留且可回滚；
 - M1 退出时复查是否需要扩大迁移范围，不提前承诺全量迁移日期。
+
+## R7-2 诚实复查与单轨裁决（2026-12-08）
+
+截至 R7-2（v1.2.1 之后）按事实核对微内核边界与旗舰主路径现状：
+
+- `kernel/body-protocol`、`kernel/body-sdk`、`kernel/body-kernel` 与 `distributions/`、`contrib/` 维持纯净单向隔离（由 `make arch-check` 门禁持续校验）。
+- 旗舰 `src/api/mcp_tools/`、`src/web/` 与 `src/cli_handlers/` 的 L2/L3 治理主路径当前直接运行在旗舰 PDP（`PolicyDecisionPoint`）、写前脱敏持久化意图队列（`AuditOutbox` + `flush_audit_outbox`）及跨进程持久化单调 `fencing_token` 之上，不经 `KernelRuntimeBridge` 二次代理。
+- **M1/M2 单轨裁决**：保留这一诚实的单轨执行边界，不在文档中宣称不存在的“全量桥接已完成”；把旗舰存储/治理向微内核 SPI 收敛推迟至 M3（仅当外部插件与发行版消费者证明抽象收益大于维护成本时再行迁移）。

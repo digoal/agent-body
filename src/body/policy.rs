@@ -102,7 +102,18 @@ impl PolicyDecisionPoint {
     }
 
     pub fn evaluate(&self, request: &PolicyRequest) -> EnvelopeDecision {
-        if !self.scope.allows(&request.action) {
+        let mut decision = Self::evaluate_action_with_confirmation(
+            &request.action,
+            request.target.as_deref(),
+            request.dry_run,
+            request.confirmed,
+        );
+        if decision.level == AutonomyLevel::L3Forbidden {
+            return decision;
+        }
+        let requires_allowlist = decision.level == AutonomyLevel::L2Supervised
+            || !self.scope.allowed_actions.is_empty();
+        if requires_allowlist && !self.scope.allows(&request.action) {
             return EnvelopeDecision {
                 action: request.action.clone(),
                 target: request.target.clone().unwrap_or_default(),
@@ -113,12 +124,6 @@ impl PolicyDecisionPoint {
                 reason: format!("action '{}' is outside the capability scope", request.action),
             };
         }
-        let mut decision = Self::evaluate_action_with_confirmation(
-            &request.action,
-            request.target.as_deref(),
-            request.dry_run,
-            request.confirmed,
-        );
         if decision.level.rank() > self.scope.max_autonomy.rank() {
             decision.allowed = false;
             decision.requires_confirmation = false;
@@ -149,12 +154,14 @@ impl PolicyDecisionPoint {
             dry_run,
             confirmed: false,
         });
+        let requires_allowlist = decision.level == AutonomyLevel::L2Supervised
+            || !self.scope.allowed_actions.is_empty();
         if decision.allowed
             || dry_run
             || !decision.requires_confirmation
             || decision.level == AutonomyLevel::L3Forbidden
             || decision.level.rank() > self.scope.max_autonomy.rank()
-            || !self.scope.allows(action)
+            || (requires_allowlist && !self.scope.allows(action))
         {
             return (decision, None);
         }
@@ -247,9 +254,15 @@ pub fn classify_mcp_action(
         .and_then(|value| value.as_str())
         .map(str::to_string);
     match name {
-        "body_lock_release" if args.get("force").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("lock_force_release".to_string(), target, false))
+        "body_lock_release" => {
+            if args.get("force").and_then(|v| v.as_bool()).unwrap_or(false) {
+                Some(("lock_force_release".to_string(), target, false))
+            } else {
+                Some(("lock_release".to_string(), target, false))
+            }
         }
+        "body_lock_acquire" => Some(("lock_acquire".to_string(), target, false)),
+        "body_asset_register" => Some(("asset_register".to_string(), target, false)),
         "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("transfer_send") => {
             Some(("mesh_transfer_send".to_string(), target, false))
         }
@@ -258,6 +271,9 @@ pub fn classify_mcp_action(
         }
         "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("dialogue_send") => {
             Some(("mesh_dialogue_send".to_string(), target, false))
+        }
+        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("acquire") => {
+            Some(("mesh_lock_acquire".to_string(), target, false))
         }
         "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("memory_trust_update") => {
             Some(("memory_trust_update".to_string(), target, false))
@@ -269,6 +285,21 @@ pub fn classify_mcp_action(
                     .any(|key| args.get(*key).is_some()) =>
         {
             Some(("runtime_mode_update".to_string(), target, false))
+        }
+        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("handoff_save") => {
+            Some(("handoff_save".to_string(), target, false))
+        }
+        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("heal") => {
+            Some(("homeostasis_heal".to_string(), target, false))
+        }
+        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("memory_quarantine") => {
+            Some(("memory_quarantine".to_string(), target, false))
+        }
+        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("perf_delete") => {
+            Some(("perf_delete".to_string(), target, false))
+        }
+        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("perf_tune") => {
+            Some(("perf_tune".to_string(), target, false))
         }
         "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("env_gc".to_string(), target, false))
@@ -293,7 +324,7 @@ pub fn classify_mcp_action(
                     }
                 }
             }
-            None
+            Some(("memory_add".to_string(), target, false))
         }
         _ => None,
     }
@@ -474,5 +505,94 @@ mod tests {
             ..Default::default()
         };
         assert!(empty_action.validate().is_err());
+    }
+
+    #[test]
+    fn mcp_l1_writes_respect_default_scope_ceiling_allowlist_and_forbidden_targets() {
+        let default_pdp = PolicyDecisionPoint::from_config(&PolicyConfig::default()).expect("default pdp");
+        for (name, args) in [
+            (
+                "body_asset_register",
+                serde_json::json!({"path": "/tmp/safe-script.sh", "asset_type": "script"}),
+            ),
+            (
+                "body_memory_add",
+                serde_json::json!({"type": "decision", "content": "ok", "source_file": "/tmp/notes.md"}),
+            ),
+            (
+                "body_lock_acquire",
+                serde_json::json!({"resource_id": "/tmp/safe-lock.rs"}),
+            ),
+            (
+                "body_lock_release",
+                serde_json::json!({"resource_id": "/tmp/safe-lock.rs", "force": false}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "handoff_save", "goal_summary": "x"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "memory_quarantine"}),
+            ),
+        ] {
+            let dec = default_pdp.evaluate_mcp(name, &args);
+            assert!(dec.allowed, "{} should be allowed under default scope: {:?}", name, dec);
+            assert_eq!(dec.level, AutonomyLevel::L1Autonomic);
+        }
+
+        for (name, args) in [
+            (
+                "body_asset_register",
+                serde_json::json!({"path": "~/.ssh/id_rsa", "asset_type": "config"}),
+            ),
+            (
+                "body_lock_acquire",
+                serde_json::json!({"resource_id": "/workspace/.env"}),
+            ),
+            (
+                "body_memory_add",
+                serde_json::json!({"type": "decision", "content": "bad", "source_file": "~/.ssh/id_rsa"}),
+            ),
+        ] {
+            let dec = default_pdp.evaluate_mcp(name, &args);
+            assert!(!dec.allowed, "{} on forbidden target must fail closed", name);
+            assert_eq!(dec.level, AutonomyLevel::L3Forbidden);
+        }
+
+        let mesh_acquire = default_pdp.evaluate_mcp(
+            "body_mesh_query",
+            &serde_json::json!({"action": "acquire", "resource_type": "port", "resource_id": "8080"}),
+        );
+        assert!(!mesh_acquire.allowed);
+        assert_eq!(mesh_acquire.level, AutonomyLevel::L3Forbidden);
+
+        let observe_only = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: Vec::new(),
+            max_autonomy: AutonomyLevel::L0Observe,
+        });
+        assert!(!observe_only
+            .evaluate_mcp(
+                "body_asset_register",
+                &serde_json::json!({"path": "/tmp/safe.sh"})
+            )
+            .allowed);
+
+        let restricted_scope = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: vec!["memory_add".to_string()],
+            max_autonomy: AutonomyLevel::L1Autonomic,
+        });
+        assert!(restricted_scope
+            .evaluate_mcp(
+                "body_memory_add",
+                &serde_json::json!({"type": "decision", "content": "listed"})
+            )
+            .allowed);
+        assert!(!restricted_scope
+            .evaluate_mcp(
+                "body_asset_register",
+                &serde_json::json!({"path": "/tmp/unlisted.sh"})
+            )
+            .allowed);
     }
 }

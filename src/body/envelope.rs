@@ -225,6 +225,11 @@ impl AutonomyEnvelope {
                 | "fast_weight_compaction"
                 | "selective_unlearn"
                 | "fast_weight_rollback"
+                | "asset_register"
+                | "memory_add"
+                | "lock_acquire"
+                | "lock_release"
+                | "memory_quarantine"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

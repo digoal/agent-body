@@ -99,11 +99,16 @@ pub fn validate_peer_url(peer: &str, allowed_peers: &[String]) -> Result<reqwest
         }
     } else if host != "localhost" {
         let port = url.port_or_known_default().unwrap_or(80);
-        if let Ok(addrs) = (host.as_str(), port).to_socket_addrs() {
-            for addr in addrs {
-                if is_forbidden_mesh_ip(addr.ip()) {
-                    bail!("域名 '{}' 解析命中受限 Mesh IP 地址: {}", host, addr.ip());
-                }
+        let addrs: Vec<_> = (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|e| anyhow::anyhow!("无法解析对等节点域名 '{}': {}", host, e))?
+            .collect();
+        if addrs.is_empty() {
+            bail!("对等节点域名 '{}' 未解析到任何 IP 地址", host);
+        }
+        for addr in addrs {
+            if is_forbidden_mesh_ip(addr.ip()) {
+                bail!("域名 '{}' 解析命中受限 Mesh IP 地址: {}", host, addr.ip());
             }
         }
     }
@@ -211,6 +216,14 @@ mod tests {
                 dangerous
             );
         }
+
+        // Fail-closed: 无法通过 DNS 解析的非本地域名即使被列入 peers 也必须拦截
+        let unresolvable = "https://nonexistent.invalid:9999";
+        let unresolvable_list = vec![unresolvable.to_string()];
+        assert!(
+            validate_peer_url(unresolvable, &unresolvable_list).is_err(),
+            "无法解析的对等节点域名必须 fail-closed 拦截"
+        );
     }
 
     #[test]
