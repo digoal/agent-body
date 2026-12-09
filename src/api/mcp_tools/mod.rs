@@ -259,12 +259,33 @@ fn extract_mcp_target_id(args: &Value) -> String {
         .or_else(|| args.get("source_file"))
         .or_else(|| args.get("id"))
         .or_else(|| args.get("memory_id"))
+        .or_else(|| args.get("candidate_id"))
+        .or_else(|| args.get("supersedes_id"))
+        .or_else(|| args.get("retire_id"))
+        .or_else(|| args.get("history_id"))
         .or_else(|| args.get("query"))
         .or_else(|| args.get("resource_id"))
         .or_else(|| args.get("port"))
         .or_else(|| args.get("peer"))
         .map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string()))
         .unwrap_or_default()
+}
+
+pub(super) fn parse_optional_expected_version(args: &Value) -> Result<Option<u32>> {
+    match args.get("expected_version") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let raw = v
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("expected_version 必须为正整数 (>= 1)"))?;
+            let ver = u32::try_from(raw)
+                .map_err(|_| anyhow::anyhow!("expected_version 超出 u32 范围: {}", raw))?;
+            if ver == 0 {
+                bail!("expected_version 必须 >= 1");
+            }
+            Ok(Some(ver))
+        }
+    }
 }
 
 fn measure_output(res: &Result<String>) -> (u64, u64) {

@@ -406,4 +406,164 @@ fn test_mcp_security_boundaries_redaction_and_error_handling() {
     assert!(txt_ms.contains("agent-body.recall_receipt.v1"), "memory search output missing recall receipt: {}", txt_ms);
     assert!(txt_ms.contains("query_sha256"), "memory search receipt missing query_sha256: {}", txt_ms);
     assert!(!txt_ms.contains("sk-mcp-receipt-secret-1234567890"), "memory search receipt must not echo raw query secret");
+
+    // P2: MCP body_memory_add (evidence_refs, supersedes_id, expected_version CAS) + body_memory_audit (history_id, retire_id)
+    let (err_m1, txt_m1) = call_tool(
+        &server,
+        313,
+        "body_memory_add",
+        json!({
+            "type": "decision",
+            "content": "MCP 修订链路 v1",
+            "evidence_refs": ["file:src/memory/revision.rs"]
+        }),
+    );
+    assert!(!err_m1, "m1 failed: {}", txt_m1);
+    let m1_id = txt_m1
+        .split("ID: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| c == ',' || c.is_whitespace()).next())
+        .expect("extract m1 id")
+        .to_string();
+
+    let (err_m2_cas, txt_m2_cas) = call_tool(
+        &server,
+        314,
+        "body_memory_add",
+        json!({
+            "type": "decision",
+            "content": "MCP CAS 冲突修订",
+            "supersedes_id": m1_id,
+            "expected_version": 88
+        }),
+    );
+    assert!(err_m2_cas, "CAS version mismatch should return error");
+    assert!(txt_m2_cas.contains("MEMORY_VERSION_CONFLICT"), "unexpected: {}", txt_m2_cas);
+
+    let (err_m2, txt_m2) = call_tool(
+        &server,
+        315,
+        "body_memory_add",
+        json!({
+            "type": "decision",
+            "content": "MCP 修订链路 v2",
+            "supersedes_id": m1_id,
+            "expected_version": 1,
+            "evidence_refs": [format!("memory:{}", m1_id)]
+        }),
+    );
+    assert!(!err_m2, "m2 failed: {}", txt_m2);
+    assert!(txt_m2.contains("版本: v2"), "unexpected m2 output: {}", txt_m2);
+    let m2_id = txt_m2
+        .split("ID: ")
+        .nth(1)
+        .and_then(|s| s.split(|c: char| c == ',' || c.is_whitespace()).next())
+        .expect("extract m2 id")
+        .to_string();
+
+    let (err_hist, txt_hist) = call_tool(
+        &server,
+        316,
+        "body_memory_audit",
+        json!({"history_id": m1_id}),
+    );
+    assert!(!err_hist, "history failed: {}", txt_hist);
+    let hist_val: Value = serde_json::from_str(&txt_hist).expect("history json");
+    assert_eq!(hist_val["history"]["total_revisions"], 2);
+    assert_eq!(hist_val["history"]["latest_id"], m2_id);
+
+    let (err_ret, txt_ret) = call_tool(
+        &server,
+        317,
+        "body_memory_audit",
+        json!({"retire_id": m2_id, "expected_version": 2, "retire_reason": "mcp e2e retire"}),
+    );
+    assert!(!err_ret, "retire failed: {}", txt_ret);
+    let ret_val: Value = serde_json::from_str(&txt_ret).expect("retire json");
+    assert_eq!(ret_val["retire"]["new_status"], "outdated");
+
+    // P1-b: body_placement_learn(accept=true) L2 fail-closed + OOB single-use token + duplicate/CAS conflict
+    let (err_learn_denied, txt_learn_denied) = call_tool(
+        &server,
+        318,
+        "body_placement_learn",
+        json!({"min_samples": 3, "accept": true}),
+    );
+    assert!(err_learn_denied, "accept=true without L2 OOB approval_token must be denied");
+    assert!(
+        txt_learn_denied.contains("policy decision denied"),
+        "expected policy denial, got: {}",
+        txt_learn_denied
+    );
+
+    let mm_dir = "/tmp/mcp_e2e_learn_zig";
+    for idx in 1..=3 {
+        let _ = call_tool(
+            &server,
+            (320 + idx) as u64,
+            "body_asset_register",
+            json!({
+                "path": format!("{mm_dir}/mod_{idx}.zig"),
+                "asset_type": "script",
+                "description": "zig test"
+            }),
+        );
+    }
+    let learn_policy = agent_body::body::PolicyConfig {
+        max_autonomy: "l2_supervised".to_string(),
+        allowed_actions: vec!["placement_rule_apply".to_string()],
+    };
+    let l2_reg = agent_body::api::mcp_tools::McpToolRegistry::with_policy(
+        storage.clone(),
+        agent_body::config::McpToolProfile::Full,
+        learn_policy,
+    );
+    let initial_rules = storage.get_placement_rules().expect("rules").len();
+    let tok1 = agent_body::body::approval::issue_approval_token(
+        storage.provider().as_ref(),
+        "placement_rule_apply",
+        None,
+        "operator:e2e",
+        120,
+    )
+    .expect("issue token 1");
+    let learn_ok = l2_reg
+        .call_tool(
+            "body_placement_learn",
+            json!({
+                "min_samples": 3,
+                "accept": true,
+                "expected_rule_count": initial_rules,
+                "approval_token": tok1.token
+            }),
+        )
+        .expect("l2 learn apply should succeed");
+    assert!(learn_ok.contains("\"accepted_count\": 1"), "unexpected: {}", learn_ok);
+
+    // CAS mismatch on expected_rule_count should return PLACEMENT_RULE_CONFLICT (after valid OOB token passes PDP)
+    let tok2 = agent_body::body::approval::issue_approval_token(
+        storage.provider().as_ref(),
+        "placement_rule_apply",
+        None,
+        "operator:e2e",
+        120,
+    )
+    .expect("issue token 2");
+    let learn_conflict = l2_reg
+        .call_tool(
+            "body_placement_learn",
+            json!({
+                "min_samples": 3,
+                "accept": true,
+                "expected_rule_count": initial_rules,
+                "approval_token": tok2.token
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        learn_conflict.contains("PLACEMENT_RULE_CONFLICT"),
+        "expected PLACEMENT_RULE_CONFLICT, got: {}",
+        learn_conflict
+    );
 }

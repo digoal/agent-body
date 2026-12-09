@@ -15,6 +15,7 @@ pub mod fast_weight;
 pub mod sleep_compaction;
 pub mod receipt;
 pub mod admission;
+pub mod revision;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -39,17 +40,33 @@ pub use admission::{evaluate_sleep_summary_admission, AdmissionVerdict};
 pub use lifecycle::{
     SalienceBreakdown, SalienceInput, SalienceScore, SalienceScorer, SalienceTier,
 };
+pub use revision::{
+    get_memory_history, memory_evidence_refs, memory_version, retire_memory, MemoryHistoryReport,
+    MemoryRetireOutcome, MemoryRevisionEntry,
+};
 
 pub struct MemoryManager {
     storage: Storage,
 }
 
-/// 写入一条长期记忆的结果摘要（包含写入 ID 与自动触发的冲突隔离记录）。
+/// 记忆写入可选增强参数：过期时间、修订替代、乐观并发版本校验、证据引用链接
+#[derive(Debug, Clone, Default)]
+pub struct MemoryAddOptions {
+    pub expires_at: Option<String>,
+    pub supersedes_id: Option<String>,
+    pub expected_version: Option<u32>,
+    pub evidence_refs: Vec<String>,
+}
+
+/// 写入一条长期记忆的结果摘要（包含写入 ID、版本号、替代链路与自动触发的冲突隔离记录）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryWriteOutcome {
     pub id: String,
     pub contradiction_ids: Vec<String>,
     pub reasons: Vec<String>,
+    pub version: u32,
+    pub superseded_id: Option<String>,
+    pub evidence_refs: Vec<String>,
 }
 
 struct SanitizedMemoryDraft<'a> {
@@ -60,6 +77,9 @@ struct SanitizedMemoryDraft<'a> {
     tags: Vec<String>,
     weight: f32,
     expires_at: Option<String>,
+    supersedes_id: Option<String>,
+    expected_version: Option<u32>,
+    evidence_refs: Vec<String>,
 }
 
 impl MemoryManager {
@@ -128,9 +148,34 @@ impl MemoryManager {
         tags: Vec<String>,
         expires_at: Option<String>,
     ) -> Result<MemoryWriteOutcome> {
+        self.add_with_options(
+            memory_type,
+            content,
+            summary,
+            source_agent,
+            tags,
+            MemoryAddOptions {
+                expires_at,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// 写入长期记忆（支持修订链 supersedes_id、CAS expected_version 与 evidence_refs）
+    pub fn add_with_options(
+        &self,
+        memory_type: &str,
+        content: &str,
+        summary: Option<&str>,
+        source_agent: Option<&str>,
+        tags: Vec<String>,
+        options: MemoryAddOptions,
+    ) -> Result<MemoryWriteOutcome> {
         let canonical_type = Self::normalize_memory_type(memory_type)?;
-        let sanitized_content = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
-        let sanitized_summary = summary.map(crate::scanner::metadata::SecretRedactor::redact_single_line);
+        let sanitized_content =
+            crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
+        let sanitized_summary =
+            summary.map(crate::scanner::metadata::SecretRedactor::redact_single_line);
         let filter = MemoryIntakeFilter::default();
         let eval = filter.evaluate(canonical_type, &sanitized_content);
         let weight = if eval.accepted { eval.calculated_weight } else { 0.5 };
@@ -141,7 +186,10 @@ impl MemoryManager {
             source_agent,
             tags,
             weight,
-            expires_at,
+            expires_at: options.expires_at,
+            supersedes_id: options.supersedes_id,
+            expected_version: options.expected_version,
+            evidence_refs: options.evidence_refs,
         })
     }
 
@@ -171,11 +219,30 @@ impl MemoryManager {
             tags,
             weight: eval.calculated_weight,
             expires_at: None,
+            supersedes_id: None,
+            expected_version: None,
+            evidence_refs: Vec::new(),
         })?;
         Ok((Some(outcome.id), eval))
     }
 
     fn insert_sanitized_record(&self, draft: SanitizedMemoryDraft<'_>) -> Result<MemoryWriteOutcome> {
+        let parsed_evidence = revision::parse_evidence_refs(&draft.evidence_refs)?;
+        let clean_supersedes = draft
+            .supersedes_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let version = revision::validate_revision_precondition(
+            &self.storage,
+            clean_supersedes.as_deref(),
+            draft.expected_version,
+        )?;
+        let final_tags = revision::with_revision_tags(&draft.tags, version, &parsed_evidence);
+        let canonical_evidence: Vec<String> =
+            parsed_evidence.iter().map(|e| e.canonical.clone()).collect();
+
         // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
         let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
         let source_agent: Option<&str> = draft.source_agent.or(ambient_agent.as_deref());
@@ -196,7 +263,7 @@ impl MemoryManager {
             summary: draft.summary,
             source_agent: source_agent.map(|s| s.to_string()),
             source_session: None,
-            tags: draft.tags,
+            tags: final_tags,
             weight: draft.weight,
             pinned: false,
             status: "active".to_string(),
@@ -205,11 +272,21 @@ impl MemoryManager {
         record.validate_trust()?;
         record.embedding = Self::try_embed_memory(&record.content, record.summary.as_deref());
 
-        let (matched_candidates, contradiction_ids, reasons) =
-            self.find_write_contradictions(&record.id, &record.content);
+        let (matched_candidates, contradiction_ids, reasons) = self.find_write_contradictions(
+            &record.id,
+            &record.content,
+            clean_supersedes.as_deref(),
+        );
         record.contradiction_refs = contradiction_ids.clone();
 
         self.storage.insert_memory(&record)?;
+        revision::apply_revision_links_and_retire_predecessor(
+            &self.storage,
+            &record.id,
+            clean_supersedes.as_deref(),
+            version,
+            &parsed_evidence,
+        )?;
 
         if !matched_candidates.is_empty() {
             for mut cand in matched_candidates {
@@ -239,6 +316,9 @@ impl MemoryManager {
             id,
             contradiction_ids,
             reasons,
+            version,
+            superseded_id: clean_supersedes,
+            evidence_refs: canonical_evidence,
         })
     }
 
@@ -246,6 +326,7 @@ impl MemoryManager {
         &self,
         new_id: &str,
         content: &str,
+        exclude_id: Option<&str>,
     ) -> (Vec<MemoryRecord>, Vec<String>, Vec<String>) {
         const MAX_WRITE_CANDIDATES: usize = 32;
         let anchors = contradiction::extract_search_anchors(content);
@@ -258,7 +339,11 @@ impl MemoryManager {
             }
             if let Ok(rows) = self.storage.search_memories_fts(anchor, 8) {
                 for r in rows {
-                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                    if r.id != new_id
+                        && exclude_id != Some(r.id.as_str())
+                        && r.is_recallable()
+                        && seen_ids.insert(r.id.clone())
+                    {
                         candidates.push(r);
                         if candidates.len() >= MAX_WRITE_CANDIDATES {
                             break;
@@ -271,7 +356,11 @@ impl MemoryManager {
             }
             if let Ok(rows) = self.storage.search_memories_fuzzy_db(anchor, 8) {
                 for r in rows {
-                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                    if r.id != new_id
+                        && exclude_id != Some(r.id.as_str())
+                        && r.is_recallable()
+                        && seen_ids.insert(r.id.clone())
+                    {
                         candidates.push(r);
                         if candidates.len() >= MAX_WRITE_CANDIDATES {
                             break;
@@ -284,7 +373,11 @@ impl MemoryManager {
         if candidates.len() < 16 {
             if let Ok(recent) = self.storage.list_all_active_memories(16) {
                 for r in recent {
-                    if r.id != new_id && r.is_recallable() && seen_ids.insert(r.id.clone()) {
+                    if r.id != new_id
+                        && exclude_id != Some(r.id.as_str())
+                        && r.is_recallable()
+                        && seen_ids.insert(r.id.clone())
+                    {
                         candidates.push(r);
                         if candidates.len() >= MAX_WRITE_CANDIDATES {
                             break;

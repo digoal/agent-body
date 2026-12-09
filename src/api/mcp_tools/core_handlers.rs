@@ -422,20 +422,55 @@ impl McpToolRegistry {
                     }
                 }
 
-                let outcome = mm.add_with_expiry_detailed(
+                let supersedes_id = args
+                    .get("supersedes_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let expected_version = super::parse_optional_expected_version(args)?;
+                let evidence_refs: Vec<String> = match args.get("evidence_refs") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|it| it.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    Some(_) => bail!("evidence_refs 必须为字符串数组"),
+                };
+
+                let outcome = mm.add_with_options(
                     mem_type,
                     content,
                     summary,
                     Some("mcp"),
                     vec![],
-                    expires_at,
+                    crate::memory::MemoryAddOptions {
+                        expires_at,
+                        supersedes_id,
+                        expected_version,
+                        evidence_refs,
+                    },
                 )?;
+                let rev_suffix = match &outcome.superseded_id {
+                    Some(old) => format!(", 版本: v{} (supersedes={})", outcome.version, old),
+                    None => format!(", 版本: v{}", outcome.version),
+                };
+                let ev_suffix = if outcome.evidence_refs.is_empty() {
+                    String::new()
+                } else {
+                    format!(", evidence_refs=[{}]", outcome.evidence_refs.join(", "))
+                };
                 if outcome.contradiction_ids.is_empty() {
-                    Ok(format!("✅ 长期记忆已录入, ID: {}", outcome.id))
+                    Ok(format!("✅ 长期记忆已录入, ID: {}{}{}", outcome.id, rev_suffix, ev_suffix))
                 } else {
                     Ok(format!(
-                        "⚠️ 长期记忆已录入但因冲突自动进入隔离区 (quarantined), ID: {} | 冲突记忆: [{}] | 原因: {}",
+                        "⚠️ 长期记忆已录入但因冲突自动进入隔离区 (quarantined), ID: {}{}{} | 冲突记忆: [{}] | 原因: {}",
                         outcome.id,
+                        rev_suffix,
+                        ev_suffix,
                         outcome.contradiction_ids.join(", "),
                         outcome.reasons.join("; ")
                     ))

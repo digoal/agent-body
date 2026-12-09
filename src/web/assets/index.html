@@ -408,6 +408,18 @@
                   <button id="btn-mem-add" class="btn btn-primary btn-xs">写入记忆</button>
                 </div>
                 <div class="sandbox-controls" style="padding-top:0;">
+                  <input id="mem-add-supersedes" class="input input-sm" style="width:150px;" type="text" placeholder="可选 supersedes_id" />
+                  <input id="mem-add-expected-ver" class="input input-sm" style="width:95px;" type="number" min="1" placeholder="CAS vN" />
+                  <input id="mem-add-evidence" class="input flex-1 input-sm" type="text" placeholder="可选 evidence_refs (逗号分隔，如 file:src/main.rs,memory:mem-...)" />
+                </div>
+                <div class="sandbox-controls" style="padding-top:0;">
+                  <input id="mem-rev-id" class="input input-sm" style="width:160px;" type="text" placeholder="目标 memory_id" />
+                  <input id="mem-rev-ver" class="input input-sm" style="width:90px;" type="number" min="1" placeholder="CAS vN" />
+                  <input id="mem-rev-reason" class="input flex-1 input-sm" type="text" placeholder="retire 原因 (可选)" />
+                  <button id="btn-mem-history" class="btn btn-ghost btn-xs">📜 修订链</button>
+                  <button id="btn-mem-retire" class="btn btn-ghost btn-xs">🗑️ Retire</button>
+                </div>
+                <div class="sandbox-controls" style="padding-top:0;">
                   <input id="gov-mem-search" class="input flex-1" type="text" placeholder="输入关键词检索记忆..." />
                   <label class="chip"><input id="mem-hybrid-chk" type="checkbox" checked /> RRF 混合</label>
                   <label class="chip"><input id="mem-receipt-chk" type="checkbox" /> 召回回执</label>

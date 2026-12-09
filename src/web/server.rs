@@ -597,7 +597,7 @@ impl WebServer {
             (Method::Post, "/api/v1/analytics/export") => parity_api::handle_analytics_export(req, storage),
             (Method::Post, "/api/v1/memories/add") => parity_api::handle_memories_add(req, storage),
             (Method::Get, "/api/v1/memories/search") => parity_api::handle_memories_search(req, storage),
-            (Method::Get, "/api/v1/memories/audit") => parity_api::handle_memories_audit(storage),
+            (Method::Get, "/api/v1/memories/audit") => parity_api::handle_memories_audit(req, storage),
             (Method::Post, "/api/v1/memories/audit") => parity_api::handle_memories_audit_action(req, storage),
             (Method::Get, "/api/v1/env/gc") => parity_api::handle_env_gc(req),
             (Method::Post, "/api/v1/env/gc") => parity_api::handle_env_gc_post(req, storage),

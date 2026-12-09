@@ -128,7 +128,12 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         }
                     }
                 }
-                PlaceCommands::Learn { min_samples, accept } => {
+                PlaceCommands::Learn {
+                    min_samples,
+                    accept,
+                    candidate_id,
+                    expected_rule_count,
+                } => {
                     let learner = agent_body::placement::learner::PlacementLearner::new(&storage);
                     let rep = learner.learn_rules(min_samples)?;
                     if rep.candidates.is_empty() {
@@ -145,12 +150,17 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             for s in &c.sample_paths {
                                 println!("  - {}", s);
                             }
-                            if accept {
-                                let rule = learner.apply_candidate(c)?;
-                                println!("  ✅ 已自动采纳并持久化新规则: {}", rule.rule_name);
-                            }
                         }
-                        if !accept {
+                        if accept {
+                            let accepted = learner.apply_candidates_checked(
+                                &rep.candidates,
+                                candidate_id.as_deref(),
+                                expected_rule_count,
+                            )?;
+                            for rule in &accepted {
+                                println!("  ✅ 已安全采纳并持久化新规则: {}", rule.rule_name);
+                            }
+                        } else {
                             println!("\n💡 提示: 添加 --accept 参数可一键将上述候选规则持久化到 placement_rules 表中。");
                         }
                     }
@@ -206,6 +216,9 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     evidence_tier,
                     expected_epoch,
                     tenant_scope,
+                    supersedes,
+                    expected_version,
+                    evidence,
                 } => {
                     let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
@@ -247,8 +260,39 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         }
                     }
                     let mm = MemoryManager::new(storage);
-                    let id = mm.add(&r#type, &content, summary.as_deref(), Some("cli"), vec![])?;
-                    println!("✅ 记忆已保存, ID: {}", id);
+                    let outcome = mm.add_with_options(
+                        &r#type,
+                        &content,
+                        summary.as_deref(),
+                        Some("cli"),
+                        vec![],
+                        agent_body::memory::MemoryAddOptions {
+                            expires_at: None,
+                            supersedes_id: supersedes,
+                            expected_version,
+                            evidence_refs: evidence,
+                        },
+                    )?;
+                    println!(
+                        "✅ 记忆已保存, ID: {}, 版本: v{}{}",
+                        outcome.id,
+                        outcome.version,
+                        outcome
+                            .superseded_id
+                            .as_deref()
+                            .map(|s| format!(" (supersedes={})", s))
+                            .unwrap_or_default()
+                    );
+                    if !outcome.evidence_refs.is_empty() {
+                        println!("  📎 evidence_refs: {}", outcome.evidence_refs.join(", "));
+                    }
+                    if !outcome.contradiction_ids.is_empty() {
+                        println!(
+                            "  ⚠️ 触发写时矛盾隔离 (quarantined): [{}] | {}",
+                            outcome.contradiction_ids.join(", "),
+                            outcome.reasons.join("; ")
+                        );
+                    }
                 }
                 MemoryCommands::Search {
                     query,
@@ -430,6 +474,10 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     snapshot_id,
                     base_model_id,
                     adapter_kind,
+                    retire_id,
+                    expected_version,
+                    retire_reason,
+                    history_id,
                 } => {
                     if let Some(fw_act) = fast_weight_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         let out = agent_body::memory::FastWeightOrchestrator::execute_action(
@@ -492,6 +540,46 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         println!("{}", serde_json::to_string_pretty(&health)?);
                     }
                     let mgr = agent_body::memory::lifecycle::MemoryLifecycleManager::new(&storage);
+                    if let Some(rid) = retire_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        let out = agent_body::memory::retire_memory(
+                            &storage,
+                            rid,
+                            expected_version,
+                            retire_reason.as_deref(),
+                            Some("cli"),
+                        )?;
+                        println!(
+                            "✅ 已淘汰记忆 '{}' (v{}, {} -> outdated){}",
+                            out.id,
+                            out.version,
+                            out.previous_status,
+                            out.reason
+                                .as_deref()
+                                .map(|r| format!(" | reason={r}"))
+                                .unwrap_or_default()
+                        );
+                    }
+                    if let Some(hid) = history_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        let hist = agent_body::memory::get_memory_history(&storage, hid)?;
+                        println!(
+                            "📜 记忆修订链 ({}, 共 {} 个版本, 最新: {} v{}):",
+                            hist.requested_id, hist.total_revisions, hist.latest_id, hist.latest_version
+                        );
+                        for entry in &hist.chain {
+                            println!(
+                                "  - [v{}] {} ({}) | {}{}",
+                                entry.version,
+                                entry.id,
+                                entry.status,
+                                entry.summary.as_deref().unwrap_or(&entry.content_preview),
+                                if entry.evidence_refs.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" | evidence=[{}]", entry.evidence_refs.join(", "))
+                                }
+                            );
+                        }
+                    }
                     if let Some(aid) = archive_id {
                         mgr.archive_memory(&aid)?;
                         println!("✅ 已将记忆条目 '{}' 状态归档为 'outdated'。", aid);

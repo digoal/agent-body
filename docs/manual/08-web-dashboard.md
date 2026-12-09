@@ -83,9 +83,10 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 | `GET` | `/api/v1/ecosystem/route?intent=<q>&budget=600` | Context 防爆路由器演练与 Token 节省估算 | 开放 |
 | `GET` | `/api/v1/brief?intent=<q>&budget=1500&include_receipt=true` | 组装自适应开工简报（传 `include_receipt=true` 附 `agent-body.recall_receipt.v1` 脱敏回执） | 开放 |
 | `GET` | `/api/v1/governance?q=<kw>` | 放置规则、扫描策略、长期记忆、变更审计流与 Preflight 预检 | 开放 |
+| `POST` | `/api/v1/memories/add` | 写入长期记忆（可选 `supersedes_id`、`expected_version` CAS 409、逗号/数组 `evidence_refs` 与 `expires_at`） | Bearer Token |
 | `GET` | `/api/v1/memories/search?q=<kw>&include_receipt=true` | 混合/FTS/双时态记忆检索（传 `include_receipt=true` 返回 `search_mode`/`fallback_reason` 与 `RecallReceipt`） | 开放 |
-| `GET` | `/api/v1/memories/audit` | 认知记忆体检（`tx_status` / `sleep_action=status` / `fast_weight_action=status,lineage` 只读探测） | 开放 |
-| `POST` | `/api/v1/memories/audit` | 记忆归档、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理（含零 LLM 确定性准入门控，全拒返回 `rejected_admission`）与 M3 旁路快权重控制（`fast_weight_action=compact/unlearn/rollback`） | Bearer Token |
+| `GET` | `/api/v1/memories/audit` | 认知记忆体检，或传 `?history_id=<id>` 沿 `supersedes` 边追溯版本链（另有 `tx_status`/`sleep_action`/`fast_weight_action` 只读探测） | 开放 |
+| `POST` | `/api/v1/memories/audit` | 记忆归档、`retire_id` CAS 淘汰（`outdated` 区别于 `archived`，mismatch 返回 409）、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理（含零 LLM 确定性准入门控）与 M3 旁路快权重控制 | Bearer Token |
 | `GET` | `/api/v1/mesh/status` / `/api/v1/mesh/query` | 本机跨平台探针、Peer Mesh 状态与联邦动作查询 | 开放 |
 | `GET` | `/api/v1/mesh/ping` / `facts` / `locks` / `graph` / `body_manifest` | 节点间图谱、事实与本体名片联邦端点（带 `MeshEnvelope` 校验） | Token / HMAC |
 | `POST` | `/api/v1/mesh/dialogue` / `transfer` | `MeshEnvelope v1.0` HMAC 签名防重放对话与 `<=10MB` 沙盒投递 | HMAC-SHA256 |

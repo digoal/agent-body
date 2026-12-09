@@ -504,7 +504,10 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "description": "证据分级"
                         },
                         "expected_epoch": { "type": "integer", "description": "可选 CAS 期望逻辑纪元 (tx_epoch)，不匹配时返回 MVCC 冲突" },
-                        "tenant_scope": { "type": "string", "description": "可选项目/租户隔离域 (默认读取配置)" }
+                        "tenant_scope": { "type": "string", "description": "可选项目/租户隔离域 (默认读取配置)" },
+                        "supersedes_id": { "type": "string", "description": "可选：声明修订并替代某条既有活跃记忆 ID（建立 supersedes 关系边，旧记忆状态变为 outdated，版本号 +1）" },
+                        "expected_version": { "type": "integer", "minimum": 1, "description": "可选 CAS 乐观并发期望版本号（配合 supersedes_id 校验当前版本是否一致）" },
+                        "evidence_refs": { "type": "array", "items": { "type": "string" }, "description": "可选：证据引用列表（如 memory:<id> / asset:<id> / file:<path> / service:<id> / change:<id> / URL），将写入 references 边" }
                     },
                     "required": ["content"]
                 }
@@ -651,7 +654,10 @@ pub fn all_tool_schemas() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "min_samples": { "type": "integer", "default": 3, "description": "聚类最小样本数" },
-                        "accept": { "type": "boolean", "default": false, "description": "是否自动采纳并入库所有发现的规则候选" }
+                        "accept": { "type": "boolean", "default": false, "description": "是否自动采纳并入库发现的规则候选（L2_SUPERVISED，需提供已签发的 OOB approval_token）" },
+                        "candidate_id": { "type": "string", "description": "可选：配合 accept=true 仅定向采纳指定 candidate_id 或 rule_name" },
+                        "expected_rule_count": { "type": "integer", "minimum": 0, "description": "可选 CAS 乐观并发校验：期望当前 placement_rules 表规则总数，防止并发覆写" },
+                        "approval_token": { "type": "string", "description": "accept=true 时必填的 L2 一次性人工/OOB 审批令牌（via body state approval_issue）" }
                     }
                 }
             }),
@@ -682,7 +688,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                         "target_epoch": { "type": "integer", "description": "当 fast_weight_action=rollback 时指定回滚目标 tx_epoch" },
                         "snapshot_id": { "type": "string", "description": "当 fast_weight_action=lineage 时指定追溯起点快照 UUID（留空追当前活跃快照）" },
                         "base_model_id": { "type": "string", "description": "当 compact / unlearn 时指定目标基座模型 ID" },
-                        "adapter_kind": { "type": "string", "enum": ["inplace_ttt", "atlas_state", "larimar_mem", "scol_lora"], "description": "可选：快权重适配器形态" }
+                        "adapter_kind": { "type": "string", "enum": ["inplace_ttt", "atlas_state", "larimar_mem", "scol_lora"], "description": "可选：快权重适配器形态" },
+                        "retire_id": { "type": "string", "description": "可选：按轻量修订语义显式淘汰旧记忆 ID（status=outdated，区别于冷存储 archived）" },
+                        "expected_version": { "type": "integer", "minimum": 1, "description": "可选：配合 retire_id 进行 CAS 版本校验，防止并发误淘汰" },
+                        "retire_reason": { "type": "string", "description": "可选：配合 retire_id 记录淘汰原因" },
+                        "history_id": { "type": "string", "description": "可选：按 supersedes 边双向追溯指定记忆 ID 的完整版本演进链" }
                     }
                 }
             }),

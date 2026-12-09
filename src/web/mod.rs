@@ -721,6 +721,86 @@ mod tests {
         let r_ma = server::WebServer::route_request_arc(&get_req("/api/v1/memories/audit", &[]), storage.clone(), &start_time, &None);
         assert_eq!(r_ma.status, StatusCode::OK);
 
+        // 7b. Revision chain, CAS 409, evidence_refs, history & retire
+        let r_rev1 = server::WebServer::route_request_arc(
+            &post_req("/api/v1/memories/add", serde_json::json!({"memory_type": "decision", "content": "revision web memory v1"})),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_rev1.status, StatusCode::OK);
+        let r_madd_json: serde_json::Value = serde_json::from_slice(&r_rev1.body).unwrap();
+        let m_v1_id = r_madd_json["data"]["id"].as_str().unwrap().to_string();
+        assert_eq!(r_madd_json["data"]["version"], 1);
+
+        let r_madd_conflict = server::WebServer::route_request_arc(
+            &post_req(
+                "/api/v1/memories/add",
+                serde_json::json!({"memory_type": "decision", "content": "revision web memory conflict", "supersedes_id": m_v1_id, "expected_version": 9}),
+            ),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_madd_conflict.status, StatusCode::CONFLICT);
+
+        let r_madd_v2 = server::WebServer::route_request_arc(
+            &post_req(
+                "/api/v1/memories/add",
+                serde_json::json!({
+                    "memory_type": "decision",
+                    "content": "revision web memory v2",
+                    "supersedes_id": m_v1_id,
+                    "expected_version": 1,
+                    "evidence_refs": ["file:src/web/server.rs"]
+                }),
+            ),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_madd_v2.status, StatusCode::OK);
+        let r_madd_v2_json: serde_json::Value = serde_json::from_slice(&r_madd_v2.body).unwrap();
+        let m_v2_id = r_madd_v2_json["data"]["id"].as_str().unwrap().to_string();
+        assert_eq!(r_madd_v2_json["data"]["version"], 2);
+        assert_eq!(r_madd_v2_json["data"]["superseded_id"], m_v1_id);
+        assert_eq!(r_madd_v2_json["data"]["evidence_refs"][0], "asset:src/web/server.rs");
+
+        let r_hist = server::WebServer::route_request_arc(
+            &get_req("/api/v1/memories/audit", &[("history_id", m_v1_id.as_str())]),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_hist.status, StatusCode::OK);
+        let hist_json: serde_json::Value = serde_json::from_slice(&r_hist.body).unwrap();
+        assert_eq!(hist_json["data"]["history"]["total_revisions"], 2);
+        assert_eq!(hist_json["data"]["history"]["latest_id"], m_v2_id);
+
+        let r_retire_bad = server::WebServer::route_request_arc(
+            &post_req(
+                "/api/v1/memories/audit",
+                serde_json::json!({"retire_id": m_v2_id, "expected_version": 1}),
+            ),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_retire_bad.status, StatusCode::CONFLICT);
+
+        let r_retire_ok = server::WebServer::route_request_arc(
+            &post_req(
+                "/api/v1/memories/audit",
+                serde_json::json!({"retire_id": m_v2_id, "expected_version": 2, "retire_reason": "roundtrip retire"}),
+            ),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_retire_ok.status, StatusCode::OK);
+        let retire_json: serde_json::Value = serde_json::from_slice(&r_retire_ok.body).unwrap();
+        assert_eq!(retire_json["data"]["retire"]["new_status"], "outdated");
+
         // 8. GC & Session close dry-run
         let r_gc = server::WebServer::route_request_arc(&get_req("/api/v1/env/gc", &[]), storage.clone(), &start_time, &None);
         assert_eq!(r_gc.status, StatusCode::OK);

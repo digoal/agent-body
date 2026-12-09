@@ -322,6 +322,88 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     let (st_ma, _, _) = http_call(port, "GET", "/api/v1/memories/audit", None, None).await;
     assert_eq!(st_ma, 200);
 
+    // P2: 记忆修订链 (supersedes_id + expected_version + evidence_refs), GET history, POST retire + CAS 409
+    let (st_r1, _, b_r1) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/add",
+        Some("parity-tok"),
+        Some(r#"{"memory_type":"decision","content":"web e2e revision v1","evidence_refs":["file:src/main.rs"]}"#),
+    )
+    .await;
+    assert_eq!(st_r1, 200, "revision v1 add failed: {}", b_r1);
+    let r1_json: serde_json::Value = serde_json::from_str(&b_r1).expect("r1 json");
+    let r1_id = r1_json["data"]["id"].as_str().expect("r1 id").to_string();
+    assert_eq!(r1_json["data"]["version"], 1);
+
+    let (st_r_conflict, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/add",
+        Some("parity-tok"),
+        Some(&format!(
+            r#"{{"memory_type":"decision","content":"stale cas","supersedes_id":"{}","expected_version":5}}"#,
+            r1_id
+        )),
+    )
+    .await;
+    assert_eq!(st_r_conflict, 409, "CAS version mismatch should return 409");
+
+    let (st_r2, _, b_r2) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/add",
+        Some("parity-tok"),
+        Some(&format!(
+            r#"{{"memory_type":"decision","content":"web e2e revision v2","supersedes_id":"{}","expected_version":1,"evidence_refs":["https://example.com/spec"]}}"#,
+            r1_id
+        )),
+    )
+    .await;
+    assert_eq!(st_r2, 200, "revision v2 supersede failed: {}", b_r2);
+    let r2_json: serde_json::Value = serde_json::from_str(&b_r2).expect("r2 json");
+    let r2_id = r2_json["data"]["id"].as_str().expect("r2 id").to_string();
+    assert_eq!(r2_json["data"]["version"], 2);
+    assert_eq!(r2_json["data"]["superseded_id"], r1_id);
+
+    let (st_hist, _, b_hist) = http_call(
+        port,
+        "GET",
+        &format!("/api/v1/memories/audit?history_id={}", r1_id),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_hist, 200, "history query failed: {}", b_hist);
+    let hist_json: serde_json::Value = serde_json::from_str(&b_hist).expect("hist json");
+    assert_eq!(hist_json["data"]["history"]["total_revisions"], 2);
+    assert_eq!(hist_json["data"]["history"]["latest_id"], r2_id);
+
+    let (st_ret_bad, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/audit",
+        Some("parity-tok"),
+        Some(&format!(r#"{{"retire_id":"{}","expected_version":1}}"#, r2_id)),
+    )
+    .await;
+    assert_eq!(st_ret_bad, 409, "retire CAS mismatch should return 409");
+
+    let (st_ret_ok, _, b_ret_ok) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/audit",
+        Some("parity-tok"),
+        Some(&format!(
+            r#"{{"retire_id":"{}","expected_version":2,"retire_reason":"web e2e retire"}}"#,
+            r2_id
+        )),
+    )
+    .await;
+    assert_eq!(st_ret_ok, 200, "retire failed: {}", b_ret_ok);
+    let ret_ok_json: serde_json::Value = serde_json::from_str(&b_ret_ok).expect("retire json");
+    assert_eq!(ret_ok_json["data"]["retire"]["new_status"], "outdated");
+
     // 3. Placement suggest / learn + Asset register / search + Brief
     let (st_ps, _, b_ps) = http_call(
         port,

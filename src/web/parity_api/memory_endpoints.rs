@@ -21,6 +21,8 @@ pub struct MemoryAddBody {
     pub content: String,
     pub summary: Option<String>,
     #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
     pub fact_key: Option<String>,
     #[serde(default)]
     pub evidence_tier: Option<String>,
@@ -28,6 +30,27 @@ pub struct MemoryAddBody {
     pub expected_epoch: Option<i64>,
     #[serde(default)]
     pub tenant_scope: Option<String>,
+    #[serde(default)]
+    pub supersedes_id: Option<String>,
+    #[serde(default)]
+    pub expected_version: Option<u32>,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+}
+
+fn revision_error_status(err_msg: &str) -> StatusCode {
+    if err_msg.contains("MEMORY_VERSION_CONFLICT") {
+        StatusCode::CONFLICT
+    } else if err_msg.contains("MEMORY_NOT_FOUND") {
+        StatusCode::NOT_FOUND
+    } else if err_msg.contains("evidence_ref")
+        || err_msg.contains("supersedes_id")
+        || err_msg.contains("expected_version")
+    {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
 }
 
 pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
@@ -104,23 +127,36 @@ pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
         }
     }
 
+    if body.expected_version == Some(0) {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "expected_version must be >= 1");
+    }
     let mm = MemoryManager::new(st);
-    match mm.add(
+    match mm.add_with_options(
         canonical_type,
         body.content.trim(),
         body.summary.as_deref(),
         Some("web_console"),
         vec![],
+        crate::memory::MemoryAddOptions {
+            expires_at: body.expires_at,
+            supersedes_id: body.supersedes_id,
+            expected_version: body.expected_version,
+            evidence_refs: body.evidence_refs,
+        },
     ) {
-        Ok(id) => WebResponse::success(serde_json::json!({
-            "id": id,
+        Ok(outcome) => WebResponse::success(serde_json::json!({
+            "id": outcome.id,
+            "version": outcome.version,
+            "superseded_id": outcome.superseded_id,
+            "evidence_refs": outcome.evidence_refs,
+            "contradiction_ids": outcome.contradiction_ids,
             "memory_type": canonical_type,
             "saved": true,
         })),
-        Err(e) => WebResponse::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Memory add failed: {}", e),
-        ),
+        Err(e) => {
+            let msg = e.to_string();
+            WebResponse::error(revision_error_status(&msg), &format!("Memory add failed: {}", msg))
+        }
     }
 }
 
@@ -348,8 +384,18 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
     }
 }
 
-pub fn handle_memories_audit(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+pub fn handle_memories_audit(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let st = Storage::new(storage);
+    let history_id = query_str(req, "history_id", "");
+    if !history_id.trim().is_empty() {
+        return match crate::memory::get_memory_history(&st, history_id.trim()) {
+            Ok(hist) => WebResponse::success(serde_json::json!({ "history": hist })),
+            Err(e) => {
+                let msg = e.to_string();
+                WebResponse::error(revision_error_status(&msg), &format!("Memory history failed: {}", msg))
+            }
+        };
+    }
     let mgr = MemoryLifecycleManager::new(&st);
     let cfg = Config::load_effective_or_default();
     let tx_health = cfg
@@ -390,9 +436,13 @@ pub fn handle_memories_audit(storage: Arc<dyn StorageProvider>) -> HttpResponse 
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct MemoryAuditActionBody {
     pub archive_id: Option<String>,
+    pub retire_id: Option<String>,
+    pub expected_version: Option<u32>,
+    pub retire_reason: Option<String>,
+    pub history_id: Option<String>,
     pub tombstone_fact_key: Option<String>,
     pub sleep_action: Option<String>,
     pub force: Option<bool>,
@@ -404,23 +454,44 @@ pub struct MemoryAuditActionBody {
 }
 
 pub fn handle_memories_audit_action(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: MemoryAuditActionBody = match req.json() {
-        Ok(b) => b,
-        Err(_) => MemoryAuditActionBody {
-            archive_id: None,
-            tombstone_fact_key: None,
-            sleep_action: None,
-            force: None,
-            fast_weight_action: None,
-            target_epoch: None,
-            snapshot_id: None,
-            base_model_id: None,
-            adapter_kind: None,
-        },
-    };
+    let body: MemoryAuditActionBody = req.json().unwrap_or_default();
     let st = Storage::new(storage);
     let cfg = Config::load_effective_or_default();
     let mgr = MemoryLifecycleManager::new(&st);
+
+    if body.expected_version == Some(0) {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "expected_version must be >= 1");
+    }
+
+    let retire_result = if let Some(rid) = body.retire_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match crate::memory::retire_memory(
+            &st,
+            rid,
+            body.expected_version,
+            body.retire_reason.as_deref(),
+            Some("web_console"),
+        ) {
+            Ok(out) => Some(out),
+            Err(e) => {
+                let msg = e.to_string();
+                return WebResponse::error(revision_error_status(&msg), &format!("Retire memory failed: {}", msg));
+            }
+        }
+    } else {
+        None
+    };
+
+    let history_result = if let Some(hid) = body.history_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match crate::memory::get_memory_history(&st, hid) {
+            Ok(hist) => Some(hist),
+            Err(e) => {
+                let msg = e.to_string();
+                return WebResponse::error(revision_error_status(&msg), &format!("Memory history failed: {}", msg));
+            }
+        }
+    } else {
+        None
+    };
 
     if let Some(aid) = body.archive_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if let Err(e) = mgr.archive_memory(aid) {
@@ -495,6 +566,8 @@ pub fn handle_memories_audit_action(req: &HttpRequest, storage: Arc<dyn StorageP
     match mgr.audit_memories() {
         Ok(rep) => WebResponse::success(serde_json::json!({
             "audit": rep,
+            "retire": retire_result,
+            "history": history_result,
             "tombstoned_events": tombstoned_events,
             "sleep_compaction": sleep_result,
             "fast_weight": fast_weight_result,

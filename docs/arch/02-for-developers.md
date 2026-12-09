@@ -59,8 +59,8 @@ graph TD
 | `src/audit/` | 双域全链路行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、60s 折叠与自进化 | `AuditLogger`, `AuditEvolutionAnalyzer` |
 | `src/fact/` | 宿主机只读物理事实采集、L1~L3 属性图与行业 Know-How/Hierarchy 知识网络 | `FactFacade`, `CapabilityAnnotation`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeNetworkEngine` |
 | `src/coordination/`| 多 Agent 协作锁、排队唤醒与 WFG 死锁检测 | `CoordinationEngine`, `CoordinationLock`, `DeadlockDetector` |
-| `src/placement/` | 资产规范放置与行为聚类学习 | `PlacementEngine`, `PlacementLearner`, `ConventionChecker` |
-| `src/memory/` | 跨会话长期记忆、PG 事务级海马体 (`PgTxMemoryAdapter` / `SleepCompactionOrchestrator` / `FastWeightOrchestrator`)、三方适配、确定性睡眠准入门控 (`admission`)、脱敏召回回执 (`receipt`) 与 Omni-RRF 多路融合检索 | `MemoryManager`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `FastWeightOrchestrator`, `RecallReceipt`, `evaluate_sleep_summary_admission`, `BuiltinMemoryProvider`, `Mem0Adapter`, `LettaAdapter`, `PowerContextAdapter` |
+| `src/placement/` | 资产规范放置与行为聚类学习 | `PlacementEngine`, `PlacementLearner` (`apply_candidate_checked` / `PLACEMENT_RULE_CONFLICT`), `ConventionChecker` |
+| `src/memory/` | 跨会话长期记忆、PG 事务级海马体 (`PgTxMemoryAdapter` / `SleepCompactionOrchestrator` / `FastWeightOrchestrator`)、三方适配、轻量记忆修订链 (`revision`)、确定性睡眠准入门控 (`admission`)、脱敏召回回执 (`receipt`) 与 Omni-RRF 多路融合检索 | `MemoryManager`, `MemoryAddOptions`, `get_memory_history`, `retire_memory`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `FastWeightOrchestrator`, `RecallReceipt`, `evaluate_sleep_summary_admission`, `BuiltinMemoryProvider`, `Mem0Adapter`, `LettaAdapter`, `PowerContextAdapter` |
 | `src/links/` | 分层加权依赖关系网与爆炸半径推演 | `LinksEngine`, `CodeGraphBridge`, `LinkRepairer` |
 | `src/scanner/` | 资产扫描、全链路脱敏、抗投毒、多模态深度解析（L1A+L2）、原子 Know-How 抽取与 Omni-RRF 检索 | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `MultimodalExtractor`, `KnowHowExtractor`, `AssetSearchEngine`, `OllamaAnnotator` |
 | `src/api/` | 43 个原生 MCP 工具服务端（含 `core`/`dev`/`ops`/`full` Schema 减税档位） | `McpServer`, `AgentHookEngine`, `BodyResponse` |

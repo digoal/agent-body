@@ -56,7 +56,7 @@ Host Agent Body 是每位 Agent 高频调用的基石底座，核心 API（端�
 
 ### 原则七：脑体分离、四级自治包络与三层命名兼容 (Brain-Body Separation, Autonomy Envelope & Naming Compatibility)
 1. **脑体分离与防膨胀边界**：任意 LLM/客户端均视为瞬态大脑，本体严禁内置主战规划循环或抢夺思考主权，只做亚毫秒级感官、小脑反射、海马体接力与五维稳态代谢。
-2. **四级自治权限包络 (`L0~L3`)**：显式区分 `L0_OBSERVE`（只读）、`L1_AUTONOMIC`（可逆稳态反射）、`L2_SUPERVISED`（宿主写操作默认 `dry-run` 或需授权）与 `L3_FORBIDDEN`（痛觉红线禁区），严禁越权自治。
+2. **四级自治权限包络 (`L0~L3`)**：显式区分 `L0_OBSERVE`（只读）、`L1_AUTONOMIC`（可逆稳态反射）、`L2_SUPERVISED`（宿主写操作默认 `dry-run` 或需授权；其中 `body_placement_learn` 当 `accept=true` 时归类为 `L2_SUPERVISED` 动作 `placement_rule_apply`，需经过 OOB 授权并配合 `expected_rule_count` CAS 与重复路径防撞检查）与 `L3_FORBIDDEN`（痛觉红线禁区），严禁越权自治。
 3. **三层命名兼容纪律**：对外品牌与文档/注释全面升维为「Agent 本体」，工程标识（`agent-body` / `body_*` / `~/.agent-body/`）严格保持 100% 向后兼容（详见 [17-agent-embodiment-and-continuity-spec.md](../design_doc/17-agent-embodiment-and-continuity-spec.md)）。
 
 ---

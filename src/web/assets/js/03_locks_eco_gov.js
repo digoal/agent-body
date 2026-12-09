@@ -263,10 +263,13 @@ async function loadGovernance() {
       <div class="muted-text">${esc(r.description || "")}</div>
     </div>`).join("");
 
-    document.getElementById("gov-memories").innerHTML = (gov.memories || []).map((m) => `<div class="item-box">
-      <div class="item-top"><span class="badge">${esc(m.memory_type)}</span><span class="muted-text">权重 ${m.weight}</span></div>
+    document.getElementById("gov-memories").innerHTML = (gov.memories || []).map((m) => {
+      const revTag = (m.tags || []).find((t) => typeof t === "string" && t.startsWith("rev:v")) || "rev:v1";
+      return `<div class="item-box">
+      <div class="item-top"><span class="badge">${esc(m.memory_type)}</span><span class="badge">${esc(revTag)}</span><span class="mono muted-text">${esc(m.id || "")} · 权重 ${m.weight}</span></div>
       <div>${esc(m.summary || m.content.slice(0, 140))}</div>
-    </div>`).join("") || '<div class="empty">暂无长期记忆</div>';
+    </div>`;
+    }).join("") || '<div class="empty">暂无长期记忆</div>';
 
     document.getElementById("gov-changes").innerHTML = (gov.recent_changes || []).slice(0, 40).map((c) => `<div class="item-box">
       <div class="item-top"><span class="badge">${esc(c.change_type)}</span><span class="mono muted-text">${esc(c.created_at || "")}</span></div>
@@ -360,14 +363,78 @@ async function runPlaceLearn() {
 async function runMemoryAdd() {
   const memory_type = document.getElementById("mem-add-type")?.value || "decision";
   const content = (document.getElementById("mem-add-content")?.value || "").trim();
+  const supersedes_id = (document.getElementById("mem-add-supersedes")?.value || "").trim() || null;
+  const expectedVerRaw = (document.getElementById("mem-add-expected-ver")?.value || "").trim();
+  const expected_version = expectedVerRaw ? Number(expectedVerRaw) : null;
+  const evidenceRaw = (document.getElementById("mem-add-evidence")?.value || "").trim();
+  const evidence_refs = evidenceRaw ? evidenceRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
   if (!content) return alert("请输入记忆内容");
+  const payload = { memory_type, content };
+  const mcpArgs = { type: memory_type, content };
+  let cliExtra = "";
+  if (supersedes_id) { payload.supersedes_id = supersedes_id; mcpArgs.supersedes_id = supersedes_id; cliExtra += ` --supersedes ${supersedes_id}`; }
+  if (expected_version) { payload.expected_version = expected_version; mcpArgs.expected_version = expected_version; cliExtra += ` --expected-version ${expected_version}`; }
+  if (evidence_refs.length) {
+    payload.evidence_refs = evidence_refs;
+    mcpArgs.evidence_refs = evidence_refs;
+    evidence_refs.forEach((ev) => { cliExtra += ` --evidence ${ev}`; });
+  }
   try {
-    await apiPost("/api/v1/memories/add", { memory_type, content });
-    mirrorBlackScreen(`agent-body memory add --type ${memory_type} "${content}"`, "body_memory_add", { type: memory_type, content });
+    await apiPost("/api/v1/memories/add", payload);
+    mirrorBlackScreen(`agent-body memory add --type ${memory_type}${cliExtra} "${content}"`, "body_memory_add", mcpArgs);
     document.getElementById("mem-add-content").value = "";
+    if (document.getElementById("mem-add-supersedes")) document.getElementById("mem-add-supersedes").value = "";
+    if (document.getElementById("mem-add-expected-ver")) document.getElementById("mem-add-expected-ver").value = "";
+    if (document.getElementById("mem-add-evidence")) document.getElementById("mem-add-evidence").value = "";
     loadGovernance();
   } catch (e) {
     alert("写入失败: " + e.message);
+  }
+}
+
+async function runMemoryHistory() {
+  const historyId = (document.getElementById("mem-rev-id")?.value || "").trim();
+  if (!historyId) return alert("请先填写目标 memory_id");
+  const out = document.getElementById("mem-audit-result");
+  try {
+    const res = await apiGet(`/api/v1/memories/audit?history_id=${encodeURIComponent(historyId)}`);
+    mirrorBlackScreen(`agent-body memory audit --history-id ${historyId}`, "body_memory_audit", { history_id: historyId });
+    const hist = res.history || {};
+    const chainHtml = (hist.chain || []).map((entry) => `<div class="item-box">
+      <div class="item-top"><span class="badge">v${entry.version}</span><span class="badge">${esc(entry.status)}</span><span class="mono muted-text">${esc(entry.id)}</span></div>
+      <div>${esc(entry.summary || entry.content_preview || "")}</div>
+      ${(entry.evidence_refs || []).length ? `<div class="muted-text mono">evidence: ${esc(entry.evidence_refs.join(", "))}</div>` : ""}
+    </div>`).join("") || '<div class="empty">无修订链记录</div>';
+    if (out) {
+      out.innerHTML = `<div class="muted-text" style="margin-bottom:6px;">修订链 ${esc(hist.requested_id || historyId)} · 共 ${hist.total_revisions ?? 0} 个版本 · 最新 ${esc(hist.latest_id || "-")} (v${hist.latest_version ?? 1})</div>${chainHtml}${rawJsonDrawer(res, "查看修订链 JSON")}`;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function runMemoryRetire() {
+  const retireId = (document.getElementById("mem-rev-id")?.value || "").trim();
+  if (!retireId) return alert("请先填写待淘汰 memory_id");
+  const verRaw = (document.getElementById("mem-rev-ver")?.value || "").trim();
+  const expected_version = verRaw ? Number(verRaw) : null;
+  const retire_reason = (document.getElementById("mem-rev-reason")?.value || "").trim() || null;
+  const payload = { retire_id: retireId };
+  const mcpArgs = { retire_id: retireId };
+  let cliCmd = `agent-body memory audit --retire-id ${retireId}`;
+  if (expected_version) { payload.expected_version = expected_version; mcpArgs.expected_version = expected_version; cliCmd += ` --expected-version ${expected_version}`; }
+  if (retire_reason) { payload.retire_reason = retire_reason; mcpArgs.retire_reason = retire_reason; cliCmd += ` --retire-reason "${retire_reason}"`; }
+  const out = document.getElementById("mem-audit-result");
+  try {
+    const res = await apiPost("/api/v1/memories/audit", payload);
+    mirrorBlackScreen(cliCmd, "body_memory_audit", mcpArgs);
+    const r = res.retire || {};
+    if (out) {
+      out.innerHTML = `<div class="item-box"><div class="item-top"><span class="badge badge-ok">retired -> ${esc(r.new_status || "outdated")}</span><span class="mono muted-text">${esc(r.id || retireId)} (v${r.version ?? "?"})</span></div><div>${esc(r.reason || "已完成状态淘汰 (与 cold archive 区分)")}</div></div>${rawJsonDrawer(res, "查看淘汰响应 JSON")}`;
+    }
+    loadGovernance();
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
 

@@ -250,6 +250,7 @@ pub fn classify_mcp_action(
         .or_else(|| args.get("memory_id"))
         .or_else(|| args.get("resource_id"))
         .or_else(|| args.get("dest_dir"))
+        .or_else(|| args.get("candidate_id"))
         .or_else(|| args.get("peer"))
         .and_then(|value| value.as_str())
         .map(str::to_string);
@@ -303,6 +304,9 @@ pub fn classify_mcp_action(
         }
         "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("env_gc".to_string(), target, false))
+        }
+        "body_placement_learn" if args.get("accept").and_then(|v| v.as_bool()).unwrap_or(false) => {
+            Some(("placement_rule_apply".to_string(), target, false))
         }
         "body_links_repair" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("link_repair_apply".to_string(), target, false))
@@ -594,5 +598,59 @@ mod tests {
                 &serde_json::json!({"path": "/tmp/unlisted.sh"})
             )
             .allowed);
+    }
+
+    #[test]
+    fn test_placement_learn_accept_l2_governance_classification() {
+        let observe_pdp = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: Vec::new(),
+            max_autonomy: AutonomyLevel::L0Observe,
+        });
+        let readonly = observe_pdp.evaluate_mcp("body_placement_learn", &serde_json::json!({"accept": false}));
+        assert!(readonly.allowed);
+        assert_eq!(readonly.level, AutonomyLevel::L0Observe);
+
+        let l1_pdp = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: vec!["placement_rule_apply".to_string()],
+            max_autonomy: AutonomyLevel::L1Autonomic,
+        });
+        let blocked = l1_pdp.evaluate_mcp("body_placement_learn", &serde_json::json!({"accept": true}));
+        assert!(!blocked.allowed);
+        assert_eq!(blocked.action, "placement_rule_apply");
+        assert_eq!(blocked.level, AutonomyLevel::L2Supervised);
+
+        let l2_pdp = PolicyDecisionPoint::new(CapabilityScope {
+            allowed_actions: vec!["placement_rule_apply".to_string()],
+            max_autonomy: AutonomyLevel::L2Supervised,
+        });
+        let storage = crate::storage::Storage::open_in_memory().expect("open_in_memory");
+        let denied_no_token = l2_pdp.evaluate_mcp_with_store(
+            "body_placement_learn",
+            &serde_json::json!({"accept": true}),
+            Some(storage.provider().as_ref()),
+        );
+        assert!(!denied_no_token.0.allowed, "L2 without approval_token must fail closed");
+        assert_eq!(denied_no_token.0.level, AutonomyLevel::L2Supervised);
+
+        let issued = super::super::approval::issue_approval_token(
+            storage.provider().as_ref(),
+            "placement_rule_apply",
+            Some("learned_rs"),
+            "operator:digoal",
+            120,
+        )
+        .expect("issue token");
+        let (approved_dec, approver) = l2_pdp.evaluate_mcp_with_store(
+            "body_placement_learn",
+            &serde_json::json!({
+                "accept": true,
+                "candidate_id": "learned_rs",
+                "approval_token": issued.token
+            }),
+            Some(storage.provider().as_ref()),
+        );
+        assert!(approved_dec.allowed);
+        assert_eq!(approved_dec.level, AutonomyLevel::L2Supervised);
+        assert_eq!(approver.as_deref(), Some("operator:digoal"));
     }
 }

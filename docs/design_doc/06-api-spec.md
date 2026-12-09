@@ -209,6 +209,19 @@ agent-body 对外提供三套等价接口，功能完全一致：
     "type": "string",
     "description": "可选 RFC3339 过期时间；到期后停止召回并由后台归档（内置存储支持，pg_tx 暂不支持）"
   },
+  "supersedes_id": {
+    "type": "string",
+    "description": "可选前驱记忆 ID（非 core 档支持）；写入后建立 supersedes 边，自动标定 rev:v<N> 并将前驱状态置为 outdated"
+  },
+  "expected_version": {
+    "type": "integer",
+    "description": "可选前驱预期版本号 CAS 保护（非 core 档支持）；版本不匹配返回 MEMORY_VERSION_CONFLICT"
+  },
+  "evidence_refs": {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "可选证据锚点列表（非 core 档支持）；打标 evidence:<ref> 并写入 references 图边"
+  },
   "tags": {
     "type": "array",
     "items": {"type": "string"},
@@ -768,8 +781,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | 方法 | 路径 | 对应 MCP 工具 |
 |------|------|---------------|
 | GET | `/brief`（支持 `?include_receipt=true` 返回 `RecallReceipt`） | body_brief |
-| POST | `/memory` | body_memory_add |
+| POST | `/memory`（parity 路由 `/api/v1/memories/add` 支持 `supersedes_id`/`expected_version`/`evidence_refs`） | body_memory_add |
 | GET | `/memory/search?q=...`（parity 路由 `/api/v1/memories/search` 支持 `?include_receipt=true`） | body_memory_search |
+| GET/POST | `/api/v1/memories/audit`（支持 `?history_id=` 双向修订谱系查询，及 `retire_id`/`expected_version`/`retire_reason` 受控退场 `outdated`） | body_memory_audit |
 | GET | `/memory?last=20` | body_memory_list |
 | PATCH | `/memory/:id` | body_memory_update |
 | DELETE | `/memory/:id` | body_memory_delete |

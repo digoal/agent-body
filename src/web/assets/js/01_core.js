@@ -510,6 +510,8 @@ function bindOtherControls() {
   document.getElementById("btn-place-suggest")?.addEventListener("click", runPlaceSuggest);
   document.getElementById("btn-place-learn")?.addEventListener("click", runPlaceLearn);
   document.getElementById("btn-mem-add")?.addEventListener("click", runMemoryAdd);
+  document.getElementById("btn-mem-history")?.addEventListener("click", runMemoryHistory);
+  document.getElementById("btn-mem-retire")?.addEventListener("click", runMemoryRetire);
   document.getElementById("btn-mem-search")?.addEventListener("click", runMemorySearch);
   document.getElementById("btn-mem-audit")?.addEventListener("click", runMemoryAudit);
   document.getElementById("btn-ana-refresh")?.addEventListener("click", loadAnalytics);

@@ -38,14 +38,25 @@ impl McpToolRegistry {
                 let learner = crate::placement::learner::PlacementLearner::new(&self.storage);
                 let min_samples = args.get("min_samples").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
                 let accept = args.get("accept").and_then(|v| v.as_bool()).unwrap_or(false);
+                let candidate_id = args
+                    .get("candidate_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let expected_rule_count = match args.get("expected_rule_count") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(
+                        v.as_u64().ok_or_else(|| {
+                            anyhow::anyhow!("expected_rule_count 必须为非负整数")
+                        })? as usize,
+                    ),
+                };
                 let rep = learner.learn_rules(min_samples)?;
-                let mut accepted_rules = Vec::new();
-                if accept {
-                    for c in &rep.candidates {
-                        let rule = learner.apply_candidate(c)?;
-                        accepted_rules.push(rule);
-                    }
-                }
+                let accepted_rules = if accept {
+                    learner.apply_candidates_checked(&rep.candidates, candidate_id, expected_rule_count)?
+                } else {
+                    Vec::new()
+                };
                 Ok(serde_json::to_string_pretty(&serde_json::json!({
                     "learn_report": rep,
                     "accepted_count": accepted_rules.len(),
@@ -71,6 +82,36 @@ impl McpToolRegistry {
                 if let Some(aid) = args.get("archive_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
                     mgr.archive_memory(aid)?;
                 }
+                let retire_id = args
+                    .get("retire_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let expected_version = super::parse_optional_expected_version(args)?;
+                let retire_reason = args
+                    .get("retire_reason")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let retire_outcome = match retire_id {
+                    Some(rid) => Some(crate::memory::retire_memory(
+                        &self.storage,
+                        rid,
+                        expected_version,
+                        retire_reason,
+                        Some("mcp"),
+                    )?),
+                    None => None,
+                };
+                let history_outcome = match args
+                    .get("history_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(hid) => Some(crate::memory::get_memory_history(&self.storage, hid)?),
+                    None => None,
+                };
                 let tx_status_req = args.get("tx_status").and_then(|v| v.as_bool()).unwrap_or(false);
                 let tomb_key = args.get("tombstone_fact_key").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
                 let sleep_act = args.get("sleep_action").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
@@ -135,6 +176,13 @@ impl McpToolRegistry {
                 }
 
                 let rep = mgr.audit_memories()?;
+                if retire_outcome.is_some() || history_outcome.is_some() {
+                    return Ok(serde_json::to_string_pretty(&serde_json::json!({
+                        "audit": rep,
+                        "retire": retire_outcome,
+                        "history": history_outcome,
+                    }))?);
+                }
                 if tx_status_req || tomb_key.is_some() {
                     let cfg = crate::config::Config::load_effective_or_default();
                     let tx_prov = cfg.build_tx_memory_provider(self.storage.clone())?;

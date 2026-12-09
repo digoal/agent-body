@@ -201,9 +201,13 @@ agent-body [OPTIONS] <COMMAND>
   - `--fact-key <KEY>`: 可选逻辑事实键（启用 `pg_tx` 时自动触发双时态写穿覆盖旧版）
   - `--evidence-tier <TIER>`: 可选证据分层（`L1_EXPLICIT` / `L2_STRUCTURAL` / `L3_SEMANTIC`）
   - `--expected-epoch <N>`: 可选严格乐观锁 CAS 期望 `tx_epoch`（不匹配即返回 `MVCC_EPOCH_CONFLICT`）
+  - `--supersedes <ID>`: 可选轻量修订声明，指定被替代的既有活跃记忆 ID（写 `(memory, new_id) --supersedes--> (memory, old_id)` 边、将旧记忆置为 `outdated`、新版本号 `+1` 且免自身误报矛盾隔离）
+  - `--expected-version <N>`: 可选轻量 CAS 期望版本号（配合 `--supersedes` 使用，冲突时返回 `MEMORY_VERSION_CONFLICT`）
+  - `--evidence <REF>`: 可重复传入证据引用（如 `memory:<id>` / `asset:<id>` / `file:<path>` / `service:<id>` / `change:<id>` / URL），持久化 `evidence:<ref>` 标签与 `references` 关系边
 - **示例**:
   ```bash
   agent-body memory add -c "决定选用 Rust 编写核心守护进程" -s "选型决策" --fact-key "arch:daemon_lang" --evidence-tier L1_EXPLICIT
+  agent-body memory add -c "端口统一迁移至 9090" --supersedes mem-old --expected-version 1 --evidence file:src/web/server.rs
   ```
 
 #### (2) `memory search`
@@ -333,14 +337,16 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.9 `place learn` — 放置规范自演化
-- **说明**: 聚类分析历史资产分布与创建事件，自动推演发现潜在的新放置规则候选，并支持一键采纳持久化。
+- **说明**: 聚类分析历史资产分布与创建事件，自动推演发现潜在的新放置规则候选，并支持带 CAS 防覆写保护的一键采纳持久化（MCP 侧 `accept=true` 纳入 `L2_SUPERVISED` 门控）。
 - **参数**:
   - `-m, --min-samples <N>`: 聚类最小样本数（默认 3）
-  - `--accept`: 自动采纳并入库所有发现的规则候选
+  - `--accept`: 自动采纳并入库发现的规则候选
+  - `--candidate-id <ID>`: 可选，配合 `--accept` 仅定向采纳指定 `candidate_id` 或 `rule_name`
+  - `--expected-rule-count <N>`: 可选 CAS 期望当前 `placement_rules` 总数，并发 mismatch 或同名覆盖返回 `PLACEMENT_RULE_CONFLICT`
 - **示例**:
   ```bash
   agent-body place learn
-  agent-body place learn --accept
+  agent-body place learn --accept --candidate-id learned_lua --expected-rule-count 8
   ```
 
 ---
@@ -363,6 +369,10 @@ agent-body [OPTIONS] <COMMAND>
 - **说明**: 检测对立冲突的认知记忆对，计算温和时间衰减淘汰候选，支持指定归档旧条目，并支持查询 PG 事务记忆健康状态与逻辑键墓碑失效。
 - **参数**:
   - `--archive-id <ID>`: 若存在冲突，指定归档淘汰的旧记忆 ID
+  - `--retire-id <ID>`: 按轻量修订语义主动淘汰旧/错误记忆（标记 `status=outdated`，退出活跃召回与归档回填，区别于冷存储 `archived`）
+  - `--expected-version <N>`: 配合 `--retire-id` 校验 CAS 当前版本号（不匹配返回 `MEMORY_VERSION_CONFLICT`）
+  - `--retire-reason <TEXT>`: 配合 `--retire-id` 记录淘汰原因至审计流
+  - `--history-id <ID>`: 沿 `supersedes` 边双向追溯指定记忆的完整版本演进链与 `evidence_refs`
   - `--tx-status`: 查看 PG 事务海马体健康态、当前 `tx_epoch`、活跃事件/分段及降级状态
   - `--tombstone-fact-key <KEY>`: 对指定逻辑键执行写穿墓碑逻辑删除（清除所有向量/分段召回）
   - `--sleep-action <status|run|dry_run|pause|resume>`: 控制 `L1_AUTONOMIC` 空闲睡眠整理（配合 `--force` 可立即触发；落盘前经过零 LLM 确定性准入门控，拦截空模板/占位词/纯协作寒暄/无源词重叠摘要并审计为 `sleep_compaction_admission_reject`，全拒返回 `rejected_admission` 且不归档源事件，放行摘要打标 `evidence_count:<N>`）
@@ -372,6 +382,8 @@ agent-body [OPTIONS] <COMMAND>
   ```bash
   agent-body memory audit
   agent-body memory audit --archive-id mem-01
+  agent-body memory audit --history-id mem-01
+  agent-body memory audit --retire-id mem-02 --expected-version 2 --retire-reason "replaced by new RFC"
   agent-body memory audit --tx-status
   agent-body memory audit --tombstone-fact "deploy:old_port"
   agent-body memory audit --sleep-action status

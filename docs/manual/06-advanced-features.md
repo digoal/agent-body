@@ -168,7 +168,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   fast_weight_runtime_url = ""    # 外部 In-Place TTT / Atlas / SCoL JSON-RPC 服务地址
   ```
 - **三端一致操作（43 工具零膨胀）**：
-  - 写入双时态逻辑键与 CAS 校验：`agent-body memory add -c "主库迁移至 5433" --fact-key "deploy:pg_port" --evidence-tier L1_EXPLICIT --expected-epoch 12`（`body_memory_add`）；
+  - 写入双时态逻辑键与 CAS 校验：`agent-body memory add -c "主库迁移至 5433" --fact-key "deploy:pg_port" --evidence-tier L1_EXPLICIT --expected-epoch 12`（`body_memory_add`）；零新表轻量修订链与 CAS 写保护：`--supersedes <ID> --expected-version <N> --evidence <REF>`（写入 `rev:v<N>` 与 `evidence:<ref>` 标签及 `supersedes`/`references` 边，旧版本置 `outdated` 且不误触发自矛盾），配合 `memory audit --history-id <ID>` 与 `--retire-id <ID> --expected-version <N>`（`outdated` 与冷归档 `archived` 严格区分）；
   - 双时态时间旅行检索：`agent-body memory search "5432" --as-of-epoch 12 --include-history`（`body_memory_search`）；
   - 健康巡检、墓碑清除与 M2 空闲期睡眠整理：`agent-body memory audit --tx-status` / `agent-body memory audit --tombstone-fact "deploy:pg_port"` / `agent-body memory audit --sleep-action run --force`（`body_memory_audit`；高熵探索型查询自动触发 `QueryPredictabilityGate` 旁路直查原始活跃事件，每次整理经 `SecretRedactor` 脱敏并以 `OUT_OF_AGENT` 写入 `audit_events`；M2 睡眠整理内置零 LLM 确定性准入门控，自动拒收空串/占位模板/纯协作寒暄/与源事件零词重叠摘要并记入 `sleep_compaction_admission_reject`，全拒返回 `state="rejected_admission"` 且保留源事件，通过者打标 `evidence_count:<N>`）；
   - 脱敏可校验召回回执 (`RecallReceipt v1`) 与接力反投毒契约：CLI `brief --receipt` / `memory search --receipt`、MCP 非 `core` 档 `include_receipt` 及 Web REST `?include_receipt=true` 可按需输出 `agent-body.recall_receipt.v1`（仅含 `query_sha256`、`search_mode` / `fallback_reason` 与 `delivered`/`omitted` 明细，上限 8 KiB）；

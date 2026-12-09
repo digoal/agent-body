@@ -558,8 +558,14 @@ pub(crate) enum PlaceCommands {
         #[arg(short, long, default_value_t = 3, help = "聚类最小样本数")]
         min_samples: usize,
 
-        #[arg(long, help = "自动采纳并入库所有发现的规则候选")]
+        #[arg(long, help = "自动采纳并入库发现的规则候选")]
         accept: bool,
+
+        #[arg(long, help = "可选：配合 --accept 仅定向采纳指定 candidate_id 或 rule_name")]
+        candidate_id: Option<String>,
+
+        #[arg(long, help = "可选 CAS 期望当前规则总数，防止并发覆写")]
+        expected_rule_count: Option<usize>,
     },
 }
 
@@ -722,6 +728,15 @@ pub(crate) enum MemoryCommands {
 
         #[arg(long, help = "可选项目/租户隔离域")]
         tenant_scope: Option<String>,
+
+        #[arg(long, help = "可选：声明修订并替代既有活跃记忆 ID（旧记录转为 outdated，新记录版本 +1）")]
+        supersedes: Option<String>,
+
+        #[arg(long, help = "可选 CAS 期望版本号（配合 --supersedes 校验当前版本）")]
+        expected_version: Option<u32>,
+
+        #[arg(long, help = "可选：证据引用（可重复传入，如 memory:<id> / asset:<id> / file:<path> / URL）")]
+        evidence: Vec<String>,
     },
 
     #[command(about = "搜索记忆 (支持 FTS5/向量 RRF 与 pg_tx 双时态快照回溯)")]
@@ -779,5 +794,17 @@ pub(crate) enum MemoryCommands {
 
         #[arg(long, help = "可选快权重适配器形态 (inplace_ttt/atlas_state/larimar_mem/scol_lora)")]
         adapter_kind: Option<String>,
+
+        #[arg(long, help = "可选：主动淘汰指定记忆 ID（status=outdated，区别于冷存储 archived）")]
+        retire_id: Option<String>,
+
+        #[arg(long, help = "可选：配合 --retire-id 校验 CAS 期望版本号")]
+        expected_version: Option<u32>,
+
+        #[arg(long, help = "可选：配合 --retire-id 记录淘汰原因")]
+        retire_reason: Option<String>,
+
+        #[arg(long, help = "可选：沿 supersedes 边双向追溯指定记忆 ID 的版本演进历史")]
+        history_id: Option<String>,
     },
 }

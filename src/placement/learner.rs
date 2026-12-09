@@ -177,6 +177,68 @@ impl<'a> PlacementLearner<'a> {
         Ok(rule)
     }
 
+    /// 带 CAS 期望规则数量与同名冲突校验的安全规则入库（防止并发覆写）
+    pub fn apply_candidate_checked(
+        &self,
+        candidate: &LearnedRuleCandidate,
+        expected_rule_count: Option<usize>,
+    ) -> Result<PlacementRule> {
+        let existing = self.storage.get_placement_rules()?;
+        if let Some(expected) = expected_rule_count {
+            if existing.len() != expected {
+                anyhow::bail!(
+                    "PLACEMENT_RULE_CONFLICT: 当前 placement_rules 数量为 {}，与 expected_rule_count={} 不一致",
+                    existing.len(),
+                    expected
+                );
+            }
+        }
+        let target_id = format!("rule_{}", candidate.rule_name);
+        if existing
+            .iter()
+            .any(|r| r.id == target_id || r.rule_name == candidate.rule_name)
+        {
+            anyhow::bail!(
+                "PLACEMENT_RULE_CONFLICT: 规则 '{}' 已存在，禁止静默覆盖",
+                candidate.rule_name
+            );
+        }
+        self.apply_candidate(candidate)
+    }
+
+    /// 批量或按 candidate_id 定向采纳候选规则：batch 模式下仅在入口校验一次 expected_rule_count
+    pub fn apply_candidates_checked(
+        &self,
+        candidates: &[LearnedRuleCandidate],
+        candidate_id: Option<&str>,
+        expected_rule_count: Option<usize>,
+    ) -> Result<Vec<PlacementRule>> {
+        if let Some(cid) = candidate_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let matched = candidates
+                .iter()
+                .find(|c| c.candidate_id == cid || c.rule_name == cid)
+                .ok_or_else(|| anyhow::anyhow!("PLACEMENT_CANDIDATE_NOT_FOUND: 未找到候选规则 '{}'", cid))?;
+            return Ok(vec![self.apply_candidate_checked(matched, expected_rule_count)?]);
+        }
+
+        if let Some(expected) = expected_rule_count {
+            let existing_len = self.storage.get_placement_rules()?.len();
+            if existing_len != expected {
+                anyhow::bail!(
+                    "PLACEMENT_RULE_CONFLICT: 当前 placement_rules 数量为 {}，与 expected_rule_count={} 不一致",
+                    existing_len,
+                    expected
+                );
+            }
+        }
+
+        let mut accepted = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            accepted.push(self.apply_candidate_checked(c, None)?);
+        }
+        Ok(accepted)
+    }
+
     /// 从用户人工纠偏记录中分析归纳规则 (Feedback-driven Rule Learning)
     pub fn learn_from_corrections(&self, corrections: &[CorrectionFeedback]) -> Vec<LearnedRuleCandidate> {
         let mut mapping_counts: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -339,6 +401,47 @@ pub mod tests {
         let toml_str = PlacementLearner::export_as_toml(&candidates);
         assert!(toml_str.contains(".agent-body-rules.toml"));
         assert!(toml_str.contains("shared_proj/tools"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_apply_candidate_checked_cas_and_duplicate_conflict() -> Result<()> {
+        let tmp = tempfile::NamedTempFile::new()?;
+        let storage = Storage::open(tmp.path())?;
+        let learner = PlacementLearner::new(&storage);
+        let initial_len = storage.get_placement_rules()?.len();
+
+        let cand = LearnedRuleCandidate {
+            candidate_id: "learned_test_lua".to_string(),
+            rule_name: "learned_lua".to_string(),
+            pattern_type: "extension".to_string(),
+            target_base_dir: "/tmp/lua_proj/".to_string(),
+            naming_pattern: "{name}.lua".to_string(),
+            description: "测试规则学习 CAS".to_string(),
+            sample_count: 3,
+            confidence: 0.85,
+            sample_paths: vec![],
+        };
+
+        // 1. expected_rule_count 不匹配 -> 拒绝
+        let mismatch = learner
+            .apply_candidate_checked(&cand, Some(initial_len + 10))
+            .unwrap_err()
+            .to_string();
+        assert!(mismatch.contains("PLACEMENT_RULE_CONFLICT"), "{mismatch}");
+
+        // 2. 期望值匹配 -> 采纳成功
+        let applied = learner.apply_candidate_checked(&cand, Some(initial_len))?;
+        assert_eq!(applied.rule_name, "learned_lua");
+        assert_eq!(storage.get_placement_rules()?.len(), initial_len + 1);
+
+        // 3. 重复采纳同名规则 -> 拒绝静默覆盖
+        let dup = learner
+            .apply_candidate_checked(&cand, Some(initial_len + 1))
+            .unwrap_err()
+            .to_string();
+        assert!(dup.contains("PLACEMENT_RULE_CONFLICT"), "{dup}");
 
         Ok(())
     }
