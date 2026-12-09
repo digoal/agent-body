@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Deterministic evidence-snapshot collector (v3) for Agent Body retrospectives.
+"""Deterministic evidence-snapshot collector (v4) for Agent Body retrospectives.
 
-Collects objective repository, manifest, per-directory Rust LOC breakdown, MCP surface
-(core vs full), half-wired runtime/security parity probes, real-task eval & roadmap
-consistency checks, and optional live GitHub CI/Release/Tag signals without modifying state.
+Collects objective repository, manifest, LOC trajectory & post-subtraction rebound,
+MCP surface (core vs full + hidden M2 params), half-wired runtime/security parity probes
+(fencing write/release vs CLI bypass, SleepCompaction wiring), onboarding ghost CLI commands,
+release-note staleness, roadmap split-brain checks, and optional live GitHub traction signals.
 """
 
 from __future__ import annotations
@@ -12,11 +13,12 @@ import argparse
 import json
 import re
 import ssl
+import statistics
 import subprocess
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -180,6 +182,7 @@ def collect_git(since_rev: str | None) -> dict[str, Any]:
         "local_tags": tags_out.splitlines() if tags_out else [],
         "latest_retro_file": str(latest_retro.relative_to(ROOT)) if latest_retro else None,
         "since_commit": baseline[:12] if baseline else None,
+        "since_commit_full": baseline,
         "commits_since_count": len(commits_since),
         "commits_since": commits_since,
         "diff_shortstat_since": shortstat_since,
@@ -196,7 +199,104 @@ def _count_tree_loc(subtree: str) -> dict[str, int]:
     return {"files": files, "lines": lines}
 
 
-def collect_manifest_and_loc() -> dict[str, Any]:
+def _count_rust_loc_at_rev(rev: str) -> int | None:
+    rc, ls_out, _ = run_cmd(
+        ["git", "ls-tree", "-r", "-z", "--name-only", rev, "--", *RUST_TREES],
+        timeout=30,
+    )
+    if rc != 0:
+        return None
+    paths = [
+        p
+        for p in ls_out.split("\0")
+        if p and p.endswith(".rs") and "target/" not in p
+    ]
+    if not paths:
+        return 0
+    batch_input = "".join(f"{rev}:{p}\n" for p in paths)
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=str(ROOT),
+            input=batch_input.encode("utf-8"),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout
+    pos = 0
+    total = 0
+    raw_len = len(raw)
+    while pos < raw_len:
+        nl = raw.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = raw[pos:nl].decode("utf-8", errors="replace").split()
+        pos = nl + 1
+        if len(header) >= 3 and header[1] == "blob":
+            size = int(header[2])
+            blob = raw[pos : pos + size]
+            total += len(blob.splitlines())
+            pos += size + 1
+    return total
+
+
+def _collect_loc_trajectory(baseline_commit: str | None, current_lines: int) -> dict[str, Any]:
+    if not baseline_commit:
+        return {"available": False}
+    baseline_lines = _count_rust_loc_at_rev(baseline_commit)
+    if baseline_lines is None:
+        return {"available": False}
+
+    rc, rev_out, _ = run_cmd(
+        ["git", "rev-list", "--first-parent", "--reverse", f"{baseline_commit}..HEAD"]
+    )
+    revs = rev_out.splitlines() if (rc == 0 and rev_out) else []
+    min_lines = baseline_lines
+    min_commit = baseline_commit[:7]
+    for sha in revs[-60:]:
+        rc_d, diff_out, _ = run_cmd(
+            ["git", "diff", "--numstat", baseline_commit, sha, "--", *RUST_TREES]
+        )
+        if rc_d != 0:
+            continue
+        delta = 0
+        for row in diff_out.splitlines():
+            parts = row.split("\t", 2)
+            if len(parts) != 3:
+                continue
+            add_s, del_s, path_s = parts
+            if not path_s.endswith(".rs") or "target/" in path_s or add_s == "-" or del_s == "-":
+                continue
+            delta += int(add_s) - int(del_s)
+        total_at_sha = baseline_lines + delta
+        if total_at_sha < min_lines:
+            min_lines = total_at_sha
+            min_commit = sha[:7]
+
+    if current_lines < min_lines:
+        min_lines = current_lines
+        _, head_short, _ = run_cmd(["git", "rev-parse", "--short", "HEAD"])
+        min_commit = head_short or min_commit
+
+    rebound = current_lines - min_lines
+    return {
+        "available": True,
+        "baseline_lines": baseline_lines,
+        "current_lines": current_lines,
+        "net_delta_since_baseline": current_lines - baseline_lines,
+        "min_lines_since_baseline": min_lines,
+        "min_lines_commit": min_commit,
+        "rebound_from_min_lines": rebound,
+        "rebound_breaches_1000l": rebound > 1000,
+    }
+
+
+def collect_manifest_and_loc(baseline_commit: str | None = None) -> dict[str, Any]:
     rc, out, err = run_cmd([sys.executable, "scripts/evolution_manifest.py", "--json"])
     manifest: dict[str, Any] = {}
     if rc == 0 and out:
@@ -218,6 +318,7 @@ def collect_manifest_and_loc() -> dict[str, Any]:
     }
     total_files = sum(by_dir[k]["files"] for k in RUST_TREES)
     total_lines = sum(by_dir[k]["lines"] for k in RUST_TREES)
+    trajectory = _collect_loc_trajectory(baseline_commit, total_lines)
 
     return {
         "manifest": manifest,
@@ -225,6 +326,7 @@ def collect_manifest_and_loc() -> dict[str, Any]:
             "files": total_files,
             "lines": total_lines,
             "by_dir": by_dir,
+            "trajectory": trajectory,
         },
     }
 
@@ -298,6 +400,42 @@ def collect_mcp_surface() -> dict[str, Any]:
         "action=audit_pending_intents requires the kernel-runtime feature" in handlers_text
     )
 
+    core_allowed_map: dict[str, set[str]] = {}
+    m_cap = re.search(r"fn\s+core_allowed_properties\([^{]*\{", schemas_text)
+    if m_cap:
+        cap_block = extract_balanced_block(schemas_text, schemas_text.find("{", m_cap.start()), "{", "}")
+        for m_arm in re.finditer(r'"([a-z0-9_]+)"\s*=>\s*Some\(&\[(.*?)\]\)', cap_block, re.S):
+            core_allowed_map[m_arm.group(1)] = set(re.findall(r'"([^"]+)"', m_arm.group(2)))
+    m_bs_core = re.search(r'if\s+tool_name\s*==\s*"body_state"\s*\{', schemas_text)
+    if m_bs_core:
+        bs_core_block = extract_balanced_block(
+            schemas_text, schemas_text.find("{", m_bs_core.start()), "{", "}"
+        )
+        m_props = re.search(r'"properties"\s*:\s*\{', bs_core_block)
+        if m_props:
+            props_blk = extract_balanced_block(
+                bs_core_block, bs_core_block.find("{", m_props.start()), "{", "}"
+            )
+            core_allowed_map["body_state"] = set(re.findall(r'"([a-z0-9_]+)"\s*:\s*\{', props_blk))
+
+    watched_m2_params = (
+        ("body_brief", "include_receipt"),
+        ("body_memory_search", "include_receipt"),
+        ("body_memory_add", "supersedes_id"),
+        ("body_memory_add", "expected_version"),
+        ("body_state", "retire_id"),
+        ("body_state", "history_id"),
+        ("body_state", "expected_version"),
+        ("body_state", "include_receipt"),
+    )
+    core_hidden_m2_params: list[str] = []
+    schemas_ops_combined = schemas_text + "\n" + ops_text
+    for tool_name, param_name in watched_m2_params:
+        if f'"{param_name}"' in schemas_ops_combined:
+            allowed = core_allowed_map.get(tool_name)
+            if allowed is not None and param_name not in allowed:
+                core_hidden_m2_params.append(f"{tool_name}.{param_name}")
+
     return {
         "default_mcp_profile": default_profile,
         "core_tools_count": len(core_tools),
@@ -311,6 +449,8 @@ def collect_mcp_surface() -> dict[str, Any]:
         "body_state_handler_arms": body_state_handler_arms,
         "body_state_param_count": len(body_state_params),
         "body_state_audit_pending_requires_opt_in_feature": audit_intent_fails_without_feature,
+        "core_hidden_m2_params": core_hidden_m2_params,
+        "core_hides_recent_m2_params": bool(core_hidden_m2_params),
     }
 
 
@@ -336,7 +476,13 @@ def _count_contradiction_writers() -> int:
 
 
 def _count_downstream_fencing_enforcers() -> dict[str, Any]:
-    hits: list[str] = []
+    raw_hits: list[str] = []
+    write_guard_sites: list[str] = []
+    release_validator_sites: list[str] = []
+
+    write_pat = re.compile(r"\bguard_resource_write(?:_store)?\s*\(")
+    release_call_pat = re.compile(r"(?:\brelease_flexible_with_fencing\s*\(|\bverify_lock_id_fencing_token(?:_store)?\s*\()")
+
     for p in iter_rust_files():
         rel = str(p.relative_to(ROOT))
         if rel.startswith("src/coordination/"):
@@ -346,9 +492,55 @@ def _count_downstream_fencing_enforcers() -> dict[str, Any]:
             stripped = line.strip()
             if stripped.startswith(("//", "///", "//!")):
                 continue
+            loc = f"{rel}:{lineno}"
             if "fencing_token" in line:
-                hits.append(f"{rel}:{lineno}")
-    return {"count": len(hits), "sites": hits}
+                raw_hits.append(loc)
+            if write_pat.search(line):
+                write_guard_sites.append(loc)
+            if not rel.startswith("src/storage/"):
+                if release_call_pat.search(line) or "fencing_token mismatch" in line:
+                    release_validator_sites.append(loc)
+
+    asset_links_text = prod_part(read_text_safe(ROOT / "src" / "cli_handlers" / "asset_links.rs"))
+    m_reg = re.search(r"AssetCommands::Register\s*\{", asset_links_text)
+    cli_asset_register_guarded = False
+    if m_reg:
+        m_arm = asset_links_text.find("=>", m_reg.start())
+        if m_arm != -1:
+            brace = asset_links_text.find("{", m_arm)
+            if brace != -1:
+                reg_blk = extract_balanced_block(asset_links_text, brace, "{", "}")
+                cli_asset_register_guarded = "guard_resource_write" in reg_blk
+
+    enforcers_count = len(write_guard_sites) + len(release_validator_sites)
+    return {
+        "count": enforcers_count,
+        "sites": write_guard_sites + release_validator_sites,
+        "raw_mentions_count": len(raw_hits),
+        "write_guards": len(write_guard_sites),
+        "write_guard_sites": write_guard_sites,
+        "release_validators": len(release_validator_sites),
+        "release_validator_sites": release_validator_sites,
+        "cli_asset_register_guarded": cli_asset_register_guarded,
+    }
+
+
+def _count_sleep_compaction_callers() -> dict[str, Any]:
+    pat = re.compile(r"SleepCompactionOrchestrator::(?:maybe_run_idle_cycle|execute|set_paused|status)\s*\(")
+    sites: list[str] = []
+    files: set[str] = set()
+    for p in iter_rust_files("src"):
+        rel = str(p.relative_to(ROOT))
+        if rel == "src/memory/sleep_compaction.rs" or rel.startswith("src/benchmark/"):
+            continue
+        prod = prod_part(read_text_safe(p))
+        for lineno, line in enumerate(prod.splitlines(), start=1):
+            if line.strip().startswith(("//", "///", "//!")):
+                continue
+            if pat.search(line):
+                files.add(rel)
+                sites.append(f"{rel}:{lineno}")
+    return {"files_count": len(files), "callsites_count": len(sites), "files": sorted(files)}
 
 
 def collect_runtime_parity() -> dict[str, Any]:
@@ -391,7 +583,6 @@ def collect_runtime_parity() -> dict[str, Any]:
         re.search(r'(?m)^default\s*=\s*\[[^\]]*"kernel-runtime"', cargo_text)
     )
 
-    # confirm=true self-approval check: only return True if policy parses confirm to approve rather than reject
     confirm_mentions = 'args.get("confirm")' in policy_text
     confirm_only_rejected = confirm_mentions and "已废除 confirm=true 自确认" in policy_text
     pdp_allows_confirm_self_approval = confirm_mentions and not confirm_only_rejected
@@ -399,6 +590,7 @@ def collect_runtime_parity() -> dict[str, Any]:
     approval_callers = count_prod_callers(("issue_approval_token",))
     outbox_callers = count_prod_callers(("flush_audit_outbox", "flush_audit_outbox_store"))
     fencing_enforcers = _count_downstream_fencing_enforcers()
+    sleep_callers = _count_sleep_compaction_callers()
 
     m_eagle_default = re.search(
         r"token_guard_eagle_remedy_enabled:\s*([a-zA-Z0-9_()]+)", defaults_text
@@ -425,7 +617,16 @@ def collect_runtime_parity() -> dict[str, Any]:
             re.search(r"static\s+NEXT_FENCING_TOKEN\s*:\s*AtomicU64", coord_mod)
         ),
         "fencing_token_downstream_enforcers": fencing_enforcers["count"],
+        "fencing_token_raw_mentions": fencing_enforcers["raw_mentions_count"],
+        "fencing_token_write_guards": fencing_enforcers["write_guards"],
+        "fencing_token_write_guard_sites": fencing_enforcers["write_guard_sites"],
+        "fencing_token_release_validators": fencing_enforcers["release_validators"],
+        "fencing_token_release_validator_sites": fencing_enforcers["release_validator_sites"],
+        "fencing_token_cli_asset_register_guarded": fencing_enforcers["cli_asset_register_guarded"],
         "fencing_token_downstream_sites": fencing_enforcers["sites"],
+        "sleep_compaction_prod_files": sleep_callers["files_count"],
+        "sleep_compaction_prod_callers": sleep_callers["callsites_count"],
+        "sleep_compaction_prod_file_list": sleep_callers["files"],
         "pdp_high_risk_match_arms": pdp_arms,
         "memory_list_all_100k_calls": mem_100k_scans,
         "memory_prod_nonempty_contradiction_writers": _count_contradiction_writers(),
@@ -436,14 +637,26 @@ def collect_runtime_parity() -> dict[str, Any]:
     }
 
 
-def _detect_roadmap_split_brain(roadmap_text: str) -> dict[str, Any]:
+def _detect_roadmap_split_brain(
+    roadmap_text: str,
+    published_tags: set[str] | None = None,
+) -> dict[str, Any]:
+    tags = published_tags or set()
     lines = roadmap_text.splitlines()
+    m0_lines: list[str] = []
     m1_lines: list[str] = []
     m2_lines: list[str] = []
     queue_lines: list[str] = []
+    sec6_header = ""
+    sec7_lines: list[str] = []
     section = ""
-    for line in lines:
-        if line.startswith("### M1"):
+    banner_lines: list[str] = []
+    for idx, line in enumerate(lines):
+        if idx < 12 and line.startswith("> "):
+            banner_lines.append(line)
+        if line.startswith("## 四、M0"):
+            section = "M0"
+        elif line.startswith("### M1"):
             section = "M1"
         elif line.startswith("### M2"):
             section = "M2"
@@ -451,19 +664,28 @@ def _detect_roadmap_split_brain(roadmap_text: str) -> dict[str, Any]:
             section = "M3"
         elif line.startswith("## 六、"):
             section = "Q"
+            sec6_header = line
         elif line.startswith("## 七、"):
+            section = "S7"
+        elif line.startswith("## 八、"):
             section = "OTHER"
 
-        if section == "M1":
+        if section == "M0":
+            m0_lines.append(line)
+        elif section == "M1":
             m1_lines.append(line)
         elif section == "M2":
             m2_lines.append(line)
         elif section == "Q":
             queue_lines.append(line)
+        elif section == "S7":
+            sec7_lines.append(line)
 
+    banner_text = "\n".join(banner_lines)
     m1_text = "\n".join(m1_lines)
     m2_text = "\n".join(m2_lines)
     queue_text = "\n".join(queue_lines)
+    sec7_text = "\n".join(sec7_lines)
 
     warnings: list[str] = []
     if re.search(r"\*\*T5\*\*\s*✅", queue_text) and (
@@ -477,9 +699,27 @@ def _detect_roadmap_split_brain(roadmap_text: str) -> dict[str, Any]:
         and "Linux `536.35 MiB`" in m2_text
         and "- [ ] **[R4-A" in m2_text
     ):
-        # Flag only if queue appears strictly post-R6 while M2 keeps old R6-2 forward label
         if "R6-2 执行" in m2_text or "排入 **R6-2**" in m2_text:
             warnings.append("Queue claims R6-2/R6-3 closed while M2 checkboxes still say pending 'R6-2'")
+
+    for m_pend in re.finditer(
+        r"(?:待推[^。\n]*打\s*`?(v\d+\.\d+\.\d+(?:-[a-z0-9]+)?)`?\s*tag|待[^。\n]*`?(v\d+\.\d+\.\d+(?:-[a-z0-9]+)?)`?[^。\n]*(?:tag|发布))",
+        banner_text,
+    ):
+        tag_hit = m_pend.group(1) or m_pend.group(2)
+        if tag_hit and tag_hit in tags:
+            warnings.append(f"Top banner still marks already-published tag '{tag_hit}' as pending")
+
+    header_rounds = [int(x) for x in re.findall(r"\bR(\d+)\b", sec6_header)]
+    sub_rounds = [int(x) for x in re.findall(r"^###\s+R(\d+)\s+当前", queue_text, re.M)]
+    if header_rounds and sub_rounds and max(header_rounds) < max(sub_rounds):
+        warnings.append(
+            f"Section 6 heading round R{max(header_rounds)} lags behind active queue subheading R{max(sub_rounds)}"
+        )
+
+    m0_unchecked = sum(1 for ln in m0_lines if re.match(r"^\s*-\s+\[ \]", ln))
+    if m0_unchecked == 0 and ("W1–W4" in sec7_text or "W5–W8" in sec7_text):
+        warnings.append("Section 7 (30/60/90-day plan) still references M0 W1-W8 items though M0 is 100% checked")
 
     queue_done_count = len(re.findall(r"\|[^\n]*✅[^\n]*\|", queue_text))
     m1_unchecked = sum(1 for ln in m1_lines if re.match(r"^\s*-\s+\[ \]", ln))
@@ -490,7 +730,93 @@ def _detect_roadmap_split_brain(roadmap_text: str) -> dict[str, Any]:
     }
 
 
-def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
+def _parse_valid_cli_commands() -> set[str]:
+    cli_text = read_text_safe(ROOT / "src" / "cli_args.rs")
+    valid: set[str] = {"help"}
+    m_cmd = re.search(r"pub(?:\(crate\))?\s+enum\s+Commands\s*\{", cli_text)
+    if not m_cmd:
+        return valid
+    block = extract_balanced_block(cli_text, cli_text.find("{", m_cmd.start()), "{", "}")
+    depth = 0
+    for line in block.splitlines():
+        if depth == 1:
+            m_var = re.match(r"^\s{4}([A-Z][A-Za-z0-9]*)\s*[\{,(]?", line)
+            if m_var:
+                name = m_var.group(1)
+                kebab = re.sub(r"(?<!^)([A-Z])", r"-\1", name).lower()
+                valid.add(kebab)
+        depth += line.count("{") - line.count("}")
+    return valid
+
+
+def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
+    valid_cmds = _parse_valid_cli_commands()
+    if len(valid_cmds) <= 1:
+        return []
+    targets = [ROOT / "README.md", ROOT / "INSTALL.md"]
+    eval_dir = ROOT / "docs" / "eval"
+    if eval_dir.exists():
+        targets.extend(sorted(eval_dir.glob("*.md")))
+
+    ghosts: list[dict[str, Any]] = []
+    cmd_pat = re.compile(r"(?:^|[\s$`(])agent-body\s+([a-z][a-z0-9-]*)\b")
+    for doc in targets:
+        if not doc.exists():
+            continue
+        rel = doc.relative_to(ROOT).as_posix()
+        in_fence = False
+        for lineno, line in enumerate(read_text_safe(doc).splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                continue
+            scan_segments = [line] if in_fence else re.findall(r"`([^`]+)`", line)
+            for seg in scan_segments:
+                for m in cmd_pat.finditer(seg):
+                    sub = m.group(1)
+                    if sub not in valid_cmds:
+                        ghosts.append({"file": rel, "line": lineno, "command": f"agent-body {sub}"})
+    return ghosts
+
+
+def _detect_release_note_staleness(published_tags: set[str]) -> list[str]:
+    warnings: list[str] = []
+    rel_dir = ROOT / "docs" / "releases"
+    if not rel_dir.exists():
+        return warnings
+    for md in sorted(rel_dir.glob("v*.md")):
+        tag = md.stem
+        if published_tags and tag not in published_tags:
+            continue
+        text = read_text_safe(md)
+        if "- [ ] 待执行" in text or "待 push main" in text:
+            warnings.append(
+                f"{md.relative_to(ROOT).as_posix()} still contains pending release checklist items although '{tag}' is already tagged/published"
+            )
+    return warnings
+
+
+def _collect_canary_window() -> dict[str, Any]:
+    canary_path = ROOT / "docs" / "eval" / "CANARY-30D.md"
+    if not canary_path.exists():
+        return {"window_end": None, "days_remaining": None}
+    text = read_text_safe(canary_path)
+    m = re.search(r"--window-end\s+(\d{4}-\d{2}-\d{2})", text)
+    if not m:
+        return {"window_end": None, "days_remaining": None}
+    end_str = m.group(1)
+    try:
+        end_d = date.fromisoformat(end_str)
+        today_cst = datetime.now(CST).date()
+        return {"window_end": end_str, "days_remaining": (end_d - today_cst).days}
+    except ValueError:
+        return {"window_end": end_str, "days_remaining": None}
+
+
+def collect_eval_and_governance(
+    eval_dir: Path | None = None,
+    published_tags: set[str] | None = None,
+) -> dict[str, Any]:
     tasks_path = ROOT / "tests" / "real_tasks" / "tasks.json"
     tasks: list[dict[str, Any]] = []
     if tasks_path.exists():
@@ -519,7 +845,10 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
     repo_tracked_eval = ls_eval_out.splitlines() if (rc == 0 and ls_eval_out) else []
 
     roadmap_text = read_text_safe(ROOT / "docs" / "src_doc" / "roadmap-endgame-m0-m4.md")
-    roadmap_consistency = _detect_roadmap_split_brain(roadmap_text)
+    roadmap_consistency = _detect_roadmap_split_brain(roadmap_text, published_tags)
+    onboarding_ghosts = _scan_onboarding_cli_ghost_commands()
+    release_staleness = _detect_release_note_staleness(published_tags or set())
+    canary_window = _collect_canary_window()
 
     community = {
         name: (ROOT / name).exists()
@@ -535,6 +864,10 @@ def collect_eval_and_governance(eval_dir: Path | None = None) -> dict[str, Any]:
         "repo_tracked_eval_artifacts_count": len(repo_tracked_eval),
         "repo_tracked_eval_artifacts": repo_tracked_eval,
         "roadmap_consistency": roadmap_consistency,
+        "onboarding_cli_ghost_commands": onboarding_ghosts,
+        "release_note_staleness_warnings": release_staleness,
+        "canary_window_end": canary_window["window_end"],
+        "canary_days_remaining": canary_window["days_remaining"],
         "community_files": community,
     }
 
@@ -586,6 +919,8 @@ def collect_github() -> dict[str, Any]:
     rel_data, rel_err = http_get_json(f"{GITHUB_API_BASE}/releases?per_page=10")
     tags_data, tags_err = http_get_json(f"{GITHUB_API_BASE}/tags?per_page=10")
     runs_data, runs_err = http_get_json(f"{GITHUB_API_BASE}/actions/runs?per_page=8")
+    issues_data, _ = http_get_json(f"{GITHUB_API_BASE}/issues?state=all&per_page=30")
+    pulls_data, _ = http_get_json(f"{GITHUB_API_BASE}/pulls?state=all&per_page=30")
 
     remote_tags: list[dict[str, str]] = []
     if isinstance(tags_data, list):
@@ -599,17 +934,58 @@ def collect_github() -> dict[str, Any]:
 
     releases_summary: list[dict[str, Any]] = []
     latest_ga_release: dict[str, Any] | None = None
+    organic_tarball_downloads_est = 0
     if isinstance(rel_data, list):
         for rel in rel_data[:10]:
+            assets = rel.get("assets") or []
+            sig_counts = [
+                int(a.get("download_count") or 0)
+                for a in assets
+                if str(a.get("name") or "").endswith(".sig")
+            ]
+            sig_baseline = int(statistics.median(sig_counts)) if sig_counts else 0
+            organic_for_rel = 0
+            for a in assets:
+                aname = str(a.get("name") or "")
+                if any(aname.endswith(ext) for ext in (".tar.gz", ".zip")) and "sbom" not in aname:
+                    dl = int(a.get("download_count") or 0)
+                    if dl > sig_baseline:
+                        organic_for_rel += dl - sig_baseline
+            organic_tarball_downloads_est += organic_for_rel
             item = {
                 "tag_name": rel.get("tag_name"),
                 "prerelease": bool(rel.get("prerelease")),
                 "published_at": rel.get("published_at"),
-                "assets_count": len(rel.get("assets") or []),
+                "assets_count": len(assets),
+                "organic_downloads_est": organic_for_rel,
             }
             releases_summary.append(item)
             if not item["prerelease"] and latest_ga_release is None:
                 latest_ga_release = item
+
+    repo_owner = str((repo_data.get("owner") or {}).get("login") or "digoal")
+    pure_issues = (
+        [it for it in issues_data if isinstance(it, dict) and "pull_request" not in it]
+        if isinstance(issues_data, list)
+        else []
+    )
+    external_issues = [
+        it for it in pure_issues if str((it.get("user") or {}).get("login") or "") != repo_owner
+    ]
+    external_canary_issues = [
+        it
+        for it in external_issues
+        if re.search(r"canary|track|onboarding", f"{it.get('title', '')} {it.get('body', '')}", re.I)
+    ]
+    external_prs = (
+        [
+            pr
+            for pr in pulls_data
+            if isinstance(pr, dict) and str((pr.get("user") or {}).get("login") or "") != repo_owner
+        ]
+        if isinstance(pulls_data, list)
+        else []
+    )
 
     runs_summary: list[dict[str, Any]] = []
     latest_jobs: list[dict[str, Any]] = []
@@ -661,6 +1037,11 @@ def collect_github() -> dict[str, Any]:
         "stars": repo_data.get("stargazers_count"),
         "forks": repo_data.get("forks_count"),
         "open_issues": repo_data.get("open_issues_count"),
+        "issues_all_time": len(pure_issues),
+        "external_issues_all_time": len(external_issues),
+        "external_prs_all_time": len(external_prs),
+        "external_canary_issues": len(external_canary_issues),
+        "organic_tarball_downloads_est": organic_tarball_downloads_est,
         "releases_count": len(rel_data) if isinstance(rel_data, list) else None,
         "releases_summary": releases_summary,
         "latest_ga_release": latest_ga_release,
@@ -681,6 +1062,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
     counts = man.get("counts", {})
     loc = snap["manifest_and_loc"]["rust_code"]
     by_dir = loc.get("by_dir", {})
+    traj = loc.get("trajectory", {})
     mcp = snap["mcp_surface"]
     rt = snap["runtime_parity"]
     ev = snap["eval_and_governance"]
@@ -690,9 +1072,15 @@ def render_markdown(snap: dict[str, Any]) -> str:
     by_dir_str = ", ".join(
         f"{k}={by_dir[k]['lines']}L({by_dir[k]['files']}f)" for k in ("src", "src/audit/eagle", "kernel", "contrib", "distributions") if k in by_dir
     )
+    traj_str = "n/a"
+    if traj.get("available"):
+        traj_str = (
+            f"baseline={traj['baseline_lines']}L, min={traj['min_lines_since_baseline']}L@{traj['min_lines_commit']}, "
+            f"current={traj['current_lines']}L, rebound=+{traj['rebound_from_min_lines']}L (breaches_1000L={traj['rebound_breaches_1000l']})"
+        )
 
     lines = [
-        f"# Agent Body Retrospective Snapshot v3 ({snap['generated_at_cst']})",
+        f"# Agent Body Retrospective Snapshot v4 ({snap['generated_at_cst']})",
         "",
         "## 1. Git & Baseline",
         f"- Branch / HEAD: `{git['branch']}@{git['head_short']}` ({git['head_date']})",
@@ -706,35 +1094,48 @@ def render_markdown(snap: dict[str, Any]) -> str:
         f"- Counts: modules=`{counts.get('modules')}`, mcp_tools=`{counts.get('mcp_tools')}`, cli_commands=`{counts.get('cli_commands')}`, spi_methods=`{counts.get('spi_methods')}`, tables=`{counts.get('tables')}`, verified_tests=`{counts.get('verified_tests')}`",
         f"- Rust footprint (`src/kernel/contrib/distributions`): `{loc['files']}` files / `{loc['lines']}` lines",
         f"- Rust LOC by tree: {by_dir_str}",
+        f"- Rust LOC trajectory: {traj_str}",
         "",
         "## 3. MCP Surface & God-Tool Probes",
         f"- Default MCP profile: `{mcp['default_mcp_profile']}` | Core tools: `{mcp['core_tools_count']}` | `core` filters `body_state`: `{mcp['core_profile_enforced_for_body_state']}`",
         f"- `body_state` actions: core=`{mcp['body_state_core_action_count']}`, full=`{mcp['body_state_full_action_count']}`, handler_arms=`{mcp['body_state_handler_arms']}` | params=`{mcp['body_state_param_count']}` | `audit_pending_intents` fails without feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
+        f"- `core` hides recent M2 params: `{mcp['core_hides_recent_m2_params']}` ({', '.join(mcp['core_hidden_m2_params']) or 'none'})",
         "",
         "## 4. Runtime-vs-Narrative & Half-Wired Control Probes",
         f"- Roadmap checkboxes: `{json.dumps(rt['roadmap_checkboxes'], ensure_ascii=False)}`",
         f"- MCP `record_best_effort`: `{rt['mcp_call_uses_record_best_effort']}` | L2 `write_ahead_audit`: `{rt['mcp_l2_uses_write_ahead_audit']}` | MCP calls `body_kernel`: `{rt['mcp_l2_uses_body_kernel']}`",
         f"- `KernelRuntimeBridge` prod LOC: `{rt['kernel_runtime_prod_lines']}` | `kernel-runtime` default feature: `{rt['kernel_runtime_default_enabled']}`",
         f"- PDP allows `confirm=true`: `{rt['pdp_allows_confirm_self_approval']}` (rejects `confirm=true`: `{rt['pdp_rejects_confirm_self_approval']}`) | High-risk match arms: `{rt['pdp_high_risk_match_arms']}`",
-        f"- Half-wired probes: `issue_approval_token` prod callers=`{rt['approval_token_prod_callers']}` | `flush_audit_outbox` prod callers=`{rt['audit_outbox_prod_flush_callers']}` | process-local `NEXT_FENCING_TOKEN`: `{rt['fencing_token_uses_process_local_atomic']}` (downstream enforcers=`{rt['fencing_token_downstream_enforcers']}`)",
+        f"- Half-wired probes: `issue_approval_token` prod callers=`{rt['approval_token_prod_callers']}` | `flush_audit_outbox` prod callers=`{rt['audit_outbox_prod_flush_callers']}` | process-local `NEXT_FENCING_TOKEN`: `{rt['fencing_token_uses_process_local_atomic']}`",
+        f"- Fencing split: enforcers=`{rt['fencing_token_downstream_enforcers']}` (write_guards=`{rt['fencing_token_write_guards']}`, release_validators=`{rt['fencing_token_release_validators']}`, raw_mentions=`{rt['fencing_token_raw_mentions']}`) | CLI `asset register` guarded=`{rt['fencing_token_cli_asset_register_guarded']}`",
+        f"- `SleepCompactionOrchestrator` prod wiring: files=`{rt['sleep_compaction_prod_files']}` ({', '.join(rt['sleep_compaction_prod_file_list']) or 'none'}), callsites=`{rt['sleep_compaction_prod_callers']}`",
         f"- `MemoryManager` `100k` scans: `{rt['memory_list_all_100k_calls']}` | Prod non-empty `contradiction_refs` writers: `{rt['memory_prod_nonempty_contradiction_writers']}` | Eagle default enabled: `{rt['eagle_default_enabled']}` (`eagle/` LOC=`{rt['eagle_rs_loc']}`)",
         "",
-        "## 5. Eval, Roadmap Consistency & Community Governance",
+        "## 5. Eval, Onboarding, Release & Roadmap Consistency",
         f"- `tests/real_tasks/tasks.json`: `{ev['real_tasks_self_referential_count']}/{ev['real_tasks_total']}` self-referential | Local eval run files: `{ev['eval_run_files_count']}` (dir exists: `{ev['eval_runs_dir_exists']}`) | Repo-tracked `docs/eval/`: `{ev['repo_tracked_eval_artifacts_count']}`",
+        f"- Canary 30D window end: `{ev['canary_window_end'] or 'unknown'}` (days remaining: `{ev['canary_days_remaining']}`)",
+        f"- Onboarding ghost CLI commands: `{len(ev['onboarding_cli_ghost_commands'])}` | Release note staleness warnings: `{len(ev['release_note_staleness_warnings'])}`",
         f"- Roadmap ledger: M1 unchecked=`{rc['m1_unchecked']}`, Queue `✅`=`{rc['queue_done_count']}`, split-brain warnings=`{len(rc['warnings'])}`",
         f"- Community files: `{json.dumps(ev['community_files'], ensure_ascii=False)}`",
     ]
+    for g in ev["onboarding_cli_ghost_commands"]:
+        lines.append(f"  - GHOST_CLI: {g['file']}:{g['line']} -> `{g['command']}`")
+    for rw in ev["release_note_staleness_warnings"]:
+        lines.append(f"  - RELEASE_STALE: {rw}")
     for w in rc["warnings"]:
-        lines.append(f"  - WARNING: {w}")
+        lines.append(f"  - ROADMAP_WARNING: {w}")
 
     if gh.get("enabled"):
-        lines.extend(["", "## 6. Live GitHub Status"])
+        lines.extend(["", "## 6. Live GitHub Status & Traction"])
         if gh.get("error"):
             lines.append(f"- GitHub API error ({gh['checked_at_cst']}): `{gh['error']}`")
         else:
             tags_str = ", ".join(f"{t['name']}@{t['sha']}" for t in gh.get("remote_tags", [])[:5]) or "none"
             lines.append(
                 f"- Checked at `{gh['checked_at_cst']}`: stars=`{gh['stars']}`, forks=`{gh['forks']}`, open_issues=`{gh['open_issues']}`, releases=`{gh['releases_count']}`, tags=`[{tags_str}]`"
+            )
+            lines.append(
+                f"- External traction: all_time_issues=`{gh['issues_all_time']}`, external_issues=`{gh['external_issues_all_time']}`, external_prs=`{gh['external_prs_all_time']}`, external_canary_issues=`{gh['external_canary_issues']}`, organic_tarball_downloads_est=`{gh['organic_tarball_downloads_est']}`"
             )
             lines.append(
                 f"- Head CI failed after release: `{gh['head_ci_failed_after_release']}` | Latest CI failed job: `{gh['latest_ci_failed_job'] or 'none'}`"
@@ -751,20 +1152,29 @@ def render_markdown(snap: dict[str, Any]) -> str:
 
 
 def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None) -> dict[str, Any]:
+    git_info = collect_git(since)
+    gh_info = collect_github() if include_github else {"enabled": False}
+    published_tags = set(git_info.get("local_tags") or [])
+    for r in gh_info.get("releases_summary") or []:
+        if r.get("tag_name"):
+            published_tags.add(str(r["tag_name"]))
     return {
-        "schema_version": "retro_snapshot.v3",
+        "schema_version": "retro_snapshot.v4",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
-        "git": collect_git(since),
-        "manifest_and_loc": collect_manifest_and_loc(),
+        "git": git_info,
+        "manifest_and_loc": collect_manifest_and_loc(git_info.get("since_commit_full")),
         "mcp_surface": collect_mcp_surface(),
         "runtime_parity": collect_runtime_parity(),
-        "eval_and_governance": collect_eval_and_governance(Path(eval_dir) if eval_dir else None),
-        "github": collect_github() if include_github else {"enabled": False},
+        "eval_and_governance": collect_eval_and_governance(
+            Path(eval_dir) if eval_dir else None,
+            published_tags=published_tags,
+        ),
+        "github": gh_info,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v3)")
+    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v4)")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
     parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")

@@ -20,15 +20,16 @@
 | 2026-12-04 | 第五轮复盘：R4-A 止血后 CI 回归、历史债复燃与双轨减法零推进裁决 | `d6378b2`（R4-A）拿下 10/10 全绿后，`e968985`（PG18 红灯）与 `f6bf6a4`（`+1,345` 行非回环 WebUI SSE/鉴权致 Ubuntu `--tests` 红灯）导致发布链再度中断；同时查出 `backfill_legacy_audit` 改为每次 `open()` 全表 O(N) 扫库、`access_count` 半闭环且只改 SQLite、macOS 本机 `libduckdb-sys@1.20000.2` 编译断链新反证、R4-B 减法 0% 推进；确立 R5-0（48h 止血恢复 CI）→ R5-1（7 天删旧债、真基准与 RC 发版）→ R5-2（14 天外跑真任务 A/B 淘汰赛）三段门控路线 | [2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md](2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) |
 | 2026-12-06 | 第六轮复盘：R5-0 止血兑现后的发版逃避症、非门控百文件重构与 72 小时硬锁发版裁决 | `a5a67d5`/`f29c22f`/`53a4300`/`724ecc7` 一夜平完 R5-0 四雷并收获连续两轮 `11/11` 全绿与 macOS `make quality-gate` 2m33s 绿灯；但 `v1.2.0-rc1` tag/release（0）、社区三文件（0）与外部 A/B（0）仍未破零，团队反而推进 `b26f49a`（103 文件+9 份 HTML 全局术语重构）三度绕开发版出口并暴露 `hybrid.rs` 热度暗缝；拍板立即实施 R6-1 72 小时零重构硬锁发版与 5 题 Tier-1 外部 A/B，再入 R6-2（R4-B 减法+M1 信任+三端收口）与 R6-3 GA | [2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md](2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) |
 | 2026-12-08 | 第七轮复盘：GA 破冰之后，半接线 M1 假闭环、Post-GA 供应链红灯与零外部牵引体检 | 打破发版心魔并兑现 `v1.2.0` GA 签名发布与 Linux 宿主机库 `536.35→218.66 MiB`（`-59.23%`）实测瘦身、SPI `82→64` 与 SQL 下推；但查明 ① M1 三处半接线假闭环（`issue_approval_token` 与 `flush_audit_outbox` 全仓 `0` 生产调用、`NEXT_FENCING_TOKEN` 内存原子且 `0` 下游校验、`T5` 绕过 `body-kernel`）；② `v1.2.0` 同日遭 `RUSTSEC-2026-0650`（`serde_json 1.0.154`）击穿致 `4c08d31` 红灯；③ 4 棵 Rust 树净增 `+7,347L` 至 `153,426L`（`eagle/` `10,423L` 逾期未剥离）；④ 外部仅 `18 stars / 0 open issues` 且 `docs/eval/` 仓库留白。切换至 R7-1（72h `v1.2.1` 热修）→ R7-2（`eagle/` 物理移除 + 30 天外部 Canary）→ R7-3（双轨裁决或定位收敛） | [2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md](2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) |
+| 2026-12-09 | 第八轮复盘：减法反弹警报、入门断链与外部 Canary 冷启动校准 | `v1.2.1`（RustSec 修复+审批/Outbox/持久 Fencing 主链路闭环）、`v1.2.2`、`docs/eval/` 及 `b01af04` 物理删 Eagle（`-18,262L` 降至谷底 `140,982L`）相继兑现；但快照 v4 揭露四大现实：① 谷底后 20 小时内又加写特性反弹 `+2,804L` 至 `143,786L` 且冻结三树 `26,986L` 零减法，同时外部仍 `21 stars / 0 历史 Issue / 0 外部 PR`、净下载约 `7` 次；② 外部入门文档 [`CANARY-30D.md:39`](../eval/CANARY-30D.md#L39) 与 [`CANARY-RECRUITMENT.md:37`](../eval/CANARY-RECRUITMENT.md#L37) 均引用二进制里根本不存在的 `agent-body init` 幽灵命令；③ CLI `asset register` 仍未接入 `guard_resource_write_store`，默认 `core` 档隐藏 8 项近期 M2 参数；④ 已发版清单仍滞留待执行条目。切换至 R8-1（修入门断链+封 CLI 锁+停特性反弹）→ R8-2（`2027-01-08` 外测破冰或转轨收缩）→ R8-3（冻结三树落日裁决） | [2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md](2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) |
 
 ## 执行计划
 
-- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 7 轮复盘重校准）。
+- 唯一活跃路线图：[`docs/src_doc/roadmap-endgame-m0-m4.md`](../src_doc/roadmap-endgame-m0-m4.md)（已随第 8 轮复盘重校准）。
 - kernel 战略决策：[`docs/design_doc/adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md)。
 
 ## 使用方式
 
-- 触发复盘任务时，使用项目内置 Skill（v3，覆盖 Post-GA 与半接线核查、10 大反模式清单）：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
+- 触发复盘任务时，使用项目内置 Skill（v4，覆盖 Post-GA 与谷底反弹/入门幽灵命令核查、12 大反模式清单）：[`skills/agent-body-retrospective/SKILL.md`](../../skills/agent-body-retrospective/SKILL.md)。
 - 每次复盘前先运行确定性事实快照脚本采集基线与增量证据：`python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --github`。
 - 新会话按需读取本目录，禁止无目的全量扫描历史复盘；严禁修改历史复盘正文。
 - 每次复盘完成后更新本索引与 [`docs/README.md`](../README.md)。

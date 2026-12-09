@@ -1,17 +1,17 @@
 ---
 name: agent-body-retrospective
-description: Agent Body 持续治理与多轮复盘技能（v3）：覆盖 Post-GA 发布后治理、确定性事实快照采集（含半接线假闭环、分目录 LOC 与路线图分裂探针）、承诺兑现审计、四角色对抗推演与以终为始 GAP 校准，杜绝“单元测试级假闭环”、净减法失血与离线不可复现评测。
+description: Agent Body 持续治理与多轮复盘技能（v4）：覆盖 Post-GA 发布后治理、确定性事实快照采集（含减法后谷底反弹、Fencing 写/释/CLI 旁路分层、Core 隐匿 M2 参数、入门幽灵 CLI 命令与发版文档陈旧探针）、承诺兑现审计、四角色对抗推演与 12 大反模式排查。
 ---
 
-# Agent Body 复盘技能（v3）
+# Agent Body 复盘技能（v4）
 
-> 复盘不是复述聊天，也不是工程成果自我表扬，而是**用冷冰冰的证据校准方向**：上一轮承诺到底在**真实生产调用链**（而非仅 `#[cfg(test)]`）闭环了多少？发布后的外部牵引、供应链健康度与净代码量是在改善还是在恶化？下一阶段先止什么血、再砍什么债？
+> 复盘不是复述聊天，也不是工程成果自我表扬，而是**用冷冰冰的证据校准方向**：上一轮承诺到底在**真实生产调用链**（而非仅 `#[cfg(test)]`）闭环了多少？减法之后有没有立刻反弹加码？外部开发者跑前三条命令会不会第一分钟就报错退出？下一阶段先止什么血、再验证什么真实价值？
 
 ## Overview
 
-本技能把单次复盘升级为**覆盖发版前与 Post-GA（发版后）全生命周期的连续治理闭环**：
+本技能把单次复盘升级为**覆盖发版前、Post-GA 与外部冷启动实测期全生命周期的连续治理闭环**：
 
-1. **确定性事实先于主观阅读**：优先调用 [`skills/agent-body-retrospective/scripts/retro_snapshot.py`](scripts/retro_snapshot.py)（v3）一次性采集 Git 增量、历史复盘变更检测、分目录 Rust LOC、`body_state` core/full 双口径、半接线门禁探针（`issue_approval_token` 生产者 / `flush_audit_outbox` 消费者 / `fencing_token` 跨进程与校验者）、路线图账本分裂告警、仓库内评测留档状态与实时 GitHub Release/Tag/Post-GA CI 状态。
+1. **确定性事实先于主观阅读**：优先调用 [`skills/agent-body-retrospective/scripts/retro_snapshot.py`](scripts/retro_snapshot.py)（v4）一次性采集 Git 增量、历史复盘变更检测、分目录 LOC 与**减法谷底反弹轨迹**、`core` vs `full` 动作与**近期 M2 参数暴露审计**、分层控制面探针（`fencing_token` 写守卫/释放校验/CLI 旁路、`SleepCompaction` 生产接线）、**外部入门文档幽灵 CLI 命令**、**已发版清单陈旧告警**、路线图分裂告警及 GitHub 真实外部牵引（外部 Issue/PR、去重签名后的净下载估算与 Canary 倒计时）。
 2. **承诺兑现审计（Delta Audit）**：第 2 轮起必须逐条核查上一轮路线图承诺是否真正在**默认生产运行路径**闭环，严打“只写库和单测却没有生产入口”的半接线假闭环。
 3. **四视角联合对抗审视**：强制以 **CEO / 产品经理 / 架构师 / 开发者** 四个独立视角交叉质证（并覆盖发版后的外部真实信号与净减法兑现），再用**灵性原则（模板不显形）**自然融合成逻辑连绵的结论与概率性判断。
 4. **路线图反向校准**：复盘若发现半接线闭环、账本分裂、落日 ADR 逾期或发版后 CI 转红，必须同步重校准唯一活跃路线图，绝不留下一份“队列全 `✅`、里程碑全 `[ ]`、线上带病运行”的幻觉文档。
@@ -33,6 +33,7 @@ description: Agent Body 持续治理与多轮复盘技能（v3）：覆盖 Post-
 5. **历史复盘不可篡改（含断链处理边界）**：每轮复盘必须写新文件 `docs/retrospective/YYYY-MM-DD-<slug>.md`（同日加 `-02`），显式引用上一轮复盘文件，绝不覆盖或修改历史复盘正文——即使历史复盘曾引用的代码路径后来被物理删除，也**禁止回头删改旧复盘**（应由链接校验器豁免历史归档，或在新一轮复盘中统一标注历史引用已失效）。
 6. **灵性原则（模板不显形）**：下方结构与四视角是分析骨架，写成文章时必须逻辑衔接自然、口语化且惜字如金，不要机械照搬空洞模板词或生硬问答框。
 7. **安全与隐私**：禁止泄露任何 Token/密钥/真实敏感路径；安全缺陷只说明攻击面、受影响路径与收敛方向，不构造可直接利用载荷。
+8. **双基线减法审计与 5 分钟冷启动实测**：减法审计不仅看起止总差值，还必须核查**区间谷底反弹量（`rebound_from_min_lines`）**，防止先删一万行再暗中涨回几千行；对 `README.md` / `INSTALL.md` / `docs/eval/*.md` 中面向外部开发者的每一条 `agent-body <subcommand>`，必须由快照与真实二进制校验存在性及参数可达性，杜绝第一分钟即报错的“幽灵命令”。
 
 ## Workflow
 
@@ -43,17 +44,17 @@ description: Agent Body 持续治理与多轮复盘技能（v3）：覆盖 Post-
 
 ### Step 1: 先跑确定性事实快照（禁止盲扫）
 
-在逐个文件读源码之前，先执行仓库内置确定性快照脚本（v3）：
+在逐个文件读源码之前，先执行仓库内置确定性快照脚本（v4）：
 
 ```bash
 python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --github
 ```
 
-重点检查 v3 新增的 4 类高信号字段：
-- `git.historical_retro_mutations`：是否存在近期提交违规篡改历史复盘正文；
-- `manifest_and_loc.rust_code.by_dir`：分目录 Rust 行数是在真减法还是暗中膨胀（尤其 `src/audit/eagle`、`kernel`、`contrib`、`distributions`）；
-- `runtime_parity` 半接线探针：`approval_token_prod_callers`、`audit_outbox_prod_flush_callers`、`fencing_token_uses_process_local_atomic`、`fencing_token_downstream_enforcers`、`mcp_l2_uses_body_kernel`；
-- `eval_and_governance.roadmap_consistency` 与 `github.head_ci_failed_after_release`：路线图账本是否自相矛盾、评测是否仅有单机黑盒数据、发版后 `HEAD` CI 是否转红。
+重点检查 v4 高信号字段：
+- `git.historical_retro_mutations` 与 `manifest_and_loc.rust_code.trajectory`：不仅看净增减，更看 `min_lines_since_baseline` 后的 `rebound_from_min_lines`（是否超过 `+1,000L` 红线）及 `kernel/contrib/distributions` 冻结树占比；
+- `mcp_surface`：`core_hides_recent_m2_params` 是否暴露出“默认 `core` 档屏蔽了刚发版的新增治理解药参数”的体验割裂；
+- `runtime_parity` 分层控制探针：`fencing_token_write_guards` vs `fencing_token_release_validators` vs `fencing_token_cli_asset_register_guarded`（揪出粗粒度字符串匹配掩盖的 CLI 写旁路）、`sleep_compaction_prod_callers`、`approval_token_prod_callers`、`audit_outbox_prod_flush_callers`；
+- `eval_and_governance` 与 `github`：`onboarding_cli_ghost_commands`、`release_note_staleness_warnings`、`roadmap_consistency.warnings`、`canary_days_remaining`，以及 `external_issues_all_time` / `external_prs_all_time` / `organic_tarball_downloads_est`。
 
 ### Step 2: 承诺兑现与生产闭环审计（第 2 轮起必做）
 
@@ -65,18 +66,18 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 - **未闭环/受阻（Blocked / Open）**：有硬退出门未过（例如 Post-GA RustSec 红灯、A/B 核心口径未达 `-30%`、外部试用为零）。
 - **违反非目标/纪律漂移（Scope or Discipline Drift）**：冻结目录继续加码、逾期不执行落日 ADR、或反向修改历史复盘文件。
 
-### Step 3: 四视角联合对抗审视与 10 大反模式排查
+### Step 3: 四视角联合对抗审视与 12 大反模式排查
 
 围绕命中怀疑点的高信号源码、CI 日志、真实活体库与 GitHub API 状态，以四个独立视角做严格质证：
 
 | 视角 | 必审核心问题 | Post-GA 增量必看点 |
 |---|---|---|
-| **CEO** | 外部价值到底有没有人用起来？是不是在用“工程与重构勤奋”掩盖“市场零牵引”？何时必须止损转向？ | Release/Tag 后的真实 Stars/Issues/PR/外部 Canary 反馈、30 天冷启动验证阈值、平台野心 vs 轻量核心收敛 |
-| **产品经理** | 安全与降本开关上线后，真实操作者与外部开发者能不能顺畅落地并复现？ | L2 审批令牌有无实际签发入口、`body_state` core vs dev 暴露面、仓库内是否存在可第三方复核的 `docs/eval/` 产物 |
-| **架构师** | 净行数是在真减法还是继续膨胀？双轨是在收敛还是借新特性再次平行生长？落日条款执行了吗？ | 分目录 Rust LOC 趋势、`kernel/` vs `canonical.rs` 平行实现、`adr-eagle-adjudication.md` 等落日触发检查 |
-| **开发者** | Post-GA 供应链响应多快？安全控制是否存在“无生产者/无消费者/无跨进程校验”的死锁或假防线？ | `Cargo.lock` 与 `rustsec/advisory-db`、`issue_approval_token`/`flush_audit_outbox` 生产调用、`NEXT_FENCING_TOKEN` 跨进程行为 |
+| **CEO** | 外部价值到底有没有人用起来？是不是在用“工程与重构勤奋”或“元工具研发”掩盖“市场零牵引”？何时必须止损转向？ | `external_issues_all_time` / `external_prs_all_time` / `organic_tarball_downloads_est`、`canary_days_remaining`、30 天冷启动验证阈值 |
+| **产品经理** | 安全与降本开关上线后，外部开发者前 5 分钟能不能跑通首条入门流？默认 `core` 档能否用到刚发版的核心功能？ | `onboarding_cli_ghost_commands`、`core_hides_recent_m2_params`、`body_state` core vs dev 暴露面、`docs/eval/` 可复现性 |
+| **架构师** | 减法有没有在谷底后反弹加码？冻结目录还剩多少未决债务？粗粒度探针有没有掩盖 CLI 旁路？ | `rebound_from_min_lines`、`kernel/contrib/distributions` 冻结树行占比、`fencing_token_cli_asset_register_guarded` |
+| **开发者** | Post-GA 供应链响应多快？安全控制是否存在“MCP/Web 闭环但 CLI 漏网”的端到端不一致？ | `Cargo.lock` 与 `rustsec`、各端写入口一致性、文档与脚本校验和 CI 发布链对齐情况 |
 
-同时逐项对照 **10 大反模式红旗清单**：
+同时逐项对照 **12 大反模式红旗清单**：
 
 1. **勾选漂移**：Roadmap 标 `[x]` / `✅`，但默认旗舰运行路径仍绕过设计目标或停在旧适配器。
 2. **跳级扩张**：前序退出门未过即在同批提交里混写后续里程碑特性。
@@ -88,6 +89,8 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 8. **假绿门禁**：本地缺工具而门禁回退通过，但远程 GitHub CI 红灯阻断制品产出。
 9. **无生产者 / 无消费者 / 无校验者假闭环（Half-Wired Controls）**：废弃旧机制并写完新安全/Outbox/锁模块与满屏单测，但生产代码没有任何入口签发审批令牌、没有任何后台任务消费 Outbox、或锁递增序列仅存于进程内 `AtomicU64` 且下游零校验——结果上线后要么能力砖死，要么形同虚设。
 10. **路线图账本分裂、单机黑盒评测与历史篡改**：活跃队列全 `✅` 但里程碑节仍保留 `[ ]` 旧叙事、发版说明与真实 commit 矛盾、A/B 评测台账只留在创始人单机目录导致仓库外无法复核，或为了消除断链而直接改写历史复盘文件。
+11. **减法后反弹与零用户元工具逃避（Post-Subtraction Rebound & Meta-Tool Escapism）**：一次减法把总行数压到阶段谷底后，在外部真实用户仍为 `0` 时迅速回弹新增数千行竞品灵感特性，随后又继续堆砌“统计 0 条外部反馈的脚本与基准套件”，以高频产出代替市场验证，同时粗粒度字符串探针（如把 struct 字段声明计入强校验者）制造安全全闭环错觉。
+12. **幽灵入门命令与发版后陈旧账本（Ghost Onboarding CLI & Post-Release Staleness）**：面向外部 Canary / 安装者的入门手册写了二进制里根本不存在的子命令（如 `agent-body init`），或发版/打 tag 已完成并推送远端，发版文档与路线图顶栏仍滞留 `待执行 / 待 push` 幽灵清单。
 
 ### Step 4: 实证核查与实时状态确认
 
@@ -129,7 +132,7 @@ git diff --stat
 1. **基线与核心判断（含概率性判断）**：当前版本/Commit/Post-GA CI 真相、本轮最核心的犀利定性与 90 天胜率/败局推演（写明前提假设与边界）。
 2. **上轮承诺兑现审计（Delta Audit）**：逐项对照并区分真闭环 / 半接线假闭环 / 原型或双轨漂移 / 受阻。
 3. **以终为始：终局假设校验与产品边界再校准**：结合外部市场反馈校准终局、明确真减法与战略收敛边界。
-4. **四视角深剖与问题总账（P0 / P1 / P2）**：融合 CEO/PM/架构师/开发者洞见与 10 大反模式排查，逐条附 `file:line` 证据与影响半径。
+4. **四视角深剖与问题总账（P0 / P1 / P2）**：融合 CEO/PM/架构师/开发者洞见与 12 大反模式排查，逐条附 `file:line` 证据与影响半径。
 5. **终局 GAP 矩阵与主要矛盾**：现状 -> 终局 -> 主要矛盾 -> 填平杠杆 -> 量化门控指标。
 6. **严格门控的下一阶段 Roadmap 与止损线**：阶段时间窗、硬性 Exit Gate（不过门不进入下一阶段）、明确不做的止损红线。
 7. **实操验证账本、待拍板事项（多方案+推荐）与下轮复盘触发条件**。

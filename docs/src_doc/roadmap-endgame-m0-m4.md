@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**`v1.2.1` 签名补丁版已正式发布（`2f78c60`），`R7-2` 全量收口（`b01af04` 物理删 Eagle `-12,248L`、`855c896` M1 策略/DNS 收口、`b7ed46d` `docs/eval/` 归档与 30 天 Canary 套件）已合入 `main` 且 CI 全绿；当前已在本地完成 `R7-T5` 推进准备（`4470d76` `Track 3 uncached` GAP 剖析与招募公告）并就绪 [`v1.2.2`](../releases/v1.2.2.md) 维护发版（待推 `main` CI 全绿后打 `v1.2.2` tag），便于外部 Canary 开发者零编译下载最新包进入 30 天实测。**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-09（`R7-2` CI 全绿、`R7-T5` 启动 & `v1.2.2` 发版准备就绪）
+> 状态：**`v1.2.1`（`2f78c60`）与 [`v1.2.2`](../releases/v1.2.2.md)（`1e5b54b`）均已正式签名发布并合入 `main` 且发版 CI/Release 全绿；`R7-T4` 已物理切除 `src/audit/eagle/`（`b01af04`，四棵 Rust 树一度降至 `140,982L`），`R7-T3` 与 `docs/eval/` 归档（`b7ed46d`）均已落盘；当前已由 `第 8 轮复盘` 启动 R8 重校准：先在 `R8-1` 修复外测文档幽灵命令 `agent-body init`、封口 CLI `asset register` 写锁旁路与 `core` 档参数认知落差，并严格冻结零外部反馈期功能反弹（`140,982→143,786L` `+2,804L`），随后以 `2027-01-08` 为 `R8-2` 外部 Canary 生死线。**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-09（`第 8 轮复盘` · 减法反弹熔断与外部 Canary 入门断链止血）
 > 对应 ISSUE：#65
-> 承接：[第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 8 轮复盘](../retrospective/2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) · [第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -103,7 +103,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 ### M1：信任与身份契约（R7 实证重校准：R6 虽已落大量基础设施与负测，但 `retro_snapshot.py v3` 揭示“底座造好但旗舰/生产主路径半接通”结构债，故按真实生产态重新标定）
 
 - [x] **中央 PDP 全量覆盖与 `approval_token` 生产闭环（`R7-2` **R7-T3** 收口）**（`R7-1` 已接通 CLI `agent-body body approve` 与 Web `POST /api/v1/policy/approve` 受控带外签发/消费端到端闭环，[`policy.rs`](../../src/body/policy.rs#L205-L245) 拒绝 `confirm` 自证；`R7-2` 已补齐 [`classify_mcp_action`](../../src/body/policy.rs#L240-L332) 对 `body_asset_register` / `body_memory_add` / `body_lock_*` / `body_mesh_query(acquire)` / `body_state` 写动作显式分级与 `L1`/`L2`/`L3` scope 覆写校验、[`envelope.rs`](../../src/body/envelope.rs#L210-L234) `L1` 注册，并将 `Dev` profile `body_state` 收紧至 10 动作）。
-- [ ] **Mesh SSRF、文件根白名单与协作锁强不变量**（`R7-1` 已移除 [`coordination/mod.rs`](../../src/coordination/mod.rs) 进程内 `AtomicU64`，三端存储层落盘跨进程持久单调 `next_fencing_token()`，且 MCP `body_lock_release`、Web `/api/v1/locks/release` + `LockViewItem`、MCP/Web 资产登记已接入下游强校验与 `guard_resource_write`；`R7-2` 已将 [`mesh/security.rs`](../../src/mesh/security.rs#L100-L115) 非 `localhost` DNS 解析改为 fail-closed；**余项**：独立第三方安全审计留待 `R7-2+`）。
+- [ ] **Mesh SSRF、文件根白名单与协作锁强不变量**（`R7-1` 已移除 [`coordination/mod.rs`](../../src/coordination/mod.rs) 进程内 `AtomicU64`，三端存储层落盘跨进程持久单调 `next_fencing_token()`，MCP `body_lock_release`/Web `/api/v1/locks/release` 与 MCP/Web 资产登记已接入下游校验与 `guard_resource_write_store`；`R7-2` 已将 [`mesh/security.rs`](../../src/mesh/security.rs#L100-L115) 非 `localhost` DNS 解析改为 fail-closed；**余项**：CLI [`asset_links.rs`](../../src/cli_handlers/asset_links.rs#L157-L178) `AssetCommands::Register` 写锁守卫补齐排入 **R8-T1**，独立第三方安全审计留待外部安全审查）。
 - [x] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化（`R7-2` **R7-T3** 诚实裁决收口）**（`R7-1` 已在 `BackgroundScheduler::run_inspection_cycle`、CLI `agent-body audit flush-outbox` 与 Web `POST /api/v1/audit/outbox/flush` 接通 `flush_audit_outbox` 生产排空与 intent 结算；`R7-2` 已在 [adr-kernel-runtime.md](../design_doc/adr-kernel-runtime.md#r7-2-诚实复查与单轨裁决2026-12-08) 完成单轨裁决：旗舰主路径直接运行在旗舰 PDP、`AuditOutbox` 与持久 `fencing_token` 之上不走假桥接，旗舰向微内核 SPI 收敛推迟至 M3）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
@@ -130,9 +130,9 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [ ] 资源调度、配额、联邦身份、Mesh 密钥轮换/撤销、跨机租约、租户隔离。
 - [ ] 以 100 并发 Agent、0 冲突、P95 锁 <10ms、审计完整重放为验收。
 
-## 六、可执行任务规划（M0 基础已落地 + R6 当前三段推进队列）
+## 六、可执行任务规划（M0 基础已落地 + R8 当前三段推进队列）
 
-### M0 第一批 10 个基础任务（底座已落实，未完成项已转入 R6 队列跟踪）
+### M0 第一批 10 个基础任务（底座已落实，历史基准存档）
 
 | # | 任务 | 验收条件 | 复用/映射 |
 |---|---|---|---|
@@ -147,17 +147,29 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 | 9 | 事件 schema v1 + 审计 outbox | 老事件兼容；L2/L3 审计失败可重试/告警 | #64 follow-up |
 | 10 | 20 任务外部评测 harness | 固定套件、3 次复跑、全成本账本、非劣判定 | #43 follow-up |
 
-### R7 当前三段门控执行队列（Sprint R7-1 → R7-2 → R7-3）
+### R8 当前三段门控执行队列（Sprint R8-1 → R8-2 → R8-3）
 
-> 止损红线：① **RustSec 红灯修复前禁止新特性 PR**（`R7-1` 止血前暂停非修复性功能扩写）；② **30 天外用失灵转轨**（`v1.2.0` 起 30 天内若真实外部 GitHub 用户仍仅停留在自用/Star，必须重定位于个人+小团队工作站套件并收紧公共发行承诺）；③ **双树膨胀熔断**（单周四棵 Rust 树代码净增超 `1,000` 行未附带对应删除 ADR 与减法配额，门禁强制阻断合入）。
+> 止损红线：① **零外部需求期新特性冻结**（`onboarding_cli_ghost_commands == 0` 且收到至少 `3` 份外部独立 Canary 报告前，禁止向 `src/` 合入新增功能概念，仅允许 P0/P1 修复、入门指引纠偏及减法提交）；② **谷底反弹熔断**（连续双周 `rebound_from_min_lines` 超 `+1,000L` 且无等价减法 ADR 即停批）；③ **`2027-01-08` 外测止损转轨**（30 天窗口到期若独立外部用户/Issue 仍 `< 3`，重定位于个人+极小团队可控工作站套件并收紧公共大发行维护范围）。
 
 | 编号 | 所属阶段 | 任务与精确范围 | 退出验收标准 |
 |---|---|---|---|
-| **R7-T1 ✅** | **R7-1（48h 止血 · P0）** | 升级 `Cargo.lock` 中 `serde_json` 至 `1.0.157` 修复 [`RUSTSEC-2026-0650`](https://rustsec.org/advisories/RUSTSEC-2026-0650)，并在本轮本地合入 `P0-2..P0-4` 生产接线 | 本地 `make quality-gate` 与 `retro_snapshot` 门禁通过（远端 `CI Run` 待推送后验证；可选发 `v1.2.1` 补丁） |
-| **R7-T2 ✅** | **R7-1（48h 止血 · P0）** | 修正 [`v1.2.0.md`](../releases/v1.2.0.md) 已知限制 4 措辞与本路线图 R7-1 回执对齐 | `retro_snapshot.py --markdown` `roadmap_split_brain.warning_count == 0` 且 5 项硬门禁全达标 |
-| **R7-T3 ✅** | **R7-2（2 周 · M1 真闭环）** | `R7-1` 完成 P0-2..P0-4 后，`R7-2` 补齐三项余项并收口：① [`adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md#r7-2-诚实复查与单轨裁决2026-12-08) 裁决 M1/M2 采用旗舰 PDP+Outbox+持久 Fencing 单轨边界（向 `body_kernel` 收敛留待 M3）；② [`policy.rs`](../../src/body/policy.rs) 与 [`envelope.rs`](../../src/body/envelope.rs) 补全写/锁/资产/Mesh acquire 动作分级及 `Dev` Profile [`mcp_schemas.rs`](../../src/api/mcp_schemas.rs) `body_state` 动作集收窄（10 动作）；③ [`mesh/security.rs`](../../src/mesh/security.rs) 非 `localhost` DNS 解析失败/空结果 fail-closed | `body::policy`、`mesh::security`、`api::mcp`、`mcp_all_tools_e2e` 与 `make quality-gate` 全测通过 |
-| **R7-T4 ✅** | **R7-2（2 周 · 物理减法）** | 按 [adr-eagle-adjudication.md](../design_doc/adr-eagle-adjudication.md) 物理删除 `src/audit/eagle/`、Eagle CLI 处理器、A/B 死脚手架（`ab_experiment`/`mech_*`/`remedy_feedback`）及 7 套遗留 Eagle 测试与实验脚本 | `eagle_rs_loc == 0`，四棵 Rust 树净减 `> 10,000` 行；`make quality-gate` 零回归 |
-| **R7-T5** | **R7-3（30 天 · 市场外测）** | 对准唯一成立的 `Track 3` 重复上下文场景发布可复现评测归档（[`docs/eval/README.md`](../eval/README.md)）、30 天外部 Canary 协议（[`CANARY-30D.md`](../eval/CANARY-30D.md)）与反馈模板（[`canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)），开启真实开发者外测收集 | ≥3 位外部真实开发者完成 5 天试用留存与非预设场景反馈；`Track 3` `uncached` 达 `-30%` 或明文重定边界 |
+| **R8-T1** | **R8-1（72h · P0 入门修补与三端锁对齐）** | ① 消除 [`CANARY-30D.md`](../eval/CANARY-30D.md#L39) 与 [`CANARY-RECRUITMENT.md`](../eval/CANARY-RECRUITMENT.md#L37) 的 `agent-body init` 幽灵命令（二选一：薄实现 `init` 串联 `preflight`+`hooks generate`+`runtime-mode` 或全量改为真命令+黑盒冷启动实测）；② 为 [`asset_links.rs`](../../src/cli_handlers/asset_links.rs#L157-L178) `AssetCommands::Register` 接入 `guard_resource_write_store` 并补负测；③ 清理 [`v1.2.1.md`](../releases/v1.2.1.md) / [`v1.2.2.md`](../releases/v1.2.2.md) 过时 `待执行` 条目 | `onboarding_cli_ghost_commands == 0`、`fencing_token_cli_asset_register_guarded == true`、`release_note_staleness_warnings == 0`、无仓外依赖 3 条命令冷启动实跑绿 |
+| **R8-T2** | **R8-1（1 周 · Core 体验边界校准）** | 裁决默认 `core` 档隐藏的 `include_receipt`/`supersedes_id`/`expected_version`/`retire_id`/`history_id` 等 8 项 M2 参数（[`mcp_schemas.rs`](../../src/api/mcp_schemas.rs#L105-L178)）：最小轻量子集放行并守住 `< 3.5 KB` 上限，或在所有推广/手册显式注明 `--mcp-profile dev` 边界 | `core_hides_recent_m2_params` 状态与发版/招募文档承诺完全一致 |
+| **R8-T3** | **R8-2（至 `2027-01-08` · 真实外部冷启动）** | 暂停内部脚本堆砌，定向邀约 3~5 位独立外部开发者完成 5 分钟真机接入与 7 天留存实测，使用 [`canary_feedback_tally.py`](../../scripts/canary_feedback_tally.py) 汇总原始踩坑与公开评价 | 至少 `3` 个独立外部用户 Issue/反馈落档并给出非预设场景评价；若 `< 3` 则触发红线 ③ 转轨收缩 |
+| **R8-T4** | **R8-3（30~60 天 · 冻结三树落日裁决）** | 针对不走默认热路径的 `kernel/`（`11,207L`）、`contrib/`（`13,393L`）、`distributions/`（`2,386L`）共计 `26,986L` 下达单向去留 ADR（吸纳进核心 / 剥离拆仓 / 物理清除） | 至少裁决并闭环 `2` 棵冻结树，净减 `>= 8,000L` 非默认热路径债务代码 |
+
+<details>
+<summary>归档：R7 三段门控执行队列回执（R7-T1..R7-T4 已兑现，R7-T5 转入 R8-T1 / R8-T3）</summary>
+
+| 编号 | 所属阶段 | 任务与精确范围 | 退出验收标准（R7 口径 · R8 复核附注） |
+|---|---|---|---|
+| **R7-T1 ✅** | **R7-1（48h 止血 · P0）** | 升级 `Cargo.lock` 中 `serde_json` 至 `1.0.157` 修复 `RUSTSEC-2026-0650` 并补 `P0-2..P0-4` 生产接线 | 已发布 `v1.2.1`（`2f78c60`），RustSec CI 绿灯 |
+| **R7-T2 ✅** | **R7-1（48h 止血 · P0）** | 修正 `v1.2.0.md` 已知限制 4 措辞与路线图回执对齐 | R8 补充查实 `v1.2.1.md`/`v1.2.2.md` 遗留过时 `待执行`，已交 `R8-T1` 清理 |
+| **R7-T3 ✅** | **R7-2（2 周 · M1 真闭环）** | [`adr-kernel-runtime.md`](../design_doc/adr-kernel-runtime.md) 单轨裁决 + [`policy.rs`](../../src/body/policy.rs)/[`envelope.rs`](../../src/body/envelope.rs) + [`mesh/security.rs`](../../src/mesh/security.rs) fail-closed DNS + `Dev` Profile 收窄 | `855c896` 合入且全测通过；CLI `asset register` 写守卫漏网另转 `R8-T1` |
+| **R7-T4 ✅** | **R7-2（2 周 · 物理减法）** | 物理删除 `src/audit/eagle/`、Eagle CLI、A/B 死脚手架与 7 套测试 | `b01af04` 删除 `18,262L`（`eagle_rs_loc=0`），但随后 `f88da75`+`f1ef9a6` 反弹 `+2,804L` |
+| **R7-T5 ↪️（转 R8）** | **R7-3（30 天 · 市场外测）** | 发布 `docs/eval/`（`b7ed46d`）与招募套（`4470d76`）并统计外部反馈 | 因 `CANARY-30D.md:39` 含失效 `agent-body init` 且外部仍为 `0`，转 `R8-T1` + `R8-T3` |
+
+</details>
 
 <details>
 <summary>归档：R6 三段门控执行队列回执（T1–T7 已于 `v1.2.0` 发版节点结算，其中 T5 部分主路径在 R7 复验重开）</summary>
@@ -174,11 +186,11 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 </details>
 
-## 七、30 / 60 / 90 天
+## 七、30 / 60 / 90 天（`2026-12-09` R8 起算）
 
-- **30 天**：完成 W1–W4；full gate 绿、core10 默认、CI 无 skip、P0 止血完成。
-- **60 天**：完成 W5–W8；可复现构建、非 root 安装、签名发布链、20 任务基线、rc1 Go/No-Go。
-- **90 天**：进入 M1；完成 PDP 威胁模型、事件 schema v1、审计 outbox、锁/Web/RLS 修复、kernel 垂直切片 ADR 与首个契约测试。
+- **30 天（至 `2027-01-08` · 外部冷启动与止血期）**：完成 `R8-T1` 与 `R8-T2`（幽灵 `init` 修补、CLI `asset register` 写锁补齐、`core` 参数境界对齐、发布说明去滞留），同时严格冻结 `src/` 无需求新增特性；完成 3~5 位独立外部 Canary 实测，否则按止损红线 ③ 收敛定位。
+- **60 天（至 `2027-02-08` · 冻结树减法裁决期）**：完成 `R8-T4`，围绕 `kernel/`、`contrib/`、`distributions/` 共计 `26,986L` 输出并落地至少 2 项落日 ADR，净减 `>= 8,000L` 非热路径债务；同步稳定个人工作站高频场景零回退运行。
+- **90 天（至 `2027-03-10` · 终局聚焦与 M2/M3 择机分流）**：根据前 60 天外测 Go/Pivot 裁决，若走公共套件线则补全 M1 独立安全审计并评估 M3 联邦缩圈切片；若走可控工作站套件线则永久锁定轻量 Core + MCP/Hooks+Memory 主航道。
 
 ## 八、验证与回滚
 
@@ -231,6 +243,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
   - ② **本机公开资产独立验货**：从公开 Release 下载全量 40 份资产执行 `make verify-release` 4/4 通过（`linux-arm64` `44f1ae3e...7af42b`、`linux-x86_64` `08962785...652e9d65`、`macos-arm64` `cfbb5f2a...ac4c945`、`macos-x86_64` `2b6e76d3...0c53068`，CycloneDX 均为 `353` components，`smoke_passed=True`），并在隔离目录解包 `agent-body-macos-x86_64.tar.gz` 实测 `agent-body --version`（`agent-body 1.2.0`）、`body manifest` 与 `preflight` 全 exit `0` 通过后彻底清理临时目录。
   - ③ **`dba-sentinel` `OBS-04` 防抖根治**：在 [`distributions/dba-sentinel/src/lib.rs`](../../distributions/dba-sentinel/src/lib.rs) 新增 `is_self_check_diagnose_ok()`（要求零 `error/timeout/denied/siem_dropped`，并容忍共享虚机偶发 I/O 延迟导致的纯 `OBS-04` `warn`）并在 [`distributions/dba-sentinel/tests/dba_e2e.rs`](../../distributions/dba-sentinel/tests/dba_e2e.rs) 对齐校验，新增 4 项单测与 E2E 全通。
 - 第 7 轮 Post-GA 诚实盘点与门禁核验回执（`2026-12-08 15:04–15:28 CST`，`main@4c08d31`）：① [`retro_snapshot.py`](../../skills/agent-body-retrospective/scripts/retro_snapshot.py) v3 实测确认 Rust 4 棵树共 `340` 文件 / `153,426` 行（`b26f49a → 4c08d31` 净增 `+7,347` 行）、`issue_approval_token` 生产调用 `0`、`flush_audit_outbox` 生产调用 `0`、`fencing_token` 下游校验 `0`、`mcp_l2_uses_body_kernel=False`、`roadmap_consistency.warnings=[]`、远端 `HEAD` CI Run `47796662129` 失败于 `Supply-Chain Security Audit (RustSec)`（`Cargo.lock` `serde_json 1.0.154` 命中 `RUSTSEC-2026-0650`）；② 本机 Linux 宿主机只读审计确认 `~/.agent-body/body.db` 从 `536.35 MiB` 瘦身至 `218.66 MiB`（`-59.23%`）、`22,060` 资产 `100%` 小端 BLOB、FTS 索引降至 `17.94 MiB`、3 条 `contradiction_refs` 隔离存证与 `17,381` 条审计 `1:1` 对齐；③ 本地 `make quality-gate`（`23m52s` 全绿，含 `citizen-audit` `CC-1..CC-8 PASS`、`ArchBoundary`、`code_hygiene`、`cargo rustc --lib/--bin -D warnings`、`cargo check/clippy --locked --workspace --all-targets -- -D warnings` 与 `tests/real_tasks` `17/17 OK`）全部通过。
+- 第 8 轮复盘实证与快照 v4 核验回执（`2026-12-09 21:54 CST`，`main@0bdaf81`）：① [`retro_snapshot.py`](../../skills/agent-body-retrospective/scripts/retro_snapshot.py) v4 实测确认 `v1.2.1`（`2f78c60`）与 `v1.2.2`（`1e5b54b`）均已发布且 CI/Release 全绿；四棵 Rust 树从 `4c08d31`（`153,426L`）随 `b01af04` 删除 Eagle 降至 `140,982L`，但 20 小时内由 `f88da75`+`f1ef9a6` 反弹至 `143,786L`（谷底反弹 `+2,804L` 触红线），冻结三树 `kernel/contrib/distributions` 仍为 `26,986L`（`18.8%`）；② 分层控制探针揭露 MCP/Web 写与释放端各 `2` 处真实 Fencing 校验（共 `4` 处，v3 粗匹配为 `44`），而 CLI `AssetCommands::Register`（[`asset_links.rs:157-178`](../../src/cli_handlers/asset_links.rs#L157-L178)）仍无写锁守卫；`SleepCompactionOrchestrator` 已真接通 `4` 端 `24` 处；`core` 档隐藏 `8` 项 M2 参数；[`CANARY-30D.md:39`](../eval/CANARY-30D.md#L39) 与 [`CANARY-RECRUITMENT.md:37`](../eval/CANARY-RECRUITMENT.md#L37) 存在失效命令 `agent-body init`（实测 `agent-body 1.2.2` 直接报错退出）；③ 本机活体库 `228.72 MiB`（`22,119` 资产 / `16` 活跃 + `1,435` 归档记忆 / `18,633 == 18,633` 审计 1:1）；GitHub 实时 `21 Stars / 3 Forks / 0 历史总 Issue / 0 外部 PR`、扣 `.sig` 基线后 tarball 净下载约 `7` 次；`0bdaf81` CI Run `48315675838` 于 `21:54:45+08:00` 尚在 `in_progress`（Linux/RustSec/PG18/Bench/Playwright 已 `success`，ARM/macOS 运行中）；`make verify-tooling` `21/21 OK`。
 
 现有门禁：
 
