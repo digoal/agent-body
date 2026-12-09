@@ -71,6 +71,7 @@ body:
     attributes:
       label: Optional Quantitative Observations (Dual-Metric Preferred)
       description: If you ran paired comparisons or `real_task_eval.py`, please include both `uncached` (`in+out`) and `cache_inclusive` (`in+out+cache_read`), turns, latency, or disk bounds. Leave blank if qualitative only.
+    validations:
       required: false
   - type: textarea
     id: friction
