@@ -35,6 +35,9 @@ pub(crate) enum Commands {
 
         #[arg(long, default_value_t = false, help = "使用兼容旧版极简动态扫描输出")]
         legacy: bool,
+
+        #[arg(long, default_value_t = false, help = "附加脱敏召回因果收据 (RecallReceipt)")]
+        receipt: bool,
     },
 
     #[command(about = "新对象放置与目录位置建议")]

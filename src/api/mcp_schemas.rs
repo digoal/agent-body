@@ -104,6 +104,7 @@ fn core_compact_description(name: &str) -> Option<&'static str> {
 
 fn core_allowed_properties(tool_name: &str) -> Option<&'static [&'static str]> {
     match tool_name {
+        "body_brief" => Some(&["query", "session_id", "budget_tokens"]),
         "body_asset_search" => Some(&[
             "query",
             "limit",
@@ -266,6 +267,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "type": "integer",
                             "description": "情境预算上限 tokens（默认 1500，严格防爆上下文）",
                             "default": 1500
+                        },
+                        "include_receipt": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "是否附加脱敏召回因果收据 (RecallReceipt)"
                         }
                     }
                 }
@@ -521,7 +527,12 @@ pub fn all_tool_schemas() -> Vec<Value> {
                         "hybrid": { "type": "boolean", "default": true, "description": "是否启用 Ollama 向量+FTS5 混合重排" },
                         "as_of_epoch": { "type": "integer", "description": "可选逻辑纪元快照时间旅行 (tx_epoch <= as_of_epoch)" },
                         "include_history": { "type": "boolean", "default": false, "description": "是否包含已关闭/覆盖的历史双时态版本" },
-                        "tenant_scope": { "type": "string", "description": "可选项目/租户隔离域" }
+                        "tenant_scope": { "type": "string", "description": "可选项目/租户隔离域" },
+                        "include_receipt": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "是否附加脱敏召回因果收据 (RecallReceipt)"
+                        }
                     },
                     "required": ["query"]
                 }

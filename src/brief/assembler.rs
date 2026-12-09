@@ -23,7 +23,9 @@ use chrono::Local;
 use crate::brief::format;
 use crate::brief::optimistic::{OptimisticLease, OptimisticLeaseEngine};
 use crate::fact::FactFacade;
-use crate::memory::{MemoryFilter, MemoryProvider};
+use crate::memory::{
+    MemoryFilter, MemoryProvider, RecallDeliveredItem, RecallOmittedItem, RecallReceipt,
+};
 use crate::placement::conventions::ConventionsEngine;
 use crate::placement::PlacementEngine;
 use crate::storage::Storage;
@@ -92,6 +94,8 @@ pub struct BriefOutput {
     pub optimistic_leases: Vec<OptimisticLease>,
     /// 本次注入的跨大脑连续性接力胶囊 ID (Phase 44 Agent 本体)
     pub active_capsule_id: Option<String>,
+    /// 本次召回的脱敏因果收据（按需随 MCP / CLI / Web 输出附带）
+    pub receipt: RecallReceipt,
 }
 
 // ─── 组装器主体 ─────────────────────────────────────────────────────────────
@@ -189,7 +193,7 @@ impl BriefAssembler {
             .saturating_sub(fact_used)
             .saturating_sub(pref_used)
             .max(40);
-        let (mem_section, mem_score) = self.build_memory_section(
+        let (mem_section, mem_score, receipt) = self.build_memory_section(
             &req.query,
             &req.session_id,
             mem_budget,
@@ -281,6 +285,7 @@ impl BriefAssembler {
             quality,
             optimistic_leases: lease_report.leases,
             active_capsule_id,
+            receipt,
         })
     }
 
@@ -538,19 +543,30 @@ impl BriefAssembler {
         query: &str,
         session_id: &str,
         budget_tokens: usize,
-    ) -> (String, u8) {
+    ) -> (String, u8, RecallReceipt) {
         let mut lines: Vec<String> = vec!["## 🧠 相关历史经验\n".to_string()];
         let mut score: u8 = 40;
+        let mut receipt = RecallReceipt::empty(
+            query,
+            session_id,
+            budget_tokens,
+            "memory_provider",
+            "provider_search",
+        );
 
         let Some(ref provider) = self.memory_provider else {
             lines.push("- 记忆模块未启用\n".to_string());
-            return (lines.join(""), score);
+            let section = lines.join("");
+            receipt.search.fallback_reason = Some("memory_provider_disabled".to_string());
+            receipt.tokens_used = estimate_tokens(&section);
+            return (section, score, receipt);
         };
 
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut seen_norm_keys: HashSet<String> = HashSet::new();
         let mut seen_targets: HashSet<String> = HashSet::new();
         let mut shown_count: usize = 0;
+        let mut pending_delivered: Vec<(String, String, String, String, usize)> = Vec::new();
 
         let mut accept_memory = |id: &str, clean_text: &str| -> bool {
             if !id.is_empty() && seen_ids.contains(id) {
@@ -580,19 +596,46 @@ impl BriefAssembler {
         // 1. 历史决策（按 session_id 过滤）
         if !session_id.is_empty() {
             if let Ok(ctx) = provider.get_context(session_id) {
+                receipt.search.raw_hit_count = receipt
+                    .search
+                    .raw_hit_count
+                    .saturating_add(ctx.key_decisions.len());
+                receipt.search.candidate_count = receipt
+                    .search
+                    .candidate_count
+                    .saturating_add(ctx.key_decisions.len());
                 let mut dec_shown = 0usize;
                 for item in ctx.key_decisions.iter() {
                     if dec_shown >= 3 {
-                        break;
+                        receipt.omitted.push(RecallOmittedItem {
+                            id: item.id.clone(),
+                            reason: "cap_limit".to_string(),
+                            tokens_estimated: estimate_tokens(&item.content),
+                        });
+                        continue;
                     }
                     let clean = crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&item.content).sanitized;
                     if !accept_memory(&item.id, &clean) {
+                        receipt.omitted.push(RecallOmittedItem {
+                            id: item.id.clone(),
+                            reason: "dedup_filtered".to_string(),
+                            tokens_estimated: estimate_tokens(&clean),
+                        });
                         continue;
                     }
                     shown_count += 1;
                     dec_shown += 1;
                     let preview = format::truncate_clean(&clean, 120);
-                    lines.push(format!("{}. [决策] {}\n", shown_count, preview));
+                    let line = format!("{}. [决策] {}\n", shown_count, preview);
+                    let est = estimate_tokens(&line);
+                    pending_delivered.push((
+                        item.id.clone(),
+                        "decision".to_string(),
+                        "standard".to_string(),
+                        line.clone(),
+                        est,
+                    ));
+                    lines.push(line);
                     score = score.saturating_add(10);
                 }
             }
@@ -607,6 +650,10 @@ impl BriefAssembler {
             min_score: Some(0.1),
         };
         if let Ok(mut items) = provider.search(search_query, 20, Some(&filter)) {
+            receipt.search.raw_hit_count =
+                receipt.search.raw_hit_count.saturating_add(items.len());
+            receipt.search.candidate_count =
+                receipt.search.candidate_count.saturating_add(items.len());
             let summaries: Vec<String> = items
                 .iter()
                 .filter(|it| {
@@ -638,23 +685,42 @@ impl BriefAssembler {
             let mut search_shown = 0usize;
             for item in items.iter() {
                 if search_shown >= 5 {
-                    break;
+                    receipt.omitted.push(RecallOmittedItem {
+                        id: item.id.clone(),
+                        reason: "cap_limit".to_string(),
+                        tokens_estimated: estimate_tokens(&item.content),
+                    });
+                    continue;
                 }
                 let clean = crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&item.content).sanitized;
                 if !accept_memory(&item.id, &clean) {
+                    receipt.omitted.push(RecallOmittedItem {
+                        id: item.id.clone(),
+                        reason: "dedup_filtered".to_string(),
+                        tokens_estimated: estimate_tokens(&clean),
+                    });
                     continue;
                 }
                 shown_count += 1;
                 search_shown += 1;
                 let preview = format::truncate_clean(&clean, preview_chars);
                 let score_str = item.score.map(|s| format!(" ({:.2})", s)).unwrap_or_default();
-                lines.push(format!(
+                let line = format!(
                     "{}. [{}]{} {}\n",
                     shown_count,
                     item.memory_type,
                     score_str,
                     preview
+                );
+                let est = estimate_tokens(&line);
+                pending_delivered.push((
+                    item.id.clone(),
+                    item.memory_type.clone(),
+                    "standard".to_string(),
+                    line.clone(),
+                    est,
                 ));
+                lines.push(line);
                 score = score.saturating_add(8);
             }
         }
@@ -664,7 +730,27 @@ impl BriefAssembler {
         }
 
         let section = format::truncate_to_budget_clean(lines.join(""), budget_tokens);
-        (section, score.min(100))
+        for (id, kind, detail_level, line, est) in pending_delivered {
+            if section.contains(line.trim_end()) {
+                receipt.delivered.push(RecallDeliveredItem {
+                    id,
+                    kind,
+                    detail_level,
+                    tokens_estimated: est,
+                    fts_rank: None,
+                    vec_rank: None,
+                    rrf_score: None,
+                });
+            } else {
+                receipt.omitted.push(RecallOmittedItem {
+                    id,
+                    reason: "budget_exceeded".to_string(),
+                    tokens_estimated: est,
+                });
+            }
+        }
+        receipt.tokens_used = estimate_tokens(&section);
+        (section, score.min(100), receipt)
     }
 
     // ── 生态按需路由模块 (Phase 16) ─────────────────────────────────────────
@@ -1045,5 +1131,55 @@ mod tests {
             .nth(1)
             .expect("memory section");
         assert!(mem_block.contains("5. "), "未用预算再分配后应能容纳至少 5 条记忆:\n{}", mem_block);
+    }
+
+    #[test]
+    fn test_brief_output_includes_redacted_recall_receipt() {
+        use crate::memory::{BuiltinMemoryProvider, MemoryItem, MemoryProvider};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let provider = Arc::new(BuiltinMemoryProvider::new(storage.clone()));
+        for idx in 0..8 {
+            provider
+                .store(&MemoryItem {
+                    id: format!("mem-receipt-{idx:02}"),
+                    memory_type: "decision".to_string(),
+                    content: format!(
+                        "receipt attribution test unique token alpha_{idx}_guardrail database policy"
+                    ),
+                    summary: None,
+                    tags: vec!["receipt".to_string()],
+                    source_agent: Some("test".to_string()),
+                    source_session: Some("sess-rcp".to_string()),
+                    created_at: format!("2026-12-06 11:{:02}:00", idx),
+                    score: Some(0.95),
+                    extra: HashMap::new(),
+                })
+                .expect("store memory");
+        }
+
+        let assembler = BriefAssembler::new(storage, Some(provider));
+        let secret_query = "alpha guardrail secret=token_xyz_42";
+        let output = assembler
+            .assemble(&BriefRequest {
+                query: secret_query.to_string(),
+                session_id: "sess-rcp".to_string(),
+                budget_tokens: 900,
+            })
+            .expect("assemble");
+
+        assert_eq!(output.receipt.schema, crate::memory::RECALL_RECEIPT_SCHEMA);
+        assert_eq!(
+            output.receipt.query_sha256,
+            crate::benchmark::provenance::sha256_hex(secret_query)
+        );
+        let rendered = output.receipt.render_markdown_block();
+        assert!(!rendered.contains("token_xyz_42"));
+        assert!(
+            !output.receipt.delivered.is_empty() || !output.receipt.omitted.is_empty(),
+            "receipt must trace delivered/omitted entries"
+        );
     }
 }

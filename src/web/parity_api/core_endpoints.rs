@@ -29,6 +29,13 @@ pub fn handle_brief(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> Htt
         .parse::<usize>()
         .unwrap_or(1500)
         .clamp(300, 8000);
+    let include_receipt = matches!(
+        query_str(req, "include_receipt", "false")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "true" | "1" | "yes"
+    );
 
     let storage_ref = storage.clone();
     let st = Storage::new(storage);
@@ -48,11 +55,20 @@ pub fn handle_brief(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> Htt
                 &output.markdown,
                 t0.elapsed().as_micros() as i64,
             );
-            WebResponse::success(serde_json::json!({
+            let mut payload = serde_json::json!({
                 "markdown": output.markdown,
                 "budget_tokens": budget,
                 "quality": output.quality,
-            }))
+            });
+            if include_receipt {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert(
+                        "receipt".to_string(),
+                        serde_json::to_value(&output.receipt).unwrap_or(serde_json::Value::Null),
+                    );
+                }
+            }
+            WebResponse::success(payload)
         }
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,

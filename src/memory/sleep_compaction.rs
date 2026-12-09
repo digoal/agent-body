@@ -24,6 +24,7 @@ use crate::benchmark::provenance::ProvenanceRule;
 use crate::body::envelope::{AutonomyEnvelope, AutonomyLevel};
 use crate::body::manifest::compute_body_id;
 use crate::config::Config;
+use crate::memory::admission::evaluate_sleep_summary_admission;
 use crate::memory::lifecycle::MemoryLifecycleManager;
 use crate::memory::SalienceTier;
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
@@ -357,6 +358,7 @@ impl SleepCompactionOrchestrator {
         let mut total_compacted_tokens = 0i64;
         let mut total_events_compacted = 0usize;
         let mut total_facts = 0usize;
+        let mut rejected_clusters = 0usize;
 
         for (topic, group) in by_topic {
             if group.len() < sc_cfg.min_events.max(2) {
@@ -377,10 +379,36 @@ impl SleepCompactionOrchestrator {
                 continue;
             }
 
+            let source_refs: Vec<&str> = group.iter().map(|m| m.content.as_str()).collect();
+            let verdict = evaluate_sleep_summary_admission(&clean_sum, &source_refs);
+            if !verdict.accepted {
+                rejected_clusters += 1;
+                AuditLogger::record_best_effort(
+                    storage,
+                    AuditEventInput::out_of_agent(
+                        "daemon_scheduler",
+                        "sleep_compactor",
+                        "memory_op",
+                        "sleep_compaction_admission_reject",
+                    )
+                    .with_trace(sc_cfg.audit_trace_id.clone())
+                    .with_target("memory_cluster", &topic)
+                    .with_concurrency_mode("L1_AUTONOMIC")
+                    .with_outcome("rejected_admission")
+                    .with_delta(serde_json::json!({
+                        "topic": topic,
+                        "reasons": verdict.reasons,
+                        "source_count": group.len(),
+                    })),
+                );
+                continue;
+            }
+
             let mut tags = BTreeSet::new();
             tags.insert("sleep_compacted".to_string());
             tags.insert("sleep_summary".to_string());
             tags.insert(topic.clone());
+            tags.insert(format!("evidence_count:{}", group.len()));
             let tag_vec: Vec<String> = tags.into_iter().collect();
 
             total_raw_tokens += raw_tok;
@@ -441,6 +469,8 @@ impl SleepCompactionOrchestrator {
             "dry_run"
         } else if total_events_compacted > 0 {
             "committed"
+        } else if rejected_clusters > 0 {
+            "rejected_admission"
         } else {
             "skipped_insufficient_events"
         };
@@ -512,4 +542,88 @@ fn sample_host_cpu_pct() -> f32 {
         }
     }
     10.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_mem(id: &str, content: &str, tag: &str) -> MemoryRecord {
+        MemoryRecord {
+            provenance: "test".to_string(),
+            confidence: 0.7,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            id: id.to_string(),
+            memory_type: "note".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec![tag.to_string()],
+            weight: 0.5,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        }
+    }
+
+    #[test]
+    fn test_sleep_compaction_admission_rejects_chatter_without_archiving_sources() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for i in 0..4 {
+            storage
+                .insert_memory(&mk_mem(
+                    &format!("chat-{i}"),
+                    "ok roger thanks ping pong 收到 好的 谢谢 辛苦了 ack noted done",
+                    "chatter",
+                ))
+                .expect("insert chatter");
+        }
+        let cfg = SleepCompactionConfig {
+            dry_run: false,
+            min_events: 2,
+            ..Default::default()
+        };
+        let rep = SleepCompactionOrchestrator::compact_sqlite_memories(&storage, &cfg)
+            .expect("compact sqlite");
+        assert_eq!(rep.state, "rejected_admission");
+        assert_eq!(rep.events_compacted, 0);
+        assert_eq!(rep.clusters_created, 0);
+        let active = storage.list_all_active_memories(50).expect("list active");
+        assert_eq!(active.len(), 4);
+    }
+
+    #[test]
+    fn test_sleep_compaction_admission_commits_grounded_cluster_with_evidence_tag() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for i in 0..3 {
+            storage
+                .insert_memory(&mk_mem(
+                    &format!("pg-{i}"),
+                    &format!(
+                        "PostgreSQL benchmark iteration: wal_level=replica shared_buffers=4GB checkpoint_timeout=15min reduces tail latency across replica nodes. Routine verbose execution trace log entry #{i} with repetitive operational telemetry padding for standby catchup monitoring."
+                    ),
+                    "pgbench",
+                ))
+                .expect("insert pg mem");
+        }
+        let cfg = SleepCompactionConfig {
+            dry_run: false,
+            min_events: 2,
+            ..Default::default()
+        };
+        let rep = SleepCompactionOrchestrator::compact_sqlite_memories(&storage, &cfg)
+            .expect("compact sqlite");
+        assert_eq!(rep.state, "committed");
+        assert_eq!(rep.events_compacted, 3);
+        assert_eq!(rep.clusters_created, 1);
+        let active = storage.list_all_active_memories(50).expect("list active");
+        assert_eq!(active.len(), 1);
+        assert!(active[0].tags.iter().any(|t| t == "evidence_count:3"));
+    }
 }

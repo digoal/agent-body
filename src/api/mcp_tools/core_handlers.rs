@@ -29,6 +29,7 @@ impl McpToolRegistry {
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let session_id = args.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let budget_tokens = args.get("budget_tokens").and_then(|v| v.as_u64()).unwrap_or(1500) as usize;
+                let include_receipt = args.get("include_receipt").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mode = cfg.effective_runtime_mode();
                 if mode == crate::config::RuntimeMode::Bypass {
                     crate::body::ShadowAbEngine::record_bypass_event(
@@ -55,7 +56,11 @@ impl McpToolRegistry {
                         output.tokens_used
                     ));
                 }
-                Ok(output.markdown)
+                let mut text = output.markdown;
+                if include_receipt {
+                    text.push_str(&output.receipt.render_markdown_block());
+                }
+                Ok(text)
             }
 
             "body_placement_suggest" => {
@@ -448,6 +453,7 @@ impl McpToolRegistry {
                 let as_of_epoch = args.get("as_of_epoch").and_then(|v| v.as_i64());
                 let include_history = args.get("include_history").and_then(|v| v.as_bool()).unwrap_or(false);
                 let tenant_scope = args.get("tenant_scope").and_then(|v| v.as_str()).unwrap_or("");
+                let include_receipt = args.get("include_receipt").and_then(|v| v.as_bool()).unwrap_or(false);
 
                 let cfg = crate::config::Config::load_effective_or_default();
                 if as_of_epoch.is_some()
@@ -500,7 +506,23 @@ impl McpToolRegistry {
                                 budget_tokens,
                                 detail,
                             );
-                            return Ok(packed.text);
+                            let mut text = packed.text;
+                            if include_receipt {
+                                let mut receipt = crate::memory::RecallReceipt::empty(
+                                    query,
+                                    "",
+                                    budget_tokens,
+                                    &snap.backend,
+                                    "pg_tx",
+                                );
+                                receipt.tokens_used = packed.tokens_used;
+                                receipt.search.raw_hit_count = hit_count;
+                                receipt.search.candidate_count = hit_count;
+                                receipt.delivered = packed.delivered_items;
+                                receipt.omitted = packed.omitted_items;
+                                text.push_str(&receipt.render_markdown_block());
+                            }
+                            return Ok(text);
                         }
                     }
                 }
@@ -508,11 +530,11 @@ impl McpToolRegistry {
                 if use_hybrid {
                     let arc_storage = Arc::new(self.storage.clone());
                     let engine = crate::memory::hybrid::HybridSearchEngine::new(arc_storage);
-                    let (results, gate_dec) = match tokio::runtime::Handle::try_current() {
+                    let (results, gate_dec, trace) = match tokio::runtime::Handle::try_current() {
                         Ok(rt) => {
                             if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
                                 tokio::task::block_in_place(|| {
-                                    rt.block_on(engine.search_hybrid_with_gate(query, limit))
+                                    rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))
                                 })?
                             } else {
                                 std::thread::scope(|s| {
@@ -520,7 +542,7 @@ impl McpToolRegistry {
                                         let local_rt = tokio::runtime::Builder::new_current_thread()
                                             .enable_all()
                                             .build()?;
-                                        local_rt.block_on(engine.search_hybrid_with_gate(query, limit))
+                                        local_rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))
                                     })
                                     .join()
                                     .map_err(|_| anyhow::anyhow!("hybrid gate worker thread panicked"))?
@@ -531,7 +553,7 @@ impl McpToolRegistry {
                             let rt = tokio::runtime::Builder::new_current_thread()
                                 .enable_all()
                                 .build()?;
-                            rt.block_on(engine.search_hybrid_with_gate(query, limit))?
+                            rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))?
                         }
                     };
 
@@ -569,7 +591,35 @@ impl McpToolRegistry {
                         budget_tokens,
                         detail,
                     );
-                    Ok(packed.text)
+                    let mut text = packed.text;
+                    if include_receipt {
+                        let mut receipt = crate::memory::RecallReceipt::empty(
+                            query,
+                            "",
+                            budget_tokens,
+                            "sqlite",
+                            &trace.search_mode,
+                        );
+                        receipt.tokens_used = packed.tokens_used;
+                        receipt.search.fallback_reason = trace.fallback_reason;
+                        receipt.search.raw_hit_count = trace.raw_hit_count;
+                        receipt.search.candidate_count = trace.candidate_count;
+                        receipt.delivered = packed
+                            .delivered_items
+                            .into_iter()
+                            .map(|mut item| {
+                                if let Some(hit) = results.iter().find(|r| r.memory.id == item.id) {
+                                    item.fts_rank = hit.fts_rank;
+                                    item.vec_rank = hit.vec_rank;
+                                    item.rrf_score = Some(hit.rrf_score);
+                                }
+                                item
+                            })
+                            .collect();
+                        receipt.omitted = packed.omitted_items;
+                        text.push_str(&receipt.render_markdown_block());
+                    }
+                    Ok(text)
                 } else {
                     let mm = MemoryManager::new(self.storage.clone());
                     let results = mm.search(query, limit)?;
@@ -593,7 +643,23 @@ impl McpToolRegistry {
                         budget_tokens,
                         detail,
                     );
-                    Ok(packed.text)
+                    let mut text = packed.text;
+                    if include_receipt {
+                        let mut receipt = crate::memory::RecallReceipt::empty(
+                            query,
+                            "",
+                            budget_tokens,
+                            "sqlite",
+                            "fts_only",
+                        );
+                        receipt.tokens_used = packed.tokens_used;
+                        receipt.search.raw_hit_count = hit_count;
+                        receipt.search.candidate_count = hit_count;
+                        receipt.delivered = packed.delivered_items;
+                        receipt.omitted = packed.omitted_items;
+                        text.push_str(&receipt.render_markdown_block());
+                    }
+                    Ok(text)
                 }
             }
 

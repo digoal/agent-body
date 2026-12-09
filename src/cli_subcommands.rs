@@ -743,6 +743,9 @@ pub(crate) enum MemoryCommands {
 
         #[arg(long, help = "可选项目/租户隔离域")]
         tenant_scope: Option<String>,
+
+        #[arg(long, default_value_t = false, help = "附加脱敏召回因果收据 (RecallReceipt)")]
+        receipt: bool,
     },
 
     #[command(about = "全面体检长期记忆健康度 (含冲突/衰减检测、PG 事务健康态、墓碑擦除与睡眠整理控制)")]

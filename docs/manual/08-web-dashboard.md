@@ -20,7 +20,7 @@
    - 浏览已纳管的 MCP Server、120+ SKILL 目录与脱敏后的外部服务通讯录；
    - 内置交互式 **Context Budget Router 演练沙盒**，输入任务意图与 Token 预算即可实时预览 Top-K 召回清单与节省 Token 百分比。
 5. **📐 规约 · 记忆 · 变更审计与 Mesh (Governance & Mesh)**：
-   - 集中展示 `body_brief` 自适应简报组装（含 AOPCC 乐观直通租约）、8 大放置规则推导与自演化、跨会话记忆（写入/RRF 混合检索/衰减与矛盾审计）、DuckDB 变更热力图/趋势/导出、宿主 GC/会话结清 `dry-run` 预览、`MeshEnvelope v1.0` 联邦图谱/对话/沙盒收件箱与 **`43/43`** 黑白屏同步矩阵。
+   - 集中展示 `body_brief` 自适应简报组装（含 AOPCC 乐观直通租约与可选 `include_receipt` 脱敏召回回执抽屉）、8 大放置规则推导与自演化、跨会话记忆（写入/RRF 混合检索/`include_receipt` 开关/衰减与矛盾审计）、DuckDB 变更热力图/趋势/导出、宿主 GC/会话结清 `dry-run` 预览、`MeshEnvelope v1.0` 联邦图谱/对话/沙盒收件箱与 **`43/43`** 黑白屏同步矩阵。
 6. **🎬 路演演示剧场 (Roadshow Live Demo Theater · Phase 22 / Phase 25 / Phase 45 升级)**：
    - 顶部提供「脑体分离 · Agent 本体 —— 比较优势的终极工程形态」导览与宿主机商业价值 ROI 实时账单（Context Token 节省率、工具/资产/图谱规模、`43/43` 对齐认证）；
    - 采用 **三层渐进式故事舞台**：第 1 层展示每幕「💡 一句话生活比喻 (`analogy`)」「🎯 核心用意 (`intent_summary`)」、3 张核心收益数字卡 (`hero_metrics`) 与演讲者 30 秒提词卡；第 2 层左右分屏对比「盲人 Agent 三步翻车故事线」vs「7 套真引擎驱动的专属可视化组件」（含第 7 幕「换脑不失忆 · 跨大脑 1ms 本体接力」）；第 3 层提供默认收起的 `<details>` 技术专家原始 JSON 核验抽屉；
@@ -33,7 +33,7 @@
 8. **📜 双域行为审计与自进化工作台 (Dual-Domain Audit & Self-Evolution · Phase 43)**：
    - 支持按 `IN_AGENT` / `OUT_OF_AGENT` 双域过滤审计流水、`trace_id` 因果链路钻取、DuckDB OLAP 聚合视图、一键触发审计自进化（AOPCC 租约滑窗升降级 + Placement/Feedback 反哺）与 Parquet/CSV 导出，同步回显等价 `agent-body audit` CLI 与 `body_audit_query` MCP 请求体。
 9. **🧬 本体中枢与稳态工作台 (Agent Embodiment Center · Phase 44~64)**：
-   - 展示确定性 `body_id`、六大生理器官实时自省、五维生命体征雷达与一键 `L1_AUTONOMIC` 稳态自愈、`L0~L3` 四级自治权限包络表、跨大脑 `ContinuityCapsule (<=300 tok)` 接力保存/恢复表单、内生 Wait Events (18/18) + `/proc/self` + 性能快照黄金基线差分/报告库（含 `delete_snapshot` / `delete_perf_report`）、`DIAG` `L1` 自调优、多本体 `/api/v1/mesh/body_manifest` 联邦名片视图，以及 **Phase 58/63 三态运行模式（`bypass`/`shadow_ab`/`body_only`）、MCP Schema 减税档位（`core`/`dev`/`ops`/`full`）与 Shadow A/B 证伪自愈（`H1~H5`）交互控制台**；
+   - 展示确定性 `body_id`、六大生理器官实时自省、五维生命体征雷达与一键 `L1_AUTONOMIC` 稳态自愈、`L0~L3` 四级自治权限包络表、跨大脑 `ContinuityCapsule (<=300 tok)` 接力保存/恢复表单（附非授权历史指针防注入契约提示与 `open_blockers`/`active_locks` 整段防截断保护）、内生 Wait Events (18/18) + `/proc/self` + 性能快照黄金基线差分/报告库（含 `delete_snapshot` / `delete_perf_report`）、`DIAG` `L1` 自调优、多本体 `/api/v1/mesh/body_manifest` 联邦名片视图，以及 **Phase 58/63 三态运行模式（`bypass`/`shadow_ab`/`body_only`）、MCP Schema 减税档位（`core`/`dev`/`ops`/`full`）与 Shadow A/B 证伪自愈（`H1~H5`）交互控制台**；
    - 拓扑/资产雷达同步支持按 `modality`、`asset_type`、`kv_filter`（如 `schema_version=2.0`）、`fuzzy`、`include_links` 过滤 Omni-RRF 召回，并支持一键触发 `--extract-knowhow` / `--backfill-multimodal` 扫描。
 
 ### 1.1 ☀️ 白天工程蓝图（默认） / 🌙 夜间深空双色调切换 (Phase 25+)
@@ -81,9 +81,11 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 | `POST` | `/api/v1/locks/release` | 按持有者匹配释放指定资源锁（force 默认拒绝） | Bearer Token |
 | `GET` | `/api/v1/ecosystem?q=<kw>` | MCP Server、SKILL 目录与外部服务通讯录清单 | 开放 |
 | `GET` | `/api/v1/ecosystem/route?intent=<q>&budget=600` | Context 防爆路由器演练与 Token 节省估算 | 开放 |
+| `GET` | `/api/v1/brief?intent=<q>&budget=1500&include_receipt=true` | 组装自适应开工简报（传 `include_receipt=true` 附 `agent-body.recall_receipt.v1` 脱敏回执） | 开放 |
 | `GET` | `/api/v1/governance?q=<kw>` | 放置规则、扫描策略、长期记忆、变更审计流与 Preflight 预检 | 开放 |
+| `GET` | `/api/v1/memories/search?q=<kw>&include_receipt=true` | 混合/FTS/双时态记忆检索（传 `include_receipt=true` 返回 `search_mode`/`fallback_reason` 与 `RecallReceipt`） | 开放 |
 | `GET` | `/api/v1/memories/audit` | 认知记忆体检（`tx_status` / `sleep_action=status` / `fast_weight_action=status,lineage` 只读探测） | 开放 |
-| `POST` | `/api/v1/memories/audit` | 记忆归档、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理与 M3 旁路快权重控制（`fast_weight_action=compact/unlearn/rollback`） | Bearer Token |
+| `POST` | `/api/v1/memories/audit` | 记忆归档、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理（含零 LLM 确定性准入门控，全拒返回 `rejected_admission`）与 M3 旁路快权重控制（`fast_weight_action=compact/unlearn/rollback`） | Bearer Token |
 | `GET` | `/api/v1/mesh/status` / `/api/v1/mesh/query` | 本机跨平台探针、Peer Mesh 状态与联邦动作查询 | 开放 |
 | `GET` | `/api/v1/mesh/ping` / `facts` / `locks` / `graph` / `body_manifest` | 节点间图谱、事实与本体名片联邦端点（带 `MeshEnvelope` 校验） | Token / HMAC |
 | `POST` | `/api/v1/mesh/dialogue` / `transfer` | `MeshEnvelope v1.0` HMAC 签名防重放对话与 `<=10MB` 沙盒投递 | HMAC-SHA256 |

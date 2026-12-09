@@ -59,7 +59,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 
 | MCP 工具名 | 核心功能 | 核心参数说明 |
 |---|---|---|
-| `body_brief` | 一键获取宿主硬件、活跃任务、资产、记忆简报与 AOPCC 开工乐观直通租约 (`<=120 tok`) | `query`, `session_id`, `budget_tokens` |
+| `body_brief` | 一键获取宿主硬件、活跃任务、资产、记忆简报与 AOPCC 开工乐观直通租约 (`<=120 tok`)，支持按需附加脱敏召回回执 (`RecallReceipt`) | `query`, `session_id`, `budget_tokens`（非 `core` 档另含 `include_receipt`） |
 | `body_placement_suggest` | 索取新文件/工程的标准存放路径与命名建议 | `object_type`, `name`, `intent`, `security_level` |
 | `body_placement_rules` | 查看生效的 8 大目录放置规范 | 无 |
 | `body_placement_learn` | 放置规范自演化：聚类挖掘新规则候选与持久化 | `min_samples`, `accept` |
@@ -71,7 +71,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
 | `body_memory_add` | 写入跨会话长期记忆（支持 `pg_tx` 双时态写穿与 CAS 纪元校验；内置存储支持 RFC3339 `expires_at`，到期停止召回并由后台归档） | `memory_type`, `content`, `summary`, `tags`, `expires_at`, `fact_key`, `evidence_tier`, `expected_epoch` |
-| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行与历史版本） | `query`, `limit`, `hybrid`, `as_of_epoch`, `include_history`, `tenant_scope` |
+| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `as_of_epoch`, `include_history`, `tenant_scope`（非 `core` 档另含 `include_receipt`） |
 | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
 | `body_links_visualize` | 导出当前实体拓扑关系为 Mermaid 架构图 (支持触发 L2/L3 挖掘) | `limit`, `discover_semantic` |
@@ -111,8 +111,10 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 > | `tool_stats`（兼容别名 `statements`） | `SessionToolStatsReport` | 工具耗时画像 Top-N + 跨 Agent P95 时序趋势 |
 > | `dashboard` | `SessionDashboard` | 会话维度 Top-N 排行 + S0~S8 确定性洞察 + 可复算健康分 |
 >
+> - 上述 `body_brief` / `body_memory_search` 在最小暴露 `core` 档下保持零新增必填项；切至 `dev` / `ops` / `full` 档可传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，<= 8 KiB）。
 > ```json
 > {"name": "body_state", "arguments": {"action": "dashboard", "ttl_secs": 60, "top_n": 5}}
+> - 上述 `body_brief` / `body_memory_search` 在最小暴露 `core` 档下保持零新增必填项；切至 `dev` / `ops` / `full` 档可传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，<= 8 KiB）。
 > ```
 
 ---

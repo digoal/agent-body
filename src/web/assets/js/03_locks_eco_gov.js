@@ -292,11 +292,20 @@ async function loadGovernance() {
 async function runBriefAssemble() {
   const intent = document.getElementById("brief-intent")?.value || "";
   const budget = document.getElementById("brief-budget")?.value || "1500";
+  const includeReceipt = document.getElementById("brief-receipt-chk")?.checked ?? false;
   const out = document.getElementById("brief-result");
   try {
-    const res = await apiGet(`/api/v1/brief?intent=${encodeURIComponent(intent)}&budget=${encodeURIComponent(budget)}`);
-    mirrorBlackScreen(`agent-body brief`, "body_brief", { query: intent, budget_tokens: Number(budget) });
-    if (out) out.innerHTML = `<div class="muted-text" style="margin-bottom:6px;">综合质量分: <span class="badge badge-ok">${res.quality?.overall ?? "-"}/100</span></div><pre class="md-pre">${esc(res.markdown)}</pre>`;
+    const qs = `intent=${encodeURIComponent(intent)}&budget=${encodeURIComponent(budget)}${includeReceipt ? "&include_receipt=true" : ""}`;
+    const res = await apiGet(`/api/v1/brief?${qs}`);
+    const mcpArgs = includeReceipt
+      ? { query: intent, budget_tokens: Number(budget), include_receipt: true }
+      : { query: intent, budget_tokens: Number(budget) };
+    mirrorBlackScreen(`agent-body brief${includeReceipt ? " --receipt" : ""}`, "body_brief", mcpArgs);
+    const r = res.receipt;
+    const receiptHtml = r
+      ? `<div class="muted-text" style="margin:6px 0;">召回回执: mode=<code>${esc(r.search?.search_mode || "-")}</code> · delivered=${(r.delivered || []).length} · omitted=${(r.omitted || []).length}</div>${rawJsonDrawer(r, "查看脱敏召回回执 (RecallReceipt)")}`
+      : "";
+    if (out) out.innerHTML = `<div class="muted-text" style="margin-bottom:6px;">综合质量分: <span class="badge badge-ok">${res.quality?.overall ?? "-"}/100</span></div><pre class="md-pre">${esc(res.markdown)}</pre>${receiptHtml}`;
   } catch (e) {
     if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
@@ -365,16 +374,24 @@ async function runMemoryAdd() {
 async function runMemorySearch() {
   const q = document.getElementById("gov-mem-search")?.value || "";
   const hybrid = document.getElementById("mem-hybrid-chk")?.checked ?? true;
+  const includeReceipt = document.getElementById("mem-receipt-chk")?.checked ?? false;
   const out = document.getElementById("gov-memories");
   try {
-    const res = await apiGet(`/api/v1/memories/search?q=${encodeURIComponent(q)}&hybrid=${hybrid}`);
-    mirrorBlackScreen(`agent-body memory search "${q}"${hybrid ? " --hybrid" : ""}`, "body_memory_search", { query: q, hybrid });
+    const res = await apiGet(`/api/v1/memories/search?q=${encodeURIComponent(q)}&hybrid=${hybrid}${includeReceipt ? "&include_receipt=true" : ""}`);
+    const mcpArgs = includeReceipt ? { query: q, hybrid, include_receipt: true } : { query: q, hybrid };
+    mirrorBlackScreen(`agent-body memory search "${q}"${hybrid ? " --hybrid" : ""}${includeReceipt ? " --receipt" : ""}`, "body_memory_search", mcpArgs);
     const items = res.items || [];
-    if (out) out.innerHTML = items.map((item) => {
+    const listHtml = items.map((item) => {
       const m = item.memory || item;
       const rrf = item.rrf_score !== undefined ? ` · RRF ${Number(item.rrf_score).toFixed(4)}` : "";
       return `<div class="item-box"><div class="item-top"><span class="badge">${esc(m.memory_type)}</span><span class="muted-text">${esc(res.mode)}${rrf}</span></div><div>${esc(m.summary || (m.content || "").slice(0, 160))}</div></div>`;
     }).join("") || '<div class="empty">无匹配记忆</div>';
+    const r = res.receipt;
+    const fb = r?.search?.fallback_reason ? ` · fallback=${esc(r.search.fallback_reason)}` : "";
+    const receiptHtml = r
+      ? `<div class="muted-text" style="margin:6px 0;">召回回执: mode=<code>${esc(r.search?.search_mode || res.mode || "-")}</code>${fb} · delivered=${(r.delivered || []).length} · omitted=${(r.omitted || []).length}</div>${rawJsonDrawer(r, "查看脱敏召回回执 (RecallReceipt)")}`
+      : "";
+    if (out) out.innerHTML = `${listHtml}${receiptHtml}`;
   } catch (e) {
     if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }

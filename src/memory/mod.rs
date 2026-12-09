@@ -13,6 +13,8 @@ pub mod intake;
 pub mod embedding;
 pub mod fast_weight;
 pub mod sleep_compaction;
+pub mod receipt;
+pub mod admission;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -30,6 +32,10 @@ pub use fast_weight::{FastWeightOrchestrator, FastWeightStatusReport};
 pub use jit_pack::{
     is_critical_memory, pack_memory_entries, JitMemoryEntry, JitPackResult, MemoryDetailLevel,
 };
+pub use receipt::{
+    RecallDeliveredItem, RecallOmittedItem, RecallReceipt, RecallSearchTrace, RECALL_RECEIPT_SCHEMA,
+};
+pub use admission::{evaluate_sleep_summary_admission, AdmissionVerdict};
 pub use lifecycle::{
     SalienceBreakdown, SalienceInput, SalienceScore, SalienceScorer, SalienceTier,
 };

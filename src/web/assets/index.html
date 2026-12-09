@@ -358,6 +358,7 @@
                 <div class="sandbox-controls">
                   <input id="brief-intent" class="input flex-1" type="text" value="宿主机运行状态与近期变更" placeholder="任务意图..." />
                   <input id="brief-budget" class="input input-sm" style="width:90px;" type="number" value="1500" />
+                  <label class="chip"><input id="brief-receipt-chk" type="checkbox" /> 召回回执</label>
                 </div>
                 <div id="brief-result" class="card-body"></div>
               </div>
@@ -409,6 +410,7 @@
                 <div class="sandbox-controls" style="padding-top:0;">
                   <input id="gov-mem-search" class="input flex-1" type="text" placeholder="输入关键词检索记忆..." />
                   <label class="chip"><input id="mem-hybrid-chk" type="checkbox" checked /> RRF 混合</label>
+                  <label class="chip"><input id="mem-receipt-chk" type="checkbox" /> 召回回执</label>
                   <button id="btn-mem-search" class="btn btn-ghost btn-xs">🔍 检索</button>
                 </div>
                 <div id="gov-memories" class="card-body scroll-sm"></div>
@@ -868,6 +870,7 @@
             <div class="panel-grid-2 mt-12">
               <div class="card">
                 <div class="item-top"><strong>🧬 跨大脑连续性接力胶囊 (ContinuityCapsule &lt;=300 tok)</strong></div>
+                <div class="muted-text" style="margin-top:4px;font-size:12px;">契约：历史指针，执行前须核验当前事实与源码，非授权；关键阻塞项与锁采用整段保护（不半截截断）。</div>
                 <div class="form-row mt-8" style="display:flex;gap:6px;flex-wrap:wrap;">
                   <input id="body-cp-brain" class="input" type="text" placeholder="来源大脑 (如 antigravity)" style="width:145px;" value="web-brain" />
                   <input id="body-cp-goal" class="input" type="text" placeholder="输入核心目标摘要，保存供下一任大脑接力..." style="flex:1;min-width:200px;" />

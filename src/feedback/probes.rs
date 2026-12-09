@@ -354,12 +354,14 @@ impl SelfEvolutionProbeEngine {
             comparator_baseline: "SLA <= 25,000 μs & 记忆唯一率 >= 85%".into(),
             measured_value: format!("{} μs · 唯一率 {:.1}% · 乐观租约 {} 条", brief_us, dup_ratio, lease_cnt),
             delta_summary: format!(
-                "简报体积 {} tok · 重复记忆从 {} -> {} 条 · 有效租约={} (碰壁降级记录={})",
+                "简报体积 {} tok · 重复记忆从 {} -> {} 条 · 有效租约={} (碰壁降级记录={}) · 召回回执 delivered={} omitted={}",
                 brief_out.tokens_used,
                 pre_stats.duplicate_auto_sync_count,
                 post_stats.duplicate_auto_sync_count,
                 lease_cnt,
-                miss_cnt
+                miss_cnt,
+                brief_out.receipt.delivered.len(),
+                brief_out.receipt.omitted.len()
             ),
             healthy: p1_healthy,
             healed_action: if auto_heal && pre_stats.duplicate_auto_sync_count > 0 {

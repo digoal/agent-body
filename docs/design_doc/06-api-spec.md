@@ -767,9 +767,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 | 方法 | 路径 | 对应 MCP 工具 |
 |------|------|---------------|
-| GET | `/brief` | body_brief |
+| GET | `/brief`（支持 `?include_receipt=true` 返回 `RecallReceipt`） | body_brief |
 | POST | `/memory` | body_memory_add |
-| GET | `/memory/search?q=...` | body_memory_search |
+| GET | `/memory/search?q=...`（parity 路由 `/api/v1/memories/search` 支持 `?include_receipt=true`） | body_memory_search |
 | GET | `/memory?last=20` | body_memory_list |
 | PATCH | `/memory/:id` | body_memory_update |
 | DELETE | `/memory/:id` | body_memory_delete |

@@ -37,7 +37,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             })?;
         }
 
-        Commands::Brief { query, session_id, budget_tokens, legacy } => {
+        Commands::Brief { query, session_id, budget_tokens, legacy, receipt } => {
             let t0 = std::time::Instant::now();
             if cfg.effective_runtime_mode() == agent_body::config::RuntimeMode::Bypass {
                 agent_body::body::ShadowAbEngine::record_bypass_event(
@@ -77,7 +77,11 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     session_id,
                     budget_tokens,
                 })?;
-                output.markdown
+                let mut md = output.markdown;
+                if receipt {
+                    md.push_str(&output.receipt.render_markdown_block());
+                }
+                md
             };
             print!("{}", out);
             agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
@@ -253,6 +257,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     as_of_epoch,
                     include_history,
                     tenant_scope,
+                    receipt,
                 } => {
                     let t0 = std::time::Instant::now();
                     let provider_ref = storage.provider().clone();
@@ -278,14 +283,16 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                                 },
                             )?;
                             if !snap.fallback_active || as_of_epoch.is_some() || include_history {
+                                let hit_count = snap.hits.len();
                                 out.push_str(&format!(
                                     "记忆搜索结果 (事务快照 {}, snapshot_epoch={}, 共 {} 条):\n",
                                     snap.backend,
                                     snap.snapshot_epoch,
-                                    snap.hits.len()
+                                    hit_count
                                 ));
+                                let mut delivered = Vec::with_capacity(hit_count);
                                 for ev in snap.hits {
-                                    out.push_str(&format!(
+                                    let line = format!(
                                         "  - [{}|epoch:{}|{}] {} (fact_key: {}, status: {})\n",
                                         ev.memory_type,
                                         ev.tx_epoch,
@@ -293,7 +300,31 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                                         ev.content,
                                         ev.fact_key,
                                         ev.embedding_status
-                                    ));
+                                    );
+                                    delivered.push(agent_body::memory::RecallDeliveredItem {
+                                        id: ev.fact_key,
+                                        kind: ev.memory_type,
+                                        detail_level: "full".to_string(),
+                                        tokens_estimated: agent_body::brief::estimate_tokens(&line),
+                                        fts_rank: None,
+                                        vec_rank: None,
+                                        rrf_score: None,
+                                    });
+                                    out.push_str(&line);
+                                }
+                                if receipt {
+                                    let mut rec = agent_body::memory::RecallReceipt::empty(
+                                        &query,
+                                        "",
+                                        0,
+                                        &snap.backend,
+                                        "pg_tx",
+                                    );
+                                    rec.tokens_used = agent_body::brief::estimate_tokens(&out);
+                                    rec.search.raw_hit_count = hit_count;
+                                    rec.search.candidate_count = hit_count;
+                                    rec.delivered = delivered;
+                                    out.push_str(&rec.render_markdown_block());
                                 }
                                 print!("{}", out);
                                 agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
@@ -309,22 +340,74 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     }
                     if hybrid {
                         let arc_storage = std::sync::Arc::new(storage);
-                        let results = tokio::runtime::Runtime::new()?.block_on(async {
+                        let (results, trace) = tokio::runtime::Runtime::new()?.block_on(async {
                             let engine = agent_body::memory::hybrid::HybridSearchEngine::new(arc_storage);
-                            engine.search_hybrid(&query, limit).await
+                            engine.search_hybrid_traced(&query, limit).await
                         })?;
                         out.push_str(&format!("记忆搜索结果 (混合模式 RRF, 共 {} 条):\n", results.len()));
+                        let mut delivered = Vec::with_capacity(results.len());
                         for r in results {
                             let sim_str = r.cosine_similarity.map(|s| format!(" (语义相似度: {:.2})", s)).unwrap_or_default();
-                            out.push_str(&format!("  - [{}] {} [RRF: {:.4}]{} (ID: {})\n",
-                                r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, r.memory.id));
+                            let line = format!("  - [{}] {} [RRF: {:.4}]{} (ID: {})\n",
+                                r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, r.memory.id);
+                            delivered.push(agent_body::memory::RecallDeliveredItem {
+                                id: r.memory.id,
+                                kind: r.memory.memory_type,
+                                detail_level: "full".to_string(),
+                                tokens_estimated: agent_body::brief::estimate_tokens(&line),
+                                fts_rank: r.fts_rank,
+                                vec_rank: r.vec_rank,
+                                rrf_score: Some(r.rrf_score),
+                            });
+                            out.push_str(&line);
+                        }
+                        if receipt {
+                            let mut rec = agent_body::memory::RecallReceipt::empty(
+                                &query,
+                                "",
+                                0,
+                                "sqlite",
+                                &trace.search_mode,
+                            );
+                            rec.tokens_used = agent_body::brief::estimate_tokens(&out);
+                            rec.search.fallback_reason = trace.fallback_reason;
+                            rec.search.raw_hit_count = trace.raw_hit_count;
+                            rec.search.candidate_count = trace.candidate_count;
+                            rec.delivered = delivered;
+                            out.push_str(&rec.render_markdown_block());
                         }
                     } else {
                         let mm = MemoryManager::new(storage);
                         let results = mm.search(&query, limit)?;
-                        out.push_str(&format!("记忆搜索结果 (FTS 纯文本, 共 {} 条):\n", results.len()));
+                        let hit_count = results.len();
+                        out.push_str(&format!("记忆搜索结果 (FTS 纯文本, 共 {} 条):\n", hit_count));
+                        let mut delivered = Vec::with_capacity(hit_count);
                         for m in results {
-                            out.push_str(&format!("  - [{}] {} (ID: {})\n", m.memory_type, m.content, m.id));
+                            let line = format!("  - [{}] {} (ID: {})\n", m.memory_type, m.content, m.id);
+                            delivered.push(agent_body::memory::RecallDeliveredItem {
+                                id: m.id,
+                                kind: m.memory_type,
+                                detail_level: "full".to_string(),
+                                tokens_estimated: agent_body::brief::estimate_tokens(&line),
+                                fts_rank: None,
+                                vec_rank: None,
+                                rrf_score: None,
+                            });
+                            out.push_str(&line);
+                        }
+                        if receipt {
+                            let mut rec = agent_body::memory::RecallReceipt::empty(
+                                &query,
+                                "",
+                                0,
+                                "sqlite",
+                                "fts_only",
+                            );
+                            rec.tokens_used = agent_body::brief::estimate_tokens(&out);
+                            rec.search.raw_hit_count = hit_count;
+                            rec.search.candidate_count = hit_count;
+                            rec.delivered = delivered;
+                            out.push_str(&rec.render_markdown_block());
                         }
                     }
                     print!("{}", out);

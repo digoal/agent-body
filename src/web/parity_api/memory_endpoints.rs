@@ -124,6 +124,45 @@ pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
     }
 }
 
+fn maybe_attach_receipt(
+    payload: &mut serde_json::Value,
+    receipt: Option<&crate::memory::RecallReceipt>,
+) {
+    let Some(r) = receipt else {
+        return;
+    };
+    if let Ok(r_val) = serde_json::to_value(r) {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("receipt".to_string(), r_val);
+        }
+    }
+}
+
+fn build_records_receipt(
+    query: &str,
+    limit: usize,
+    mode: &str,
+    items: &[crate::storage::models::MemoryRecord],
+) -> crate::memory::RecallReceipt {
+    let mut receipt = crate::memory::RecallReceipt::empty(query, "", limit, "sqlite", mode);
+    receipt.search.raw_hit_count = items.len();
+    receipt.search.candidate_count = items.len();
+    for m in items {
+        let est = crate::brief::estimate_tokens(&m.content).max(1);
+        receipt.tokens_used += est;
+        receipt.delivered.push(crate::memory::RecallDeliveredItem {
+            id: m.id.clone(),
+            kind: m.memory_type.clone(),
+            detail_level: "standard".to_string(),
+            tokens_estimated: est,
+            fts_rank: None,
+            vec_rank: None,
+            rrf_score: None,
+        });
+    }
+    receipt
+}
+
 pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let q = query_str(req, "q", "");
     let limit = query_str(req, "limit", "15")
@@ -134,6 +173,13 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
     let as_of_epoch = query_str(req, "as_of_epoch", "").parse::<i64>().ok();
     let include_history = query_str(req, "include_history", "false") == "true";
     let tenant_scope = query_str(req, "tenant_scope", "");
+    let include_receipt = matches!(
+        query_str(req, "include_receipt", "false")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes"
+    );
 
     let cfg = Config::load_effective_or_default();
     if as_of_epoch.is_some()
@@ -157,12 +203,44 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
                 },
             ) {
                 Ok(snap) if !snap.fallback_active || as_of_epoch.is_some() || include_history => {
-                    return WebResponse::success(serde_json::json!({
+                    let receipt = if include_receipt {
+                        let mut r = crate::memory::RecallReceipt::empty(
+                            q.trim(),
+                            "",
+                            limit,
+                            &snap.backend,
+                            "pg_tx",
+                        );
+                        if snap.fallback_active {
+                            r.search.fallback_reason = Some("pg_tx_fallback".to_string());
+                        }
+                        r.search.raw_hit_count = snap.hits.len();
+                        r.search.candidate_count = snap.hits.len();
+                        for ev in &snap.hits {
+                            let est = crate::brief::estimate_tokens(&ev.content).max(1);
+                            r.tokens_used += est;
+                            r.delivered.push(crate::memory::RecallDeliveredItem {
+                                id: ev.fact_key.clone(),
+                                kind: ev.memory_type.clone(),
+                                detail_level: "standard".to_string(),
+                                tokens_estimated: est,
+                                fts_rank: None,
+                                vec_rank: None,
+                                rrf_score: None,
+                            });
+                        }
+                        Some(r)
+                    } else {
+                        None
+                    };
+                    let mut payload = serde_json::json!({
                         "mode": snap.backend,
                         "snapshot_epoch": snap.snapshot_epoch,
                         "fallback_active": snap.fallback_active,
                         "items": snap.hits,
-                    }));
+                    });
+                    maybe_attach_receipt(&mut payload, receipt.as_ref());
+                    return WebResponse::success(payload);
                 }
                 _ => {}
             }
@@ -177,16 +255,19 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
             .filter(|memory| memory.is_recallable())
             .take(limit)
             .collect::<Vec<_>>();
-        return WebResponse::success(serde_json::json!({
+        let receipt = include_receipt.then(|| build_records_receipt("", limit, "recent", &items));
+        let mut payload = serde_json::json!({
             "mode": "recent",
             "items": items,
-        }));
+        });
+        maybe_attach_receipt(&mut payload, receipt.as_ref());
+        return WebResponse::success(payload);
     }
 
     let st = Storage::new(storage);
     if hybrid {
         let engine = HybridSearchEngine::new(Arc::new(st));
-        let fut = engine.search_hybrid(q.trim(), limit);
+        let fut = engine.search_hybrid_traced(q.trim(), limit);
         let results = match tokio::runtime::Handle::try_current() {
             Ok(rt) => rt.block_on(fut),
             Err(_) => match tokio::runtime::Runtime::new() {
@@ -200,10 +281,47 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
             },
         };
         match results {
-            Ok(list) => WebResponse::success(serde_json::json!({
-                "mode": "hybrid_rrf",
-                "items": list,
-            })),
+            Ok((list, trace)) => {
+                let mut payload = serde_json::json!({
+                    "mode": trace.search_mode,
+                    "items": list,
+                });
+                if let Some(ref reason) = trace.fallback_reason {
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert(
+                            "fallback_reason".to_string(),
+                            serde_json::Value::String(reason.clone()),
+                        );
+                    }
+                }
+                if include_receipt {
+                    let mut receipt = crate::memory::RecallReceipt::empty(
+                        q.trim(),
+                        "",
+                        limit,
+                        "sqlite",
+                        &trace.search_mode,
+                    );
+                    receipt.search.fallback_reason = trace.fallback_reason;
+                    receipt.search.raw_hit_count = trace.raw_hit_count;
+                    receipt.search.candidate_count = trace.candidate_count;
+                    for r in &list {
+                        let est = crate::brief::estimate_tokens(&r.memory.content).max(1);
+                        receipt.tokens_used += est;
+                        receipt.delivered.push(crate::memory::RecallDeliveredItem {
+                            id: r.memory.id.clone(),
+                            kind: r.memory.memory_type.clone(),
+                            detail_level: "standard".to_string(),
+                            tokens_estimated: est,
+                            fts_rank: r.fts_rank,
+                            vec_rank: r.vec_rank,
+                            rrf_score: Some(r.rrf_score),
+                        });
+                    }
+                    maybe_attach_receipt(&mut payload, Some(&receipt));
+                }
+                WebResponse::success(payload)
+            }
             Err(e) => WebResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("Hybrid memory search failed: {}", e),
@@ -212,10 +330,16 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
     } else {
         let mm = MemoryManager::new(st);
         match mm.search(q.trim(), limit) {
-            Ok(list) => WebResponse::success(serde_json::json!({
-                "mode": "fts",
-                "items": list,
-            })),
+            Ok(list) => {
+                let receipt =
+                    include_receipt.then(|| build_records_receipt(q.trim(), limit, "fts", &list));
+                let mut payload = serde_json::json!({
+                    "mode": "fts",
+                    "items": list,
+                });
+                maybe_attach_receipt(&mut payload, receipt.as_ref());
+                WebResponse::success(payload)
+            }
             Err(e) => WebResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("FTS memory search failed: {}", e),

@@ -633,7 +633,14 @@ mod tests {
         // 1. Brief & Placement
         let r_brief = server::WebServer::route_request_arc(&get_req("/api/v1/brief", &[("intent", "postgres")]), storage.clone(), &start_time, &None);
         assert_eq!(r_brief.status, StatusCode::OK);
-        assert!(std::str::from_utf8(&r_brief.body).unwrap().contains("quality"));
+        let brief_body = std::str::from_utf8(&r_brief.body).unwrap();
+        assert!(brief_body.contains("quality"));
+        assert!(!brief_body.contains("\"agent-body.recall_receipt.v1\""));
+        let r_brief_rc = server::WebServer::route_request_arc(&get_req("/api/v1/brief", &[("intent", "postgres"), ("include_receipt", "true")]), storage.clone(), &start_time, &None);
+        assert_eq!(r_brief_rc.status, StatusCode::OK);
+        let brief_rc_body = std::str::from_utf8(&r_brief_rc.body).unwrap();
+        assert!(brief_rc_body.contains("\"receipt\""));
+        assert!(brief_rc_body.contains("\"agent-body.recall_receipt.v1\""));
 
         let r_place = server::WebServer::route_request_arc(
             &post_req("/api/v1/placement/suggest", serde_json::json!({"object_type": "script", "name": "demo_crawler", "intent": "抓取数据"})),
@@ -702,7 +709,15 @@ mod tests {
         assert_eq!(r_madd.status, StatusCode::OK);
         let r_ms = server::WebServer::route_request_arc(&get_req("/api/v1/memories/search", &[("q", "parity"), ("hybrid", "false")]), storage.clone(), &start_time, &None);
         assert_eq!(r_ms.status, StatusCode::OK);
-        assert!(std::str::from_utf8(&r_ms.body).unwrap().contains("parity web memory test"));
+        let ms_body = std::str::from_utf8(&r_ms.body).unwrap();
+        assert!(ms_body.contains("parity web memory test"));
+        assert!(!ms_body.contains("\"agent-body.recall_receipt.v1\""));
+        let r_ms_rc = server::WebServer::route_request_arc(&get_req("/api/v1/memories/search", &[("q", "parity"), ("hybrid", "false"), ("include_receipt", "true")]), storage.clone(), &start_time, &None);
+        assert_eq!(r_ms_rc.status, StatusCode::OK);
+        let ms_rc_body = std::str::from_utf8(&r_ms_rc.body).unwrap();
+        assert!(ms_rc_body.contains("\"receipt\""));
+        assert!(ms_rc_body.contains("\"agent-body.recall_receipt.v1\""));
+        assert!(ms_rc_body.contains("\"query_sha256\""));
         let r_ma = server::WebServer::route_request_arc(&get_req("/api/v1/memories/audit", &[]), storage.clone(), &start_time, &None);
         assert_eq!(r_ma.status, StatusCode::OK);
 

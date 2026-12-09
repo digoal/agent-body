@@ -40,7 +40,7 @@ pub struct JitMemoryEntry<'a> {
 }
 
 /// JIT 打包产物与可观测指标
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JitPackResult {
     pub text: String,
     pub tokens_used: usize,
@@ -50,6 +50,8 @@ pub struct JitPackResult {
     pub critical_included: usize,
     pub compressed_hits: usize,
     pub truncated: bool,
+    pub delivered_items: Vec<crate::memory::receipt::RecallDeliveredItem>,
+    pub omitted_items: Vec<crate::memory::receipt::RecallOmittedItem>,
 }
 
 /// 判断记忆是否属于关键记忆（优先保真，避免被长尾低优记忆挤出预算）
@@ -107,6 +109,64 @@ fn count_delivered(text: &str, entries: &[JitMemoryEntry<'_>]) -> (usize, usize)
     (included, critical_included)
 }
 
+fn build_pack_trace(
+    text: &str,
+    entries: &[JitMemoryEntry<'_>],
+    full_lines: &[String],
+    detail: MemoryDetailLevel,
+    chosen: Option<&[Option<String>]>,
+    is_compressed: Option<&[bool]>,
+) -> (
+    Vec<crate::memory::receipt::RecallDeliveredItem>,
+    Vec<crate::memory::receipt::RecallOmittedItem>,
+) {
+    let mut delivered = Vec::new();
+    let mut omitted = Vec::new();
+    for (idx, e) in entries.iter().enumerate() {
+        let marker = format!("(ID: {})", e.id);
+        let full_line = full_lines
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format_full_line(e));
+        if text.contains(&marker) {
+            let compressed = is_compressed
+                .and_then(|c| c.get(idx).copied())
+                .unwrap_or(false);
+            let detail_label = match detail {
+                MemoryDetailLevel::Micro => "micro",
+                MemoryDetailLevel::Full => "full",
+                MemoryDetailLevel::Standard => {
+                    if compressed {
+                        "compressed"
+                    } else {
+                        "standard"
+                    }
+                }
+            };
+            let rendered_line = chosen
+                .and_then(|slots| slots.get(idx))
+                .and_then(|s| s.as_ref())
+                .unwrap_or(&full_line);
+            delivered.push(crate::memory::receipt::RecallDeliveredItem {
+                id: e.id.to_string(),
+                kind: e.memory_type.to_string(),
+                detail_level: detail_label.to_string(),
+                tokens_estimated: estimate_tokens(rendered_line),
+                fts_rank: None,
+                vec_rank: None,
+                rrf_score: None,
+            });
+        } else {
+            omitted.push(crate::memory::receipt::RecallOmittedItem {
+                id: e.id.to_string(),
+                reason: "budget_exceeded".to_string(),
+                tokens_estimated: estimate_tokens(&full_line),
+            });
+        }
+    }
+    (delivered, omitted)
+}
+
 /// 将记忆条目按 `detail` 与 `budget_tokens` 进行自适应打包
 pub fn pack_memory_entries(
     header: &str,
@@ -121,6 +181,9 @@ pub fn pack_memory_entries(
         .count();
 
     if budget_tokens == 0 {
+        let full_lines: Vec<String> = entries.iter().map(format_full_line).collect();
+        let (delivered_items, omitted_items) =
+            build_pack_trace("", entries, &full_lines, detail, None, None);
         return JitPackResult {
             text: String::new(),
             tokens_used: 0,
@@ -130,6 +193,8 @@ pub fn pack_memory_entries(
             critical_included: 0,
             compressed_hits: 0,
             truncated: !entries.is_empty(),
+            delivered_items,
+            omitted_items,
         };
     }
 
@@ -149,6 +214,8 @@ pub fn pack_memory_entries(
             critical_included: 0,
             compressed_hits: 0,
             truncated: false,
+            delivered_items: Vec::new(),
+            omitted_items: Vec::new(),
         };
     }
 
@@ -166,6 +233,8 @@ pub fn pack_memory_entries(
             raw
         };
         let (included_hits, critical_included) = count_delivered(&text, entries);
+        let (delivered_items, omitted_items) =
+            build_pack_trace(&text, entries, &full_lines, detail, None, None);
         return JitPackResult {
             tokens_used: estimate_tokens(&text),
             text,
@@ -175,6 +244,8 @@ pub fn pack_memory_entries(
             critical_included,
             compressed_hits: 0,
             truncated,
+            delivered_items,
+            omitted_items,
         };
     }
 
@@ -185,6 +256,8 @@ pub fn pack_memory_entries(
         }
         let tokens_all = estimate_tokens(&raw_all);
         if tokens_all <= budget_tokens {
+            let (delivered_items, omitted_items) =
+                build_pack_trace(&raw_all, entries, &full_lines, detail, None, None);
             return JitPackResult {
                 text: raw_all,
                 tokens_used: tokens_all,
@@ -194,6 +267,8 @@ pub fn pack_memory_entries(
                 critical_included: total_hits.min(critical_total),
                 compressed_hits: 0,
                 truncated: false,
+                delivered_items,
+                omitted_items,
             };
         }
     }
@@ -253,6 +328,20 @@ pub fn pack_memory_entries(
         let raw = format!("{}{}", header, compact_lines[first_idx]);
         let text = truncate_to_budget_clean(raw, budget_tokens);
         let (included_hits, critical_included) = count_delivered(&text, entries);
+        let fallback_slots: Vec<Option<String>> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, _)| (i == first_idx).then(|| compact_lines[first_idx].clone()))
+            .collect();
+        let fallback_compressed: Vec<bool> = vec![true; entries.len()];
+        let (delivered_items, omitted_items) = build_pack_trace(
+            &text,
+            entries,
+            &full_lines,
+            detail,
+            Some(&fallback_slots),
+            Some(&fallback_compressed),
+        );
         return JitPackResult {
             tokens_used: estimate_tokens(&text),
             text,
@@ -262,6 +351,8 @@ pub fn pack_memory_entries(
             critical_included,
             compressed_hits: included_hits,
             truncated: true,
+            delivered_items,
+            omitted_items,
         };
     }
 
@@ -309,6 +400,14 @@ pub fn pack_memory_entries(
     }
 
     let (included_hits, critical_included) = count_delivered(&text, entries);
+    let (delivered_items, omitted_items) = build_pack_trace(
+        &text,
+        entries,
+        &full_lines,
+        detail,
+        Some(&chosen),
+        Some(&is_compressed),
+    );
     JitPackResult {
         tokens_used: estimate_tokens(&text),
         text,
@@ -318,6 +417,8 @@ pub fn pack_memory_entries(
         critical_included,
         compressed_hits,
         truncated,
+        delivered_items,
+        omitted_items,
     }
 }
 
@@ -407,5 +508,39 @@ mod tests {
         );
         assert!(tiny.tokens_used <= 20, "tiny budget violated: {}", tiny.tokens_used);
         assert!(tiny.text.contains("已截断"));
+    }
+
+    #[test]
+    fn test_jit_pack_trace_completeness() {
+        let entries: Vec<JitMemoryEntry<'_>> = (0..6)
+            .map(|i| JitMemoryEntry {
+                id: match i {
+                    0 => "mem-trace-0",
+                    1 => "mem-trace-1",
+                    2 => "mem-trace-2",
+                    3 => "mem-trace-3",
+                    4 => "mem-trace-4",
+                    _ => "mem-trace-5",
+                },
+                memory_type: if i < 2 { "decision" } else { "episodic" },
+                content: "long decision memory content for jit pack trace completeness validation across budget boundary",
+                summary: None,
+                pinned: i == 0,
+                trust_level: if i < 2 { "high" } else { "low" },
+                meta_suffix: String::new(),
+            })
+            .collect();
+        let res = pack_memory_entries(
+            "记忆检索:\n",
+            &entries,
+            85,
+            MemoryDetailLevel::Standard,
+        );
+        assert_eq!(res.delivered_items.len() + res.omitted_items.len(), entries.len());
+        assert!(!res.omitted_items.is_empty());
+        assert!(res
+            .omitted_items
+            .iter()
+            .all(|o| o.reason == "budget_exceeded"));
     }
 }

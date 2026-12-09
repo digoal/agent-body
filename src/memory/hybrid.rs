@@ -13,6 +13,15 @@ pub struct HybridSearchResult {
     pub cosine_similarity: Option<f32>,
 }
 
+/// 混合检索轨迹（用于 RecallReceipt 归因：区分 hybrid_rrf / fts_fallback / fts_only_no_vectors）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HybridGateTrace {
+    pub search_mode: String,
+    pub fallback_reason: Option<String>,
+    pub raw_hit_count: usize,
+    pub candidate_count: usize,
+}
+
 pub struct HybridSearchEngine {
     storage: Arc<Storage>,
     ollama_endpoint: String,
@@ -95,9 +104,20 @@ impl HybridSearchEngine {
 
     /// 混合检索核心方法：Omni-RRF (BM25/FTS5 + Fuzzy + 向量余弦 + Know-How 图谱扩散 + 标量调制)
     pub async fn search_hybrid(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
-        let final_results = self.search_hybrid_inner(query, limit).await?;
+        let (final_results, _) = self.search_hybrid_inner_traced(query, limit).await?;
         self.touch_final_results(&final_results);
         Ok(final_results)
+    }
+
+    /// 带检索轨迹的混合检索（供 RecallReceipt 使用）
+    pub async fn search_hybrid_traced(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<HybridSearchResult>, HybridGateTrace)> {
+        let (final_results, trace) = self.search_hybrid_inner_traced(query, limit).await?;
+        self.touch_final_results(&final_results);
+        Ok((final_results, trace))
     }
 
     fn touch_final_results(&self, results: &[HybridSearchResult]) {
@@ -110,9 +130,21 @@ impl HybridSearchEngine {
     }
 
     /// 纯读内部混合检索（不触发 access_count / last_accessed_at 写入，避免非 Top-K 候选污染）
-    async fn search_hybrid_inner(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
+    async fn search_hybrid_inner_traced(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<HybridSearchResult>, HybridGateTrace)> {
         if limit == 0 {
-            return Ok(Vec::new());
+            return Ok((
+                Vec::new(),
+                HybridGateTrace {
+                    search_mode: "hybrid_rrf".to_string(),
+                    fallback_reason: None,
+                    raw_hit_count: 0,
+                    candidate_count: 0,
+                },
+            ));
         }
         // 1. 获取 BM25 / FTS5 关键词排序列表
         let fts_results = self.storage.search_memories_fts(query, limit * 2).unwrap_or_default();
@@ -189,6 +221,8 @@ impl HybridSearchEngine {
             graph_ranks.insert(m_id, idx + 1);
         }
 
+        let has_indexed_vectors = all_memories.iter().any(|m| !m.embedding.is_empty());
+
         if let Some(ref q_emb) = query_vec {
             let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuVectorCosine);
             let mut scored_memories: Vec<(String, f32)> = Vec::new();
@@ -218,6 +252,25 @@ impl HybridSearchEngine {
         }
 
         // 3. 计算 Omni-RRF 得分并叠加记忆 weight/pinned 事实标量调制
+        let (search_mode, fallback_reason) = if query_vec.is_none() {
+            (
+                "fts_fallback".to_string(),
+                Some("embedding_unavailable".to_string()),
+            )
+        } else if !has_indexed_vectors {
+            (
+                "fts_only_no_vectors".to_string(),
+                Some("no_indexed_vectors".to_string()),
+            )
+        } else {
+            ("hybrid_rrf".to_string(), None)
+        };
+        let raw_hit_count = fts_ranks
+            .len()
+            .saturating_add(vec_ranks.len())
+            .saturating_add(fuzzy_ranks.len())
+            .saturating_add(graph_ranks.len());
+
         let mut candidate_ids: Vec<String> = fts_ranks
             .keys()
             .chain(vec_ranks.keys())
@@ -227,6 +280,7 @@ impl HybridSearchEngine {
             .collect();
         candidate_ids.sort();
         candidate_ids.dedup();
+        let candidate_count = candidate_ids.len();
 
         type RrfScoreRow = (String, f32, Option<usize>, Option<usize>, Option<f32>);
         let mut rrf_scored: Vec<RrfScoreRow> = Vec::new();
@@ -278,7 +332,15 @@ impl HybridSearchEngine {
             }
         }
 
-        Ok(final_results)
+        Ok((
+            final_results,
+            HybridGateTrace {
+                search_mode,
+                fallback_reason,
+                raw_hit_count,
+                candidate_count,
+            },
+        ))
     }
 
     /// 评估查询可预测性并判定是否需要旁路睡眠整理摘要直查原始事件
@@ -303,17 +365,19 @@ impl HybridSearchEngine {
         ext_mem_pg_tx::QueryPredictabilityGate::evaluate(query, &refs, as_of_epoch, include_history)
     }
 
-    /// 带可预测性旁路门禁的混合检索：
-    /// - 高可预测常规查询：优先返回高密度 `sleep_compacted` 摘要以压缩上下文 Token；
-    /// - 不可预测探索型查询：自动旁路摘要偏置并回补被整理归档的原始详情（`status='archived'` 且非 `outdated`），确保 `ΔRecall >= 0`。
-    pub async fn search_hybrid_with_gate(
+    /// 带可预测性旁路门禁 + 检索轨迹的混合检索
+    pub async fn search_hybrid_with_gate_traced(
         &self,
         query: &str,
         limit: usize,
-    ) -> Result<(Vec<HybridSearchResult>, ext_mem_pg_tx::PredictabilityDecision)> {
+    ) -> Result<(
+        Vec<HybridSearchResult>,
+        ext_mem_pg_tx::PredictabilityDecision,
+        HybridGateTrace,
+    )> {
         let dec = self.evaluate_predictability(query, None, false);
-        let mut results = self
-            .search_hybrid_inner(query, limit.saturating_mul(2).max(6))
+        let (mut results, mut trace) = self
+            .search_hybrid_inner_traced(query, limit.saturating_mul(2).max(6))
             .await?;
 
         if !dec.bypass_compacted {
@@ -330,7 +394,8 @@ impl HybridSearchEngine {
             results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
             results.truncate(limit);
             self.touch_final_results(&results);
-            return Ok((results, dec));
+            trace.candidate_count = trace.candidate_count.max(results.len());
+            return Ok((results, dec, trace));
         }
 
         // 探索型旁路：若活跃摘要未覆盖细节关键词，从 archived（睡眠整理折叠保留的原件，非 outdated/tombstoned）回补召回
@@ -364,6 +429,19 @@ impl HybridSearchEngine {
         results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(limit);
         self.touch_final_results(&results);
+        trace.candidate_count = trace.candidate_count.max(results.len());
+        Ok((results, dec, trace))
+    }
+
+    /// 带可预测性旁路门禁的混合检索：
+    /// - 高可预测常规查询：优先返回高密度 `sleep_compacted` 摘要以压缩上下文 Token；
+    /// - 不可预测探索型查询：自动旁路摘要偏置并回补被整理归档的原始详情（`status='archived'` 且非 `outdated`），确保 `ΔRecall >= 0`。
+    pub async fn search_hybrid_with_gate(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<HybridSearchResult>, ext_mem_pg_tx::PredictabilityDecision)> {
+        let (results, dec, _) = self.search_hybrid_with_gate_traced(query, limit).await?;
         Ok((results, dec))
     }
 }
@@ -421,10 +499,33 @@ mod tests {
         }).unwrap();
 
         // 即使没有本地 embedding 向量，纯 FTS5 也能正常优雅返回结果
-        let results = engine.search_hybrid("pool", 5).await.unwrap();
+        let (results, trace) = engine.search_hybrid_traced("pool", 5).await.unwrap();
         assert!(!results.is_empty());
         assert_eq!(results[0].memory.id, "mem-test-1");
         assert!(results[0].fts_rank.is_some());
+        assert!(
+            matches!(
+                trace.search_mode.as_str(),
+                "fts_fallback" | "fts_only_no_vectors"
+            ),
+            "unexpected search_mode: {:?}",
+            trace
+        );
+        assert!(trace.fallback_reason.is_some());
+        assert!(trace.candidate_count >= 1);
+
+        // 显式使用不可达 Ollama 端点验证 fts_fallback / embedding_unavailable
+        let offline_engine = HybridSearchEngine::with_endpoint(
+            storage,
+            "http://127.0.0.1:1",
+            "offline-model",
+        );
+        let (_, offline_trace) = offline_engine.search_hybrid_traced("pool", 5).await.unwrap();
+        assert_eq!(offline_trace.search_mode, "fts_fallback");
+        assert_eq!(
+            offline_trace.fallback_reason.as_deref(),
+            Some("embedding_unavailable")
+        );
     }
 
     #[tokio::test]

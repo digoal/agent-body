@@ -303,6 +303,21 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     .await;
     assert_eq!(st_ms, 200);
     assert!(!b_ms.contains("sk-abcdef1234567890abcd"), "secret must be redacted");
+    assert!(!b_ms.contains("\"agent-body.recall_receipt.v1\""));
+
+    let (st_ms_rc, _, b_ms_rc) = http_call(
+        port,
+        "GET",
+        "/api/v1/memories/search?q=sk-receipt-probe-secret-99999&hybrid=false&include_receipt=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_ms_rc, 200);
+    assert!(b_ms_rc.contains("\"receipt\""));
+    assert!(b_ms_rc.contains("\"agent-body.recall_receipt.v1\""));
+    assert!(b_ms_rc.contains("\"query_sha256\""));
+    assert!(!b_ms_rc.contains("sk-receipt-probe-secret-99999"), "receipt must not echo raw query secret");
 
     let (st_ma, _, _) = http_call(port, "GET", "/api/v1/memories/audit", None, None).await;
     assert_eq!(st_ma, 200);
@@ -357,6 +372,20 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
         http_call(port, "GET", "/api/v1/brief?intent=sqlite&budget=800", None, None).await;
     assert_eq!(st_br, 200);
     assert!(b_br.contains("\"markdown\""));
+
+    let (st_br_rc, _, b_br_rc) = http_call(
+        port,
+        "GET",
+        "/api/v1/brief?intent=sk-brief-secret-12345678&budget=800&include_receipt=true",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_br_rc, 200);
+    assert!(b_br_rc.contains("\"receipt\""));
+    assert!(b_br_rc.contains("\"agent-body.recall_receipt.v1\""));
+    assert!(b_br_rc.contains("\"query_sha256\""));
+    assert!(!b_br_rc.contains("sk-brief-secret-12345678"), "brief receipt must redact raw query");
 
     // 4. Hooks pre / post (含碰壁自愈处方) / generate
     let (st_hp, _, _) = http_call(

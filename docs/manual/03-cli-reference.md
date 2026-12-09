@@ -76,11 +76,12 @@ agent-body [OPTIONS] <COMMAND>
   - `-q, --query <QUERY>`: 任务查询意图关键词
   - `-s, --session-id <ID>`: 会话 ID（用于召回本会话关键决策）
   - `-b, --budget-tokens <N>`: Token 预算上限（默认 1500）
+  - `--receipt`: 在简报末尾附加脱敏可校验召回回执（`agent-body.recall_receipt.v1` Markdown 块，含 `query_sha256`、`search_mode`、`fallback_reason` 与 `delivered`/`omitted` 明细）
   - `--legacy`: 兼容旧版极简动态扫描输出
 - **示例**:
   ```bash
   agent-body brief
-  agent-body brief --query "PostgreSQL 调优" --budget-tokens 1200
+  agent-body brief --query "PostgreSQL 调优" --budget-tokens 1200 --receipt
   ```
 
 ---
@@ -212,9 +213,10 @@ agent-body [OPTIONS] <COMMAND>
   - `--hybrid`: 是否启用 Ollama 向量 + FTS5 混合 RRF 检索（默认为 true）
   - `--as-of-epoch <N>`: 可选双时态逻辑纪元时间旅行回放（仅查询 `tx_epoch <= N` 视图）
   - `--include-history`: 是否包含已覆盖的历史双时态事件版本
+  - `--receipt`: 在输出末尾附加脱敏可校验召回回执（`agent-body.recall_receipt.v1`，含 `query_sha256`、`search_mode`/`fallback_reason` 与 `omitted` 预算裁剪追踪）
 - **示例**:
   ```bash
-  agent-body memory search "Rust 选型" --hybrid
+  agent-body memory search "Rust 选型" --hybrid --receipt
   agent-body memory search "pg_port" --as-of-epoch 12 --include-history
   ```
 - **真实输出**:
@@ -363,7 +365,7 @@ agent-body [OPTIONS] <COMMAND>
   - `--archive-id <ID>`: 若存在冲突，指定归档淘汰的旧记忆 ID
   - `--tx-status`: 查看 PG 事务海马体健康态、当前 `tx_epoch`、活跃事件/分段及降级状态
   - `--tombstone-fact-key <KEY>`: 对指定逻辑键执行写穿墓碑逻辑删除（清除所有向量/分段召回）
-  - `--sleep-action <status|run|dry_run|pause|resume>`: 控制 `L1_AUTONOMIC` 空闲睡眠整理（配合 `--force` 可立即触发）
+  - `--sleep-action <status|run|dry_run|pause|resume>`: 控制 `L1_AUTONOMIC` 空闲睡眠整理（配合 `--force` 可立即触发；落盘前经过零 LLM 确定性准入门控，拦截空模板/占位词/纯协作寒暄/无源词重叠摘要并审计为 `sleep_compaction_admission_reject`，全拒返回 `rejected_admission` 且不归档源事件，放行摘要打标 `evidence_count:<N>`）
   - `--fast-weight-action <status|lineage|compact|unlearn|rollback>`: Phase 78 方案 B 旁路快权重控制
   - `--target-epoch <EPOCH>` / `--snapshot-id <UUID>` / `--base-model-id <ID>` / `--adapter-kind <KIND>`: 分别配合 `rollback` / `lineage` / `compact` / `unlearn` 使用
 - **示例**:

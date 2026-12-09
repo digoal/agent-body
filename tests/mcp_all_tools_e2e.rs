@@ -383,4 +383,27 @@ fn test_mcp_security_boundaries_redaction_and_error_handling() {
         let (is_err, _txt) = call_tool(&server, 310, tool, args);
         assert!(is_err, "missing/invalid args for {} should return isError=true", tool);
     }
+
+    // RecallReceipt opt-in & query redaction checks for body_brief / body_memory_search
+    let (is_err_br, txt_br) = call_tool(
+        &server,
+        311,
+        "body_brief",
+        json!({"query": "sk-mcp-receipt-secret-1234567890", "budget_tokens": 800, "include_receipt": true}),
+    );
+    assert!(!is_err_br, "body_brief with include_receipt should succeed: {}", txt_br);
+    assert!(txt_br.contains("agent-body.recall_receipt.v1"), "brief output missing recall receipt: {}", txt_br);
+    assert!(txt_br.contains("query_sha256"), "brief receipt missing query_sha256: {}", txt_br);
+    assert!(!txt_br.contains("sk-mcp-receipt-secret-1234567890"), "brief receipt must not echo raw query secret");
+
+    let (is_err_ms, txt_ms) = call_tool(
+        &server,
+        312,
+        "body_memory_search",
+        json!({"query": "sk-mcp-receipt-secret-1234567890", "limit": 5, "hybrid": false, "include_receipt": true}),
+    );
+    assert!(!is_err_ms, "body_memory_search with include_receipt should succeed: {}", txt_ms);
+    assert!(txt_ms.contains("agent-body.recall_receipt.v1"), "memory search output missing recall receipt: {}", txt_ms);
+    assert!(txt_ms.contains("query_sha256"), "memory search receipt missing query_sha256: {}", txt_ms);
+    assert!(!txt_ms.contains("sk-mcp-receipt-secret-1234567890"), "memory search receipt must not echo raw query secret");
 }
