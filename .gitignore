@@ -3,6 +3,7 @@ target/
 .qoder/
 .freebuff/
 .DS_Store/
+.claude/
 
 # Python bytecode
 __pycache__/

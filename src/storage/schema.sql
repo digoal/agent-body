@@ -449,7 +449,7 @@ END;
 -- 预置数据
 INSERT OR IGNORE INTO config(key, value) VALUES
     ('schema_version', '2'),
-    ('body_version', '1.2.1');
+    ('body_version', '1.2.2');
 
 INSERT OR IGNORE INTO migrations(version, description) VALUES
     (1, 'initial schema v2');
