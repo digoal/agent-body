@@ -519,3 +519,187 @@ fn test_cli_invalid_subcommand_exits_nonzero() {
     assert!(!out.status.success(), "unknown subcommand must fail cleanly");
 }
 
+#[test]
+fn test_cli_init_cold_start_and_dry_run() {
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let tmp_home = tempfile::tempdir().expect("tempdir home");
+    let agent_body_dir = tmp_home.path().join(".agent-body");
+
+    // 1. --dry-run 不落盘 config.toml 与 body.db
+    let dry_out = Command::new(bin)
+        .env("HOME", tmp_home.path())
+        .env_remove("AGENT_BODY_CONFIG")
+        .args(["init", "--profile", "core", "--dry-run", "--json"])
+        .output()
+        .expect("run init dry-run");
+    assert!(
+        dry_out.status.success(),
+        "init dry-run failed: {}",
+        String::from_utf8_lossy(&dry_out.stderr)
+    );
+    let dry_json: serde_json::Value =
+        serde_json::from_slice(&dry_out.stdout).expect("parse init dry-run json");
+    assert_eq!(dry_json["dry_run"], true);
+    assert_eq!(dry_json["mcp_profile"], "core");
+    assert!(!agent_body_dir.join("config.toml").exists());
+    assert!(!agent_body_dir.join("body.db").exists());
+
+    // 2. 真实 init 持久化 mcp_profile 并初始化 body.db 与本体身份
+    let init_out = Command::new(bin)
+        .env("HOME", tmp_home.path())
+        .env_remove("AGENT_BODY_CONFIG")
+        .args(["init", "--profile", "core", "--json"])
+        .output()
+        .expect("run init");
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let init_json: serde_json::Value =
+        serde_json::from_slice(&init_out.stdout).expect("parse init json");
+    assert_eq!(init_json["dry_run"], false);
+    assert_eq!(init_json["mcp_profile"], "core");
+    assert_eq!(init_json["preflight_passed_required"], true);
+    assert!(init_json["body_id"]
+        .as_str()
+        .map(|s| !s.is_empty())
+        .unwrap_or(false));
+
+    let cfg_path = agent_body_dir.join("config.toml");
+    assert!(cfg_path.exists(), "config.toml must be written");
+    assert!(agent_body_dir.join("body.db").exists(), "body.db must exist");
+    let cfg_text = std::fs::read_to_string(&cfg_path).expect("read config.toml");
+    assert!(cfg_text.contains("mcp_profile = \"core\""));
+
+    // 3. 非法 profile 应报错退出
+    let bad_out = Command::new(bin)
+        .env("HOME", tmp_home.path())
+        .env_remove("AGENT_BODY_CONFIG")
+        .args(["init", "--profile", "bogus-profile"])
+        .output()
+        .expect("run bad init");
+    assert!(!bad_out.status.success(), "invalid profile must fail");
+}
+
+#[test]
+fn test_cli_asset_register_fencing_token_guard() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_dir = tmp.path().join("data");
+    let db_path = data_dir.join("body.db");
+    let ws_root = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws_root).expect("mkdir ws");
+    let target_file = ws_root.join("locked_asset.rs");
+    std::fs::write(&target_file, "fn main() {}\n").expect("write target file");
+
+    let cfg_path = tmp.path().join("config.toml");
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "data_dir = {:?}\ndb_path = {:?}\n\n[workspace]\nbase_dir = {:?}\nroots = [{:?}]\n\n[web]\nenabled = false\n\n[annotation]\nenabled = false\n",
+            data_dir.to_string_lossy(),
+            db_path.to_string_lossy(),
+            ws_root.to_string_lossy(),
+            ws_root.to_string_lossy(),
+        ),
+    )
+    .expect("write config");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let cfg = cfg_path.to_str().expect("utf8");
+    let target_str = target_file.to_str().expect("utf8");
+
+    // 1. 持有者 agent-owner 获取排他文件锁
+    let acq_out = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "coordination",
+            "acquire",
+            "-t",
+            "file",
+            "-i",
+            target_str,
+            "-s",
+            "exclusive",
+            "-a",
+            "agent-owner",
+            "--ttl-seconds",
+            "300",
+        ])
+        .output()
+        .expect("run coordination acquire");
+    assert!(
+        acq_out.status.success(),
+        "acquire failed: {}",
+        String::from_utf8_lossy(&acq_out.stderr)
+    );
+    let acq_json: serde_json::Value =
+        serde_json::from_slice(&acq_out.stdout).expect("parse acquire json");
+    let valid_token = acq_json["fencing_token"]
+        .as_u64()
+        .expect("fencing_token in acquire output");
+
+    // 2. 其他 Agent 无 token 登记同一路径 -> 必须被拒绝
+    let no_tok = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "asset",
+            "register",
+            "--path",
+            target_str,
+            "--type",
+            "script",
+            "--holder-agent",
+            "agent-other",
+        ])
+        .output()
+        .expect("run unguarded register");
+    assert!(!no_tok.status.success(), "other holder without token must fail");
+
+    // 3. 携带陈旧/错误 fencing_token -> 必须被拒绝
+    let stale_tok = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "asset",
+            "register",
+            "--path",
+            target_str,
+            "--type",
+            "script",
+            "--holder-agent",
+            "agent-owner",
+            "--fencing-token",
+            "999999",
+        ])
+        .output()
+        .expect("run stale token register");
+    assert!(!stale_tok.status.success(), "stale fencing token must fail");
+
+    // 4. 持有者携带正确 fencing_token -> 登记成功
+    let ok_reg = Command::new(bin)
+        .args([
+            "--config",
+            cfg,
+            "asset",
+            "register",
+            "--path",
+            target_str,
+            "--type",
+            "script",
+            "--holder-agent",
+            "agent-owner",
+            "--fencing-token",
+            &valid_token.to_string(),
+        ])
+        .output()
+        .expect("run valid token register");
+    assert!(
+        ok_reg.status.success(),
+        "valid holder + fencing_token must succeed: {}",
+        String::from_utf8_lossy(&ok_reg.stderr)
+    );
+}
+

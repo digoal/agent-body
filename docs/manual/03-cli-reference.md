@@ -12,6 +12,7 @@ agent-body [OPTIONS] <COMMAND>
 
 | 顶级子命令 | 简要说明 | 适用场景 |
 |---|---|---|
+| `init` | 一键冷启动初始化：持久化 MCP 档位（默认 `core`）、建库、预检与可选客户端 Hook | 首次安装冷启动与快速接入 |
 | `status` | 查看Agent 本体自身版本、数据库位置、资产/依赖边/进程统计 | 状态巡检与探活 |
 | `tui` | 启动终端 ANSI 实时全景看板 | 终端实时运维观测 |
 | `brief` | 一键获取宿主系统硬件、活跃任务、最近资产与记忆简报 | Agent 开工首调 |
@@ -431,6 +432,21 @@ agent-body [OPTIONS] <COMMAND>
   agent-body preflight
   ```
 
+### 2.14b `init` — 一键冷启动初始化
+- **说明**: 串联持久化 `mcp_profile`（默认 `core`）、初始化 SQLite 存储与本体身份证、环境预检及可选客户端 Hook 生成。
+- **参数**:
+  - `--profile <PROFILE>`: MCP 工具暴露档位（`core` / `dev` / `ops` / `full`，默认 `core`）
+  - `--client <CLIENT>`: 可选生成客户端 Hook（`agy` / `cursor` / `claude` / `codex` / `hermes` / `git` / `none`）
+  - `--out-dir <DIR>`: 客户端 Hook 输出根目录（配合 `--client` 使用）
+  - `--dry-run`: 只读预览与环境预检，不写 `config.toml`、`body.db` 或 Hook 文件
+  - `--json`: 输出结构化 JSON 摘要
+- **示例**:
+  ```bash
+  agent-body init --profile core --dry-run
+  agent-body init --profile core
+  agent-body init --profile core --client claude --out-dir /path/to/repo
+  ```
+
 ---
 
 ### 2.15 `web` — Web UI 与可视化监控大屏
@@ -502,7 +518,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.18 补充子命令速查（1:1 映射补齐）
-- `agent-body asset register --path <PATH> --type <TYPE> [--description <DESC>]`：手动向Agent 本体登记单个文件或目录资产（对应 `body_asset_register`）。
+- `agent-body asset register --path <PATH> --type <TYPE> [--description <DESC>] [--fencing-token <TOKEN>] [--holder-agent <AGENT>]`：手动向Agent 本体登记单个文件或目录资产（对应 `body_asset_register`，若路径被排他锁定须携带匹配 `holder_agent` 与有效 `fencing_token`）。
 - `agent-body asset search <QUERY> [--limit 20] [--detail-level micro|standard|full] [--asset-type <TYPE>] [--modality <MOD>] [--kv-filter key=val] [--graph-hops 1] [--no-fuzzy] [--no-links]`：全信号 Omni-RRF + 知识网络检索纳管资产（对应 `body_asset_search`）。
 - `agent-body asset scan <PATH> [--enrich-with-ollama] [--enrich-limit 50] [--mine-knowledge] [--extract-knowhow] [--backfill-multimodal]`：白黑名单分级扫描目录，提取纯 Rust 多模态 L1A v2.0 元数据并可选执行存量回填与原子 Know-How 抽取（对应 `body_asset_scan`）。
 - `agent-body coordination acquire -t <TYPE> -i <ID> [-s exclusive|shared] [-a <AGENT>] [--ttl-seconds 300]`：申请资源协作锁（对应 `body_lock_acquire`）。

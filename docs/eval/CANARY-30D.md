@@ -33,11 +33,13 @@ cd /path/to/your-project
 agent-body body manifest
 ```
 
-按客户端类型（`claude` / `codex` / `gemini` / `cursor`）导出标准配置时，优先使用默认 `--profile core`：
+按默认轻量配置初始化（默认 `--profile core`，持久化 `mcp_profile = "core"`、建库并运行环境预检；如需同步生成客户端 Hook，可附加 `--client <agy|claude|codex|cursor|hermes> --out-dir <path>`）：
 
 ```bash
 agent-body init --profile core
 ```
+
+> 档位边界说明：`core`（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt` 以及 `body_memory_add` 的 `supersedes_id` / `expected_version`；若需在 MCP 侧使用 `body_state` 修订与历史动作（`memory_retire` / `memory_history`），请改用 `agent-body init --profile dev` 或通过 CLI `agent-body memory retire` / `agent-body memory audit --history-id` 操作。
 
 > 如需排查或临时退回，可直接卸载服务并删除项目本地索引，零宿主机破坏。
 

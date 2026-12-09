@@ -251,6 +251,24 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
             }
         }
 
+        Commands::Init {
+            profile,
+            client,
+            out_dir,
+            dry_run,
+            json,
+        } => {
+            handle_init(
+                cfg,
+                None,
+                &profile,
+                client.as_deref(),
+                out_dir.as_deref(),
+                dry_run,
+                json,
+            )?;
+        }
+
         Commands::Preflight { json } => {
             let report = agent_body::preflight::PreflightChecker::run_all(&cfg.data_dir, Some(cfg));
             if json {
@@ -660,6 +678,106 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
         }
 
         _ => unreachable!(),
+    }
+    Ok(())
+}
+
+/// 一键冷启动初始化：持久化 MCP 档位 + 建库 + 环境预检 + 可选客户端 Hook 生成
+pub(crate) fn handle_init(
+    cfg: &Config,
+    custom_config_path: Option<&std::path::Path>,
+    profile: &str,
+    client: Option<&str>,
+    out_dir: Option<&std::path::Path>,
+    dry_run: bool,
+    json: bool,
+) -> Result<()> {
+    let parsed_profile = agent_body::config::McpToolProfile::parse_str(profile)
+        .ok_or_else(|| anyhow::anyhow!("未知 --profile '{}'，支持: core | dev | ops | full", profile))?;
+    let client_type = match client.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")) {
+        Some(raw) => Some(raw.parse::<agent_body::hooks::ClientType>()?),
+        None => None,
+    };
+    let current_mode = agent_body::config::RuntimeMode::parse_str(&cfg.runtime.mode)
+        .unwrap_or(agent_body::config::RuntimeMode::BodyOnly);
+
+    let (config_path_display, data_dir, active_cfg, storage_opt) = if dry_run {
+        let cfg_hint = custom_config_path
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| cfg.data_dir.join("config.toml"));
+        (cfg_hint, cfg.data_dir.clone(), cfg.clone(), None)
+    } else {
+        let (cfg_path, mut updated_cfg) =
+            Config::update_runtime_mode(custom_config_path, current_mode, None, Some(parsed_profile))?;
+        updated_cfg.runtime.mcp_profile = parsed_profile.as_str().to_string();
+        let storage = Storage::from_config(&updated_cfg)?;
+        let ddir = updated_cfg.data_dir.clone();
+        (cfg_path, ddir, updated_cfg, Some(storage))
+    };
+
+    let mut preview_cfg = active_cfg.clone();
+    preview_cfg.runtime.mcp_profile = parsed_profile.as_str().to_string();
+    let rt_status = agent_body::body::ShadowAbEngine::build_runtime_status(&preview_cfg);
+    let preflight = if dry_run && !data_dir.exists() {
+        let mut r = agent_body::preflight::PreflightReport::new();
+        agent_body::preflight::PreflightChecker::check_procfs(&mut r);
+        agent_body::preflight::PreflightChecker::check_inotify(&mut r);
+        agent_body::preflight::PreflightChecker::check_sqlite(&mut r);
+        r
+    } else {
+        agent_body::preflight::PreflightChecker::run_all(&data_dir, Some(&preview_cfg))
+    };
+    let hook_res = match client_type {
+        Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate(ct, out_dir, dry_run)?),
+        None => None,
+    };
+    let hook_path = hook_res
+        .as_ref()
+        .and_then(|r| r.written_path.clone().or_else(|| Some(r.relative_path.clone())));
+    let manifest = storage_opt.as_ref().map(agent_body::body::BodyManifestEngine::build);
+
+    if json {
+        let out = serde_json::json!({
+            "dry_run": dry_run,
+            "mcp_profile": parsed_profile.as_str(),
+            "mcp_tools_active_count": rt_status["mcp_tools_active_count"],
+            "schema_bytes_active": rt_status["schema_bytes_active"],
+            "config_path": config_path_display.to_string_lossy(),
+            "data_dir": data_dir.to_string_lossy(),
+            "db_path": preview_cfg.db_path.to_string_lossy(),
+            "preflight_passed_required": preflight.passed_required,
+            "body_id": manifest.as_ref().map(|m| m.body_id.as_str()),
+            "organs_count": manifest.as_ref().map(|m| m.organs.len()).unwrap_or(0),
+            "hook_path": hook_path,
+            "next_steps": [
+                "agent-body body manifest",
+                "agent-body preflight",
+                "agent-body mcp"
+            ]
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        let mode_label = if dry_run { "Dry-Run 预览 (未落盘)" } else { "已完成冷启动初始化" };
+        println!("🚀 Agent Body {}: profile={} ({} 工具, Schema {} B)",
+            mode_label,
+            parsed_profile.as_str(),
+            rt_status["mcp_tools_active_count"].as_u64().unwrap_or(10),
+            rt_status["schema_bytes_active"].as_u64().unwrap_or(0)
+        );
+        println!("  - 配置文件: {}", config_path_display.display());
+        println!("  - 数据目录: {} (DB: {})", data_dir.display(), preview_cfg.db_path.display());
+        println!("  - 环境预检: {}", if preflight.passed_required { "PASS (必选依赖全部就绪)" } else { "FAIL (请执行 `agent-body preflight`)" });
+        if let Some(m) = &manifest {
+            println!("  - 本体身份: {} ({} 大器官在线)", m.body_id, m.organs.len());
+        }
+        if let Some(hp) = &hook_path {
+            println!("  - 客户端 Hook: {}", hp);
+        }
+        println!("  - 下一步: `agent-body body manifest` / 在客户端挂载 `agent-body mcp`");
+    }
+
+    if !preflight.passed_required {
+        anyhow::bail!("preflight required checks failed; run `agent-body preflight` for details");
     }
     Ok(())
 }

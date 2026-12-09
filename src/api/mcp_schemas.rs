@@ -104,7 +104,7 @@ fn core_compact_description(name: &str) -> Option<&'static str> {
 
 fn core_allowed_properties(tool_name: &str) -> Option<&'static [&'static str]> {
     match tool_name {
-        "body_brief" => Some(&["query", "session_id", "budget_tokens"]),
+        "body_brief" => Some(&["query", "session_id", "budget_tokens", "include_receipt"]),
         "body_asset_search" => Some(&[
             "query",
             "limit",
@@ -119,8 +119,16 @@ fn core_allowed_properties(tool_name: &str) -> Option<&'static [&'static str]> {
             "budget_tokens",
             "detail_level",
             "hybrid",
+            "include_receipt",
         ]),
-        "body_memory_add" => Some(&["type", "content", "summary", "expires_at"]),
+        "body_memory_add" => Some(&[
+            "type",
+            "content",
+            "summary",
+            "expires_at",
+            "supersedes_id",
+            "expected_version",
+        ]),
         "body_fact_query" => Some(&["query", "fact_type", "budget_tokens"]),
         "body_links_impact" => Some(&["target", "max_depth"]),
         _ => None,
@@ -180,6 +188,7 @@ fn compact_core_schema(mut schema: Value) -> Value {
         for prop_schema in props.values_mut() {
             if let Some(prop_obj) = prop_schema.as_object_mut() {
                 prop_obj.remove("description");
+                prop_obj.remove("default");
             }
         }
     }
@@ -735,6 +744,16 @@ mod tests {
             serialized.len()
         );
 
+        let core_brief = core
+            .iter()
+            .find(|s| s["name"] == "body_brief")
+            .expect("core body_brief");
+        let brief_props = core_brief["inputSchema"]["properties"]
+            .as_object()
+            .expect("brief props");
+        assert_eq!(brief_props.len(), 4);
+        assert!(brief_props.contains_key("include_receipt"));
+
         let core_asset = core
             .iter()
             .find(|s| s["name"] == "body_asset_search")
@@ -747,18 +766,21 @@ mod tests {
             .iter()
             .find(|s| s["name"] == "body_memory_search")
             .expect("core body_memory_search");
-        assert_eq!(
-            core_mem_search["inputSchema"]["properties"].as_object().expect("props").len(),
-            5
-        );
+        let mem_search_props = core_mem_search["inputSchema"]["properties"]
+            .as_object()
+            .expect("mem search props");
+        assert_eq!(mem_search_props.len(), 6);
+        assert!(mem_search_props.contains_key("include_receipt"));
         let core_mem_add = core
             .iter()
             .find(|s| s["name"] == "body_memory_add")
             .expect("core body_memory_add");
-        assert_eq!(
-            core_mem_add["inputSchema"]["properties"].as_object().expect("props").len(),
-            4
-        );
+        let mem_add_props = core_mem_add["inputSchema"]["properties"]
+            .as_object()
+            .expect("mem add props");
+        assert_eq!(mem_add_props.len(), 6);
+        assert!(mem_add_props.contains_key("supersedes_id"));
+        assert!(mem_add_props.contains_key("expected_version"));
 
         let core_body_state = core
             .iter()

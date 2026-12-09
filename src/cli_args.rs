@@ -13,6 +13,24 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    #[command(about = "一键冷启动初始化 (持久化 MCP 档位 + 建库 + 环境预检 + 可选客户端 Hook 生成)")]
+    Init {
+        #[arg(long, default_value = "core", help = "MCP 工具暴露档位: core | dev | ops | full")]
+        profile: String,
+
+        #[arg(long, help = "可选同步生成客户端 Hook: agy | cursor | claude | codex | hermes | git | none")]
+        client: Option<String>,
+
+        #[arg(long, help = "客户端 Hook 输出根目录 (配合 --client 使用)")]
+        out_dir: Option<PathBuf>,
+
+        #[arg(long, default_value_t = false, help = "仅预览初始化步骤与环境预检，不写入 config.toml / body.db / Hook")]
+        dry_run: bool,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
+
     #[command(about = "查看 Agent 本体运行状态与六器官统计")]
     Status,
 

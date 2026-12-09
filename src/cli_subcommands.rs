@@ -665,6 +665,12 @@ pub(crate) enum AssetCommands {
 
         #[arg(long, default_value = "{}", help = "结构化键值 JSON 字符串")]
         desc_kv: String,
+
+        #[arg(long, help = "协作锁防脑裂递增令牌 (目标路径被排他锁定时强校验)")]
+        fencing_token: Option<u64>,
+
+        #[arg(long, help = "调用方 Agent 身份 (与排他锁 holder_agent 对齐校验)")]
+        holder_agent: Option<String>,
     },
 
     #[command(about = "列出最近索引的资产")]

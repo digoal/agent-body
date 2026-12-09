@@ -154,7 +154,30 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                         t0.elapsed().as_micros() as i64,
                     );
                 }
-                AssetCommands::Register { path, r#type, owner, security_level, description, desc_kv } => {
+                AssetCommands::Register {
+                    path,
+                    r#type,
+                    owner,
+                    security_level,
+                    description,
+                    desc_kv,
+                    fencing_token,
+                    holder_agent,
+                } => {
+                    let ambient_agent = agent_body::body::agent_identity::current().map(|i| i.agent_id);
+                    let effective_holder = holder_agent
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .or(ambient_agent.as_deref());
+                    let lock_res_type = if r#type == "directory" { "directory" } else { "file" };
+                    agent_body::coordination::CoordinationEngine::guard_resource_write_store(
+                        storage.provider().as_ref(),
+                        lock_res_type,
+                        &path,
+                        effective_holder,
+                        fencing_token,
+                    )?;
                     let parsed_kv: serde_json::Value = serde_json::from_str(&desc_kv)
                         .unwrap_or_else(|_| serde_json::json!({}));
                     let owner = owner.unwrap_or_else(|| cfg.effective_default_owner());

@@ -21,6 +21,36 @@ fn main() -> Result<()> {
     }
 
     let cli = Cli::parse();
+    if let Commands::Init {
+        profile,
+        client,
+        out_dir,
+        dry_run,
+        json,
+    } = &cli.command
+    {
+        let init_cfg = match cli.config.as_deref() {
+            Some(p) if p.exists() => Config::load_or_default(Some(p))?,
+            Some(_) => Config::default(),
+            None => {
+                let def = Config::default();
+                if def.data_dir.join("config.toml").exists() {
+                    Config::load_or_default(None)?
+                } else {
+                    def
+                }
+            }
+        };
+        return cli_handlers::ops::handle_init(
+            &init_cfg,
+            cli.config.as_deref(),
+            profile,
+            client.as_deref(),
+            out_dir.as_deref(),
+            *dry_run,
+            *json,
+        );
+    }
     let cfg = Config::load_or_default(cli.config.as_deref())?;
 
     // 极速零 DB 快路径：distill 包装器与 hooks bridge 无 DB 事件不打开 SQLite
@@ -176,6 +206,7 @@ fn main() -> Result<()> {
 
 fn cli_command_label(cmd: &Commands) -> &'static str {
     match cmd {
+        Commands::Init { .. } => "init",
         Commands::Status => "status",
         Commands::Tui { .. } => "tui",
         Commands::Brief { .. } => "brief",

@@ -175,7 +175,7 @@ agent-body close session-20261128-01 --clean-temp
 
 ### 3. AI Agent MCP 原生挂载（支持 `core` 减税档位）
 
-在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（默认 `core` 仅暴露并允许调用 10 个核心工具，立省 `~78%` Schema Context 税；可在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
+在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（可执行 `agent-body init --profile core` 一键初始化；默认 `core` 仅暴露并允许调用 10 个核心工具且 Schema `< 3.5 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id` / `expected_version`，立省 `~78%` Schema Context 税；如需在 MCP 侧调用 `body_state` 的 `memory_retire` / `memory_history` 等修订历史动作，请在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或直接用 CLI `agent-body memory retire|history`，也可显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
 
 ```json
 {

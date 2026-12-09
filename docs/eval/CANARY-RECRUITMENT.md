@@ -31,13 +31,13 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 agent-body --version
 agent-body preflight
 
-# 2. 在你的真实研发仓库执行感知与核心接入（推荐默认 `--profile core`，仅暴露 10 个轻量 MCP 工具）
+# 2. 在你的真实研发仓库执行冷启动初始化与感知（默认 `--profile core`，仅暴露 10 个轻量 MCP 工具；可选 `--client <claude|codex|cursor|agy|hermes> --out-dir <path>`）
 cd /path/to/your-repo
-agent-body body manifest
 agent-body init --profile core
+agent-body body manifest
 ```
 
-> **安全与退出保障**：所有状态默认落盘在用户目录 `~/.agent-body/`（不侵入你的 Git 工作区），L2 高风险写操作默认 Fail-Closed；若体验不适，可直接停用 MCP 配置并删除本地数据目录，零残留回退。
+> **安全、档位边界与退出保障**：`core` 档位（Schema `< 3.5 KB`）已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`；若需在 MCP 侧调用 `body_state` 的 `memory_retire`/`memory_history` 修订动作，请用 `agent-body init --profile dev`（CLI 侧随时可用 `agent-body memory retire` / `agent-body memory audit --history-id`）。所有状态默认落盘在用户目录 `~/.agent-body/`（不侵入你的 Git 工作区），L2 高风险写操作默认 Fail-Closed；若体验不适，可直接停用 MCP 配置并删除本地数据目录，零残留回退。
 
 ---
 
