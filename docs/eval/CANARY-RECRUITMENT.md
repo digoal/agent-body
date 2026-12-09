@@ -43,7 +43,8 @@ agent-body init --profile core
 
 ## 三、需要你做什么？（轻负担、真实优先）
 
-1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 `handoff_save` / `handoff_resume`、经验沉淀 `body_memory_add` 与协作锁/端口检查）。
+1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 `handoff_save` / `handoff_resume`、带证据链与 CAS 版本保护的记忆修订 `memory add --supersedes` / `memory audit --history-id`、按需脱敏召回自证 `memory search --receipt` 与协作锁/端口检查）。
+   - 如果想核验本体每次给你注入了什么、淘汰了什么，可以直接跑 `--receipt` 或 `memory audit --history-id <id>` 查看脱敏因果回执与修订演进链。
 2. **（可选）贡献一组配对 A/B 账本**：如果你有兴趣对照 [`track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json) 跑量化对比，请同时上报 **`cache_inclusive` 与 `uncached`** 双口径（参考 [`docs/eval/README.md`](README.md) 中的 `real_task_eval.py` 命令）。
 3. **提交真实回执（必须脱敏）**：
    - 提交前确认已抹除 API Key、Token、内网 IP/域名与公司私有源码片段；
