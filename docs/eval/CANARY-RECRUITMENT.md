@@ -47,6 +47,8 @@ agent-body init --profile core
    - 如果想核验本体每次给你注入了什么、淘汰了什么，可以直接跑 `--receipt` 或 `memory audit --history-id <id>` 查看脱敏因果回执与修订演进链。
 2. **（可选）贡献一组配对 A/B 账本**：如果你有兴趣对照 [`track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json) 跑量化对比，请同时上报 **`cache_inclusive` 与 `uncached`** 双口径（参考 [`docs/eval/README.md`](README.md) 中的 `real_task_eval.py` 命令）。
 3. **提交真实回执（必须脱敏）**：
+   - 可运行只读辅助命令一键生成脱敏 Issue 草稿（自动汇总平台、版本号、只读 `preflight` 计数与可选双口径评测摘要）：
+     `python3 scripts/canary_feedback_tally.py draft --client claude-code --profile core --days 7`
    - 提交前确认已抹除 API Key、Token、内网 IP/域名与公司私有源码片段；
    - 通过 GitHub Issue 模板 **[`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)** 提交你的 5–30 天真实感受（哪怕是“第 2 天因为某功能太难用放弃了”，对我们同样是最高价值的信号）。
 

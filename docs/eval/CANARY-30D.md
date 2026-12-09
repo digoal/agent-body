@@ -66,7 +66,24 @@ python3 scripts/real_task_eval.py report \
 - 已移除所有 API Key、Token、内网 IP/域名、私人用户名与客户业务源码片段；
 - 若附带终端日志，请检查未包含 `~/.ssh`、`.env` 或凭证字符串。
 
+可用仓内零写入脚本自动生成脱敏后的反馈草稿（只汇总 `preflight` PASS/FAIL 计数，不暴露本机路径与凭据）：
+
+```bash
+python3 scripts/canary_feedback_tally.py draft \
+  --client claude-code \
+  --profile core \
+  --days 7
+```
+
+若跑了配对 A/B，可追加 `--eval-report <uncached.json> --eval-report-alt <cache_inclusive.json>` 自动合并双口径摘要。
+
 通过 GitHub Issue 模板 [`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml) 提交实地反馈。
+
+维护者周期性客观核算外部留存与 Go / Pivot 门槛：
+
+```bash
+python3 scripts/canary_feedback_tally.py tally --window-end 2027-01-08
+```
 
 ---
 
