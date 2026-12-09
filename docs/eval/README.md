@@ -3,7 +3,11 @@
 本目录沉淀两类公开、可追溯、可复现的实证资料：
 
 1. **已冻结版本可复现基线归档**：[`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)（机器可读伴随 JSON：[`v1.2.0-ga-summary.json`](v1.2.0-ga-summary.json)），完整引用并脱敏汇总 [`docs/releases/v1.2.0.md`](../releases/v1.2.0.md) 中的工程测试、30 天归档模拟、Benchmark v4.1 与 Track 3 / Track 1 配对 A/B 实测数字。
-2. **30 天外部真实开发者 Canary 协议（R7-T5）**：[`CANARY-30D.md`](CANARY-30D.md) 与反馈模板 [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)，聚焦 `Track 3` 跨轮重复上下文工作流（默认 `core` 10 工具 Profile）。
+2. **`R7-T5` 30 天外部真实开发者 Canary 与 GAP 剖析套件**：
+   - [`CANARY-30D.md`](CANARY-30D.md)：外测接入协议、隐私边界与 30 天 Go / Pivot 退出验收标准；
+   - [`CANARY-RECRUITMENT.md`](CANARY-RECRUITMENT.md)：对外公开招募公告与 5 分钟零破坏接入指南；
+   - [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md)：`Track 3` `uncached` 口径未破 `-30%` 的源码级预算剖析与待实测假设（`H1–H3`）；
+   - [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)：结构化外部试点反馈表单（聚焦 `core` 10 工具 Profile）。
 
 ---
 
