@@ -417,6 +417,8 @@ class ReleaseToolingTests(unittest.TestCase):
     def test_release_workflow_promotes_same_ci_run_artifacts(self) -> None:
         workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("outputs:\n      run-id: ${{ steps.ci.outputs.run-id }}", workflow)
+        self.assertIn(".[0].id // empty", workflow)
+        self.assertIn('if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then', workflow)
         self.assertIn('echo "run-id=${run_id}" >> "$GITHUB_OUTPUT"', workflow)
         self.assertIn("run-id: ${{ needs.verify-ci.outputs.run-id }}", workflow)
         self.assertIn("github-token: ${{ secrets.GITHUB_TOKEN }}", workflow)

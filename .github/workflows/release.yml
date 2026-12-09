@@ -24,8 +24,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
-          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${COMMIT_SHA}&event=push&branch=main&per_page=100" \
-            --jq '[.workflow_runs[] | select(.status == "completed")] | sort_by(.created_at) | reverse | .[0].id')
+          runs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${COMMIT_SHA}&event=push&branch=main&per_page=100")
+          run_id=$(printf '%s' "$runs_json" | jq -r '[.workflow_runs[] | select(.status == "completed")] | sort_by(.created_at) | reverse | .[0].id // empty')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then
+            pending=$(printf '%s' "$runs_json" | jq -r '[.workflow_runs[] | select(.status != "completed")] | sort_by(.created_at) | reverse | .[0] | if . then "\(.id) (\(.status))" else empty end')
+            if [ -n "$pending" ]; then
+              echo "CI for ${COMMIT_SHA} on main is still in progress: run ${pending}. Wait for ci.yml to finish and re-run this Release workflow."
+            else
+              echo "No completed CI run found for ${COMMIT_SHA} on main. Push ${COMMIT_SHA} to main, wait for ci.yml to succeed, and re-run this Release workflow."
+            fi
+            exit 1
+          fi
           conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion')
           if [ "$conclusion" != "success" ]; then
             echo "CI for ${COMMIT_SHA} is not successful: ${conclusion:-missing}"
