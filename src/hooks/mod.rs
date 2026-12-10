@@ -18,6 +18,8 @@ pub mod prescription;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
+pub mod shell_guard;
+pub(crate) mod shell_guard_extract;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub(crate) mod session_context;

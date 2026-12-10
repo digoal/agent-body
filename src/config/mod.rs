@@ -407,6 +407,29 @@ impl Config {
         }
     }
 
+    /// 获取构建缓存只读巡检目录列表（合并 shared_git、workspace_roots 与 base/{src,work,shared_git}，并规范化去重）
+    pub fn effective_build_cache_scan_dirs(&self) -> Vec<PathBuf> {
+        let base = self.effective_workspace_base();
+        let mut raw_candidates = self.effective_shared_git_dirs();
+        raw_candidates.extend(self.effective_workspace_roots());
+        raw_candidates.push(base.join("src"));
+        raw_candidates.push(base.join("work"));
+        raw_candidates.push(base.join("shared_git"));
+
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for dir in raw_candidates {
+            if !dir.is_dir() {
+                continue;
+            }
+            let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if seen.insert(key) {
+                out.push(dir);
+            }
+        }
+        out
+    }
+
     /// 获取有效默认归属主体
     pub fn effective_default_owner(&self) -> String {
         let trimmed = self.placement.default_owner.trim();

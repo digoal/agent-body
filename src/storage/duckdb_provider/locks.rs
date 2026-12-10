@@ -19,7 +19,7 @@ impl DuckDbStorageProvider {
 
             // 2. 检查有效冲突
             let mut stmt = conn.prepare(
-                "SELECT lock_id, scope, holder_agent, expires_at FROM coordination_locks
+                "SELECT lock_id, scope, holder_agent, metadata FROM coordination_locks
                  WHERE resource_type = ?1 AND resource_id = ?2
                    AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?3 AS TIMESTAMPTZ), expires_at > ?3)"
             )?;
@@ -28,8 +28,17 @@ impl DuckDbStorageProvider {
             while let Some(row) = rows.next()? {
                 let existing_scope: String = row.get(1)?;
                 let existing_holder: String = row.get(2)?;
+                let existing_meta_raw: Option<String> = row.get(3)?;
+                let existing_meta = existing_meta_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
 
-                if existing_holder == lock.holder_agent {
+                if crate::storage::capabilities::lock_same_owner(
+                    &existing_holder,
+                    existing_meta.as_ref(),
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                ) {
                     continue;
                 }
 
@@ -42,7 +51,7 @@ impl DuckDbStorageProvider {
 
             if matches!(lock.resource_type.as_str(), "file" | "directory") {
                 let mut hierarchy_stmt = conn.prepare(
-                    "SELECT resource_type, resource_id, holder_agent, scope FROM coordination_locks
+                    "SELECT resource_type, resource_id, holder_agent, scope, metadata FROM coordination_locks
                      WHERE resource_type IN ('file', 'directory')
                        AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?1 AS TIMESTAMPTZ), expires_at > ?1)",
                 )?;
@@ -52,7 +61,16 @@ impl DuckDbStorageProvider {
                     let existing_path: String = row.get(1)?;
                     let existing_holder: String = row.get(2)?;
                     let existing_scope: String = row.get(3)?;
-                    if existing_holder != lock.holder_agent
+                    let existing_meta_raw: Option<String> = row.get(4)?;
+                    let existing_meta = existing_meta_raw
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+                    if !crate::storage::capabilities::lock_same_owner(
+                        &existing_holder,
+                        existing_meta.as_ref(),
+                        &lock.holder_agent,
+                        lock.metadata.as_ref(),
+                    )
                         && (lock.scope == "exclusive" || existing_scope == "exclusive")
                         && crate::storage::capabilities::lock_paths_conflict(
                             &existing_type,

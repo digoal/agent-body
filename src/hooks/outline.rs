@@ -9,6 +9,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hooks::bridge_clients::BridgeClient;
+
 const MAX_SCAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LABEL_CHARS: usize = 88;
 const BINARY_SAMPLE_BYTES: usize = 8192;
@@ -115,11 +117,21 @@ pub fn extract_file_outline(path: &Path, max_items: usize) -> std::io::Result<Fi
     })
 }
 
-/// 将 `FileOutline` 格式化为严格控容的紧凑导航导览文本
+/// 将 `FileOutline` 格式化为严格控容的紧凑导航导览文本（默认按 AGY 提示文案）
 pub fn format_outline_compact(
     outline: &FileOutline,
     after_line: Option<usize>,
     max_bytes: usize,
+) -> Option<String> {
+    format_outline_compact_for_client(outline, after_line, max_bytes, BridgeClient::Agy)
+}
+
+/// 按调用客户端协议定制 `FileOutline` 导航结尾提示文案
+pub fn format_outline_compact_for_client(
+    outline: &FileOutline,
+    after_line: Option<usize>,
+    max_bytes: usize,
+    client: BridgeClient,
 ) -> Option<String> {
     if outline.items.is_empty() {
         return None;
@@ -153,7 +165,17 @@ pub fn format_outline_compact(
             base_name, outline.language, outline.total_lines
         ),
     };
-    let footer = "提示：请直接按行号调用 read_file(StartLine, EndLine) 定点读取，避免盲翻页。";
+    let footer = match client {
+        BridgeClient::Agy => {
+            "提示：请直接按行号调用 read_file(StartLine, EndLine) 定点读取，避免盲翻页。"
+        }
+        BridgeClient::Claude => {
+            "提示：请直接按行号调用 Read(file_path, offset, limit) 定点读取，避免盲翻页。"
+        }
+        BridgeClient::Cursor | BridgeClient::Codex | BridgeClient::Hermes => {
+            "提示：请直接按行号区间定点读取，避免盲翻页。"
+        }
+    };
     let reserve = footer.len() + 48;
 
     let mut out = String::with_capacity(budget.min(4096));

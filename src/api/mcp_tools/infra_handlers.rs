@@ -335,15 +335,34 @@ impl McpToolRegistry {
                     bail!("缺少必填参数 resource_id（资源标识不能为空）");
                 }
                 let scope_str = args.get("scope").and_then(|v| v.as_str()).unwrap_or("exclusive");
-                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+                let ambient = crate::body::agent_identity::current();
+                let ambient_agent = ambient.as_ref().map(|i| i.agent_id.as_str());
+                let ambient_session = ambient
+                    .as_ref()
+                    .map(|i| i.session_id.as_str())
+                    .filter(|s| !s.is_empty());
                 let holder = args
                     .get("holder_agent")
                     .and_then(|v| v.as_str())
-                    .or(ambient_agent.as_deref())
+                    .or(ambient_agent)
                     .unwrap_or("current-agent");
                 let pid = args.get("holder_pid").and_then(|v| v.as_u64()).map(|p| p as u32);
                 let ttl = args.get("ttl_seconds").and_then(|v| v.as_u64()).unwrap_or(300);
-                let meta = args.get("metadata").cloned();
+                let session_override = args
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let mut meta = args.get("metadata").cloned();
+                if let Some(sid) = session_override.or(ambient_session) {
+                    let mut obj = match meta {
+                        Some(serde_json::Value::Object(m)) => m,
+                        _ => serde_json::Map::new(),
+                    };
+                    obj.entry("session_id".to_string())
+                        .or_insert_with(|| serde_json::Value::String(sid.to_string()));
+                    meta = Some(serde_json::Value::Object(obj));
+                }
 
                 let engine = CoordinationEngine::new(self.storage.provider().clone());
                 let req = LockRequest {
@@ -364,21 +383,33 @@ impl McpToolRegistry {
                 let lock_id = args.get("lock_id").and_then(|v| v.as_str());
                 let resource_type = args.get("resource_type").and_then(|v| v.as_str());
                 let resource_id = args.get("resource_id").and_then(|v| v.as_str());
-                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
+                let ambient = crate::body::agent_identity::current();
+                let ambient_agent = ambient.as_ref().map(|i| i.agent_id.as_str());
+                let ambient_session = ambient
+                    .as_ref()
+                    .map(|i| i.session_id.as_str())
+                    .filter(|s| !s.is_empty());
                 let holder = args
                     .get("holder_agent")
                     .or_else(|| args.get("agent_id"))
                     .and_then(|v| v.as_str())
-                    .or(ambient_agent.as_deref())
+                    .or(ambient_agent)
                     .or(Some("current-agent"));
+                let caller_session = args
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(ambient_session);
                 let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
                 let engine = CoordinationEngine::new(self.storage.provider().clone());
-                let (resolved_id, released) = engine.release_flexible_with_fencing(
+                let (resolved_id, released) = engine.release_flexible_with_session(
                     lock_id,
                     resource_type,
                     resource_id,
                     holder,
+                    caller_session,
                     force,
                     fencing_token,
                 )?;

@@ -49,6 +49,7 @@ pub const CORE_BODY_STATE_ACTIONS: &[&str] = &[
     "handoff_save",
     "handoff_resume",
     "heal",
+    "locks",
 ];
 
 /// Dev 档位允许的 body_state 操作子集（开发调试相关只读与稳态操作，排除运维模式切换与性能写操作）
@@ -59,6 +60,7 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "handoff_save",
     "handoff_resume",
     "heal",
+    "locks",
     "memory_quarantine",
     "sessions",
     "tool_stats",
@@ -155,12 +157,11 @@ fn compact_core_schema(mut schema: Value) -> Value {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": CORE_BODY_STATE_ACTIONS,
-                            "default": "manifest"
+                            "enum": CORE_BODY_STATE_ACTIONS
                         },
                         "check_action": { "type": "string" },
                         "target": { "type": "string" },
-                        "dry_run": { "type": "boolean", "default": true },
+                        "dry_run": { "type": "boolean" },
                         "from_brain": { "type": "string" },
                         "session_id": { "type": "string" },
                         "goal_summary": { "type": "string" },
@@ -168,7 +169,13 @@ fn compact_core_schema(mut schema: Value) -> Value {
                         "verified_facts": { "type": "array", "items": { "type": "string" } },
                         "open_blockers": { "type": "array", "items": { "type": "string" } },
                         "next_step_hint": { "type": "string" },
-                        "checkpoint_id": { "type": "string" }
+                        "checkpoint_id": { "type": "string" },
+                        "lock_action": { "type": "string" },
+                        "resource_type": { "type": "string" },
+                        "resource_id": { "type": "string" },
+                        "ttl_seconds": { "type": "integer" },
+                        "lock_id": { "type": "string" },
+                        "force": { "type": "boolean" }
                     }
                 }),
             );
@@ -790,11 +797,11 @@ mod tests {
             .as_array()
             .expect("core action enum");
         assert_eq!(core_actions.len(), CORE_BODY_STATE_ACTIONS.len());
-        assert_eq!(core_actions.len(), 6);
+        assert_eq!(core_actions.len(), 7);
         let core_props = core_body_state["inputSchema"]["properties"]
             .as_object()
             .expect("core body_state props");
-        assert_eq!(core_props.len(), 12);
+        assert_eq!(core_props.len(), 18);
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         assert_eq!(full.len(), 43);
@@ -805,7 +812,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 23);
+        assert_eq!(full_actions.len(), 24);
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
@@ -860,6 +867,6 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 10);
+        assert_eq!(dev_actions.len(), 11);
     }
 }

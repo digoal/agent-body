@@ -146,10 +146,17 @@ impl HostGarbageCollector {
 
         // 诊断孤儿进程 (PPID == 1 或 PPID 不在活跃列表中的 Agent Worker)
         let orphan_processes = Self::diagnose_orphan_processes();
-        // 只读巡检镜像仓库中的冗余构建缓存（target/、node_modules/），绝不自动删除
-        let shared_git_dirs = crate::config::Config::load_effective_or_default().effective_shared_git_dirs();
-        let shared_git_refs: Vec<&Path> = shared_git_dirs.iter().map(|p| p.as_path()).collect();
-        let build_caches = Self::scan_redundant_build_caches(&shared_git_refs);
+        // 只读巡检工作区与镜像仓库中的冗余构建缓存（target/、node_modules/），绝不自动删除
+        let scan_dirs = if cfg!(test)
+            && std::env::var_os("AGENT_BODY_CONFIG").is_none()
+            && std::env::var_os("AGENT_BODY_WORKSPACE_BASE").is_none()
+        {
+            Vec::new()
+        } else {
+            crate::config::Config::load_effective_or_default().effective_build_cache_scan_dirs()
+        };
+        let scan_refs: Vec<&Path> = scan_dirs.iter().map(|p| p.as_path()).collect();
+        let build_caches = Self::scan_redundant_build_caches(&scan_refs);
 
         let candidate_files_count = candidate_files.len();
         Ok(HostGcReport {
@@ -197,8 +204,9 @@ impl HostGarbageCollector {
         Ok(rep)
     }
 
-    /// 只读巡检给定根目录下各子项目的冗余构建缓存（target/、node_modules/），返回可回收体积建议
+    /// 只读巡检给定根目录下各子项目的冗余构建缓存（target/、node_modules/），去重并按体积降序返回建议
     pub fn scan_redundant_build_caches(roots: &[&Path]) -> Vec<BuildCacheCandidate> {
+        let mut seen_caches = std::collections::HashSet::new();
         let mut results = Vec::new();
         for root in roots {
             if !root.exists() || !root.is_dir() {
@@ -213,6 +221,11 @@ impl HostGarbageCollector {
                     for (sub_name, kind) in [("target", "rust_target"), ("node_modules", "node_modules")] {
                         let cache_dir = proj.join(sub_name);
                         if cache_dir.is_dir() {
+                            let canonical =
+                                fs::canonicalize(&cache_dir).unwrap_or_else(|_| cache_dir.clone());
+                            if !seen_caches.insert(canonical) {
+                                continue;
+                            }
                             let bytes: u64 = WalkDir::new(&cache_dir)
                                 .max_depth(6)
                                 .into_iter()
@@ -231,6 +244,7 @@ impl HostGarbageCollector {
                 }
             }
         }
+        results.sort_by(|a, b| b.size_mb.cmp(&a.size_mb).then_with(|| a.path.cmp(&b.path)));
         results
     }
 

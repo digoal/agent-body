@@ -447,3 +447,41 @@ impl PgStorageProvider {
     // ─── Multi-Agent Coordination Locks (多 Agent 协作锁) ────────────
 
 }
+
+impl crate::storage::VitalsStatsStore for PgStorageProvider {
+    fn asset_vitals_stats(&self) -> Result<crate::storage::AssetVitalsStats> {
+        let mut client = self.lock_client()?;
+        let row = client.query_one(
+            "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(CASE WHEN description IS NOT NULL AND TRIM(description) <> '' THEN 1 ELSE 0 END), 0) AS BIGINT) FROM assets",
+            &[],
+        )?;
+        let total: i64 = row.get(0);
+        let with_desc: i64 = row.get(1);
+        Ok(crate::storage::AssetVitalsStats {
+            total_assets: total.max(0) as usize,
+            assets_with_description: with_desc.max(0) as usize,
+        })
+    }
+
+    fn fact_graph_counts(&self) -> Result<crate::storage::FactGraphCounts> {
+        let mut client = self.lock_client()?;
+        let row = client.query_one(
+            "SELECT
+                CAST((SELECT COUNT(*) FROM fact_nodes) AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_edges) AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_nodes WHERE node_type = 'project') AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_nodes n WHERE n.node_type = 'project' AND EXISTS (SELECT 1 FROM fact_edges e WHERE e.source_id = n.id OR e.target_id = n.id)) AS BIGINT)",
+            &[],
+        )?;
+        let total_nodes: i64 = row.get(0);
+        let total_edges: i64 = row.get(1);
+        let project_nodes: i64 = row.get(2);
+        let connected_project_nodes: i64 = row.get(3);
+        Ok(crate::storage::FactGraphCounts {
+            total_nodes: total_nodes.max(0) as usize,
+            total_edges: total_edges.max(0) as usize,
+            project_nodes: project_nodes.max(0) as usize,
+            connected_project_nodes: connected_project_nodes.max(0) as usize,
+        })
+    }
+}

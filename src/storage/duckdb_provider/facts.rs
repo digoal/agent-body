@@ -515,3 +515,37 @@ impl DuckDbStorageProvider {
     // ─── Multi-Agent Coordination Locks (多 Agent 协作锁) ────────────
 
 }
+
+impl crate::storage::VitalsStatsStore for DuckDbStorageProvider {
+    fn asset_vitals_stats(&self) -> Result<crate::storage::AssetVitalsStats> {
+        let conn = self.lock_conn()?;
+        let (total, with_desc): (i64, i64) = conn.query_row(
+            "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(CASE WHEN description IS NOT NULL AND TRIM(description) <> '' THEN 1 ELSE 0 END), 0) AS BIGINT) FROM assets",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(crate::storage::AssetVitalsStats {
+            total_assets: total.max(0) as usize,
+            assets_with_description: with_desc.max(0) as usize,
+        })
+    }
+
+    fn fact_graph_counts(&self) -> Result<crate::storage::FactGraphCounts> {
+        let conn = self.lock_conn()?;
+        let (total_nodes, total_edges, project_nodes, connected_project_nodes): (i64, i64, i64, i64) = conn.query_row(
+            "SELECT
+                CAST((SELECT COUNT(*) FROM fact_nodes) AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_edges) AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_nodes WHERE node_type = 'project') AS BIGINT),
+                CAST((SELECT COUNT(*) FROM fact_nodes n WHERE n.node_type = 'project' AND EXISTS (SELECT 1 FROM fact_edges e WHERE e.source_id = n.id OR e.target_id = n.id)) AS BIGINT)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        Ok(crate::storage::FactGraphCounts {
+            total_nodes: total_nodes.max(0) as usize,
+            total_edges: total_edges.max(0) as usize,
+            project_nodes: project_nodes.max(0) as usize,
+            connected_project_nodes: connected_project_nodes.max(0) as usize,
+        })
+    }
+}

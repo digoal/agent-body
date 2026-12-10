@@ -63,6 +63,7 @@ pub fn attach_agent_identity(
     let cwd = payload.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
     let sid = payload
         .get("conversationId")
+        .or_else(|| payload.get("session_id"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let id = crate::body::agent_identity::resolve_local(&cfg.identity, client.as_str(), cwd, sid);
@@ -330,6 +331,14 @@ pub fn render_outgoing_response(
     }
 }
 
+fn adapt_claude_tool_hint(text: &str) -> String {
+    text.replace("read_file(StartLine, EndLine)", "Read(file_path, offset, limit)")
+        .replace("StartLine/EndLine (<=200 行)", "offset/limit (<=200 行)")
+        .replace("StartLine/EndLine", "offset/limit")
+        .replace("`read_file`", "`Read`")
+        .replace("read_file(", "Read(")
+}
+
 fn render_claude_response(
     ev: &str,
     canonical: &Value,
@@ -365,10 +374,12 @@ fn render_claude_response(
                 .and_then(|v| v.as_str())
                 .unwrap_or("allow");
             if matches!(decision, "deny" | "ask") {
-                let reason = canonical
-                    .get("reason")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Blocked by Agent Body pre-hook");
+                let reason = adapt_claude_tool_hint(
+                    canonical
+                        .get("reason")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Blocked by Agent Body pre-hook"),
+                );
                 return json!({
                     "hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
@@ -394,7 +405,10 @@ fn render_claude_response(
                 hook_out.insert("updatedInput".to_string(), ui);
             }
             if let Some(hint) = popped_hint {
-                hook_out.insert("additionalContext".to_string(), json!(hint));
+                hook_out.insert(
+                    "additionalContext".to_string(),
+                    json!(adapt_claude_tool_hint(&hint)),
+                );
             }
             json!({ "hookSpecificOutput": Value::Object(hook_out) })
         }
@@ -405,7 +419,7 @@ fn render_claude_response(
             json!({
                 "hookSpecificOutput": {
                     "hookEventName": "PostToolUse",
-                    "additionalContext": hint,
+                    "additionalContext": adapt_claude_tool_hint(&hint),
                 }
             })
         }

@@ -723,6 +723,23 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 }
             }
 
+            let cache_total_mb: u64 = rep.build_caches.iter().map(|c| c.size_mb).sum();
+            println!(
+                "\n📦 工作区构建缓存只读巡检 (共 {} 处, 合计 {} MB, 绝不自动删除):",
+                rep.build_caches.len(),
+                cache_total_mb
+            );
+            if rep.build_caches.is_empty() {
+                println!("  ✅ 未检出工作区冗余构建缓存 (target/、node_modules/)。");
+            } else {
+                for cache in rep.build_caches.iter().take(10) {
+                    println!("  - {} ({}, {} MB)", cache.path, cache.kind, cache.size_mb);
+                }
+                if rep.build_caches.len() > 10 {
+                    println!("  ... 共 {} 处（仅展示 Top-10）", rep.build_caches.len());
+                }
+            }
+
             if !dry_run && storage.provider_name() == "sqlite" && cfg.db_path.exists() {
                 drop(storage);
                 let before_bytes = std::fs::metadata(&cfg.db_path).map(|m| m.len()).unwrap_or(0);

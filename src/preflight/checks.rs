@@ -355,10 +355,14 @@ impl PreflightChecker {
                 break;
             }
         }
-        let shared_git_dirs = crate::config::Config::load_effective_or_default().effective_shared_git_dirs();
-        let shared_git_refs: Vec<&Path> = shared_git_dirs.iter().map(|p| p.as_path()).collect();
-        let redundant = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&shared_git_refs);
+        let cache_dirs = crate::config::Config::load_effective_or_default().effective_build_cache_scan_dirs();
+        let cache_refs: Vec<&Path> = cache_dirs.iter().map(|p| p.as_path()).collect();
+        let redundant = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&cache_refs);
         let redundant_mb: u64 = redundant.iter().map(|c| c.size_mb).sum();
+        let top_cache_hint = redundant
+            .first()
+            .map(|c| format!("，最大项: {} ({} MB)", c.path, c.size_mb))
+            .unwrap_or_default();
 
         match root_used_pct {
             Some(pct) if pct >= 85.0 || redundant_mb > 512 => {
@@ -367,13 +371,14 @@ impl PreflightChecker {
                     category: CheckCategory::Optional,
                     status: CheckStatus::Warn,
                     message: format!(
-                        "根分区使用率 {:.1}% (可用 {:.1} GB)，检出 {} 处镜像冗余构建缓存 (约 {} MB)",
+                        "根分区使用率 {:.1}% (可用 {:.1} GB)，检出 {} 处构建缓存 (约 {} MB{})",
                         pct,
                         root_avail_gb,
                         redundant.len(),
-                        redundant_mb
+                        redundant_mb,
+                        top_cache_hint
                     ),
-                    remedy: Some("执行 agent-body env gc --dry-run 查看清理建议，同步镜像请用 make sync-mirror (--exclude 'target/')".to_string()),
+                    remedy: Some("执行 agent-body gc 查看只读巡检建议，按需清理超大 target/ 或 node_modules/".to_string()),
                 });
             }
             Some(pct) => {

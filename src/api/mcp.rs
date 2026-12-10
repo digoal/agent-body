@@ -38,6 +38,8 @@ pub struct McpServer {
     /// Phase 85：身份配置与 `initialize.clientInfo.name`（用于派生 `agent_id`）
     identity_cfg: crate::body::IdentityConfig,
     client_name: std::sync::Arc<std::sync::Mutex<String>>,
+    /// 进程级 MCP 会话标识：用于同一工作区多会话并发时的协作锁隔离
+    session_id: String,
 }
 
 impl McpServer {
@@ -47,10 +49,20 @@ impl McpServer {
 
     pub fn with_profile(storage: Storage, profile: crate::config::McpToolProfile) -> Self {
         let tools = McpToolRegistry::with_profile(storage, profile);
+        let session_id = std::env::var("AGENT_BODY_SESSION_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let rand_part = uuid::Uuid::new_v4().simple().to_string();
+                let short = rand_part.get(..8).unwrap_or(&rand_part);
+                format!("mcp-{}-{}", std::process::id(), short)
+            });
         Self {
             tools,
             identity_cfg: crate::config::Config::load_effective_or_default().identity,
             client_name: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+            session_id,
         }
     }
 
@@ -149,7 +161,7 @@ impl McpServer {
                         &self.identity_cfg,
                         if client.is_empty() { "mcp" } else { &client },
                         &cwd,
-                        "",
+                        &self.session_id,
                     ),
                 );
                 match self.tools.call_tool(tool_name, args) {
@@ -865,7 +877,8 @@ mod tests {
         let core_actions = body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("action enum");
-        assert_eq!(core_actions.len(), 6);
+        assert_eq!(core_actions.len(), 7);
+        assert!(core_actions.iter().any(|action| action == "locks"));
         assert!(!core_actions.iter().any(|action| action == "audit_pending_intents"));
         assert!(!core_actions.iter().any(|action| action == "runtime_mode"));
 

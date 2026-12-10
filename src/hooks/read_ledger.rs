@@ -16,12 +16,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::hooks::outline::{extract_file_outline, format_outline_compact};
+use crate::hooks::bridge_clients::BridgeClient;
+use crate::hooks::outline::{extract_file_outline, format_outline_compact_for_client};
 use crate::hooks::read_ledger_helpers::{
-    base_name, build_unread_symbol_nav, compute_overlap_trim, extract_read_path, format_intervals,
-    has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled, merge_intervals,
-    meta_version, normalize_path, prune_old_ledgers, resolve_effective_range, sanitize_conv_id,
-    scan_transcript_for_checkpoint,
+    base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
+    format_intervals, has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled,
+    merge_intervals, meta_version, normalize_path, prune_old_ledgers, resolve_effective_range,
+    sanitize_conv_id, scan_transcript_for_checkpoint,
 };
 use crate::hooks::token_guard::TokenGuardPolicy;
 
@@ -203,8 +204,17 @@ impl ReadLedgerStore {
             .join(format!("{}.jsonl", sanitize_conv_id(conversation_id)))
     }
 
-    /// 评估 `read_file` 是否重复读/部分重叠/需要注入首屏结构骨架
+    /// 评估 `read_file` 是否重复读/部分重叠/需要注入首屏结构骨架（默认按 AGY 提示）
     pub fn evaluate_pre_read(&self, req: &ReadLedgerRequest<'_>) -> ReadLedgerDecision {
+        self.evaluate_pre_read_for_client(req, BridgeClient::Agy)
+    }
+
+    /// 按调用客户端协议定制导出文案的预读账本评估
+    pub fn evaluate_pre_read_for_client(
+        &self,
+        req: &ReadLedgerRequest<'_>,
+        client: BridgeClient,
+    ) -> ReadLedgerDecision {
         if has_byte_offset(req.args) {
             return ReadLedgerDecision::Pass;
         }
@@ -231,6 +241,7 @@ impl ReadLedgerStore {
                 path_obj,
                 req.upstream_overwrite,
                 req.policy,
+                client,
             );
         }
 
@@ -288,17 +299,27 @@ impl ReadLedgerStore {
                     epoch: state.epoch,
                 },
             );
-            let mut reason = format!(
-                "[agent-body ReadLedger] 文件 {} L{}~{} 已于第 {} 步读取且内容未变更（已读区间: {}）。请直接复用上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
-                base_name(&norm_path),
-                req_start,
-                req_end,
-                last_step,
-                covered_summary
-            );
+            let mut reason = if req.step_idx == 0 && last_step == 0 {
+                format!(
+                    "[agent-body ReadLedger] 文件 {} L{}~{} 已在当前会话中读取过且内容未变更（已读区间: {}）。请直接复用上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
+                    base_name(&norm_path),
+                    req_start,
+                    req_end,
+                    covered_summary
+                )
+            } else {
+                format!(
+                    "[agent-body ReadLedger] 文件 {} L{}~{} 已于第 {} 步读取且内容未变更（已读区间: {}）。请直接复用上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
+                    base_name(&norm_path),
+                    req_start,
+                    req_end,
+                    last_step,
+                    covered_summary
+                )
+            };
             if req.policy.outline_enabled && total_lines > 250 {
                 if let Some(unread_nav) =
-                    build_unread_symbol_nav(path_obj, &covered, 10, 600)
+                    build_unread_symbol_nav_for_client(path_obj, &covered, 10, 600, client)
                 {
                     reason.push('\n');
                     reason.push_str(&unread_nav);
@@ -363,7 +384,14 @@ impl ReadLedgerStore {
         {
             if let Some(hint) = extract_file_outline(path_obj, 80)
                 .ok()
-                .and_then(|o| format_outline_compact(&o, Some(req_end), req.policy.outline_max_bytes))
+                .and_then(|o| {
+                    format_outline_compact_for_client(
+                        &o,
+                        Some(req_end),
+                        req.policy.outline_max_bytes,
+                        client,
+                    )
+                })
             {
                 self.append_event(
                     &ledger_path,
@@ -473,6 +501,7 @@ impl ReadLedgerStore {
         path_obj: &Path,
         upstream_overwrite: Option<&Value>,
         policy: &TokenGuardPolicy,
+        client: BridgeClient,
     ) -> ReadLedgerDecision {
         if !policy.outline_enabled {
             return ReadLedgerDecision::Pass;
@@ -492,7 +521,9 @@ impl ReadLedgerStore {
             .max(start as i64) as usize;
         let outline_hint = extract_file_outline(path_obj, 80)
             .ok()
-            .and_then(|o| format_outline_compact(&o, Some(end), policy.outline_max_bytes));
+            .and_then(|o| {
+                format_outline_compact_for_client(&o, Some(end), policy.outline_max_bytes, client)
+            });
         ReadLedgerDecision::AllowRecord {
             effective_overwrite: Some(ow.clone()),
             outline_hint,

@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::extract_file_outline;
 
 const TRANSCRIPT_SCAN_TAIL_BYTES: u64 = 4 * 1024 * 1024;
@@ -351,11 +352,12 @@ pub(crate) fn base_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-pub(crate) fn build_unread_symbol_nav(
+pub(crate) fn build_unread_symbol_nav_for_client(
     path: &Path,
     covered: &[(usize, usize)],
     max_items: usize,
     max_bytes: usize,
+    client: BridgeClient,
 ) -> Option<String> {
     let outline = extract_file_outline(path, 120).ok()?;
     let unread: Vec<String> = outline
@@ -368,7 +370,14 @@ pub(crate) fn build_unread_symbol_nav(
     if unread.is_empty() {
         return None;
     }
-    let mut out = String::from("未读关键符号导航（可直接按 StartLine/EndLine 跳转）：");
+    let header = match client {
+        BridgeClient::Agy => "未读关键符号导航（可直接按 StartLine/EndLine 跳转）：",
+        BridgeClient::Claude => "未读关键符号导航（可直接按 offset/limit 跳转）：",
+        BridgeClient::Cursor | BridgeClient::Codex | BridgeClient::Hermes => {
+            "未读关键符号导航（可直接按行号区间跳转）："
+        }
+    };
+    let mut out = String::from(header);
     for line in unread {
         if out.len() + line.len() + 1 > max_bytes {
             break;

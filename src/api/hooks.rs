@@ -60,6 +60,21 @@ impl AgentHookEngine {
         runtime_mode: crate::config::RuntimeMode,
         shadow_primary: &str,
     ) -> PreHookResult {
+        self.pre_tool_call_with_context(tool_name, args, runtime_mode, shadow_primary, None, None, None)
+    }
+
+    /// 带调用方身份（agent_id / session_id）与工作目录上下文的前置校验
+    #[allow(clippy::too_many_arguments)]
+    pub fn pre_tool_call_with_context(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        runtime_mode: crate::config::RuntimeMode,
+        shadow_primary: &str,
+        caller_agent: Option<&str>,
+        caller_session: Option<&str>,
+        cwd: Option<&str>,
+    ) -> PreHookResult {
         use crate::config::RuntimeMode;
         use crate::hooks::{ActionConcurrencyMode, ConcurrencyPolicyClassifier};
 
@@ -164,12 +179,21 @@ impl AgentHookEngine {
                 }
             }
 
-            // 多 Agent 协作锁排斥检查
+            // 多 Agent 协作锁排斥检查（跨会话/跨 Agent 硬阻断）
             let port_str = port.to_string();
             let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
             if let Ok(Some(lock)) = coord.check_resource(&crate::coordination::ResourceType::Port, &port_str) {
-                warnings.push(format!("🔒 目标端口 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！立即绑定将引发冲突！", port, lock.holder_agent, lock.expires_at));
-                suggestions.push(format!("建议先调用 body_lock_acquire 获取该端口锁，或与 Agent `{}` 协同释放", lock.holder_agent));
+                let caller_id = caller_agent.unwrap_or("");
+                if !crate::coordination::CoordinationEngine::same_lock_holder(
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                    caller_id,
+                    caller_session,
+                ) {
+                    warnings.push(format!("🛑 [CRITICAL · 协作锁阻断] 目标端口 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！立即绑定将引发冲突！", port, lock.holder_agent, lock.expires_at));
+                    suggestions.push(format!("请等待 Agent `{}` 释放该端口锁，或使用同持有者会话协同操作", lock.holder_agent));
+                    critical_blocked = true;
+                }
             }
         }
 
@@ -180,27 +204,26 @@ impl AgentHookEngine {
             .and_then(|v| v.as_str());
 
         if let Some(path_str) = path_opt {
-            // 0. 高危系统与凭据路径安全红线检测 (Phase 32.4)
-            critical_blocked |= Self::check_critical_path_guard(&tool_lower, path_str, &mut warnings, &mut suggestions);
-
-            // 协作锁排斥检查（文件锁与父目录锁传递）
-            let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
-            if let Ok(Some(lock)) = coord.check_resource(&crate::coordination::ResourceType::File, path_str) {
-                warnings.push(format!("🔒 目标文件 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！", path_str, lock.holder_agent, lock.expires_at));
-                suggestions.push(format!("请等待 Agent `{}` 释放该文件锁，避免覆盖修改", lock.holder_agent));
+            // 0. 高危系统与凭据路径安全红线检测 (含软链接与相对路径归一化)
+            let resolved_str = Self::resolve_path_for_guard(path_str, cwd);
+            critical_blocked |= Self::check_critical_path_guard(&tool_lower, &resolved_str, &mut warnings, &mut suggestions);
+            if resolved_str != path_str {
+                critical_blocked |= Self::check_critical_path_guard(&tool_lower, path_str, &mut warnings, &mut suggestions);
             }
 
-            let p = Path::new(path_str);
-            for ancestor in p.ancestors() {
-                let anc_str = ancestor.to_string_lossy();
-                if anc_str == "/" || anc_str.is_empty() {
-                    continue;
-                }
-                if let Ok(Some(lock)) = coord.check_resource(&crate::coordination::ResourceType::Directory, &anc_str) {
-                    warnings.push(format!("🔒 目标所在父目录 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！", anc_str, lock.holder_agent, lock.expires_at));
-                    suggestions.push(format!("建议先获取目录锁或与持有 Agent `{}` 协调", lock.holder_agent));
-                    break;
-                }
+            // 协作锁排斥检查（文件锁与父目录锁传递，跨会话/跨 Agent 硬阻断）
+            if !Self::is_read_only_tool(&tool_lower) {
+                let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
+                let caller_id = caller_agent.unwrap_or("");
+                critical_blocked |= Self::check_path_lock_conflict(
+                    &coord,
+                    path_str,
+                    cwd,
+                    caller_id,
+                    caller_session,
+                    &mut warnings,
+                    &mut suggestions,
+                );
             }
 
             // A. 反向依赖影响排查（乐观直通动作与非绝对路径跳过重磁盘扫描，践行 AOPCC 零无效税原则）
@@ -257,18 +280,37 @@ impl AgentHookEngine {
         if let Some(svc) = service_opt {
             let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
             if let Ok(Some(lock)) = coord.check_resource(&crate::coordination::ResourceType::Service, svc) {
-                warnings.push(format!("🔒 目标服务 `{}` 已被 Agent `{}` 加排他锁（有效期至 {}）！", svc, lock.holder_agent, lock.expires_at));
-                suggestions.push(format!("操作服务可能导致竞争冲突，请等待 Agent `{}` 操作完成", lock.holder_agent));
+                let caller_id = caller_agent.unwrap_or("");
+                if !crate::coordination::CoordinationEngine::same_lock_holder(
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                    caller_id,
+                    caller_session,
+                ) {
+                    warnings.push(format!("🛑 [CRITICAL · 协作锁阻断] 目标服务 `{}` 已被 Agent `{}` 加排他锁（有效期至 {}）！", svc, lock.holder_agent, lock.expires_at));
+                    suggestions.push(format!("操作服务可能导致竞争冲突，请等待 Agent `{}` 操作完成", lock.holder_agent));
+                    critical_blocked = true;
+                }
             }
         }
 
-        // 4. 破坏性命令模式预警 (如 run_command / bash / exec)
+        // 4. 破坏性命令模式、高危路径与 Shell 写入目标协作锁检查 (run_command / bash / exec)
         if let Some(cmd_str) = args
             .get("command")
             .or_else(|| args.get("cmd"))
             .and_then(|v| v.as_str())
         {
-            critical_blocked |= Self::check_destructive_command_guard(cmd_str, &mut warnings, &mut suggestions);
+            let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
+            let caller_id = caller_agent.unwrap_or("");
+            critical_blocked |= Self::check_shell_command_guard(
+                &coord,
+                cmd_str,
+                cwd,
+                caller_id,
+                caller_session,
+                &mut warnings,
+                &mut suggestions,
+            );
         }
 
         let has_warnings = !warnings.is_empty();
@@ -288,7 +330,7 @@ impl AgentHookEngine {
                     .map(|c| c.chars().take(120).collect())
             })
             .unwrap_or_default();
-        let is_critical = warnings.iter().any(|w| w.contains("CRITICAL"));
+        let is_critical = critical_blocked || warnings.iter().any(|w| w.contains("CRITICAL"));
         if runtime_mode == RuntimeMode::ShadowAb {
             let elapsed_us = t0.elapsed().as_micros() as i64;
             crate::body::ShadowAbEngine::record_hook_shadow(
@@ -342,96 +384,166 @@ impl AgentHookEngine {
         }
     }
 
-    /// 检查高危系统/凭据路径（表驱动安全红线）
+    fn is_read_only_tool(tool_lower: &str) -> bool {
+        tool_lower.starts_with("read")
+            || tool_lower.starts_with("view")
+            || tool_lower.starts_with("list")
+            || tool_lower.starts_with("get")
+    }
+
+    /// 归一化路径并尽量跟随已存在目录/文件的符号链接，防止通过软链接绕过红线与锁边界
+    fn resolve_path_for_guard(raw_path: &str, cwd: Option<&str>) -> String {
+        let normalized = crate::hooks::shell_guard::normalize_shell_path(raw_path, cwd);
+        let p = Path::new(&normalized);
+        if let Ok(canon) = std::fs::canonicalize(p) {
+            return canon.to_string_lossy().to_string();
+        }
+        if let (Some(parent), Some(fname)) = (p.parent(), p.file_name()) {
+            if !parent.as_os_str().is_empty() {
+                if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+                    return canon_parent.join(fname).to_string_lossy().to_string();
+                }
+            }
+        }
+        normalized
+    }
+
+    fn check_path_lock_conflict(
+        coord: &crate::coordination::CoordinationEngine,
+        raw_path: &str,
+        cwd: Option<&str>,
+        caller_agent: &str,
+        caller_session: Option<&str>,
+        warnings: &mut Vec<String>,
+        suggestions: &mut Vec<String>,
+    ) -> bool {
+        let norm = Self::resolve_path_for_guard(raw_path, cwd);
+        let mut candidates = vec![norm.as_str()];
+        if raw_path != norm {
+            candidates.push(raw_path);
+        }
+        for candidate in candidates {
+            if let Ok(Some(lock)) = coord.check_path_lock(candidate) {
+                if !crate::coordination::CoordinationEngine::same_lock_holder(
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                    caller_agent,
+                    caller_session,
+                ) {
+                    warnings.push(format!(
+                        "🛑 [CRITICAL · 协作锁阻断] 目标路径 `{}` 已被 Agent `{}` 加协作锁（{}:{}，有效期至 {}）！",
+                        candidate, lock.holder_agent, lock.resource_type, lock.resource_id, lock.expires_at
+                    ));
+                    suggestions.push(format!(
+                        "请等待 Agent `{}` 释放该协作锁，避免并发覆盖修改",
+                        lock.holder_agent
+                    ));
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// 检查高危系统/凭据路径（复用 `shell_guard` 统一规则）
     fn check_critical_path_guard(
         tool_lower: &str,
         path_str: &str,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
     ) -> bool {
-        let is_read_only = tool_lower.starts_with("read")
-            || tool_lower.starts_with("view")
-            || tool_lower.starts_with("list")
-            || tool_lower.starts_with("get");
-        if is_read_only {
+        if Self::is_read_only_tool(tool_lower) {
             return false;
         }
-
-        let lower_path = path_str.replace('\\', "/").to_lowercase();
-        let critical_rules: &[(&str, &str)] = &[
-            ("/etc/shadow", "系统用户密码哈希文件，直接修改可能导致认证瘫痪"),
-            ("/etc/gshadow", "系统组密码哈希文件"),
-            ("/etc/sudoers", "提权策略文件，语法错误将锁定 sudo 权限"),
-            ("/etc/passwd", "系统账户核心文件"),
-            ("/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
-            ("~/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
-            ("/.gnupg/", "GPG 私钥与信任链目录"),
-            ("/boot/", "系统内核与引导分区目录"),
-            ("/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
-        ];
-
-        for (pattern, desc) in critical_rules {
-            if lower_path.contains(pattern) {
-                warnings.push(format!(
-                    "🛑 [CRITICAL · 安全红线] 检测到高危路径操作 `{}` ({})",
-                    path_str, desc
-                ));
-                suggestions.push(
-                    "该操作已被本体执行边界阻断；如确需变更，请使用受控管理通道并保留人工审批记录。".to_string(),
-                );
-                return true;
-            }
-        }
-
-        let file_name = lower_path.rsplit('/').next().unwrap_or(&lower_path);
-        if file_name == ".env"
-            || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
-            || file_name.ends_with(".pem")
-            || file_name.ends_with(".key")
-            || file_name == "id_rsa"
-            || file_name == "id_ed25519"
-        {
+        if let Some(desc) = crate::hooks::shell_guard::check_critical_path(path_str) {
             warnings.push(format!(
-                "🛑 [CRITICAL · 安全红线] 检测到凭据或密钥文件写入 `{}`",
-                path_str
+                "🛑 [CRITICAL · 安全红线] 检测到高危路径操作 `{}` ({})",
+                path_str, desc
             ));
-            suggestions.push("凭据内容必须通过专用密钥管理通道处理，禁止由 Agent 直接写入或覆盖。".to_string());
+            suggestions.push(
+                "该操作已被本体执行边界阻断；如确需变更，请使用受控管理通道并保留人工审批记录。"
+                    .to_string(),
+            );
             return true;
         }
-
         false
     }
 
-    /// 检查高危破坏性命令模式
-    fn check_destructive_command_guard(
+    /// 使用词法 Shell 守卫检查破坏性命令、高危路径与写入目标协作锁
+    #[allow(clippy::too_many_arguments)]
+    fn check_shell_command_guard(
+        coord: &crate::coordination::CoordinationEngine,
         cmd_str: &str,
+        cwd: Option<&str>,
+        caller_agent: &str,
+        caller_session: Option<&str>,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
     ) -> bool {
-        let normalized = cmd_str.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        let destructive_patterns: &[(&str, &str)] = &[
-            ("rm -rf / ", "根目录递归强制删除风险"),
-            ("rm -rf /*", "根目录通配递归强制删除风险"),
-            ("rm -fr / ", "根目录递归强制删除风险"),
-            ("mkfs.", "磁盘分区格式化指令"),
-            ("dd if=", "底层块设备裸写指令 (若 of=/dev/... 将不可逆覆盖磁盘)"),
-            ("chmod -r 777 /", "全局放开根目录权限将破坏系统安全模型"),
-            (":(){ :|:& };:", "Fork 炸弹拒绝服务模式"),
-        ];
+        let analysis = crate::hooks::shell_guard::analyze_shell_command(cmd_str, cwd);
+        let mut blocked = false;
 
-        let check_target = format!("{} ", normalized);
-        for (pat, desc) in destructive_patterns {
-            if check_target.contains(pat) {
+        if let Some(reason) = analysis.destructive_reason {
+            warnings.push(format!(
+                "🛑 [CRITICAL · 安全红线] 检测到高危破坏性命令 ({})",
+                reason
+            ));
+            suggestions.push(
+                "该破坏性命令已被本体执行边界阻断；请改用只读预览、隔离环境或人工审批通道。"
+                    .to_string(),
+            );
+            blocked = true;
+        }
+
+        for (hit, desc) in &analysis.critical_path_hits {
+            warnings.push(format!(
+                "🛑 [CRITICAL · 安全红线] Shell 命令触及高危路径 `{}` ({})",
+                hit, desc
+            ));
+            suggestions.push(
+                "禁止通过 Shell 命令读写或篡改高危系统/凭据文件。".to_string(),
+            );
+            blocked = true;
+        }
+
+        for target in &analysis.write_targets {
+            let resolved = Self::resolve_path_for_guard(target, cwd);
+            if let Some(desc) = crate::hooks::shell_guard::check_critical_path(&resolved)
+                .or_else(|| crate::hooks::shell_guard::check_critical_path(target))
+            {
                 warnings.push(format!(
-                    "🛑 [CRITICAL · 安全红线] 检测到高危破坏性命令模式 `{}` ({})",
-                    pat.trim(),
-                    desc
+                    "🛑 [CRITICAL · 安全红线] Shell 写入目标触及高危路径 `{}` ({})",
+                    target, desc
                 ));
-                suggestions.push("该破坏性命令已被本体执行边界阻断；请改用只读预览、隔离环境或人工审批通道。".to_string());
-                return true;
+                suggestions.push("禁止通过 Shell 命令改写高危系统或凭据路径。".to_string());
+                blocked = true;
+            }
+            blocked |= Self::check_path_lock_conflict(
+                coord,
+                target,
+                cwd,
+                caller_agent,
+                caller_session,
+                warnings,
+                suggestions,
+            );
+        }
+
+        if analysis.has_opaque_write {
+            if let Some(cwd_path) = cwd {
+                blocked |= Self::check_path_lock_conflict(
+                    coord,
+                    cwd_path,
+                    cwd,
+                    caller_agent,
+                    caller_session,
+                    warnings,
+                    suggestions,
+                );
             }
         }
-        false
+
+        blocked
     }
 
     /// 后置通知：Agent 工具调用完成（成功入库并同步拓扑；失败时触发 AOPCC <2ms 秒级自愈诊断）
@@ -736,5 +848,63 @@ mod tests {
         assert!(res.allowed);
         assert!(!res.has_warnings);
         assert_eq!(res.concurrency_mode, "BYPASS");
+    }
+
+    #[test]
+    fn test_shell_write_and_session_isolated_lock_enforcement() {
+        use crate::config::RuntimeMode;
+        use crate::coordination::{CoordinationEngine, LockRequest, LockScope, ResourceType};
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let coord = CoordinationEngine::new(storage.provider().clone());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ws = dir.path().to_string_lossy().to_string();
+        let target_file = format!("{}/app.rs", ws);
+
+        let _ = coord
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::Directory,
+                resource_id: ws.clone(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-alpha".to_string(),
+                holder_pid: None,
+                ttl_seconds: 120,
+                metadata: Some(serde_json::json!({ "session_id": "sess-1" })),
+            })
+            .expect("acquire");
+
+        let engine = AgentHookEngine::new(storage);
+
+        // 1. 不同会话（即使 holder_agent 同名）通过 Shell 写入锁内文件必须被硬阻断
+        let blocked = engine.pre_tool_call_with_context(
+            "run_command",
+            &serde_json::json!({ "command": format!("sed -i 's/a/b/' {}", target_file) }),
+            RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-alpha"),
+            Some("sess-2"),
+            Some(&ws),
+        );
+        assert!(!blocked.allowed, "cross-session shell write must be denied");
+        assert!(blocked.has_warnings);
+
+        // 2. 同一持有者与同一会话应豁免锁冲突
+        let same_owner = engine.pre_tool_call_with_context(
+            "run_command",
+            &serde_json::json!({ "command": format!("sed -i 's/a/b/' {}", target_file) }),
+            RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-alpha"),
+            Some("sess-1"),
+            Some(&ws),
+        );
+        assert!(same_owner.allowed, "same session lock holder should pass");
+
+        // 3. 引用与包裹形式的高危破坏命令必须硬阻断
+        let wrapped_rm = engine.pre_tool_call(
+            "run_command",
+            &serde_json::json!({ "command": "env -i rm -rf --no-preserve-root \"/\"" }),
+        );
+        assert!(!wrapped_rm.allowed);
     }
 }

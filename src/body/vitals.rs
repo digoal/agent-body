@@ -71,46 +71,107 @@ impl HomeostasisVitalsEngine {
 
     /// 基于 `&dyn StorageProvider` 直接评估五维稳态生命体征 (供 DQ8 等借用路径免包装调用)
     pub fn assess_provider(storage: &dyn StorageProvider) -> HomeostasisVitals {
+        let scan_dirs = if cfg!(test)
+            && std::env::var_os("AGENT_BODY_CONFIG").is_none()
+            && std::env::var_os("AGENT_BODY_WORKSPACE_BASE").is_none()
+        {
+            Vec::new()
+        } else {
+            crate::config::Config::load_effective_or_default().effective_build_cache_scan_dirs()
+        };
+        Self::assess_provider_with_cache_dirs(storage, &scan_dirs)
+    }
+
+    pub fn metabolic_cache_penalty(total_cache_mb: u64) -> f64 {
+        if total_cache_mb >= 10240 {
+            20.0
+        } else if total_cache_mb >= 2048 {
+            12.0
+        } else if total_cache_mb > 512 {
+            5.0
+        } else {
+            0.0
+        }
+    }
+
+    /// 基于 `&dyn StorageProvider` 与显式构建缓存目录列表评估五维稳态生命体征
+    pub fn assess_provider_with_cache_dirs(
+        storage: &dyn StorageProvider,
+        cache_roots: &[std::path::PathBuf],
+    ) -> HomeostasisVitals {
         let body_id = compute_body_id();
         let assessed_at = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
         let mut recommended_l1_actions = Vec::new();
 
-        // 1. 感官清晰度 (25%): 资产描述 + 向量回填 + 事实图谱项目连通度
-        let assets = storage.list_assets(2000).unwrap_or_default();
-        let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
-        let fact_edges = storage.list_all_fact_edges(4000).unwrap_or_default();
-        let sensory_score = if assets.is_empty() && fact_nodes.is_empty() {
-            100.0
-        } else {
-            let desc_pct = if assets.is_empty() {
-                100.0
-            } else {
+        // 1. 感官清晰度 (25%): 资产描述 + 向量回填 + 事实图谱项目连通度（SQL 精确计数，消除采样截断）
+        let (
+            total_assets,
+            assets_with_desc,
+            total_nodes,
+            total_edges,
+            proj_nodes_cnt,
+            conn_proj_cnt,
+        ) = match (storage.asset_vitals_stats(), storage.fact_graph_counts()) {
+            (Ok(astats), Ok(gcounts)) => (
+                astats.total_assets,
+                astats.assets_with_description,
+                gcounts.total_nodes,
+                gcounts.total_edges,
+                gcounts.project_nodes,
+                gcounts.connected_project_nodes,
+            ),
+            _ => {
+                let assets = storage.list_assets(2000).unwrap_or_default();
+                let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
+                let fact_edges = storage.list_all_fact_edges(4000).unwrap_or_default();
                 let with_desc = assets
                     .iter()
-                    .filter(|a| a.description.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false))
+                    .filter(|a| {
+                        a.description
+                            .as_deref()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false)
+                    })
                     .count();
-                (with_desc as f64 / assets.len() as f64) * 100.0
-            };
-            let proj_nodes: Vec<&str> = fact_nodes
-                .iter()
-                .filter(|n| n.node_type == "project")
-                .map(|n| n.id.as_str())
-                .collect();
-            let conn_pct = if proj_nodes.is_empty() {
-                100.0
-            } else {
-                // 十万级知识边下 list_all_fact_edges(4000) 会截断漏掉工程边，未命中采样边时走索引 1-hop 定向核查
+                let proj_nodes: Vec<&str> = fact_nodes
+                    .iter()
+                    .filter(|n| n.node_type == "project")
+                    .map(|n| n.id.as_str())
+                    .collect();
                 let connected = proj_nodes
                     .iter()
                     .filter(|pid| {
-                        fact_edges.iter().any(|e| e.source_id == **pid || e.target_id == **pid)
+                        fact_edges
+                            .iter()
+                            .any(|e| e.source_id == **pid || e.target_id == **pid)
                             || storage
                                 .traverse_fact_graph(pid, 1)
                                 .map(|sg| !sg.edges.is_empty())
                                 .unwrap_or(false)
                     })
                     .count();
-                (connected as f64 / proj_nodes.len() as f64) * 100.0
+                (
+                    assets.len(),
+                    with_desc,
+                    fact_nodes.len(),
+                    fact_edges.len(),
+                    proj_nodes.len(),
+                    connected,
+                )
+            }
+        };
+        let sensory_score = if total_assets == 0 && total_nodes == 0 {
+            100.0
+        } else {
+            let desc_pct = if total_assets == 0 {
+                100.0
+            } else {
+                (assets_with_desc as f64 / total_assets as f64) * 100.0
+            };
+            let conn_pct = if proj_nodes_cnt == 0 {
+                100.0
+            } else {
+                (conn_proj_cnt as f64 / proj_nodes_cnt as f64) * 100.0
             };
             ((desc_pct * 0.6 + conn_pct * 0.4) * 100.0).round() / 100.0
         };
@@ -187,9 +248,21 @@ impl HomeostasisVitalsEngine {
         };
         let expired_locks = storage.count_expired_coordination_locks().unwrap_or(0);
         let lock_penalty = (expired_locks as f64 * 5.0).min(30.0);
-        let metabolic_score = ((disk_score - lock_penalty).clamp(0.0, 100.0) * 100.0).round() / 100.0;
-        if metabolic_score < 75.0 {
+        let cache_refs: Vec<&std::path::Path> = cache_roots.iter().map(|p| p.as_path()).collect();
+        let build_caches = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&cache_refs);
+        let total_cache_mb: u64 = build_caches.iter().map(|c| c.size_mb).sum();
+        let largest_cache = build_caches.first();
+        let cache_penalty = Self::metabolic_cache_penalty(total_cache_mb).min(25.0);
+        let metabolic_score =
+            ((disk_score - lock_penalty - cache_penalty).clamp(0.0, 100.0) * 100.0).round() / 100.0;
+        if lock_penalty > 0.0 || disk_score < 100.0 {
             recommended_l1_actions.push("执行 expired_lock_gc 回收过期锁并检查 HostGC dry-run".to_string());
+        }
+        if let Some(top) = largest_cache.filter(|_| cache_penalty > 0.0) {
+            recommended_l1_actions.push(format!(
+                "工作区构建缓存合计 {} MB (最大: {}, {} MB)，建议运行 agent-body gc 只读巡检并按需清理",
+                total_cache_mb, top.path, top.size_mb
+            ));
         }
 
         // 5. 免疫可溯度 (15%): 双域审计 SHA-256 完整率与脱敏卫生
@@ -230,7 +303,7 @@ impl HomeostasisVitalsEngine {
                 weight_pct: 25,
                 score: sensory_score,
                 status: Self::status_from_score(sensory_score),
-                detail: format!("资产 {} 条 · 节点 {} · 边 {}", assets.len(), fact_nodes.len(), fact_edges.len()),
+                detail: format!("资产 {} 条 · 节点 {} · 边 {}", total_assets, total_nodes, total_edges),
             },
             VitalDimension {
                 key: "reflex_accuracy".to_string(),
@@ -254,7 +327,16 @@ impl HomeostasisVitalsEngine {
                 weight_pct: 20,
                 score: metabolic_score,
                 status: Self::status_from_score(metabolic_score),
-                detail: format!("最高磁盘使用率 {:.1}% · 过期锁 {} 个", max_used_pct, expired_locks),
+                detail: match largest_cache.filter(|_| total_cache_mb > 0) {
+                    Some(top) => format!(
+                        "最高磁盘使用率 {:.1}% · 过期锁 {} 个 · 构建缓存 {} MB (最大: {})",
+                        max_used_pct, expired_locks, total_cache_mb, top.path
+                    ),
+                    None => format!(
+                        "最高磁盘使用率 {:.1}% · 过期锁 {} 个",
+                        max_used_pct, expired_locks
+                    ),
+                },
             },
             VitalDimension {
                 key: "immune_traceability".to_string(),
@@ -454,6 +536,95 @@ mod tests {
             sensory.score >= 85.0,
             "project:alpha 已连通时感官清晰度应 >= 85.0，实测: {} ({})",
             sensory.score,
+            sensory.detail
+        );
+    }
+
+    #[test]
+    fn test_vitals_metabolic_health_scans_and_penalizes_oversized_build_cache() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let small_target = dir.path().join("alpha-proj").join("target");
+        let big_target = dir.path().join("beta-proj").join("target");
+        std::fs::create_dir_all(&small_target).expect("mkdir small");
+        std::fs::create_dir_all(&big_target).expect("mkdir big");
+
+        let small_file = small_target.join("small.bin");
+        let big_file = big_target.join("big.bin");
+        std::fs::File::create(&small_file)
+            .expect("open small")
+            .set_len(10 * 1024 * 1024)
+            .expect("len small");
+        std::fs::File::create(&big_file)
+            .expect("open big")
+            .set_len(600 * 1024 * 1024)
+            .expect("len big");
+
+        let caches = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&[dir.path()]);
+        assert_eq!(caches.len(), 2);
+        assert_eq!(caches[0].path, big_target.to_string_lossy());
+        assert!(caches[0].size_mb >= caches[1].size_mb);
+        assert!(big_file.exists(), "巡检只读，绝不得删除构建产物");
+
+        let storage = Storage::open_in_memory().expect("open");
+        let vitals = HomeostasisVitalsEngine::assess_provider_with_cache_dirs(
+            storage.provider().as_ref(),
+            &[dir.path().to_path_buf()],
+        );
+        let meta = vitals
+            .dimensions
+            .iter()
+            .find(|d| d.key == "metabolic_health")
+            .expect("metabolic_health");
+        assert!(meta.score < 100.0, "构建缓存 > 512MB 时必须扣分");
+        assert!(
+            meta.detail.contains(&*big_target.to_string_lossy()),
+            "detail 应披露最大构建缓存路径: {}",
+            meta.detail
+        );
+        assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(600), 5.0);
+        assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(2500), 12.0);
+        assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(24000), 20.0);
+    }
+
+    #[test]
+    fn test_vitals_exact_counts_beyond_2000_assets() {
+        let storage = Storage::open_in_memory().expect("open");
+        for i in 0..2050 {
+            let rec = crate::storage::models::AssetRecord {
+                id: format!("asset-bulk-{}", i),
+                path: format!("/tmp/bulk_repo/file_{}.rs", i),
+                asset_type: "script".to_string(),
+                owner: "user:local".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "deep".to_string(),
+                description: if i % 2 == 0 {
+                    Some("documented".to_string())
+                } else {
+                    None
+                },
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(128),
+                file_count: Some(1),
+                tags: Vec::new(),
+                status: "active".to_string(),
+            };
+            storage.upsert_asset(&rec).expect("upsert asset");
+        }
+
+        let stats = storage.asset_vitals_stats().expect("asset_vitals_stats");
+        assert_eq!(stats.total_assets, 2050);
+        assert_eq!(stats.assets_with_description, 1025);
+
+        let rep = HomeostasisVitalsEngine::assess(&storage);
+        let sensory = rep
+            .dimensions
+            .iter()
+            .find(|d| d.key == "sensory_clarity")
+            .expect("sensory_clarity");
+        assert!(
+            sensory.detail.contains("资产 2050 条"),
+            "超过 2000 条资产时不得再采样截断为 2000，实测: {}",
             sensory.detail
         );
     }

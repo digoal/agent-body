@@ -91,53 +91,61 @@ impl SessionManager {
 
         // 提取变更摘要
         let changes_engine = ChangesEngine::new(self.storage.clone());
+        let changes = changes_engine.get_changes_since(None, 10)?;
         let changes_summary = changes_engine.generate_summary_markdown(None, 10)?;
+        let has_meaningful_work =
+            cleaned_files_count > 0 || freed_bytes > 0 || !changes.is_empty();
 
-        // 幂等归档同会话历史完工总结，避免 Stop hook 重复触发导致记忆膨胀 (规约 #21)
-        let session_prefix = format!("会话 [{}] 完工环境总结", session_id);
-        if let Ok(active_mems) = self.storage.list_all_active_memories(500) {
-            for old_mem in active_mems {
-                if old_mem.content.starts_with(&session_prefix) {
-                    if let Err(e) = self.storage.update_memory_status(&old_mem.id, "archived") {
-                        eprintln!(
-                            "[Session][WARN] 归档旧会话完工总结失败 ({}): {}",
-                            old_mem.id, e
-                        );
+        let saved_memory_id = if has_meaningful_work {
+            let mem_id = format!("mem-session-{}", session_id);
+            // 幂等归档同会话历史遗留随机 ID 完工总结，避免 Stop hook 重复触发导致记忆膨胀 (规约 #21)
+            let session_prefix = format!("会话 [{}] 完工环境总结", session_id);
+            if let Ok(active_mems) = self.storage.list_all_active_memories(500) {
+                for old_mem in active_mems {
+                    if old_mem.id != mem_id && old_mem.content.starts_with(&session_prefix) {
+                        if let Err(e) = self.storage.update_memory_status(&old_mem.id, "archived") {
+                            eprintln!(
+                                "[Session][WARN] 归档旧会话完工总结失败 ({}): {}",
+                                old_mem.id, e
+                            );
+                        }
                     }
                 }
             }
-        }
 
-        // 沉淀进长期记忆
-        let mem_content = format!(
-            "会话 [{}] 完工环境总结 (dry_run: {}):\n- 清理/待清理临时文件数: {}\n- 涉及空间: {} 字节\n- 环境变更:\n{}",
-            session_id, dry_run, cleaned_files_count, freed_bytes, changes_summary
-        );
+            // 确定性 ID upsert 并标为 low/0.4/0.3，防止流水账挤占高质量高可信记忆
+            let mem_content = format!(
+                "会话 [{}] 完工环境总结 (dry_run: {}):\n- 清理/待清理临时文件数: {}\n- 涉及空间: {} 字节\n- 环境变更:\n{}",
+                session_id, dry_run, cleaned_files_count, freed_bytes, changes_summary
+            );
 
-        let mem_id = format!("mem-session-{}", uuid::Uuid::new_v4());
-        let memory_rec = MemoryRecord {
-            provenance: "session:close".to_string(),
-            confidence: 0.85,
-            trust_level: "high".to_string(),
-            expires_at: None,
-            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
-            contradiction_refs: Vec::new(),
-            access_count: 0,
-            last_accessed_at: None,
-            id: mem_id.clone(),
-            memory_type: "task".to_string(),
-            content: mem_content,
-            summary: Some(format!("会话 [{}] 完工环境归档结算", session_id)),
-            source_agent: Some("session_close".to_string()),
-            source_session: Some(session_id.to_string()),
-            tags: vec!["session".to_string(), "close".to_string(), session_id.to_string()],
-            weight: 0.8,
-            pinned: false,
-            status: "active".to_string(),
-            embedding: vec![],
+            let memory_rec = MemoryRecord {
+                provenance: "session:close".to_string(),
+                confidence: 0.4,
+                trust_level: "low".to_string(),
+                expires_at: None,
+                last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                id: mem_id.clone(),
+                memory_type: "task".to_string(),
+                content: mem_content,
+                summary: Some(format!("会话 [{}] 完工环境归档结算", session_id)),
+                source_agent: Some("session_close".to_string()),
+                source_session: Some(session_id.to_string()),
+                tags: vec!["session".to_string(), "close".to_string(), session_id.to_string()],
+                weight: 0.3,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: vec![],
+            };
+
+            self.storage.insert_memory(&memory_rec)?;
+            Some(mem_id)
+        } else {
+            None
         };
-
-        self.storage.insert_memory(&memory_rec)?;
 
         let saved_checkpoint_id = if let Some(goal) = handoff_goal.filter(|s| !s.trim().is_empty()) {
             crate::body::ContinuityManager::save_capsule(
@@ -170,7 +178,7 @@ impl SessionManager {
                     "cleaned_files_count": cleaned_files_count,
                     "freed_bytes": freed_bytes,
                     "cleaned_paths": cleaned_paths,
-                    "saved_memory_id": mem_id,
+                    "saved_memory_id": saved_memory_id,
                     "saved_checkpoint_id": saved_checkpoint_id,
                 })),
         );
@@ -183,7 +191,7 @@ impl SessionManager {
                 "dry_run": dry_run,
                 "cleaned_files_count": cleaned_files_count,
                 "freed_bytes": freed_bytes,
-                "saved_memory_id": mem_id,
+                "saved_memory_id": saved_memory_id,
                 "saved_checkpoint_id": saved_checkpoint_id,
             }),
         );
@@ -194,7 +202,7 @@ impl SessionManager {
             freed_bytes,
             cleaned_paths,
             changes_summary,
-            saved_memory_id: Some(mem_id),
+            saved_memory_id,
             is_dry_run: dry_run,
             saved_checkpoint_id,
         })
@@ -204,31 +212,79 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::models::ChangeRecord;
 
     #[test]
     fn test_session_close_and_archive() {
         let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
         let sm = SessionManager::new(storage.clone());
 
-        // 测试会话结算与归档
+        // 无实质工作与变更时应跳过写入记忆，避免零信息污染
+        let zero_res = sm.close_session("session-empty-01", false).unwrap();
+        assert!(zero_res.saved_memory_id.is_none());
+        let empty_mems = storage.list_all_active_memories(10).unwrap();
+        assert!(empty_mems.is_empty());
+
+        // 存在宿主变更时写入确定性 ID 且低置信的收尾摘要
+        storage
+            .record_change(&ChangeRecord {
+                id: None,
+                change_type: "file_modified".to_string(),
+                target: "/tmp/demo.rs".to_string(),
+                description: Some("updated demo".to_string()),
+                details: serde_json::json!({}),
+                source: "test".to_string(),
+                created_at: None,
+            })
+            .unwrap();
+
         let res = sm.close_session("session-test-01", false).unwrap();
         assert_eq!(res.session_id, "session-test-01");
-        assert!(res.saved_memory_id.is_some());
+        assert_eq!(
+            res.saved_memory_id.as_deref(),
+            Some("mem-session-session-test-01")
+        );
 
-        // 检索沉淀的记忆
-        let mems = storage.search_memories_fts("\"session-test-01\"", 5).unwrap();
-        assert_eq!(mems.len(), 1);
-        assert!(mems[0].content.contains("完工环境总结"));
+        let mem = storage
+            .get_memory_by_id("mem-session-session-test-01")
+            .unwrap()
+            .expect("session summary saved");
+        assert!(mem.content.contains("完工环境总结"));
+        assert_eq!(mem.trust_level, "low");
+        assert!((mem.confidence - 0.4).abs() < 1e-6);
+        assert!((mem.weight - 0.3).abs() < 1e-6);
+        assert!(
+            storage
+                .search_memories_fts("\"session-test-01\"", 5)
+                .unwrap()
+                .is_empty(),
+            "low-trust 会话总结不应污染常规 FTS 热召回"
+        );
     }
 
     #[test]
     fn test_close_session_idempotent_archives_previous_summary() {
         let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        storage
+            .record_change(&ChangeRecord {
+                id: None,
+                change_type: "file_created".to_string(),
+                target: "/tmp/demo2.rs".to_string(),
+                description: Some("created demo2".to_string()),
+                details: serde_json::json!({}),
+                source: "test".to_string(),
+                created_at: None,
+            })
+            .unwrap();
         let sm = SessionManager::new(storage.clone());
 
         let first = sm.close_session("session-dup-01", false).expect("first close");
         let second = sm.close_session("session-dup-01", false).expect("second close");
-        assert_ne!(first.saved_memory_id, second.saved_memory_id);
+        assert_eq!(
+            first.saved_memory_id.as_deref(),
+            Some("mem-session-session-dup-01")
+        );
+        assert_eq!(first.saved_memory_id, second.saved_memory_id);
 
         let active = storage.list_all_active_memories(100).expect("list active");
         let active_matches: Vec<_> = active

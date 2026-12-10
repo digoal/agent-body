@@ -87,6 +87,34 @@ pub(crate) fn lock_paths_conflict(
     left.starts_with(&format!("{right}/")) || right.starts_with(&format!("{left}/"))
 }
 
+/// 从锁 metadata 中提取 `session_id`（不存在或为空返回 `None`）
+pub(crate) fn extract_lock_session_id(meta: Option<&serde_json::Value>) -> Option<&str> {
+    meta.and_then(|v| v.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// 判断两把锁是否属于同一个逻辑所有者（同 `holder_agent` 且会话一致或均未声明会话）。
+///
+/// 当同一工作区开启多个独立会话时，若两者持有不同 `session_id`，即使 `holder_agent`
+/// 同名也不视为同一所有者，避免互相覆盖或越权释放。
+pub(crate) fn lock_same_owner(
+    holder_a: &str,
+    meta_a: Option<&serde_json::Value>,
+    holder_b: &str,
+    meta_b: Option<&serde_json::Value>,
+) -> bool {
+    if holder_a != holder_b {
+        return false;
+    }
+    match (extract_lock_session_id(meta_a), extract_lock_session_id(meta_b)) {
+        (Some(sa), Some(sb)) => sa == sb,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// 多 Agent 协作锁与等待队列存储端口。
 pub trait CoordinationStore: Send + Sync {
     fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool>;
@@ -328,5 +356,32 @@ pub trait FactFrameStore: Send + Sync {
     }
     fn list_graph_neg_cache(&self, _limit: usize) -> Result<Vec<GraphNegCacheRecord>> {
         unsupported("FactFrameStore", "list_graph_neg_cache")
+    }
+}
+
+/// 资产库全量真实体征计数（消除 list_assets(2000) 截断失真）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AssetVitalsStats {
+    pub total_assets: usize,
+    pub assets_with_description: usize,
+}
+
+/// 事实图谱全量真实体征计数（消除 2000/4000 采样截断失真）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FactGraphCounts {
+    pub total_nodes: usize,
+    pub total_edges: usize,
+    pub project_nodes: usize,
+    pub connected_project_nodes: usize,
+}
+
+/// 稳态体征精确聚合统计能力（独立窄 trait，不扩大 StorageProvider 核心 66 方法契约）
+pub trait VitalsStatsStore: Send + Sync {
+    fn asset_vitals_stats(&self) -> Result<AssetVitalsStats> {
+        unsupported("VitalsStatsStore", "asset_vitals_stats")
+    }
+
+    fn fact_graph_counts(&self) -> Result<FactGraphCounts> {
+        unsupported("VitalsStatsStore", "fact_graph_counts")
     }
 }

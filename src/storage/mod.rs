@@ -17,8 +17,9 @@ use std::sync::Arc;
 use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
-    AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore, FactFrameStore,
-    MemoryGovernanceStore, MemoryTouchStore, MeshStore,
+    AssetVitalsStats, AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
+    FactFrameStore, FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore, MeshStore,
+    VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -826,6 +827,14 @@ impl Storage {
 
     pub fn mark_body_checkpoint_resumed(&self, checkpoint_id: &str, by_brain: &str, resumed_at: &str) -> Result<bool> {
         self.provider.mark_body_checkpoint_resumed(checkpoint_id, by_brain, resumed_at)
+    }
+
+    pub fn asset_vitals_stats(&self) -> Result<AssetVitalsStats> {
+        self.provider.asset_vitals_stats()
+    }
+
+    pub fn fact_graph_counts(&self) -> Result<FactGraphCounts> {
+        self.provider.fact_graph_counts()
     }
 }
 

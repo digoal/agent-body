@@ -24,42 +24,6 @@ use crate::hooks::{
 use crate::storage::Storage;
 
 
-const DESTRUCTIVE_PATTERNS: &[&str] = &[
-    "rm -rf / ",
-    "rm -rf /*",
-    "rm -fr / ",
-    "rm -fr /*",
-    "mkfs.",
-    "dd if=",
-    "chmod -r 777 /",
-    ":(){ :|:& };:",
-];
-
-const CRITICAL_PATHS: &[&str] = &[
-    "/etc/shadow",
-    "/etc/gshadow",
-    "/etc/sudoers",
-    "/etc/passwd",
-    "/.ssh/",
-    "~/.ssh/",
-    "/.gnupg/",
-    "/.agent-body/body.db",
-];
-
-fn is_critical_path(path: &str) -> bool {
-    let normalized = path.replace('\\', "/").to_lowercase();
-    if CRITICAL_PATHS.iter().any(|pattern| normalized.contains(pattern)) {
-        return true;
-    }
-    let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
-    file_name == ".env"
-        || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
-        || file_name.ends_with(".pem")
-        || file_name.ends_with(".key")
-        || file_name == "id_rsa"
-        || file_name == "id_ed25519"
-}
-
 /// CLI 零 DB 优先分发入口（默认 AGY 协议，向后兼容）
 pub fn handle_cli_bridge(event: &str, cfg: &Config) -> Result<()> {
     handle_cli_bridge_for_client(event, BridgeClient::Agy, cfg)
@@ -338,7 +302,9 @@ where
         }
         "stop" => handle_stop(&payload),
         "pre_tool" => {
-            if let Some(fast) = try_pre_tool_fast(&payload, cfg, ledger_store, watermark_store) {
+            if let Some(fast) =
+                try_pre_tool_fast(client, &payload, cfg, ledger_store, watermark_store)
+            {
                 fast
             } else {
                 let storage = load_storage()?;
@@ -403,6 +369,7 @@ fn resolve_effective_policy(
 }
 
 fn try_pre_tool_fast(
+    client: BridgeClient,
     payload: &Value,
     cfg: &Config,
     ledger_store: &ReadLedgerStore,
@@ -418,9 +385,12 @@ fn try_pre_tool_fast(
             let path = args
                 .get("Path")
                 .or_else(|| args.get("path"))
+                .or_else(|| args.get("file_path"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            if is_noise_path(path) && !is_critical_path(path) {
+            if is_pre_tool_noise_path(path)
+                && crate::hooks::shell_guard::check_critical_path(path).is_none()
+            {
                 return Some(json!({"decision": "allow"}));
             }
             None
@@ -441,15 +411,18 @@ fn try_pre_tool_fast(
             let cwd = payload.get("cwd").and_then(|v| v.as_str());
             let step_idx = extract_step_idx(payload);
 
-            let ledger_decision = ledger_store.evaluate_pre_read(&ReadLedgerRequest {
-                conversation_id: conv_id,
-                transcript_path,
-                cwd,
-                step_idx,
-                args,
-                upstream_overwrite: upstream_ow.as_ref(),
-                policy: &policy,
-            });
+            let ledger_decision = ledger_store.evaluate_pre_read_for_client(
+                &ReadLedgerRequest {
+                    conversation_id: conv_id,
+                    transcript_path,
+                    cwd,
+                    step_idx,
+                    args,
+                    upstream_overwrite: upstream_ow.as_ref(),
+                    policy: &policy,
+                },
+                client,
+            );
             match ledger_decision {
                 ReadLedgerDecision::DenyDuplicate { reason, .. } => {
                     Some(json!({ "decision": "deny", "reason": reason }))
@@ -494,12 +467,14 @@ fn try_pre_tool_fast(
             let cmd = args
                 .get("CommandLine")
                 .or_else(|| args.get("command"))
+                .or_else(|| args.get("cmd"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if cmd.trim().is_empty() {
                 return Some(json!({"decision": "allow"}));
             }
-            if extract_listen_port(cmd).is_some() || is_destructive_or_sensitive_command(cmd) {
+            let cwd = payload.get("cwd").and_then(|v| v.as_str());
+            if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
                 return None;
             }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
@@ -523,15 +498,19 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
         return json!({"decision": "allow"});
     }
 
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
     let lower = tname.trim().to_ascii_lowercase();
     if matches!(lower.as_str(), "write_file" | "edit_file") {
         let path = args
             .get("Path")
             .or_else(|| args.get("path"))
+            .or_else(|| args.get("file_path"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if is_noise_path(&path) && !is_critical_path(&path) {
+        if is_pre_tool_noise_path(&path)
+            && crate::hooks::shell_guard::check_critical_path(&path).is_none()
+        {
             return json!({"decision": "allow"});
         }
         if args.get("path").is_none() {
@@ -543,10 +522,11 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
         let cmd = args
             .get("CommandLine")
             .or_else(|| args.get("command"))
+            .or_else(|| args.get("cmd"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if let Some(port) = extract_listen_port(&cmd) {
+        if let Some(port) = crate::hooks::shell_guard::extract_listen_port(&cmd) {
             if args.get("port").is_none() {
                 if let Some(obj) = args.as_object_mut() {
                     obj.insert("port".to_string(), json!(port));
@@ -560,12 +540,19 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
         }
     }
 
+    let ident = crate::hooks::bridge_clients::payload_agent_identity(payload);
+    let caller_agent = (!ident.agent_id.is_empty()).then_some(ident.agent_id.as_str());
+    let caller_session = (!ident.session_id.is_empty()).then_some(ident.session_id.as_str());
+
     let engine = AgentHookEngine::new(storage.clone());
-    let res = engine.pre_tool_call_with_runtime(
+    let res = engine.pre_tool_call_with_context(
         tname,
         &args,
         cfg.effective_runtime_mode(),
         &cfg.runtime.shadow_primary,
+        caller_agent,
+        caller_session,
+        cwd,
     );
 
     if !res.allowed {
@@ -819,7 +806,7 @@ fn append_rx_cache(payload: &Value, hint: &str) {
     crate::hooks::prescription::push_rx_hint(conv_id, hint);
 }
 
-fn is_noise_path(path: &str) -> bool {
+fn is_pre_tool_noise_path(path: &str) -> bool {
     if path.trim().is_empty() {
         return true;
     }
@@ -834,68 +821,16 @@ fn is_noise_path(path: &str) -> bool {
     } else {
         format!("{}/.agent-body/", home.trim_end_matches('/'))
     };
-    path.starts_with("/tmp/")
-        || path.starts_with("/var/tmp/")
-        || path.starts_with("/root/.gemini/")
+    path.starts_with("/root/.gemini/")
         || path.starts_with("/root/.agent-body/")
         || (!home_gemini.is_empty() && path.starts_with(&home_gemini))
         || (!home_body.is_empty() && path.starts_with(&home_body))
 }
 
-fn is_destructive_or_sensitive_command(cmd: &str) -> bool {
-    let norm = format!(
-        "{} ",
-        cmd.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
-    );
-    DESTRUCTIVE_PATTERNS.iter().any(|p| norm.contains(p))
-        || CRITICAL_PATHS.iter().any(|p| norm.contains(p))
-}
-
-fn extract_listen_port(cmd: &str) -> Option<u16> {
-    let tokens: Vec<&str> = cmd.split_whitespace().collect();
-    let is_server_cmd = tokens.iter().any(|t| {
-        matches!(
-            *t,
-            "http.server"
-                | "uvicorn"
-                | "gunicorn"
-                | "vite"
-                | "webpack-dev-server"
-                | "pg_ctl"
-                | "nc"
-                | "ncat"
-                | "socat"
-                | "serve"
-        )
-    }) || cmd.contains("flask run")
-        || cmd.contains("streamlit run")
-        || cmd.contains("next dev")
-        || cmd.contains("nuxt dev")
-        || cmd.contains("astro dev");
-
-    if !is_server_cmd {
-        return None;
-    }
-    for pair in tokens.windows(2) {
-        if matches!(pair[0], "--port" | "-p" | "-l" | "--listen" | "http.server") {
-            let candidate = pair[1].rsplit(':').next().unwrap_or(pair[1]);
-            if let Ok(port) = candidate.parse::<u16>() {
-                if port >= 1 {
-                    return Some(port);
-                }
-            }
-        }
-    }
-    for tok in &tokens {
-        if let Some(val) = tok.strip_prefix("--port=").or_else(|| tok.strip_prefix("-p=")) {
-            if let Ok(port) = val.parse::<u16>() {
-                if port >= 1 {
-                    return Some(port);
-                }
-            }
-        }
-    }
-    None
+fn is_noise_path(path: &str) -> bool {
+    path.starts_with("/tmp/")
+        || path.starts_with("/var/tmp/")
+        || is_pre_tool_noise_path(path)
 }
 
 #[cfg(test)]
@@ -1470,5 +1405,83 @@ mod tests {
         assert!(msg.contains("v1_legacy_billing 已废弃"), "{}", msg);
         assert!(msg.contains("续期排查可直接从 make test 切入验证"), "{}", msg);
         assert!(msg.chars().count() <= 1300, "chars={}", msg.chars().count());
+    }
+
+    #[test]
+    fn test_claude_read_hook_uses_claude_hints_and_omits_step_zero() {
+        let cfg = Config::default();
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
+        let big_rs = tmp.path().join("sample_claude.rs");
+        let mut content = String::new();
+        for i in 1..=650 {
+            if i % 50 == 0 {
+                content.push_str(&format!("pub fn fn_{}() {{}}\n", i));
+            } else {
+                content.push_str(&format!("// claude line {}\n", i));
+            }
+        }
+        std::fs::write(&big_rs, content).expect("write big rs");
+
+        let conv = format!("claude-sess-{}", std::process::id());
+        let first_payload = json!({
+            "session_id": conv,
+            "cwd": tmp.path().to_string_lossy(),
+            "tool_name": "Read",
+            "tool_input": { "file_path": big_rs }
+        })
+        .to_string();
+
+        let r1 = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &first_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("Claude Read fast path should not open SQLite"),
+        )
+        .expect("claude first read");
+        let h1 = &r1["hookSpecificOutput"];
+        assert_eq!(h1["permissionDecision"], "allow");
+        assert_eq!(h1["updatedInput"]["offset"], 1);
+        assert_eq!(h1["updatedInput"]["limit"], 250);
+        let ctx1 = h1["additionalContext"].as_str().unwrap_or("");
+        assert!(
+            ctx1.contains("Read(file_path, offset, limit)"),
+            "Claude 首屏导览应使用 Read(file_path, offset, limit)，实测: {}",
+            ctx1
+        );
+        assert!(!ctx1.contains("read_file("), "{}", ctx1);
+        assert!(!ctx1.contains("StartLine"), "{}", ctx1);
+        assert!(!ctx1.contains("EndLine"), "{}", ctx1);
+
+        let second_payload = json!({
+            "session_id": conv,
+            "cwd": tmp.path().to_string_lossy(),
+            "tool_name": "Read",
+            "tool_input": { "file_path": big_rs, "offset": 1, "limit": 250 }
+        })
+        .to_string();
+
+        let r2 = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &second_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("Claude Read repeat deny should not open SQLite"),
+        )
+        .expect("claude repeat read");
+        let h2 = &r2["hookSpecificOutput"];
+        assert_eq!(h2["permissionDecision"], "deny");
+        let reason = h2["permissionDecisionReason"].as_str().unwrap_or("");
+        assert!(reason.contains("已在当前会话中读取过"), "{}", reason);
+        assert!(!reason.contains("第 0 步"), "禁止出现第 0 步: {}", reason);
+        assert!(reason.contains("offset/limit"), "{}", reason);
+        assert!(!reason.contains("StartLine"), "{}", reason);
+        assert!(!reason.contains("EndLine"), "{}", reason);
     }
 }

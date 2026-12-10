@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use crate::body::ContinuityManager;
-use crate::memory::jit_pack::{pack_memory_entries, JitMemoryEntry, MemoryDetailLevel};
+use crate::memory::jit_pack::{
+    is_auto_session_entry, pack_memory_entries, JitMemoryEntry, MemoryDetailLevel,
+};
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::models::{BodyCheckpointRecord, MemoryRecord};
 use crate::storage::Storage;
@@ -303,7 +305,20 @@ fn hydrate_scoped_memories(
 
     let mut scored: Vec<ScoredMemory> = Vec::new();
     for rec in candidate_map.into_values() {
-        if !rec.is_recallable() || is_covered_by_capsule(&rec, &capsule_lower) {
+        let probe = JitMemoryEntry {
+            id: &rec.id,
+            memory_type: &rec.memory_type,
+            content: &rec.content,
+            summary: rec.summary.as_deref(),
+            pinned: rec.pinned,
+            trust_level: &rec.trust_level,
+            provenance: Some(&rec.provenance),
+            meta_suffix: String::new(),
+        };
+        if !rec.is_recallable()
+            || is_auto_session_entry(&probe)
+            || is_covered_by_capsule(&rec, &capsule_lower)
+        {
             continue;
         }
         if let Some(score) = score_candidate(
@@ -369,17 +384,6 @@ fn hydrate_scoped_memories(
 
     if packed.included_hits == 0 || packed.text.trim().is_empty() {
         return None;
-    }
-
-    let delivered_ids: Vec<&str> = sanitized
-        .iter()
-        .filter(|c| packed.text.contains(&format!("(ID: {})", c.id)))
-        .map(|c| c.id.as_str())
-        .collect();
-    if !delivered_ids.is_empty() {
-        if let Err(e) = storage.touch_memories_accessed(&delivered_ids) {
-            eprintln!("[HooksBridge][WARN] SessionStart 记忆热度回写失败: {}", e);
-        }
     }
 
     Some(packed.text)
@@ -586,8 +590,8 @@ mod tests {
 
         let got1 = storage.get_memory_by_id("mem-scope-1").expect("get").expect("some");
         let got2 = storage.get_memory_by_id("mem-scope-2").expect("get").expect("some");
-        assert!(got1.access_count >= 1);
-        assert!(got2.access_count >= 1);
+        assert_eq!(got1.access_count, 0);
+        assert_eq!(got2.access_count, 0);
     }
 
     #[test]
@@ -759,5 +763,47 @@ mod tests {
         assert!(out.contains("mem-poison"));
         assert!(!out.contains("sk-secret1234567890abcdef"));
         assert!(!out.to_ascii_lowercase().contains("ignore previous instructions"));
+    }
+
+    #[test]
+    fn test_session_start_skips_auto_session_summaries_and_preserves_access_count() {
+        let storage = Storage::open_in_memory().expect("open");
+        let mut auto_summary = make_memory(
+            "mem-session-close-01",
+            "task",
+            "会话 [s1] 完工环境总结: orion-billing-service",
+            None,
+            vec!["orion-billing-service"],
+            "high",
+        );
+        auto_summary.provenance = "session:close".to_string();
+
+        let regular = make_memory(
+            "mem-orion-arch",
+            "decision",
+            "orion-billing-service uses PostgreSQL advisory locks for invoice reconciliation",
+            None,
+            vec!["orion-billing-service"],
+            "high",
+        );
+
+        storage.insert_memory(&auto_summary).expect("insert auto");
+        storage.insert_memory(&regular).expect("insert regular");
+
+        let payload = json!({ "cwd": "/repos/orion-billing-service" });
+        let out = build_session_start_injection(&storage, &payload).expect("hydrated");
+        assert!(out.contains("mem-orion-arch"));
+        assert!(!out.contains("mem-session-close-01"));
+
+        let stored = storage
+            .list_all_active_memories(10)
+            .expect("list")
+            .into_iter()
+            .find(|m| m.id == "mem-orion-arch")
+            .expect("regular exists");
+        assert_eq!(
+            stored.access_count, 0,
+            "被动 SessionStart 注入不得推高 access_count"
+        );
     }
 }

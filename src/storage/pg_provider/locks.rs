@@ -29,7 +29,7 @@ impl PgStorageProvider {
 
         // 2. 检查当前资源是否已被有效锁占用
         let rows = tx.query(
-            "SELECT lock_id, scope, holder_agent, expires_at FROM coordination_locks
+            "SELECT lock_id, scope, holder_agent, metadata FROM coordination_locks
              WHERE resource_type = $1 AND resource_id = $2
                AND expires_at::timestamptz > $3",
             &[&lock.resource_type, &lock.resource_id, &now],
@@ -38,8 +38,14 @@ impl PgStorageProvider {
         for row in rows {
             let existing_scope: String = row.get(1);
             let existing_holder: String = row.get(2);
+            let existing_meta: Option<serde_json::Value> = row.get(3);
 
-            if existing_holder == lock.holder_agent {
+            if crate::storage::capabilities::lock_same_owner(
+                &existing_holder,
+                existing_meta.as_ref(),
+                &lock.holder_agent,
+                lock.metadata.as_ref(),
+            ) {
                 continue;
             }
 
@@ -50,7 +56,7 @@ impl PgStorageProvider {
 
         if matches!(lock.resource_type.as_str(), "file" | "directory") {
             let hierarchy_rows = tx.query(
-                "SELECT resource_type, resource_id, holder_agent, scope FROM coordination_locks
+                "SELECT resource_type, resource_id, holder_agent, scope, metadata FROM coordination_locks
                  WHERE resource_type IN ('file', 'directory')
                    AND expires_at::timestamptz > $1",
                 &[&now],
@@ -60,7 +66,13 @@ impl PgStorageProvider {
                 let existing_path: String = row.get(1);
                 let existing_holder: String = row.get(2);
                 let existing_scope: String = row.get(3);
-                if existing_holder != lock.holder_agent
+                let existing_meta: Option<serde_json::Value> = row.get(4);
+                if !crate::storage::capabilities::lock_same_owner(
+                    &existing_holder,
+                    existing_meta.as_ref(),
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                )
                     && (lock.scope == "exclusive" || existing_scope == "exclusive")
                     && crate::storage::capabilities::lock_paths_conflict(
                         &existing_type,

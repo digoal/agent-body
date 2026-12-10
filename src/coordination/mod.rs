@@ -301,9 +301,15 @@ impl CoordinationEngine {
         let rt_str = req.resource_type.as_str();
 
         // 1. 查询当前是否已被加锁
+        let caller_session = Self::extract_session_id(req.metadata.as_ref());
         if let Some(existing) = self.storage.get_coordination_lock(rt_str, &norm_id)? {
-            // 如果已经被同一 Agent 持有，允许重入并续期
-            if existing.holder_agent == req.holder_agent {
+            // 如果已经被同一 Agent 且同一会话持有，允许重入并续期
+            if Self::same_lock_holder(
+                &existing.holder_agent,
+                existing.metadata.as_ref(),
+                &req.holder_agent,
+                caller_session,
+            ) {
                 let new_expires = (Utc::now() + Duration::seconds(req.ttl_seconds.min(3600) as i64)).to_rfc3339();
                 let (fencing_token, meta_val) =
                     self.allocate_fencing_token(req.metadata.clone().or(existing.metadata.clone()))?;
@@ -350,13 +356,17 @@ impl CoordinationEngine {
 
             // 排他锁冲突：任意一方为 exclusive 即拒绝
             if req.scope == LockScope::Exclusive || existing.scope == "exclusive" {
+                let holder_desc = match Self::extract_session_id(existing.metadata.as_ref()) {
+                    Some(sid) => format!("{} (session: {})", existing.holder_agent, sid),
+                    None => existing.holder_agent.clone(),
+                };
                 return Ok(LockResult::Denied {
                     holder_agent: existing.holder_agent.clone(),
                     holder_since: existing.acquired_at,
                     expires_at: existing.expires_at.clone(),
                     suggestion: format!(
                         "资源 '{}:{}' 当前被 Agent '{}' 持有至 {}。建议等待或申请其他资源。",
-                        rt_str, norm_id, existing.holder_agent, existing.expires_at
+                        rt_str, norm_id, holder_desc, existing.expires_at
                     ),
                 });
             }
@@ -424,7 +434,12 @@ impl CoordinationEngine {
                     suggestion: format!("并发竞争中资源被 Agent '{}' 优先获取。", existing.holder_agent),
                 })
             } else if let Some(conflict) = self.storage.list_coordination_locks(None)?.into_iter().find(|lock| {
-                lock.holder_agent != req.holder_agent
+                !Self::same_lock_holder(
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                    &req.holder_agent,
+                    caller_session,
+                )
                     && (req.scope == LockScope::Exclusive || lock.scope == "exclusive")
                     && crate::storage::capabilities::lock_paths_conflict(
                         &lock.resource_type,
@@ -450,14 +465,47 @@ impl CoordinationEngine {
         }
     }
 
+    /// 从锁 metadata 提取 `session_id`
+    pub fn extract_session_id(meta: Option<&serde_json::Value>) -> Option<&str> {
+        crate::storage::capabilities::extract_lock_session_id(meta)
+    }
+
+    /// 判断锁持有者是否与调用方属于同一逻辑会话所有者
+    pub fn same_lock_holder(
+        holder: &str,
+        lock_meta: Option<&serde_json::Value>,
+        caller_agent: &str,
+        caller_session: Option<&str>,
+    ) -> bool {
+        if holder != caller_agent {
+            return false;
+        }
+        let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
+        match (Self::extract_session_id(lock_meta), caller_sid) {
+            (Some(ls), Some(cs)) => ls == cs,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// 释放锁（校验持有者身份）
     pub fn release(&self, lock_id: &str, holder_agent: &str) -> Result<bool> {
+        self.release_for_session(lock_id, holder_agent, None)
+    }
+
+    /// 释放锁（校验持有者身份及会话隔离边界）
+    pub fn release_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        caller_session: Option<&str>,
+    ) -> Result<bool> {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::LockCoordination);
         let locks = self.storage.list_coordination_locks(None)?;
         let mut target_lock = None;
         if let Some(l) = locks.iter().find(|x| x.lock_id == lock_id) {
-            if l.holder_agent != holder_agent {
-                return Ok(false); // 拒绝非持有者越权释放
+            if !Self::same_lock_holder(&l.holder_agent, l.metadata.as_ref(), holder_agent, caller_session) {
+                return Ok(false); // 拒绝非持有者或跨会话越权释放
             }
             target_lock = Some(l.clone());
         }
@@ -555,6 +603,29 @@ impl CoordinationEngine {
         force: bool,
         fencing_token: Option<u64>,
     ) -> Result<(Option<String>, bool)> {
+        self.release_flexible_with_session(
+            lock_id,
+            resource_type,
+            resource_id,
+            holder_agent,
+            None,
+            force,
+            fencing_token,
+        )
+    }
+
+    /// 带可选 `session_id` 与 `fencing_token` 校验的统一释放入口
+    #[allow(clippy::too_many_arguments)]
+    pub fn release_flexible_with_session(
+        &self,
+        lock_id: Option<&str>,
+        resource_type: Option<&str>,
+        resource_id: Option<&str>,
+        holder_agent: Option<&str>,
+        caller_session: Option<&str>,
+        force: bool,
+        fencing_token: Option<u64>,
+    ) -> Result<(Option<String>, bool)> {
         let explicit_id = lock_id.map(str::trim).filter(|s| !s.is_empty());
         let resolved_id = if let Some(id) = explicit_id {
             id.to_string()
@@ -595,7 +666,11 @@ impl CoordinationEngine {
         let released = if force {
             self.force_release(&resolved_id)?
         } else {
-            self.release(&resolved_id, holder_agent.unwrap_or("current-agent"))?
+            self.release_for_session(
+                &resolved_id,
+                holder_agent.unwrap_or("current-agent"),
+                caller_session,
+            )?
         };
         Ok((Some(resolved_id), released))
     }
@@ -642,6 +717,31 @@ impl CoordinationEngine {
         let norm_id = LockRegistry::normalize_resource_id(resource_type, resource_id);
         let opt = self.storage.get_coordination_lock(resource_type.as_str(), &norm_id)?;
         Ok(opt.map(LockInfo::from))
+    }
+
+    /// 查询文件/目录路径命中的活跃锁（覆盖 file、directory 与父子路径冲突）
+    pub fn check_path_lock(&self, path: &str) -> Result<Option<LockInfo>> {
+        let norm_file = LockRegistry::normalize_resource_id(&ResourceType::File, path);
+        let norm_dir = LockRegistry::normalize_resource_id(&ResourceType::Directory, path);
+        let locks = self.storage.list_coordination_locks(None)?;
+        let hit = locks.into_iter().find(|lock| {
+            matches!(lock.resource_type.as_str(), "file" | "directory")
+                && (lock.resource_id == norm_file
+                    || lock.resource_id == norm_dir
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        &lock.resource_type,
+                        &lock.resource_id,
+                        "file",
+                        &norm_file,
+                    )
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        &lock.resource_type,
+                        &lock.resource_id,
+                        "directory",
+                        &norm_dir,
+                    ))
+        });
+        Ok(hit.map(LockInfo::from))
     }
 
     /// 列出所有活跃有效锁
@@ -1231,5 +1331,52 @@ mod tests {
                 Some(dir_tok),
             )
             .is_err());
+    }
+
+    #[test]
+    fn test_same_agent_different_sessions_cannot_hijack_or_release_lock() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+
+        let req_s1 = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/tmp/shared-ws/locked.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "claude-core".to_string(),
+            holder_pid: None,
+            ttl_seconds: 120,
+            metadata: Some(serde_json::json!({ "session_id": "sess-1" })),
+        };
+        let lock_id = match engine.try_acquire(&req_s1).expect("acquire s1") {
+            LockResult::Granted { lock_id, .. } => lock_id,
+            other => panic!("expected Granted, got {:?}", other),
+        };
+
+        // 同一 agent_id 但不同 session_id 抢锁必须 Denied
+        let req_s2 = LockRequest {
+            metadata: Some(serde_json::json!({ "session_id": "sess-2" })),
+            ..req_s1.clone()
+        };
+        match engine.try_acquire(&req_s2).expect("acquire s2") {
+            LockResult::Denied { holder_agent, .. } => assert_eq!(holder_agent, "claude-core"),
+            other => panic!("expected Denied for cross-session acquire, got {:?}", other),
+        }
+
+        // 无 session_id 或不同 session_id 释放必须返回 false
+        assert!(!engine
+            .release_for_session(&lock_id, "claude-core", Some("sess-2"))
+            .expect("release s2"));
+        assert!(!engine
+            .release_for_session(&lock_id, "claude-core", None)
+            .expect("release none"));
+
+        // 同 session_id 允许续期并释放
+        assert!(matches!(
+            engine.try_acquire(&req_s1).expect("reenter s1"),
+            LockResult::Granted { .. }
+        ));
+        assert!(engine
+            .release_for_session(&lock_id, "claude-core", Some("sess-1"))
+            .expect("release s1"));
     }
 }
