@@ -594,3 +594,66 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
 
 CREATE INDEX IF NOT EXISTS idx_body_checkpoints_status_time
     ON body_checkpoints(status, created_at DESC);
+
+-- ─── N 元双时态可演化超图与负样本缓存 (MIRIX-2.0 Option B) ────────────────
+CREATE TABLE IF NOT EXISTS fact_frames (
+    frame_id              TEXT PRIMARY KEY,
+    frame_kind            TEXT NOT NULL CHECK (frame_kind IN ('episodic', 'semantic', 'procedural')),
+    predicate             TEXT NOT NULL,
+    identity_key          TEXT NOT NULL,
+    literals_json         TEXT NOT NULL DEFAULT '{}',
+    source_memory_id      TEXT NOT NULL,
+    source_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+    source_span           TEXT,
+    evidence_count        INTEGER NOT NULL DEFAULT 1,
+    status                TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded', 'quarantined')),
+    valid_from            TEXT,
+    valid_until           TEXT,
+    superseded_by         TEXT,
+    confidence            REAL NOT NULL DEFAULT 0.8,
+    salience_weight       REAL NOT NULL DEFAULT 1.0,
+    hit_count             INTEGER NOT NULL DEFAULT 0,
+    miss_count            INTEGER NOT NULL DEFAULT 0,
+    indexable             INTEGER NOT NULL DEFAULT 1,
+    created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fact_frames_identity ON fact_frames(identity_key);
+CREATE INDEX IF NOT EXISTS idx_fact_frames_status_kind ON fact_frames(status, frame_kind);
+CREATE INDEX IF NOT EXISTS idx_fact_frames_predicate ON fact_frames(predicate);
+CREATE INDEX IF NOT EXISTS idx_fact_frames_source_mem ON fact_frames(source_memory_id);
+
+CREATE TABLE IF NOT EXISTS fact_frame_roles (
+    frame_id              TEXT NOT NULL,
+    role_name             TEXT NOT NULL,
+    entity_id             TEXT NOT NULL,
+    role_seq              INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (frame_id, role_name, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fact_frame_roles_entity ON fact_frame_roles(entity_id, role_name, frame_id);
+CREATE INDEX IF NOT EXISTS idx_fact_frame_roles_frame ON fact_frame_roles(frame_id);
+
+CREATE TABLE IF NOT EXISTS graph_merge_lineage (
+    merge_id              TEXT PRIMARY KEY,
+    canonical_entity_id   TEXT NOT NULL,
+    absorbed_entity_id    TEXT NOT NULL,
+    affected_frames_json  TEXT NOT NULL DEFAULT '[]',
+    evidence_score        REAL NOT NULL DEFAULT 1.0,
+    merged_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    reverted_at           TEXT,
+    revert_reason         TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_graph_merge_lineage_canonical ON graph_merge_lineage(canonical_entity_id);
+CREATE INDEX IF NOT EXISTS idx_graph_merge_lineage_absorbed ON graph_merge_lineage(absorbed_entity_id);
+
+CREATE TABLE IF NOT EXISTS graph_neg_cache (
+    pair_hash             TEXT PRIMARY KEY,
+    rule_kind             TEXT NOT NULL,
+    decided_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    expires_at            TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_graph_neg_cache_rule_exp ON graph_neg_cache(rule_kind, expires_at);

@@ -314,5 +314,9 @@ mod tests {
         assert!(matches!(c3.command, Commands::Memory { action: MemoryCommands::Search { hybrid: true, .. } }));
         let c4 = Cli::try_parse_from(["agent-body", "close", "s1", "--clean-temp=false"]).expect("clean-temp=false");
         assert!(matches!(c4.command, Commands::Close { clean_temp: false, .. }));
+        assert!(Cli::try_parse_from(["agent-body", "memory", "frames", "--entity", "svc:gateway", "--limit", "10", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "memory", "lineage", "--include-neg-cache", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "memory", "split", "mrg-123", "--reason", "false_positive"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "memory", "dream", "--max-pairs", "40", "--with-metabolism", "--crystallize"]).is_ok());
     }
 }

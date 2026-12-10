@@ -491,6 +491,36 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         )?;
     }
 
+    let v7_added = ensure_columns_present(
+        conn,
+        "fact_frames",
+        &[
+            ("literals_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("source_memory_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("source_span", "TEXT"),
+            ("evidence_count", "INTEGER NOT NULL DEFAULT 1"),
+            ("status", "TEXT NOT NULL DEFAULT 'active'"),
+            ("valid_from", "TEXT"),
+            ("valid_until", "TEXT"),
+            ("superseded_by", "TEXT"),
+            ("confidence", "REAL NOT NULL DEFAULT 0.8"),
+            ("salience_weight", "REAL NOT NULL DEFAULT 1.0"),
+            ("hit_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("miss_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("indexable", "INTEGER NOT NULL DEFAULT 1"),
+        ],
+    )?;
+    if v7_added > 0 {
+        migrated_any = true;
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            7i64,
+            "schema reconciler v7: bitemporal N-ary fact_frames, roles, merge lineage & neg cache"
+        ],
+    )?;
+
     conn.execute(
         "INSERT INTO config(key, value, updated_at)
          VALUES ('body_version', ?1, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))

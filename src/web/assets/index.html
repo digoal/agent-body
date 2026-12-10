@@ -431,6 +431,34 @@
                 <div class="card-header"><h3>🩺 记忆健康审计结果 (Half-Life &amp; Conflicts)</h3></div>
                 <div id="mem-audit-result" class="card-body scroll-sm"><div class="empty">点击「衰减/矛盾审计」执行体检</div></div>
               </div>
+              <div class="card">
+                <div class="card-header"><h3>🕸️ 演化超图治理 (N-ary Frames &amp; AutoDream)</h3></div>
+                <div class="sandbox-controls">
+                  <input id="frames-filter-entity" class="input input-sm" style="width:140px;" type="text" placeholder="entity (如 svc:gateway)" />
+                  <input id="frames-filter-predicate" class="input input-sm" style="width:140px;" type="text" placeholder="predicate" />
+                  <select id="frames-filter-kind" class="select select-sm">
+                    <option value="">全部类型</option>
+                    <option value="semantic">semantic</option>
+                    <option value="episodic">episodic</option>
+                    <option value="procedural">procedural</option>
+                  </select>
+                  <select id="frames-filter-status" class="select select-sm">
+                    <option value="">全部状态</option>
+                    <option value="active">active</option>
+                    <option value="superseded">superseded</option>
+                    <option value="quarantined">quarantined</option>
+                  </select>
+                  <button id="btn-frames-refresh" class="btn btn-primary btn-xs">🔎 查询帧</button>
+                  <button id="btn-frames-lineage" class="btn btn-ghost btn-xs">🧬 合并谱系</button>
+                  <button id="btn-frames-dream" class="btn btn-ghost btn-xs">🌙 AutoDream</button>
+                </div>
+                <div class="sandbox-controls" style="padding-top:0;">
+                  <input id="frames-split-id" class="input input-sm" style="width:165px;" type="text" placeholder="要回滚的 merge_id" />
+                  <input id="frames-split-reason" class="input flex-1 input-sm" type="text" placeholder="回滚原因 (可选)" />
+                  <button id="btn-frames-split" class="btn btn-ghost btn-xs">↩️ Split 回滚</button>
+                </div>
+                <div id="frames-panel-result" class="card-body scroll-sm"><div class="empty">点击「查询帧」「合并谱系」或「AutoDream」管理 N 元演化超图</div></div>
+              </div>
             </div>
           </div>
 

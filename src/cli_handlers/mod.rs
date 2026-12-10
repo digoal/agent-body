@@ -1,6 +1,7 @@
 pub mod asset_links;
 pub mod core;
 pub mod governance;
+pub mod memory_frames;
 pub mod ops;
 pub mod projections;
 

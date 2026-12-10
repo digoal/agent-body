@@ -573,3 +573,115 @@ pub struct BodyCheckpointRecord {
     #[serde(default)]
     pub fast_weight_base_model: Option<String>,
 }
+
+/// N 元双时态超图角色槽位 (`fact_frame_roles`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FactFrameRoleRecord {
+    pub role_name: String,
+    pub entity_id: String,
+    #[serde(default)]
+    pub role_seq: i32,
+}
+
+/// N 元双时态可演化事实帧 (`fact_frames`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FactFrameRecord {
+    pub frame_id: String,
+    /// "episodic" | "semantic" | "procedural"
+    pub frame_kind: String,
+    pub predicate: String,
+    pub identity_key: String,
+    #[serde(default)]
+    pub roles: Vec<FactFrameRoleRecord>,
+    #[serde(default)]
+    pub literals: serde_json::Value,
+    pub source_memory_id: String,
+    #[serde(default)]
+    pub source_memory_ids: Vec<String>,
+    #[serde(default)]
+    pub source_span: Option<String>,
+    #[serde(default = "default_evidence_count")]
+    pub evidence_count: i64,
+    /// "active" | "superseded" | "quarantined"
+    #[serde(default = "default_active_status")]
+    pub status: String,
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    #[serde(default = "default_frame_confidence")]
+    pub confidence: f32,
+    #[serde(default = "default_salience_weight")]
+    pub salience_weight: f32,
+    #[serde(default)]
+    pub hit_count: i64,
+    #[serde(default)]
+    pub miss_count: i64,
+    #[serde(default = "default_indexable_true")]
+    pub indexable: bool,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+fn default_evidence_count() -> i64 {
+    1
+}
+
+fn default_active_status() -> String {
+    "active".to_string()
+}
+
+fn default_frame_confidence() -> f32 {
+    0.8
+}
+
+fn default_salience_weight() -> f32 {
+    1.0
+}
+
+fn default_indexable_true() -> bool {
+    true
+}
+
+/// 可逆实体合并谱系 (`graph_merge_lineage`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GraphMergeLineageRecord {
+    pub merge_id: String,
+    pub canonical_entity_id: String,
+    pub absorbed_entity_id: String,
+    #[serde(default)]
+    pub affected_frames: Vec<String>,
+    #[serde(default = "default_salience_weight")]
+    pub evidence_score: f32,
+    pub merged_at: String,
+    #[serde(default)]
+    pub reverted_at: Option<String>,
+    #[serde(default)]
+    pub revert_reason: Option<String>,
+}
+
+/// 否定式图演进缓存 (`graph_neg_cache`)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GraphNegCacheRecord {
+    pub pair_hash: String,
+    pub rule_kind: String,
+    pub decided_at: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+/// 事实帧确定性有界查询过滤器
+#[derive(Debug, Clone, Default)]
+pub struct FrameQueryFilter {
+    pub entity_ids: Vec<String>,
+    pub predicate: Option<String>,
+    pub frame_kind: Option<String>,
+    pub status: Option<String>,
+    pub source_memory_id: Option<String>,
+    pub only_indexable: bool,
+    pub limit: usize,
+}

@@ -244,3 +244,89 @@ pub trait ContinuityStore: Send + Sync {
         unsupported("ContinuityStore", "mark_body_checkpoint_resumed")
     }
 }
+
+/// N 元双时态可演化超图存储窄能力 (`fact_frames` / `fact_frame_roles` / `graph_merge_lineage` / `graph_neg_cache`)
+pub trait FactFrameStore: Send + Sync {
+    fn upsert_fact_frame(&self, _frame: &FactFrameRecord) -> Result<()> {
+        unsupported("FactFrameStore", "upsert_fact_frame")
+    }
+    fn get_fact_frame(&self, _frame_id: &str) -> Result<Option<FactFrameRecord>> {
+        unsupported("FactFrameStore", "get_fact_frame")
+    }
+    fn find_active_frame_by_identity(
+        &self,
+        _identity_key: &str,
+    ) -> Result<Option<FactFrameRecord>> {
+        unsupported("FactFrameStore", "find_active_frame_by_identity")
+    }
+    fn query_fact_frames(&self, _filter: &FrameQueryFilter) -> Result<Vec<FactFrameRecord>> {
+        unsupported("FactFrameStore", "query_fact_frames")
+    }
+    fn list_all_fact_frames(&self, _limit: usize) -> Result<Vec<FactFrameRecord>> {
+        unsupported("FactFrameStore", "list_all_fact_frames")
+    }
+    fn supersede_fact_frame(
+        &self,
+        _old_frame_id: &str,
+        _new_frame_id: &str,
+        _valid_until: &str,
+    ) -> Result<bool> {
+        unsupported("FactFrameStore", "supersede_fact_frame")
+    }
+    fn record_fact_frame_feedback(
+        &self,
+        _frame_id: &str,
+        _hit_delta: i64,
+        _miss_delta: i64,
+        _salience_weight: f32,
+        _status: Option<&str>,
+    ) -> Result<bool> {
+        unsupported("FactFrameStore", "record_fact_frame_feedback")
+    }
+    fn count_entity_frame_degree(&self, _entity_id: &str) -> Result<i64> {
+        unsupported("FactFrameStore", "count_entity_frame_degree")
+    }
+    fn insert_graph_merge_lineage(&self, _record: &GraphMergeLineageRecord) -> Result<()> {
+        unsupported("FactFrameStore", "insert_graph_merge_lineage")
+    }
+    fn list_graph_merge_lineage(&self, _limit: usize) -> Result<Vec<GraphMergeLineageRecord>> {
+        unsupported("FactFrameStore", "list_graph_merge_lineage")
+    }
+    fn revert_graph_merge_lineage(
+        &self,
+        _merge_id: &str,
+        _reverted_at: &str,
+        _reason: &str,
+    ) -> Result<bool> {
+        unsupported("FactFrameStore", "revert_graph_merge_lineage")
+    }
+    fn redirect_frame_roles_entity(
+        &self,
+        _from_entity_id: &str,
+        _to_entity_id: &str,
+    ) -> Result<Vec<String>> {
+        unsupported("FactFrameStore", "redirect_frame_roles_entity")
+    }
+    fn restore_frame_roles_entity(
+        &self,
+        _frame_ids: &[String],
+        _from_entity_id: &str,
+        _to_entity_id: &str,
+    ) -> Result<usize> {
+        unsupported("FactFrameStore", "restore_frame_roles_entity")
+    }
+    fn upsert_graph_neg_cache(&self, _record: &GraphNegCacheRecord) -> Result<()> {
+        unsupported("FactFrameStore", "upsert_graph_neg_cache")
+    }
+    fn has_graph_neg_cache(
+        &self,
+        _pair_hash: &str,
+        _rule_kind: &str,
+        _now_iso: &str,
+    ) -> Result<bool> {
+        unsupported("FactFrameStore", "has_graph_neg_cache")
+    }
+    fn list_graph_neg_cache(&self, _limit: usize) -> Result<Vec<GraphNegCacheRecord>> {
+        unsupported("FactFrameStore", "list_graph_neg_cache")
+    }
+}

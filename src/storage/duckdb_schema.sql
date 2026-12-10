@@ -374,6 +374,69 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
     fast_weight_base_model  VARCHAR
 );
 
+-- ─── N 元双时态可演化超图与负样本缓存 (MIRIX-2.0 Option B) ────────────────
+CREATE TABLE IF NOT EXISTS fact_frames (
+    frame_id              VARCHAR PRIMARY KEY,
+    frame_kind            VARCHAR NOT NULL,
+    predicate             VARCHAR NOT NULL,
+    identity_key          VARCHAR NOT NULL,
+    literals_json         VARCHAR NOT NULL DEFAULT '{}',
+    source_memory_id      VARCHAR NOT NULL,
+    source_memory_ids_json VARCHAR NOT NULL DEFAULT '[]',
+    source_span           VARCHAR,
+    evidence_count        BIGINT NOT NULL DEFAULT 1,
+    status                VARCHAR NOT NULL DEFAULT 'active',
+    valid_from            VARCHAR,
+    valid_until           VARCHAR,
+    superseded_by         VARCHAR,
+    confidence            DOUBLE NOT NULL DEFAULT 0.8,
+    salience_weight       DOUBLE NOT NULL DEFAULT 1.0,
+    hit_count             BIGINT NOT NULL DEFAULT 0,
+    miss_count            BIGINT NOT NULL DEFAULT 0,
+    indexable             INTEGER NOT NULL DEFAULT 1,
+    created_at            VARCHAR NOT NULL DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ')),
+    updated_at            VARCHAR NOT NULL DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frames_identity ON fact_frames(identity_key);
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frames_status_kind ON fact_frames(status, frame_kind);
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frames_predicate ON fact_frames(predicate);
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frames_source_mem ON fact_frames(source_memory_id);
+
+CREATE TABLE IF NOT EXISTS fact_frame_roles (
+    frame_id              VARCHAR NOT NULL,
+    role_name             VARCHAR NOT NULL,
+    entity_id             VARCHAR NOT NULL,
+    role_seq              INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (frame_id, role_name, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frame_roles_entity ON fact_frame_roles(entity_id, role_name, frame_id);
+CREATE INDEX IF NOT EXISTS idx_duck_fact_frame_roles_frame ON fact_frame_roles(frame_id);
+
+CREATE TABLE IF NOT EXISTS graph_merge_lineage (
+    merge_id              VARCHAR PRIMARY KEY,
+    canonical_entity_id   VARCHAR NOT NULL,
+    absorbed_entity_id    VARCHAR NOT NULL,
+    affected_frames_json  VARCHAR NOT NULL DEFAULT '[]',
+    evidence_score        DOUBLE NOT NULL DEFAULT 1.0,
+    merged_at             VARCHAR NOT NULL DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ')),
+    reverted_at           VARCHAR,
+    revert_reason         VARCHAR
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_graph_merge_lineage_canonical ON graph_merge_lineage(canonical_entity_id);
+CREATE INDEX IF NOT EXISTS idx_duck_graph_merge_lineage_absorbed ON graph_merge_lineage(absorbed_entity_id);
+
+CREATE TABLE IF NOT EXISTS graph_neg_cache (
+    pair_hash             VARCHAR PRIMARY KEY,
+    rule_kind             VARCHAR NOT NULL,
+    decided_at            VARCHAR NOT NULL DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ')),
+    expires_at            VARCHAR
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_graph_neg_cache_rule_exp ON graph_neg_cache(rule_kind, expires_at);
+
 CREATE TABLE IF NOT EXISTS migrations (
     version INTEGER PRIMARY KEY,
     description VARCHAR NOT NULL,

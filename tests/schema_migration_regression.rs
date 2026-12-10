@@ -538,7 +538,7 @@ fn test_three_backend_schema_parity_contract() {
     let pg_tables = parse_create_tables_columns(include_str!("../src/storage/pg_schema.sql"));
     let duck_tables = parse_create_tables_columns(include_str!("../src/storage/duckdb_schema.sql"));
 
-    // 22 张核心跨后端共享域表必须在 SQLite / PostgreSQL / DuckDB 三端保持表名与列名 100% 一致
+    // 26 张核心跨后端共享域表必须在 SQLite / PostgreSQL / DuckDB 三端保持表名与列名 100% 一致
     let shared_domain_tables = [
         "placement_rules",
         "scan_policies",
@@ -562,6 +562,10 @@ fn test_three_backend_schema_parity_contract() {
         "audit_events",
         "body_checkpoints",
         "kernel_event_log",
+        "fact_frames",
+        "fact_frame_roles",
+        "graph_merge_lineage",
+        "graph_neg_cache",
     ];
 
     for table in shared_domain_tables {
@@ -1114,4 +1118,65 @@ fn test_r4_gc_expired_lock_waits_purges_stale_terminal_rows() {
         )
         .expect("fresh status");
     assert_eq!(fresh_status, "expired", "freshly expired row kept for observability");
+}
+
+#[test]
+fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
+    use agent_body::storage::FactFrameStore;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "agent_body_legacy_v7_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+    let db_path = tmp_dir.join("legacy.db");
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw sqlite");
+        conn.execute_batch(
+            "CREATE TABLE migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
+             INSERT INTO migrations VALUES (6, 'legacy v6', '2026-12-01T00:00:00Z');",
+        )
+        .expect("seed v6");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("reopen with reconciler");
+    let conn_arc = provider.conn();
+    {
+        let conn = conn_arc.lock().expect("lock");
+        for tbl in [
+            "fact_frames",
+            "fact_frame_roles",
+            "graph_merge_lineage",
+            "graph_neg_cache",
+        ] {
+            let cnt: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    rusqlite::params![tbl],
+                    |r| r.get(0),
+                )
+                .expect("check table exists");
+            assert_eq!(cnt, 1, "legacy sqlite reopen must create {}", tbl);
+        }
+        let v7: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM migrations WHERE version = 7",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check v7 row");
+        assert_eq!(v7, 1, "v7 migration record must be inserted");
+    }
+
+    // 验证 FactFrameStore 在自愈后的库上可正常读写
+    assert_eq!(
+        provider
+            .list_all_fact_frames(10)
+            .expect("list_all_fact_frames on healed db")
+            .len(),
+        0
+    );
+
+    let _clean = std::fs::remove_dir_all(&tmp_dir);
 }

@@ -599,6 +599,67 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         println!("\n💡 提示: 可通过 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
                     }
                 }
+                MemoryCommands::Frames {
+                    entity,
+                    predicate,
+                    kind,
+                    status,
+                    memory_id,
+                    all,
+                    limit,
+                    json,
+                } => {
+                    super::memory_frames::handle_frames_query(
+                        &storage,
+                        super::memory_frames::FramesQueryArgs {
+                            entity,
+                            predicate,
+                            kind,
+                            status,
+                            memory_id,
+                            all,
+                            limit,
+                            json,
+                        },
+                    )?;
+                }
+                MemoryCommands::Lineage {
+                    limit,
+                    include_neg_cache,
+                    json,
+                } => {
+                    super::memory_frames::handle_lineage_list(
+                        &storage,
+                        limit,
+                        include_neg_cache,
+                        json,
+                    )?;
+                }
+                MemoryCommands::Split {
+                    merge_id,
+                    reason,
+                    json,
+                } => {
+                    super::memory_frames::handle_split_merge(&storage, merge_id, reason, json)?;
+                }
+                MemoryCommands::Dream {
+                    max_pairs,
+                    with_metabolism,
+                    stale_days,
+                    crystallize,
+                    min_occurrences,
+                    json,
+                } => {
+                    super::memory_frames::handle_dream_cycle(
+                        &storage,
+                        max_pairs,
+                        with_metabolism,
+                        stale_days,
+                        crystallize,
+                        min_occurrences,
+                        json,
+                    )?;
+                }
             }
         }
 

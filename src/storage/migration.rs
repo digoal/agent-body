@@ -46,6 +46,12 @@ pub struct MigrationReport {
     pub mesh_dialogues_migrated: usize,
     #[serde(default)]
     pub mesh_transfers_migrated: usize,
+    #[serde(default)]
+    pub fact_frames_migrated: usize,
+    #[serde(default)]
+    pub graph_merge_lineage_migrated: usize,
+    #[serde(default)]
+    pub graph_neg_cache_migrated: usize,
     pub duration_ms: u128,
 }
 
@@ -276,6 +282,28 @@ impl StorageMigrator {
             transfers_count += 1;
         }
 
+        // 16. 迁移 N 元双时态超图与合并谱系/负缓存
+        let frames = source.list_all_fact_frames(100_000)?;
+        let mut fact_frames_count = 0;
+        for frame in &frames {
+            target.upsert_fact_frame(frame)?;
+            fact_frames_count += 1;
+        }
+
+        let merges = source.list_graph_merge_lineage(100_000)?;
+        let mut merge_lineage_count = 0;
+        for merge_rec in &merges {
+            target.insert_graph_merge_lineage(merge_rec)?;
+            merge_lineage_count += 1;
+        }
+
+        let neg_entries = source.list_graph_neg_cache(100_000)?;
+        let mut neg_cache_count = 0;
+        for neg in &neg_entries {
+            target.upsert_graph_neg_cache(neg)?;
+            neg_cache_count += 1;
+        }
+
         let duration_ms = start.elapsed().as_millis();
 
         Ok(MigrationReport {
@@ -305,6 +333,9 @@ impl StorageMigrator {
             effectiveness_ledger_migrated: ledger_count,
             mesh_dialogues_migrated: dialogues_count,
             mesh_transfers_migrated: transfers_count,
+            fact_frames_migrated: fact_frames_count,
+            graph_merge_lineage_migrated: merge_lineage_count,
+            graph_neg_cache_migrated: neg_cache_count,
             duration_ms,
         })
     }

@@ -4,7 +4,9 @@ use agent_body::storage::{
     ActiveProcessRecord, AssetRecord, AuditEventRecord, AuditQueryFilter, AuditStore,
     BenchmarkRunRecord, BenchmarkStore, BodyCheckpointRecord, ChangeRecord, ContinuityStore,
     CoordinationLock, DuckDbStorageProvider, EffectivenessLedgerRecord, EventLogStore,
-    EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord, KernelEventRecord,
+    EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactFrameRecord,
+    FactFrameRoleRecord, FactNodeRecord, FrameQueryFilter, GraphMergeLineageRecord,
+    GraphNegCacheRecord, KernelEventRecord,
     LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord,
     MeshDialogueRecord, MeshStore, MeshTransferRecord, PgStorageProvider, PlacementRule,
     ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
@@ -712,6 +714,164 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
     assert!(p
         .mark_body_checkpoint_resumed("cp-contract-1", "claude-code", &now_iso)
         .expect("mark_body_checkpoint_resumed"));
+
+    // 13. FactFrameStore (evolving N-ary hypergraph)
+    let f1 = FactFrameRecord {
+        frame_id: "frm-contract-1".into(),
+        frame_kind: "semantic".into(),
+        predicate: "listens_on_port".into(),
+        identity_key: "ik-contract-1".into(),
+        roles: vec![
+            FactFrameRoleRecord {
+                role_name: "subject".into(),
+                entity_id: "svc:api".into(),
+                role_seq: 0,
+            },
+            FactFrameRoleRecord {
+                role_name: "port".into(),
+                entity_id: "port:8080".into(),
+                role_seq: 1,
+            },
+        ],
+        literals: serde_json::json!({ "port": 8080 }),
+        source_memory_id: "mem-contract-1".into(),
+        source_memory_ids: vec!["mem-contract-1".into()],
+        source_span: Some("api listens on 8080".into()),
+        evidence_count: 1,
+        status: "active".into(),
+        valid_from: Some(now_iso.clone()),
+        valid_until: None,
+        superseded_by: None,
+        confidence: 0.9,
+        salience_weight: 1.0,
+        hit_count: 0,
+        miss_count: 0,
+        indexable: true,
+        created_at: Some(now_iso.clone()),
+        updated_at: Some(now_iso.clone()),
+    };
+    let f2 = FactFrameRecord {
+        frame_id: "frm-contract-2".into(),
+        identity_key: "ik-contract-2".into(),
+        roles: vec![
+            FactFrameRoleRecord {
+                role_name: "subject".into(),
+                entity_id: "svc:api_alias".into(),
+                role_seq: 0,
+            },
+            FactFrameRoleRecord {
+                role_name: "port".into(),
+                entity_id: "port:9090".into(),
+                role_seq: 1,
+            },
+        ],
+        literals: serde_json::json!({ "port": 9090 }),
+        ..f1.clone()
+    };
+    p.upsert_fact_frame(&f1).expect("upsert f1");
+    p.upsert_fact_frame(&f2).expect("upsert f2");
+
+    let got_f1 = p
+        .get_fact_frame("frm-contract-1")
+        .expect("get_fact_frame")
+        .expect("f1 exists");
+    assert_eq!(got_f1.roles.len(), 2);
+    assert!(p
+        .find_active_frame_by_identity("ik-contract-1")
+        .expect("find_active_frame_by_identity")
+        .is_some());
+    assert_eq!(p.list_all_fact_frames(10).expect("list_all_fact_frames").len(), 2);
+    assert_eq!(
+        p.query_fact_frames(&FrameQueryFilter {
+            entity_ids: vec!["svc:api".into()],
+            predicate: Some("listens_on_port".into()),
+            status: Some("active".into()),
+            only_indexable: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .expect("query_fact_frames")
+        .len(),
+        1
+    );
+    assert_eq!(
+        p.count_entity_frame_degree("svc:api")
+            .expect("count_entity_frame_degree"),
+        1
+    );
+
+    assert!(p
+        .record_fact_frame_feedback("frm-contract-1", 2, 1, 1.15, None)
+        .expect("record_fact_frame_feedback"));
+    let fb = p
+        .get_fact_frame("frm-contract-1")
+        .expect("get after feedback")
+        .expect("some");
+    assert_eq!(fb.hit_count, 2);
+    assert_eq!(fb.miss_count, 1);
+
+    let redirected = p
+        .redirect_frame_roles_entity("svc:api_alias", "svc:api")
+        .expect("redirect_frame_roles_entity");
+    assert_eq!(redirected, vec!["frm-contract-2".to_string()]);
+    assert_eq!(
+        p.count_entity_frame_degree("svc:api")
+            .expect("degree after redirect"),
+        2
+    );
+
+    p.insert_graph_merge_lineage(&GraphMergeLineageRecord {
+        merge_id: "mrg-contract-1".into(),
+        canonical_entity_id: "svc:api".into(),
+        absorbed_entity_id: "svc:api_alias".into(),
+        affected_frames: vec!["frm-contract-2".into()],
+        evidence_score: 0.96,
+        merged_at: now_iso.clone(),
+        reverted_at: None,
+        revert_reason: None,
+    })
+    .expect("insert_graph_merge_lineage");
+    assert_eq!(
+        p.list_graph_merge_lineage(10)
+            .expect("list_graph_merge_lineage")
+            .len(),
+        1
+    );
+
+    let restored = p
+        .restore_frame_roles_entity(&redirected, "svc:api", "svc:api_alias")
+        .expect("restore_frame_roles_entity");
+    assert_eq!(restored, 1);
+    assert!(p
+        .revert_graph_merge_lineage("mrg-contract-1", &now_iso, "contract rollback check")
+        .expect("revert_graph_merge_lineage"));
+
+    p.upsert_graph_neg_cache(&GraphNegCacheRecord {
+        pair_hash: "pairhash-contract-1".into(),
+        rule_kind: "entity_merge_reverted".into(),
+        decided_at: now_iso.clone(),
+        expires_at: None,
+    })
+    .expect("upsert_graph_neg_cache");
+    assert!(p
+        .has_graph_neg_cache("pairhash-contract-1", "entity_merge_reverted", &now_iso)
+        .expect("has_graph_neg_cache"));
+    assert_eq!(
+        p.list_graph_neg_cache(10)
+            .expect("list_graph_neg_cache")
+            .len(),
+        1
+    );
+
+    assert!(p
+        .supersede_fact_frame("frm-contract-1", "frm-contract-2", &now_iso)
+        .expect("supersede_fact_frame"));
+    let sup_f1 = p
+        .get_fact_frame("frm-contract-1")
+        .expect("get superseded")
+        .expect("some");
+    assert_eq!(sup_f1.status, "superseded");
+    assert_eq!(sup_f1.superseded_by.as_deref(), Some("frm-contract-2"));
 }
 
 #[test]

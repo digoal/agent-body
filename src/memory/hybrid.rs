@@ -37,6 +37,19 @@ fn build_embedding_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// 在 Tokio 异步上下文内调用同步 StorageProvider（如 PgStorageProvider 的 postgres::Client）时，
+/// 切换到无 Tokio 上下文的 scoped OS 线程执行，避免 nested runtime panic。
+fn run_sync_storage<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|s| match s.spawn(f).join() {
+            Ok(v) => v,
+            Err(payload) => std::panic::resume_unwind(payload),
+        })
+    } else {
+        f()
+    }
+}
+
 impl HybridSearchEngine {
     /// 从全局配置文件 `[embedding]` 段加载 Ollama 端点、模型与降级策略（配置缺失时回退为 `EmbeddingConfig::default()`）
     pub fn new(storage: Arc<Storage>) -> Self {
@@ -123,7 +136,7 @@ impl HybridSearchEngine {
     fn touch_final_results(&self, results: &[HybridSearchResult]) {
         let ids: Vec<&str> = results.iter().map(|r| r.memory.id.as_str()).collect();
         if !ids.is_empty() {
-            if let Err(e) = self.storage.touch_memories_accessed(&ids) {
+            if let Err(e) = run_sync_storage(|| self.storage.touch_memories_accessed(&ids)) {
                 eprintln!("[HybridSearch][WARN] 最终 Top-K 记忆热度回写失败: {}", e);
             }
         }
@@ -146,14 +159,7 @@ impl HybridSearchEngine {
                 },
             ));
         }
-        // 1. 获取 BM25 / FTS5 关键词排序列表
-        let fts_results = self.storage.search_memories_fts(query, limit * 2).unwrap_or_default();
-        let mut fts_ranks: HashMap<String, usize> = HashMap::new();
-        for (idx, m) in fts_results.iter().enumerate() {
-            fts_ranks.insert(m.id.clone(), idx + 1);
-        }
-
-        // 2. 尝试获取 Query 的向量进行语义计算
+        // 先完成唯一的异步 embedding 调用，随后将全部同步 DB/图谱/超图检索置于非 Tokio 线程隔离执行
         let query_vec = self.fetch_embedding(query).await;
         if query_vec.is_none() && !self.fallback_fts_only {
             anyhow::bail!(
@@ -162,190 +168,233 @@ impl HybridSearchEngine {
                 self.model_name
             );
         }
-        let mut vec_ranks: HashMap<String, usize> = HashMap::new();
-        let mut cos_sims: HashMap<String, f32> = HashMap::new();
+        let storage = &self.storage;
+        let q_vec_ref = query_vec.as_deref();
+        run_sync_storage(move || {
+            // 1. 获取 BM25 / FTS5 关键词排序列表
+            let fts_results = storage.search_memories_fts(query, limit * 2).unwrap_or_default();
+            let mut fts_ranks: HashMap<String, usize> = HashMap::new();
+            for (idx, m) in fts_results.iter().enumerate() {
+                fts_ranks.insert(m.id.clone(), idx + 1);
+            }
 
-        // 单次查库加载活跃记忆（提升上限至 2000，消除重复全表查询）
-        let all_memories: Vec<MemoryRecord> = self
-            .storage
-            .list_all_active_memories(2000)?
-            .into_iter()
-            .filter(MemoryRecord::is_recallable)
-            .collect();
-        let mut all_memories_map: HashMap<String, MemoryRecord> =
-            HashMap::with_capacity(all_memories.len().saturating_add(fts_results.len()));
-        for fts_m in fts_results {
-            all_memories_map.insert(fts_m.id.clone(), fts_m);
-        }
-        let db_fuzzy_mems = self
-            .storage
-            .search_memories_fuzzy_db(query, limit * 3)
-            .unwrap_or_default();
-        for fm in db_fuzzy_mems {
-            let next_rank = fts_ranks.len() + 1;
-            fts_ranks.entry(fm.id.clone()).or_insert(next_rank);
-            all_memories_map.entry(fm.id.clone()).or_insert(fm);
-        }
+            let mut vec_ranks: HashMap<String, usize> = HashMap::new();
+            let mut cos_sims: HashMap<String, f32> = HashMap::new();
 
-        // 2.5 Pure-Rust Fuzzy 模糊通道 + Know-How 知识图扩散通道（无向量时重点补偿语义断层）
-        let mut fuzzy_scored: Vec<(String, f64)> = Vec::new();
-        for m in &all_memories {
-            let hay = format!(
-                "{} {} {}",
-                m.summary.as_deref().unwrap_or(""),
-                m.content,
-                m.tags.join(" ")
+            // 2. 单次查库加载活跃记忆（提升上限至 2000，消除重复全表查询）
+            let all_memories: Vec<MemoryRecord> = storage
+                .list_all_active_memories(2000)?
+                .into_iter()
+                .filter(MemoryRecord::is_recallable)
+                .collect();
+            let mut all_memories_map: HashMap<String, MemoryRecord> =
+                HashMap::with_capacity(all_memories.len().saturating_add(fts_results.len()));
+            for fts_m in fts_results {
+                all_memories_map.insert(fts_m.id.clone(), fts_m);
+            }
+            let db_fuzzy_mems = storage
+                .search_memories_fuzzy_db(query, limit * 3)
+                .unwrap_or_default();
+            for fm in db_fuzzy_mems {
+                let next_rank = fts_ranks.len() + 1;
+                fts_ranks.entry(fm.id.clone()).or_insert(next_rank);
+                all_memories_map.entry(fm.id.clone()).or_insert(fm);
+            }
+
+            // 2.5 Pure-Rust Fuzzy 模糊通道 + Know-How 知识图扩散通道（无向量时重点补偿语义断层）
+            let mut fuzzy_scored: Vec<(String, f64)> = Vec::new();
+            for m in &all_memories {
+                let hay = format!(
+                    "{} {} {}",
+                    m.summary.as_deref().unwrap_or(""),
+                    m.content,
+                    m.tags.join(" ")
+                );
+                let fz = crate::scanner::asset_search::fuzzy_text_score(query, &hay);
+                if fz >= 0.30 {
+                    fuzzy_scored.push((m.id.clone(), fz));
+                }
+            }
+            fuzzy_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            let mut fuzzy_ranks: HashMap<String, usize> = HashMap::new();
+            for (idx, (m_id, _)) in fuzzy_scored.into_iter().take(limit * 3).enumerate() {
+                fuzzy_ranks.insert(m_id, idx + 1);
+            }
+
+            let aliases = crate::fact::AliasCanonicalizer::default();
+            let mut g_exp = crate::fact::expand_graph_for_query(
+                storage.provider().as_ref(),
+                query,
+                1,
+                &aliases,
             );
-            let fz = crate::scanner::asset_search::fuzzy_text_score(query, &hay);
-            if fz >= 0.30 {
-                fuzzy_scored.push((m.id.clone(), fz));
+            let frame_recall = crate::fact::frame_evolution::recall_frames_for_query(
+                storage.provider().as_ref(),
+                query,
+                &aliases,
+            );
+            for (m_id, f_score) in &frame_recall.memory_scores {
+                *g_exp.memory_scores.entry(m_id.clone()).or_insert(0.0) += *f_score;
             }
-        }
-        fuzzy_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let mut fuzzy_ranks: HashMap<String, usize> = HashMap::new();
-        for (idx, (m_id, _)) in fuzzy_scored.into_iter().take(limit * 3).enumerate() {
-            fuzzy_ranks.insert(m_id, idx + 1);
-        }
+            let mut g_mem_vec: Vec<(String, f64)> = g_exp.memory_scores.into_iter().collect();
+            g_mem_vec.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let mut graph_ranks: HashMap<String, usize> = HashMap::new();
+            for (idx, (m_id, _)) in g_mem_vec.into_iter().take(limit * 3).enumerate() {
+                graph_ranks.insert(m_id, idx + 1);
+            }
 
-        let aliases = crate::fact::AliasCanonicalizer::default();
-        let g_exp = crate::fact::expand_graph_for_query(
-            self.storage.provider().as_ref(),
-            query,
-            1,
-            &aliases,
-        );
-        let mut g_mem_vec: Vec<(String, f64)> = g_exp.memory_scores.into_iter().collect();
-        g_mem_vec.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let mut graph_ranks: HashMap<String, usize> = HashMap::new();
-        for (idx, (m_id, _)) in g_mem_vec.into_iter().take(limit * 3).enumerate() {
-            graph_ranks.insert(m_id, idx + 1);
-        }
+            let has_indexed_vectors = all_memories.iter().any(|m| !m.embedding.is_empty());
 
-        let has_indexed_vectors = all_memories.iter().any(|m| !m.embedding.is_empty());
+            if let Some(q_emb) = q_vec_ref {
+                let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuVectorCosine);
+                let mut scored_memories: Vec<(String, f32)> = Vec::new();
 
-        if let Some(ref q_emb) = query_vec {
-            let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuVectorCosine);
-            let mut scored_memories: Vec<(String, f32)> = Vec::new();
+                const MIN_MEMORY_VEC_SIM: f32 = 0.52;
+                for m in all_memories {
+                    if !m.embedding.is_empty() && m.embedding.len() == q_emb.len() {
+                        let sim = cosine_similarity(q_emb, &m.embedding);
+                        if sim.is_finite() && sim >= MIN_MEMORY_VEC_SIM {
+                            scored_memories.push((m.id.clone(), sim));
+                        }
+                    }
+                    all_memories_map.insert(m.id.clone(), m);
+                }
 
-            const MIN_MEMORY_VEC_SIM: f32 = 0.52;
-            for m in all_memories {
-                if !m.embedding.is_empty() && m.embedding.len() == q_emb.len() {
-                    let sim = cosine_similarity(q_emb, &m.embedding);
-                    if sim.is_finite() && sim >= MIN_MEMORY_VEC_SIM {
-                        scored_memories.push((m.id.clone(), sim));
+                // 按余弦相似度倒序排序
+                scored_memories.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+                for (idx, (m_id, sim)) in scored_memories.into_iter().take(limit * 2).enumerate() {
+                    vec_ranks.insert(m_id.clone(), idx + 1);
+                    cos_sims.insert(m_id, sim);
+                }
+            } else {
+                for m in all_memories {
+                    all_memories_map.insert(m.id.clone(), m);
+                }
+            }
+
+            // 3. 计算 Omni-RRF 得分并叠加记忆 weight/pinned 事实标量调制
+            let (search_mode, fallback_reason) = if q_vec_ref.is_none() {
+                (
+                    "fts_fallback".to_string(),
+                    Some("embedding_unavailable".to_string()),
+                )
+            } else if !has_indexed_vectors {
+                (
+                    "fts_only_no_vectors".to_string(),
+                    Some("no_indexed_vectors".to_string()),
+                )
+            } else {
+                ("hybrid_rrf".to_string(), None)
+            };
+            let raw_hit_count = fts_ranks
+                .len()
+                .saturating_add(vec_ranks.len())
+                .saturating_add(fuzzy_ranks.len())
+                .saturating_add(graph_ranks.len());
+
+            let mut candidate_ids: Vec<String> = fts_ranks
+                .keys()
+                .chain(vec_ranks.keys())
+                .chain(fuzzy_ranks.keys())
+                .chain(graph_ranks.keys())
+                .cloned()
+                .collect();
+            candidate_ids.sort();
+            candidate_ids.dedup();
+            let candidate_count = candidate_ids.len();
+
+            type RrfScoreRow = (String, f32, Option<usize>, Option<usize>, Option<f32>);
+            let mut rrf_scored: Vec<RrfScoreRow> = Vec::new();
+            let k = 60.0f32;
+
+            for id in candidate_ids {
+                let fts_r = fts_ranks.get(&id).copied();
+                let vec_r = vec_ranks.get(&id).copied();
+                let fuzzy_r = fuzzy_ranks.get(&id).copied();
+                let graph_r = graph_ranks.get(&id).copied();
+                let sim = cos_sims.get(&id).copied();
+
+                let score_fts = fts_r.map(|r| 1.2 / (k + r as f32)).unwrap_or(0.0);
+                let score_vec = vec_r.map(|r| 1.0 / (k + r as f32)).unwrap_or(0.0);
+                let score_fuzzy = fuzzy_r.map(|r| 0.7 / (k + r as f32)).unwrap_or(0.0);
+                let score_graph = graph_r.map(|r| 1.0 / (k + r as f32)).unwrap_or(0.0);
+                let scalar_mod = all_memories_map
+                    .get(&id)
+                    .map(|m| {
+                        let pin = if m.pinned { 0.15 } else { 0.0 };
+                        let heat = ((m.access_count.max(0) as f32).ln_1p() * 0.04).min(0.15);
+                        let base = (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45);
+                        if !m.pinned && is_auto_session_memory(m) {
+                            base * 0.75
+                        } else {
+                            base
+                        }
+                    })
+                    .unwrap_or(1.0);
+                let total_rrf = (score_fts + score_vec + score_fuzzy + score_graph) * scalar_mod;
+
+                rrf_scored.push((id, total_rrf, fts_r, vec_r, sim));
+            }
+
+            // 4. 按 RRF 评分排序并组织结果返回
+            rrf_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+            let mut final_results = Vec::new();
+            for (id, rrf_score, fts_rank, vec_rank, cosine_similarity) in rrf_scored {
+                if let Some(mem) = all_memories_map.get(&id) {
+                    if !mem.is_recallable() {
+                        continue;
+                    }
+                    final_results.push(HybridSearchResult {
+                        memory: mem.clone(),
+                        rrf_score,
+                        fts_rank,
+                        vec_rank,
+                        cosine_similarity,
+                    });
+                    if final_results.len() >= limit {
+                        break;
                     }
                 }
-                all_memories_map.insert(m.id.clone(), m);
             }
 
-            // 按余弦相似度倒序排序
-            scored_memories.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-            for (idx, (m_id, sim)) in scored_memories.into_iter().take(limit * 2).enumerate() {
-                vec_ranks.insert(m_id.clone(), idx + 1);
-                cos_sims.insert(m_id, sim);
-            }
-        } else {
-            for m in all_memories {
-                all_memories_map.insert(m.id.clone(), m);
-            }
-        }
-
-        // 3. 计算 Omni-RRF 得分并叠加记忆 weight/pinned 事实标量调制
-        let (search_mode, fallback_reason) = if query_vec.is_none() {
-            (
-                "fts_fallback".to_string(),
-                Some("embedding_unavailable".to_string()),
-            )
-        } else if !has_indexed_vectors {
-            (
-                "fts_only_no_vectors".to_string(),
-                Some("no_indexed_vectors".to_string()),
-            )
-        } else {
-            ("hybrid_rrf".to_string(), None)
-        };
-        let raw_hit_count = fts_ranks
-            .len()
-            .saturating_add(vec_ranks.len())
-            .saturating_add(fuzzy_ranks.len())
-            .saturating_add(graph_ranks.len());
-
-        let mut candidate_ids: Vec<String> = fts_ranks
-            .keys()
-            .chain(vec_ranks.keys())
-            .chain(fuzzy_ranks.keys())
-            .chain(graph_ranks.keys())
-            .cloned()
-            .collect();
-        candidate_ids.sort();
-        candidate_ids.dedup();
-        let candidate_count = candidate_ids.len();
-
-        type RrfScoreRow = (String, f32, Option<usize>, Option<usize>, Option<f32>);
-        let mut rrf_scored: Vec<RrfScoreRow> = Vec::new();
-        let k = 60.0f32;
-
-        for id in candidate_ids {
-            let fts_r = fts_ranks.get(&id).copied();
-            let vec_r = vec_ranks.get(&id).copied();
-            let fuzzy_r = fuzzy_ranks.get(&id).copied();
-            let graph_r = graph_ranks.get(&id).copied();
-            let sim = cos_sims.get(&id).copied();
-
-            let score_fts = fts_r.map(|r| 1.2 / (k + r as f32)).unwrap_or(0.0);
-            let score_vec = vec_r.map(|r| 1.0 / (k + r as f32)).unwrap_or(0.0);
-            let score_fuzzy = fuzzy_r.map(|r| 0.7 / (k + r as f32)).unwrap_or(0.0);
-            let score_graph = graph_r.map(|r| 1.0 / (k + r as f32)).unwrap_or(0.0);
-            let scalar_mod = all_memories_map
-                .get(&id)
-                .map(|m| {
-                    let pin = if m.pinned { 0.15 } else { 0.0 };
-                    let heat = ((m.access_count.max(0) as f32).ln_1p() * 0.04).min(0.15);
-                    let base = (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45);
-                    if !m.pinned && is_auto_session_memory(m) {
-                        base * 0.75
-                    } else {
-                        base
+            if !final_results.is_empty() && !frame_recall.memory_frame_ids.is_empty() {
+                let salience_map: HashMap<&str, f32> = frame_recall
+                    .frames
+                    .iter()
+                    .map(|sf| (sf.frame.frame_id.as_str(), sf.frame.salience_weight))
+                    .collect();
+                let mut updated_frames = std::collections::HashSet::new();
+                for item in &final_results {
+                    if let Some(frame_ids) = frame_recall.memory_frame_ids.get(&item.memory.id) {
+                        for fid in frame_ids {
+                            if updated_frames.insert(fid.clone()) {
+                                let cur_salience = salience_map.get(fid.as_str()).copied().unwrap_or(1.0);
+                                let next_salience = (cur_salience + 0.02).min(1.5);
+                                let _feedback_res = storage
+                                    .provider()
+                                    .record_fact_frame_feedback(fid, 1, 0, next_salience, None);
+                            }
+                        }
                     }
-                })
-                .unwrap_or(1.0);
-            let total_rrf = (score_fts + score_vec + score_fuzzy + score_graph) * scalar_mod;
-
-            rrf_scored.push((id, total_rrf, fts_r, vec_r, sim));
-        }
-
-        // 4. 按 RRF 评分排序并组织结果返回
-        rrf_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-        let mut final_results = Vec::new();
-        for (id, rrf_score, fts_rank, vec_rank, cosine_similarity) in rrf_scored {
-            if let Some(mem) = all_memories_map.get(&id) {
-                if !mem.is_recallable() {
-                    continue;
-                }
-                final_results.push(HybridSearchResult {
-                    memory: mem.clone(),
-                    rrf_score,
-                    fts_rank,
-                    vec_rank,
-                    cosine_similarity,
-                });
-                if final_results.len() >= limit {
-                    break;
                 }
             }
-        }
 
-        Ok((
-            final_results,
-            HybridGateTrace {
-                search_mode,
-                fallback_reason,
-                raw_hit_count,
-                candidate_count,
-            },
-        ))
+            Ok((
+                final_results,
+                HybridGateTrace {
+                    search_mode,
+                    fallback_reason,
+                    raw_hit_count,
+                    candidate_count,
+                },
+            ))
+        })
     }
 
     /// 评估查询可预测性并判定是否需要旁路睡眠整理摘要直查原始事件
@@ -355,10 +404,11 @@ impl HybridSearchEngine {
         as_of_epoch: Option<i64>,
         include_history: bool,
     ) -> ext_mem_pg_tx::PredictabilityDecision {
-        let summaries: Vec<String> = self
-            .storage
-            .list_all_active_memories(200)
-            .unwrap_or_default()
+        let summaries: Vec<String> = run_sync_storage(|| {
+            self.storage
+                .list_all_active_memories(200)
+                .unwrap_or_default()
+        })
             .into_iter()
             .filter(|m| {
                 m.is_recallable()
@@ -419,7 +469,8 @@ impl HybridSearchEngine {
         };
         let mut seen: std::collections::HashSet<String> =
             results.iter().map(|r| r.memory.id.clone()).collect();
-        let all_archived = self.storage.list_all_memories(1000).unwrap_or_default();
+        let all_archived =
+            run_sync_storage(|| self.storage.list_all_memories(1000).unwrap_or_default());
         let mut archived_hits: Vec<(usize, HybridSearchResult)> = Vec::new();
         for m in all_archived {
             if m.status != "archived" || !m.is_trusted() || m.is_expired() || seen.contains(&m.id) {

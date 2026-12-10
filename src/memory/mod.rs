@@ -287,6 +287,16 @@ impl MemoryManager {
             version,
             &parsed_evidence,
         )?;
+        if let Err(e) = crate::fact::frame_evolution::project_memory_to_frames(
+            self.storage.provider().as_ref(),
+            &record,
+            clean_supersedes.as_deref(),
+        ) {
+            eprintln!(
+                "[Memory][FrameIndex][WARN] 超图投影失败(已降级忽略，原始记忆已落盘): {}",
+                e
+            );
+        }
 
         if !matched_candidates.is_empty() {
             for mut cand in matched_candidates {

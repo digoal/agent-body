@@ -485,6 +485,128 @@ async function runMemoryAudit() {
   }
 }
 
+async function loadMemoryFrames() {
+  const out = document.getElementById("frames-panel-result");
+  const entity = document.getElementById("frames-filter-entity")?.value.trim() || "";
+  const predicate = document.getElementById("frames-filter-predicate")?.value.trim() || "";
+  const kind = document.getElementById("frames-filter-kind")?.value || "";
+  const status = document.getElementById("frames-filter-status")?.value || "";
+  const params = new URLSearchParams({ limit: "30" });
+  if (entity) params.set("entity", entity);
+  if (predicate) params.set("predicate", predicate);
+  if (kind) params.set("kind", kind);
+  if (status) params.set("status", status);
+  try {
+    const res = await apiGet(`/api/v1/memories/frames?${params.toString()}`);
+    mirrorBlackScreen(`agent-body memory frames --limit 30`, "memory_frames", { entity, predicate, kind, status });
+    const list = res.frames || [];
+    if (out) {
+      out.innerHTML = `
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">命中事实帧</span><span class="sk-val c-green">${res.count ?? list.length}</span></div>
+          <div class="summary-kpi"><span class="sk-label">仅可索引</span><span class="sk-val">${res.only_indexable ? "true" : "false"}</span></div>
+        </div>
+        ${list.map((f) => `
+          <div class="list-row">
+            <span>
+              <span class="tag">${esc(f.frame_kind || "")}</span>
+              <strong>${esc(f.predicate || "")}</strong>
+              <span class="muted">(${esc(f.status || "")} · ev=${f.evidence_count ?? 1} · sal=${Number(f.salience_weight ?? 1).toFixed(2)})</span>
+            </span>
+            <span class="mono muted">${esc((f.roles || []).map((r) => `${r.role_name}=${r.entity_id}`).join(", "))}</span>
+          </div>
+        `).join("") || `<div class="empty">暂无匹配超图事实帧</div>`}
+        ${rawJsonDrawer(res, "查看事实帧明细 JSON")}
+      `;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadMemoryLineage() {
+  const out = document.getElementById("frames-panel-result");
+  try {
+    const res = await apiGet("/api/v1/memories/frames/lineage?limit=30&include_neg_cache=true");
+    mirrorBlackScreen("agent-body memory lineage --include-neg-cache", "memory_lineage", {});
+    const lineage = res.lineage || [];
+    if (out) {
+      out.innerHTML = `
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">合并谱系</span><span class="sk-val c-green">${res.lineage_count ?? lineage.length}</span></div>
+          <div class="summary-kpi"><span class="sk-label">否定缓存</span><span class="sk-val c-orange">${res.neg_cache_count ?? 0}</span></div>
+        </div>
+        ${lineage.map((rec) => `
+          <div class="list-row">
+            <span>
+              <strong>${esc(rec.merge_id)}</strong>
+              <span>${esc(rec.canonical_entity_id)} ← ${esc(rec.absorbed_entity_id)}</span>
+            </span>
+            <span class="mono">${rec.reverted_at ? `REVERTED (${esc(rec.revert_reason || "-")})` : "ACTIVE"}</span>
+          </div>
+        `).join("") || `<div class="empty">暂无合并谱系记录</div>`}
+        ${rawJsonDrawer(res, "查看合并谱系与否定缓存 JSON")}
+      `;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function runMemoryDream() {
+  const out = document.getElementById("frames-panel-result");
+  try {
+    const res = await apiPost("/api/v1/memories/frames/dream", {
+      max_pairs: 80,
+      with_metabolism: true,
+      stale_days: 30,
+      crystallize: true,
+    });
+    mirrorBlackScreen("agent-body memory dream --with-metabolism --crystallize", "memory_dream", {});
+    const d = res.dream || {};
+    const m = res.metabolism || {};
+    if (out) {
+      out.innerHTML = `
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">检查配对</span><span class="sk-val">${d.pairs_inspected ?? 0}</span></div>
+          <div class="summary-kpi"><span class="sk-label">新合并</span><span class="sk-val c-green">${d.merged_count ?? 0}</span></div>
+          <div class="summary-kpi"><span class="sk-label">代谢扫描</span><span class="sk-val">${m.scanned_frames ?? 0}</span></div>
+          <div class="summary-kpi"><span class="sk-label">结晶技能</span><span class="sk-val">${res.crystallized_motifs ?? 0}</span></div>
+        </div>
+        ${rawJsonDrawer(res, "查看 AutoDream 执行报告 JSON")}
+      `;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function runMemorySplit() {
+  const out = document.getElementById("frames-panel-result");
+  const mergeId = document.getElementById("frames-split-id")?.value.trim() || "";
+  const reason = document.getElementById("frames-split-reason")?.value.trim() || "webui manual split rollback";
+  if (!mergeId) {
+    if (out) out.innerHTML = `<div class="empty">请先填写要回滚的 merge_id</div>`;
+    return;
+  }
+  try {
+    const res = await apiPost("/api/v1/memories/frames/split", { merge_id: mergeId, reason });
+    mirrorBlackScreen(`agent-body memory split ${mergeId}`, "memory_split", { merge_id: mergeId });
+    if (out) {
+      out.innerHTML = `
+        <div class="summary-kpi-row">
+          <div class="summary-kpi"><span class="sk-label">已回滚合并</span><span class="sk-val c-green">${esc(res.merge_id)}</span></div>
+          <div class="summary-kpi"><span class="sk-label">恢复帧数</span><span class="sk-val">${res.restored_frames ?? 0}</span></div>
+          <div class="summary-kpi"><span class="sk-label">否定缓存锁定</span><span class="sk-val">${res.neg_cached ? "true" : "false"}</span></div>
+        </div>
+        ${rawJsonDrawer(res, "查看 Split 回滚明细 JSON")}
+      `;
+    }
+  } catch (e) {
+    if (out) out.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
 async function loadAnalytics() {
   const hEl = document.getElementById("ana-heatmap");
   const tEl = document.getElementById("ana-trend");

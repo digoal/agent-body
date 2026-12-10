@@ -1,6 +1,6 @@
-# ADR: 借鉴 MIRIX-2.0 的确定性记忆增强边界（Post-Canary 候选）
+# ADR: 借鉴 MIRIX-2.0 的确定性记忆与进化超图架构（Option B 已实施）
 
-> 状态：Deferred（R8 冻结期 0 代码改动；仅作 Post-Canary M2 候选储备）
+> 状态：Accepted（Option B Implemented — 经用户显式拍板突破 R8 冻结，落地库内可进化 N 元双时态超图）
 > 日期：2026-12-10
 > 对应 ISSUE：`#55` / `#57` / `#65`（[ISSUE.md](../../ISSUE.md)）
 > 关联路线图：[Endgame Roadmap M0–M4](../src_doc/roadmap-endgame-m0-m4.md#m2记忆可信与上下文代谢重点收窄验证边界承认价值锁定在跨轮重复上下文而非通用单次冷任务)
@@ -27,9 +27,22 @@ MIRIX-2.0 的定位则是长程多模态个人记忆系统：以 `S_u^t = (P_u^t
 
 结论：**不搬运 LLM-heavy 组件与重基础设施，仅提炼其中 4 项零 LLM / 纯确定性机制，先冻结储备，待外部 Canary 窗口收敛后按门禁评估解冻**。
 
-## 决策
+## 决策与落地架构（Option B）
 
-在 R8 收敛期与外部 Canary 截止日（`2027-01-08`）前，**严格保持 0 代码、0 Schema、0 新表、0 新 MCP 工具变更**。仅将以下 4 项确定性机制记为 Post-Canary M2 候选：
+经用户显式决定突破 R8 冻结并实施 **Option B（库内 N 元双时态可进化超图）**：不引入 Neo4j 等外部异构图库，也不在读写热路径引入 LLM 调用，而是在 `agent-body` 原生三存储底座（SQLite / PostgreSQL / DuckDB）内落地以下确定性闭环：
+
+1. **三端一致 Schema 扩展（`+4` 张共享域表）**：
+   - `fact_frames`、`fact_frame_roles`、`graph_merge_lineage`、`graph_neg_cache` 同步写入 [`schema.sql`](../../src/storage/schema.sql)、[`pg_schema.sql`](../../src/storage/pg_schema.sql) 与 [`duckdb_schema.sql`](../../src/storage/duckdb_schema.sql)，并通过 SQLite `schema_reconcile` v7 无损自愈及 [`StorageMigrator`](../../src/storage/migration.rs) 步骤 16 跨库迁移。
+2. **窄能力 SPI 边界保持不变**：
+   - 新增 [`FactFrameStore`](../../src/storage/capabilities.rs)（16 个方法），通过 `StorageProvider: ... + FactFrameStore` 组合暴露并由 [`frames_facade.rs`](../../src/storage/frames_facade.rs) 委托至 SQLite / PostgreSQL / DuckDB 三端，维持 `StorageProvider` 核心方法数不膨胀与 `43` 个 MCP 工具零新增。
+3. **零 LLM 确定性超图进化引擎（[`src/fact/frame_evolution/`](../../src/fact/frame_evolution/mod.rs)）**：
+   - 双轨发生身份键（情景无日期按 `source_memory_id` 防塌缩，同日归并；语义按 `(kind, predicate, sorted_roles)` 可交换合并）；
+   - 隐私门禁（`vault`/`secret`/`private` 等标签写为 `indexable=false`，排除召回）、程序性精确子串引文门禁（未命中原文直接 `quarantined`）及单值谓词写时退位；
+   - 5 类查询算子预算封顶（`10~20` 行）+ 枢纽实体对数度数惩罚 + `Count` 算子对 `planned=true` 降权；
+   - 增量 AutoDream（`T_safe` 实体白名单 + 可逆实体合并/回滚拆分 + `graph_neg_cache`）、命中/错失代谢衰减与成功母题晶化；
+   - Fail-Soft 接入 [`src/memory/mod.rs`](../../src/memory/mod.rs)、[`src/memory/hybrid.rs`](../../src/memory/hybrid.rs) 与 [`src/daemon/scheduler.rs`](../../src/daemon/scheduler.rs)，严格保障 `memories` 原文底表只读不可篡改。
+
+下面保留原 4 项确定性设计参考：
 
 ### 候选 1：查询算子分类与确定性 Token/Row 预算路由
 
