@@ -7,6 +7,7 @@
    - [`CANARY-30D.md`](CANARY-30D.md)：外测接入协议、隐私边界与 30 天 Go / Pivot 退出验收标准；
    - [`CANARY-RECRUITMENT.md`](CANARY-RECRUITMENT.md)：对外公开招募公告与 5 分钟零破坏接入指南；
    - [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md)：`Track 3` `uncached` 口径未破 `-30%` 的源码级预算剖析与待实测假设（`H1–H3`）；
+   - [`OUTREACH-KIT.md`](OUTREACH-KIT.md)：`R8-2` 主动外推物料包（公众号实证长文、90 秒演示分镜、1v1 陪跑话术、`Show HN` 英文帖与 MCP 目录投递模板）；
    - [`scripts/canary_feedback_tally.py`](../../scripts/canary_feedback_tally.py)：外测反馈脱敏草稿生成（`draft`）与 30 天外部开发者去重门槛汇总（`tally`）；
    - [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)：结构化外部试点反馈表单（聚焦 `core` 10 工具 Profile）。
 
