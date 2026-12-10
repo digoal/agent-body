@@ -478,6 +478,7 @@ mod tests {
             description: Some("agent_alpha acquired port 8080".to_string()),
             details: serde_json::json!({}),
             source: "coordination".to_string(),
+            source_session: None,
             created_at: None,
         }).expect("record change");
 

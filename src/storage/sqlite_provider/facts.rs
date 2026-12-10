@@ -520,3 +520,9 @@ impl crate::storage::VitalsStatsStore for SqliteStorageProvider {
         })
     }
 }
+
+impl crate::storage::SessionChangesStore for SqliteStorageProvider {
+    fn list_changes_by_session(&self, session_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.impl_list_changes_by_session(session_id, limit)
+    }
+}

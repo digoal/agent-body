@@ -531,7 +531,38 @@ impl McpToolRegistry {
                                     "force": force,
                                 }))?)
                             }
-                            other => bail!("未知 locks 子操作: {}（可选 list/acquire/release/check）", other),
+                            "renew" => {
+                                let lock_id = args.get("lock_id").and_then(|v| v.as_str());
+                                let resource_type =
+                                    args.get("resource_type").and_then(|v| v.as_str());
+                                let resource_id = args.get("resource_id").and_then(|v| v.as_str());
+                                let holder = args
+                                    .get("holder_agent")
+                                    .or_else(|| args.get("agent_id"))
+                                    .and_then(|v| v.as_str())
+                                    .or(ambient_agent)
+                                    .or(Some("current-agent"));
+                                let caller_session = args
+                                    .get("session_id")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .or(ambient_session);
+                                let ttl = args
+                                    .get("ttl_seconds")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(300);
+                                let outcome = engine.renew_flexible_with_session(
+                                    lock_id,
+                                    resource_type,
+                                    resource_id,
+                                    holder,
+                                    caller_session,
+                                    ttl,
+                                )?;
+                                Ok(serde_json::to_string_pretty(&outcome)?)
+                            }
+                            other => bail!("未知 locks 子操作: {}（可选 list/acquire/renew/release/check）", other),
                         }
                     }
                     "peers" => {

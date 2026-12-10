@@ -222,6 +222,23 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         println!("⚠️ 未找到指定锁（lock_id/资源标识均未命中活跃锁）或该锁已自动过期。");
                     }
                 }
+                CoordinationCommands::Renew {
+                    lock_id,
+                    resource_type,
+                    resource_id,
+                    holder_agent,
+                    ttl_seconds,
+                } => {
+                    let outcome = engine.renew_flexible_with_session(
+                        lock_id.as_deref(),
+                        resource_type.as_deref(),
+                        resource_id.as_deref(),
+                        holder_agent.as_deref(),
+                        None,
+                        ttl_seconds,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&outcome)?);
+                }
                 CoordinationCommands::Gc => {
                     let count = engine.gc_expired_locks()?;
                     println!("🧹 协作锁 GC 完成！已清理释放 {} 个过期锁。", count);

@@ -182,6 +182,8 @@ pub struct ChangeRecord {
     pub description: Option<String>,
     pub details: serde_json::Value,
     pub source: String,
+    #[serde(default)]
+    pub source_session: Option<String>,
     pub created_at: Option<String>,
 }
 

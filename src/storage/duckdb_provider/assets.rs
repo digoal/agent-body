@@ -22,6 +22,7 @@ impl DuckDbStorageProvider {
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier VARCHAR DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight FLOAT DEFAULT 1.0;
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS direction_kind VARCHAR DEFAULT 'forward_dependency';
+             ALTER TABLE changes ADD COLUMN IF NOT EXISTS source_session VARCHAR;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id VARCHAR;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json VARCHAR;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS schema_version INTEGER DEFAULT 1;

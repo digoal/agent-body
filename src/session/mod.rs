@@ -89,10 +89,11 @@ impl SessionManager {
             }
         }
 
-        // 提取变更摘要
+        // 提取当前会话隔离变更摘要（不吸收其他会话或全局无会话变更，防止空会话生成垃圾摘要）
         let changes_engine = ChangesEngine::new(self.storage.clone());
-        let changes = changes_engine.get_changes_since(None, 10)?;
-        let changes_summary = changes_engine.generate_summary_markdown(None, 10)?;
+        let changes = changes_engine.get_changes_for_session(session_id, 10)?;
+        let changes_summary =
+            changes_engine.generate_summary_markdown_for_session(session_id, 10)?;
         let has_meaningful_work =
             cleaned_files_count > 0 || freed_bytes > 0 || !changes.is_empty();
 
@@ -234,6 +235,7 @@ mod tests {
                 description: Some("updated demo".to_string()),
                 details: serde_json::json!({}),
                 source: "test".to_string(),
+                source_session: Some("session-test-01".to_string()),
                 created_at: None,
             })
             .unwrap();
@@ -273,6 +275,7 @@ mod tests {
                 description: Some("created demo2".to_string()),
                 details: serde_json::json!({}),
                 source: "test".to_string(),
+                source_session: Some("session-dup-01".to_string()),
                 created_at: None,
             })
             .unwrap();
@@ -301,5 +304,36 @@ mod tests {
             second.saved_memory_id,
             "保留的应为最新一次结算记录"
         );
+    }
+
+    #[test]
+    fn test_close_session_isolates_changes_across_sessions() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        storage
+            .record_change(&ChangeRecord {
+                id: None,
+                change_type: "file_modified".to_string(),
+                target: "/tmp/alpha.py".to_string(),
+                description: Some("edit alpha".to_string()),
+                details: serde_json::json!({}),
+                source: "agent_hook".to_string(),
+                source_session: Some("sess-A".to_string()),
+                created_at: None,
+            })
+            .unwrap();
+
+        let sm = SessionManager::new(storage.clone());
+        let empty_b = sm.close_session("sess-B", false).expect("close sess-B");
+        assert!(
+            empty_b.saved_memory_id.is_none(),
+            "sess-B 无自身变更，不应吸收 sess-A 变更生成记忆"
+        );
+        assert!(storage
+            .get_memory_by_id("mem-session-sess-B")
+            .unwrap()
+            .is_none());
+
+        let closed_a = sm.close_session("sess-A", false).expect("close sess-A");
+        assert_eq!(closed_a.saved_memory_id.as_deref(), Some("mem-session-sess-A"));
     }
 }

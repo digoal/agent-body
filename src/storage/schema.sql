@@ -231,11 +231,13 @@ CREATE TABLE IF NOT EXISTS changes (
     description     TEXT,
     details         TEXT DEFAULT '{}',
     source          TEXT DEFAULT 'system',
+    source_session  TEXT,
     created_at      TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_changes_type ON changes(type);
 CREATE INDEX IF NOT EXISTS idx_changes_created_at ON changes(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_changes_session ON changes(source_session, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS links (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

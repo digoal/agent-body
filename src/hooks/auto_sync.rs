@@ -188,6 +188,7 @@ impl AutoSyncEngine {
                     "summary_preview": summary_lines.join(" "),
                 }),
                 source: format!("hook:{}", tool_name),
+                source_session: None,
                 created_at: None,
             };
             if let Err(e) = self.storage.record_change(&change_rec) {

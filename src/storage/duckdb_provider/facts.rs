@@ -549,3 +549,9 @@ impl crate::storage::VitalsStatsStore for DuckDbStorageProvider {
         })
     }
 }
+
+impl crate::storage::SessionChangesStore for DuckDbStorageProvider {
+    fn list_changes_by_session(&self, session_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.impl_list_changes_by_session(session_id, limit)
+    }
+}

@@ -257,6 +257,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                 ("elapsed_us", "INTEGER NOT NULL DEFAULT 0"),
             ],
         ),
+        ("changes", &[("source_session", "TEXT")]),
         (
             "body_checkpoints",
             &[
@@ -426,6 +427,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             "schema reconciler v2: canonical body column rename and missing-column self-heal"
         ],
     )?;
+
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
         params![
@@ -433,6 +435,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             "schema reconciler v3: assets.content_text + 6-col assets_fts + optional assets_trigram_fts"
         ],
     )?;
+
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
         params![
@@ -440,6 +443,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
             "schema reconciler v4: atomic coordination locks + exclusive resource unique index"
         ],
     )?;
+
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
         params![
@@ -513,6 +517,11 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
     if v7_added > 0 {
         migrated_any = true;
     }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_changes_session ON changes(source_session, created_at DESC)",
+        [],
+    )?;
+
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
         params![

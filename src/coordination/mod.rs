@@ -1,6 +1,7 @@
 pub mod lock_registry;
 pub mod deadlock;
 mod events;
+mod lease;
 
 use std::sync::Arc;
 use anyhow::Result;
@@ -10,6 +11,7 @@ use uuid::Uuid;
 
 pub use lock_registry::{LockRegistry, LockScope, ResourceType};
 pub use deadlock::{DeadlockCycle, DeadlockDetector, DeadlockReport};
+pub use lease::LockRenewOutcome;
 use crate::storage::{CoordinationLock, LockWaitEntry, StorageProvider};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +123,20 @@ fn merge_fencing_token_metadata(
         }),
         None => serde_json::json!({ "fencing_token": token }),
     }
+}
+
+fn inject_ttl_metadata(base_metadata: Option<serde_json::Value>, ttl_seconds: u64) -> Option<serde_json::Value> {
+    let mut map = match base_metadata {
+        Some(serde_json::Value::Object(m)) => m,
+        Some(other) => {
+            let mut m = serde_json::Map::new();
+            m.insert("raw_metadata".to_string(), other);
+            m
+        }
+        None => serde_json::Map::new(),
+    };
+    map.insert("ttl_seconds".to_string(), serde_json::json!(ttl_seconds));
+    Some(serde_json::Value::Object(map))
 }
 
 pub struct CoordinationEngine {
@@ -310,9 +326,11 @@ impl CoordinationEngine {
                 &req.holder_agent,
                 caller_session,
             ) {
-                let new_expires = (Utc::now() + Duration::seconds(req.ttl_seconds.min(3600) as i64)).to_rfc3339();
-                let (fencing_token, meta_val) =
-                    self.allocate_fencing_token(req.metadata.clone().or(existing.metadata.clone()))?;
+                let ttl = req.ttl_seconds.clamp(5, 3600);
+                let new_expires = (Utc::now() + Duration::seconds(ttl as i64)).to_rfc3339();
+                let meta_with_ttl =
+                    inject_ttl_metadata(req.metadata.clone().or(existing.metadata.clone()), ttl);
+                let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
                 let updated_lock = CoordinationLock {
                     lock_id: existing.lock_id.clone(),
                     resource_type: rt_str.to_string(),
@@ -377,7 +395,8 @@ impl CoordinationEngine {
         let now = Utc::now();
         let ttl = req.ttl_seconds.clamp(5, 3600); // 最小 5 秒，最大 1 小时
         let expires_at = (now + Duration::seconds(ttl as i64)).to_rfc3339();
-        let (fencing_token, meta_val) = self.allocate_fencing_token(req.metadata.clone())?;
+        let meta_with_ttl = inject_ttl_metadata(req.metadata.clone(), ttl);
+        let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
 
         let lock = CoordinationLock {
             lock_id: lock_id.clone(),
@@ -477,13 +496,11 @@ impl CoordinationEngine {
         caller_agent: &str,
         caller_session: Option<&str>,
     ) -> bool {
-        if holder != caller_agent {
-            return false;
-        }
         let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
         match (Self::extract_session_id(lock_meta), caller_sid) {
+            // 同会话跨越 Claude/MCP/Hook 等不同客户端标识时仍视为同一所有者，避免自锁死
             (Some(ls), Some(cs)) => ls == cs,
-            (None, None) => true,
+            (None, None) => holder == caller_agent,
             _ => false,
         }
     }
@@ -509,7 +526,11 @@ impl CoordinationEngine {
             }
             target_lock = Some(l.clone());
         }
-        let res = self.storage.delete_coordination_lock_if_holder(lock_id, holder_agent)?;
+        let db_holder = target_lock
+            .as_ref()
+            .map(|l| l.holder_agent.as_str())
+            .unwrap_or(holder_agent);
+        let res = self.storage.delete_coordination_lock_if_holder(lock_id, db_holder)?;
         if res {
             if let Some(l) = target_lock {
                 events::append_best_effort(
@@ -673,43 +694,6 @@ impl CoordinationEngine {
             )?
         };
         Ok((Some(resolved_id), released))
-    }
-
-    /// 续期
-    pub fn renew(&self, lock_id: &str, holder_agent: &str, additional_seconds: u64) -> Result<bool> {
-        let locks = self.storage.list_coordination_locks(None)?;
-        if let Some(l) = locks.into_iter().find(|x| x.lock_id == lock_id) {
-            if l.holder_agent != holder_agent {
-                return Ok(false);
-            }
-            let add_sec = additional_seconds.clamp(5, 3600);
-            let current_exp = chrono::DateTime::parse_from_rfc3339(&l.expires_at)
-                .map(|dt| dt.with_timezone(&Utc))
-                .unwrap_or_else(|_| Utc::now());
-            let new_exp = (current_exp + Duration::seconds(add_sec as i64)).to_rfc3339();
-
-            let mut updated = l;
-            let (fencing_token, meta_val) = self.allocate_fencing_token(updated.metadata.take())?;
-            updated.expires_at = new_exp;
-            updated.metadata = Some(meta_val);
-            let renewed = self.storage.insert_coordination_lock(&updated)?;
-            if renewed {
-                events::append_best_effort(
-                    self.storage.as_ref(),
-                    "coordination.lock.renewed",
-                    Some(&updated.lock_id),
-                    serde_json::json!({
-                        "resource_type": updated.resource_type,
-                        "resource_id": updated.resource_id,
-                        "holder_agent": updated.holder_agent,
-                        "expires_at": updated.expires_at,
-                        "fencing_token": fencing_token,
-                    }),
-                );
-            }
-            return Ok(renewed);
-        }
-        Ok(false)
     }
 
     /// 查询特定资源的活跃锁
@@ -1378,5 +1362,37 @@ mod tests {
         assert!(engine
             .release_for_session(&lock_id, "claude-core", Some("sess-1"))
             .expect("release s1"));
+    }
+
+    #[test]
+    fn test_auto_maintain_session_locks_renews_and_warns_near_expiry() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+
+        let req = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/tmp/shared-ws/expiring.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "claude-core".to_string(),
+            holder_pid: None,
+            ttl_seconds: 4,
+            metadata: Some(serde_json::json!({ "session_id": "sess-auto" })),
+        };
+        let lock_id = match engine.try_acquire(&req).expect("acquire") {
+            LockResult::Granted { lock_id, .. } => lock_id,
+            other => panic!("expected Granted, got {:?}", other),
+        };
+
+        // ttl=4, clamp(2, 3, 60)=3 => wait just past 1.1s so remaining <= 3s triggers auto-renew
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let warnings = engine.auto_maintain_session_locks("claude-core", Some("sess-auto"));
+        assert!(
+            !warnings.is_empty(),
+            "expected near-expiry auto-renew warning for ttl=4 after 1.2s"
+        );
+
+        let locks = engine.list_active_locks(None).expect("list");
+        let kept = locks.iter().find(|l| l.lock_id == lock_id).expect("lock still active");
+        assert!(kept.expires_at > kept.acquired_at);
     }
 }

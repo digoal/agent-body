@@ -345,6 +345,23 @@ pub(crate) enum CoordinationCommands {
         #[arg(long, help = "是否强制释放（默认 false，需显式 --force=true）", default_value_t = false, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
         force: bool,
     },
+    #[command(about = "为已有活跃协作锁续期 (支持 --lock-id 或 -t/-i 资源匹配)")]
+    Renew {
+        #[arg(long, help = "锁的唯一标识 lock_id（可与 -t/-i 二选一）")]
+        lock_id: Option<String>,
+
+        #[arg(short = 't', long, help = "按资源类型匹配续期: port, directory, service, file, custom")]
+        resource_type: Option<String>,
+
+        #[arg(short = 'i', long, help = "按资源标识匹配续期")]
+        resource_id: Option<String>,
+
+        #[arg(short = 'a', long, help = "持有者 Agent 标识（用于校验所有权）")]
+        holder_agent: Option<String>,
+
+        #[arg(long, default_value_t = 300, help = "续期增加秒数 (5~3600)")]
+        ttl_seconds: u64,
+    },
     #[command(about = "手动回收所有已过期的死锁")]
     Gc,
     #[command(about = "排队等待并获取资源协作锁（含死锁环路预检）")]

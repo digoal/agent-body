@@ -265,14 +265,15 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let details_str = serde_json::to_string(&change.details)?;
         conn.execute(
-            "INSERT INTO changes (type, target, description, details, source, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%dT%H:%M:%f+00:00','now')))",
+            "INSERT INTO changes (type, target, description, details, source, source_session, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE(?7, strftime('%Y-%m-%dT%H:%M:%f+00:00','now')))",
             params![
                 change.change_type,
                 change.target,
                 change.description,
                 details_str,
                 change.source,
+                change.source_session,
                 change.created_at,
             ],
         )?;
@@ -283,7 +284,7 @@ impl SqliteStorageProvider {
     pub(super) fn impl_list_changes(&self, limit: usize) -> Result<Vec<ChangeRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, target, description, details, source, created_at
+            "SELECT id, type, target, description, details, source, source_session, created_at
              FROM changes ORDER BY created_at DESC LIMIT ?1"
         )?;
 
@@ -297,7 +298,40 @@ impl SqliteStorageProvider {
                 description: row.get(3)?,
                 details,
                 source: row.get(5)?,
-                created_at: Some(row.get(6)?),
+                source_session: row.get(6)?,
+                created_at: Some(row.get(7)?),
+            })
+        })?.collect::<Result<Vec<_>, _>>()?;
+
+        Ok(rows)
+    }
+
+    pub(super) fn impl_list_changes_by_session(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE source_session = ?1
+             ORDER BY created_at DESC
+             LIMIT ?2"
+        )?;
+
+        let rows = stmt.query_map(params![session_id, limit as i64], |row| {
+            let details_str: String = row.get(4)?;
+            let details: serde_json::Value = serde_json::from_str(&details_str).unwrap_or(serde_json::json!({}));
+            Ok(ChangeRecord {
+                id: Some(row.get(0)?),
+                change_type: row.get(1)?,
+                target: row.get(2)?,
+                description: row.get(3)?,
+                details,
+                source: row.get(5)?,
+                source_session: row.get(6)?,
+                created_at: Some(row.get(7)?),
             })
         })?.collect::<Result<Vec<_>, _>>()?;
 

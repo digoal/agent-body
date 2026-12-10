@@ -4,7 +4,7 @@ use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
 use crate::storage::{
     AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore, FactFrameStore,
-    MemoryGovernanceStore, MemoryTouchStore, MeshStore, VitalsStatsStore,
+    MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore, VitalsStatsStore,
 };
 
 /// 存储提供者核心 SPI 契约 (Storage Provider Service Provider Interface)
@@ -21,6 +21,7 @@ pub trait StorageProvider:
     + ContinuityStore
     + FactFrameStore
     + VitalsStatsStore
+    + SessionChangesStore
     + Send
     + Sync
 {

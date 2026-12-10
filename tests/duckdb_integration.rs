@@ -71,6 +71,7 @@ fn test_duckdb_analytics_features() {
             description: Some("create main".to_string()),
             details: serde_json::json!({}),
             source: "agent".to_string(),
+            source_session: None,
             created_at: Some(recent_ts.clone()),
         },
         ChangeRecord {
@@ -80,6 +81,7 @@ fn test_duckdb_analytics_features() {
             description: Some("edit main".to_string()),
             details: serde_json::json!({}),
             source: "agent".to_string(),
+            source_session: None,
             created_at: Some(recent_ts.clone()),
         },
         ChangeRecord {
@@ -89,6 +91,7 @@ fn test_duckdb_analytics_features() {
             description: Some("update scan".to_string()),
             details: serde_json::json!({}),
             source: "user".to_string(),
+            source_session: None,
             created_at: Some(recent_ts),
         },
         ChangeRecord {
@@ -98,6 +101,7 @@ fn test_duckdb_analytics_features() {
             description: Some("old edit beyond 30d window".to_string()),
             details: serde_json::json!({}),
             source: "agent".to_string(),
+            source_session: None,
             created_at: Some(old_ts),
         },
     ];
@@ -718,6 +722,7 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         description: Some("created".to_string()),
         details: serde_json::json!({}),
         source: "test".to_string(),
+        source_session: None,
         created_at: Some(now.clone()),
     })
     .expect("change");

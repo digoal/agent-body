@@ -241,6 +241,7 @@ impl HookPipelineEngine {
                 )),
                 details: serde_json::to_value(&record).unwrap_or_default(),
                 source: "pipeline_engine".to_string(),
+                source_session: None,
                 created_at: None,
             };
             if let Err(e) = storage.record_change(&change) {

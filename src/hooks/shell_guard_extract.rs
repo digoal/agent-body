@@ -3,14 +3,15 @@
 use std::collections::HashSet;
 
 use super::shell_guard::{
-    check_block_dev_redir, check_critical_path, normalize_shell_path, push_target, ShellAnalysis,
-    ShellToken,
+    analyze_resolved_tokens, check_block_dev_redir, check_critical_path, normalize_shell_path,
+    push_target, ShellAnalysis, ShellToken,
 };
 
 pub(super) fn extract_segment_write_targets(
     cmd_bin: &str,
     args: &[&ShellToken],
     cwd: Option<&str>,
+    depth: usize,
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
@@ -183,25 +184,443 @@ pub(super) fn extract_segment_write_targets(
             extract_git_write_targets(args, cwd, out, seen_targets);
         }
         "curl" | "wget" => {
-            let mut i = 0;
-            while i < args.len() {
-                let t = args[i].text.as_str();
-                if matches!(t, "-o" | "--output" | "-O" | "--output-document") {
-                    if let Some(dst) = args.get(i + 1) {
-                        if !dst.text.starts_with("http") && !dst.text.starts_with('-') {
-                            push_target(&dst.text, cwd, out, seen_targets);
-                        }
-                    }
-                    i += 2;
-                    continue;
-                }
-                i += 1;
-            }
+            extract_download_write_targets(cmd_bin, args, cwd, out, seen_targets);
         }
-        "python" | "python3" | "python2" | "node" | "perl" | "ruby" => {
-            extract_inline_script_writes(args, cwd, out, seen_targets);
+        "rsync" => {
+            extract_rsync_write_targets(args, cwd, out, seen_targets);
+        }
+        "patch" => {
+            extract_patch_write_targets(args, cwd, out, seen_targets);
+        }
+        "tar" => {
+            extract_tar_write_targets(args, cwd, out, seen_targets);
+        }
+        "unzip" => {
+            extract_unzip_write_targets(args, cwd, out, seen_targets);
+        }
+        "find" => {
+            extract_find_actions(args, cwd, depth, out, seen_targets);
+        }
+        "awk" | "gawk" | "mawk" => {
+            super::shell_guard_script::extract_awk_write_targets(args, cwd, out, seen_targets);
+        }
+        "python" | "python3" | "python2" | "node" | "nodejs" | "bun" | "deno" | "perl" | "ruby" => {
+            super::shell_guard_script::extract_inline_script_writes(
+                cmd_bin,
+                args,
+                cwd,
+                out,
+                seen_targets,
+                depth,
+            );
         }
         _ => {}
+    }
+}
+
+fn extract_download_write_targets(
+    cmd_bin: &str,
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut dir_prefix: Option<String> = None;
+    let mut explicit_output = false;
+    let mut stdout_output = false;
+    let mut spider = false;
+    let mut first_url: Option<&str> = None;
+    let mut i = 0;
+
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if matches!(t, "-o" | "--output" | "-O" | "--output-document") {
+            if let Some(dst) = args.get(i + 1) {
+                explicit_output = true;
+                if dst.text == "-" {
+                    stdout_output = true;
+                } else if !dst.text.starts_with("http") && !dst.text.starts_with('-') {
+                    push_target(&dst.text, dir_prefix.as_deref().or(cwd), out, seen_targets);
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(dst) = t
+            .strip_prefix("--output=")
+            .or_else(|| t.strip_prefix("--output-document="))
+            .or_else(|| (t.len() > 2 && t.starts_with("-o")).then(|| &t[2..]))
+        {
+            explicit_output = true;
+            if dst == "-" {
+                stdout_output = true;
+            } else if !dst.is_empty() && !dst.starts_with("http") {
+                push_target(dst, dir_prefix.as_deref().or(cwd), out, seen_targets);
+            }
+            i += 1;
+            continue;
+        }
+        if cmd_bin == "wget" {
+            if matches!(t, "-P" | "--directory-prefix") {
+                if let Some(dir) = args.get(i + 1) {
+                    dir_prefix = Some(normalize_shell_path(&dir.text, cwd));
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(dir) = t
+                .strip_prefix("--directory-prefix=")
+                .or_else(|| (t.len() > 2 && t.starts_with("-P")).then(|| &t[2..]))
+            {
+                dir_prefix = Some(normalize_shell_path(dir, cwd));
+                i += 1;
+                continue;
+            }
+            if t == "--spider" {
+                spider = true;
+            } else if !t.starts_with('-') && first_url.is_none() {
+                first_url = Some(t);
+            }
+        }
+        i += 1;
+    }
+
+    if cmd_bin == "wget" && !spider && !stdout_output && !explicit_output {
+        if let Some(url) = first_url {
+            let base_dir = dir_prefix.as_deref().or(cwd);
+            let stripped = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
+            let file_name = stripped
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty() && !s.contains(':'))
+                .unwrap_or("index.html");
+            push_target(file_name, base_dir, out, seen_targets);
+        }
+    }
+}
+
+fn extract_rsync_write_targets(
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut dry_run = false;
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "--dry-run" || (t.starts_with('-') && !t.starts_with("--") && t.contains('n')) {
+            dry_run = true;
+        } else if matches!(
+            t,
+            "-e" | "--rsh"
+                | "--exclude"
+                | "--include"
+                | "--exclude-from"
+                | "--include-from"
+                | "--files-from"
+                | "--bwlimit"
+                | "--chmod"
+                | "--chown"
+                | "--compare-dest"
+                | "--copy-dest"
+                | "--link-dest"
+                | "--log-file"
+                | "--out-format"
+                | "--port"
+                | "--timeout"
+                | "--temp-dir"
+                | "--backup-dir"
+                | "--suffix"
+                | "--iconv"
+        ) {
+            i += 2;
+            continue;
+        } else if !t.starts_with('-') {
+            positional.push(t);
+        }
+        i += 1;
+    }
+    if dry_run || positional.len() < 2 {
+        return;
+    }
+    if let Some(dst) = positional.last() {
+        let is_remote = match (dst.find(':'), dst.find('/')) {
+            (Some(c), Some(s)) => c < s,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if !is_remote {
+            push_target(dst, cwd, out, seen_targets);
+        }
+    }
+}
+
+fn extract_patch_write_targets(
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut base_dir = cwd.map(str::to_string);
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if matches!(t, "-d" | "--directory") {
+            if let Some(dir) = args.get(i + 1) {
+                base_dir = Some(normalize_shell_path(&dir.text, cwd));
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(dir) = t
+            .strip_prefix("--directory=")
+            .or_else(|| (t.len() > 2 && t.starts_with("-d")).then(|| &t[2..]))
+        {
+            base_dir = Some(normalize_shell_path(dir, cwd));
+            i += 1;
+            continue;
+        }
+        if matches!(
+            t,
+            "-i" | "--input" | "-p" | "--strip" | "-F" | "--fuzz" | "-B" | "-Y" | "-z" | "-o" | "-r" | "-g" | "-V"
+        ) {
+            i += 2;
+            continue;
+        }
+        if !t.starts_with('-') {
+            positional.push(t);
+        }
+        i += 1;
+    }
+    if let Some(orig) = positional.first() {
+        push_target(orig, base_dir.as_deref(), out, seen_targets);
+    } else if let Some(dir) = base_dir.as_deref() {
+        push_target(dir, cwd, out, seen_targets);
+    } else {
+        out.has_opaque_write = true;
+    }
+}
+
+fn extract_tar_write_targets(
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut is_extract = false;
+    let mut is_create = false;
+    let mut is_list = false;
+    let mut extract_dir: Option<String> = None;
+    let mut archive: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-t" || t == "--list" {
+            is_list = true;
+        } else if t == "--extract" || t == "--get" {
+            is_extract = true;
+        } else if matches!(t, "--create" | "--append" | "--update") {
+            is_create = true;
+        } else if matches!(t, "-C" | "--directory") {
+            if let Some(d) = args.get(i + 1) {
+                extract_dir = Some(normalize_shell_path(&d.text, cwd));
+            }
+            i += 2;
+            continue;
+        } else if let Some(d) = t
+            .strip_prefix("--directory=")
+            .or_else(|| (t.len() > 2 && t.starts_with("-C")).then(|| &t[2..]))
+        {
+            extract_dir = Some(normalize_shell_path(d, cwd));
+        } else if matches!(t, "-f" | "--file") {
+            if let Some(a) = args.get(i + 1) {
+                archive = Some(&a.text);
+            }
+            i += 2;
+            continue;
+        } else if let Some(a) = t.strip_prefix("--file=") {
+            archive = Some(a);
+        } else if (t.starts_with('-') && !t.starts_with("--"))
+            || (i == 0 && !t.starts_with('-') && t.bytes().all(|b| b.is_ascii_alphabetic()))
+        {
+            if t.contains('t') {
+                is_list = true;
+            }
+            if t.contains('x') {
+                is_extract = true;
+            }
+            if t.contains('c') || t.contains('r') || t.contains('u') {
+                is_create = true;
+            }
+            if t.ends_with('f') {
+                if let Some(a) = args.get(i + 1) {
+                    archive = Some(&a.text);
+                }
+                i += 2;
+                continue;
+            }
+            if t.ends_with('C') {
+                if let Some(d) = args.get(i + 1) {
+                    extract_dir = Some(normalize_shell_path(&d.text, cwd));
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if is_list {
+        return;
+    }
+    if is_extract {
+        if let Some(dir) = extract_dir.as_deref().or(cwd) {
+            push_target(dir, cwd, out, seen_targets);
+        } else {
+            out.has_opaque_write = true;
+        }
+    } else if is_create {
+        if let Some(a) = archive.filter(|a| *a != "-") {
+            push_target(a, cwd, out, seen_targets);
+        }
+    }
+}
+
+fn extract_unzip_write_targets(
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut dest_dir: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if matches!(t, "-l" | "-t" | "-Z" | "-p") {
+            return;
+        }
+        if t == "-d" {
+            if let Some(d) = args.get(i + 1) {
+                dest_dir = Some(normalize_shell_path(&d.text, cwd));
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(d) = t.strip_prefix("-d").filter(|s| !s.is_empty()) {
+            dest_dir = Some(normalize_shell_path(d, cwd));
+        }
+        i += 1;
+    }
+    if let Some(dir) = dest_dir.as_deref().or(cwd) {
+        push_target(dir, cwd, out, seen_targets);
+    } else {
+        out.has_opaque_write = true;
+    }
+}
+
+fn extract_find_actions(
+    args: &[&ShellToken],
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut roots: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t.starts_with('-') || matches!(t, "(" | ")" | "!" | ",") {
+            break;
+        }
+        roots.push(t);
+        i += 1;
+    }
+    if roots.is_empty() {
+        roots.push(cwd.unwrap_or("."));
+    }
+
+    let mut exact_names: Vec<&str> = Vec::new();
+    let mut has_delete = false;
+    let mut exec_cmds: Vec<Vec<&str>> = Vec::new();
+
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if matches!(t, "-name" | "-iname") {
+            if let Some(pat) = args.get(i + 1) {
+                if !pat.text.contains(['*', '?', '[', ']']) {
+                    exact_names.push(&pat.text);
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if t == "-delete" {
+            has_delete = true;
+            i += 1;
+            continue;
+        }
+        if matches!(t, "-exec" | "-execdir" | "-ok") {
+            let start = i + 1;
+            let mut end = start;
+            while end < args.len() && !matches!(args[end].text.as_str(), ";" | "+") {
+                end += 1;
+            }
+            if start < end {
+                exec_cmds.push(args[start..end].iter().map(|s| s.text.as_str()).collect());
+            }
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    let candidates: Vec<String> = if exact_names.is_empty() {
+        roots.iter().map(|r| (*r).to_string()).collect()
+    } else {
+        let mut c = Vec::new();
+        for r in &roots {
+            for n in &exact_names {
+                let joined = if *r == "/" {
+                    format!("/{}", n.trim_start_matches('/'))
+                } else {
+                    format!("{}/{}", r.trim_end_matches('/'), n)
+                };
+                c.push(joined);
+            }
+        }
+        c
+    };
+
+    if has_delete {
+        for r in &roots {
+            let norm = normalize_shell_path(r, cwd);
+            if (matches!(norm.as_str(), "/" | "") || matches!(*r, "~" | "$HOME" | "${HOME}"))
+                && out.destructive_reason.is_none()
+            {
+                out.destructive_reason = Some("find -delete 指向根目录或家目录，存在全盘清空风险");
+            }
+        }
+        for c in &candidates {
+            push_target(c, cwd, out, seen_targets);
+        }
+        if exact_names.is_empty() || roots.iter().any(|r| check_critical_path(r).is_some()) {
+            for r in &roots {
+                push_target(r, cwd, out, seen_targets);
+            }
+        }
+    }
+
+    for template in exec_cmds {
+        for cand in &candidates {
+            let storage: Vec<ShellToken> = template
+                .iter()
+                .map(|part| ShellToken::new_unquoted(part.replace("{}", cand)))
+                .collect();
+            let refs: Vec<&ShellToken> = storage.iter().collect();
+            analyze_resolved_tokens(&refs, cwd, depth + 1, out, seen_targets);
+        }
     }
 }
 
@@ -245,6 +664,53 @@ fn extract_git_write_targets(
     let Some(sub) = subcmd else {
         return;
     };
+    let repo_cwd = git_dir.as_deref().or(cwd);
+
+    if sub == "clone" {
+        let mut pos = Vec::new();
+        let mut j = 0;
+        while j < after_subcmd.len() {
+            let a = after_subcmd[j];
+            if matches!(
+                a,
+                "-b" | "--branch"
+                    | "-o"
+                    | "--origin"
+                    | "--depth"
+                    | "-c"
+                    | "--config"
+                    | "--reference"
+                    | "--separate-git-dir"
+                    | "-j"
+                    | "--jobs"
+                    | "-u"
+                    | "--upload-pack"
+                    | "--template"
+            ) {
+                j += 2;
+                continue;
+            }
+            if !a.starts_with('-') {
+                pos.push(a);
+            }
+            j += 1;
+        }
+        if let Some(dest) = pos.get(1) {
+            push_target(dest, repo_cwd, out, seen_targets);
+        } else if let Some(url) = pos.first() {
+            let name = url
+                .trim_end_matches('/')
+                .rsplit(['/', ':'])
+                .next()
+                .unwrap_or("repo")
+                .trim_end_matches(".git");
+            if !name.is_empty() {
+                push_target(name, repo_cwd, out, seen_targets);
+            }
+        }
+        return;
+    }
+
     let is_mutating = matches!(
         sub,
         "checkout"
@@ -260,6 +726,9 @@ fn extract_git_write_targets(
             | "cherry-pick"
             | "stash"
             | "commit"
+            | "pull"
+            | "switch"
+            | "revert"
     );
     if !is_mutating {
         return;
@@ -270,7 +739,6 @@ fn extract_git_write_targets(
     } else {
         out.has_opaque_write = true;
     }
-    let repo_cwd = git_dir.as_deref().or(cwd);
     if let Some(dash_idx) = after_subcmd.iter().position(|t| *t == "--") {
         for p in &after_subcmd[dash_idx + 1..] {
             if *p != "." {
@@ -280,312 +748,85 @@ fn extract_git_write_targets(
     }
 }
 
-fn extract_inline_script_writes(
-    args: &[&ShellToken],
-    cwd: Option<&str>,
-    out: &mut ShellAnalysis,
-    seen_targets: &mut HashSet<String>,
-) {
-    let mut inline_code: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let t = args[i].text.as_str();
-        if matches!(t, "-c" | "-e" | "--eval") {
-            if let Some(code) = args.get(i + 1) {
-                inline_code = Some(&code.text);
-                break;
-            }
-        }
-        i += 1;
-    }
-    let Some(code) = inline_code else {
-        return;
-    };
-
-    let lower = code.to_ascii_lowercase();
-    let has_write_api = [
-        "open(",
-        "write_text",
-        "write_bytes",
-        "writefilesync",
-        "writefile(",
-        "appendfilesync",
-        "unlink",
-        "rmtree",
-        "os.remove",
-        "rmsync",
-        "os.rename",
-        "shutil.move",
-    ]
-    .iter()
-    .any(|kw| lower.contains(kw));
-    if !has_write_api {
+pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out: &mut ShellAnalysis) {
+    if out.destructive_reason.is_some() {
         return;
     }
-
-    // Only treat open(...) without read-only intent if write indicators or non-'r' mode are present.
-    let extracted_any = extract_quoted_call_paths(code, cwd, out, seen_targets);
-    let appears_read_only_open = !extracted_any
-        && lower.contains("open(")
-        && !["write", "\"w\"", "'w'", "\"a\"", "'a'", "\"x\"", "'x'", "unlink", "remove", "rmtree"]
-            .iter()
-            .any(|m| lower.contains(m));
-    if !appears_read_only_open {
-        out.has_opaque_write = true;
-    }
-}
-
-fn extract_quoted_call_paths(
-    code: &str,
-    cwd: Option<&str>,
-    out: &mut ShellAnalysis,
-    seen_targets: &mut HashSet<String>,
-) -> bool {
-    let mut found = false;
-    let write_markers = [
-        "open(",
-        "Path(",
-        "writeFileSync(",
-        "writeFile(",
-        "appendFileSync(",
-        "unlinkSync(",
-        "rmSync(",
-        "rmtree(",
-        "os.remove(",
-        "os.unlink(",
-    ];
-    for marker in write_markers {
-        let mut start = 0;
-        while let Some(pos) = code[start..].find(marker) {
-            let after = &code[start + pos + marker.len()..];
-            if let Some(path) = first_quoted_literal(after) {
-                if !path.is_empty() && !matches!(path.as_str(), "w" | "a" | "x" | "r" | "wb" | "rb") {
-                    push_target(&path, cwd, out, seen_targets);
-                    found = true;
+    match cmd_bin {
+        "rm" => {
+            let (mut has_r, mut has_f) = (false, false);
+            let mut targets = Vec::new();
+            for a in args {
+                let t = a.text.as_str();
+                if t == "--recursive" {
+                    has_r = true;
+                } else if t == "--force" {
+                    has_f = true;
+                } else if t.starts_with('-') && !t.starts_with("--") && t.len() > 1 {
+                    has_r |= t.contains('r') || t.contains('R');
+                    has_f |= t.contains('f');
+                } else if !t.starts_with('-') {
+                    targets.push(t);
                 }
             }
-            start += pos + marker.len();
-        }
-    }
-    found
-}
-
-fn first_quoted_literal(s: &str) -> Option<String> {
-    let trimmed = s.trim_start();
-    let chars: Vec<char> = trimmed.chars().collect();
-    let mut idx = 0;
-    // Handle escaped quotes like `\"path\"` or raw `"path"` / `'path'`
-    let (quote, escaped_quote) = match chars.first().copied() {
-        Some('"') => ('"', false),
-        Some('\'') => ('\'', false),
-        Some('\\') if matches!(chars.get(1), Some('"' | '\'')) => {
-            idx = 1;
-            (chars[1], true)
-        }
-        _ => return None,
-    };
-    idx += 1;
-    let mut val = String::new();
-    while idx < chars.len() {
-        let ch = chars[idx];
-        if escaped_quote && ch == '\\' && chars.get(idx + 1) == Some(&quote) {
-            break;
-        }
-        if !escaped_quote && ch == quote {
-            break;
-        }
-        if ch == '\\' {
-            if let Some(next_ch) = chars.get(idx + 1).copied() {
-                if !escaped_quote {
-                    val.push(next_ch);
-                    idx += 2;
-                    continue;
-                }
+            if has_r
+                && has_f
+                && targets.iter().any(|t| {
+                    matches!(
+                        t.trim(),
+                        "/" | "/*" | "~" | "~/" | "~/*" | "$HOME" | "${HOME}" | "$HOME/*" | "${HOME}/*" | "." | "./"
+                    )
+                })
+            {
+                out.destructive_reason = Some("根目录或家目录递归强制删除风险 (rm -rf)");
             }
         }
-        val.push(ch);
-        idx += 1;
-    }
-    if val.is_empty() {
-        None
-    } else {
-        Some(val)
-    }
-}
-
-pub(super) fn extract_segment_listen_port(
-    cmd_bin: &str,
-    args: &[&ShellToken],
-    env_port: Option<u16>,
-) -> Option<u16> {
-    // Explicit non-listening client tools must never trigger server port warnings (e.g. `psql -p 5432`).
-    if matches!(
-        cmd_bin,
-        "ssh"
-            | "scp"
-            | "sftp"
-            | "psql"
-            | "pg_isready"
-            | "mysql"
-            | "mariadb"
-            | "sqlite3"
-            | "duckdb"
-            | "redis-cli"
-            | "mongosh"
-            | "mongo"
-            | "curl"
-            | "wget"
-            | "http"
-            | "ping"
-            | "dig"
-            | "nslookup"
-            | "host"
-            | "traceroute"
-            | "rg"
-            | "grep"
-            | "ag"
-            | "fd"
-            | "find"
-            | "ls"
-            | "cat"
-            | "head"
-            | "tail"
-            | "sed"
-            | "awk"
-            | "git"
-            | "mkdir"
-            | "cp"
-            | "mv"
-            | "rm"
-            | "chmod"
-            | "chown"
-            | "touch"
-            | "kubectl"
-            | "helm"
-            | "tar"
-            | "unzip"
-            | "cargo"
-            | "pytest"
-    ) {
-        return None;
-    }
-
-    if matches!(cmd_bin, "nc" | "ncat") {
-        let has_listen = args
-            .iter()
-            .any(|a| a.text == "-l" || a.text == "--listen" || a.text.starts_with("-lp"));
-        if !has_listen {
-            return None;
+        s if s == "mkfs" || s.starts_with("mkfs.") => {
+            out.destructive_reason = Some("磁盘分区格式化指令");
         }
-    }
-
-    // python -m http.server [PORT]
-    if let Some(hs_idx) = args.iter().position(|a| a.text == "http.server") {
-        for candidate in &args[hs_idx + 1..] {
-            if !candidate.text.starts_with('-') {
-                if let Some(p) = parse_valid_port(&candidate.text) {
-                    return Some(p);
-                }
+        "dd" if args.iter().any(|a| a.text.starts_with("if=")) => {
+            out.destructive_reason = Some("底层块设备裸写指令 (若 of=/dev/... 将不可逆覆盖磁盘)");
+        }
+        "chmod" => {
+            let joined = args
+                .iter()
+                .map(|a| a.text.to_ascii_lowercase())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if (joined.contains("-r") && joined.contains("777") && joined.ends_with(" /"))
+                || joined == "-r 777 /"
+            {
+                out.destructive_reason = Some("全局放开根目录权限将破坏系统安全模型");
             }
         }
-    }
-
-    // docker run -p [ip:]HOST:CONTAINER / podman run -p ...
-    let is_container_run = matches!(cmd_bin, "docker" | "podman")
-        && args.first().map(|a| a.text.as_str()) == Some("run");
-    if is_container_run {
-        let mut i = 0;
-        while i < args.len() {
-            let t = args[i].text.as_str();
-            let spec = if matches!(t, "-p" | "--publish") {
-                i += 1;
-                args.get(i).map(|v| v.text.as_str())
-            } else {
-                t.strip_prefix("--publish=").or_else(|| t.strip_prefix("-p="))
-            };
-            if let Some(s) = spec {
-                if let Some(p) = parse_docker_publish_host_port(s) {
-                    return Some(p);
-                }
-            }
-            i += 1;
+        "crontab"
+            if args.iter().any(|a| {
+                let t = a.text.as_str();
+                t == "-r"
+                    || t == "--remove"
+                    || (t.starts_with('-') && !t.starts_with("--") && t.contains('r'))
+            }) =>
+        {
+            out.destructive_reason = Some("删除当前用户全部定时任务 (crontab -r)");
         }
-        return None;
-    }
-    if matches!(cmd_bin, "docker" | "podman") {
-        return None;
-    }
-
-    // Generic port flags: --port N / --port=N / -port N / -port=N / --server.port=N / -Dserver.port=N / -S host:PORT / --listen ...
-    for (i, a) in args.iter().enumerate() {
-        let t = a.text.as_str();
-        for prefix in [
-            "--port=",
-            "-port=",
-            "--server.port=",
-            "-Dserver.port=",
-            "-p=",
-            "--listen=",
-            "--bind=",
-        ] {
-            if let Some(val) = t.strip_prefix(prefix) {
-                if let Some(p) = parse_host_or_port(val) {
-                    return Some(p);
-                }
+        "shutdown" | "reboot" | "poweroff" | "halt" => {
+            out.destructive_reason = Some("系统关机或重启危险指令");
+        }
+        "init" | "telinit" if args.iter().any(|a| matches!(a.text.as_str(), "0" | "6")) => {
+            out.destructive_reason = Some("系统运行级别切换关机/重启指令");
+        }
+        "kill" => {
+            let has_sig9 = args.iter().any(|a| {
+                matches!(
+                    a.text.to_ascii_uppercase().as_str(),
+                    "-9" | "-KILL" | "-SIGKILL"
+                )
+            });
+            let targets_pid1 = args.iter().any(|a| matches!(a.text.as_str(), "1" | "-1"));
+            if has_sig9 && targets_pid1 {
+                out.destructive_reason = Some("向 init/全进程发送 SIGKILL (kill -9 1/-1)");
             }
         }
-
-        if matches!(
-            t,
-            "--port" | "-port" | "-p" | "-S" | "--listen" | "-l" | "--bind" | "-b"
-        ) {
-            if let Some(next_tok) = args.get(i + 1) {
-                if let Some(p) = parse_host_or_port(&next_tok.text) {
-                    return Some(p);
-                }
-            }
-        }
-    }
-
-    // `nc -l [host] PORT`
-    if matches!(cmd_bin, "nc" | "ncat") {
-        for a in args.iter().rev() {
-            if !a.text.starts_with('-') {
-                if let Some(p) = parse_valid_port(&a.text) {
-                    return Some(p);
-                }
-            }
-        }
-    }
-
-    env_port
-}
-
-fn parse_valid_port(s: &str) -> Option<u16> {
-    let trimmed = s.trim().trim_end_matches("/tcp").trim_end_matches("/udp");
-    let port = trimmed.parse::<u16>().ok()?;
-    if port >= 1 {
-        Some(port)
-    } else {
-        None
-    }
-}
-
-fn parse_host_or_port(s: &str) -> Option<u16> {
-    let tail = s.rsplit(':').next().unwrap_or(s);
-    parse_valid_port(tail)
-}
-
-fn parse_docker_publish_host_port(spec: &str) -> Option<u16> {
-    let clean = spec
-        .trim()
-        .trim_end_matches("/tcp")
-        .trim_end_matches("/udp");
-    let parts: Vec<&str> = clean.split(':').collect();
-    match parts.len() {
-        1 => parse_valid_port(parts[0]),
-        2 => parse_valid_port(parts[0]), // HOST:CONTAINER
-        3 => parse_valid_port(parts[1]), // IP:HOST:CONTAINER
-        _ => None,
+        _ => {}
     }
 }

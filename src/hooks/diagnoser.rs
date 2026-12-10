@@ -524,6 +524,7 @@ fn record_optimistic_miss(
             "target": target,
         }),
         source: "hook_post".to_string(),
+        source_session: None,
         created_at: None,
     };
     storage.record_change(&rec).is_ok()

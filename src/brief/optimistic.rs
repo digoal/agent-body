@@ -527,6 +527,7 @@ mod tests {
                 description: Some("psql -p 5432 ECONNREFUSED".to_string()),
                 details: serde_json::json!({"failure_kind": "CONNECTION_REFUSED"}),
                 source: "hook_post".to_string(),
+                source_session: None,
                 created_at: None,
             })
             .expect("record optimistic_miss");

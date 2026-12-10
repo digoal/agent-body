@@ -485,3 +485,9 @@ impl crate::storage::VitalsStatsStore for PgStorageProvider {
         })
     }
 }
+
+impl crate::storage::SessionChangesStore for PgStorageProvider {
+    fn list_changes_by_session(&self, session_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.impl_list_changes_by_session(session_id, limit)
+    }
+}

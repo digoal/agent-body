@@ -49,15 +49,24 @@ impl McpServer {
 
     pub fn with_profile(storage: Storage, profile: crate::config::McpToolProfile) -> Self {
         let tools = McpToolRegistry::with_profile(storage, profile);
-        let session_id = std::env::var("AGENT_BODY_SESSION_ID")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                let rand_part = uuid::Uuid::new_v4().simple().to_string();
-                let short = rand_part.get(..8).unwrap_or(&rand_part);
-                format!("mcp-{}-{}", std::process::id(), short)
-            });
+        let session_id = [
+            "AGENT_BODY_SESSION_ID",
+            "CLAUDE_CODE_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "CURSOR_SESSION_ID",
+        ]
+        .iter()
+        .find_map(|k| {
+            std::env::var(k)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| {
+            let rand_part = uuid::Uuid::new_v4().simple().to_string();
+            let short = rand_part.get(..8).unwrap_or(&rand_part);
+            format!("mcp-{}-{}", std::process::id(), short)
+        });
         Self {
             tools,
             identity_cfg: crate::config::Config::load_effective_or_default().identity,
@@ -153,13 +162,21 @@ impl McpServer {
                 let args = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
 
                 let client = self.client_name.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let normalized_client = if client.trim().is_empty() {
+                    "mcp"
+                } else {
+                    client
+                        .parse::<crate::hooks::BridgeClient>()
+                        .map(|c| c.as_str())
+                        .unwrap_or(client.as_str())
+                };
                 let cwd = std::env::current_dir()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_default();
                 let _identity_scope = crate::body::enter_identity_scope(
                     crate::body::agent_identity::resolve_local(
                         &self.identity_cfg,
-                        if client.is_empty() { "mcp" } else { &client },
+                        normalized_client,
                         &cwd,
                         &self.session_id,
                     ),
@@ -1591,5 +1608,82 @@ mod tests {
         )
         .expect("ok rel json");
         assert_eq!(ok_rel_v["result"]["isError"], false);
+    }
+
+    #[test]
+    fn test_mcp_client_normalization_and_session_id_init() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::new(storage);
+        assert!(
+            !server.session_id.is_empty(),
+            "McpServer must initialize a non-empty session_id"
+        );
+
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 990,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": "claude-code", "version": "1.0" }
+            }
+        });
+        let init_resp = server
+            .handle_message(&init_req.to_string())
+            .expect("init resp");
+        let init_v: Value = serde_json::from_str(&init_resp).expect("init json");
+        assert_eq!(init_v["result"]["serverInfo"]["name"], "agent-body");
+
+        // Call body_lock_acquire omitting holder_agent; tools/call must normalize claude-code -> claude
+        let acq_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 991,
+            "method": "tools/call",
+            "params": {
+                "name": "body_lock_acquire",
+                "arguments": {
+                    "resource_type": "file",
+                    "resource_id": "/tmp/mcp-norm-test.rs",
+                    "ttl_seconds": 30
+                }
+            }
+        });
+        let acq_resp = server.handle_message(&acq_req.to_string()).expect("acq");
+        let acq_v: Value = serde_json::from_str(&acq_resp).expect("acq json");
+        assert_eq!(acq_v["result"]["isError"], false);
+        let text = acq_v["result"]["content"][0]["text"].as_str().unwrap_or("");
+        let parsed: Value = serde_json::from_str(text).expect("lock json");
+        assert_eq!(parsed["status"], "granted");
+        let list_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 992,
+            "method": "tools/call",
+            "params": {
+                "name": "body_lock_list",
+                "arguments": {}
+            }
+        });
+        let list_resp = server.handle_message(&list_req.to_string()).expect("list");
+        let list_v: Value = serde_json::from_str(&list_resp).expect("list json");
+        let list_text = list_v["result"]["content"][0]["text"].as_str().unwrap_or("");
+        let locks: Vec<Value> = serde_json::from_str(list_text).unwrap_or_default();
+        let lock = locks
+            .iter()
+            .find(|l| l["resource_id"] == "/tmp/mcp-norm-test.rs")
+            .expect("acquired lock present");
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let expected_id = crate::body::agent_identity::resolve_local(
+            &server.identity_cfg,
+            "claude",
+            &cwd,
+            &server.session_id,
+        )
+        .agent_id;
+        assert_eq!(lock["holder_agent"].as_str(), Some(expected_id.as_str()));
+        assert_eq!(
+            lock["metadata"]["session_id"].as_str(),
+            Some(server.session_id.as_str())
+        );
     }
 }

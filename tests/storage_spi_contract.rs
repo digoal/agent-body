@@ -154,6 +154,7 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         description: Some("created in contract".into()),
         details: serde_json::json!({"bytes": 512}),
         source: "contract_test".into(),
+        source_session: None,
         created_at: Some(now_iso.clone()),
     })
     .expect("record_change");

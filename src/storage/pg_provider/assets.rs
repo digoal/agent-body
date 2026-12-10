@@ -37,6 +37,8 @@ impl PgStorageProvider {
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_id TEXT;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json JSONB;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS schema_version INTEGER NOT NULL DEFAULT 1;
+             ALTER TABLE changes ADD COLUMN IF NOT EXISTS source_session TEXT;
+             CREATE INDEX IF NOT EXISTS idx_pg_changes_session ON changes(source_session, created_at DESC);
              CREATE INDEX IF NOT EXISTS idx_pg_kernel_event_log_action ON kernel_event_log(action_id);
              CREATE INDEX IF NOT EXISTS idx_pg_fact_edges_tier ON fact_edges(evidence_tier);
              DO $$

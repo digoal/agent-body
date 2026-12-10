@@ -159,6 +159,15 @@ impl AgentHookEngine {
         let mut suggestions = tg_suggestions;
         let mut critical_blocked = false;
 
+        // Issue 16: 自动维持当前会话持有的协作锁并在临近过期时发出非阻断预警
+        {
+            let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
+            let caller_id = caller_agent.unwrap_or("");
+            for msg in coord.auto_maintain_session_locks(caller_id, caller_session) {
+                warnings.push(msg);
+            }
+        }
+
         let tool_lower = tool_name.to_lowercase();
 
         // 1. 端口占用预警 (如 bind_port, run_server, start_daemon 等工具或带 port 参数)
@@ -611,6 +620,33 @@ impl AgentHookEngine {
             .or_else(|| args.get("file_path"))
             .or_else(|| args.get("target"))
             .and_then(|v| v.as_str());
+        let session_id = args
+            .get("session_id")
+            .or_else(|| args.get("conversationId"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                std::env::var("AGENT_BODY_SESSION_ID")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                crate::body::agent_identity::current()
+                    .map(|i| i.session_id)
+                    .filter(|s| !s.trim().is_empty())
+            });
+        let _post_identity_scope = match (crate::body::agent_identity::current(), session_id.as_deref()) {
+            (None, Some(sid)) => {
+                let id_cfg = crate::config::Config::load_effective_or_default().identity;
+                Some(crate::body::enter_identity_scope(
+                    crate::body::agent_identity::resolve_local(&id_cfg, "hook", "", sid),
+                ))
+            }
+            _ => None,
+        };
 
         let mut affected = Vec::new();
 
@@ -623,6 +659,7 @@ impl AgentHookEngine {
                 description: Some(format!("Agent 通过工具 `{}` 进行了物理文件变更", tool_name)),
                 details: args.clone(),
                 source: "agent_hook".to_string(),
+                source_session: session_id.clone(),
                 created_at: None,
             };
             if let Err(e) = self.storage.record_change(&change) {

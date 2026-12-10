@@ -385,3 +385,10 @@ pub trait VitalsStatsStore: Send + Sync {
         unsupported("VitalsStatsStore", "fact_graph_counts")
     }
 }
+
+/// 按来源会话隔离检索变更流水（Issue 14，独立窄 trait，不扩大 StorageProvider 核心 66 方法契约）
+pub trait SessionChangesStore: Send + Sync {
+    fn list_changes_by_session(&self, _session_id: &str, _limit: usize) -> Result<Vec<ChangeRecord>> {
+        unsupported("SessionChangesStore", "list_changes_by_session")
+    }
+}

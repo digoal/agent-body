@@ -1,7 +1,12 @@
-//! Unified shell command guard for critical-path protection, destructive commands,
-//! write-target extraction (for coordination locks), and listen-port collision detection.
+//! Unified pure-lexical shell command guard for critical-path protection, destructive
+//! commands, write-target extraction (for coordination locks), and listen-port detection.
+//!
+//! Covers direct shell commands, pipelines (`echo`/`printf` -> `xargs`), heredocs (`bash`/`python3`/`perl`/`ruby`/`awk`),
+//! single-command `VAR=val` expansion (respecting single quotes), `eval`, `find -exec`/`-delete`, and subshell `-c`.
+//! Lexical boundary: dynamically computed strings (e.g. `base64 -d`, indirect runtime env vars,
+//! or external script files not inlined on the command line) are not evaluated statically.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
 /// Critical system and credential path patterns checked against file tools and shell targets.
@@ -72,6 +77,10 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
         }
     }
 
+    if normalized.trim_end_matches('/') == "/etc" || orig_norm.trim_end_matches('/') == "/etc" {
+        return Some("系统配置根目录 /etc，禁止直接批量写入或解压覆盖");
+    }
+
     let file_name = normalized
         .trim_end_matches('/')
         .rsplit('/')
@@ -98,7 +107,7 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
 pub fn analyze_shell_command(cmd: &str, cwd: Option<&str>) -> ShellAnalysis {
     let mut out = ShellAnalysis::default();
     let mut seen_targets = HashSet::new();
-    analyze_recursive(cmd, cwd, 0, &mut out, &mut seen_targets);
+    analyze_shell_snippet(cmd, cwd, 0, &mut out, &mut seen_targets);
 
     let mut seen_hits = HashSet::new();
     for target in &out.write_targets {
@@ -121,10 +130,22 @@ pub fn extract_listen_port(cmd: &str) -> Option<u16> {
     analyze_shell_command(cmd, None).listen_port
 }
 
+pub(super) fn analyze_shell_snippet(
+    cmd: &str,
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut vars = HashMap::new();
+    analyze_recursive(cmd, cwd, depth, &mut vars, out, seen_targets);
+}
+
 fn analyze_recursive(
     cmd: &str,
     cwd: Option<&str>,
     depth: usize,
+    vars: &mut HashMap<String, String>,
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
@@ -132,7 +153,6 @@ fn analyze_recursive(
         return;
     }
 
-    // Raw fork bomb signature
     let compressed: String = cmd.split_whitespace().collect();
     if (compressed.contains(":(){:|:&};:") || cmd.contains(":(){ :|:& };:"))
         && out.destructive_reason.is_none()
@@ -140,33 +160,54 @@ fn analyze_recursive(
         out.destructive_reason = Some("Fork 炸弹拒绝服务模式");
     }
 
-    let cleaned = strip_heredoc_bodies(cmd);
-    for raw_seg in split_shell_segments(&cleaned) {
-        let tokens = tokenize_shell_words(&raw_seg);
-        if tokens.is_empty() {
-            continue;
+    let (cleaned, heredoc_bodies) = extract_heredoc_bodies(cmd);
+    let mut hd_cursor = 0usize;
+    for raw_stmt in split_outside_quotes(&cleaned, ";\n", true) {
+        let mut piped_items: Vec<String> = Vec::new();
+        for raw_stage in split_outside_quotes(&raw_stmt, "|", false) {
+            let mut tokens = tokenize_shell_words(&raw_stage);
+            if tokens.is_empty() {
+                continue;
+            }
+            for tok in &mut tokens {
+                if !tok.single_quoted {
+                    tok.text = expand_vars_in_str(&tok.text, vars);
+                }
+            }
+            let stage_heredocs = take_segment_heredocs(&mut tokens, &heredoc_bodies, &mut hd_cursor);
+            piped_items = analyze_pipeline_stage(
+                &tokens,
+                &stage_heredocs,
+                &piped_items,
+                cwd,
+                depth,
+                vars,
+                out,
+                seen_targets,
+            );
         }
-        analyze_segment(&tokens, cwd, depth, out, seen_targets);
     }
 }
 
-fn strip_heredoc_bodies(cmd: &str) -> String {
+fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {
     let mut out_lines = Vec::new();
-    let mut pending_delims: Vec<String> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    let mut pending: VecDeque<(String, String)> = VecDeque::new();
 
     for line in cmd.lines() {
-        if let Some(delim) = pending_delims.first() {
+        if let Some((delim, mut body)) = pending.pop_front() {
             if line.trim() == delim.as_str() {
-                pending_delims.remove(0);
+                bodies.push(body);
+            } else {
+                body.push_str(line);
+                body.push('\n');
+                pending.push_front((delim, body));
             }
             continue;
         }
         out_lines.push(line);
-        // Look for `<<DELIM`, `<<'DELIM'`, `<<"DELIM"`, `<<-DELIM`
         let bytes = line.as_bytes();
-        let mut i = 0;
-        let mut in_sq = false;
-        let mut in_dq = false;
+        let (mut i, mut in_sq, mut in_dq) = (0usize, false, false);
         while i + 1 < bytes.len() {
             let b = bytes[i];
             if b == b'\'' && !in_dq {
@@ -175,18 +216,14 @@ fn strip_heredoc_bodies(cmd: &str) -> String {
                 in_dq = !in_dq;
             } else if !in_sq && !in_dq && b == b'<' && bytes[i + 1] == b'<' {
                 if bytes.get(i + 2) != Some(&b'<') {
-                    let mut j = i + 2;
-                    if bytes.get(j) == Some(&b'-') {
-                        j += 1;
-                    }
+                    let mut j = i + 2 + usize::from(bytes.get(i + 2) == Some(&b'-'));
                     while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                         j += 1;
                     }
                     if j < bytes.len() {
-                        let rest = &line[j..];
-                        let delim = extract_heredoc_delim(rest);
+                        let delim = extract_heredoc_delim(&line[j..]);
                         if !delim.is_empty() {
-                            pending_delims.push(delim);
+                            pending.push_back((delim, String::new()));
                         }
                     }
                     i += 1;
@@ -197,7 +234,10 @@ fn strip_heredoc_bodies(cmd: &str) -> String {
             i += 1;
         }
     }
-    out_lines.join("\n")
+    while let Some((_, body)) = pending.pop_front() {
+        bodies.push(body);
+    }
+    (out_lines.join("\n"), bodies)
 }
 
 fn extract_heredoc_delim(rest: &str) -> String {
@@ -222,14 +262,11 @@ fn extract_heredoc_delim(rest: &str) -> String {
     delim
 }
 
-fn split_shell_segments(cmd: &str) -> Vec<String> {
+fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -> Vec<String> {
     let mut segments = Vec::new();
     let mut cur = String::new();
     let chars: Vec<char> = cmd.chars().collect();
-    let mut i = 0;
-    let mut in_sq = false;
-    let mut in_dq = false;
-    let mut escaped = false;
+    let (mut i, mut in_sq, mut in_dq, mut escaped) = (0usize, false, false, false);
 
     while i < chars.len() {
         let ch = chars[i];
@@ -258,16 +295,21 @@ fn split_shell_segments(cmd: &str) -> Vec<String> {
             continue;
         }
         if !in_sq && !in_dq {
-            if ch == ';' || ch == '\n' {
-                if !cur.trim().is_empty() {
-                    segments.push(std::mem::take(&mut cur));
+            if (ch == '&' || ch == '|') && chars.get(i + 1) == Some(&ch) {
+                if split_logical_ops {
+                    if !cur.trim().is_empty() {
+                        segments.push(std::mem::take(&mut cur));
+                    } else {
+                        cur.clear();
+                    }
                 } else {
-                    cur.clear();
+                    cur.push(ch);
+                    cur.push(ch);
                 }
-                i += 1;
+                i += 2;
                 continue;
             }
-            if (ch == '&' || ch == '|') && chars.get(i + 1) == Some(&ch) {
+            if !split_logical_ops && ch == '|' && chars.get(i + 1) == Some(&'&') {
                 if !cur.trim().is_empty() {
                     segments.push(std::mem::take(&mut cur));
                 } else {
@@ -276,7 +318,7 @@ fn split_shell_segments(cmd: &str) -> Vec<String> {
                 i += 2;
                 continue;
             }
-            if ch == '|' {
+            if single_seps.contains(ch) {
                 if !cur.trim().is_empty() {
                     segments.push(std::mem::take(&mut cur));
                 } else {
@@ -295,16 +337,99 @@ fn split_shell_segments(cmd: &str) -> Vec<String> {
     segments
 }
 
+fn expand_vars_in_str(input: &str, vars: &HashMap<String, String>) -> String {
+    if vars.is_empty() || !input.contains('$') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '$' && i + 1 < chars.len() {
+            if chars[i + 1] == '{' {
+                if let Some(rel_end) = chars[i + 2..].iter().position(|c| *c == '}') {
+                    let name: String = chars[i + 2..i + 2 + rel_end].iter().collect();
+                    if let Some(val) = vars.get(&name) {
+                        out.push_str(val);
+                        i = i + 2 + rel_end + 1;
+                        continue;
+                    }
+                }
+            } else if chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_' {
+                let mut end = i + 2;
+                while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') {
+                    end += 1;
+                }
+                let name: String = chars[i + 1..end].iter().collect();
+                if let Some(val) = vars.get(&name) {
+                    out.push_str(val);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn take_segment_heredocs(
+    tokens: &mut Vec<ShellToken>,
+    heredoc_bodies: &[String],
+    cursor: &mut usize,
+) -> Vec<String> {
+    let mut stage_bodies = Vec::new();
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let t = tokens[i].text.as_str();
+        if (!tokens[i].quoted && (t == "<<" || t == "<<-"))
+            || (!tokens[i].single_quoted
+                && t.starts_with("<<")
+                && !t.starts_with("<<<")
+                && t.len() > 2) {
+            if let Some(body) = heredoc_bodies.get(*cursor) {
+                stage_bodies.push(body.clone());
+            }
+            *cursor += 1;
+            if t == "<<" || t == "<<-" {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        kept.push(tokens[i].clone());
+        i += 1;
+    }
+    *tokens = kept;
+    stage_bodies
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct ShellToken {
     pub(super) text: String,
-    quoted: bool,
+    pub(super) quoted: bool,
+    pub(super) single_quoted: bool,
+}
+
+impl ShellToken {
+    pub(super) fn new_unquoted(text: String) -> Self {
+        Self {
+            text,
+            quoted: false,
+            single_quoted: false,
+        }
+    }
 }
 
 fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
     let mut out = Vec::new();
     let mut cur_text = String::new();
     let mut cur_quoted = false;
+    let mut saw_sq = false;
+    let mut saw_dq_or_unquoted = false;
     let mut in_word = false;
     let mut in_sq = false;
     let mut in_dq = false;
@@ -315,22 +440,26 @@ fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
             cur_text.push(ch);
             escaped = false;
             in_word = true;
+            saw_dq_or_unquoted = true;
             continue;
         }
         if ch == '\\' && !in_sq {
             escaped = true;
             in_word = true;
+            saw_dq_or_unquoted = true;
             continue;
         }
         if ch == '\'' && !in_dq {
             in_sq = !in_sq;
             cur_quoted = true;
+            saw_sq = true;
             in_word = true;
             continue;
         }
         if ch == '"' && !in_sq {
             in_dq = !in_dq;
             cur_quoted = true;
+            saw_dq_or_unquoted = true;
             in_word = true;
             continue;
         }
@@ -339,11 +468,17 @@ fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
                 out.push(ShellToken {
                     text: std::mem::take(&mut cur_text),
                     quoted: cur_quoted,
+                    single_quoted: saw_sq && !saw_dq_or_unquoted,
                 });
                 cur_quoted = false;
+                saw_sq = false;
+                saw_dq_or_unquoted = false;
                 in_word = false;
             }
             continue;
+        }
+        if in_dq || !in_sq {
+            saw_dq_or_unquoted = true;
         }
         cur_text.push(ch);
         in_word = true;
@@ -352,6 +487,7 @@ fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
         out.push(ShellToken {
             text: cur_text,
             quoted: cur_quoted,
+            single_quoted: saw_sq && !saw_dq_or_unquoted,
         });
     }
     out
@@ -390,6 +526,17 @@ fn strip_redirections_and_collect<'a>(
     while i < tokens.len() {
         let tok = &tokens[i];
         if !tok.quoted {
+            if tok.text == "<" || tok.text == "0<" || tok.text == "<<<" {
+                i += 2;
+                continue;
+            }
+            if tok.text.starts_with("<<<")
+                || tok.text.starts_with("0<")
+                || (tok.text.starts_with('<') && !tok.text.starts_with("<<"))
+            {
+                i += 1;
+                continue;
+            }
             if let Some(target) = parse_inline_redir(&tok.text) {
                 if target.is_empty() {
                     if let Some(next_tok) = tokens.get(i + 1) {
@@ -453,20 +600,25 @@ fn is_env_assignment(s: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn analyze_segment(
+#[allow(clippy::too_many_arguments)]
+fn analyze_pipeline_stage(
     raw_tokens: &[ShellToken],
+    stage_heredocs: &[String],
+    piped_items: &[String],
     cwd: Option<&str>,
     depth: usize,
+    vars: &mut HashMap<String, String>,
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
-) {
+) -> Vec<String> {
     let tokens = strip_redirections_and_collect(raw_tokens, cwd, out, seen_targets);
     if tokens.is_empty() {
-        return;
+        return Vec::new();
     }
 
     let mut idx = 0;
     let mut env_port: Option<u16> = None;
+    let mut prefix_assigns: Vec<(&str, &str)> = Vec::new();
     while idx < tokens.len() {
         if let Some((k, v)) = is_env_assignment(&tokens[idx].text) {
             if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
@@ -476,13 +628,27 @@ fn analyze_segment(
                     }
                 }
             }
+            prefix_assigns.push((k, v));
             idx += 1;
         } else {
             break;
         }
     }
     if idx >= tokens.len() {
-        return;
+        for (k, v) in prefix_assigns {
+            vars.insert(k.to_string(), v.to_string());
+        }
+        return Vec::new();
+    }
+
+    let first_bin = cmd_basename(&tokens[idx].text);
+    if matches!(first_bin.as_str(), "export" | "local" | "readonly" | "declare") {
+        for tok in &tokens[idx + 1..] {
+            if let Some((k, v)) = is_env_assignment(&tok.text) {
+                vars.insert(k.to_string(), v.to_string());
+            }
+        }
+        return Vec::new();
     }
 
     // Advance past simple command wrappers (`sudo`, `env`, `command`, `nohup`, `timeout N`).
@@ -519,27 +685,97 @@ fn analyze_segment(
                     idx += 1;
                 }
                 if idx < tokens.len() {
-                    idx += 1; // duration argument
+                    idx += 1;
                 }
             }
             _ => break,
         }
     }
     if idx >= tokens.len() {
-        return;
+        return Vec::new();
     }
 
     let cmd_tokens = &tokens[idx..];
     let cmd_bin = cmd_basename(&cmd_tokens[0].text);
     let args = &cmd_tokens[1..];
 
-    // Nested shell `bash -c "..."` / `sh -c "..."`
-    if matches!(cmd_bin.as_str(), "sh" | "bash" | "zsh" | "dash") {
+    if cmd_bin == "eval" {
+        let joined: String = args
+            .iter()
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut child_vars = vars.clone();
+        analyze_recursive(&joined, cwd, depth + 1, &mut child_vars, out, seen_targets);
+        return Vec::new();
+    }
+
+    if cmd_bin == "xargs" {
+        dispatch_xargs(args, piped_items, cwd, depth, out, seen_targets);
+        return Vec::new();
+    }
+
+    for body in stage_heredocs {
+        if matches!(cmd_bin.as_str(), "sh" | "bash" | "zsh" | "dash") {
+            let mut child_vars = vars.clone();
+            analyze_recursive(body, cwd, depth + 1, &mut child_vars, out, seen_targets);
+        } else if matches!(
+            cmd_bin.as_str(),
+            "python"
+                | "python3"
+                | "python2"
+                | "node"
+                | "nodejs"
+                | "perl"
+                | "ruby"
+                | "awk"
+                | "gawk"
+                | "mawk"
+        ) {
+            super::shell_guard_script::analyze_inline_script_code(
+                &cmd_bin,
+                body,
+                cwd,
+                out,
+                seen_targets,
+                depth + 1,
+            );
+        }
+    }
+
+    analyze_cmd_with_port(&cmd_bin, args, env_port, cwd, depth, out, seen_targets);
+    collect_piped_items(&cmd_bin, args)
+}
+
+pub(super) fn analyze_resolved_tokens(
+    cmd_tokens: &[&ShellToken],
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    if depth > 3 || cmd_tokens.is_empty() {
+        return;
+    }
+    let cmd_bin = cmd_basename(&cmd_tokens[0].text);
+    analyze_cmd_with_port(&cmd_bin, &cmd_tokens[1..], None, cwd, depth, out, seen_targets);
+}
+
+fn analyze_cmd_with_port(
+    cmd_bin: &str,
+    args: &[&ShellToken],
+    env_port: Option<u16>,
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    if matches!(cmd_bin, "sh" | "bash" | "zsh" | "dash") {
         let mut a_i = 0;
         while a_i < args.len() {
             if matches!(args[a_i].text.as_str(), "-c" | "-lc" | "-xc") {
                 if let Some(script) = args.get(a_i + 1) {
-                    analyze_recursive(&script.text, cwd, depth + 1, out, seen_targets);
+                    analyze_shell_snippet(&script.text, cwd, depth + 1, out, seen_targets);
                 }
                 break;
             }
@@ -547,120 +783,136 @@ fn analyze_segment(
         }
     }
 
-    // 1. Destructive command rules (command-token scoped so `rg shutdown` never false-positives)
-    check_segment_destructive(&cmd_bin, args, out);
+    super::shell_guard_extract::check_segment_destructive(cmd_bin, args, out);
+    super::shell_guard_extract::extract_segment_write_targets(
+        cmd_bin,
+        args,
+        cwd,
+        depth,
+        out,
+        seen_targets,
+    );
 
-    // 2. Write target extraction
-    super::shell_guard_extract::extract_segment_write_targets(&cmd_bin, args, cwd, out, seen_targets);
-
-    // 3. Listen port extraction
     if out.listen_port.is_none() {
         out.listen_port =
-            super::shell_guard_extract::extract_segment_listen_port(&cmd_bin, args, env_port);
+            super::shell_guard_ports::extract_segment_listen_port(cmd_bin, args, env_port);
     }
 }
 
-fn cmd_basename(raw: &str) -> String {
-    raw.rsplit('/')
-        .next()
-        .unwrap_or(raw)
-        .to_ascii_lowercase()
-}
-
-fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out: &mut ShellAnalysis) {
-    if out.destructive_reason.is_some() {
-        return;
-    }
+fn collect_piped_items(cmd_bin: &str, args: &[&ShellToken]) -> Vec<String> {
+    let mut items = Vec::new();
     match cmd_bin {
-        "rm" => {
-            let mut has_r = false;
-            let mut has_f = false;
-            let mut targets = Vec::new();
+        "echo" => {
+            let mut skipping_flags = true;
             for a in args {
                 let t = a.text.as_str();
-                if t == "--recursive" {
-                    has_r = true;
-                } else if t == "--force" {
-                    has_f = true;
-                } else if t.starts_with('-') && !t.starts_with("--") && t.len() > 1 {
-                    if t.contains('r') || t.contains('R') {
-                        has_r = true;
-                    }
-                    if t.contains('f') {
-                        has_f = true;
-                    }
-                } else if !t.starts_with('-') {
-                    targets.push(t);
+                if skipping_flags
+                    && t.starts_with('-')
+                    && t.len() > 1
+                    && t[1..].bytes().all(|b| matches!(b, b'n' | b'e' | b'E'))
+                {
+                    continue;
                 }
-            }
-            if has_r && has_f {
-                for t in targets {
-                    let norm = t.trim();
-                    if matches!(
-                        norm,
-                        "/" | "/*" | "~" | "~/" | "~/*" | "$HOME" | "${HOME}" | "$HOME/*" | "${HOME}/*" | "." | "./"
-                    ) {
-                        out.destructive_reason =
-                            Some("根目录或家目录递归强制删除风险 (rm -rf)");
-                        return;
-                    }
-                }
+                skipping_flags = false;
+                items.extend(t.split_whitespace().map(str::to_string));
             }
         }
-        "mkfs" | "mkfs.ext4" | "mkfs.ext3" | "mkfs.xfs" | "mkfs.btrfs" | "mkfs.vfat" => {
-            out.destructive_reason = Some("磁盘分区格式化指令");
-        }
-        s if s.starts_with("mkfs.") => {
-            out.destructive_reason = Some("磁盘分区格式化指令");
-        }
-        "dd" => {
-            if args.iter().any(|a| a.text.starts_with("if=")) {
-                out.destructive_reason =
-                    Some("底层块设备裸写指令 (若 of=/dev/... 将不可逆覆盖磁盘)");
-            }
-        }
-        "chmod" => {
-            let joined = args
-                .iter()
-                .map(|a| a.text.to_ascii_lowercase())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if joined.contains("-r") && joined.contains("777") && joined.ends_with(" /")
-                || joined == "-r 777 /"
-            {
-                out.destructive_reason = Some("全局放开根目录权限将破坏系统安全模型");
-            }
-        }
-        "crontab" => {
-            if args.iter().any(|a| {
-                let t = a.text.as_str();
-                t == "-r" || t == "--remove" || (t.starts_with('-') && !t.starts_with("--") && t.contains('r'))
-            }) {
-                out.destructive_reason = Some("删除当前用户全部定时任务 (crontab -r)");
-            }
-        }
-        "shutdown" | "reboot" | "poweroff" | "halt" => {
-            out.destructive_reason = Some("系统关机或重启危险指令");
-        }
-        "init" | "telinit" => {
-            if args.iter().any(|a| matches!(a.text.as_str(), "0" | "6")) {
-                out.destructive_reason = Some("系统运行级别切换关机/重启指令");
-            }
-        }
-        "kill" => {
-            let has_sig9 = args.iter().any(|a| {
-                matches!(
-                    a.text.to_ascii_uppercase().as_str(),
-                    "-9" | "-KILL" | "-SIGKILL"
-                )
-            });
-            let targets_pid1 = args.iter().any(|a| matches!(a.text.as_str(), "1" | "-1"));
-            if has_sig9 && targets_pid1 {
-                out.destructive_reason = Some("向 init/全进程发送 SIGKILL (kill -9 1/-1)");
+        "printf" if args.len() >= 2 => {
+            for a in &args[1..] {
+                items.extend(a.text.split_whitespace().map(str::to_string));
             }
         }
         _ => {}
     }
+    items
+}
+
+fn dispatch_xargs(
+    args: &[&ShellToken],
+    piped_items: &[String],
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut replace_str: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-I" {
+            replace_str = args.get(i + 1).map(|s| s.text.as_str());
+            i += 2;
+        } else if let Some(r) = t.strip_prefix("-I").filter(|s| !s.is_empty()) {
+            replace_str = Some(r);
+            i += 1;
+        } else if let Some(r) = t.strip_prefix("--replace=") {
+            replace_str = Some(r);
+            i += 1;
+        } else if t == "--replace" {
+            replace_str = Some("{}");
+            i += 1;
+        } else if matches!(
+            t,
+            "-n" | "-L"
+                | "-P"
+                | "-s"
+                | "-a"
+                | "-d"
+                | "-E"
+                | "-e"
+                | "--max-args"
+                | "--max-lines"
+                | "--max-procs"
+                | "--max-chars"
+                | "--arg-file"
+                | "--delimiter"
+                | "--eof"
+        ) {
+            i += 2;
+        } else if t.starts_with('-') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+
+    let inner_template: Vec<&str> = if i < args.len() {
+        args[i..].iter().map(|s| s.text.as_str()).collect()
+    } else {
+        vec!["echo"]
+    };
+
+    let run_tokens = |storage: Vec<ShellToken>, out: &mut ShellAnalysis, seen: &mut HashSet<String>| {
+        let refs: Vec<&ShellToken> = storage.iter().collect();
+        analyze_resolved_tokens(&refs, cwd, depth + 1, out, seen);
+    };
+
+    if piped_items.is_empty() {
+        run_tokens(
+            inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect(),
+            out,
+            seen_targets,
+        );
+    } else if let Some(repl) = replace_str {
+        for item in piped_items {
+            run_tokens(
+                inner_template.iter().map(|s| ShellToken::new_unquoted(s.replace(repl, item))).collect(),
+                out,
+                seen_targets,
+            );
+        }
+    } else {
+        let mut storage: Vec<ShellToken> = inner_template
+            .iter()
+            .map(|s| ShellToken::new_unquoted((*s).to_string()))
+            .collect();
+        storage.extend(piped_items.iter().cloned().map(ShellToken::new_unquoted));
+        run_tokens(storage, out, seen_targets);
+    }
+}
+
+fn cmd_basename(raw: &str) -> String {
+    raw.rsplit('/').next().unwrap_or(raw).to_ascii_lowercase()
 }
 
 fn expand_tilde_and_home(path: &str) -> String {
@@ -865,6 +1117,52 @@ mod tests {
                 cmd,
                 a
             );
+        }
+    }
+
+    #[test]
+    fn test_wave2_hardening_bypass_channels() {
+        let ws = "/tmp/ws_bypass";
+        for crit_cmd in [
+            "bash <<'EOF'\nsed -i s/a/b/ /etc/passwd\nEOF",
+            "python3 - <<'EOF'\nopen(\"/etc/passwd\",\"w\").write(\"x\")\nEOF",
+            "F=/etc/passwd; sed -i s/a/b/ $F",
+            "find /etc -name passwd -exec sed -i s/a/b/ {} \\;",
+            "echo /etc/passwd | xargs sed -i s/a/b/",
+            "eval \"sed -i s/a/b/ /etc/passwd\"",
+            "perl -pi -e s/a/b/ /etc/passwd",
+            "awk 'BEGIN{print \"x\" > \"/etc/passwd\"}'",
+            "rsync /tmp/x /etc/passwd",
+            "patch /etc/passwd < /tmp/x.diff",
+            "tar -xf /tmp/x.tar -C /etc",
+            "unzip /tmp/x.zip -d /etc",
+        ] {
+            let res = analyze_shell_command(crit_cmd, Some(ws));
+            assert!(
+                !res.critical_path_hits.is_empty(),
+                "expected critical_path_hit for `{crit_cmd}`, got targets={:?}",
+                res.write_targets
+            );
+        }
+
+        // Single-quoted variable must stay literal (no expansion)
+        let sq = analyze_shell_command("F=/etc/passwd; echo '$F' > /tmp/ok.txt", Some(ws));
+        assert!(sq.critical_path_hits.is_empty());
+        assert_eq!(sq.write_targets, vec!["/tmp/ok.txt"]);
+
+        // Write targets on newly covered verbs
+        let w_find_del = analyze_shell_command(&format!("find {ws} -name a.txt -delete"), Some(ws));
+        assert!(w_find_del.write_targets.contains(&format!("{ws}/a.txt")));
+
+        let w_wget = analyze_shell_command(&format!("wget -P {ws} http://example.com/pkg.tgz"), Some(ws));
+        assert!(w_wget.write_targets.contains(&format!("{ws}/pkg.tgz")));
+
+        let w_clone = analyze_shell_command(&format!("git clone http://x/y {ws}/sub/z"), Some(ws));
+        assert!(w_clone.write_targets.contains(&format!("{ws}/sub/z")));
+
+        for sub in ["pull", "switch main", "revert HEAD"] {
+            let w_git = analyze_shell_command(&format!("git -C {ws} {sub}"), Some("/tmp"));
+            assert!(w_git.write_targets.contains(&ws.to_string()), "git {sub}");
         }
     }
 }

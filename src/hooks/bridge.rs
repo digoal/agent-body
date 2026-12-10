@@ -612,7 +612,7 @@ fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option
     if is_noise_path(path) {
         return Some(json!({}));
     }
-    spawn_async_post_sync(tname, path);
+    spawn_async_post_sync(tname, path, conv_id);
     Some(json!({}))
 }
 
@@ -683,9 +683,14 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
         );
         if !is_noise_path(path) {
             let engine = AgentHookEngine::new(storage.clone());
+            let mut sync_args = serde_json::Map::new();
+            sync_args.insert("path".to_string(), json!(path));
+            if !conv_id.trim().is_empty() {
+                sync_args.insert("session_id".to_string(), json!(conv_id.trim()));
+            }
             let _res = engine.post_tool_call_with_error(
                 tname,
-                &json!({ "path": path }),
+                &Value::Object(sync_args),
                 true,
                 None,
             );
@@ -784,15 +789,24 @@ fn handle_stop(payload: &Value) -> Value {
     json!({})
 }
 
-fn spawn_async_post_sync(tool_name: &str, path: &str) {
+fn spawn_async_post_sync(tool_name: &str, path: &str, conv_id: &str) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-    let args_json = json!({ "path": path }).to_string();
-    if let Err(e) = Command::new(exe)
-        .args(["hooks", "post", "-t", tool_name, "-a", &args_json, "--success"])
+    let mut args_obj = serde_json::Map::new();
+    args_obj.insert("path".to_string(), json!(path));
+    let clean_conv = conv_id.trim();
+    if !clean_conv.is_empty() {
+        args_obj.insert("session_id".to_string(), json!(clean_conv));
+    }
+    let args_json = Value::Object(args_obj).to_string();
+    let mut cmd = Command::new(exe);
+    cmd.args(["hooks", "post", "-t", tool_name, "-a", &args_json, "--success"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    if !clean_conv.is_empty() {
+        cmd.env("AGENT_BODY_SESSION_ID", clean_conv);
+    }
+    if let Err(e) = cmd.spawn()
     {
         eprintln!("[HooksBridge][WARN] 后台派生 post_sync 失败: {}", e);
     }

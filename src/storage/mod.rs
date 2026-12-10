@@ -19,7 +19,7 @@ pub use models::*;
 pub use capabilities::{
     AssetVitalsStats, AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
     FactFrameStore, FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore, MeshStore,
-    VitalsStatsStore,
+    SessionChangesStore, VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -493,8 +493,19 @@ impl Storage {
             .as_deref()
             .map(crate::scanner::metadata::SecretRedactor::redact_single_line);
         sanitized.details = crate::scanner::metadata::SecretRedactor::redact_json_value(&change.details);
-        // Phase 85: 变更记录挂上环境身份（details.agent_id），不改表结构
+        // Phase 85/Issue 14: 变更记录挂上环境身份与来源会话（details.agent_id + source_session）
         if let Some(id) = crate::body::agent_identity::current() {
+            let sid = id.session_id.trim();
+            if sanitized
+                .source_session
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+                && !sid.is_empty()
+            {
+                sanitized.source_session = Some(sid.to_string());
+            }
             if let Some(obj) = sanitized.details.as_object_mut() {
                 obj.entry("agent_id").or_insert(serde_json::json!(id.agent_id));
             } else if sanitized.details.is_null() {
@@ -506,6 +517,19 @@ impl Storage {
 
     pub fn list_changes(&self, limit: usize) -> Result<Vec<ChangeRecord>> {
         self.provider.list_changes(limit)
+    }
+
+    /// 按来源会话检索变更记录（空或空白 session_id 返回空列表，防止跨会话串台）
+    pub fn list_changes_by_session(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.provider.list_changes_by_session(sid, limit)
     }
 
     // ─── Links & Dependencies ────────────────────────────────────────
@@ -1274,6 +1298,7 @@ mod tests {
                 "cmd": "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig' http://localhost"
             }),
             source: "test".to_string(),
+            source_session: None,
             created_at: None,
         }).expect("record_change");
 

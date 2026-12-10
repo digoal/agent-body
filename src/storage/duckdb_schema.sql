@@ -121,7 +121,8 @@ CREATE TABLE IF NOT EXISTS changes (
     description     VARCHAR,
     details         VARCHAR DEFAULT '{}',
     source          VARCHAR DEFAULT 'system',
-    created_at      VARCHAR
+    created_at      VARCHAR,
+    source_session  VARCHAR
 );
 
 CREATE TABLE IF NOT EXISTS links (

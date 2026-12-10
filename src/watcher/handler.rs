@@ -169,6 +169,7 @@ impl ChangeHandler {
                         description: Some("inotify 实时监听捕获并同步".to_string()),
                         details: serde_json::json!({"tier": tier}),
                         source: "watcher".to_string(),
+                        source_session: None,
                         created_at: None,
                     })?;
 
@@ -236,6 +237,7 @@ impl ChangeHandler {
                         description: Some("inotify 实时监听捕获删除".to_string()),
                         details: serde_json::json!({}),
                         source: "watcher".to_string(),
+                        source_session: None,
                         created_at: None,
                     })?;
 

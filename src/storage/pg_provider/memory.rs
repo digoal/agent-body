@@ -209,14 +209,15 @@ impl PgStorageProvider {
             .map(|dt| dt.with_timezone(&chrono::Utc))
             .unwrap_or_else(chrono::Utc::now);
         client.execute(
-            "INSERT INTO changes (type, target, description, details, source, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO changes (type, target, description, details, source, source_session, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
             &[
                 &change.change_type,
                 &change.target,
                 &change.description,
                 &change.details,
                 &change.source,
+                &change.source_session,
                 &created_ts,
             ],
         )?;
@@ -227,7 +228,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_changes(&self, limit: usize) -> Result<Vec<ChangeRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, target, description, details, source, created_at
+            "SELECT id, type, target, description, details, source, source_session, created_at
              FROM changes ORDER BY created_at DESC LIMIT $1",
             &[&(limit as i64)],
         )?;
@@ -235,7 +236,7 @@ impl PgStorageProvider {
         let mut results = Vec::new();
         for row in rows {
             let id_i64: i64 = row.get(0);
-            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(6);
+            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(7);
             results.push(ChangeRecord {
                 id: Some(id_i64),
                 change_type: row.get(1),
@@ -243,6 +244,40 @@ impl PgStorageProvider {
                 description: row.get(3),
                 details: row.get(4),
                 source: row.get(5),
+                source_session: row.get(6),
+                created_at: created.map(|c| c.to_rfc3339()),
+            });
+        }
+        Ok(results)
+    }
+
+    pub(super) fn impl_list_changes_by_session(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE source_session = $1
+             ORDER BY created_at DESC
+             LIMIT $2",
+            &[&session_id, &(limit as i64)],
+        )?;
+
+        let mut results = Vec::new();
+        for row in rows {
+            let id_i64: i64 = row.get(0);
+            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(7);
+            results.push(ChangeRecord {
+                id: Some(id_i64),
+                change_type: row.get(1),
+                target: row.get(2),
+                description: row.get(3),
+                details: row.get(4),
+                source: row.get(5),
+                source_session: row.get(6),
                 created_at: created.map(|c| c.to_rfc3339()),
             });
         }

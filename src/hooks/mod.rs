@@ -20,6 +20,8 @@ pub mod read_ledger;
 pub(crate) mod read_ledger_helpers;
 pub mod shell_guard;
 pub(crate) mod shell_guard_extract;
+pub(crate) mod shell_guard_ports;
+pub(crate) mod shell_guard_script;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub(crate) mod session_context;

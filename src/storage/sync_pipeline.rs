@@ -173,7 +173,8 @@ impl SyncPipeline {
                         c.description,
                         details,
                         c.source,
-                        created_at
+                        created_at,
+                        c.source_session
                     ])?;
                     changes_synced += 1;
                 }
