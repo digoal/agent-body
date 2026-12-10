@@ -83,7 +83,7 @@ make install
 export PATH="$HOME/.local/bin:$PATH"
 which agent-body
 agent-body --version
-# 输出示例: agent-body 1.2.2
+# 输出示例: agent-body 1.2.3
 
 # 5. 运行环境与依赖完整性预检 (Preflight)
 agent-body preflight

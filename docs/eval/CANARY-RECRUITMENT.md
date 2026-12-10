@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：建议使用最新签名版 **`v1.2.2`**（完成 `R7-2` 净减 `12,248` 行遗留代码、补齐 M1 Fail-Closed 策略与 DNS 校验）或源码编译版。  
+> 适用发布版本：建议使用最新签名版 **`v1.2.3`**（包含一键安装器、`agent-body init` 零猜测冷启动，以及基于 `v1.2.2` `R7-2` 净减 `12,248` 行遗留代码、M1 Fail-Closed 策略与 DNS 校验基底）或源码编译版。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -66,7 +66,7 @@ agent-body body manifest
 
 ## English TL;DR (Call for 30-Day External Canary Testers)
 
-We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.2`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
+We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.3`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
 
 - **Honest scope**: Verified gains are concentrated in **cross-session / repeated-context workflows** (`Track 3`: `-47.28%` `cache_inclusive` median tokens, `-33.33%` fewer turns, `0` cross-scope leaks). **Not** for one-shot cold-start prompts (`Track 1`: `+1.11%`). Pooled `uncached` reduction (`-19.29%`) is currently under joint investigation in [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md).
 - **Onboarding & Feedback**: Follow [`CANARY-30D.md`](CANARY-30D.md) (`< 5 min`, zero destructive host changes) and submit redacted reports via [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml).

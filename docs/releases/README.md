@@ -16,6 +16,7 @@
 | [**v1.2.0 GA**](v1.2.0.md) | **2026-12-07** | **M0 + M1 内置信任切片 + M2 记忆代谢：R6-1/2/3 全量收口、OOB 审批、WAL+Outbox、`MemoryRecord v2`、Token Guard / 作用域热水合与跨会话评测** | **43（默认暴露 10）** | **832** |
 | [**v1.2.1**](v1.2.1.md) | **2026-12-08** | **安全与 M1 闭环补丁版：升级 `serde_json 1.0.157` 修复 `RUSTSEC-2026-0650`；补齐 `approval_token` 带外签发、`AuditOutbox` 生产排空与跨进程持久 `fencing_token` 下游校验；修复 macOS `/tmp` 符号链接 CI 单测兼容与 `OBS-04` 抖动容忍** | **43（默认暴露 10）** | **846** |
 | [**v1.2.2**](v1.2.2.md) | **2026-12-09** | **R7-2 架构减法 × M1 Fail-Closed × R7-T5 外测与零膨胀记忆治理版：物理删除 `src/audit/eagle/`（`eagle_rs_loc=0`）；补齐 M1 写/锁/资产策略分级、`mesh/security.rs` DNS fail-closed、`Dev` profile 收窄与单轨 ADR；合入胶囊抗投毒契约、全端脱敏 `RecallReceipt v1`、零 LLM 睡眠门控、`placement_rule_apply` L2 防撞与零新表轻量记忆修订链（`supersedes_id`/`expected_version` CAS/`outdated` 退场），保持 0 新表/0 新 SPI/43 MCP 工具；发布 `docs/eval/` 归档与 `CANARY-30D` 外测启动包** | **43（默认暴露 10）** | **687** |
+| [**v1.2.3**](v1.2.3.md) | **2026-12-10** | **外部试用冷启动、CLI 围栏闭环与发布稳定性补丁版：新增 POSIX Fail-Closed 安装脚本 `scripts/install.sh` 与 `agent-body init --client` 即插即用 MCP 片段；补齐 CLI `asset register` `fencing_token` 防脑裂护卫（`3/3` 闭环）与 `core` 档 M2 轻量参数（`3,299 B < 3,500 B`）；修复 `canary_feedback.yml` 模板校验、强化 CI PR `concurrency` 保护并上线外推物料包 [`OUTREACH-KIT.md`](../eval/OUTREACH-KIT.md)** | **43（默认暴露 10）** | **—** |
 
 ## 版本编号规则
 

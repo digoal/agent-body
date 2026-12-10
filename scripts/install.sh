@@ -22,7 +22,7 @@ Usage:
   install.sh [OPTIONS]
 
 Options:
-  --version <tag>       Release tag to install (default: latest, e.g. v1.2.2)
+  --version <tag>       Release tag to install (default: latest, e.g. v1.2.3)
   --bin-dir <dir>       Destination directory for binary (default: ~/.local/bin)
   --profile <profile>   MCP tool profile passed to `init`: core | dev | ops | full (default: core)
   --client <client>     Optional client for `init`: claude | cursor | codex | agy | hermes | git
@@ -219,7 +219,7 @@ if [ "$NO_INIT" -eq 0 ]; then
       "$TARGET_BIN" init --profile "$PROFILE"
     fi
   else
-    printf '\nNote: installed binary does not include `init` (introduced after v1.2.2).\n'
+    printf '\nNote: installed binary does not include `init` (introduced in v1.2.3).\n'
     printf 'Run onboarding fallback checks:\n  %s preflight\n  %s body manifest\n' "$TARGET_BIN" "$TARGET_BIN"
     "$TARGET_BIN" preflight
     "$TARGET_BIN" body manifest
