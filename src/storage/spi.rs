@@ -151,6 +151,7 @@ pub trait StorageProvider:
     fn delete_auto_links_for_source(&self, source_id: &str) -> Result<usize>;
     fn update_link_target(&self, source_id: &str, old_target: &str, new_target: &str) -> Result<usize>;
     fn query_links_for_node(&self, node_type: &str, node_id: &str) -> Result<Vec<LinkRecord>>;
+    fn query_links_for_prefix(&self, node_type: &str, prefix: &str) -> Result<Vec<LinkRecord>>;
     fn list_all_links(&self, limit: usize) -> Result<Vec<LinkRecord>>;
 
     // ─── Scan Jobs (断点续扫状态机) ──────────────────────────────────
@@ -183,6 +184,7 @@ pub trait StorageProvider:
         Ok(sub)
     }
     fn list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>>;
+    fn list_fact_nodes_by_type(&self, node_type: &str, limit: usize) -> Result<Vec<FactNodeRecord>>;
     fn list_all_fact_edges(&self, limit: usize) -> Result<Vec<FactEdgeRecord>>;
     fn delete_fact_node(&self, _id: &str) -> Result<usize> {
         unsupported("StorageProvider", "delete_fact_node")

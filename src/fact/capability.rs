@@ -584,6 +584,46 @@ impl CapabilityEngine {
         }
     }
 
+    /// 列出宿主机已安装工具概览（按类别轮转挑选，避免同类扎堆并保持确定性顺序）
+    pub fn list_installed_tools(&self, limit: usize) -> Vec<ToolCapability> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut installed: Vec<ToolCapability> = self
+            .registry
+            .values()
+            .filter(|c| c.installed)
+            .cloned()
+            .collect();
+        installed.sort_by(|a, b| {
+            a.category
+                .cmp(&b.category)
+                .then_with(|| a.tool_name.cmp(&b.tool_name))
+        });
+
+        let mut picked: Vec<ToolCapability> = Vec::with_capacity(limit.min(installed.len()));
+        let mut seen_cats = std::collections::HashSet::new();
+        let mut remainder = Vec::new();
+
+        for cap in installed {
+            if picked.len() >= limit {
+                break;
+            }
+            if seen_cats.insert(cap.category.clone()) {
+                picked.push(cap);
+            } else {
+                remainder.push(cap);
+            }
+        }
+        for cap in remainder {
+            if picked.len() >= limit {
+                break;
+            }
+            picked.push(cap);
+        }
+        picked
+    }
+
     /// 将结果格式化为对 Agent 极具指导价值的自然语言文本
     pub fn format_for_agent(&self, result: &CapabilityQueryResult) -> String {
         if let Some(ref top) = result.top_recommendation {
@@ -624,6 +664,18 @@ impl CapabilityEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_list_installed_tools_spreads_categories_and_respects_limit() {
+        let mut engine = CapabilityEngine::new();
+        let mut cats_seen = std::collections::HashSet::new();
+        for cap in engine.registry.values_mut() {
+            cap.installed = cats_seen.insert(cap.category.clone());
+        }
+        let overview = engine.list_installed_tools(4);
+        assert_eq!(overview.len(), 4);
+        assert!(overview.iter().all(|c| c.installed));
+    }
 
     #[test]
     fn test_builtin_capabilities_load() {

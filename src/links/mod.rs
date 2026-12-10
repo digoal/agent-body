@@ -9,6 +9,18 @@ pub mod impact;
 pub mod relate_bridge;
 pub mod repair;
 
+/// 目录聚合统计与样例结构
+#[derive(Debug, Clone)]
+pub struct LinkQuerySummary {
+    pub direct_links: Vec<LinkRecord>,
+    pub aggregated: bool,
+    pub aggregated_total: usize,
+    pub internal_count: usize,
+    pub outbound_count: usize,
+    pub inbound_count: usize,
+    pub aggregated_samples: Vec<LinkRecord>,
+}
+
 pub struct LinksEngine {
     storage: Arc<Storage>,
     workspace_bases: Vec<String>,
@@ -216,6 +228,199 @@ impl LinksEngine {
     /// 查询某实体的关联关系
     pub fn query_links(&self, node_type: &str, node_id: &str) -> Result<Vec<LinkRecord>> {
         self.storage.query_links_for_node(node_type, node_id)
+    }
+
+    /// 综合查询：精确关联 + 目录前缀子孙聚合（当节点为目录且存在子孙资产链接时自动聚合）
+    pub fn query_links_aggregated(
+        &self,
+        node_type: &str,
+        node_id: &str,
+        sample_limit: usize,
+    ) -> Result<LinkQuerySummary> {
+        let direct_links = self.storage.query_links_for_node(node_type, node_id)?;
+        let clean_id = node_id.trim_end_matches('/');
+        if clean_id.is_empty() || (!clean_id.contains('/') && !std::path::Path::new(clean_id).is_dir()) {
+            return Ok(LinkQuerySummary {
+                direct_links,
+                aggregated: false,
+                aggregated_total: 0,
+                internal_count: 0,
+                outbound_count: 0,
+                inbound_count: 0,
+                aggregated_samples: Vec::new(),
+            });
+        }
+
+        let prefix_links = self.storage.query_links_for_prefix(node_type, clean_id)?;
+        let direct_keys: std::collections::HashSet<(String, String, String, String)> = direct_links
+            .iter()
+            .map(|l| {
+                (
+                    l.source_type.clone(),
+                    l.source_id.clone(),
+                    l.target_id.clone(),
+                    l.relation.clone(),
+                )
+            })
+            .collect();
+
+        let prefix_slash = format!("{}/", clean_id);
+        let mut internal_count = 0usize;
+        let mut outbound_count = 0usize;
+        let mut inbound_count = 0usize;
+        let mut inbound_list = Vec::new();
+        let mut outbound_list = Vec::new();
+        let mut internal_list = Vec::new();
+
+        for l in prefix_links {
+            let key = (
+                l.source_type.clone(),
+                l.source_id.clone(),
+                l.target_id.clone(),
+                l.relation.clone(),
+            );
+            if direct_keys.contains(&key) {
+                continue;
+            }
+            let src_in = l.source_type == node_type && l.source_id.starts_with(&prefix_slash);
+            let tgt_in = l.target_type == node_type && l.target_id.starts_with(&prefix_slash);
+            match (src_in, tgt_in) {
+                (true, true) => {
+                    internal_count += 1;
+                    internal_list.push(l);
+                }
+                (true, false) => {
+                    outbound_count += 1;
+                    outbound_list.push(l);
+                }
+                (false, true) => {
+                    inbound_count += 1;
+                    inbound_list.push(l);
+                }
+                (false, false) => {}
+            }
+        }
+
+        let aggregated_total = internal_count + outbound_count + inbound_count;
+        let aggregated = aggregated_total > 0;
+        let mut aggregated_samples = Vec::with_capacity(sample_limit.min(aggregated_total));
+        for l in inbound_list
+            .into_iter()
+            .chain(outbound_list)
+            .chain(internal_list)
+            .take(sample_limit)
+        {
+            aggregated_samples.push(l);
+        }
+
+        Ok(LinkQuerySummary {
+            direct_links,
+            aggregated,
+            aggregated_total,
+            internal_count,
+            outbound_count,
+            inbound_count,
+            aggregated_samples,
+        })
+    }
+
+    /// 构造属性图谱根节点候选（支持目录 asset 路径自动桥接至同名 project:<basename>）
+    pub fn resolve_fact_graph_candidates(node_type: &str, node_id: &str) -> Vec<String> {
+        let clean = node_id.trim_end_matches('/');
+        if node_id.contains(':') {
+            return vec![node_id.to_string()];
+        }
+        let mut cands = vec![format!("{}:{}", node_type, clean)];
+        if node_type == "asset" && clean.starts_with('/') {
+            cands.push(format!("file:{}", clean));
+            if let Some(base) = std::path::Path::new(clean).file_name().and_then(|s| s.to_str()) {
+                if !base.is_empty() {
+                    cands.push(format!("project:{}", base));
+                }
+            }
+        }
+        cands
+    }
+
+    /// 格式化关联拓扑与属性图谱分层关系（供 MCP 与 CLI 共用）
+    pub fn format_query_report(
+        &self,
+        node_type: &str,
+        node_id: &str,
+        max_hops: usize,
+        min_weight: f32,
+        include_semantic: bool,
+    ) -> Result<String> {
+        const SAMPLE_LIMIT: usize = 25;
+        let summary = self.query_links_aggregated(node_type, node_id, SAMPLE_LIMIT)?;
+        let mut out = if summary.aggregated {
+            format!(
+                "文件级实体关联拓扑 (直接 {} 条，目录聚合 {} 条 [internal={}, outbound={}, inbound={}]):\n",
+                summary.direct_links.len(),
+                summary.aggregated_total,
+                summary.internal_count,
+                summary.outbound_count,
+                summary.inbound_count,
+            )
+        } else {
+            format!("文件级实体关联拓扑 (共 {} 条):\n", summary.direct_links.len())
+        };
+
+        for l in &summary.direct_links {
+            out.push_str(&format!(
+                "  - [{}] {} --({})--> [{}] {} (置信度: {:.2})\n",
+                l.source_type, l.source_id, l.relation, l.target_type, l.target_id, l.confidence
+            ));
+        }
+
+        if summary.aggregated && !summary.aggregated_samples.is_empty() {
+            out.push_str(&format!(
+                "\n目录子孙聚合边样例 (展示 {}/{} 条):\n",
+                summary.aggregated_samples.len(),
+                summary.aggregated_total
+            ));
+            for l in &summary.aggregated_samples {
+                out.push_str(&format!(
+                    "  - [{}] {} --({})--> [{}] {} (置信度: {:.2})\n",
+                    l.source_type, l.source_id, l.relation, l.target_type, l.target_id, l.confidence
+                ));
+            }
+        }
+
+        let tiers: Vec<&str> = if include_semantic {
+            vec!["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC"]
+        } else {
+            vec!["L1_EXPLICIT", "L2_STRUCTURAL"]
+        };
+
+        for cand in Self::resolve_fact_graph_candidates(node_type, node_id) {
+            if let Ok(sub) = self
+                .storage
+                .traverse_fact_graph_filtered(&cand, max_hops, min_weight, Some(&tiers))
+            {
+                if !sub.edges.is_empty() {
+                    out.push_str(&format!(
+                        "\n属性图谱分层关系 (根节点 {}, {} 跳, 共 {} 条边):\n",
+                        cand,
+                        max_hops,
+                        sub.edges.len()
+                    ));
+                    for e in &sub.edges {
+                        out.push_str(&format!(
+                            "  - [{} w={:.2} {}] {} --({})--> {}\n",
+                            e.evidence_tier,
+                            e.weight,
+                            e.direction_kind,
+                            e.source_id,
+                            e.relation,
+                            e.target_id
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// 幂等刷新单个物理资产的自动发现依赖边：
@@ -599,6 +804,47 @@ fn sanitize_label(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_query_links_aggregated_directory_and_bridge() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let engine = LinksEngine::new(storage.clone());
+
+        engine
+            .create_link("asset", "/root/new/note/a.md", "asset", "/root/new/src/demo_repo", "references", 0.9)
+            .expect("create direct");
+        engine
+            .create_link("asset", "/root/new/src/demo_repo/src/lib.rs", "asset", "/root/new/src/demo_repo/src/mod.rs", "depends_on", 0.95)
+            .expect("create internal");
+        engine
+            .create_link("asset", "/root/new/src/demo_repo/README.md", "asset", "/root/new/note/ref.md", "references", 0.8)
+            .expect("create outbound");
+        engine
+            .create_link("asset", "/root/new/work/caller.py", "asset", "/root/new/src/demo_repo/cli.py", "depends_on", 0.85)
+            .expect("create inbound");
+
+        let summary = engine
+            .query_links_aggregated("asset", "/root/new/src/demo_repo", 10)
+            .expect("aggregated query");
+        assert_eq!(summary.direct_links.len(), 1);
+        assert!(summary.aggregated);
+        assert_eq!(summary.aggregated_total, 3);
+        assert_eq!(summary.internal_count, 1);
+        assert_eq!(summary.outbound_count, 1);
+        assert_eq!(summary.inbound_count, 1);
+        assert_eq!(summary.aggregated_samples.len(), 3);
+
+        engine
+            .create_link("asset", "/root/new/src/demo_repo_extra/x.rs", "asset", "/root/new/note/y.md", "references", 0.7)
+            .expect("create sibling dir");
+        let summary2 = engine
+            .query_links_aggregated("asset", "/root/new/src/demo_repo", 10)
+            .expect("aggregated isolated");
+        assert_eq!(summary2.aggregated_total, 3, "兄弟目录 demo_repo_extra 不得混入 demo_repo 聚合");
+
+        let cands = LinksEngine::resolve_fact_graph_candidates("asset", "/root/new/src/demo_repo");
+        assert!(cands.contains(&"project:demo_repo".to_string()));
+    }
 
     #[test]
     fn test_create_and_query_links() {

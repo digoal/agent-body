@@ -205,6 +205,9 @@ impl StorageProvider for DuckDbStorageProvider {
     fn query_links_for_node(&self, node_type: &str, node_id: &str) -> Result<Vec<LinkRecord>> {
         self.impl_query_links_for_node(node_type, node_id)
     }
+    fn query_links_for_prefix(&self, node_type: &str, prefix: &str) -> Result<Vec<LinkRecord>> {
+        self.impl_query_links_for_prefix(node_type, prefix)
+    }
     fn list_all_links(&self, limit: usize) -> Result<Vec<LinkRecord>> {
         self.impl_list_all_links(limit)
     }
@@ -240,6 +243,9 @@ impl StorageProvider for DuckDbStorageProvider {
     }
     fn list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>> {
         self.impl_list_all_fact_nodes(limit)
+    }
+    fn list_fact_nodes_by_type(&self, node_type: &str, limit: usize) -> Result<Vec<FactNodeRecord>> {
+        self.impl_list_fact_nodes_by_type(node_type, limit)
     }
     fn list_all_fact_edges(&self, limit: usize) -> Result<Vec<FactEdgeRecord>> {
         self.impl_list_all_fact_edges(limit)

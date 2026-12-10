@@ -66,6 +66,24 @@ impl SqliteStorageProvider {
     }
 
 
+    fn row_to_link_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRecord> {
+        let auto_disc: i32 = row.get(7)?;
+        Ok(LinkRecord {
+            id: Some(row.get(0)?),
+            source_type: row.get(1)?,
+            source_id: row.get(2)?,
+            target_type: row.get(3)?,
+            target_id: row.get(4)?,
+            relation: row.get(5)?,
+            confidence: row.get(6)?,
+            auto_discovered: auto_disc != 0,
+            line_number: row.get(8)?,
+            snippet: row.get(9)?,
+            provenance: row.get(10)?,
+            created_at: Some(row.get(11)?),
+        })
+    }
+
     pub(super) fn impl_query_links_for_node(&self, node_type: &str, node_id: &str) -> Result<Vec<LinkRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
@@ -75,23 +93,31 @@ impl SqliteStorageProvider {
              ORDER BY created_at DESC"
         )?;
 
-        let rows = stmt.query_map(params![node_type, node_id], |row| {
-            let auto_disc: i32 = row.get(7)?;
-            Ok(LinkRecord {
-                id: Some(row.get(0)?),
-                source_type: row.get(1)?,
-                source_id: row.get(2)?,
-                target_type: row.get(3)?,
-                target_id: row.get(4)?,
-                relation: row.get(5)?,
-                confidence: row.get(6)?,
-                auto_discovered: auto_disc != 0,
-                line_number: row.get(8)?,
-                snippet: row.get(9)?,
-                provenance: row.get(10)?,
-                created_at: Some(row.get(11)?),
-            })
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let rows = stmt
+            .query_map(params![node_type, node_id], Self::row_to_link_record)?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(rows)
+    }
+
+    pub(super) fn impl_query_links_for_prefix(&self, node_type: &str, prefix: &str) -> Result<Vec<LinkRecord>> {
+        let base = prefix.trim_end_matches('/');
+        if base.is_empty() {
+            return Ok(Vec::new());
+        }
+        let dir_prefix = format!("{}/", base);
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, source_type, source_id, target_type, target_id, relation, confidence, auto_discovered, line_number, snippet, provenance, created_at
+             FROM links
+             WHERE (source_type = ?1 AND substr(source_id, 1, length(?2)) = ?2)
+                OR (target_type = ?1 AND substr(target_id, 1, length(?2)) = ?2)
+             ORDER BY created_at DESC"
+        )?;
+
+        let rows = stmt
+            .query_map(params![node_type, dir_prefix], Self::row_to_link_record)?
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(rows)
     }
@@ -352,23 +378,39 @@ impl SqliteStorageProvider {
     }
 
 
+    fn row_to_fact_node_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<FactNodeRecord> {
+        let props_str: String = row.get(4)?;
+        let properties: serde_json::Value =
+            serde_json::from_str(&props_str).unwrap_or(serde_json::json!({}));
+        Ok(FactNodeRecord {
+            id: row.get(0)?,
+            node_type: row.get(1)?,
+            name: row.get(2)?,
+            label: row.get(3)?,
+            properties,
+            updated_at: row.get(5)?,
+        })
+    }
+
     pub(super) fn impl_list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT id, node_type, name, label, properties, updated_at FROM fact_nodes ORDER BY id LIMIT ?1"
         )?;
-        let nodes = stmt.query_map(params![limit as i64], |row| {
-            let props_str: String = row.get(4)?;
-            let properties: serde_json::Value = serde_json::from_str(&props_str).unwrap_or(serde_json::json!({}));
-            Ok(FactNodeRecord {
-                id: row.get(0)?,
-                node_type: row.get(1)?,
-                name: row.get(2)?,
-                label: row.get(3)?,
-                properties,
-                updated_at: row.get(5)?,
-            })
-        })?.collect::<Result<Vec<_>, _>>()?;
+        let nodes = stmt
+            .query_map(params![limit as i64], Self::row_to_fact_node_record)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(nodes)
+    }
+
+    pub(super) fn impl_list_fact_nodes_by_type(&self, node_type: &str, limit: usize) -> Result<Vec<FactNodeRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, node_type, name, label, properties, updated_at FROM fact_nodes WHERE node_type = ?1 ORDER BY id LIMIT ?2"
+        )?;
+        let nodes = stmt
+            .query_map(params![node_type, limit as i64], Self::row_to_fact_node_record)?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(nodes)
     }
 

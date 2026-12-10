@@ -65,6 +65,25 @@ impl PgStorageProvider {
     }
 
 
+    fn pg_row_to_link_record(row: &postgres::Row) -> LinkRecord {
+        let id_i64: i64 = row.get(0);
+        let created: Option<chrono::DateTime<chrono::Utc>> = row.get(11);
+        LinkRecord {
+            id: Some(id_i64),
+            source_type: row.get(1),
+            source_id: row.get(2),
+            target_type: row.get(3),
+            target_id: row.get(4),
+            relation: row.get(5),
+            confidence: row.get(6),
+            auto_discovered: row.get(7),
+            line_number: row.get(8),
+            snippet: row.get(9),
+            provenance: row.get(10),
+            created_at: created.map(|c| c.to_rfc3339()),
+        }
+    }
+
     pub(super) fn impl_query_links_for_node(&self, node_type: &str, node_id: &str) -> Result<Vec<LinkRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
@@ -75,26 +94,26 @@ impl PgStorageProvider {
             &[&node_type, &node_id],
         )?;
 
-        let mut results = Vec::new();
-        for row in rows {
-            let id_i64: i64 = row.get(0);
-            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(11);
-            results.push(LinkRecord {
-                id: Some(id_i64),
-                source_type: row.get(1),
-                source_id: row.get(2),
-                target_type: row.get(3),
-                target_id: row.get(4),
-                relation: row.get(5),
-                confidence: row.get(6),
-                auto_discovered: row.get(7),
-                line_number: row.get(8),
-                snippet: row.get(9),
-                provenance: row.get(10),
-                created_at: created.map(|c| c.to_rfc3339()),
-            });
+        Ok(rows.iter().map(Self::pg_row_to_link_record).collect())
+    }
+
+    pub(super) fn impl_query_links_for_prefix(&self, node_type: &str, prefix: &str) -> Result<Vec<LinkRecord>> {
+        let base = prefix.trim_end_matches('/');
+        if base.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(results)
+        let dir_prefix = format!("{}/", base);
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, source_type, source_id, target_type, target_id, relation, confidence, auto_discovered, line_number, snippet, provenance, created_at
+             FROM links
+             WHERE (source_type = $1 AND LEFT(source_id, LENGTH($2)) = $2)
+                OR (target_type = $1 AND LEFT(target_id, LENGTH($2)) = $2)
+             ORDER BY created_at DESC",
+            &[&node_type, &dir_prefix],
+        )?;
+
+        Ok(rows.iter().map(Self::pg_row_to_link_record).collect())
     }
 
 
@@ -321,25 +340,34 @@ impl PgStorageProvider {
     }
 
 
+    fn pg_row_to_fact_node_record(row: &postgres::Row) -> FactNodeRecord {
+        let updated: Option<chrono::DateTime<chrono::Utc>> = row.get(5);
+        FactNodeRecord {
+            id: row.get(0),
+            node_type: row.get(1),
+            name: row.get(2),
+            label: row.get(3),
+            properties: row.get(4),
+            updated_at: updated.map(|u| u.to_rfc3339()),
+        }
+    }
+
     pub(super) fn impl_list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
             "SELECT id, node_type, name, label, properties, updated_at FROM fact_nodes ORDER BY id LIMIT $1",
             &[&(limit as i64)],
         )?;
-        let mut nodes = Vec::new();
-        for row in rows {
-            let updated: Option<chrono::DateTime<chrono::Utc>> = row.get(5);
-            nodes.push(FactNodeRecord {
-                id: row.get(0),
-                node_type: row.get(1),
-                name: row.get(2),
-                label: row.get(3),
-                properties: row.get(4),
-                updated_at: updated.map(|u| u.to_rfc3339()),
-            });
-        }
-        Ok(nodes)
+        Ok(rows.iter().map(Self::pg_row_to_fact_node_record).collect())
+    }
+
+    pub(super) fn impl_list_fact_nodes_by_type(&self, node_type: &str, limit: usize) -> Result<Vec<FactNodeRecord>> {
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, node_type, name, label, properties, updated_at FROM fact_nodes WHERE node_type = $1 ORDER BY id LIMIT $2",
+            &[&node_type, &(limit as i64)],
+        )?;
+        Ok(rows.iter().map(Self::pg_row_to_fact_node_record).collect())
     }
 
 

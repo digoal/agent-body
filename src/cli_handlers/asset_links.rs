@@ -269,27 +269,8 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
             let engine = agent_body::links::LinksEngine::new(arc_storage.clone());
             match action {
                 LinksCommands::Query { r#type, id, max_hops, min_weight, include_semantic } => {
-                    let links = engine.query_links(&r#type, &id)?;
-                    println!("文件级关联拓扑 (共 {} 条):", links.len());
-                    for l in &links {
-                        println!("  - [{}] {} --({})--> [{}] {} (置信度: {:.2})",
-                            l.source_type, l.source_id, l.relation, l.target_type, l.target_id, l.confidence);
-                    }
-                    let tiers: Vec<&str> = if include_semantic {
-                        vec!["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC"]
-                    } else {
-                        vec!["L1_EXPLICIT", "L2_STRUCTURAL"]
-                    };
-                    let root_cand = if id.contains(':') { id.clone() } else { format!("{}:{}", r#type, id) };
-                    if let Ok(sub) = arc_storage.traverse_fact_graph_filtered(&root_cand, max_hops, min_weight, Some(&tiers)) {
-                        if !sub.edges.is_empty() {
-                            println!("\n属性图谱分层关系 ({} 跳, 共 {} 条边):", max_hops, sub.edges.len());
-                            for e in &sub.edges {
-                                println!("  - [{} w={:.2} {}] {} --({})--> {}",
-                                    e.evidence_tier, e.weight, e.direction_kind, e.source_id, e.relation, e.target_id);
-                            }
-                        }
-                    }
+                    let report = engine.format_query_report(&r#type, &id, max_hops, min_weight, include_semantic)?;
+                    print!("{}", report);
                 }
                 LinksCommands::Graph { limit, discover_semantic } => {
                     if discover_semantic {

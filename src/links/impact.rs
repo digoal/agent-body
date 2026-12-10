@@ -88,8 +88,8 @@ impl ImpactAnalyzer {
             }
         }
 
-        let all_links = self.storage.list_all_links(2000)?;
-        let all_fact_edges = self.storage.list_all_fact_edges(5000).unwrap_or_default();
+        let all_links = self.storage.list_all_links(20_000)?;
+        let all_fact_edges = self.storage.list_all_fact_edges(10_000).unwrap_or_default();
 
         // 统一候选边模型: (source_id, source_type, target_id, relation, weight, tier, line_number, snippet, provenance)
         struct UnifiedEdge {
@@ -156,18 +156,31 @@ impl ImpactAnalyzer {
         visited.insert(target_id.to_string());
         queue.push_back((target_id.to_string(), 0usize, 1.0_f32));
 
+        let root_norm = target_id.trim_end_matches('/');
+        let root_prefix = if root_norm.contains('/') && !root_norm.is_empty() {
+            Some(format!("{}/", root_norm))
+        } else {
+            None
+        };
+
+        fn strip_ns(s: &str) -> &str {
+            s.strip_prefix("file:")
+                .or_else(|| s.strip_prefix("project:"))
+                .or_else(|| s.strip_prefix("asset:"))
+                .unwrap_or(s)
+        }
+
         let matches_target = |candidate: &str, curr: &str| -> bool {
-            if candidate == curr {
+            let cand_s = strip_ns(candidate);
+            let curr_s = strip_ns(curr);
+            if cand_s == curr_s {
                 return true;
             }
-            if let Some(stripped) = curr.strip_prefix("file:").or_else(|| curr.strip_prefix("project:")) {
-                if candidate == stripped {
-                    return true;
-                }
-            }
-            if let Some(stripped) = candidate.strip_prefix("file:").or_else(|| candidate.strip_prefix("project:")) {
-                if stripped == curr {
-                    return true;
+            if curr == target_id {
+                if let Some(ref pfx) = root_prefix {
+                    if cand_s.starts_with(pfx) {
+                        return true;
+                    }
                 }
             }
             false

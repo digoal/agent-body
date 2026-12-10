@@ -50,7 +50,9 @@ pub struct OptimisticLeaseEngine;
 impl OptimisticLeaseEngine {
     /// 签发开工乐观直通租约（严控 Markdown 输出 <= 120 tokens）
     pub fn issue_leases(storage: &Storage, query: &str) -> OptimisticLeaseReport {
-        let all_nodes = storage.list_all_fact_nodes(500).unwrap_or_default();
+        let port_owned = storage.list_fact_nodes_by_type("port", 200).unwrap_or_default();
+        let tool_owned = storage.list_fact_nodes_by_type("tool", 200).unwrap_or_default();
+        let proj_owned = storage.list_fact_nodes_by_type("project", 500).unwrap_or_default();
         let changes = storage.list_changes(100).unwrap_or_default();
         let mut downgraded_targets = collect_downgraded_targets(&changes);
         let audit_adjustments =
@@ -65,18 +67,9 @@ impl OptimisticLeaseEngine {
             }
         }
 
-        let port_nodes: Vec<&FactNodeRecord> = all_nodes
-            .iter()
-            .filter(|n| n.node_type == "port")
-            .collect();
-        let tool_nodes: Vec<&FactNodeRecord> = all_nodes
-            .iter()
-            .filter(|n| n.node_type == "tool")
-            .collect();
-        let proj_nodes: Vec<&FactNodeRecord> = all_nodes
-            .iter()
-            .filter(|n| n.node_type == "project")
-            .collect();
+        let port_nodes: Vec<&FactNodeRecord> = port_owned.iter().collect();
+        let tool_nodes: Vec<&FactNodeRecord> = tool_owned.iter().collect();
+        let proj_nodes: Vec<&FactNodeRecord> = proj_owned.iter().collect();
 
         // 探测活跃 PG 事务记忆逻辑纪元并混入短纪元指纹
         let cfg = crate::config::Config::load_effective_or_default();

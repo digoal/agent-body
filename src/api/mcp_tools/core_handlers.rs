@@ -529,6 +529,7 @@ impl McpToolRegistry {
                                     } else {
                                         "medium"
                                     },
+                                    provenance: None,
                                     meta_suffix: format!(
                                         " [epoch:{}|{}|{}]",
                                         ev.tx_epoch, ev.evidence_tier, ev.embedding_status
@@ -616,6 +617,7 @@ impl McpToolRegistry {
                                 summary: r.memory.summary.as_deref(),
                                 pinned: r.memory.pinned,
                                 trust_level: &r.memory.trust_level,
+                                provenance: Some(&r.memory.provenance),
                                 meta_suffix: format!(" [RRF: {:.4}]{}", r.rrf_score, sim_str),
                             }
                         })
@@ -669,6 +671,7 @@ impl McpToolRegistry {
                             summary: m.summary.as_deref(),
                             pinned: m.pinned,
                             trust_level: &m.trust_level,
+                            provenance: Some(&m.provenance),
                             meta_suffix: String::new(),
                         })
                         .collect();
@@ -700,42 +703,14 @@ impl McpToolRegistry {
 
             "body_links_query" => {
                 let arc_storage = Arc::new(self.storage.clone());
-                let engine = LinksEngine::new(arc_storage.clone());
+                let engine = LinksEngine::new(arc_storage);
                 let node_type = args.get("type").and_then(|v| v.as_str()).unwrap_or("asset");
                 let node_id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 let max_hops = args.get("max_hops").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
                 let min_weight = args.get("min_weight").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 let include_semantic = args.get("include_semantic").and_then(|v| v.as_bool()).unwrap_or(true);
 
-                let links = engine.query_links(node_type, node_id)?;
-                let mut out = format!("文件级实体关联拓扑 (共 {} 条):\n", links.len());
-                for l in links {
-                    out.push_str(&format!("  - [{}] {} --({})--> [{}] {} (置信度: {:.2})\n",
-                        l.source_type, l.source_id, l.relation, l.target_type, l.target_id, l.confidence));
-                }
-
-                let tiers: Vec<&str> = if include_semantic {
-                    vec!["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC"]
-                } else {
-                    vec!["L1_EXPLICIT", "L2_STRUCTURAL"]
-                };
-                let root_cand = if node_id.contains(':') {
-                    node_id.to_string()
-                } else {
-                    format!("{}:{}", node_type, node_id)
-                };
-                if let Ok(sub) = arc_storage.traverse_fact_graph_filtered(&root_cand, max_hops, min_weight, Some(&tiers)) {
-                    if !sub.edges.is_empty() {
-                        out.push_str(&format!("\n属性图谱分层关系 ({} 跳, 共 {} 条边):\n", max_hops, sub.edges.len()));
-                        for e in &sub.edges {
-                            out.push_str(&format!(
-                                "  - [{} w={:.2} {}] {} --({})--> {}\n",
-                                e.evidence_tier, e.weight, e.direction_kind, e.source_id, e.relation, e.target_id
-                            ));
-                        }
-                    }
-                }
-                Ok(out)
+                engine.format_query_report(node_type, node_id, max_hops, min_weight, include_semantic)
             }
 
             "body_links_visualize" => {

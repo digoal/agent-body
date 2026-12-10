@@ -300,26 +300,51 @@ impl BriefAssembler {
             .filter(|s| s.len() >= 2)
             .collect();
 
-        // 一次批量拉取持久化事实图谱节点（SQLite < 500 μs，避免扫盘与派生子进程）
-        let all_nodes = self.storage.list_all_fact_nodes(500).unwrap_or_default();
-        let tool_nodes: Vec<_> = all_nodes.iter().filter(|n| n.node_type == "tool").collect();
-        let port_nodes: Vec<_> = all_nodes.iter().filter(|n| n.node_type == "port").collect();
-        let proj_nodes: Vec<_> = all_nodes.iter().filter(|n| n.node_type == "project").collect();
+        // 按 node_type 精确拉取持久化事实图谱节点，彻底避免 list_all_fact_nodes(500) 字典序截断 tool:/service:
+        let tool_owned = self.storage.list_fact_nodes_by_type("tool", 200).unwrap_or_default();
+        let port_owned = self.storage.list_fact_nodes_by_type("port", 200).unwrap_or_default();
+        let proj_owned = self.storage.list_fact_nodes_by_type("project", 500).unwrap_or_default();
+        let tool_nodes: Vec<&crate::storage::models::FactNodeRecord> = tool_owned.iter().collect();
+        let port_nodes: Vec<&crate::storage::models::FactNodeRecord> = port_owned.iter().collect();
+        let proj_nodes: Vec<&crate::storage::models::FactNodeRecord> = proj_owned.iter().collect();
 
         let tight_mode = budget_tokens <= 120;
         let max_tools = if tight_mode { 3 } else { 5 };
         let max_ports = if tight_mode { 3 } else { 5 };
         let max_repos = if tight_mode { 2 } else { 3 };
 
-        // 1. 工具能力：优先消费 fact_nodes(tool)，空库时走免子进程路径探测
+        // 1. 工具能力：优先消费 fact_nodes(tool) 中的已安装工具，空库或零匹配时回退至免子进程已安装清单概览
         if !tool_nodes.is_empty() {
-            let mut scored_tools: Vec<(usize, &crate::storage::models::FactNodeRecord)> = tool_nodes
+            let is_node_installed = |n: &crate::storage::models::FactNodeRecord| -> bool {
+                n.properties
+                    .get("installed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_else(|| n.properties.get("binary_path").map(|v| !v.is_null()).unwrap_or(false))
+            };
+            let mut scored_tools: Vec<(bool, usize, &crate::storage::models::FactNodeRecord)> = tool_nodes
                 .iter()
                 .map(|n| {
+                    let tags_str = n
+                        .properties
+                        .get("tags")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .unwrap_or_default();
                     let hay = format!(
-                        "{} {} {}",
+                        "{} {} {} {} {}",
                         n.name.to_lowercase(),
                         n.label.to_lowercase(),
+                        n.properties
+                            .get("category")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_lowercase(),
+                        tags_str.to_lowercase(),
                         n.properties
                             .get("description")
                             .and_then(|v| v.as_str())
@@ -327,14 +352,21 @@ impl BriefAssembler {
                             .to_lowercase()
                     );
                     let hits = q_terms.iter().filter(|t| hay.contains(*t)).count();
-                    (hits, *n)
+                    (is_node_installed(n), hits, *n)
                 })
                 .collect();
-            scored_tools.sort_by_key(|a| std::cmp::Reverse(a.0));
+            if scored_tools.iter().any(|(inst, _, _)| *inst) {
+                scored_tools.retain(|(inst, _, _)| *inst);
+            }
+            scored_tools.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.name.cmp(&b.2.name))
+            });
             let tool_line = scored_tools
                 .iter()
                 .take(max_tools)
-                .map(|(_, n)| {
+                .map(|(_, _, n)| {
                     let desc = n
                         .properties
                         .get("description")
@@ -351,18 +383,27 @@ impl BriefAssembler {
             let mut cap_engine = crate::fact::CapabilityEngine::new();
             cap_engine.scan_host_paths_only();
             let res = cap_engine.query(tool_query);
-            if !res.all_matching_tools.is_empty() {
-                let tool_line = res
-                    .all_matching_tools
+            let has_direct_match = !res.all_matching_tools.is_empty();
+            let fallback_tools = if has_direct_match {
+                res.all_matching_tools
+            } else {
+                cap_engine.list_installed_tools(max_tools)
+            };
+            if !fallback_tools.is_empty() {
+                let tool_line = fallback_tools
                     .iter()
                     .take(max_tools)
                     .map(|t| format!("{} ({})", t.tool_name, format::truncate_clean(&t.description, 36)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                lines.push(format!("- **可用工具**: {}\n", tool_line));
+                if has_direct_match {
+                    lines.push(format!("- **可用工具**: {}\n", tool_line));
+                } else {
+                    lines.push(format!("- **可用工具 (宿主机高频概览)**: {}\n", tool_line));
+                }
                 score = score.saturating_add(15);
             } else {
-                lines.push("- **可用工具**: 无法获取\n".to_string());
+                lines.push("- **可用工具**: 未发现直接匹配工具（可用 `body_fact_query` 查询完整宿主机工具清单）\n".to_string());
             }
         }
 
@@ -789,6 +830,69 @@ pub fn estimate_tokens(text: &str) -> usize {
 mod tests {
     use super::*;
     use crate::storage::Storage;
+
+    #[test]
+    fn test_brief_fact_section_not_truncated_at_500_and_no_unobtainable_fallback() {
+        let storage = Storage::open_in_memory().expect("in-memory");
+        // 插入 510 个 file/project 节点以模拟超过 500 字典序阈值
+        for idx in 0..510 {
+            let id = format!("file:/tmp/filler_{idx:04}.rs");
+            storage
+                .upsert_fact_node(&crate::storage::models::FactNodeRecord {
+                    id,
+                    node_type: "file".to_string(),
+                    name: format!("filler_{idx:04}.rs"),
+                    label: "filler".to_string(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("upsert filler");
+        }
+        // 插入字典序在 500 之后的 tool 节点（包含未安装与已安装工具）
+        storage
+            .upsert_fact_node(&crate::storage::models::FactNodeRecord {
+                id: "tool:uninstalled_tool".to_string(),
+                node_type: "tool".to_string(),
+                name: "uninstalled_tool".to_string(),
+                label: "未安装测试工具".to_string(),
+                properties: serde_json::json!({"binary_path": null, "description": "核心场景与效果无关工具"}),
+                updated_at: None,
+            })
+            .expect("upsert uninstalled");
+        storage
+            .upsert_fact_node(&crate::storage::models::FactNodeRecord {
+                id: "tool:rg".to_string(),
+                node_type: "tool".to_string(),
+                name: "rg".to_string(),
+                label: "ripgrep".to_string(),
+                properties: serde_json::json!({"binary_path": "/usr/bin/rg", "installed": true, "description": "高速文本搜索"}),
+                updated_at: None,
+            })
+            .expect("upsert rg");
+
+        let assembler = BriefAssembler::new(storage, None);
+        let output = assembler
+            .assemble(&BriefRequest {
+                query: "agent-body 核心场景与效果".to_string(),
+                session_id: "sess-brief-tool".to_string(),
+                budget_tokens: 1200,
+            })
+            .expect("assemble");
+        assert!(!output.markdown.contains("无法获取"));
+        assert!(!output.markdown.contains("uninstalled_tool"), "存在已安装工具时应过滤未安装工具:\n{}", output.markdown);
+        assert!(output.markdown.contains("rg ("), "应优先输出已安装 tool:rg:\n{}", output.markdown);
+
+        // 冷启动空库也绝不输出 "无法获取"
+        let empty_assembler = make_assembler();
+        let cold_out = empty_assembler
+            .assemble(&BriefRequest {
+                query: "完全无工具关键词的非能力意图".to_string(),
+                session_id: "sess-cold".to_string(),
+                budget_tokens: 1200,
+            })
+            .expect("assemble cold");
+        assert!(!cold_out.markdown.contains("无法获取"), "冷启动不应输出无法获取:\n{}", cold_out.markdown);
+    }
 
     fn make_assembler() -> BriefAssembler {
         let storage = Storage::open_in_memory().expect("in-memory storage");

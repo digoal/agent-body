@@ -36,6 +36,7 @@ pub struct JitMemoryEntry<'a> {
     pub summary: Option<&'a str>,
     pub pinned: bool,
     pub trust_level: &'a str,
+    pub provenance: Option<&'a str>,
     pub meta_suffix: String,
 }
 
@@ -59,6 +60,34 @@ pub fn is_critical_memory(pinned: bool, trust_level: &str, memory_type: &str) ->
     pinned
         || trust_level.eq_ignore_ascii_case("high")
         || memory_type.eq_ignore_ascii_case("decision")
+}
+
+/// 判断是否属于自动会话收尾/流水任务记忆（Standard 模式下不展开长表格正文，也不计入非 pinned 关键记忆）
+pub fn is_auto_session_entry(entry: &JitMemoryEntry<'_>) -> bool {
+    if entry.pinned {
+        return false;
+    }
+    if entry
+        .provenance
+        .map(str::trim)
+        .is_some_and(|p| p.eq_ignore_ascii_case("session:close"))
+    {
+        return true;
+    }
+    if !entry.memory_type.eq_ignore_ascii_case("task") {
+        return false;
+    }
+    entry.content.starts_with("## 会话收尾记录")
+        || entry.content.contains("Auto Session Summary")
+        || entry.content.contains("完工环境总结")
+        || entry.content.contains("宿主环境变更回溯")
+        || entry.content.contains("| 文件路径 | 状态 |")
+        || entry.content.contains("| 时间 | 类型 | 目标对象 |")
+}
+
+fn is_critical_entry(entry: &JitMemoryEntry<'_>) -> bool {
+    !is_auto_session_entry(entry)
+        && is_critical_memory(entry.pinned, entry.trust_level, entry.memory_type)
 }
 
 fn format_full_line(entry: &JitMemoryEntry<'_>) -> String {
@@ -101,7 +130,7 @@ fn count_delivered(text: &str, entries: &[JitMemoryEntry<'_>]) -> (usize, usize)
         let marker = format!("(ID: {})", e.id);
         if text.contains(&marker) {
             included += 1;
-            if is_critical_memory(e.pinned, e.trust_level, e.memory_type) {
+            if is_critical_entry(e) {
                 critical_included += 1;
             }
         }
@@ -175,10 +204,7 @@ pub fn pack_memory_entries(
     detail: MemoryDetailLevel,
 ) -> JitPackResult {
     let total_hits = entries.len();
-    let critical_total = entries
-        .iter()
-        .filter(|e| is_critical_memory(e.pinned, e.trust_level, e.memory_type))
-        .count();
+    let critical_total = entries.iter().filter(|e| is_critical_entry(e)).count();
 
     if budget_tokens == 0 {
         let full_lines: Vec<String> = entries.iter().map(format_full_line).collect();
@@ -249,7 +275,8 @@ pub fn pack_memory_entries(
         };
     }
 
-    if detail == MemoryDetailLevel::Standard {
+    let has_auto_session = entries.iter().any(is_auto_session_entry);
+    if detail == MemoryDetailLevel::Standard && !has_auto_session {
         let mut raw_all = String::from(header);
         for line in &full_lines {
             raw_all.push_str(line);
@@ -276,12 +303,12 @@ pub fn pack_memory_entries(
     // 关键记忆优先配额，保持组内相对排序
     let mut priority_order: Vec<usize> = Vec::with_capacity(entries.len());
     for (i, e) in entries.iter().enumerate() {
-        if is_critical_memory(e.pinned, e.trust_level, e.memory_type) {
+        if is_critical_entry(e) {
             priority_order.push(i);
         }
     }
     for (i, e) in entries.iter().enumerate() {
-        if !is_critical_memory(e.pinned, e.trust_level, e.memory_type) {
+        if !is_critical_entry(e) {
             priority_order.push(i);
         }
     }
@@ -368,7 +395,9 @@ pub fn pack_memory_entries(
             let trail = if would_need_notice { notice } else { "" };
 
             chosen[idx] = Some(full_lines[idx].clone());
-            if estimate_tokens(&render_candidate(header, &chosen, trail)) <= budget_tokens {
+            if !is_auto_session_entry(&entries[idx])
+                && estimate_tokens(&render_candidate(header, &chosen, trail)) <= budget_tokens
+            {
                 is_compressed[idx] = false;
                 continue;
             }
@@ -427,6 +456,126 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_standard_mode_caps_auto_session_table_while_preserving_decision() {
+        let long_table = format!(
+            "## 会话收尾记录\n| 文件路径 | 状态 |\n{}",
+            "| /root/new/src/agent-body/src/mod.rs | modified |\n".repeat(40)
+        );
+        let entries = vec![
+            JitMemoryEntry {
+                id: "sess-close-1",
+                memory_type: "task",
+                trust_level: "high",
+                pinned: false,
+                provenance: None,
+                content: &long_table,
+                summary: None,
+                meta_suffix: String::new(),
+            },
+            JitMemoryEntry {
+                id: "dec-1",
+                memory_type: "decision",
+                trust_level: "high",
+                pinned: false,
+                provenance: None,
+                content: "核心架构决策：始终优先保留决策原意",
+                summary: None,
+                meta_suffix: String::new(),
+            },
+        ];
+
+        let packed = pack_memory_entries(
+            "召回:\n",
+            &entries,
+            1200,
+            MemoryDetailLevel::Standard,
+        );
+        assert!(packed.text.contains("核心架构决策：始终优先保留决策原意"));
+        assert!(packed.text.len() < long_table.len(), "Standard 模式应压缩 session:close 大表格");
+        assert!(packed.compressed_hits >= 1);
+    }
+
+    #[test]
+    fn test_standard_mode_folds_prod_session_close_template_and_respects_pinned() {
+        let prod_table = format!(
+            "会话 [abc] 完工环境总结 (dry_run: false):\n### 宿主环境变更回溯 (Changes Summary)\n| 时间 | 类型 | 目标对象 | 来源 | 简要说明 |\n{}",
+            "| 2026-12-10 | file | /root/new/src/agent-body/src/lib.rs | edit | 更新核心逻辑与校验 |\n".repeat(12)
+        );
+        // 1) provenance = Some("session:close") 确定性折叠
+        let with_prov = vec![
+            JitMemoryEntry {
+                id: "sess-prod-1",
+                memory_type: "note",
+                trust_level: "high",
+                pinned: false,
+                provenance: Some("session:close"),
+                content: &prod_table,
+                summary: None,
+                meta_suffix: String::new(),
+            },
+            JitMemoryEntry {
+                id: "dec-keep-1",
+                memory_type: "decision",
+                trust_level: "high",
+                pinned: false,
+                provenance: Some("manual"),
+                content: "核心架构决策：保留关键技术选型说明",
+                summary: None,
+                meta_suffix: String::new(),
+            },
+        ];
+        let packed_prov = pack_memory_entries(
+            "召回:\n",
+            &with_prov,
+            1200,
+            MemoryDetailLevel::Standard,
+        );
+        assert!(packed_prov.text.contains("核心架构决策：保留关键技术选型说明"));
+        assert!(packed_prov.text.len() < prod_table.len());
+        assert_eq!(packed_prov.compressed_hits, 1);
+
+        // 2) provenance = None 但 memory_type = "task" 且命中真实模板文案兜底
+        let with_template = vec![JitMemoryEntry {
+            id: "sess-prod-2",
+            memory_type: "task",
+            trust_level: "high",
+            pinned: false,
+            provenance: None,
+            content: &prod_table,
+            summary: None,
+            meta_suffix: String::new(),
+        }];
+        let packed_tpl = pack_memory_entries(
+            "召回:\n",
+            &with_template,
+            1200,
+            MemoryDetailLevel::Standard,
+        );
+        assert!(packed_tpl.text.len() < prod_table.len());
+        assert_eq!(packed_tpl.compressed_hits, 1);
+
+        // 3) pinned = true 即使 provenance = Some("session:close") 也不折叠
+        let pinned_entry = vec![JitMemoryEntry {
+            id: "sess-pinned-1",
+            memory_type: "task",
+            trust_level: "high",
+            pinned: true,
+            provenance: Some("session:close"),
+            content: &prod_table,
+            summary: None,
+            meta_suffix: String::new(),
+        }];
+        let packed_pinned = pack_memory_entries(
+            "召回:\n",
+            &pinned_entry,
+            2000,
+            MemoryDetailLevel::Standard,
+        );
+        assert_eq!(packed_pinned.compressed_hits, 0);
+        assert!(packed_pinned.text.contains("| 时间 | 类型 | 目标对象 | 来源 | 简要说明 |"));
+    }
+
+    #[test]
     fn test_jit_pack_preserves_95pct_critical_recall_and_cuts_tokens_30pct() {
         let mut owned_contents: Vec<String> = Vec::new();
         let mut owned_ids: Vec<String> = Vec::new();
@@ -451,6 +600,7 @@ mod tests {
                 },
                 pinned: i < 5,
                 trust_level: if i < 10 { "high" } else { "low" },
+                provenance: None,
                 meta_suffix: " [RRF: 0.0310]".to_string(),
             })
             .collect();
@@ -489,6 +639,7 @@ mod tests {
             summary: None,
             pinned: false,
             trust_level: "high",
+            provenance: None,
             meta_suffix: String::new(),
         }];
         let micro = pack_memory_entries(
@@ -527,6 +678,7 @@ mod tests {
                 summary: None,
                 pinned: i == 0,
                 trust_level: if i < 2 { "high" } else { "low" },
+                provenance: None,
                 meta_suffix: String::new(),
             })
             .collect();

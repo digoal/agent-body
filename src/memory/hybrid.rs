@@ -302,7 +302,12 @@ impl HybridSearchEngine {
                 .map(|m| {
                     let pin = if m.pinned { 0.15 } else { 0.0 };
                     let heat = ((m.access_count.max(0) as f32).ln_1p() * 0.04).min(0.15);
-                    (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45)
+                    let base = (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45);
+                    if !m.pinned && is_auto_session_memory(m) {
+                        base * 0.75
+                    } else {
+                        base
+                    }
                 })
                 .unwrap_or(1.0);
             let total_rrf = (score_fts + score_vec + score_fuzzy + score_graph) * scalar_mod;
@@ -399,32 +404,63 @@ impl HybridSearchEngine {
         }
 
         // 探索型旁路：若活跃摘要未覆盖细节关键词，从 archived（睡眠整理折叠保留的原件，非 outdated/tombstoned）回补召回
+        // 注意：回补属于“兜底候选”，分值严格低于活跃通道 Rank-1 常规下限，且需达到最小词覆盖率并排除自动收尾流水噪音
+        let real_hybrid_count = results.len();
         let q_lower = query.trim().to_ascii_lowercase();
         let q_terms: Vec<String> = q_lower
             .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c <= '\u{7f}')
             .map(|s| s.trim().to_string())
             .filter(|s| s.len() >= 3)
             .collect();
+        let min_hits = if q_terms.len() >= 2 {
+            q_terms.len().div_ceil(2).max(2).min(q_terms.len())
+        } else {
+            1
+        };
         let mut seen: std::collections::HashSet<String> =
             results.iter().map(|r| r.memory.id.clone()).collect();
         let all_archived = self.storage.list_all_memories(1000).unwrap_or_default();
+        let mut archived_hits: Vec<(usize, HybridSearchResult)> = Vec::new();
         for m in all_archived {
             if m.status != "archived" || !m.is_trusted() || m.is_expired() || seen.contains(&m.id) {
                 continue;
             }
+            if !m.pinned && is_auto_session_memory(&m) {
+                continue;
+            }
             let hay = format!("{} {} {}", m.id, m.content, m.summary.as_deref().unwrap_or("")).to_ascii_lowercase();
             let hit_cnt = q_terms.iter().filter(|t| hay.contains(t.as_str())).count();
-            if hit_cnt > 0 {
-                let boost = 0.02 + (hit_cnt as f32 * 0.015);
+            if hit_cnt >= min_hits {
+                let hit_ratio = (hit_cnt as f32 / q_terms.len().max(1) as f32).clamp(0.0, 1.0);
+                // 维度对齐至 [0.0015, 0.0045]，确保不高于活跃多路/单路 RRF 命中（~0.015+）
+                let boost = 0.0015 + 0.0030 * hit_ratio;
                 seen.insert(m.id.clone());
-                results.push(HybridSearchResult {
-                    memory: m,
-                    rrf_score: boost,
-                    fts_rank: None,
-                    vec_rank: None,
-                    cosine_similarity: None,
-                });
+                archived_hits.push((
+                    hit_cnt,
+                    HybridSearchResult {
+                        memory: m,
+                        rrf_score: boost,
+                        fts_rank: None,
+                        vec_rank: None,
+                        cosine_similarity: None,
+                    },
+                ));
             }
+        }
+        archived_hits.sort_by(|a, b| {
+            b.0.cmp(&a.0).then_with(|| {
+                b.1.rrf_score
+                    .partial_cmp(&a.1.rrf_score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
+        let backfill_cap = if real_hybrid_count == 0 {
+            limit
+        } else {
+            real_hybrid_count.min(limit / 2)
+        };
+        for (_, hit) in archived_hits.into_iter().take(backfill_cap) {
+            results.push(hit);
         }
         results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(limit);
@@ -457,9 +493,94 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
+/// 判断是否为自动会话收尾/流水任务记忆（非人工决策/事实）
+fn is_auto_session_memory(m: &crate::storage::models::MemoryRecord) -> bool {
+    let prov = m.provenance.trim();
+    let is_session_close = prov.eq_ignore_ascii_case("session:close");
+    let is_unknown_task = m.memory_type.eq_ignore_ascii_case("task")
+        && (prov.is_empty() || prov.eq_ignore_ascii_case("unknown"));
+    is_session_close || is_unknown_task
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_archived_backfill_does_not_outrank_active_and_filters_session_close() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let make_rec = |id: &str, mtype: &str, content: &str, status: &str, prov: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: mtype.to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: Vec::new(),
+            weight: 1.0,
+            pinned: false,
+            status: status.to_string(),
+            embedding: Vec::new(),
+            provenance: prov.to_string(),
+            confidence: 1.0,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+        };
+        // 1. 插入一条活跃决策记忆，命中 FTS + 摘要
+        let active_dec = make_rec(
+            "dec-agent-body",
+            "decision",
+            "agent-body 核心召回与混合检索架构决策：采用 RRF 融合排序",
+            "active",
+            "manual",
+        );
+        storage.insert_memory(&active_dec).expect("insert active");
+
+        // 2. 插入一条带高噪声词的 archived session:close 流水记忆（trust_level=high）
+        let sess_arch = make_rec(
+            "sess-arch-1",
+            "task",
+            "## 会话收尾记录\n| 文件路径 | 状态 |\n| /root/new/src/agent-body/src/main.rs | modified |",
+            "archived",
+            "session:close",
+        );
+        storage.insert_memory(&sess_arch).expect("insert sess_arch");
+
+        // 3. 插入一条普通高信任归档事实记忆（恰好完整命中查询中的两个英文 token）
+        let normal_arch = make_rec(
+            "arch-fact-1",
+            "fact",
+            "agent-body benchmark baseline details for search latency",
+            "archived",
+            "manual",
+        );
+        storage.insert_memory(&normal_arch).expect("insert normal_arch");
+
+        let engine = HybridSearchEngine::new(storage);
+        let (results, _dec, _trace) = engine
+            .search_hybrid_with_gate_traced("agent-body benchmark", 5)
+            .await
+            .expect("search");
+
+        assert!(!results.is_empty());
+        assert_eq!(results[0].memory.id, "dec-agent-body", "活跃决策必须排在归档回补之前");
+        assert!(
+            results.iter().all(|r| r.memory.id != "sess-arch-1"),
+            "非 pinned 的 session:close 归档流水不应进入回补"
+        );
+        if let Some(arch_hit) = results.iter().find(|r| r.memory.id == "arch-fact-1") {
+            assert!(
+                arch_hit.rrf_score < results[0].rrf_score,
+                "归档回补得分 {} 必须严格低于活跃命中 {}",
+                arch_hit.rrf_score,
+                results[0].rrf_score
+            );
+        }
+    }
 
     #[tokio::test]
     async fn test_cosine_similarity() {

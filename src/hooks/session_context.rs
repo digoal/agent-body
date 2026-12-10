@@ -70,6 +70,7 @@ struct SanitizedCandidate {
     summary: Option<String>,
     pinned: bool,
     trust_level: String,
+    provenance: String,
 }
 
 /// 构造 `SessionStart` 注入消息；若无匹配胶囊且无作用域命中记忆则返回 `None`。
@@ -341,6 +342,7 @@ fn hydrate_scoped_memories(
                 .filter(|s| !s.is_empty()),
             pinned: item.record.pinned,
             trust_level: item.record.trust_level,
+            provenance: item.record.provenance,
         })
         .collect();
 
@@ -353,6 +355,7 @@ fn hydrate_scoped_memories(
             summary: c.summary.as_deref(),
             pinned: c.pinned,
             trust_level: &c.trust_level,
+            provenance: Some(&c.provenance),
             meta_suffix: String::new(),
         })
         .collect();
