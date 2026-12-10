@@ -15,6 +15,30 @@
 
 ---
 
+## 30 秒看懂与一行命令上手
+
+写给每天重度用 **Claude Code / Cursor / Codex / Antigravity** 的开发者——把你的跨会话交接、目录互斥锁、端口防撞与可追溯记忆，装进一个零外部依赖的本地 Rust 单二进制。
+
+```bash
+# 1. 下载签名 Release + SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+
+# 2. 源码版 / 最新版一键初始化默认轻量档位（10 个核心 MCP 工具，< 3.5 KB Schema）并打印客户端 MCP 配置片段
+agent-body init --profile core --client claude   # 支持: claude | cursor | codex | agy | hermes
+```
+
+**先说清适不适合你（来自仓内 68 组配对 A/B 实测，详见 [v1.2.0-ga-summary.md](docs/eval/v1.2.0-ga-summary.md)）**：
+
+| 你的真实工作流 | 实测结果（不画饼） | 结论 |
+|---|---|---|
+| **隔夜/跨工具续做同一仓库（`Track 3`）** | `cache_inclusive` 总 Token **`-47.28%`**、轮次 **`-33.33%`**（`6 -> 4` 轮）、跨库串扰 **`0`** | ✅ 强烈推荐接入 `core` 档与接力胶囊 |
+| **仅看新生成 Token（`Track 3 uncached`）** | pooled **`-19.29%`**（Claude `-27.36%` / Gemini `-26.36%`），距 `-30%` 尚差 2.6–10.7 个百分点 | 🔬 公开剖析中，见 [track3-uncached-gap-analysis.md](docs/eval/track3-uncached-gap-analysis.md) |
+| **单次冷启动一次性问答（`Track 1`）** | `uncached` **`+1.11%`**（仅持平冷启动税） | ❌ 一次性杂题不要装它指望省钱 |
+
+> 🚀 **正在招募 3–5 位外部开发者参与 30 天实测（`2027-01-08` 公开复盘）**：5 分钟零侵入接入，哪怕第二天弃用也可以把真实槽点提给 [Canary Feedback](.github/ISSUE_TEMPLATE/canary_feedback.yml)（详见 [CANARY-RECRUITMENT.md](docs/eval/CANARY-RECRUITMENT.md)）。
+
+---
+
 ## 为什么需要 Agent 本体？
 
 市面上已有大量聚焦“对话摘要”或“外部向量记忆”的项目，但它们没有解决 AI Agent 在真实宿主机干活时更底层的断层：**LLM 只有临时大脑皮层，却没有常驻宿主机的物理身体（无本体感觉、无痛觉反射、无跨大脑连续性）**。

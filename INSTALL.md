@@ -90,9 +90,20 @@ source "$HOME/.cargo/env"
 
 ---
 
-## 三、一键编译与生产安装
+## 三、一键安装与编译部署
 
-### 方案 A：从源码直接编译安装 (推荐)
+### 方案 0：预编译签名二进制一键安装（最快 `< 1` 分钟，无需 Rust 工具链）
+
+支持 Linux / macOS 的 `x86_64` 与 `arm64`，自动下载 GitHub Release 压缩包并强制校验 `.sha256`：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+# 如需指定版本、目标客户端（claude/cursor/codex/agy/hermes）或先干跑预览：
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --dry-run
+```
+
+### 方案 A：从源码直接编译安装 (推荐用于开发与最新特性)
 
 ```bash
 # 1. 克隆代码仓库

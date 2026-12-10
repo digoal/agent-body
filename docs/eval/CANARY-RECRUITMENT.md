@@ -27,13 +27,14 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 详细步骤见 [`CANARY-30D.md`](CANARY-30D.md)，核心只需三步：
 
 ```bash
-# 1. 下载 v1.2.2 Release 签名二进制放入 ~/.local/bin（或从源码 `make install`）
+# 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin（无需 Rust；也可 `make install` 从源码编译）
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 agent-body --version
 agent-body preflight
 
-# 2. 在你的真实研发仓库执行冷启动初始化与感知（默认 `--profile core`，仅暴露 10 个轻量 MCP 工具；可选 `--client <claude|codex|cursor|agy|hermes> --out-dir <path>`）
+# 2. 在你的真实研发仓库执行冷启动初始化与感知（默认 `--profile core`，仅暴露 10 个轻量 MCP 工具；传 `--client <claude|codex|cursor|agy|hermes>` 会顺带打印即插即用的 MCP 配置片段与生成 Hook）
 cd /path/to/your-repo
-agent-body init --profile core
+agent-body init --profile core --client claude
 agent-body body manifest
 ```
 

@@ -525,11 +525,11 @@ fn test_cli_init_cold_start_and_dry_run() {
     let tmp_home = tempfile::tempdir().expect("tempdir home");
     let agent_body_dir = tmp_home.path().join(".agent-body");
 
-    // 1. --dry-run 不落盘 config.toml 与 body.db
+    // 1. --dry-run 不落盘 config.toml 与 body.db，且 --client claude 返回即插即用 MCP 片段
     let dry_out = Command::new(bin)
         .env("HOME", tmp_home.path())
         .env_remove("AGENT_BODY_CONFIG")
-        .args(["init", "--profile", "core", "--dry-run", "--json"])
+        .args(["init", "--profile", "core", "--client", "claude", "--dry-run", "--json"])
         .output()
         .expect("run init dry-run");
     assert!(
@@ -541,6 +541,14 @@ fn test_cli_init_cold_start_and_dry_run() {
         serde_json::from_slice(&dry_out.stdout).expect("parse init dry-run json");
     assert_eq!(dry_json["dry_run"], true);
     assert_eq!(dry_json["mcp_profile"], "core");
+    assert!(dry_json["mcp_config_hint"]
+        .as_str()
+        .map(|s| s.contains(".claude.json"))
+        .unwrap_or(false));
+    assert!(dry_json["mcp_config_snippet"]
+        .as_str()
+        .map(|s| s.contains("\"agent-body\""))
+        .unwrap_or(false));
     assert!(!agent_body_dir.join("config.toml").exists());
     assert!(!agent_body_dir.join("body.db").exists());
 

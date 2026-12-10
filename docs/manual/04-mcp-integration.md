@@ -59,7 +59,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 
 | MCP 工具名 | 核心功能 | 核心参数说明 |
 |---|---|---|
-| `body_brief` | 一键获取宿主硬件、活跃任务、资产、记忆简报与 AOPCC 开工乐观直通租约 (`<=120 tok`)，支持按需附加脱敏召回回执 (`RecallReceipt`) | `query`, `session_id`, `budget_tokens`（非 `core` 档另含 `include_receipt`） |
+| `body_brief` | 一键获取宿主硬件、活跃任务、资产、记忆简报与 AOPCC 开工乐观直通租约 (`<=120 tok`)，支持按需附加脱敏召回回执 (`RecallReceipt`) | `query`, `session_id`, `budget_tokens`, `include_receipt` |
 | `body_placement_suggest` | 索取新文件/工程的标准存放路径与命名建议 | `object_type`, `name`, `intent`, `security_level` |
 | `body_placement_rules` | 查看生效的 8 大目录放置规范 | 无 |
 | `body_placement_learn` | 放置规范自演化：聚类挖掘新规则候选与持久化（`accept=true` 受 `L2_SUPERVISED` 门控并内置同名/CAS 防覆写保护） | `min_samples`, `accept`, `candidate_id`, `expected_rule_count`, `approval_token` |
@@ -70,8 +70,8 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
-| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 4 字段） | `memory_type`, `content`, `summary`, `expires_at`（完整档另含 `supersedes_id`, `expected_version`, `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
-| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `as_of_epoch`, `include_history`, `tenant_scope`（非 `core` 档另含 `include_receipt`） |
+| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段） | `memory_type`, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
+| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `include_receipt`（完整档另含 `as_of_epoch`, `include_history`, `tenant_scope`） |
 | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、`retire_id`/`history_id` 修订链追溯与 CAS 淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `retire_id`, `expected_version`, `retire_reason`, `history_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
 | `body_links_visualize` | 导出当前实体拓扑关系为 Mermaid 架构图 (支持触发 L2/L3 挖掘) | `limit`, `discover_semantic` |

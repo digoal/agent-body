@@ -19,8 +19,10 @@
 ### 步骤 A：安装与预检
 
 ```bash
-# 方式 1：从 GitHub Releases 下载签名二进制，并用 sha256 / verify_release 验签后放入 ~/.local/bin
-# 方式 2：从源码构建安装（需 Rust 工具链）
+# 方式 1（推荐）：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览）
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core
+
+# 方式 2：从源码构建安装（需 Rust 工具链，含最新 `init` 命令与全部边界修复）
 make install
 agent-body --version
 agent-body preflight
@@ -33,10 +35,10 @@ cd /path/to/your-project
 agent-body body manifest
 ```
 
-按默认轻量配置初始化（默认 `--profile core`，持久化 `mcp_profile = "core"`、建库并运行环境预检；如需同步生成客户端 Hook，可附加 `--client <agy|claude|codex|cursor|hermes> --out-dir <path>`）：
+按默认轻量配置初始化（默认 `--profile core`，持久化 `mcp_profile = "core"`、建库并运行环境预检；附加 `--client <agy|claude|codex|cursor|hermes>` 可同步生成客户端 Hook 并打印即插即用 MCP 配置片段，需要指定 Hook 目录时可加 `--out-dir <path>`）：
 
 ```bash
-agent-body init --profile core
+agent-body init --profile core --client claude
 ```
 
 > 档位边界说明：`core`（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt` 以及 `body_memory_add` 的 `supersedes_id` / `expected_version`；若需在 MCP 侧使用 `body_state` 修订与历史动作（`memory_retire` / `memory_history`），请改用 `agent-body init --profile dev` 或通过 CLI `agent-body memory retire` / `agent-body memory audit --history-id` 操作。

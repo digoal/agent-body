@@ -731,6 +731,7 @@ pub(crate) fn handle_init(
         Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate(ct, out_dir, dry_run)?),
         None => None,
     };
+    let mcp_snippet = client_type.and_then(client_mcp_snippet);
     let hook_path = hook_res
         .as_ref()
         .and_then(|r| r.written_path.clone().or_else(|| Some(r.relative_path.clone())));
@@ -749,6 +750,8 @@ pub(crate) fn handle_init(
             "body_id": manifest.as_ref().map(|m| m.body_id.as_str()),
             "organs_count": manifest.as_ref().map(|m| m.organs.len()).unwrap_or(0),
             "hook_path": hook_path,
+            "mcp_config_hint": mcp_snippet.map(|(h, _)| h),
+            "mcp_config_snippet": mcp_snippet.map(|(_, s)| s),
             "next_steps": [
                 "agent-body body manifest",
                 "agent-body preflight",
@@ -773,6 +776,12 @@ pub(crate) fn handle_init(
         if let Some(hp) = &hook_path {
             println!("  - 客户端 Hook: {}", hp);
         }
+        if let Some((hint, snippet)) = mcp_snippet {
+            println!("  - MCP 接入片段 ({}):", hint);
+            for line in snippet.lines() {
+                println!("      {}", line);
+            }
+        }
         println!("  - 下一步: `agent-body body manifest` / 在客户端挂载 `agent-body mcp`");
     }
 
@@ -780,4 +789,24 @@ pub(crate) fn handle_init(
         anyhow::bail!("preflight required checks failed; run `agent-body preflight` for details");
     }
     Ok(())
+}
+
+/// 按客户端类型返回即插即用的 stdio MCP 配置提示与片段。
+fn client_mcp_snippet(ct: agent_body::hooks::ClientType) -> Option<(&'static str, &'static str)> {
+    use agent_body::hooks::ClientType;
+    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+    match ct {
+        ClientType::Claude => Some((
+            "~/.claude.json 或执行 `claude mcp add agent-body -- agent-body mcp`",
+            STDIO_JSON,
+        )),
+        ClientType::Cursor => Some((".cursor/mcp.json 或 Cursor Settings -> MCP", STDIO_JSON)),
+        ClientType::Codex => Some((
+            "~/.codex/config.toml",
+            "[mcp_servers.agent-body]\ncommand = \"agent-body\"\nargs = [\"mcp\"]",
+        )),
+        ClientType::Agy => Some(("Antigravity MCP 配置", STDIO_JSON)),
+        ClientType::Hermes => Some(("Hermes MCP 配置", STDIO_JSON)),
+        ClientType::Git => None,
+    }
 }
