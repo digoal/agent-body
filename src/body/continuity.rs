@@ -273,10 +273,17 @@ impl ContinuityManager {
             }
         }
         let cps = storage.list_body_checkpoints(Some(status), 100)?;
-        Ok(cps.into_iter().find(|cp| {
-            (body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
-                && Self::workspace_roots_match(cp.workspace_root.as_deref(), &norm_ws)
-        }))
+        let matched_ws: Vec<BodyCheckpointRecord> = cps
+            .into_iter()
+            .filter(|cp| Self::workspace_roots_match(cp.workspace_root.as_deref(), &norm_ws))
+            .collect();
+        if let Some(preferred) = matched_ws
+            .iter()
+            .find(|cp| body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+        {
+            return Ok(Some(preferred.clone()));
+        }
+        Ok(matched_ws.into_iter().next())
     }
 
     /// 检测其他工作区是否存在未消费的活跃胶囊（用于 #28 明确提示而非跨区误消费）
@@ -1195,5 +1202,54 @@ mod tests {
         .expect("explicit")
         .expect("found by id");
         assert_eq!(explicit.checkpoint.checkpoint_id, saved.checkpoint_id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_find_latest_for_workspace_fallback_symlink_and_legacy_body_id() {
+        let storage = Storage::open_in_memory().expect("open");
+        let base = tempfile::tempdir().expect("tempdir");
+        let real_ws = base.path().join("real/proj");
+        let real_sub = real_ws.join("src/nested");
+        std::fs::create_dir_all(real_ws.join(".claude")).expect("mkdir .claude");
+        std::fs::write(real_ws.join(".claude/settings.json"), "{}").expect("write settings");
+        std::fs::create_dir_all(&real_sub).expect("mkdir sub");
+
+        let link_ws = base.path().join("var_symlink_proj");
+        std::os::unix::fs::symlink(&real_ws, &link_ws).expect("symlink");
+
+        let cp = BodyCheckpointRecord {
+            checkpoint_id: "cp-auto-symlink-legacy-body".to_string(),
+            body_id: "body-local".to_string(),
+            from_brain: "hook:claude:stop".to_string(),
+            session_id: "s-sym".to_string(),
+            goal_summary: "symlink fallback hit".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "next".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e-sym".to_string(),
+            created_at: Utc::now().to_rfc3339(),
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some(link_ws.to_string_lossy().to_string()),
+        };
+        storage.insert_body_checkpoint(&cp).expect("insert");
+
+        let found = ContinuityManager::find_latest_for_workspace(
+            &storage,
+            &compute_body_id(),
+            &real_sub.to_string_lossy(),
+            "active",
+        )
+        .expect("query")
+        .expect("symlinked workspace with different body_id must still match via fallback");
+        assert_eq!(found.checkpoint_id, cp.checkpoint_id);
     }
 }

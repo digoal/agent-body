@@ -154,15 +154,21 @@ pub(crate) fn build_session_start_injection_with_client(
                 .list_body_checkpoints(Some("resumed"), 20)
                 .ok()
                 .and_then(|cps| {
-                    cps.into_iter().find(|cp| {
-                        (cp.body_id.is_empty() || cp.body_id == body_id)
-                            && cp
-                                .workspace_root
+                    let empty_ws: Vec<BodyCheckpointRecord> = cps
+                        .into_iter()
+                        .filter(|cp| {
+                            cp.workspace_root
                                 .as_deref()
                                 .map(str::trim)
                                 .unwrap_or("")
                                 .is_empty()
-                    })
+                        })
+                        .collect();
+                    empty_ws
+                        .iter()
+                        .find(|cp| cp.body_id.is_empty() || cp.body_id == body_id)
+                        .cloned()
+                        .or_else(|| empty_ws.into_iter().next())
                 })
                 .and_then(not_expired)
         } else {
