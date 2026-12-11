@@ -10,6 +10,7 @@ pub mod client_gen;
 pub(crate) mod client_merge;
 pub(crate) mod client_templates;
 pub(crate) mod client_templates_ext;
+pub mod client_uninstall;
 pub mod diagnoser;
 pub mod dispatcher;
 pub mod distill;

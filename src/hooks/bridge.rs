@@ -214,7 +214,7 @@ pub fn handle_bridge_with_storage_for_client(
         }
         "stop" => handle_stop(client, &payload),
         "session_end" => handle_session_end(client, &payload),
-        "session_start" => handle_session_start(cfg, storage, &payload)?,
+        "session_start" => handle_session_start(cfg, storage, &payload, client.as_str())?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
         "post_tool" => handle_post_tool_with_storage(&payload, storage),
         _ => json!({}),
@@ -346,7 +346,7 @@ where
             }
         }
         "session_start" => match load_storage() {
-            Ok(storage) => handle_session_start(cfg, &storage, &payload)?,
+            Ok(storage) => handle_session_start(cfg, &storage, &payload, client.as_str())?,
             Err(err) => handle_session_start_storage_unavailable(&err),
         },
         _ => json!({}),
@@ -571,9 +571,13 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
     let ident = crate::hooks::bridge_clients::payload_agent_identity(payload);
     let caller_agent = (!ident.agent_id.is_empty()).then_some(ident.agent_id.as_str());
     let caller_session = (!ident.session_id.is_empty()).then_some(ident.session_id.as_str());
+    let caller_subagent = payload
+        .get("agentId")
+        .or_else(|| payload.get("agent_id"))
+        .and_then(|v| v.as_str());
 
     let engine = AgentHookEngine::new(storage.clone());
-    let res = engine.pre_tool_call_with_context(
+    let res = engine.pre_tool_call_with_subagent(
         tname,
         &args,
         cfg.effective_runtime_mode(),
@@ -581,6 +585,7 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
         caller_agent,
         caller_session,
         cwd,
+        caller_subagent,
     );
 
     if !res.allowed {
@@ -596,6 +601,12 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
             format!("[agent-body 阻断] {}", reason)
         };
         return json!({ "decision": "deny", "reason": msg });
+    }
+    if let Some(msg) = res.subagent_contention_warning {
+        return json!({
+            "decision": "ask",
+            "reason": format!("[agent-body 同会话协作锁冲突] {}", msg)
+        });
     }
     if res.has_warnings {
         let reason = res
@@ -742,7 +753,12 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
     json!({})
 }
 
-fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Result<Value> {
+fn handle_session_start(
+    cfg: &Config,
+    storage: &Storage,
+    payload: &Value,
+    client_name: &str,
+) -> Result<Value> {
     if let Some(session_id) = payload
         .get("conversationId")
         .and_then(|v| v.as_str())
@@ -778,9 +794,11 @@ fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Res
         }));
     }
 
-    if let Some(system_message) = crate::hooks::session_context::build_session_start_injection(
+    if let Some(system_message) = crate::hooks::session_context::build_session_start_injection_with_client(
         storage,
         payload,
+        None,
+        client_name,
     ) {
         return Ok(json!({
             "injectSteps": [{
@@ -1335,6 +1353,7 @@ mod tests {
             &cfg,
             &storage,
             &json!({ "conversationId": "conv-cold-start-1" }),
+            "agy",
         )
         .expect("cold session_start");
         assert_eq!(cold, json!({}));
@@ -1374,6 +1393,7 @@ mod tests {
             &cfg,
             &storage,
             &json!({ "conversationId": "conv-cold-start-2" }),
+            "agy",
         )
         .expect("capsule session_start");
         let msg = resumed["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -1416,6 +1436,7 @@ mod tests {
             &cfg,
             &storage,
             &json!({ "conversationId": "conv-track3-2" }),
+            "agy",
         )
         .expect("capsule session_start");
         let msg = resumed["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -1869,5 +1890,102 @@ mod tests {
         );
         assert!(!goal.starts_with("<command-"));
         assert!(!goal.starts_with('#'));
+    }
+
+    #[test]
+    fn test_issue_29_same_session_subagent_lock_contention_ask() {
+        let cfg = Config::default();
+        let storage = Storage::open_in_memory().expect("open");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let locked_dir = tmp.path().join("src");
+        std::fs::create_dir_all(&locked_dir).expect("mkdir");
+        let target_file = locked_dir.join("mod.rs");
+
+        let coord = crate::coordination::CoordinationEngine::new(storage.provider().clone());
+        let acq = coord
+            .try_acquire(&crate::coordination::LockRequest {
+                resource_type: crate::coordination::ResourceType::Directory,
+                resource_id: locked_dir.to_string_lossy().to_string(),
+                scope: crate::coordination::LockScope::Exclusive,
+                holder_agent: "claude-main".to_string(),
+                holder_pid: None,
+                ttl_seconds: 120,
+                metadata: Some(json!({ "session_id": "sess-sub-29" })),
+            })
+            .expect("acquire");
+        assert!(matches!(acq, crate::coordination::LockResult::Granted { .. }));
+
+        // 1. Subagent `a1` writes -> allowed & claims lock subagent ownership
+        let p_a1 = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            json!({
+                "conversationId": "sess-sub-29",
+                "agentId": "a1",
+                "cwd": tmp.path().to_string_lossy(),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": { "path": target_file.to_string_lossy() }
+                }
+            }),
+        );
+        let r_a1 = handle_pre_tool_with_storage(&p_a1, &cfg, &storage);
+        assert_eq!(r_a1["decision"], "allow", "a1 first claim: {}", r_a1);
+
+        // 2. Subagent `a1` writes again -> allowed
+        let r_a1_again = handle_pre_tool_with_storage(&p_a1, &cfg, &storage);
+        assert_eq!(r_a1_again["decision"], "allow", "a1 second write: {}", r_a1_again);
+
+        // 3. Sibling subagent `a2` in SAME session writes -> `ask` naming both `a1` and `a2`
+        let p_a2 = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            json!({
+                "conversationId": "sess-sub-29",
+                "agentId": "a2",
+                "cwd": tmp.path().to_string_lossy(),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": { "path": target_file.to_string_lossy() }
+                }
+            }),
+        );
+        let r_a2 = handle_pre_tool_with_storage(&p_a2, &cfg, &storage);
+        assert_eq!(r_a2["decision"], "ask", "a2 contention: {}", r_a2);
+        let reason_a2 = r_a2["reason"].as_str().unwrap_or("");
+        assert!(reason_a2.contains("a1") && reason_a2.contains("a2"), "{}", reason_a2);
+
+        // 4. Main agent (no agentId) in same session writes -> allowed
+        let p_main = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            json!({
+                "conversationId": "sess-sub-29",
+                "cwd": tmp.path().to_string_lossy(),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": { "path": target_file.to_string_lossy() }
+                }
+            }),
+        );
+        let r_main = handle_pre_tool_with_storage(&p_main, &cfg, &storage);
+        assert_eq!(r_main["decision"], "allow", "main bypass: {}", r_main);
+
+        // 5. Different session `sess-other-29` writes -> hard `deny`
+        let p_s2 = attach_agent_identity(
+            &cfg,
+            BridgeClient::Claude,
+            json!({
+                "conversationId": "sess-other-29",
+                "agentId": "a1",
+                "cwd": tmp.path().to_string_lossy(),
+                "toolCall": {
+                    "name": "write_file",
+                    "args": { "path": target_file.to_string_lossy() }
+                }
+            }),
+        );
+        let r_s2 = handle_pre_tool_with_storage(&p_s2, &cfg, &storage);
+        assert_eq!(r_s2["decision"], "deny", "cross-session deny: {}", r_s2);
     }
 }

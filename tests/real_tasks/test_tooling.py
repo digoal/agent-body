@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import struct
 import subprocess
@@ -695,6 +696,119 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         rem = mod.count_remaining_missing(conn)
         self.assertEqual(rem, (0, 0, 0))
         conn.close()
+
+    def test_client_template_cli_commands_exist(self) -> None:
+        cli_sources = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8")
+            for rel in ("src/cli_args.rs", "src/cli_subcommands.rs")
+        )
+
+        def to_kebab(name: str) -> str:
+            return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+        enum_variants: dict[str, dict[str, str | None]] = {}
+        enum_pattern = re.compile(
+            r"pub\(crate\)\s+enum\s+(\w+)\s*\{(.*?)\n\}",
+            re.DOTALL,
+        )
+        for enum_name, body in enum_pattern.findall(cli_sources):
+            variants: dict[str, str | None] = {}
+            pending_name: str | None = None
+            in_variant: str | None = None
+            brace_depth = 0
+            for raw_line in body.splitlines():
+                line = raw_line.strip()
+                if brace_depth == 0:
+                    m_name = re.search(r'#\[command\([^]]*\bname\s*=\s*"([^"]+)"', line)
+                    if m_name:
+                        pending_name = m_name.group(1)
+                    if not line or line.startswith("#[") or line.startswith("//"):
+                        continue
+                    m_var = re.match(r"^([A-Z][A-Za-z0-9_]*)\b(.*)$", line)
+                    if m_var:
+                        var_name = pending_name or to_kebab(m_var.group(1))
+                        pending_name = None
+                        rest = m_var.group(2)
+                        variants[var_name] = None
+                        if "{" in rest and "}" not in rest:
+                            in_variant = var_name
+                            brace_depth = rest.count("{") - rest.count("}")
+                else:
+                    m_sub = re.search(r"action\s*:\s*(\w+Commands)", line)
+                    if m_sub and in_variant is not None:
+                        variants[in_variant] = m_sub.group(1)
+                    brace_depth += line.count("{") - line.count("}")
+                    if brace_depth <= 0:
+                        brace_depth = 0
+                        in_variant = None
+            enum_variants[enum_name] = variants
+
+        top_commands = enum_variants.get("Commands", {})
+        self.assertIn("coordination", top_commands)
+        self.assertIn("hooks", top_commands)
+
+        template_files = (
+            "src/hooks/client_gen.rs",
+            "src/hooks/client_templates.rs",
+            "src/hooks/client_templates_ext.rs",
+        )
+        cmd_re = re.compile(
+            r'(?:`|"command":\s*")agent-body\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9-]*))?'
+        )
+        discovered: set[tuple[str, str | None]] = set()
+        for rel in template_files:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            prod_text = re.split(
+                r"\n#\[cfg\(test\)\]\s*\nmod\s+tests\b", text, maxsplit=1
+            )[0]
+            for top, sub in cmd_re.findall(prod_text):
+                if top in top_commands and top_commands[top] is not None and sub:
+                    discovered.add((top, sub))
+                else:
+                    discovered.add((top, None))
+
+        self.assertGreater(len(discovered), 10)
+        for top, sub in sorted(discovered):
+            self.assertIn(
+                top,
+                top_commands,
+                f"Template references unknown top-level command: agent-body {top}",
+            )
+            sub_enum = top_commands[top]
+            if sub_enum is not None:
+                self.assertIsNotNone(
+                    sub,
+                    f"Template invokes subcommand-grouped CLI without subcommand: {top}",
+                )
+                self.assertIn(
+                    sub,
+                    enum_variants.get(sub_enum, {}),
+                    f"Template references unknown subcommand: agent-body {top} {sub}",
+                )
+
+        bin_candidates = [
+            ROOT / "target/release/agent-body",
+            ROOT / "target/debug/agent-body",
+        ]
+        bin_path = next((p for p in bin_candidates if p.is_file()), None)
+        if bin_path is not None:
+            for top, sub in sorted(discovered):
+                args = [str(bin_path), top]
+                if sub is not None:
+                    args.append(sub)
+                args.append("--help")
+                proc = subprocess.run(
+                    args,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"`{' '.join(args)}` failed ({proc.returncode}): {proc.stderr}",
+                )
 
 
 if __name__ == "__main__":

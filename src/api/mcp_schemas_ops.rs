@@ -445,6 +445,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "open_blockers": { "type": "array", "items": { "type": "string" } },
                         "next_step_hint": { "type": "string" },
                         "checkpoint_id": { "type": "string" },
+                        "workspace_root": { "type": "string" },
                         "lock_action": { "type": "string", "enum": ["list", "check", "acquire", "renew", "release"] },
                         "resource_type": { "type": "string" },
                         "resource_id": { "type": "string" },

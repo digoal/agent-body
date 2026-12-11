@@ -55,6 +55,51 @@ fn main() -> Result<()> {
             },
         );
     }
+    if let Commands::Uninstall {
+        client,
+        out_dir,
+        purge_data,
+        dry_run,
+        json,
+    } = &cli.command
+    {
+        let clients = agent_body::hooks::client_uninstall::parse_uninstall_clients(client)?;
+        let (config_path, data_dir) =
+            agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
+        let report = agent_body::hooks::client_uninstall::run_uninstall(
+            &agent_body::hooks::client_uninstall::UninstallOptions {
+                clients,
+                out_dir: out_dir.clone(),
+                purge_data: *purge_data,
+                dry_run: *dry_run,
+                data_dir,
+                config_path,
+            },
+        )?;
+        if *json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!(
+                "{}",
+                agent_body::hooks::client_uninstall::format_uninstall_report(&report)
+            );
+        }
+        return Ok(());
+    }
+    if let Commands::Hooks {
+        action: HooksCommands::Bridge { event, client },
+    } = &cli.command
+    {
+        let (config_path, _data_dir) =
+            agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
+        if !config_path.exists() {
+            let bridge_client = client.parse::<agent_body::hooks::BridgeClient>()?;
+            return agent_body::hooks::client_uninstall::emit_uninitialized_bridge_passthrough(
+                event,
+                bridge_client,
+            );
+        }
+    }
     let cfg = Config::load_or_default(cli.config.as_deref())?;
 
     // 极速零 DB 快路径：distill 包装器与 hooks bridge 无 DB 事件不打开 SQLite
@@ -211,6 +256,7 @@ fn main() -> Result<()> {
 fn cli_command_label(cmd: &Commands) -> &'static str {
     match cmd {
         Commands::Init { .. } => "init",
+        Commands::Uninstall { .. } => "uninstall",
         Commands::Status => "status",
         Commands::Tui { .. } => "tui",
         Commands::Brief { .. } => "brief",
@@ -322,5 +368,6 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "memory", "lineage", "--include-neg-cache", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "memory", "split", "mrg-123", "--reason", "false_positive"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "memory", "dream", "--max-pairs", "40", "--with-metabolism", "--crystallize"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "uninstall", "--client", "all", "--out-dir", ".", "--purge-data", "--dry-run", "--json"]).is_ok());
     }
 }

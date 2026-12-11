@@ -30,6 +30,10 @@ pub struct EventArchiveReport {
     pub events_pruned: usize,
     #[serde(default)]
     pub audit_projections_pruned: usize,
+    #[serde(default)]
+    pub changes_archived: usize,
+    #[serde(default)]
+    pub changes_pruned: usize,
     pub bytes_written: u64,
     pub archive_dir: PathBuf,
     pub skipped_reason: Option<String>,
@@ -157,7 +161,78 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         report.bytes_written += archived_entry.bytes_written;
     }
 
+    archive_stale_changes(
+        provider,
+        archive_dir,
+        &base_cutoff_iso,
+        max_per_cycle,
+        now,
+        &mut report,
+    )?;
+
     Ok(report)
+}
+
+fn archive_stale_changes<P: StorageProvider + ?Sized>(
+    provider: &P,
+    archive_dir: &Path,
+    effective_cutoff_iso: &str,
+    max_per_cycle: usize,
+    now: DateTime<Utc>,
+    report: &mut EventArchiveReport,
+) -> Result<()> {
+    let fetch_limit = if max_per_cycle == 0 {
+        usize::MAX
+    } else {
+        max_per_cycle.saturating_add(1)
+    };
+    let mut eligible = provider.list_changes_before(effective_cutoff_iso, fetch_limit)?;
+    if eligible.is_empty() {
+        return Ok(());
+    }
+    eligible.sort_by(|a, b| {
+        let ta = a.created_at.as_deref().unwrap_or("");
+        let tb = b.created_at.as_deref().unwrap_or("");
+        compare_rfc3339_or_str(ta, tb).then_with(|| a.id.cmp(&b.id))
+    });
+
+    let (batch, prune_cutoff_iso) = select_lossless_by(
+        eligible,
+        |rec| rec.created_at.as_deref().unwrap_or(""),
+        effective_cutoff_iso,
+        max_per_cycle,
+    );
+    if batch.is_empty() {
+        return Ok(());
+    }
+
+    ensure_private_archive_dir(archive_dir)?;
+    let archived_entry = write_atomic_jsonl_gz_bundle(
+        archive_dir,
+        "changes",
+        &batch,
+        |rec| rec.created_at.as_deref().unwrap_or(""),
+        &prune_cutoff_iso,
+        now,
+    )?;
+    let pruned = provider.prune_old_changes(&prune_cutoff_iso)?;
+
+    report.streams_processed += 1;
+    report.files_written += 1;
+    report.changes_archived += archived_entry.event_count;
+    report.changes_pruned += pruned;
+    report.bytes_written += archived_entry.bytes_written;
+    Ok(())
+}
+
+fn compare_rfc3339_or_str(a: &str, b: &str) -> std::cmp::Ordering {
+    match (
+        chrono::DateTime::parse_from_rfc3339(a),
+        chrono::DateTime::parse_from_rfc3339(b),
+    ) {
+        (Ok(da), Ok(db)) => da.with_timezone(&Utc).cmp(&db.with_timezone(&Utc)),
+        _ => a.cmp(b),
+    }
 }
 
 fn resolve_archive_dir(cfg: &Config) -> PathBuf {
@@ -235,25 +310,43 @@ fn select_lossless_batch(
     effective_cutoff_iso: &str,
     max_per_cycle: usize,
 ) -> (Vec<agent_body_sdk::KernelEventRecord>, String) {
+    select_lossless_by(
+        eligible,
+        |ev| ev.occurred_at.as_str(),
+        effective_cutoff_iso,
+        max_per_cycle,
+    )
+}
+
+fn select_lossless_by<T, F>(
+    eligible: Vec<T>,
+    ts_of: F,
+    effective_cutoff_iso: &str,
+    max_per_cycle: usize,
+) -> (Vec<T>, String)
+where
+    F: Fn(&T) -> &str,
+{
     if max_per_cycle == 0 || eligible.len() <= max_per_cycle {
         return (eligible, effective_cutoff_iso.to_string());
     }
 
-    let boundary_ts = eligible[max_per_cycle].occurred_at.clone();
-    let split_idx = eligible.partition_point(|ev| ev.occurred_at.as_str() < boundary_ts.as_str());
+    let boundary_ts = ts_of(&eligible[max_per_cycle]).to_string();
+    let split_idx =
+        eligible.partition_point(|item| compare_rfc3339_or_str(ts_of(item), &boundary_ts).is_lt());
     if split_idx > 0 {
         let batch = eligible.into_iter().take(split_idx).collect();
         return (batch, boundary_ts);
     }
 
-    // 同一时间戳在单批次上限之上堆积时，按完整时间戳整体截断，绝不漏删或删重未归档事件
+    // 同一时间戳在单批次上限之上堆积时，按完整时间戳整体截断，绝不漏删或删重未归档记录
     if let Some(next_ts) = eligible
         .iter()
-        .find(|ev| ev.occurred_at.as_str() > boundary_ts.as_str())
-        .map(|ev| ev.occurred_at.clone())
+        .find(|item| compare_rfc3339_or_str(ts_of(item), &boundary_ts).is_gt())
+        .map(|item| ts_of(item).to_string())
     {
         let next_idx =
-            eligible.partition_point(|ev| ev.occurred_at.as_str() < next_ts.as_str());
+            eligible.partition_point(|item| compare_rfc3339_or_str(ts_of(item), &next_ts).is_lt());
         let batch = eligible.into_iter().take(next_idx).collect();
         return (batch, next_ts);
     }
@@ -285,13 +378,35 @@ fn write_atomic_archive_bundle(
     prune_before_iso: &str,
     now: DateTime<Utc>,
 ) -> Result<ArchiveManifestEntry> {
+    write_atomic_jsonl_gz_bundle(
+        archive_dir,
+        stream,
+        batch,
+        |ev| ev.occurred_at.as_str(),
+        prune_before_iso,
+        now,
+    )
+}
+
+fn write_atomic_jsonl_gz_bundle<T, F>(
+    archive_dir: &Path,
+    stream: &str,
+    batch: &[T],
+    ts_of: F,
+    prune_before_iso: &str,
+    now: DateTime<Utc>,
+) -> Result<ArchiveManifestEntry>
+where
+    T: Serialize,
+    F: Fn(&T) -> &str,
+{
     let min_occurred_at = batch
         .first()
-        .map(|ev| ev.occurred_at.clone())
+        .map(|ev| ts_of(ev).to_string())
         .unwrap_or_default();
     let max_occurred_at = batch
         .last()
-        .map(|ev| ev.occurred_at.clone())
+        .map(|ev| ts_of(ev).to_string())
         .unwrap_or_default();
 
     let stamp = now.format("%Y%m%d-%H%M%S");
@@ -696,5 +811,72 @@ mod tests {
             .query_audit_events(&AuditQueryFilter::default())
             .expect("query remaining audit events");
         assert_eq!(remaining.len(), 8);
+    }
+
+    #[test]
+    fn test_issue_32_compact_archives_and_prunes_stale_changes_losslessly() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open sqlite");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_dir = tmp.path().join("archive");
+        let now = Utc::now();
+
+        for i in 0..8 {
+            let ts = if i < 5 {
+                (now - Duration::days(45 - i as i64)).to_rfc3339()
+            } else {
+                (now - Duration::days(2)).to_rfc3339()
+            };
+            provider
+                .record_change(&crate::storage::ChangeRecord {
+                    id: None,
+                    change_type: "file_edit".to_string(),
+                    target: format!("src/mod_{}.rs", i),
+                    description: Some(format!("change {}", i)),
+                    details: serde_json::json!({ "idx": i }),
+                    source: "hook".to_string(),
+                    source_session: Some(format!("sess-{}", i)),
+                    created_at: Some(ts),
+                })
+                .expect("record change");
+        }
+
+        let report = archive_and_prune_events_with_now(&provider, &archive_dir, 30, 1000, now)
+            .expect("compact changes");
+        assert_eq!(report.changes_archived, 5);
+        assert_eq!(report.changes_pruned, 5);
+        assert!(report.files_written >= 1);
+
+        let remaining = provider.list_changes(50).expect("remaining changes");
+        assert_eq!(remaining.len(), 3);
+        for rec in &remaining {
+            let desc = rec.description.as_deref().unwrap_or("");
+            assert!(
+                desc.starts_with("change 5")
+                    || desc.starts_with("change 6")
+                    || desc.starts_with("change 7")
+            );
+        }
+
+        let manifest_text =
+            fs::read_to_string(archive_dir.join("manifest.jsonl")).expect("manifest");
+        let change_entries: Vec<ArchiveManifestEntry> = manifest_text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("manifest entry"))
+            .filter(|e: &ArchiveManifestEntry| e.stream == "changes")
+            .collect();
+        assert_eq!(change_entries.len(), 1);
+        assert_eq!(change_entries[0].event_count, 5);
+
+        let gz_file = File::open(archive_dir.join(&change_entries[0].file_name)).expect("open gz");
+        let mut decoder = flate2::read::GzDecoder::new(gz_file);
+        let mut body = String::new();
+        std::io::Read::read_to_string(&mut decoder, &mut body).expect("decompress");
+        let recovered: Vec<crate::storage::ChangeRecord> = body
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("parse change jsonl"))
+            .collect();
+        assert_eq!(recovered.len(), 5);
     }
 }

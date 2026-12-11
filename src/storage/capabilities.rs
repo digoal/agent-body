@@ -136,6 +136,13 @@ pub trait CoordinationStore: Send + Sync {
     fn count_expired_coordination_locks(&self) -> Result<usize> {
         unsupported("CoordinationStore", "count_expired_coordination_locks")
     }
+    fn update_coordination_lock_metadata(
+        &self,
+        _lock_id: &str,
+        _metadata: &serde_json::Value,
+    ) -> Result<bool> {
+        Ok(false)
+    }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()>;
     fn list_lock_wait_queue(
@@ -255,6 +262,14 @@ pub trait ContinuityStore: Send + Sync {
         _body_id: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
         unsupported("ContinuityStore", "get_latest_active_body_checkpoint")
+    }
+    fn get_latest_body_checkpoint_for_workspace(
+        &self,
+        _body_id: &str,
+        _workspace_root: &str,
+        _status: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        Ok(None)
     }
     fn list_body_checkpoints(
         &self,
@@ -390,5 +405,13 @@ pub trait VitalsStatsStore: Send + Sync {
 pub trait SessionChangesStore: Send + Sync {
     fn list_changes_by_session(&self, _session_id: &str, _limit: usize) -> Result<Vec<ChangeRecord>> {
         unsupported("SessionChangesStore", "list_changes_by_session")
+    }
+
+    fn list_changes_before(&self, _before_iso: &str, _limit: usize) -> Result<Vec<ChangeRecord>> {
+        unsupported("SessionChangesStore", "list_changes_before")
+    }
+
+    fn prune_old_changes(&self, _before_iso: &str) -> Result<usize> {
+        unsupported("SessionChangesStore", "prune_old_changes")
     }
 }

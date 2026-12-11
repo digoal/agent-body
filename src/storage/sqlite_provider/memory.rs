@@ -354,6 +354,52 @@ impl SqliteStorageProvider {
         Ok(rows)
     }
 
+    pub(super) fn impl_list_changes_before(
+        &self,
+        before_iso: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE COALESCE(julianday(created_at) < julianday(?1), created_at < ?1)
+             ORDER BY COALESCE(julianday(created_at), 0.0) ASC, created_at ASC, id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![before_iso, limit as i64], |row| {
+                let details_str: String = row.get(4)?;
+                let details: serde_json::Value =
+                    serde_json::from_str(&details_str).unwrap_or(serde_json::json!({}));
+                Ok(ChangeRecord {
+                    id: Some(row.get(0)?),
+                    change_type: row.get(1)?,
+                    target: row.get(2)?,
+                    description: row.get(3)?,
+                    details,
+                    source: row.get(5)?,
+                    source_session: row.get(6)?,
+                    created_at: Some(row.get(7)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub(super) fn impl_prune_old_changes(&self, before_iso: &str) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM changes
+             WHERE COALESCE(julianday(created_at) < julianday(?1), created_at < ?1)",
+            params![before_iso],
+        )?;
+        Ok(affected)
+    }
+
 
     pub(super) fn impl_touch_memories_accessed(&self, ids: &[&str]) -> Result<usize> {
         let mut seen = std::collections::HashSet::with_capacity(ids.len());

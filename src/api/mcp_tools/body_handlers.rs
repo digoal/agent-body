@@ -412,11 +412,20 @@ impl McpToolRegistry {
                             .unwrap_or_else(|| "mcp-brain".to_string());
                         let cid = args.get("checkpoint_id").and_then(|v| v.as_str());
                         let target_model = args.get("base_model_id").and_then(|v| v.as_str());
-                        let outcome = ContinuityManager::resume_for_brain(
+                        let explicit_ws = args.get("workspace_root").and_then(|v| v.as_str());
+                        let effective_ws = if cid.map(str::trim).is_some_and(|s| !s.is_empty()) {
+                            explicit_ws.and_then(ContinuityManager::resolve_workspace_root)
+                        } else {
+                            explicit_ws
+                                .and_then(ContinuityManager::resolve_workspace_root)
+                                .or_else(ContinuityManager::default_workspace_root)
+                        };
+                        let outcome = ContinuityManager::resume_for_brain_in_workspace(
                             &self.storage,
                             &by_brain,
                             cid,
                             target_model,
+                            effective_ws.as_deref(),
                         )?;
                         if let Some(ref o) = outcome {
                             Ok(serde_json::to_string_pretty(&serde_json::json!({
@@ -427,27 +436,12 @@ impl McpToolRegistry {
                                 "brief_snippet": &o.brief_snippet,
                             }))?)
                         } else {
-                            let hint = ContinuityManager::inspect_latest_resumed_hint(&self.storage, cid)?;
-                            let reason = if let Some(ref last) = hint {
-                                format!(
-                                    "当前暂无活跃待接力胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费 (请确认无并发重复接力，或先执行 handoff_save)",
-                                    last.checkpoint_id,
-                                    last.resumed_at.as_deref().unwrap_or("unknown"),
-                                    last.resumed_by_brain.as_deref().unwrap_or("unknown")
-                                )
-                            } else {
-                                "当前暂无活跃待接力胶囊，且无历史接力记录。".to_string()
-                            };
-                            Ok(serde_json::to_string_pretty(&serde_json::json!({
-                                "resumed": false,
-                                "checkpoint": null,
-                                "attach_mode": null,
-                                "reason": reason,
-                                "brief_snippet": null,
-                                "already_resumed_by": hint.as_ref().and_then(|c| c.resumed_by_brain.clone()),
-                                "last_resumed_checkpoint_id": hint.as_ref().map(|c| c.checkpoint_id.clone()),
-                                "last_resumed_at": hint.as_ref().and_then(|c| c.resumed_at.clone()),
-                            }))?)
+                            let miss = ContinuityManager::build_resume_miss_payload(
+                                &self.storage,
+                                cid,
+                                effective_ws.as_deref(),
+                            )?;
+                            Ok(serde_json::to_string_pretty(&miss)?)
                         }
                     }
                     "heal" => {

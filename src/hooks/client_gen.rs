@@ -184,11 +184,11 @@ impl ClientHookGenerator {
 
 ## System Rules & Constraints
 - **Agent Body Integration**: This host runs `agent-body` to manage environment facts, locks, continuity capsules, and assets.
-- **Claude Code Native Hooks (Phase 81~84)**: `.claude/settings.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, with `.claude/hooks/body_claude_bridge.py` fallback).
+- **Claude Code Native Hooks (Phase 81~84)**: `.claude/settings.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionEnd`, with `.claude/hooks/body_claude_bridge.py` fallback).
   - `Read`: automatically blocked on noisy dirs/lockfiles/minified bundles, sliced on large files (`updatedInput` `offset`/`limit`) with `outline` skeleton navigation, and guarded by `ReadLedger` against duplicate/overlapping re-reads.
   - `Bash`: automatically wrapped with `agent-body distill` on build/test/diff/http/compound commands (exit-code & failure-stack preserved, full output logged to `~/.agent-body/tmp/distill/`).
   - **Dynamic Context Watermark**: `transcript_path` drives `Normal` (<50%) / `Compact` (>=50%) / `Emergency` (>=75%) tiers automatically, resetting immediately on `CHECKPOINT`.
-- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a `协作锁` via `body_state` (`lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body lock acquire`.
+- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a `协作锁` via `body_state` (`lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body coordination acquire`.
 - **Cross-Brain Continuity & Memory (`接力` & 记忆沉淀)**:
   - Save important architecture decisions or pitfalls into long-term memory with `body_memory_add` (or `agent-body memory add`).
   - Save structured cross-session `接力` capsules explicitly with `body_state(action="handoff_save")` before ending complex work, and resume prior context with `body_state(action="handoff_resume")` (the native `Stop` hook also auto-checkpoints your active session on turn end).
@@ -203,7 +203,7 @@ impl ClientHookGenerator {
 
 ## Host Reality & Embodiment Protocol
 - **Session Bootstrap**: Start tasks by reading host context with `agent-body brief` (or `python3 .codex/hooks/body_codex_bridge.py session_start`, or MCP `body_brief`) instead of blindly re-scanning the filesystem.
-- **Port & Concurrency Safety**: Before starting listeners or background daemons, check ports with `agent-body env port <port>` / `agent-body locks list` (or MCP `body_port_check` / `body_lock_acquire`).
+- **Port & Concurrency Safety**: Before starting listeners or background daemons, check ports with `agent-body env port <port>` / `agent-body coordination list` (or MCP `body_port_check` / `body_lock_acquire`).
 - **Unified Native Bridge, Distill & ReadLedger (Phase 81~84)**:
   - Pre-check reads/commands/writes via `agent-body hooks bridge pre_tool --client codex` (or `.codex/hooks/body_codex_bridge.py pre_tool <tool> '<args>'`) to enforce Token Guard, `distill` wrapping, `ReadLedger` deduplication, `outline` skeleton hints, and `transcriptPath` dynamic watermark tiers (`Normal`/`Compact`/`Emergency`).
   - Post-hook updates via `agent-body hooks bridge post_tool --client codex` (or `agent-body hooks post`) for `ReadLedger` invalidation, AOPCC recovery prescriptions, and write-through asset sync.
@@ -250,7 +250,7 @@ exit 0
         }
     }
 
-    fn normalize_target_dir<'a>(client: ClientType, raw: &'a Path) -> std::borrow::Cow<'a, Path> {
+    pub(crate) fn normalize_target_dir<'a>(client: ClientType, raw: &'a Path) -> std::borrow::Cow<'a, Path> {
         let client_subdir: Option<&str> = match client {
             ClientType::Claude => Some(".claude"),
             ClientType::Cursor => Some(".cursor"),

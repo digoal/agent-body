@@ -34,6 +34,24 @@ pub(crate) enum Commands {
         json: bool,
     },
 
+    #[command(about = "无损卸载客户端托管 Hook/规则区块并可选清理本地本体数据")]
+    Uninstall {
+        #[arg(long, default_value = "all", help = "目标客户端: all | agy | cursor | claude | codex | hermes | git (支持逗号分隔)")]
+        client: String,
+
+        #[arg(long, help = "项目根目录（用于剥离仓库内生成的前端规则/Hook/脚本；未传则仅处理本地数据）")]
+        out_dir: Option<PathBuf>,
+
+        #[arg(long, default_value_t = false, help = "显式清理 ~/.agent-body/ 本地数据与配置文件")]
+        purge_data: bool,
+
+        #[arg(long, default_value_t = false, help = "仅预览将清理或删除的文件，不落盘修改")]
+        dry_run: bool,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
+
     #[command(about = "查看 Agent 本体运行状态与六器官统计")]
     Status,
 
@@ -330,6 +348,8 @@ pub(crate) enum BodyCommands {
         by_brain: String,
         #[arg(long)]
         checkpoint_id: Option<String>,
+        #[arg(long, help = "工作区根目录（默认自动解析当前工作区）")]
+        workspace_root: Option<String>,
         #[arg(long, help = "Phase 78 Continuity v2: 当前接管大脑基座模型 ID（同基座热挂/异构回退文本胶囊）")]
         base_model_id: Option<String>,
         #[arg(long, default_value_t = false)]

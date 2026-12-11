@@ -284,6 +284,49 @@ impl PgStorageProvider {
         Ok(results)
     }
 
+    pub(super) fn impl_list_changes_before(
+        &self,
+        before_iso: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let cutoff_dt = chrono::DateTime::parse_from_rfc3339(before_iso)?.with_timezone(&chrono::Utc);
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE created_at < $1
+             ORDER BY created_at ASC, id ASC
+             LIMIT $2",
+            &[&cutoff_dt, &(limit as i64)],
+        )?;
+        let mut results = Vec::new();
+        for row in rows {
+            let id_i64: i64 = row.get(0);
+            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(7);
+            results.push(ChangeRecord {
+                id: Some(id_i64),
+                change_type: row.get(1),
+                target: row.get(2),
+                description: row.get(3),
+                details: row.get(4),
+                source: row.get(5),
+                source_session: row.get(6),
+                created_at: created.map(|c| c.to_rfc3339()),
+            });
+        }
+        Ok(results)
+    }
+
+    pub(super) fn impl_prune_old_changes(&self, before_iso: &str) -> Result<usize> {
+        let cutoff_dt = chrono::DateTime::parse_from_rfc3339(before_iso)?.with_timezone(&chrono::Utc);
+        let mut client = self.lock_client()?;
+        let affected = client.execute("DELETE FROM changes WHERE created_at < $1", &[&cutoff_dt])?;
+        Ok(affected as usize)
+    }
+
 
     pub(super) fn impl_search_memories_fuzzy_db(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let q_trim = query.trim();

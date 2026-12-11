@@ -23,14 +23,18 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     if archive_report.events_archived > 0
                         || archive_report.events_pruned > 0
                         || archive_report.audit_projections_pruned > 0
+                        || archive_report.changes_archived > 0
+                        || archive_report.changes_pruned > 0
                     {
                         println!(
-                            "📦 事件无损归档完成: 归档 {} 条 (写入 {} 个 .jsonl.gz，共 {} B，裁剪热库 {} 条，裁剪审计投影 {} 条) -> {:?}",
+                            "📦 事件与变更无损归档完成: 归档事件 {} 条 / 变更 {} 条 (写入 {} 个 .jsonl.gz，共 {} B，裁剪事件 {} 条，裁剪审计投影 {} 条，裁剪变更 {} 条) -> {:?}",
                             archive_report.events_archived,
+                            archive_report.changes_archived,
                             archive_report.files_written,
                             archive_report.bytes_written,
                             archive_report.events_pruned,
                             archive_report.audit_projections_pruned,
+                            archive_report.changes_pruned,
                             archive_report.archive_dir
                         );
                     }
@@ -297,6 +301,10 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     }))?);
                 }
             }
+        }
+
+        Commands::Uninstall { .. } => {
+            anyhow::bail!("uninstall 应由 main 入口在初始化配置前直接执行");
         }
 
         Commands::Init {

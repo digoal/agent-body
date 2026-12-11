@@ -142,6 +142,20 @@ impl DuckDbStorageProvider {
         Ok(affected > 0)
     }
 
+    pub(super) fn impl_update_coordination_lock_metadata(
+        &self,
+        lock_id: &str,
+        metadata: &serde_json::Value,
+    ) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        let meta_str = serde_json::to_string(metadata)?;
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET metadata = ?1 WHERE lock_id = ?2",
+            params![meta_str, lock_id],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub(super) fn impl_delete_coordination_lock_if_holder(
         &self,
         lock_id: &str,
@@ -442,6 +456,14 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
 
     fn count_expired_coordination_locks(&self) -> Result<usize> {
         self.impl_count_expired_coordination_locks()
+    }
+
+    fn update_coordination_lock_metadata(
+        &self,
+        lock_id: &str,
+        metadata: &serde_json::Value,
+    ) -> Result<bool> {
+        self.impl_update_coordination_lock_metadata(lock_id, metadata)
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

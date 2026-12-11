@@ -108,6 +108,9 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
     if let Some(agent_type) = extract_str(raw, &["agentType", "agent_type", "subagentType", "subagent_type"]) {
         out.insert("agentType".to_string(), Value::String(agent_type));
     }
+    if let Some(session_source) = extract_str(raw, &["sessionSource", "session_source", "source"]) {
+        out.insert("sessionSource".to_string(), Value::String(session_source));
+    }
     if let Some(step) = raw
         .get("stepIdx")
         .or_else(|| raw.get("step_idx"))

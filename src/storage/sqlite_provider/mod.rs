@@ -551,6 +551,14 @@ impl crate::storage::ContinuityStore for SqliteStorageProvider {
     fn get_latest_active_body_checkpoint(&self, body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
         self.impl_get_latest_active_body_checkpoint(body_id)
     }
+    fn get_latest_body_checkpoint_for_workspace(
+        &self,
+        body_id: &str,
+        workspace_root: &str,
+        status: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        self.impl_get_latest_body_checkpoint_for_workspace(body_id, workspace_root, status)
+    }
     fn list_body_checkpoints(&self, status_filter: Option<&str>, limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
         self.impl_list_body_checkpoints(status_filter, limit)
     }

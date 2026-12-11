@@ -76,39 +76,98 @@ struct SanitizedCandidate {
 }
 
 /// 构造 `SessionStart` 注入消息；若无匹配胶囊且无作用域命中记忆则返回 `None`。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_session_start_injection(storage: &Storage, payload: &Value) -> Option<String> {
-    build_session_start_injection_with_cwd(storage, payload, None)
+    build_session_start_injection_with_client(storage, payload, None, "session_start")
 }
 
 /// 可测试入口：支持显式传入工作目录兜底路径以验证冷/热启动作用域边界。
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn build_session_start_injection_with_cwd(
     storage: &Storage,
     payload: &Value,
     fallback_cwd: Option<&str>,
 ) -> Option<String> {
+    build_session_start_injection_with_client(storage, payload, fallback_cwd, "session_start")
+}
+
+/// 带客户端来源的 `SessionStart` 注入构造（支持子目录解析、自动胶囊 TTL、消费与 `/compact` 保留）
+pub(crate) fn build_session_start_injection_with_client(
+    storage: &Storage,
+    payload: &Value,
+    fallback_cwd: Option<&str>,
+    client_name: &str,
+) -> Option<String> {
     let cwd = extract_workspace_cwd(payload, fallback_cwd);
-    let workspace_slug = cwd.as_deref().and_then(derive_workspace_slug);
+    let resolved_ws = cwd
+        .as_deref()
+        .and_then(ContinuityManager::resolve_workspace_root);
+    let workspace_slug = resolved_ws
+        .as_deref()
+        .or(cwd.as_deref())
+        .and_then(derive_workspace_slug);
+
+    let session_source = payload
+        .get("sessionSource")
+        .or_else(|| payload.get("source"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let is_compact = session_source.as_deref() == Some("compact");
 
     let body_id = crate::body::manifest::compute_body_id();
-    let active_cp = if let Some(ref cur_cwd) = cwd {
-        storage
-            .list_body_checkpoints(Some("active"), 50)
+    let now = chrono::Utc::now();
+    let ttl_days = ContinuityManager::auto_capsule_ttl_days();
+    let not_expired =
+        |cp: BodyCheckpointRecord| -> Option<BodyCheckpointRecord> {
+            (!ContinuityManager::is_capsule_expired(&cp, now, ttl_days)).then_some(cp)
+        };
+
+    let active_cp = if let Some(ref ws) = resolved_ws {
+        let active_hit = ContinuityManager::find_latest_for_workspace(storage, &body_id, ws, "active")
             .ok()
-            .and_then(|cps| {
-                cps.into_iter().find(|cp| {
-                    (cp.body_id.is_empty() || cp.body_id == body_id)
-                        && ContinuityManager::workspace_roots_match(
-                            cp.workspace_root.as_deref(),
-                            cur_cwd,
-                        )
-                })
-            })
+            .flatten()
+            .and_then(not_expired);
+        if active_hit.is_some() {
+            active_hit
+        } else if is_compact {
+            ContinuityManager::find_latest_for_workspace(storage, &body_id, ws, "resumed")
+                .ok()
+                .flatten()
+                .and_then(not_expired)
+        } else {
+            None
+        }
     } else {
-        storage
+        let global_active = storage
             .get_latest_active_body_checkpoint(&body_id)
             .ok()
             .flatten()
             .or_else(|| storage.get_latest_active_body_checkpoint("").ok().flatten())
+            .filter(|cp| cp.workspace_root.as_deref().map(str::trim).unwrap_or("").is_empty())
+            .and_then(not_expired);
+        if global_active.is_some() {
+            global_active
+        } else if is_compact {
+            storage
+                .list_body_checkpoints(Some("resumed"), 20)
+                .ok()
+                .and_then(|cps| {
+                    cps.into_iter().find(|cp| {
+                        (cp.body_id.is_empty() || cp.body_id == body_id)
+                            && cp
+                                .workspace_root
+                                .as_deref()
+                                .map(str::trim)
+                                .unwrap_or("")
+                                .is_empty()
+                    })
+                })
+                .and_then(not_expired)
+        } else {
+            None
+        }
     };
 
     let capsule_text = active_cp
@@ -116,10 +175,31 @@ pub(crate) fn build_session_start_injection_with_cwd(
         .map(render_capsule_snippet)
         .filter(|s| !s.trim().is_empty());
 
+    // #27: 常规 SessionStart 首次注入自动胶囊后消费归档（/compact 保持只读，手动 handoff 胶囊交由 handoff_resume 显式消费）
+    if !is_compact && capsule_text.is_some() {
+        if let Some(ref cp) = active_cp {
+            if cp.status == "active" && ContinuityManager::is_auto_capsule(cp) {
+                let by = if client_name.trim().is_empty() {
+                    "hook:session_start".to_string()
+                } else {
+                    format!("hook:{}:session_start", client_name.trim())
+                };
+                if let Err(e) =
+                    storage.mark_body_checkpoint_resumed(&cp.checkpoint_id, &by, &now.to_rfc3339())
+                {
+                    eprintln!(
+                        "[SessionContext][WARN] 消费自动胶囊 `{}` 失败: {}",
+                        cp.checkpoint_id, e
+                    );
+                }
+            }
+        }
+    }
+
     let memories_text = hydrate_scoped_memories(
         storage,
         active_cp.as_ref(),
-        cwd.as_deref(),
+        resolved_ws.as_deref().or(cwd.as_deref()),
         workspace_slug.as_deref(),
         capsule_text.as_deref().unwrap_or(""),
     );
@@ -905,5 +985,161 @@ mod tests {
             "无匹配工作区胶囊与记忆的 projC 不得注入 projA/projB/legacy 胶囊: {:?}",
             out_c
         );
+    }
+
+    #[test]
+    fn test_issue_27_auto_capsule_consume_on_inject_ttl_and_compact_read_only() {
+        let storage = Storage::open_in_memory().expect("open");
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join(".claude")).expect("mkdir .claude");
+        std::fs::write(dir.path().join(".claude/settings.json"), "{}").expect("write settings");
+        let root_str = dir.path().to_string_lossy().to_string();
+
+        // 1. Over-TTL auto capsule should not be injected
+        let old_ts = (chrono::Utc::now() - chrono::Duration::days(9)).to_rfc3339();
+        let old_cp = crate::storage::BodyCheckpointRecord {
+            checkpoint_id: "cp-auto-old-ttl".to_string(),
+            body_id: "body-local".to_string(),
+            from_brain: "hook:claude:session_end".to_string(),
+            session_id: "sess-old".to_string(),
+            goal_summary: "expired auto capsule goal".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "old".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e1".to_string(),
+            created_at: old_ts,
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some(root_str.clone()),
+        };
+        storage.insert_body_checkpoint(&old_cp).expect("save old");
+
+        let sub = dir.path().join("src/nested");
+        std::fs::create_dir_all(&sub).expect("mkdir sub");
+        let payload_norm = json!({
+            "cwd": sub.to_string_lossy(),
+            "sessionSource": "startup",
+        });
+        assert!(
+            build_session_start_injection_with_client(&storage, &payload_norm, None, "claude")
+                .is_none(),
+            "expired auto capsule must not be injected"
+        );
+
+        // 2. Fresh auto capsule: injected once, consumed as resumed, then re-injected only on compact
+        let fresh_cp = crate::storage::BodyCheckpointRecord {
+            checkpoint_id: "cp-auto-fresh-1".to_string(),
+            body_id: "body-local".to_string(),
+            from_brain: "hook:claude:stop".to_string(),
+            session_id: "sess-fresh".to_string(),
+            goal_summary: "fresh auto capsule goal".to_string(),
+            active_files: vec!["src/lib.rs".to_string()],
+            active_locks: vec![],
+            verified_facts: vec!["ok".to_string()],
+            open_blockers: vec![],
+            next_step_hint: "verify".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e2".to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some(root_str),
+        };
+        storage.insert_body_checkpoint(&fresh_cp).expect("save fresh");
+
+        let first =
+            build_session_start_injection_with_client(&storage, &payload_norm, None, "claude")
+                .expect("first normal SessionStart must inject");
+        assert!(first.contains("fresh auto capsule goal"), "{}", first);
+        assert!(first.contains("**创建时间**:"), "{}", first);
+
+        let updated = storage
+            .list_body_checkpoints(Some("resumed"), 10)
+            .expect("list")
+            .into_iter()
+            .find(|c| c.checkpoint_id == "cp-auto-fresh-1")
+            .expect("exists as resumed");
+        assert_eq!(updated.status, "resumed");
+
+        // Second normal startup must NOT re-inject consumed auto capsule
+        let second =
+            build_session_start_injection_with_client(&storage, &payload_norm, None, "claude");
+        assert!(second.is_none(), "consumed auto capsule must not re-inject on normal start");
+
+        // Compact recovery DOES re-inject the resumed capsule read-only
+        let payload_compact = json!({
+            "cwd": sub.to_string_lossy(),
+            "sessionSource": "compact",
+        });
+        let compact_out =
+            build_session_start_injection_with_client(&storage, &payload_compact, None, "claude")
+                .expect("compact must re-inject resumed capsule");
+        assert!(compact_out.contains("fresh auto capsule goal"));
+    }
+
+    #[test]
+    fn test_issue_27_and_30_sql_pushdown_56_projects_and_subdir_slug() {
+        let storage = Storage::open_in_memory().expect("open");
+        let root_a = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(root_a.path().join("projA/.claude")).expect("mkdir");
+        std::fs::write(root_a.path().join("projA/.claude/settings.json"), "{}").expect("write");
+        let proj_a_root = root_a.path().join("projA");
+        let proj_a_sub = proj_a_root.join("src/deep");
+        std::fs::create_dir_all(&proj_a_sub).expect("mkdir deep");
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "codex".to_string(),
+                session_id: "sess-target-a".to_string(),
+                goal_summary: "TARGET_PROJA_CAPSULE_FOUND".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "go".to_string(),
+                token_budget: Some(200),
+                workspace_root: Some(proj_a_root.to_string_lossy().to_string()),
+            },
+        )
+        .expect("save target");
+
+        for i in 0..56 {
+            crate::body::ContinuityManager::save_capsule(
+                &storage,
+                crate::body::ContinuityInput {
+                    from_brain: "codex".to_string(),
+                    session_id: format!("sess-other-{}", i),
+                    goal_summary: format!("OTHER_PROJECT_{}", i),
+                    active_files: vec![],
+                    active_locks: vec![],
+                    verified_facts: vec![],
+                    open_blockers: vec![],
+                    next_step_hint: "wait".to_string(),
+                    token_budget: Some(200),
+                    workspace_root: Some(format!("/tmp/other_ws_{}", i)),
+                },
+            )
+            .expect("save other");
+        }
+
+        let injected = build_session_start_injection(
+            &storage,
+            &json!({ "cwd": proj_a_sub.to_string_lossy() }),
+        )
+        .expect("must find projA capsule across 56 newer cross-project capsules");
+        assert!(injected.contains("TARGET_PROJA_CAPSULE_FOUND"), "{}", injected);
+        assert!(!injected.contains("OTHER_PROJECT_"));
     }
 }

@@ -18,6 +18,8 @@ pub struct PreHookResult {
     pub concurrency_reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overwrite: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_contention_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +77,31 @@ impl AgentHookEngine {
         caller_session: Option<&str>,
         cwd: Option<&str>,
     ) -> PreHookResult {
+        self.pre_tool_call_with_subagent(
+            tool_name,
+            args,
+            runtime_mode,
+            shadow_primary,
+            caller_agent,
+            caller_session,
+            cwd,
+            None,
+        )
+    }
+
+    /// 带调用方身份（agent_id / session_id / subagent_id）与工作目录上下文的前置校验
+    #[allow(clippy::too_many_arguments)]
+    pub fn pre_tool_call_with_subagent(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        runtime_mode: crate::config::RuntimeMode,
+        shadow_primary: &str,
+        caller_agent: Option<&str>,
+        caller_session: Option<&str>,
+        cwd: Option<&str>,
+        caller_subagent: Option<&str>,
+    ) -> PreHookResult {
         use crate::config::RuntimeMode;
         use crate::hooks::{ActionConcurrencyMode, ConcurrencyPolicyClassifier};
 
@@ -95,6 +122,7 @@ impl AgentHookEngine {
                 concurrency_mode: "BYPASS".to_string(),
                 concurrency_reason: "runtime.mode=bypass 已旁路前置门禁".to_string(),
                 overwrite: None,
+                subagent_contention_warning: None,
             };
         }
 
@@ -130,6 +158,7 @@ impl AgentHookEngine {
                     concurrency_reason: "PreToolUse Token 守卫拦截高噪目录/锁文件/单行压缩文本整读"
                         .to_string(),
                     overwrite: None,
+                    subagent_contention_warning: None,
                 };
             }
             crate::hooks::TokenGuardDecision::Overwrite {
@@ -158,6 +187,7 @@ impl AgentHookEngine {
         let mut warnings = Vec::new();
         let mut suggestions = tg_suggestions;
         let mut critical_blocked = false;
+        let mut subagent_contention_warning: Option<String> = None;
 
         // Issue 16: 自动维持当前会话持有的协作锁并在临近过期时发出非阻断预警
         {
@@ -220,7 +250,7 @@ impl AgentHookEngine {
                 critical_blocked |= Self::check_critical_path_guard(&tool_lower, path_str, &mut warnings, &mut suggestions);
             }
 
-            // 协作锁排斥检查（文件锁与父目录锁传递，跨会话/跨 Agent 硬阻断）
+            // 协作锁排斥检查（文件锁与父目录锁传递，跨会话/跨 Agent 硬阻断；同会话异子代理降级为 ask 警告）
             if !Self::is_read_only_tool(&tool_lower) {
                 let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
                 let caller_id = caller_agent.unwrap_or("");
@@ -230,8 +260,10 @@ impl AgentHookEngine {
                     cwd,
                     caller_id,
                     caller_session,
+                    caller_subagent,
                     &mut warnings,
                     &mut suggestions,
+                    &mut subagent_contention_warning,
                 );
             }
 
@@ -317,8 +349,10 @@ impl AgentHookEngine {
                 cwd,
                 caller_id,
                 caller_session,
+                caller_subagent,
                 &mut warnings,
                 &mut suggestions,
+                &mut subagent_contention_warning,
             );
         }
 
@@ -359,6 +393,7 @@ impl AgentHookEngine {
                     concurrency_mode: "SHADOW_AB".to_string(),
                     concurrency_reason: "shadow_ab(live主导): 已记录影子预警但不阻断执行".to_string(),
                     overwrite: token_guard_overwrite.clone(),
+                    subagent_contention_warning: None,
                 };
             }
         }
@@ -390,6 +425,7 @@ impl AgentHookEngine {
             concurrency_mode: class.mode.as_str().to_string(),
             concurrency_reason: class.reason,
             overwrite: token_guard_overwrite,
+            subagent_contention_warning,
         }
     }
 
@@ -417,14 +453,17 @@ impl AgentHookEngine {
         normalized
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_path_lock_conflict(
         coord: &crate::coordination::CoordinationEngine,
         raw_path: &str,
         cwd: Option<&str>,
         caller_agent: &str,
         caller_session: Option<&str>,
+        caller_subagent: Option<&str>,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
+        subagent_contention_warning: &mut Option<String>,
     ) -> bool {
         let norm = Self::resolve_path_for_guard(raw_path, cwd);
         let mut candidates = vec![norm.as_str()];
@@ -451,6 +490,21 @@ impl AgentHookEngine {
                     return true;
                 }
                 active_same_holder = true;
+                if subagent_contention_warning.is_none() {
+                    if let crate::coordination::subagent::SubagentLockCheck::Contention {
+                        holder_subagent,
+                        caller_subagent: req_subagent,
+                        resource_type,
+                        resource_id,
+                        expires_at,
+                    } = coord.check_same_session_subagent_contention(&lock, caller_subagent)
+                    {
+                        *subagent_contention_warning = Some(format!(
+                            "同会话协作锁竞争警告: 目标路径 `{}` ({}:{}, 有效期至 {}) 当前由同会话 subagent `{}` 持有写入归属，现 subagent `{}` 尝试并发修改。请确认是否继续覆盖或协调串行操作。",
+                            candidate, resource_type, resource_id, expires_at, holder_subagent, req_subagent
+                        ));
+                    }
+                }
             }
         }
         if !active_same_holder {
@@ -510,8 +564,10 @@ impl AgentHookEngine {
         cwd: Option<&str>,
         caller_agent: &str,
         caller_session: Option<&str>,
+        caller_subagent: Option<&str>,
         warnings: &mut Vec<String>,
         suggestions: &mut Vec<String>,
+        subagent_contention_warning: &mut Option<String>,
     ) -> bool {
         let analysis = crate::hooks::shell_guard::analyze_shell_command(cmd_str, cwd);
         let mut blocked = false;
@@ -557,8 +613,10 @@ impl AgentHookEngine {
                 cwd,
                 caller_agent,
                 caller_session,
+                caller_subagent,
                 warnings,
                 suggestions,
+                subagent_contention_warning,
             );
         }
 
@@ -570,8 +628,10 @@ impl AgentHookEngine {
                     cwd,
                     caller_agent,
                     caller_session,
+                    caller_subagent,
                     warnings,
                     suggestions,
+                    subagent_contention_warning,
                 );
             }
         }

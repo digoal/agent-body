@@ -74,30 +74,91 @@ pub(crate) fn scan_transcript_for_checkpoint(
     (found, consumed.min(len))
 }
 
+pub(crate) const ACTIVE_SESSION_PROTECT_SECS: u64 = 24 * 3600;
+pub(crate) const MAX_TOTAL_LEDGER_FILES: usize = 2000;
+
+pub(crate) fn session_group_key(path: &Path) -> String {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    match stem.split_once("__agent_") {
+        Some((conv, _)) => conv.to_string(),
+        None => stem.to_string(),
+    }
+}
+
 pub(crate) fn prune_old_ledgers(dir: &Path, keep_max: usize) {
+    prune_old_ledgers_with_now(dir, keep_max, MAX_TOTAL_LEDGER_FILES, SystemTime::now());
+}
+
+pub(crate) fn prune_old_ledgers_with_now(
+    dir: &Path,
+    keep_max_sessions: usize,
+    max_total_files: usize,
+    now: SystemTime,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
+    let mut grouped: std::collections::HashMap<String, Vec<(SystemTime, PathBuf)>> =
+        std::collections::HashMap::new();
+    for path in entries
         .filter_map(|res| res.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
-        .map(|p| {
-            let mtime = p
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(UNIX_EPOCH);
-            (mtime, p)
-        })
-        .collect();
-    if files.len() < keep_max {
-        return;
+    {
+        let mtime = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(UNIX_EPOCH);
+        grouped
+            .entry(session_group_key(&path))
+            .or_default()
+            .push((mtime, path));
     }
-    files.sort_by_key(|(t, _)| *t);
-    let remove_count = files.len().saturating_sub(keep_max.saturating_sub(1));
-    for (_, path) in files.into_iter().take(remove_count) {
-        if let Err(e) = fs::remove_file(&path) {
-            eprintln!("[ReadLedger][WARN] 淘汰旧账本失败 ({:?}): {}", path, e);
+
+    let mut total_groups = grouped.len();
+    let mut expired_groups: Vec<(SystemTime, Vec<(SystemTime, PathBuf)>)> = Vec::new();
+    let mut kept_files: Vec<(SystemTime, PathBuf)> = Vec::new();
+
+    for (_key, files) in grouped {
+        let newest = files
+            .iter()
+            .map(|(t, _)| *t)
+            .max()
+            .unwrap_or(UNIX_EPOCH);
+        let is_active = now
+            .duration_since(newest)
+            .map(|d| d.as_secs() < ACTIVE_SESSION_PROTECT_SECS)
+            .unwrap_or(true);
+        if is_active {
+            kept_files.extend(files);
+        } else {
+            expired_groups.push((newest, files));
+        }
+    }
+
+    expired_groups.sort_by_key(|(newest, _)| *newest);
+    for (_, files) in expired_groups {
+        if keep_max_sessions > 0 && total_groups >= keep_max_sessions {
+            for (_, path) in files {
+                if let Err(e) = fs::remove_file(&path) {
+                    eprintln!("[ReadLedger][WARN] 淘汰旧账本失败 ({:?}): {}", path, e);
+                }
+            }
+            total_groups = total_groups.saturating_sub(1);
+        } else {
+            kept_files.extend(files);
+        }
+    }
+
+    if max_total_files > 0 && kept_files.len() >= max_total_files {
+        kept_files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let remove_count = kept_files
+            .len()
+            .saturating_sub(max_total_files.saturating_sub(1));
+        for (_, path) in kept_files.into_iter().take(remove_count) {
+            if let Err(e) = fs::remove_file(&path) {
+                eprintln!("[ReadLedger][WARN] 淘汰超限账本失败 ({:?}): {}", path, e);
+            }
         }
     }
 }
@@ -386,4 +447,86 @@ pub(crate) fn build_unread_symbol_nav_for_client(
         out.push_str(&line);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::time::Duration;
+
+    fn touch_with_mtime(path: &Path, mtime: SystemTime) {
+        let f = File::create(path).expect("create ledger file");
+        f.set_modified(mtime).expect("set mtime");
+    }
+
+    #[test]
+    fn test_issue_31_session_grouped_pruning_protects_active_subagent_ledgers() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        let now = UNIX_EPOCH + Duration::from_secs(1_760_000_000);
+        let active_ts = now - Duration::from_secs(60);
+        let old_ts = now - Duration::from_secs(ACTIVE_SESSION_PROTECT_SECS + 3600);
+
+        // 1 active session with main ledger + 120 subagent ledgers (all recent -> 1 active group)
+        touch_with_mtime(&dir.join("active-conv.jsonl"), active_ts);
+        for i in 0..120 {
+            touch_with_mtime(
+                &dir.join(format!("active-conv__agent_sub-{:03}.jsonl", i)),
+                active_ts - Duration::from_secs((120 - i) as u64),
+            );
+        }
+
+        // 120 expired old sessions (each > 24h old)
+        for i in 0..120 {
+            touch_with_mtime(
+                &dir.join(format!("old-conv-{:03}.jsonl", i)),
+                old_ts - Duration::from_secs((120 - i) as u64),
+            );
+        }
+
+        prune_old_ledgers_with_now(dir, 100, MAX_TOTAL_LEDGER_FILES, now);
+
+        // All 121 files of the active session survive completely intact
+        assert!(dir.join("active-conv.jsonl").exists());
+        for i in 0..120 {
+            assert!(
+                dir.join(format!("active-conv__agent_sub-{:03}.jsonl", i))
+                    .exists(),
+                "active subagent ledger {} should be preserved",
+                i
+            );
+        }
+
+        // Expired groups pruned down so remaining session groups == 99 (1 active + 98 newest expired)
+        let remaining_old: Vec<_> = (0..120)
+            .filter(|i| dir.join(format!("old-conv-{:03}.jsonl", i)).exists())
+            .collect();
+        assert_eq!(remaining_old.len(), 98);
+        assert_eq!(remaining_old[0], 22);
+    }
+
+    #[test]
+    fn test_issue_31_emergency_total_file_cap_enforced() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        let now = UNIX_EPOCH + Duration::from_secs(1_760_000_000);
+
+        for i in 0..25 {
+            touch_with_mtime(
+                &dir.join(format!("busy__agent_{:02}.jsonl", i)),
+                now - Duration::from_secs((25 - i) as u64),
+            );
+        }
+
+        prune_old_ledgers_with_now(dir, 100, 15, now);
+
+        let surviving: usize = fs::read_dir(dir)
+            .expect("read_dir")
+            .filter_map(|r| r.ok())
+            .count();
+        assert_eq!(surviving, 14);
+        assert!(dir.join("busy__agent_24.jsonl").exists());
+        assert!(!dir.join("busy__agent_00.jsonl").exists());
+    }
 }

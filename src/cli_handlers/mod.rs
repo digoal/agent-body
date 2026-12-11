@@ -69,6 +69,7 @@ pub fn dispatch(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
         | Commands::Links { .. } => asset_links::handle_asset_links(cmd, cfg, storage),
         Commands::Storage { .. }
         | Commands::Init { .. }
+        | Commands::Uninstall { .. }
         | Commands::Coordination { .. }
         | Commands::Preflight { .. }
         | Commands::Web { .. }

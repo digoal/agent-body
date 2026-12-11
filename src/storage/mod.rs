@@ -543,6 +543,14 @@ impl Storage {
         self.provider.list_changes_by_session(sid, limit)
     }
 
+    pub fn list_changes_before(&self, before_iso: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.provider.list_changes_before(before_iso, limit)
+    }
+
+    pub fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
+        self.provider.prune_old_changes(before_iso)
+    }
+
     // ─── Links & Dependencies ────────────────────────────────────────
 
     pub fn add_link(&self, link: &LinkRecord) -> Result<()> {
@@ -736,6 +744,14 @@ impl Storage {
         self.provider.count_expired_coordination_locks()
     }
 
+    pub fn update_coordination_lock_metadata(
+        &self,
+        lock_id: &str,
+        metadata: &serde_json::Value,
+    ) -> Result<bool> {
+        self.provider.update_coordination_lock_metadata(lock_id, metadata)
+    }
+
     // ─── Phase 16: Ecosystem Catalogs & External Service Contacts ────
     pub fn upsert_mcp_catalog(&self, rec: &McpCatalogRecord) -> Result<()> {
         self.provider.upsert_mcp_catalog(rec)
@@ -854,6 +870,16 @@ impl Storage {
 
     pub fn get_latest_active_body_checkpoint(&self, body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
         self.provider.get_latest_active_body_checkpoint(body_id)
+    }
+
+    pub fn get_latest_body_checkpoint_for_workspace(
+        &self,
+        body_id: &str,
+        workspace_root: &str,
+        status: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        self.provider
+            .get_latest_body_checkpoint_for_workspace(body_id, workspace_root, status)
     }
 
     pub fn list_body_checkpoints(&self, status_filter: Option<&str>, limit: usize) -> Result<Vec<BodyCheckpointRecord>> {

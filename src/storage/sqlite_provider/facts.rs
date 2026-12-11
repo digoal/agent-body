@@ -525,4 +525,12 @@ impl crate::storage::SessionChangesStore for SqliteStorageProvider {
     fn list_changes_by_session(&self, session_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
         self.impl_list_changes_by_session(session_id, limit)
     }
+
+    fn list_changes_before(&self, before_iso: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.impl_list_changes_before(before_iso, limit)
+    }
+
+    fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
+        self.impl_prune_old_changes(before_iso)
+    }
 }

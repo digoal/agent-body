@@ -30,6 +30,17 @@ pub struct ContinuityResumeOutcome {
     pub brief_snippet: String,
 }
 
+/// 自动接力胶囊默认生存周期（天），可通过 `AGENT_BODY_CAPSULE_TTL_DAYS` 覆盖
+pub const DEFAULT_AUTO_CAPSULE_TTL_DAYS: i64 = 7;
+
+/// 当当前工作区无活跃胶囊时，提示其他工作区存在未消费的活跃胶囊（#28）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OtherWorkspaceCapsuleHint {
+    pub checkpoint_id: String,
+    pub workspace_root: String,
+    pub created_at: String,
+}
+
 /// 保存接力胶囊输入
 #[derive(Debug, Clone)]
 pub struct ContinuityInput {
@@ -95,15 +106,198 @@ impl ContinuityManager {
         }
     }
 
-    /// 严格判断胶囊工作区是否与当前会话 `cwd` 匹配（未知 `workspace_root` 绝不跨项目匹配）
+    fn path_is_within(child: &str, parent: &str) -> bool {
+        if child == parent {
+            return true;
+        }
+        if parent == "/" {
+            return child.starts_with('/');
+        }
+        child.starts_with(&format!("{}/", parent.trim_end_matches('/')))
+    }
+
+    fn has_client_workspace_marker(dir: &std::path::Path) -> bool {
+        [
+            ".claude/settings.json",
+            ".cursor/hooks.json",
+            ".codex",
+            ".hermes",
+            ".gemini/config/hooks.json",
+        ]
+        .iter()
+        .any(|rel| dir.join(rel).exists())
+    }
+
+    /// 向上追溯工作区根目录（#30）：
+    /// 1. 若 env `CLAUDE_PROJECT_DIR` 存在且 `cwd` 等于或位于其子树下，返回规范化后的 `CLAUDE_PROJECT_DIR`；
+    /// 2. 向上查找最近的 `.git`（兼容 worktree 与子模块，在 `$HOME` 和 `/` 前止步）；
+    /// 3. 若不在 git 仓库中，向上查找最近的客户端宿主锚点（`.claude/settings.json` 等）；
+    /// 4. 回退为规范化后的 `cwd` 本身。
+    pub fn resolve_workspace_root(raw_cwd: &str) -> Option<String> {
+        let env_proj = std::env::var("CLAUDE_PROJECT_DIR").ok();
+        let home_env = std::env::var("HOME").ok();
+        Self::resolve_workspace_root_with_env(raw_cwd, env_proj.as_deref(), home_env.as_deref())
+    }
+
+    pub(crate) fn resolve_workspace_root_with_env(
+        raw_cwd: &str,
+        env_project_dir: Option<&str>,
+        home_dir: Option<&str>,
+    ) -> Option<String> {
+        let norm_cwd = Self::normalize_workspace_root(raw_cwd)?;
+        let home_norm = home_dir.and_then(Self::normalize_workspace_root);
+
+        if let Some(proj_raw) = env_project_dir {
+            if !proj_raw.trim().is_empty() && std::path::Path::new(proj_raw.trim()).exists() {
+                if let Some(proj_norm) = Self::normalize_workspace_root(proj_raw) {
+                    if Self::path_is_within(&norm_cwd, &proj_norm) {
+                        return Some(proj_norm);
+                    }
+                }
+            }
+        }
+
+        let cwd_path = std::path::Path::new(&norm_cwd);
+        for ancestor in cwd_path.ancestors() {
+            let anc_str = ancestor.to_string_lossy();
+            if ancestor == std::path::Path::new("/") {
+                break;
+            }
+            if home_norm.as_deref() == Some(anc_str.as_ref()) {
+                break;
+            }
+            if ancestor.join(".git").exists() {
+                return Self::normalize_workspace_root(&anc_str);
+            }
+        }
+
+        for ancestor in cwd_path.ancestors() {
+            let anc_str = ancestor.to_string_lossy();
+            if ancestor == std::path::Path::new("/") {
+                break;
+            }
+            if home_norm.as_deref() == Some(anc_str.as_ref()) {
+                break;
+            }
+            if Self::has_client_workspace_marker(ancestor) {
+                return Self::normalize_workspace_root(&anc_str);
+            }
+        }
+
+        Some(norm_cwd)
+    }
+
+    /// 默认当前进程的工作区根目录
+    pub fn default_workspace_root() -> Option<String> {
+        std::env::current_dir()
+            .ok()
+            .and_then(|p| Self::resolve_workspace_root(&p.to_string_lossy()))
+    }
+
+    /// 严格判断胶囊工作区是否与当前会话 `cwd` 匹配（先解析至工作区根目录，再比较；未知绝不跨项目匹配）
     pub fn workspace_roots_match(capsule_ws: Option<&str>, current_cwd: &str) -> bool {
-        let Some(cur) = Self::normalize_workspace_root(current_cwd) else {
+        let Some(cur) = Self::resolve_workspace_root(current_cwd) else {
             return false;
         };
-        let Some(cap) = capsule_ws.and_then(Self::normalize_workspace_root) else {
+        let Some(cap) = capsule_ws.and_then(Self::resolve_workspace_root) else {
             return false;
         };
         cap == cur
+    }
+
+    /// 自动接力胶囊 TTL（天），默认 7 天
+    pub fn auto_capsule_ttl_days() -> i64 {
+        std::env::var("AGENT_BODY_CAPSULE_TTL_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&d| d > 0)
+            .unwrap_or(DEFAULT_AUTO_CAPSULE_TTL_DAYS)
+    }
+
+    /// 判断是否为 hook 自动生成的接力胶囊
+    pub fn is_auto_capsule(cp: &BodyCheckpointRecord) -> bool {
+        cp.checkpoint_id.starts_with("cp-auto-") || cp.from_brain.starts_with("hook:")
+    }
+
+    /// 判断自动接力胶囊是否已超 TTL（手动 `handoff_save` 胶囊不受 TTL 自动淘汰）
+    pub fn is_capsule_expired(
+        cp: &BodyCheckpointRecord,
+        now: chrono::DateTime<Utc>,
+        ttl_days: i64,
+    ) -> bool {
+        if !Self::is_auto_capsule(cp) {
+            return false;
+        }
+        let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&cp.created_at) else {
+            return false;
+        };
+        let age = now.signed_duration_since(dt.with_timezone(&Utc));
+        age > chrono::Duration::days(ttl_days.max(1))
+    }
+
+    /// 格式化胶囊创建时间 + 相对时间
+    pub fn format_capsule_timestamp(created_at: &str, now: chrono::DateTime<Utc>) -> String {
+        let Ok(dt) = chrono::DateTime::parse_from_rfc3339(created_at) else {
+            return created_at.to_string();
+        };
+        let utc = dt.with_timezone(&Utc);
+        let secs = now.signed_duration_since(utc).num_seconds().max(0);
+        let rel = if secs < 60 {
+            "刚刚".to_string()
+        } else if secs < 3600 {
+            format!("{}m前", secs / 60)
+        } else if secs < 48 * 3600 {
+            format!("{}h前", secs / 3600)
+        } else {
+            format!("{}d前", secs / 86400)
+        };
+        format!("{} UTC ({})", utc.format("%Y-%m-%d %H:%M"), rel)
+    }
+
+    /// SQL 下推优先按工作区查询最新胶囊，若无命中则兜底兼容历史未归一化行
+    pub fn find_latest_for_workspace(
+        storage: &Storage,
+        body_id: &str,
+        workspace_root: &str,
+        status: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        let Some(norm_ws) = Self::resolve_workspace_root(workspace_root) else {
+            return Ok(None);
+        };
+        if let Some(cp) = storage.get_latest_body_checkpoint_for_workspace(body_id, &norm_ws, status)? {
+            return Ok(Some(cp));
+        }
+        if !body_id.is_empty() {
+            if let Some(cp) = storage.get_latest_body_checkpoint_for_workspace("", &norm_ws, status)? {
+                return Ok(Some(cp));
+            }
+        }
+        let cps = storage.list_body_checkpoints(Some(status), 100)?;
+        Ok(cps.into_iter().find(|cp| {
+            (body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+                && Self::workspace_roots_match(cp.workspace_root.as_deref(), &norm_ws)
+        }))
+    }
+
+    /// 检测其他工作区是否存在未消费的活跃胶囊（用于 #28 明确提示而非跨区误消费）
+    pub fn inspect_other_workspace_active_hint(
+        storage: &Storage,
+        current_ws: &str,
+    ) -> Result<Option<OtherWorkspaceCapsuleHint>> {
+        let cps = storage.list_body_checkpoints(Some("active"), 50)?;
+        let found = cps.into_iter().find_map(|cp| {
+            let ws = cp.workspace_root.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+            if Self::workspace_roots_match(Some(ws), current_ws) {
+                None
+            } else {
+                Some(OtherWorkspaceCapsuleHint {
+                    checkpoint_id: cp.checkpoint_id,
+                    workspace_root: ws.to_string(),
+                    created_at: cp.created_at,
+                })
+            }
+        });
+        Ok(found)
     }
 
     fn neutralize_injection_phrases(input: &str) -> String {
@@ -287,7 +481,7 @@ impl ContinuityManager {
         let workspace_root = input
             .workspace_root
             .as_deref()
-            .and_then(Self::normalize_workspace_root);
+            .and_then(Self::resolve_workspace_root);
         let checkpoint_id = if from_brain.starts_with("hook:") && !session_id.is_empty() {
             format!("cp-auto-{}", &sha256_hex(&session_id)[..16])
         } else {
@@ -381,12 +575,24 @@ impl ContinuityManager {
         by_brain: &str,
         checkpoint_id: Option<&str>,
     ) -> Result<Option<BodyCheckpointRecord>> {
+        Self::resume_latest_in_workspace(storage, by_brain, checkpoint_id, None)
+    }
+
+    /// 按工作区作用域消费并标记最新（或指定）接力胶囊为 `resumed`（#28）
+    pub fn resume_latest_in_workspace(
+        storage: &Storage,
+        by_brain: &str,
+        checkpoint_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<Option<BodyCheckpointRecord>> {
         let body_id = compute_body_id();
-        let target = if let Some(cid) = checkpoint_id.filter(|s| !s.trim().is_empty()) {
+        let target = if let Some(cid) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
             storage
-                .list_body_checkpoints(None, 50)?
+                .list_body_checkpoints(Some("active"), 500)?
                 .into_iter()
                 .find(|c| c.checkpoint_id == cid)
+        } else if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+            Self::find_latest_for_workspace(storage, &body_id, ws, "active")?
         } else {
             match storage.get_latest_active_body_checkpoint(&body_id)? {
                 Some(cp) => Some(cp),
@@ -457,7 +663,23 @@ impl ContinuityManager {
         checkpoint_id: Option<&str>,
         target_base_model: Option<&str>,
     ) -> Result<Option<ContinuityResumeOutcome>> {
-        let Some(cp) = Self::resume_latest(storage, by_brain, checkpoint_id)? else {
+        Self::resume_for_brain_in_workspace(storage, by_brain, checkpoint_id, target_base_model, None)
+    }
+
+    /// 按工作区作用域跨大脑接力（未显式指定 `checkpoint_id` 时严格限定在当前工作区，#28）
+    pub fn resume_for_brain_in_workspace(
+        storage: &Storage,
+        by_brain: &str,
+        checkpoint_id: Option<&str>,
+        target_base_model: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<Option<ContinuityResumeOutcome>> {
+        let Some(cp) = Self::resume_latest_in_workspace(
+            storage,
+            by_brain,
+            checkpoint_id,
+            workspace_root,
+        )? else {
             return Ok(None);
         };
         let snippet = Self::render_brief_snippet(&cp, 300);
@@ -523,6 +745,61 @@ impl ContinuityManager {
         }))
     }
 
+    /// 构造未命中时的可观测 JSON 载荷（区分“其他工作区存在活跃胶囊”与“已消费/无记录”，#28）
+    pub fn build_resume_miss_payload(
+        storage: &Storage,
+        checkpoint_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        let other_hint = match (
+            checkpoint_id.map(str::trim).filter(|s| !s.is_empty()),
+            workspace_root.map(str::trim).filter(|s| !s.is_empty()),
+        ) {
+            (None, Some(ws)) => Self::inspect_other_workspace_active_hint(storage, ws)?,
+            _ => None,
+        };
+        if let Some(ref other) = other_hint {
+            let reason = format!(
+                "当前工作区暂无活跃待接力胶囊；检测到其他工作区 `{}` 存在未消费胶囊 `{}` (创建于 {})，如需跨项目恢复请显式传入 checkpoint_id=\"{}\"。",
+                other.workspace_root, other.checkpoint_id, other.created_at, other.checkpoint_id
+            );
+            return Ok(serde_json::json!({
+                "resumed": false,
+                "checkpoint": null,
+                "attach_mode": null,
+                "reason": reason,
+                "brief_snippet": null,
+                "other_workspace_checkpoint_id": other.checkpoint_id,
+                "other_workspace_root": other.workspace_root,
+                "other_workspace_created_at": other.created_at,
+                "already_resumed_by": null,
+                "last_resumed_checkpoint_id": null,
+                "last_resumed_at": null,
+            }));
+        }
+        let hint = Self::inspect_latest_resumed_hint(storage, checkpoint_id)?;
+        let reason = if let Some(ref last) = hint {
+            format!(
+                "当前暂无活跃待接力胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费 (请确认无并发重复接力，或先执行 handoff_save)",
+                last.checkpoint_id,
+                last.resumed_at.as_deref().unwrap_or("unknown"),
+                last.resumed_by_brain.as_deref().unwrap_or("unknown")
+            )
+        } else {
+            "当前暂无活跃待接力胶囊，且无历史接力记录。".to_string()
+        };
+        Ok(serde_json::json!({
+            "resumed": false,
+            "checkpoint": null,
+            "attach_mode": null,
+            "reason": reason,
+            "brief_snippet": null,
+            "already_resumed_by": hint.as_ref().and_then(|c| c.resumed_by_brain.clone()),
+            "last_resumed_checkpoint_id": hint.as_ref().map(|c| c.checkpoint_id.clone()),
+            "last_resumed_at": hint.as_ref().and_then(|c| c.resumed_at.clone()),
+        }))
+    }
+
     /// 将接力胶囊渲染为紧凑 Markdown 片段，供 `BriefAssembler` 直接注入新大脑上下文
     pub fn render_brief_snippet(rec: &BodyCheckpointRecord, max_tokens: usize) -> String {
         let epoch_suffix = if rec.tx_epoch > 0 {
@@ -573,6 +850,14 @@ impl ContinuityManager {
             }
         };
 
+        if !rec.created_at.trim().is_empty() {
+            let ts_line = format!(
+                "- **创建时间**: {}\n",
+                Self::format_capsule_timestamp(&rec.created_at, Utc::now())
+            );
+            push_if_fits(&mut out, &ts_line);
+        }
+
         // 关键字段（open_blockers / active_locks）全有或全无，绝不半截截断
         if !rec.open_blockers.is_empty() {
             let full_line = format!("- **未解阻塞**: {}\n", rec.open_blockers.join("；"));
@@ -594,6 +879,10 @@ impl ContinuityManager {
         }
         if !rec.next_step_hint.is_empty() {
             let line = format!("- **下一步建议**: {}\n", rec.next_step_hint);
+            push_if_fits(&mut out, &line);
+        }
+        if let Some(ref ws) = rec.workspace_root.as_deref().filter(|s| !s.trim().is_empty()) {
+            let line = format!("- **工作区**: `{}`\n", ws);
             push_if_fits(&mut out, &line);
         }
         if !rec.active_files.is_empty() {
@@ -760,5 +1049,151 @@ mod tests {
         let has_full = tight.contains(&long_blocker);
         let has_half = tight.contains("CRITICAL_BLOCKER_TOKEN") && !has_full;
         assert!(!has_half, "open_blockers must never be partially truncated: {}", tight);
+    }
+
+    #[test]
+    fn test_issue_30_resolve_workspace_root_git_client_config_and_env_guard() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let git_proj = tmp.path().join("git_proj");
+        std::fs::create_dir_all(git_proj.join(".git")).expect("mkdir .git");
+        let git_sub = git_proj.join("crates/core");
+        std::fs::create_dir_all(&git_sub).expect("mkdir sub");
+
+        let cfg_proj = tmp.path().join("cfg_proj");
+        std::fs::create_dir_all(cfg_proj.join(".claude")).expect("mkdir .claude");
+        std::fs::write(cfg_proj.join(".claude/settings.json"), "{}").expect("write settings");
+        let cfg_sub = cfg_proj.join("src/nested");
+        std::fs::create_dir_all(&cfg_sub).expect("mkdir cfg_sub");
+
+        let expected_git = ContinuityManager::normalize_workspace_root(&git_proj.to_string_lossy());
+        let expected_cfg = ContinuityManager::normalize_workspace_root(&cfg_proj.to_string_lossy());
+
+        assert_eq!(
+            ContinuityManager::resolve_workspace_root_with_env(
+                &git_sub.to_string_lossy(),
+                Some(&cfg_proj.to_string_lossy()),
+                None
+            ),
+            expected_git,
+            "unrelated CLAUDE_PROJECT_DIR must be ignored"
+        );
+        assert_eq!(
+            ContinuityManager::resolve_workspace_root_with_env(
+                &cfg_sub.to_string_lossy(),
+                None,
+                None
+            ),
+            expected_cfg,
+            "non-git project with .claude/settings.json must resolve to cfg_proj"
+        );
+
+        let home_trap = tmp.path().join("home_trap");
+        std::fs::create_dir_all(home_trap.join(".claude")).expect("mkdir home .claude");
+        std::fs::write(home_trap.join(".claude/settings.json"), "{}").expect("write");
+        let outside = home_trap.join("scratch");
+        std::fs::create_dir_all(&outside).expect("mkdir scratch");
+        let expected_outside = ContinuityManager::normalize_workspace_root(&outside.to_string_lossy());
+        assert_eq!(
+            ContinuityManager::resolve_workspace_root_with_env(
+                &outside.to_string_lossy(),
+                None,
+                Some(&home_trap.to_string_lossy())
+            ),
+            expected_outside,
+            "workspace root search must stop before HOME"
+        );
+    }
+
+    #[test]
+    fn test_issue_27_and_28_ttl_render_and_resume_workspace_miss_hint() {
+        let storage = Storage::open_in_memory().expect("open");
+        let old_ts = (Utc::now() - chrono::Duration::days(10)).to_rfc3339();
+        let auto_cp = BodyCheckpointRecord {
+            checkpoint_id: "cp-auto-ttl-1".to_string(),
+            body_id: "body-test".to_string(),
+            from_brain: "hook:claude:stop".to_string(),
+            session_id: "s1".to_string(),
+            goal_summary: "auto".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "next".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e0".to_string(),
+            created_at: old_ts.clone(),
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some("/tmp/ws-a".to_string()),
+        };
+        assert!(ContinuityManager::is_capsule_expired(&auto_cp, Utc::now(), 7));
+
+        let mut manual_cp = auto_cp.clone();
+        manual_cp.checkpoint_id = "cp-manual-1".to_string();
+        manual_cp.from_brain = "claude-code".to_string();
+        assert!(!ContinuityManager::is_capsule_expired(&manual_cp, Utc::now(), 7));
+
+        let dir_a = tempfile::tempdir().expect("dir_a");
+        let dir_b = tempfile::tempdir().expect("dir_b");
+        let saved = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "codex".to_string(),
+                session_id: "s-ws-a".to_string(),
+                goal_summary: "ws-a goal".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "continue".to_string(),
+                token_budget: Some(300),
+                workspace_root: Some(dir_a.path().to_string_lossy().to_string()),
+            },
+        )
+        .expect("save");
+        let brief = ContinuityManager::render_brief_snippet(&saved, 300);
+        assert!(brief.contains("**创建时间**:"), "{}", brief);
+        assert!(brief.contains("**工作区**:"), "{}", brief);
+
+        let miss = ContinuityManager::resume_for_brain_in_workspace(
+            &storage,
+            "claude-code",
+            None,
+            None,
+            Some(&dir_b.path().to_string_lossy()),
+        )
+        .expect("resume miss");
+        assert!(miss.is_none());
+
+        let miss_payload = ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&dir_b.path().to_string_lossy()),
+        )
+        .expect("miss payload");
+        assert_eq!(
+            miss_payload["other_workspace_checkpoint_id"].as_str(),
+            Some(saved.checkpoint_id.as_str())
+        );
+        assert!(miss_payload["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("checkpoint_id="));
+
+        // Explicit checkpoint_id bypasses workspace scoping
+        let explicit = ContinuityManager::resume_for_brain_in_workspace(
+            &storage,
+            "claude-code",
+            Some(&saved.checkpoint_id),
+            None,
+            Some(&dir_b.path().to_string_lossy()),
+        )
+        .expect("explicit")
+        .expect("found by id");
+        assert_eq!(explicit.checkpoint.checkpoint_id, saved.checkpoint_id);
     }
 }

@@ -87,7 +87,7 @@ To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 t
 - **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture in `v1.2.4`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
-- **Non-destructive client onboarding**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.json` rules.
+- **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.
 
 **Honest numbers first (68 paired runs archived in `docs/eval/v1.2.0-ga-summary.md`)**:
 - **Where it clearly helps (cross-session repo continuity, Track 3, `n=48`)**: median `cache_inclusive` tokens dropped **-47.28%** (`131.6k -> 69.4k`), median turns dropped **-33.33%** (`6 -> 4`), median latency **-22.44%**, `0` cross-scope leaks.

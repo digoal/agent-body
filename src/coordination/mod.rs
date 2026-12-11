@@ -1,5 +1,6 @@
 pub mod lock_registry;
 pub mod deadlock;
+pub mod subagent;
 mod events;
 mod lease;
 
@@ -396,7 +397,8 @@ impl CoordinationEngine {
         let now = Utc::now();
         let ttl = req.ttl_seconds.clamp(5, 3600); // 最小 5 秒，最大 1 小时
         let expires_at = (now + Duration::seconds(ttl as i64)).to_rfc3339();
-        let meta_with_ttl = inject_ttl_metadata(req.metadata.clone(), ttl);
+        let meta_with_subagent = subagent::merge_subagent_metadata(req.metadata.clone(), None);
+        let meta_with_ttl = inject_ttl_metadata(meta_with_subagent, ttl);
         let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
 
         let lock = CoordinationLock {
@@ -505,6 +507,15 @@ impl CoordinationEngine {
             (None, None) => holder == caller_agent,
             _ => false,
         }
+    }
+
+    /// 校验同会话内同持锁方下不同 subagent 的写入归属与潜在竞争（#29）
+    pub fn check_same_session_subagent_contention(
+        &self,
+        lock: &LockInfo,
+        caller_subagent: Option<&str>,
+    ) -> subagent::SubagentLockCheck {
+        subagent::check_or_claim_same_session_subagent(self.storage.as_ref(), lock, caller_subagent)
     }
 
     /// 释放锁（校验持有者身份）

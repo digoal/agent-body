@@ -42,7 +42,7 @@ agent-body body manifest
 > - `core` 档位（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。
 > - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
 > - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
-> - 如在仓库内用 `--out-dir .` 生成了 Hook 文件，可按需加入 `.gitignore`；需要回退时停用 MCP 并删除 `~/.agent-body/` 与对应 Hook 文件即可，零宿主机破坏。
+> - 如在仓库内用 `--out-dir .` 生成了 Hook 文件，可按需加入 `.gitignore`；需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并停用 MCP 配置即可，零宿主机破坏且后续旧 Hook 触发不会重建 `~/.agent-body/`。
 
 ---
 

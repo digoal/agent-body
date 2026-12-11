@@ -6,10 +6,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-const MD_BEGIN: &str = "<!-- agent-body:begin -->";
-const MD_END: &str = "<!-- agent-body:end -->";
-const RG_BEGIN: &str = "# >>> agent-body:begin >>>";
-const RG_END: &str = "# <<< agent-body:end <<<";
+pub(crate) const MD_BEGIN: &str = "<!-- agent-body:begin -->";
+pub(crate) const MD_END: &str = "<!-- agent-body:end -->";
+pub(crate) const RG_BEGIN: &str = "# >>> agent-body:begin >>>";
+pub(crate) const RG_END: &str = "# <<< agent-body:end <<<";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeKind {

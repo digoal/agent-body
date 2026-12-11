@@ -881,6 +881,32 @@ impl SqliteStorageProvider {
     }
 
 
+    pub(super) fn impl_get_latest_body_checkpoint_for_workspace(
+        &self,
+        body_id: &str,
+        workspace_root: &str,
+        status: &str,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT checkpoint_id, body_id, from_brain, session_id, goal_summary,
+                    active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
+                    next_step_hint, token_budget, status, evidence_sha256, created_at,
+                    resumed_by_brain, resumed_at, tx_epoch,
+                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
+             FROM body_checkpoints
+             WHERE status = ?1 AND workspace_root = ?2 AND (?3 = '' OR body_id = ?3)
+             ORDER BY created_at DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query_map(params![status, workspace_root, body_id], Self::map_body_checkpoint_row)?;
+        if let Some(r) = rows.next() {
+            Ok(Some(r?))
+        } else {
+            Ok(None)
+        }
+    }
+
+
     pub(super) fn impl_list_body_checkpoints(&self, status_filter: Option<&str>, limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
         let conn = self.lock_conn()?;
         let st = status_filter.unwrap_or("");

@@ -137,37 +137,49 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     );
                 }
             }
-            BodyCommands::Resume { by_brain, checkpoint_id, base_model_id, json } => {
-                let outcome = ContinuityManager::resume_for_brain(
+            BodyCommands::Resume {
+                by_brain,
+                checkpoint_id,
+                workspace_root,
+                base_model_id,
+                json,
+            } => {
+                let effective_ws = if checkpoint_id
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    workspace_root
+                        .as_deref()
+                        .and_then(ContinuityManager::resolve_workspace_root)
+                } else {
+                    workspace_root
+                        .as_deref()
+                        .and_then(ContinuityManager::resolve_workspace_root)
+                        .or_else(ContinuityManager::default_workspace_root)
+                };
+                let outcome = ContinuityManager::resume_for_brain_in_workspace(
                     &storage,
                     &by_brain,
                     checkpoint_id.as_deref(),
                     base_model_id.as_deref(),
+                    effective_ws.as_deref(),
                 )?;
-                let resumed_hint = if outcome.is_none() {
-                    ContinuityManager::inspect_latest_resumed_hint(
+                let miss_val = if outcome.is_none() {
+                    Some(ContinuityManager::build_resume_miss_payload(
                         &storage,
                         checkpoint_id.as_deref(),
-                    )?
+                        effective_ws.as_deref(),
+                    )?)
                 } else {
                     None
                 };
                 let out = if let Some(ref res) = outcome {
                     serde_json::to_string_pretty(res)?
                 } else {
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "resumed": false,
-                        "checkpoint": null,
-                        "already_resumed_by": resumed_hint.as_ref().and_then(|c| c.resumed_by_brain.clone()),
-                        "last_resumed_checkpoint_id": resumed_hint.as_ref().map(|c| c.checkpoint_id.clone()),
-                        "last_resumed_at": resumed_hint.as_ref().and_then(|c| c.resumed_at.clone()),
-                        "reason": resumed_hint.as_ref().map(|c| format!(
-                            "当前暂无待接力的活跃跨大脑胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费。",
-                            c.checkpoint_id,
-                            c.resumed_at.as_deref().unwrap_or("unknown"),
-                            c.resumed_by_brain.as_deref().unwrap_or("unknown")
-                        )).unwrap_or_else(|| "当前暂无待接力的活跃跨大脑胶囊。".to_string()),
-                    }))?
+                    serde_json::to_string_pretty(
+                        miss_val.as_ref().unwrap_or(&serde_json::json!({ "resumed": false })),
+                    )?
                 };
                 agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
                     storage.provider().as_ref(),
@@ -180,13 +192,12 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     println!("{}", out);
                 } else if let Some(res) = outcome {
                     println!("{}", res.brief_snippet);
-                } else if let Some(hint) = resumed_hint {
-                    println!(
-                        "ℹ️ 当前暂无待接力的活跃跨大脑胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费。",
-                        hint.checkpoint_id,
-                        hint.resumed_at.as_deref().unwrap_or("unknown"),
-                        hint.resumed_by_brain.as_deref().unwrap_or("unknown")
-                    );
+                } else if let Some(reason) = miss_val
+                    .as_ref()
+                    .and_then(|v| v.get("reason"))
+                    .and_then(|v| v.as_str())
+                {
+                    println!("ℹ️ {}", reason);
                 } else {
                     println!("ℹ️ 当前暂无待接力的活跃跨大脑胶囊。");
                 }
