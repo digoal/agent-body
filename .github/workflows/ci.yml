@@ -127,6 +127,9 @@ jobs:
       - name: Build release binary
         run: cargo build --locked --release --bin agent-body
 
+      - name: Initialize isolated state for benchmark suite
+        run: ./target/release/agent-body init --profile core
+
       - name: Run full benchmark suite
         run: ./target/release/agent-body bench run --suite full | tee target/benchmark-report.md
 

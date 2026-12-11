@@ -579,10 +579,21 @@ fn extract_handoff_args_inner(
 
     let payload_assistant = payload
         .get("lastAssistantMessage")
+        .or_else(|| payload.get("last_assistant_message"))
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| truncate_sentence_safe(s, 155));
+
+    // Issue #37：零轮空会话退出（SessionEnd 无用户目标、无修改文件、无助手回复）禁止落盘占位垃圾胶囊，防止顶掉上一轮真目标
+    if event_suffix == "session_end"
+        && user_goal.is_none()
+        && edited_files.is_empty()
+        && assistant_snippet.is_none()
+        && payload_assistant.is_none()
+    {
+        return None;
+    }
 
     let cwd_opt = payload
         .get("cwd")
@@ -599,7 +610,7 @@ fn extract_handoff_args_inner(
         }
     });
     let next_step = payload_assistant.or(assistant_snippet).unwrap_or_else(|| {
-        "在下一会话执行 body_state(action=handoff_resume) 恢复上下文与未竟修改".to_string()
+        "新会话启动时会自动注入该接力胶囊；如需手动接管可调用 body_state(action=handoff_resume)".to_string()
     });
     let from_brain = format!("hook:{}:{}", client.as_str(), event_suffix);
 

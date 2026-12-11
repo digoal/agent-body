@@ -285,8 +285,14 @@ impl Config {
 
     /// 无异常读取当前生效配置；若加载失败则安全回退到 `Config::default()`
     /// 单元测试模式下除非显式指定 `AGENT_BODY_CONFIG`，否则隔离宿主机真实配置以保持零外部污染
+    /// 仅在已显式配置且配置文件已存在时读取 TOML；测试态或未初始化时返回默认值且绝不写盘
     pub fn load_effective_or_default() -> Self {
         if cfg!(test) && std::env::var_os("AGENT_BODY_CONFIG").is_none() {
+            return Self::default();
+        }
+        let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
+        let config_path = resolve_config_path_with(None, ab_env.as_deref());
+        if !config_path.exists() {
             return Self::default();
         }
         Self::load_or_default(None).unwrap_or_default()

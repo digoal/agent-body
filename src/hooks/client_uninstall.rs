@@ -159,6 +159,15 @@ pub fn format_uninstall_report(report: &UninstallReport) -> String {
     for w in &report.warnings {
         lines.push(format!("  [WARN] {}", w));
     }
+    if report.data_dir_removed {
+        lines.push(String::new());
+        lines.push("💡 下一步：如曾在 AI 客户端中注册过 `agent-body` MCP Server，请同步停用或移除对应配置条目：".to_string());
+        lines.push("  - Claude Code: `~/.claude.json` 或仓库 `<repo>/.mcp.json` 中的 `mcpServers.agent-body`".to_string());
+        lines.push("  - Codex: `~/.codex/config.toml` 中的 `[mcp_servers.agent-body]`".to_string());
+        lines.push("  - Cursor: `~/.cursor/mcp.json` 或 `<repo>/.cursor/mcp.json`".to_string());
+        lines.push("  - Antigravity / Gemini: `~/.gemini/antigravity/mcp_config.json`".to_string());
+        lines.push("  （说明：未初始化状态下即使上述 MCP / 旧 Hook 仍被触发，也只会返回空工具/放行透传，不会重建 `~/.agent-body/`）".to_string());
+    }
     lines.join("\n")
 }
 

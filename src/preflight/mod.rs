@@ -432,19 +432,17 @@ impl PreflightChecker {
         }
     }
 
-    /// 检查数据存储目录可写性
+    /// 检查数据存储目录可写性（未初始化时不主动创建目录，保持零写盘）
     pub fn check_data_dir(report: &mut PreflightReport, data_dir: &Path) {
         if !data_dir.exists() {
-            if let Err(e) = fs::create_dir_all(data_dir) {
-                report.add(CheckItem {
-                    name: "数据存储目录写入权限".to_string(),
-                    category: CheckCategory::Required,
-                    status: CheckStatus::Fail,
-                    message: format!("无法创建数据目录 {:?}: {}", data_dir, e),
-                    remedy: Some(format!("请检查父目录写权限: mkdir -p {:?}", data_dir)),
-                });
-                return;
-            }
+            report.add(CheckItem {
+                name: "数据存储目录写入权限".to_string(),
+                category: CheckCategory::Optional,
+                status: CheckStatus::Warn,
+                message: format!("数据目录 {:?} 尚未初始化（未写入任何文件）", data_dir),
+                remedy: Some("请先运行 `agent-body init` 初始化状态目录".to_string()),
+            });
+            return;
         }
 
         // 测试创建并删除临时标记文件

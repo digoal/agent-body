@@ -1026,6 +1026,41 @@ def http_get_json(url: str, timeout: int = 12) -> tuple[Any | None, str | None]:
         return None, str(exc)
 
 
+def analyze_release_health(
+    remote_tags: list[dict[str, Any]],
+    releases_summary: list[dict[str, Any]],
+    runs_summary: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compare remote tags against published GitHub Releases and Release workflow runs."""
+    release_tags = {
+        str(r.get("tag_name") or "").strip()
+        for r in releases_summary
+        if str(r.get("tag_name") or "").strip()
+    }
+    unreleased_tags = [
+        str(t.get("name"))
+        for t in remote_tags
+        if str(t.get("name") or "").strip() and str(t.get("name")) not in release_tags
+    ]
+    latest_tag_name = str(remote_tags[0].get("name")) if remote_tags else None
+    latest_tag_missing_release = bool(
+        latest_tag_name and latest_tag_name not in release_tags
+    )
+    latest_release_run = next(
+        (r for r in runs_summary if str(r.get("name") or "").strip().lower() == "release"),
+        None,
+    )
+    latest_release_workflow_failed = bool(
+        latest_release_run and latest_release_run.get("conclusion") == "failure"
+    )
+    return {
+        "unreleased_tags": unreleased_tags,
+        "latest_tag_missing_release": latest_tag_missing_release,
+        "latest_release_run": latest_release_run,
+        "latest_release_workflow_failed": latest_release_workflow_failed,
+    }
+
+
 def collect_github() -> dict[str, Any]:
     checked_at = datetime.now(CST).isoformat(timespec="seconds")
     repo_data, repo_err = http_get_json(GITHUB_API_BASE)
@@ -1171,6 +1206,8 @@ def collect_github() -> dict[str, Any]:
         )
     )
 
+    release_health = analyze_release_health(remote_tags, releases_summary, runs_summary)
+
     return {
         "enabled": True,
         "checked_at_cst": checked_at,
@@ -1186,6 +1223,10 @@ def collect_github() -> dict[str, Any]:
         "releases_summary": releases_summary,
         "latest_ga_release": latest_ga_release,
         "remote_tags": remote_tags,
+        "unreleased_tags": release_health["unreleased_tags"],
+        "latest_tag_missing_release": release_health["latest_tag_missing_release"],
+        "latest_release_run": release_health["latest_release_run"],
+        "latest_release_workflow_failed": release_health["latest_release_workflow_failed"],
         "tags_error": tags_err,
         "releases_error": rel_err,
         "runs_error": runs_err,
@@ -1301,9 +1342,24 @@ def render_markdown(snap: dict[str, Any]) -> str:
             lines.append(
                 f"- External traction: all_time_issues=`{gh['issues_all_time']}`, external_issues=`{gh['external_issues_all_time']}`, external_prs=`{gh['external_prs_all_time']}`, external_canary_issues=`{gh['external_canary_issues']}`, organic_tarball_downloads_est=`{gh['organic_tarball_downloads_est']}` ({rel_dl_str})"
             )
+            latest_ga_tag = (gh.get("latest_ga_release") or {}).get("tag_name") or "none"
+            unreleased_str = ", ".join(gh.get("unreleased_tags") or []) or "none"
+            rel_run = gh.get("latest_release_run") or {}
+            rel_run_str = (
+                f"{rel_run.get('id')}({rel_run.get('head_sha')})={rel_run.get('status')}/{rel_run.get('conclusion')}"
+                if rel_run
+                else "none"
+            )
             lines.append(
                 f"- Head CI failed after release: `{gh['head_ci_failed_after_release']}` | Latest CI: `{gh.get('latest_ci_status')}/{gh.get('latest_ci_conclusion')}` | Latest completed CI: `{completed_ci_str}` | Post-release failed CI runs: `{gh.get('post_release_failed_ci_runs_count')}` | Latest CI failed job: `{gh['latest_ci_failed_job'] or 'none'}`"
             )
+            lines.append(
+                f"- Release pipeline health: `latest_ga={latest_ga_tag}` | `unreleased_tags=[{unreleased_str}]` | `latest_tag_missing_release={gh.get('latest_tag_missing_release')}` | `latest_release_workflow_failed={gh.get('latest_release_workflow_failed')}` (`{rel_run_str}`)"
+            )
+            if gh.get("latest_tag_missing_release") or gh.get("latest_release_workflow_failed"):
+                lines.append(
+                    f"  - RELEASE_GAP_ALERT: latest tag lacks published GitHub Release or Release workflow failed (unreleased={unreleased_str})"
+                )
             for r in gh.get("recent_runs", [])[:4]:
                 lines.append(
                     f"- Run `{r['id']}` (`{r['head_sha']}` · {r['name']}): `{r['status']}` / `{r['conclusion']}`"

@@ -210,10 +210,18 @@ pub fn handle_bridge_with_storage_for_client(
     }
     let canonical = match ev.as_str() {
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
+            if let Some(pending) =
+                crate::hooks::session_context::take_pending_auto_capsule_consume(cfg, &payload)
+            {
+                consume_pending_auto_capsule_with_storage(storage, &pending);
+            }
             handle_pre_invocation(&payload)
         }
         "stop" => handle_stop(client, &payload),
-        "session_end" => handle_session_end(client, &payload),
+        "session_end" => {
+            crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
+            handle_session_end(client, &payload)
+        }
         "session_start" => handle_session_start(cfg, storage, &payload, client.as_str())?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
         "post_tool" => handle_post_tool_with_storage(&payload, storage),
@@ -316,10 +324,21 @@ where
 
     let canonical = match ev.as_str() {
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
+            if let Some(pending) =
+                crate::hooks::session_context::take_pending_auto_capsule_consume(cfg, &payload)
+            {
+                match load_storage() {
+                    Ok(storage) => consume_pending_auto_capsule_with_storage(&storage, &pending),
+                    Err(e) => eprintln!("[HooksBridge][WARN] 消费待接力自动胶囊失败: {}", e),
+                }
+            }
             handle_pre_invocation(&payload)
         }
         "stop" => handle_stop(client, &payload),
-        "session_end" => handle_session_end(client, &payload),
+        "session_end" => {
+            crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
+            handle_session_end(client, &payload)
+        }
         "pre_tool" => {
             if let Some(fast) =
                 try_pre_tool_fast(client, &payload, cfg, ledger_store, watermark_store)
@@ -753,6 +772,34 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
     json!({})
 }
 
+fn consume_pending_auto_capsule_with_storage(
+    storage: &Storage,
+    pending: &crate::hooks::session_context::PendingAutoCapsuleConsume,
+) {
+    let still_active = storage
+        .list_body_checkpoints(Some("active"), 100)
+        .map(|cps| cps.iter().any(|c| c.checkpoint_id == pending.checkpoint_id))
+        .unwrap_or(false);
+    if !still_active {
+        return;
+    }
+    let by = if pending.client.trim().is_empty() {
+        "hook:user_prompt".to_string()
+    } else {
+        format!("hook:{}:user_prompt", pending.client.trim())
+    };
+    if let Err(e) = storage.mark_body_checkpoint_resumed(
+        &pending.checkpoint_id,
+        &by,
+        &chrono::Utc::now().to_rfc3339(),
+    ) {
+        eprintln!(
+            "[HooksBridge][WARN] 消费待接力自动胶囊 `{}` 失败: {}",
+            pending.checkpoint_id, e
+        );
+    }
+}
+
 fn handle_session_start(
     cfg: &Config,
     storage: &Storage,
@@ -794,12 +841,15 @@ fn handle_session_start(
         }));
     }
 
-    if let Some(system_message) = crate::hooks::session_context::build_session_start_injection_with_client(
-        storage,
-        payload,
-        None,
-        client_name,
-    ) {
+    if let Some(system_message) =
+        crate::hooks::session_context::build_session_start_injection_with_config(
+            Some(cfg),
+            storage,
+            payload,
+            None,
+            client_name,
+        )
+    {
         return Ok(json!({
             "injectSteps": [{
                 "systemMessage": {
@@ -1987,5 +2037,206 @@ mod tests {
         );
         let r_s2 = handle_pre_tool_with_storage(&p_s2, &cfg, &storage);
         assert_eq!(r_s2["decision"], "deny", "cross-session deny: {}", r_s2);
+    }
+
+    #[test]
+    fn test_issue_37_zero_turn_session_end_skips_handoff_save() {
+        let missing = extract_session_end_handoff_args(
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "s-zero-37",
+                "cwd": "/tmp",
+                "transcript_path": "/tmp/definitely-missing-transcript-37.jsonl"
+            }),
+        );
+        assert!(
+            missing.is_none(),
+            "zero-turn session_end without transcript/message must skip auto-save"
+        );
+
+        let with_msg = extract_session_end_handoff_args(
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "s-real-37",
+                "cwd": "/tmp",
+                "last_assistant_message": "implemented feature X"
+            }),
+        );
+        assert!(
+            with_msg.is_some(),
+            "session_end with assistant message must extract handoff args"
+        );
+    }
+
+    #[test]
+    fn test_issue_37_session_start_deferred_consume_to_first_prompt_or_clear_on_end() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path().join("proj");
+        std::fs::create_dir_all(ws.join(".claude")).expect("mkdir .claude");
+        std::fs::write(ws.join(".claude/settings.json"), "{}").expect("write settings");
+        let db_path = tmp.path().join("body.db");
+
+        let cfg = Config {
+            data_dir: tmp.path().to_path_buf(),
+            ..Default::default()
+        };
+
+        let seed_storage = Storage::open(&db_path).expect("open db");
+        let seed_cp = |id: &str, goal: &str| {
+            let cp = crate::storage::BodyCheckpointRecord {
+                checkpoint_id: id.to_string(),
+                body_id: crate::body::compute_body_id(),
+                from_brain: "hook:claude:stop".to_string(),
+                session_id: "s-prev".to_string(),
+                goal_summary: goal.to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "continue".to_string(),
+                token_budget: 256,
+                status: "active".to_string(),
+                evidence_sha256: "e37".to_string(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+                resumed_by_brain: None,
+                resumed_at: None,
+                tx_epoch: 0,
+                fast_weight_snapshot_id: None,
+                fast_weight_base_model: None,
+                workspace_root: Some(ws.to_string_lossy().to_string()),
+            };
+            seed_storage.insert_body_checkpoint(&cp).expect("insert cp");
+        };
+        seed_cp("cp-37-bridge-1", "bridge consume test");
+        drop(seed_storage);
+
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
+
+        // Without SessionStart pending marker, pre_invocation never opens SQLite
+        let no_marker = evaluate_cli_bridge_for_client_with_stores(
+            "pre_invocation",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "conv-before-ss",
+                "cwd": ws.to_string_lossy(),
+                "prompt": "hello"
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("pre_invocation without pending marker must not open SQLite"),
+        )
+        .expect("pre_invocation fast path");
+        assert!(no_marker.is_object(), "{}", no_marker);
+
+        // Phase A: SessionStart -> /clear (session_end without prompt) leaves capsule active
+        let ss_a = evaluate_cli_bridge_for_client_with_stores(
+            "session_start",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "conv-clear-37",
+                "cwd": ws.to_string_lossy()
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("session_start A");
+        let ctx_a = ss_a["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("");
+        assert!(ctx_a.contains("bridge consume test"), "{}", ss_a);
+
+        let check_a = Storage::open(&db_path).expect("reopen");
+        assert_eq!(
+            check_a.list_body_checkpoints(Some("active"), 10).unwrap().len(),
+            1,
+            "SessionStart must leave auto-capsule active"
+        );
+        drop(check_a);
+
+        // session_end (without prompt) clears pending marker without marking resumed
+        evaluate_cli_bridge_for_client_with_stores(
+            "session_end",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "conv-clear-37",
+                "cwd": ws.to_string_lossy()
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("session_end A");
+
+        let check_after_clear = Storage::open(&db_path).expect("reopen");
+        assert_eq!(
+            check_after_clear
+                .list_body_checkpoints(Some("active"), 10)
+                .unwrap()
+                .len(),
+            1,
+            "/clear before prompt must keep auto-capsule active"
+        );
+        drop(check_after_clear);
+
+        // Phase B: SessionStart -> UserPromptSubmit (pre_invocation) consumes capsule
+        let ss_b = evaluate_cli_bridge_for_client_with_stores(
+            "session_start",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "conv-real-37",
+                "cwd": ws.to_string_lossy()
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("session_start B");
+        assert!(ss_b["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("")
+            .contains("bridge consume test"));
+
+        evaluate_cli_bridge_for_client_with_stores(
+            "pre_invocation",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "conv-real-37",
+                "cwd": ws.to_string_lossy(),
+                "prompt": "please continue"
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("pre_invocation B");
+
+        let check_b = Storage::open(&db_path).expect("reopen");
+        assert_eq!(
+            check_b.list_body_checkpoints(Some("active"), 10).unwrap().len(),
+            0,
+            "first real prompt must consume pending auto-capsule"
+        );
+        let resumed = check_b
+            .list_body_checkpoints(Some("resumed"), 10)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.checkpoint_id == "cp-37-bridge-1")
+            .expect("resumed cp");
+        assert_eq!(
+            resumed.resumed_by_brain.as_deref(),
+            Some("hook:claude:user_prompt")
+        );
     }
 }

@@ -87,17 +87,63 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if let Commands::Hooks {
-        action: HooksCommands::Bridge { event, client },
+        action:
+            HooksCommands::Outline {
+                path,
+                max_items,
+                after_line,
+                max_bytes,
+                json,
+            },
     } = &cli.command
     {
-        let (config_path, _data_dir) =
-            agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
-        if !config_path.exists() {
-            let bridge_client = client.parse::<agent_body::hooks::BridgeClient>()?;
-            return agent_body::hooks::client_uninstall::emit_uninitialized_bridge_passthrough(
-                event,
-                bridge_client,
-            );
+        return agent_body::hooks::bridge::handle_cli_outline(
+            path,
+            *max_items,
+            *after_line,
+            *max_bytes,
+            *json,
+        );
+    }
+
+    // Issue #35：全局未初始化（或已 `uninstall --purge-data`）零写盘守卫。
+    // 在 `Config::load_or_default` 与 `Storage::from_config` 之前拦截，杜绝任何入口隐式重建 `~/.agent-body/`。
+    let (guard_config_path, guard_data_dir) =
+        agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
+    if !guard_config_path.exists() {
+        match &cli.command {
+            Commands::Hooks {
+                action: HooksCommands::Bridge { event, client },
+            } => {
+                let bridge_client = client.parse::<agent_body::hooks::BridgeClient>()?;
+                return agent_body::hooks::client_uninstall::emit_uninitialized_bridge_passthrough(
+                    event,
+                    bridge_client,
+                );
+            }
+            Commands::Mcp { .. } => {
+                return agent_body::api::mcp::run_uninitialized_stdio_server(&guard_config_path);
+            }
+            Commands::Preflight { json } => {
+                let report =
+                    agent_body::preflight::PreflightChecker::run_all(&guard_data_dir, None);
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!("{}", report.format_table());
+                }
+                if !report.passed_required {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            _ => {
+                eprintln!(
+                    "Agent Body 尚未初始化（未找到 {}），未创建任何状态目录。请先运行 `agent-body init` 完成初始化；如已卸载，请同时移除客户端配置中的残留引用。",
+                    guard_config_path.display()
+                );
+                std::process::exit(1);
+            }
         }
     }
     let cfg = Config::load_or_default(cli.config.as_deref())?;

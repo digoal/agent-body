@@ -5,16 +5,104 @@
 //! 并在实际交付 Top-K 后回写访问热度，从而消除冷启动对延迟 MCP 工具的依赖。
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::body::ContinuityManager;
+use crate::config::Config;
 use crate::memory::jit_pack::{
     is_auto_session_entry, pack_memory_entries, JitMemoryEntry, MemoryDetailLevel,
 };
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::models::{BodyCheckpointRecord, MemoryRecord};
 use crate::storage::Storage;
+
+/// Issue #37：SessionStart 只读注入，首条 UserPromptSubmit 再消费自动胶囊的轻量状态标记
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct PendingAutoCapsuleConsume {
+    pub checkpoint_id: String,
+    pub client: String,
+}
+
+fn pending_auto_capsule_path(cfg: &Config, payload: &Value) -> PathBuf {
+    let raw_conv = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default");
+    let safe_id: String = raw_conv
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let final_id = if safe_id.is_empty() {
+        "default".to_string()
+    } else {
+        safe_id
+    };
+    cfg.data_dir
+        .join("tmp")
+        .join(format!("ab_pending_cp_{}.json", final_id))
+}
+
+fn record_pending_auto_capsule_consume(
+    cfg: &Config,
+    payload: &Value,
+    checkpoint_id: &str,
+    client_name: &str,
+) {
+    let path = pending_auto_capsule_path(cfg, payload);
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            eprintln!("[SessionContext][WARN] 创建待消费胶囊标记目录失败: {}", e);
+            return;
+        }
+    }
+    let rec = PendingAutoCapsuleConsume {
+        checkpoint_id: checkpoint_id.to_string(),
+        client: client_name.trim().to_string(),
+    };
+    match serde_json::to_string(&rec) {
+        Ok(json_str) => {
+            if let Err(e) = std::fs::write(&path, json_str) {
+                eprintln!("[SessionContext][WARN] 写入待消费胶囊标记失败: {}", e);
+            }
+        }
+        Err(e) => eprintln!("[SessionContext][WARN] 序列化待消费胶囊标记失败: {}", e),
+    }
+}
+
+/// 取出并移除当前会话的待消费自动胶囊标记（无标记时 O(1) 返回 None，不触碰 SQLite）
+pub(crate) fn take_pending_auto_capsule_consume(
+    cfg: &Config,
+    payload: &Value,
+) -> Option<PendingAutoCapsuleConsume> {
+    let path = pending_auto_capsule_path(cfg, payload);
+    if !path.exists() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    raw.and_then(|s| serde_json::from_str::<PendingAutoCapsuleConsume>(&s).ok())
+}
+
+/// 清理当前会话的待消费自动胶囊标记（用于空轮 SessionEnd 退出等场景）
+pub(crate) fn clear_pending_auto_capsule_consume(cfg: &Config, payload: &Value) {
+    let path = pending_auto_capsule_path(cfg, payload);
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+}
 
 const MAX_MEMORY_ITEMS: usize = 5;
 const MEMORY_PACK_BUDGET_TOKENS: usize = 320;
@@ -93,7 +181,19 @@ pub(crate) fn build_session_start_injection_with_cwd(
 }
 
 /// 带客户端来源的 `SessionStart` 注入构造（支持子目录解析、自动胶囊 TTL、消费与 `/compact` 保留）
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_session_start_injection_with_client(
+    storage: &Storage,
+    payload: &Value,
+    fallback_cwd: Option<&str>,
+    client_name: &str,
+) -> Option<String> {
+    build_session_start_injection_with_config(None, storage, payload, fallback_cwd, client_name)
+}
+
+/// 完整 `SessionStart` 注入构造：只读注入胶囊，自动胶囊延迟至首次 `UserPromptSubmit` 时通过 pending 标记消费（#37）
+pub(crate) fn build_session_start_injection_with_config(
+    cfg: Option<&Config>,
     storage: &Storage,
     payload: &Value,
     fallback_cwd: Option<&str>,
@@ -125,17 +225,29 @@ pub(crate) fn build_session_start_injection_with_client(
         };
 
     let active_cp = if let Some(ref ws) = resolved_ws {
-        let active_hit = ContinuityManager::find_latest_for_workspace(storage, &body_id, ws, "active")
-            .ok()
-            .flatten()
-            .and_then(not_expired);
+        let active_hit = ContinuityManager::find_latest_non_expired_for_workspace(
+            storage,
+            &body_id,
+            ws,
+            "active",
+            ttl_days,
+            now,
+        )
+        .ok()
+        .flatten();
         if active_hit.is_some() {
             active_hit
         } else if is_compact {
-            ContinuityManager::find_latest_for_workspace(storage, &body_id, ws, "resumed")
-                .ok()
-                .flatten()
-                .and_then(not_expired)
+            ContinuityManager::find_latest_non_expired_for_workspace(
+                storage,
+                &body_id,
+                ws,
+                "resumed",
+                ttl_days,
+                now,
+            )
+            .ok()
+            .flatten()
         } else {
             None
         }
@@ -181,21 +293,16 @@ pub(crate) fn build_session_start_injection_with_client(
         .map(render_capsule_snippet)
         .filter(|s| !s.trim().is_empty());
 
-    // #27: 常规 SessionStart 首次注入自动胶囊后消费归档（/compact 保持只读，手动 handoff 胶囊交由 handoff_resume 显式消费）
-    if !is_compact && capsule_text.is_some() {
-        if let Some(ref cp) = active_cp {
-            if cp.status == "active" && ContinuityManager::is_auto_capsule(cp) {
-                let by = if client_name.trim().is_empty() {
-                    "hook:session_start".to_string()
-                } else {
-                    format!("hook:{}:session_start", client_name.trim())
-                };
-                if let Err(e) =
-                    storage.mark_body_checkpoint_resumed(&cp.checkpoint_id, &by, &now.to_rfc3339())
-                {
-                    eprintln!(
-                        "[SessionContext][WARN] 消费自动胶囊 `{}` 失败: {}",
-                        cp.checkpoint_id, e
+    // #37: SessionStart 保持严格只读，仅登记待消费标记；真正的消费推迟到首次 UserPromptSubmit（pre_invocation）
+    if let Some(cfg_ref) = cfg {
+        if !is_compact && capsule_text.is_some() {
+            if let Some(ref cp) = active_cp {
+                if cp.status == "active" && ContinuityManager::is_auto_capsule(cp) {
+                    record_pending_auto_capsule_consume(
+                        cfg_ref,
+                        payload,
+                        &cp.checkpoint_id,
+                        client_name,
                     );
                 }
             }
@@ -1064,11 +1171,57 @@ mod tests {
         };
         storage.insert_body_checkpoint(&fresh_cp).expect("save fresh");
 
-        let first =
-            build_session_start_injection_with_client(&storage, &payload_norm, None, "claude")
-                .expect("first normal SessionStart must inject");
+        let cfg = crate::config::Config {
+            data_dir: dir.path().join("ab_data"),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(&cfg.data_dir).expect("mkdir data_dir");
+
+        // Issue #37: SessionStart is strictly read-only on active auto-capsules;
+        // `/clear` before a real prompt must still see the capsule active, and only
+        // consuming via UserPromptSubmit (simulated below via take_pending_auto_capsule_consume)
+        // moves it to `resumed`.
+        let first = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &payload_norm,
+            None,
+            "claude",
+        )
+        .expect("first normal SessionStart must inject");
         assert!(first.contains("fresh auto capsule goal"), "{}", first);
         assert!(first.contains("**创建时间**:"), "{}", first);
+
+        let still_active = storage
+            .list_body_checkpoints(Some("active"), 10)
+            .expect("list")
+            .into_iter()
+            .find(|c| c.checkpoint_id == "cp-auto-fresh-1")
+            .expect("SessionStart must leave auto-capsule active");
+        assert_eq!(still_active.status, "active");
+
+        // Simulating /clear (another SessionStart before any prompt) still sees it active
+        let clear_restart = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &payload_norm,
+            None,
+            "claude",
+        )
+        .expect("SessionStart before prompt must still inject on /clear");
+        assert!(clear_restart.contains("fresh auto capsule goal"));
+
+        // First real UserPromptSubmit consumes pending marker
+        let pending = take_pending_auto_capsule_consume(&cfg, &payload_norm)
+            .expect("pending consume marker must exist");
+        assert_eq!(pending.checkpoint_id, "cp-auto-fresh-1");
+        storage
+            .mark_body_checkpoint_resumed(
+                &pending.checkpoint_id,
+                &format!("hook:{}:user_prompt", pending.client),
+                &chrono::Utc::now().to_rfc3339(),
+            )
+            .expect("mark resumed");
 
         let updated = storage
             .list_body_checkpoints(Some("resumed"), 10)
@@ -1079,8 +1232,13 @@ mod tests {
         assert_eq!(updated.status, "resumed");
 
         // Second normal startup must NOT re-inject consumed auto capsule
-        let second =
-            build_session_start_injection_with_client(&storage, &payload_norm, None, "claude");
+        let second = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &payload_norm,
+            None,
+            "claude",
+        );
         assert!(second.is_none(), "consumed auto capsule must not re-inject on normal start");
 
         // Compact recovery DOES re-inject the resumed capsule read-only
@@ -1088,10 +1246,19 @@ mod tests {
             "cwd": sub.to_string_lossy(),
             "sessionSource": "compact",
         });
-        let compact_out =
-            build_session_start_injection_with_client(&storage, &payload_compact, None, "claude")
-                .expect("compact must re-inject resumed capsule");
+        let compact_out = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &payload_compact,
+            None,
+            "claude",
+        )
+        .expect("compact must re-inject resumed capsule");
         assert!(compact_out.contains("fresh auto capsule goal"));
+        assert!(
+            take_pending_auto_capsule_consume(&cfg, &payload_compact).is_none(),
+            "compact must not create pending consume marker"
+        );
     }
 
     #[test]

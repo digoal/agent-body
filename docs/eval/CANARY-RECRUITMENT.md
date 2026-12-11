@@ -48,7 +48,7 @@ agent-body body manifest
 > - `core` 档位（10 个工具，Schema `< 3.5 KB`）已内置 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`。
 > - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，一条命令即可无损剥离托管区块并保留用户原有规则：
 >   - 若仓库生成过项目级 Hook：`agent-body uninstall --out-dir . --purge-data`（可先加 `--dry-run` 预览）；
->   - 若仅全局初始化过：`agent-body uninstall --purge-data`，随后停用对应编辑器 MCP 配置即可零残留完整回退（已清除 `~/.agent-body/` 后即使外部客户端旧 Hook 仍短暂触发 `hooks bridge`，也会直接静默放行且不再重建 `~/.agent-body/`）。
+>   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json` 或 `~/.gemini/antigravity/mcp_config.json`）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。
 
 ---
 

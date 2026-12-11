@@ -820,6 +820,52 @@ class BackfillEmbeddingsTests(unittest.TestCase):
                     f"`{' '.join(args)}` failed ({proc.returncode}): {proc.stderr}",
                 )
 
+    def test_issue_39_client_templates_avoid_redundant_startup_handoff_resume(self) -> None:
+        client_gen = (ROOT / "src/hooks/client_gen.rs").read_text(encoding="utf-8")
+        self.assertIn("`SessionStart` automatically injects active capsules", client_gen)
+        self.assertIn('do **not** call `body_state(action="handoff_resume")` when startup already injected context', client_gen)
+        self.assertIn("`SessionStart` auto-injects active capsules (consumed on first prompt)", client_gen)
+
+    def test_issue_36_release_workflow_attestation_and_retro_release_health(self) -> None:
+        wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/attest-build-provenance@v2", wf)
+        self.assertNotIn("actions/attest-build-provenance@v1", wf)
+        attest_pos = wf.index("actions/attest-build-provenance@v2")
+        cosign_pos = wf.index("cosign sign-blob")
+        self.assertLess(
+            attest_pos,
+            cosign_pos,
+            "build provenance attestation must run before cosign loop",
+        )
+        self.assertIn("gh attestation verify", wf)
+
+        script_path = ROOT / "skills/agent-body-retrospective/scripts/retro_snapshot.py"
+        spec = importlib.util.spec_from_file_location("retro_snapshot", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        health = mod.analyze_release_health(
+            remote_tags=[
+                {"name": "v1.2.6", "sha": "abc1234"},
+                {"name": "v1.2.5", "sha": "def5678"},
+            ],
+            releases_summary=[{"tag_name": "v1.2.5", "published_at": "2026-12-09T00:00:00Z"}],
+            runs_summary=[
+                {
+                    "name": "Release",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "head_branch": "v1.2.6",
+                    "created_at": "2026-12-10T01:00:00Z",
+                    "html_url": "https://example.invalid/runs/1",
+                }
+            ],
+        )
+        self.assertEqual(health["unreleased_tags"], ["v1.2.6"])
+        self.assertTrue(health["latest_tag_missing_release"])
+        self.assertTrue(health["latest_release_workflow_failed"])
+
 
 if __name__ == "__main__":
     unittest.main()

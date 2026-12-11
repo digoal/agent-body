@@ -235,8 +235,128 @@ impl McpServer {
 
         serde_json::to_string(&resp).ok()
     }
+}
 
-    /// 启动基于 stdio 的 MCP 异步消息循环
+/// Issue #35：未初始化（已 `--purge-data` 或从未 `init`）时的零写盘 MCP 消息处理。
+/// 仅响应握手与空工具清单，对 `tools/call` 返回明确引导提示，绝不创建 `config.toml` 或 SQLite。
+pub fn handle_uninitialized_message(raw: &str, config_path: &std::path::Path) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
+        Ok(r) => r,
+        Err(e) => {
+            let err_resp = JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: None,
+                result: None,
+                error: Some(JsonRpcError {
+                    code: -32700,
+                    message: format!("Parse error: {}", e),
+                    data: None,
+                }),
+            };
+            return serde_json::to_string(&err_resp).ok();
+        }
+    };
+
+    let id = req.id.clone()?;
+    let resp = match req.method.as_str() {
+        "initialize" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "tools": {
+                        "listChanged": false
+                    }
+                },
+                "serverInfo": {
+                    "name": "agent-body",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "instructions": format!(
+                    "Agent Body is not initialized (missing {}). Run `agent-body init` to enable tools, or remove this MCP registration if already uninstalled.",
+                    config_path.display()
+                )
+            })),
+            error: None,
+        },
+        "notifications/initialized" => return None,
+        "ping" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({})),
+            error: None,
+        },
+        "tools/list" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({ "tools": [] })),
+            error: None,
+        },
+        "resources/list" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({ "resources": [] })),
+            error: None,
+        },
+        "prompts/list" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({ "prompts": [] })),
+            error: None,
+        },
+        "tools/call" => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: Some(serde_json::json!({
+                "content": [{
+                    "type": "text",
+                    "text": format!(
+                        "Agent Body 尚未初始化（未找到 {}），本次调用未创建任何状态目录。如需启用请先运行 `agent-body init`；如已卸载，请在客户端配置中移除 `agent-body` MCP 注册项。",
+                        config_path.display()
+                    )
+                }],
+                "isError": true
+            })),
+            error: None,
+        },
+        _ => JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32601,
+                message: format!("Method not found: {}", req.method),
+                data: None,
+            }),
+        },
+    };
+    serde_json::to_string(&resp).ok()
+}
+
+/// Issue #35：未初始化态下的纯内存 stdio MCP 循环（零磁盘创建/写入，EOF 正常退出）。
+pub fn run_uninitialized_stdio_server(config_path: &std::path::Path) -> Result<()> {
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    for line_res in stdin.lock().lines() {
+        let line = line_res?;
+        if let Some(resp) = handle_uninitialized_message(&line, config_path) {
+            out.write_all(resp.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+impl McpServer {
     pub async fn run_stdio(&self) -> Result<()> {
         let stdin = tokio::io::stdin();
         let mut stdout = tokio::io::stdout();
@@ -1692,6 +1812,70 @@ mod tests {
         assert_eq!(
             lock["metadata"]["session_id"].as_str(),
             Some(server.session_id.as_str())
+        );
+    }
+
+    #[test]
+    fn test_issue_35_uninitialized_mcp_handshake_and_zero_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let absent_root = dir.path().join(".agent-body");
+        let cfg_path = absent_root.join("config.toml");
+
+        let init_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {}
+        });
+        let init_resp = handle_uninitialized_message(&init_req.to_string(), &cfg_path)
+            .expect("initialize returns response");
+        let init_v: Value = serde_json::from_str(&init_resp).expect("json");
+        assert_eq!(init_v["result"]["serverInfo"]["name"], "agent-body");
+
+        let notif = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        });
+        assert!(handle_uninitialized_message(&notif.to_string(), &cfg_path).is_none());
+
+        let ping_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "ping"
+        });
+        let ping_resp =
+            handle_uninitialized_message(&ping_req.to_string(), &cfg_path).expect("ping resp");
+        let ping_v: Value = serde_json::from_str(&ping_resp).expect("json");
+        assert!(ping_v["result"].is_object());
+
+        let list_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/list"
+        });
+        let list_resp = handle_uninitialized_message(&list_req.to_string(), &cfg_path)
+            .expect("tools/list resp");
+        let list_v: Value = serde_json::from_str(&list_resp).expect("json");
+        assert_eq!(list_v["result"]["tools"], serde_json::json!([]));
+
+        let call_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "body_state", "arguments": {} }
+        });
+        let call_resp = handle_uninitialized_message(&call_req.to_string(), &cfg_path)
+            .expect("tools/call resp");
+        let call_v: Value = serde_json::from_str(&call_resp).expect("json");
+        assert_eq!(call_v["result"]["isError"], true);
+        let msg = call_v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("");
+        assert!(msg.contains("agent-body init"), "{}", msg);
+
+        assert!(
+            !absent_root.exists(),
+            "uninitialized MCP server must not create ~/.agent-body"
         );
     }
 }

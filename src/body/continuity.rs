@@ -286,13 +286,84 @@ impl ContinuityManager {
         Ok(matched_ws.into_iter().next())
     }
 
-    /// 检测其他工作区是否存在未消费的活跃胶囊（用于 #28 明确提示而非跨区误消费）
+    /// 查找工作区最新且未超过自动胶囊 TTL 的胶囊（若最新自动胶囊已过期，继续扫描更早的未过期或手动胶囊）
+    pub fn find_latest_non_expired_for_workspace(
+        storage: &Storage,
+        body_id: &str,
+        workspace_root: &str,
+        status: &str,
+        ttl_days: i64,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        let Some(norm_ws) = Self::resolve_workspace_root(workspace_root) else {
+            return Ok(None);
+        };
+        if let Some(cp) = Self::find_latest_for_workspace(storage, body_id, &norm_ws, status)? {
+            if !Self::is_capsule_expired(&cp, now, ttl_days) {
+                return Ok(Some(cp));
+            }
+        }
+        let cps = storage.list_body_checkpoints(Some(status), 100)?;
+        let matched_ws: Vec<BodyCheckpointRecord> = cps
+            .into_iter()
+            .filter(|cp| {
+                Self::workspace_roots_match(cp.workspace_root.as_deref(), &norm_ws)
+                    && !Self::is_capsule_expired(cp, now, ttl_days)
+            })
+            .collect();
+        if let Some(preferred) = matched_ws
+            .iter()
+            .find(|cp| body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+        {
+            return Ok(Some(preferred.clone()));
+        }
+        Ok(matched_ws.into_iter().next())
+    }
+
+    /// 检测工作区内是否存在因超过 TTL 而被跳过的活跃自动胶囊（用于 miss payload 归因）
+    pub fn find_latest_expired_auto_in_workspace(
+        storage: &Storage,
+        body_id: &str,
+        workspace_root: Option<&str>,
+        ttl_days: i64,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        let norm_ws = workspace_root
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(Self::resolve_workspace_root);
+        let cps = storage.list_body_checkpoints(Some("active"), 100)?;
+        let expired: Vec<BodyCheckpointRecord> = cps
+            .into_iter()
+            .filter(|cp| {
+                Self::is_capsule_expired(cp, now, ttl_days)
+                    && match norm_ws.as_deref() {
+                        Some(ws) => Self::workspace_roots_match(cp.workspace_root.as_deref(), ws),
+                        None => true,
+                    }
+            })
+            .collect();
+        if let Some(preferred) = expired
+            .iter()
+            .find(|cp| body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+        {
+            return Ok(Some(preferred.clone()));
+        }
+        Ok(expired.into_iter().next())
+    }
+
+    /// 检测其他工作区是否存在未消费且未过期的活跃胶囊（用于 #28 / #38 明确提示而非跨区误消费或误报过期自动胶囊）
     pub fn inspect_other_workspace_active_hint(
         storage: &Storage,
         current_ws: &str,
     ) -> Result<Option<OtherWorkspaceCapsuleHint>> {
+        let now = Utc::now();
+        let ttl_days = Self::auto_capsule_ttl_days();
         let cps = storage.list_body_checkpoints(Some("active"), 50)?;
         let found = cps.into_iter().find_map(|cp| {
+            if Self::is_capsule_expired(&cp, now, ttl_days) {
+                return None;
+            }
             let ws = cp.workspace_root.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
             if Self::workspace_roots_match(Some(ws), current_ws) {
                 None
@@ -585,7 +656,10 @@ impl ContinuityManager {
         Self::resume_latest_in_workspace(storage, by_brain, checkpoint_id, None)
     }
 
-    /// 按工作区作用域消费并标记最新（或指定）接力胶囊为 `resumed`（#28）
+    /// 按工作区作用域消费并标记最新（或指定）接力胶囊为 `resumed`（#28 / #38）
+    ///
+    /// - 当未显式传入 `checkpoint_id` 时，自动过滤超过 `AGENT_BODY_CAPSULE_TTL_DAYS` 的自动胶囊（手动胶囊永不过期）；
+    /// - 当显式指定 `checkpoint_id` 时允许作为逃生舱强制恢复。
     pub fn resume_latest_in_workspace(
         storage: &Storage,
         by_brain: &str,
@@ -593,17 +667,36 @@ impl ContinuityManager {
         workspace_root: Option<&str>,
     ) -> Result<Option<BodyCheckpointRecord>> {
         let body_id = compute_body_id();
+        let now_dt = Utc::now();
+        let ttl_days = Self::auto_capsule_ttl_days();
         let target = if let Some(cid) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
             storage
                 .list_body_checkpoints(Some("active"), 500)?
                 .into_iter()
                 .find(|c| c.checkpoint_id == cid)
         } else if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
-            Self::find_latest_for_workspace(storage, &body_id, ws, "active")?
+            Self::find_latest_non_expired_for_workspace(storage, &body_id, ws, "active", ttl_days, now_dt)?
         } else {
-            match storage.get_latest_active_body_checkpoint(&body_id)? {
-                Some(cp) => Some(cp),
-                None => storage.get_latest_active_body_checkpoint("")?,
+            let fast = match storage.get_latest_active_body_checkpoint(&body_id)? {
+                Some(cp) if !Self::is_capsule_expired(&cp, now_dt, ttl_days) => Some(cp),
+                _ => match storage.get_latest_active_body_checkpoint("")? {
+                    Some(cp) if !Self::is_capsule_expired(&cp, now_dt, ttl_days) => Some(cp),
+                    _ => None,
+                },
+            };
+            if fast.is_some() {
+                fast
+            } else {
+                let cps = storage.list_body_checkpoints(Some("active"), 100)?;
+                let non_expired: Vec<BodyCheckpointRecord> = cps
+                    .into_iter()
+                    .filter(|cp| !Self::is_capsule_expired(cp, now_dt, ttl_days))
+                    .collect();
+                non_expired
+                    .iter()
+                    .find(|cp| body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+                    .cloned()
+                    .or_else(|| non_expired.into_iter().next())
             }
         };
 
@@ -689,7 +782,20 @@ impl ContinuityManager {
         )? else {
             return Ok(None);
         };
-        let snippet = Self::render_brief_snippet(&cp, 300);
+        let mut snippet = Self::render_brief_snippet(&cp, 300);
+        let now_dt = Utc::now();
+        let ttl_days = Self::auto_capsule_ttl_days();
+        if checkpoint_id.map(str::trim).is_some_and(|s| !s.is_empty())
+            && Self::is_capsule_expired(&cp, now_dt, ttl_days)
+        {
+            snippet = format!(
+                "⚠️ **过期告警**: 自动胶囊 `{}` 创建于 {}，已超过 {} 天有效期（仅因显式传入 `checkpoint_id` 强制恢复，请核验内容时效性）。\n\n{}",
+                cp.checkpoint_id,
+                Self::format_capsule_timestamp(&cp.created_at, now_dt),
+                ttl_days,
+                snippet
+            );
+        }
 
         let Some(ref snap_id) = cp.fast_weight_snapshot_id.as_deref().filter(|s| !s.is_empty()) else {
             return Ok(Some(ContinuityResumeOutcome {
@@ -752,16 +858,15 @@ impl ContinuityManager {
         }))
     }
 
-    /// 构造未命中时的可观测 JSON 载荷（区分“其他工作区存在活跃胶囊”与“已消费/无记录”，#28）
+    /// 构造未命中时的可观测 JSON 载荷（区分“其他工作区存在活跃胶囊”、“自动胶囊已过期”与“已消费/无记录”，#28 / #38 / #39）
     pub fn build_resume_miss_payload(
         storage: &Storage,
         checkpoint_id: Option<&str>,
         workspace_root: Option<&str>,
     ) -> Result<serde_json::Value> {
-        let other_hint = match (
-            checkpoint_id.map(str::trim).filter(|s| !s.is_empty()),
-            workspace_root.map(str::trim).filter(|s| !s.is_empty()),
-        ) {
+        let explicit_cid = checkpoint_id.map(str::trim).filter(|s| !s.is_empty());
+        let effective_ws = workspace_root.map(str::trim).filter(|s| !s.is_empty());
+        let other_hint = match (explicit_cid, effective_ws) {
             (None, Some(ws)) => Self::inspect_other_workspace_active_hint(storage, ws)?,
             _ => None,
         };
@@ -784,14 +889,55 @@ impl ContinuityManager {
                 "last_resumed_at": null,
             }));
         }
+        if explicit_cid.is_none() {
+            let body_id = compute_body_id();
+            let now_dt = Utc::now();
+            let ttl_days = Self::auto_capsule_ttl_days();
+            if let Some(expired) = Self::find_latest_expired_auto_in_workspace(
+                storage,
+                &body_id,
+                effective_ws,
+                ttl_days,
+                now_dt,
+            )? {
+                let reason = format!(
+                    "当前工作区暂无有效活跃待接力胶囊；最近自动胶囊 `{}` 创建于 {}，已超过 {} 天有效期（TTL={}d）并跳过自动恢复，如需强制恢复请显式传入 checkpoint_id=\"{}\"。",
+                    expired.checkpoint_id,
+                    Self::format_capsule_timestamp(&expired.created_at, now_dt),
+                    ttl_days,
+                    ttl_days,
+                    expired.checkpoint_id
+                );
+                return Ok(serde_json::json!({
+                    "resumed": false,
+                    "checkpoint": null,
+                    "attach_mode": null,
+                    "reason": reason,
+                    "brief_snippet": null,
+                    "expired_checkpoint_id": expired.checkpoint_id,
+                    "expired_created_at": expired.created_at,
+                    "ttl_days": ttl_days,
+                    "already_resumed_by": null,
+                    "last_resumed_checkpoint_id": null,
+                    "last_resumed_at": null,
+                }));
+            }
+        }
         let hint = Self::inspect_latest_resumed_hint(storage, checkpoint_id)?;
         let reason = if let Some(ref last) = hint {
-            format!(
-                "当前暂无活跃待接力胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费 (请确认无并发重复接力，或先执行 handoff_save)",
-                last.checkpoint_id,
-                last.resumed_at.as_deref().unwrap_or("unknown"),
-                last.resumed_by_brain.as_deref().unwrap_or("unknown")
-            )
+            let ts = last.resumed_at.as_deref().unwrap_or("unknown");
+            let by = last.resumed_by_brain.as_deref().unwrap_or("unknown");
+            if by.starts_with("hook:") {
+                format!(
+                    "当前暂无待接力的活跃胶囊；最近自动胶囊 `{}` 已于 {} 由会话钩子（`{}`）自动注入并接力消费，无需再次调用 handoff_resume（如需跨会话显式保存请调用 handoff_save）。",
+                    last.checkpoint_id, ts, by
+                )
+            } else {
+                format!(
+                    "当前暂无活跃待接力胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费 (请确认无并发重复接力，或先执行 handoff_save)",
+                    last.checkpoint_id, ts, by
+                )
+            }
         } else {
             "当前暂无活跃待接力胶囊，且无历史接力记录。".to_string()
         };
@@ -1251,5 +1397,214 @@ mod tests {
         .expect("query")
         .expect("symlinked workspace with different body_id must still match via fallback");
         assert_eq!(found.checkpoint_id, cp.checkpoint_id);
+    }
+
+    #[test]
+    fn test_issue_38_expired_auto_capsule_skipped_while_manual_and_explicit_resume() {
+        let storage = Storage::open_in_memory().expect("open");
+        let dir_a = tempfile::tempdir().expect("tempdir A");
+        let dir_b = tempfile::tempdir().expect("tempdir B");
+        let stale_ts = (Utc::now() - chrono::Duration::days(90)).to_rfc3339();
+        let body_id = compute_body_id();
+
+        let expired_auto = BodyCheckpointRecord {
+            checkpoint_id: "cp-auto-expired-38".to_string(),
+            body_id: body_id.clone(),
+            from_brain: "hook:claude:stop".to_string(),
+            session_id: "s-expired-auto".to_string(),
+            goal_summary: "old expired auto task".to_string(),
+            active_files: vec!["src/main.rs".to_string()],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "old hint".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e-exp-auto".to_string(),
+            created_at: stale_ts.clone(),
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some(dir_a.path().to_string_lossy().to_string()),
+        };
+        storage.insert_body_checkpoint(&expired_auto).expect("insert expired auto");
+
+        // Workspace B must NOT surface an expired auto capsule from workspace A as other_hint
+        assert!(
+            ContinuityManager::inspect_other_workspace_active_hint(
+                &storage,
+                &dir_b.path().to_string_lossy(),
+            )
+            .expect("other hint")
+            .is_none(),
+            "expired auto capsule in another workspace must not appear as active hint"
+        );
+
+        // Automatic workspace resume skips expired auto capsule and miss payload surfaces TTL details
+        assert!(
+            ContinuityManager::resume_latest_in_workspace(
+                &storage,
+                "claude",
+                None,
+                Some(&dir_a.path().to_string_lossy()),
+            )
+            .expect("resume none")
+            .is_none()
+        );
+        let miss = ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&dir_a.path().to_string_lossy()),
+        )
+        .expect("miss payload");
+        assert_eq!(miss["expired_checkpoint_id"], "cp-auto-expired-38");
+        assert!(
+            miss["reason"]
+                .as_str()
+                .unwrap_or("")
+                .contains("cp-auto-expired-38"),
+            "{}",
+            miss
+        );
+
+        // Explicit checkpoint_id still works as escape hatch and emits 过期告警
+        let explicit = ContinuityManager::resume_for_brain_in_workspace(
+            &storage,
+            "claude",
+            Some("cp-auto-expired-38"),
+            None,
+            Some(&dir_a.path().to_string_lossy()),
+        )
+        .expect("explicit resume")
+        .expect("found expired by explicit id");
+        assert!(
+            explicit.brief_snippet.contains("过期告警"),
+            "{}",
+            explicit.brief_snippet
+        );
+
+        // Manual capsule from 90 days ago NEVER expires
+        let old_manual = BodyCheckpointRecord {
+            checkpoint_id: "cp-manual-old-38".to_string(),
+            body_id,
+            from_brain: "claude".to_string(),
+            session_id: "s-old-manual".to_string(),
+            goal_summary: "pinned manual milestone".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "resume manual".to_string(),
+            token_budget: 256,
+            status: "active".to_string(),
+            evidence_sha256: "e-manual-old".to_string(),
+            created_at: stale_ts,
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_snapshot_id: None,
+            fast_weight_base_model: None,
+            workspace_root: Some(dir_a.path().to_string_lossy().to_string()),
+        };
+        storage.insert_body_checkpoint(&old_manual).expect("insert old manual");
+
+        let resumed_manual = ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "claude",
+            None,
+            Some(&dir_a.path().to_string_lossy()),
+        )
+        .expect("resume manual")
+        .expect("manual capsule must never expire");
+        assert_eq!(resumed_manual.checkpoint_id, "cp-manual-old-38");
+    }
+
+    #[test]
+    fn test_issue_39_miss_payload_distinguishes_hook_consumed_from_concurrent_brain() {
+        let storage = Storage::open_in_memory().expect("open");
+        let ws = tempfile::tempdir().expect("tempdir");
+
+        let cp1 = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "s-39-hook".to_string(),
+                goal_summary: "hook consumed task".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(ws.path().to_string_lossy().to_string()),
+            },
+        )
+        .expect("save cp1");
+        ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "hook:claude:user_prompt",
+            Some(&cp1.checkpoint_id),
+            Some(&ws.path().to_string_lossy()),
+        )
+        .expect("consume by hook");
+
+        let hook_miss = ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&ws.path().to_string_lossy()),
+        )
+        .expect("hook miss");
+        assert_eq!(hook_miss["already_resumed_by"], "hook:claude:user_prompt");
+        let hook_reason = hook_miss["reason"].as_str().unwrap_or("");
+        assert!(
+            hook_reason.contains("自动注入并接力消费"),
+            "{}",
+            hook_reason
+        );
+        assert!(
+            !hook_reason.contains("并发重复接力"),
+            "{}",
+            hook_reason
+        );
+
+        let cp2 = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "s-39-brain".to_string(),
+                goal_summary: "concurrent brain task".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(ws.path().to_string_lossy().to_string()),
+            },
+        )
+        .expect("save cp2");
+        ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "codex",
+            Some(&cp2.checkpoint_id),
+            Some(&ws.path().to_string_lossy()),
+        )
+        .expect("consume by codex");
+
+        let brain_miss = ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&ws.path().to_string_lossy()),
+        )
+        .expect("brain miss");
+        assert_eq!(brain_miss["already_resumed_by"], "codex");
+        let brain_reason = brain_miss["reason"].as_str().unwrap_or("");
+        assert!(
+            brain_reason.contains("并发重复接力"),
+            "{}",
+            brain_reason
+        );
     }
 }

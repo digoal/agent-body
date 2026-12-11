@@ -711,3 +711,139 @@ fn test_cli_asset_register_fencing_token_guard() {
     );
 }
 
+#[test]
+fn test_issue_35_uninstall_purge_zero_resurrection_mcp_and_cli() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).expect("mkdir home");
+    std::fs::create_dir_all(&repo).expect("mkdir repo");
+    let data_dir = home.join(".agent-body");
+
+    let init_out = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+        .args(["init", "--profile", "core"])
+        .env("HOME", &home)
+        .current_dir(&repo)
+        .output()
+        .expect("run init");
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    assert!(data_dir.join("config.toml").exists());
+
+    let uninstall_out = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+        .args(["uninstall", "--client", "all", "--purge-data"])
+        .env("HOME", &home)
+        .current_dir(&repo)
+        .output()
+        .expect("run uninstall");
+    assert!(
+        uninstall_out.status.success(),
+        "uninstall failed: {}",
+        String::from_utf8_lossy(&uninstall_out.stderr)
+    );
+    assert!(
+        !data_dir.exists(),
+        "purge-data must remove ~/.agent-body"
+    );
+
+    // 1) MCP stdio must degrade cleanly with 0 tools and NOT recreate ~/.agent-body
+    let mut mcp_child = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+        .args(["mcp"])
+        .env("HOME", &home)
+        .current_dir(&repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn mcp");
+    {
+        let stdin = mcp_child.stdin.as_mut().expect("stdin");
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+        )
+        .expect("write init");
+        writeln!(
+            stdin,
+            "{}",
+            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})
+        )
+        .expect("write tools/list");
+    }
+    let mcp_out = mcp_child.wait_with_output().expect("wait mcp");
+    assert!(mcp_out.status.success(), "mcp exited non-zero");
+    let stdout = String::from_utf8_lossy(&mcp_out.stdout);
+    let lines: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid json line"))
+        .collect();
+    assert_eq!(lines.len(), 2, "stdout={stdout}");
+    assert_eq!(lines[1]["result"]["tools"], serde_json::json!([]));
+    assert!(!data_dir.exists(), "mcp must not resurrect ~/.agent-body");
+
+    // 2) preflight must NOT recreate ~/.agent-body
+    let preflight_out = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+        .args(["preflight"])
+        .env("HOME", &home)
+        .current_dir(&repo)
+        .output()
+        .expect("run preflight");
+    assert!(preflight_out.status.success());
+    assert!(!data_dir.exists(), "preflight must not resurrect ~/.agent-body");
+
+    // 3) CLI subcommands fail cleanly with exit != 0 and NOT recreate ~/.agent-body
+    for args in [&["body", "manifest"][..], &["memory", "search", "x"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+            .args(args)
+            .env("HOME", &home)
+            .current_dir(&repo)
+            .output()
+            .expect("run cli");
+        assert!(
+            !out.status.success(),
+            "{:?} unexpectedly succeeded after purge",
+            args
+        );
+        assert!(
+            !data_dir.exists(),
+            "{:?} resurrected ~/.agent-body",
+            args
+        );
+    }
+
+    // 4) hook bridge still passes through allow without recreating ~/.agent-body
+    let mut bridge_child = Command::new(env!("CARGO_BIN_EXE_agent-body"))
+        .args(["hooks", "bridge", "pre_tool", "--client", "claude"])
+        .env("HOME", &home)
+        .current_dir(&repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn bridge");
+    {
+        let stdin = bridge_child.stdin.as_mut().expect("stdin");
+        writeln!(stdin, "{{\"tool_name\":\"Bash\",\"tool_input\":{{}}}}").expect("write");
+    }
+    let bridge_out = bridge_child.wait_with_output().expect("wait bridge");
+    assert!(bridge_out.status.success());
+    let decision: serde_json::Value =
+        serde_json::from_slice(&bridge_out.stdout).expect("bridge json");
+    assert_eq!(
+        decision["hookSpecificOutput"]["permissionDecision"],
+        "allow"
+    );
+    assert!(
+        !data_dir.exists(),
+        "hooks bridge must not resurrect ~/.agent-body"
+    );
+}
+

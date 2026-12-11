@@ -191,7 +191,7 @@ impl ClientHookGenerator {
 - **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a `协作锁` via `body_state` (`lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body coordination acquire`.
 - **Cross-Brain Continuity & Memory (`接力` & 记忆沉淀)**:
   - Save important architecture decisions or pitfalls into long-term memory with `body_memory_add` (or `agent-body memory add`).
-  - Save structured cross-session `接力` capsules explicitly with `body_state(action="handoff_save")` before ending complex work, and resume prior context with `body_state(action="handoff_resume")` (the native `Stop` hook also auto-checkpoints your active session on turn end).
+  - Save explicit cross-session `接力` capsules with `body_state(action="handoff_save")` before ending complex work. Native `Stop` hooks auto-checkpoint active sessions and `SessionStart` automatically injects active capsules into context (consumed on your first prompt), so do **not** call `body_state(action="handoff_resume")` when startup already injected context; use `handoff_resume` only when startup did not auto-inject, when resuming a manual capsule, or when recovering cross-workspace with `checkpoint_id`.
   - Inspect host status via `agent-body body manifest` / `agent-body body vitals` or `body_state`.
 - **Diagnostics & Replay Benchmark**: Use `agent-body hooks token-audit`, `agent-body hooks replay-bench`, `agent-body hooks read-ledger <id>`, and `.ripgreprc`; set `[runtime].mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) to minimize token tax.
 - **Temporary Files**: Put throwaway files in your configured temp sandbox (`agent-body place suggest --type tmp` or `/tmp/`). Never pollute root project directories with ad-hoc logs.
@@ -208,7 +208,7 @@ impl ClientHookGenerator {
   - Pre-check reads/commands/writes via `agent-body hooks bridge pre_tool --client codex` (or `.codex/hooks/body_codex_bridge.py pre_tool <tool> '<args>'`) to enforce Token Guard, `distill` wrapping, `ReadLedger` deduplication, `outline` skeleton hints, and `transcriptPath` dynamic watermark tiers (`Normal`/`Compact`/`Emergency`).
   - Post-hook updates via `agent-body hooks bridge post_tool --client codex` (or `agent-body hooks post`) for `ReadLedger` invalidation, AOPCC recovery prescriptions, and write-through asset sync.
   - Wrap noisy build/test commands directly with `agent-body distill --kind auto --shell "<cmd>"` and inspect sessions with `agent-body hooks token-audit` / `agent-body hooks replay-bench`.
-- **Cross-Brain Handoff**: Save/resume continuity capsules across brain switches via `agent-body body handoff` and `agent-body body resume`.
+- **Cross-Brain Handoff**: Native hooks auto-checkpoint active sessions and `SessionStart` auto-injects active capsules (consumed on first prompt); use `agent-body body handoff` to save explicit manual capsules, and `agent-body body resume` only when startup did not auto-inject, for manual capsules, or for cross-workspace recovery with `--checkpoint-id`.
 - **Code, Token Guard & Placement Discipline**: Check `.codegraph/` with `codegraph explore` first; use `rg` with `.ripgreprc` and bounded slices for large files; set `mcp_profile = "dev"`/`"core"` to cut MCP schema tokens; verify target directories with `agent-body place suggest`; keep temporary artifacts in your configured temp sandbox (`agent-body gc --max-age-hours 72`).
 "#,
                 false,
@@ -217,7 +217,7 @@ impl ClientHookGenerator {
                 r#"# Agent Body Integration Rules for Hermes Agent
 
 ## Runtime Embodiment Integration
-- **Startup Brief**: Invoke `python3 .hermes/hooks/body_bridge.py brief` or `agent-body brief` at session start to obtain host facts, optimistic AOPCC leases, and active continuity capsules.
+- **Startup Brief**: Invoke `python3 .hermes/hooks/body_bridge.py brief` or `agent-body brief` at session start to obtain host facts, optimistic AOPCC leases, and active continuity capsules (when native `SessionStart` is wired, active capsules are injected automatically and consumed on your first prompt; only call `handoff_resume` when recovering manual or cross-workspace capsules).
 - **Native Rust Bridge, Distill, ReadLedger & Dynamic Watermark (Phase 81~84)**:
   - Pre-check reads/commands/writes: `python3 .hermes/hooks/body_bridge.py pre <tool_name> '<args_json>'` (routes directly to `agent-body hooks bridge pre_tool --client hermes` for Token Guard, `distill` command wrapping, `ReadLedger` duplicate/overlap protection, `outline` skeletons, and dynamic watermark scaling).
   - Post-sync & AOPCC failure recovery: `python3 .hermes/hooks/body_bridge.py post <tool_name> '<args_json>'` (routes to `agent-body hooks bridge post_tool --client hermes`).
