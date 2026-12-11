@@ -52,7 +52,7 @@ pub use pipeline::{
 };
 pub use read_ledger::{
     FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
-    SessionLedgerSummary,
+    SessionLedgerSummary, SubagentLedgerSummary,
 };
 pub use replay_bench::{
     format_replay_batch_table, run_replay_bench_cli, ReplayBenchBatchReport, ReplayBenchEngine,

@@ -910,6 +910,7 @@ mod tests {
                 tx_epoch: 1,
                 fast_weight_snapshot_id: Some("11111111-1111-4111-8111-111111111111".to_string()),
                 fast_weight_base_model: None,
+                workspace_root: None,
             })
             .expect("insert bad fw checkpoint");
         let results = run_data_quality_checks(&storage);

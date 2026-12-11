@@ -28,6 +28,8 @@ pub struct EventArchiveReport {
     pub files_written: usize,
     pub events_archived: usize,
     pub events_pruned: usize,
+    #[serde(default)]
+    pub audit_projections_pruned: usize,
     pub bytes_written: u64,
     pub archive_dir: PathBuf,
     pub skipped_reason: Option<String>,
@@ -111,6 +113,10 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
             .filter(|ev| ev.occurred_at.as_str() < effective_cutoff_iso)
             .collect();
         if eligible.is_empty() {
+            if stream == "audit" {
+                report.audit_projections_pruned +=
+                    provider.prune_old_audit_events(effective_cutoff_iso)?;
+            }
             continue;
         }
         eligible.sort_by(|a, b| {
@@ -122,6 +128,10 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         let (batch, prune_cutoff_iso) =
             select_lossless_batch(eligible, effective_cutoff_iso, max_per_cycle);
         if batch.is_empty() {
+            if stream == "audit" {
+                report.audit_projections_pruned +=
+                    provider.prune_old_audit_events(effective_cutoff_iso)?;
+            }
             continue;
         }
 
@@ -135,6 +145,10 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
         )?;
 
         let pruned = provider.event_prune_before(stream, &prune_cutoff_iso)?;
+        if stream == "audit" {
+            report.audit_projections_pruned +=
+                provider.prune_old_audit_events(&prune_cutoff_iso)?;
+        }
 
         report.streams_processed += 1;
         report.files_written += 1;
@@ -637,5 +651,50 @@ mod tests {
         let recovered_ids: BTreeSet<String> = recovered.iter().map(|e| e.event_id.clone()).collect();
         assert_eq!(recovered.len(), expected_ids.len(), "zero duplicates");
         assert_eq!(recovered_ids, expected_ids, "zero event loss");
+    }
+
+    #[test]
+    fn test_issue_25_compact_prunes_stale_audit_projections_even_when_events_empty() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open sqlite");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let archive_dir = tmp.path().join("archive");
+        let now = Utc::now();
+        let old_ts = (now - Duration::days(60)).to_rfc3339();
+        let recent_ts = (now - Duration::days(1)).to_rfc3339();
+
+        for i in 0..15 {
+            let ts = if i < 7 { old_ts.clone() } else { recent_ts.clone() };
+            let rec = AuditEventRecord {
+                event_id: format!("aud-25-{:02}", i),
+                trace_id: format!("tr-25-{:02}", i),
+                session_id: "sess-audit-25".to_string(),
+                domain: "IN_AGENT".to_string(),
+                actor_kind: "cli_user".to_string(),
+                actor_id: "tester".to_string(),
+                source_channel: "cli".to_string(),
+                category: "memory".to_string(),
+                action: "memory_search".to_string(),
+                target_type: "memory".to_string(),
+                target_id: format!("mem-{}", i),
+                concurrency_mode: None,
+                outcome: "success".to_string(),
+                before_after_delta: serde_json::json!({}),
+                elapsed_us: 10,
+                evidence_sha256: "deadbeef".to_string(),
+                created_at: ts,
+            };
+            provider.insert_audit_event(&rec).expect("insert audit rec");
+        }
+
+        // kernel_event_log is completely empty, yet audit_events > 30 days old must still be pruned
+        let report = archive_and_prune_events_with_now(&provider, &archive_dir, 30, 1000, now)
+            .expect("archive_and_prune_events_with_now");
+        assert_eq!(report.events_pruned, 0);
+        assert_eq!(report.audit_projections_pruned, 7);
+
+        let remaining = provider
+            .query_audit_events(&AuditQueryFilter::default())
+            .expect("query remaining audit events");
+        assert_eq!(remaining.len(), 8);
     }
 }

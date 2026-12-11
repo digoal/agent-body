@@ -482,6 +482,7 @@ pub(super) fn run_w17_cross_brain_continuity_and_body_proprioception() -> Result
             open_blockers: vec!["待运行 pgbench 对比压测".to_string()],
             next_step_hint: "立即复用已编译二进制执行 pgbench".to_string(),
             token_budget: Some(300),
+            workspace_root: None,
         },
     )?;
 

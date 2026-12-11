@@ -702,6 +702,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             from_brain,
             next_steps,
             active_files,
+            workspace_root,
         } => {
             let arc_storage = std::sync::Arc::new(storage);
             let sm = agent_body::session::SessionManager::new(arc_storage);
@@ -710,7 +711,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             } else {
                 Some(next_steps.join(" ; "))
             };
-            let res = sm.close_session_with_handoff_details(
+            let res = sm.close_session_with_handoff_details_in_workspace(
                 &session_id,
                 clean_temp,
                 dry_run,
@@ -718,6 +719,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 from_brain.as_deref(),
                 next_joined.as_deref(),
                 &active_files,
+                workspace_root.as_deref(),
             )?;
             println!("{}", serde_json::to_string_pretty(&res)?);
         }

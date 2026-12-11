@@ -401,6 +401,7 @@ fn pg_tx_live_pg18_16thread_mvcc_stress_and_p99() {
             open_blockers: vec![],
             next_step_hint: "Proceed to Phase 77 M2".to_string(),
             token_budget: Some(300),
+            workspace_root: None,
         },
         live_epoch,
     )
@@ -548,6 +549,7 @@ fn legacy_sqlite_body_checkpoints_without_tx_epoch_auto_migrates() {
             open_blockers: vec![],
             next_step_hint: "Done".to_string(),
             token_budget: Some(300),
+            workspace_root: None,
         },
         77,
     )

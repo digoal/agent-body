@@ -432,11 +432,14 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
     resumed_at          TEXT DEFAULT NULL,
     tx_epoch            BIGINT NOT NULL DEFAULT 0,
     fast_weight_snapshot_id TEXT DEFAULT NULL,
-    fast_weight_base_model  TEXT DEFAULT NULL
+    fast_weight_base_model  TEXT DEFAULT NULL,
+    workspace_root      TEXT DEFAULT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_pg_body_checkpoints_status_time
     ON body_checkpoints(status, created_at DESC);
+
+-- idx_pg_body_checkpoints_workspace_time is created idempotently in pg_provider/assets.rs after ensuring legacy body_checkpoints.workspace_root exists.
 
 -- ─── N 元双时态可演化超图与负样本缓存 (MIRIX-2.0 Option B) ────────────────
 CREATE TABLE IF NOT EXISTS fact_frames (

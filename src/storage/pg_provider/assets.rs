@@ -84,6 +84,8 @@ impl PgStorageProvider {
                  ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS tx_epoch BIGINT NOT NULL DEFAULT 0;
                  ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS fast_weight_snapshot_id TEXT DEFAULT NULL;
                  ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS fast_weight_base_model TEXT DEFAULT NULL;
+                 ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS workspace_root TEXT DEFAULT NULL;
+                 CREATE INDEX IF NOT EXISTS idx_pg_body_checkpoints_workspace_time ON body_checkpoints(status, workspace_root, created_at DESC);
              END $$;",
         ) { eprintln!("[PG][WARN] 增量列/索引热迁移告警: {}", e); }
 

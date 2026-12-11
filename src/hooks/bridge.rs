@@ -1,7 +1,7 @@
 //! 原生 Rust AGY 生命周期 Hook 单入口桥接器 (`agent-body hooks bridge <event>`)
 //!
-//! 统一承接 `session_start`、`pre_tool`、`post_tool`、`pre_invocation`、`stop` 五大事件，
-//! 对零 DB 事件（`pre_invocation`/`stop`/纯放行 `pre_tool`/常规 `post_tool`）走极速快路径。
+//! 统一承接 `session_start`、`pre_tool`、`post_tool`、`pre_invocation`、`stop`、`session_end` 生命周期事件，
+//! 对零 DB 事件（`pre_invocation`/`stop`/`session_end`/纯放行 `pre_tool`/常规 `post_tool`）走极速快路径。
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -11,9 +11,9 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 #[cfg(test)]
-use super::bridge_lifecycle::extract_stop_handoff_args;
+use super::bridge_lifecycle::{extract_session_end_handoff_args, extract_stop_handoff_args};
 use super::bridge_lifecycle::{
-    handle_pre_invocation, handle_pre_tool_storage_unavailable,
+    handle_pre_invocation, handle_pre_tool_storage_unavailable, handle_session_end,
     handle_session_start_storage_unavailable, handle_stop,
 };
 use crate::api::hooks::AgentHookEngine;
@@ -148,6 +148,17 @@ pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool
             f.path, f.total_lines, f.last_step, ranges
         );
     }
+    for sub in &summary.subagents {
+        println!(
+            "  [Subagent {}] Epoch: {} | Reads: {} | Denies: {} | EstSavedLines: {} | Files: {}",
+            sub.agent_id,
+            sub.epoch,
+            sub.total_reads,
+            sub.total_denies,
+            sub.estimated_saved_lines,
+            sub.files.len()
+        );
+    }
     Ok(())
 }
 
@@ -202,6 +213,7 @@ pub fn handle_bridge_with_storage_for_client(
             handle_pre_invocation(&payload)
         }
         "stop" => handle_stop(client, &payload),
+        "session_end" => handle_session_end(client, &payload),
         "session_start" => handle_session_start(cfg, storage, &payload)?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
         "post_tool" => handle_post_tool_with_storage(&payload, storage),
@@ -307,6 +319,7 @@ where
             handle_pre_invocation(&payload)
         }
         "stop" => handle_stop(client, &payload),
+        "session_end" => handle_session_end(client, &payload),
         "pre_tool" => {
             if let Some(fast) =
                 try_pre_tool_fast(client, &payload, cfg, ledger_store, watermark_store)
@@ -420,6 +433,7 @@ fn try_pre_tool_fast(
                 .get("conversationId")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
+            let agent_id = payload.get("agentId").and_then(|v| v.as_str());
             let transcript_path = payload.get("transcriptPath").and_then(|v| v.as_str());
             let cwd = payload.get("cwd").and_then(|v| v.as_str());
             let step_idx = extract_step_idx(payload);
@@ -427,6 +441,7 @@ fn try_pre_tool_fast(
             let ledger_decision = ledger_store.evaluate_pre_read_for_client(
                 &ReadLedgerRequest {
                     conversation_id: conv_id,
+                    agent_id,
                     transcript_path,
                     cwd,
                     step_idx,
@@ -1350,6 +1365,7 @@ mod tests {
                 open_blockers: vec![],
                 next_step_hint: "运行 quality-gate".to_string(),
                 token_budget: Some(120),
+                workspace_root: None,
             },
         )
         .expect("save capsule");
@@ -1391,6 +1407,7 @@ mod tests {
                 open_blockers: vec![],
                 next_step_hint: "续期排查可直接从 make test 切入验证".to_string(),
                 token_budget: Some(300),
+                workspace_root: None,
             },
         )
         .expect("save 300-tok capsule");
@@ -1648,5 +1665,209 @@ mod tests {
         });
         let active_norm = normalize_incoming_payload(BridgeClient::Claude, "stop", &active_raw);
         assert!(extract_stop_handoff_args(BridgeClient::Claude, &active_norm).is_none());
+    }
+
+    #[test]
+    fn test_issue_22_stop_filters_noise_and_uses_sentence_truncation_and_tail_fallback() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let transcript = tmp.path().join("long-session.jsonl");
+        let long_real_goal = concat!(
+            "修复 PostgreSQL WAL 归档延迟问题，同时确保备库回放槽位不会因为长事务阻塞而膨胀。",
+            "另外请在修改完成后补充完整的回归测试与性能对比数据，最后输出一份可直接复现的排障验证步骤清单，",
+            "千万不要改动生产集群现有的归档存储目录或覆盖已有快照文件以免影响线上业务连续性。"
+        );
+        let padding_line = json!({
+            "type": "assistant",
+            "message": { "content": [{ "type": "text", "text": "x".repeat(4096) }] }
+        })
+        .to_string();
+
+        let mut lines = vec![
+            json!({
+                "type": "user",
+                "message": { "content": [{ "type": "text", "text": long_real_goal }] }
+            })
+            .to_string(),
+        ];
+        // Push the real user prompt far beyond the 256 KiB tail window
+        for _ in 0..80 {
+            lines.push(padding_line.clone());
+        }
+        // Append realistic tail noise that previously hijacked Stop goal extraction
+        for noise in [
+            json!({ "type": "user", "isMeta": true, "message": { "content": "meta prompt" } }),
+            json!({ "type": "user", "message": { "content": "<local-command-stdout>Set model to opus</local-command-stdout>" } }),
+            json!({ "type": "user", "message": { "content": "## Context Usage\nMessages: 12.3k tokens" } }),
+            json!({ "type": "user", "message": { "content": "/context" } }),
+            json!({ "type": "user", "message": { "content": "继续" } }),
+            json!({ "type": "user", "message": { "content": "[Request interrupted by user for tool use]" } }),
+        ] {
+            lines.push(noise.to_string());
+        }
+        std::fs::write(&transcript, lines.join("\n")).expect("write long transcript");
+
+        let ws_dir = tmp.path().join("proj-wal");
+        std::fs::create_dir_all(&ws_dir).expect("mkdir ws");
+        let stop_raw = json!({
+            "hook_event_name": "Stop",
+            "session_id": "life-stop-22",
+            "cwd": ws_dir.to_string_lossy(),
+            "transcript_path": transcript.to_string_lossy(),
+            "last_assistant_message": "已完成 WAL 延迟根因定位。下一步请运行 cargo test 验证槽位清理。"
+        });
+        let norm = normalize_incoming_payload(BridgeClient::Claude, "stop", &stop_raw);
+        let args = extract_stop_handoff_args(BridgeClient::Claude, &norm)
+            .expect("should recover early real intent via 4MiB/head fallback");
+
+        let goal_idx = args.iter().position(|a| a == "--handoff-goal").expect("goal flag");
+        let goal = &args[goal_idx + 1];
+        assert!(goal.contains("修复 PostgreSQL WAL 归档延迟问题"), "goal={}", goal);
+        assert!(!goal.contains("local-command"));
+        assert!(!goal.contains("Context Usage"));
+        assert!(!goal.contains("...") && goal.chars().count() <= 155, "goal={}", goal);
+
+        let next_idx = args.iter().position(|a| a == "--next-step").expect("next flag");
+        assert!(args[next_idx + 1].contains("cargo test"));
+
+        let ws_idx = args.iter().position(|a| a == "--workspace-root").expect("ws flag");
+        assert_eq!(args[ws_idx + 1], ws_dir.to_string_lossy());
+
+        // Verify SessionEnd extraction accepts reason=logout and maps to hook:claude:session_end
+        let end_raw = json!({
+            "hook_event_name": "SessionEnd",
+            "session_id": "life-stop-22",
+            "cwd": ws_dir.to_string_lossy(),
+            "transcript_path": transcript.to_string_lossy(),
+            "reason": "logout"
+        });
+        let end_norm = normalize_incoming_payload(BridgeClient::Claude, "session_end", &end_raw);
+        let end_args = extract_session_end_handoff_args(BridgeClient::Claude, &end_norm)
+            .expect("session_end should extract args");
+        let brain_idx = end_args.iter().position(|a| a == "--from-brain").expect("brain flag");
+        assert_eq!(end_args[brain_idx + 1], "hook:claude:session_end");
+    }
+
+    #[test]
+    fn test_issue_22_stop_multi_turn_upsert_and_session_end_releases_lock() {
+        let storage = std::sync::Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let coord = crate::coordination::CoordinationEngine::new(storage.provider().clone());
+        let acquired = coord
+            .try_acquire(&crate::coordination::LockRequest {
+                resource_type: crate::coordination::ResourceType::File,
+                resource_id: "/tmp/ws-22/src/lib.rs".to_string(),
+                scope: crate::coordination::LockScope::Exclusive,
+                holder_agent: "claude".to_string(),
+                holder_pid: Some(std::process::id()),
+                ttl_seconds: 300,
+                metadata: Some(json!({ "session_id": "sess-22-upsert" })),
+            })
+            .expect("try_acquire");
+        assert!(matches!(acquired, crate::coordination::LockResult::Granted { .. }));
+
+        let sm = crate::session::SessionManager::new(storage.clone());
+        let ws = Some("/tmp/ws-22");
+        let f1 = vec!["/tmp/ws-22/src/a.rs".to_string()];
+        let f2 = vec!["/tmp/ws-22/src/b.rs".to_string()];
+
+        for (step, (hint, files)) in [
+            ("第一轮下一步", f1.as_slice()),
+            ("第二轮下一步", f2.as_slice()),
+            ("第二轮下一步", f2.as_slice()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let res = sm
+                .close_session_with_handoff_details_in_workspace(
+                    "sess-22-upsert",
+                    false,
+                    false,
+                    Some("完成多轮 Turn Upsert 修复"),
+                    Some("hook:claude:stop"),
+                    Some(hint),
+                    files,
+                    ws,
+                )
+                .expect(&format!("stop close turn {}", step));
+            assert!(
+                res.saved_memory_id.is_none(),
+                "turn stop must not pollute memories table"
+            );
+        }
+
+        let cps = storage.list_body_checkpoints(Some("active"), 10).expect("list cps");
+        assert_eq!(cps.len(), 1, "三轮 Stop 应原地覆盖为 1 条胶囊");
+        assert_eq!(cps[0].next_step_hint, "第二轮下一步");
+        assert!(cps[0].active_files.iter().any(|f| f.ends_with("a.rs")));
+        assert!(cps[0].active_files.iter().any(|f| f.ends_with("b.rs")));
+        assert!(storage.list_all_active_memories(10).expect("mems").is_empty());
+
+        // SessionEnd cleans up active locks owned by this session
+        let end_res = sm
+            .close_session_with_handoff_details_in_workspace(
+                "sess-22-upsert",
+                false,
+                false,
+                Some("完成多轮 Turn Upsert 修复"),
+                Some("hook:claude:session_end"),
+                Some("最终收尾完成"),
+                &[],
+                ws,
+            )
+            .expect("session_end close");
+        assert!(end_res.saved_checkpoint_id.is_some());
+        let remaining_locks = coord.list_active_locks(None).expect("list locks");
+        assert!(
+            remaining_locks.is_empty(),
+            "SessionEnd 应释放本会话持有的活跃锁，剩余: {:?}",
+            remaining_locks
+        );
+    }
+
+    #[test]
+    fn test_issue_22_stop_unwraps_skill_command_args_and_skips_builtin_commands_and_greetings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let transcript = tmp.path().join("skill-session.jsonl");
+        let lines = [
+            json!({
+                "type": "user",
+                "message": {
+                    "content": "<command-message>content-to-podcast-video</command-message>\n<command-name>/content-to-podcast-video</command-name>\n<command-args># 深入拆解 PostgreSQL 连接池与利特尔法则</command-args>"
+                }
+            })
+            .to_string(),
+            json!({
+                "type": "user",
+                "message": {
+                    "content": "<command-name>/model</command-name><command-message>model</command-message><command-args>opus</command-args>"
+                }
+            })
+            .to_string(),
+            json!({
+                "type": "user",
+                "message": { "content": "hello" }
+            })
+            .to_string(),
+        ];
+        std::fs::write(&transcript, lines.join("\n")).expect("write transcript");
+
+        let stop_raw = json!({
+            "hook_event_name": "Stop",
+            "session_id": "life-stop-skill-22",
+            "cwd": tmp.path().to_string_lossy(),
+            "transcript_path": transcript.to_string_lossy(),
+            "last_assistant_message": "已完成脚本整理。"
+        });
+        let norm = normalize_incoming_payload(BridgeClient::Claude, "stop", &stop_raw);
+        let args = extract_stop_handoff_args(BridgeClient::Claude, &norm)
+            .expect("should extract skill command args");
+        let goal_idx = args.iter().position(|a| a == "--handoff-goal").expect("goal flag");
+        let goal = &args[goal_idx + 1];
+        assert_eq!(
+            goal,
+            "[content-to-podcast-video] 深入拆解 PostgreSQL 连接池与利特尔法则"
+        );
+        assert!(!goal.starts_with("<command-"));
+        assert!(!goal.starts_with('#'));
     }
 }

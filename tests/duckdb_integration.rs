@@ -543,6 +543,7 @@ fn test_sync_pipeline_timestamps_all_tables_olap_and_export() {
         tx_epoch: 0,
         fast_weight_snapshot_id: None,
         fast_weight_base_model: None,
+        workspace_root: None,
     })
     .expect("insert cp");
 
@@ -973,6 +974,7 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         tx_epoch: 0,
         fast_weight_snapshot_id: None,
         fast_weight_base_model: None,
+        workspace_root: None,
     })
     .expect("cp");
 

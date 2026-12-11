@@ -356,6 +356,17 @@ impl McpToolRegistry {
                             .unwrap_or_else(|| "mcp-live".to_string());
                         let base_model_id = args.get("base_model_id").and_then(|v| v.as_str());
                         let fw_snap_id = args.get("fast_weight_snapshot_id").and_then(|v| v.as_str());
+                        let workspace_root = args
+                            .get("workspace_root")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                std::env::current_dir()
+                                    .ok()
+                                    .map(|p| p.to_string_lossy().to_string())
+                            });
                         let cp = ContinuityManager::save_capsule_with_fast_weight(
                             &self.storage,
                             ContinuityInput {
@@ -372,6 +383,7 @@ impl McpToolRegistry {
                                     .unwrap_or("")
                                     .to_string(),
                                 token_budget: Some(300),
+                                workspace_root,
                             },
                             crate::config::Config::load_effective_or_default()
                                 .build_tx_memory_provider(self.storage.clone())

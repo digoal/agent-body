@@ -131,6 +131,9 @@ pub(crate) enum Commands {
 
         #[arg(long = "active-file", help = "活跃工作文件路径（可多次传入，写入接力胶囊）")]
         active_files: Vec<String>,
+
+        #[arg(long = "workspace-root", help = "所属工作区根目录（用于跨项目接力胶囊隔离）")]
+        workspace_root: Option<String>,
     },
 
     #[command(about = "宿主机孤儿进程与临时垃圾资源安全扫描与回收")]

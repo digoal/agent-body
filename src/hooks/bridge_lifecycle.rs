@@ -151,29 +151,205 @@ pub(crate) fn handle_pre_invocation(payload: &Value) -> Value {
     })
 }
 
+fn spawn_close_from_args(args: Vec<String>) {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
+    if let Err(e) = Command::new(exe)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        eprintln!("[HooksBridge][WARN] 后台派生 close 失败: {}", e);
+    }
+}
+
 pub(crate) fn handle_stop(client: BridgeClient, payload: &Value) -> Value {
     if let Some(args) = extract_stop_handoff_args(client, payload) {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-        if let Err(e) = Command::new(exe)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            eprintln!("[HooksBridge][WARN] 后台派生 close 失败: {}", e);
-        }
+        spawn_close_from_args(args);
     }
     json!({})
 }
 
-fn truncate_chars_safe(s: &str, max_chars: usize) -> String {
-    let trimmed = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = trimmed.chars().take(max_chars).collect();
-    if trimmed.chars().count() > max_chars {
-        out.push_str("...");
+pub(crate) fn handle_session_end(client: BridgeClient, payload: &Value) -> Value {
+    if let Some(args) = extract_session_end_handoff_args(client, payload) {
+        spawn_close_from_args(args);
     }
-    out
+    json!({})
+}
+
+fn truncate_sentence_safe(s: &str, max_chars: usize) -> String {
+    let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = collapsed.chars().collect();
+    if chars.len() <= max_chars {
+        return collapsed;
+    }
+
+    let min_boundary = max_chars / 2;
+    let mut sentence_cut: Option<usize> = None;
+    for (idx, &ch) in chars[..max_chars].iter().enumerate() {
+        let is_sentence_end = match ch {
+            '。' | '！' | '？' | '；' | '\n' => true,
+            '.' | '!' | '?' | ';' => {
+                idx + 1 == max_chars || chars.get(idx + 1).is_some_and(|n| n.is_whitespace())
+            }
+            _ => false,
+        };
+        if is_sentence_end && idx >= min_boundary {
+            sentence_cut = Some(idx);
+        }
+    }
+    if let Some(idx) = sentence_cut {
+        return chars[..=idx].iter().collect::<String>().trim_end().to_string();
+    }
+
+    let limit = max_chars.saturating_sub(1);
+    let mut word_cut = limit;
+    if limit > min_boundary {
+        for idx in (min_boundary..limit).rev() {
+            if chars[idx].is_whitespace() && chars.get(idx + 1).is_some_and(|c| c.is_ascii()) {
+                word_cut = idx;
+                break;
+            }
+        }
+    }
+    let prefix: String = chars[..word_cut].iter().collect();
+    let trimmed = prefix.trim_end_matches(|c: char| {
+        c.is_whitespace() || c == ',' || c == '，' || c == ':' || c == '：'
+    });
+    if trimmed.is_empty() {
+        format!("{}…", chars[..limit].iter().collect::<String>())
+    } else {
+        format!("{}…", trimmed)
+    }
+}
+
+fn is_meaningful_user_intent(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let noise_prefixes = [
+        "<local-command-",
+        "<command-",
+        "<task-notification",
+        "<system-reminder",
+        "[Request interrupted",
+        "## Context Usage",
+    ];
+    if noise_prefixes.iter().any(|p| trimmed.starts_with(p)) {
+        return false;
+    }
+    if trimmed.starts_with('/')
+        && !trimmed[1..].contains('/')
+        && trimmed.split_whitespace().count() <= 2
+    {
+        return false;
+    }
+
+    let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let core = collapsed
+        .trim_end_matches(|c: char| {
+            matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | '～' | '~' | ',' | '，')
+        })
+        .trim();
+    if core.is_empty() || core.chars().count() <= 3 {
+        return false;
+    }
+
+    let lower = core.to_ascii_lowercase();
+    !matches!(
+        lower.as_str(),
+        "continue"
+            | "okay"
+            | "go on"
+            | "clear"
+            | "exit"
+            | "quit"
+            | "proceed"
+            | "done"
+            | "thanks"
+            | "thank you"
+            | "hello"
+            | "hey"
+            | "ping"
+            | "你好"
+            | "在吗"
+            | "继续吧"
+            | "开始吧"
+            | "收到"
+            | "明白了"
+            | "没问题"
+            | "好的呢"
+    )
+}
+
+fn extract_xml_tag_inner<'a>(raw: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let start = raw.find(&open)? + open.len();
+    let end = start + raw[start..].find(&close)?;
+    Some(&raw[start..end])
+}
+
+fn normalize_user_intent_candidate(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("<command-message>") || trimmed.starts_with("<command-name>") {
+        let args = extract_xml_tag_inner(trimmed, "command-args")?.trim();
+        if args.is_empty() {
+            return None;
+        }
+        let raw_name = extract_xml_tag_inner(trimmed, "command-name")
+            .or_else(|| extract_xml_tag_inner(trimmed, "command-message"))
+            .map(|s| s.trim().trim_start_matches('/'))
+            .unwrap_or("");
+        if matches!(
+            raw_name.to_ascii_lowercase().as_str(),
+            "model"
+                | "effort"
+                | "context"
+                | "clear"
+                | "compact"
+                | "cost"
+                | "help"
+                | "status"
+                | "login"
+                | "logout"
+                | "exit"
+                | "quit"
+                | "config"
+                | "permissions"
+                | "mcp"
+                | "memory"
+                | "doctor"
+                | "vim"
+                | "theme"
+                | "rename"
+                | "resume"
+                | "export"
+                | "copy"
+                | "ide"
+                | "init"
+                | "terminal-setup"
+        ) {
+            return None;
+        }
+        let clean_args = args.trim_start_matches(|c: char| c == '#' || c.is_whitespace());
+        if !is_meaningful_user_intent(clean_args) {
+            return None;
+        }
+        return Some(if raw_name.is_empty() {
+            clean_args.to_string()
+        } else {
+            format!("[{}] {}", raw_name, clean_args)
+        });
+    }
+
+    if is_meaningful_user_intent(trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 fn collect_text_segments(val: &Value, out: &mut String) {
@@ -226,34 +402,29 @@ fn collect_edited_file_from_tool(tool_name: &str, input: Option<&Value>, edited:
     if !path.is_empty()
         && !super::bridge::is_pre_tool_noise_path(path)
         && !edited.iter().any(|existing| existing == path)
-        && edited.len() < 5
+        && edited.len() < 8
     {
         edited.push(path.to_string());
     }
 }
 
-fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, Vec<String>) {
-    let Ok(mut file) = std::fs::File::open(path) else {
+fn scan_transcript_slice(
+    file: &mut std::fs::File,
+    offset: u64,
+    max_bytes: u64,
+    skip_first_partial: bool,
+) -> (Option<String>, Option<String>, Vec<String>) {
+    if let Err(e) = file.seek(SeekFrom::Start(offset)) {
+        eprintln!("[Hooks][WARN] transcript seek 失败: {}", e);
         return (None, None, Vec::new());
-    };
-    const MAX_TAIL_BYTES: u64 = 256 * 1024;
-    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let skipped_head = if file_len > MAX_TAIL_BYTES {
-        if let Err(e) = file.seek(SeekFrom::End(-(MAX_TAIL_BYTES as i64))) {
-            eprintln!("[Hooks][WARN] transcript seek 失败: {}", e);
-            return (None, None, Vec::new());
-        }
-        true
-    } else {
-        false
-    };
+    }
     let mut raw = Vec::new();
-    if file.read_to_end(&mut raw).is_err() {
+    if file.take(max_bytes).read_to_end(&mut raw).is_err() {
         return (None, None, Vec::new());
     }
     let text = String::from_utf8_lossy(&raw);
     let mut lines = text.lines();
-    if skipped_head && lines.next().is_none() {
+    if skip_first_partial && lines.next().is_none() {
         return (None, None, Vec::new());
     }
 
@@ -269,6 +440,15 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
         let Ok(entry) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        if entry.get("isMeta").and_then(|v| v.as_bool()).unwrap_or(false)
+            || entry
+                .get("isCompactSummary")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        {
+            continue;
+        }
+
         let role = entry
             .get("type")
             .or_else(|| entry.get("role"))
@@ -277,6 +457,9 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
+        if role == "system" {
+            continue;
+        }
 
         let content_val = entry
             .get("message")
@@ -288,8 +471,8 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
             if let Some(cv) = content_val {
                 collect_text_segments(cv, &mut buf);
             }
-            if !buf.trim().is_empty() {
-                last_user = Some(truncate_chars_safe(&buf, 180));
+            if let Some(intent) = normalize_user_intent_candidate(&buf) {
+                last_user = Some(truncate_sentence_safe(&intent, 155));
             }
         } else if role == "assistant" {
             let mut buf = String::new();
@@ -307,7 +490,7 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
                 }
             }
             if !buf.trim().is_empty() {
-                last_assistant = Some(truncate_chars_safe(&buf, 160));
+                last_assistant = Some(truncate_sentence_safe(&buf, 155));
             }
         }
     }
@@ -315,7 +498,49 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
     (last_user, last_assistant, edited_files)
 }
 
-pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -> Option<Vec<String>> {
+fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, Vec<String>) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (None, None, Vec::new());
+    };
+    const TAIL_SMALL: u64 = 256 * 1024;
+    const TAIL_MEDIUM: u64 = 4 * 1024 * 1024;
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+
+    let (tail_user, tail_assistant, tail_files) = scan_transcript_slice(
+        &mut file,
+        file_len.saturating_sub(TAIL_SMALL),
+        TAIL_SMALL,
+        file_len > TAIL_SMALL,
+    );
+    if tail_user.is_some() || file_len <= TAIL_SMALL {
+        return (tail_user, tail_assistant, tail_files);
+    }
+
+    let (med_user, med_assistant, med_files) = scan_transcript_slice(
+        &mut file,
+        file_len.saturating_sub(TAIL_MEDIUM),
+        TAIL_MEDIUM,
+        file_len > TAIL_MEDIUM,
+    );
+    let merged_assistant = tail_assistant.or(med_assistant);
+    let merged_files = if tail_files.is_empty() {
+        med_files
+    } else {
+        tail_files
+    };
+    if med_user.is_some() || file_len <= TAIL_MEDIUM {
+        return (med_user, merged_assistant, merged_files);
+    }
+
+    let (head_user, _, _) = scan_transcript_slice(&mut file, 0, TAIL_SMALL, false);
+    (head_user, merged_assistant, merged_files)
+}
+
+fn extract_handoff_args_inner(
+    client: BridgeClient,
+    payload: &Value,
+    event_suffix: &str,
+) -> Option<Vec<String>> {
     let reason = payload
         .get("terminationReason")
         .and_then(|v| v.as_str())
@@ -328,7 +553,7 @@ pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -
     if stop_hook_active || reason == "STOP_HOOK_ACTIVE" {
         return None;
     }
-    if !reason.is_empty() && reason != "NO_TOOL_CALL" {
+    if event_suffix == "stop" && !reason.is_empty() && reason != "NO_TOOL_CALL" {
         return None;
     }
 
@@ -352,12 +577,19 @@ pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -
         .map(parse_transcript_for_handoff)
         .unwrap_or((None, None, Vec::new()));
 
-    let cwd = payload
-        .get("cwd")
+    let payload_assistant = payload
+        .get("lastAssistantMessage")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("-");
+        .map(|s| truncate_sentence_safe(s, 155));
+
+    let cwd_opt = payload
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let cwd = cwd_opt.unwrap_or("-");
 
     let goal = user_goal.unwrap_or_else(|| {
         if !edited_files.is_empty() {
@@ -366,10 +598,10 @@ pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -
             format!("会话 {} 结束自动接力（cwd: {}）", conv_id, cwd)
         }
     });
-    let next_step = assistant_snippet.unwrap_or_else(|| {
+    let next_step = payload_assistant.or(assistant_snippet).unwrap_or_else(|| {
         "在下一会话执行 body_state(action=handoff_resume) 恢复上下文与未竟修改".to_string()
     });
-    let from_brain = format!("hook:{}:stop", client.as_str());
+    let from_brain = format!("hook:{}:{}", client.as_str(), event_suffix);
 
     let mut args = vec![
         "close".to_string(),
@@ -382,9 +614,24 @@ pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -
         "--next-step".to_string(),
         next_step,
     ];
+    if let Some(ws) = cwd_opt {
+        args.push("--workspace-root".to_string());
+        args.push(ws.to_string());
+    }
     for f in edited_files {
         args.push("--active-file".to_string());
         args.push(f);
     }
     Some(args)
+}
+
+pub(crate) fn extract_stop_handoff_args(client: BridgeClient, payload: &Value) -> Option<Vec<String>> {
+    extract_handoff_args_inner(client, payload, "stop")
+}
+
+pub(crate) fn extract_session_end_handoff_args(
+    client: BridgeClient,
+    payload: &Value,
+) -> Option<Vec<String>> {
+    extract_handoff_args_inner(client, payload, "session_end")
 }

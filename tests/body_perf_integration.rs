@@ -89,6 +89,7 @@ fn test_autonomy_envelope_and_continuity_handoff_roundtrip() {
             open_blockers: vec![],
             next_step_hint: "继续执行文档与测试验证".to_string(),
             token_budget: Some(300),
+            workspace_root: None,
         },
     )
     .expect("save capsule");

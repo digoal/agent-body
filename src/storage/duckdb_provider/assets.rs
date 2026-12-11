@@ -62,6 +62,7 @@ impl DuckDbStorageProvider {
             "ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS tx_epoch BIGINT DEFAULT 0",
             "ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS fast_weight_snapshot_id VARCHAR",
             "ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS fast_weight_base_model VARCHAR",
+            "ALTER TABLE body_checkpoints ADD COLUMN IF NOT EXISTS workspace_root VARCHAR",
         ] {
             if let Err(e) = conn.execute(ddl, []) {
                 eprintln!("[DuckDB][WARN] 增量补列 body_checkpoints ({}) 告警: {}", ddl, e);

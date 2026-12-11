@@ -735,15 +735,26 @@ impl PgStorageProvider {
                 active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                 next_step_hint, token_budget, status, evidence_sha256, created_at,
                 resumed_by_brain, resumed_at, tx_epoch,
-                fast_weight_snapshot_id, fast_weight_base_model
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                fast_weight_snapshot_id, fast_weight_base_model, workspace_root
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
              ON CONFLICT (checkpoint_id) DO UPDATE SET
+                from_brain = EXCLUDED.from_brain,
+                goal_summary = EXCLUDED.goal_summary,
+                active_files_json = EXCLUDED.active_files_json,
+                active_locks_json = EXCLUDED.active_locks_json,
+                verified_facts_json = EXCLUDED.verified_facts_json,
+                open_blockers_json = EXCLUDED.open_blockers_json,
+                next_step_hint = EXCLUDED.next_step_hint,
+                token_budget = EXCLUDED.token_budget,
                 status = EXCLUDED.status,
+                evidence_sha256 = EXCLUDED.evidence_sha256,
+                created_at = EXCLUDED.created_at,
                 resumed_by_brain = EXCLUDED.resumed_by_brain,
                 resumed_at = EXCLUDED.resumed_at,
                 tx_epoch = EXCLUDED.tx_epoch,
                 fast_weight_snapshot_id = EXCLUDED.fast_weight_snapshot_id,
-                fast_weight_base_model = EXCLUDED.fast_weight_base_model",
+                fast_weight_base_model = EXCLUDED.fast_weight_base_model,
+                workspace_root = EXCLUDED.workspace_root",
             &[
                 &rec.checkpoint_id,
                 &rec.body_id,
@@ -764,6 +775,7 @@ impl PgStorageProvider {
                 &rec.tx_epoch,
                 &rec.fast_weight_snapshot_id,
                 &rec.fast_weight_base_model,
+                &rec.workspace_root,
             ],
         )?;
         Ok(())
@@ -777,7 +789,7 @@ impl PgStorageProvider {
                     active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                     next_step_hint, token_budget, status, evidence_sha256, created_at,
                     resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model
+                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
              FROM body_checkpoints
              WHERE status = 'active' AND ($1 = '' OR body_id = $1)
              ORDER BY created_at DESC LIMIT 1",
@@ -796,7 +808,7 @@ impl PgStorageProvider {
                     active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                     next_step_hint, token_budget, status, evidence_sha256, created_at,
                     resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model
+                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
              FROM body_checkpoints
              WHERE ($1 = '' OR status = $1)
              ORDER BY created_at DESC LIMIT $2",

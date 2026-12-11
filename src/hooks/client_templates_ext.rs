@@ -56,6 +56,17 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
           }
         ]
       }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "agent-body hooks bridge session_end --client claude",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

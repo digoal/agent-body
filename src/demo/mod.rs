@@ -757,6 +757,7 @@ impl DemoEngine {
                         open_blockers: vec!["待运行 pgbench 压测确认".to_string()],
                         next_step_hint: "复用已编译环境运行 pgbench 对比测试".to_string(),
                         token_budget: Some(300),
+                        workspace_root: None,
                     },
                 )?;
                 let manifest = BodyManifestEngine::build(&sandbox);

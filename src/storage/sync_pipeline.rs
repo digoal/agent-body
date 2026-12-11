@@ -365,7 +365,7 @@ impl SyncPipeline {
                 app.flush()?;
             }
 
-            // 8. body_checkpoints (19 cols)
+            // 8. body_checkpoints (20 cols)
             let mut body_checkpoints_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(checkpoints.len());
@@ -397,7 +397,8 @@ impl SyncPipeline {
                         cp.resumed_at,
                         cp.tx_epoch,
                         cp.fast_weight_snapshot_id,
-                        cp.fast_weight_base_model
+                        cp.fast_weight_base_model,
+                        cp.workspace_root
                     ])?;
                     body_checkpoints_synced += 1;
                 }

@@ -371,6 +371,7 @@ pub(super) fn run_w20_pg_tx_mvcc_and_write_through() -> Result<WorkloadResult> {
             open_blockers: vec![],
             next_step_hint: "Resume with tx_epoch=#42".to_string(),
             token_budget: Some(300),
+            workspace_root: None,
         },
         42,
     )?;

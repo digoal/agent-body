@@ -574,6 +574,9 @@ pub struct BodyCheckpointRecord {
     /// Phase 78 (方案 B / M3): 该快权重快照绑定的基座模型 ID（异构基座接力时自动回退文本胶囊）
     #[serde(default)]
     pub fast_weight_base_model: Option<String>,
+    /// R10 / Issue #23: 接力胶囊所属工作区根目录（归一化路径），用于跨项目 SessionStart 严格隔离
+    #[serde(default)]
+    pub workspace_root: Option<String>,
 }
 
 /// N 元双时态超图角色槽位 (`fact_frame_roles`)

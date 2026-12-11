@@ -20,13 +20,17 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         storage.provider().as_ref(),
                         cfg,
                     )?;
-                    if archive_report.events_archived > 0 || archive_report.events_pruned > 0 {
+                    if archive_report.events_archived > 0
+                        || archive_report.events_pruned > 0
+                        || archive_report.audit_projections_pruned > 0
+                    {
                         println!(
-                            "📦 事件无损归档完成: 归档 {} 条 (写入 {} 个 .jsonl.gz，共 {} B，裁剪热库 {} 条) -> {:?}",
+                            "📦 事件无损归档完成: 归档 {} 条 (写入 {} 个 .jsonl.gz，共 {} B，裁剪热库 {} 条，裁剪审计投影 {} 条) -> {:?}",
                             archive_report.events_archived,
                             archive_report.files_written,
                             archive_report.bytes_written,
                             archive_report.events_pruned,
+                            archive_report.audit_projections_pruned,
                             archive_report.archive_dir
                         );
                     }

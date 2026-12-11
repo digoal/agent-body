@@ -81,6 +81,7 @@ pub enum LedgerEvent {
 /// 预读评估输入参数
 pub struct ReadLedgerRequest<'a> {
     pub conversation_id: &'a str,
+    pub agent_id: Option<&'a str>,
     pub transcript_path: Option<&'a str>,
     pub cwd: Option<&'a str>,
     pub step_idx: u64,
@@ -120,6 +121,18 @@ pub struct FileReadCoverageSummary {
     pub last_step: u64,
 }
 
+/// CLI / 诊断用的子代理读账本快照
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubagentLedgerSummary {
+    pub agent_id: String,
+    pub ledger_path: String,
+    pub epoch: u64,
+    pub total_reads: usize,
+    pub total_denies: usize,
+    pub estimated_saved_lines: usize,
+    pub files: Vec<FileReadCoverageSummary>,
+}
+
 /// CLI / 诊断用的会话读账本快照
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionLedgerSummary {
@@ -131,6 +144,8 @@ pub struct SessionLedgerSummary {
     pub total_denies: usize,
     pub estimated_saved_lines: usize,
     pub files: Vec<FileReadCoverageSummary>,
+    #[serde(default)]
+    pub subagents: Vec<SubagentLedgerSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -198,10 +213,49 @@ impl ReadLedgerStore {
         }
     }
 
-    /// 对应会话的 JSONL 账本路径
+    fn normalize_agent_id(agent_id: Option<&str>) -> Option<String> {
+        agent_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("main"))
+            .map(sanitize_conv_id)
+    }
+
+    /// 对应会话/子代理的 JSONL 账本路径（主会话保持 `<conv>.jsonl`，子代理隔离为 `<conv>__agent_<agent_id>.jsonl`）
+    pub fn ledger_path_for_agent(&self, conversation_id: &str, agent_id: Option<&str>) -> PathBuf {
+        let conv = sanitize_conv_id(conversation_id);
+        match Self::normalize_agent_id(agent_id) {
+            Some(agent) => self.base_dir.join(format!("{}__agent_{}.jsonl", conv, agent)),
+            None => self.base_dir.join(format!("{}.jsonl", conv)),
+        }
+    }
+
+    /// 对应主会话的 JSONL 账本路径
     pub fn ledger_path(&self, conversation_id: &str) -> PathBuf {
-        self.base_dir
-            .join(format!("{}.jsonl", sanitize_conv_id(conversation_id)))
+        self.ledger_path_for_agent(conversation_id, None)
+    }
+
+    fn subagent_ledger_paths(&self, conversation_id: &str) -> Vec<(String, PathBuf)> {
+        let prefix = format!("{}__agent_", sanitize_conv_id(conversation_id));
+        let Ok(entries) = fs::read_dir(&self.base_dir) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, PathBuf)> = entries
+            .filter_map(|res| res.ok())
+            .filter_map(|e| {
+                let p = e.path();
+                if !p.is_file() {
+                    return None;
+                }
+                let fname = p.file_name().and_then(|s| s.to_str())?;
+                let rest = fname.strip_prefix(&prefix)?.strip_suffix(".jsonl")?;
+                if rest.is_empty() {
+                    return None;
+                }
+                Some((rest.to_string(), p))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
     }
 
     /// 评估 `read_file` 是否重复读/部分重叠/需要注入首屏结构骨架（默认按 AGY 提示）
@@ -245,7 +299,8 @@ impl ReadLedgerStore {
             );
         }
 
-        let ledger_path = self.ledger_path(req.conversation_id);
+        let norm_agent = Self::normalize_agent_id(req.agent_id);
+        let ledger_path = self.ledger_path_for_agent(req.conversation_id, req.agent_id);
         let mut state = load_state(&ledger_path);
         self.sync_compact_from_transcript(&ledger_path, &mut state, req.transcript_path, req.step_idx);
 
@@ -299,7 +354,28 @@ impl ReadLedgerStore {
                     epoch: state.epoch,
                 },
             );
-            let mut reason = if req.step_idx == 0 && last_step == 0 {
+            let mut reason = if let Some(aid) = norm_agent.as_deref() {
+                if req.step_idx == 0 && last_step == 0 {
+                    format!(
+                        "[agent-body ReadLedger] 文件 {} L{}~{} 已在子代理 `{}` 本次上下文中读取过且内容未变更（已读区间: {}）。请直接复用本子代理上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
+                        base_name(&norm_path),
+                        req_start,
+                        req_end,
+                        aid,
+                        covered_summary
+                    )
+                } else {
+                    format!(
+                        "[agent-body ReadLedger] 文件 {} L{}~{} 已由子代理 `{}` 于第 {} 步读取且内容未变更（已读区间: {}）。请直接复用本子代理上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
+                        base_name(&norm_path),
+                        req_start,
+                        req_end,
+                        aid,
+                        last_step,
+                        covered_summary
+                    )
+                }
+            } else if req.step_idx == 0 && last_step == 0 {
                 format!(
                     "[agent-body ReadLedger] 文件 {} L{}~{} 已在当前会话中读取过且内容未变更（已读区间: {}）。请直接复用上下文中的内容；若确需重读原文，立即再次调用相同参数将自动放行。",
                     base_name(&norm_path),
@@ -418,7 +494,7 @@ impl ReadLedgerStore {
         }
     }
 
-    /// 文件写入/编辑后使对应路径读账本失效
+    /// 文件写入/编辑后使主会话及所有同会话子代理的对应路径读账本失效
     pub fn invalidate_path(
         &self,
         conversation_id: &str,
@@ -429,26 +505,28 @@ impl ReadLedgerStore {
         if conversation_id.trim().is_empty() || raw_path.trim().is_empty() {
             return;
         }
-        let ledger_path = self.ledger_path(conversation_id);
-        if !ledger_path.exists() {
-            return;
-        }
-        let state = load_state(&ledger_path);
         let norm_path = normalize_path(raw_path, cwd);
-        self.append_event(
-            &ledger_path,
-            &LedgerEvent::Invalidate {
-                path: norm_path,
-                step: step_idx,
-                epoch: state.epoch,
-            },
-        );
+        let mut targets = vec![self.ledger_path(conversation_id)];
+        for (_, sub_path) in self.subagent_ledger_paths(conversation_id) {
+            targets.push(sub_path);
+        }
+        for ledger_path in targets {
+            if !ledger_path.exists() {
+                continue;
+            }
+            let state = load_state(&ledger_path);
+            self.append_event(
+                &ledger_path,
+                &LedgerEvent::Invalidate {
+                    path: norm_path.clone(),
+                    step: step_idx,
+                    epoch: state.epoch,
+                },
+            );
+        }
     }
 
-    /// 查看会话读账本统计快照
-    pub fn inspect_session(&self, conversation_id: &str) -> SessionLedgerSummary {
-        let ledger_path = self.ledger_path(conversation_id);
-        let state = load_state(&ledger_path);
+    fn collect_covered_files(state: &LedgerState) -> Vec<FileReadCoverageSummary> {
         type FileReadAccum = (usize, Vec<(usize, usize)>, u64);
         let mut by_file: std::collections::BTreeMap<String, FileReadAccum> =
             std::collections::BTreeMap::new();
@@ -463,13 +541,37 @@ impl ReadLedgerStore {
             entry.1.push((r.start, r.end));
             entry.2 = entry.2.max(r.step);
         }
-        let files = by_file
+        by_file
             .into_iter()
             .map(|(path, (total_lines, raw_ranges, last_step))| FileReadCoverageSummary {
                 path,
                 total_lines,
                 covered_ranges: merge_intervals(&raw_ranges),
                 last_step,
+            })
+            .collect()
+    }
+
+    /// 查看会话（含隔离的子代理）读账本统计快照
+    pub fn inspect_session(&self, conversation_id: &str) -> SessionLedgerSummary {
+        let ledger_path = self.ledger_path(conversation_id);
+        let state = load_state(&ledger_path);
+        let files = Self::collect_covered_files(&state);
+        let subagents = self
+            .subagent_ledger_paths(conversation_id)
+            .into_iter()
+            .map(|(agent_id, sub_path)| {
+                let sub_state = load_state(&sub_path);
+                let sub_files = Self::collect_covered_files(&sub_state);
+                SubagentLedgerSummary {
+                    agent_id,
+                    ledger_path: sub_path.to_string_lossy().to_string(),
+                    epoch: sub_state.epoch,
+                    total_reads: sub_state.total_reads,
+                    total_denies: sub_state.total_denies,
+                    estimated_saved_lines: sub_state.estimated_saved_lines,
+                    files: sub_files,
+                }
             })
             .collect();
 
@@ -482,18 +584,25 @@ impl ReadLedgerStore {
             total_denies: state.total_denies,
             estimated_saved_lines: state.estimated_saved_lines,
             files,
+            subagents,
         }
     }
 
-    /// 清空指定会话的读账本文件
+    /// 清空指定会话（含子代理）的读账本文件
     pub fn clear_session(&self, conversation_id: &str) -> std::io::Result<bool> {
+        let mut removed = false;
         let p = self.ledger_path(conversation_id);
         if p.exists() {
             fs::remove_file(&p)?;
-            Ok(true)
-        } else {
-            Ok(false)
+            removed = true;
         }
+        for (_, sub_path) in self.subagent_ledger_paths(conversation_id) {
+            if sub_path.exists() {
+                fs::remove_file(&sub_path)?;
+                removed = true;
+            }
+        }
+        Ok(removed)
     }
 
     fn handle_outline_only_if_needed(
@@ -776,6 +885,7 @@ mod tests {
         let args1 = json!({ "Path": file, "StartLine": 1, "EndLine": 120 });
         let d1 = store.evaluate_pre_read(&ReadLedgerRequest {
             conversation_id: conv,
+            agent_id: None,
             transcript_path: None,
             cwd: None,
             step_idx: 1,
@@ -788,6 +898,7 @@ mod tests {
         // 完全重复拦截
         let d2 = store.evaluate_pre_read(&ReadLedgerRequest {
             conversation_id: conv,
+            agent_id: None,
             transcript_path: None,
             cwd: None,
             step_idx: 2,
@@ -800,6 +911,7 @@ mod tests {
         // Repeat-Confirm 二次立即放行
         let d3 = store.evaluate_pre_read(&ReadLedgerRequest {
             conversation_id: conv,
+            agent_id: None,
             transcript_path: None,
             cwd: None,
             step_idx: 3,
@@ -813,6 +925,7 @@ mod tests {
         let args_sub = json!({ "Path": file, "StartLine": 20, "EndLine": 80 });
         let d4 = store.evaluate_pre_read(&ReadLedgerRequest {
             conversation_id: conv,
+            agent_id: None,
             transcript_path: None,
             cwd: None,
             step_idx: 4,
@@ -836,6 +949,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: None,
                 cwd: None,
                 step_idx: 1,
@@ -848,6 +962,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: None,
                 cwd: None,
                 step_idx: 2,
@@ -863,6 +978,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: None,
                 cwd: None,
                 step_idx: 3,
@@ -877,6 +993,7 @@ mod tests {
         let a_overlap = json!({ "Path": file, "StartLine": 120, "EndLine": 280 });
         let trimmed = store.evaluate_pre_read(&ReadLedgerRequest {
             conversation_id: conv,
+            agent_id: None,
             transcript_path: None,
             cwd: None,
             step_idx: 4,
@@ -919,6 +1036,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 1,
@@ -933,6 +1051,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 2,
@@ -949,6 +1068,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 4,
@@ -964,6 +1084,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 6,
@@ -978,6 +1099,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 20,
@@ -993,6 +1115,7 @@ mod tests {
         assert!(matches!(
             store.evaluate_pre_read(&ReadLedgerRequest {
                 conversation_id: conv,
+                agent_id: None,
                 transcript_path: transcript.to_str(),
                 cwd: None,
                 step_idx: 21,
@@ -1024,6 +1147,7 @@ mod tests {
                     let args = json!({ "Path": f, "StartLine": 1, "EndLine": 40 });
                     let res = st.evaluate_pre_read(&ReadLedgerRequest {
                         conversation_id: conv,
+                        agent_id: None,
                         transcript_path: None,
                         cwd: None,
                         step_idx: (idx + 1) as u64,
@@ -1039,5 +1163,126 @@ mod tests {
         let summary = ReadLedgerStore::with_dir(ledger_dir).inspect_session(conv);
         assert_eq!(summary.total_reads, 6);
         assert_eq!(summary.files.len(), 6);
+    }
+
+    #[test]
+    fn test_issue_24_subagent_read_ledger_isolation_and_invalidation() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ledger_dir = tmp.path().join("ledger");
+        let store = ReadLedgerStore::with_dir(ledger_dir.clone());
+        let policy = TokenGuardPolicy::default();
+        let file = make_sample_file(tmp.path(), "shared_target.rs", 80);
+        let conv = "conv-subagent-24";
+        let args = json!({ "Path": file, "StartLine": 1, "EndLine": 40 });
+
+        // 1. Main session reads -> allowed, second read -> denied (no subagent id in reason)
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+        match store.evaluate_pre_read(&ReadLedgerRequest {
+            conversation_id: conv,
+            agent_id: None,
+            transcript_path: None,
+            cwd: None,
+            step_idx: 2,
+            args: &args,
+            upstream_overwrite: None,
+            policy: &policy,
+        }) {
+            ReadLedgerDecision::DenyDuplicate { reason, .. } => {
+                assert!(!reason.contains("sub-1"), "main deny must not mention sub-1: {}", reason);
+            }
+            other => panic!("expected main DenyDuplicate, got {:?}", other),
+        }
+
+        // 2. Subagent sub-1 first read on same file -> allowed!
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: Some("sub-1"),
+                transcript_path: None,
+                cwd: None,
+                step_idx: 3,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+
+        // 3. Subagent sub-1 duplicate read -> denied with subagent-specific reason
+        match store.evaluate_pre_read(&ReadLedgerRequest {
+            conversation_id: conv,
+            agent_id: Some("sub-1"),
+            transcript_path: None,
+            cwd: None,
+            step_idx: 4,
+            args: &args,
+            upstream_overwrite: None,
+            policy: &policy,
+        }) {
+            ReadLedgerDecision::DenyDuplicate { reason, .. } => {
+                assert!(
+                    reason.contains("sub-1"),
+                    "subagent deny should mention agent_id: {}",
+                    reason
+                );
+            }
+            other => panic!("expected subagent DenyDuplicate, got {:?}", other),
+        }
+
+        // 4. Separate JSONL ledger exists and inspect_session lists subagents
+        let sub_path = ledger_dir.join(format!("{}__agent_sub-1.jsonl", conv));
+        assert!(sub_path.exists(), "expected subagent ledger at {:?}", sub_path);
+        let summary = store.inspect_session(conv);
+        assert_eq!(summary.subagents.len(), 1);
+        assert_eq!(summary.subagents[0].agent_id, "sub-1");
+        assert_eq!(summary.subagents[0].total_reads, 1);
+
+        // 5. invalidate_path clears both main and subagent entries
+        store.invalidate_path(conv, &file.to_string_lossy(), None, 5);
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 5,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: Some("sub-1"),
+                transcript_path: None,
+                cwd: None,
+                step_idx: 6,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+
+        // 6. clear_session cleans both main and subagent ledgers
+        let cleared = store.clear_session(conv).expect("clear_session");
+        assert!(cleared);
+        let empty = store.inspect_session(conv);
+        assert!(empty.files.is_empty());
+        assert!(empty.subagents.is_empty());
     }
 }

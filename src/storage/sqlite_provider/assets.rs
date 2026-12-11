@@ -38,7 +38,17 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
             |row| row.get(0),
         )
         .unwrap_or(0);
-    critical_count == 11
+    if critical_count != 11 {
+        return false;
+    }
+    let has_workspace_root: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('body_checkpoints') WHERE name = 'workspace_root'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    has_workspace_root == 1
 }
 
 fn is_sqlite_busy_error(err: &anyhow::Error) -> bool {

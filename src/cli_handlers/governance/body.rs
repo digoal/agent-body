@@ -110,6 +110,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         open_blockers: split_csv(blockers),
                         next_step_hint: next_step,
                         token_budget: Some(300),
+                        workspace_root: std::env::current_dir()
+                            .ok()
+                            .map(|p| p.to_string_lossy().to_string()),
                     },
                     tx_ep,
                     base_model_id.as_deref(),

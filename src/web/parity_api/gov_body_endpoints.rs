@@ -314,6 +314,7 @@ pub fn handle_body_handoff(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
             open_blockers: body.open_blockers.unwrap_or_default(),
             next_step_hint: body.next_step_hint.unwrap_or_default(),
             token_budget: Some(300),
+            workspace_root: None,
         },
         tx_ep,
         body.base_model_id.as_deref(),

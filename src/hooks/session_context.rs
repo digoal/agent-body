@@ -90,11 +90,26 @@ pub(crate) fn build_session_start_injection_with_cwd(
     let workspace_slug = cwd.as_deref().and_then(derive_workspace_slug);
 
     let body_id = crate::body::manifest::compute_body_id();
-    let active_cp = storage
-        .get_latest_active_body_checkpoint(&body_id)
-        .ok()
-        .flatten()
-        .or_else(|| storage.get_latest_active_body_checkpoint("").ok().flatten());
+    let active_cp = if let Some(ref cur_cwd) = cwd {
+        storage
+            .list_body_checkpoints(Some("active"), 50)
+            .ok()
+            .and_then(|cps| {
+                cps.into_iter().find(|cp| {
+                    (cp.body_id.is_empty() || cp.body_id == body_id)
+                        && ContinuityManager::workspace_roots_match(
+                            cp.workspace_root.as_deref(),
+                            cur_cwd,
+                        )
+                })
+            })
+    } else {
+        storage
+            .get_latest_active_body_checkpoint(&body_id)
+            .ok()
+            .flatten()
+            .or_else(|| storage.get_latest_active_body_checkpoint("").ok().flatten())
+    };
 
     let capsule_text = active_cp
         .as_ref()
@@ -555,6 +570,7 @@ mod tests {
                 open_blockers: Vec::new(),
                 next_step_hint: "用 make test 执行计费回归验证".to_string(),
                 token_budget: Some(300),
+                workspace_root: Some("/tmp/acme-billing-monorepo".to_string()),
             },
         )
         .expect("save capsule");
@@ -609,6 +625,7 @@ mod tests {
                 open_blockers: Vec::new(),
                 next_step_hint: "继续检查计费模块".to_string(),
                 token_budget: Some(260),
+                workspace_root: Some("/work/acme-billing".to_string()),
             },
         )
         .expect("save capsule");
@@ -804,6 +821,89 @@ mod tests {
         assert_eq!(
             stored.access_count, 0,
             "被动 SessionStart 注入不得推高 access_count"
+        );
+    }
+
+    #[test]
+    fn test_session_start_workspace_root_strict_isolation_issue_23() {
+        let storage = Storage::open_in_memory().expect("open");
+        let proj_a = tempfile::tempdir().expect("proj_a");
+        let proj_b = tempfile::tempdir().expect("proj_b");
+        let proj_c = tempfile::tempdir().expect("proj_c");
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "sess-a".to_string(),
+                goal_summary: "projA isolated secret goal".to_string(),
+                active_files: vec![proj_a.path().join("a.rs").to_string_lossy().to_string()],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next in A".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(proj_a.path().to_string_lossy().to_string()),
+            },
+        )
+        .expect("save A");
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "codex".to_string(),
+                session_id: "sess-legacy".to_string(),
+                goal_summary: "legacy unscoped global goal".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next legacy".to_string(),
+                token_budget: Some(256),
+                workspace_root: None,
+            },
+        )
+        .expect("save legacy");
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "sess-b".to_string(),
+                goal_summary: "projB active task goal".to_string(),
+                active_files: vec![proj_b.path().join("b.rs").to_string_lossy().to_string()],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next in B".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(proj_b.path().to_string_lossy().to_string()),
+            },
+        )
+        .expect("save B");
+
+        let active_cps = storage
+            .list_body_checkpoints(Some("active"), 20)
+            .expect("list cps");
+        assert_eq!(active_cps.len(), 3, "不同 workspace_root 的胶囊不得互相顶替");
+
+        let out_b = build_session_start_injection(
+            &storage,
+            &json!({ "cwd": proj_b.path().to_string_lossy() }),
+        )
+        .expect("projB must receive its own capsule");
+        assert!(out_b.contains("projB active task goal"));
+        assert!(!out_b.contains("projA isolated secret goal"));
+        assert!(!out_b.contains("legacy unscoped global goal"));
+
+        let out_c = build_session_start_injection(
+            &storage,
+            &json!({ "cwd": proj_c.path().to_string_lossy() }),
+        );
+        assert!(
+            out_c.is_none(),
+            "无匹配工作区胶囊与记忆的 projC 不得注入 projA/projB/legacy 胶囊: {:?}",
+            out_c
         );
     }
 }

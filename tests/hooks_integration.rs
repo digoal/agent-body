@@ -285,6 +285,7 @@ fn test_phase82_outline_and_read_ledger_integration() {
 
     let first = store.evaluate_pre_read(&ReadLedgerRequest {
         conversation_id: conv,
+        agent_id: None,
         transcript_path: None,
         cwd: None,
         step_idx: 1,
@@ -303,6 +304,7 @@ fn test_phase82_outline_and_read_ledger_integration() {
     let slice_args = serde_json::json!({ "Path": big_file, "StartLine": 1, "EndLine": 250 });
     let dup = store.evaluate_pre_read(&ReadLedgerRequest {
         conversation_id: conv,
+        agent_id: None,
         transcript_path: None,
         cwd: None,
         step_idx: 2,
@@ -315,6 +317,7 @@ fn test_phase82_outline_and_read_ledger_integration() {
     // Repeat-Confirm 放行
     let confirm = store.evaluate_pre_read(&ReadLedgerRequest {
         conversation_id: conv,
+        agent_id: None,
         transcript_path: None,
         cwd: None,
         step_idx: 3,
@@ -328,6 +331,7 @@ fn test_phase82_outline_and_read_ledger_integration() {
     store.invalidate_path(conv, big_file.to_str().unwrap_or(""), None, 4);
     let after_inv = store.evaluate_pre_read(&ReadLedgerRequest {
         conversation_id: conv,
+        agent_id: None,
         transcript_path: None,
         cwd: None,
         step_idx: 5,
@@ -515,6 +519,7 @@ fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
             open_blockers: vec![],
             next_step_hint: "run checks".to_string(),
             token_budget: Some(120),
+            workspace_root: None,
         },
     )
     .expect("save codex capsule");

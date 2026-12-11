@@ -359,6 +359,7 @@ impl PgStorageProvider {
             tx_epoch: r.try_get::<_, i64>(16).unwrap_or(0),
             fast_weight_snapshot_id: r.try_get::<_, Option<String>>(17).unwrap_or(None),
             fast_weight_base_model: r.try_get::<_, Option<String>>(18).unwrap_or(None),
+            workspace_root: r.try_get::<_, Option<String>>(19).unwrap_or(None),
         }
     }
 

@@ -700,6 +700,7 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         tx_epoch: 7,
         fast_weight_snapshot_id: None,
         fast_weight_base_model: None,
+        workspace_root: None,
     })
     .expect("insert_body_checkpoint");
     assert!(p
@@ -942,6 +943,7 @@ fn assert_auxiliary_narrow_stores_roundtrip(
         status: "active".into(), evidence_sha256: "e".repeat(64), created_at: now.clone(),
         resumed_by_brain: None, resumed_at: None, tx_epoch: 1,
         fast_weight_snapshot_id: None, fast_weight_base_model: None,
+        workspace_root: None,
     }).expect("narrow insert_body_checkpoint");
     assert!(cont.get_latest_active_body_checkpoint(&body_id).expect("narrow get_latest_active_body_checkpoint").is_some());
     assert!(cont.mark_body_checkpoint_resumed(&cp_id, "agy", &now).expect("narrow mark_body_checkpoint_resumed"));

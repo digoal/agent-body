@@ -1242,3 +1242,67 @@ fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
 
     let _clean = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn test_v125_legacy_body_checkpoints_migrates_workspace_root() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ab-r9-v125-cp-migrate-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+    let db_path = tmp_dir.join("legacy_cp.db");
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw sqlite");
+        conn.execute_batch(
+            r#"
+            CREATE TABLE config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            );
+            INSERT INTO config(key, value) VALUES ('schema_version', '2'), ('body_version', '1.2.4');
+            CREATE TABLE body_checkpoints (
+                checkpoint_id TEXT PRIMARY KEY,
+                body_id TEXT NOT NULL,
+                from_brain TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                goal_summary TEXT NOT NULL,
+                active_files_json TEXT DEFAULT '[]',
+                active_locks_json TEXT DEFAULT '[]',
+                verified_facts_json TEXT DEFAULT '[]',
+                open_blockers_json TEXT DEFAULT '[]',
+                next_step_hint TEXT DEFAULT '',
+                token_budget INTEGER DEFAULT 512,
+                status TEXT DEFAULT 'active',
+                evidence_sha256 TEXT NOT NULL,
+                created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                resumed_by_brain TEXT,
+                resumed_at TEXT,
+                tx_epoch INTEGER DEFAULT 0,
+                fast_weight_snapshot_id TEXT,
+                fast_weight_base_model TEXT
+            );
+            INSERT INTO body_checkpoints (
+                checkpoint_id, body_id, from_brain, session_id, goal_summary, evidence_sha256
+            ) VALUES (
+                'cp-legacy-v124', 'body-local', 'claude', 'sess-legacy-124',
+                'legacy goal without workspace_root', 'sha-legacy-124'
+            );
+            "#,
+        )
+        .expect("seed v1.2.4 checkpoints schema");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("open migrated provider");
+    let cps = provider
+        .list_body_checkpoints(Some("active"), 10)
+        .expect("list migrated body checkpoints");
+    assert_eq!(cps.len(), 1);
+    assert_eq!(cps[0].checkpoint_id, "cp-legacy-v124");
+    assert_eq!(cps[0].goal_summary, "legacy goal without workspace_root");
+    assert_eq!(cps[0].workspace_root, None);
+
+    let _clean = std::fs::remove_dir_all(&tmp_dir);
+}

@@ -804,8 +804,8 @@ impl DuckDbStorageProvider {
                 active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                 next_step_hint, token_budget, status, evidence_sha256, created_at,
                 resumed_by_brain, resumed_at, tx_epoch,
-                fast_weight_snapshot_id, fast_weight_base_model
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                fast_weight_snapshot_id, fast_weight_base_model, workspace_root
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
             params![
                 rec.checkpoint_id,
                 rec.body_id,
@@ -826,6 +826,7 @@ impl DuckDbStorageProvider {
                 rec.tx_epoch,
                 rec.fast_weight_snapshot_id,
                 rec.fast_weight_base_model,
+                rec.workspace_root,
             ],
         )?;
         Ok(())
@@ -839,7 +840,7 @@ impl DuckDbStorageProvider {
                     active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                     next_step_hint, token_budget, status, evidence_sha256, created_at,
                     resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model
+                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
              FROM body_checkpoints
              WHERE status = 'active' AND (?1 = '' OR body_id = ?1)
              ORDER BY created_at DESC LIMIT 1",
@@ -862,7 +863,7 @@ impl DuckDbStorageProvider {
                     active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
                     next_step_hint, token_budget, status, evidence_sha256, created_at,
                     resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model
+                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
              FROM body_checkpoints
              WHERE (?1 = '' OR status = ?1)
              ORDER BY created_at DESC LIMIT ?2",

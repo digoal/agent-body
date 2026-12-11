@@ -372,7 +372,8 @@ CREATE TABLE IF NOT EXISTS body_checkpoints (
     resumed_at          VARCHAR,
     tx_epoch            BIGINT DEFAULT 0,
     fast_weight_snapshot_id VARCHAR,
-    fast_weight_base_model  VARCHAR
+    fast_weight_base_model  VARCHAR,
+    workspace_root      VARCHAR
 );
 
 -- ─── N 元双时态可演化超图与负样本缓存 (MIRIX-2.0 Option B) ────────────────

@@ -102,6 +102,12 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
     if let Some(cwd) = extract_cwd(raw) {
         out.insert("cwd".to_string(), Value::String(cwd));
     }
+    if let Some(agent_id) = extract_str(raw, &["agentId", "agent_id", "subagentId", "subagent_id"]) {
+        out.insert("agentId".to_string(), Value::String(agent_id));
+    }
+    if let Some(agent_type) = extract_str(raw, &["agentType", "agent_type", "subagentType", "subagent_type"]) {
+        out.insert("agentType".to_string(), Value::String(agent_type));
+    }
     if let Some(step) = raw
         .get("stepIdx")
         .or_else(|| raw.get("step_idx"))
@@ -181,6 +187,14 @@ fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
         }
     }
     copy_if_present(raw, out, "error");
+    if let Some(last_msg) = extract_str(raw, &["last_assistant_message", "lastAssistantMessage"]) {
+        out.insert("lastAssistantMessage".to_string(), Value::String(last_msg));
+    }
+    if ev == "session_end" {
+        if let Some(reason) = extract_str(raw, &["reason", "terminationReason", "termination_reason"]) {
+            out.insert("terminationReason".to_string(), json!(reason));
+        }
+    }
 
     if ev == "stop" {
         let stop_active = raw

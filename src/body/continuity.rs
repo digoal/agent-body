@@ -42,11 +42,70 @@ pub struct ContinuityInput {
     pub open_blockers: Vec<String>,
     pub next_step_hint: String,
     pub token_budget: Option<usize>,
+    pub workspace_root: Option<String>,
 }
 
 pub struct ContinuityManager;
 
 impl ContinuityManager {
+    /// 归一化工作区根路径，用于跨项目接力胶囊的严格作用域匹配
+    pub fn normalize_workspace_root(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let path = std::path::Path::new(trimmed);
+        if path.exists() {
+            if let Ok(canon) = std::fs::canonicalize(path) {
+                let s = canon.to_string_lossy().replace('\\', "/");
+                let stripped = s.trim_end_matches('/');
+                return Some(if stripped.is_empty() {
+                    "/".to_string()
+                } else {
+                    stripped.to_string()
+                });
+            }
+        }
+        let replaced = trimmed.replace('\\', "/");
+        let is_abs = replaced.starts_with('/');
+        let mut parts: Vec<&str> = Vec::new();
+        for comp in replaced.split('/') {
+            match comp {
+                "" | "." => {}
+                ".." => {
+                    if matches!(parts.last(), Some(&last) if last != "..") {
+                        parts.pop();
+                    } else if !is_abs {
+                        parts.push("..");
+                    }
+                }
+                other => parts.push(other),
+            }
+        }
+        if is_abs {
+            Some(if parts.is_empty() {
+                "/".to_string()
+            } else {
+                format!("/{}", parts.join("/"))
+            })
+        } else if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("/"))
+        }
+    }
+
+    /// 严格判断胶囊工作区是否与当前会话 `cwd` 匹配（未知 `workspace_root` 绝不跨项目匹配）
+    pub fn workspace_roots_match(capsule_ws: Option<&str>, current_cwd: &str) -> bool {
+        let Some(cur) = Self::normalize_workspace_root(current_cwd) else {
+            return false;
+        };
+        let Some(cap) = capsule_ws.and_then(Self::normalize_workspace_root) else {
+            return false;
+        };
+        cap == cur
+    }
+
     fn neutralize_injection_phrases(input: &str) -> String {
         let lower = input.to_ascii_lowercase();
         let pats = [
@@ -225,7 +284,15 @@ impl ContinuityManager {
             .or(auto_fw_model);
 
         let now = Utc::now().to_rfc3339();
-        let checkpoint_id = format!("cp-{}", Uuid::new_v4());
+        let workspace_root = input
+            .workspace_root
+            .as_deref()
+            .and_then(Self::normalize_workspace_root);
+        let checkpoint_id = if from_brain.starts_with("hook:") && !session_id.is_empty() {
+            format!("cp-auto-{}", &sha256_hex(&session_id)[..16])
+        } else {
+            format!("cp-{}", Uuid::new_v4())
+        };
         let mut rec = BodyCheckpointRecord {
             checkpoint_id: checkpoint_id.clone(),
             body_id: body_id.clone(),
@@ -246,6 +313,7 @@ impl ContinuityManager {
             tx_epoch,
             fast_weight_snapshot_id: fw_snapshot_id,
             fast_weight_base_model: fw_base_model,
+            workspace_root,
         };
         Self::enforce_budget(&mut rec, token_budget);
 
@@ -259,14 +327,15 @@ impl ContinuityManager {
             "verified_facts": rec.verified_facts,
             "open_blockers": rec.open_blockers,
             "next_step_hint": rec.next_step_hint,
+            "workspace_root": rec.workspace_root,
         });
         rec.evidence_sha256 = sha256_hex(&canonical.to_string());
 
-        // 同 session 的旧活跃胶囊幂等退位，防止冗余堆积
+        // 同 session 的旧活跃胶囊幂等退位，防止冗余堆积（确定性同 ID upsert 除外）
         if !session_id.is_empty() {
             if let Ok(existing) = storage.list_body_checkpoints(Some("active"), 20) {
                 for old in existing {
-                    if old.session_id == session_id {
+                    if old.session_id == session_id && old.checkpoint_id != rec.checkpoint_id {
                         if let Err(e) = storage.mark_body_checkpoint_resumed(
                             &old.checkpoint_id,
                             "superseded",
@@ -560,6 +629,7 @@ mod tests {
                 open_blockers: vec!["待验证 full_page_writes 压测指标".to_string()],
                 next_step_hint: "直接执行 pgbench 对比测试".to_string(),
                 token_budget: Some(300),
+                workspace_root: None,
             },
         )
         .expect("save capsule");
@@ -598,6 +668,7 @@ mod tests {
                 open_blockers: vec![],
                 next_step_hint: "continue".to_string(),
                 token_budget: Some(300),
+                workspace_root: None,
             },
             42,
             Some("qwen3-coder-next"),
@@ -628,6 +699,7 @@ mod tests {
                 open_blockers: vec![],
                 next_step_hint: "fallback".to_string(),
                 token_budget: Some(300),
+                workspace_root: None,
             },
             43,
             Some("qwen3-coder-next"),
@@ -664,6 +736,7 @@ mod tests {
                 open_blockers: vec![long_blocker.clone()],
                 next_step_hint: "先检查宿主机 fact".to_string(),
                 token_budget: Some(220),
+                workspace_root: None,
             },
         )
         .expect("save capsule");

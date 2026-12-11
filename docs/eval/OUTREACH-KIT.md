@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 
 | 时间轴 | 画面操作（终端真机录屏） | 旁白核心词（口语化） |
 | --- | --- | --- |
-| **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.5 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，总共不到 3.3 KB 上下文。” |
+| **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.5 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，总共不到 3.5 KB 上下文（实测 3,485 B）。” |
 | **0:20–0:55** | 左侧终端跑 `handoff_resume` 胶囊对比 `control` 从零 `grep`；右侧展示 `agent-body memory search "xxx" --receipt` 返回因果回执与 `supersedes` 修订版本链。 | “昨天聊完的上下文，今天换个窗口不用重扫一遍仓库，300 token 接力胶囊直接续上。68 组实测跨会话总 Token 降了 47%、轮次少三分之一；一次性问答别装，不省钱。” |
 | **0:55–1:30** | 两个终端演示：`lock acquire` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --fencing-token 0` 当场被拒；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零侵入 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
 
@@ -107,7 +107,7 @@ I recently cut 12k lines of speculative code (`v1.2.2`) to focus purely on real-
 
 ### 1. `awesome-mcp-servers` / 生态索引 PR 条目
 ```markdown
-- [digoal/agent-body](https://github.com/digoal/agent-body) - Rust single-binary local embodiment substrate for coding agents: `<=300`-token cross-session handoff capsules, monotonic `fencing_token` directory/port collision guards, and SQLite FTS5 hybrid memory (`core` profile: 10 tools, `3.3 KB` schema; Linux/macOS).
+- [digoal/agent-body](https://github.com/digoal/agent-body) - Rust single-binary local embodiment substrate for coding agents: `<=300`-token cross-session handoff capsules, monotonic `fencing_token` directory/port collision guards, and SQLite FTS5 hybrid memory (`core` profile: 10 tools, `< 3.5 KB` schema; Linux/macOS).
 ```
 
 ### 2. Smithery / Glama / PulseMCP 元数据卡片

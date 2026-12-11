@@ -80,6 +80,31 @@ impl SessionManager {
         next_step_hint: Option<&str>,
         extra_active_files: &[String],
     ) -> Result<SessionCloseResult> {
+        self.close_session_with_handoff_details_in_workspace(
+            session_id,
+            clean_temp,
+            dry_run,
+            handoff_goal,
+            from_brain,
+            next_step_hint,
+            extra_active_files,
+            None,
+        )
+    }
+
+    /// 完整会话结算（支持工作区隔离路径，并在 Hook Stop / SessionEnd 触发时正确隔离读写）
+    #[allow(clippy::too_many_arguments)]
+    pub fn close_session_with_handoff_details_in_workspace(
+        &self,
+        session_id: &str,
+        clean_temp: bool,
+        dry_run: bool,
+        handoff_goal: Option<&str>,
+        from_brain: Option<&str>,
+        next_step_hint: Option<&str>,
+        extra_active_files: &[String],
+        workspace_root: Option<&str>,
+    ) -> Result<SessionCloseResult> {
         let mut cleaned_files_count = 0;
         let mut freed_bytes = 0;
         let mut cleaned_paths = Vec::new();
@@ -112,13 +137,21 @@ impl SessionManager {
             }
         }
 
+        let resolved_from_brain = from_brain
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("session_close");
+        let is_hook_auto = resolved_from_brain.starts_with("hook:");
+        let is_turn_stop = is_hook_auto && resolved_from_brain.ends_with(":stop");
+        let is_session_end = is_hook_auto && resolved_from_brain.ends_with(":session_end");
+
         // 提取当前会话隔离变更摘要（不吸收其他会话或全局无会话变更，防止空会话生成垃圾摘要）
         let changes_engine = ChangesEngine::new(self.storage.clone());
         let changes = changes_engine.get_changes_for_session(session_id, 10)?;
         let changes_summary =
             changes_engine.generate_summary_markdown_for_session(session_id, 10)?;
         let has_meaningful_work =
-            cleaned_files_count > 0 || freed_bytes > 0 || !changes.is_empty();
+            !is_turn_stop && (cleaned_files_count > 0 || freed_bytes > 0 || !changes.is_empty());
 
         let saved_memory_id = if has_meaningful_work {
             let mem_id = format!("mem-session-{}", session_id);
@@ -182,33 +215,71 @@ impl SessionManager {
             }
         }
 
-        let resolved_from_brain = from_brain
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("session_close");
-        let is_hook_auto = resolved_from_brain.starts_with("hook:");
+        if is_session_end && !dry_run {
+            if let Ok(locks) = self.storage.list_coordination_locks(None) {
+                let coord =
+                    crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
+                for lock in locks {
+                    if crate::coordination::CoordinationEngine::extract_session_id(
+                        lock.metadata.as_ref(),
+                    ) == Some(session_id)
+                    {
+                        if let Err(e) = coord.release_for_session(
+                            &lock.lock_id,
+                            &lock.holder_agent,
+                            Some(session_id),
+                        ) {
+                            eprintln!(
+                                "[Session][WARN] SessionEnd 释放协调锁失败 (lock={}): {}",
+                                lock.lock_id, e
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         let saved_checkpoint_id = if let Some(goal) = handoff_goal
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let skip_duplicate_or_richer = if dry_run {
-                true
-            } else if is_hook_auto {
-                self.storage
-                    .list_body_checkpoints(Some("active"), 20)
+            let mut skip_duplicate_or_richer = dry_run;
+            if !dry_run && is_hook_auto {
+                if let Some(existing) = self
+                    .storage
+                    .list_body_checkpoints(Some("active"), 50)
                     .ok()
                     .and_then(|cps| cps.into_iter().find(|c| c.session_id == session_id))
-                    .is_some_and(|existing| {
-                        let existing_is_manual = !existing.from_brain.starts_with("hook:");
-                        let existing_has_rich_findings = existing.verified_facts.len() > 1
-                            || !existing.open_blockers.is_empty();
-                        let same_content = existing.goal_summary.trim() == goal
-                            && existing.active_files == merged_active_files;
-                        existing_is_manual || existing_has_rich_findings || same_content
-                    })
-            } else {
-                false
-            };
+                {
+                    let existing_is_manual = !existing.from_brain.starts_with("hook:");
+                    let existing_has_rich_findings = existing.verified_facts.len() > 1
+                        || !existing.open_blockers.is_empty();
+                    if existing_is_manual || existing_has_rich_findings {
+                        skip_duplicate_or_richer = true;
+                    } else {
+                        for prev_file in &existing.active_files {
+                            let pf = prev_file.trim();
+                            if !pf.is_empty()
+                                && !merged_active_files.iter().any(|cur| cur == pf)
+                                && merged_active_files.len() < 8
+                            {
+                                merged_active_files.push(pf.to_string());
+                            }
+                        }
+                        let norm_ws = workspace_root
+                            .and_then(crate::body::ContinuityManager::normalize_workspace_root);
+                        let existing_ws = existing
+                            .workspace_root
+                            .as_deref()
+                            .and_then(crate::body::ContinuityManager::normalize_workspace_root);
+                        let next_hint_trimmed = next_step_hint.unwrap_or("").trim();
+                        skip_duplicate_or_richer = existing.goal_summary.trim() == goal
+                            && existing.next_step_hint.trim() == next_hint_trimmed
+                            && existing.active_files == merged_active_files
+                            && existing_ws == norm_ws;
+                    }
+                }
+            }
 
             if skip_duplicate_or_richer {
                 None
@@ -225,6 +296,7 @@ impl SessionManager {
                         open_blockers: vec![],
                         next_step_hint: next_step_hint.unwrap_or("").trim().to_string(),
                         token_budget: Some(300),
+                        workspace_root: workspace_root.map(|s| s.to_string()),
                     },
                 )
                 .ok()
