@@ -426,6 +426,16 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertIn('select(.name | startswith("release-artifact-"))', workflow)
         self.assertIn("re-run ci.yml for ${COMMIT_SHA}", workflow)
 
+    def test_release_workflow_retries_cosign_operations(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("sign_with_retry()", workflow)
+        self.assertIn("verify_with_retry()", workflow)
+        self.assertIn("cosign sign-blob --yes", workflow)
+        self.assertIn("cosign verify-blob", workflow)
+        self.assertIn("delays=(3 6 12 24 35)", workflow)
+        self.assertIn("delays=(2 4 8 16)", workflow)
+        self.assertIn("sleep 2", workflow)
+
     def test_package_is_deterministic(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             digests = []

@@ -80,11 +80,35 @@ jobs:
       - name: Sign promoted release assets
         shell: bash
         run: |
+          set -euo pipefail
+          sign_with_retry() {
+            local asset="$1"
+            local delays=(3 6 12 24 35)
+            local attempt=1
+            local max_attempts=6
+            while true; do
+              rm -f "${asset}.sig" "${asset}.pem"
+              if cosign sign-blob --yes \
+                --output-signature "${asset}.sig" \
+                --output-certificate "${asset}.pem" \
+                "$asset"; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "::error::cosign sign-blob failed for ${asset} after ${attempt} attempts" >&2
+                return 1
+              fi
+              local base="${delays[$((attempt - 1))]}"
+              local wait_sec=$((base + RANDOM % 3))
+              echo "::warning::cosign sign-blob attempt ${attempt}/${max_attempts} failed for ${asset}; retrying in ${wait_sec}s..." >&2
+              sleep "$wait_sec"
+              attempt=$((attempt + 1))
+            done
+          }
+
           for asset in dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.tar.gz.sbom.json; do
-            cosign sign-blob --yes \
-              --output-signature "${asset}.sig" \
-              --output-certificate "${asset}.pem" \
-              "$asset"
+            sign_with_retry "$asset"
+            sleep 2
           done
 
       - name: Attest build provenance
@@ -100,13 +124,35 @@ jobs:
           COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
         shell: bash
         run: |
+          set -euo pipefail
+          verify_with_retry() {
+            local asset="$1"
+            local delays=(2 4 8 16)
+            local attempt=1
+            local max_attempts=5
+            while true; do
+              if cosign verify-blob \
+                --certificate "${asset}.pem" \
+                --signature "${asset}.sig" \
+                --certificate-identity "$COSIGN_IDENTITY" \
+                --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+                "$asset"; then
+                return 0
+              fi
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "::error::cosign verify-blob failed for ${asset} after ${attempt} attempts" >&2
+                return 1
+              fi
+              local base="${delays[$((attempt - 1))]}"
+              local wait_sec=$((base + RANDOM % 3))
+              echo "::warning::cosign verify-blob attempt ${attempt}/${max_attempts} failed for ${asset}; retrying in ${wait_sec}s..." >&2
+              sleep "$wait_sec"
+              attempt=$((attempt + 1))
+            done
+          }
+
           for asset in dist/*.tar.gz dist/*.tar.gz.sha256 dist/*.tar.gz.sbom.json; do
-            cosign verify-blob \
-              --certificate "${asset}.pem" \
-              --signature "${asset}.sig" \
-              --certificate-identity "$COSIGN_IDENTITY" \
-              --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
-              "$asset"
+            verify_with_retry "$asset"
           done
 
       - name: Verify uploaded provenance attestations
