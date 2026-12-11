@@ -1,9 +1,59 @@
 //! 五维本体生命体征 (`HomeostasisVitals`) 与 `L1_AUTONOMIC` 反射稳态自愈
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use anyhow::Result;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use sysinfo::Disks;
+
+const BUILD_CACHE_SCAN_TTL: Duration = Duration::from_secs(60);
+
+type BuildCacheEntry = (Instant, Vec<crate::env::gc::BuildCacheCandidate>);
+type BuildCacheMap = HashMap<Vec<PathBuf>, BuildCacheEntry>;
+
+/// Scan host build-cache directories with a short process-local TTL cache so
+/// repeated `/metrics` and snapshot calls avoid redundant full-tree `WalkDir` IO.
+fn scan_build_caches_with_ttl(
+    cache_roots: &[PathBuf],
+    ttl: Duration,
+) -> Vec<crate::env::gc::BuildCacheCandidate> {
+    if cache_roots.is_empty() {
+        return Vec::new();
+    }
+
+    let mut key: Vec<PathBuf> = cache_roots.to_vec();
+    key.sort();
+    key.dedup();
+
+    static CACHE: OnceLock<Mutex<BuildCacheMap>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if !ttl.is_zero() {
+        if let Ok(guard) = cache.lock() {
+            if let Some((captured_at, cached)) = guard.get(&key) {
+                if captured_at.elapsed() < ttl {
+                    return cached.clone();
+                }
+            }
+        }
+    }
+
+    let cache_refs: Vec<&std::path::Path> = key.iter().map(|p| p.as_path()).collect();
+    let fresh = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&cache_refs);
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(key, (Instant::now(), fresh.clone()));
+    }
+
+    fresh
+}
 
 use crate::audit::{AuditEventInput, AuditEvolutionAnalyzer, AuditLogger};
 use crate::body::envelope::AutonomyEnvelope;
@@ -248,8 +298,7 @@ impl HomeostasisVitalsEngine {
         };
         let expired_locks = storage.count_expired_coordination_locks().unwrap_or(0);
         let lock_penalty = (expired_locks as f64 * 5.0).min(30.0);
-        let cache_refs: Vec<&std::path::Path> = cache_roots.iter().map(|p| p.as_path()).collect();
-        let build_caches = crate::env::gc::HostGarbageCollector::scan_redundant_build_caches(&cache_refs);
+        let build_caches = scan_build_caches_with_ttl(cache_roots, BUILD_CACHE_SCAN_TTL);
         let total_cache_mb: u64 = build_caches.iter().map(|c| c.size_mb).sum();
         let largest_cache = build_caches.first();
         let cache_penalty = Self::metabolic_cache_penalty(total_cache_mb).min(25.0);
@@ -584,6 +633,25 @@ mod tests {
         assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(600), 5.0);
         assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(2500), 12.0);
         assert_eq!(HomeostasisVitalsEngine::metabolic_cache_penalty(24000), 20.0);
+
+        // Verify 60s TTL cache hit & Duration::ZERO bypass
+        std::fs::remove_file(&small_file).expect("remove small");
+        let cached = scan_build_caches_with_ttl(
+            &[dir.path().to_path_buf()],
+            Duration::from_secs(60),
+        );
+        let cached_small = cached
+            .iter()
+            .find(|c| c.path == small_target.to_string_lossy())
+            .expect("cached small target");
+        assert_eq!(cached_small.size_mb, 10, "TTL window must return cached scan result");
+
+        let refreshed = scan_build_caches_with_ttl(&[dir.path().to_path_buf()], Duration::ZERO);
+        let refreshed_small = refreshed
+            .iter()
+            .find(|c| c.path == small_target.to_string_lossy())
+            .expect("refreshed small target");
+        assert_eq!(refreshed_small.size_mb, 0, "Duration::ZERO must bypass TTL cache");
     }
 
     #[test]

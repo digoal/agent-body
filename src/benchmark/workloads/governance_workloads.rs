@@ -608,12 +608,18 @@ pub(super) fn run_w18_perf_and_self_diagnostics() -> Result<WorkloadResult> {
         let _w2 = WaitEventGuard::enter(WaitEventId::NetOllamaEmbed);
         let _w3 = WaitEventGuard::enter(WaitEventId::CpuBriefAssemble);
     }
-    let snap_a = BodyPerfEngine::capture_snapshot(&storage, Some("w18-base"), true)?;
+    let snap_a =
+        BodyPerfEngine::capture_snapshot_with_cache_dirs(&storage, Some("w18-base"), true, Some(&[]))?;
     std::thread::sleep(std::time::Duration::from_millis(2));
     {
         let _w4 = WaitEventGuard::enter(WaitEventId::CpuSecretRedact);
     }
-    let snap_b = BodyPerfEngine::capture_snapshot(&storage, Some("w18-target"), false)?;
+    let snap_b = BodyPerfEngine::capture_snapshot_with_cache_dirs(
+        &storage,
+        Some("w18-target"),
+        false,
+        Some(&[]),
+    )?;
     let perf_rep = BodyPerfEngine::generate_perf_report(
         &storage,
         Some(&snap_a.snapshot_id),

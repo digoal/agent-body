@@ -127,6 +127,17 @@ impl BodyPerfEngine {
         label: Option<&str>,
         set_baseline: bool,
     ) -> Result<PerfSnapshot> {
+        Self::capture_snapshot_with_cache_dirs(storage, label, set_baseline, None)
+    }
+
+    /// Capture a performance snapshot while optionally overriding build-cache roots
+    /// (e.g. `Some(&[])` for isolated in-memory benchmarks).
+    pub fn capture_snapshot_with_cache_dirs(
+        storage: &Storage,
+        label: Option<&str>,
+        set_baseline: bool,
+        cache_roots: Option<&[std::path::PathBuf]>,
+    ) -> Result<PerfSnapshot> {
         let _guard = WaitEventGuard::enter(WaitEventId::IoSqliteRead);
         let provider = storage.provider();
         let snap_id = format!("snap-{}", Local::now().format("%Y%m%d-%H%M%S-%3f"));
@@ -134,7 +145,10 @@ impl BodyPerfEngine {
         let time_model = BodyTimeModel::from_wait_rows(&wait_events);
         let top_operations = Self::collect_operation_stats(provider.as_ref(), 10);
         let kernel_telemetry = KernelSelfTelemetry::collect(None);
-        let vitals = HomeostasisVitalsEngine::assess_provider(provider.as_ref());
+        let vitals = match cache_roots {
+            Some(roots) => HomeostasisVitalsEngine::assess_provider_with_cache_dirs(provider.as_ref(), roots),
+            None => HomeostasisVitalsEngine::assess_provider(provider.as_ref()),
+        };
 
         let snap = PerfSnapshot {
             snapshot_id: snap_id.clone(),
