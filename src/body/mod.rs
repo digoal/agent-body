@@ -10,6 +10,7 @@
 pub mod agent_identity;
 pub mod approval;
 pub mod continuity;
+mod continuity_scope;
 pub mod envelope;
 #[cfg(feature = "kernel-runtime")]
 pub mod kernel_runtime;

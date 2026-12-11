@@ -92,7 +92,11 @@ pub(crate) fn take_pending_auto_capsule_consume(
         return None;
     }
     let raw = std::fs::read_to_string(&path).ok();
-    let _ = std::fs::remove_file(&path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[SessionContext][WARN] 移除待消费胶囊标记失败: {}", e);
+        }
+    }
     raw.and_then(|s| serde_json::from_str::<PendingAutoCapsuleConsume>(&s).ok())
 }
 
@@ -100,7 +104,11 @@ pub(crate) fn take_pending_auto_capsule_consume(
 pub(crate) fn clear_pending_auto_capsule_consume(cfg: &Config, payload: &Value) {
     let path = pending_auto_capsule_path(cfg, payload);
     if path.exists() {
-        let _ = std::fs::remove_file(&path);
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[SessionContext][WARN] 清理待消费胶囊标记失败: {}", e);
+            }
+        }
     }
 }
 
