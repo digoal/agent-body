@@ -251,6 +251,20 @@ impl CoordinationEngine {
         caller_session: Option<&str>,
         lookback_seconds: u64,
     ) -> Result<Option<ExpiredLockNotice>> {
+        self.find_recent_expired_path_lock_any(&[path], caller_agent, caller_session, lookback_seconds)
+    }
+
+    /// 对多个等价候选路径（如规范化路径与原始路径）合并执行一次 `coordination` 事件流回放，避免重复查询
+    pub fn find_recent_expired_path_lock_any(
+        &self,
+        paths: &[&str],
+        caller_agent: &str,
+        caller_session: Option<&str>,
+        lookback_seconds: u64,
+    ) -> Result<Option<ExpiredLockNotice>> {
+        if paths.is_empty() {
+            return Ok(None);
+        }
         let now = Utc::now();
         let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
         let query_since = (now - Duration::seconds(lookback_i64.saturating_add(86_400))).to_rfc3339();
@@ -267,8 +281,15 @@ impl CoordinationEngine {
             return Ok(None);
         }
 
-        let norm_file = LockRegistry::normalize_resource_id(&ResourceType::File, path);
-        let norm_dir = LockRegistry::normalize_resource_id(&ResourceType::Directory, path);
+        let norm_pairs: Vec<(String, String)> = paths
+            .iter()
+            .map(|p| {
+                (
+                    LockRegistry::normalize_resource_id(&ResourceType::File, p),
+                    LockRegistry::normalize_resource_id(&ResourceType::Directory, p),
+                )
+            })
+            .collect();
 
         struct LockTrack {
             lock_id: String,
@@ -346,20 +367,22 @@ impl CoordinationEngine {
             if track.released || !matches!(track.resource_type.as_str(), "file" | "directory") {
                 continue;
             }
-            let path_matches = track.resource_id == norm_file
-                || track.resource_id == norm_dir
-                || crate::storage::capabilities::lock_paths_conflict(
-                    &track.resource_type,
-                    &track.resource_id,
-                    "file",
-                    &norm_file,
-                )
-                || crate::storage::capabilities::lock_paths_conflict(
-                    &track.resource_type,
-                    &track.resource_id,
-                    "directory",
-                    &norm_dir,
-                );
+            let path_matches = norm_pairs.iter().any(|(norm_file, norm_dir)| {
+                track.resource_id == *norm_file
+                    || track.resource_id == *norm_dir
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        &track.resource_type,
+                        &track.resource_id,
+                        "file",
+                        norm_file,
+                    )
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        &track.resource_type,
+                        &track.resource_id,
+                        "directory",
+                        norm_dir,
+                    )
+            });
             if !path_matches {
                 continue;
             }
@@ -479,5 +502,75 @@ impl CoordinationEngine {
             });
         }
         notices
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+    use agent_body_sdk::{KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+
+    #[test]
+    fn test_find_recent_expired_path_lock_any_matches_either_candidate() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+        let now = Utc::now();
+        let occurred_at = (now - Duration::seconds(20)).to_rfc3339();
+        let expired_at = (now - Duration::seconds(10)).to_rfc3339();
+
+        let ev = KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: "coordination:test-expired-any-1".to_string(),
+            stream: "coordination".to_string(),
+            event_type: "coordination.lock.acquired".to_string(),
+            source_ext: "core".to_string(),
+            entity_id: Some("lock-any-1".to_string()),
+            occurred_at,
+            payload: serde_json::json!({
+                "resource_type": "file",
+                "resource_id": LockRegistry::normalize_resource_id(
+                    &ResourceType::File,
+                    "/tmp/shared-ws/expired_any.rs"
+                ),
+                "holder_agent": "agent-alpha",
+                "holder_session": "sess-1",
+                "expires_at": expired_at,
+            }),
+            evidence_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+                .to_string(),
+            action: None,
+        };
+        storage
+            .provider()
+            .event_append("coordination", &ev)
+            .expect("append lock event");
+
+        assert!(engine
+            .find_recent_expired_path_lock_any(&[], "agent-beta", Some("sess-2"), 900)
+            .expect("empty candidates")
+            .is_none());
+
+        assert!(engine
+            .find_recent_expired_path_lock_any(
+                &["/tmp/unrelated.rs", "/tmp/shared-ws/expired_any.rs"],
+                "agent-alpha",
+                Some("sess-1"),
+                900
+            )
+            .expect("same session")
+            .is_none());
+
+        let notice = engine
+            .find_recent_expired_path_lock_any(
+                &["/tmp/unrelated.rs", "/tmp/shared-ws/expired_any.rs"],
+                "agent-beta",
+                Some("sess-2"),
+                900,
+            )
+            .expect("other session")
+            .expect("should match second candidate");
+        assert_eq!(notice.lock_id, "lock-any-1");
+        assert_eq!(notice.holder_agent, "agent-alpha");
     }
 }

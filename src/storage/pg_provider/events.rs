@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use postgres::{Client, GenericClient, Row};
+use postgres::{types::ToSql, Client, GenericClient, Row};
 
 use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 
@@ -112,29 +112,38 @@ impl EventLogStore for PgStorageProvider {
 
     fn event_query(&self, filter: &EventQueryFilter) -> Result<Vec<KernelEventRecord>> {
         let mut client = self.lock_client()?;
-        let limit = filter.limit.min(i32::MAX as usize) as i32;
-        let rows = client.query(
+        let mut sql = String::from(
             "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
                     payload_json, evidence_sha256, action_id, action_json, schema_version
-             FROM kernel_event_log
-             WHERE ($1::text IS NULL OR stream = $1)
-               AND ($2::text IS NULL OR event_type = $2)
-               AND ($3::text IS NULL OR source_ext = $3)
-               AND ($4::text IS NULL OR action_id = $4)
-               AND ($5::text IS NULL OR occurred_at >= $5)
-               AND ($6::text IS NULL OR occurred_at <= $6)
-             ORDER BY epoch_seq ASC
-             LIMIT CASE WHEN $7 > 0 THEN $7 ELSE NULL END",
-            &[
-                &filter.stream.as_deref(),
-                &filter.event_type.as_deref(),
-                &filter.source_ext.as_deref(),
-                &filter.action_id.as_deref(),
-                &filter.since_iso.as_deref(),
-                &filter.until_iso.as_deref(),
-                &limit,
-            ],
-        )?;
+             FROM kernel_event_log",
+        );
+        let mut conditions: Vec<String> = Vec::new();
+        let mut param_refs: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        let predicates: [(&str, Option<&String>); 6] = [
+            ("stream =", filter.stream.as_ref()),
+            ("event_type =", filter.event_type.as_ref()),
+            ("source_ext =", filter.source_ext.as_ref()),
+            ("action_id =", filter.action_id.as_ref()),
+            ("occurred_at >=", filter.since_iso.as_ref()),
+            ("occurred_at <=", filter.until_iso.as_ref()),
+        ];
+        for (expr, val) in predicates {
+            if let Some(v) = val {
+                param_refs.push(v as &(dyn ToSql + Sync));
+                conditions.push(format!("{} ${}", expr, param_refs.len()));
+            }
+        }
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+        sql.push_str(" ORDER BY epoch_seq ASC");
+        let limit_i64 = filter.limit.min(i64::MAX as usize) as i64;
+        if filter.limit > 0 {
+            param_refs.push(&limit_i64 as &(dyn ToSql + Sync));
+            sql.push_str(&format!(" LIMIT ${}", param_refs.len()));
+        }
+        let rows = client.query(&sql, &param_refs)?;
         rows.iter().map(map_event_row).collect()
     }
 

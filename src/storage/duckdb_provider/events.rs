@@ -1,5 +1,5 @@
 use anyhow::{bail, Result};
-use duckdb::{params, types::Type, Connection};
+use duckdb::{params, types::Type, Connection, ToSql};
 
 use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 
@@ -121,36 +121,40 @@ impl EventLogStore for DuckDbStorageProvider {
 
     fn event_query(&self, filter: &EventQueryFilter) -> Result<Vec<KernelEventRecord>> {
         let conn = self.lock_conn()?;
-        let limit = if filter.limit == 0 {
-            i64::MAX
-        } else {
-            filter.limit.min(i64::MAX as usize) as i64
-        };
-        let mut stmt = conn.prepare(
+        let mut sql = String::from(
             "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
                     payload_json, evidence_sha256, action_id, action_json, schema_version
-             FROM kernel_event_log
-             WHERE (?1 IS NULL OR stream = ?1)
-               AND (?2 IS NULL OR event_type = ?2)
-               AND (?3 IS NULL OR source_ext = ?3)
-               AND (?4 IS NULL OR action_id = ?4)
-               AND (?5 IS NULL OR occurred_at >= ?5)
-               AND (?6 IS NULL OR occurred_at <= ?6)
-             ORDER BY epoch_seq ASC
-             LIMIT ?7",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                filter.stream.as_deref(),
-                filter.event_type.as_deref(),
-                filter.source_ext.as_deref(),
-                filter.action_id.as_deref(),
-                filter.since_iso.as_deref(),
-                filter.until_iso.as_deref(),
-                limit
-            ],
-            map_event_row,
-        )?;
+             FROM kernel_event_log",
+        );
+        let mut conditions: Vec<String> = Vec::new();
+        let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
+        let predicates = [
+            ("stream =", filter.stream.as_deref()),
+            ("event_type =", filter.event_type.as_deref()),
+            ("source_ext =", filter.source_ext.as_deref()),
+            ("action_id =", filter.action_id.as_deref()),
+            ("occurred_at >=", filter.since_iso.as_deref()),
+            ("occurred_at <=", filter.until_iso.as_deref()),
+        ];
+        for (expr, val) in predicates {
+            if let Some(v) = val {
+                dyn_params.push(Box::new(v.to_string()));
+                conditions.push(format!("{} ?{}", expr, dyn_params.len()));
+            }
+        }
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+        sql.push_str(" ORDER BY epoch_seq ASC");
+        if filter.limit > 0 {
+            let limit = filter.limit.min(i64::MAX as usize) as i64;
+            dyn_params.push(Box::new(limit));
+            sql.push_str(&format!(" LIMIT ?{}", dyn_params.len()));
+        }
+        let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), map_event_row)?;
         rows.collect::<duckdb::Result<Vec<_>>>()
             .map_err(anyhow::Error::from)
     }

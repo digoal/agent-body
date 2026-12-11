@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use rusqlite::{params, types::Type, Connection, OptionalExtension};
+use rusqlite::{params, types::Type, Connection, OptionalExtension, ToSql};
 
 use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 
@@ -93,6 +93,41 @@ fn map_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<KernelEventRecord>
     })
 }
 
+fn build_sqlite_event_query_sql(filter: &EventQueryFilter) -> (String, Vec<Box<dyn ToSql>>) {
+    let mut sql = String::from(
+        "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
+                payload_json, evidence_sha256, action_id, action_json, schema_version
+         FROM kernel_event_log",
+    );
+    let mut conditions: Vec<String> = Vec::new();
+    let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
+    let predicates = [
+        ("stream =", filter.stream.as_deref()),
+        ("event_type =", filter.event_type.as_deref()),
+        ("source_ext =", filter.source_ext.as_deref()),
+        ("action_id =", filter.action_id.as_deref()),
+        ("occurred_at >=", filter.since_iso.as_deref()),
+        ("occurred_at <=", filter.until_iso.as_deref()),
+    ];
+    for (expr, val) in predicates {
+        if let Some(v) = val {
+            dyn_params.push(Box::new(v.to_string()));
+            conditions.push(format!("{} ?{}", expr, dyn_params.len()));
+        }
+    }
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+    }
+    sql.push_str(" ORDER BY epoch_seq ASC");
+    if filter.limit > 0 {
+        let limit = filter.limit.min(i64::MAX as usize) as i64;
+        dyn_params.push(Box::new(limit));
+        sql.push_str(&format!(" LIMIT ?{}", dyn_params.len()));
+    }
+    (sql, dyn_params)
+}
+
 fn get_event(conn: &Connection, event_id: &str) -> Result<Option<KernelEventRecord>> {
     conn.query_row(
         "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
@@ -128,32 +163,10 @@ impl EventLogStore for SqliteStorageProvider {
 
     fn event_query(&self, filter: &EventQueryFilter) -> Result<Vec<KernelEventRecord>> {
         let conn = self.lock_conn()?;
-        let limit = filter.limit.min(i64::MAX as usize) as i64;
-        let mut stmt = conn.prepare(
-            "SELECT event_id, stream, event_type, source_ext, entity_id, occurred_at,
-                    payload_json, evidence_sha256, action_id, action_json, schema_version
-             FROM kernel_event_log
-             WHERE (?1 IS NULL OR stream = ?1)
-               AND (?2 IS NULL OR event_type = ?2)
-               AND (?3 IS NULL OR source_ext = ?3)
-               AND (?4 IS NULL OR action_id = ?4)
-               AND (?5 IS NULL OR occurred_at >= ?5)
-               AND (?6 IS NULL OR occurred_at <= ?6)
-             ORDER BY epoch_seq ASC
-             LIMIT CASE WHEN ?7 > 0 THEN ?7 ELSE -1 END",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                filter.stream.as_deref(),
-                filter.event_type.as_deref(),
-                filter.source_ext.as_deref(),
-                filter.action_id.as_deref(),
-                filter.since_iso.as_deref(),
-                filter.until_iso.as_deref(),
-                limit
-            ],
-            map_event_row,
-        )?;
+        let (sql, dyn_params) = build_sqlite_event_query_sql(filter);
+        let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(refs.as_slice(), map_event_row)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(anyhow::Error::from)
     }
@@ -189,5 +202,146 @@ impl EventLogStore for SqliteStorageProvider {
         }
         tx.commit()?;
         Ok(events.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_body_sdk::{ActionEnvelope, KERNEL_EVENT_SCHEMA_VERSION};
+
+    fn make_event(
+        event_id: &str,
+        stream: &str,
+        event_type: &str,
+        source_ext: &str,
+        occurred_at: &str,
+        action_id: Option<&str>,
+    ) -> KernelEventRecord {
+        KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: event_id.to_string(),
+            stream: stream.to_string(),
+            event_type: event_type.to_string(),
+            source_ext: source_ext.to_string(),
+            entity_id: Some("ent-1".to_string()),
+            occurred_at: occurred_at.to_string(),
+            payload: serde_json::json!({"ok": true}),
+            evidence_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+                .to_string(),
+            action: action_id.map(|id| {
+                let mut env = ActionEnvelope::new("tr-test", "hook.pre");
+                env.action_id = id.to_string();
+                env
+            }),
+        }
+    }
+
+    #[test]
+    fn test_event_query_uses_stream_time_index_and_filters_accurately() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+
+        let events = [
+            make_event(
+                "ev-1",
+                "coordination",
+                "coordination.lock.acquired",
+                "core",
+                "2026-12-10T01:00:00Z",
+                Some("act-1"),
+            ),
+            make_event(
+                "ev-2",
+                "coordination",
+                "coordination.lock.released",
+                "core",
+                "2026-12-10T02:00:00Z",
+                Some("act-2"),
+            ),
+            make_event(
+                "ev-3",
+                "coordination",
+                "coordination.lock.acquired",
+                "ext-b",
+                "2026-12-10T03:00:00Z",
+                Some("act-1"),
+            ),
+            make_event(
+                "ev-4",
+                "audit",
+                "audit.hook",
+                "core",
+                "2026-12-10T04:00:00Z",
+                None,
+            ),
+        ];
+        for ev in &events {
+            provider.event_append(&ev.stream, ev).expect("append");
+        }
+
+        // 1. 验证 stream + since_iso 走复合索引 idx_kernel_event_log_stream_time，而非全表 SCAN
+        let index_filter = EventQueryFilter {
+            stream: Some("coordination".to_string()),
+            since_iso: Some("2026-12-10T01:30:00Z".to_string()),
+            ..Default::default()
+        };
+        let (sql, dyn_params) = build_sqlite_event_query_sql(&index_filter);
+        let plan_details: Vec<String> = {
+            let conn = provider.lock_conn().expect("lock_conn");
+            let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
+            let mut stmt = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", sql))
+                .expect("prepare explain");
+            let rows = stmt
+                .query_map(refs.as_slice(), |row| row.get::<_, String>(3))
+                .expect("query plan");
+            rows.collect::<rusqlite::Result<Vec<_>>>().expect("collect")
+        };
+        let joined = plan_details.join(" | ");
+        assert!(
+            joined.contains("idx_kernel_event_log_stream_time"),
+            "expected idx_kernel_event_log_stream_time in plan, got: {}",
+            joined
+        );
+        assert!(
+            !joined.contains("SCAN kernel_event_log"),
+            "unexpected full table scan in plan: {}",
+            joined
+        );
+
+        // 2. 验证过滤组合与 limit 0 vs >0
+        let all_coord = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("coordination".to_string()),
+                ..Default::default()
+            })
+            .expect("all_coord");
+        assert_eq!(all_coord.len(), 3);
+
+        let limited = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("coordination".to_string()),
+                limit: 2,
+                ..Default::default()
+            })
+            .expect("limited");
+        assert_eq!(
+            limited.iter().map(|e| e.event_id.as_str()).collect::<Vec<_>>(),
+            vec!["ev-1", "ev-2"]
+        );
+
+        let multi = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("coordination".to_string()),
+                event_type: Some("coordination.lock.acquired".to_string()),
+                source_ext: Some("ext-b".to_string()),
+                action_id: Some("act-1".to_string()),
+                since_iso: Some("2026-12-10T01:00:00Z".to_string()),
+                until_iso: Some("2026-12-10T03:30:00Z".to_string()),
+                limit: 0,
+            })
+            .expect("multi");
+        assert_eq!(multi.len(), 1);
+        assert_eq!(multi[0].event_id, "ev-3");
     }
 }

@@ -347,48 +347,38 @@ fn acquire_lock(path: &Path) -> Result<LockGuard> {
     anyhow::bail!("审计链锁获取超时: {}", lock.display())
 }
 
-fn last_entry(path: &Path) -> Option<ChainEntry> {
-    let f = fs::File::open(path).ok()?;
-    let mut last = None;
-    for line in BufReader::new(f).lines().map_while(|l| l.ok()) {
-        if let Ok(e) = serde_json::from_str::<ChainEntry>(line.trim()) {
-            last = Some(e);
-        }
-    }
-    last
-}
-
 fn scan_append_state(path: &Path, event_id: &str) -> Result<(Option<ChainEntry>, Option<ChainEntry>)> {
     if !path.exists() {
         return Ok((None, None));
     }
-    let file = fs::File::open(path)?;
+    let content = fs::read_to_string(path)?;
     let event_id_marker = format!("\"event_id\":\"{event_id}\"");
     let mut existing = None;
     let mut last_line = None;
-    for line in BufReader::new(file).lines() {
-        let line = line?;
-        if line.trim().is_empty() {
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        if existing.is_none() && line.contains(&event_id_marker) {
-            if let Ok(entry) = serde_json::from_str::<ChainEntry>(&line) {
+        if existing.is_none() && trimmed.contains(&event_id_marker) {
+            if let Ok(entry) = serde_json::from_str::<ChainEntry>(trimmed) {
                 if entry.event_id == event_id {
                     existing = Some(entry);
                 }
             }
         }
-        last_line = Some(line);
+        last_line = Some(trimmed);
     }
-    let had_last_line = last_line.is_some();
     let last = match last_line {
-        Some(line) => serde_json::from_str::<ChainEntry>(&line).ok(),
+        Some(line) => serde_json::from_str::<ChainEntry>(line).ok().or_else(|| {
+            content
+                .lines()
+                .rev()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .find_map(|l| serde_json::from_str::<ChainEntry>(l).ok())
+        }),
         None => None,
-    };
-    let last = if last.is_none() && had_last_line {
-        last_entry(path)
-    } else {
-        last
     };
     Ok((existing, last))
 }

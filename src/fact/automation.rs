@@ -3,6 +3,17 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
+
+static ABS_PATH_RE: OnceLock<std::result::Result<Regex, String>> = OnceLock::new();
+
+fn abs_path_regex() -> Result<&'static Regex> {
+    let cached = ABS_PATH_RE.get_or_init(|| {
+        Regex::new(r"(/[a-zA-Z0-9_\.\-]+(/[a-zA-Z0-9_\.\-]+)+)")
+            .map_err(|e| format!("编译 abs_path_re 失败: {}", e))
+    });
+    cached.as_ref().map_err(|msg| anyhow::anyhow!("{}", msg))
+}
 
 /// Systemd 服务客观依赖事实
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -101,8 +112,7 @@ impl AutomationTopology {
         let mut referenced_files = Vec::new();
 
         // 提取绝对路径正则（例如 /root/... 或 /etc/...）
-        let abs_path_re = Regex::new(r"(/[a-zA-Z0-9_\.\-]+(/[a-zA-Z0-9_\.\-]+)+)")
-            .map_err(|e| anyhow::anyhow!("编译 abs_path_re 失败: {}", e))?;
+        let abs_path_re = abs_path_regex()?;
 
         for line in content.lines() {
             let trimmed = line.trim();
@@ -159,8 +169,7 @@ impl AutomationTopology {
     /// 扫描全系统与当前用户定时任务 (Cron Jobs)
     pub fn scan_cron_jobs() -> Result<Vec<CronJobFact>> {
         let mut cron_jobs = Vec::new();
-        let abs_path_re = Regex::new(r"(/[a-zA-Z0-9_\.\-]+(/[a-zA-Z0-9_\.\-]+)+)")
-            .map_err(|e| anyhow::anyhow!("编译 abs_path_re 失败: {}", e))?;
+        let abs_path_re = abs_path_regex()?;
 
         // 1. /etc/crontab
         let etc_crontab = Path::new("/etc/crontab");

@@ -508,25 +508,22 @@ impl AgentHookEngine {
             }
         }
         if !active_same_holder {
-            for candidate in &candidates {
-                if let Ok(Some(expired)) =
-                    coord.find_recent_expired_path_lock(candidate, caller_agent, caller_session, 900)
-                {
-                    warnings.push(format!(
-                        "⏳ [协作锁已过期] 目标路径 `{}` 上原由 Agent `{}` 持有的协作锁（{}:{}）已于 {}（{}s 前）过期且未显式释放，可能仍有未完成修改。",
-                        candidate,
-                        expired.holder_agent,
-                        expired.resource_type,
-                        expired.resource_id,
-                        expired.expired_at,
-                        expired.expired_seconds_ago
-                    ));
-                    suggestions.push(format!(
-                        "请先确认 Agent `{}` 是否已完成修改（或调用 body_state(action='locks', lock_action='list') 检查后重新加锁）再继续修改",
-                        expired.holder_agent
-                    ));
-                    break;
-                }
+            if let Ok(Some(expired)) =
+                coord.find_recent_expired_path_lock_any(&candidates, caller_agent, caller_session, 900)
+            {
+                warnings.push(format!(
+                    "⏳ [协作锁已过期] 目标路径 `{}` 上原由 Agent `{}` 持有的协作锁（{}:{}）已于 {}（{}s 前）过期且未显式释放，可能仍有未完成修改。",
+                    norm,
+                    expired.holder_agent,
+                    expired.resource_type,
+                    expired.resource_id,
+                    expired.expired_at,
+                    expired.expired_seconds_ago
+                ));
+                suggestions.push(format!(
+                    "请先确认 Agent `{}` 是否已完成修改（或调用 body_state(action='locks', lock_action='list') 检查后重新加锁）再继续修改",
+                    expired.holder_agent
+                ));
             }
         }
         false
