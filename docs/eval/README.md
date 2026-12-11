@@ -7,7 +7,7 @@
    - [`CANARY-30D.md`](CANARY-30D.md)：外测接入协议、隐私边界与 30 天 Go / Pivot 退出验收标准；
    - [`CANARY-RECRUITMENT.md`](CANARY-RECRUITMENT.md)：对外公开招募公告与 5 分钟零破坏接入指南；
    - [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md)：`Track 3` `uncached` 口径未破 `-30%` 的源码级预算剖析与待实测假设（`H1–H3`）；
-   - [`OUTREACH-KIT.md`](OUTREACH-KIT.md)：`R8-2` 主动外推物料包（公众号实证长文、90 秒演示分镜、1v1 陪跑话术、`Show HN` 英文帖与 MCP 目录投递模板）；
+   - [`OUTREACH-KIT.md`](OUTREACH-KIT.md)：`R9-2` 主动外推物料包（公众号实证长文、90 秒演示分镜、1v1 陪跑话术、`Show HN` 英文帖与 MCP 目录投递模板）；
    - [`scripts/canary_feedback_tally.py`](../../scripts/canary_feedback_tally.py)：外测反馈脱敏草稿生成（`draft`）与 30 天外部开发者去重门槛汇总（`tally`）；
    - [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)：结构化外部试点反馈表单（聚焦 `core` 10 工具 Profile）。
 
@@ -16,7 +16,7 @@
 ## 数据口径与诚实声明
 
 - **仓库内可复现清单**：[`tests/real_tasks/tasks.json`](../../tests/real_tasks/tasks.json)（20 题多领域冷启动与混合任务）、[`tests/real_tasks/track2_long_horizon.json`](../../tests/real_tasks/track2_long_horizon.json)（4 题长程任务）与 [`tests/real_tasks/track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json)（4 题跨会话接力任务）。
-- **外部 Canary 状态**：截至 `v1.2.2` 发布时，外部真实开发者 30 天外测尚在开启收集（**pending / TBD**），本目录**不预填**任何外部留存或未实测指标。
+- **外部 Canary 状态**：截至 `2026-12-11`（[`v1.2.4`](../releases/v1.2.4.md) 已正式发布，外测窗口截至 `2027-01-08`），独立外部开发者真实回执尚为 **`0 / 3`**（收集中），本目录**不预填**任何外部留存或未实测指标。
 - **隐私边界**：含宿主机本地路径、会话文本与令牌信息的原始运行账本默认保留在用户本地 `~/.agent-body/eval/real_tasks/`（不纳入 Git），仅将脱敏统计汇总纳入本目录追踪。
 
 ---
