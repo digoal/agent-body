@@ -61,7 +61,7 @@ impl PreflightReport {
         let os_info = format!("{}-{}", std::env::consts::OS, std::env::consts::FAMILY);
         let arch = std::env::consts::ARCH.to_string();
         Self {
-            timestamp: chrono::Local::now().to_rfc3339(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
             os_info,
             arch,
             items: Vec::new(),

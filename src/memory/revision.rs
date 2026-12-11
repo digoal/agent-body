@@ -92,7 +92,8 @@ pub fn memory_evidence_refs(tags: &[String]) -> Vec<String> {
 /// 支持：
 /// - `mem-...` / `memory:<id>` -> `("memory", id)`
 /// - `asset:<id>` -> `("asset", id)`
-/// - `file:<path>` / `path:<path>` -> `("asset", path)`
+/// - `file:<path>` -> `("asset", path)` (preserving `file:` prefix)
+/// - `path:<path>` -> `("asset", path)` (preserving `path:` prefix)
 /// - `service:<id>` -> `("service", id)`
 /// - `change:<id>` -> `("change", id)`
 /// - `http://...` / `https://...` -> 仅落盘 `evidence:<url>` 标签，不写 `links` 边
@@ -134,7 +135,8 @@ pub fn normalize_and_parse_evidence_ref(raw: &str) -> Result<ParsedEvidenceRef> 
         let (canonical_prefix, target_type) = match lowered.as_str() {
             "memory" => ("memory", Some("memory")),
             "asset" => ("asset", Some("asset")),
-            "file" | "path" => ("asset", Some("asset")),
+            "file" => ("file", Some("asset")),
+            "path" => ("path", Some("asset")),
             "service" => ("service", Some("service")),
             "change" => ("change", Some("change")),
             other => {
@@ -512,7 +514,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(v1.version, 1);
-        assert_eq!(v1.evidence_refs, vec!["asset:src/web/server.rs"]);
+        assert_eq!(v1.evidence_refs, vec!["file:src/web/server.rs"]);
 
         // CAS 不匹配应拒绝
         let err = mm

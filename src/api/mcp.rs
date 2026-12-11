@@ -1670,9 +1670,13 @@ mod tests {
         let list_v: Value = serde_json::from_str(&list_resp).expect("list json");
         let list_text = list_v["result"]["content"][0]["text"].as_str().unwrap_or("");
         let locks: Vec<Value> = serde_json::from_str(list_text).unwrap_or_default();
+        let expected_resource_id = crate::coordination::LockRegistry::normalize_resource_id(
+            &crate::coordination::ResourceType::File,
+            "/tmp/mcp-norm-test.rs",
+        );
         let lock = locks
             .iter()
-            .find(|l| l["resource_id"] == "/tmp/mcp-norm-test.rs")
+            .find(|l| l["resource_id"] == expected_resource_id.as_str())
             .expect("acquired lock present");
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())

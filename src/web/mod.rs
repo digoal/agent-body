@@ -765,7 +765,7 @@ mod tests {
         let m_v2_id = r_madd_v2_json["data"]["id"].as_str().unwrap().to_string();
         assert_eq!(r_madd_v2_json["data"]["version"], 2);
         assert_eq!(r_madd_v2_json["data"]["superseded_id"], m_v1_id);
-        assert_eq!(r_madd_v2_json["data"]["evidence_refs"][0], "asset:src/web/server.rs");
+        assert_eq!(r_madd_v2_json["data"]["evidence_refs"][0], "file:src/web/server.rs");
 
         let r_hist = server::WebServer::route_request_arc(
             &get_req("/api/v1/memories/audit", &[("history_id", m_v1_id.as_str())]),

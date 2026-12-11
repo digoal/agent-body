@@ -121,10 +121,10 @@ impl BriefAssembler {
     /// 组装情境简报
     pub fn assemble(&self, req: &BriefRequest) -> Result<BriefOutput> {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuBriefAssemble);
-        let now = Local::now().format("%Y-%m-%dT%H:%M CST").to_string();
+        let now = Local::now().format("%Y-%m-%dT%H:%M%:z").to_string();
         let budget = req.budget_tokens.max(300); // 至少 300 tokens
         let body_id = crate::body::manifest::compute_body_id();
-        let header_reserve = 55usize;
+        let header_reserve = 62usize;
         let mut rem = budget.saturating_sub(header_reserve);
 
         // ── 0.5 跨大脑连续性接力胶囊 (按实际预算先预扣) ────────────────────
@@ -225,7 +225,7 @@ impl BriefAssembler {
 
         let raw_markdown = format!(
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
-             **时间**: {now} | **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100\n\n\
+             **时间**: {now} | **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100 (Fact {fact} · Mem {mem} · Pref {pref})\n\n\
              {capsule_section}\
              {fact_section}\n\
              {lease_section}\
@@ -236,6 +236,9 @@ impl BriefAssembler {
             body_id = body_id,
             session_disp = session_disp,
             overall = quality.overall,
+            fact = quality.fact_coverage,
+            mem = quality.memory_relevance,
+            pref = quality.preference_compliance,
             capsule_section = capsule_section,
             fact_section = fact_section,
             lease_section = lease_section,
@@ -1347,5 +1350,15 @@ mod tests {
         assert_eq!(port_line.matches(":22 (sshd)").count(), 1);
         assert_eq!(port_line.matches(":139 (smbd)").count(), 1);
         assert!(port_line.contains(":8756 (agent-body)"));
+
+        let header_line = output
+            .markdown
+            .lines()
+            .find(|l| l.contains("**质量分**:"))
+            .expect("must contain quality line");
+        assert!(!header_line.contains("CST"), "must use ISO offset instead of hardcoded CST: {header_line}");
+        assert!(header_line.contains("(Fact "), "must show Fact sub-score: {header_line}");
+        assert!(header_line.contains(" · Mem "), "must show Mem sub-score: {header_line}");
+        assert!(header_line.contains(" · Pref "), "must show Pref sub-score: {header_line}");
     }
 }
