@@ -16,6 +16,7 @@ pub mod sleep_compaction;
 pub mod receipt;
 pub mod admission;
 pub mod revision;
+pub mod digest;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -47,33 +48,6 @@ pub use revision::{
 
 pub struct MemoryManager {
     storage: Storage,
-    hypergraph_projection_enabled: bool,
-}
-
-/// 解析双时态超图热路径开关：`AGENT_BODY_HYPERGRAPH_ENABLED` 环境变量优先于 `[memory].hypergraph_projection_enabled`（默认 false）
-pub fn resolve_hypergraph_projection_enabled_from(cfg: &crate::config::MemoryConfig) -> bool {
-    if let Ok(raw) = std::env::var("AGENT_BODY_HYPERGRAPH_ENABLED") {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => return true,
-            "0" | "false" | "no" | "off" => return false,
-            _ => {}
-        }
-    }
-    cfg.hypergraph_projection_enabled
-}
-
-/// 读取当前生效配置中的双时态超图热路径开关（默认 false）
-pub fn resolve_hypergraph_projection_enabled() -> bool {
-    if let Ok(raw) = std::env::var("AGENT_BODY_HYPERGRAPH_ENABLED") {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => return true,
-            "0" | "false" | "no" | "off" => return false,
-            _ => {}
-        }
-    }
-    crate::config::Config::load_effective_or_default()
-        .memory
-        .hypergraph_projection_enabled
 }
 
 /// 记忆写入可选增强参数：过期时间、修订替代、乐观并发版本校验、证据引用链接
@@ -111,20 +85,7 @@ struct SanitizedMemoryDraft<'a> {
 
 impl MemoryManager {
     pub fn new(storage: Storage) -> Self {
-        Self {
-            storage,
-            hypergraph_projection_enabled: resolve_hypergraph_projection_enabled(),
-        }
-    }
-
-    /// 显式开启或关闭写入热路径上的实验性双时态超图投影（默认关闭）
-    pub fn with_hypergraph_projection(mut self, enabled: bool) -> Self {
-        self.hypergraph_projection_enabled = enabled;
-        self
-    }
-
-    pub fn hypergraph_projection_enabled(&self) -> bool {
-        self.hypergraph_projection_enabled
+        Self { storage }
     }
 
     /// 规范化记忆类型，兼容常见语义别名（如 troubleshooting -> experience），拒绝非法值避免触碰数据库 CHECK 约束
@@ -327,18 +288,6 @@ impl MemoryManager {
             version,
             &parsed_evidence,
         )?;
-        if self.hypergraph_projection_enabled {
-            if let Err(e) = crate::fact::frame_evolution::project_memory_to_frames(
-                self.storage.provider().as_ref(),
-                &record,
-                clean_supersedes.as_deref(),
-            ) {
-                eprintln!(
-                    "[Memory][FrameIndex][WARN] 超图投影失败(已降级忽略，原始记忆已落盘): {}",
-                    e
-                );
-            }
-        }
 
         if !matched_candidates.is_empty() {
             for mut cand in matched_candidates {

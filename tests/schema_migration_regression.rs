@@ -1184,7 +1184,6 @@ fn test_r4_gc_expired_lock_waits_purges_stale_terminal_rows() {
 
 #[test]
 fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
-    use agent_body::storage::FactFrameStore;
 
     let tmp_dir = std::env::temp_dir().join(format!(
         "agent_body_legacy_v7_{}",
@@ -1230,15 +1229,6 @@ fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
             .expect("check v7 row");
         assert_eq!(v7, 1, "v7 migration record must be inserted");
     }
-
-    // 验证 FactFrameStore 在自愈后的库上可正常读写
-    assert_eq!(
-        provider
-            .list_all_fact_frames(10)
-            .expect("list_all_fact_frames on healed db")
-            .len(),
-        0
-    );
 
     let _clean = std::fs::remove_dir_all(&tmp_dir);
 }

@@ -36,6 +36,8 @@ cd /path/to/your-project
 agent-body init --profile core --client claude --out-dir .
 # 2. 确认本体感知正常
 agent-body body manifest
+# 3. 可选：生成人类可读的只读记忆摘要账本 (.agent-body/memory-digest.md，0 新表 / 0 新 SPI)
+agent-body memory digest
 ```
 
 > 档位与命令边界说明：

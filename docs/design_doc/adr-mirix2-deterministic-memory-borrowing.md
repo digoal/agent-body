@@ -1,7 +1,7 @@
-# ADR: 借鉴 MIRIX-2.0 的确定性记忆与进化超图架构（Experimental / Opt-in Only）
+# ADR: 借鉴 MIRIX-2.0 的确定性记忆与进化超图架构（R10-3 已物理移除超图实现）
 
-> 状态：Experimental / Opt-in Only（Option B 已入库，经 R9-1 默认关闭热路径降级为显式 opt-in）
-> 日期：2026-12-10（R9-1 修订：2026-12-11）
+> 状态：Superseded / Removed in R10-3（Option B 超图代码与 `FactFrameStore` 16 个 SPI 方法已在 R10-3 物理移除；旧库 4 张超图兼容表保留以防破坏历史数据）
+> 日期：2026-12-10（R9-1 修订：2026-12-11；R10-3 物理移除：2026-12-12）
 > 对应 ISSUE：`#55` / `#57` / `#65`（[ISSUE.md](../../ISSUE.md)）
 > 关联路线图：[Endgame Roadmap M0–M4](../src_doc/roadmap-endgame-m0-m4.md#m2记忆可信与上下文代谢重点收窄验证边界承认价值锁定在跨轮重复上下文而非通用单次冷任务)
 > 参考论文：*MIRIX-2.0: Multi-Agent Memory System*（Wei-Chieh Huang 等，2026-11-09，`arXiv:2611.12068`，开源仓库 `https://github.com/Mirix-AI/MIRIX`）
@@ -38,8 +38,8 @@ MIRIX-2.0 的定位则是长程多模态个人记忆系统：以 `S_u^t = (P_u^t
    - 既有 CLI / Web 显式超图端点与测试例保留可调用，供离线消融与评估使用。
 2. **三端已落地 Schema 与能力边界**：
    - `fact_frames`、`fact_frame_roles`、`graph_merge_lineage`、`graph_neg_cache` 4 张共享域表保留在 [`schema.sql`](../../src/storage/schema.sql)、[`pg_schema.sql`](../../src/storage/pg_schema.sql) 与 [`duckdb_schema.sql`](../../src/storage/duckdb_schema.sql)（及 `StorageMigrator` 步骤 16）；
-   - [`FactFrameStore`](../../src/storage/capabilities.rs)（16 个方法）通过 [`frames_facade.rs`](../../src/storage/frames_facade.rs) 暴露并维持 `43` 个 MCP 工具零新增，但明确锁定 `effective_spi_methods_total <= 130` 上限禁止继续扩张。
-3. **零 LLM 确定性超图进化引擎（[`src/fact/frame_evolution/`](../../src/fact/frame_evolution/mod.rs)）**：
+   - `FactFrameStore`（16 个方法）通过 `frames_facade.rs` 暴露并维持 `43` 个 MCP 工具零新增，但明确锁定 `effective_spi_methods_total <= 130` 上限禁止继续扩张（R10-3 已物理移除 `FactFrameStore` 与 `frames_facade.rs`）。
+3. **零 LLM 确定性超图进化引擎（`src/fact/frame_evolution/`，R10-3 已物理移除）**：
    - 双轨发生身份键（情景无日期按 `source_memory_id` 防塌缩，同日归并；语义按 `(kind, predicate, sorted_roles)` 可交换合并）；
    - 隐私门禁（`vault`/`secret`/`private` 等标签写为 `indexable=false`，排除召回）、程序性精确子串引文门禁（未命中原文直接 `quarantined`）及单值谓词写时退位；
    - 5 类查询算子预算封顶（`10~20` 行）+ 枢纽实体对数度数惩罚 + `Count` 算子对 `planned=true` 降权；

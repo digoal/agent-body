@@ -8,7 +8,6 @@ pub mod semantic_discovery;
 pub mod knowledge_graph;
 pub mod knowledge_terms;
 pub mod knowhow_extractor;
-pub mod frame_evolution;
 
 pub use capability::{CapabilityEngine, ToolCapability, CapabilityQueryResult};
 pub use process_net::{ProcessNetTopology, ListeningPortFact, PortQueryFactResult};

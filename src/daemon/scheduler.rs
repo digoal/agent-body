@@ -172,28 +172,6 @@ impl BackgroundScheduler {
             }
         };
 
-        // 8.8 进化超图夜间内观增量整理、代谢归档与程序结晶 (R9-1 降级为显式 opt-in)
-        if crate::memory::resolve_hypergraph_projection_enabled_from(&cfg.memory) {
-            if let Err(e) = crate::fact::frame_evolution::run_incremental_dream_cycle(
-                self.storage.provider().as_ref(),
-                80,
-            ) {
-                eprintln!("[Scheduler][FrameDream][WARN] 增量实体合并失败: {}", e);
-            }
-            if let Err(e) = crate::fact::frame_evolution::evolve_frame_metabolism(
-                self.storage.provider().as_ref(),
-                30,
-            ) {
-                eprintln!("[Scheduler][FrameDream][WARN] 超图代谢老化失败: {}", e);
-            }
-            if let Err(e) = crate::fact::frame_evolution::crystallize_procedural_motifs(
-                self.storage.provider().as_ref(),
-                3,
-            ) {
-                eprintln!("[Scheduler][FrameDream][WARN] 程序技能结晶失败: {}", e);
-            }
-        }
-
         // 9. 五维本体稳态体检与 L1 自主自愈反射 (Phase 44)
         let mut vitals = crate::body::HomeostasisVitalsEngine::assess(&self.storage);
         let mut homeostasis_healed = false;

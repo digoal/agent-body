@@ -159,8 +159,8 @@ flowchart LR
 | 层次 | 成员清单 | 防腐门禁与自检命令 |
 |---|---|---|
 | **微内核 `kernel/` (3 Crates)** | `body-sdk` · `body-protocol` · `body-kernel`（8 张 `body_cat_*` 目录 + 7 Hook + 6 Routine + `ObservabilityProvider` + 轨 B 沙盒 + 持久化扩展幂等重装/版本升级 + 指定 Worker 单次执行 + `ActionEnvelope` 与规范审计事件日志） | `make arch-check`（单向依赖，0 业务词/观测协议词污染） |
-| **周边 `contrib/` (11 五件套)** | `idx_fts_fuzzy` · `probe_db_engines` · `probe_linux_ops` · `probe_jvm_middleware` · `hook_auth_mtls_rbac` · `hook_gov_compliance` · `hook_audit_siem` · `fdw_cmdb_ticket` · `obs_telemetry` · `mem_pg_tx` · `graph_relate` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
-| **发行版 `distributions/` (3 精简版)** | `kernel-minimal` (`~3.9M`) · `aiops-probe` (`~6.7M`) · `dba-sentinel` (`~6.4M`) | 零 DuckDB / 零 C++ 运行时；内置 `self-check` / `metrics` / `diagnose` |
+| **周边 `contrib/` (11 五件套)** | 主仓活跃：`mem_pg_tx` · `graph_relate`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
+| **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
 
 ### 4.3 22 套自动化集成与回归测试矩阵（全工作区 `744` 项测试）
 

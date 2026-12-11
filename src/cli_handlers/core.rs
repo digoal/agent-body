@@ -602,66 +602,47 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         println!("\n💡 提示: 可通过 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
                     }
                 }
-                MemoryCommands::Frames {
-                    entity,
-                    predicate,
-                    kind,
-                    status,
-                    memory_id,
-                    all,
-                    limit,
-                    json,
-                } => {
-                    super::memory_frames::handle_frames_query(
+                MemoryCommands::Digest { out, limit, json } => {
+                    let db_path = (!cfg.db_path.as_os_str().is_empty()).then_some(cfg.db_path.as_path());
+                    let report = agent_body::memory::digest::build_memory_digest(
                         &storage,
-                        super::memory_frames::FramesQueryArgs {
-                            entity,
-                            predicate,
-                            kind,
-                            status,
-                            memory_id,
-                            all,
-                            limit,
-                            json,
-                        },
-                    )?;
-                }
-                MemoryCommands::Lineage {
-                    limit,
-                    include_neg_cache,
-                    json,
-                } => {
-                    super::memory_frames::handle_lineage_list(
-                        &storage,
+                        db_path,
                         limit,
-                        include_neg_cache,
-                        json,
                     )?;
-                }
-                MemoryCommands::Split {
-                    merge_id,
-                    reason,
-                    json,
-                } => {
-                    super::memory_frames::handle_split_merge(&storage, merge_id, reason, json)?;
-                }
-                MemoryCommands::Dream {
-                    max_pairs,
-                    with_metabolism,
-                    stale_days,
-                    crystallize,
-                    min_occurrences,
-                    json,
-                } => {
-                    super::memory_frames::handle_dream_cycle(
-                        &storage,
-                        max_pairs,
-                        with_metabolism,
-                        stale_days,
-                        crystallize,
-                        min_occurrences,
-                        json,
-                    )?;
+                    let md = agent_body::memory::digest::render_memory_digest_markdown(&report);
+                    let to_stdout_only = out
+                        .as_deref()
+                        .and_then(|p| p.to_str())
+                        == Some("-");
+                    let written_path = if to_stdout_only {
+                        None
+                    } else {
+                        let target = out.unwrap_or_else(|| {
+                            std::path::PathBuf::from(".agent-body/memory-digest.md")
+                        });
+                        agent_body::memory::digest::write_memory_digest_atomic(&target, &md)?;
+                        Some(target)
+                    };
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "written_path": written_path.as_ref().map(|p| p.display().to_string()),
+                                "report": report,
+                                "markdown": if to_stdout_only { Some(&md) } else { None },
+                            }))?
+                        );
+                    } else if let Some(path) = written_path {
+                        println!(
+                            "📝 已生成只读记忆摘要投影: {} (活跃 {} / 隔离 {} / 近7天审计 {})",
+                            path.display(),
+                            report.active_count,
+                            report.quarantined_count,
+                            report.audit_total_7d
+                        );
+                    } else {
+                        print!("{md}");
+                    }
                 }
             }
         }

@@ -86,7 +86,6 @@ mod audit;
 mod audit_projection;
 mod events;
 mod facts;
-mod frames;
 mod locks;
 mod memory;
 

@@ -71,3 +71,11 @@
 - `kernel/body-protocol`、`kernel/body-sdk`、`kernel/body-kernel` 与 `distributions/`、`contrib/` 维持纯净单向隔离（由 `make arch-check` 门禁持续校验）。
 - 旗舰 `src/api/mcp_tools/`、`src/web/` 与 `src/cli_handlers/` 的 L2/L3 治理主路径当前直接运行在旗舰 PDP（`PolicyDecisionPoint`）、写前脱敏持久化意图队列（`AuditOutbox` + `flush_audit_outbox`）及跨进程持久化单调 `fencing_token` 之上，不经 `KernelRuntimeBridge` 二次代理。
 - **M1/M2 单轨裁决**：保留这一诚实的单轨执行边界，不在文档中宣称不存在的“全量桥接已完成”；把旗舰存储/治理向微内核 SPI 收敛推迟至 M3（仅当外部插件与发行版消费者证明抽象收益大于维护成本时再行迁移）。
+
+## R10-3 架构减法与企业扩展解耦裁决（2026-12-12 · 方案 A）
+
+- 第十轮复盘（R10-3）核实：`distributions/*`（`kernel-minimal`、`aiops-probe`、`dba-sentinel`，合计 `2,386L`）与 9 个未在旗舰主包运行态默认激活的 `contrib/*`（`probe_linux_ops`、`idx_fts_fuzzy`、`obs_telemetry`、`probe_db_engines`、`probe_jvm_middleware`、`hook_audit_siem`、`fdw_cmdb_ticket`、`hook_auth_mtls_rbac`、`hook_gov_compliance`，合计 `6,377L`）虽是通往企业生产与专业场景的远期资产，但长期打包在主仓默认 `workspace` 与主 `CI` 中会持续推高编译与发布成本。
+- **裁决（方案 A：保留资产 + Workspace/CI 解耦）**：
+  1. 完整保留 `distributions/*`（3 套精简发行版）与上述 9 个企业 `contrib/*` 源码目录，作为通往生产级 Agent 基础设施的按需扩展能力；
+  2. 在根 [`Cargo.toml`](../../Cargo.toml) `[workspace]` 中仅保留主仓活跃成员 `[".", "kernel/*", "contrib/mem_pg_tx", "contrib/graph_relate"]`，通过 `exclude` 将上述 9 个 `contrib/*` 与 `distributions/*` 从默认编译与主 CI 中解耦（主 CI 收敛为单旗舰二进制 `agent-body`），并在 [`Makefile`](../../Makefile) 提供按需验证目标 `make check-extensions`；
+  3. 仅物理移除零真实价值且造成读/写 P95 退化的实验性双时态超图（`FactFrameStore` 16 个 SPI 方法，保留旧库 4 张兼容表），并将 `shell_guard*.rs` 等价重构收敛至 `3,329L`。

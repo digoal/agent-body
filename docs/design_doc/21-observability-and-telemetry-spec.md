@@ -9,7 +9,7 @@
 1. **纯机制与外部协议彻底分离**：
    - `kernel/` 严禁出现 Prometheus、OTLP、Grafana、Loki、Jaeger 等外部观测协议/产品依赖或词汇（由 [scripts/arch_boundary_check.py](../../scripts/arch_boundary_check.py) 强制拦截）。
    - 微内核仅提供通用、低开销的**纯机制原语**：`KernelWaitRegistry`（11 种机制级等待直方图）、`KernelStatsRegistry`、`InFlightRegistry`（RAII 自动清理）、`SlowOpRing`（256 条有界环）与只读 Trait `ObservabilityProvider`。
-   - 外部导出格式（OpenMetrics / Prometheus 0.0.4、W3C `traceparent`、JSONL 事件）与自动化异常诊断规则全部下沉到周边扩展 [contrib/obs_telemetry/](../../contrib/obs_telemetry/)。
+   - 外部导出格式（OpenMetrics / Prometheus 0.0.4、W3C `traceparent`、JSONL 事件）与自动化异常诊断规则全部下沉到周边扩展 [`contrib/obs_telemetry/`](../../contrib/obs_telemetry/)（已在主仓 workspace 解耦，通过 `make check-extensions` 按需编译）。
 2. **全链路单 `trace_id` 一致性保证**：
    - 修复 [pipeline.rs](../../kernel/body-kernel/src/dispatcher/pipeline.rs) 中 `emit_kernel_audit` 另起 UUID 的断链缺陷，确保单次请求的 `DispatchSuccess.trace_id`、`AuditEnvelope.trace_id`、`SlowOpRecord.trace_id` 与 SIEM RFC 5424 `SD-PARAM trace_id="..."` 100% 为同一标识。
    - 对 `run_auth_gate`（401/403）、`run_object_access_gate`、`scan_fdw`（含轨 B 沙盒超时/失败）及 `BgWorkerRoutine` 均执行同一 `trace_id` 的审计与可观测入账。

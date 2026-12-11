@@ -910,7 +910,7 @@ pub(crate) fn handle_init(
                 println!("      {}", line);
             }
         }
-        println!("  - 下一步: `agent-body body manifest` / 在客户端挂载 `agent-body mcp`");
+        println!("  - 下一步: `agent-body body manifest` / 在客户端挂载 `agent-body mcp` / 运行 `agent-body memory digest` 查看只读记忆账本");
     }
 
     if !preflight.passed_required {

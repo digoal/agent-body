@@ -8,3 +8,5 @@ target/
 # Python bytecode
 __pycache__/
 *.py[cod]
+contrib/*/Cargo.lock
+distributions/*/Cargo.lock

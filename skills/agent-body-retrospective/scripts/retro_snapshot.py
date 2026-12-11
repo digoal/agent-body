@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Deterministic evidence-snapshot collector (v5) for Agent Body retrospectives.
+"""Deterministic evidence-snapshot collector (v6) for Agent Body retrospectives.
 
 Collects objective repository, manifest, dual-floor LOC trajectory & post-Eagle rebound,
 effective SPI surface (core + capabilities.rs supertraits), hotspot LOC probes,
 MCP surface (core vs full + hidden M2 params), half-wired runtime/security parity probes
 (fencing write/release vs CLI bypass, SleepCompaction wiring), onboarding ghost CLI commands,
-release-note staleness, roadmap split-brain & ADR contradiction checks, and optional live GitHub traction signals.
+release-note & outreach version staleness, stop-loss red-line breaches, local runtime/DB
+parity drift, roadmap split-brain & ADR contradiction checks, and optional live GitHub traction signals.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
+import sqlite3
 import ssl
 import statistics
 import subprocess
@@ -893,11 +896,108 @@ def _detect_release_note_staleness(published_tags: set[str]) -> list[str]:
         if published_tags and tag not in published_tags:
             continue
         text = read_text_safe(md)
-        if "- [ ] 待执行" in text or "待 push main" in text:
+        stale_markers = (
+            "- [ ] 待执行",
+            "待 push main",
+            "待推送与打标",
+            "待本地门禁",
+            "本地发布候选已就绪",
+            "待仓库主推送",
+        )
+        if any(m in text for m in stale_markers):
             warnings.append(
-                f"{md.relative_to(ROOT).as_posix()} still contains pending release checklist items although '{tag}' is already tagged/published"
+                f"{md.relative_to(ROOT).as_posix()} still contains pending/pre-release status although '{tag}' is already tagged/published"
             )
     return warnings
+
+
+def _detect_outreach_version_staleness(app_version: str | None) -> list[str]:
+    warnings: list[str] = []
+    if not app_version:
+        return warnings
+    latest_tag = f"v{app_version}" if not str(app_version).startswith("v") else str(app_version)
+    for rel_path in ("docs/eval/OUTREACH-KIT.md", "docs/eval/CANARY-RECRUITMENT.md"):
+        p = ROOT / rel_path
+        if not p.exists():
+            continue
+        text = read_text_safe(p)
+        mentioned = set(re.findall(r"v\d+\.\d+\.\d+", text))
+        if mentioned and latest_tag not in mentioned:
+            warnings.append(
+                f"{rel_path} references {sorted(mentioned)} but does not mention current version {latest_tag}"
+            )
+    return warnings
+
+
+def _collect_local_runtime_drift(app_version: str | None) -> dict[str, Any]:
+    installed_bin = shutil.which("agent-body")
+    installed_version = None
+    if installed_bin:
+        rc, out, _ = run_cmd([installed_bin, "--version"], timeout=5)
+        if rc == 0 and out:
+            installed_version = out.strip()
+    version_mismatch = bool(
+        installed_version and app_version and app_version not in installed_version
+    )
+
+    db_path = Path.home() / ".agent-body" / "body.db"
+    db_info: dict[str, Any] = {"exists": db_path.exists()}
+    if db_path.exists():
+        try:
+            db_info["size_mib"] = round(db_path.stat().st_size / (1024 * 1024), 2)
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            cur = conn.cursor()
+            audit_cnt = cur.execute("SELECT count(*) FROM audit_events").fetchone()[0]
+            kernel_audit_cnt = cur.execute(
+                "SELECT count(*) FROM kernel_event_log WHERE stream = 'audit'"
+            ).fetchone()[0]
+            kernel_total_cnt = cur.execute("SELECT count(*) FROM kernel_event_log").fetchone()[0]
+            active_mem = cur.execute(
+                "SELECT count(*) FROM memories WHERE status = 'active'"
+            ).fetchone()[0]
+            archived_mem = cur.execute(
+                "SELECT count(*) FROM memories WHERE status = 'archived'"
+            ).fetchone()[0]
+            conn.close()
+            db_info.update(
+                {
+                    "audit_events_count": audit_cnt,
+                    "kernel_audit_events_count": kernel_audit_cnt,
+                    "kernel_event_log_total": kernel_total_cnt,
+                    "audit_kernel_parity_delta": kernel_audit_cnt - audit_cnt,
+                    "active_memories": active_mem,
+                    "archived_memories": archived_mem,
+                }
+            )
+        except Exception as exc:
+            db_info["error"] = str(exc)
+
+    return {
+        "installed_bin_exists": bool(installed_bin),
+        "installed_version": installed_version,
+        "repo_app_version": app_version,
+        "version_mismatch": version_mismatch,
+        "live_db": db_info,
+    }
+
+
+def _collect_stop_loss_breaches(
+    man_section: dict[str, Any], traj: dict[str, Any]
+) -> list[str]:
+    breaches: list[str] = []
+    eff_spi = man_section.get("effective_spi_methods_total")
+    if isinstance(eff_spi, int) and eff_spi > 130:
+        breaches.append(f"effective_spi_methods_total={eff_spi} > 130 cap")
+    sg_lines = (man_section.get("hotspots") or {}).get("shell_guard_lines")
+    if isinstance(sg_lines, int):
+        if sg_lines > 3500:
+            breaches.append(f"shell_guard_lines={sg_lines} > 3500 cap")
+        elif sg_lines >= 3400:
+            breaches.append(f"shell_guard_lines={sg_lines} approaching 3500 cap (>=3400)")
+    rebound = traj.get("rebound_from_min_lines") if traj.get("available") else None
+    if isinstance(rebound, int) and rebound > 500:
+        breaches.append(f"rebound_since_baseline=+{rebound}L > +500L R9-2 freeze quota")
+    return breaches
 
 
 def _collect_canary_window() -> dict[str, Any]:
@@ -972,6 +1072,7 @@ def collect_eval_and_governance(
         "adr_contradictions": adr_contradictions,
         "onboarding_cli_ghost_commands": onboarding_ghosts,
         "release_note_staleness_warnings": release_staleness,
+        "outreach_version_staleness_warnings": _detect_outreach_version_staleness(None),
         "canary_window_end": canary_window["window_end"],
         "canary_days_remaining": canary_window["days_remaining"],
         "community_files": community,
@@ -1270,7 +1371,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
         )
 
     lines = [
-        f"# Agent Body Retrospective Snapshot v5 ({snap['generated_at_cst']})",
+        f"# Agent Body Retrospective Snapshot v6 ({snap['generated_at_cst']})",
         "",
         "## 1. Git & Baseline",
         f"- Branch / HEAD: `{git['branch']}@{git['head_short']}` ({git['head_date']})",
@@ -1318,6 +1419,25 @@ def render_markdown(snap: dict[str, Any]) -> str:
         lines.append(f"  - ROADMAP_WARNING: {w}")
     for ac in adr_issues:
         lines.append(f"  - ADR_CONTRADICTION: `{ac['file']}` -> {ac['reason']}")
+    for ov in ev.get("outreach_version_staleness_warnings") or []:
+        lines.append(f"  - OUTREACH_VERSION_STALE: {ov}")
+
+    breaches = snap.get("stop_loss_breaches") or []
+    lrt = snap.get("local_runtime_drift") or {}
+    if breaches or lrt:
+        lines.extend(["", "## 5b. Stop-Loss Red Lines & Local Runtime Drift"])
+        lines.append(f"- Stop-loss breaches: `{len(breaches)}` ({'; '.join(breaches) or 'none'})")
+        if lrt:
+            db_info = lrt.get("live_db") or {}
+            db_str = (
+                f"size={db_info.get('size_mib')} MiB, audit_events={db_info.get('audit_events_count')}, kernel_audit={db_info.get('kernel_audit_events_count')}, kernel_total={db_info.get('kernel_event_log_total')}, delta={db_info.get('audit_kernel_parity_delta')}, active_mem={db_info.get('active_memories')}, archived_mem={db_info.get('archived_memories')}"
+                if db_info.get("exists") and "error" not in db_info
+                else f"exists={db_info.get('exists')}"
+            )
+            lines.append(
+                f"- Installed binary: `{lrt.get('installed_version') or 'none'}` vs repo `{lrt.get('repo_app_version')}` (mismatch=`{lrt.get('version_mismatch')}`)"
+            )
+            lines.append(f"- Live `body.db`: {db_str}")
 
     if gh.get("enabled"):
         lines.extend(["", "## 6. Live GitHub Status & Traction"])
@@ -1378,23 +1498,30 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
     for r in gh_info.get("releases_summary") or []:
         if r.get("tag_name"):
             published_tags.add(str(r["tag_name"]))
+    man_section = collect_manifest_and_loc(git_info.get("since_commit_full"))
+    app_version = (man_section.get("manifest") or {}).get("app_version")
+    eval_gov = collect_eval_and_governance(
+        Path(eval_dir) if eval_dir else None,
+        published_tags=published_tags,
+    )
+    eval_gov["outreach_version_staleness_warnings"] = _detect_outreach_version_staleness(app_version)
+    traj = (man_section.get("rust_code") or {}).get("trajectory", {})
     return {
-        "schema_version": "retro_snapshot.v5",
+        "schema_version": "retro_snapshot.v6",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
         "git": git_info,
-        "manifest_and_loc": collect_manifest_and_loc(git_info.get("since_commit_full")),
+        "manifest_and_loc": man_section,
         "mcp_surface": collect_mcp_surface(),
         "runtime_parity": collect_runtime_parity(),
-        "eval_and_governance": collect_eval_and_governance(
-            Path(eval_dir) if eval_dir else None,
-            published_tags=published_tags,
-        ),
+        "eval_and_governance": eval_gov,
+        "stop_loss_breaches": _collect_stop_loss_breaches(man_section, traj),
+        "local_runtime_drift": _collect_local_runtime_drift(app_version),
         "github": gh_info,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v5)")
+    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v6)")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
     parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")

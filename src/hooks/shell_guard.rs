@@ -84,19 +84,11 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
 
     let norm_dir = normalized.trim_end_matches('/');
     let orig_dir = orig_norm.trim_end_matches('/');
-    if matches!(
-        norm_dir,
-        "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
-    ) || matches!(
-        orig_dir,
-        "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
-    ) {
+    let is_sys_root = |d: &str| matches!(d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root");
+    if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
         return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
     }
-    if norm_dir.ends_with("/.agent-body")
-        || orig_dir == "~/.agent-body"
-        || orig_dir == ".agent-body"
-    {
+    if norm_dir.ends_with("/.agent-body") || matches!(orig_dir, "~/.agent-body" | ".agent-body") {
         return Some("Agent 本体状态根目录，禁止通过 Shell 直接覆盖或删除");
     }
 
@@ -105,17 +97,10 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
     if matches!(file_name, ".ssh" | ".gnupg") || matches!(orig_file, ".ssh" | ".gnupg") {
         return Some("SSH/GPG 凭据目录，禁止直接写入或删除");
     }
-    if file_name == ".env"
+    let is_secret_env = file_name == ".env"
         || (file_name.starts_with(".env.")
-            && !matches!(
-                file_name,
-                ".env.example" | ".env.sample" | ".env.template" | ".env.dist"
-            ))
-        || file_name.ends_with(".pem")
-        || file_name.ends_with(".key")
-        || file_name == "id_rsa"
-        || file_name == "id_ed25519"
-    {
+            && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"));
+    if is_secret_env || file_name.ends_with(".pem") || file_name.ends_with(".key") || matches!(file_name, "id_rsa" | "id_ed25519") {
         return Some("敏感凭据或私钥文件，禁止由 Agent 直接写入或覆盖");
     }
 
@@ -872,20 +857,9 @@ fn dispatch_xargs(
             i += 1;
         } else if matches!(
             t,
-            "-n" | "-L"
-                | "-P"
-                | "-s"
-                | "-a"
-                | "-d"
-                | "-E"
-                | "-e"
-                | "--max-args"
-                | "--max-lines"
-                | "--max-procs"
-                | "--max-chars"
-                | "--arg-file"
-                | "--delimiter"
-                | "--eof"
+            "-n" | "-L" | "-P" | "-s" | "-a" | "-d" | "-E" | "-e"
+                | "--max-args" | "--max-lines" | "--max-procs" | "--max-chars"
+                | "--arg-file" | "--delimiter" | "--eof"
         ) {
             i += 2;
         } else if t.starts_with('-') {
@@ -900,37 +874,25 @@ fn dispatch_xargs(
     } else {
         vec!["echo"]
     };
-
     let run_tokens = |storage: Vec<ShellToken>, out: &mut ShellAnalysis, seen: &mut HashSet<String>| {
         let refs: Vec<&ShellToken> = storage.iter().collect();
         analyze_resolved_tokens(&refs, cwd, depth + 1, out, seen);
     };
 
     if piped_items.is_empty() {
-        run_tokens(
-            inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect(),
-            out,
-            seen_targets,
-        );
+        run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect(), out, seen_targets);
     } else if let Some(repl) = replace_str {
         for item in piped_items {
-            run_tokens(
-                inner_template.iter().map(|s| ShellToken::new_unquoted(s.replace(repl, item))).collect(),
-                out,
-                seen_targets,
-            );
+            run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted(s.replace(repl, item))).collect(), out, seen_targets);
         }
     } else {
-        let mut storage: Vec<ShellToken> = inner_template
-            .iter()
-            .map(|s| ShellToken::new_unquoted((*s).to_string()))
-            .collect();
+        let mut storage: Vec<ShellToken> = inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect();
         storage.extend(piped_items.iter().cloned().map(ShellToken::new_unquoted));
         run_tokens(storage, out, seen_targets);
     }
 }
 
-fn cmd_basename(raw: &str) -> String {
+pub(super) fn cmd_basename(raw: &str) -> String {
     raw.rsplit('/').next().unwrap_or(raw).to_ascii_lowercase()
 }
 
@@ -938,17 +900,13 @@ fn expand_tilde_and_home(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let home_trim = home.trim_end_matches('/');
     if !home_trim.is_empty() {
-        if path == "~" || path == "$HOME" || path == "${HOME}" {
+        if matches!(path, "~" | "$HOME" | "${HOME}") {
             return home_trim.to_string();
         }
-        if let Some(rest) = path.strip_prefix("~/") {
-            return format!("{}/{}", home_trim, rest);
-        }
-        if let Some(rest) = path.strip_prefix("$HOME/") {
-            return format!("{}/{}", home_trim, rest);
-        }
-        if let Some(rest) = path.strip_prefix("${HOME}/") {
-            return format!("{}/{}", home_trim, rest);
+        for prefix in ["~/", "$HOME/", "${HOME}/"] {
+            if let Some(rest) = path.strip_prefix(prefix) {
+                return format!("{}/{}", home_trim, rest);
+            }
         }
     }
     path.to_string()
@@ -1001,31 +959,14 @@ mod tests {
             "sqlite3 ~/.agent-body/body.db \"drop table memories\"",
         ] {
             let a = analyze_shell_command(cmd, Some("/tmp"));
-            assert!(
-                !a.critical_path_hits.is_empty(),
-                "expected critical path hit for cmd: {} (targets={:?})",
-                cmd,
-                a.write_targets
-            );
+            assert!(!a.critical_path_hits.is_empty(), "expected critical path hit for cmd: {} (targets={:?})", cmd, a.write_targets);
         }
     }
 
     #[test]
     fn test_destructive_commands_and_no_false_positives() {
-        for cmd in [
-            "rm -rf /",
-            "rm -rf /*",
-            "rm -rf ~",
-            "crontab -r",
-            "shutdown -h now",
-            "dd if=/dev/zero of=/dev/sda bs=1M",
-            "kill -9 1",
-        ] {
-            assert!(
-                detect_destructive_command(cmd).is_some(),
-                "expected destructive detection for `{}`",
-                cmd
-            );
+        for cmd in ["rm -rf /", "rm -rf /*", "rm -rf ~", "crontab -r", "shutdown -h now", "dd if=/dev/zero of=/dev/sda bs=1M", "kill -9 1"] {
+            assert!(detect_destructive_command(cmd).is_some(), "expected destructive detection for `{}`", cmd);
         }
 
         // Benign read-only or non-root commands must NOT trigger destructive rules
@@ -1038,17 +979,8 @@ mod tests {
             "sqlite3 ~/.agent-body/body.db \"select count(*) from memories\"",
         ] {
             let a = analyze_shell_command(benign, Some("/tmp"));
-            assert!(
-                a.destructive_reason.is_none(),
-                "unexpected destructive hit on `{}`",
-                benign
-            );
-            assert!(
-                a.critical_path_hits.is_empty(),
-                "unexpected critical hit on `{}`: {:?}",
-                benign,
-                a.critical_path_hits
-            );
+            assert!(a.destructive_reason.is_none(), "unexpected destructive hit on `{}`", benign);
+            assert!(a.critical_path_hits.is_empty(), "unexpected critical hit on `{}`: {:?}", benign, a.critical_path_hits);
         }
     }
 
@@ -1097,12 +1029,7 @@ mod tests {
             ("PORT=18080 npm run dev", 18080),
         ];
         for (cmd, port) in expected {
-            assert_eq!(
-                extract_listen_port(cmd),
-                Some(port),
-                "port mismatch for `{}`",
-                cmd
-            );
+            assert_eq!(extract_listen_port(cmd), Some(port), "port mismatch for `{}`", cmd);
         }
 
         for client_cmd in [
@@ -1112,30 +1039,15 @@ mod tests {
             "cp -p a b",
             "nc 127.0.0.1 18080",
         ] {
-            assert_eq!(
-                extract_listen_port(client_cmd),
-                None,
-                "client command `{}` must not trigger listen port",
-                client_cmd
-            );
+            assert_eq!(extract_listen_port(client_cmd), None, "client command `{}` must not trigger listen port", client_cmd);
         }
     }
 
     #[test]
     fn test_read_only_fast_path_requires_no_guard() {
-        for cmd in [
-            "git status && ls -la",
-            "cargo test --locked --bin agent-body",
-            "cat /tmp/log.txt",
-            "rg -n foo src/",
-        ] {
+        for cmd in ["git status && ls -la", "cargo test --locked --bin agent-body", "cat /tmp/log.txt", "rg -n foo src/"] {
             let a = analyze_shell_command(cmd, Some("/tmp"));
-            assert!(
-                !a.requires_guard(),
-                "read-only command `{}` should stay on fast path: {:?}",
-                cmd,
-                a
-            );
+            assert!(!a.requires_guard(), "read-only command `{}` should stay on fast path: {:?}", cmd, a);
         }
     }
 
@@ -1157,11 +1069,7 @@ mod tests {
             "unzip /tmp/x.zip -d /etc",
         ] {
             let res = analyze_shell_command(crit_cmd, Some(ws));
-            assert!(
-                !res.critical_path_hits.is_empty(),
-                "expected critical_path_hit for `{crit_cmd}`, got targets={:?}",
-                res.write_targets
-            );
+            assert!(!res.critical_path_hits.is_empty(), "expected critical_path_hit for `{crit_cmd}`, got targets={:?}", res.write_targets);
         }
 
         // Single-quoted variable must stay literal (no expansion)

@@ -1,9 +1,9 @@
 ---
 name: agent-body-retrospective
-description: Agent Body 持续治理与多轮复盘技能（v5）：覆盖 Post-GA 发布后治理、确定性事实快照采集（双基线后老鹰反弹、核心+Capability 超特质有效 SPI 审计、热点膨胀探针、ADR 与路线图自相矛盾检测、防未完成假绿 CI 探针、分版本净下载拆解）、承诺兑现审计、四角色对抗推演、竞品借鉴纪律与 15 大反模式排查。
+description: Agent Body 持续治理与多轮复盘技能（v6）：覆盖 Post-GA 发布后治理、确定性事实快照采集（双基线反弹、有效 SPI 破防、热点膨胀、止损红线审计、外推/发版文档陈旧、本机运行态与审计表对账漂移、防假绿 CI 探针）、承诺兑现审计、四角色+资深 Canary 用户联合对抗推演、竞品借鉴纪律与 16 大反模式排查。
 ---
 
-# Agent Body 复盘技能（v5）
+# Agent Body 复盘技能（v6）
 
 > 复盘不是复述聊天，也不是工程成果自我表扬，而是**用冷冰冰的证据校准方向**：上一轮承诺到底在**真实生产调用链**（而非仅 `#[cfg(test)]`）闭环了多少？减法之后有没有立刻反弹加码？外部开发者跑前三条命令会不会第一分钟就报错退出？下一阶段先止什么血、再验证什么真实价值？
 
@@ -11,7 +11,7 @@ description: Agent Body 持续治理与多轮复盘技能（v5）：覆盖 Post-
 
 本技能把单次复盘升级为**覆盖发版前、Post-GA 与外部冷启动实测期全生命周期的连续治理闭环**：
 
-1. **确定性事实先于主观阅读**：优先调用 [`skills/agent-body-retrospective/scripts/retro_snapshot.py`](scripts/retro_snapshot.py)（v5）一次性采集 Git 增量、历史复盘变更检测、分目录 LOC 与**双基线减法谷底反弹轨迹（含后老鹰基线 `b01af04`）**、**有效 SPI 总契约（核心 SPI + `capabilities.rs` supertraits）**、**热点膨胀 LOC（`shell_guard` / `hypergraph`）**、`core` vs `full` 动作/参数与近期 M2 参数暴露审计、分层控制面探针（`fencing_token` 写守卫/释放校验/CLI 旁路、`SleepCompaction` 生产接线）、外部入门文档幽灵 CLI 命令、已发版清单陈旧告警、**路线图与 ADR 自相矛盾告警**及 GitHub 真实外部牵引（外部 Issue/PR、分版本净下载拆解、防排队中假绿的已完成 CI 结论与 Canary 倒计时）。
+1. **确定性事实先于主观阅读**：优先调用 [`skills/agent-body-retrospective/scripts/retro_snapshot.py`](scripts/retro_snapshot.py)（v6）一次性采集 Git 增量、历史复盘变更检测、分目录 LOC 与**双基线减法谷底反弹轨迹（含后老鹰基线 `b01af04`）**、**有效 SPI 总契约（核心 SPI + `capabilities.rs` supertraits）**、**热点膨胀 LOC（`shell_guard` / `hypergraph`）**、`core` vs `full` 动作/参数与近期 M2 参数暴露审计、分层控制面探针、`outreach_version_staleness_warnings` / `release_note_staleness_warnings`、`stop_loss_breaches`（SPI/LOC/shell_guard 止损破防）、`local_runtime_drift`（宿主机二进制版本与 `audit_events` vs `kernel_event_log` 对账偏移）及 GitHub 真实外部牵引。
 2. **承诺兑现审计（Delta Audit）**：第 2 轮起必须逐条核查上一轮路线图承诺是否真正在**默认生产运行路径**闭环，严打“只写库和单测却没有生产入口”的半接线假闭环。
 3. **四视角联合对抗审视**：强制以 **CEO / 产品经理 / 架构师 / 开发者** 四个独立视角交叉质证（并覆盖发版后的外部真实信号与净减法兑现），再用**灵性原则（模板不显形）**自然融合成逻辑连绵的结论与概率性判断。
 4. **路线图反向校准**：复盘若发现半接线闭环、账本分裂、落日 ADR 逾期或发版后 CI 转红，必须同步重校准唯一活跃路线图，绝不留下一份“队列全 `✅`、里程碑全 `[ ]`、线上带病运行”的幻觉文档。
@@ -44,17 +44,18 @@ description: Agent Body 持续治理与多轮复盘技能（v5）：覆盖 Post-
 
 ### Step 1: 先跑确定性事实快照（禁止盲扫）
 
-在逐个文件读源码之前，先执行仓库内置确定性快照脚本（v5）：
+在逐个文件读源码之前，先执行仓库内置确定性快照脚本（v6）：
 
 ```bash
 python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --github
 ```
 
-重点检查 v5 高信号字段：
+重点检查 v6 高信号字段：
 - `git.historical_retro_mutations` 与 `manifest_and_loc`：不仅看单轮净增减，更看相对后老鹰谷底（`post_eagle_floor@b01af04`）与本轮谷底的双重反弹量（`rebound_from_post_eagle_floor` / `rebound_from_min_lines`）、`effective_spi_methods_total`（`spi_methods` + `capabilities.rs` supertrait 方法总和，防隐形 SPI 绕过），以及热点模块 LOC（`hotspots.shell_guard_lines`、`hotspots.hypergraph_lines`）；
+- `stop_loss_breaches` 与 `local_runtime_drift`：核查是否击穿 `effective_spi <= 130`、`shell_guard <= 3500`、冻结期 `rebound <= +500L` 等红线；核查宿主机 `agent-body --version` 是否滞后于仓库版本，以及 `body.db` 中 `audit_events` 与 `kernel_event_log` 是否出现行数分裂；
 - `mcp_surface`：`core_hides_recent_m2_params` 是否暴露出“默认 `core` 档屏蔽了刚发版的新增治理解药参数”的体验割裂，以及 `body_state_core_param_count` 是否突破简洁预算；
-- `runtime_parity` 分层控制探针：`fencing_token_write_guards` vs `fencing_token_release_validators` vs `fencing_token_cli_asset_register_guarded`（揪出粗粒度字符串匹配掩盖的 CLI 写旁路）、`sleep_compaction_prod_callers`、`approval_token_prod_callers`、`audit_outbox_prod_flush_callers`；
-- `eval_and_governance` 与 `github`：`onboarding_cli_ghost_commands`、`release_note_staleness_warnings`、`roadmap_consistency.warnings`、`adr_contradictions`、`canary_days_remaining`，以及 `external_issues_all_time` / `external_prs_all_time` / 分版本 `organic_downloads_est`、`latest_completed_ci_run` 与 `post_release_failed_ci_runs_count`。
+- `runtime_parity` 分层控制探针：`fencing_token_write_guards` vs `fencing_token_release_validators` vs `fencing_token_cli_asset_register_guarded`、`sleep_compaction_prod_callers`、`approval_token_prod_callers`、`audit_outbox_prod_flush_callers`；
+- `eval_and_governance` 与 `github`：`onboarding_cli_ghost_commands`、`release_note_staleness_warnings`、`outreach_version_staleness_warnings`、`roadmap_consistency.warnings`、`adr_contradictions`、`canary_days_remaining`，以及 `external_issues_all_time` / `external_prs_all_time` / 分版本 `organic_downloads_est`、`unreleased_tags`、`latest_completed_ci_run` 与 `post_release_failed_ci_runs_count`。
 
 ### Step 2: 承诺兑现与生产闭环审计（第 2 轮起必做）
 
@@ -66,7 +67,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 - **未闭环/受阻（Blocked / Open）**：有硬退出门未过（例如 Post-GA RustSec 红灯、A/B 核心口径未达 `-30%`、外部试用为零）。
 - **违反非目标/纪律漂移（Scope or Discipline Drift）**：冻结目录继续加码、逾期不执行落日 ADR、或反向修改历史复盘文件。
 
-### Step 3: 四视角联合对抗审视、竞品借鉴纪律与 15 大反模式排查
+### Step 3: 四视角联合对抗审视、资深 Canary 用户找茬与 16 大反模式排查
 
 围绕命中怀疑点的高信号源码、CI 日志、真实活体库与 GitHub API 状态，以四个独立视角做严格质证：
 
@@ -82,7 +83,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 - 优先选择 **0 新表 / 0 新 SPI** 的只读投影与边界协同方案（如人类可读记忆摘要投影、`git worktree` 感知协调、Fail-Closed 交接 OS 沙箱），避免在 3 套存储后端上同时增加表与 trait 维护税；
 - 凡涉及写入/检索默认热路径的特性，在实测通过 **写入 P95 增量 `<= +15%`** 与 **真实任务 `Track 3 uncached <= -30%`** 双门禁前，一律默认 `opt-in` 关闭。
 
-同时逐项对照 **15 大反模式红旗清单**：
+同时逐项对照 **16 大反模式红旗清单**（并从 [`docs/eval/CANARY-RECRUITMENT.md`](../../docs/eval/CANARY-RECRUITMENT.md) 与 [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml) 的**资深外部用户视角**做一次冷启动与多日试用找茬）：
 
 1. **勾选漂移**：Roadmap 标 `[x]` / `✅`，但默认旗舰运行路径仍绕过设计目标或停在旧适配器。
 2. **跳级扩张**：前序退出门未过即在同批提交里混写后续里程碑特性。
@@ -99,6 +100,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 13. **隐形 Trait 扩容与复盘基线洗白（Supertrait SPI Circumvention & Baseline Creep）**：把大量存储方法塞进 `capabilities.rs` 等组合 supertrait 保持名义 `spi_methods` 看似平稳，却让每家后端同步背负百余个有效 SPI 方法；同时每轮复盘把 LOC 反弹起点重置为上轮基线，洗白从后老鹰谷底（`b01af04`）以来的累计反弹总量。
 14. **无门控热路径写放大与 ADR 内部精神分裂（Unvalidated Hot-Path Write Amplification & ADR Split-Brain）**：在自测基准明确违背自家 ADR 性能门禁（如写入 P95 放大 `2.6x–2.96x` vs 门禁 `<= +15%`）且无 `Track 3 uncached` 真实增益时，仍把同步派生索引默认挂进核心读写热路径；同时在同一份已声明 `Accepted/Implemented` 的 ADR 与路线图里保留“先冻结 / 0 新表 / 0 代码”矛盾段落。
 15. **应用层纯文本解析打地鼠膨胀（App-Layer Regex Whack-a-Mole Bloat）**：为追堵 bash/脚本重定向与端口绕过，在应用层不断堆叠数千行词法与正则解析器（如 `shell_guard*.rs`），试图静态解决不可判定的任意 shell 解析问题，而不切换为“动态不可判定命令 Fail-Closed + 对接 OS 沙箱边界”。
+16. **盲测闭环内卷与止损红线破防（Blind-Test Patch Spiral & Stop-Loss Breach）**：在外部真实用户仍为 `0/3` 且已宣布“代码冻结、全力外推”的窗口期，仍反复通过内部多轮盲测连续修补数十个内部 Issue 并顺手向 `capabilities.rs` 加方法、向 `src/` 增写数千行代码，直接击穿自定 SPI/LOC 止损红线，甚至顺带破坏 `audit_events == kernel_event_log` 对账、漏发 `unreleased_tags`、连作者本机二进制与外推文档版本号都来不及同步。
 
 ### Step 4: 实证核查与实时状态确认
 

@@ -66,5 +66,19 @@ kernel-runtime = ["dep:agent-body-kernel", "dep:agent-body-protocol"]
 tempfile = "3.10"
 
 [workspace]
-members = [".", "kernel/*", "distributions/*", "contrib/*"]
+members = [".", "kernel/*", "contrib/mem_pg_tx", "contrib/graph_relate"]
+exclude = [
+    "contrib/probe_linux_ops",
+    "contrib/idx_fts_fuzzy",
+    "contrib/obs_telemetry",
+    "contrib/probe_db_engines",
+    "contrib/probe_jvm_middleware",
+    "contrib/hook_audit_siem",
+    "contrib/fdw_cmdb_ticket",
+    "contrib/hook_auth_mtls_rbac",
+    "contrib/hook_gov_compliance",
+    "distributions/kernel-minimal",
+    "distributions/aiops-probe",
+    "distributions/dba-sentinel",
+]
 default-members = ["."]

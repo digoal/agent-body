@@ -58,17 +58,6 @@ jobs:
       - name: Verify optional kernel runtime bridge
         run: cargo test --locked --features kernel-runtime --lib body::kernel_runtime::tests
 
-      - name: Build slim release distributions
-        run: cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-
-      - name: Verify slim distributions (self-check / metrics / diagnose)
-        run: |
-          ./target/release/agent-body-kernel-minimal self-check
-          ./target/release/agent-body-probe self-check
-          ./target/release/agent-body-probe metrics | head -n 20
-          ./target/release/agent-body-probe diagnose | head -n 20
-          ./target/release/agent-body-dba self-check
-
   pg-integration:
     name: PostgreSQL 18 Transactional Memory (required)
     runs-on: ubuntu-latest
@@ -236,21 +225,18 @@ jobs:
       - name: Build release binaries
         run: |
           cargo build --locked --release --target ${{ matrix.target }} --bin agent-body
-          cargo build --locked --release --target ${{ matrix.target }} -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
 
       - name: Package deterministic tarball and SHA-256
         run: |
           mkdir -p dist
-          for bin in agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal; do
-            cp "target/${{ matrix.target }}/release/${bin}" "dist/${bin}"
-            chmod +x "dist/${bin}"
-          done
+          cp "target/${{ matrix.target }}/release/agent-body" "dist/agent-body"
+          chmod +x "dist/agent-body"
           python3 scripts/package_release.py \
             --dist dist \
             --target ${{ matrix.target }} \
             --asset-name ${{ matrix.asset_name }} \
             --source-date-epoch "$SOURCE_DATE_EPOCH" \
-            --binaries agent-body agent-body-probe agent-body-dba agent-body-kernel-minimal
+            --binaries agent-body
 
       - name: Stage Cargo manifests for SBOM
         shell: bash
@@ -276,9 +262,6 @@ jobs:
           tar -xzf "dist/${{ matrix.asset_name }}" -C smoke_unpack
           file smoke_unpack/agent-body
           ./smoke_unpack/agent-body --version
-          ./smoke_unpack/agent-body-kernel-minimal self-check
-          ./smoke_unpack/agent-body-probe self-check
-          ./smoke_unpack/agent-body-dba self-check
           jq -n \
             --arg asset "${{ matrix.asset_name }}" \
             --arg target "${{ matrix.target }}" \

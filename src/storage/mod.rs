@@ -10,7 +10,6 @@ pub mod duckdb_analytics;
 pub mod sync_pipeline;
 pub mod migration;
 pub mod event_archive;
-mod frames_facade;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -18,8 +17,8 @@ use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
     AssetVitalsStats, AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
-    FactFrameStore, FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore, MeshStore,
-    SessionChangesStore, VitalsStatsStore,
+    FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore,
+    VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;

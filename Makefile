@@ -30,7 +30,7 @@ endif
 MIRROR_DIR ?= $(HOME)/new/shared_git/agent-body
 DIST ?= .
 
-.PHONY: all build check test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling
+.PHONY: all build check check-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling
 
 all: build
 
@@ -210,3 +210,10 @@ verify-decks:
 # Playwright 无头 WebUI 14 大工作台 + 老库迁移 E2E 回归门禁
 verify-webui:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && if [ ! -x target/debug/agent-body ] && [ ! -x target/release/agent-body ]; then cargo test --no-run --test cli_e2e; fi && if python3 -c "import playwright" >/dev/null 2>&1; then python3 scripts/verify_webui_e2e.py; else uv run --with playwright python3 scripts/verify_webui_e2e.py; fi
+
+# 按需验证已解耦的企业周边扩展与 3 套精简发行版（不纳入默认主仓 workspace 与主 CI）
+check-extensions:
+	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
+	cargo check --manifest-path distributions/kernel-minimal/Cargo.toml && \
+	cargo check --manifest-path distributions/aiops-probe/Cargo.toml && \
+	cargo check --manifest-path distributions/dba-sentinel/Cargo.toml

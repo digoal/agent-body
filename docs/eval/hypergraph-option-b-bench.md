@@ -1,7 +1,7 @@
 # Agent Body Option B 演化超图真实写入耗时与召回质量基准报告
 
 > **实证边界与口径声明**：
-> - 本文所有指标均来自本机实测输出（[examples/hypergraph_eval.rs](../../examples/hypergraph_eval.rs) `--release` 编译产物），未做任何推断或插值。
+> - 本文所有指标均来自本机实测输出（`examples/hypergraph_eval.rs` `--release` 编译产物，R10-3 已随超图一并物理移除），未做任何推断或插值。
 > - 运行环境：Linux 本机，SQLite 文件库与本机 PostgreSQL 18（`127.0.0.1:5432`）；混合检索压测使用离线纯 Rust 多路模式（未连接外部 Ollama Embedding 服务，`HybridSearchEngine` 走 `fts_fallback` + `Pure-Rust Fuzzy` + `Know-How` + `Hypergraph Frame` 通道）。
 > - 评测数据集为确定性合成语料（`N=500` 与 `N=2000` 条记忆、10 条覆盖 `Single` / `Count` / `Temporal` / `Intersection` / `ListUnion` 算子的探针查询）；绝对百分比仅反映该控制语料下的相对收益，不直接等价于任意线上生产语料的绝对准确率。
 
@@ -84,12 +84,12 @@ Option B 在每次记忆写盘后执行零 LLM 确定性超图投影（`project_
 1. **单词子串误判导致假状态退位（`projection.rs`）**
    - **现象**：首次压测中，`total_frames` 虽正确，但 `superseded` 帧数高达 69（N=500）与 283（N=2000）。
    - **根因**：`extract_port_literal` 原先使用 `lower.contains("port")`，把日常运维记录里的 `"reported"` 误判为端口配置声明并投射成单值状态谓词 `listens_on_port`，触发了大量误退位。
-   - **修复与验证**：在 [src/fact/frame_evolution/projection.rs](../../src/fact/frame_evolution/projection.rs) 改为词边界 token 精确匹配（`port` / `ports` / `listen` / `listens` / `listening` 及中文 `端口` / `监听`），新增回归单测 `test_9_port_word_boundary_ignores_reported` 通过；修复后重跑压测，两个规模下的 `superseded` 均精确收敛至 `1`。
+   - **修复与验证**：在 `src/fact/frame_evolution/projection.rs`（R10-3 已物理移除）改为词边界 token 精确匹配（`port` / `ports` / `listen` / `listens` / `listening` 及中文 `端口` / `监听`），新增回归单测 `test_9_port_word_boundary_ignores_reported` 通过；修复后重跑压测，两个规模下的 `superseded` 均精确收敛至 `1`。
 
 2. **$O(1)$ 算子预算后的源记忆 ID 扇出溢出（`frame_evolution/mod.rs` + `hybrid.rs`）**
    - **现象**：超图帧本身严格按 `QueryOperator::total_budget()`（10~20 帧）截断，但在首次 `N=2000` 压测中 `Hybrid + Hypergraph` 的 Top-1 从 80% 跌至 60%。
    - **根因**：`recall_frames_for_query` 原先将每条命中帧下的全部 `source_memory_ids` 写入 `memory_scores`，导致高频聚合帧向 RRF 融合注入过量噪声邻居；同分归并排序也未加固定字典序破平。
-   - **修复与验证**：在 [src/fact/frame_evolution/mod.rs](../../src/fact/frame_evolution/mod.rs) 强制 `memory_scores` 总数不超过算子 `budget` 且每帧最多输出 2 个代表锚点（`source_memory_id` + 最新不重复关联 ID），在 [src/memory/hybrid.rs](../../src/memory/hybrid.rs) 增加 `.then_with(|| a.0.cmp(&b.0))` 确定性破平；新增单测 `test_10_recall_memory_fanout_bounded_by_operator_budget` 通过，重跑 `N=2000` 后 `Hybrid + Hypergraph` 恢复至 80% 并保持 `100%` R@5。
+   - **修复与验证**：在 `src/fact/frame_evolution/mod.rs`（R10-3 已物理移除）强制 `memory_scores` 总数不超过算子 `budget` 且每帧最多输出 2 个代表锚点（`source_memory_id` + 最新不重复关联 ID），在 [src/memory/hybrid.rs](../../src/memory/hybrid.rs) 增加 `.then_with(|| a.0.cmp(&b.0))` 确定性破平；新增单测 `test_10_recall_memory_fanout_bounded_by_operator_budget` 通过，重跑 `N=2000` 后 `Hybrid + Hypergraph` 恢复至 80% 并保持 `100%` R@5。
 
 3. **PostgreSQL 同步客户端与 Tokio 运行时嵌套崩溃（`hybrid.rs`）**
    - **现象**：首次执行 live PG18 混合检索时，触发 `postgres-0.19.14` 恐慌：`Cannot start a runtime from within a runtime`。

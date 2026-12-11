@@ -1,7 +1,7 @@
 # Agent Body 主动出击工具包（`R9-2` 外推实战资产）
 
-> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 `v1.2.4`）。  
-> **事实红线**：本文 68 组 A/B 基线数据严格取自仓内可复现归档 [`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)、[`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md) 与 [`v1.2.2.md`](../releases/v1.2.2.md)，`v1.2.4` 冷启动合并与自动接力能力以 [`v1.2.4.md`](../releases/v1.2.4.md) 实测为准，绝不虚构外部案例或夸大 `uncached` 指标。
+> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 **`v1.2.6`**，已包含 `v1.2.4`–`v1.2.6` 的非破坏合并、工作区胶囊隔离、可逆 `uninstall` 与子代理防撞）。  
+> **事实红线**：本文 68 组 A/B 基线数据严格取自仓内可复现归档 [`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)、[`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md) 与 [`v1.2.2.md`](../releases/v1.2.2.md)，`v1.2.4`–`v1.2.6` 冷启动合并、工作区隔离、可逆卸载与自动接力能力分别以 [`v1.2.4.md`](../releases/v1.2.4.md) 与 [`v1.2.6.md`](../releases/v1.2.6.md) 实测为准，绝不虚构外部案例或夸大 `uncached` 指标。
 
 ---
 
@@ -21,7 +21,7 @@
 
 先说白搭的：**如果你装它是为了“单次一次性问答”省 Token，别装，直接劝退**。
 
-我们在 10 题冷启动对比（`Track 1`，`paired_runs=20`）里测得很清楚：接上本地工具后，`uncached` Token 中位反而多了 **`+1.11%`**（`36,408.5 -> 36,813.5`），含缓存总量多了 **`+5.92%`**。原因很符合第一性原理——一次性杂题根本没有跨会话复用的红利，工具调用本身还要交一笔“冷启动查询税”。甚至我还专门写了一个 `core` 档，把原本 43 个全量工具砍成 10 个核心工具、Schema 压到 `< 3.5 KB`（当前 `v1.2.4` 实测 `3,485 B`），在 `v1.2.2` 期间狠心删掉了 `12,248` 行过度设计的遗留代码，并在最新的 `v1.2.4` 中内置了非破坏性 `init --out-dir .` 规则合并与 `Stop` 自动跨会话接力胶囊，把冷启动误伤和上手心智负担压到最低。
+我们在 10 题冷启动对比（`Track 1`，`paired_runs=20`）里测得很清楚：接上本地工具后，`uncached` Token 中位反而多了 **`+1.11%`**（`36,408.5 -> 36,813.5`），含缓存总量多了 **`+5.92%`**。原因很符合第一性原理——一次性杂题根本没有跨会话复用的红利，工具调用本身还要交一笔“冷启动查询税”。甚至我还专门写了一个 `core` 档，把原本 43 个全量工具砍成 10 个核心工具、Schema 压到 `< 3.5 KB`（当前 `v1.2.6` 实测 `3,485 B`），在 `v1.2.2` 期间狠心删掉了 `12,248` 行过度设计的遗留代码，并在 `v1.2.4`–`v1.2.6` 中连续补齐了非破坏性 `init --out-dir .` 规则合并、`Stop` 自动跨会话接力胶囊、工作区胶囊隔离、同会话子代理防撞与可逆 `uninstall`，把冷启动误伤和上手心智负担压到最低。
 
 那它到底什么时候值回票价？答案只有一类：**跨天、多轮交接、在同一个工程仓库里连续啃硬骨头（`Track 3`）**。
 
@@ -38,7 +38,7 @@
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
 ```
 
-所有状态都只落在 `~/.agent-body/`，觉得难用删掉目录和 MCP 配置一行字就退回原样。
+所有状态都只落在 `~/.agent-body/`，可随时运行 `agent-body memory digest` 在当前目录生成只读的 `.agent-body/memory-digest.md` 查看沉淀的活跃记忆与防撞拦截账本；觉得难用删掉目录和 MCP 配置一行字就退回原样。
 
 最后定个规矩：**从现在到 `2027-01-08`，我想找 3–5 位真正在维护复杂项目的开发者做 5–30 天真机试用（私聊我还能 1v1 陪跑 10 分钟帮你装好）**。不用写什么八股评测，哪怕你用到第二天因为某处配置反人类直接卸载了，来仓库提个匿名吐槽就是对我最值钱的信号。如果到 `2027-01-08` 连 3 个真实持续用下来的外部用户都凑不齐，我就老老实实停止铺大摊子，把项目彻底收窄成个人工作站小工具。真话和代码都在仓库里，欢迎来挑刺。
 
@@ -84,7 +84,7 @@ If you switch between Claude Code, Cursor, and Codex across multi-day work on th
 I built **Agent Body** ([github.com/digoal/agent-body](https://github.com/digoal/agent-body)), a single-binary Rust MCP (`stdio`) + CLI + SQLite/FTS5 daemon that lives on your workstation instead of inside your prompt or git working tree (everything stays in `~/.agent-body/`).
 
 To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 tools (`< 3.5 KB` total JSON schema)** focused on:
-- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture in `v1.2.4`)
+- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.6`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
 - **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.

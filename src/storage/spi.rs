@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
 use crate::storage::{
-    AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore, FactFrameStore,
+    AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
     MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore, VitalsStatsStore,
 };
 
@@ -19,7 +19,6 @@ pub trait StorageProvider:
     + BenchmarkStore
     + MeshStore
     + ContinuityStore
-    + FactFrameStore
     + VitalsStatsStore
     + SessionChangesStore
     + Send

@@ -834,75 +834,15 @@ pub(crate) enum MemoryCommands {
         history_id: Option<String>,
     },
 
-    /// 查询 N 元演化超图事实帧（含双时态状态与绑定实体角色）
-    Frames {
-        #[arg(long, help = "按绑定实体 ID 过滤（例如 svc:gateway）")]
-        entity: Option<String>,
+    #[command(about = "生成人类可读只读记忆摘要投影 (.agent-body/memory-digest.md，0 新表 / 0 新 SPI)")]
+    Digest {
+        #[arg(long, help = "输出路径（默认 .agent-body/memory-digest.md；传 '-' 仅打印到 stdout）")]
+        out: Option<std::path::PathBuf>,
 
-        #[arg(long, help = "按谓词过滤（例如 listens_on_port）")]
-        predicate: Option<String>,
-
-        #[arg(long, help = "按类别过滤：episodic | semantic | procedural")]
-        kind: Option<String>,
-
-        #[arg(long, help = "按状态过滤：active | superseded | quarantined")]
-        status: Option<String>,
-
-        #[arg(long, help = "按来源记忆 ID 过滤（支持溯源）")]
-        memory_id: Option<String>,
-
-        #[arg(long, help = "包含不可索引帧（默认仅查询可索引活跃图谱帧）")]
-        all: bool,
-
-        #[arg(long, default_value_t = 30, help = "最大返回条数（1..=200）")]
+        #[arg(long, default_value_t = 10, help = "Top 活跃记忆条数上限")]
         limit: usize,
 
-        #[arg(long, help = "以 JSON 格式输出结果")]
-        json: bool,
-    },
-
-    /// 查看 AutoDream 可逆实体合并谱系（graph_merge_lineage）与否定缓存
-    Lineage {
-        #[arg(long, default_value_t = 30, help = "最大返回谱系条数")]
-        limit: usize,
-
-        #[arg(long, help = "同时包含 graph_neg_cache 否决配对记录")]
-        include_neg_cache: bool,
-
-        #[arg(long, help = "以 JSON 格式输出结果")]
-        json: bool,
-    },
-
-    /// 按 merge_id 回滚已发生的实体合并并自动写入否定缓存防止重复误合并
-    Split {
-        #[arg(help = "要回滚的 merge_id（例如 mrg-xxxx）")]
-        merge_id: String,
-
-        #[arg(long, default_value = "manual cli split rollback", help = "回滚原因记录")]
-        reason: String,
-
-        #[arg(long, help = "以 JSON 格式输出结果")]
-        json: bool,
-    },
-
-    /// 手动触发增量 AutoDream 同体实体合并、半衰期代谢或程序记忆结晶
-    Dream {
-        #[arg(long, default_value_t = 80, help = "单轮最大检查候选实体的配对数上限")]
-        max_pairs: usize,
-
-        #[arg(long, help = "同时运行帧代谢半衰期与零命中低置信衰减")]
-        with_metabolism: bool,
-
-        #[arg(long, default_value_t = 30, help = "判定陈旧衰减的天数阈值")]
-        stale_days: i64,
-
-        #[arg(long, help = "同时运行高频程序记忆/经验结晶")]
-        crystallize: bool,
-
-        #[arg(long, default_value_t = 2, help = "程序记忆结晶最小复用次数门槛")]
-        min_occurrences: usize,
-
-        #[arg(long, help = "以 JSON 格式输出结果")]
+        #[arg(long, default_value_t = false, help = "以 JSON 格式输出摘要报告")]
         json: bool,
     },
 }

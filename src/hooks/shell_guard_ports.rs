@@ -145,9 +145,7 @@ fn extract_listen_port_inner(
     }
 }
 
-fn cmd_basename_local(raw: &str) -> String {
-    raw.rsplit('/').next().unwrap_or(raw).to_ascii_lowercase()
-}
+use super::shell_guard::cmd_basename as cmd_basename_local;
 
 fn has_arg(args: &[&ShellToken], target: &str) -> bool {
     args.iter().any(|a| a.text == target)
