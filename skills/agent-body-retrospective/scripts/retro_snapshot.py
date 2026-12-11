@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Deterministic evidence-snapshot collector (v4) for Agent Body retrospectives.
+"""Deterministic evidence-snapshot collector (v5) for Agent Body retrospectives.
 
-Collects objective repository, manifest, LOC trajectory & post-subtraction rebound,
+Collects objective repository, manifest, dual-floor LOC trajectory & post-Eagle rebound,
+effective SPI surface (core + capabilities.rs supertraits), hotspot LOC probes,
 MCP surface (core vs full + hidden M2 params), half-wired runtime/security parity probes
 (fencing write/release vs CLI bypass, SleepCompaction wiring), onboarding ghost CLI commands,
-release-note staleness, roadmap split-brain checks, and optional live GitHub traction signals.
+release-note staleness, roadmap split-brain & ADR contradiction checks, and optional live GitHub traction signals.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CST = timezone(timedelta(hours=8))
 GITHUB_API_BASE = "https://api.github.com/repos/digoal/agent-body"
 RUST_TREES = ("src", "kernel", "contrib", "distributions")
+POST_EAGLE_FLOOR_COMMIT = "b01af04"
+POST_EAGLE_FLOOR_FALLBACK = 140982
 
 
 def run_cmd(args: list[str], cwd: Path = ROOT, timeout: int = 20) -> tuple[int, str, str]:
@@ -284,6 +287,8 @@ def _collect_loc_trajectory(baseline_commit: str | None, current_lines: int) -> 
         min_commit = head_short or min_commit
 
     rebound = current_lines - min_lines
+    post_eagle_floor = _count_rust_loc_at_rev(POST_EAGLE_FLOOR_COMMIT) or POST_EAGLE_FLOOR_FALLBACK
+    rebound_from_post_eagle = current_lines - post_eagle_floor
     return {
         "available": True,
         "baseline_lines": baseline_lines,
@@ -293,6 +298,60 @@ def _collect_loc_trajectory(baseline_commit: str | None, current_lines: int) -> 
         "min_lines_commit": min_commit,
         "rebound_from_min_lines": rebound,
         "rebound_breaches_1000l": rebound > 1000,
+        "post_eagle_floor_commit": POST_EAGLE_FLOOR_COMMIT,
+        "post_eagle_floor_lines": post_eagle_floor,
+        "rebound_from_post_eagle_floor": rebound_from_post_eagle,
+        "rebound_from_post_eagle_breaches_1000l": rebound_from_post_eagle > 1000,
+    }
+
+
+def _count_storage_capabilities() -> dict[str, Any]:
+    cap_text = prod_part(read_text_safe(ROOT / "src" / "storage" / "capabilities.rs"))
+    traits = re.findall(r"(?m)^pub\s+trait\s+([A-Za-z0-9_]+)\b", cap_text)
+    method_count = 0
+    for m in re.finditer(r"(?m)^pub\s+trait\s+[A-Za-z0-9_]+\b[^{]*\{", cap_text):
+        brace_idx = cap_text.find("{", m.start())
+        if brace_idx == -1:
+            continue
+        blk = extract_balanced_block(cap_text, brace_idx, "{", "}")
+        method_count += len(re.findall(r"(?m)^ {4}fn\s+[a-z0-9_]+\s*\(", blk))
+    return {
+        "traits_count": len(traits),
+        "traits": traits,
+        "methods_count": method_count,
+    }
+
+
+def _collect_hotspot_loc() -> dict[str, int]:
+    hooks_dir = ROOT / "src" / "hooks"
+    shell_guard_lines = sum(
+        len(read_text_safe(p).splitlines())
+        for p in sorted(hooks_dir.glob("shell_guard*.rs"))
+        if p.is_file()
+    ) if hooks_dir.exists() else 0
+
+    hypergraph_paths: list[Path] = []
+    fe_dir = ROOT / "src" / "fact" / "frame_evolution"
+    if fe_dir.exists():
+        hypergraph_paths.extend(sorted(fe_dir.glob("*.rs")))
+    for rel in (
+        "src/storage/sqlite_provider/frames.rs",
+        "src/storage/pg_provider/frames.rs",
+        "src/storage/duckdb_provider/frames.rs",
+        "src/storage/frames_facade.rs",
+        "src/cli_handlers/memory_frames.rs",
+        "src/web/parity_api/frame_endpoints.rs",
+        "examples/hypergraph_eval.rs",
+    ):
+        hypergraph_paths.append(ROOT / rel)
+    hypergraph_lines = sum(
+        len(read_text_safe(p).splitlines())
+        for p in hypergraph_paths
+        if p.is_file()
+    )
+    return {
+        "shell_guard_lines": shell_guard_lines,
+        "hypergraph_lines": hypergraph_lines,
     }
 
 
@@ -319,9 +378,16 @@ def collect_manifest_and_loc(baseline_commit: str | None = None) -> dict[str, An
     total_files = sum(by_dir[k]["files"] for k in RUST_TREES)
     total_lines = sum(by_dir[k]["lines"] for k in RUST_TREES)
     trajectory = _collect_loc_trajectory(baseline_commit, total_lines)
+    storage_cap = _count_storage_capabilities()
+    nominal_spi = int(manifest.get("counts", {}).get("spi_methods") or 0)
+    effective_spi_total = nominal_spi + storage_cap["methods_count"]
+    hotspots = _collect_hotspot_loc()
 
     return {
         "manifest": manifest,
+        "storage_capabilities": storage_cap,
+        "effective_spi_methods_total": effective_spi_total,
+        "hotspots": hotspots,
         "rust_code": {
             "files": total_files,
             "lines": total_lines,
@@ -416,7 +482,12 @@ def collect_mcp_surface() -> dict[str, Any]:
             props_blk = extract_balanced_block(
                 bs_core_block, bs_core_block.find("{", m_props.start()), "{", "}"
             )
-            core_allowed_map["body_state"] = set(re.findall(r'"([a-z0-9_]+)"\s*:\s*\{', props_blk))
+            bs_core_props = set(re.findall(r'^\s{24}"([a-z0-9_]+)"\s*:\s*\{', props_blk, re.M))
+            if not bs_core_props:
+                bs_core_props = {
+                    k for k in re.findall(r'"([a-z0-9_]+)"\s*:\s*\{', props_blk) if k != "items"
+                }
+            core_allowed_map["body_state"] = bs_core_props
 
     watched_m2_params = (
         ("body_brief", "include_receipt"),
@@ -448,6 +519,7 @@ def collect_mcp_surface() -> dict[str, Any]:
         "body_state_actions": full_body_state_actions,
         "body_state_handler_arms": body_state_handler_arms,
         "body_state_param_count": len(body_state_params),
+        "body_state_core_param_count": len(core_allowed_map.get("body_state", set())),
         "body_state_audit_pending_requires_opt_in_feature": audit_intent_fails_without_feature,
         "core_hidden_m2_params": core_hidden_m2_params,
         "core_hides_recent_m2_params": bool(core_hidden_m2_params),
@@ -721,6 +793,13 @@ def _detect_roadmap_split_brain(
     if m0_unchecked == 0 and ("W1–W4" in sec7_text or "W5–W8" in sec7_text):
         warnings.append("Section 7 (30/60/90-day plan) still references M0 W1-W8 items though M0 is 100% checked")
 
+    schema_sql = read_text_safe(ROOT / "src" / "storage" / "schema.sql")
+    if "CREATE TABLE IF NOT EXISTS fact_frames" in schema_sql:
+        if re.search(r"MIRIX-2\.0[^\n]*(冻结期\s*0\s*代码改动|0\s*代码、0\s*新表)", roadmap_text):
+            warnings.append(
+                "Roadmap still lists MIRIX-2.0 as frozen/0-code while fact_frames table already exists in src/storage/schema.sql"
+            )
+
     queue_done_count = len(re.findall(r"\|[^\n]*✅[^\n]*\|", queue_text))
     m1_unchecked = sum(1 for ln in m1_lines if re.match(r"^\s*-\s+\[ \]", ln))
     return {
@@ -728,6 +807,31 @@ def _detect_roadmap_split_brain(
         "queue_done_count": queue_done_count,
         "warnings": warnings,
     }
+
+
+def _detect_adr_contradictions() -> list[dict[str, str]]:
+    adrs_dir = ROOT / "docs" / "design_doc"
+    if not adrs_dir.exists():
+        return []
+    findings: list[dict[str, str]] = []
+    for path in sorted(adrs_dir.glob("adr-*.md")):
+        text = read_text_safe(path)
+        header = "\n".join(text.splitlines()[:10])
+        is_accepted = bool(re.search(r"(Accepted|Implemented)", header, re.I))
+        has_new_schema_or_spi = bool(
+            re.search(r"(fact_frames|FactFrameStore|\+4\s*张[^\n]*表)", text)
+        )
+        has_stale_freeze_mandate = bool(
+            re.search(r"(先冻结储备|不[^\n]*新增[^\n]*SQL\s*表|坚持\s*0\s*新表、0\s*新\s*SPI)", text)
+        )
+        if is_accepted and has_new_schema_or_spi and has_stale_freeze_mandate:
+            findings.append(
+                {
+                    "file": str(path.relative_to(ROOT)),
+                    "reason": "ADR declares Accepted/Implemented with new tables/SPI but retains stale freeze / 0-table / 0-SPI mandate lines",
+                }
+            )
+    return findings
 
 
 def _parse_valid_cli_commands() -> set[str]:
@@ -846,6 +950,7 @@ def collect_eval_and_governance(
 
     roadmap_text = read_text_safe(ROOT / "docs" / "src_doc" / "roadmap-endgame-m0-m4.md")
     roadmap_consistency = _detect_roadmap_split_brain(roadmap_text, published_tags)
+    adr_contradictions = _detect_adr_contradictions()
     onboarding_ghosts = _scan_onboarding_cli_ghost_commands()
     release_staleness = _detect_release_note_staleness(published_tags or set())
     canary_window = _collect_canary_window()
@@ -864,12 +969,40 @@ def collect_eval_and_governance(
         "repo_tracked_eval_artifacts_count": len(repo_tracked_eval),
         "repo_tracked_eval_artifacts": repo_tracked_eval,
         "roadmap_consistency": roadmap_consistency,
+        "adr_contradictions": adr_contradictions,
         "onboarding_cli_ghost_commands": onboarding_ghosts,
         "release_note_staleness_warnings": release_staleness,
         "canary_window_end": canary_window["window_end"],
         "canary_days_remaining": canary_window["days_remaining"],
         "community_files": community,
     }
+
+
+def _curl_get_json(url: str, timeout: int, prefix_err: str) -> tuple[Any | None, str | None]:
+    rc, out, err = run_cmd(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "2",
+            "--retry-delay",
+            "1",
+            "--max-time",
+            str(timeout),
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: agent-body-retro-snapshot",
+            url,
+        ],
+        timeout=timeout + 8,
+    )
+    if rc == 0 and out:
+        try:
+            return json.loads(out), None
+        except json.JSONDecodeError as jexc:
+            return None, f"curl JSON decode failed: {jexc}"
+    return None, f"{prefix_err} (curl fallback failed: {err or f'exit {rc}'})"
 
 
 def http_get_json(url: str, timeout: int = 12) -> tuple[Any | None, str | None]:
@@ -884,28 +1017,11 @@ def http_get_json(url: str, timeout: int = 12) -> tuple[Any | None, str | None]:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8")), None
     except urllib.error.HTTPError as exc:
+        if exc.code in (502, 503, 504):
+            return _curl_get_json(url, timeout, f"HTTP {exc.code}: {exc.reason}")
         return None, f"HTTP {exc.code}: {exc.reason}"
     except (urllib.error.URLError, ssl.SSLError) as exc:
-        rc, out, err = run_cmd(
-            [
-                "curl",
-                "-fsSL",
-                "--max-time",
-                str(timeout),
-                "-H",
-                "Accept: application/vnd.github+json",
-                "-H",
-                "User-Agent: agent-body-retro-snapshot",
-                url,
-            ],
-            timeout=timeout + 2,
-        )
-        if rc == 0 and out:
-            try:
-                return json.loads(out), None
-            except json.JSONDecodeError as jexc:
-                return None, f"curl JSON decode failed: {jexc}"
-        return None, f"{exc} (curl fallback failed: {err or f'exit {rc}'})"
+        return _curl_get_json(url, timeout, str(exc))
     except Exception as exc:
         return None, str(exc)
 
@@ -918,7 +1034,7 @@ def collect_github() -> dict[str, Any]:
 
     rel_data, rel_err = http_get_json(f"{GITHUB_API_BASE}/releases?per_page=10")
     tags_data, tags_err = http_get_json(f"{GITHUB_API_BASE}/tags?per_page=10")
-    runs_data, runs_err = http_get_json(f"{GITHUB_API_BASE}/actions/runs?per_page=8")
+    runs_data, runs_err = http_get_json(f"{GITHUB_API_BASE}/actions/runs?per_page=15")
     issues_data, _ = http_get_json(f"{GITHUB_API_BASE}/issues?state=all&per_page=30")
     pulls_data, _ = http_get_json(f"{GITHUB_API_BASE}/pulls?state=all&per_page=30")
 
@@ -990,9 +1106,12 @@ def collect_github() -> dict[str, Any]:
     runs_summary: list[dict[str, Any]] = []
     latest_jobs: list[dict[str, Any]] = []
     latest_ci_run: dict[str, Any] | None = None
+    latest_completed_ci_run: dict[str, Any] | None = None
     latest_ci_failed_job: str | None = None
+    latest_ga_published = str((latest_ga_release or {}).get("published_at") or "")
+    post_release_failed_ci_runs_count = 0
     if isinstance(runs_data, dict):
-        for r in runs_data.get("workflow_runs", [])[:8]:
+        for r in runs_data.get("workflow_runs", [])[:15]:
             entry = {
                 "id": r.get("id"),
                 "name": r.get("name"),
@@ -1002,10 +1121,20 @@ def collect_github() -> dict[str, Any]:
                 "created_at": r.get("created_at"),
             }
             runs_summary.append(entry)
-            if latest_ci_run is None and str(r.get("name") or "").upper() == "CI":
-                latest_ci_run = entry
+            is_ci = str(r.get("name") or "").upper() == "CI"
+            if is_ci:
+                if latest_ci_run is None:
+                    latest_ci_run = entry
+                if entry.get("status") == "completed" and latest_completed_ci_run is None:
+                    latest_completed_ci_run = entry
+                if (
+                    latest_ga_published
+                    and str(entry.get("created_at") or "") > latest_ga_published
+                    and entry.get("conclusion") == "failure"
+                ):
+                    post_release_failed_ci_runs_count += 1
 
-        inspect_run = runs_summary[0] if runs_summary else None
+        inspect_run = latest_ci_run or (runs_summary[0] if runs_summary else None)
         if inspect_run is not None:
             jobs_data, _ = http_get_json(f"{GITHUB_API_BASE}/actions/runs/{inspect_run['id']}/jobs")
             if isinstance(jobs_data, dict):
@@ -1027,8 +1156,19 @@ def collect_github() -> dict[str, Any]:
 
     head_ci_failed_after_release = bool(
         latest_ga_release
-        and latest_ci_run
-        and latest_ci_run.get("conclusion") == "failure"
+        and (
+            (
+                latest_ci_run
+                and str(latest_ci_run.get("created_at") or "") > latest_ga_published
+                and latest_ci_run.get("conclusion") == "failure"
+            )
+            or (
+                latest_completed_ci_run
+                and str(latest_completed_ci_run.get("created_at") or "") > latest_ga_published
+                and latest_completed_ci_run.get("conclusion") == "failure"
+                and (latest_ci_run or {}).get("status") != "completed"
+            )
+        )
     )
 
     return {
@@ -1051,6 +1191,10 @@ def collect_github() -> dict[str, Any]:
         "runs_error": runs_err,
         "recent_runs": runs_summary[:5],
         "latest_run_jobs": latest_jobs,
+        "latest_ci_status": (latest_ci_run or {}).get("status"),
+        "latest_ci_conclusion": (latest_ci_run or {}).get("conclusion"),
+        "latest_completed_ci_run": latest_completed_ci_run,
+        "post_release_failed_ci_runs_count": post_release_failed_ci_runs_count,
         "latest_ci_failed_job": latest_ci_failed_job,
         "head_ci_failed_after_release": head_ci_failed_after_release,
     }
@@ -1058,15 +1202,19 @@ def collect_github() -> dict[str, Any]:
 
 def render_markdown(snap: dict[str, Any]) -> str:
     git = snap["git"]
-    man = snap["manifest_and_loc"]["manifest"]
+    man_section = snap["manifest_and_loc"]
+    man = man_section["manifest"]
     counts = man.get("counts", {})
-    loc = snap["manifest_and_loc"]["rust_code"]
+    cap = man_section.get("storage_capabilities", {})
+    hotspots = man_section.get("hotspots", {})
+    loc = man_section["rust_code"]
     by_dir = loc.get("by_dir", {})
     traj = loc.get("trajectory", {})
     mcp = snap["mcp_surface"]
     rt = snap["runtime_parity"]
     ev = snap["eval_and_governance"]
     rc = ev["roadmap_consistency"]
+    adr_issues = ev.get("adr_contradictions", [])
     gh = snap["github"]
 
     by_dir_str = ", ".join(
@@ -1076,11 +1224,12 @@ def render_markdown(snap: dict[str, Any]) -> str:
     if traj.get("available"):
         traj_str = (
             f"baseline={traj['baseline_lines']}L, min={traj['min_lines_since_baseline']}L@{traj['min_lines_commit']}, "
-            f"current={traj['current_lines']}L, rebound=+{traj['rebound_from_min_lines']}L (breaches_1000L={traj['rebound_breaches_1000l']})"
+            f"current={traj['current_lines']}L, rebound_since_baseline=+{traj['rebound_from_min_lines']}L (breaches_1000L={traj['rebound_breaches_1000l']}) | "
+            f"post_eagle_floor={traj['post_eagle_floor_lines']}L@{traj['post_eagle_floor_commit']} (rebound=+{traj['rebound_from_post_eagle_floor']}L)"
         )
 
     lines = [
-        f"# Agent Body Retrospective Snapshot v4 ({snap['generated_at_cst']})",
+        f"# Agent Body Retrospective Snapshot v5 ({snap['generated_at_cst']})",
         "",
         "## 1. Git & Baseline",
         f"- Branch / HEAD: `{git['branch']}@{git['head_short']}` ({git['head_date']})",
@@ -1092,13 +1241,15 @@ def render_markdown(snap: dict[str, Any]) -> str:
         "## 2. Manifest & Footprint",
         f"- App version: `{man.get('app_version')}` | Bench spec: `{man.get('bench_spec_version')}`",
         f"- Counts: modules=`{counts.get('modules')}`, mcp_tools=`{counts.get('mcp_tools')}`, cli_commands=`{counts.get('cli_commands')}`, spi_methods=`{counts.get('spi_methods')}`, tables=`{counts.get('tables')}`, verified_tests=`{counts.get('verified_tests')}`",
+        f"- Effective SPI: `{man_section.get('effective_spi_methods_total')}` (core `{counts.get('spi_methods')}` + capability supertraits `{cap.get('traits_count')}` traits / `{cap.get('methods_count')}` methods)",
+        f"- Hotspots: `shell_guard={hotspots.get('shell_guard_lines')}L` | `hypergraph={hotspots.get('hypergraph_lines')}L`",
         f"- Rust footprint (`src/kernel/contrib/distributions`): `{loc['files']}` files / `{loc['lines']}` lines",
         f"- Rust LOC by tree: {by_dir_str}",
         f"- Rust LOC trajectory: {traj_str}",
         "",
         "## 3. MCP Surface & God-Tool Probes",
         f"- Default MCP profile: `{mcp['default_mcp_profile']}` | Core tools: `{mcp['core_tools_count']}` | `core` filters `body_state`: `{mcp['core_profile_enforced_for_body_state']}`",
-        f"- `body_state` actions: core=`{mcp['body_state_core_action_count']}`, full=`{mcp['body_state_full_action_count']}`, handler_arms=`{mcp['body_state_handler_arms']}` | params=`{mcp['body_state_param_count']}` | `audit_pending_intents` fails without feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
+        f"- `body_state` actions: core=`{mcp['body_state_core_action_count']}`, full=`{mcp['body_state_full_action_count']}`, handler_arms=`{mcp['body_state_handler_arms']}` | params: core=`{mcp.get('body_state_core_param_count')}`, full=`{mcp['body_state_param_count']}` | `audit_pending_intents` fails without feature: `{mcp['body_state_audit_pending_requires_opt_in_feature']}`",
         f"- `core` hides recent M2 params: `{mcp['core_hides_recent_m2_params']}` ({', '.join(mcp['core_hidden_m2_params']) or 'none'})",
         "",
         "## 4. Runtime-vs-Narrative & Half-Wired Control Probes",
@@ -1115,7 +1266,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
         f"- `tests/real_tasks/tasks.json`: `{ev['real_tasks_self_referential_count']}/{ev['real_tasks_total']}` self-referential | Local eval run files: `{ev['eval_run_files_count']}` (dir exists: `{ev['eval_runs_dir_exists']}`) | Repo-tracked `docs/eval/`: `{ev['repo_tracked_eval_artifacts_count']}`",
         f"- Canary 30D window end: `{ev['canary_window_end'] or 'unknown'}` (days remaining: `{ev['canary_days_remaining']}`)",
         f"- Onboarding ghost CLI commands: `{len(ev['onboarding_cli_ghost_commands'])}` | Release note staleness warnings: `{len(ev['release_note_staleness_warnings'])}`",
-        f"- Roadmap ledger: M1 unchecked=`{rc['m1_unchecked']}`, Queue `✅`=`{rc['queue_done_count']}`, split-brain warnings=`{len(rc['warnings'])}`",
+        f"- Roadmap ledger: M1 unchecked=`{rc['m1_unchecked']}`, Queue `✅`=`{rc['queue_done_count']}`, split-brain warnings=`{len(rc['warnings'])}` | ADR contradictions=`{len(adr_issues)}`",
         f"- Community files: `{json.dumps(ev['community_files'], ensure_ascii=False)}`",
     ]
     for g in ev["onboarding_cli_ghost_commands"]:
@@ -1124,6 +1275,8 @@ def render_markdown(snap: dict[str, Any]) -> str:
         lines.append(f"  - RELEASE_STALE: {rw}")
     for w in rc["warnings"]:
         lines.append(f"  - ROADMAP_WARNING: {w}")
+    for ac in adr_issues:
+        lines.append(f"  - ADR_CONTRADICTION: `{ac['file']}` -> {ac['reason']}")
 
     if gh.get("enabled"):
         lines.extend(["", "## 6. Live GitHub Status & Traction"])
@@ -1131,14 +1284,25 @@ def render_markdown(snap: dict[str, Any]) -> str:
             lines.append(f"- GitHub API error ({gh['checked_at_cst']}): `{gh['error']}`")
         else:
             tags_str = ", ".join(f"{t['name']}@{t['sha']}" for t in gh.get("remote_tags", [])[:5]) or "none"
+            rel_dl_str = ", ".join(
+                f"{r['tag_name']}:+{r['organic_downloads_est']}"
+                for r in gh.get("releases_summary", [])
+                if r.get("tag_name")
+            ) or "none"
+            completed_ci = gh.get("latest_completed_ci_run") or {}
+            completed_ci_str = (
+                f"{completed_ci.get('head_sha')} {completed_ci.get('conclusion')}"
+                if completed_ci
+                else "none"
+            )
             lines.append(
                 f"- Checked at `{gh['checked_at_cst']}`: stars=`{gh['stars']}`, forks=`{gh['forks']}`, open_issues=`{gh['open_issues']}`, releases=`{gh['releases_count']}`, tags=`[{tags_str}]`"
             )
             lines.append(
-                f"- External traction: all_time_issues=`{gh['issues_all_time']}`, external_issues=`{gh['external_issues_all_time']}`, external_prs=`{gh['external_prs_all_time']}`, external_canary_issues=`{gh['external_canary_issues']}`, organic_tarball_downloads_est=`{gh['organic_tarball_downloads_est']}`"
+                f"- External traction: all_time_issues=`{gh['issues_all_time']}`, external_issues=`{gh['external_issues_all_time']}`, external_prs=`{gh['external_prs_all_time']}`, external_canary_issues=`{gh['external_canary_issues']}`, organic_tarball_downloads_est=`{gh['organic_tarball_downloads_est']}` ({rel_dl_str})"
             )
             lines.append(
-                f"- Head CI failed after release: `{gh['head_ci_failed_after_release']}` | Latest CI failed job: `{gh['latest_ci_failed_job'] or 'none'}`"
+                f"- Head CI failed after release: `{gh['head_ci_failed_after_release']}` | Latest CI: `{gh.get('latest_ci_status')}/{gh.get('latest_ci_conclusion')}` | Latest completed CI: `{completed_ci_str}` | Post-release failed CI runs: `{gh.get('post_release_failed_ci_runs_count')}` | Latest CI failed job: `{gh['latest_ci_failed_job'] or 'none'}`"
             )
             for r in gh.get("recent_runs", [])[:4]:
                 lines.append(
@@ -1159,7 +1323,7 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
         if r.get("tag_name"):
             published_tags.add(str(r["tag_name"]))
     return {
-        "schema_version": "retro_snapshot.v4",
+        "schema_version": "retro_snapshot.v5",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
         "git": git_info,
         "manifest_and_loc": collect_manifest_and_loc(git_info.get("since_commit_full")),
@@ -1174,7 +1338,7 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v4)")
+    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v5)")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
     parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")
