@@ -22,7 +22,7 @@
 # 方式 1：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览；国内可用 AGENT_BODY_MIRROR=https://gh-proxy.com/ 仅加速 tarball，校验仍直连 GitHub）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 
-# 方式 2（推荐，含最新 `shell_guard` 护栏与全部边界修复；注：`v1.2.3` 的 shell 护栏为早期版本）：从源码构建安装
+# 方式 2（`v1.2.4+` 签名 Release 已内置完整 `shell_guard` 护栏与全部 Canary 边界修复；也可从源码构建安装）
 make install
 agent-body --version
 agent-body preflight

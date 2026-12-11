@@ -2,7 +2,7 @@
   <rect width="960" height="520" rx="10" fill="#F7F6F2" stroke="#D9D5CB" stroke-width="1.5"/>
 
   <text x="32" y="34" fill="#1B2B33" font-size="16" font-weight="bold" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">Agent Body 全景分层架构 · 旗舰主干 × 纯微内核 (kernel/) × 周边扩展 (contrib/) × 四大发行版</text>
-  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">v1.2.3 · 27 模块 · 43 MCP · 31 CLI · 64 核心 + 7 窄 SPI · 微内核 3 Crates · 周边 11 五件套 · Token Guard &amp; 全栈可观测</text>
+  <text x="32" y="54" fill="#46585F" font-size="11" font-family="PingFang SC, Noto Sans CJK SC, sans-serif">v1.2.4 · 27 模块 · 43 MCP · 31 CLI · 64 核心 + 7 窄 SPI · 微内核 3 Crates · 周边 11 五件套 · Token Guard &amp; 全栈可观测</text>
   <line x1="32" y1="64" x2="928" y2="64" stroke="#D9D5CB" stroke-width="1"/>
 
   <!-- Layer 1: Interface & Observability -->

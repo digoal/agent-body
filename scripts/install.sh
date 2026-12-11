@@ -23,7 +23,7 @@ Usage:
   install.sh [OPTIONS]
 
 Options:
-  --version <tag>       Release tag to install (default: latest, e.g. v1.2.3)
+  --version <tag>       Release tag to install (default: latest, e.g. v1.2.4)
   --bin-dir <dir>       Destination directory for binary (default: ~/.local/bin)
   --profile <profile>   MCP tool profile passed to `init`: core | dev | ops | full (default: core)
   --client <client>     Optional client for `init`: claude | cursor | codex | agy | hermes | git
