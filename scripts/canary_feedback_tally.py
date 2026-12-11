@@ -18,6 +18,7 @@ import os
 import platform
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import urllib.error
@@ -74,6 +75,67 @@ _PRIVATE_IP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b"), "<PRIVATE_IP>"),
     (re.compile(r"\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b"), "<PRIVATE_IP>"),
 )
+
+
+def inspect_local_usage_evidence(db_path: Path | None = None) -> str | None:
+    """Open local body.db strictly read-only and return sanitized aggregate usage counts."""
+    if db_path is None:
+        base_dir = Path(os.environ.get("AGENT_BODY_HOME", str(Path.home() / ".agent-body")))
+        db_path = base_dir / "body.db"
+    if not db_path.exists() or not db_path.is_file():
+        return None
+    uri = f"file:{urllib.parse.quote(str(db_path.resolve()))}?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+    except sqlite3.Error:
+        return None
+    try:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        parts: list[str] = []
+        date_points: list[str] = []
+        for tbl, label in (
+            ("memories", "memories"),
+            ("body_checkpoints", "checkpoints"),
+            ("audit_events", "audit_events"),
+            ("sessions", "sessions"),
+        ):
+            if tbl not in tables:
+                continue
+            try:
+                cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+                parts.append(f"{label}={cnt}")
+                cols = {
+                    row[1]
+                    for row in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                }
+                ts_col = (
+                    "created_at"
+                    if "created_at" in cols
+                    else ("started_at" if "started_at" in cols else None)
+                )
+                if ts_col:
+                    lo, hi = conn.execute(
+                        f"SELECT MIN(substr({ts_col}, 1, 10)), MAX(substr({ts_col}, 1, 10)) FROM {tbl} WHERE length({ts_col}) >= 10"
+                    ).fetchone()
+                    if lo:
+                        date_points.append(str(lo))
+                    if hi:
+                        date_points.append(str(hi))
+            except sqlite3.Error:
+                continue
+        if not parts:
+            return None
+        span = ""
+        if date_points:
+            span = f", span={min(date_points)}..{max(date_points)}"
+        return sanitize_text(f"- Local DB evidence (read-only aggregates): {', '.join(parts)}{span}")
+    finally:
+        conn.close()
 
 
 def sanitize_text(text: str) -> str:
@@ -248,6 +310,9 @@ def build_draft_markdown(args: argparse.Namespace) -> str:
     )
 
     metric_lines: list[str] = [preflight_summary]
+    db_evidence = inspect_local_usage_evidence()
+    if db_evidence:
+        metric_lines.append(db_evidence)
     if args.eval_reports:
         metric_lines.extend(summarize_eval_reports(args.eval_reports))
     else:

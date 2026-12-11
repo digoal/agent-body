@@ -599,9 +599,12 @@ impl McpToolRegistry {
                     } else {
                         "summary"
                     };
+                    let mode_label = crate::memory::hybrid::HybridSearchEngine::format_search_mode_label(
+                        &trace.search_mode,
+                    );
                     let header = format!(
-                        "记忆检索结果 (混合模式 RRF, gate={}, 共 {} 条):\n",
-                        gate_tag, hit_count
+                        "记忆检索结果 ({}, gate={}, 共 {} 条):\n",
+                        mode_label, gate_tag, hit_count
                     );
                     let entries: Vec<crate::memory::JitMemoryEntry<'_>> = results
                         .iter()

@@ -388,7 +388,10 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             let engine = agent_body::memory::hybrid::HybridSearchEngine::new(arc_storage);
                             engine.search_hybrid_traced(&query, limit).await
                         })?;
-                        out.push_str(&format!("记忆搜索结果 (混合模式 RRF, 共 {} 条):\n", results.len()));
+                        let mode_label = agent_body::memory::hybrid::HybridSearchEngine::format_search_mode_label(
+                            &trace.search_mode,
+                        );
+                        out.push_str(&format!("记忆搜索结果 ({}, 共 {} 条):\n", mode_label, results.len()));
                         let mut delivered = Vec::with_capacity(results.len());
                         for r in results {
                             let sim_str = r.cosine_similarity.map(|s| format!(" (语义相似度: {:.2})", s)).unwrap_or_default();

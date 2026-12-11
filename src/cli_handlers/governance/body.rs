@@ -141,7 +141,31 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     checkpoint_id.as_deref(),
                     base_model_id.as_deref(),
                 )?;
-                let out = serde_json::to_string_pretty(&outcome)?;
+                let resumed_hint = if outcome.is_none() {
+                    ContinuityManager::inspect_latest_resumed_hint(
+                        &storage,
+                        checkpoint_id.as_deref(),
+                    )?
+                } else {
+                    None
+                };
+                let out = if let Some(ref res) = outcome {
+                    serde_json::to_string_pretty(res)?
+                } else {
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "resumed": false,
+                        "checkpoint": null,
+                        "already_resumed_by": resumed_hint.as_ref().and_then(|c| c.resumed_by_brain.clone()),
+                        "last_resumed_checkpoint_id": resumed_hint.as_ref().map(|c| c.checkpoint_id.clone()),
+                        "last_resumed_at": resumed_hint.as_ref().and_then(|c| c.resumed_at.clone()),
+                        "reason": resumed_hint.as_ref().map(|c| format!(
+                            "当前暂无待接力的活跃跨大脑胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费。",
+                            c.checkpoint_id,
+                            c.resumed_at.as_deref().unwrap_or("unknown"),
+                            c.resumed_by_brain.as_deref().unwrap_or("unknown")
+                        )).unwrap_or_else(|| "当前暂无待接力的活跃跨大脑胶囊。".to_string()),
+                    }))?
+                };
                 agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
                     storage.provider().as_ref(),
                     "cli",
@@ -153,6 +177,13 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     println!("{}", out);
                 } else if let Some(res) = outcome {
                     println!("{}", res.brief_snippet);
+                } else if let Some(hint) = resumed_hint {
+                    println!(
+                        "ℹ️ 当前暂无待接力的活跃跨大脑胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费。",
+                        hint.checkpoint_id,
+                        hint.resumed_at.as_deref().unwrap_or("unknown"),
+                        hint.resumed_by_brain.as_deref().unwrap_or("unknown")
+                    );
                 } else {
                     println!("ℹ️ 当前暂无待接力的活跃跨大脑胶囊。");
                 }

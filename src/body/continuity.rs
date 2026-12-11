@@ -367,6 +367,20 @@ impl ContinuityManager {
         Ok(Some(cp))
     }
 
+    /// 当当前无活跃待接力胶囊时，探测最近一条已被消费的接力胶囊，供调用方给出可观测提示
+    pub fn inspect_latest_resumed_hint(
+        storage: &Storage,
+        checkpoint_id: Option<&str>,
+    ) -> Result<Option<BodyCheckpointRecord>> {
+        let cid = checkpoint_id.map(str::trim).filter(|s| !s.is_empty());
+        let cps = storage.list_body_checkpoints(None, 20)?;
+        let found = cps.into_iter().find(|c| {
+            c.status == "resumed"
+                && cid.map(|target| c.checkpoint_id == target).unwrap_or(true)
+        });
+        Ok(found)
+    }
+
     /// Phase 78 (`ContinuityCapsule v2`): 跨大脑接力并校验 `base_model_id` 与快权重状态，异构基座自动回退文本胶囊
     pub fn resume_for_brain(
         storage: &Storage,
@@ -565,6 +579,11 @@ mod tests {
 
         let again = ContinuityManager::resume_latest(&storage, "codex", None).expect("resume again");
         assert!(again.is_none(), "已消费的胶囊不应重复作为未接力胶囊返回");
+        let resumed_hint = ContinuityManager::inspect_latest_resumed_hint(&storage, None)
+            .expect("inspect hint")
+            .expect("must return last resumed hint");
+        assert_eq!(resumed_hint.checkpoint_id, saved.checkpoint_id);
+        assert_eq!(resumed_hint.resumed_by_brain.as_deref(), Some("claude-code"));
 
         // Phase 78 ContinuityCapsule v2: 同基座热挂载 vs 异构基座自动回退
         let cp_v2 = ContinuityManager::save_capsule_with_fast_weight(

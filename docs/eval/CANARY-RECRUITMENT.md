@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：建议使用最新签名版 **`v1.2.3`**（包含一键安装器、`agent-body init` 零猜测冷启动，以及基于 `v1.2.2` `R7-2` 净减 `12,248` 行遗留代码、M1 Fail-Closed 策略与 DNS 校验基底）或源码编译版。  
+> 适用发布版本：建议使用含最新 `shell_guard` 与 `init` 边界修复的 **`main` 源码构建版**（或即将发布的 **`v1.2.4+`**）；注意当前 GitHub Release **`v1.2.3`** 仅含早期护栏（尚未包含 `shell_guard` 全链路防护），完整护栏体验请用源码编译版或等待 `v1.2.4`。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -27,24 +27,33 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 详细步骤见 [`CANARY-30D.md`](CANARY-30D.md)，核心只需三步：
 
 ```bash
-# 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin（无需 Rust；也可 `make install` 从源码编译）
+# 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin（无需 Rust）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+# （可选：若国内下载较慢，可仅对 tarball 走镜像加速；.sha256 仍直连 GitHub 校验）
+# AGENT_BODY_MIRROR=https://gh-proxy.com/ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+# 如需完整最新 shell_guard 护栏（v1.2.3 尚为早期版本），建议从仓库执行 `make install` 编译 main 分支
 agent-body --version
 agent-body preflight
 
-# 2. 在你的真实研发仓库执行冷启动初始化与感知（默认 `--profile core`，仅暴露 10 个轻量 MCP 工具；传 `--client <claude|codex|cursor|agy|hermes>` 会顺带打印即插即用的 MCP 配置片段与生成 Hook）
+# 2. 在你的真实研发仓库执行冷启动初始化与感知
+#    默认不传 `--out-dir` 时仅写入 `~/.agent-body/`，不会生成项目内文件或侵入 Git 工作区；
+#    如需在当前仓库根目录生成客户端 Hook（如 CLAUDE.md / .claude/settings.json / .ripgreprc），请显式追加 `--out-dir .`
 cd /path/to/your-repo
-agent-body init --profile core --client claude
+agent-body init --profile core --client claude --out-dir .
 agent-body body manifest
 ```
 
-> **安全、档位边界与退出保障**：`core` 档位（Schema `< 3.5 KB`）已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`；若需在 MCP 侧调用 `body_state` 的 `memory_retire`/`memory_history` 修订动作，请用 `agent-body init --profile dev`（CLI 侧随时可用 `agent-body memory retire` / `agent-body memory audit --history-id`）。所有状态默认落盘在用户目录 `~/.agent-body/`（不侵入你的 Git 工作区），L2 高风险写操作默认 Fail-Closed；若体验不适，可直接停用 MCP 配置并删除本地数据目录，零残留回退。
+> **安全、档位边界与退出保障**：
+> - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；若在 Git 仓库内生成 Hook，可按需将生成物加入 `.gitignore`。
+> - `core` 档位（10 个工具，Schema `< 3.5 KB`）已内置 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`。
+> - 记忆显式退役与演进链查询：CLI 随时可用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`；MCP 侧对应工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需使用 `--profile full`）。
+> - L2 高风险写操作默认 Fail-Closed；若体验不适，可直接停用 MCP 配置并删除 `~/.agent-body/`（及可选生成的客户端 Hook 文件），零残留回退。
 
 ---
 
 ## 三、需要你做什么？（轻负担、真实优先）
 
-1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 `handoff_save` / `handoff_resume`、带证据链与 CAS 版本保护的记忆修订 `memory add --supersedes` / `memory audit --history-id`、按需脱敏召回自证 `memory search --receipt` 与协作锁/端口检查）。
+1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 CLI `agent-body body handoff` / `agent-body body resume` 或 MCP `body_state` 的 `handoff_save` / `handoff_resume` 动作——注意**每个接力胶囊设计为单大脑一次性接管**，已消费后再拉取会返回 `already_resumed_by` 提示、带证据链与 CAS 版本保护的记忆修订 `memory add --supersedes` / `memory audit --history-id`、按需脱敏召回自证 `memory search --receipt` 与协作锁/端口检查）。
    - 如果想核验本体每次给你注入了什么、淘汰了什么，可以直接跑 `--receipt` 或 `memory audit --history-id <id>` 查看脱敏因果回执与修订演进链。
 2. **（可选）贡献一组配对 A/B 账本**：如果你有兴趣对照 [`track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json) 跑量化对比，请同时上报 **`cache_inclusive` 与 `uncached`** 双口径（参考 [`docs/eval/README.md`](README.md) 中的 `real_task_eval.py` 命令）。
 3. **提交真实回执（必须脱敏）**：

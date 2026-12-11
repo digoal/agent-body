@@ -124,10 +124,23 @@ impl SqliteStorageProvider {
 
         let mut merged: Vec<MemoryRecord> = Vec::new();
         let mut seen_ids = std::collections::HashSet::new();
+        let mut last_fts_err: Option<anyhow::Error> = None;
         'fts_loop: for fts_q in &candidates {
-            let mapped = stmt.query_map(params![fts_q, limit as i64], map_memory_row)?;
+            let mapped = match stmt.query_map(params![fts_q, limit as i64], map_memory_row) {
+                Ok(m) => m,
+                Err(e) => {
+                    last_fts_err = Some(e.into());
+                    continue;
+                }
+            };
             for row in mapped {
-                let row = row?;
+                let row = match row {
+                    Ok(r) => r,
+                    Err(e) => {
+                        last_fts_err = Some(e.into());
+                        continue 'fts_loop;
+                    }
+                };
                 if seen_ids.insert(row.id.clone()) {
                     merged.push(row);
                     if merged.len() >= limit {
@@ -141,6 +154,9 @@ impl SqliteStorageProvider {
         }
 
         if merged.is_empty() {
+            if let Some(err) = last_fts_err {
+                eprintln!("[SQLite][FTS] 查询候选回退 LIKE ({}): {}", query, err);
+            }
             let kw = format!("%{}%", query.trim().to_lowercase());
             let mut like_stmt = conn.prepare(
                 "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at

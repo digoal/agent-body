@@ -158,6 +158,16 @@ impl HybridSearchEngine {
         }
     }
 
+    /// 格式化 `search_mode` 为可读标题标签，避免在纯全文或降级时仍固定宣称“混合模式 RRF”
+    pub fn format_search_mode_label(search_mode: &str) -> String {
+        match search_mode {
+            "hybrid_rrf" => "混合模式 RRF".to_string(),
+            "fts_fallback" => "全文降级 fts_fallback".to_string(),
+            "fts_only_no_vectors" => "纯全文模式 fts_only_no_vectors".to_string(),
+            other => format!("检索模式 {}", other),
+        }
+    }
+
     /// 纯读内部混合检索（不触发 access_count / last_accessed_at 写入，避免非 Top-K 候选污染）
     async fn search_hybrid_inner_traced(
         &self,
@@ -188,8 +198,15 @@ impl HybridSearchEngine {
         let q_vec_ref = query_vec.as_deref();
         let hypergraph_enabled = self.hypergraph_projection_enabled;
         run_sync_storage(move || {
-            // 1. 获取 BM25 / FTS5 关键词排序列表
-            let fts_results = storage.search_memories_fts(query, limit * 2).unwrap_or_default();
+            // 1. 获取 BM25 / FTS5 关键词排序列表（失败时记录诊断原因供 HybridGateTrace 透出）
+            let mut fts_error: Option<String> = None;
+            let fts_results = match storage.search_memories_fts(query, limit * 2) {
+                Ok(rows) => rows,
+                Err(err) => {
+                    fts_error = Some(err.to_string());
+                    Vec::new()
+                }
+            };
             let mut fts_ranks: HashMap<String, usize> = HashMap::new();
             for (idx, m) in fts_results.iter().enumerate() {
                 fts_ranks.insert(m.id.clone(), idx + 1);
@@ -300,7 +317,7 @@ impl HybridSearchEngine {
             }
 
             // 3. 计算 Omni-RRF 得分并叠加记忆 weight/pinned 事实标量调制
-            let (search_mode, fallback_reason) = if q_vec_ref.is_none() {
+            let (search_mode, mut fallback_reason) = if q_vec_ref.is_none() {
                 (
                     "fts_fallback".to_string(),
                     Some("embedding_unavailable".to_string()),
@@ -313,6 +330,13 @@ impl HybridSearchEngine {
             } else {
                 ("hybrid_rrf".to_string(), None)
             };
+            if let Some(err_msg) = fts_error {
+                let tag = format!("fts_error: {}", err_msg);
+                fallback_reason = Some(match fallback_reason {
+                    Some(prev) => format!("{}; {}", prev, tag),
+                    None => tag,
+                });
+            }
             let raw_hit_count = fts_ranks
                 .len()
                 .saturating_add(vec_ranks.len())

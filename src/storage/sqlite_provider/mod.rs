@@ -213,6 +213,9 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '_')
             .collect();
+        let has_stripped_punct = word
+            .chars()
+            .any(|c| !c.is_alphanumeric() && c != '_' && c as u32 <= 0x7F);
         if sub_parts.len() > 1 && !clean_word.is_empty() {
             let clean_parts: Vec<String> = sub_parts
                 .into_iter()
@@ -221,7 +224,12 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
                 .collect();
             let exact = format!("\"{}\"", clean_word.replace('"', ""));
             if clean_parts.len() >= 2 {
-                primary_clauses.push(format!("({} OR ({}))", exact, clean_parts.join(" AND ")));
+                if has_stripped_punct {
+                    // 含 `.`/`/`/`-` 等分词符号时，无分隔粘连词（如 run_evalpy）不会命中索引，直接用子词显式 AND
+                    primary_clauses.push(format!("({})", clean_parts.join(" AND ")));
+                } else {
+                    primary_clauses.push(format!("({} OR ({}))", exact, clean_parts.join(" AND ")));
+                }
             } else {
                 primary_clauses.push(exact);
             }
@@ -233,7 +241,8 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
 
     let mut candidates = Vec::new();
     if !primary_clauses.is_empty() {
-        candidates.push(primary_clauses.join(" "));
+        // 显式 AND 连接：SQLite FTS5 不允许括号子句后接隐式 AND（如 `(...) "term"`）
+        candidates.push(primary_clauses.join(" AND "));
     }
     // 仅当查询包含多个空格分隔词时启用词级 OR 兜底，避免单个 snake_case 标识符（如 ghost_dead_script）退化为单词素误召回
     if primary_clauses.len() > 1 {
@@ -662,5 +671,75 @@ impl SqliteStorageProvider {
             expires_at: row.get(7)?,
             metadata,
         })
+    }
+}
+
+#[cfg(test)]
+mod fts_candidate_tests {
+    use super::*;
+    use crate::storage::{MemoryRecord, StorageProvider};
+
+    #[test]
+    fn test_build_fts_query_candidates_uses_explicit_and_after_groups() {
+        let cands = build_fts_query_candidates("run_eval.py 输出");
+        assert!(!cands.is_empty());
+        assert!(
+            cands[0].contains(") AND \"输出\""),
+            "expected explicit AND after parenthesized group, got: {}",
+            cands[0]
+        );
+        assert!(
+            !cands[0].contains("run_evalpy"),
+            "dotted filename should not emit dead unpunctuated concat token: {}",
+            cands[0]
+        );
+
+        let slash_cands = build_fts_query_candidates("src/main.rs 入口");
+        assert!(slash_cands[0].contains(") AND \"入口\""), "{}", slash_cands[0]);
+    }
+
+    #[test]
+    fn test_sqlite_fts_search_handles_filename_plus_terms_without_syntax_error() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        provider.init().expect("init");
+        let rec = MemoryRecord {
+            id: "mem-fts-file-1".to_string(),
+            memory_type: "decision".to_string(),
+            content: "scripts/run_eval.py 输出 JSONL 格式报告与 src/main.rs 入口 README.md 内容".to_string(),
+            summary: Some("run_eval.py 输出规范".to_string()),
+            source_agent: Some("tester".to_string()),
+            source_session: None,
+            tags: vec!["eval".to_string()],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: Vec::new(),
+            provenance: "manual".to_string(),
+            confidence: 1.0,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+        };
+        provider.insert_memory(&rec).expect("insert_memory");
+
+        for q in [
+            "run_eval.py 输出",
+            "README.md 内容",
+            "src/main.rs 入口",
+            "run_eval.py 输出 JSONL",
+        ] {
+            let hits = provider
+                .search_memories_fts(q, 5)
+                .unwrap_or_else(|e| panic!("FTS search `{}` failed: {}", q, e));
+            assert!(
+                hits.iter().any(|h| h.id == "mem-fts-file-1"),
+                "expected hit for query `{}`, got {:?}",
+                q,
+                hits.iter().map(|h| &h.id).collect::<Vec<_>>()
+            );
+        }
     }
 }

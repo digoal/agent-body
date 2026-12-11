@@ -19,31 +19,30 @@
 ### 步骤 A：安装与预检
 
 ```bash
-# 方式 1（推荐）：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览）
-curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core
+# 方式 1：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览；国内可用 AGENT_BODY_MIRROR=https://gh-proxy.com/ 仅加速 tarball，校验仍直连 GitHub）
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 
-# 方式 2：从源码构建安装（需 Rust 工具链，含最新 `init` 命令与全部边界修复）
+# 方式 2（推荐，含最新 `shell_guard` 护栏与全部边界修复；注：`v1.2.3` 的 shell 护栏为早期版本）：从源码构建安装
 make install
 agent-body --version
 agent-body preflight
 ```
 
-### 步骤 B：在个人/团队仓库初始化或对接 MCP 客户端
+### 步骤 B：在个人/团队仓库初始化并对接 MCP 客户端
 
 ```bash
 cd /path/to/your-project
+# 1. 初始化：默认仅写 ~/.agent-body/（不侵入 Git 工作区）；附加 --out-dir . 才会在项目根目录生成 Hook 文件（--out-dir 传项目根目录而非 .claude）
+agent-body init --profile core --client claude --out-dir .
+# 2. 确认本体感知正常
 agent-body body manifest
 ```
 
-按默认轻量配置初始化（默认 `--profile core`，持久化 `mcp_profile = "core"`、建库并运行环境预检；附加 `--client <agy|claude|codex|cursor|hermes>` 可同步生成客户端 Hook 并打印即插即用 MCP 配置片段，需要指定 Hook 目录时可加 `--out-dir <path>`）：
-
-```bash
-agent-body init --profile core --client claude
-```
-
-> 档位边界说明：`core`（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt` 以及 `body_memory_add` 的 `supersedes_id` / `expected_version`；若需在 MCP 侧使用 `body_state` 修订与历史动作（`memory_retire` / `memory_history`），请改用 `agent-body init --profile dev` 或通过 CLI `agent-body memory retire` / `agent-body memory audit --history-id` 操作。
-
-> 如需排查或临时退回，可直接卸载服务并删除项目本地索引，零宿主机破坏。
+> 档位与命令边界说明：
+> - `core` 档位（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。
+> - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
+> - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
+> - 如在仓库内用 `--out-dir .` 生成了 Hook 文件，可按需加入 `.gitignore`；需要回退时停用 MCP 并删除 `~/.agent-body/` 与对应 Hook 文件即可，零宿主机破坏。
 
 ---
 

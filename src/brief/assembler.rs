@@ -407,40 +407,56 @@ impl BriefAssembler {
             }
         }
 
-        // 2. 活跃监听端口：优先消费 fact_nodes(port)，空库时回退物理探针
+        // 2. 活跃监听端口：优先消费 fact_nodes(port)，空库时回退物理探针（先按 port+process 去重后再截断）
         if !port_nodes.is_empty() {
-            let port_line = port_nodes
-                .iter()
-                .take(max_ports)
-                .map(|n| {
-                    let port_str = n
-                        .properties
-                        .get("port")
-                        .and_then(|v| v.as_u64())
-                        .map(|p| p.to_string())
-                        .unwrap_or_else(|| n.name.trim_start_matches("port:").to_string());
-                    let proc_name = n
-                        .properties
-                        .get("process_name")
-                        .or_else(|| n.properties.get("process"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("未知");
-                    format!(":{} ({})", port_str, proc_name.chars().take(20).collect::<String>())
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            lines.push(format!("- **活跃端口**: {}\n", port_line));
+            let mut seen_ports = std::collections::HashSet::new();
+            let mut entries = Vec::new();
+            for n in &port_nodes {
+                let port_str = n
+                    .properties
+                    .get("port")
+                    .and_then(|v| v.as_u64())
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| n.name.trim_start_matches("port:").to_string());
+                let proc_name: String = n
+                    .properties
+                    .get("process_name")
+                    .or_else(|| n.properties.get("process"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("未知")
+                    .chars()
+                    .take(20)
+                    .collect();
+                if seen_ports.insert((port_str.clone(), proc_name.clone())) {
+                    entries.push(format!(":{} ({})", port_str, proc_name));
+                    if entries.len() >= max_ports {
+                        break;
+                    }
+                }
+            }
+            lines.push(format!("- **活跃端口**: {}\n", entries.join(", ")));
             score = score.saturating_add(10);
         } else {
             match FactFacade::query_ports() {
                 Ok(ports) if !ports.is_empty() => {
-                    let port_line = ports
-                        .iter()
-                        .take(max_ports)
-                        .map(|p| format!(":{} ({})", p.port, p.process_name.as_deref().unwrap_or("未知").chars().take(20).collect::<String>()))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    lines.push(format!("- **活跃端口**: {}\n", port_line));
+                    let mut seen_ports = std::collections::HashSet::new();
+                    let mut entries = Vec::new();
+                    for p in ports {
+                        let proc_name: String = p
+                            .process_name
+                            .as_deref()
+                            .unwrap_or("未知")
+                            .chars()
+                            .take(20)
+                            .collect();
+                        if seen_ports.insert((p.port.to_string(), proc_name.clone())) {
+                            entries.push(format!(":{} ({})", p.port, proc_name));
+                            if entries.len() >= max_ports {
+                                break;
+                            }
+                        }
+                    }
+                    lines.push(format!("- **活跃端口**: {}\n", entries.join(", ")));
                     score = score.saturating_add(10);
                 }
                 _ => {
@@ -1285,5 +1301,51 @@ mod tests {
             !output.receipt.delivered.is_empty() || !output.receipt.omitted.is_empty(),
             "receipt must trace delivered/omitted entries"
         );
+    }
+
+    #[test]
+    fn test_brief_deduplicates_ports_before_truncation() {
+        use crate::storage::models::FactNodeRecord;
+
+        let storage = Storage::open_in_memory().expect("in-memory");
+        for (id, name, port, proc_name) in [
+            ("fn-port-22-v4", "port:22@0.0.0.0", 22u64, "sshd"),
+            ("fn-port-22-v6", "port:22@[::]", 22u64, "sshd"),
+            ("fn-port-139-v4", "port:139@0.0.0.0", 139u64, "smbd"),
+            ("fn-port-139-v6", "port:139@[::]", 139u64, "smbd"),
+            ("fn-port-8756", "port:8756@0.0.0.0", 8756u64, "agent-body"),
+        ] {
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "port".to_string(),
+                    name: name.to_string(),
+                    label: format!("{}:{} ({})", proc_name, port, name),
+                    properties: serde_json::json!({
+                        "port": port,
+                        "process_name": proc_name,
+                    }),
+                    updated_at: Some("2026-12-11T00:00:00Z".to_string()),
+                })
+                .expect("upsert port");
+        }
+
+        let assembler = BriefAssembler::new(storage, None);
+        let output = assembler
+            .assemble(&BriefRequest {
+                query: "check port".to_string(),
+                session_id: "sess-port-dedup".to_string(),
+                budget_tokens: 900,
+            })
+            .expect("assemble");
+
+        let port_line = output
+            .markdown
+            .lines()
+            .find(|l| l.contains("**活跃端口**"))
+            .expect("must contain active ports line");
+        assert_eq!(port_line.matches(":22 (sshd)").count(), 1);
+        assert_eq!(port_line.matches(":139 (smbd)").count(), 1);
+        assert!(port_line.contains(":8756 (agent-body)"));
     }
 }

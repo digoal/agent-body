@@ -1,6 +1,8 @@
 import datetime as dt
 import importlib.util
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,12 +18,17 @@ canary = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(canary)
 
 
-def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+def _run_cli(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    merged_env = None
+    if env is not None:
+        merged_env = os.environ.copy()
+        merged_env.update(env)
     return subprocess.run(
         [sys.executable, str(SCRIPT_PATH), *args],
         cwd=ROOT,
         capture_output=True,
         text=True,
+        env=merged_env,
     )
 
 
@@ -278,6 +285,56 @@ class CanaryFeedbackTallyTests(unittest.TestCase):
             self.assertEqual(parsed["verdict"], "GO")
             self.assertEqual(parsed["qualified_external_testers"], 3)
             self.assertEqual(parsed["dual_metric_qualified_testers"], 3)
+
+    def test_draft_appends_readonly_local_db_aggregates_without_leaking_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            db_path = tmp_dir / "body.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT, created_at TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE body_checkpoints (checkpoint_id TEXT PRIMARY KEY, created_at TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO memories VALUES ('m1', 'secret sk-secret1234567890 in /home/alice/private', '2026-12-01T10:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO memories VALUES ('m2', 'another secretBearer', '2026-12-10T12:00:00Z')"
+            )
+            conn.execute(
+                "INSERT INTO body_checkpoints VALUES ('cp1', '2026-12-10T13:00:00Z')"
+            )
+            conn.commit()
+            conn.close()
+
+            draft_file = tmp_dir / "draft_db.md"
+            res = _run_cli(
+                "draft",
+                "--skip-preflight",
+                "--version",
+                "v1.2.4",
+                "--platform",
+                "linux-x86_64",
+                "--client",
+                "claude-code",
+                "--profile",
+                "core",
+                "--days",
+                "10",
+                "--out",
+                str(draft_file),
+                env={"AGENT_BODY_HOME": str(tmp_dir)},
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            draft_md = draft_file.read_text(encoding="utf-8")
+            self.assertIn("Local DB evidence (read-only aggregates):", draft_md)
+            self.assertIn("memories=2", draft_md)
+            self.assertIn("checkpoints=1", draft_md)
+            self.assertIn("span=2026-12-01..2026-12-10", draft_md)
+            self.assertNotIn("sk-secret1234567890", draft_md)
+            self.assertNotIn("/home/alice/private", draft_md)
 
 
 if __name__ == "__main__":

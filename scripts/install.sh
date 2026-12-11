@@ -10,6 +10,7 @@ VERSION="${AGENT_BODY_VERSION:-latest}"
 BIN_DIR="${AGENT_BODY_BIN_DIR:-$HOME/.local/bin}"
 PROFILE="${AGENT_BODY_PROFILE:-core}"
 CLIENT="${AGENT_BODY_CLIENT:-}"
+MIRROR="${AGENT_BODY_MIRROR:-}"
 NO_INIT=0
 DRY_RUN=0
 TARBALL=""
@@ -26,13 +27,14 @@ Options:
   --bin-dir <dir>       Destination directory for binary (default: ~/.local/bin)
   --profile <profile>   MCP tool profile passed to `init`: core | dev | ops | full (default: core)
   --client <client>     Optional client for `init`: claude | cursor | codex | agy | hermes | git
+  --mirror <prefix>     Optional GitHub download mirror prefix for tarball (SHA-256 stays direct)
   --no-init             Install binary only; skip running `agent-body init`
   --dry-run             Print resolved URLs/paths and exit without downloading or writing
   --tarball <path>      Install from local .tar.gz (requires <path>.sha256); skips download
   -h, --help            Show this help message
 
 Environment overrides:
-  AGENT_BODY_VERSION, AGENT_BODY_BIN_DIR, AGENT_BODY_PROFILE, AGENT_BODY_CLIENT, AGENT_BODY_REPO
+  AGENT_BODY_VERSION, AGENT_BODY_BIN_DIR, AGENT_BODY_PROFILE, AGENT_BODY_CLIENT, AGENT_BODY_REPO, AGENT_BODY_MIRROR
 EOF
 }
 
@@ -61,6 +63,11 @@ while [ "$#" -gt 0 ]; do
     --client)
       [ "$#" -ge 2 ] || die "--client requires a value"
       CLIENT="$2"
+      shift 2
+      ;;
+    --mirror)
+      [ "$#" -ge 2 ] || die "--mirror requires a value"
+      MIRROR="$2"
       shift 2
       ;;
     --no-init)
@@ -129,12 +136,22 @@ ASSET_NAME="$(detect_asset)"
 if [ -n "$TARBALL" ]; then
   ASSET_URL="file://${TARBALL}"
   SHA_URL="file://${TARBALL}.sha256"
-elif [ "$VERSION" = "latest" ]; then
-  ASSET_URL="https://github.com/${REPO}/releases/latest/download/${ASSET_NAME}"
-  SHA_URL="${ASSET_URL}.sha256"
 else
-  ASSET_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET_NAME}"
-  SHA_URL="${ASSET_URL}.sha256"
+  if [ "$VERSION" = "latest" ]; then
+    DIRECT_ASSET_URL="https://github.com/${REPO}/releases/latest/download/${ASSET_NAME}"
+  else
+    DIRECT_ASSET_URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET_NAME}"
+  fi
+  # SHA-256 校验文件始终直连 GitHub 信任根获取，仅大体积 tarball 允许走镜像加速
+  SHA_URL="${DIRECT_ASSET_URL}.sha256"
+  if [ -n "$MIRROR" ]; then
+    case "$MIRROR" in
+      */|*=) ASSET_URL="${MIRROR}${DIRECT_ASSET_URL}" ;;
+      *)     ASSET_URL="${MIRROR}/${DIRECT_ASSET_URL}" ;;
+    esac
+  else
+    ASSET_URL="${DIRECT_ASSET_URL}"
+  fi
 fi
 
 INIT_PREVIEW="${BIN_DIR}/agent-body init --profile ${PROFILE}"
@@ -172,8 +189,15 @@ else
   LOCAL_TGZ="${TMP_DIR}/${ASSET_NAME}"
   LOCAL_SHA="${TMP_DIR}/${ASSET_NAME}.sha256"
   printf 'Downloading %s...\n' "$ASSET_URL"
-  curl -fsSL --retry 3 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
-    || die "Failed to download ${ASSET_URL} (verify release tag/network or see INSTALL.md)"
+  if [ -t 2 ]; then
+    curl -fL -# -C - --retry 3 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || curl -fL -# --retry 2 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || die "Failed to download ${ASSET_URL} (verify release tag/network/mirror or see INSTALL.md)"
+  else
+    curl -fsSL -C - --retry 3 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || curl -fsSL --retry 2 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || die "Failed to download ${ASSET_URL} (verify release tag/network/mirror or see INSTALL.md)"
+  fi
   curl -fsSL --retry 3 --connect-timeout 15 -o "$LOCAL_SHA" "$SHA_URL" \
     || die "Failed to download ${SHA_URL}; refusing unverified install."
 fi

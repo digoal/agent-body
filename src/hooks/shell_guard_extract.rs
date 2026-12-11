@@ -772,9 +772,33 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             if has_r
                 && has_f
                 && targets.iter().any(|t| {
+                    let trimmed = t.trim();
+                    let clean = if trimmed.len() > 1 {
+                        trimmed.trim_end_matches('/')
+                    } else {
+                        trimmed
+                    };
                     matches!(
-                        t.trim(),
-                        "/" | "/*" | "~" | "~/" | "~/*" | "$HOME" | "${HOME}" | "$HOME/*" | "${HOME}/*" | "." | "./"
+                        clean,
+                        "/" | "/*"
+                            | "~"
+                            | "~/*"
+                            | "$HOME"
+                            | "${HOME}"
+                            | "$HOME/*"
+                            | "${HOME}/*"
+                            | "."
+                            | "./*"
+                            | ".."
+                            | "../*"
+                            | "/usr"
+                            | "/usr/*"
+                            | "/var/lib"
+                            | "/var/lib/*"
+                            | "/home"
+                            | "/home/*"
+                            | "/root"
+                            | "/root/*"
                     )
                 })
             {

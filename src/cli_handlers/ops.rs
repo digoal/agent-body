@@ -172,6 +172,31 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     };
                     let res = engine.try_acquire(&req)?;
                     println!("{}", serde_json::to_string_pretty(&res)?);
+                    match &res {
+                        agent_body::coordination::LockResult::Granted { .. } => {}
+                        agent_body::coordination::LockResult::Denied {
+                            holder_agent,
+                            expires_at,
+                            suggestion,
+                            ..
+                        } => {
+                            anyhow::bail!(
+                                "协调锁申请被拒绝: 资源已被 {} 持有 (过期={}) - {}",
+                                holder_agent,
+                                expires_at,
+                                suggestion
+                            );
+                        }
+                        agent_body::coordination::LockResult::Deadlock { cycle_agents, .. } => {
+                            anyhow::bail!("协调锁申请检测到死锁环: {}", cycle_agents.join(" -> "));
+                        }
+                        agent_body::coordination::LockResult::Timeout { wait_id, .. } => {
+                            anyhow::bail!("协调锁申请超时 (wait_id={})", wait_id);
+                        }
+                        agent_body::coordination::LockResult::Error { message } => {
+                            anyhow::bail!("协调锁申请失败: {}", message);
+                        }
+                    }
                 }
                 CoordinationCommands::List { resource_type } => {
                     let rt_opt = resource_type.as_deref().map(agent_body::coordination::ResourceType::from_str_loose);
@@ -218,8 +243,10 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                             "⚠️ 锁 `{}` 释放被拒绝：当前非持有者 (请指定正确的 --holder-agent 或使用 --force=true)。",
                             display_id
                         );
+                        anyhow::bail!("锁 `{}` 释放被拒绝：当前非持有者", display_id);
                     } else {
                         println!("⚠️ 未找到指定锁（lock_id/资源标识均未命中活跃锁）或该锁已自动过期。");
+                        anyhow::bail!("未找到活跃锁或已过期: {}", display_id);
                     }
                 }
                 CoordinationCommands::Renew {
@@ -749,9 +776,11 @@ pub(crate) fn handle_init(
         None => None,
     };
     let mcp_snippet = client_type.and_then(client_mcp_snippet);
-    let hook_path = hook_res
+    let hook_written_path = hook_res
         .as_ref()
-        .and_then(|r| r.written_path.clone().or_else(|| Some(r.relative_path.clone())));
+        .filter(|_| !dry_run)
+        .and_then(|r| r.written_path.clone());
+    let hook_template_path = hook_res.as_ref().map(|r| r.relative_path.clone());
     let manifest = storage_opt.as_ref().map(agent_body::body::BodyManifestEngine::build);
 
     if json {
@@ -766,7 +795,9 @@ pub(crate) fn handle_init(
             "preflight_passed_required": preflight.passed_required,
             "body_id": manifest.as_ref().map(|m| m.body_id.as_str()),
             "organs_count": manifest.as_ref().map(|m| m.organs.len()).unwrap_or(0),
-            "hook_path": hook_path,
+            "hook_written": hook_written_path.is_some(),
+            "hook_path": hook_written_path,
+            "hook_template_path": hook_template_path,
             "mcp_config_hint": mcp_snippet.map(|(h, _)| h),
             "mcp_config_snippet": mcp_snippet.map(|(_, s)| s),
             "next_steps": [
@@ -790,8 +821,20 @@ pub(crate) fn handle_init(
         if let Some(m) = &manifest {
             println!("  - 本体身份: {} ({} 大器官在线)", m.body_id, m.organs.len());
         }
-        if let Some(hp) = &hook_path {
-            println!("  - 客户端 Hook: {}", hp);
+        if let Some(res) = &hook_res {
+            if let Some(wp) = hook_written_path.as_deref() {
+                println!("  - 客户端 Hook: {} (已写入；若在 Git 仓库中按需加入 .gitignore)", wp);
+                for comp in &res.companion_files {
+                    if let Some(cp) = &comp.written_path {
+                        println!("      + 配套文件: {}", cp);
+                    }
+                }
+            } else {
+                println!(
+                    "  - 客户端 Hook: 未落盘 (默认不侵入工作区；如需在当前项目写入 {} 及配套护栏脚本，请追加 --out-dir .)",
+                    res.relative_path
+                );
+            }
         }
         if let Some((hint, snippet)) = mcp_snippet {
             println!("  - MCP 接入片段 ({}):", hint);

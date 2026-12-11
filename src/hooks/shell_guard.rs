@@ -82,15 +82,29 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
         }
     }
 
-    if normalized.trim_end_matches('/') == "/etc" || orig_norm.trim_end_matches('/') == "/etc" {
-        return Some("系统配置根目录 /etc，禁止直接批量写入或解压覆盖");
+    let norm_dir = normalized.trim_end_matches('/');
+    let orig_dir = orig_norm.trim_end_matches('/');
+    if matches!(
+        norm_dir,
+        "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
+    ) || matches!(
+        orig_dir,
+        "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
+    ) {
+        return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
+    }
+    if norm_dir.ends_with("/.agent-body")
+        || orig_dir == "~/.agent-body"
+        || orig_dir == ".agent-body"
+    {
+        return Some("Agent 本体状态根目录，禁止通过 Shell 直接覆盖或删除");
     }
 
-    let file_name = normalized
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(&normalized);
+    let file_name = norm_dir.rsplit('/').next().unwrap_or(norm_dir);
+    let orig_file = orig_dir.rsplit('/').next().unwrap_or(orig_dir);
+    if matches!(file_name, ".ssh" | ".gnupg") || matches!(orig_file, ".ssh" | ".gnupg") {
+        return Some("SSH/GPG 凭据目录，禁止直接写入或删除");
+    }
     if file_name == ".env"
         || (file_name.starts_with(".env.")
             && !matches!(

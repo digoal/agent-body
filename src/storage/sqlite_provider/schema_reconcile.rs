@@ -155,6 +155,19 @@ pub(super) fn reconcile_sqlite_schema(conn: &Connection) -> Result<()> {
 }
 
 fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
+    let max_migration_ver: i64 = conn
+        .query_row("SELECT COALESCE(MAX(version), 0) FROM migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0);
+    let memories_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+        .unwrap_or(0);
+    let assets_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))
+        .unwrap_or(0);
+    let is_fresh_db = max_migration_ver <= 1 && memories_count == 0 && assets_count == 0;
+
     let mut migrated_any = false;
 
     // 0. 历史 assets 表先补 content_text 列：否则 schema.sql 已建的触发器引用 NEW.content_text，
@@ -291,7 +304,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
          ON audit_events(created_at DESC);",
     )?;
 
-    if ensure_exclusive_lock_unique_index(conn)? {
+    if ensure_exclusive_lock_unique_index(conn)? && !is_fresh_db {
         migrated_any = true;
     }
 
@@ -374,7 +387,9 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         if trigram_has_bloat_cols {
             eprintln!("[SQLite][MIGRATE] 已将 assets_trigram_fts 从 5 列瘦身为 3 列 (path, description, tags)");
         }
-        migrated_any = true;
+        if !is_fresh_db || trigram_has_bloat_cols {
+            migrated_any = true;
+        }
     }
 
     // 4. 校验并自动修复外部内容型 FTS5 虚表与基表行计数失步（防历史库新建 FTS5 后 UPDATE 触发 SQLITE_CORRUPT_VTAB 267）
@@ -539,7 +554,7 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![env!("CARGO_PKG_VERSION")],
     )?;
 
-    if migrated_any {
+    if !is_fresh_db && migrated_any {
         eprintln!("[SQLite][MIGRATE] 历史数据库 Schema 自动自愈完成，所有历史记录已无损保留");
     }
     Ok(())

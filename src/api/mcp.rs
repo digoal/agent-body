@@ -1452,7 +1452,11 @@ mod tests {
         let mem_std_text = mem_std_v["result"]["content"][0]["text"]
             .as_str()
             .expect("mem std text");
-        assert!(mem_std_text.contains("混合模式 RRF, gate="));
+        assert!(
+            mem_std_text.contains("记忆检索结果 (") && mem_std_text.contains(", gate="),
+            "unexpected search header: {}",
+            mem_std_text
+        );
         assert!(mem_std_text.contains("mem-jit-crit"));
         assert!(crate::benchmark::provenance::estimate_tokens(mem_std_text) <= 90);
 

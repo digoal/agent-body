@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -234,6 +234,60 @@ exit 0
         }
     }
 
+    fn normalize_target_dir<'a>(client: ClientType, raw: &'a Path) -> std::borrow::Cow<'a, Path> {
+        let client_subdir: Option<&str> = match client {
+            ClientType::Claude => Some(".claude"),
+            ClientType::Cursor => Some(".cursor"),
+            ClientType::Codex => Some(".codex"),
+            ClientType::Hermes => Some(".hermes"),
+            ClientType::Agy => Some(".gemini"),
+            ClientType::Git => Some(".git"),
+        };
+        let fname = raw.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let mut adjusted: Option<PathBuf> = None;
+        if client == ClientType::Agy && fname == "config" {
+            if let Some(p) = raw.parent().filter(|p| p.file_name().and_then(|s| s.to_str()) == Some(".gemini")) {
+                adjusted = p.parent().map(|gp| if gp.as_os_str().is_empty() { PathBuf::from(".") } else { gp.to_path_buf() });
+            }
+        } else if client == ClientType::Git && fname == "hooks" {
+            if let Some(p) = raw.parent().filter(|p| p.file_name().and_then(|s| s.to_str()) == Some(".git")) {
+                adjusted = p.parent().map(|gp| if gp.as_os_str().is_empty() { PathBuf::from(".") } else { gp.to_path_buf() });
+            }
+        } else if Some(fname) == client_subdir {
+            adjusted = raw.parent().map(|p| if p.as_os_str().is_empty() { PathBuf::from(".") } else { p.to_path_buf() });
+        }
+        if let Some(root) = adjusted {
+            eprintln!(
+                "[Hooks][WARN] --out-dir 应传入项目根目录而非 {:?}，已自动规范化为 {:?}",
+                raw, root
+            );
+            std::borrow::Cow::Owned(root)
+        } else {
+            std::borrow::Cow::Borrowed(raw)
+        }
+    }
+
+    fn display_written_path(path: &Path) -> String {
+        let abs = if path.is_relative() {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        } else {
+            path.to_path_buf()
+        };
+        let mut clean = PathBuf::new();
+        for comp in abs.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    clean.pop();
+                }
+                other => clean.push(other.as_os_str()),
+            }
+        }
+        clean.to_string_lossy().to_string()
+    }
+
     /// 执行 Hook 配置生成
     pub fn generate(
         client: ClientType,
@@ -242,10 +296,12 @@ exit 0
     ) -> Result<GeneratedHookConfig> {
         let relative_path = Self::default_relative_path(client);
         let (content, executable) = Self::render_template(client);
+        let normalized_dir = target_dir.map(|d| Self::normalize_target_dir(client, d));
+        let base_dir_ref = normalized_dir.as_deref();
 
         let mut written_path = None;
 
-        if let Some(base_dir) = target_dir {
+        if let Some(base_dir) = base_dir_ref {
             let full_path = base_dir.join(relative_path);
             if !dry_run {
                 if let Some(parent) = full_path.parent() {
@@ -264,13 +320,13 @@ exit 0
                     }
                 }
             }
-            written_path = Some(full_path.to_string_lossy().to_string());
+            written_path = Some(Self::display_written_path(&full_path));
         }
 
         let mut companion_files = Vec::new();
         for (comp_rel, comp_content, comp_exec) in Self::companion_templates(client) {
             let mut comp_written = None;
-            if let Some(base_dir) = target_dir {
+            if let Some(base_dir) = base_dir_ref {
                 let comp_full = base_dir.join(comp_rel);
                 if !dry_run {
                     if let Some(parent) = comp_full.parent() {
@@ -289,7 +345,7 @@ exit 0
                         }
                     }
                 }
-                comp_written = Some(comp_full.to_string_lossy().to_string());
+                comp_written = Some(Self::display_written_path(&comp_full));
             }
             companion_files.push(GeneratedCompanionFile {
                 relative_path: comp_rel.to_string(),
@@ -517,5 +573,21 @@ mod tests {
                 assert_eq!(mode & 0o111, 0o111, "{:?} 必须具有可执行权限", exec_path);
             }
         }
+    }
+
+    #[test]
+    fn test_generate_without_out_dir_does_not_claim_written_and_avoids_dot_claude_nesting() {
+        let no_dir = ClientHookGenerator::generate(ClientType::Claude, None, false).unwrap();
+        assert!(no_dir.written_path.is_none());
+        assert!(no_dir.companion_files.iter().all(|c| c.written_path.is_none()));
+
+        let repo = tempdir().unwrap();
+        let dot_claude = repo.path().join(".claude");
+        fs::create_dir_all(&dot_claude).unwrap();
+        let nested = ClientHookGenerator::generate(ClientType::Claude, Some(&dot_claude), false).unwrap();
+        assert!(nested.written_path.is_some());
+        assert!(repo.path().join("CLAUDE.md").exists());
+        assert!(repo.path().join(".claude/settings.json").exists());
+        assert!(!repo.path().join(".claude/.claude").exists());
     }
 }

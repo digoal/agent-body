@@ -44,18 +44,18 @@ impl ConventionsEngine {
             EngineeringConvention {
                 category: "tooling".to_string(),
                 rule_title: "文件搜索工具选型".to_string(),
-                requirement: "找文件名优先使用 `fd`；正文检索优先使用 `rg`（ripgrep）并指定 `--type`，禁止无序全盘 find。".to_string(),
+                requirement: "正文检索优先使用带过滤的 `rg`（ripgrep，指定 `--type` 或忽略规则），避免无过滤全盘 find 扫爆工作区。".to_string(),
                 applies_to: vec!["code".to_string(), "script".to_string(), "ops".to_string()],
                 severity: "RECOMMENDED".to_string(),
             },
 
-            // 2. 本地化与时区
+            // 2. 本地化与时区（默认中立，尊重宿主机与仓库语言；仅在显式 AGENT_BODY_LOCALE=zh* 时倾向中文/UTC+8）
             EngineeringConvention {
                 category: "timezone".to_string(),
-                rule_title: "北京时区与中文基准".to_string(),
-                requirement: "宿主机上所有时间戳、文章发布日期、日志归档与汇报，默认统一采用北京时间 (Asia/Shanghai, UTC+8)；默认采用中文进行严谨业务沟通。".to_string(),
+                rule_title: "时区与语言一致性".to_string(),
+                requirement: "时间戳、日志与报告默认遵循宿主机/系统时区以及当前用户或代码仓库的主要语言；若需统一跨时区格式，优先采用 ISO-8601。".to_string(),
                 applies_to: vec!["all".to_string(), "article".to_string(), "ops".to_string()],
-                severity: "HIGH".to_string(),
+                severity: "RECOMMENDED".to_string(),
             },
 
             // 3. 数据真实性与权威底线
@@ -166,12 +166,18 @@ impl ConventionsEngine {
             })
             .collect();
 
-        // 如果没有 codegraph，将 codegraph 规则提示降级或替换为推荐构建
+        // 未检测到 .codegraph 时直接省略 CodeGraph 规则，避免对未使用该工具的用户输出安装催促
         if !has_codegraph {
+            active.retain(|c| !c.rule_title.contains("CodeGraph"));
+        }
+        // 仅当显式设置 AGENT_BODY_LOCALE=zh* 时才附加北京时间/中文倾向
+        let locale_zh = std::env::var("AGENT_BODY_LOCALE")
+            .map(|v| v.trim().to_ascii_lowercase().starts_with("zh"))
+            .unwrap_or(false);
+        if locale_zh {
             for c in &mut active {
-                if c.rule_title.contains("CodeGraph") {
-                    c.requirement = "当前项目未检测到 .codegraph，建议浅克隆后执行 `codegraph init` 构建代码地图以加速符号定位。".to_string();
-                    c.severity = "RECOMMENDED".to_string();
+                if c.category == "timezone" {
+                    c.requirement = "按环境配置 (AGENT_BODY_LOCALE=zh)，时间戳与报告默认采用北京时间 (Asia/Shanghai, UTC+8) 与中文沟通，跨团队协作时附 ISO-8601。".to_string();
                 }
             }
         }
@@ -208,7 +214,10 @@ impl ConventionsEngine {
         } else {
             "all"
         };
-        let rep = Self::get_conventions_for_context(ctx, true);
+        let has_codegraph = std::env::current_dir()
+            .map(|d| d.join(".codegraph").exists())
+            .unwrap_or(false);
+        let rep = Self::get_conventions_for_context(ctx, has_codegraph);
         rep.active_conventions
     }
 }
@@ -226,21 +235,25 @@ mod tests {
         assert!(all.len() >= 6);
         assert!(all.iter().any(|c| c.rule_title.contains("CodeGraph")));
         assert!(all.iter().any(|c| c.rule_title.contains("真实性门禁")));
-        assert!(all.iter().any(|c| c.rule_title.contains("北京时区")));
+        assert!(all.iter().any(|c| c.rule_title.contains("时区与语言一致性")));
     }
 
     #[test]
     fn test_contextual_filter_for_article() {
         let rep = ConventionsEngine::get_conventions_for_context("article", false);
         assert_eq!(rep.context_type, "article");
-        // 文章场景必须包含真实性门禁、SVG独立落盘、北京时区
+        // 文章场景必须包含真实性门禁、SVG独立落盘、时区与语言一致性，且未启用 .codegraph 时不应强推 CodeGraph
         assert!(rep.brief_prompt_injection.contains("真实性门禁"));
         assert!(rep.brief_prompt_injection.contains("SVG"));
-        assert!(rep.brief_prompt_injection.contains("北京时区"));
+        assert!(rep.brief_prompt_injection.contains("时区与语言一致性"));
+        assert!(!rep.brief_prompt_injection.contains("CodeGraph"));
     }
 
     #[test]
     fn test_contextual_filter_for_code_with_codegraph() {
+        let without_cg = ConventionsEngine::get_conventions_for_context("code", false);
+        assert!(!without_cg.brief_prompt_injection.contains("CodeGraph"));
+
         let rep = ConventionsEngine::get_conventions_for_context("code", true);
         assert_eq!(rep.context_type, "code");
         assert!(rep.brief_prompt_injection.contains("CodeGraph 优先"));

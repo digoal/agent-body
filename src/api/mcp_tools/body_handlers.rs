@@ -377,13 +377,37 @@ impl McpToolRegistry {
                             cid,
                             target_model,
                         )?;
-                        Ok(serde_json::to_string_pretty(&serde_json::json!({
-                            "resumed": outcome.is_some(),
-                            "checkpoint": outcome.as_ref().map(|o| &o.checkpoint),
-                            "attach_mode": outcome.as_ref().map(|o| &o.attach_mode),
-                            "reason": outcome.as_ref().map(|o| &o.reason),
-                            "brief_snippet": outcome.as_ref().map(|o| &o.brief_snippet),
-                        }))?)
+                        if let Some(ref o) = outcome {
+                            Ok(serde_json::to_string_pretty(&serde_json::json!({
+                                "resumed": true,
+                                "checkpoint": &o.checkpoint,
+                                "attach_mode": &o.attach_mode,
+                                "reason": &o.reason,
+                                "brief_snippet": &o.brief_snippet,
+                            }))?)
+                        } else {
+                            let hint = ContinuityManager::inspect_latest_resumed_hint(&self.storage, cid)?;
+                            let reason = if let Some(ref last) = hint {
+                                format!(
+                                    "当前暂无活跃待接力胶囊；最近胶囊 `{}` 已于 {} 被 `{}` 接力消费 (请确认无并发重复接力，或先执行 handoff_save)",
+                                    last.checkpoint_id,
+                                    last.resumed_at.as_deref().unwrap_or("unknown"),
+                                    last.resumed_by_brain.as_deref().unwrap_or("unknown")
+                                )
+                            } else {
+                                "当前暂无活跃待接力胶囊，且无历史接力记录。".to_string()
+                            };
+                            Ok(serde_json::to_string_pretty(&serde_json::json!({
+                                "resumed": false,
+                                "checkpoint": null,
+                                "attach_mode": null,
+                                "reason": reason,
+                                "brief_snippet": null,
+                                "already_resumed_by": hint.as_ref().and_then(|c| c.resumed_by_brain.clone()),
+                                "last_resumed_checkpoint_id": hint.as_ref().map(|c| c.checkpoint_id.clone()),
+                                "last_resumed_at": hint.as_ref().and_then(|c| c.resumed_at.clone()),
+                            }))?)
+                        }
                     }
                     "heal" => {
                         let rep = HomeostasisVitalsEngine::run_l1_autonomic_heal(&self.storage)?;
