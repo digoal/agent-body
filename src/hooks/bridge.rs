@@ -1788,7 +1788,7 @@ mod tests {
                     files,
                     ws,
                 )
-                .expect(&format!("stop close turn {}", step));
+                .unwrap_or_else(|e| panic!("stop close turn {}: {}", step, e));
             assert!(
                 res.saved_memory_id.is_none(),
                 "turn stop must not pollute memories table"
