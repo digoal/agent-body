@@ -10,6 +10,12 @@ use std::process::{Command, Stdio};
 use anyhow::Result;
 use serde_json::{json, Value};
 
+#[cfg(test)]
+use super::bridge_lifecycle::extract_stop_handoff_args;
+use super::bridge_lifecycle::{
+    handle_pre_invocation, handle_pre_tool_storage_unavailable,
+    handle_session_start_storage_unavailable, handle_stop,
+};
 use crate::api::hooks::AgentHookEngine;
 use crate::brief::{BriefAssembler, BriefRequest};
 use crate::config::{Config, RuntimeMode};
@@ -46,7 +52,7 @@ pub fn handle_cli_bridge_for_client(
         cfg,
         &ReadLedgerStore::default_host(),
         &WatermarkStore::default_host(),
-        || Storage::from_config(cfg),
+        || Storage::from_config_with_busy_timeout(cfg, 1500),
     )?;
     println!("{}", serde_json::to_string(&out)?);
     Ok(())
@@ -195,7 +201,7 @@ pub fn handle_bridge_with_storage_for_client(
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
             handle_pre_invocation(&payload)
         }
-        "stop" => handle_stop(&payload),
+        "stop" => handle_stop(client, &payload),
         "session_start" => handle_session_start(cfg, storage, &payload)?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
         "post_tool" => handle_post_tool_with_storage(&payload, storage),
@@ -300,29 +306,36 @@ where
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
             handle_pre_invocation(&payload)
         }
-        "stop" => handle_stop(&payload),
+        "stop" => handle_stop(client, &payload),
         "pre_tool" => {
             if let Some(fast) =
                 try_pre_tool_fast(client, &payload, cfg, ledger_store, watermark_store)
             {
                 fast
             } else {
-                let storage = load_storage()?;
-                handle_pre_tool_with_storage(&payload, cfg, &storage)
+                match load_storage() {
+                    Ok(storage) => handle_pre_tool_with_storage(&payload, cfg, &storage),
+                    Err(err) => handle_pre_tool_storage_unavailable(&payload, &err),
+                }
             }
         }
         "post_tool" => {
             if let Some(fast) = try_post_tool_fast(&payload, ledger_store) {
                 fast
             } else {
-                let storage = load_storage()?;
-                handle_post_tool_with_storage(&payload, &storage)
+                match load_storage() {
+                    Ok(storage) => handle_post_tool_with_storage(&payload, &storage),
+                    Err(err) => {
+                        eprintln!("[HooksBridge][WARN] post_tool 存储暂不可用，跳过同步: {}", err);
+                        json!({})
+                    }
+                }
             }
         }
-        "session_start" => {
-            let storage = load_storage()?;
-            handle_session_start(cfg, &storage, &payload)?
-        }
+        "session_start" => match load_storage() {
+            Ok(storage) => handle_session_start(cfg, &storage, &payload)?,
+            Err(err) => handle_session_start_storage_unavailable(&err),
+        },
         _ => json!({}),
     };
     Ok(render_outgoing_response(
@@ -581,6 +594,21 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
             "reason": format!("[agent-body 风险预警] {}", reason)
         });
     }
+    if let Some(agent_id) = caller_agent {
+        let coord = crate::coordination::CoordinationEngine::new(storage.provider().clone());
+        let expiring = coord.check_expiring_session_locks(agent_id, caller_session);
+        if !expiring.is_empty() {
+            let summary = expiring
+                .into_iter()
+                .map(|n| format!("{}({}:{}, 剩{}s)", n.lock_id, n.resource_type, n.resource_id, n.remaining_seconds))
+                .collect::<Vec<_>>()
+                .join(", ");
+            append_rx_cache(
+                payload,
+                &format!("⏳ [协作锁临期] {}，请及时调用 body_state(action='locks', lock_action='renew') 续期或释放", summary),
+            );
+        }
+    }
     if let Some(ow) = res.overwrite {
         return json!({ "decision": "allow", "overwrite": ow });
     }
@@ -751,44 +779,6 @@ fn handle_session_start(cfg: &Config, storage: &Storage, payload: &Value) -> Res
     Ok(json!({}))
 }
 
-fn handle_pre_invocation(payload: &Value) -> Value {
-    let Some(trimmed) = crate::hooks::prescription::pop_rx_cache(payload) else {
-        return json!({});
-    };
-    json!({
-        "injectSteps": [{
-            "systemMessage": {
-                "systemMessage": trimmed
-            }
-        }]
-    })
-}
-
-fn handle_stop(payload: &Value) -> Value {
-    let reason = payload
-        .get("terminationReason")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("");
-    if reason == "NO_TOOL_CALL" && !conv_id.is_empty() {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-        if let Err(e) = Command::new(exe)
-            .args(["close", conv_id, "--clean-temp=false"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            eprintln!("[HooksBridge][WARN] 后台派生 close 失败: {}", e);
-        }
-    }
-    json!({})
-}
-
 fn spawn_async_post_sync(tool_name: &str, path: &str, conv_id: &str) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
     let mut args_obj = serde_json::Map::new();
@@ -820,7 +810,7 @@ fn append_rx_cache(payload: &Value, hint: &str) {
     crate::hooks::prescription::push_rx_hint(conv_id, hint);
 }
 
-fn is_pre_tool_noise_path(path: &str) -> bool {
+pub(super) fn is_pre_tool_noise_path(path: &str) -> bool {
     if path.trim().is_empty() {
         return true;
     }
@@ -1497,5 +1487,166 @@ mod tests {
         assert!(reason.contains("offset/limit"), "{}", reason);
         assert!(!reason.contains("StartLine"), "{}", reason);
         assert!(!reason.contains("EndLine"), "{}", reason);
+    }
+
+    #[test]
+    fn test_issue_19_pre_tool_storage_unavailable_fails_safe_ask_and_critical_deny() {
+        let cfg = Config::default();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().to_path_buf());
+        let wm_store = WatermarkStore::with_dir(tmp.path().to_path_buf());
+
+        // 1. Normal workspace Edit under broken/locked DB -> must fail-safe to "ask", never empty stdout or Err
+        let edit_payload = json!({
+            "session_id": "sess-degraded-1",
+            "cwd": tmp.path().to_string_lossy(),
+            "tool_name": "Edit",
+            "tool_input": { "file_path": tmp.path().join("app.rs") }
+        })
+        .to_string();
+        let res_ask = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &edit_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || anyhow::bail!("database is locked"),
+        )
+        .expect("degraded pre_tool must return Ok JSON");
+        assert_eq!(res_ask["hookSpecificOutput"]["permissionDecision"], "ask");
+        assert!(res_ask["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("降级确认"));
+
+        // 2. Critical system path Edit under broken DB -> must still "deny"
+        let shadow_payload = json!({
+            "session_id": "sess-degraded-1",
+            "cwd": tmp.path().to_string_lossy(),
+            "tool_name": "Edit",
+            "tool_input": { "file_path": "/etc/shadow" }
+        })
+        .to_string();
+        let res_shadow = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &shadow_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || anyhow::bail!("database is locked"),
+        )
+        .expect("critical path under degraded storage must return deny JSON");
+        assert_eq!(res_shadow["hookSpecificOutput"]["permissionDecision"], "deny");
+
+        // 3. Destructive shell command under broken DB -> must still "deny"
+        let rm_payload = json!({
+            "session_id": "sess-degraded-1",
+            "cwd": tmp.path().to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": { "command": "rm -rf /" }
+        })
+        .to_string();
+        let res_rm = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            &rm_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || anyhow::bail!("database is locked"),
+        )
+        .expect("destructive shell under degraded storage must return deny JSON");
+        assert_eq!(res_rm["hookSpecificOutput"]["permissionDecision"], "deny");
+    }
+
+    #[test]
+    fn test_issue_19_session_start_storage_unavailable_warns_without_error() {
+        let cfg = Config::default();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger_store = ReadLedgerStore::with_dir(tmp.path().to_path_buf());
+        let wm_store = WatermarkStore::with_dir(tmp.path().to_path_buf());
+
+        let ss_payload = json!({
+            "session_id": "sess-degraded-ss",
+            "cwd": tmp.path().to_string_lossy(),
+            "hook_event_name": "SessionStart"
+        })
+        .to_string();
+        let res = evaluate_cli_bridge_for_client_with_stores(
+            "session_start",
+            BridgeClient::Claude,
+            &ss_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || anyhow::bail!("database is locked"),
+        )
+        .expect("degraded session_start must return Ok warning JSON");
+        let msg = res["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("");
+        assert!(msg.contains("降级告警"), "got: {}", res);
+    }
+
+    #[test]
+    fn test_issue_20_stop_handoff_args_extracts_transcript_goal_and_edited_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let tp = tmp.path().join("claude_transcript.jsonl");
+        let edited_file = tmp.path().join("src/auth.rs").to_string_lossy().to_string();
+        let lines = [
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": "修复登录 JWT 过期校验逻辑" }
+            })
+            .to_string(),
+            json!({
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": "Edit",
+                            "input": { "file_path": edited_file }
+                        },
+                        {
+                            "type": "text",
+                            "text": "已补充 leeway 校验，建议下一步补充集成测试"
+                        }
+                    ]
+                }
+            })
+            .to_string(),
+        ];
+        fs::write(&tp, lines.join("\n")).expect("write transcript");
+
+        let raw = json!({
+            "hook_event_name": "Stop",
+            "session_id": "life-stop-1",
+            "transcript_path": tp,
+            "cwd": tmp.path().to_string_lossy(),
+        });
+        let norm = normalize_incoming_payload(BridgeClient::Claude, "stop", &raw);
+        let args = extract_stop_handoff_args(BridgeClient::Claude, &norm)
+            .expect("stop should extract close handoff args");
+
+        assert_eq!(args[0], "close");
+        assert_eq!(args[1], "life-stop-1");
+        assert!(args.contains(&"--clean-temp=false".to_string()));
+        assert!(args.contains(&"修复登录 JWT 过期校验逻辑".to_string()));
+        assert!(args.contains(&"hook:claude:stop".to_string()));
+        assert!(args.contains(&"已补充 leeway 校验，建议下一步补充集成测试".to_string()));
+        assert!(args.contains(&edited_file));
+
+        // stop_hook_active=true must not recurse
+        let active_raw = json!({
+            "hook_event_name": "Stop",
+            "session_id": "life-stop-1",
+            "stop_hook_active": true,
+        });
+        let active_norm = normalize_incoming_payload(BridgeClient::Claude, "stop", &active_raw);
+        assert!(extract_stop_handoff_args(BridgeClient::Claude, &active_norm).is_none());
     }
 }

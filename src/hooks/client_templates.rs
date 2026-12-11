@@ -15,7 +15,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge pre_tool",
-            "timeout": 3
+            "timeout": 5
           }
         ]
       }
@@ -27,7 +27,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge post_tool",
-            "timeout": 3
+            "timeout": 5
           }
         ]
       }
@@ -43,7 +43,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
       {
         "type": "command",
         "command": "agent-body hooks bridge stop",
-        "timeout": 2
+        "timeout": 5
       }
     ]
   }

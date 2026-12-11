@@ -694,10 +694,31 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             println!("{}", summary);
         }
 
-        Commands::Close { session_id, clean_temp, dry_run } => {
+        Commands::Close {
+            session_id,
+            clean_temp,
+            dry_run,
+            handoff_goal,
+            from_brain,
+            next_steps,
+            active_files,
+        } => {
             let arc_storage = std::sync::Arc::new(storage);
             let sm = agent_body::session::SessionManager::new(arc_storage);
-            let res = sm.close_session_with_dry_run(&session_id, clean_temp, dry_run)?;
+            let next_joined = if next_steps.is_empty() {
+                None
+            } else {
+                Some(next_steps.join(" ; "))
+            };
+            let res = sm.close_session_with_handoff_details(
+                &session_id,
+                clean_temp,
+                dry_run,
+                handoff_goal.as_deref(),
+                from_brain.as_deref(),
+                next_joined.as_deref(),
+                &active_files,
+            )?;
             println!("{}", serde_json::to_string_pretty(&res)?);
         }
 

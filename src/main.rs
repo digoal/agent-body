@@ -26,6 +26,7 @@ fn main() -> Result<()> {
         client,
         out_dir,
         dry_run,
+        force,
         json,
     } = &cli.command
     {
@@ -44,11 +45,14 @@ fn main() -> Result<()> {
         return cli_handlers::ops::handle_init(
             &init_cfg,
             cli.config.as_deref(),
-            profile,
-            client.as_deref(),
-            out_dir.as_deref(),
-            *dry_run,
-            *json,
+            cli_handlers::ops::InitOptions {
+                profile,
+                client: client.as_deref(),
+                out_dir: out_dir.as_deref(),
+                dry_run: *dry_run,
+                force: *force,
+                json: *json,
+            },
         );
     }
     let cfg = Config::load_or_default(cli.config.as_deref())?;

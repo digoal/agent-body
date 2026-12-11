@@ -327,21 +327,40 @@ impl McpToolRegistry {
                                 })
                                 .unwrap_or_default()
                         };
+                        let current_ident = crate::body::agent_identity::current();
+                        let from_brain = args
+                            .get("from_brain")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                current_ident
+                                    .as_ref()
+                                    .map(|id| id.agent_id.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .unwrap_or_else(|| "mcp-brain".to_string());
+                        let session_id = args
+                            .get("session_id")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                current_ident
+                                    .as_ref()
+                                    .map(|id| id.session_id.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .unwrap_or_else(|| "mcp-live".to_string());
                         let base_model_id = args.get("base_model_id").and_then(|v| v.as_str());
                         let fw_snap_id = args.get("fast_weight_snapshot_id").and_then(|v| v.as_str());
                         let cp = ContinuityManager::save_capsule_with_fast_weight(
                             &self.storage,
                             ContinuityInput {
-                                from_brain: args
-                                    .get("from_brain")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("mcp-brain")
-                                    .to_string(),
-                                session_id: args
-                                    .get("session_id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("mcp-live")
-                                    .to_string(),
+                                from_brain,
+                                session_id,
                                 goal_summary: goal.to_string(),
                                 active_files: parse_vec("active_files"),
                                 active_locks: Vec::new(),
@@ -365,15 +384,25 @@ impl McpToolRegistry {
                         Ok(serde_json::to_string_pretty(&cp)?)
                     }
                     "handoff_resume" => {
+                        let current_ident = crate::body::agent_identity::current();
                         let by_brain = args
                             .get("from_brain")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("mcp-brain");
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                current_ident
+                                    .as_ref()
+                                    .map(|id| id.agent_id.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .unwrap_or_else(|| "mcp-brain".to_string());
                         let cid = args.get("checkpoint_id").and_then(|v| v.as_str());
                         let target_model = args.get("base_model_id").and_then(|v| v.as_str());
                         let outcome = ContinuityManager::resume_for_brain(
                             &self.storage,
-                            by_brain,
+                            &by_brain,
                             cid,
                             target_model,
                         )?;
@@ -436,7 +465,34 @@ impl McpToolRegistry {
                                     .and_then(|v| v.as_str())
                                     .map(ResourceType::from_str_loose);
                                 let list = engine.list_active_locks(rt_opt.as_ref())?;
-                                Ok(serde_json::to_string_pretty(&list)?)
+                                let enriched: Vec<serde_json::Value> = list
+                                    .into_iter()
+                                    .map(|lock| {
+                                        let (remaining_seconds, expiring_soon, renew_hint) =
+                                            crate::coordination::CoordinationEngine::annotate_lock_expiry(&lock);
+                                        let mut item = serde_json::to_value(&lock).unwrap_or_default();
+                                        if let Some(obj) = item.as_object_mut() {
+                                            if let Some(rem) = remaining_seconds {
+                                                obj.insert(
+                                                    "remaining_seconds".to_string(),
+                                                    serde_json::json!(rem),
+                                                );
+                                            }
+                                            obj.insert(
+                                                "expiring_soon".to_string(),
+                                                serde_json::json!(expiring_soon),
+                                            );
+                                            if let Some(hint) = renew_hint {
+                                                obj.insert(
+                                                    "renew_hint".to_string(),
+                                                    serde_json::json!(hint),
+                                                );
+                                            }
+                                        }
+                                        item
+                                    })
+                                    .collect();
+                                Ok(serde_json::to_string_pretty(&enriched)?)
                             }
                             "check" => {
                                 let rt_str = args

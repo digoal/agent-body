@@ -99,7 +99,7 @@ fn core_compact_description(name: &str) -> Option<&'static str> {
         "body_memory_search" => Some("检索长期记忆"),
         "body_memory_add" => Some("写入长期记忆"),
         "body_hook_pre" => Some("调用前置检查"),
-        "body_state" => Some("State(envelope:check_action,target,dry_run;locks:lock_action)"),
+        "body_state" => Some("State(envelope/locks/handoff_save/handoff_resume)"),
         _ => None,
     }
 }

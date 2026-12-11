@@ -57,6 +57,29 @@ impl SessionManager {
         from_brain: Option<&str>,
         next_step_hint: Option<&str>,
     ) -> Result<SessionCloseResult> {
+        self.close_session_with_handoff_details(
+            session_id,
+            clean_temp,
+            dry_run,
+            handoff_goal,
+            from_brain,
+            next_step_hint,
+            &[],
+        )
+    }
+
+    /// 完整会话结算（支持透传活跃文件列表，并在 Hook Stop 自动触发时防止覆盖或重复写入）
+    #[allow(clippy::too_many_arguments)]
+    pub fn close_session_with_handoff_details(
+        &self,
+        session_id: &str,
+        clean_temp: bool,
+        dry_run: bool,
+        handoff_goal: Option<&str>,
+        from_brain: Option<&str>,
+        next_step_hint: Option<&str>,
+        extra_active_files: &[String],
+    ) -> Result<SessionCloseResult> {
         let mut cleaned_files_count = 0;
         let mut freed_bytes = 0;
         let mut cleaned_paths = Vec::new();
@@ -148,23 +171,65 @@ impl SessionManager {
             None
         };
 
-        let saved_checkpoint_id = if let Some(goal) = handoff_goal.filter(|s| !s.trim().is_empty()) {
-            crate::body::ContinuityManager::save_capsule(
-                &self.storage,
-                crate::body::ContinuityInput {
-                    from_brain: from_brain.unwrap_or("session_close").to_string(),
-                    session_id: session_id.to_string(),
-                    goal_summary: goal.to_string(),
-                    active_files: cleaned_paths.iter().take(5).cloned().collect(),
-                    active_locks: vec![],
-                    verified_facts: vec![format!("会话 {} 已完成归档结算", session_id)],
-                    open_blockers: vec![],
-                    next_step_hint: next_step_hint.unwrap_or("").to_string(),
-                    token_budget: Some(300),
-                },
-            )
-            .ok()
-            .map(|c| c.checkpoint_id)
+        let mut merged_active_files: Vec<String> = Vec::new();
+        for f in extra_active_files.iter().chain(cleaned_paths.iter()) {
+            let trimmed = f.trim();
+            if !trimmed.is_empty() && !merged_active_files.iter().any(|existing| existing == trimmed) {
+                merged_active_files.push(trimmed.to_string());
+                if merged_active_files.len() >= 8 {
+                    break;
+                }
+            }
+        }
+
+        let resolved_from_brain = from_brain
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("session_close");
+        let is_hook_auto = resolved_from_brain.starts_with("hook:");
+        let saved_checkpoint_id = if let Some(goal) = handoff_goal
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let skip_duplicate_or_richer = if dry_run {
+                true
+            } else if is_hook_auto {
+                self.storage
+                    .list_body_checkpoints(Some("active"), 20)
+                    .ok()
+                    .and_then(|cps| cps.into_iter().find(|c| c.session_id == session_id))
+                    .is_some_and(|existing| {
+                        let existing_is_manual = !existing.from_brain.starts_with("hook:");
+                        let existing_has_rich_findings = existing.verified_facts.len() > 1
+                            || !existing.open_blockers.is_empty();
+                        let same_content = existing.goal_summary.trim() == goal
+                            && existing.active_files == merged_active_files;
+                        existing_is_manual || existing_has_rich_findings || same_content
+                    })
+            } else {
+                false
+            };
+
+            if skip_duplicate_or_richer {
+                None
+            } else {
+                crate::body::ContinuityManager::save_capsule(
+                    &self.storage,
+                    crate::body::ContinuityInput {
+                        from_brain: resolved_from_brain.to_string(),
+                        session_id: session_id.to_string(),
+                        goal_summary: goal.to_string(),
+                        active_files: merged_active_files,
+                        active_locks: vec![],
+                        verified_facts: vec![format!("会话 {} 已完成归档结算", session_id)],
+                        open_blockers: vec![],
+                        next_step_hint: next_step_hint.unwrap_or("").trim().to_string(),
+                        token_budget: Some(300),
+                    },
+                )
+                .ok()
+                .map(|c| c.checkpoint_id)
+            }
         } else {
             None
         };
@@ -335,5 +400,76 @@ mod tests {
 
         let closed_a = sm.close_session("sess-A", false).expect("close sess-A");
         assert_eq!(closed_a.saved_memory_id.as_deref(), Some("mem-session-sess-A"));
+    }
+
+    #[test]
+    fn test_issue_20_close_handoff_details_merges_active_files_and_guards_hook_duplicates() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let sm = SessionManager::new(storage.clone());
+
+        // 1. First hook Stop close saves capsule with explicit active files
+        let first = sm
+            .close_session_with_handoff_details(
+                "sess-stop-guard",
+                false,
+                false,
+                Some("实现认证中间件"),
+                Some("hook:claude:stop"),
+                Some("补充单测"),
+                &["src/auth.rs".to_string(), "src/auth.rs".to_string(), "src/lib.rs".to_string()],
+            )
+            .expect("first hook close");
+        assert!(first.saved_checkpoint_id.is_some());
+
+        // 2. Identical hook Stop replay must be deduplicated
+        let dup = sm
+            .close_session_with_handoff_details(
+                "sess-stop-guard",
+                false,
+                false,
+                Some("实现认证中间件"),
+                Some("hook:claude:stop"),
+                Some("补充单测"),
+                &["src/auth.rs".to_string(), "src/lib.rs".to_string()],
+            )
+            .expect("dup hook close");
+        assert!(dup.saved_checkpoint_id.is_none());
+
+        // 3. Explicit manual handoff_save (not hook:) then blocks later hook:stop from overwriting it
+        let manual = sm
+            .close_session_with_handoff_details(
+                "sess-stop-guard",
+                false,
+                false,
+                Some("人工精炼接力目标"),
+                Some("claude-main"),
+                Some("直接跑集成测试"),
+                &["src/auth.rs".to_string()],
+            )
+            .expect("manual close");
+        assert!(manual.saved_checkpoint_id.is_some());
+
+        let after_manual_hook = sm
+            .close_session_with_handoff_details(
+                "sess-stop-guard",
+                false,
+                false,
+                Some("hook 不应覆盖人工胶囊"),
+                Some("hook:claude:stop"),
+                None,
+                &[],
+            )
+            .expect("post manual hook close");
+        assert!(after_manual_hook.saved_checkpoint_id.is_none());
+
+        let cps = storage
+            .list_body_checkpoints(Some("active"), 10)
+            .expect("list active checkpoints");
+        let latest = cps
+            .into_iter()
+            .find(|c| c.session_id == "sess-stop-guard")
+            .expect("latest active checkpoint");
+        assert_eq!(latest.goal_summary, "人工精炼接力目标");
+        assert_eq!(latest.active_files, vec!["src/auth.rs".to_string()]);
     }
 }

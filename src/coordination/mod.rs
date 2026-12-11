@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 pub use lock_registry::{LockRegistry, LockScope, ResourceType};
 pub use deadlock::{DeadlockCycle, DeadlockDetector, DeadlockReport};
-pub use lease::LockRenewOutcome;
+pub use lease::{ExpiredLockNotice, ExpiringLockNotice, LockRenewOutcome};
 use crate::storage::{CoordinationLock, LockWaitEntry, StorageProvider};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -352,6 +352,7 @@ impl CoordinationEngine {
                             "resource_type": updated_lock.resource_type,
                             "resource_id": updated_lock.resource_id,
                             "holder_agent": updated_lock.holder_agent,
+                            "holder_session": Self::extract_session_id(updated_lock.metadata.as_ref()),
                             "expires_at": updated_lock.expires_at,
                             "fencing_token": fencing_token,
                         }),
@@ -421,6 +422,7 @@ impl CoordinationEngine {
                     "resource_id": lock.resource_id,
                     "scope": lock.scope,
                     "holder_agent": lock.holder_agent,
+                    "holder_session": Self::extract_session_id(lock.metadata.as_ref()),
                     "expires_at": lock.expires_at,
                     "fencing_token": fencing_token,
                 }),
@@ -1394,5 +1396,65 @@ mod tests {
         let locks = engine.list_active_locks(None).expect("list");
         let kept = locks.iter().find(|l| l.lock_id == lock_id).expect("lock still active");
         assert!(kept.expires_at > kept.acquired_at);
+    }
+
+    #[test]
+    fn test_issue_21_expired_lock_replay_and_expiring_notice() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+
+        let req_expired = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/tmp/shared-ws/watch_ttl.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-alpha".to_string(),
+            holder_pid: None,
+            ttl_seconds: 5,
+            metadata: Some(serde_json::json!({ "session_id": "sess-1" })),
+        };
+        let _ = engine.try_acquire(&req_expired).expect("acquire watch_ttl");
+
+        let expiring_req = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/tmp/shared-ws/near_exp.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-alpha".to_string(),
+            holder_pid: None,
+            ttl_seconds: 5,
+            metadata: Some(serde_json::json!({ "session_id": "sess-1" })),
+        };
+        let near_id = match engine.try_acquire(&expiring_req).expect("acquire expiring") {
+            LockResult::Granted { lock_id, .. } => lock_id,
+            other => panic!("expected Granted, got {:?}", other),
+        };
+
+        // ttl is clamped to min 5s (expiring threshold = 2s):
+        // after 3.2s remaining ~1s -> expiring notice must fire
+        std::thread::sleep(std::time::Duration::from_millis(3200));
+        let expiring = engine.check_expiring_session_locks("agent-alpha", Some("sess-1"));
+        assert_eq!(expiring.len(), 2);
+        assert!(expiring.iter().all(|e| e.remaining_seconds <= 2));
+
+        // Release near_exp cleanly so only watch_ttl expires without release
+        assert!(engine
+            .release_for_session(&near_id, "agent-alpha", Some("sess-1"))
+            .expect("release near_exp"));
+
+        // after 2.1s more (5.3s total), watch_ttl (ttl=5s) has expired without release
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+
+        // 同会话不提醒自己已过期锁；跨会话/跨 Agent 必须检索到近期过期未释放锁
+        assert!(
+            engine
+                .find_recent_expired_path_lock("/tmp/shared-ws/watch_ttl.rs", "agent-alpha", Some("sess-1"), 900)
+                .expect("query same session")
+                .is_none(),
+            "same session must not self-warn on expired lock"
+        );
+        let noticed = engine
+            .find_recent_expired_path_lock("/tmp/shared-ws/watch_ttl.rs", "agent-beta", Some("sess-2"), 900)
+            .expect("query other session")
+            .expect("expired lock notice must be returned");
+        assert_eq!(noticed.holder_agent, "agent-alpha");
     }
 }

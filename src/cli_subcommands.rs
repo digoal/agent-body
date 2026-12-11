@@ -210,6 +210,9 @@ pub(crate) enum HooksCommands {
 
         #[arg(long, help = "仅预览生成内容，不实际写入磁盘", default_value_t = false)]
         dry_run: bool,
+
+        #[arg(long, help = "覆盖已有非托管客户端文件前先备份（默认非破坏式合并并跳过冲突脚本）", default_value_t = false)]
+        force: bool,
     },
     #[command(about = "执行前置防撞检查与 Token 守卫门禁 (端口/文件/协作锁/噪音目录拦截与切片 overwrite)")]
     Pre {

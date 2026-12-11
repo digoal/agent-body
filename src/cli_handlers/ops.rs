@@ -300,16 +300,20 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
             client,
             out_dir,
             dry_run,
+            force,
             json,
         } => {
             handle_init(
                 cfg,
                 None,
-                &profile,
-                client.as_deref(),
-                out_dir.as_deref(),
-                dry_run,
-                json,
+                InitOptions {
+                    profile: &profile,
+                    client: client.as_deref(),
+                    out_dir: out_dir.as_deref(),
+                    dry_run,
+                    force,
+                    json,
+                },
             )?;
         }
 
@@ -345,10 +349,10 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
         Commands::Hooks { action } => {
             match action {
-                HooksCommands::Generate { client, out_dir, dry_run } => {
+                HooksCommands::Generate { client, out_dir, dry_run, force } => {
                     use agent_body::hooks::{ClientHookGenerator, ClientType};
                     let client_type = client.parse::<ClientType>()?;
-                    let res = ClientHookGenerator::generate(client_type, out_dir.as_deref(), dry_run)?;
+                    let res = ClientHookGenerator::generate_with_force(client_type, out_dir.as_deref(), dry_run, force)?;
 
                     println!("╔══════════════════════════════════════════════════════════════════════════════════════════╗");
                     println!("║                   Agent 客户端 Hook 自动化生成成功                                         ║");
@@ -356,15 +360,29 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     println!("║ 客户端类型:   {:<75} ║", res.client);
                     println!("║ 推荐相对路径: {:<75} ║", res.relative_path);
                     println!("║ 是否可执行:   {:<75} ║", if res.executable { "是 (0o755)" } else { "否 (普通文本规则)" });
-                    println!("║ 执行模式:     {:<75} ║", if res.is_dry_run { "Dry-Run 预览 (未写盘)" } else { "写入已生效" });
+                    println!("║ 执行模式:     {:<75} ║", if res.is_dry_run { "Dry-Run 预览 (未写盘)" } else { "非破坏式安全写入" });
                     if let Some(ref path) = res.written_path {
-                        println!("║ 落地物理路径: {:<75} ║", path);
+                        println!("║ 落地物理路径: {} ({:<12}) ║", path, res.write_action);
+                    } else if !res.write_action.is_empty() {
+                        println!("║ 主文件状态:   {:<75} ║", res.write_action);
                     }
                     for comp in &res.companion_files {
                         let comp_display = comp.written_path.as_deref().unwrap_or(&comp.relative_path);
-                        println!("║ 配套脚本路径: {:<75} ║", comp_display);
+                        println!("║ 配套脚本路径: {} ({}) ║", comp_display, comp.write_action);
                     }
                     println!("╚══════════════════════════════════════════════════════════════════════════════════════════╝");
+                    if !res.conflicts.is_empty() {
+                        println!("\n[Hooks][冲突提示]");
+                        for c in &res.conflicts {
+                            println!("  - {}", c);
+                        }
+                    }
+                    if !res.backups.is_empty() {
+                        println!("\n[Hooks][已备份]");
+                        for b in &res.backups {
+                            println!("  - {}", b);
+                        }
+                    }
                     println!("\n--- 生成内容预览 ---\n{}", res.content);
                 }
                 HooksCommands::Pre { tool_name, args } => {
@@ -726,16 +744,30 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
     Ok(())
 }
 
+/// `agent-body init` 命令选项（避免长参数列表）
+pub(crate) struct InitOptions<'a> {
+    pub(crate) profile: &'a str,
+    pub(crate) client: Option<&'a str>,
+    pub(crate) out_dir: Option<&'a std::path::Path>,
+    pub(crate) dry_run: bool,
+    pub(crate) force: bool,
+    pub(crate) json: bool,
+}
+
 /// 一键冷启动初始化：持久化 MCP 档位 + 建库 + 环境预检 + 可选客户端 Hook 生成
 pub(crate) fn handle_init(
     cfg: &Config,
     custom_config_path: Option<&std::path::Path>,
-    profile: &str,
-    client: Option<&str>,
-    out_dir: Option<&std::path::Path>,
-    dry_run: bool,
-    json: bool,
+    opts: InitOptions<'_>,
 ) -> Result<()> {
+    let InitOptions {
+        profile,
+        client,
+        out_dir,
+        dry_run,
+        force,
+        json,
+    } = opts;
     let parsed_profile = agent_body::config::McpToolProfile::parse_str(profile)
         .ok_or_else(|| anyhow::anyhow!("未知 --profile '{}'，支持: core | dev | ops | full", profile))?;
     let client_type = match client.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none")) {
@@ -772,7 +804,7 @@ pub(crate) fn handle_init(
         agent_body::preflight::PreflightChecker::run_all(&data_dir, Some(&preview_cfg))
     };
     let hook_res = match client_type {
-        Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate(ct, out_dir, dry_run)?),
+        Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate_with_force(ct, out_dir, dry_run, force)?),
         None => None,
     };
     let mcp_snippet = client_type.and_then(client_mcp_snippet);
@@ -798,6 +830,9 @@ pub(crate) fn handle_init(
             "hook_written": hook_written_path.is_some(),
             "hook_path": hook_written_path,
             "hook_template_path": hook_template_path,
+            "hook_write_action": hook_res.as_ref().map(|r| r.write_action.as_str()),
+            "hook_conflicts": hook_res.as_ref().map(|r| &r.conflicts),
+            "hook_backups": hook_res.as_ref().map(|r| &r.backups),
             "mcp_config_hint": mcp_snippet.map(|(h, _)| h),
             "mcp_config_snippet": mcp_snippet.map(|(_, s)| s),
             "next_steps": [
@@ -823,10 +858,25 @@ pub(crate) fn handle_init(
         }
         if let Some(res) = &hook_res {
             if let Some(wp) = hook_written_path.as_deref() {
-                println!("  - 客户端 Hook: {} (已写入；若在 Git 仓库中按需加入 .gitignore)", wp);
+                println!(
+                    "  - 客户端 Hook: {} ({}；若在 Git 仓库中按需加入 .gitignore)",
+                    wp, res.write_action
+                );
                 for comp in &res.companion_files {
                     if let Some(cp) = &comp.written_path {
-                        println!("      + 配套文件: {}", cp);
+                        println!("      + 配套文件: {} ({})", cp, comp.write_action);
+                    } else if !comp.write_action.is_empty() && out_dir.is_some() {
+                        println!("      + 配套文件: {} ({})", comp.relative_path, comp.write_action);
+                    }
+                }
+            } else if out_dir.is_some() {
+                println!(
+                    "  - 客户端 Hook: {} ({})",
+                    res.relative_path, res.write_action
+                );
+                for comp in &res.companion_files {
+                    if !comp.write_action.is_empty() {
+                        println!("      + 配套文件: {} ({})", comp.relative_path, comp.write_action);
                     }
                 }
             } else {
@@ -834,6 +884,12 @@ pub(crate) fn handle_init(
                     "  - 客户端 Hook: 未落盘 (默认不侵入工作区；如需在当前项目写入 {} 及配套护栏脚本，请追加 --out-dir .)",
                     res.relative_path
                 );
+            }
+            for c in &res.conflicts {
+                println!("  - ⚠️ 冲突提示: {}", c);
+            }
+            for b in &res.backups {
+                println!("  - 💾 已备份原文件: {}", b);
             }
         }
         if let Some((hint, snippet)) = mcp_snippet {

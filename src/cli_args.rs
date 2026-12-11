@@ -27,6 +27,9 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false, help = "仅预览初始化步骤与环境预检，不写入 config.toml / body.db / Hook")]
         dry_run: bool,
 
+        #[arg(long, default_value_t = false, help = "覆盖已有非托管客户端文件前先备份（默认仅非破坏式合并并跳过冲突脚本）")]
+        force: bool,
+
         #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
         json: bool,
     },
@@ -116,6 +119,18 @@ pub(crate) enum Commands {
 
         #[arg(long, default_value_t = false, help = "仅预览待清理临时文件与归档摘要，不物理删除")]
         dry_run: bool,
+
+        #[arg(long, help = "可选目标接力摘要（提供后自动写入跨大脑断点续传胶囊）")]
+        handoff_goal: Option<String>,
+
+        #[arg(long, help = "接力来源标识（如 hook:claude:stop 或人工指定）")]
+        from_brain: Option<String>,
+
+        #[arg(long = "next-step", help = "下一步建议说明")]
+        next_steps: Vec<String>,
+
+        #[arg(long = "active-file", help = "活跃工作文件路径（可多次传入，写入接力胶囊）")]
+        active_files: Vec<String>,
     },
 
     #[command(about = "宿主机孤儿进程与临时垃圾资源安全扫描与回收")]

@@ -1,6 +1,7 @@
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 /// 支持的 Agent 客户端类型
@@ -54,6 +55,10 @@ pub struct GeneratedCompanionFile {
     pub content: String,
     pub executable: bool,
     pub written_path: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub write_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_path: Option<String>,
 }
 
 /// 客户端 Hook 配置生成结果
@@ -65,6 +70,14 @@ pub struct GeneratedHookConfig {
     pub executable: bool,
     pub is_dry_run: bool,
     pub written_path: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub write_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub companion_files: Vec<GeneratedCompanionFile>,
 }
@@ -175,8 +188,11 @@ impl ClientHookGenerator {
   - `Read`: automatically blocked on noisy dirs/lockfiles/minified bundles, sliced on large files (`updatedInput` `offset`/`limit`) with `outline` skeleton navigation, and guarded by `ReadLedger` against duplicate/overlapping re-reads.
   - `Bash`: automatically wrapped with `agent-body distill` on build/test/diff/http/compound commands (exit-code & failure-stack preserved, full output logged to `~/.agent-body/tmp/distill/`).
   - **Dynamic Context Watermark**: `transcript_path` drives `Normal` (<50%) / `Compact` (>=50%) / `Emergency` (>=75%) tiers automatically, resetting immediately on `CHECKPOINT`.
-- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`.
-- **Cross-Brain Continuity & Vitals**: Check `agent-body body manifest` / `agent-body body vitals` or `body_state` when resuming across sessions.
+- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a `协作锁` via `body_state` (`lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body lock acquire`.
+- **Cross-Brain Continuity & Memory (`接力` & 记忆沉淀)**:
+  - Save important architecture decisions or pitfalls into long-term memory with `body_memory_add` (or `agent-body memory add`).
+  - Save structured cross-session `接力` capsules explicitly with `body_state(action="handoff_save")` before ending complex work, and resume prior context with `body_state(action="handoff_resume")` (the native `Stop` hook also auto-checkpoints your active session on turn end).
+  - Inspect host status via `agent-body body manifest` / `agent-body body vitals` or `body_state`.
 - **Diagnostics & Replay Benchmark**: Use `agent-body hooks token-audit`, `agent-body hooks replay-bench`, `agent-body hooks read-ledger <id>`, and `.ripgreprc`; set `[runtime].mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) to minimize token tax.
 - **Temporary Files**: Put throwaway files in your configured temp sandbox (`agent-body place suggest --type tmp` or `/tmp/`). Never pollute root project directories with ad-hoc logs.
 "#,
@@ -288,11 +304,21 @@ exit 0
         clean.to_string_lossy().to_string()
     }
 
-    /// 执行 Hook 配置生成
+    /// 执行 Hook 配置生成（默认非破坏合并 + 冲突保护）
     pub fn generate(
         client: ClientType,
         target_dir: Option<&Path>,
         dry_run: bool,
+    ) -> Result<GeneratedHookConfig> {
+        Self::generate_with_force(client, target_dir, dry_run, false)
+    }
+
+    /// 执行 Hook 配置生成（`force=true` 时对已有文件先备份再覆盖）
+    pub fn generate_with_force(
+        client: ClientType,
+        target_dir: Option<&Path>,
+        dry_run: bool,
+        force: bool,
     ) -> Result<GeneratedHookConfig> {
         let relative_path = Self::default_relative_path(client);
         let (content, executable) = Self::render_template(client);
@@ -300,58 +326,72 @@ exit 0
         let base_dir_ref = normalized_dir.as_deref();
 
         let mut written_path = None;
+        let mut write_action = if dry_run { "preview_stdout" } else { "stdout" }.to_string();
+        let mut backup_path = None;
+        let mut conflicts = Vec::new();
+        let mut backups = Vec::new();
 
         if let Some(base_dir) = base_dir_ref {
             let full_path = base_dir.join(relative_path);
-            if !dry_run {
-                if let Some(parent) = full_path.parent() {
-                    fs::create_dir_all(parent)
-                        .with_context(|| format!("创建目标目录失败: {:?}", parent))?;
-                }
-                fs::write(&full_path, content)
-                    .with_context(|| format!("写入 Hook 配置文件失败: {:?}", full_path))?;
-
-                #[cfg(unix)]
-                if executable {
-                    use std::os::unix::fs::PermissionsExt;
-                    let perms = fs::Permissions::from_mode(0o755);
-                    if let Err(e) = fs::set_permissions(&full_path, perms) {
-                        eprintln!("[Hooks][WARN] 设置脚本权限 {:?} 失败: {}", full_path, e);
-                    }
-                }
+            let display = Self::display_written_path(&full_path);
+            let outcome = super::client_merge::apply_safe_write(
+                &full_path,
+                relative_path,
+                content,
+                executable,
+                dry_run,
+                force,
+                &display,
+            )?;
+            write_action = outcome.action;
+            backup_path = outcome.backup_path.clone();
+            if let Some(bak) = outcome.backup_path {
+                backups.push(bak);
             }
-            written_path = Some(Self::display_written_path(&full_path));
+            if let Some(conflict) = outcome.conflict_note {
+                conflicts.push(conflict);
+            }
+            if outcome.written_disk {
+                written_path = Some(display);
+            }
         }
 
         let mut companion_files = Vec::new();
         for (comp_rel, comp_content, comp_exec) in Self::companion_templates(client) {
             let mut comp_written = None;
+            let mut comp_action = if dry_run { "preview_stdout" } else { "stdout" }.to_string();
+            let mut comp_backup = None;
             if let Some(base_dir) = base_dir_ref {
                 let comp_full = base_dir.join(comp_rel);
-                if !dry_run {
-                    if let Some(parent) = comp_full.parent() {
-                        fs::create_dir_all(parent)
-                            .with_context(|| format!("创建配套脚本目录失败: {:?}", parent))?;
-                    }
-                    fs::write(&comp_full, comp_content)
-                        .with_context(|| format!("写入配套 Hook 脚本失败: {:?}", comp_full))?;
-
-                    #[cfg(unix)]
-                    if comp_exec {
-                        use std::os::unix::fs::PermissionsExt;
-                        let perms = fs::Permissions::from_mode(0o755);
-                        if let Err(e) = fs::set_permissions(&comp_full, perms) {
-                            eprintln!("[Hooks][WARN] 设置配套脚本权限 {:?} 失败: {}", comp_full, e);
-                        }
-                    }
+                let comp_display = Self::display_written_path(&comp_full);
+                let outcome = super::client_merge::apply_safe_write(
+                    &comp_full,
+                    comp_rel,
+                    comp_content,
+                    comp_exec,
+                    dry_run,
+                    force,
+                    &comp_display,
+                )?;
+                comp_action = outcome.action;
+                comp_backup = outcome.backup_path.clone();
+                if let Some(bak) = outcome.backup_path {
+                    backups.push(bak);
                 }
-                comp_written = Some(Self::display_written_path(&comp_full));
+                if let Some(conflict) = outcome.conflict_note {
+                    conflicts.push(conflict);
+                }
+                if outcome.written_disk {
+                    comp_written = Some(comp_display);
+                }
             }
             companion_files.push(GeneratedCompanionFile {
                 relative_path: comp_rel.to_string(),
                 content: comp_content.to_string(),
                 executable: comp_exec,
                 written_path: comp_written,
+                write_action: comp_action,
+                backup_path: comp_backup,
             });
         }
 
@@ -362,6 +402,10 @@ exit 0
             executable,
             is_dry_run: dry_run,
             written_path,
+            write_action,
+            backup_path,
+            conflicts,
+            backups,
             companion_files,
         })
     }
@@ -589,5 +633,121 @@ mod tests {
         assert!(repo.path().join("CLAUDE.md").exists());
         assert!(repo.path().join(".claude/settings.json").exists());
         assert!(!repo.path().join(".claude/.claude").exists());
+    }
+
+    #[test]
+    fn test_issue_18_safe_merge_preserves_existing_files_and_idempotent() {
+        let repo = tempdir().unwrap();
+        let p = repo.path();
+        fs::create_dir_all(p.join(".claude")).unwrap();
+        fs::create_dir_all(p.join(".cursor")).unwrap();
+        fs::create_dir_all(p.join(".git/hooks")).unwrap();
+
+        fs::write(p.join("CLAUDE.md"), "# My Project\n- keep team rule 1\n").unwrap();
+        fs::write(
+            p.join(".claude/settings.json"),
+            r#"{"permissions":{"allow":["Bash(ls:*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-own-guard.sh"}]}]}}"#,
+        )
+        .unwrap();
+        fs::write(p.join("AGENTS.md"), "# AGENTS\nTeam: use pnpm, never npm.\n").unwrap();
+        fs::write(p.join(".cursorrules"), "always use tabs.\n").unwrap();
+        fs::write(
+            p.join(".cursor/hooks.json"),
+            r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"my-cursor-hook"}]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            p.join(".git/hooks/post-commit"),
+            "#!/bin/sh\necho \"MY POST-COMMIT HOOK\"\n",
+        )
+        .unwrap();
+        fs::write(p.join(".ripgreprc"), "--max-columns=200\n").unwrap();
+
+        // dry-run must report conflicts without touching any files
+        let git_dry = ClientHookGenerator::generate(ClientType::Git, Some(p), true).unwrap();
+        assert_eq!(git_dry.write_action, "preview_conflict");
+        assert!(!git_dry.conflicts.is_empty());
+
+        for client in [
+            ClientType::Claude,
+            ClientType::Cursor,
+            ClientType::Codex,
+            ClientType::Git,
+        ] {
+            ClientHookGenerator::generate(client, Some(p), false).unwrap();
+        }
+        // Second run must remain completely idempotent
+        for client in [ClientType::Claude, ClientType::Cursor, ClientType::Codex] {
+            ClientHookGenerator::generate(client, Some(p), false).unwrap();
+        }
+
+        let claude_md = fs::read_to_string(p.join("CLAUDE.md")).unwrap();
+        assert!(claude_md.contains("keep team rule 1"));
+        assert_eq!(claude_md.matches("<!-- agent-body:begin -->").count(), 1);
+        assert_eq!(claude_md.matches("<!-- agent-body:end -->").count(), 1);
+
+        let settings: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(p.join(".claude/settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(settings["permissions"]["allow"][0], "Bash(ls:*)");
+        let pre_groups = settings["hooks"]["PreToolUse"].as_array().unwrap();
+        let all_cmds: Vec<&str> = pre_groups
+            .iter()
+            .filter_map(|g| g["hooks"].as_array())
+            .flatten()
+            .filter_map(|h| h["command"].as_str())
+            .collect();
+        assert!(all_cmds.contains(&"my-own-guard.sh"));
+        assert_eq!(
+            all_cmds
+                .iter()
+                .filter(|c| c.contains("agent-body hooks bridge pre_tool"))
+                .count(),
+            1
+        );
+
+        assert!(fs::read_to_string(p.join("AGENTS.md"))
+            .unwrap()
+            .contains("never npm"));
+        assert!(fs::read_to_string(p.join(".cursorrules"))
+            .unwrap()
+            .contains("always use tabs"));
+        let cursor_hooks: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(p.join(".cursor/hooks.json")).unwrap())
+                .unwrap();
+        let before_shell = cursor_hooks["hooks"]["beforeShellExecution"]
+            .as_array()
+            .unwrap();
+        assert!(before_shell
+            .iter()
+            .any(|v| v["command"] == "my-cursor-hook"));
+        assert_eq!(
+            before_shell
+                .iter()
+                .filter(|v| v["command"] == "agent-body hooks bridge pre_tool --client cursor")
+                .count(),
+            1
+        );
+
+        let post_commit = fs::read_to_string(p.join(".git/hooks/post-commit")).unwrap();
+        assert!(post_commit.contains("MY POST-COMMIT HOOK"));
+
+        let rg = fs::read_to_string(p.join(".ripgreprc")).unwrap();
+        assert!(rg.contains("--max-columns=200"));
+        assert_eq!(rg.matches("# >>> agent-body:begin >>>").count(), 1);
+
+        // --force backs up custom post-commit before overwriting
+        let forced =
+            ClientHookGenerator::generate_with_force(ClientType::Git, Some(p), false, true)
+                .unwrap();
+        assert_eq!(forced.write_action, "backed_up_and_overwritten");
+        let bak_path = forced.backup_path.expect("backup path created");
+        assert!(Path::new(&bak_path).exists());
+        assert!(fs::read_to_string(&bak_path)
+            .unwrap()
+            .contains("MY POST-COMMIT HOOK"));
+        assert!(fs::read_to_string(p.join(".git/hooks/post-commit"))
+            .unwrap()
+            .contains("asset scan"));
     }
 }

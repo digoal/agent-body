@@ -3,9 +3,50 @@ use anyhow::{Context, Result};
 use rusqlite::params;
 use crate::storage::models::*;
 
+fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap_or_default();
+    if !journal_mode.eq_ignore_ascii_case("wal") {
+        return false;
+    }
+    let body_version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM config WHERE key = 'body_version'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    if body_version.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+        return false;
+    }
+    let max_migration: i64 = conn
+        .query_row("SELECT COALESCE(MAX(version), 0) FROM migrations", [], |row| row.get(0))
+        .unwrap_or(0);
+    if max_migration < 7 {
+        return false;
+    }
+    let critical_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table' AND name IN (
+                 'memories', 'assets', 'coordination_locks', 'body_checkpoints',
+                 'fact_nodes', 'fact_edges', 'scan_jobs', 'placement_rules',
+                 'scan_policies', 'kernel_event_log', 'audit_events'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    critical_count == 11
+}
+
 impl SqliteStorageProvider {
     pub(super) fn impl_init(&self) -> Result<()> {
         let conn = self.lock_conn()?;
+        if sqlite_schema_fast_ready(&conn) {
+            return Ok(());
+        }
         conn.execute_batch(SCHEMA_SQL)
             .context("执行内置 SQLite Schema 批处理失败")?;
         // 幂等无损迁移兼容已存在历史数据库（自动识别重命名列并补齐缺失列）

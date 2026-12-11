@@ -14,6 +14,10 @@ pub struct SqliteStorageProvider {
 
 impl SqliteStorageProvider {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_busy_timeout(path, 5000)
+    }
+
+    pub fn open_with_busy_timeout(path: &Path, busy_timeout_ms: u64) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("创建数据库目录失败: {:?}", parent))?;
@@ -21,9 +25,18 @@ impl SqliteStorageProvider {
         }
         let conn = Connection::open(path)
             .with_context(|| format!("打开 SQLite 数据库失败: {:?}", path))?;
-        // 收敛 SQLite 页缓存至 8MB，并设置 WAL 自动检查点与 64MB 尺寸上限，防止常驻进程 RSS 与 WAL 文件无限膨胀
+        let effective_timeout_ms = std::env::var("AGENT_BODY_SQLITE_BUSY_TIMEOUT_MS")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(busy_timeout_ms.max(100));
+        if let Err(e) = conn.busy_timeout(std::time::Duration::from_millis(effective_timeout_ms)) {
+            eprintln!("[SQLite][WARN] 设置 busy_timeout 失败: {}", e);
+        }
+        // 在 init 前先设置只读会话 PRAGMA 与页缓存收敛参数，防止跳过 SCHEMA_SQL 快路径时丢失外键与内存约束
         if let Err(e) = conn.execute_batch(
-            "PRAGMA cache_size = -8000;
+            "PRAGMA foreign_keys = ON;
+             PRAGMA cache_size = -8000;
              PRAGMA temp_store = FILE;
              PRAGMA wal_autocheckpoint = 1000;
              PRAGMA journal_size_limit = 67108864;",
@@ -35,6 +48,11 @@ impl SqliteStorageProvider {
             conn: Arc::new(Mutex::new(conn)),
         };
         provider.init()?;
+        if let Ok(c) = provider.lock_conn() {
+            if let Err(e) = c.busy_timeout(std::time::Duration::from_millis(effective_timeout_ms)) {
+                eprintln!("[SQLite][WARN] 重设 busy_timeout 失败: {}", e);
+            }
+        }
         Ok(provider)
     }
 
@@ -741,5 +759,42 @@ mod fts_candidate_tests {
                 hits.iter().map(|h| &h.id).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn test_issue_19_wal_fast_init_succeeds_under_begin_immediate_write_lock() {
+        use crate::storage::capabilities::CoordinationStore;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let seeded = SqliteStorageProvider::open(&db_path).expect("seed init");
+        seeded
+            .insert_coordination_lock(&CoordinationLock {
+                lock_id: "lock-wal-fast-1".to_string(),
+                resource_type: "file".to_string(),
+                resource_id: "/tmp/protected.rs".to_string(),
+                scope: "session".to_string(),
+                holder_agent: "agent-A".to_string(),
+                holder_pid: Some(1234),
+                acquired_at: "2026-12-11T00:00:00+00:00".to_string(),
+                expires_at: "2099-01-01T00:00:00+00:00".to_string(),
+                metadata: None,
+            })
+            .expect("insert lock");
+        drop(seeded);
+
+        let writer = rusqlite::Connection::open(&db_path).expect("open writer");
+        writer
+            .execute_batch("BEGIN IMMEDIATE;")
+            .expect("writer begin immediate");
+
+        let reader = SqliteStorageProvider::open_with_busy_timeout(&db_path, 500)
+            .expect("WAL fast-path open_with_busy_timeout must succeed under writer BEGIN IMMEDIATE");
+        let lock = reader
+            .get_coordination_lock("file", "/tmp/protected.rs")
+            .expect("check lock under WAL")
+            .expect("lock must remain visible");
+        assert_eq!(lock.holder_agent, "agent-A");
+
+        let _ = writer.execute_batch("ROLLBACK;");
     }
 }

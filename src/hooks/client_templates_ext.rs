@@ -18,7 +18,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge pre_tool --client claude",
-            "timeout": 3
+            "timeout": 5
           }
         ]
       }
@@ -30,7 +30,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge post_tool --client claude",
-            "timeout": 3
+            "timeout": 5
           }
         ]
       }
@@ -52,7 +52,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge stop --client claude",
-            "timeout": 2
+            "timeout": 5
           }
         ]
       }

@@ -44,10 +44,9 @@ agent-body body manifest
 ```
 
 > **安全、档位边界与退出保障**：
-> - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；若在 Git 仓库内生成 Hook，可按需将生成物加入 `.gitignore`。
+> - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.claude/settings.json` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。
 > - `core` 档位（10 个工具，Schema `< 3.5 KB`）已内置 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`。
-> - 记忆显式退役与演进链查询：CLI 随时可用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`；MCP 侧对应工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需使用 `--profile full`）。
-> - L2 高风险写操作默认 Fail-Closed；若体验不适，可直接停用 MCP 配置并删除 `~/.agent-body/`（及可选生成的客户端 Hook 文件），零残留回退。
+> - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时：停用 MCP 配置、从规则文件删去 `<!-- agent-body:begin -->` 至 `<!-- agent-body:end -->`（以及 `.ripgreprc` 中的 `# >>> agent-body:begin >>>` 区块）、移除 `.claude/settings.json` 中命令以 `agent-body hooks bridge` 开头的条目及 `.claude/hooks/body_claude_bridge.py`，再删除 `~/.agent-body/`，即可零残留完整回退。
 
 ---
 

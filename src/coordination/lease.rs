@@ -7,6 +7,28 @@ use serde::{Deserialize, Serialize};
 use super::{events, inject_ttl_metadata, CoordinationEngine, LockInfo, LockRegistry, ResourceType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpiredLockNotice {
+    pub lock_id: String,
+    pub resource_type: String,
+    pub resource_id: String,
+    pub holder_agent: String,
+    pub holder_session: Option<String>,
+    pub expired_at: String,
+    pub expired_seconds_ago: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpiringLockNotice {
+    pub lock_id: String,
+    pub resource_type: String,
+    pub resource_id: String,
+    pub holder_agent: String,
+    pub expires_at: String,
+    pub remaining_seconds: i64,
+    pub ttl_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LockRenewOutcome {
     pub lock_id: Option<String>,
     pub resource_type: Option<String>,
@@ -76,6 +98,7 @@ impl CoordinationEngine {
                         "resource_type": updated.resource_type,
                         "resource_id": updated.resource_id,
                         "holder_agent": updated.holder_agent,
+                        "holder_session": Self::extract_session_id(updated.metadata.as_ref()),
                         "expires_at": updated.expires_at,
                         "fencing_token": fencing_token,
                     }),
@@ -216,6 +239,244 @@ impl CoordinationEngine {
             if let Ok(Some(msg)) = self.maybe_auto_renew_if_expiring(&lock, caller_agent, caller_session) {
                 notices.push(msg);
             }
+        }
+        notices
+    }
+
+    /// 重放 `coordination` 规范事件流，查找最近 `lookback_seconds` 内自然过期且未显式释放的路径锁（仅限非当前会话持有者）
+    pub fn find_recent_expired_path_lock(
+        &self,
+        path: &str,
+        caller_agent: &str,
+        caller_session: Option<&str>,
+        lookback_seconds: u64,
+    ) -> Result<Option<ExpiredLockNotice>> {
+        let now = Utc::now();
+        let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
+        let query_since = (now - Duration::seconds(lookback_i64.saturating_add(86_400))).to_rfc3339();
+        let events = self.storage.event_query(&agent_body_sdk::EventQueryFilter {
+            stream: Some("coordination".to_string()),
+            event_type: None,
+            source_ext: None,
+            action_id: None,
+            since_iso: Some(query_since),
+            until_iso: None,
+            limit: 0,
+        })?;
+        if events.is_empty() {
+            return Ok(None);
+        }
+
+        let norm_file = LockRegistry::normalize_resource_id(&ResourceType::File, path);
+        let norm_dir = LockRegistry::normalize_resource_id(&ResourceType::Directory, path);
+
+        struct LockTrack {
+            lock_id: String,
+            resource_type: String,
+            resource_id: String,
+            holder_agent: String,
+            holder_session: Option<String>,
+            expires_at: String,
+            released: bool,
+        }
+
+        let mut tracks: std::collections::HashMap<String, LockTrack> = std::collections::HashMap::new();
+        for ev in events {
+            let Some(lock_id) = ev.entity_id.clone() else {
+                continue;
+            };
+            match ev.event_type.as_str() {
+                "coordination.lock.acquired" | "coordination.lock.renewed" => {
+                    let rt = ev
+                        .payload
+                        .get("resource_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let rid = ev
+                        .payload
+                        .get("resource_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let holder_agent = ev
+                        .payload
+                        .get("holder_agent")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let holder_session = ev
+                        .payload
+                        .get("holder_session")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let expires_at = ev
+                        .payload
+                        .get("expires_at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if rt.is_empty() || rid.is_empty() || expires_at.is_empty() {
+                        continue;
+                    }
+                    tracks.insert(
+                        lock_id.clone(),
+                        LockTrack {
+                            lock_id,
+                            resource_type: rt,
+                            resource_id: rid,
+                            holder_agent,
+                            holder_session,
+                            expires_at,
+                            released: false,
+                        },
+                    );
+                }
+                "coordination.lock.released" | "coordination.lock.force_released" => {
+                    if let Some(t) = tracks.get_mut(&lock_id) {
+                        t.released = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut best: Option<ExpiredLockNotice> = None;
+        for track in tracks.into_values() {
+            if track.released || !matches!(track.resource_type.as_str(), "file" | "directory") {
+                continue;
+            }
+            let path_matches = track.resource_id == norm_file
+                || track.resource_id == norm_dir
+                || crate::storage::capabilities::lock_paths_conflict(
+                    &track.resource_type,
+                    &track.resource_id,
+                    "file",
+                    &norm_file,
+                )
+                || crate::storage::capabilities::lock_paths_conflict(
+                    &track.resource_type,
+                    &track.resource_id,
+                    "directory",
+                    &norm_dir,
+                );
+            if !path_matches {
+                continue;
+            }
+            let holder_meta = track
+                .holder_session
+                .as_deref()
+                .map(|sid| serde_json::json!({ "session_id": sid }));
+            if Self::same_lock_holder(
+                &track.holder_agent,
+                holder_meta.as_ref(),
+                caller_agent,
+                caller_session,
+            ) {
+                continue;
+            }
+            let Ok(exp_dt) =
+                chrono::DateTime::parse_from_rfc3339(&track.expires_at).map(|dt| dt.with_timezone(&Utc))
+            else {
+                continue;
+            };
+            let expired_ms = (now - exp_dt).num_milliseconds();
+            if expired_ms <= 0 {
+                continue;
+            }
+            let expired_ago = expired_ms / 1000;
+            if expired_ago > lookback_i64 {
+                continue;
+            }
+            let replace = best
+                .as_ref()
+                .map(|cur| expired_ago < cur.expired_seconds_ago)
+                .unwrap_or(true);
+            if replace {
+                best = Some(ExpiredLockNotice {
+                    lock_id: track.lock_id,
+                    resource_type: track.resource_type,
+                    resource_id: track.resource_id,
+                    holder_agent: track.holder_agent,
+                    holder_session: track.holder_session,
+                    expired_at: track.expires_at,
+                    expired_seconds_ago: expired_ago,
+                });
+            }
+        }
+        Ok(best)
+    }
+
+    /// 计算单把活跃锁的剩余租期与临期告警状态（剩余 TTL < 20%，常规锁 <= 60s）
+    pub fn annotate_lock_expiry(lock: &LockInfo) -> (Option<i64>, bool, Option<String>) {
+        let now = Utc::now();
+        let Ok(exp) = chrono::DateTime::parse_from_rfc3339(&lock.expires_at).map(|dt| dt.with_timezone(&Utc))
+        else {
+            return (None, false, None);
+        };
+        let remaining = (exp - now).num_seconds().max(0);
+        let orig_ttl = lock
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("ttl_seconds"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(300)
+            .clamp(5, 3600);
+        let pct20 = ((orig_ttl / 5) as i64).max(2);
+        let threshold = if orig_ttl > 60 { pct20.max(60) } else { pct20 };
+        let expiring_soon = remaining <= threshold;
+        let hint = if expiring_soon {
+            Some(format!(
+                "锁 `{}` ({}:{}) 剩余 {}s（阈值 {}s），请尽快调用 body_state(action='locks', lock_action='renew', lock_id='{}') 续期或完成后释放。",
+                lock.lock_id, lock.resource_type, lock.resource_id, remaining, threshold, lock.lock_id
+            ))
+        } else {
+            None
+        };
+        (Some(remaining), expiring_soon, hint)
+    }
+
+    /// 检查指定 Agent/会话当前持有的临期活跃锁（只读检测，不主动续期）
+    pub fn check_expiring_session_locks(
+        &self,
+        caller_agent: &str,
+        caller_session: Option<&str>,
+    ) -> Vec<ExpiringLockNotice> {
+        let Ok(locks) = self.list_active_locks(None) else {
+            return Vec::new();
+        };
+        let mut notices = Vec::new();
+        for lock in locks {
+            if !Self::same_lock_holder(
+                &lock.holder_agent,
+                lock.metadata.as_ref(),
+                caller_agent,
+                caller_session,
+            ) {
+                continue;
+            }
+            let (Some(remaining), expiring_soon, _) = Self::annotate_lock_expiry(&lock) else {
+                continue;
+            };
+            if !expiring_soon {
+                continue;
+            }
+            let orig_ttl = lock
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("ttl_seconds"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(300)
+                .clamp(5, 3600);
+            notices.push(ExpiringLockNotice {
+                lock_id: lock.lock_id,
+                resource_type: lock.resource_type,
+                resource_id: lock.resource_id,
+                holder_agent: lock.holder_agent,
+                expires_at: lock.expires_at,
+                remaining_seconds: remaining,
+                ttl_seconds: orig_ttl,
+            });
         }
         notices
     }

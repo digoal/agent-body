@@ -283,8 +283,9 @@ impl McpToolRegistry {
                 let client_type = client_str.parse::<crate::hooks::ClientType>()?;
                 let out_dir = args.get("out_dir").and_then(|v| v.as_str()).map(std::path::Path::new);
                 let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+                let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
 
-                let res = crate::hooks::ClientHookGenerator::generate(client_type, out_dir, dry_run)?;
+                let res = crate::hooks::ClientHookGenerator::generate_with_force(client_type, out_dir, dry_run, force)?;
                 Ok(serde_json::to_string_pretty(&res)?)
             }
 

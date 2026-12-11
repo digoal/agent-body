@@ -431,7 +431,8 @@ impl AgentHookEngine {
         if raw_path != norm {
             candidates.push(raw_path);
         }
-        for candidate in candidates {
+        let mut active_same_holder = false;
+        for candidate in &candidates {
             if let Ok(Some(lock)) = coord.check_path_lock(candidate) {
                 if !crate::coordination::CoordinationEngine::same_lock_holder(
                     &lock.holder_agent,
@@ -448,6 +449,29 @@ impl AgentHookEngine {
                         lock.holder_agent
                     ));
                     return true;
+                }
+                active_same_holder = true;
+            }
+        }
+        if !active_same_holder {
+            for candidate in &candidates {
+                if let Ok(Some(expired)) =
+                    coord.find_recent_expired_path_lock(candidate, caller_agent, caller_session, 900)
+                {
+                    warnings.push(format!(
+                        "⏳ [协作锁已过期] 目标路径 `{}` 上原由 Agent `{}` 持有的协作锁（{}:{}）已于 {}（{}s 前）过期且未显式释放，可能仍有未完成修改。",
+                        candidate,
+                        expired.holder_agent,
+                        expired.resource_type,
+                        expired.resource_id,
+                        expired.expired_at,
+                        expired.expired_seconds_ago
+                    ));
+                    suggestions.push(format!(
+                        "请先确认 Agent `{}` 是否已完成修改（或调用 body_state(action='locks', lock_action='list') 检查后重新加锁）再继续修改",
+                        expired.holder_agent
+                    ));
+                    break;
                 }
             }
         }
@@ -943,5 +967,88 @@ mod tests {
             &serde_json::json!({ "command": "env -i rm -rf --no-preserve-root \"/\"" }),
         );
         assert!(!wrapped_rm.allowed);
+    }
+
+    #[test]
+    fn test_issue_21_expired_unreleased_lock_triggers_ask_warning_while_released_allows() {
+        use crate::config::RuntimeMode;
+        use crate::coordination::{CoordinationEngine, LockRequest, LockResult, LockScope, ResourceType};
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let coord = CoordinationEngine::new(storage.provider().clone());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let locked_file = dir.path().join("expired_target.rs");
+        let released_file = dir.path().join("released_target.rs");
+        let locked_str = locked_file.to_string_lossy().to_string();
+        let released_str = released_file.to_string_lossy().to_string();
+
+        // 1. 持有者加锁 min 5s TTL 且不释放，过期后另一会话写入应放行但触发 has_warnings（bridge -> ask）
+        let _ = coord
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: locked_str.clone(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-a".to_string(),
+                holder_pid: None,
+                ttl_seconds: 5,
+                metadata: Some(serde_json::json!({ "session_id": "sess-a" })),
+            })
+            .expect("acquire locked_file");
+
+        // 2. 另一文件显式释放后过期，不应误报
+        let rel_id = match coord
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::File,
+                resource_id: released_str.clone(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-a".to_string(),
+                holder_pid: None,
+                ttl_seconds: 5,
+                metadata: Some(serde_json::json!({ "session_id": "sess-a" })),
+            })
+            .expect("acquire released_file")
+        {
+            LockResult::Granted { lock_id, .. } => lock_id,
+            other => panic!("expected Granted, got {:?}", other),
+        };
+        assert!(coord
+            .release_for_session(&rel_id, "agent-a", Some("sess-a"))
+            .expect("release"));
+
+        std::thread::sleep(std::time::Duration::from_millis(5200));
+        let engine = AgentHookEngine::new(storage);
+
+        let res_expired = engine.pre_tool_call_with_context(
+            "edit_file",
+            &serde_json::json!({ "path": locked_str }),
+            RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-b"),
+            Some("sess-b"),
+            None,
+        );
+        assert!(res_expired.allowed, "expired lock must not hard-deny");
+        assert!(res_expired.has_warnings, "expired unreleased lock must warn -> ask");
+        assert!(
+            res_expired.warnings.iter().any(|w| w.contains("过期")),
+            "expected expiry warning, got: {:?}",
+            res_expired.warnings
+        );
+
+        let res_released = engine.pre_tool_call_with_context(
+            "edit_file",
+            &serde_json::json!({ "path": released_str }),
+            RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-b"),
+            Some("sess-b"),
+            None,
+        );
+        assert!(res_released.allowed);
+        assert!(
+            !res_released.has_warnings,
+            "explicitly released lock must not trigger expiry warning: {:?}",
+            res_released.warnings
+        );
     }
 }

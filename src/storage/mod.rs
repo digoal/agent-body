@@ -92,6 +92,14 @@ impl Storage {
 
     /// 根据系统统一配置动态构建存储实例（支持 SQLite / PostgreSQL / DuckDB）
     pub fn from_config(config: &crate::config::Config) -> Result<Self> {
+        Self::from_config_with_busy_timeout(config, 5000)
+    }
+
+    /// 根据系统统一配置构建存储实例，并为 SQLite 连接指定 `busy_timeout`（毫秒）
+    pub fn from_config_with_busy_timeout(
+        config: &crate::config::Config,
+        busy_timeout_ms: u64,
+    ) -> Result<Self> {
         match config.storage.provider.to_lowercase().as_str() {
             "postgres" | "pg" | "postgresql" => {
                 let url = config.storage.pg_url.as_deref().unwrap_or(
@@ -114,7 +122,10 @@ impl Storage {
                 })
             }
             _ => {
-                let provider = SqliteStorageProvider::open(&config.db_path)?;
+                let provider = SqliteStorageProvider::open_with_busy_timeout(
+                    &config.db_path,
+                    busy_timeout_ms,
+                )?;
                 Ok(Self {
                     provider: Arc::new(provider),
                     event_bus: None,
