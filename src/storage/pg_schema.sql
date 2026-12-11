@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS changes (
 
 CREATE INDEX IF NOT EXISTS idx_pg_changes_type ON changes(type);
 CREATE INDEX IF NOT EXISTS idx_pg_changes_created_at ON changes(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_pg_changes_session ON changes(source_session, created_at DESC);
+-- idx_pg_changes_session is created idempotently in pg_provider/assets.rs after ALTER TABLE changes ADD COLUMN IF NOT EXISTS source_session TEXT.
 
 CREATE TABLE IF NOT EXISTS links (
     id              BIGSERIAL PRIMARY KEY,

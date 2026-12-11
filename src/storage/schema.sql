@@ -237,7 +237,7 @@ CREATE TABLE IF NOT EXISTS changes (
 
 CREATE INDEX IF NOT EXISTS idx_changes_type ON changes(type);
 CREATE INDEX IF NOT EXISTS idx_changes_created_at ON changes(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_changes_session ON changes(source_session, created_at DESC);
+-- idx_changes_session is created idempotently in sqlite_provider/schema_reconcile.rs after ensuring legacy changes.source_session exists.
 
 CREATE TABLE IF NOT EXISTS links (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

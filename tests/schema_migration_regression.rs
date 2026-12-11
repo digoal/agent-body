@@ -175,6 +175,18 @@ fn build_realistic_legacy_sqlite_db(db_path: &std::path::Path) {
             'legacy ledger row before column rename',
             '2026-11-15T10:05:00+00:00'
         );
+
+        CREATE TABLE changes (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            type        TEXT NOT NULL,
+            target      TEXT NOT NULL,
+            description TEXT,
+            details     TEXT DEFAULT '{{}}',
+            source      TEXT DEFAULT 'system',
+            created_at  TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+        );
+        INSERT INTO changes (type, target, description, details, source) VALUES
+            ('file_edit', '/tmp/legacy_script.py', 'legacy change before source_session', '{{}}', 'system');
         "#,
         lp = lp
     );
@@ -287,6 +299,56 @@ fn test_legacy_sqlite_db_auto_migrates_losslessly_and_runs_benchmark_and_perf() 
     let links = provider.list_all_links(20).expect("list legacy links");
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].provenance.as_deref(), Some("static_scan"));
+
+    // 9. 验证缺少 source_session 列的旧版 changes 表在 SCHEMA_SQL 后平滑自愈并建立 idx_changes_session
+    let raw = rusqlite::Connection::open(&db_path).expect("raw open after migration");
+    let mut stmt = raw
+        .prepare("PRAGMA table_info(changes)")
+        .expect("prepare PRAGMA table_info(changes)");
+    let cols: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("query table_info")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect column names");
+    assert!(
+        cols.iter().any(|c| c == "source_session"),
+        "changes table must acquire source_session column after migration, got: {:?}",
+        cols
+    );
+    let idx_count: i64 = raw
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_changes_session'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("check idx_changes_session");
+    assert_eq!(idx_count, 1, "idx_changes_session index must exist after migration");
+
+    let all_changes = storage.list_changes(20).expect("list legacy changes");
+    assert!(
+        all_changes
+            .iter()
+            .any(|c| c.target == "/tmp/legacy_script.py"
+                && c.description.as_deref() == Some("legacy change before source_session")),
+        "legacy change row must be preserved"
+    );
+    storage
+        .record_change(&agent_body::storage::ChangeRecord {
+            id: None,
+            change_type: "file_edit".to_string(),
+            target: "/tmp/post_upgrade.py".to_string(),
+            description: Some("post-upgrade session-scoped change".to_string()),
+            details: serde_json::json!({}),
+            source: "system".to_string(),
+            source_session: Some("sess-legacy-upgrade".to_string()),
+            created_at: None,
+        })
+        .expect("record change with source_session on migrated db");
+    let sess_changes = storage
+        .list_changes_by_session("sess-legacy-upgrade", 10)
+        .expect("query changes by session on migrated db");
+    assert_eq!(sess_changes.len(), 1);
+    assert_eq!(sess_changes[0].target, "/tmp/post_upgrade.py");
 }
 
 #[test]
