@@ -797,4 +797,49 @@ mod fts_candidate_tests {
 
         let _ = writer.execute_batch("ROLLBACK;");
     }
+
+    #[test]
+    fn test_wal_fast_init_runs_backfill_and_defers_when_write_locked() {
+        use crate::storage::capabilities::AuditStore;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let seeded = SqliteStorageProvider::open(&db_path).expect("seed init");
+        let rec = crate::audit::AuditLogger::build_sanitized_record(
+            crate::audit::AuditEventInput::in_agent("test", "test", "legacy-fast-path-event"),
+        );
+        seeded
+            .insert_audit_event(&rec)
+            .expect("insert legacy audit");
+        seeded
+            .conn()
+            .lock()
+            .expect("lock sqlite")
+            .execute("DELETE FROM kernel_event_log", [])
+            .expect("clear canonical events");
+        drop(seeded);
+
+        let writer = rusqlite::Connection::open(&db_path).expect("open writer");
+        writer
+            .execute_batch("BEGIN IMMEDIATE;")
+            .expect("writer begin immediate");
+
+        let locked_open = SqliteStorageProvider::open_with_busy_timeout(&db_path, 200).expect(
+            "WAL fast-path open_with_busy_timeout must succeed even when backfill hits write lock",
+        );
+        drop(locked_open);
+
+        writer.execute_batch("ROLLBACK;").expect("writer rollback");
+        drop(writer);
+
+        let reopened =
+            SqliteStorageProvider::open(&db_path).expect("reopen after write lock released");
+        let canonical = crate::storage::canonical::load_canonical_audit_events(&reopened)
+            .expect("load canonical");
+        assert_eq!(canonical.len(), 1);
+        assert_eq!(
+            canonical[0].origin,
+            crate::storage::canonical::CanonicalAuditOrigin::LegacyBackfill
+        );
+        assert_eq!(canonical[0].audit_record.event_id, rec.event_id);
+    }
 }

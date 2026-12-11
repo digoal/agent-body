@@ -41,12 +41,43 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
     critical_count == 11
 }
 
+fn is_sqlite_busy_error(err: &anyhow::Error) -> bool {
+    for cause in err.chain() {
+        if let Some(rusqlite::Error::SqliteFailure(sqlite_err, _)) =
+            cause.downcast_ref::<rusqlite::Error>()
+        {
+            if matches!(
+                sqlite_err.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) {
+                return true;
+            }
+        }
+    }
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("database is locked") || msg.contains("database table is locked")
+}
+
 impl SqliteStorageProvider {
     pub(super) fn impl_init(&self) -> Result<()> {
-        let conn = self.lock_conn()?;
-        if sqlite_schema_fast_ready(&conn) {
+        let fast_ready = {
+            let conn = self.lock_conn()?;
+            sqlite_schema_fast_ready(&conn)
+        };
+        if fast_ready {
+            if let Err(err) = crate::storage::canonical::backfill_legacy_audit(self) {
+                if is_sqlite_busy_error(&err) {
+                    eprintln!(
+                        "[SQLite][WARN] WAL 快路径跳过忙锁期审计回填（待下次可写打开自动补齐）: {}",
+                        err
+                    );
+                } else {
+                    return Err(err).context("回填 SQLite 旗舰规范审计日志失败");
+                }
+            }
             return Ok(());
         }
+        let conn = self.lock_conn()?;
         conn.execute_batch(SCHEMA_SQL)
             .context("执行内置 SQLite Schema 批处理失败")?;
         // 幂等无损迁移兼容已存在历史数据库（自动识别重命名列并补齐缺失列）
