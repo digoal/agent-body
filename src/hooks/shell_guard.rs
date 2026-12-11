@@ -5,6 +5,11 @@
 //! single-command `VAR=val` expansion (respecting single quotes), `eval`, `find -exec`/`-delete`, and subshell `-c`.
 //! Lexical boundary: dynamically computed strings (e.g. `base64 -d`, indirect runtime env vars,
 //! or external script files not inlined on the command line) are not evaluated statically.
+//!
+//! R9-1 boundary (enforced at `3,500L` total across `src/hooks/shell_guard*.rs` by
+//! `scripts/code_hygiene.py`): do NOT expand into ad-hoc scripting-language parsers;
+//! opaque/dynamic commands fail closed via confirmation/read-only degradation and rely
+//! on OS sandboxes (Seatbelt/Landlock) for hard isolation.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};

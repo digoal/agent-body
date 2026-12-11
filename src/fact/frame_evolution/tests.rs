@@ -442,7 +442,7 @@ fn test_7_operator_budget_cap_hub_penalty_and_count_planned_guard() {
 async fn test_8_e2e_memory_to_hybrid_recall_and_duckdb_migration() {
     let src_sqlite = SqliteStorageProvider::open_in_memory().expect("src sqlite");
     let src_storage = Arc::new(Storage::new(Arc::new(src_sqlite)));
-    let mm = MemoryManager::new((*src_storage).clone());
+    let mm = MemoryManager::new((*src_storage).clone()).with_hypergraph_projection(true);
 
     let mem_id = mm
         .add(
@@ -471,7 +471,8 @@ async fn test_8_e2e_memory_to_hybrid_recall_and_duckdb_migration() {
         src_storage.clone(),
         "http://127.0.0.1:9",
         "nomic-embed-text",
-    );
+    )
+    .with_hypergraph_projection(true);
     let hits = retriever
         .search_hybrid("gateway hypergraph listens port 18888", 5)
         .await
@@ -618,4 +619,80 @@ fn test_10_recall_memory_fanout_bounded_by_operator_budget() {
     assert!(recalled.memory_scores.contains_key("mem-anchor-00"));
     assert!(recalled.memory_scores.contains_key("mem-anchor-49"));
     assert!(!recalled.memory_scores.contains_key("mem-anchor-25"));
+}
+
+#[tokio::test]
+async fn test_11_default_off_opt_in_skips_hypergraph_hot_path() {
+    assert!(
+        !crate::config::MemoryConfig::default().hypergraph_projection_enabled,
+        "MemoryConfig 默认必须关闭 hypergraph_projection_enabled"
+    );
+
+    let sqlite = SqliteStorageProvider::open_in_memory().expect("sqlite mem");
+    let storage = Arc::new(Storage::new(Arc::new(sqlite)));
+    let mm = MemoryManager::new((*storage).clone());
+    assert!(
+        !mm.hypergraph_projection_enabled(),
+        "默认构造的 MemoryManager 必须关闭超图写入投影"
+    );
+
+    let mem_id = mm
+        .add(
+            "fact",
+            "agent-body daemon optout gateway listens on port 19999",
+            Some("默认关闭超图写入回归测试"),
+            Some("opt-in-test"),
+            vec!["gateway".to_string()],
+        )
+        .expect("add memory without hypergraph");
+
+    let frames_after_default_add = storage
+        .provider()
+        .query_fact_frames(&FrameQueryFilter {
+            source_memory_id: Some(mem_id.clone()),
+            limit: 16,
+            ..Default::default()
+        })
+        .expect("query frames after default add");
+    assert!(
+        frames_after_default_add.is_empty(),
+        "默认关闭超图时，MemoryManager::add 不得写入 fact_frames: {frames_after_default_add:?}"
+    );
+
+    let mem = storage
+        .get_memory_by_id(&mem_id)
+        .expect("get memory")
+        .expect("memory persisted");
+    let explicit_fids =
+        project_memory_to_frames(storage.provider().as_ref(), &mem, None).expect("explicit project");
+    assert_eq!(explicit_fids.len(), 1);
+    let fid = explicit_fids[0].clone();
+
+    let retriever = HybridSearchEngine::with_endpoint(
+        storage.clone(),
+        "http://127.0.0.1:9",
+        "nomic-embed-text",
+    );
+    assert!(
+        !retriever.hypergraph_projection_enabled(),
+        "默认构造的 HybridSearchEngine 必须关闭超图召回通道"
+    );
+    let hits = retriever
+        .search_hybrid("optout gateway listens port 19999", 5)
+        .await
+        .expect("hybrid search with default-off hypergraph");
+    assert!(
+        hits.iter().any(|h| h.memory.id == mem_id),
+        "关闭超图通道后，常规 FTS/Hybrid 检索仍须正常命中原始记忆"
+    );
+
+    let frame = storage
+        .provider()
+        .get_fact_frame(&fid)
+        .expect("get explicit frame")
+        .expect("frame exists");
+    assert_eq!(
+        frame.hit_count, 0,
+        "关闭超图通道时，HybridSearchEngine 不得触碰 fact_frames 或累加 hit_count"
+    );
 }

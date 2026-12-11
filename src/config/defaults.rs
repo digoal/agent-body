@@ -66,6 +66,7 @@ impl Default for MemoryConfig {
             sleep_idle_cpu_pct: default_sleep_idle_cpu_pct(),
             sleep_min_events: default_sleep_min_events(),
             sleep_max_batch: default_sleep_max_batch(),
+            hypergraph_projection_enabled: false,
             fast_weight_enabled: false,
             fast_weight_runtime_url: String::new(),
             fast_weight_max_norm_ratio: default_fast_weight_max_norm_ratio(),

@@ -28,6 +28,7 @@ pub struct HybridSearchEngine {
     model_name: String,
     fallback_fts_only: bool,
     http_client: reqwest::Client,
+    hypergraph_projection_enabled: bool,
 }
 
 fn build_embedding_http_client() -> reqwest::Client {
@@ -53,8 +54,11 @@ fn run_sync_storage<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 impl HybridSearchEngine {
     /// 从全局配置文件 `[embedding]` 段加载 Ollama 端点、模型与降级策略（配置缺失时回退为 `EmbeddingConfig::default()`）
     pub fn new(storage: Arc<Storage>) -> Self {
-        let cfg = crate::config::Config::load_effective_or_default().embedding;
-        Self::from_config(storage, &cfg)
+        let cfg = crate::config::Config::load_effective_or_default();
+        let mut engine = Self::from_config(storage, &cfg.embedding);
+        engine.hypergraph_projection_enabled =
+            crate::memory::resolve_hypergraph_projection_enabled_from(&cfg.memory);
+        engine
     }
 
     /// 使用指定的 `EmbeddingConfig` 构造混合检索引擎
@@ -65,6 +69,7 @@ impl HybridSearchEngine {
             model_name: cfg.model.clone(),
             fallback_fts_only: cfg.fallback_fts_only,
             http_client: build_embedding_http_client(),
+            hypergraph_projection_enabled: false,
         }
     }
 
@@ -76,7 +81,18 @@ impl HybridSearchEngine {
             model_name: model_name.to_string(),
             fallback_fts_only: true,
             http_client: build_embedding_http_client(),
+            hypergraph_projection_enabled: false,
         }
+    }
+
+    /// 显式开启或关闭混合检索中的实验性双时态超图通道（默认关闭）
+    pub fn with_hypergraph_projection(mut self, enabled: bool) -> Self {
+        self.hypergraph_projection_enabled = enabled;
+        self
+    }
+
+    pub fn hypergraph_projection_enabled(&self) -> bool {
+        self.hypergraph_projection_enabled
     }
 
     pub fn ollama_endpoint(&self) -> &str {
@@ -170,6 +186,7 @@ impl HybridSearchEngine {
         }
         let storage = &self.storage;
         let q_vec_ref = query_vec.as_deref();
+        let hypergraph_enabled = self.hypergraph_projection_enabled;
         run_sync_storage(move || {
             // 1. 获取 BM25 / FTS5 关键词排序列表
             let fts_results = storage.search_memories_fts(query, limit * 2).unwrap_or_default();
@@ -228,14 +245,19 @@ impl HybridSearchEngine {
                 1,
                 &aliases,
             );
-            let frame_recall = crate::fact::frame_evolution::recall_frames_for_query(
-                storage.provider().as_ref(),
-                query,
-                &aliases,
-            );
-            for (m_id, f_score) in &frame_recall.memory_scores {
-                *g_exp.memory_scores.entry(m_id.clone()).or_insert(0.0) += *f_score;
-            }
+            let frame_recall = if hypergraph_enabled {
+                let recall = crate::fact::frame_evolution::recall_frames_for_query(
+                    storage.provider().as_ref(),
+                    query,
+                    &aliases,
+                );
+                for (m_id, f_score) in &recall.memory_scores {
+                    *g_exp.memory_scores.entry(m_id.clone()).or_insert(0.0) += *f_score;
+                }
+                Some(recall)
+            } else {
+                None
+            };
             let mut g_mem_vec: Vec<(String, f64)> = g_exp.memory_scores.into_iter().collect();
             g_mem_vec.sort_by(|a, b| {
                 b.1.partial_cmp(&a.1)
@@ -363,22 +385,24 @@ impl HybridSearchEngine {
                 }
             }
 
-            if !final_results.is_empty() && !frame_recall.memory_frame_ids.is_empty() {
-                let salience_map: HashMap<&str, f32> = frame_recall
-                    .frames
-                    .iter()
-                    .map(|sf| (sf.frame.frame_id.as_str(), sf.frame.salience_weight))
-                    .collect();
-                let mut updated_frames = std::collections::HashSet::new();
-                for item in &final_results {
-                    if let Some(frame_ids) = frame_recall.memory_frame_ids.get(&item.memory.id) {
-                        for fid in frame_ids {
-                            if updated_frames.insert(fid.clone()) {
-                                let cur_salience = salience_map.get(fid.as_str()).copied().unwrap_or(1.0);
-                                let next_salience = (cur_salience + 0.02).min(1.5);
-                                let _feedback_res = storage
-                                    .provider()
-                                    .record_fact_frame_feedback(fid, 1, 0, next_salience, None);
+            if let Some(ref frame_recall) = frame_recall {
+                if !final_results.is_empty() && !frame_recall.memory_frame_ids.is_empty() {
+                    let salience_map: HashMap<&str, f32> = frame_recall
+                        .frames
+                        .iter()
+                        .map(|sf| (sf.frame.frame_id.as_str(), sf.frame.salience_weight))
+                        .collect();
+                    let mut updated_frames = std::collections::HashSet::new();
+                    for item in &final_results {
+                        if let Some(frame_ids) = frame_recall.memory_frame_ids.get(&item.memory.id) {
+                            for fid in frame_ids {
+                                if updated_frames.insert(fid.clone()) {
+                                    let cur_salience = salience_map.get(fid.as_str()).copied().unwrap_or(1.0);
+                                    let next_salience = (cur_salience + 0.02).min(1.5);
+                                    let _feedback_res = storage
+                                        .provider()
+                                        .record_fact_frame_feedback(fid, 1, 0, next_salience, None);
+                                }
                             }
                         }
                     }

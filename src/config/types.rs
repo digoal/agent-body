@@ -76,6 +76,10 @@ pub struct MemoryConfig {
     #[serde(default = "default_sleep_max_batch")]
     pub sleep_max_batch: usize,
 
+    /// R9-1 (MIRIX-2.0 Option B 止血门控): 是否在默认记忆写入/混合检索/后台巡检热路径启用实验性双时态超图投影与召回（默认 false，显式 opt-in）
+    #[serde(default)]
+    pub hypergraph_projection_enabled: bool,
+
     /// Phase 78 (方案 B / M3): 是否启用旁路快权重血缘控制面与神经 Compaction
     #[serde(default)]
     pub fast_weight_enabled: bool,

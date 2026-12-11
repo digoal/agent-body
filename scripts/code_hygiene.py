@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # 随着 Phase 49 -> Phase 56 -> Phase 67 治理逐步收紧的静默吞错预算上限（142 -> 130 -> 50 -> 15）
 MAX_SILENT_LET_UNDERSCORE = 15
 MAX_PROD_LOC = 1000
+MAX_SHELL_GUARD_LOC = 3500
 CORE_ZERO_SILENT_PREFIXES = (
     "src/daemon/",
     "src/session/",
@@ -144,6 +145,17 @@ def run_checks() -> tuple[list[str], list[str]]:
         notes.append(f">{MAX_PROD_LOC}L 生产文件 ({len(oversized_files)} 个): {top_str}")
     else:
         notes.append(f">{MAX_PROD_LOC}L 生产文件: 0 个")
+
+    # 4.5 R9-1 决策 3: src/hooks/shell_guard*.rs 合计行数硬封顶 (3,500L)
+    shell_guard_files = sorted((ROOT / "src" / "hooks").glob("shell_guard*.rs"))
+    shell_guard_total_loc = sum(
+        len(p.read_text(encoding="utf-8").splitlines()) for p in shell_guard_files
+    )
+    if shell_guard_total_loc > MAX_SHELL_GUARD_LOC:
+        errors.append(
+            f"src/hooks/shell_guard*.rs 总行数 {shell_guard_total_loc}L 超过 R9-1 封顶上限 {MAX_SHELL_GUARD_LOC}L"
+        )
+    notes.append(f"shell_guard*.rs 行数封顶 (R9-1 决策 3): {shell_guard_total_loc} / {MAX_SHELL_GUARD_LOC}")
 
     # 5. WaitEventId 全枚举埋点覆盖率检查
     we_file = ROOT / "src/body/perf/wait_events.rs"
