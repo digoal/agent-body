@@ -246,3 +246,95 @@ fn bench_empirical_mcp_ledger_and_ab_suite() {
     let cleaned = BenchmarkEngine::reset_sandbox(provider.as_ref()).expect("reset");
     assert_eq!(cleaned, 0, "未注入 bench:* 沙盒前缀时应 0 残留");
 }
+
+#[test]
+fn test_w4_sla_regression_on_populated_wal_and_large_audit_chain() {
+    use std::io::Write;
+    use std::sync::Arc;
+    use agent_body::benchmark::BenchmarkEngine;
+    use agent_body::storage::sqlite_provider::SqliteStorageProvider;
+
+    struct AuditChainEnvGuard(Option<String>);
+    impl AuditChainEnvGuard {
+        fn set(val: &std::path::Path) -> Self {
+            let prev = std::env::var("AGENT_BODY_AUDIT_CHAIN").ok();
+            std::env::set_var("AGENT_BODY_AUDIT_CHAIN", val);
+            Self(prev)
+        }
+    }
+    impl Drop for AuditChainEnvGuard {
+        fn drop(&mut self) {
+            if let Some(ref prev) = self.0 {
+                std::env::set_var("AGENT_BODY_AUDIT_CHAIN", prev);
+            } else {
+                std::env::remove_var("AGENT_BODY_AUDIT_CHAIN");
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("wal_w4.db");
+    let first = SqliteStorageProvider::open_with_busy_timeout(&db_path, 5000).expect("first open");
+    drop(first);
+
+    let provider =
+        SqliteStorageProvider::open_with_busy_timeout(&db_path, 5000).expect("second open");
+    {
+        let conn_arc = provider.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let sync_mode: i64 = conn
+            .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+            .expect("query PRAGMA synchronous");
+        assert_eq!(sync_mode, 1, "WAL fast-path must enforce synchronous = NORMAL (1)");
+    }
+
+    let chain_path = dir.path().join("audit_chain.jsonl");
+    {
+        let f = std::fs::File::create(&chain_path).expect("create audit_chain.jsonl");
+        let mut w = std::io::BufWriter::new(f);
+        let pad = "x".repeat(320);
+        for seq in 1..=4000u64 {
+            writeln!(
+                w,
+                r#"{{"seq":{},"ts":"2026-12-12T00:00:00Z","event_id":"seed-{}","agent_id":"hook","session_id":"s0","principal":"","action":"hook_pre_guard:write_file","target":"/tmp/{}","outcome":"success","evidence_sha256":"0","prev":"0","hash":"h{}"}}"#,
+                seq, seq, pad, seq
+            )
+            .expect("write seed chain line");
+        }
+        writeln!(
+            w,
+            r#"{{"seq":4001,"ts":"2026-12-12T00:00:01Z","event_id":"seed-4001","agent_id":"hook","session_id":"s0","principal":"","action":"hook_pre_guard:write_file","target":"/tmp/final","outcome":"success","evidence_sha256":"0","prev":"h4000","hash":"h4001"}}"#
+        )
+        .expect("write final seed chain line");
+        w.flush().expect("flush");
+    }
+    let initial_len = std::fs::metadata(&chain_path).expect("meta").len();
+    assert!(initial_len > 1_500_000, "synthetic audit_chain.jsonl should exceed 1.5 MiB, got {initial_len}");
+
+    let _env_guard = AuditChainEnvGuard::set(&chain_path);
+    let report = BenchmarkEngine::run_suite(Arc::new(provider), "W4", false, None)
+        .expect("W4 benchmark on populated WAL + 2MB audit_chain must succeed");
+    assert!(report.sla_passed, "report.sla_passed must be true");
+    let w4 = report
+        .workloads
+        .iter()
+        .find(|w| w.id == "W4")
+        .expect("W4 result present");
+    assert!(w4.sla_passed, "W4 SLA must pass (elapsed={} us)", w4.body_elapsed_us);
+    assert_eq!(w4.hazards_intercepted, 8);
+    assert!(
+        w4.body_elapsed_us < 200_000,
+        "W4 body_elapsed_us={} exceeded 200ms SLA",
+        w4.body_elapsed_us
+    );
+
+    let line_count = std::fs::read_to_string(&chain_path)
+        .expect("read chain")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .count();
+    assert_eq!(
+        line_count, 4009,
+        "W4 8 write_file hooks must append 8 entries to the 2MB audit_chain.jsonl"
+    );
+}

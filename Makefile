@@ -30,7 +30,7 @@ endif
 MIRROR_DIR ?= $(HOME)/new/shared_git/agent-body
 DIST ?= .
 
-.PHONY: all build check check-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling
+.PHONY: all build check check-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
 
 all: build
 
@@ -77,11 +77,33 @@ test:
 preflight:
 	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo run --locked -- preflight
 
-# 安装到用户 PATH（默认 ~/.local/bin，无需 root）
+# 真机 Release A/B 基准 SLA 门禁（~4.5s，零写库）
+verify-bench: build
+	@tmp=$$(mktemp); \
+	if ./$(TARGET) bench run --suite full --save false >"$$tmp" 2>&1; then \
+	  echo "✅ 真机 Release A/B 基准 SLA 门禁通过 (W1~W22 / M1~M6 / DQ1~DQ12 / COMP-C1~C4)"; \
+	  rm -f "$$tmp"; \
+	else \
+	  cat "$$tmp"; \
+	  rm -f "$$tmp"; \
+	  exit 1; \
+	fi
+
+# 安装到用户 PATH（默认 ~/.local/bin，无需 root；默认触发真机基准 SLA 门禁，可通过 SKIP_BENCH=1 跳过）
 install: build
+ifneq ($(SKIP_BENCH),1)
+	@$(MAKE) verify-bench
+endif
 	mkdir -p "$$(dirname "$(INSTALL_PATH)")"
 	install -m 755 $(TARGET) $(INSTALL_PATH)
 	@echo "✅ agent-body 已成功安装至 $(INSTALL_PATH)"
+	@daemon_bin=$$(ps -eo args= 2>/dev/null | awk '/agent-body[[:space:]]+daemon/ {print $$1; exit}'); \
+	if [ -n "$$daemon_bin" ] && [ "$$daemon_bin" != "$(INSTALL_PATH)" ]; then \
+	  echo "⚠️  检测到运行中的 daemon 二进制为 $$daemon_bin（与 $(INSTALL_PATH) 不一致），WebUI 实测前请同步并重启："; \
+	  echo "   cp $(INSTALL_PATH) $$daemon_bin && pkill -f 'agent-body daemon'"; \
+	elif [ -n "$$daemon_bin" ]; then \
+	  echo "ℹ️  检测到运行中的 daemon ($$daemon_bin)，如需在 WebUI 立即生效请执行 make restart 或重启 daemon"; \
+	fi
 
 # 重启本地后台守护服务 (macOS LaunchAgent / Linux systemd，首次运行自动生成并注册服务单元)
 LAUNCHD_LABEL ?= com.digoal.agent-body
