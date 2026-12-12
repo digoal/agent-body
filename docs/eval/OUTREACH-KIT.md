@@ -1,6 +1,6 @@
 # Agent Body 主动出击工具包（`R9-2` 外推实战资产）
 
-> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 **`v1.2.7`**，已包含 `v1.2.4`–`v1.2.6` 的非破坏合并、工作区胶囊隔离、可逆 `uninstall`、子代理防撞及只读记忆账本 `memory digest`）。  
+> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 **`v1.2.8`**，已包含非破坏合并、工作区胶囊隔离、可逆 `uninstall`、子代理防撞、资产遗忘路径、fail-closed Hook 模板及只读记忆账本 `memory digest`）。  
 > **事实红线**：本文 68 组 A/B 基线数据严格取自仓内可复现归档 [`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)、[`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md) 与 [`v1.2.2.md`](../releases/v1.2.2.md)，`v1.2.4`–`v1.2.6` 冷启动合并、工作区隔离、可逆卸载与自动接力能力分别以 [`v1.2.4.md`](../releases/v1.2.4.md) 与 [`v1.2.6.md`](../releases/v1.2.6.md) 实测为准，绝不虚构外部案例或夸大 `uncached` 指标。
 
 ---
@@ -17,7 +17,7 @@
 
 于是我用 Rust 写了一个单二进制工具，叫 **Agent Body（Agent 本体）**：[github.com/digoal/agent-body](https://github.com/digoal/agent-body)。不内置重型 LLM 编排循环，只把宿主机上最确定性的几样东西收进本机 SQLite + FTS5：隔夜跨客户端交接用的接力胶囊（`<= 300 tokens`）、写前目录与资源互斥锁（带单调递增 `fencing_token`）、端口与进程只读感知，以及带证据版本链和因果回执的长期记忆。
 
-代码写完容易，吹“提效十倍”更容易，但我不吃那套。我们在 `v1.2.0` 到 `v1.2.2` 之间，拿真实的双模型配对任务跑了 **68 组对照 A/B 实测**（脚本和原始规则全部开源在 [`docs/eval/`](README.md)），今天把真话摊在桌面上讲——**哪些场景真有效，哪些场景完全白搭**。
+代码写完容易，吹“提效十倍”更容易，但我不吃那套。我们在 `v1.2.0` GA 归档中跑了 **68 次对照 A/B 实测**（单客户端 `agy` CLI；Track 3 双模型 `n=48` + Track 1 单模型 `n=20`；脚本和原始规则全部开源在 [`docs/eval/`](README.md)），今天把真话摊在桌面上讲——**哪些场景真有效，哪些场景完全白搭**。
 
 先说白搭的：**如果你装它是为了“单次一次性问答”省 Token，别装，直接劝退**。
 
@@ -32,13 +32,16 @@
 
 但即使在这个优势场景里，我也得主动把短板亮出来：如果我们只看“未缓存的新增 Token（`uncached`）”这一条硬口径，目前分模型中位降幅是 **Claude `-27.36%`、Gemini `-26.36%`（pooled `-19.29%`）**，还没稳定击穿我给自己定的 `-30%` 红线。源码级排查发现，问题出在接力胶囊虽然只有 `<= 300 tokens`，但如果 Agent 首轮同时调用了 `1500` 预算的全量简报和 `1200` 预算的记忆搜索，工具返回文本瞬间膨胀，把省下来的两轮对话红利又吃回了一部分。这部分剖析我原封不动挂在了 [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md)，不调参数刷榜，留给真实外测一起验证。
 
-如果你每天都在用 **Claude Code / Cursor / Codex / Antigravity** 跨天维护真实项目，想亲自试试 30 秒能不能装上、到底好不好用，直接一条命令就行（Linux / macOS `x86_64` 与 `arm64`，自动校验 SHA-256，不污染你项目 Git 工作区）：
+如果你每天都在用 **Claude Code / Cursor / Codex / Antigravity** 跨天维护真实项目，想亲自试试 30 秒能不能装上、到底好不好用，直接一条命令就行（Linux / macOS `x86_64` 与 `arm64`，自动校验 SHA-256；默认只写 `~/.agent-body/`，零宿主机破坏，不改动项目 Git 工作区）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
+# 注：以上一行命令仅初始化全局 ~/.agent-body/ 并打印 MCP 片段；
+# 若需在当前仓库启用项目级 Stop 自动接力胶囊与 Hook，请再进入仓库执行：
+# agent-body init --profile core --client claude --out-dir .
 ```
 
-所有状态都只落在 `~/.agent-body/`，可随时运行 `agent-body memory digest` 在当前目录生成只读的 `.agent-body/memory-digest.md` 查看沉淀的活跃记忆与防撞拦截账本；觉得难用删掉目录和 MCP 配置一行字就退回原样。
+所有状态默认落在 `~/.agent-body/`，可随时运行 `agent-body memory digest` 在当前目录生成只读的 `.agent-body/memory-digest.md`（建议加入 `.gitignore`）查看沉淀的活跃记忆与防撞拦截账本；需要退回原样时运行 `agent-body uninstall --out-dir . --purge-data` 并移除对应客户端 MCP 配置即可（若执行过 `init --out-dir .`，**切勿直接删除二进制或 `~/.agent-body/`**，否则仓库残留的 fail-closed Hook 会阻断工具调用）。
 
 最后定个规矩：**从现在到 `2027-01-08`，我想找 3–5 位真正在维护复杂项目的开发者做 5–30 天真机试用（私聊我还能 1v1 陪跑 10 分钟帮你装好）**。不用写什么八股评测，哪怕你用到第二天因为某处配置反人类直接卸载了，来仓库提个匿名吐槽就是对我最值钱的信号。如果到 `2027-01-08` 连 3 个真实持续用下来的外部用户都凑不齐，我就老老实实停止铺大摊子，把项目彻底收窄成个人工作站小工具。真话和代码都在仓库里，欢迎来挑刺。
 
@@ -52,19 +55,19 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 | --- | --- | --- |
 | **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.5 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，总共不到 3.5 KB 上下文（实测 3,485 B）。” |
 | **0:20–0:55** | 左侧终端跑 `handoff_resume` 胶囊对比 `control` 从零 `grep`；右侧展示 `agent-body memory search "xxx" --receipt` 返回因果回执与 `supersedes` 修订版本链。 | “昨天聊完的上下文，今天换个窗口不用重扫一遍仓库，300 token 接力胶囊直接续上。68 组实测跨会话总 Token 降了 47%、轮次少三分之一；一次性问答别装，不省钱。” |
-| **0:55–1:30** | 两个终端演示：`lock acquire` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --fencing-token 0` 当场被拒；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零侵入 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
+| **0:55–1:30** | 两个终端演示：`agent-body coordination acquire -t directory -i /path/to/dir -s exclusive -a demo-a` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --path /path/to/dir --type file --fencing-token 0` 当场被拒；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零宿主机破坏 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
 
 ---
 
 ## 三、1v1 熟人 / 技术群低摩擦邀约话术
 
 ### 1. 熟人私聊版（微信直接发）
-> 哥们，最近看你天天重度用 Claude Code / Cursor 写项目，找你帮个小忙顺便蹭你真实踩坑。我用 Rust 写了个零依赖本地底座 `agent-body`（单二进制，不改你代码仓，所有状态放 `~/.agent-body/`，随时删目录卸载），主要治跨会话失忆和双终端并发改乱目录。我不求你写啥正经报告——今晚抽 10 分钟我语音/远程陪你装上 `core` 精简档，你该干嘛干嘛正常用 3 天，第 4 天抽空语音喷我 3 分钟哪里难装、哪里反人类就行，先谢过！
+> 哥们，最近看你天天重度用 Claude Code / Cursor 写项目，找你帮个小忙顺便蹭你真实踩坑。我用 Rust 写了个零依赖本地底座 `agent-body`（单二进制，默认只写 `~/.agent-body/`，想退回随时跑 `agent-body uninstall --out-dir . --purge-data` 无损卸载），主要治跨会话失忆和双终端并发改乱目录。我不求你写啥正经报告——今晚抽 10 分钟我语音/远程陪你装上 `core` 精简档，你该干嘛干嘛正常用 5 天，第 6 天抽空语音喷我 3 分钟哪里难装、哪里反人类就行，先谢过！
 
 ### 2. 技术群公开版（PG / Rust / AI 编程群）
-> 给每天切着 Claude Code / Cursor / Codex 续做同一仓库的朋友求 3–5 位真机外测搭子。项目开源在这里：`https://github.com/digoal/agent-body`。先说丑话：**一次性杂题实测多花 `+1.11%` Token，别指望装了就省钱**；目前只推荐给**隔夜续开发/多终端并行**的场景（68 组对照里跨会话 `cache_inclusive` 降 `-47.28%`、轮次少 `-33%`，`uncached` 还在 `-19%~-27%` 攻坚中）。一行命令 `curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude` 即可装完预览，遇到任何卡点哪怕第二天弃用都欢迎提一个匿名 Issue！
+> 给每天切着 Claude Code / Cursor / Codex 续做同一仓库的朋友求 3–5 位真机外测搭子。项目开源在这里：`https://github.com/digoal/agent-body`。先说丑话：**一次性杂题实测多花 `+1.11%` Token，别指望装了就省钱**；目前只推荐给**隔夜续开发/多终端并行**的场景（68 组 `agy` CLI 对照里跨会话 `cache_inclusive` 降 `-47.28%`、轮次少 `-33%`，`uncached` 还在 `-19%~-27%` 攻坚中）。一行命令 `curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude` 即可装完全局底座并打印 MCP 配置（如需项目级 Hook 请进仓库追加 `agent-body init --profile core --client claude --out-dir .`），遇到任何卡点哪怕第二天弃用都欢迎提一个匿名 Issue！
 
-### 3. 第 4 天 3 分钟语音回访 3 问清单（创始人手记）
+### 3. 第 6 天 3 分钟语音回访 3 问清单（创始人手记）
 1. **第一分钟卡点**：“装完并接到你的编辑器里花了多久？有没有卡在哪个命令、路径或报错上？”
 2. **最爽 vs 最烦瞬间**：“这几天有没有哪一次真的靠它少解释了一遍上下文，或者有哪一次提示词/锁反而烦到你？”
 3. **继续留着还是卸载**：“如果今天没有我跟进，你会继续保留它在后台跑，还是直接删掉？为什么？”
@@ -84,13 +87,13 @@ If you switch between Claude Code, Cursor, and Codex across multi-day work on th
 I built **Agent Body** ([github.com/digoal/agent-body](https://github.com/digoal/agent-body)), a single-binary Rust MCP (`stdio`) + CLI + SQLite/FTS5 daemon that lives on your workstation instead of inside your prompt or git working tree (everything stays in `~/.agent-body/`).
 
 To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 tools (`< 3.5 KB` total JSON schema)** focused on:
-- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.6`)
+- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.8`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
 - **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.
 
 **Honest numbers first (68 paired runs archived in `docs/eval/v1.2.0-ga-summary.md`)**:
-- **Where it clearly helps (cross-session repo continuity, Track 3, `n=48`)**: median `cache_inclusive` tokens dropped **-47.28%** (`131.6k -> 69.4k`), median turns dropped **-33.33%** (`6 -> 4`), median latency **-22.44%**, `0` cross-scope leaks.
+- **Where it clearly helps (cross-session repo continuity, Track 3, `n=48`, single-client `agy` CLI)**: median `cache_inclusive` tokens dropped **-47.28%** (`131.6k -> 69.4k`), median turns dropped **-33.33%** (`6 -> 4`), median latency **-22.44%**, `0` cross-scope leaks. Cross-client switching is a design goal and not yet benchmarked.
 - **Where it does NOT help (one-shot cold prompts, Track 1, `n=20`)**: `uncached` tokens changed by **+1.11%**. Don't install it expecting magic savings on single-turn Q&A.
 - **What is still unsolved**: on pure `uncached` (`in+out`) tokens in Track 3, pooled median reduction is **-19.29%** (Claude `-27.36%`, Gemini `-26.36%`), short of my `-30%` bar because uncached tool output (`1200-1500` default budgets on brief/search) eats back part of the saved turns. Root-cause breakdown is documented in `docs/eval/track3-uncached-gap-analysis.md`.
 
@@ -120,6 +123,6 @@ I recently cut 12k lines of speculative code (`v1.2.2`) to focus purely on real-
 ### 3. 至 `2027-01-08` 周节奏清单
 | 阶段 | 核心动作 | 量化检查点 |
 | --- | --- | --- |
-| **第 1 周（基建与首批熟人）** | 发 1 篇中文实证长文 + 录 90 秒对比视频；1v1 私聊 10–15 位高频使用 Claude/Cursor 的朋友陪跑装机 | 产出 `>= 3` 位完成真实仓库 `init --profile core` 安装的外测者 |
-| **第 2 周（英文渠道与第一批修坑）** | 提 `awesome-mcp-servers` PR + 发 `Show HN` / `r/ClaudeAI`；针对第 1 周踩坑做小步快修 | 回收首批第 4 天语音/Issue 槽点，清零安装与配置摩擦 Bug |
+| **第 1 周（基建与首批熟人）** | 发 1 篇中文实证长文 + 录 90 秒对比视频；1v1 私聊 10–15 位高频使用 Claude/Cursor 的朋友陪跑装机 | 产出 `>= 3` 位完成真实仓库 `init --profile core` 安装并进入第 1 天使用的外测者 |
+| **第 2 周（英文渠道与第一批修坑）** | 提 `awesome-mcp-servers` PR + 发 `Show HN` / `r/ClaudeAI`；针对第 1 周踩坑做小步快修 | 回收首批第 6 天语音/Issue 槽点，至少 `>= 1` 位满 5 天并提交有效回执，清零安装与配置摩擦 Bug |
 | **第 3–4 周（留存结算与门槛裁决）** | 对满 5 天试用的外部用户收口脱敏 Issue 回执；按 `CANARY-30D.md` 运行 `canary_feedback_tally.py tally --window-end 2027-01-08` | 独立外部真实样本 **`>= 3`** → Go；`< 3` → 触发诚实收窄为个人轻量工作站套件 |

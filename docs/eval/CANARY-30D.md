@@ -22,8 +22,9 @@
 # 方式 1：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览；国内可用 AGENT_BODY_MIRROR=https://gh-proxy.com/ 仅加速 tarball，校验仍直连 GitHub）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 
-# 方式 2（`v1.2.4+` 签名 Release 已内置完整 `shell_guard` 护栏与全部 Canary 边界修复；也可从源码构建安装）
+# 方式 2（`v1.2.8` 签名 Release 已内置完整 `shell_guard` 护栏与全部 Canary 边界修复；也可从源码构建安装）
 make install
+export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请写入 ~/.bashrc / ~/.zshrc
 agent-body --version
 agent-body preflight
 ```
@@ -36,13 +37,16 @@ cd /path/to/your-project
 agent-body init --profile core --client claude --out-dir .
 # 2. 确认本体感知正常
 agent-body body manifest
-# 3. 可选：生成人类可读的只读记忆摘要账本 (.agent-body/memory-digest.md，0 新表 / 0 新 SPI)
+# 3. 接入 MCP 到客户端并验证（以 Claude Code 为例；其他客户端路径见 docs/manual/04-mcp-integration.md）
+#    运行 `claude mcp add agent-body -- agent-body mcp`，或将 init 打印的片段写入 ~/.claude.json / <repo>/.mcp.json
+#    重启客户端后运行 `/mcp` 或让模型列出工具，确认 `body_brief` 等 10 个工具已上线
+# 4. 可选：生成人类可读的只读记忆摘要账本 (.agent-body/memory-digest.md，建议加入 .gitignore)
 agent-body memory digest
 ```
 
 > 档位与命令边界说明：
-> - `core` 档位（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。
-> - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
+> - `core` 档位（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
+> - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`（任意档位可用）；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
 > - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
 > - 如在仓库内用 `--out-dir .` 生成了 Hook 文件，可按需加入 `.gitignore`；需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。
 
@@ -52,16 +56,29 @@ agent-body memory digest
 
 外部试用者无需搭建复杂 Harness，正常在常用仓库中跨 5 天以上完成日常研发任务（代码检索、Bug 修复、跨会话交接 `handoff_save` / `handoff_resume`、记忆沉淀 `body_memory_add`）即可。
 
-若愿意提交量化配对数据（以 `Track 3` 重复上下文场景为主），可用仓内脚本分别采集 `control` 与 `treatment` 并如实同时汇报 `cache_inclusive` 与 `uncached` 口径：
+若愿意提交量化配对数据（以 `Track 3` 重复上下文场景为主，**需克隆本仓库源码**），可用仓内脚本分别采集 `control`（不挂 `agent-body` MCP）与 `treatment`（挂载 `agent-body` MCP）两臂并如实同时汇报 `cache_inclusive` 与 `uncached` 口径：
 
-```bash
-python3 scripts/real_task_eval.py report \
-  --track cross_session \
-  --token-metric cache_inclusive \
-  --task-manifest tests/real_tasks/track3_cross_session.json \
-  --runs-dir ~/.agent-body/eval/real_tasks \
-  --tasks 4 --models 1 --clients 1 --repeat 1 --paired
-```
+1. **克隆仓库**：`git clone --depth 1 https://github.com/digoal/agent-body.git && cd agent-body`
+2. **采集与记录**：同一任务、同一模型分别跑一次 `control` 与一次 `treatment`，从客户端用量面板或导出日志读取未缓存输入/输出 Token（`--tokens`）、缓存命中 Token（`--cache-read-tokens`）与耗时（`--latency-ms`），先写入配对记录（自定义任务可参照 `tests/real_tasks/track3_cross_session.json` 自建 `--task-manifest`）：
+   ```bash
+   python3 scripts/real_task_eval.py record \
+     --track cross_session --arm control --task-id cs-01 --model <model> --client <client> \
+     --success true --tokens 30000 --cache-read-tokens 100000 --latency-ms 30000 \
+     --runs-dir ~/.agent-body/eval/real_tasks
+   python3 scripts/real_task_eval.py record \
+     --track cross_session --arm treatment --task-id cs-01 --model <model> --client <client> \
+     --success true --tokens 22000 --cache-read-tokens 60000 --latency-ms 23000 \
+     --runs-dir ~/.agent-body/eval/real_tasks
+   ```
+3. **生成双口径汇总**（`--paired` 要求同一 `task-id` 在 `control` 与 `treatment` 成对存在，再将 `--token-metric` 换成 `uncached` 跑一次）：
+   ```bash
+   python3 scripts/real_task_eval.py report \
+     --track cross_session \
+     --token-metric cache_inclusive \
+     --task-manifest tests/real_tasks/track3_cross_session.json \
+     --runs-dir ~/.agent-body/eval/real_tasks \
+     --tasks 4 --models 1 --clients 1 --repeat 1 --paired
+   ```
 
 ---
 
@@ -71,7 +88,9 @@ python3 scripts/real_task_eval.py report \
 - 已移除所有 API Key、Token、内网 IP/域名、私人用户名与客户业务源码片段；
 - 若附带终端日志，请检查未包含 `~/.ssh`、`.env` 或凭证字符串。
 
-可用仓内零写入脚本自动生成脱敏后的反馈草稿（只汇总 `preflight` PASS/FAIL 计数，不暴露本机路径与凭据）：
+**默认主路径**：直接通过 GitHub Issue 模板 [`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml) 提交实地反馈（仅使用 `install.sh` 的用户无需克隆仓库）。
+
+**（可选，需仓库源码）** 已克隆仓库时可用仓内零写入脚本自动生成脱敏后的反馈草稿（只汇总 `preflight` PASS/FAIL 计数，不暴露本机路径与凭据）：
 
 ```bash
 python3 scripts/canary_feedback_tally.py draft \
@@ -81,8 +100,6 @@ python3 scripts/canary_feedback_tally.py draft \
 ```
 
 若跑了配对 A/B，可追加 `--eval-report <uncached.json> --eval-report-alt <cache_inclusive.json>` 自动合并双口径摘要。
-
-通过 GitHub Issue 模板 [`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml) 提交实地反馈。
 
 维护者周期性客观核算外部留存与 Go / Pivot 门槛：
 

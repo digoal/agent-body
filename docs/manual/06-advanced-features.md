@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.1.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
+> **章节目标**: 详细介绍 Agent Body (`v1.2.8`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
 
 ---
 
@@ -34,7 +34,7 @@ flowchart TD
 ## 2. 变更爆炸半径推演（Blast Radius Analysis）
 
 ### 2.1 痛点
-修改或重命名公共基础库（如 `/root/new/shared_proj/common_utils.py`）时，Agent 往往盲目直接修改，导致依赖它的定时任务或后台服务在夜间执行时大面积报 `ImportError` 崩溃。
+修改或重命名公共基础库（如 `~/workspace/shared_proj/common_utils.py`）时，Agent 往往盲目直接修改，导致依赖它的定时任务或后台服务在夜间执行时大面积报 `ImportError` 崩溃。
 
 ### 2.2 原理与机制
 基于 SQLite `links` 依赖图谱，执行 **广度优先搜索 (BFS) 逆向多跳推演**：
@@ -74,11 +74,11 @@ Agent 本体无缝融合了本地部署的 Ollama（推荐 `bge-m3:latest` 1024 
 ## 4. 会话完工结算与环境治理（Session Close）
 
 ### 4.1 痛点
-长任务会话结束后，Agent 往往在 `/root/new/tmp/` 产生大量测试碎片脚本，缺乏总结，下一次会话进来时环境杂乱。
+长任务会话结束后，Agent 往往在 `~/workspace/tmp/` 产生大量测试碎片脚本，缺乏总结，下一次会话进来时环境杂乱。
 
 ### 4.2 原理与机制
 在工单结束时调用 `close`：
-1. **垃圾回收**: 自动扫描 `/root/new/tmp/` 下属于该会话 ID 或带有 `test_`/`tmp_` 标记的过期文件，安全删除并统计释放空间；
+1. **垃圾回收**: 自动扫描 `~/workspace/tmp/` 下属于该会话 ID 或带有 `test_`/`tmp_` 标记的过期文件，安全删除并统计释放空间；
 2. **工单纪要沉淀**: 提取该会话期间触发的 `changes` 审计流水线，自动格式化为标准 Markdown 总结，并沉淀入库为一条长期记忆。
 
 ### 4.3 使用方式

@@ -707,7 +707,8 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         self.assertEqual(rem, (0, 0, 0))
         conn.close()
 
-    def test_client_template_cli_commands_exist(self) -> None:
+    @staticmethod
+    def _parse_cli_commands() -> tuple[dict[str, dict[str, str | None]], dict[str, str | None]]:
         cli_sources = "\n".join(
             (ROOT / rel).read_text(encoding="utf-8")
             for rel in ("src/cli_args.rs", "src/cli_subcommands.rs")
@@ -754,6 +755,10 @@ class BackfillEmbeddingsTests(unittest.TestCase):
             enum_variants[enum_name] = variants
 
         top_commands = enum_variants.get("Commands", {})
+        return enum_variants, top_commands
+
+    def test_client_template_cli_commands_exist(self) -> None:
+        enum_variants, top_commands = self._parse_cli_commands()
         self.assertIn("coordination", top_commands)
         self.assertIn("hooks", top_commands)
 
@@ -818,6 +823,45 @@ class BackfillEmbeddingsTests(unittest.TestCase):
                     proc.returncode,
                     0,
                     f"`{' '.join(args)}` failed ({proc.returncode}): {proc.stderr}",
+                )
+
+    def test_eval_docs_cli_commands_exist(self) -> None:
+        enum_variants, top_commands = self._parse_cli_commands()
+        eval_docs = (
+            "docs/eval/OUTREACH-KIT.md",
+            "docs/eval/CANARY-RECRUITMENT.md",
+            "docs/eval/CANARY-30D.md",
+        )
+        cmd_re = re.compile(
+            r"(?:^|[\s$`(])agent-body\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9-]*))?"
+        )
+        discovered: set[tuple[str, str | None, str]] = set()
+        for rel in eval_docs:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for top, sub in cmd_re.findall(line):
+                    if top in top_commands and top_commands[top] is not None and sub:
+                        discovered.add((top, sub, f"{rel}:{lineno}"))
+                    else:
+                        discovered.add((top, None, f"{rel}:{lineno}"))
+
+        self.assertGreater(len(discovered), 5)
+        for top, sub, loc in sorted(discovered):
+            self.assertIn(
+                top,
+                top_commands,
+                f"{loc} references unknown top-level command: agent-body {top}",
+            )
+            sub_enum = top_commands[top]
+            if sub_enum is not None:
+                self.assertIsNotNone(
+                    sub,
+                    f"{loc} invokes subcommand-grouped CLI without subcommand: {top}",
+                )
+                self.assertIn(
+                    sub,
+                    enum_variants.get(sub_enum, {}),
+                    f"{loc} references unknown subcommand: agent-body {top} {sub}",
                 )
 
     def test_issue_39_client_templates_avoid_redundant_startup_handoff_resume(self) -> None:

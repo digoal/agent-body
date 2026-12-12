@@ -9,7 +9,7 @@
 Agent Body 是脑体分离架构下驻留宿主机的 **Agent 本体（宿主机具身底座）**，采用 Rust 语言编写，底层基于嵌入式 SQLite 与 Linux 内核机制，具备单二进制、零重型运行时依赖的特点。
 
 ### 1.1 系统需求
-- **操作系统**: Linux（内核版本 >= 4.18，支持 inotify 与 `/proc`）或 macOS（支持 Apple Silicon/x86_64 与 `launchd`）或 Windows
+- **操作系统**: Linux（内核版本 >= 4.18，支持 inotify 与 `/proc`）或 macOS（支持 Apple Silicon/x86_64 与 `launchd`）；Windows 仅探针层支持（暂无官方预编译安装包）
 - **CPU 架构**: x86_64 / arm64
 - **内存要求**: 基础运行仅需 20MB ~ 50MB 内存；构建期推荐 >= 2GB 可用内存。
 
@@ -17,9 +17,9 @@ Agent Body 是脑体分离架构下驻留宿主机的 **Agent 本体（宿主机
 在编译前，请确保环境中已具备 Rust 与 Cargo 工具链：
 
 ```bash
-# 检查 Rust 编译器版本 (要求 >= 1.75，推荐 1.100.0)
+# 检查 Rust 编译器版本 (要求 >= 1.89，推荐 1.99+)
 rustc --version
-# 输出示例: rustc 1.100.0 (...)
+# 输出示例: rustc 1.99.0 (...)
 
 # 若提示命令未找到，请加载环境变量
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -36,8 +36,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 进入项目根目录，直接使用 Cargo 执行生产编译优化：
 
 ```bash
-cd /root/new/work/agent-body
-export PATH="/root/.cargo/bin:$PATH"
+cd /path/to/agent-body
+export PATH="$HOME/.cargo/bin:$PATH"
 
 # 执行编译 (开启 LTO 与 Release 级优化)
 cargo build --release
@@ -90,7 +90,7 @@ Agent 本体采用 **零配置引导（Zero-Config Bootstrap）** 机制。无�
 ╔═══════════════════════════════════════════════════════╗
 ║      Agent Body (Rust 版) — 系统状态          ║
 ╚═══════════════════════════════════════════════════════╝
-版本:           v1.1.0 (<git-commit>, linux/x86_64)
+版本:           v1.2.8 (<git-commit>, linux/x86_64)
 数据目录:       "<user_home>/.agent-body"
 数据库文件:     "<user_home>/.agent-body/body.db"
 已纳管资产数:   26091

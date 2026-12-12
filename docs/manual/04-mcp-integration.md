@@ -31,8 +31,20 @@ sequenceDiagram
 
 ## 2. 客户端配置指南
 
-### 2.1 Claude Desktop 配置
-在 Claude Desktop 配置文件中（Linux: `~/.config/Claude/claude_desktop_config.json` 或 macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`）添加。确保 `~/.local/bin` 已加入客户端进程的 `PATH`：
+### 2.1 客户端配置文件位置总览
+
+不同客户端的 MCP 配置挂载路径如下（安装 `init` 时也会在终端打印对应客户端的接入片段；请确保 `~/.local/bin` 已加入客户端进程的 `PATH`）：
+
+| 客户端 | 配置文件路径 / 接入方式 | 卸载时对应清理位置 |
+|---|---|---|
+| **Claude Code** | `~/.claude.json`、`<repo>/.mcp.json` 或直接运行 `claude mcp add agent-body -- agent-body mcp` | `~/.claude.json` / `<repo>/.mcp.json` |
+| **Claude Desktop** | Linux: `~/.config/Claude/claude_desktop_config.json` / macOS: `~/Library/Application Support/Claude/claude_desktop_config.json` | 同左 |
+| **Codex** | `~/.codex/config.toml` | `~/.codex/config.toml` |
+| **Cursor** | `~/.cursor/mcp.json`（或 Cursor Settings -> Features -> MCP Servers） | `~/.cursor/mcp.json` |
+| **Antigravity (`agy`)** | `~/.gemini/antigravity/mcp_config.json` | `~/.gemini/antigravity/mcp_config.json` |
+
+### 2.2 Claude Desktop / JSON 客户端通用配置
+在对应客户端 JSON 配置文件中添加以下片段（Codex TOML 片段由 `agent-body init --client codex` 自动打印）：
 
 ```json
 {
@@ -45,11 +57,18 @@ sequenceDiagram
 }
 ```
 
-### 2.2 Cursor 配置
-在 Cursor Settings -> Features -> MCP Servers 中新增：
-- **Name**: `agent-body`
-- **Type**: `command`
-- **Command**: `agent-body mcp`
+### 2.3 MCP 档位 × 工具 × 关键参数权威矩阵
+
+通过 `agent-body init --profile <core|dev|ops|full>` 或 `~/.agent-body/config.toml` 的 `[runtime].mcp_profile` 切换暴露给大脑的 MCP 工具面（以下以实测 `tools/list` 为准）：
+
+| 档位 (`mcp_profile`) | 工具数 | `body_state` 可用 `action` | `include_receipt` (`body_brief` / `body_memory_search`) | 记忆退役 / 历史追溯 (`retire_id` / `history_id`) |
+|---|---|---|---|---|
+| **`core`（默认）** | **10**（`< 3.5 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks` | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id/--history-id` |
+| **`dev`** | **18** | `11` 个：在 `core` 基础上增加 `memory_quarantine`, `sessions`, `tool_stats`, `dashboard` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`ops`** | **20** | `24` 个：含 `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `sessions`, `tool_stats`, `dashboard` 等 | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`full`** | **43** | `24` 个（同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
+
+> **`core` 档位 10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
 
 ---
 
@@ -103,7 +122,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
 | `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_status`/`runtime_mode`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`delete_snapshot`/`delete_perf_report` 兼容 `delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `dry_run`, `label`, `set_baseline`, `snap_a`, `snap_b`, `vs_baseline`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit` |
 
-> [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43）：
+> [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43，属 `--profile dev/ops/full`）：
 >
 > | action | 返回 | 用途 |
 > |---|---|---|
@@ -111,11 +130,9 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 > | `tool_stats`（兼容别名 `statements`） | `SessionToolStatsReport` | 工具耗时画像 Top-N + 跨 Agent P95 时序趋势 |
 > | `dashboard` | `SessionDashboard` | 会话维度 Top-N 排行 + S0~S8 确定性洞察 + 可复算健康分 |
 >
-> - 上述 `body_brief` / `body_memory_search` 在最小暴露 `core` 档下保持零新增必填项；切至 `dev` / `ops` / `full` 档可传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，<= 8 KiB）。
-> ```json
-> {"name": "body_state", "arguments": {"action": "dashboard", "ttl_secs": 60, "top_n": 5}}
-> - 上述 `body_brief` / `body_memory_search` 在最小暴露 `core` 档下保持零新增必填项；切至 `dev` / `ops` / `full` 档可传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，<= 8 KiB）。
-> ```
+> 示例调用：`{"name": "body_state", "arguments": {"action": "dashboard", "ttl_secs": 60, "top_n": 5}}`
+>
+> **召回回执说明**：`body_brief` / `body_memory_search` 在全档位（**含默认 `core` 档**）均保持零新增必填项，且可直接传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，`<= 8 KiB`）。
 
 ---
 
@@ -157,7 +174,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
     "content": [
       {
         "type": "text",
-        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"/root/new/shared_proj/sec_fetcher/\"\n命中规范规则:   shared_tools\n..."
+        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"~/workspace/shared_proj/sec_fetcher/\"\n命中规范规则:   shared_tools\n..."
       }
     ]
   }

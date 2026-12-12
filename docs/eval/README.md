@@ -16,7 +16,7 @@
 ## 数据口径与诚实声明
 
 - **仓库内可复现清单**：[`tests/real_tasks/tasks.json`](../../tests/real_tasks/tasks.json)（20 题多领域冷启动与混合任务）、[`tests/real_tasks/track2_long_horizon.json`](../../tests/real_tasks/track2_long_horizon.json)（4 题长程任务）与 [`tests/real_tasks/track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json)（4 题跨会话接力任务）。
-- **外部 Canary 状态**：截至 `2026-12-11`（[`v1.2.4`](../releases/v1.2.4.md) 已正式发布，外测窗口截至 `2027-01-08`），独立外部开发者真实回执尚为 **`0 / 3`**（收集中），本目录**不预填**任何外部留存或未实测指标。
+- **外部 Canary 状态**：截至 `2026-12-12`（[`v1.2.8`](../releases/v1.2.8.md) 即将发布，外测窗口截至 `2027-01-08`），独立外部开发者真实回执尚为 **`0 / 3`**（收集中），本目录**不预填**任何外部留存或未实测指标。
 - **隐私边界**：含宿主机本地路径、会话文本与令牌信息的原始运行账本默认保留在用户本地 `~/.agent-body/eval/real_tasks/`（不纳入 Git），仅将脱敏统计汇总纳入本目录追踪。
 
 ---

@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册 (User Manual)
 
-> **版本**: v1.1.0 (Rust Edition · Phase 64~78 · 旗舰版、微内核 11 `contrib/` 扩展、`M1~M3` PG 事务海马体方案 A→B 闭环与全栈可观测)  
+> **版本**: v1.2.8 (Rust Edition · Phase 64~78 · 旗舰版、微内核 11 `contrib/` 扩展、`M1~M3` PG 事务海马体方案 A→B 闭环与全栈可观测)  
 > **编写标准**: 遵循项目内置技能 [`skills/agent-body-doc-writer/SKILL.md`](../../skills/agent-body-doc-writer/SKILL.md)  
 > **更新时间**: 2026-11-28
 

@@ -13,6 +13,7 @@ agent-body [OPTIONS] <COMMAND>
 | 顶级子命令 | 简要说明 | 适用场景 |
 |---|---|---|
 | `init` | 一键冷启动初始化：持久化 MCP 档位（默认 `core`）、建库、预检与可选客户端 Hook | 首次安装冷启动与快速接入 |
+| `uninstall` | 可逆卸载：无损剥离托管区块与客户端 Hook，可选 `--purge-data` 清理状态目录 | 安全退回原样与清理残留 |
 | `status` | 查看Agent 本体自身版本、数据库位置、资产/依赖边/进程统计 | 状态巡检与探活 |
 | `tui` | 启动终端 ANSI 实时全景看板 | 终端实时运维观测 |
 | `brief` | 一键获取宿主系统硬件、活跃任务、最近资产与记忆简报 | Agent 开工首调 |
@@ -59,7 +60,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║      Agent Body (Rust 版) — 系统状态          ║
   ╚═══════════════════════════════════════════════════════╝
-  版本:           v1.1.0 (<git-commit>, linux/x86_64)
+  版本:           v1.2.8 (<git-commit>, linux/x86_64)
   数据目录:       "<user_home>/.agent-body"
   数据库文件:     "<user_home>/.agent-body/body.db"
   已纳管资产数:   26091
@@ -105,7 +106,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║             Agent Body 对象放置与路径建议                ║
   ╚═══════════════════════════════════════════════════════╝
-  推荐目标路径:   "/root/new/shared_proj/sec_scanner/"
+  推荐目标路径:   "~/workspace/shared_proj/sec_scanner/"
   命中规范规则:   shared_tools
   规则理由:       长期沉淀的可复用脚本与程序库
   命名建议:       推荐命名格式: {name}/
@@ -192,7 +193,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.5 `memory` — 跨会话长期记忆
-提供 `add` 与 `search` 子命令。
+提供 `add`、`search`、`audit` 与 `digest` 子命令。
 
 #### (1) `memory add`
 - **参数**:
@@ -230,6 +231,13 @@ agent-body [OPTIONS] <COMMAND>
     - [decision] 决定选用 Rust 1.99 与 SQLite 编写 Agent Body 核心进程 [RRF: 0.0164] (ID: mem-82ecbb7b-6e9d-4ab2-bf6a-d596561299a6)
   ```
 
+#### (3) `memory digest`
+- **说明**: 在当前目录生成人类可读的只读记忆摘要账本 `.agent-body/memory-digest.md`（0 新表 / 0 新 SPI，建议加入 `.gitignore`）。
+- **示例**:
+  ```bash
+  agent-body memory digest
+  ```
+
 ---
 
 ### 2.6 `links` — 关联依赖、分层图谱与爆炸半径
@@ -265,7 +273,7 @@ agent-body [OPTIONS] <COMMAND>
   - `--include-semantic`: 是否包含 `L3_SEMANTIC` 隐式语义边
 - **示例**:
   ```bash
-  agent-body links impact /root/new/shared_proj/test.py
+  agent-body links impact ~/workspace/shared_proj/test.py
   agent-body links impact project:agent-body --include-semantic --min-weight 0.35
   ```
 
@@ -283,8 +291,8 @@ agent-body [OPTIONS] <COMMAND>
 - **说明**: 跨层联动局部工程内的 CodeGraph 代码图。在不传递 SYMBOL 时输出项目代码图概览；传递 SYMBOL 时输出函数/符号级代码调用方列表（包含文件路径与行号）。
 - **示例**:
   ```bash
-  agent-body links codegraph /root/new/src/hk2
-  agent-body links codegraph /root/new/src/hk2 interactive
+  agent-body links codegraph ~/workspace/src/hk2
+  agent-body links codegraph ~/workspace/src/hk2 interactive
   ```
 
 #### (5) `links repair`（断链智能修复与重定向推演）
@@ -313,7 +321,7 @@ agent-body [OPTIONS] <COMMAND>
 ### 2.8 `close` — 会话完工结算与垃圾回收
 - **参数**:
   - `<SESSION_ID>`: 当前会话 ID
-  - `--clean-temp`: 是否清理 `/root/new/tmp/` 下临时文件（默认 true）
+  - `--clean-temp`: 是否清理 `~/workspace/tmp/` 下临时文件（默认 true）
 - **示例**:
   ```bash
   agent-body close session-20261115-demo
@@ -325,10 +333,10 @@ agent-body [OPTIONS] <COMMAND>
     "cleaned_files_count": 4,
     "freed_bytes": 9201,
     "cleaned_paths": [
-      "/root/new/tmp/test_truncation.py",
-      "/root/new/tmp/test_zoom.sh",
-      "/root/new/tmp/test_todo_lifecycle.py",
-      "/root/new/tmp/test_atomic.py"
+      "~/workspace/tmp/test_truncation.py",
+      "~/workspace/tmp/test_zoom.sh",
+      "~/workspace/tmp/test_todo_lifecycle.py",
+      "~/workspace/tmp/test_atomic.py"
     ],
     "changes_summary": "### 宿主环境变更回溯 (Changes Summary)\n\n> 最近记录数: `0`\n\n*(期间环境平稳，未检测到任何资产或服务变动)*\n",
     "saved_memory_id": "mem-session-e2d36c85-d5e8-4ce1-b3f8-1397e79459ea"
@@ -353,9 +361,9 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.10 `gc` — 宿主垃圾回收与孤儿进程诊断
-- **说明**: 安全扫描 `/root/new/tmp/` 超期孤儿临时文件与后台僵尸测试进程，支持预览与清理。
+- **说明**: 安全扫描 `~/workspace/tmp/` 超期孤儿临时文件与后台僵尸测试进程，支持预览与清理。
 - **参数**:
-  - `--tmp-dir <DIR>`: 待清理的临时目录路径 (强制安全白名单，默认 `/root/new/tmp`)
+  - `--tmp-dir <DIR>`: 待清理的临时目录路径 (强制安全白名单，默认 `~/workspace/tmp`)
   - `--max-age-hours <HOURS>`: 文件超期阈值（默认 72）
   - `--apply`: 直接执行清理删除（默认仅 dry-run 预览）
 - **示例**:
@@ -493,7 +501,7 @@ agent-body [OPTIONS] <COMMAND>
   agent-body hooks generate --client agy --dry-run
   agent-body hooks generate --client claude --dry-run
   agent-body hooks pre --tool-name run_command --args '{"command":"psql -p 5432"}'
-  agent-body hooks post --tool-name write_file --args '{"path":"/root/new/work/demo.rs"}'
+  agent-body hooks post --tool-name write_file --args '{"path":"~/workspace/work/demo.rs"}'
   agent-body hooks post --tool-name run_command --args '{"command":"psql -p 9999"}' --success=false --error-output "Connection refused"
   echo '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"Cargo.toml"}}' | agent-body hooks bridge pre_tool --client claude
   agent-body hooks token-audit --latest 3
@@ -512,7 +520,7 @@ agent-body [OPTIONS] <COMMAND>
   ```bash
   agent-body analytics heatmap --days 7
   agent-body analytics trend --metric assets --days 30
-  agent-body analytics export --table assets --output-path /root/new/tmp/assets.parquet
+  agent-body analytics export --table assets --output-path ~/workspace/tmp/assets.parquet
   ```
 
 ---
@@ -594,7 +602,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.1.0`
+  - **版本 / Commit**: `v1.2.8`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS
@@ -668,8 +676,7 @@ agent-body [OPTIONS] <COMMAND>
   - `perf-tune [--json]`: 在 `L1_AUTONOMIC` 包络内执行一键性能与内存自优化（`PRAGMA optimize` + `wal_checkpoint` + `shrink_memory` + `malloc_trim(0)`）。
   - `metrics [--format prometheus|json] [--json]`: 导出与 Web `GET /metrics` 同源的 OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件、RSS/FD/WAL 与 24h 审计汇总）。
   - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
-  - `runtime-status [--json]`: 查看当前生效的三态运行模式（`bypass`/`shadow_ab`/`body_only`）、`AGENT_BODY_MODE` 热覆盖状态、`mcp_profile` 减税档位与 `shadow_primary` 配置。
-  - `runtime-mode --mode <bypass|shadow_ab|body_only> [--mcp-profile <core|dev|ops|full>] [--shadow-primary <body|live>] [--persist]`: 切换三态运行模式与 MCP 减税档位（`--persist` 写回 `config.toml`）。
+  - `runtime-mode [--set <body_only|bypass|shadow_ab>] [--mcp-profile <core|dev|ops|full>] [--shadow-primary <live|body>] [--json]`: 查看或切换三态运行模式与 MCP 减税档位（不带 `--set` 时展示当前生效状态）。
   - `ab-compare <QUERY> [--limit 10] [--window 7d]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
   - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率与自愈统计。
   - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
@@ -697,7 +704,17 @@ agent-body [OPTIONS] <COMMAND>
 
 ---
 
-### 2.27 精简发行版 CLI（`agent-body-probe` / `agent-body-dba` / `agent-body-kernel-minimal`）
+### 2.28 `uninstall` — 可逆无损卸载
+- **说明**: 仅剥离 `agent-body` 在项目目录写入的受管标记区块与客户端 Hook 桥接条目（保留用户原有规则与自定义脚本）；可选 `--purge-data` 同步清理 `~/.agent-body/` 状态目录。
+- **参数**:
+  - `--out-dir <DIR>`: 项目根目录（若曾运行过 `init --out-dir .`）
+  - `--purge-data`: 同时删除 `~/.agent-body/` 数据目录
+  - `--dry-run`: 仅预览待清理项，不执行实际删除
+- **示例**:
+  ```bash
+  agent-body uninstall --out-dir . --purge-data --dry-run
+  agent-body uninstall --out-dir . --purge-data
+  ```
 零 C++/DuckDB 依赖的精简发行版共用内核四端派发器，支持以下专用 CLI 子命令：
 - **`agent-body-probe`**（政务云 AIOps 探针，装配 8 个 `contrib` 扩展）：
   - `status` / `catalog` / `probe --root <PATH>` / `mcp` / `metrics [--format prometheus|json]` / `diagnose [--limit 20]` / `self-check`

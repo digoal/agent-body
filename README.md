@@ -3,8 +3,8 @@
 > **脑体分离架构**：大语言模型与客户端是可随时切换的**瞬态大脑**，本项目是永驻物理宿主机的 **Agent 本体（Agent Embodiment Substrate）**。  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态代谢与自进化 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.2.7-245A6B.svg)](docs/releases/v1.2.7.md)
-[![Rust](https://img.shields.io/badge/Rust-1.88%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
+[![Version](https://img.shields.io/badge/Version-v1.2.8-245A6B.svg)](docs/releases/v1.2.8.md)
+[![Rust](https://img.shields.io/badge/Rust-1.89%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-744_Passed-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
@@ -31,11 +31,11 @@ agent-body init --profile core --client claude   # 支持: claude | cursor | cod
 
 | 你的真实工作流 | 实测结果（不画饼） | 结论 |
 |---|---|---|
-| **隔夜/跨工具续做同一仓库（`Track 3`）** | `cache_inclusive` 总 Token **`-47.28%`**、轮次 **`-33.33%`**（`6 -> 4` 轮）、跨库串扰 **`0`** | ✅ 强烈推荐接入 `core` 档与接力胶囊 |
+| **隔夜续做同一仓库（`Track 3`，单客户端 `agy` CLI 实测 `n=48`；跨客户端切换为设计目标、欢迎实测）** | `cache_inclusive` 总 Token **`-47.28%`**、轮次 **`-33.33%`**（`6 -> 4` 轮）、跨库串扰 **`0`** | ✅ 强烈推荐接入 `core` 档与接力胶囊 |
 | **仅看新生成 Token（`Track 3 uncached`）** | pooled **`-19.29%`**（Claude `-27.36%` / Gemini `-26.36%`），距 `-30%` 尚差 2.6–10.7 个百分点 | 🔬 公开剖析中，见 [track3-uncached-gap-analysis.md](docs/eval/track3-uncached-gap-analysis.md) |
 | **单次冷启动一次性问答（`Track 1`）** | `uncached` **`+1.11%`**（仅持平冷启动税） | ❌ 一次性杂题不要装它指望省钱 |
 
-> 🚀 **正在招募 3–5 位外部开发者参与 30 天实测（`2027-01-08` 公开复盘）**：5 分钟零侵入接入，哪怕第二天弃用也可以把真实槽点提给 [Canary Feedback](.github/ISSUE_TEMPLATE/canary_feedback.yml)（详见 [CANARY-RECRUITMENT.md](docs/eval/CANARY-RECRUITMENT.md)）。
+> 🚀 **正在招募 3–5 位外部开发者参与 30 天实测（`2027-01-08` 公开复盘）**：5 分钟零宿主机破坏接入，哪怕第二天弃用也可以把真实槽点提给 [Canary Feedback](.github/ISSUE_TEMPLATE/canary_feedback.yml)（详见 [CANARY-RECRUITMENT.md](docs/eval/CANARY-RECRUITMENT.md)）。
 
 ---
 
@@ -81,16 +81,16 @@ flowchart LR
 
 ## 核心实证与真机实跑示例 (Execution-Verified)
 
-### 1. 工程与实证关键指标（`v1.1.0`）
+### 1. 工程与实证关键指标（`v1.2.8` 基线参考）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
 | **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `31` CLI / Web `1:1:1` 对齐 · `81` 核心 SPI + `3` 窄能力 SPI / `28` 表 · 微内核 `3` crates + `12` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
 | **代码质量与自愈硬化** | **744 项全工作区测试全绿**（根包 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `0/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
-| **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
+| **端到端无头视觉验真** | Playwright 9 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
 
-### 2. 真实 CLI 执行输出（`v1.1.0` 现网实跑捕获）
+### 2. 真实 CLI 执行输出（实跑输出示例）
 
 <details open>
 <summary><b>展开查看真实执行输出：本体六器官自省 / 五维稳态 / 规范放置 / 端口防撞</b></summary>
@@ -139,7 +139,7 @@ $ agent-body env port 8765
 
 | 发行版 | 二进制名 | 体积参考 | 运行依赖 | 核心能力与适用场景 |
 |---|---|---|---|---|
-| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 31 CLI + 昼夜 9 工作台 Web UI + 9 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
+| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 31 CLI + 昼夜 9 工作台 Web UI + 7 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
 | **政务云 AIOps 探针** | `agent-body-probe` | `~6.7 MB` | **纯 Rust（零 DuckDB / 零 C++）** | Linux/JVM/Nginx 只读采集、mTLS/RLS、合规脱敏、SIEM、CMDB 轨 B 沙盒与 `obs_telemetry` (`metrics`/`diagnose`) |
 | **DBA 专项哨兵** | `agent-body-dba` | `~6.4 MB` | **纯 Rust（零 DuckDB / 零 C++）** | PostgreSQL / 达梦 / 人大金仓实例与参数诊断、脱敏合规与 `OBS-01~05` 自诊断 |
 | **纯微内核最小版** | `agent-body-kernel-minimal` | `~3.9 MB` | **纯 Rust（`0` `contrib`）** | 8 张 `body_cat_*` 目录表 + 7 Hook + 6 Routine + 轨 B 沙盒最小防腐验证基座 |
@@ -190,16 +190,19 @@ agent-body memory search "数据库连接池故障应急" --hybrid
 agent-body body manifest && agent-body body vitals
 agent-body body metrics --format prometheus | head -n 20
 
-# 7. 启动单二进制 Web 2.0 监控大屏（14 大工作台 / 昼夜双主题 / SSE / 16 幕路演 / 默认 :8765）
+# 7. 启动单二进制 Web 2.0 监控大屏（9 大工作台 / 昼夜双主题 / SSE / 7 幕真引擎路演 / 默认 :8765）
 agent-body web --port 8765
 
 # 8. 会话完工自洁（清理临时测试文件并沉淀工单纪要进长期记忆）
 agent-body close session-20261128-01 --clean-temp
+
+# 9. 如需可逆卸载并清理受管 Hook / 状态目录（切勿直接删目录残留 Hook）
+agent-body uninstall --out-dir . --purge-data --dry-run
 ```
 
 ### 3. AI Agent MCP 原生挂载（支持 `core` 减税档位）
 
-在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（可执行 `agent-body init --profile core` 一键初始化；默认 `core` 仅暴露并允许调用 10 个核心工具且 Schema `< 3.5 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id` / `expected_version`，立省 `~78%` Schema Context 税；如需在 MCP 侧调用 `body_state` 的 `memory_retire` / `memory_history` 等修订历史动作，请在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，也可显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
+在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的 MCP 配置中挂载（可执行 `agent-body init --profile core` 一键初始化并打印配置片段，各客户端配置文件路径与档位矩阵见 [04-mcp-integration.md](docs/manual/04-mcp-integration.md)；默认 `core` 仅暴露 10 个核心工具且 Schema `< 3.5 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id` / `expected_version`，立省 `~78%` Schema Context 税；如需记忆退役与历史追溯，可直接在 CLI 使用 `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或将 `mcp_profile` 设为 `"full"` 调用 `body_memory_audit`；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
 
 ```json
 {
@@ -218,7 +221,7 @@ agent-body close session-20261128-01 --clean-temp
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
 RUST_TEST_THREADS=1 make test     # 全工作区 744 项单元/集成/契约/迁移/MCP/Web E2E 测试
-make verify-webui                 # Playwright 14 大 WebUI 工作台 + 老库无损迁移 E2E 验真
+make verify-webui                 # Playwright 9 大 WebUI 工作台 + 7 幕路演 + 老库无损迁移 E2E 验真
 make verify-decks                 # Playwright 16 份演说 HTML 视觉与快捷键全检
 ```
 
@@ -353,7 +356,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 11 卷官方使用手册
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.1.0`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.2.8`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
@@ -407,7 +410,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 13. **测试驱动、无损自愈与六重确定性门禁**：新增特性或表结构变更必须同步补齐测试与无损迁移回归（`tests/schema_migration_regression.rs`、`tests/storage_spi_contract.rs`、`tests/canonical_projection_integration.rs`、`tests/pg_tx_memory_integration.rs`、`tests/sleep_compaction_integration.rs`、`tests/fast_weight_m3_integration.rs`、`tests/mcp_all_tools_e2e.rs`、`tests/web_full_e2e.rs`）；任何提交前须通过 `make quality-gate`（`evolution-check` + `citizen-audit` + `arch-check` + `lint-panic` + `lint-hygiene` + `lint-strict`）与 `RUST_TEST_THREADS=1 make test`（744 项全绿），前端/演说改动须追加通过 `make verify-webui` 与 `make verify-decks`。
 14. **断点续传与零碎片追踪**：大型演进在活跃 `docs/src_doc/roadmap-phase*.md` 维护原子检查点，收口同步更新 [docs/src_doc/progress.md](docs/src_doc/progress.md) 与 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 `Tier-0` 指针，确保任意中断可瞬间续传。
 15. **宏微联邦与不重复造轮子**：Agent 本体负责宏观拓扑与文件依赖上卷，微观 AST/符号调用通过 `CodeGraphBridge` 桥接 CodeGraph；长期记忆通过开放 SPI 兼容内置 SQLite、Phase 76~78 已全量落地的 PostgreSQL 事务海马体方案 A→B 闭环（`contrib/mem_pg_tx/` + `kernel/body-sdk/src/fast_weight.rs`，详见 [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)）及 Mem0 / Letta / PowerContext，一切快权重前向计算与后台神经合并留在旁路模型运行时。
-16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、31 组 CLI 命令、Web REST API 与 14 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
+16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、31 组 CLI 命令、Web REST API 与 9 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
 17. **真引擎路演与 Decks-as-Code 代码化演说**：Web 端 7 幕路演与黑屏 `body_demo_scenario` 同源且运行在 `demo:*` 沙盒；所有演说 HTML 均由确定性 Python 引擎（`scripts/deck_engine.py` + `scripts/deck_visuals.py` + `scripts/build_*.py`）动态读取架构快照生成，严禁手工打补丁，并经 `make verify-decks` Playwright 无头验真。
 
 ### 五、实证基准、安全防御与演进地图（#18 ~ #20）

@@ -10,7 +10,7 @@
 - **原因**: 终端未加载 Rust Cargo 环境变量。
 - **解决方法**:
   ```bash
-  export PATH="/root/.cargo/bin:$PATH"
+  export PATH="$HOME/.cargo/bin:$PATH"
   cargo --version
   ```
 
@@ -77,7 +77,7 @@
 ### Q6: Agent 挂载 MCP 服务后，一直卡在等待响应
 - **排查步骤**:
   1. 确保在命令行中单独执行 `./target/release/agent-body mcp` 时能正常进入 stdio 阻塞等待；
-  2. 检查 Agent 客户端配置中的路径是否为**绝对路径**（如 `/root/new/work/agent-body/target/release/agent-body`）；
+  2. 检查 Agent 客户端配置中的路径是否为**绝对路径**（如 `/path/to/agent-body/target/release/agent-body` 或 `$HOME/.local/bin/agent-body`）；
   3. 确认可执行文件具备执行权限：`chmod +x target/release/agent-body`。
 
 ### Q7: 混合检索调用 Ollama 超时
@@ -93,7 +93,7 @@
 
 ---
 
-## 5. 环境预检、多模态元数据标注、运行模式与沙盒清理 (v1.1.0)
+## 5. 环境预检、多模态元数据标注、运行模式与沙盒清理 (v1.2.x)
 
 ### Q8: 部署到新机器或 CI/CD 后如何快速排查缺少哪项系统依赖？
 - **排查与解决**:
@@ -107,7 +107,7 @@
 - **说明**: 不会报错！资产扫描默认执行 **Track 1 (L1 Rust 确定性语法提取)**，耗时 `<1ms` 即可完成结构化元数据提取；当本地 Ollama 不可达或超时时，L2 异步标注会自动跳过并优雅降级，待模型就绪后可再运行：
   ```bash
   ollama pull qwen3.5:0.8b
-  agent-body asset scan /root/new/work --enrich
+  agent-body asset scan /path/to/your-workspace --enrich
   ```
 
 ### Q10: 跑完路演演示或 Benchmark 测试后，如何安全清理沙盒记录？
@@ -117,7 +117,11 @@
   agent-body bench reset
   ```
 
-### Q11: 本地开启了 `shadow_ab` 后想临时退回原生搜索怎么办？遇到驼峰标识符漏召回怎么办？
+### Q12: 误删了 `agent-body` 二进制或 `~/.agent-body/`，导致客户端 `PreToolUse` Hook 阻断工具调用怎么办？
+- **原因**: `init --out-dir .` 生成的项目级 `PreToolUse` Hook 模板采用 `current_exe()` 绝对路径与 fail-closed（`onFailure: "block"`）保护；直接删除二进制而不跑 `uninstall` 会导致 Hook 找不到可执行文件。
+- **解决方法**:
+  1. 若二进制仍在，请运行 `agent-body uninstall --out-dir . --purge-data` 自动剥离受管 Hook；
+  2. 若二进制已删除，手动移除项目 `.claude/settings.json`（或 `.cursor/hooks.json`）中的 `agent-body` Hook 条目，以及 `CLAUDE.md` 中的 `<!-- agent-body:begin --> ... <!-- agent-body:end -->` 托管区块即可恢复。
 - **说明**:
   1. 可在不修改配置文件的情况下随时通过环境变量 `AGENT_BODY_MODE=bypass` 或命令 `agent-body body runtime-mode --set bypass` 一键旁路（`shadow_ab` 恢复对照，默认 `body_only`）；
   2. 遇到代码驼峰标识符或旧格式资产 `schema_version` 漏召回时，可执行：

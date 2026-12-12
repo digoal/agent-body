@@ -1,6 +1,6 @@
 # docs/manual/09-hooks-integration.md — Agent Body HOOK 机制与自动化接入指南
 
-> **版本**: v1.1.0 (Phase 14 ~ 64 · 支持 Antigravity / Claude Code `.claude/settings.json` / Cursor / Codex / Hermes / Git + `hooks bridge`)  
+> **版本**: v1.2.8 (Phase 14 ~ 64 · 支持 Antigravity / Claude Code `.claude/settings.json` / Cursor / Codex / Hermes / Git + `hooks bridge`)  
 > **适用对象**: 所有接入 Agent Body 的智能体框架、定时脚本与宿主运维体系
 
 ---
@@ -14,7 +14,7 @@
 3. **协同成本高**：每个会话都需要注入繁琐的 Prompt 提示。
 
 **HOOK 模式（Phase 42 已升级 AOPCC 悲观-乐观自适应并发控制）**将Agent 本体能力深度内嵌进宿主与会话执行回路：
-- **开工阶段（SessionStart / `body_brief`）**：签发 MVCC **乐观直通契约 (`Optimistic Leases`)**（`<= 120 tok`），允许高置信可逆操作（如本机 `psql -p 5432`、`/root/new/tmp/` 沙盒与已装 CLI）免除回路前置查询税；
+- **开工阶段（SessionStart / `body_brief`）**：签发 MVCC **乐观直通契约 (`Optimistic Leases`)**（`<= 120 tok`），允许高置信可逆操作（如本机 `psql -p 5432`、`<workspace>/tmp/` 沙盒与已装 CLI）免除回路前置查询税；
 - **执行前（Pre-Hook）**：通过 `ConcurrencyPolicyClassifier` 划分 `OPTIMISTIC` / `CAUTIOUS_CAS` / `PESSIMISTIC_LOCK`，对端口 `bind`、高危系统路径、破坏性命令与多 Agent 锁冲突执行强制悲观前置排查，并对乐观客户端动作零阻塞放行；
 - **执行后（Post-Hook）**：成功写操作自动登记资产索引与拓扑；当乐观执行报错（`Connection refused` / `password authentication failed` / `command not found` / `Address already in use`）时，`OptimisticFailureDiagnoser` 在 `< 2 ms` 内反查宿主机真实端口/工具/服务并注入自愈处方，同时触发对应乐观租约置信度降级；
 - **守护端（EventBus）**：inotify 与内核态变更事件由异步总线快速广播（延迟 < 1ms），按规则触发外部脚本或 Webhook。
@@ -29,7 +29,7 @@
 # 示例 1: 本地脚本响应
 [[hooks]]
 event = "on_file_created"
-filter = { path_prefix = "/root/new/work", extensions = [".md"] }
+filter = { path_prefix = "$HOME/workspace", extensions = [".md"] }
 action = "exec"
 command = "agent-body asset scan {path}"
 
@@ -55,7 +55,7 @@ timeout_ms = 3000
 
 ---
 
-## 四、Post-Hook 全自动回写引擎 (AutoSyncEngine)
+## 三、Post-Hook 全自动回写引擎 (AutoSyncEngine)
 
 当 Agent 通过 `write_file` / `edit_file` 或相关工具产出物理文件后，`AutoSyncEngine` 在后置链路执行一体化原子回写：
 
@@ -111,7 +111,7 @@ agent-body hooks generate --client claude --out-dir .
   "name": "body_hook_generate",
   "arguments": {
     "client": "agy",
-    "out_dir": "/root/new/work/my-project",
+    "out_dir": "$HOME/workspace/my-project",
     "dry_run": false
   }
 }

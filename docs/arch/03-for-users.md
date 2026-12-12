@@ -103,7 +103,7 @@ agent-body memory search "数据库连接池排障" --hybrid # 混合检索记�
 ```
 
 ### 方式 2：AI Agent MCP 原生挂载（智能体首选）
-在 Claude Desktop、Cursor 或 Antigravity 的配置文件中添加（即插即用 **43 个原生工具**，含本体中枢 `body_state`）：
+在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位暴露 10 个核心工具，支持切换至 `full` 43 个全量工具，详见 `docs/manual/04-mcp-integration.md`）：
 ```json
 {
   "mcpServers": {
@@ -146,7 +146,7 @@ agent-body web --port 8765
 
 | 疑问 / 现象 | 根因解释 | 快速解决指引 |
 |:---|:---|:---|
-| **执行命令报 `agent-body: command not found`** | 编译产物在 `target/release/`，未加入系统 PATH | 执行 `export PATH="<workspace>/target/release:$PATH"` 或运行 `make restart` 安装至 `/usr/local/bin` |
+| **执行命令报 `agent-body: command not found`** | `~/.local/bin` 或编译产物 `target/release/` 未加入系统 PATH | 预编译安装用户执行 `export PATH="$HOME/.local/bin:$PATH"`（并写入 `~/.bashrc` / `~/.zshrc`）；源码编译用户可执行 `export PATH="<workspace>/target/release:$PATH"` 或 `make install` |
 | **端口已被占用，本体如何处理？** | 内核 `/proc/net/tcp` 扫描到绑定记录 | `agent-body env port <PORT>` 会直接列出占用者的 PID、进程名及推荐的备选端口 |
 | **多 Agent 并发操作报 `CONFLICT` 锁冲突** | 另一 Agent 持有该资源排他锁或祖先目录排他锁 | 等待持锁 Agent 释放或租约到期；持有者可用 `coordination release --holder-agent` 正常释放，force 默认关闭 |
 | **Web 监控大屏在外部机器打不开** | 默认仅监听本地安全地址 `127.0.0.1` | 启动时添加 `--host 0.0.0.0` 允许跨网络访问：`agent-body web --host 0.0.0.0` |

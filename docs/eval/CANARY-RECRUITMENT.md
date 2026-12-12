@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：**`v1.2.7`**（或 `v1.2.4+` / `main` 源码构建版）已包含完整 `shell_guard` 护栏、FTS5 鲁棒化、镜像安装加速、`init --out-dir` 归一化、工作区胶囊隔离、可逆 `uninstall`、子代理接力防撞修复及只读记忆摘要 `memory digest`；早期 `v1.2.3` 仅含基础护栏，外部试用请直接安装最新 **`v1.2.7`** Release 或源码构建 `main`。  
+> 适用发布版本：**`v1.2.8`**（或 `main` 源码构建版）已包含完整 `shell_guard` 护栏、FTS5 鲁棒化、镜像安装加速、`init --out-dir` 归一化、工作区胶囊隔离、可逆 `uninstall`、子代理接力防撞修复、资产遗忘路径、fail-closed Hook 模板及只读记忆摘要 `memory digest`；外部试用请直接安装最新 **`v1.2.8`** Release 或源码构建 `main`。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -9,10 +9,10 @@
 
 Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主机具身底座”**（脑体分离：LLM/IDE 是大脑，`agent-body` 是永驻本机的记忆、锁与审计控制面）。
 
-经过 `v1.2.0` 与 `v1.2.1` 内部 68 组配对评测与 R7 复盘，我们**先说清楚适合与不适合的场景，绝不画饼**：
+基于 `v1.2.0` GA 归档 68 次配对运行（Track 3 双模型 `n=48` + Track 1 单模型 `n=20`，均在单客户端 `agy` CLI 实测）与 R7 复盘，我们**先说清楚适合与不适合的场景，绝不画饼**：
 
 - **已验证成立的场景（你最可能受益）**：
-  - **跨天、多轮交接、重复上下文的工程仓库（`Track 3`）**：当你在 Claude Code / Antigravity / Cursor / Codex 之间切换或隔天续做同一个复杂项目时，实测 `cache_inclusive` 总 Token 中位下降 **`-47.28%`**、交互轮次下降 **`-33.33%`**（`6 -> 4` 轮）、延迟下降 **`-22.44%`**、跨作用域隔离 **0 串库泄漏**。
+  - **隔天续做同一复杂工程仓库（`Track 3`）**：单客户端跨会话实测（`agy` CLI，`4` 题、`repeat=3`、`n=48`），`cache_inclusive` 总 Token 中位下降 **`-47.28%`**、交互轮次下降 **`-33.33%`**（`6 -> 4` 轮）、延迟下降 **`-22.44%`**、跨作用域隔离 **0 串库泄漏**。**跨客户端切换（Claude Code / Antigravity / Cursor / Codex）属于设计目标，尚未完成跨端对照评测，欢迎 Canary 期间实测反馈。**
   - **多 Agent 并发写冲突与高风险动作护栏**：需要持久化目录互斥锁（`fencing_token`）、端口防撞及 L2 写前带外审批（`approval_token`）与审计轨迹的本地研发环境。
 - **明确不承诺立竿见影省 Token 的场景**：
   - **单次一次性冷启动杂题（`Track 1`）**：实测 `uncached` 中位 `+1.11%`（仅持平冷启动税），**不要**指望安装后跑一次性问答就能自动降本。
@@ -24,29 +24,35 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 
 ## 二、5 分钟极速上手（零宿主机破坏，随时可卸）
 
-详细步骤见 [`CANARY-30D.md`](CANARY-30D.md)，核心只需三步：
+详细步骤见 [`CANARY-30D.md`](CANARY-30D.md)，核心只需四步：
 
 ```bash
 # 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin（无需 Rust）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 # （可选：若国内下载较慢，可仅对 tarball 走镜像加速；.sha256 仍直连 GitHub 校验）
 # AGENT_BODY_MIRROR=https://gh-proxy.com/ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
-# 如需从源码编译最新版（v1.2.7 Release 已内置完整 shell_guard 护栏、工作区胶囊隔离与 memory digest），可执行 `make install`
+# 如需从源码编译最新版（v1.2.8 Release 已内置完整 shell_guard 护栏、工作区胶囊隔离、fail-closed hook 与 memory digest），可执行 `make install`
+export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
 agent-body --version
 agent-body preflight
 
 # 2. 在你的真实研发仓库执行冷启动初始化与感知
-#    默认不传 `--out-dir` 时仅写入 `~/.agent-body/`，不会生成项目内文件或侵入 Git 工作区；
+#    默认不传 `--out-dir` 时仅写入 `~/.agent-body/`，不会生成项目内文件；
 #    如需在当前仓库根目录生成客户端 Hook（如 CLAUDE.md / .claude/settings.json / .ripgreprc），请显式追加 `--out-dir .`
 cd /path/to/your-repo
 agent-body init --profile core --client claude --out-dir .
 agent-body body manifest
+
+# 3. 接入 MCP 到客户端（Claude Code 二选一；其他客户端路径见 docs/manual/04-mcp-integration.md）
+#    方式 A（推荐）：claude mcp add agent-body -- agent-body mcp
+#    方式 B：将 init 打印的 mcpServers JSON 片段写入 ~/.claude.json 或 <repo>/.mcp.json
+#    重启客户端会话后验证：在 Claude Code 运行 /mcp 或让模型列出工具，确认 body_brief 等 10 个工具在列
 ```
 
 > **安全、档位边界与退出保障**：
 > - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.claude/settings.json` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。
-> - `core` 档位（10 个工具，Schema `< 3.5 KB`，实测 `3,485 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（注意 `body_state` 的 `retire_id`/`history_id` 修订审计动作归属 `--profile dev/full` 或 CLI `agent-body memory audit`）。
-> - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，一条命令即可无损剥离托管区块并保留用户原有规则：
+> - `core` 档位（10 个工具，Schema `< 3.5 KB`，实测 `3,485 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
+> - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，**请务必先用 `uninstall` 剥离 Hook，不要直接删目录**（否则仓库残留的 fail-closed Hook 会阻断客户端工具调用）：
 >   - 若仓库生成过项目级 Hook：`agent-body uninstall --out-dir . --purge-data`（可先加 `--dry-run` 预览）；
 >   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json` 或 `~/.gemini/antigravity/mcp_config.json`）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。
 
@@ -58,10 +64,13 @@ agent-body body manifest
    - 如果想核验本体每次给你注入了什么、淘汰了什么，可以直接跑 `--receipt` 或 `memory audit --history-id <id>` 查看脱敏因果回执与修订演进链。
 2. **（可选）贡献一组配对 A/B 账本**：如果你有兴趣对照 [`track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json) 跑量化对比，请同时上报 **`cache_inclusive` 与 `uncached`** 双口径（参考 [`docs/eval/README.md`](README.md) 中的 `real_task_eval.py` 命令）。
 3. **提交真实回执（必须脱敏）**：
-   - 可运行只读辅助命令一键生成脱敏 Issue 草稿（自动汇总平台、版本号、只读 `preflight` 计数与可选双口径评测摘要）：
-     `python3 scripts/canary_feedback_tally.py draft --client claude-code --profile core --days 7`
-   - 提交前确认已抹除 API Key、Token、内网 IP/域名与公司私有源码片段；
-   - 通过 GitHub Issue 模板 **[`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)** 提交你的 5–30 天真实感受（哪怕是“第 2 天因为某功能太难用放弃了”，对我们同样是最高价值的信号）。
+   - **默认主路径**：直接通过 GitHub Issue 模板 **[`Canary Feedback (30-Day Field Trial)`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml)** 提交你的 5–30 天真实感受（哪怕是“第 2 天因为某功能太难用放弃了”，对我们同样是最高价值的信号）；
+   - **（可选，需仓库源码）** 若已克隆仓库，可运行只读辅助命令一键生成脱敏 Issue 草稿（自动汇总平台、版本号、只读 `preflight` 计数与可选双口径评测摘要）：
+     ```bash
+     git clone --depth 1 https://github.com/digoal/agent-body.git && cd agent-body
+     python3 scripts/canary_feedback_tally.py draft --client claude-code --profile core --days 7
+     ```
+   - 提交前确认已抹除 API Key、Token、内网 IP/域名与公司私有源码片段。
 
 ---
 
@@ -76,7 +85,7 @@ agent-body body manifest
 
 ## English TL;DR (Call for 30-Day External Canary Testers)
 
-We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.7`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
+We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.8`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
 
-- **Honest scope**: Verified gains are concentrated in **cross-session / repeated-context workflows** (`Track 3`: `-47.28%` `cache_inclusive` median tokens, `-33.33%` fewer turns, `0` cross-scope leaks). **Not** for one-shot cold-start prompts (`Track 1`: `+1.11%`). Pooled `uncached` reduction (`-19.29%`) is currently under joint investigation in [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md).
+- **Honest scope**: Verified gains are concentrated in **cross-session / repeated-context workflows** (`Track 3`, 4 tasks, `n=48`, single-client `agy` CLI: `-47.28%` `cache_inclusive` median tokens, `-33.33%` fewer turns, `0` cross-scope leaks). Cross-client switching is a design goal and not yet benchmarked. **Not** for one-shot cold-start prompts (`Track 1`, `n=20`: `+1.11%`). Pooled `uncached` reduction (`-19.29%`) is currently under joint investigation in [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md).
 - **Onboarding & Feedback**: Follow [`CANARY-30D.md`](CANARY-30D.md) (`< 5 min`, zero destructive host changes) and submit redacted reports via [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml).

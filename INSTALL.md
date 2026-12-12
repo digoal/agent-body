@@ -1,7 +1,7 @@
 # Agent Body — 生产安装与可移植部署指南 (INSTALL.md)
 
-> **适用版本**: v1.2.7（最新稳定版）  
-> **更新时间**: 2026-12-11  
+> **适用版本**: v1.2.8（最新稳定版）  
+> **更新时间**: 2026-12-12  
 > **文档目标**: 本文档全面说明 Agent Body 在不同操作系统与容器环境下的**编译依赖**、**运行时依赖**、**可选增强服务**与**一键部署流程**，防止因环境差异导致部署或运行失败。
 
 ---
@@ -12,13 +12,13 @@ Agent 本体采用 Rust 开发，核心设计理念是**“零外部强依赖、
 
 | 组件 / 依赖项 | 依赖类型 | 最低版本要求 | 核心用途 | 缺失后果与降级表现 |
 |:---|:---:|:---:|:---|:---|
-| **操作系统内核 / 监听** | **REQUIRED** | >= 4.5 (Linux) | Linux 原生使用 `inotify` + `/proc`；macOS 自动切换 `FSEvents` + `libproc/lsof`（支持 LaunchAgent）；Windows 自动切换跨平台探针 | 受限容器无 `/proc` 时进程与端口探针自动降级 |
+| **操作系统内核 / 监听** | **REQUIRED** | >= 4.18 (Linux) | Linux 原生使用 `inotify` + `/proc`；macOS 自动切换 `FSEvents` + `libproc/lsof`（支持 LaunchAgent）；Windows 仅支持跨平台探针层（暂无官方预编译安装包） | 受限容器无 `/proc` 时进程与端口探针自动降级 |
 | **Linux procfs** | **REQUIRED** | — | `/proc/net/tcp` 端口占用、`/proc/[pid]/` 动态进程识别 | 无法进行端口防撞预警与动态任务识别 |
 | **C++ 运行时库** | **仅旗舰版必选** | GCC >= 9 (libstdc++.so.6) | 旗舰版 DuckDB 列存引擎动态调用（**精简发行版 `agent-body-probe` / `agent-body-dba` / `agent-body-kernel-minimal` 零 DuckDB、零 C++ 运行时依赖**） | 旗舰版极简 Alpine 容器若无 `libstdc++6` 将报找不到动态库；精简发行版可直接运行 |
 | **Rust 工具链** | *编译期* | >= 1.89.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
-| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.1.0` 支持 `AGENT_BODY_CONFIG`、热切换 `runtime_mode.override` 与纯 Rust 多模态 L1A） | 仅信息提示 |
+| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.2.8` 内置 `AGENT_BODY_CONFIG`、可逆 `uninstall` 与 `memory digest`） | 仅信息提示 |
 | **多模态外部探针 (`poppler`/`ffmpeg`)** | OPTIONAL | `pdfinfo`, `pdftotext`, `ffprobe` | PDF 页数/正文深层提取与音视频精确流探测（`<= 500ms` 有界超时） | **自动降级**为纯 Rust L1A 内置头/Thrift Footer 解析，0 阻断 |
 | **Ollama 向量服务** | OPTIONAL | >= 0.1.20 (`nomic-embed-text` / `bge-m3`) | 长期记忆双路向量混合检索 (RRF) | **自动降级**为内置 SQLite FTS5 纯全文检索（或 `[embedding].fallback_fts_only=false` 显式报错） |
 | **Ollama 元数据标注模型** | OPTIONAL | >= 0.1.20 (`qwen3.5:0.8b`) | 资产 L2 本地异步脱敏语义标注精炼 | **自动降级**为纯 L1 Rust 确定性语法提取，零云端 Token |
@@ -101,6 +101,27 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 # 如需指定版本、目标客户端（claude/cursor/codex/agy/hermes）或先干跑预览：
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --dry-run
+# 如需可逆卸载并清理托管 Hook 与状态目录：
+agent-body uninstall --out-dir . --purge-data
+```
+
+#### 可选：验证 Cosign 签名与 SLSA 构建溯源
+> 说明：`.sha256` 仅校验下载完整性，不防同源篡改；如对供应链安全有强校验需求，可使用 Cosign Keyless OIDC 或 GitHub Attestation 对下载的 Release 压缩包验签：
+```bash
+VERSION="v1.2.8"
+ASSET="agent-body-${VERSION}-linux-x86_64.tar.gz"
+BASE="https://github.com/digoal/agent-body/releases/download/${VERSION}"
+curl -fsSLO "${BASE}/${ASSET}" -fsSLO "${BASE}/${ASSET}.sig" -fsSLO "${BASE}/${ASSET}.pem"
+
+# 方式 1：Cosign Keyless 验签
+cosign verify-blob "${ASSET}" \
+  --signature "${ASSET}.sig" \
+  --certificate "${ASSET}.pem" \
+  --certificate-identity "https://github.com/digoal/agent-body/.github/workflows/release.yml@refs/tags/${VERSION}" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+
+# 方式 2：GitHub SLSA 构建溯源校验
+gh attestation verify "${ASSET}" --repo digoal/agent-body
 ```
 
 ### 方案 A：从源码直接编译安装 (推荐用于开发与最新特性)
@@ -175,16 +196,16 @@ agent-body preflight
 --------------------------------------------------------------------------------------------
 ✅ PASS   REQUIRED     Linux /proc 进程与网络接口      /proc/net/tcp 及进程空间可正常读取
 ✅ PASS   REQUIRED     inotify 实时文件系统监听         内核 inotify 事件机制就绪
-✅ PASS   REQUIRED     数据存储目录写入权限               数据目录 "/root/.agent-body" 可读写
+✅ PASS   REQUIRED     数据存储目录写入权限               数据目录 "/home/dev/.agent-body" 可读写
 ✅ PASS   REQUIRED     SQLite3 + FTS5 存储引擎      嵌入式 SQLite 及 FTS5 全文检索模块运行正常
 ✅ PASS   OPTIONAL     DuckDB 列存分析引擎            嵌入式 DuckDB 内存引擎就绪
 ✅ PASS   OPTIONAL     Systemd 守护环境             系统由 Systemd 纳管，支持自动化拓扑采集与 service 后台运行
-✅ PASS   OPTIONAL     CodeGraph 宏微联邦引擎         已安装 codegraph CLI: /root/.nvm/versions/node/v24.20.0/bin/codegraph
-✅ PASS   OPTIONAL     宿主机 SKILL 生态目录           已发现 2 个 SKILL 根目录: /root/new/skills, /root/.gemini/antigravity-cli/skills
+✅ PASS   OPTIONAL     CodeGraph 宏微联邦引擎         已安装 codegraph CLI: /home/dev/.nvm/versions/node/v24.20.0/bin/codegraph
+✅ PASS   OPTIONAL     宿主机 SKILL 生态目录           已发现 2 个 SKILL 根目录: /home/dev/workspace/skills, /home/dev/.gemini/antigravity-cli/skills
 ✅ PASS   OPTIONAL     Ollama 向量服务与模型           服务正常且已拉取嵌入模型 `nomic-embed-text`
 ✅ PASS   OPTIONAL     Ollama 元数据标注模型           服务正常且已拉取小模型 `qwen3.5:0.8b` (L2 自动语义标注就绪)
 ✅ PASS   INFO         系统内核 inotify watch 限制    max_user_watches = 123055 (建议大项目 >= 65536)
-✅ PASS   INFO         Agent Body 软件包版本      v1.1.0 (c80092a8, arm64/x86_64, built with release profile)
+✅ PASS   INFO         Agent Body 软件包版本      v1.2.8 (example, x86_64/arm64, release profile)
 --------------------------------------------------------------------------------------------
 🚀 结论: 所有 REQUIRED 基础环境依赖全部满足，Agent 本体可稳定上线运行。
 ```
@@ -262,15 +283,15 @@ docker run -d \
   --restart unless-stopped \
   --pid host \
   -v /proc:/proc:ro \
-  -v /root/.agent-body:/home/agent-body/.agent-body \
-  -v /root/new:/workspace \
+  -v $HOME/.agent-body:/home/agent-body/.agent-body \
+  -v $HOME/workspace:/workspace \
   agent-body:latest daemon
 ```
 
 > 💡 **参数关键点**:
 > - `--pid host`: 允许Agent 本体感知宿主机所有非系统活跃进程；
 > - `-v /proc:/proc:ro`: 赋予 `/proc/net/tcp` 监听端口采集权限；
-> - `-v /root/.agent-body:/home/agent-body/.agent-body`: 持久化元数据库；容器内以非 root 用户 `agent-body` 运行。
+> - `-v $HOME/.agent-body:/home/agent-body/.agent-body`: 持久化元数据库；容器内以非 root 用户 `agent-body` 运行。
 
 ### 2. 使用 Docker Compose 一键启动 (含可选 Ollama)
 直接运行 `docker compose up -d` 即可。详见仓库附带的 [docker-compose.yml](docker-compose.yml)。
@@ -325,7 +346,7 @@ docker run -d \
    ```
 2. **导出 `RIPGREP_CONFIG_PATH` 与按需开启 MCP 减税档位**：
    - 在 `~/.bashrc` / `~/.profile` 持久化 `export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"`；
-   - 默认 `mcp_profile = "core"`（10 个核心工具，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；需要 MCP `body_state` 修订/历史动作（`memory_retire`/`memory_history`）等研发扩展时设 `"dev"`（18 个工具），需要全量能力时显式设 `"full"`（43 个工具）；
+   - 默认 `mcp_profile = "core"`（10 个核心工具，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；记忆退役/历史追溯可在任意档位使用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或在需要 MCP `body_memory_audit` 等全量能力时显式设 `"full"`（43 个工具，全档位矩阵见 `docs/manual/04-mcp-integration.md`）；
    - 如需临时旁路 Token 守卫，可设置环境变量 `AGENT_BODY_TOKEN_GUARD=0` 或 `AGY_TOKEN_OPTIMIZER=0`。
 
 ---

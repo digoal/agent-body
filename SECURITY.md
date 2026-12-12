@@ -8,7 +8,7 @@
 
 | 版本系列 | 状态 | 安全维护说明 |
 |---|---|---|
-| `v1.2.0-rc1` / `main` | 活跃维护（Canary） | 接收全部安全修复、供应链审计更新与发布签名校验 |
+| `v1.2.x` | 活跃维护（GA） | 接收全部安全修复、供应链审计更新与发布签名校验 |
 | `v1.1.x` | 关键修复支持 | 仅接收高危/严重安全漏洞修复（推荐升级至 `v1.2.x`） |
 | `< v1.1.0` | 已停止支持 (EOL) | 不再提供安全补丁 |
 
@@ -51,6 +51,6 @@
    - 关键 L2/L3 动作写入双域审计与基于 Ed25519 / 哈希链的防篡改日志流。
 4. **供应链安全与签名发版校验**：
    - 仅允许针对同一 Commit SHA 的全绿 CI（`.github/workflows/ci.yml`）产物晋升发版（`.github/workflows/release.yml`）；
-   - 每个正式或 Canary 版本附带 `SHA256SUMS`、CycloneDX SBOM、SLSA 构建溯源与 Cosign Keyless OIDC 签名，可通过 `make verify-release`（[scripts/verify_release.py](scripts/verify_release.py)）完成本地验签与完整性核验。
+   - 每个正式版本附带逐包 `*.tar.gz.sha256`、CycloneDX SBOM、SLSA 构建溯源（`gh attestation verify`）与 Cosign Keyless OIDC 签名（`cosign verify-blob`），也可通过 `make verify-release`（[scripts/verify_release.py](scripts/verify_release.py)）完成本地验签与完整性核验。
 5. **明确非目标（Out of Scope）**：
    - 本项目定位为 **宿主机具身控制底座**，不替代操作系统级容器/微虚机强沙箱（Docker/gVisor/Firecracker）、企业 KMS/Vault 密钥托管服务、或独立企业级 SIEM 平台。任何假设 Agent 在不可信多租户宿主机直接共享特权账号的场景超出设计边界。

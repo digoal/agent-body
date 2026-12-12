@@ -33,12 +33,12 @@ Agent 本体引入了 **放置建议机制（Placement Engine）**：
 
 | 规则名称 | 对象类型 | 推荐基准路径 | 命名建议模式 | 伴随治理要求 |
 |---|---|---|---|---|
-| `shared_tools` | script / 工具 | `/root/new/shared_proj/` | `{name}/` | 独立子目录，配备 README.md 与入口脚本，禁止硬编码敏感密码 |
-| `work_projects` | project / 常规工作 | `/root/new/work/` | `{name}/` | 每个工程独立版本控制，优先采用设计文档闭环验证 |
-| `ai_skills` | skill / 智能体技能 | `/root/new/skills/` | `{name}/` | 必须包含标准 SKILL.md，保障被高频调用的稳定性 |
-| `open_source_src`| src / 开源浅克隆 | `/root/new/src/` | `{name}/` | 克隆后进入根目录优先使用 `codegraph init` 生成代码地图 |
-| `notes_and_lists`| note / 知识笔记 | `/root/new/note/` | `{name}.md` | 好记性不如烂笔头，用于跨周期翻阅沉淀 |
-| `temp_files` | tmp / 临时测试 | `/root/new/tmp/` | `{name}` | 明确生命周期，会话完工时通过 `close` 一键自洁回收 |
+| `shared_tools` | script / 工具 | `~/workspace/shared_proj/` | `{name}/` | 独立子目录，配备 README.md 与入口脚本，禁止硬编码敏感密码 |
+| `work_projects` | project / 常规工作 | `~/workspace/work/` | `{name}/` | 每个工程独立版本控制，优先采用设计文档闭环验证 |
+| `ai_skills` | skill / 智能体技能 | `~/workspace/skills/` | `{name}/` | 必须包含标准 SKILL.md，保障被高频调用的稳定性 |
+| `open_source_src`| src / 开源浅克隆 | `~/workspace/src/` | `{name}/` | 克隆后进入根目录优先使用 `codegraph init` 生成代码地图 |
+| `notes_and_lists`| note / 知识笔记 | `~/workspace/note/` | `{name}.md` | 好记性不如烂笔头，用于跨周期翻阅沉淀 |
+| `temp_files` | tmp / 临时测试 | `~/workspace/tmp/` | `{name}` | 明确生命周期，会话完工时通过 `close` 一键自洁回收 |
 
 ---
 
@@ -51,9 +51,9 @@ Agent 本体从第一性原理出发，确立了 **三级颗粒度扫描体系**
 ```mermaid
 flowchart TD
     Path["扫描目标路径"] --> Check{"策略匹配<br/>(scan_policies)"}
-    Check -->|白名单策略| Deep["Deep (深度到底)<br/>/root/new/work/**<br/>递归解析所有文件/目录<br/>生成结构化元数据 + FTS5 全文索引"]
-    Check -->|黑名单策略| Shallow["Shallow (浅层阻断)<br/>**/node_modules/**, **/.cache/**, /root/.ssh/**<br/>★ 仅记录当前目录实体本身标量<br/>★ 严禁下钻！跳过全部子目录与子文件"]
-    Check -->|受限策略| Restrict["Restricted (受限浅探)<br/>/root/new/src/**<br/>仅扫描顶层入口与 README.md"]
+    Check -->|白名单策略| Deep["Deep (深度到底)<br/>~/workspace/work/**<br/>递归解析所有文件/目录<br/>生成结构化元数据 + FTS5 全文索引"]
+    Check -->|黑名单策略| Shallow["Shallow (浅层阻断)<br/>**/node_modules/**, **/.cache/**, ~/.ssh/**<br/>★ 仅记录当前目录实体本身标量<br/>★ 严禁下钻！跳过全部子目录与子文件"]
+    Check -->|受限策略| Restrict["Restricted (受限浅探)<br/>~/workspace/src/**<br/>仅扫描顶层入口与 README.md"]
 ```
 
 - **白名单（Deep）**：对核心工作区与沉淀库，递归扫描到底，提取大小、行数、标签并同步生成 FTS5 全文索引；

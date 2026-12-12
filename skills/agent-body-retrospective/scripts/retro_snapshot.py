@@ -1059,6 +1059,8 @@ def _iter_doc_cli_usages() -> list[dict[str, Any]]:
     for pattern in DOC_CLI_SCAN_GLOBS:
         targets.extend(sorted(ROOT.glob(pattern)))
     start_pat = re.compile(r"(?:^|[\s$`(])agent-body(\s+.*)?$")
+    heading_top_pat = re.compile(r"^#{2,4}\s+.*?(?:`agent-body\s+([a-z][a-z0-9-]*)\b|`([a-z][a-z0-9-]*)`\s+—)")
+    bullet_sub_pat = re.compile(r"^\s*-\s+`([a-z][a-z0-9-]*)(?:\s+([^`]*))?`\s*[:：]")
     usages: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for doc in targets:
@@ -1067,6 +1069,7 @@ def _iter_doc_cli_usages() -> list[dict[str, Any]]:
         rel = doc.relative_to(ROOT).as_posix()
         lines = read_text_safe(doc).splitlines()
         in_fence = False
+        current_top: str | None = None
         idx = 0
         while idx < len(lines):
             line = lines[idx]
@@ -1075,6 +1078,43 @@ def _iter_doc_cli_usages() -> list[dict[str, Any]]:
             if line.strip().startswith("```"):
                 in_fence = not in_fence
                 continue
+            if not in_fence:
+                if line.startswith("#"):
+                    hm = heading_top_pat.match(line.strip())
+                    current_top = (hm.group(1) or hm.group(2)) if hm else None
+                elif rel == "docs/manual/03-cli-reference.md" and current_top:
+                    bm = bullet_sub_pat.match(line)
+                    if bm and bm.group(1) != "agent-body":
+                        b_first = bm.group(1)
+                        b_rest = bm.group(2) or ""
+                        # Handle both `- `subcmd ...`:` and `- `top subcmd ...`:`
+                        if b_first == current_top:
+                            rest_tokens = b_rest.strip().split()
+                            b_sub = (
+                                rest_tokens[0]
+                                if rest_tokens and re.fullmatch(r"[a-z][a-z0-9-]*", rest_tokens[0])
+                                else None
+                            )
+                        else:
+                            b_sub = b_first
+                        b_flags = sorted(set(re.findall(r"(?<![\w-])--([a-z][a-z0-9-]*)\b", b_rest)))
+                        key = (rel, lineno, current_top, b_sub, tuple(b_flags))
+                        if key not in seen:
+                            seen.add(key)
+                            cmd = f"agent-body {current_top}"
+                            if b_sub:
+                                cmd += f" {b_sub}"
+                            cmd += "".join(f" --{f}" for f in b_flags)
+                            usages.append(
+                                {
+                                    "file": rel,
+                                    "line": lineno,
+                                    "top": current_top,
+                                    "sub": b_sub,
+                                    "flags": b_flags,
+                                    "command": cmd,
+                                }
+                            )
             if in_fence:
                 while line.rstrip().endswith("\\") and idx < len(lines):
                     line = line.rstrip()[:-1] + " " + lines[idx]
@@ -1196,11 +1236,38 @@ def _collect_cli_doc_drift(release_tag: str | None, release_tag_source: str | No
                     if reason is not None:
                         release_ghosts.append({**u, "reason": reason})
 
+    doc_version_ahead: list[dict[str, str]] = []
+    if release_tag and re.fullmatch(r"v\d+\.\d+\.\d+", release_tag):
+        rel_tuple = tuple(int(x) for x in release_tag[1:].split("."))
+        for rel_doc in (
+            "README.md",
+            "INSTALL.md",
+            "docs/eval/CANARY-RECRUITMENT.md",
+            "docs/eval/OUTREACH-KIT.md",
+            "docs/releases/README.md",
+        ):
+            p = ROOT / rel_doc
+            if not p.is_file():
+                continue
+            head_text = "\n".join(read_text_safe(p).splitlines()[:45])
+            versions = re.findall(r"\bv(\d+\.\d+\.\d+)\b", head_text)
+            if versions:
+                max_ver = max(versions, key=lambda v: tuple(int(x) for x in v.split(".")))
+                if tuple(int(x) for x in max_ver.split(".")) > rel_tuple:
+                    doc_version_ahead.append(
+                        {
+                            "file": rel_doc,
+                            "doc_version": f"v{max_ver}",
+                            "latest_release_tag": release_tag,
+                        }
+                    )
+
     return {
         "doc_cli_usages_scanned": len(usages),
         "working_tree_cli_ghost_commands": ghost_commands,
         "working_tree_cli_ghost_subcommands": ghost_subcommands,
         "doc_cli_unknown_flags": unknown_flags,
+        "doc_version_ahead_of_release": doc_version_ahead,
         "latest_release_tag": release_tag,
         "latest_release_tag_source": release_tag_source,
         "release_cli_surface_parsed": release_surface_parsed,
