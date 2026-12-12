@@ -36,6 +36,7 @@ impl SqliteStorageProvider {
         // 在 init 前先设置只读会话 PRAGMA 与页缓存收敛参数，防止跳过 SCHEMA_SQL 快路径时丢失外键与内存约束
         if let Err(e) = conn.execute_batch(
             "PRAGMA foreign_keys = ON;
+             PRAGMA synchronous = NORMAL;
              PRAGMA cache_size = -8000;
              PRAGMA temp_store = FILE;
              PRAGMA wal_autocheckpoint = 1000;
@@ -853,5 +854,22 @@ mod fts_candidate_tests {
             crate::storage::canonical::CanonicalAuditOrigin::LegacyBackfill
         );
         assert_eq!(canonical[0].audit_record.event_id, rec.event_id);
+    }
+
+    #[test]
+    fn test_wal_fast_path_sets_synchronous_normal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("wal_sync.db");
+        let first = SqliteStorageProvider::open_with_busy_timeout(&db_path, 5000).expect("first open");
+        drop(first);
+
+        let second =
+            SqliteStorageProvider::open_with_busy_timeout(&db_path, 5000).expect("second open");
+        let conn_arc = second.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let sync_mode: i64 = conn
+            .query_row("PRAGMA synchronous;", [], |r| r.get(0))
+            .expect("query PRAGMA synchronous");
+        assert_eq!(sync_mode, 1, "WAL fast-path must enforce PRAGMA synchronous = NORMAL (1)");
     }
 }

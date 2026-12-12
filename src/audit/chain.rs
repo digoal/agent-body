@@ -7,7 +7,7 @@
 //! 跨进程（Hook 每次调用都是独立进程）用 `create_new` 锁文件串行化追加，锁超时 2s 视为陈旧并抢占。
 
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -347,6 +347,51 @@ fn acquire_lock(path: &Path) -> Result<LockGuard> {
     anyhow::bail!("审计链锁获取超时: {}", lock.display())
 }
 
+/// 从审计链文件末尾反向读取最后一条有效 `ChainEntry`（O(1) 尾部窗口寻道，避免全文件扫描）。
+fn read_last_chain_entry(path: &Path) -> Result<Option<ChainEntry>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let mut f = fs::File::open(path)?;
+    let file_len = f.metadata()?.len();
+    if file_len == 0 {
+        return Ok(None);
+    }
+    let mut window: u64 = 8192;
+    loop {
+        let start = file_len.saturating_sub(window);
+        let to_read = (file_len - start) as usize;
+        f.seek(SeekFrom::Start(start))?;
+        let mut buf = vec![0u8; to_read];
+        f.read_exact(&mut buf)?;
+        let lossy = String::from_utf8_lossy(&buf);
+        let slice = if start > 0 {
+            match lossy.find('\n') {
+                Some(nl) => &lossy[nl + 1..],
+                None => {
+                    window = window.saturating_mul(2);
+                    continue;
+                }
+            }
+        } else {
+            lossy.as_ref()
+        };
+        if let Some(entry) = slice
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .find_map(|l| serde_json::from_str::<ChainEntry>(l).ok())
+        {
+            return Ok(Some(entry));
+        }
+        if start == 0 {
+            return Ok(None);
+        }
+        window = window.saturating_mul(2);
+    }
+}
+
 fn scan_append_state(path: &Path, event_id: &str) -> Result<(Option<ChainEntry>, Option<ChainEntry>)> {
     if !path.exists() {
         return Ok((None, None));
@@ -408,11 +453,25 @@ pub fn append_record(path: &Path, rec: &AuditEventRecord) -> Result<Option<Chain
     append_record_signed(path, rec, key.as_ref())
 }
 
-/// 追加并（可选）用 ed25519 对条目 `hash` 签名
+/// 追加并（可选）用 ed25519 对条目 `hash` 签名（全文件幂等去重校验）
 pub fn append_record_signed(
     path: &Path,
     rec: &AuditEventRecord,
     key: Option<&ed25519_dalek::SigningKey>,
+) -> Result<Option<ChainEntry>> {
+    append_record_signed_inner(path, rec, key, true)
+}
+
+fn append_record_fast(path: &Path, rec: &AuditEventRecord) -> Result<Option<ChainEntry>> {
+    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    append_record_signed_inner(path, rec, key.as_ref(), false)
+}
+
+fn append_record_signed_inner(
+    path: &Path,
+    rec: &AuditEventRecord,
+    key: Option<&ed25519_dalek::SigningKey>,
+    check_duplicate: bool,
 ) -> Result<Option<ChainEntry>> {
     if rec.domain != "IN_AGENT" {
         return Ok(None);
@@ -422,13 +481,18 @@ pub fn append_record_signed(
     }
     let _guard = acquire_lock(path)?;
     rotate_chain_if_needed(path)?;
-    let (existing, last) = scan_append_state(path, &rec.event_id)?;
-    if let Some(existing) = existing {
-        if entry_matches_record(&existing, rec) {
-            return Ok(Some(existing));
+    let last = if check_duplicate {
+        let (existing, last) = scan_append_state(path, &rec.event_id)?;
+        if let Some(existing) = existing {
+            if entry_matches_record(&existing, rec) {
+                return Ok(Some(existing));
+            }
+            anyhow::bail!("审计链 event_id 内容冲突: {}", rec.event_id);
         }
-        anyhow::bail!("审计链 event_id 内容冲突: {}", rec.event_id);
-    }
+        last
+    } else {
+        read_last_chain_entry(path)?
+    };
     let (seq, prev) = match last {
         Some(e) => (e.seq + 1, e.hash),
         None => (1, GENESIS.to_string()),
@@ -466,7 +530,7 @@ pub fn append_best_effort(rec: &AuditEventRecord) {
         return;
     }
     if let Some(p) = default_path() {
-        if let Err(e) = append_record(&p, rec) {
+        if let Err(e) = append_record_fast(&p, rec) {
             eprintln!("[AuditChain] 追加失败(已降级忽略): {}", e);
         }
     }
@@ -851,5 +915,40 @@ mod tests {
             let vr = verify(arc).unwrap();
             assert!(vr.ok, "archived chain {} must verify: {:?}", arc.display(), vr);
         }
+    }
+
+    #[test]
+    fn test_read_last_chain_entry_tail_seek_and_verify() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tail_chain.jsonl");
+        assert!(read_last_chain_entry(&p).unwrap().is_none());
+
+        fs::write(&p, "").unwrap();
+        assert!(read_last_chain_entry(&p).unwrap().is_none());
+
+        // Write > 20KB of entries containing multi-byte UTF-8 Chinese targets to force start > 0 tail seek
+        for i in 0..80 {
+            let mut r = rec(&format!("tail-{}", i), true);
+            r.event_id = format!("tail-ev-{}", i);
+            r.target_id = format!("/tmp/测试中文路径_{}_{}.rs", i, "填充内容".repeat(20));
+            append_record_signed_inner(&p, &r, None, false).unwrap();
+        }
+        let file_len = fs::metadata(&p).unwrap().len();
+        assert!(file_len > 16384, "file_len={} should exceed 16KB", file_len);
+
+        // Append trailing blank lines
+        {
+            let mut f = OpenOptions::new().append(true).open(&p).unwrap();
+            writeln!(f).unwrap();
+            writeln!(f, "   ").unwrap();
+        }
+
+        let last = read_last_chain_entry(&p).unwrap().expect("last entry");
+        assert_eq!(last.seq, 80);
+        assert_eq!(last.event_id, "tail-ev-79");
+
+        let vr = verify(&p).unwrap();
+        assert!(vr.ok, "fast-appended chain must verify cleanly: {:?}", vr);
+        assert_eq!(vr.total, 80);
     }
 }
