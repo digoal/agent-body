@@ -1,9 +1,9 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**[`v1.2.6`](../releases/v1.2.6.md)（`568bfdc`）已正式签名发版（[`CI Run 48804029507`](https://github.com/digoal/agent-body/actions/runs/48804029507) & [`Release Run 48810209321`](https://github.com/digoal/agent-body/actions/runs/48810209321) 全绿）；`R9-1` 已闭环，但 R10 审计发现第 4–6 轮内部盲测导致四树 LOC 反弹至 `163,005L`（`+7,765L`）、有效 SPI 破防至 `134 > 130`、`body.db` 体积回弹至 `254 MiB`（`audit` 流仍 `1:1`），且外部 Canary 仍 `0/3`（距 `2027-01-08` 剩 `28` 天）。当前强制切入 `R10-1`（48h 口径对齐与硬冻结）→ `R10-2`（真外推破冰）→ `R10-3`（架构瘦身与 SPI 回调）。**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-11（R10 复盘重校准）
+> 状态：**最新 GA 仍是 [`v1.2.6`](../releases/v1.2.6.md)（`568bfdc`）；`main@7f34b01` 已兑现 R10-3 架构减法（`hypergraph = 0L`、四树 `157,955L`、有效 SPI `118`、`shell_guard` `3,329L`，[`CI Run 48826094884`](https://github.com/digoal/agent-body/actions/runs/48826094884) 全绿），但 Release 落后 HEAD `2` 个提交、对外文档已引用未发版的 `memory digest`、9 个被排除的 `contrib` crate 不可构建、资产索引无注销路径，外部 Canary 仍 `0/3`（距 `2027-01-08` 剩 `27` 天）。当前强制切入 `R11-1`（48h 让“文档 = 用户装到的二进制”并打 `v1.2.7`）→ `R11-2`（至 `2026-12-26` 四个不变量最小修复）→ `R11-3`（至 `2027-01-08` 外部破冰与 Go/Pivot）。**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-12（R11 复盘重校准）
 > 对应 ISSUE：#65
-> 承接：[第 10 轮复盘](../retrospective/2026-12-11-agent-body-r10-canary-audit-and-freeze-discipline-review.md) · [第 9 轮复盘](../retrospective/2026-12-10-agent-body-r9-freeze-breach-hypergraph-rebound-and-shell-guard-review.md) · [第 8 轮复盘](../retrospective/2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) · [第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
+> 承接：[第 11 轮复盘](../retrospective/2026-12-12-agent-body-r11-release-parity-asset-forgetting-and-claim-review.md) · [第 10 轮复盘](../retrospective/2026-12-11-agent-body-r10-canary-audit-and-freeze-discipline-review.md) · [第 9 轮复盘](../retrospective/2026-12-10-agent-body-r9-freeze-breach-hypergraph-rebound-and-shell-guard-review.md) · [第 8 轮复盘](../retrospective/2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) · [第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体
 
 ## 一、目标与边界
@@ -107,7 +107,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] **旗舰 L2/L3 审计与写入主路径 FailClosed 单轨化（`R7-2` **R7-T3** 诚实裁决收口）**（`R7-1` 已在 `BackgroundScheduler::run_inspection_cycle`、CLI `agent-body audit flush-outbox` 与 Web `POST /api/v1/audit/outbox/flush` 接通 `flush_audit_outbox` 生产排空与 intent 结算；`R7-2` 已在 [adr-kernel-runtime.md](../design_doc/adr-kernel-runtime.md#r7-2-诚实复查与单轨裁决2026-12-08) 完成单轨裁决：旗舰主路径直接运行在旗舰 PDP、`AuditOutbox` 与持久 `fencing_token` 之上不走假桥接，旗舰向微内核 SPI 收敛推迟至 M3）。
 - [x] `ActionEnvelope` / `KernelEventRecord` additive 增加 `schema_version=1`，四套事件表老行回填，程序化写入/存储读取/JSON 反序列化拒绝未知版本。
 - [x] 传播 `AllowWithRls` 谓词；无法约束的 Exec/Write 默认拒绝，纯目录/parity 元数据端点保持可读。
-- [x] **冻结并收敛 `StorageProvider` SPI + 架构减法（R6-2 阶段收口，R7-2 重启物理删除）**：R6-2 Slice 1 已默认将 `body_state` 的 `core` profile 压至 `6` 动作（`full` 仍保留 `23` 动作 / `41` 参数）、Slice 4 删除 `contrib/gov_placement/`（`-625` 行）、剥离 [`capabilities.rs`](../../src/storage/capabilities.rs) 窄能力 SPI 并以 `--include-decks` 解耦 HTML 门禁；**R7 复核提醒**：Post-GA 后四棵 Rust 树总量回弹至 `340` 文件 / `153,426` 行（`b26f49a` → `4c08d31` `+7,347` 行），且已冻结的 `src/audit/eagle/`（`10,423` 行）尚未物理删除、`distributions/dba-sentinel` 发版后又增 `+125` 行，**R7-T4** 须严格兑现实体减法。
+- [x] **冻结并收敛 `StorageProvider` SPI + 架构减法（R6-2 阶段收口，R7-2 重启物理删除）**：R6-2 Slice 1 已默认将 `body_state` 的 `core` profile 压至 `6` 动作（`full` 仍保留 `23` 动作 / `41` 参数）、Slice 4 删除 `contrib/gov_placement/`（`-625` 行）、剥离 [`capabilities.rs`](../../src/storage/capabilities.rs) 窄能力 SPI 并以 `--include-decks` 解耦 HTML 门禁；**R11 复核**：`src/audit/eagle/` 已于 `b01af04` 物理删除；截至 `7f34b01` 四棵 Rust 树 `331` 文件 / `157,955` 行，9 个企业 `contrib` crate（`6,377L`）与 3 套发行版（`2,386L`）已移出默认 workspace，但其中 9 个 contrib crate 尚不能单独构建（转 `R11-T1`②）。
 
 ### M2：记忆可信与上下文代谢（重点收窄验证边界：承认价值锁定在“跨轮重复上下文”，而非通用单次冷任务）
 
@@ -118,7 +118,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [x] **活体存储瘦身、向量二进制紧凑化与长期保留归档（R6 收口）**：SQLite/PG/DuckDB 三端已完成 `f32le:` BLOB 紧凑编码对齐、归档清向量与 `storage compact` CLI，`30` 天归档演练确认热库 `7,500 -> 1,750` + `5,750` `.jsonl.gz` 无损有界收敛。
 - [x] **确定性抗投毒、可校验召回回执与零 LLM 睡眠准入门控（PowerContext 借智边界内落位）**：已完成 `ContinuityCapsule v2` 历史指针非授权契约声明与 `open_blockers`/`active_locks` 整段防截断保护；跨 JIT Pack / RRF 混合检索 / CLI `--receipt` / MCP 非 `core` 档 `include_receipt` / Web REST `?include_receipt=true` 打通脱敏 `RecallReceipt`（`agent-body.recall_receipt.v1`，`query_sha256` + `search_mode`/`fallback_reason` + `delivered`/`omitted`，上限 8 KiB）；`SleepTimeCompactor` 新增零 LLM 确定性准入门控（拒收审计 `sleep_compaction_admission_reject`，全拒返回 `rejected_admission`，放行打标 `evidence_count:<N>`），保持 0 新表 / 0 新 SPI / 43 MCP 工具零膨胀。
 - [x] **放置规则应用 L2 治理与轻量记忆修订链（P1-b + P2）**：已完成 `body_placement_learn` (`accept=true`) 归类为 `L2_SUPERVISED` (`placement_rule_apply`) 及 `apply_candidate_checked` CAS (`expected_rule_count`) / 重复路径防撞（`PLACEMENT_RULE_CONFLICT`）；新增 `src/memory/revision.rs` 复用现有 `memories`/`links` 表落地轻量记忆修订链（`supersedes_id`、`rev:v<N>`、`supersedes`/`references` 边、`evidence_refs`、`retire_memory` 标记 `status='outdated'`、前驱 `expected_version` CAS 校验 `MEMORY_VERSION_CONFLICT` 与双向 `get_memory_history`），并在保持 0 新表 / 0 新 SPI / 43 MCP 工具 / `core` 档参数冻结不变下完成 MCP（非 `core`）、CLI、Web REST 与 WebUI 1:1:1 闭环。
-- [ ] **Post-Canary 门控降级：MIRIX-2.0 / 双时态超图默认关闭与正交收口**（关联 ISSUE `#55` / `#57` / `#65`，详见 [adr-mirix2-deterministic-memory-borrowing.md](../design_doc/adr-mirix2-deterministic-memory-borrowing.md) 与 [hypergraph-option-b-bench.md](../eval/hypergraph-option-b-bench.md)）：`bdbc297` 已合入实验性双时态超图（`+4` 共享域表、`FactFrameStore` `16` 个方法、`5,975L` 代码），但自测显示写 P95 退化至 `2.63x–2.96x`、PG18 读 P95 `38.73ms -> 144.34ms` 且 `N=2000` `Hybrid+Hypergraph` 精度（`80%/100%/0.900`）零增益；`R9-1` 将 `body_memory_add` / `body_memory_search` 的超图读写降级为显式 opt-in 开关并修订 ADR 消除文档脑裂，未满足 Track 3 `uncached <= -30%` 且写 P95 `<= +15%` 前禁止默认开启。
+- [x] **实验性双时态超图去留裁决：R10-3 已物理摘除**（关联 ISSUE `#55` / `#57` / `#65`，详见 [adr-mirix2-deterministic-memory-borrowing.md](../design_doc/adr-mirix2-deterministic-memory-borrowing.md) 与 [hypergraph-option-b-bench.md](../eval/hypergraph-option-b-bench.md)）：`bdbc297` 合入的实验性双时态超图（`+4` 共享域表、`FactFrameStore` `16` 个方法、`5,975L` 代码）自测写 P95 退化至 `2.63x–2.96x`、PG18 读 P95 `38.73ms -> 144.34ms` 且 `N=2000` 精度零增益；`R9-1` 先降级为显式 opt-in，`7f34b01`（R10-3）已物理移除实现、三端 `frames.rs`、WebUI/CLI 与测试，仅保留旧库 4 张兼容表；`hypergraph_lines = 0`、`effective_spi_methods_total = 118 <= 130`。
 - [ ] **Token Budget、渐进工具披露、JIT Recall 与外部真实任务 A/B（R7 诚实校准：跨轮场景达标，单次冷任务未成立）**：[`v1.2.0.md`](../releases/v1.2.0.md) GA 基线实证 Track 3（跨轮重复上下文，`repeat=3, n=48`）`cache_inclusive -47.28%` 达标、但 `uncached -19.29%` 未单口径破 `-30%`，而 Track 1（10 题 `n=20` 单模型一次完成）为 `uncached +1.11%` / `cache_inclusive +5.92%`；**R7-T5** 将收窄定位并面向外部真实开发者验证 `Track 3` 开箱收益。
 
 ### M3：生态契约
@@ -131,7 +131,7 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - [ ] 资源调度、配额、联邦身份、Mesh 密钥轮换/撤销、跨机租约、租户隔离。
 - [ ] 以 100 并发 Agent、0 冲突、P95 锁 <10ms、审计完整重放为验收。
 
-## 六、可执行任务规划（M0 基础已落地 + R10 当前三段推进队列）
+## 六、可执行任务规划（M0 基础已落地 + R11 当前三段推进队列）
 
 ### M0 第一批 10 个基础任务（底座已落实，历史基准存档）
 
@@ -148,7 +148,20 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 | 9 | 事件 schema v1 + 审计 outbox | 老事件兼容；L2/L3 审计失败可重试/告警 | #64 follow-up |
 | 10 | 20 任务外部评测 harness | 固定套件、3 次复跑、全成本账本、非劣判定 | #43 follow-up |
 
-### R10 当前三段门控执行队列（R10-1 → R10-2 → R10-3）
+### R11 当前三段门控执行队列（R11-1 → R11-2 → R11-3）
+
+> 止损红线：① **冻结线**（至 `2027-01-08`，除 `R11-T2` 三项修复外 0 新表、0 新 SPI、0 新 MCP 工具、0 新顶层 CLI 命令）；② **SPI 线**（`effective_spi_methods_total <= 130`，现 `118`）；③ **`shell_guard` 线**（`<= 3,400L`，现 `3,329L`，251 条黑盒差分 0 差异）；④ **体积线**（资产索引必须可回收：同一活体副本连跑两次 `storage compact` 应收敛）；⑤ **外测线**（`2027-01-08` 时 `external_canary_issues < 3` 即收窄为个人与极小团队工作站控制面）。
+
+| 编号 | 所属阶段 | 任务与精确范围 | 退出验收标准 |
+|---|---|---|---|
+| **R11-T1** | **R11-1（48h · 让“文档 = 用户装到的二进制”）** | ① 修 42b/c：`README.md:202`、`docs/manual/03-cli-reference.md:522/523/685/686`、`07-troubleshooting.md:110/122`、`09-hooks-integration.md:34`、`config.example.toml:53/238/259`；② 修 44：9 个 contrib crate 各加空 `[workspace]` 并纳入 `make check-extensions`（或按 R11 决策 2 执行物理删除）；③ 打 `v1.2.7`，[`CANARY-RECRUITMENT.md:3`](../eval/CANARY-RECRUITMENT.md#L3) 改 `v1.2.7`；④ 快照 v7 门禁上线 | `working_tree_cli_ghost_commands`、`working_tree_cli_ghost_subcommands`、`doc_cli_unknown_flags`、`release_cli_ghost_commands` 均为 `[]`，`config_example_unknown_keys == []`，`excluded_crates_unbuildable == []`；`46`、`47` 号复现脚本全绿；`v1.2.7` Release CI 全绿 |
+| **R11-T2** | **R11-2（至 `2026-12-26` · 四个不变量的最小修复）** | ① 40 资产注销：`scan` 差集删除（推荐）或 `missing` + 保留期回收；② 41 胶囊两阶段 claim；③ 43 hook 绝对路径 + `onFailure: "block"`。全部 0 新表 / 0 新 SPI / 0 新 MCP 工具 / 0 新顶层命令 | `42`、`43`、`45` 号复现脚本验收标准全过；`round7_probes` 中 `asset_store_deletes_asset_rows`（或 `asset_cli_has_remove_variant`）、`capsule_injection_has_workspace_claim`、`claude_hook_template_declares_on_failure`、`claude_hook_template_uses_absolute_path` 为 `true`；18–39 回归结论不变；`src/` 净增 `<= +600L` |
+| **R11-T3** | **R11-3（至 `2027-01-08` · 外部破冰与 Go/Pivot）** | ① 创始人按 [`OUTREACH-KIT.md`](../eval/OUTREACH-KIT.md) 以 `v1.2.7` 口径外推；② `2026-12-22` 中点预演（外部真实安装仍为 0 即提前执行转轨准备）；③ [`canary_feedback_tally.py`](../../scripts/canary_feedback_tally.py) 统计 | `external_canary_issues >= 3`；否则触发红线 ⑤ 转轨收缩 |
+
+<details>
+<summary>归档：R10 三段门控执行队列回执（R10-T1/T3 技术收口，R10-T2 市场项结转 R11-T3）</summary>
+
+> R11 复核：`R10-T1` 余项（外推帖）与 `R10-T2` 的外部 Canary 统计结转 `R11-T3`；`R10-T3` 的企业扩展解耦留下 9 个不可构建 crate，转 `R11-T1`②。
 
 > 止损红线：① **绝对冻结线**（`2027-01-08` 前除外部 Canary P0/P1 修复与审计对账止血外，0 新表、0 新 SPI、`shell_guard` 0 新增静态解析行）；② **SPI 回调线**（`R10-3` 必须把 `effective_spi_methods_total` 从 `134` 压回 `<= 130`）；③ **本机狗粮同步线**（每次 GA 发版后 24 小时内同步升级宿主机 `agent-body` 二进制并核查 `body.db`）；④ **`2027-01-08` 外测止损转轨**（到期 `external_canary_issues < 3` 即正式收窄为个人与极小团队工作站轻量控制面）。
 
@@ -210,11 +223,11 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 
 </details>
 
-## 七、30 / 60 / 90 天（`2026-12-10` R9 起算）
+## 七、30 / 60 / 90 天（`2026-12-12` R11 校准）
 
-- **30 天（至 `2027-01-08` · 热路径止血与外测破冰期）**：72 小时内完成 `R9-T1`（超图默认关闭 opt-in + ADR 对齐 + `macos-latest` CI 复绿），其余时间全面禁止新概念膨胀，推进 `R9-T2` 拿到至少 3 位独立外部用户的真实冷启动反馈，否则按止损红线 ④ 转轨为可控个人+极小团队工作站套件。
-- **60 天（至 `2027-02-08` · `shell_guard` 边界收敛与冻结树裁决期）**：完成 `R9-T3`（收敛 `shell_guard` 与激活本机记忆复用）及 `R9-T4`（裁决 `kernel/`、`contrib/`、`distributions/` 与超图去留，净减 `>= 8,000L` 非默认热路径债务并压降 `effective_spi`）。
-- **90 天（至 `2027-03-10` · 终局聚焦与 M2/M3 分流）**：依据前 60 天外测 Go/Pivot 结论定轨——走公共套件线则补全独立安全审计与实证评测后再酌情评估 M3 联邦缩圈；走可控工作站套件线则永久锁定轻量 Core + MCP/Hooks+Memory 主航道并清理遗留扩展树。
+- **30 天（至 `2027-01-08` · 可验证性收口与外测破冰期）**：48 小时内完成 `R11-T1`（文档与 Release 对齐、修被排除 crate、打 `v1.2.7`）；`2026-12-26` 前完成 `R11-T2`（资产注销、胶囊仲裁、hook 失联阻断）；其余时间全部留给 `R11-T3` 外部破冰，`2026-12-22` 做中点预演，到期未达标按红线 ⑤ 转轨为个人与极小团队工作站控制面。
+- **60 天（至 `2027-02-08` · 转轨执行或 Go 后收敛期）**：若转轨，物理删除 9 个企业 `contrib` crate、冻结 `kernel/` 增量、文档改个人工作站口径；若 Go（`>= 3` 位合格 Canary），只做 Canary 反馈的 P0/P1 修复并复测 `Track 3 uncached`。
+- **90 天（至 `2027-03-10` · 终局聚焦与 M2/M3 分流）**：依据前 60 天结论定轨——走公共套件线则补独立安全审计与实证评测后再评估 M3；走工作站线则永久锁定轻量 Core + MCP/Hooks + Memory 主航道。
 
 ## 八、验证与回滚
 
@@ -276,6 +289,8 @@ core10 清单：`body_brief`、`body_fact_query`、`body_asset_search`、`body_p
 - `v1.2.5` 第 4 轮外部盲测 Issue 22–26 闭环补丁与本地准备（`2026-12-11`）：① **Issue 23（工作区严格隔离）**：`body_checkpoints` 与三后端 Schema/迁移补齐 `workspace_root`，`SessionStart` 按 `workspace_roots_match` 严格筛选当前工作区胶囊，拒绝无工作区旧胶囊跨项目注入；② **Issue 22（Stop 语义提取、确定性 Upsert 与 SessionEnd 收口）**：过滤 `isMeta`/`isCompactSummary`/`system`/XML 标签/单 token 斜杠命令/短口语应答并支持 `256KB -> 4MB -> head` 自适应扫描，优先提取 `lastAssistantMessage` 并按句末边界（`…`）≤155 字截断；`Stop` 跳过流水账记忆写入并复用确定性 `cp-auto-<sha256>` 原位更新，新增 Claude `SessionEnd` Hook 在退出时自动释放会话锁；③ **Issue 24（子代理 ReadLedger 隔离）**：按 `(conversation_id, agent_id)` 隔离读账本避免子代理首读误拦，写入失效广播同步清除同会话主/子账本，并补全子代理快照；④ **Issue 25（`audit_events` 保留裁剪）**：在 `archive_and_prune_events_with_now` 联动调用 `prune_old_audit_events`（含已无待归档 `kernel_event_log` 时的兜底裁剪），保持最新 8 条回填探针守卫；⑤ **Issue 26（外推口径统一）**：统一 [`OUTREACH-KIT.md`](../eval/OUTREACH-KIT.md) 为 `< 3.5 KB`（实测 `3,485 B`），[`v1.2.5.md`](../releases/v1.2.5.md) 记录本地完整测试、Issue 18–25 复现脚本与门禁验货证据。
 - `v1.2.6` 第 5 轮外部审计 Issue 27–34 闭环补丁与本地准备（`2026-12-11`）：① **Issue 27 / Issue 30（工作区隔离下沉存储层与 7 天 TTL）**：为 `ContinuityStore` 新增 `get_latest_body_checkpoint_for_workspace`（SQLite/PG/DuckDB 三后端 `resolve_workspace_root` 锚点解析 + 规范路径匹配），`SessionStart`/`body_brief`/`body resume` 绕过历史全库窗口直接检索当前工作区最新活跃胶囊，自动胶囊按 `DEFAULT_AUTO_CAPSULE_TTL_DAYS = 7` 淘汰，同会话旧胶囊自动 `superseded`；② **Issue 28（Claude `SessionStart` 语义区分）**：`compact` 触发 `SessionStart` 时改走只读预览，不触发消费；`startup` 维持消费型接力闭环，`body resume` 严格限定当前工作区并提示他区可恢复胶囊 ID；③ **Issue 29（同会话子代理协作锁降级预警）**：`CoordinationManager` 与三后端补充 `subagent_id` 持久化字段，同会话子代理间资源争用下发 `ask` 决策显式点名持锁方与请求方，主代理透传，跨会话维持 `deny`；④ **Issue 31（`read_ledger` 按会话组活跃保护）**：按会话组聚合 24 小时活跃窗口保护同会话关联子代理账本，并增设全局 `2000` 紧急总上限避免边界积压；⑤ **Issue 32（`storage compact` 无损归档裁剪 `changes`）**：新增 `SessionChangesStore::{list_changes_before, prune_old_changes}` 与三后端实现，`storage compact` 将过期 `changes` 压缩归档为 `.jsonl.gz` 后裁剪旧行并打印 `changes_pruned`；⑥ **Issue 33（可逆卸载与未初始化/清除后零写盘透传）**：新增 `agent-body uninstall [--client ...] [--out-dir .] [--purge-data]` 精确清理受管 Hook/块标记并保留用户自定义内容，同步强化 `hooks bridge` 对 `config.toml` 不存在的宿主直接协议透传、严禁复活 `~/.agent-body/`，并刷新 [`docs/eval/`](../eval/CANARY-30D.md) 卸载指引；⑦ **Issue 34（模板幽灵命令清理与自动守卫）**：将 [`client_gen.rs`](../../src/hooks/client_gen.rs) 中失效的 `agent-body lock acquire`/`locks list` 修正为 `agent-body coordination acquire`/`coordination list` 并补全 `SessionEnd` 事件，在 [`test_tooling.py`](../../tests/real_tasks/test_tooling.py) 新增 `test_client_template_cli_commands_exist` 校验。
 - **R10-1 → R10-2 → R10-3 架构减法、企业扩展解耦与零 SPI 透明化执行回执（`2026-12-12 CST` · 方案 A）**：① **R10-1 收口**：宿主机执行 `agent-body storage compact`（`254.96 MiB -> 251.92 MiB`），[`docs/releases/README.md`](../releases/README.md) 标注 `v1.2.5` 为 `206e5e5` 内部过渡标签（外部发帖与 `>= 3` Canary 招募待创始人完成）；② **R10-2 零 SPI 记忆摘要投影**：新增 [`src/memory/digest.rs`](../../src/memory/digest.rs) 与 `agent-body memory digest`（0 新表 / 0 新 SPI / 0 新 MCP），实测输出并同步 [`CANARY-30D.md`](../eval/CANARY-30D.md) 与 [`OUTREACH-KIT.md`](../eval/OUTREACH-KIT.md)；③ **R10-3 物理摘除超图与企业扩展解耦（方案 A）**：物理移除实验性双时态超图及 `FactFrameStore`（16 个 SPI 方法，保留旧库 4 张超图兼容表），完整恢复并保留 `distributions/*`（3 套发行版 `2,386L`）与 9 个企业 `contrib/*`（`6,377L`），通过根 [`Cargo.toml`](../../Cargo.toml) `exclude` 从默认 `workspace` 与主 [`ci.yml`](../../.github/workflows/ci.yml)（收敛为单旗舰二进制）解耦，并在 [`Makefile`](../../Makefile) 新增 `make check-extensions` 按需编译；等价重构 [`shell_guard*.rs`](../../src/hooks/shell_guard.rs) 至 `3,329L`（`hooks::shell_guard` `10/10` 通过）；④ **全门禁与快照验真**：`make evolution-check`（`0 drift`）、`make citizen-audit`（`CC-1..CC-8 PASS`）、`make check-extensions`（3 套解耦发行版全过）、`make quality-gate`、`cargo test --locked --workspace` 与 Release 重建安装 `/root/.local/bin/agent-body`（`agent-body 1.2.6`）全部通过；[`retro_snapshot.py`](../../skills/agent-body-retrospective/scripts/retro_snapshot.py) v6 实测 `hypergraph = 0L`、Rust 4 树共 `157,955L`（`src=130,969L`、`kernel=11,207L`、`contrib=13,393L`、`distributions=2,386L`，活跃主干+微内核 `149,192L`）、`effective_spi_methods_total = 118 <= 130`、`shell_guard = 3,329L`、`Stop-loss breaches: 0`。
+
+- **R11 复盘实证与快照 v7 核验回执（`2026-12-12 CST` · `main@7f34b01`）**：① [`retro_snapshot.py`](../../skills/agent-body-retrospective/scripts/retro_snapshot.py) v7 实测 `hypergraph = 0L`、四棵 Rust 树 `157,955L`（`src 130,969` / `kernel 11,207` / `contrib 13,393` / `distributions 2,386`）、`effective_spi_methods_total = 118`、`shell_guard = 3,329L`、`stop_loss_breaches = []`；文档 CLI 用法扫描 `223` 条，检出工作区幽灵子命令 `2` / 幽灵参数 `5`、Release 幽灵命令 `2`（`memory digest`）、不可构建的被排除 crate `9` 个、`config.example.toml` 未知键 `1` 个；② 远端 [`CI Run 48826094884`](https://github.com/digoal/agent-body/actions/runs/48826094884)（`7f34b01`）10 个必过 Job 全绿、`Relate` 按预期 `skipped`；GitHub `25 stars / 5 forks / 0 issue / 0 外部 Canary`；③ 活体库只读核验 `260.17 MiB`、`audit_events == kernel_event_log(stream='audit')` 为 `23,150 == 23,150`；④ 本地 `make evolution-check`（`0 drift`）、`make citizen-audit`（`CC-1..CC-8 PASS`）、`make verify-tooling`（`29/29 OK`）与 `make quality-gate` 全绿；⑤ 第 7 轮资深用户找茬 5 条（40–44）草稿在 `~/new/work/agent-body-issues-20261212/`，未提交 GitHub。
 
 现有门禁：
 

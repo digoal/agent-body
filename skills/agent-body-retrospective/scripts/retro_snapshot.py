@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Deterministic evidence-snapshot collector (v6) for Agent Body retrospectives.
+"""Deterministic evidence-snapshot collector (v7) for Agent Body retrospectives.
 
 Collects objective repository, manifest, dual-floor LOC trajectory & post-Eagle rebound,
 effective SPI surface (core + capabilities.rs supertraits), hotspot LOC probes,
 MCP surface (core vs full + hidden M2 params), half-wired runtime/security parity probes
 (fencing write/release vs CLI bypass, SleepCompaction wiring), onboarding ghost CLI commands,
 release-note & outreach version staleness, stop-loss red-line breaches, local runtime/DB
-parity drift, roadmap split-brain & ADR contradiction checks, and optional live GitHub traction signals.
+parity drift, roadmap split-brain & ADR contradiction checks, documented CLI usages vs the
+working tree and the latest released tag (ghost subcommands/flags), buildability of
+`workspace.exclude` crates, `config.example.toml` key drift, round-7 static probes, and
+optional live GitHub traction signals.
 """
 
 from __future__ import annotations
@@ -886,6 +889,394 @@ def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
     return ghosts
 
 
+CLI_SOURCE_FILES = ("src/cli_args.rs", "src/cli_subcommands.rs")
+DOC_CLI_SCAN_GLOBS = ("README.md", "INSTALL.md", "docs/eval/*.md", "docs/manual/*.md")
+BUILTIN_CLI_FLAGS = {"help", "version"}
+
+
+def _kebab(name: str) -> str:
+    return re.sub(r"(?<!^)([A-Z])", r"-\1", name).lower().replace("_", "-")
+
+
+def _code_only(line: str) -> str:
+    """Drop double-quoted string contents and trailing line comments so brace counting is safe."""
+    out: list[str] = []
+    in_str = False
+    esc = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_block_ignoring_strings(
+    text: str, start_idx: int, open_ch: str, close_ch: str
+) -> tuple[str, int]:
+    """Balanced block extraction that ignores delimiters inside string literals / line comments."""
+    depth = 0
+    i = start_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    break
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            i = n if j == -1 else j
+            continue
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start_idx : i + 1], i + 1
+        i += 1
+    return text[start_idx:], n
+
+
+def _iter_arg_attrs(text: str) -> Iterator[tuple[str, int]]:
+    """Yield (attribute text, index just past its closing paren) for every `#[arg(...)]`."""
+    for m in re.finditer(r"#\[arg\(", text):
+        open_idx = text.find("(", m.start())
+        attr, end_idx = _extract_block_ignoring_strings(text, open_idx, "(", ")")
+        yield attr, end_idx
+
+
+def _parse_long_flags(text: str) -> set[str]:
+    """Collect clap long flag names from `#[arg(...)]` attributes in a source slice."""
+    flags: set[str] = set()
+    for attr, end_idx in _iter_arg_attrs(text):
+        m = re.search(r'(?<![A-Za-z0-9_-])long\s*=\s*"([A-Za-z0-9][A-Za-z0-9_-]*)"', attr)
+        if m:
+            flags.add(m.group(1))
+            continue
+        if re.search(r"(?<![A-Za-z0-9_-])long\s*(?:,|\))", attr):
+            m_field = re.match(
+                r"[\s\]]*(?:#\[[^\]]*\]\s*)*(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*:",
+                text[end_idx : end_idx + 400],
+            )
+            if m_field:
+                flags.add(_kebab(m_field.group(2)))
+    return flags
+
+
+def _parse_cli_enum(text: str, enum_name: str) -> dict[str, Any] | None:
+    """Parse one clap subcommand enum into {variant_kebab: {aliases, flags, sub_enum}}."""
+    m = re.search(rf"pub(?:\(crate\))?\s+enum\s+{re.escape(enum_name)}\s*\{{", text)
+    if not m:
+        return None
+    block, _ = _extract_block_ignoring_strings(text, text.find("{", m.start()), "{", "}")
+    variants: dict[str, Any] = {}
+    pending_attrs: list[str] = []
+    depth = 0
+    pos = 0
+    for line in block.splitlines(keepends=True):
+        code = _code_only(line)
+        if depth == 1:
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                pass
+            elif stripped.startswith("#["):
+                pending_attrs.append(line)
+            else:
+                m_var = re.match(r"^\s{4}([A-Z][A-Za-z0-9]*)\s*([\{,(])?", line)
+                if m_var:
+                    attr_text = "\n".join(pending_attrs)
+                    names = [_kebab(m_var.group(1))]
+                    for explicit in re.findall(r'(?<![A-Za-z0-9_])name\s*=\s*"([^"]+)"', attr_text):
+                        names.insert(0, explicit)
+                    aliases = [
+                        a
+                        for a in re.findall(r'(?:visible_)?alias\s*=\s*"([^"]+)"', attr_text)
+                        if a not in names
+                    ]
+                    sub_enum = None
+                    flags: set[str] = set()
+                    open_ch = m_var.group(2)
+                    if open_ch in ("{", "("):
+                        close_ch = "}" if open_ch == "{" else ")"
+                        var_block, _ = _extract_block_ignoring_strings(
+                            block, pos + code.find(open_ch), open_ch, close_ch
+                        )
+                        flags = _parse_long_flags(var_block)
+                        m_sub = re.search(r":\s*([A-Z][A-Za-z0-9]*Commands)\s*,", var_block)
+                        if m_sub:
+                            sub_enum = m_sub.group(1)
+                    for nm in names + aliases:
+                        variants[nm] = {
+                            "aliases": aliases,
+                            "flags": sorted(flags),
+                            "sub_enum": sub_enum,
+                        }
+                    pending_attrs = []
+        depth += code.count("{") - code.count("}")
+        pos += len(line)
+    return variants
+
+
+def _parse_cli_surface(sources: dict[str, str]) -> dict[str, Any]:
+    """Parse top-level commands, sub-enums and the union of long flags from clap sources."""
+    enums: dict[str, Any] = {}
+    all_flags: set[str] = set(BUILTIN_CLI_FLAGS)
+    for text in sources.values():
+        for m in re.finditer(r"pub(?:\(crate\))?\s+enum\s+((?:[A-Z][A-Za-z0-9]*)?Commands)\s*\{", text):
+            parsed = _parse_cli_enum(text, m.group(1))
+            if parsed is not None:
+                enums[m.group(1)] = parsed
+        all_flags |= _parse_long_flags(text)
+    top = enums.get("Commands") or {}
+    return {"top": top, "enums": enums, "flags": all_flags}
+
+
+def _iter_doc_cli_usages() -> list[dict[str, Any]]:
+    """Extract every `agent-body <top> [<sub>] [--flag]` usage from onboarding/manual docs."""
+    targets: list[Path] = []
+    for pattern in DOC_CLI_SCAN_GLOBS:
+        targets.extend(sorted(ROOT.glob(pattern)))
+    start_pat = re.compile(r"(?:^|[\s$`(])agent-body(\s+.*)?$")
+    usages: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for doc in targets:
+        if not doc.is_file():
+            continue
+        rel = doc.relative_to(ROOT).as_posix()
+        lines = read_text_safe(doc).splitlines()
+        in_fence = False
+        idx = 0
+        while idx < len(lines):
+            line = lines[idx]
+            lineno = idx + 1
+            idx += 1
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                while line.rstrip().endswith("\\") and idx < len(lines):
+                    line = line.rstrip()[:-1] + " " + lines[idx]
+                    idx += 1
+                segments = [line]
+            else:
+                segments = re.findall(r"`([^`]+)`", line)
+            for seg in segments:
+                for piece in re.split(r"\|\||&&|[|;]", seg):
+                    for m in start_pat.finditer(piece):
+                        if re.search(r"(?:--name|-n)\s+$", piece[: m.start()]):
+                            continue  # container name in a `docker run --name agent-body ...` line
+                        rest = (m.group(1) or "").strip()
+                        tokens = rest.split()
+                        top = (
+                            tokens[0]
+                            if tokens and re.fullmatch(r"[a-z][a-z0-9-]*", tokens[0])
+                            else None
+                        )
+                        sub = (
+                            tokens[1]
+                            if len(tokens) > 1 and re.fullmatch(r"[a-z][a-z0-9-]*", tokens[1])
+                            else None
+                        )
+                        flags = sorted(set(re.findall(r"(?<![\w-])--([a-z][a-z0-9-]*)\b", rest)))
+                        if top is None and not (flags and set(flags) <= BUILTIN_CLI_FLAGS):
+                            continue
+                        key = (rel, lineno, top, sub, tuple(flags))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        cmd = "agent-body"
+                        if top:
+                            cmd += f" {top}"
+                        if sub:
+                            cmd += f" {sub}"
+                        cmd += "".join(f" --{f}" for f in flags)
+                        usages.append(
+                            {
+                                "file": rel,
+                                "line": lineno,
+                                "top": top,
+                                "sub": sub,
+                                "flags": flags,
+                                "command": cmd,
+                            }
+                        )
+    return usages
+
+
+def _classify_cli_usage(surface: dict[str, Any], usage: dict[str, Any]) -> str | None:
+    """Return why `usage` is unsupported by `surface`, or None when it is valid."""
+    top = usage["top"]
+    if top is not None and top not in surface["top"]:
+        return "unknown top-level command"
+    if top is not None and usage["sub"] is not None:
+        sub_enum = surface["top"][top].get("sub_enum")
+        if sub_enum and usage["sub"] not in surface["enums"].get(sub_enum, {}):
+            return "unknown subcommand"
+    for flag in usage["flags"]:
+        if flag not in surface["flags"]:
+            return f"unknown flag --{flag}"
+    return None
+
+
+def _resolve_latest_release_tag(
+    gh_info: dict[str, Any], local_tags: list[str] | None
+) -> tuple[str | None, str | None]:
+    ga = (gh_info.get("latest_ga_release") or {}).get("tag_name") if gh_info.get("enabled") else None
+    if ga:
+        return str(ga), "github_latest_ga_release"
+    cands = [t for t in (local_tags or []) if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+    if cands:
+        newest = sorted(cands, key=lambda t: tuple(int(x) for x in t[1:].split(".")))[-1]
+        return newest, "local_tags"
+    return None, None
+
+
+def _collect_cli_doc_drift(release_tag: str | None, release_tag_source: str | None) -> dict[str, Any]:
+    """Compare documented CLI usages against the working tree and the latest released tag."""
+    head_sources = {rel: read_text_safe(ROOT / rel) for rel in CLI_SOURCE_FILES}
+    head = _parse_cli_surface(head_sources)
+    usages = _iter_doc_cli_usages()
+
+    ghost_commands: list[dict[str, Any]] = []
+    ghost_subcommands: list[dict[str, Any]] = []
+    unknown_flags: list[dict[str, Any]] = []
+    head_valid: list[dict[str, Any]] = []
+    for u in usages:
+        reason = _classify_cli_usage(head, u)
+        if reason is None:
+            head_valid.append(u)
+        elif reason == "unknown top-level command":
+            ghost_commands.append({**u, "reason": reason})
+        elif reason == "unknown subcommand":
+            ghost_subcommands.append({**u, "reason": reason})
+        else:
+            unknown_flags.append({**u, "reason": reason})
+
+    release_ghosts: list[dict[str, Any]] = []
+    behind: int | None = None
+    release_surface_parsed = False
+    if release_tag:
+        rc, _, _ = run_cmd(["git", "rev-parse", "--verify", f"{release_tag}^{{commit}}"])
+        if rc == 0:
+            rc, out, _ = run_cmd(["git", "rev-list", "--count", f"{release_tag}..HEAD"])
+            if rc == 0 and out.isdigit():
+                behind = int(out)
+            rel_sources: dict[str, str] = {}
+            for rel in CLI_SOURCE_FILES:
+                rc, out, _ = run_cmd(["git", "show", f"{release_tag}:{rel}"])
+                if rc == 0 and out:
+                    rel_sources[rel] = out
+            if len(rel_sources) == len(CLI_SOURCE_FILES):
+                release_surface_parsed = True
+                rel_surface = _parse_cli_surface(rel_sources)
+                for u in head_valid:
+                    reason = _classify_cli_usage(rel_surface, u)
+                    if reason is not None:
+                        release_ghosts.append({**u, "reason": reason})
+
+    return {
+        "doc_cli_usages_scanned": len(usages),
+        "working_tree_cli_ghost_commands": ghost_commands,
+        "working_tree_cli_ghost_subcommands": ghost_subcommands,
+        "doc_cli_unknown_flags": unknown_flags,
+        "latest_release_tag": release_tag,
+        "latest_release_tag_source": release_tag_source,
+        "release_cli_surface_parsed": release_surface_parsed,
+        "release_cli_ghost_commands": release_ghosts,
+        "release_behind_head_commits": behind,
+    }
+
+
+def _collect_workspace_excluded_crates() -> dict[str, Any]:
+    """Static buildability check for crates listed in root `workspace.exclude`."""
+    cargo_text = read_text_safe(ROOT / "Cargo.toml")
+    m = re.search(r"(?ms)^\s*exclude\s*=\s*\[(.*?)\]", cargo_text)
+    entries = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    makefile = read_text_safe(ROOT / "Makefile")
+    recipe = "".join(re.findall(r"(?ms)^check-extensions:.*?(?=^\S|\Z)", makefile))
+    crates: list[dict[str, Any]] = []
+    for entry in entries:
+        for manifest in sorted(ROOT.glob(entry.rstrip("/") + "/Cargo.toml")):
+            rel = manifest.parent.relative_to(ROOT).as_posix()
+            own_workspace = bool(
+                re.search(r"(?m)^\s*\[workspace\]\s*(?:#.*)?$", read_text_safe(manifest))
+            )
+            crates.append(
+                {
+                    "path": rel,
+                    "has_own_workspace": own_workspace,
+                    "in_check_extensions": rel in recipe,
+                }
+            )
+    return {
+        "workspace_excluded_crates": crates,
+        "excluded_crates_unbuildable": [c["path"] for c in crates if not c["has_own_workspace"]],
+        "excluded_crates_not_in_check_extensions": [
+            c["path"] for c in crates if not c["in_check_extensions"]
+        ],
+    }
+
+
+def _collect_config_example_drift() -> list[dict[str, Any]]:
+    """Keys taught by `config.example.toml` (active or commented-out) that appear nowhere in `src/`.
+
+    Deliberately conservative: a key is only reported when its identifier is absent from every
+    Rust source file, so renamed/relocated config structs never produce false positives.
+    """
+    example = read_text_safe(ROOT / "config.example.toml")
+    cfg_src = "\n".join(read_text_safe(p) for p in iter_rust_files("src"))
+    unknown: list[dict[str, Any]] = []
+    for lineno, line in enumerate(example.splitlines(), start=1):
+        m = re.match(r"\s*(?:#\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if not m:
+            continue
+        key = m.group(1)
+        if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])", cfg_src):
+            unknown.append({"line": lineno, "key": key})
+    return unknown
+
+
+def _collect_round7_probes() -> dict[str, Any]:
+    """Static probes for the round-7 issue set (asset forget path, capsule claim, hook fail-closed)."""
+    cli_sub = read_text_safe(ROOT / "src" / "cli_subcommands.rs")
+    asset_store = read_text_safe(ROOT / "src" / "storage" / "sqlite_provider" / "assets.rs")
+    session_ctx = prod_part(read_text_safe(ROOT / "src" / "hooks" / "session_context.rs"))
+    client_gen = read_text_safe(ROOT / "src" / "hooks" / "client_gen.rs")
+    return {
+        "asset_cli_has_remove_variant": bool(
+            re.search(r"(?m)^\s{4}Remove\s*[\{,(]", cli_sub)
+        ),
+        "asset_store_deletes_asset_rows": bool(
+            re.search(r"DELETE\s+FROM\s+assets\b", asset_store, re.I)
+        ),
+        "capsule_injection_has_workspace_claim": bool(re.search(r"claim", session_ctx, re.I)),
+        "claude_hook_template_declares_on_failure": "onFailure" in client_gen,
+        "claude_hook_template_uses_absolute_path": "current_exe()" in client_gen,
+    }
+
+
 def _detect_release_note_staleness(published_tags: set[str]) -> list[str]:
     warnings: list[str] = []
     rel_dir = ROOT / "docs" / "releases"
@@ -1020,6 +1411,8 @@ def _collect_canary_window() -> dict[str, Any]:
 def collect_eval_and_governance(
     eval_dir: Path | None = None,
     published_tags: set[str] | None = None,
+    release_tag: str | None = None,
+    release_tag_source: str | None = None,
 ) -> dict[str, Any]:
     tasks_path = ROOT / "tests" / "real_tasks" / "tasks.json"
     tasks: list[dict[str, Any]] = []
@@ -1054,6 +1447,10 @@ def collect_eval_and_governance(
     onboarding_ghosts = _scan_onboarding_cli_ghost_commands()
     release_staleness = _detect_release_note_staleness(published_tags or set())
     canary_window = _collect_canary_window()
+    cli_doc_drift = _collect_cli_doc_drift(release_tag, release_tag_source)
+    excluded_crates = _collect_workspace_excluded_crates()
+    config_example_unknown_keys = _collect_config_example_drift()
+    round7_probes = _collect_round7_probes()
 
     community = {
         name: (ROOT / name).exists()
@@ -1071,6 +1468,10 @@ def collect_eval_and_governance(
         "roadmap_consistency": roadmap_consistency,
         "adr_contradictions": adr_contradictions,
         "onboarding_cli_ghost_commands": onboarding_ghosts,
+        **cli_doc_drift,
+        **excluded_crates,
+        "config_example_unknown_keys": config_example_unknown_keys,
+        "round7_probes": round7_probes,
         "release_note_staleness_warnings": release_staleness,
         "outreach_version_staleness_warnings": _detect_outreach_version_staleness(None),
         "canary_window_end": canary_window["window_end"],
@@ -1371,7 +1772,7 @@ def render_markdown(snap: dict[str, Any]) -> str:
         )
 
     lines = [
-        f"# Agent Body Retrospective Snapshot v6 ({snap['generated_at_cst']})",
+        f"# Agent Body Retrospective Snapshot v7 ({snap['generated_at_cst']})",
         "",
         "## 1. Git & Baseline",
         f"- Branch / HEAD: `{git['branch']}@{git['head_short']}` ({git['head_date']})",
@@ -1408,11 +1809,28 @@ def render_markdown(snap: dict[str, Any]) -> str:
         f"- `tests/real_tasks/tasks.json`: `{ev['real_tasks_self_referential_count']}/{ev['real_tasks_total']}` self-referential | Local eval run files: `{ev['eval_run_files_count']}` (dir exists: `{ev['eval_runs_dir_exists']}`) | Repo-tracked `docs/eval/`: `{ev['repo_tracked_eval_artifacts_count']}`",
         f"- Canary 30D window end: `{ev['canary_window_end'] or 'unknown'}` (days remaining: `{ev['canary_days_remaining']}`)",
         f"- Onboarding ghost CLI commands: `{len(ev['onboarding_cli_ghost_commands'])}` | Release note staleness warnings: `{len(ev['release_note_staleness_warnings'])}`",
+        f"- Documented CLI usages scanned: `{ev['doc_cli_usages_scanned']}` | Working-tree ghosts: commands=`{len(ev['working_tree_cli_ghost_commands'])}`, subcommands=`{len(ev['working_tree_cli_ghost_subcommands'])}`, flags=`{len(ev['doc_cli_unknown_flags'])}`",
+        f"- Latest release tag: `{ev['latest_release_tag'] or 'unknown'}` (source: `{ev['latest_release_tag_source'] or 'none'}`) | HEAD is `{ev['release_behind_head_commits']}` commit(s) ahead | Docs valid on HEAD but missing on release: `{len(ev['release_cli_ghost_commands'])}`",
+        f"- Excluded crates: `{len(ev['workspace_excluded_crates'])}` | without own `[workspace]` (unbuildable): `{len(ev['excluded_crates_unbuildable'])}` | not covered by `make check-extensions`: `{len(ev['excluded_crates_not_in_check_extensions'])}`",
+        f"- `config.example.toml` keys absent from `src/`: `{len(ev['config_example_unknown_keys'])}`",
+        f"- Round-7 probes: `{json.dumps(ev['round7_probes'], ensure_ascii=False)}`",
         f"- Roadmap ledger: M1 unchecked=`{rc['m1_unchecked']}`, Queue `✅`=`{rc['queue_done_count']}`, split-brain warnings=`{len(rc['warnings'])}` | ADR contradictions=`{len(adr_issues)}`",
         f"- Community files: `{json.dumps(ev['community_files'], ensure_ascii=False)}`",
     ]
     for g in ev["onboarding_cli_ghost_commands"]:
         lines.append(f"  - GHOST_CLI: {g['file']}:{g['line']} -> `{g['command']}`")
+    for g in ev["working_tree_cli_ghost_commands"]:
+        lines.append(f"  - GHOST_CLI_TREE: {g['file']}:{g['line']} -> `{g['command']}` ({g['reason']})")
+    for g in ev["working_tree_cli_ghost_subcommands"]:
+        lines.append(f"  - GHOST_SUBCOMMAND_TREE: {g['file']}:{g['line']} -> `{g['command']}` ({g['reason']})")
+    for g in ev["doc_cli_unknown_flags"]:
+        lines.append(f"  - GHOST_FLAG_TREE: {g['file']}:{g['line']} -> `{g['command']}` ({g['reason']})")
+    for g in ev["release_cli_ghost_commands"]:
+        lines.append(f"  - GHOST_ON_RELEASE: {g['file']}:{g['line']} -> `{g['command']}` ({g['reason']})")
+    for path in ev["excluded_crates_unbuildable"]:
+        lines.append(f"  - EXCLUDED_CRATE_UNBUILDABLE: `{path}` (no own `[workspace]` table)")
+    for ck in ev["config_example_unknown_keys"]:
+        lines.append(f"  - CONFIG_EXAMPLE_UNKNOWN_KEY: `config.example.toml:{ck['line']}` -> `{ck['key']}`")
     for rw in ev["release_note_staleness_warnings"]:
         lines.append(f"  - RELEASE_STALE: {rw}")
     for w in rc["warnings"]:
@@ -1500,14 +1918,19 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
             published_tags.add(str(r["tag_name"]))
     man_section = collect_manifest_and_loc(git_info.get("since_commit_full"))
     app_version = (man_section.get("manifest") or {}).get("app_version")
+    release_tag, release_tag_source = _resolve_latest_release_tag(
+        gh_info, git_info.get("local_tags")
+    )
     eval_gov = collect_eval_and_governance(
         Path(eval_dir) if eval_dir else None,
         published_tags=published_tags,
+        release_tag=release_tag,
+        release_tag_source=release_tag_source,
     )
     eval_gov["outreach_version_staleness_warnings"] = _detect_outreach_version_staleness(app_version)
     traj = (man_section.get("rust_code") or {}).get("trajectory", {})
     return {
-        "schema_version": "retro_snapshot.v6",
+        "schema_version": "retro_snapshot.v7",
         "generated_at_cst": datetime.now(CST).isoformat(timespec="seconds"),
         "git": git_info,
         "manifest_and_loc": man_section,
@@ -1521,7 +1944,7 @@ def build_snapshot(since: str | None, include_github: bool, eval_dir: str | None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v6)")
+    parser = argparse.ArgumentParser(description="Agent Body 复盘确定性事实快照采集器 (v7)")
     parser.add_argument("--since", default=None, help="对比起始 commit / rev（默认自动识别最近一份复盘基线）")
     parser.add_argument("--eval-dir", default=None, help="覆盖真实任务评测产物目录")
     parser.add_argument("--github", action="store_true", help="联网采集 GitHub 仓库/Release/Tag/CI 实时状态")
