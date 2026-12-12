@@ -3,7 +3,7 @@
 > **脑体分离架构**：大语言模型与客户端是可随时切换的**瞬态大脑**，本项目是永驻物理宿主机的 **Agent 本体（Agent Embodiment Substrate）**。  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态代谢与自进化 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.2.6-245A6B.svg)](docs/releases/v1.2.6.md)
+[![Version](https://img.shields.io/badge/Version-v1.2.7-245A6B.svg)](docs/releases/v1.2.7.md)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-744_Passed-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
@@ -199,7 +199,7 @@ agent-body close session-20261128-01 --clean-temp
 
 ### 3. AI Agent MCP 原生挂载（支持 `core` 减税档位）
 
-在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（可执行 `agent-body init --profile core` 一键初始化；默认 `core` 仅暴露并允许调用 10 个核心工具且 Schema `< 3.5 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id` / `expected_version`，立省 `~78%` Schema Context 税；如需在 MCP 侧调用 `body_state` 的 `memory_retire` / `memory_history` 等修订历史动作，请在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或直接用 CLI `agent-body memory retire|history`，也可显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
+在 Antigravity、Claude Desktop 或 Cursor 的 MCP 配置中挂载（可执行 `agent-body init --profile core` 一键初始化；默认 `core` 仅暴露并允许调用 10 个核心工具且 Schema `< 3.5 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id` / `expected_version`，立省 `~78%` Schema Context 税；如需在 MCP 侧调用 `body_state` 的 `memory_retire` / `memory_history` 等修订历史动作，请在 `~/.agent-body/config.toml` `[runtime]` 中设置 `mcp_profile = "dev"` 使用 18 个高频研发工具，或直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，也可显式设 `"full"` 恢复全量 43 工具；配合 `agent-body hooks generate --client agy --out-dir ~` 即可开箱获得 `token_optimizer.py` + `.ripgreprc` 原生 Token 守卫）：
 
 ```json
 {

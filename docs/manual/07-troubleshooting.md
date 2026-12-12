@@ -107,7 +107,7 @@
 - **说明**: 不会报错！资产扫描默认执行 **Track 1 (L1 Rust 确定性语法提取)**，耗时 `<1ms` 即可完成结构化元数据提取；当本地 Ollama 不可达或超时时，L2 异步标注会自动跳过并优雅降级，待模型就绪后可再运行：
   ```bash
   ollama pull qwen3.5:0.8b
-  agent-body asset scan /root/new/work --enrich-with-ollama
+  agent-body asset scan /root/new/work --enrich
   ```
 
 ### Q10: 跑完路演演示或 Benchmark 测试后，如何安全清理沙盒记录？
@@ -119,7 +119,7 @@
 
 ### Q11: 本地开启了 `shadow_ab` 后想临时退回原生搜索怎么办？遇到驼峰标识符漏召回怎么办？
 - **说明**:
-  1. 可在不修改配置文件的情况下随时通过环境变量 `AGENT_BODY_MODE=bypass` 或命令 `agent-body body runtime-mode --mode bypass` 一键旁路（`shadow_ab` 恢复对照，默认 `body_only`）；
+  1. 可在不修改配置文件的情况下随时通过环境变量 `AGENT_BODY_MODE=bypass` 或命令 `agent-body body runtime-mode --set bypass` 一键旁路（`shadow_ab` 恢复对照，默认 `body_only`）；
   2. 遇到代码驼峰标识符或旧格式资产 `schema_version` 漏召回时，可执行：
      ```bash
      # 查看 Shadow A/B 证伪报告（含 H1~H5 自动自愈次数）

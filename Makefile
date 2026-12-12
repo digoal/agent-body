@@ -216,4 +216,13 @@ check-extensions:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
 	cargo check --manifest-path distributions/kernel-minimal/Cargo.toml && \
 	cargo check --manifest-path distributions/aiops-probe/Cargo.toml && \
-	cargo check --manifest-path distributions/dba-sentinel/Cargo.toml
+	cargo check --manifest-path distributions/dba-sentinel/Cargo.toml && \
+	cargo check --manifest-path contrib/probe_linux_ops/Cargo.toml && \
+	cargo check --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
+	cargo check --manifest-path contrib/obs_telemetry/Cargo.toml && \
+	cargo check --manifest-path contrib/probe_db_engines/Cargo.toml && \
+	cargo check --manifest-path contrib/probe_jvm_middleware/Cargo.toml && \
+	cargo check --manifest-path contrib/hook_audit_siem/Cargo.toml && \
+	cargo check --manifest-path contrib/fdw_cmdb_ticket/Cargo.toml && \
+	cargo check --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
+	cargo check --manifest-path contrib/hook_gov_compliance/Cargo.toml

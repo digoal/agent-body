@@ -31,7 +31,7 @@
 event = "on_file_created"
 filter = { path_prefix = "/root/new/work", extensions = [".md"] }
 action = "exec"
-command = "agent-body asset scan {path} --depth 1"
+command = "agent-body asset scan {path}"
 
 # 示例 2: 外部 Webhook 推送
 [[hooks]]

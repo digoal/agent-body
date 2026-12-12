@@ -50,7 +50,6 @@ provider = "builtin"
 # sleep_idle_cpu_pct = 45.0       # Phase 77: 空闲窗口 CPU 负载阈值 (%)
 # sleep_min_events = 4            # Phase 77: 单主题最小触发事件数
 # sleep_max_batch = 64            # Phase 77: 单轮最大扫描事件批大小
-# hypergraph_projection_enabled = false # R9-1 (Experimental / Opt-in): 默认关闭双时态超图读写投影与后台 AutoDream，避免写入放大
 # fast_weight_enabled = false     # Phase 78 (方案 B / M3): 启用旁路快权重血缘控制面
 # fast_weight_runtime_url = ""    # Phase 78: 外部 Model Runtime HTTP JSON-RPC 2.0 地址
 # fast_weight_max_norm_ratio = 1.50    # Phase 78: 范数防雪崩上限
@@ -235,7 +234,7 @@ port = 8765
 # event = "on_file_created"
 # filter = { path_prefix = "/path/to/workspace/work", extensions = [".md"] }
 # action = "exec"
-# command = "agent-body asset scan {path} --depth 1"
+# command = "agent-body asset scan {path}"
 #
 # 示例 2: 长期记忆写入时，向外部通知中枢发送 Webhook (3秒超时)
 # [[hooks]]
@@ -256,7 +255,7 @@ port = 8765
 # debounce_ms = 500
 # [[pipelines.steps]]
 # name = "step-scan-asset"
-# action = { action = "exec", command = "agent-body asset scan {path} --depth 1" }
+# action = { action = "exec", command = "agent-body asset scan {path}" }
 # filter = { path_prefix = "/path/to/workspace/work", extensions = [".md"] }
 # on_failure = "abort"
 # timeout_ms = 3000

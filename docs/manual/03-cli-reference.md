@@ -519,8 +519,8 @@ agent-body [OPTIONS] <COMMAND>
 
 ### 2.18 补充子命令速查（1:1 映射补齐）
 - `agent-body asset register --path <PATH> --type <TYPE> [--description <DESC>] [--fencing-token <TOKEN>] [--holder-agent <AGENT>]`：手动向Agent 本体登记单个文件或目录资产（对应 `body_asset_register`，若路径被排他锁定须携带匹配 `holder_agent` 与有效 `fencing_token`）。
-- `agent-body asset search <QUERY> [--limit 20] [--detail-level micro|standard|full] [--asset-type <TYPE>] [--modality <MOD>] [--kv-filter key=val] [--graph-hops 1] [--no-fuzzy] [--no-links]`：全信号 Omni-RRF + 知识网络检索纳管资产（对应 `body_asset_search`）。
-- `agent-body asset scan <PATH> [--enrich-with-ollama] [--enrich-limit 50] [--mine-knowledge] [--extract-knowhow] [--backfill-multimodal]`：白黑名单分级扫描目录，提取纯 Rust 多模态 L1A v2.0 元数据并可选执行存量回填与原子 Know-How 抽取（对应 `body_asset_scan`）。
+- `agent-body asset search <QUERY> [--limit 20] [--detail micro|standard|full] [--asset-type <TYPE>] [--modality <MOD>] [--kv-filter key=val] [--graph-hops 1] [--no-fuzzy] [--no-links]`：全信号 Omni-RRF + 知识网络检索纳管资产（对应 `body_asset_search`）。
+- `agent-body asset scan <PATH> [--enrich] [--enrich-limit 50] [--mine-knowledge] [--extract-knowhow] [--backfill-multimodal]`：白黑名单分级扫描目录，提取纯 Rust 多模态 L1A v2.0 元数据并可选执行存量回填与原子 Know-How 抽取（对应 `body_asset_scan`）。
 - `agent-body coordination acquire -t <TYPE> -i <ID> [-s exclusive|shared] [-a <AGENT>] [--ttl-seconds 300]`：申请资源协作锁（对应 `body_lock_acquire`）。
 - `agent-body coordination wait -t <TYPE> -i <ID> [--wait-timeout-ms 5000]`：排队等待并唤醒获取协作锁，内置 WFG 死锁环路拦截（对应 `body_lock_wait`）。
 - `agent-body coordination deadlock`：执行 Wait-For Graph 全局死锁与等待队列检测（对应 `body_lock_deadlock_check`）。
@@ -682,8 +682,8 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body envelope --action write_file --target /etc/shadow
   agent-body body handoff --from-brain antigravity --goal "完成 PG WAL 调优验证" --next-step "跑 pgbench 对比"
   agent-body body resume --by-brain claude-code
-  agent-body body runtime-status
-  agent-body body runtime-mode --mode shadow_ab --mcp-profile dev
+  agent-body body runtime-mode
+  agent-body body runtime-mode --set shadow_ab --mcp-profile dev
   agent-body body ab-compare "MultimodalExtractor" --limit 10
   agent-body body ab-report --window 7d
   agent-body body perf-snapshot --label golden-v1 --set-baseline

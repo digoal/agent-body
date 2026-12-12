@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：**`v1.2.6`**（或 `v1.2.4+` / `main` 源码构建版）已包含完整 `shell_guard` 护栏、FTS5 鲁棒化、镜像安装加速、`init --out-dir` 归一化、工作区胶囊隔离、可逆 `uninstall` 与子代理接力防撞修复；早期 `v1.2.3` 仅含基础护栏，外部试用请直接安装最新 **`v1.2.6`** Release 或源码构建 `main`。  
+> 适用发布版本：**`v1.2.7`**（或 `v1.2.4+` / `main` 源码构建版）已包含完整 `shell_guard` 护栏、FTS5 鲁棒化、镜像安装加速、`init --out-dir` 归一化、工作区胶囊隔离、可逆 `uninstall`、子代理接力防撞修复及只读记忆摘要 `memory digest`；早期 `v1.2.3` 仅含基础护栏，外部试用请直接安装最新 **`v1.2.7`** Release 或源码构建 `main`。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -31,7 +31,7 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 # （可选：若国内下载较慢，可仅对 tarball 走镜像加速；.sha256 仍直连 GitHub 校验）
 # AGENT_BODY_MIRROR=https://gh-proxy.com/ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
-# 如需从源码编译最新版（v1.2.6 Release 已内置完整 shell_guard 护栏与工作区胶囊隔离），可执行 `make install`
+# 如需从源码编译最新版（v1.2.7 Release 已内置完整 shell_guard 护栏、工作区胶囊隔离与 memory digest），可执行 `make install`
 agent-body --version
 agent-body preflight
 
@@ -76,7 +76,7 @@ agent-body body manifest
 
 ## English TL;DR (Call for 30-Day External Canary Testers)
 
-We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.6`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
+We are looking for **3–5 external developers** to field-test **Agent Body (`v1.2.7`)** on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
 
 - **Honest scope**: Verified gains are concentrated in **cross-session / repeated-context workflows** (`Track 3`: `-47.28%` `cache_inclusive` median tokens, `-33.33%` fewer turns, `0` cross-scope leaks). **Not** for one-shot cold-start prompts (`Track 1`: `+1.11%`). Pooled `uncached` reduction (`-19.29%`) is currently under joint investigation in [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md).
 - **Onboarding & Feedback**: Follow [`CANARY-30D.md`](CANARY-30D.md) (`< 5 min`, zero destructive host changes) and submit redacted reports via [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml).
