@@ -19,22 +19,24 @@ use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::models::{BodyCheckpointRecord, MemoryRecord};
 use crate::storage::Storage;
 
-/// Issue #37：SessionStart 只读注入，首条 UserPromptSubmit 再消费自动胶囊的轻量状态标记
+/// Issue #37 / #41：SessionStart 只读注入，首条 UserPromptSubmit 再消费自动胶囊的轻量状态标记
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct PendingAutoCapsuleConsume {
     pub checkpoint_id: String,
     pub client: String,
+    #[serde(default)]
+    pub claimed_by_other: Option<String>,
 }
 
-fn pending_auto_capsule_path(cfg: &Config, payload: &Value) -> PathBuf {
-    let raw_conv = payload
-        .get("conversationId")
-        .or_else(|| payload.get("session_id"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("default");
-    let safe_id: String = raw_conv
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct CapsuleClaimRecord {
+    pub session_id: String,
+    pub client: String,
+    pub claimed_at: String,
+}
+
+fn sanitize_fs_token(raw: &str) -> String {
+    let safe_id: String = raw
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -45,14 +47,123 @@ fn pending_auto_capsule_path(cfg: &Config, payload: &Value) -> PathBuf {
         })
         .take(64)
         .collect();
-    let final_id = if safe_id.is_empty() {
+    if safe_id.is_empty() {
         "default".to_string()
     } else {
         safe_id
-    };
+    }
+}
+
+fn extract_session_key(payload: &Value) -> String {
+    payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default")
+        .to_string()
+}
+
+fn pending_auto_capsule_path(cfg: &Config, payload: &Value) -> PathBuf {
+    let raw_conv = extract_session_key(payload);
+    let final_id = sanitize_fs_token(&raw_conv);
     cfg.data_dir
         .join("tmp")
         .join(format!("ab_pending_cp_{}.json", final_id))
+}
+
+fn capsule_claim_path(cfg: &Config, checkpoint_id: &str) -> PathBuf {
+    let safe_cp = sanitize_fs_token(checkpoint_id);
+    cfg.data_dir
+        .join("tmp")
+        .join(format!("ab_claim_cp_{}.json", safe_cp))
+}
+
+fn try_claim_auto_capsule(
+    cfg: &Config,
+    payload: &Value,
+    checkpoint_id: &str,
+    client_name: &str,
+) -> std::result::Result<(), CapsuleClaimRecord> {
+    let path = capsule_claim_path(cfg, checkpoint_id);
+    if let Some(parent) = path.parent() {
+        if let Err(_err) = std::fs::create_dir_all(parent) {
+            return Ok(());
+        }
+    }
+    let session_id = extract_session_key(payload);
+    let rec = CapsuleClaimRecord {
+        session_id: session_id.clone(),
+        client: client_name.trim().to_string(),
+        claimed_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let json_str = serde_json::to_string(&rec).unwrap_or_else(|_| "{}".to_string());
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut f) => {
+            use std::io::Write;
+            if let Err(_err) = f.write_all(json_str.as_bytes()) {
+                return Ok(());
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(existing) = serde_json::from_str::<CapsuleClaimRecord>(&raw) {
+                    let expired = chrono::DateTime::parse_from_rfc3339(&existing.claimed_at)
+                        .map(|dt| {
+                            chrono::Utc::now()
+                                .signed_duration_since(dt.with_timezone(&chrono::Utc))
+                                .num_hours()
+                                >= 24
+                        })
+                        .unwrap_or(false);
+                    if existing.session_id == session_id || expired {
+                        if let Err(_err) = std::fs::write(&path, &json_str) {
+                            return Ok(());
+                        }
+                        return Ok(());
+                    }
+                    return Err(existing);
+                }
+            }
+            if let Err(_err) = std::fs::write(&path, &json_str) {
+                return Ok(());
+            }
+            Ok(())
+        }
+        Err(_) => Ok(()),
+    }
+}
+
+pub(crate) fn release_capsule_claim_if_owner(
+    cfg: &Config,
+    checkpoint_id: &str,
+    payload: &Value,
+    force: bool,
+) {
+    let path = capsule_claim_path(cfg, checkpoint_id);
+    if !path.exists() {
+        return;
+    }
+    if force {
+        if std::fs::remove_file(&path).is_err() {
+            return;
+        }
+        return;
+    }
+    let session_id = extract_session_key(payload);
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(existing) = serde_json::from_str::<CapsuleClaimRecord>(&raw) {
+            if existing.session_id == session_id {
+                drop(std::fs::remove_file(&path));
+            }
+        }
+    }
 }
 
 fn record_pending_auto_capsule_consume(
@@ -60,6 +171,7 @@ fn record_pending_auto_capsule_consume(
     payload: &Value,
     checkpoint_id: &str,
     client_name: &str,
+    claimed_by_other: Option<String>,
 ) {
     let path = pending_auto_capsule_path(cfg, payload);
     if let Some(parent) = path.parent() {
@@ -71,6 +183,7 @@ fn record_pending_auto_capsule_consume(
     let rec = PendingAutoCapsuleConsume {
         checkpoint_id: checkpoint_id.to_string(),
         client: client_name.trim().to_string(),
+        claimed_by_other,
     };
     match serde_json::to_string(&rec) {
         Ok(json_str) => {
@@ -100,10 +213,17 @@ pub(crate) fn take_pending_auto_capsule_consume(
     raw.and_then(|s| serde_json::from_str::<PendingAutoCapsuleConsume>(&s).ok())
 }
 
-/// 清理当前会话的待消费自动胶囊标记（用于空轮 SessionEnd 退出等场景）
+/// 清理当前会话的待消费自动胶囊标记（用于空轮 SessionEnd 退出等场景，同步释放本会话持有的 claim）
 pub(crate) fn clear_pending_auto_capsule_consume(cfg: &Config, payload: &Value) {
     let path = pending_auto_capsule_path(cfg, payload);
     if path.exists() {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(rec) = serde_json::from_str::<PendingAutoCapsuleConsume>(&raw) {
+                if rec.claimed_by_other.is_none() {
+                    release_capsule_claim_if_owner(cfg, &rec.checkpoint_id, payload, false);
+                }
+            }
+        }
         if let Err(e) = std::fs::remove_file(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("[SessionContext][WARN] 清理待消费胶囊标记失败: {}", e);
@@ -296,22 +416,40 @@ pub(crate) fn build_session_start_injection_with_config(
         }
     };
 
-    let capsule_text = active_cp
+    let mut capsule_text = active_cp
         .as_ref()
         .map(render_capsule_snippet)
         .filter(|s| !s.trim().is_empty());
 
-    // #37: SessionStart 保持严格只读，仅登记待消费标记；真正的消费推迟到首次 UserPromptSubmit（pre_invocation）
+    // #37 + #41: SessionStart 保持严格只读，先做原子 claim 仲裁再登记待消费标记；真正的消费推迟到首次 UserPromptSubmit
     if let Some(cfg_ref) = cfg {
         if !is_compact && capsule_text.is_some() {
             if let Some(ref cp) = active_cp {
                 if cp.status == "active" && ContinuityManager::is_auto_capsule(cp) {
-                    record_pending_auto_capsule_consume(
-                        cfg_ref,
-                        payload,
-                        &cp.checkpoint_id,
-                        client_name,
-                    );
+                    match try_claim_auto_capsule(cfg_ref, payload, &cp.checkpoint_id, client_name) {
+                        Ok(()) => {
+                            record_pending_auto_capsule_consume(
+                                cfg_ref,
+                                payload,
+                                &cp.checkpoint_id,
+                                client_name,
+                                None,
+                            );
+                        }
+                        Err(holder) => {
+                            capsule_text = Some(format!(
+                                "⚠️ 自动接力胶囊 `{}` 已由会话 `{}` 于 {} 接管，本会话不再重复注入任务目标，避免双大脑并发冲突。",
+                                cp.checkpoint_id, holder.session_id, holder.claimed_at
+                            ));
+                            record_pending_auto_capsule_consume(
+                                cfg_ref,
+                                payload,
+                                &cp.checkpoint_id,
+                                client_name,
+                                Some(holder.session_id),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1322,5 +1460,59 @@ mod tests {
         .expect("must find projA capsule across 56 newer cross-project capsules");
         assert!(injected.contains("TARGET_PROJA_CAPSULE_FOUND"), "{}", injected);
         assert!(!injected.contains("OTHER_PROJECT_"));
+    }
+
+    #[test]
+    fn test_concurrent_sessions_two_phase_claim_arbitration() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open_in_memory().unwrap();
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: dir.path().join("body.db"),
+            ..Default::default()
+        };
+
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "prev-sess".to_string(),
+                goal_summary: "POOL_LIMIT_10_TO_20".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "apply".to_string(),
+                token_budget: Some(200),
+                workspace_root: Some(ws.to_string_lossy().to_string()),
+            },
+        )
+        .unwrap();
+        let cps = storage.list_body_checkpoints(Some("active"), 10).unwrap();
+        let cp_id = cps[0].checkpoint_id.clone();
+        // 标为自动胶囊（auto_stop 前缀触发 is_auto_capsule）
+        let mut auto_cp = cps[0].clone();
+        auto_cp.checkpoint_id = format!("cp-auto-{}", &cp_id[cp_id.len().saturating_sub(8)..]);
+        storage.insert_body_checkpoint(&auto_cp).unwrap();
+        storage.mark_body_checkpoint_resumed(&cp_id, "test", "2026-12-12T00:00:00Z").unwrap();
+
+        let p_s1 = json!({ "conversationId": "s1", "cwd": ws.to_string_lossy() });
+        let p_s2 = json!({ "conversationId": "s2", "cwd": ws.to_string_lossy() });
+
+        let out1 = build_session_start_injection_with_config(Some(&cfg), &storage, &p_s1, None, "claude").unwrap();
+        assert!(out1.contains("POOL_LIMIT_10_TO_20"), "{}", out1);
+
+        let out2 = build_session_start_injection_with_config(Some(&cfg), &storage, &p_s2, None, "claude").unwrap();
+        assert!(!out2.contains("POOL_LIMIT_10_TO_20"), "s2 should not get target: {}", out2);
+        assert!(out2.contains("已由会话 `s1`"), "s2 should get claim notice: {}", out2);
+
+        // #37 不回归：s1 零轮退出释放 claim 后，s2 重新启动可拿到真实目标
+        clear_pending_auto_capsule_consume(&cfg, &p_s1);
+        let _ = take_pending_auto_capsule_consume(&cfg, &p_s2);
+        let out2_retry = build_session_start_injection_with_config(Some(&cfg), &storage, &p_s2, None, "claude").unwrap();
+        assert!(out2_retry.contains("POOL_LIMIT_10_TO_20"), "{}", out2_retry);
     }
 }

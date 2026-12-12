@@ -357,6 +357,7 @@ fn merge_claude_settings(
             let Some(tpl_inner) = tpl_group.get("hooks").and_then(|v| v.as_array()) else {
                 continue;
             };
+            let tpl_matcher = tpl_group.get("matcher").and_then(|v| v.as_str());
             for tpl_item in tpl_inner {
                 let tpl_cmd = tpl_item
                     .get("command")
@@ -367,6 +368,14 @@ fn merge_claude_settings(
                 }
                 let mut replaced = false;
                 for group in existing_groups.iter_mut() {
+                    if let Some(tm) = tpl_matcher {
+                        let gm = group.get("matcher").and_then(|v| v.as_str());
+                        let is_legacy_unified =
+                            gm == Some("Read|Write|Edit|MultiEdit|Bash|Grep|Glob");
+                        if gm != Some(tm) && !is_legacy_unified {
+                            continue;
+                        }
+                    }
                     if let Some(arr) = group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
                         for item in arr.iter_mut() {
                             let cur_cmd = item

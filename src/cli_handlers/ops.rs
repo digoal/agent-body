@@ -57,6 +57,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         compact.assets_converted, compact.memories_converted, compact.facts_converted
                     );
                     println!("  - 清理归档记忆向量: {} 条", compact.archived_memories_cleared);
+                    println!("  - 清理失效资产记录: {} 条", compact.missing_assets_purged);
                     println!(
                         "  - 数据库文件体积:   {:.2} MiB -> {:.2} MiB",
                         before_bytes as f64 / (1024.0 * 1024.0),

@@ -616,6 +616,9 @@ pub(crate) enum AssetCommands {
 
         #[arg(long, default_value_t = 0, help = "正文回填最多处理条数 (0 表示扫描前缀下全部缺失正文的资产)")]
         backfill_limit: usize,
+
+        #[arg(long, help = "对扫描根下磁盘已不存在的旧资产仅标记 missing 而非物理删除")]
+        keep_missing: bool,
     },
 
     #[command(about = "全文与语义搜索资产（支持多模态、领域与 KV 过滤及 Omni-RRF 多路融合检索）")]
@@ -697,6 +700,15 @@ pub(crate) enum AssetCommands {
     List {
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
+    },
+
+    #[command(about = "从资产索引中注销指定文件或目录前缀（同时清理双 FTS 索引）")]
+    Remove {
+        #[arg(help = "要注销的文件路径或目录前缀")]
+        path: PathBuf,
+
+        #[arg(long, help = "按目录前缀递归注销该路径下的全部资产")]
+        prefix: bool,
     },
 
     #[command(about = "断点续扫状态机任务管控 (create, run, pause, list, status)")]

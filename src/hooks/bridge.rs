@@ -210,12 +210,13 @@ pub fn handle_bridge_with_storage_for_client(
     }
     let canonical = match ev.as_str() {
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
-            if let Some(pending) =
-                crate::hooks::session_context::take_pending_auto_capsule_consume(cfg, &payload)
-            {
-                consume_pending_auto_capsule_with_storage(storage, &pending);
-            }
-            handle_pre_invocation(&payload)
+            let claim_notice = crate::hooks::session_context::take_pending_auto_capsule_consume(
+                cfg, &payload,
+            )
+            .and_then(|pending| {
+                consume_pending_auto_capsule_with_storage(cfg, &payload, storage, &pending)
+            });
+            merge_pre_invocation_notice(handle_pre_invocation(&payload), claim_notice)
         }
         "stop" => handle_stop(client, &payload),
         "session_end" => {
@@ -324,15 +325,19 @@ where
 
     let canonical = match ev.as_str() {
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
-            if let Some(pending) =
-                crate::hooks::session_context::take_pending_auto_capsule_consume(cfg, &payload)
-            {
-                match load_storage() {
-                    Ok(storage) => consume_pending_auto_capsule_with_storage(&storage, &pending),
-                    Err(e) => eprintln!("[HooksBridge][WARN] 消费待接力自动胶囊失败: {}", e),
+            let claim_notice = crate::hooks::session_context::take_pending_auto_capsule_consume(
+                cfg, &payload,
+            )
+            .and_then(|pending| match load_storage() {
+                Ok(storage) => {
+                    consume_pending_auto_capsule_with_storage(cfg, &payload, &storage, &pending)
                 }
-            }
-            handle_pre_invocation(&payload)
+                Err(e) => {
+                    eprintln!("[HooksBridge][WARN] 消费待接力自动胶囊失败: {}", e);
+                    None
+                }
+            });
+            merge_pre_invocation_notice(handle_pre_invocation(&payload), claim_notice)
         }
         "stop" => handle_stop(client, &payload),
         "session_end" => {
@@ -772,16 +777,63 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
     json!({})
 }
 
+fn merge_pre_invocation_notice(mut base: Value, notice: Option<String>) -> Value {
+    let Some(msg) = notice.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return base;
+    };
+    let existing = base
+        .get("injectSteps")
+        .and_then(|s| s.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|step| step.get("systemMessage"))
+        .and_then(|sm| sm.get("systemMessage"))
+        .and_then(|txt| txt.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let combined = match existing {
+        Some(prev) => format!("{}\n\n{}", msg, prev),
+        None => msg,
+    };
+    if let Some(obj) = base.as_object_mut() {
+        obj.insert(
+            "injectSteps".to_string(),
+            json!([{ "systemMessage": { "systemMessage": combined } }]),
+        );
+        return base;
+    }
+    json!({
+        "injectSteps": [{ "systemMessage": { "systemMessage": combined } }]
+    })
+}
+
 fn consume_pending_auto_capsule_with_storage(
+    cfg: &Config,
+    payload: &Value,
     storage: &Storage,
     pending: &crate::hooks::session_context::PendingAutoCapsuleConsume,
-) {
+) -> Option<String> {
+    if let Some(ref holder) = pending.claimed_by_other {
+        return Some(format!(
+            "[Agent Body 接管提示] 当前工作区的自动接力胶囊 `{}` 已由会话 `{}` 接管，本会话未注入该任务目标；如需协作请确认分工避免冲突。",
+            pending.checkpoint_id, holder
+        ));
+    }
     let still_active = storage
         .list_body_checkpoints(Some("active"), 100)
         .map(|cps| cps.iter().any(|c| c.checkpoint_id == pending.checkpoint_id))
         .unwrap_or(false);
     if !still_active {
-        return;
+        crate::hooks::session_context::release_capsule_claim_if_owner(
+            cfg,
+            &pending.checkpoint_id,
+            payload,
+            true,
+        );
+        return Some(format!(
+            "[Agent Body 接管提示] 自动接力胶囊 `{}` 已被另一会话接管并消费，请确认是否继续。",
+            pending.checkpoint_id
+        ));
     }
     let by = if pending.client.trim().is_empty() {
         "hook:user_prompt".to_string()
@@ -797,7 +849,15 @@ fn consume_pending_auto_capsule_with_storage(
             "[HooksBridge][WARN] 消费待接力自动胶囊 `{}` 失败: {}",
             pending.checkpoint_id, e
         );
+    } else {
+        crate::hooks::session_context::release_capsule_claim_if_owner(
+            cfg,
+            &pending.checkpoint_id,
+            payload,
+            true,
+        );
     }
+    None
 }
 
 fn handle_session_start(

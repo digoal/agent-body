@@ -105,50 +105,85 @@ impl ClientHookGenerator {
         }
     }
 
+    /// 解析当前 `agent-body` 可执行文件绝对路径；测试二进制下回退为 `"agent-body"`。
+    pub(crate) fn resolve_hook_binary() -> String {
+        if let Ok(exe) = std::env::current_exe() {
+            let name = exe
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if matches!(name, "agent-body" | "agent-body.exe") {
+                let raw = exe.to_string_lossy();
+                if raw.contains(' ') {
+                    return format!("\"{}\"", raw);
+                }
+                return raw.into_owned();
+            }
+        }
+        "agent-body".to_string()
+    }
+
+    /// 渲染 Claude `.claude/settings.json`：使用绝对路径并仅对写/执行类 `PreToolUse` 声明 `onFailure: "block"`。
+    pub(crate) fn render_claude_settings_json(bin: &str) -> String {
+        let cmd_prefix = if bin.trim().is_empty() {
+            "agent-body"
+        } else {
+            bin.trim()
+        };
+        CLAUDE_SETTINGS_JSON_TEMPLATE.replace(
+            "\"agent-body hooks bridge ",
+            &format!("\"{} hooks bridge ", cmd_prefix),
+        )
+    }
+
     /// 配套生成文件清单（如 AGY / Claude / Hermes 的配置与桥接脚本）
-    pub fn companion_templates(client: ClientType) -> Vec<(&'static str, &'static str, bool)> {
+    pub fn companion_templates(client: ClientType) -> Vec<(&'static str, String, bool)> {
         match client {
             ClientType::Agy => vec![
                 (
                     ".gemini/config/hooks/body_bridge.py",
-                    AGY_BRIDGE_SCRIPT_TEMPLATE,
+                    AGY_BRIDGE_SCRIPT_TEMPLATE.to_string(),
                     true,
                 ),
                 (
                     ".gemini/config/hooks/token_optimizer.py",
-                    AGY_TOKEN_OPTIMIZER_SCRIPT_TEMPLATE,
+                    AGY_TOKEN_OPTIMIZER_SCRIPT_TEMPLATE.to_string(),
                     true,
                 ),
-                (".ripgreprc", RIPGREPRC_TEMPLATE, false),
+                (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Claude => vec![
-                (".claude/settings.json", CLAUDE_SETTINGS_JSON_TEMPLATE, false),
+                (
+                    ".claude/settings.json",
+                    Self::render_claude_settings_json(&Self::resolve_hook_binary()),
+                    false,
+                ),
                 (
                     ".claude/hooks/body_claude_bridge.py",
-                    CLAUDE_BRIDGE_SCRIPT_TEMPLATE,
+                    CLAUDE_BRIDGE_SCRIPT_TEMPLATE.to_string(),
                     true,
                 ),
-                (".ripgreprc", RIPGREPRC_TEMPLATE, false),
+                (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Cursor => vec![
-                (".cursor/hooks.json", CURSOR_HOOKS_JSON_TEMPLATE, false),
-                (".ripgreprc", RIPGREPRC_TEMPLATE, false),
+                (".cursor/hooks.json", CURSOR_HOOKS_JSON_TEMPLATE.to_string(), false),
+                (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Codex => vec![
                 (
                     ".codex/hooks/body_codex_bridge.py",
-                    CODEX_BRIDGE_SCRIPT_TEMPLATE,
+                    CODEX_BRIDGE_SCRIPT_TEMPLATE.to_string(),
                     true,
                 ),
-                (".ripgreprc", RIPGREPRC_TEMPLATE, false),
+                (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Hermes => vec![
                 (
                     ".hermes/hooks/body_bridge.py",
-                    HERMES_BRIDGE_SCRIPT_TEMPLATE,
+                    HERMES_BRIDGE_SCRIPT_TEMPLATE.to_string(),
                     true,
                 ),
-                (".ripgreprc", RIPGREPRC_TEMPLATE, false),
+                (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             _ => Vec::new(),
         }
@@ -367,7 +402,7 @@ exit 0
                 let outcome = super::client_merge::apply_safe_write(
                     &comp_full,
                     comp_rel,
-                    comp_content,
+                    &comp_content,
                     comp_exec,
                     dry_run,
                     force,
@@ -387,7 +422,7 @@ exit 0
             }
             companion_files.push(GeneratedCompanionFile {
                 relative_path: comp_rel.to_string(),
-                content: comp_content.to_string(),
+                content: comp_content,
                 executable: comp_exec,
                 written_path: comp_written,
                 write_action: comp_action,
@@ -574,6 +609,23 @@ mod tests {
             settings_json["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
             "agent-body hooks bridge pre_tool --client claude"
         );
+        assert_eq!(
+            settings_json["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"],
+            "block"
+        );
+        assert!(settings_json["hooks"]["PreToolUse"][1]["hooks"][0].get("onFailure").is_none());
+
+        let abs_rendered = ClientHookGenerator::render_claude_settings_json("/usr/local/bin/agent-body");
+        let abs_json: serde_json::Value = serde_json::from_str(&abs_rendered).unwrap();
+        assert_eq!(
+            abs_json["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "/usr/local/bin/agent-body hooks bridge pre_tool --client claude"
+        );
+        assert_eq!(
+            abs_json["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"],
+            "block"
+        );
+        assert!(abs_json["hooks"]["PreToolUse"][1]["hooks"][0].get("onFailure").is_none());
 
         let cursor = ClientHookGenerator::generate(ClientType::Cursor, Some(dir.path()), false).unwrap();
         assert_eq!(cursor.relative_path, ".cursorrules");
@@ -703,7 +755,7 @@ mod tests {
                 .iter()
                 .filter(|c| c.contains("agent-body hooks bridge pre_tool"))
                 .count(),
-            1
+            2
         );
 
         assert!(fs::read_to_string(p.join("AGENTS.md"))

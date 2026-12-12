@@ -17,13 +17,28 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     backfill_multimodal,
                     backfill_content,
                     backfill_limit,
+                    keep_missing,
                 } => {
                     println!("正在执行分级颗粒度扫描: {:?}", path);
                     let scanner = Scanner::new(storage.clone())?;
                     let report = scanner.scan_path(&path)?;
+                    let mut pruned_missing = 0usize;
+                    if storage.provider_name() == "sqlite" && cfg.db_path.exists() {
+                        if let Ok(provider) = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path) {
+                            let raw_root = path.to_string_lossy().to_string();
+                            pruned_missing += provider.prune_missing_assets_under_root(&raw_root, keep_missing)?;
+                            if let Ok(canon) = std::fs::canonicalize(&path) {
+                                let canon_str = canon.to_string_lossy().to_string();
+                                if canon_str != raw_root {
+                                    pruned_missing += provider.prune_missing_assets_under_root(&canon_str, keep_missing)?;
+                                }
+                            }
+                        }
+                    }
                     println!("扫描完成报告:");
                     println!("  - 扫描目录数:       {}", report.scanned_dirs);
                     println!("  - 深层索引文件数:   {} (已完成 L1 确定性元数据提取)", report.deep_indexed_files);
+                    println!("  - 注销已删除资产数: {}", pruned_missing);
                     println!("  - 黑名单阻断目录数: {}", report.shallow_blocked_dirs.len());
                     for b in report.shallow_blocked_dirs {
                         println!("    ★ [Shallow Tier 阻断] {} ({})", b.path, b.reason);
@@ -205,6 +220,21 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     for a in results {
                         println!("  - [{:8}] {:6} | {}", a.asset_type, a.scan_tier, a.path);
                     }
+                }
+                AssetCommands::Remove { path, prefix } => {
+                    if storage.provider_name() != "sqlite" {
+                        anyhow::bail!("当前仅 SQLite 后端支持资产注销");
+                    }
+                    let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
+                    let raw = path.to_string_lossy().to_string();
+                    let mut removed = provider.delete_assets_by_path_or_prefix(&raw, prefix)?;
+                    if let Ok(canon) = std::fs::canonicalize(&path) {
+                        let canon_str = canon.to_string_lossy().to_string();
+                        if canon_str != raw {
+                            removed += provider.delete_assets_by_path_or_prefix(&canon_str, prefix)?;
+                        }
+                    }
+                    println!("✅ 已从资产索引注销 {} 条记录: {}", removed, raw);
                 }
                 AssetCommands::Job { action, target, limit } => {
                     let sm = agent_body::scanner::ScanStateMachine::new(storage.clone())?;

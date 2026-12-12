@@ -97,6 +97,9 @@ impl SqliteStorageProvider {
             )?;
             report.archived_memories_cleared = cleared;
 
+            report.missing_assets_purged =
+                tx.execute("DELETE FROM assets WHERE status = 'missing'", [])?;
+
             report.assets_converted = compact_table_text_embeddings(
                 &tx,
                 "SELECT path, embedding FROM assets WHERE typeof(embedding) = 'text'",
@@ -130,6 +133,7 @@ pub struct StorageCompactReport {
     pub memories_converted: usize,
     pub facts_converted: usize,
     pub archived_memories_cleared: usize,
+    pub missing_assets_purged: usize,
 }
 
 fn compact_table_text_embeddings(
