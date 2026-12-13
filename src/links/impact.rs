@@ -35,7 +35,7 @@ pub struct DependentNode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImpactAnalysisResult {
     pub target: String,
-    pub risk_level: String, // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+    pub risk_level: String, // "UNKNOWN" | "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
     pub direct_dependents: Vec<DependentNode>,
     pub indirect_dependents: Vec<DependentNode>,
     pub total_dependents_count: usize,
@@ -90,6 +90,13 @@ impl ImpactAnalyzer {
 
         let all_links = self.storage.list_all_links(20_000)?;
         let all_fact_edges = self.storage.list_all_fact_edges(10_000).unwrap_or_default();
+        let indexed_in_raw_edges = all_links.iter().any(|l| {
+            Self::node_matches_target(&l.source_id, target_id)
+                || Self::node_matches_target(&l.target_id, target_id)
+        }) || all_fact_edges.iter().any(|fe| {
+            Self::node_matches_target(&fe.source_id, target_id)
+                || Self::node_matches_target(&fe.target_id, target_id)
+        });
 
         // 统一候选边模型: (source_id, source_type, target_id, relation, weight, tier, line_number, snippet, provenance)
         struct UnifiedEdge {
@@ -243,7 +250,11 @@ impl ImpactAnalyzer {
             .count();
         let total_count = direct_dependents.len() + indirect_dependents.len();
 
-        // 评估风险等级（仅按强物理/结构依赖评估，避免语义弱关联虚高风险）
+        let is_indexed = total_count > 0
+            || indexed_in_raw_edges
+            || self.is_target_in_assets(target_id);
+
+        // 评估风险等级（仅按强物理/结构依赖评估，避免语义弱关联虚高风险；未索引对象返回 UNKNOWN）
         let is_shared_or_core = target_id.contains("shared_proj") || target_id.contains("postgresql") || target_id.contains("config");
         let risk_level = if strong_count >= 5 || (strong_count >= 2 && is_shared_or_core) {
             "CRITICAL"
@@ -251,6 +262,8 @@ impl ImpactAnalyzer {
             "HIGH"
         } else if strong_count >= 1 {
             "MEDIUM"
+        } else if !is_indexed {
+            "UNKNOWN"
         } else {
             "LOW"
         };
@@ -261,7 +274,12 @@ impl ImpactAnalyzer {
             ""
         };
 
-        let summary = if total_count == 0 {
+        let summary = if total_count == 0 && !is_indexed {
+            format!(
+                "⚠️ 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 或 `agent-body links scan` 后再查询。{}",
+                target_id, codegraph_tip
+            )
+        } else if total_count == 0 {
             format!("✅ 未检测到任何上下游资产或服务依赖 '{}'。改动或删除此对象爆炸半径极小 (Risk: LOW)。{}", target_id, codegraph_tip)
         } else {
             let top_score = direct_dependents.first().map(|d| d.effective_score).unwrap_or(0.0);
@@ -339,6 +357,7 @@ impl ImpactAnalyzer {
             .count();
         let total_count = direct_dependents.len() + indirect_dependents.len();
 
+        let is_indexed = total_count > 0 || self.is_target_in_assets(target_id);
         let is_shared_or_core = target_id.contains("shared_proj")
             || target_id.contains("postgresql")
             || target_id.contains("config");
@@ -348,6 +367,8 @@ impl ImpactAnalyzer {
             "HIGH"
         } else if strong_count >= 1 {
             "MEDIUM"
+        } else if !is_indexed {
+            "UNKNOWN"
         } else {
             "LOW"
         };
@@ -357,7 +378,12 @@ impl ImpactAnalyzer {
         } else {
             ""
         };
-        let summary = if total_count == 0 {
+        let summary = if total_count == 0 && !is_indexed {
+            format!(
+                "⚠️ [engine: relate-ffi] 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 或 `agent-body links scan` 后再查询。{}",
+                target_id, codegraph_tip
+            )
+        } else if total_count == 0 {
             format!(
                 "✅ [engine: relate-ffi] 未检测到任何上下游资产或服务依赖 '{}'。改动或删除此对象爆炸半径极小 (Risk: LOW)。{}",
                 target_id, codegraph_tip
@@ -388,6 +414,47 @@ impl ImpactAnalyzer {
             has_codegraph,
             codegraph_db,
             summary,
+        })
+    }
+
+    fn strip_target_ns(s: &str) -> &str {
+        s.strip_prefix("file:")
+            .or_else(|| s.strip_prefix("project:"))
+            .or_else(|| s.strip_prefix("asset:"))
+            .unwrap_or(s)
+    }
+
+    fn normalize_rel_prefix(s: &str) -> &str {
+        let stripped = Self::strip_target_ns(s).trim_end_matches('/');
+        stripped.strip_prefix("./").unwrap_or(stripped)
+    }
+
+    fn node_matches_target(node_id: &str, target_id: &str) -> bool {
+        let a = Self::normalize_rel_prefix(node_id);
+        let b = Self::normalize_rel_prefix(target_id);
+        !a.is_empty() && a == b
+    }
+
+    fn is_target_in_assets(&self, target_id: &str) -> bool {
+        let Ok(assets) = self.storage.list_assets(20_000) else {
+            return false;
+        };
+        let target_norm = Self::normalize_rel_prefix(target_id);
+        let target_canon = std::fs::canonicalize(Path::new(Self::strip_target_ns(target_id)))
+            .ok()
+            .map(|p| p.to_string_lossy().to_string());
+        assets.iter().any(|a| {
+            if Self::normalize_rel_prefix(&a.path) == target_norm {
+                return true;
+            }
+            if let Some(ref tc) = target_canon {
+                if let Ok(ac) = std::fs::canonicalize(Path::new(&a.path)) {
+                    if ac.to_string_lossy() == tc.as_str() {
+                        return true;
+                    }
+                }
+            }
+            false
         })
     }
 }
@@ -484,5 +551,44 @@ mod tests {
             .expect("full");
         assert_eq!(full.direct_dependents.len(), 2);
         assert!(full.direct_dependents[0].effective_score > full.direct_dependents[1].effective_score);
+    }
+
+    #[test]
+    fn test_impact_unknown_for_unindexed_target_and_low_after_register() {
+        use crate::storage::models::AssetRecord;
+
+        let storage = Arc::new(Storage::open_in_memory().expect("mem"));
+        let analyzer = ImpactAnalyzer::new(storage.clone());
+
+        let unknown = analyzer
+            .analyze_impact("/nonexistent/foo.py", 3)
+            .expect("unindexed");
+        assert_eq!(unknown.risk_level, "UNKNOWN");
+        assert!(!unknown.summary.contains("Risk: LOW"));
+        assert!(!unknown.summary.contains('✅'));
+
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-demo-1".to_string(),
+                path: "./src/demo_indexed.rs".to_string(),
+                asset_type: "script".to_string(),
+                owner: "tester".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "deep".to_string(),
+                description: None,
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: None,
+                file_count: None,
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .expect("upsert");
+
+        let indexed = analyzer
+            .analyze_impact("./src/demo_indexed.rs", 3)
+            .expect("indexed");
+        assert_eq!(indexed.risk_level, "LOW");
+        assert!(indexed.summary.contains("Risk: LOW"));
     }
 }

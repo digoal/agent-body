@@ -32,7 +32,7 @@ pub(crate) struct WriteOutcome {
 
 pub(crate) fn classify_relative_path(relative_path: &str) -> MergeKind {
     match relative_path {
-        ".claude/settings.json" => MergeKind::ClaudeSettingsJson,
+        ".claude/settings.json" | ".claude/settings.local.json" => MergeKind::ClaudeSettingsJson,
         ".cursor/hooks.json" => MergeKind::CursorHooksJson,
         ".gemini/config/hooks.json" => MergeKind::AgyHooksJson,
         ".ripgreprc" => MergeKind::RipgrepBlock,

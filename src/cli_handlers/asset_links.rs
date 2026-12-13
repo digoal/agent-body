@@ -227,12 +227,45 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     }
                     let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
                     let raw = path.to_string_lossy().to_string();
-                    let mut removed = provider.delete_assets_by_path_or_prefix(&raw, prefix)?;
+                    let mut candidates: Vec<String> = Vec::new();
+                    let mut push_candidate = |s: String| {
+                        let trimmed = s.trim_end_matches('/').to_string();
+                        if !trimmed.is_empty() && !candidates.contains(&trimmed) {
+                            candidates.push(trimmed.clone());
+                        }
+                        if !s.is_empty() && !candidates.contains(&s) {
+                            candidates.push(s);
+                        }
+                    };
+                    push_candidate(raw.clone());
+                    if let Some(stripped) = raw.strip_prefix("./") {
+                        push_candidate(stripped.to_string());
+                    } else if !path.is_absolute() {
+                        push_candidate(format!("./{}", raw));
+                    }
                     if let Ok(canon) = std::fs::canonicalize(&path) {
                         let canon_str = canon.to_string_lossy().to_string();
-                        if canon_str != raw {
-                            removed += provider.delete_assets_by_path_or_prefix(&canon_str, prefix)?;
+                        push_candidate(canon_str);
+                        if let Ok(cwd) = std::env::current_dir() {
+                            let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or(cwd);
+                            if let Ok(rel) = canon.strip_prefix(&cwd_canon) {
+                                let rel_str = rel.to_string_lossy().to_string();
+                                if !rel_str.is_empty() {
+                                    push_candidate(rel_str.clone());
+                                    push_candidate(format!("./{}", rel_str));
+                                }
+                            }
                         }
+                    }
+                    let mut removed = 0usize;
+                    for cand in candidates {
+                        removed += provider.delete_assets_by_path_or_prefix(&cand, prefix)?;
+                    }
+                    if removed == 0 {
+                        anyhow::bail!(
+                            "⚠️ 未找到匹配资产: {}（注销目录请追加 --prefix，或先运行 `agent-body asset list` 查看已索引路径）",
+                            raw
+                        );
                     }
                     println!("✅ 已从资产索引注销 {} 条记录: {}", removed, raw);
                 }

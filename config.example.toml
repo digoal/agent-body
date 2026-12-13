@@ -364,6 +364,7 @@ multimodal_tool_timeout_ms = 500
 # ==============================================================================
 # 默认空 allowlist：文件外发、force 解锁、运行时配置修改、GC/修复 apply、记忆可信度修改等
 # 高风险动作保持 fail-closed。只有显式登记的动作才进入 CapabilityScope 裁决；L2 真实执行还需带外一次性 approval_token。
+# 常见可选动作: "lock_force_release" | "env_gc" | "link_repair_apply" | "runtime_mode_update" | "memory_trust_update"
 [policy]
 allowed_actions = []
 # 可选: "L0_OBSERVE" | "L1_AUTONOMIC" | "L2_SUPERVISED" | "L3_FORBIDDEN"

@@ -113,6 +113,9 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
                     rel_paths.push(rel);
                 }
             }
+            if client == ClientType::Claude && !rel_paths.contains(&".claude/settings.json") {
+                rel_paths.push(".claude/settings.json");
+            }
             for rel in rel_paths {
                 let full_path = root.join(rel);
                 if !seen_paths.insert(full_path.clone()) || !full_path.exists() {
@@ -120,6 +123,24 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
                 }
                 let kind = classify_relative_path(rel);
                 uninstall_single_artifact(&full_path, kind, opts.dry_run, &mut report)?;
+                if !opts.dry_run {
+                    cleanup_empty_parent_dirs(&full_path, &root);
+                }
+            }
+        }
+        let digest_path = raw_out_dir.join(".agent-body/memory-digest.md");
+        if digest_path.exists() {
+            let digest_display = digest_path.to_string_lossy().to_string();
+            remove_if_signature_matches(
+                &digest_path,
+                &["# Agent Body Memory Digest", "单向只读摘要"],
+                "非 agent-body 生成的摘要文件",
+                opts.dry_run,
+                &digest_display,
+                &mut report,
+            )?;
+            if !opts.dry_run {
+                cleanup_empty_parent_dirs(&digest_path, raw_out_dir);
             }
         }
     }
@@ -142,7 +163,11 @@ pub fn format_uninstall_report(report: &UninstallReport) -> String {
         report.cleaned_files.len(),
         report.skipped_files.len(),
         if report.data_dir_removed {
-            "，已清理本地数据目录"
+            if report.dry_run {
+                "，将清理本地数据目录"
+            } else {
+                "，已清理本地数据目录"
+            }
         } else {
             ""
         }
@@ -162,7 +187,7 @@ pub fn format_uninstall_report(report: &UninstallReport) -> String {
     if report.data_dir_removed {
         lines.push(String::new());
         lines.push("💡 下一步：如曾在 AI 客户端中注册过 `agent-body` MCP Server，请同步停用或移除对应配置条目：".to_string());
-        lines.push("  - Claude Code: `~/.claude.json` 或仓库 `<repo>/.mcp.json` 中的 `mcpServers.agent-body`".to_string());
+        lines.push("  - Claude Code: `claude mcp remove agent-body`（或移除 `~/.claude.json` / `<repo>/.mcp.json` 中的 `mcpServers.agent-body`）".to_string());
         lines.push("  - Codex: `~/.codex/config.toml` 中的 `[mcp_servers.agent-body]`".to_string());
         lines.push("  - Cursor: `~/.cursor/mcp.json` 或 `<repo>/.cursor/mcp.json`".to_string());
         lines.push("  - Antigravity / Gemini: `~/.gemini/antigravity/mcp_config.json`".to_string());
@@ -326,8 +351,25 @@ fn strip_json_artifact(
                 .with_context(|| format!("写入裁剪后 JSON Hook 配置失败: {:?}", full_path))?;
         }
         report.cleaned_files.push(display.to_string());
+        report.warnings.push(format!(
+            "{}: 已剥离 agent-body Hook 并重新序列化 JSON，如原文件有自定义格式请检查 git diff",
+            display
+        ));
     }
     Ok(())
+}
+
+fn cleanup_empty_parent_dirs(removed_file: &Path, stop_root: &Path) {
+    let mut cur = removed_file.parent();
+    while let Some(dir) = cur {
+        if dir == stop_root || !dir.starts_with(stop_root) {
+            break;
+        }
+        if fs::remove_dir(dir).is_err() {
+            break;
+        }
+        cur = dir.parent();
+    }
 }
 
 fn entry_is_agent_body(entry: &Value) -> bool {
@@ -515,7 +557,7 @@ mod tests {
         let config_path = data_dir.join("config.toml");
         fs::write(&config_path, "db_path = 'body.db'\n").expect("write cfg");
 
-        // Pre-seed user content before running Claude generator
+        // Pre-seed user content before running Claude generator (including legacy settings.json & memory-digest)
         fs::write(repo.join("CLAUDE.md"), "# Team Rules\n- Keep tests fast.\n")
             .expect("seed claude md");
         fs::write(repo.join(".ripgreprc"), "--hidden\n").expect("seed ripgreprc");
@@ -524,12 +566,19 @@ mod tests {
             repo.join(".claude/settings.json"),
             r#"{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"custom-linter"}]}]}}"#,
         )
-        .expect("seed settings");
+        .expect("seed legacy settings");
+        fs::create_dir_all(repo.join(".agent-body")).expect("mkdir .agent-body");
+        fs::write(
+            repo.join(".agent-body/memory-digest.md"),
+            "# Agent Body Memory Digest (只读投影)\n",
+        )
+        .expect("seed memory digest");
 
         ClientHookGenerator::generate(ClientType::Claude, Some(&repo), false)
             .expect("generate claude hooks");
+        assert!(repo.join(".claude/settings.local.json").exists());
 
-        // Dry run must preserve all files and data_dir intact
+        // Dry run must preserve all files and data_dir intact and avoid "已清理"
         let dry_report = run_uninstall(&UninstallOptions {
             clients: vec![ClientType::Claude],
             out_dir: Some(repo.clone()),
@@ -540,10 +589,15 @@ mod tests {
         })
         .expect("dry uninstall");
         assert!(dry_report.data_dir_removed);
+        let dry_text = format_uninstall_report(&dry_report);
+        assert!(dry_text.contains("将清理本地数据目录"));
+        assert!(!dry_text.contains("已清理本地数据目录"));
+        assert!(dry_text.contains("claude mcp remove agent-body"));
         assert!(data_dir.exists());
         assert!(repo.join(".claude/hooks/body_claude_bridge.py").exists());
+        assert!(repo.join(".agent-body/memory-digest.md").exists());
 
-        // Real uninstall removes only managed artifacts & data_dir
+        // Real uninstall removes only managed artifacts, memory-digest & data_dir
         let report = run_uninstall(&UninstallOptions {
             clients: vec![ClientType::Claude],
             out_dir: Some(repo.clone()),
@@ -556,6 +610,8 @@ mod tests {
         assert!(report.data_dir_removed);
         assert!(!data_dir.exists());
         assert!(!repo.join(".claude/hooks/body_claude_bridge.py").exists());
+        assert!(!repo.join(".claude/settings.local.json").exists());
+        assert!(!repo.join(".agent-body/memory-digest.md").exists());
 
         let claude_after = fs::read_to_string(repo.join("CLAUDE.md")).expect("read claude");
         assert!(claude_after.contains("# Team Rules"));

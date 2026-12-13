@@ -226,6 +226,26 @@ TARGET_BIN="${BIN_DIR}/agent-body"
 cp "$SRC_BIN" "$STAGED_BIN"
 chmod 755 "$STAGED_BIN"
 mv -f "$STAGED_BIN" "$TARGET_BIN"
+
+check_linux_runtime_deps() {
+  [ "$(uname -s)" = "Linux" ] || return 0
+  if "$TARGET_BIN" --version >/dev/null 2>&1; then
+    return 0
+  fi
+  ldd_out=""
+  if command -v ldd >/dev/null 2>&1; then
+    ldd_out="$(ldd "$TARGET_BIN" 2>&1 || true)"
+  fi
+  if printf '%s' "$ldd_out" | grep -q 'libstdc++\.so\.6.*not found'; then
+    die "Missing runtime library \`libstdc++.so.6\`. Install it first: Debian/Ubuntu: \`sudo apt-get install -y libstdc++6\`; RHEL/Fedora: \`sudo dnf install -y libstdc++\`; Alpine: \`apk add --no-cache libstdc++ gcompat\`."
+  fi
+  if printf '%s' "$ldd_out" | grep -Eq 'libc\.so\.6.*not found|ld-linux.*not found|Error loading shared library'; then
+    die "Missing glibc dynamic linker (e.g., Alpine musl). Install compatibility packages first: \`apk add --no-cache libstdc++ gcompat\`."
+  fi
+  die "Installed binary $TARGET_BIN failed to execute \`--version\`. Check dynamic library dependencies with \`ldd $TARGET_BIN\`."
+}
+
+check_linux_runtime_deps
 printf 'Installed %s (%s)\n' "$TARGET_BIN" "$("$TARGET_BIN" --version 2>/dev/null || printf 'executable ready')"
 
 case ":${PATH:-}:" in

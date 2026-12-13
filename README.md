@@ -17,7 +17,7 @@
 
 ## 30 秒看懂与一行命令上手
 
-写给每天重度用 **Claude Code / Cursor / Codex / Antigravity** 的开发者——把你的跨会话交接、目录互斥锁、端口防撞与可追溯记忆，装进一个零外部依赖的本地 Rust 单二进制。
+写给每天重度用 **Claude Code / Cursor / Codex / Antigravity** 的开发者——把你的跨会话交接、目录互斥锁、端口防撞与可追溯记忆，装进一个无外部服务依赖的本地 Rust 单二进制（Linux 旗舰版仅需常见系统库 `libstdc++6`）。
 
 ```bash
 # 1. 下载签名 Release + SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
@@ -71,7 +71,7 @@ flowchart LR
     end
     HOST["物理宿主机 & 微观符号<br/>(/proc · inotify · Systemd · Cron · CodeGraph)"]
 
-    BRAIN <-->|"43 MCP / 31 CLI / Hooks / Web :8765"| BODY
+    BRAIN <-->|"43 MCP / 33 CLI / Hooks / Web :8765"| BODY
     BODY <-->|"零幻觉只读采集 & L0~L3 受控反射"| HOST
     E -.->|"租约校准 / 写穿重建 / 规则沉淀"| C
     E -.->|"幽灵剪枝 / 记忆归档 / 反馈闭环"| S
@@ -85,7 +85,7 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `31` CLI / Web `1:1:1` 对齐 · `81` 核心 SPI + `3` 窄能力 SPI / `28` 表 · 微内核 `3` crates + `12` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
+| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `81` 核心 SPI + `3` 窄能力 SPI / `28` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
 | **代码质量与自愈硬化** | **744 项全工作区测试全绿**（根包 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `0/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
 | **端到端无头视觉验真** | Playwright 9 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
@@ -139,7 +139,7 @@ $ agent-body env port 8765
 
 | 发行版 | 二进制名 | 体积参考 | 运行依赖 | 核心能力与适用场景 |
 |---|---|---|---|---|
-| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 31 CLI + 昼夜 9 工作台 Web UI + 7 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
+| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 33 CLI + 昼夜 9 工作台 Web UI + 7 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
 | **政务云 AIOps 探针** | `agent-body-probe` | `~6.7 MB` | **纯 Rust（零 DuckDB / 零 C++）** | Linux/JVM/Nginx 只读采集、mTLS/RLS、合规脱敏、SIEM、CMDB 轨 B 沙盒与 `obs_telemetry` (`metrics`/`diagnose`) |
 | **DBA 专项哨兵** | `agent-body-dba` | `~6.4 MB` | **纯 Rust（零 DuckDB / 零 C++）** | PostgreSQL / 达梦 / 人大金仓实例与参数诊断、脱敏合规与 `OBS-01~05` 自诊断 |
 | **纯微内核最小版** | `agent-body-kernel-minimal` | `~3.9 MB` | **纯 Rust（`0` `contrib`）** | 8 张 `body_cat_*` 目录表 + 7 Hook + 6 Routine + 轨 B 沙盒最小防腐验证基座 |
@@ -326,7 +326,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 
 ### 2. 官方使用手册（[`docs/manual/`](docs/manual/README.md) · 11 卷）
 
-- [01-getting-started.md](docs/manual/01-getting-started.md) 快速上手与编译部署 · [02-core-concepts.md](docs/manual/02-core-concepts.md) 核心理念与黑白名单分级扫描 · [03-cli-reference.md](docs/manual/03-cli-reference.md) 全量 31 组 CLI 实战字典 · [04-mcp-integration.md](docs/manual/04-mcp-integration.md) 43 个原生 MCP 工具接入 · [05-daemon-and-watcher.md](docs/manual/05-daemon-and-watcher.md) 常驻守护与 `inotify` 防抖
+- [01-getting-started.md](docs/manual/01-getting-started.md) 快速上手与编译部署 · [02-core-concepts.md](docs/manual/02-core-concepts.md) 核心理念与黑白名单分级扫描 · [03-cli-reference.md](docs/manual/03-cli-reference.md) 全量 33 组 CLI 实战字典 · [04-mcp-integration.md](docs/manual/04-mcp-integration.md) 43 个原生 MCP 工具接入 · [05-daemon-and-watcher.md](docs/manual/05-daemon-and-watcher.md) 常驻守护与 `inotify` 防抖
 - [06-advanced-features.md](docs/manual/06-advanced-features.md) 端口防撞/断链修复/WFG 死锁/GC/TUI · [07-troubleshooting.md](docs/manual/07-troubleshooting.md) 排障 FAQ · [08-web-dashboard.md](docs/manual/08-web-dashboard.md) Web UI 2.0 昼夜蓝图与 9 工作台 · [09-hooks-integration.md](docs/manual/09-hooks-integration.md) Hook 驱动引擎与 Pipeline · [10-benchmark-and-roi.md](docs/manual/10-benchmark-and-roi.md) 实证 Benchmark v4.1 与 `PR-01~16` 存证账本
 
 ### 3. 核心架构与技术规格说明书（[`docs/design_doc/`](docs/design_doc/)）
@@ -410,7 +410,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 13. **测试驱动、无损自愈与六重确定性门禁**：新增特性或表结构变更必须同步补齐测试与无损迁移回归（`tests/schema_migration_regression.rs`、`tests/storage_spi_contract.rs`、`tests/canonical_projection_integration.rs`、`tests/pg_tx_memory_integration.rs`、`tests/sleep_compaction_integration.rs`、`tests/fast_weight_m3_integration.rs`、`tests/mcp_all_tools_e2e.rs`、`tests/web_full_e2e.rs`）；任何提交前须通过 `make quality-gate`（`evolution-check` + `citizen-audit` + `arch-check` + `lint-panic` + `lint-hygiene` + `lint-strict`）与 `RUST_TEST_THREADS=1 make test`（744 项全绿），前端/演说改动须追加通过 `make verify-webui` 与 `make verify-decks`。
 14. **断点续传与零碎片追踪**：大型演进在活跃 `docs/src_doc/roadmap-phase*.md` 维护原子检查点，收口同步更新 [docs/src_doc/progress.md](docs/src_doc/progress.md) 与 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 `Tier-0` 指针，确保任意中断可瞬间续传。
 15. **宏微联邦与不重复造轮子**：Agent 本体负责宏观拓扑与文件依赖上卷，微观 AST/符号调用通过 `CodeGraphBridge` 桥接 CodeGraph；长期记忆通过开放 SPI 兼容内置 SQLite、Phase 76~78 已全量落地的 PostgreSQL 事务海马体方案 A→B 闭环（`contrib/mem_pg_tx/` + `kernel/body-sdk/src/fast_weight.rs`，详见 [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)）及 Mem0 / Letta / PowerContext，一切快权重前向计算与后台神经合并留在旁路模型运行时。
-16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、31 组 CLI 命令、Web REST API 与 9 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
+16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、33 组 CLI 命令、Web REST API 与 9 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
 17. **真引擎路演与 Decks-as-Code 代码化演说**：Web 端 7 幕路演与黑屏 `body_demo_scenario` 同源且运行在 `demo:*` 沙盒；所有演说 HTML 均由确定性 Python 引擎（`scripts/deck_engine.py` + `scripts/deck_visuals.py` + `scripts/build_*.py`）动态读取架构快照生成，严禁手工打补丁，并经 `make verify-decks` Playwright 无头验真。
 
 ### 五、实证基准、安全防御与演进地图（#18 ~ #20）

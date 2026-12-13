@@ -123,7 +123,7 @@ impl ClientHookGenerator {
         "agent-body".to_string()
     }
 
-    /// 渲染 Claude `.claude/settings.json`：使用绝对路径并仅对写/执行类 `PreToolUse` 声明 `onFailure: "block"`。
+    /// 渲染 Claude `.claude/settings.local.json`：使用绝对路径并仅对写/执行类 `PreToolUse` 声明 `onFailure: "block"`。
     pub(crate) fn render_claude_settings_json(bin: &str) -> String {
         let cmd_prefix = if bin.trim().is_empty() {
             "agent-body"
@@ -154,7 +154,7 @@ impl ClientHookGenerator {
             ],
             ClientType::Claude => vec![
                 (
-                    ".claude/settings.json",
+                    ".claude/settings.local.json",
                     Self::render_claude_settings_json(&Self::resolve_hook_binary()),
                     false,
                 ),
@@ -208,7 +208,7 @@ impl ClientHookGenerator {
 - Native Cursor hooks are wired in `.cursor/hooks.json` via `agent-body hooks bridge <event> --client cursor` (zero-SQLite fast path):
   - `beforeShellExecution` / `beforeReadFile`: Token Guard, `distill` command output compression, `ReadLedger` duplicate/overlap protection, `outline` skeleton pre-read, and O(1) dynamic context watermark scaling (`Normal`/`Compact`/`Emergency`).
   - `afterFileEdit`: automatic `ReadLedger` invalidation + asset/topology sync.
-- Diagnostics: inspect `agent-body hooks token-audit`, `agent-body hooks replay-bench`, and `agent-body hooks outline <path>`.
+- Diagnostics: inspect `agent-body hooks token-audit --path <transcript.jsonl>` (or `--session <ID>`), `agent-body hooks replay-bench --path <transcript.jsonl>` (or `--session <ID>`), and `agent-body hooks outline <path>`.
 - Token Hygiene: prefer `codegraph explore` / `body_asset_search` / `rg` (with `.ripgreprc`) and slice large reads (`StartLine`/`EndLine`); set `mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) in `[runtime]` to trim context schema overhead.
 - Avoid committing or tracking noisy directories: `node_modules`, `target`, `.git`, `.venv`, `dist`, `build`.
 "#,
@@ -219,7 +219,7 @@ impl ClientHookGenerator {
 
 ## System Rules & Constraints
 - **Agent Body Integration**: This host runs `agent-body` to manage environment facts, locks, continuity capsules, and assets.
-- **Claude Code Native Hooks (Phase 81~84)**: `.claude/settings.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionEnd`, with `.claude/hooks/body_claude_bridge.py` fallback).
+- **Claude Code Native Hooks (Phase 81~84)**: `.claude/settings.local.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionEnd`, with `.claude/hooks/body_claude_bridge.py` fallback).
   - `Read`: automatically blocked on noisy dirs/lockfiles/minified bundles, sliced on large files (`updatedInput` `offset`/`limit`) with `outline` skeleton navigation, and guarded by `ReadLedger` against duplicate/overlapping re-reads.
   - `Bash`: automatically wrapped with `agent-body distill` on build/test/diff/http/compound commands (exit-code & failure-stack preserved, full output logged to `~/.agent-body/tmp/distill/`).
   - **Dynamic Context Watermark**: `transcript_path` drives `Normal` (<50%) / `Compact` (>=50%) / `Emergency` (>=75%) tiers automatically, resetting immediately on `CHECKPOINT`.
@@ -228,7 +228,7 @@ impl ClientHookGenerator {
   - Save important architecture decisions or pitfalls into long-term memory with `body_memory_add` (or `agent-body memory add`).
   - Save explicit cross-session `接力` capsules with `body_state(action="handoff_save")` before ending complex work. Native `Stop` hooks auto-checkpoint active sessions and `SessionStart` automatically injects active capsules into context (consumed on your first prompt), so do **not** call `body_state(action="handoff_resume")` when startup already injected context; use `handoff_resume` only when startup did not auto-inject, when resuming a manual capsule, or when recovering cross-workspace with `checkpoint_id`.
   - Inspect host status via `agent-body body manifest` / `agent-body body vitals` or `body_state`.
-- **Diagnostics & Replay Benchmark**: Use `agent-body hooks token-audit`, `agent-body hooks replay-bench`, `agent-body hooks read-ledger <id>`, and `.ripgreprc`; set `[runtime].mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) to minimize token tax.
+- **Diagnostics & Replay Benchmark**: Use `agent-body hooks token-audit --path <transcript.jsonl>` (or `--session <ID>`), `agent-body hooks replay-bench --path <transcript.jsonl>` (or `--session <ID>`), `agent-body hooks read-ledger <id>`; to activate repo `.ripgreprc`, set `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"` (or generate a global one in `~`); set `[runtime].mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) to minimize token tax.
 - **Temporary Files**: Put throwaway files in your configured temp sandbox (`agent-body place suggest --type tmp` or `/tmp/`). Never pollute root project directories with ad-hoc logs.
 "#,
                 false,
@@ -242,7 +242,7 @@ impl ClientHookGenerator {
 - **Unified Native Bridge, Distill & ReadLedger (Phase 81~84)**:
   - Pre-check reads/commands/writes via `agent-body hooks bridge pre_tool --client codex` (or `.codex/hooks/body_codex_bridge.py pre_tool <tool> '<args>'`) to enforce Token Guard, `distill` wrapping, `ReadLedger` deduplication, `outline` skeleton hints, and `transcriptPath` dynamic watermark tiers (`Normal`/`Compact`/`Emergency`).
   - Post-hook updates via `agent-body hooks bridge post_tool --client codex` (or `agent-body hooks post`) for `ReadLedger` invalidation, AOPCC recovery prescriptions, and write-through asset sync.
-  - Wrap noisy build/test commands directly with `agent-body distill --kind auto --shell "<cmd>"` and inspect sessions with `agent-body hooks token-audit` / `agent-body hooks replay-bench`.
+  - Wrap noisy build/test commands directly with `agent-body distill --kind auto --shell "<cmd>"` and inspect sessions with `agent-body hooks token-audit --path <transcript.jsonl>` / `agent-body hooks replay-bench --path <transcript.jsonl>` (or `--session <ID>`).
 - **Cross-Brain Handoff**: Native hooks auto-checkpoint active sessions and `SessionStart` auto-injects active capsules (consumed on first prompt); use `agent-body body handoff` to save explicit manual capsules, and `agent-body body resume` only when startup did not auto-inject, for manual capsules, or for cross-workspace recovery with `--checkpoint-id`.
 - **Code, Token Guard & Placement Discipline**: Check `.codegraph/` with `codegraph explore` first; use `rg` with `.ripgreprc` and bounded slices for large files; set `mcp_profile = "dev"`/`"core"` to cut MCP schema tokens; verify target directories with `agent-body place suggest`; keep temporary artifacts in your configured temp sandbox (`agent-body gc --max-age-hours 72`).
 "#,
@@ -446,6 +446,67 @@ exit 0
     }
 }
 
+/// 默认全局初始化（未指定 `--client`）时返回的通用 MCP 接入片段。
+pub fn default_mcp_snippet() -> Option<(&'static str, &'static str)> {
+    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+    Some((
+        "Claude Code: `claude mcp add agent-body -- agent-body mcp`；或写入客户端 mcpServers JSON",
+        STDIO_JSON,
+    ))
+}
+
+/// 检查本次写入的文件中哪些已被 Git 跟踪（用于团队仓库防误提交提示）。
+pub fn detect_git_tracked_files(out_dir: Option<&std::path::Path>, paths: &[String]) -> Vec<String> {
+    let Some(base) = out_dir else {
+        return Vec::new();
+    };
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let root = if base.is_dir() {
+        base.to_path_buf()
+    } else if let Some(p) = base.parent() {
+        p.to_path_buf()
+    } else {
+        return Vec::new();
+    };
+    let mut tracked = Vec::new();
+    for p in paths {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["ls-files", "--error-unmatch", p])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            tracked.push(p.clone());
+        }
+    }
+    tracked
+}
+
+/// 按客户端类型返回即插即用的 stdio MCP 配置提示与片段。
+pub fn client_mcp_snippet(ct: ClientType) -> Option<(&'static str, &'static str)> {
+    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+    match ct {
+        ClientType::Claude => Some((
+            "~/.claude.json 或执行 `claude mcp add agent-body -- agent-body mcp`",
+            STDIO_JSON,
+        )),
+        ClientType::Cursor => Some((".cursor/mcp.json 或 Cursor Settings -> MCP", STDIO_JSON)),
+        ClientType::Codex => Some((
+            "~/.codex/config.toml",
+            "[mcp_servers.agent-body]\ncommand = \"agent-body\"\nargs = [\"mcp\"]",
+        )),
+        ClientType::Agy => Some(("Antigravity MCP 配置", STDIO_JSON)),
+        ClientType::Hermes => Some(("Hermes MCP 配置", STDIO_JSON)),
+        ClientType::Git => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,14 +654,14 @@ mod tests {
         let claude = ClientHookGenerator::generate(ClientType::Claude, Some(dir.path()), false).unwrap();
         assert_eq!(claude.relative_path, "CLAUDE.md");
         assert_eq!(claude.companion_files.len(), 3);
-        let settings_path = dir.path().join(".claude/settings.json");
+        let settings_path = dir.path().join(".claude/settings.local.json");
         let bridge_path = dir.path().join(".claude/hooks/body_claude_bridge.py");
         assert!(settings_path.exists());
         assert!(bridge_path.exists());
         assert!(dir.path().join(".ripgreprc").exists());
         let settings_str = fs::read_to_string(&settings_path).unwrap();
         let settings_json: serde_json::Value =
-            serde_json::from_str(&settings_str).expect("valid claude settings.json");
+            serde_json::from_str(&settings_str).expect("valid claude settings.local.json");
         assert!(settings_json["hooks"]["PreToolUse"].is_array());
         assert!(settings_json["hooks"]["PostToolUse"].is_array());
         assert!(settings_json["hooks"]["UserPromptSubmit"].is_array());
@@ -683,7 +744,7 @@ mod tests {
         let nested = ClientHookGenerator::generate(ClientType::Claude, Some(&dot_claude), false).unwrap();
         assert!(nested.written_path.is_some());
         assert!(repo.path().join("CLAUDE.md").exists());
-        assert!(repo.path().join(".claude/settings.json").exists());
+        assert!(repo.path().join(".claude/settings.local.json").exists());
         assert!(!repo.path().join(".claude/.claude").exists());
     }
 
@@ -696,11 +757,8 @@ mod tests {
         fs::create_dir_all(p.join(".git/hooks")).unwrap();
 
         fs::write(p.join("CLAUDE.md"), "# My Project\n- keep team rule 1\n").unwrap();
-        fs::write(
-            p.join(".claude/settings.json"),
-            r#"{"permissions":{"allow":["Bash(ls:*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-own-guard.sh"}]}]}}"#,
-        )
-        .unwrap();
+        let team_settings_raw = r#"{"permissions":{"allow":["Bash(ls:*)"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-own-guard.sh"}]}]}}"#;
+        fs::write(p.join(".claude/settings.json"), team_settings_raw).unwrap();
         fs::write(p.join("AGENTS.md"), "# AGENTS\nTeam: use pnpm, never npm.\n").unwrap();
         fs::write(p.join(".cursorrules"), "always use tabs.\n").unwrap();
         fs::write(
@@ -738,10 +796,15 @@ mod tests {
         assert_eq!(claude_md.matches("<!-- agent-body:begin -->").count(), 1);
         assert_eq!(claude_md.matches("<!-- agent-body:end -->").count(), 1);
 
-        let settings: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(p.join(".claude/settings.json")).unwrap())
-                .unwrap();
-        assert_eq!(settings["permissions"]["allow"][0], "Bash(ls:*)");
+        // Team shared .claude/settings.json must remain byte-for-byte untouched
+        assert_eq!(
+            fs::read_to_string(p.join(".claude/settings.json")).unwrap(),
+            team_settings_raw
+        );
+        let settings: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(p.join(".claude/settings.local.json")).unwrap(),
+        )
+        .unwrap();
         let pre_groups = settings["hooks"]["PreToolUse"].as_array().unwrap();
         let all_cmds: Vec<&str> = pre_groups
             .iter()
@@ -749,7 +812,6 @@ mod tests {
             .flatten()
             .filter_map(|h| h["command"].as_str())
             .collect();
-        assert!(all_cmds.contains(&"my-own-guard.sh"));
         assert_eq!(
             all_cmds
                 .iter()

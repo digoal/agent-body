@@ -8,7 +8,7 @@
 
 ## 一、系统与运行依赖全景矩阵
 
-Agent 本体采用 Rust 开发，核心设计理念是**“零外部强依赖、单二进制开箱即用、渐进式功能增强”**。
+Agent 本体采用 Rust 开发，核心设计理念是**“除旗舰版系统 C++ 运行库（`libstdc++.so.6`）外零外部强依赖、单二进制开箱即用、渐进式功能增强”**。
 
 | 组件 / 依赖项 | 依赖类型 | 最低版本要求 | 核心用途 | 缺失后果与降级表现 |
 |:---|:---:|:---:|:---|:---|
@@ -62,7 +62,7 @@ source "$HOME/.cargo/env"
 ```
 
 ### 3. Alpine Linux (轻量容器环境注意)
-> ⚠️ **关键注意**: Alpine 默认采用 musl libc，必须显式安装 `libstdc++` 和 `gcompat`，且确保 `/proc` 已挂载。
+> ⚠️ **关键注意**: Alpine 默认采用 musl libc，而官方预编译 Release 二进制基于 glibc 动态链接，必须显式安装 `libstdc++` 和 `gcompat`，且确保 `/proc` 已挂载。
 ```bash
 apk update && apk add --no-cache \
     build-base \
@@ -71,6 +71,7 @@ apk update && apk add --no-cache \
     cmake \
     make \
     libstdc++ \
+    gcompat \
     curl \
     git \
     bash
@@ -94,7 +95,7 @@ source "$HOME/.cargo/env"
 
 ### 方案 0：预编译签名二进制一键安装（最快 `< 1` 分钟，无需 Rust 工具链）
 
-支持 Linux / macOS 的 `x86_64` 与 `arm64`，自动下载 GitHub Release 压缩包并强制校验 `.sha256`：
+支持 Linux / macOS 的 `x86_64` 与 `arm64`，自动下载 GitHub Release 压缩包并强制校验 `.sha256`（Linux 旗舰版运行时需系统已安装 `libstdc++6` [Debian/Ubuntu] / `libstdc++` [RHEL/Fedora] / `libstdc++` + `gcompat` [Alpine]）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh

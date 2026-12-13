@@ -820,7 +820,10 @@ pub(crate) fn handle_init(
         Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate_with_force(ct, out_dir, dry_run, force)?),
         None => None,
     };
-    let mcp_snippet = client_type.and_then(client_mcp_snippet);
+    let mcp_snippet = match client_type {
+        Some(ct) => agent_body::hooks::client_gen::client_mcp_snippet(ct),
+        None => agent_body::hooks::client_gen::default_mcp_snippet(),
+    };
     let hook_written_path = hook_res
         .as_ref()
         .filter(|_| !dry_run)
@@ -904,6 +907,27 @@ pub(crate) fn handle_init(
             for b in &res.backups {
                 println!("  - 💾 已备份原文件: {}", b);
             }
+            if !dry_run {
+                let mut written_files: Vec<String> = Vec::new();
+                if let Some(wp) = hook_written_path.as_deref() {
+                    written_files.push(wp.to_string());
+                }
+                for comp in &res.companion_files {
+                    if let Some(cp) = &comp.written_path {
+                        written_files.push(cp.clone());
+                    }
+                }
+                let tracked = agent_body::hooks::client_gen::detect_git_tracked_files(out_dir, &written_files);
+                if !tracked.is_empty() {
+                    println!(
+                        "  - ⚠️ 以下已被 Git 跟踪的文件已写入托管区块，提交前请确认是否保留: {}",
+                        tracked.join(", ")
+                    );
+                }
+                if written_files.iter().any(|p| p.ends_with(".claude/settings.local.json")) {
+                    println!("  - 💡 `.claude/settings.local.json` 含本机绝对路径与 fail-closed Hook，属个人本地配置切勿提交至团队仓库");
+                }
+            }
         }
         if let Some((hint, snippet)) = mcp_snippet {
             println!("  - MCP 接入片段 ({}):", hint);
@@ -918,24 +942,4 @@ pub(crate) fn handle_init(
         anyhow::bail!("preflight required checks failed; run `agent-body preflight` for details");
     }
     Ok(())
-}
-
-/// 按客户端类型返回即插即用的 stdio MCP 配置提示与片段。
-fn client_mcp_snippet(ct: agent_body::hooks::ClientType) -> Option<(&'static str, &'static str)> {
-    use agent_body::hooks::ClientType;
-    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
-    match ct {
-        ClientType::Claude => Some((
-            "~/.claude.json 或执行 `claude mcp add agent-body -- agent-body mcp`",
-            STDIO_JSON,
-        )),
-        ClientType::Cursor => Some((".cursor/mcp.json 或 Cursor Settings -> MCP", STDIO_JSON)),
-        ClientType::Codex => Some((
-            "~/.codex/config.toml",
-            "[mcp_servers.agent-body]\ncommand = \"agent-body\"\nargs = [\"mcp\"]",
-        )),
-        ClientType::Agy => Some(("Antigravity MCP 配置", STDIO_JSON)),
-        ClientType::Hermes => Some(("Hermes MCP 配置", STDIO_JSON)),
-        ClientType::Git => None,
-    }
 }

@@ -847,3 +847,72 @@ fn test_issue_35_uninstall_purge_zero_resurrection_mcp_and_cli() {
     );
 }
 
+#[test]
+fn test_cli_asset_remove_path_normalization_and_nonzero_on_miss() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("ws");
+    let demo_dir = ws.join("demo");
+    std::fs::create_dir_all(&home).expect("mkdir home");
+    std::fs::create_dir_all(&demo_dir).expect("mkdir demo");
+    std::fs::write(demo_dir.join("a.txt"), "hello asset remove\n").expect("write a.txt");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+
+    let init_out = Command::new(bin)
+        .env("HOME", &home)
+        .env_remove("AGENT_BODY_CONFIG")
+        .current_dir(&ws)
+        .args(["init", "--profile", "core"])
+        .output()
+        .expect("init");
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    let scan_out = Command::new(bin)
+        .env("HOME", &home)
+        .env_remove("AGENT_BODY_CONFIG")
+        .current_dir(&ws)
+        .args(["asset", "scan", "."])
+        .output()
+        .expect("asset scan");
+    assert!(
+        scan_out.status.success(),
+        "scan failed: {}",
+        String::from_utf8_lossy(&scan_out.stderr)
+    );
+
+    // 1. 目录未加 --prefix 应报错并退出码非零
+    let miss_out = Command::new(bin)
+        .env("HOME", &home)
+        .env_remove("AGENT_BODY_CONFIG")
+        .current_dir(&ws)
+        .args(["asset", "remove", "./demo"])
+        .output()
+        .expect("asset remove without prefix");
+    assert!(
+        !miss_out.status.success(),
+        "removing directory without --prefix must fail"
+    );
+
+    // 2. 用绝对路径 + --prefix 注销相对路径扫描入库的资产应成功
+    let abs_demo = std::fs::canonicalize(&demo_dir).expect("canonicalize demo");
+    let rm_out = Command::new(bin)
+        .env("HOME", &home)
+        .env_remove("AGENT_BODY_CONFIG")
+        .current_dir(&ws)
+        .args(["asset", "remove", abs_demo.to_str().unwrap(), "--prefix"])
+        .output()
+        .expect("asset remove abs prefix");
+    assert!(
+        rm_out.status.success(),
+        "abs prefix remove failed: {}",
+        String::from_utf8_lossy(&rm_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&rm_out.stdout);
+    assert!(stdout.contains("已从资产索引注销"), "stdout={}", stdout);
+}
+

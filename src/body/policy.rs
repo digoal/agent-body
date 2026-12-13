@@ -121,7 +121,10 @@ impl PolicyDecisionPoint {
                 level_code: AutonomyLevel::L3Forbidden.as_str().to_string(),
                 allowed: false,
                 requires_confirmation: false,
-                reason: format!("action '{}' is outside the capability scope", request.action),
+                reason: format!(
+                    "action '{}' is outside the capability scope (hint: add \"{}\" to [policy].allowed_actions in ~/.agent-body/config.toml or pass a custom -c config)",
+                    request.action, request.action
+                ),
             };
         }
         if decision.level.rank() > self.scope.max_autonomy.rank() {

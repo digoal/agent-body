@@ -911,5 +911,124 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         self.assertTrue(health["latest_release_workflow_failed"])
 
 
+class ToolingAntiDriftGateTests(unittest.TestCase):
+    def test_canary_30d_ab_eval_pipeline_executes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            runs_dir = tmp_path / "runs"
+            manifest = tmp_path / "manifest.json"
+            manifest.write_text(
+                json.dumps([{"id": "T-01", "title": "smoke", "domain": "cli"}]),
+                encoding="utf-8",
+            )
+            for arm, tokens in (("control", 1000), ("treatment", 500)):
+                res = run_script(
+                    "real_task_eval.py",
+                    "record",
+                    "--runs-dir",
+                    str(runs_dir),
+                    "--task-manifest",
+                    str(manifest),
+                    "--arm",
+                    arm,
+                    "--task-id",
+                    "T-01",
+                    "--model",
+                    "test-model",
+                    "--client",
+                    "claude-code",
+                    "--repeat",
+                    "1",
+                    "--success",
+                    "--tokens",
+                    str(tokens),
+                    "--cache-read-tokens",
+                    "100",
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            uncached_json = tmp_path / "uncached.json"
+            cache_json = tmp_path / "cache.json"
+            for metric, out_json in (("uncached", uncached_json), ("cache_inclusive", cache_json)):
+                rep = run_script(
+                    "real_task_eval.py",
+                    "report",
+                    "--runs-dir",
+                    str(runs_dir),
+                    "--task-manifest",
+                    str(manifest),
+                    "--tasks",
+                    "1",
+                    "--models",
+                    "1",
+                    "--clients",
+                    "1",
+                    "--repeat",
+                    "1",
+                    "--paired",
+                    "--track",
+                    "cross_session",
+                    "--token-metric",
+                    metric,
+                    "--json-out",
+                    str(out_json),
+                )
+                self.assertEqual(rep.returncode, 0, msg=rep.stderr)
+                self.assertTrue(out_json.exists())
+
+            draft_md = tmp_path / "draft.md"
+            draft = run_script(
+                "canary_feedback_tally.py",
+                "draft",
+                "--skip-preflight",
+                "--eval-report",
+                str(uncached_json),
+                "--eval-report",
+                str(cache_json),
+                "--out",
+                str(draft_md),
+            )
+            self.assertEqual(draft.returncode, 0, msg=draft.stderr)
+            self.assertTrue(draft_md.exists())
+
+            missing = run_script(
+                "canary_feedback_tally.py",
+                "draft",
+                "--skip-preflight",
+                "--eval-report",
+                str(tmp_path / "nonexistent-report.json"),
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertNotIn("Traceback", missing.stderr)
+
+    def test_readme_and_manual_cli_and_contrib_counts_match(self) -> None:
+        cli_src = (ROOT / "src/cli_args.rs").read_text(encoding="utf-8")
+        enum_match = re.search(r"pub\(crate\) enum Commands\s*\{(.*?)\n\}", cli_src, re.S)
+        self.assertIsNotNone(enum_match)
+        enum_body = enum_match.group(1)
+        # Count top-level enum variants (lines indented by 4 spaces starting with an uppercase identifier)
+        cli_variants = re.findall(r"(?m)^    ([A-Z][A-Za-z0-9_]*)(?:\s*\{|\s*\(|,)", enum_body)
+        contrib_count = len(list((ROOT / "contrib").glob("*/Cargo.toml")))
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("31 CLI", readme)
+        self.assertNotIn("31 组 CLI", readme)
+        self.assertNotIn("32 CLI", readme)
+        self.assertNotIn("12 contrib/", readme)
+        self.assertIn(f"{len(cli_variants)} CLI", readme)
+        self.assertIn(f"{contrib_count}", readme)
+
+        cli_ref = (ROOT / "docs/manual/03-cli-reference.md").read_text(encoding="utf-8")
+        self.assertIn("distill", cli_ref)
+
+        eval_readme = (ROOT / "docs/eval/README.md").read_text(encoding="utf-8")
+        self.assertNotIn("即将发布", eval_readme)
+
+        hooks_doc = (ROOT / "docs/manual/09-hooks-integration.md").read_text(encoding="utf-8")
+        section_nums = re.findall(r"(?m)^## ([一二三四五六七八九十]+)、", hooks_doc)
+        expected = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
+        self.assertEqual(section_nums[: len(expected)], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

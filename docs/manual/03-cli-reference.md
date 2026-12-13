@@ -33,6 +33,7 @@ agent-body [OPTIONS] <COMMAND>
 | `preflight` | 运行时环境与系统依赖完整性预检（支持 `--json`） | 部署前与 CI/CD 校验 |
 | `web` | 启动内嵌 Web UI 2.0 昼夜蓝图可视化大屏与 REST/SSE 服务 | 浏览器监控与路演 |
 | `hooks` | 触发 AOPCC Pre/Post Hook 门禁（含 `<2ms` 碰壁自愈）与生成客户端钩子 | 客户端工作流集成 |
+| `distill` | 零 DB 确定性命令输出蒸馏器（保留退出码与失败栈，压缩长日志） | 节省大命令输出 Token |
 | `analytics` | 基于 DuckDB 列存统计变更热力图、趋势与 Parquet/CSV 导出 | 宿主时序聚合分析 |
 | `mcp-catalog` | 扫描与路由宿主机客户端已纳管 MCP Server（密钥脱敏） | 生态目录管理 |
 | `skill` | 扫描 120+ SKILL 目录并按 Token 预算防爆路由 Top-K | 防止大模型上下文爆炸 |
@@ -420,7 +421,7 @@ agent-body [OPTIONS] <COMMAND>
 - **说明**: 管理与查看跨 Agent 资源互斥锁，支持排他/共享模式、目录递归互斥与超时死锁强制解除。
 - **子命令**:
   - `list`: 列出当前生效中的活跃协作锁 (`--resource-type <TYPE>`)
-  - `release --lock-id <ID>`: 手动释放指定资源锁
+  - `release --lock-id <ID> [--force=true]`: 手动释放指定资源锁（`--force` 强制释放他人锁默认 fail-closed，需在 `~/.agent-body/config.toml` 的 `[policy].allowed_actions` 加入 `"lock_force_release"` 放行）
   - `gc`: 回收所有已超期的过期死锁
 - **示例**:
   ```bash
@@ -528,7 +529,10 @@ agent-body [OPTIONS] <COMMAND>
 ### 2.18 补充子命令速查（1:1 映射补齐）
 - `agent-body asset register --path <PATH> --type <TYPE> [--description <DESC>] [--fencing-token <TOKEN>] [--holder-agent <AGENT>]`：手动向Agent 本体登记单个文件或目录资产（对应 `body_asset_register`，若路径被排他锁定须携带匹配 `holder_agent` 与有效 `fencing_token`）。
 - `agent-body asset search <QUERY> [--limit 20] [--detail micro|standard|full] [--asset-type <TYPE>] [--modality <MOD>] [--kv-filter key=val] [--graph-hops 1] [--no-fuzzy] [--no-links]`：全信号 Omni-RRF + 知识网络检索纳管资产（对应 `body_asset_search`）。
-- `agent-body asset scan <PATH> [--enrich] [--enrich-limit 50] [--mine-knowledge] [--extract-knowhow] [--backfill-multimodal]`：白黑名单分级扫描目录，提取纯 Rust 多模态 L1A v2.0 元数据并可选执行存量回填与原子 Know-How 抽取（对应 `body_asset_scan`）。
+- `agent-body asset scan <PATH> [--enrich] [--enrich-limit 50] [--mine-knowledge] [--extract-knowhow] [--backfill-multimodal]`: 白黑名单分级扫描目录，提取纯 Rust 多模态 L1A v2.0 元数据并可选执行存量回填与原子 Know-How 抽取（对应 `body_asset_scan`）。
+- `agent-body asset list [--limit 10]`: 列出最近已索引的资产路径与类别。
+- `agent-body asset remove <PATH> [--prefix]`: 从资产索引注销指定文件，或加 `--prefix` 按目录前缀递归注销（支持相对与绝对路径规范化匹配，无匹配返回非零退出码）。
+- `agent-body asset job <create|run|pause|list|status>`: 断点续扫状态机任务管控。
 - `agent-body coordination acquire -t <TYPE> -i <ID> [-s exclusive|shared] [-a <AGENT>] [--ttl-seconds 300]`：申请资源协作锁（对应 `body_lock_acquire`）。
 - `agent-body coordination wait -t <TYPE> -i <ID> [--wait-timeout-ms 5000]`：排队等待并唤醒获取协作锁，内置 WFG 死锁环路拦截（对应 `body_lock_wait`）。
 - `agent-body coordination deadlock`：执行 Wait-For Graph 全局死锁与等待队列检测（对应 `body_lock_deadlock_check`）。

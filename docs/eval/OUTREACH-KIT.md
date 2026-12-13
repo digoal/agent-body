@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 ## 三、1v1 熟人 / 技术群低摩擦邀约话术
 
 ### 1. 熟人私聊版（微信直接发）
-> 哥们，最近看你天天重度用 Claude Code / Cursor 写项目，找你帮个小忙顺便蹭你真实踩坑。我用 Rust 写了个零依赖本地底座 `agent-body`（单二进制，默认只写 `~/.agent-body/`，想退回随时跑 `agent-body uninstall --out-dir . --purge-data` 无损卸载），主要治跨会话失忆和双终端并发改乱目录。我不求你写啥正经报告——今晚抽 10 分钟我语音/远程陪你装上 `core` 精简档，你该干嘛干嘛正常用 5 天，第 6 天抽空语音喷我 3 分钟哪里难装、哪里反人类就行，先谢过！
+> 哥们，最近看你天天重度用 Claude Code / Cursor 写项目，找你帮个小忙顺便蹭你真实踩坑。我用 Rust 写了个无外部服务依赖的本地底座 `agent-body`（单二进制，默认只写 `~/.agent-body/`，想退回随时跑 `agent-body uninstall --out-dir . --purge-data` 无损卸载），主要治跨会话失忆和双终端并发改乱目录。我不求你写啥正经报告——今晚抽 10 分钟我语音/远程陪你装上 `core` 精简档，你该干嘛干嘛正常用 5 天，第 6 天抽空语音喷我 3 分钟哪里难装、哪里反人类就行，先谢过！
 
 ### 2. 技术群公开版（PG / Rust / AI 编程群）
 > 给每天切着 Claude Code / Cursor / Codex 续做同一仓库的朋友求 3–5 位真机外测搭子。项目开源在这里：`https://github.com/digoal/agent-body`。先说丑话：**一次性杂题实测多花 `+1.11%` Token，别指望装了就省钱**；目前只推荐给**隔夜续开发/多终端并行**的场景（68 组 `agy` CLI 对照里跨会话 `cache_inclusive` 降 `-47.28%`、轮次少 `-33%`，`uncached` 还在 `-19%~-27%` 攻坚中）。一行命令 `curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude` 即可装完全局底座并打印 MCP 配置（如需项目级 Hook 请进仓库追加 `agent-body init --profile core --client claude --out-dir .`），遇到任何卡点哪怕第二天弃用都欢迎提一个匿名 Issue！
@@ -90,7 +90,7 @@ To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 t
 - **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.8`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
-- **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.
+- **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.local.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.
 
 **Honest numbers first (68 paired runs archived in `docs/eval/v1.2.0-ga-summary.md`)**:
 - **Where it clearly helps (cross-session repo continuity, Track 3, `n=48`, single-client `agy` CLI)**: median `cache_inclusive` tokens dropped **-47.28%** (`131.6k -> 69.4k`), median turns dropped **-33.33%** (`6 -> 4`), median latency **-22.44%**, `0` cross-scope leaks. Cross-client switching is a design goal and not yet benchmarked.

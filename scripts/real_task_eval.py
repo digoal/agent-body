@@ -630,7 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--track",
         choices=VALID_TRACKS,
         default="default",
-        help="evaluation track: default/long_horizon/cross_session require >=30% reduction; cold_start guards non-inferiority & overhead",
+        help="evaluation track: default/long_horizon/cross_session require >=30%% reduction; cold_start guards non-inferiority & overhead",
     )
     report_parser.add_argument(
         "--token-metric",

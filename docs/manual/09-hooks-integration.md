@@ -82,7 +82,7 @@ flowchart TD
 
 ---
 
-## 五、Agent 客户端 Hook 自动生成器 (`hooks generate`)
+## 四、Agent 客户端 Hook 自动生成器 (`hooks generate`)
 
 为了让各种主流 Agent 客户端快速接入Agent 本体协同体系，agent-body 提供了客户端 Hook 生成器：
 
@@ -127,7 +127,7 @@ agent-body hooks generate --client claude --out-dir .
 
 ---
 
-## 六、Session 生命周期自动绑定 (Session Lifecycle)
+## 五、Session 生命周期自动绑定 (Session Lifecycle)
 
 Agent 会话在执行过程中会自动完成生命周期托管：
 
@@ -141,7 +141,7 @@ Agent 会话在执行过程中会自动完成生命周期托管：
 
 ---
 
-## 七、Webhook / SSE / Unix Socket 主动推送通道
+## 六、Webhook / SSE / Unix Socket 主动推送通道
 
 Agent 本体提供三种低延迟主动通知通道，实现宿主与外部监控体系的实时联动：
 
@@ -156,7 +156,7 @@ Agent 本体提供三种低延迟主动通知通道，实现宿主与外部监�
 
 ---
 
-## 八、Hook Pipeline 链式编排引擎 (`HookPipelineEngine`)
+## 七、Hook Pipeline 链式编排引擎 (`HookPipelineEngine`)
 
 针对复杂的自动化工作流，Agent 本体支持声明式 Pipeline 编排：
 
@@ -178,7 +178,7 @@ flowchart LR
 
 ---
 
-## 九、白黑名单与物理真实安全准则
+## 八、白黑名单与物理真实安全准则
 
 1. **零捏造原则**：事件总线仅发射物理存在的客观事件；
 2. **白黑名单深度法则**：黑名单目录（如 `node_modules`、`.git`、`target`）内的文件变化会被 HookDispatcher 自动阻断，绝不下发外部动作；
@@ -186,7 +186,7 @@ flowchart LR
 
 ---
 
-## 十、微内核 7 大生命周期 Hook 插槽（`kernel/` · Phase 70~74）
+## 九、微内核 7 大生命周期 Hook 插槽（`kernel/` · Phase 70~74）
 
 在微内核版及精简发行版（`aiops-probe` / `dba-sentinel` / `kernel-minimal`）中，所有扩展遵循统一 `FailClosed`（安全失败即拒止）与 `FailOpen`（旁路审计不阻断）分级策略挂入 7 大插槽：
 1. `ClientAuthHook` (`FailClosed`)：HTTP Bearer Token、mTLS 证书 CN 映射与强制读鉴权；

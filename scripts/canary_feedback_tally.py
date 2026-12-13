@@ -250,6 +250,10 @@ def summarize_eval_reports(report_paths: list[str]) -> list[str]:
 
     for raw_path in report_paths:
         p = Path(raw_path)
+        if not p.exists():
+            raise SystemExit(
+                f"ERROR: eval report not found: {raw_path} (请先运行 `python3 scripts/real_task_eval.py report --json-out {raw_path}` 生成)"
+            )
         data = json.loads(p.read_text(encoding="utf-8"))
         metric = str(data.get("token_metric") or "uncached")
         track = str(data.get("track") or "default")

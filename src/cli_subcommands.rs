@@ -702,7 +702,7 @@ pub(crate) enum AssetCommands {
         limit: usize,
     },
 
-    #[command(about = "从资产索引中注销指定文件或目录前缀（同时清理双 FTS 索引）")]
+    #[command(about = "从资产索引中注销指定文件；加 --prefix 按目录前缀递归注销（同时清理双 FTS 索引）")]
     Remove {
         #[arg(help = "要注销的文件路径或目录前缀")]
         path: PathBuf,

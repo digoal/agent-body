@@ -121,7 +121,7 @@
 - **原因**: `init --out-dir .` 生成的项目级 `PreToolUse` Hook 模板采用 `current_exe()` 绝对路径与 fail-closed（`onFailure: "block"`）保护；直接删除二进制而不跑 `uninstall` 会导致 Hook 找不到可执行文件。
 - **解决方法**:
   1. 若二进制仍在，请运行 `agent-body uninstall --out-dir . --purge-data` 自动剥离受管 Hook；
-  2. 若二进制已删除，手动移除项目 `.claude/settings.json`（或 `.cursor/hooks.json`）中的 `agent-body` Hook 条目，以及 `CLAUDE.md` 中的 `<!-- agent-body:begin --> ... <!-- agent-body:end -->` 托管区块即可恢复。
+  2. 若二进制已删除，手动移除项目 `.claude/settings.local.json`（或旧版 `.claude/settings.json`、`.cursor/hooks.json`）中的 `agent-body` Hook 条目，以及 `CLAUDE.md` 中的 `<!-- agent-body:begin --> ... <!-- agent-body:end -->` 托管区块即可恢复。
 - **说明**:
   1. 可在不修改配置文件的情况下随时通过环境变量 `AGENT_BODY_MODE=bypass` 或命令 `agent-body body runtime-mode --set bypass` 一键旁路（`shadow_ab` 恢复对照，默认 `body_only`）；
   2. 遇到代码驼峰标识符或旧格式资产 `schema_version` 漏召回时，可执行：
