@@ -45,10 +45,10 @@ agent-body memory digest
 ```
 
 > 档位与命令边界说明：
-> - `core` 档位（10 个核心 MCP 工具，Schema `< 3.5 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
+> - `core` 档位（10 个核心 MCP 工具，净工具 Schema `3,485 B` / `tools/list` 约 `3.8 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
 > - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`（任意档位可用）；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
 > - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
-> - 团队仓库注意：`.claude/settings.local.json` 含本机绝对路径与个人 Hook，切勿提交到团队仓库；若仓库已跟踪 `CLAUDE.md` / `.ripgreprc`，提交前请先用 `git diff` 确认托管区块是否需要保留（或按需加入 `.gitignore`）。需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`claude mcp remove agent-body`、`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。
+> - 团队仓库注意：`.claude/settings.local.json` 含本机绝对路径与个人 Hook，切勿提交到团队仓库；若仓库已跟踪 `CLAUDE.md` / `.ripgreprc`，提交前请先用 `git diff` 确认托管区块是否需要保留（或按需加入 `.gitignore`）。需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`claude mcp remove agent-body`、`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` / `~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。
 
 ---
 

@@ -190,7 +190,7 @@ pub fn format_uninstall_report(report: &UninstallReport) -> String {
         lines.push("  - Claude Code: `claude mcp remove agent-body`（或移除 `~/.claude.json` / `<repo>/.mcp.json` 中的 `mcpServers.agent-body`）".to_string());
         lines.push("  - Codex: `~/.codex/config.toml` 中的 `[mcp_servers.agent-body]`".to_string());
         lines.push("  - Cursor: `~/.cursor/mcp.json` 或 `<repo>/.cursor/mcp.json`".to_string());
-        lines.push("  - Antigravity / Gemini: `~/.gemini/antigravity/mcp_config.json`".to_string());
+        lines.push("  - Antigravity / Gemini: `~/.gemini/config/mcp_config.json` (CLI) 或 `~/.gemini/antigravity/mcp_config.json` (IDE)".to_string());
         lines.push("  （说明：未初始化状态下即使上述 MCP / 旧 Hook 仍被触发，也只会返回空工具/放行透传，不会重建 `~/.agent-body/`）".to_string());
     }
     lines.join("\n")

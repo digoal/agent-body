@@ -927,6 +927,15 @@ pub(crate) fn handle_init(
                 if written_files.iter().any(|p| p.ends_with(".claude/settings.local.json")) {
                     println!("  - 💡 `.claude/settings.local.json` 含本机绝对路径与 fail-closed Hook，属个人本地配置切勿提交至团队仓库");
                 }
+                if let Some(wp) = hook_written_path.as_deref() {
+                    if wp.ends_with(".gemini/config/hooks.json") {
+                        let home_hooks = std::env::var_os("HOME")
+                            .map(|h| std::path::PathBuf::from(h).join(".gemini/config/hooks.json"));
+                        if home_hooks.as_deref() != Some(std::path::Path::new(wp)) {
+                            println!("  - 💡 注意: AGY CLI 全局 Hook 从 ~/.gemini/config/hooks.json 加载；若需全局生效请使用 `--out-dir ~`");
+                        }
+                    }
+                }
             }
         }
         if let Some((hint, snippet)) = mcp_snippet {

@@ -746,7 +746,7 @@ pub(crate) enum EnvCommands {
 pub(crate) enum MemoryCommands {
     #[command(about = "写入一条新记忆（支持 pg_tx 双时态 fact_key 与 expected_epoch）")]
     Add {
-        #[arg(short, long, help = "记忆类型 (decision/task/experience/fact/note)", default_value = "decision")]
+        #[arg(short, long, visible_alias = "category", help = "记忆类型 (decision/task/experience/fact/note)", default_value = "decision")]
         r#type: String,
 
         #[arg(short, long, help = "记忆正文内容")]
@@ -839,7 +839,7 @@ pub(crate) enum MemoryCommands {
         #[arg(long, help = "可选：配合 --retire-id 校验 CAS 期望版本号")]
         expected_version: Option<u32>,
 
-        #[arg(long, help = "可选：配合 --retire-id 记录淘汰原因")]
+        #[arg(long, visible_alias = "reason", help = "可选：配合 --retire-id 记录淘汰原因")]
         retire_reason: Option<String>,
 
         #[arg(long, help = "可选：沿 supersedes 边双向追溯指定记忆 ID 的版本演进历史")]

@@ -172,6 +172,42 @@ pub fn handle_bridge_with_storage(
     handle_bridge_with_storage_for_client(event, BridgeClient::Agy, raw_stdin, cfg, storage)
 }
 
+/// 解析 Hook 标准输入 JSON；`pre_tool` 在非 Bypass 模式下遇到非空畸形 JSON 时直接 Fail-Closed 阻断。
+fn parse_hook_stdin_or_fail_closed(
+    ev: &str,
+    client: BridgeClient,
+    cfg: &Config,
+    raw_stdin: &str,
+) -> std::result::Result<Value, Value> {
+    let trimmed = raw_stdin.trim();
+    if trimmed.is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(val) => Ok(val),
+        Err(err) => {
+            if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
+                let deny = json!({
+                    "decision": "deny",
+                    "reason": format!(
+                        "[agent-body 阻断] pre_tool Hook 输入 JSON 解析失败 (fail-closed): {}",
+                        err
+                    )
+                });
+                Err(render_outgoing_response(
+                    client,
+                    ev,
+                    &deny,
+                    &json!({}),
+                    &json!({}),
+                ))
+            } else {
+                Ok(json!({}))
+            }
+        }
+    }
+}
+
 /// 已持有 `Storage` 时的多客户端桥接入口
 pub fn handle_bridge_with_storage_for_client(
     event: &str,
@@ -181,8 +217,10 @@ pub fn handle_bridge_with_storage_for_client(
     storage: &Storage,
 ) -> Result<Value> {
     let ev = event.trim().to_ascii_lowercase();
-    let raw_payload: Value =
-        serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
+    let raw_payload = match parse_hook_stdin_or_fail_closed(&ev, client, cfg, raw_stdin) {
+        Ok(val) => val,
+        Err(deny_resp) => return Ok(deny_resp),
+    };
     let payload = attach_agent_identity(
         cfg,
         client,
@@ -302,8 +340,10 @@ where
     F: Fn() -> Result<Storage>,
 {
     let ev = event.trim().to_ascii_lowercase();
-    let raw_payload: Value =
-        serde_json::from_str(raw_stdin.trim()).unwrap_or_else(|_| json!({}));
+    let raw_payload = match parse_hook_stdin_or_fail_closed(&ev, client, cfg, raw_stdin) {
+        Ok(val) => val,
+        Err(deny_resp) => return Ok(deny_resp),
+    };
     let payload = attach_agent_identity(
         cfg,
         client,
@@ -2297,6 +2337,43 @@ mod tests {
         assert_eq!(
             resumed.resumed_by_brain.as_deref(),
             Some("hook:claude:user_prompt")
+        );
+    }
+
+    #[test]
+    fn test_pre_tool_malformed_json_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::default();
+        cfg.data_dir = dir.path().to_path_buf();
+        cfg.db_path = dir.path().join("body.db");
+        let ledger = ReadLedgerStore::with_dir(dir.path().to_path_buf());
+        let wm = WatermarkStore::with_dir(dir.path().to_path_buf());
+
+        let agy_out = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Agy,
+            "{bad json",
+            &cfg,
+            &ledger,
+            &wm,
+            || Err(anyhow::anyhow!("no db")),
+        )
+        .expect("agy fail-closed");
+        assert_eq!(agy_out["decision"], "deny");
+
+        let claude_out = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            "{bad json",
+            &cfg,
+            &ledger,
+            &wm,
+            || Err(anyhow::anyhow!("no db")),
+        )
+        .expect("claude fail-closed");
+        assert_eq!(
+            claude_out["hookSpecificOutput"]["permissionDecision"],
+            "deny"
         );
     }
 }

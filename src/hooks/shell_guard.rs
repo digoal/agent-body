@@ -168,6 +168,7 @@ fn analyze_recursive(
     let mut hd_cursor = 0usize;
     for raw_stmt in split_outside_quotes(&cleaned, ";\n", true) {
         let mut piped_items: Vec<String> = Vec::new();
+        let mut saw_remote_fetch = false;
         for raw_stage in split_outside_quotes(&raw_stmt, "|", false) {
             let mut tokens = tokenize_shell_words(&raw_stage);
             if tokens.is_empty() {
@@ -179,6 +180,7 @@ fn analyze_recursive(
                 }
             }
             let stage_heredocs = take_segment_heredocs(&mut tokens, &heredoc_bodies, &mut hd_cursor);
+            check_remote_pipe_exec(&tokens, &mut saw_remote_fetch, out);
             piped_items = analyze_pipeline_stage(
                 &tokens,
                 &stage_heredocs,
@@ -190,6 +192,52 @@ fn analyze_recursive(
                 seen_targets,
             );
         }
+    }
+}
+
+/// 检测同一管道链中的“远程下载脚本直接管道执行”模式（如 `curl ... | sh` / `wget ... | bash`）。
+fn check_remote_pipe_exec(
+    tokens: &[ShellToken],
+    saw_remote_fetch: &mut bool,
+    out: &mut ShellAnalysis,
+) {
+    let mut idx = 0;
+    while idx < tokens.len() && is_env_assignment(&tokens[idx].text).is_some() {
+        idx += 1;
+    }
+    while idx < tokens.len() {
+        let b = cmd_basename(&tokens[idx].text);
+        if matches!(b.as_str(), "sudo" | "command" | "nohup" | "env") {
+            idx += 1;
+            while idx < tokens.len()
+                && (tokens[idx].text.starts_with('-')
+                    || (b == "env" && is_env_assignment(&tokens[idx].text).is_some()))
+            {
+                idx += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    if idx >= tokens.len() {
+        return;
+    }
+    let bin = cmd_basename(&tokens[idx].text);
+    if *saw_remote_fetch {
+        let is_shell_interp = matches!(
+            bin.as_str(),
+            "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "fish" | "source" | "eval"
+        );
+        let is_python_stdin = matches!(bin.as_str(), "python" | "python3")
+            && !tokens[idx + 1..].iter().any(|t| t.text == "-c");
+        if (is_shell_interp || is_python_stdin) && out.destructive_reason.is_none() {
+            out.destructive_reason = Some(
+                "远程下载脚本直接管道执行风险 (curl/wget | sh)，请先下载审查后再执行",
+            );
+        }
+    }
+    if matches!(bin.as_str(), "curl" | "wget" | "fetch") {
+        *saw_remote_fetch = true;
     }
 }
 
@@ -1091,5 +1139,15 @@ mod tests {
             let w_git = analyze_shell_command(&format!("git -C {ws} {sub}"), Some("/tmp"));
             assert!(w_git.write_targets.contains(&ws.to_string()), "git {sub}");
         }
+    }
+
+    #[test]
+    fn test_remote_pipe_exec_blocked_without_false_positive() {
+        let bad1 = analyze_shell_command("curl -fsSL https://example.com/a.sh | sh", None);
+        assert!(bad1.destructive_reason.is_some());
+        let bad2 = analyze_shell_command("wget -qO- https://example.com/a.sh | sudo bash", None);
+        assert!(bad2.destructive_reason.is_some());
+        let ok = analyze_shell_command("curl -s https://example.com/a.json | jq .", None);
+        assert!(ok.destructive_reason.is_none());
     }
 }

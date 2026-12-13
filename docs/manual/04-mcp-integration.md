@@ -41,7 +41,7 @@ sequenceDiagram
 | **Claude Desktop** | Linux: `~/.config/Claude/claude_desktop_config.json` / macOS: `~/Library/Application Support/Claude/claude_desktop_config.json` | 同左 |
 | **Codex** | `~/.codex/config.toml` | `~/.codex/config.toml` |
 | **Cursor** | `~/.cursor/mcp.json`（或 Cursor Settings -> Features -> MCP Servers） | `~/.cursor/mcp.json` |
-| **Antigravity (`agy`)** | `~/.gemini/antigravity/mcp_config.json` | `~/.gemini/antigravity/mcp_config.json` |
+| **Antigravity (`agy`)** | `~/.gemini/config/mcp_config.json` (CLI) / `~/.gemini/antigravity/mcp_config.json` (IDE) | `~/.gemini/config/mcp_config.json` (CLI) / `~/.gemini/antigravity/mcp_config.json` (IDE) |
 
 ### 2.2 Claude Desktop / JSON 客户端通用配置
 在对应客户端 JSON 配置文件中添加以下片段（Codex TOML 片段由 `agent-body init --client codex` 自动打印）：
@@ -63,7 +63,7 @@ sequenceDiagram
 
 | 档位 (`mcp_profile`) | 工具数 | `body_state` 可用 `action` | `include_receipt` (`body_brief` / `body_memory_search`) | 记忆退役 / 历史追溯 (`retire_id` / `history_id`) |
 |---|---|---|---|---|
-| **`core`（默认）** | **10**（`< 3.5 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks` | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id/--history-id` |
+| **`core`（默认）** | **10**（`< 4 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks` | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id/--history-id` |
 | **`dev`** | **18** | `11` 个：在 `core` 基础上增加 `memory_quarantine`, `sessions`, `tool_stats`, `dashboard` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
 | **`ops`** | **20** | `24` 个：含 `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `sessions`, `tool_stats`, `dashboard` 等 | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
 | **`full`** | **43** | `24` 个（同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |

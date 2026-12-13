@@ -51,10 +51,10 @@ agent-body body manifest
 
 > **安全、档位边界与退出保障**：
 > - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；Claude Code Hook 会写入个人本地配置 `.claude/settings.local.json`（含本机绝对路径，切勿提交到团队仓库），团队共享 `.claude/settings.json` 保持零改动；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。若被修改的 `CLAUDE.md` 已被 Git 跟踪，提交前请先 `git diff` 确认或按需忽略。
-> - `core` 档位（10 个工具，Schema `< 3.5 KB`，实测 `3,485 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
+> - `core` 档位（10 个工具，净工具 Schema `3,485 B` / `tools/list` 约 `3.8 KB`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
 > - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，**请务必先用 `uninstall` 剥离 Hook，不要直接删目录**（否则仓库残留的 fail-closed Hook 会阻断客户端工具调用）：
 >   - 若仓库生成过项目级 Hook：`agent-body uninstall --out-dir . --purge-data`（可先加 `--dry-run` 预览）；
->   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json` 或 `~/.gemini/antigravity/mcp_config.json`）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。
+>   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` (AGY CLI) 或 `~/.gemini/antigravity/mcp_config.json` (IDE)）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。
 
 ---
 
