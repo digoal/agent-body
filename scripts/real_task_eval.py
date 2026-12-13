@@ -340,7 +340,18 @@ def report(args: argparse.Namespace) -> int:
         effective_target = 0.30
 
     paired_mode = bool(args.paired or control_runs)
-    treatment_eval = evaluate_arm(treatment_runs, task_ids, args.models, args.clients, args.repeat)
+    if args.tasks < len(task_ids):
+        recorded_task_ids = sorted({run["task_id"] for run in runs})
+        if len(recorded_task_ids) > args.tasks:
+            raise ValueError(
+                f"recorded task count ({len(recorded_task_ids)}) exceeds --tasks ({args.tasks})"
+            )
+        missing_slots = args.tasks - len(recorded_task_ids)
+        fill_ids = [tid for tid in sorted(task_ids) if tid not in recorded_task_ids][:missing_slots]
+        eval_task_ids = set(recorded_task_ids + fill_ids)
+    else:
+        eval_task_ids = task_ids
+    treatment_eval = evaluate_arm(treatment_runs, eval_task_ids, args.models, args.clients, args.repeat)
 
     if not paired_mode:
         coverage_errors = list(treatment_eval["coverage_errors"])
@@ -354,7 +365,7 @@ def report(args: argparse.Namespace) -> int:
         out: dict = {
             "track": track,
             "token_metric": token_metric,
-            "task_count": len(tasks),
+            "task_count": len(eval_task_ids),
             "run_count": treatment_eval["run_count"],
             "expected_runs": treatment_eval["expected_runs"],
             "paired_mode": False,
@@ -386,7 +397,7 @@ def report(args: argparse.Namespace) -> int:
         baseline_tok = args.baseline_tokens_median
         baseline_ci_tok = getattr(args, "baseline_cache_inclusive_tokens_median", None)
     else:
-        control_eval = evaluate_arm(control_runs, task_ids, args.models, args.clients, args.repeat)
+        control_eval = evaluate_arm(control_runs, eval_task_ids, args.models, args.clients, args.repeat)
         coverage_errors = [f"[control] {msg}" for msg in control_eval["coverage_errors"]] + [
             f"[treatment] {msg}" for msg in treatment_eval["coverage_errors"]
         ]
@@ -420,7 +431,7 @@ def report(args: argparse.Namespace) -> int:
         out = {
             "track": track,
             "token_metric": token_metric,
-            "task_count": len(tasks),
+            "task_count": len(eval_task_ids),
             "run_count": len(runs),
             "expected_runs": treatment_eval["expected_runs"] * 2,
             "paired_mode": True,
@@ -668,8 +679,10 @@ def main() -> int:
             return record_run(args)
         if args.command == "report":
             task_total = len(load_tasks(Path(args.task_manifest)))
-            if args.tasks != task_total:
-                raise ValueError(f"--tasks must match manifest ({args.tasks} != {task_total})")
+            if args.tasks < 1 or args.tasks > task_total:
+                raise ValueError(
+                    f"--tasks must be between 1 and manifest size {task_total} (got {args.tasks})"
+                )
             return report(args)
         parser.error("unknown command")
     except (ValueError, OSError, json.JSONDecodeError) as exc:

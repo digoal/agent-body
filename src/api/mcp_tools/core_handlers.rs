@@ -65,7 +65,18 @@ impl McpToolRegistry {
 
             "body_placement_suggest" => {
                 let engine = PlacementEngine::new(self.storage.clone());
-                let object_type = args.get("object_type").and_then(|v| v.as_str()).unwrap_or("project").to_string();
+                let object_type = args
+                    .get("object_type")
+                    .or_else(|| args.get("type"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Missing required parameter 'object_type' (expected one of: project, script, skill, note, tmp, src, other)"
+                        )
+                    })?
+                    .to_string();
                 let name_arg = args.get("name").and_then(|v| v.as_str()).unwrap_or("unnamed").to_string();
                 let intent = args.get("intent").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let security_level = args.get("security_level").and_then(|v| v.as_str()).unwrap_or("internal").to_string();

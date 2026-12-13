@@ -17,7 +17,7 @@ sequenceDiagram
     Agent->>Agent Body: JSON-RPC "initialize"
     Agent Body-->>Agent: capabilities (tools: true), serverInfo
     Agent->>Agent Body: JSON-RPC "tools/list"
-    Agent Body-->>Agent: 返回 43 个原生工具列表与 JSON Schema
+    Agent Body-->>Agent: 返回对应档位工具列表与 JSON Schema (core 10 / full 43)
     Agent->>Agent Body: JSON-RPC "tools/call" (body_brief)
     Agent Body->>SQLite: 聚合查询物理感官、规约、海马体与跨大脑接力胶囊
     Agent Body-->>Agent: 返回结果内容文本
@@ -89,7 +89,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
-| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段） | `memory_type`, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
+| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段） | `type`（兼容别名 `memory_type`）, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
 | `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `include_receipt`（完整档另含 `as_of_epoch`, `include_history`, `tenant_scope`） |
 | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、`retire_id`/`history_id` 修订链追溯与 CAS 淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `retire_id`, `expected_version`, `retire_reason`, `history_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
@@ -145,7 +145,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 **响应**:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"agent-body","version":"1.1.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"agent-body","version":"1.2.8"}}}
 ```
 
 ### (2) 工具调用 (`tools/call`) — 放置建议
@@ -158,7 +158,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
   "params": {
     "name": "body_placement_suggest",
     "arguments": {
-      "type": "script",
+      "object_type": "script",
       "name": "sec_fetcher",
       "intent": "抓取上市公司财报"
     }

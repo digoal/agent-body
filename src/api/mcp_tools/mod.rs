@@ -55,10 +55,19 @@ impl McpToolRegistry {
                 .and_then(|v| v.as_str())
                 .unwrap_or("manifest");
             if !crate::api::mcp_schemas::body_state_action_allowed_in_profile(self.profile, action) {
-                bail!(
-                    "body_state action '{}' is not available in MCP profile '{}' (switch to 'ops' or 'full')",
+                let required_hint = if crate::api::mcp_schemas::body_state_action_allowed_in_profile(
+                    crate::config::McpToolProfile::Dev,
                     action,
-                    self.profile.as_str()
+                ) {
+                    "switch to 'dev', 'ops' or 'full'"
+                } else {
+                    "switch to 'ops' or 'full'"
+                };
+                bail!(
+                    "body_state action '{}' is not available in MCP profile '{}' ({})",
+                    action,
+                    self.profile.as_str(),
+                    required_hint
                 );
             }
         }

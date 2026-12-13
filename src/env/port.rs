@@ -49,7 +49,7 @@ impl PortChecker {
         if let Some((pid, inode)) = occupied_ports.get(&port) {
             // 端口被占用，解析 pid 信息
             let conflict_info = Self::resolve_process_info(*pid);
-            let free_ports = Self::find_next_free_ports(port.saturating_add(1), suggest_count, &occupied_ports);
+            let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
 
             let advice = if let Some(ref p) = conflict_info {
                 format!(
@@ -82,7 +82,7 @@ impl PortChecker {
                     advice: format!("✅ 端口 {} 处于空闲可用状态，可以安全绑定启动服务。", port),
                 })
             } else {
-                let free_ports = Self::find_next_free_ports(port.saturating_add(1), suggest_count, &occupied_ports);
+                let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
                 Ok(PortCheckResult {
                     port,
                     status: "OCCUPIED".to_string(),
@@ -198,7 +198,7 @@ impl PortChecker {
         let command = fs::read_to_string(cmdline_path)
             .map(|s| {
                 let raw = s.replace('\0', " ").trim().to_string();
-                crate::scanner::metadata::SecretRedactor::redact(&raw)
+                crate::scanner::metadata::SecretRedactor::redact(&raw).trim().to_string()
             })
             .unwrap_or_else(|_| name.clone());
 

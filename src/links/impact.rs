@@ -276,7 +276,7 @@ impl ImpactAnalyzer {
 
         let summary = if total_count == 0 && !is_indexed {
             format!(
-                "⚠️ 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 或 `agent-body links scan` 后再查询。{}",
+                "⚠️ 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 后再查询。{}",
                 target_id, codegraph_tip
             )
         } else if total_count == 0 {
@@ -380,7 +380,7 @@ impl ImpactAnalyzer {
         };
         let summary = if total_count == 0 && !is_indexed {
             format!(
-                "⚠️ [engine: relate-ffi] 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 或 `agent-body links scan` 后再查询。{}",
+                "⚠️ [engine: relate-ffi] 路径/对象 '{}' 尚未被本体索引（资产表与关系图谱中均无记录），无法判定爆炸半径 (Risk: UNKNOWN)。请先运行 `agent-body asset scan <目录>` 后再查询。{}",
                 target_id, codegraph_tip
             )
         } else if total_count == 0 {

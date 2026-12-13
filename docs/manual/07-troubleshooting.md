@@ -136,7 +136,7 @@
 
 ## 6. 全栈可观测排障、W3C Trace 链路追踪与 `OBS-01~05` 自诊断 (Phase 74)
 
-### Q12: 请求返回 401/403 或 Web/探针响应变慢，如何端到端串联日志与审计记录？
+### Q13: 请求返回 401/403 或 Web/探针响应变慢，如何端到端串联日志与审计记录？
 - **排查步骤**:
   1. 在调用客户端查看 HTTP 响应头 **`X-Trace-Id`** 与 **`traceparent`**（旗舰 Web 端允许调用方入站透传标准 W3C `traceparent`）；
   2. 将守护进程开启 `AGENT_BODY_LOG_FORMAT=json` 后，直接用同一 `trace_id` 检索单行 JSONL 日志、`audit_events` 表或 `agent-body-probe` 的 SIEM RFC 5424 `trace_id="..."` 字段；
@@ -147,7 +147,7 @@
      agent-body-probe diagnose --limit 20
      ```
 
-### Q13: `agent-body-probe diagnose` 报出 `OBS-01` ~ `OBS-05` 异常怎么处置？
+### Q14: `agent-body-probe diagnose` 报出 `OBS-01` ~ `OBS-05` 异常怎么处置？
 | 规则码 | 级别 | 触发语义 | 推荐处置动作 |
 |---|---|---|---|
 | `OBS-01` | `warn` | 鉴权或 RBAC/RLS 访问拒绝数达标 | 核对 Bearer Token、mTLS 证书 CN 与租户 `host_labels` 映射 |

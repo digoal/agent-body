@@ -97,7 +97,7 @@ impl ProcessNetTopology {
 
         if let Some(fact) = occupied {
             let occupied_ports_set: Vec<u16> = all_ports.iter().map(|p| p.port).collect();
-            let free_ports = Self::find_next_free_ports(port + 1, suggest_count, &occupied_ports_set);
+            let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports_set);
 
             let advice = if let Some(ref proc_name) = fact.process_name {
                 format!(
@@ -137,7 +137,7 @@ impl ProcessNetTopology {
                 })
             } else {
                 let occupied_ports_set: Vec<u16> = all_ports.iter().map(|p| p.port).collect();
-                let free_ports = Self::find_next_free_ports(port + 1, suggest_count, &occupied_ports_set);
+                let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports_set);
                 Ok(PortQueryFactResult {
                     port,
                     status: "OCCUPIED".to_string(),

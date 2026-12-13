@@ -792,17 +792,28 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
                             | ".."
                             | "../*"
                             | "/usr"
-                            | "/usr/*"
                             | "/var/lib"
-                            | "/var/lib/*"
                             | "/home"
                             | "/home/*"
                             | "/root"
                             | "/root/*"
-                    )
+                            | "/etc"
+                            | "/boot"
+                            | "/bin"
+                            | "/sbin"
+                            | "/lib"
+                            | "/lib64"
+                    ) || clean.starts_with("/etc/")
+                        || clean.starts_with("/boot/")
+                        || clean.starts_with("/bin/")
+                        || clean.starts_with("/sbin/")
+                        || clean.starts_with("/lib/")
+                        || clean.starts_with("/lib64/")
+                        || clean.starts_with("/usr/")
+                        || clean.starts_with("/var/lib/")
                 })
             {
-                out.destructive_reason = Some("根目录或家目录递归强制删除风险 (rm -rf)");
+                out.destructive_reason = Some("根目录、家目录或系统关键路径递归强制删除风险 (rm -rf)");
             }
         }
         s if s == "mkfs" || s.starts_with("mkfs.") => {
