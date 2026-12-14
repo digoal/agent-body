@@ -236,7 +236,12 @@ impl AgentHookEngine {
                     caller_id,
                     caller_session,
                 ) {
-                    warnings.push(format!("🛑 [CRITICAL · 协作锁阻断] 目标端口 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！立即绑定将引发冲突！", port, lock.holder_agent, lock.expires_at));
+                    warnings.push(format!(
+                        "🛑 [CRITICAL · 协作锁阻断] 目标端口 `{}` 已被 Agent `{}` 加协作锁（有效期至 {}）！立即绑定将引发冲突！",
+                        port,
+                        lock.holder_agent,
+                        Self::format_lock_expiry_local(&lock.expires_at)
+                    ));
                     suggestions.push(format!("请等待 Agent `{}` 释放该端口锁，或使用同持有者会话协同操作", lock.holder_agent));
                     critical_blocked = true;
                 }
@@ -245,6 +250,7 @@ impl AgentHookEngine {
 
         // 2. 关键系统文件修改与爆炸半径排查 (write_file, edit_file 等)
         let path_opt = args.get("path")
+            .or_else(|| args.get("Path"))
             .or_else(|| args.get("file_path"))
             .or_else(|| args.get("target"))
             .and_then(|v| v.as_str());
@@ -338,7 +344,12 @@ impl AgentHookEngine {
                     caller_id,
                     caller_session,
                 ) {
-                    warnings.push(format!("🛑 [CRITICAL · 协作锁阻断] 目标服务 `{}` 已被 Agent `{}` 加排他锁（有效期至 {}）！", svc, lock.holder_agent, lock.expires_at));
+                    warnings.push(format!(
+                        "🛑 [CRITICAL · 协作锁阻断] 目标服务 `{}` 已被 Agent `{}` 加排他锁（有效期至 {}）！",
+                        svc,
+                        lock.holder_agent,
+                        Self::format_lock_expiry_local(&lock.expires_at)
+                    ));
                     suggestions.push(format!("操作服务可能导致竞争冲突，请等待 Agent `{}` 操作完成", lock.holder_agent));
                     critical_blocked = true;
                 }
@@ -446,6 +457,17 @@ impl AgentHookEngine {
             || tool_lower.starts_with("get")
     }
 
+    /// 将协作锁 RFC3339 过期时间格式化为宿主机本地时区，与 CLI 看板保持一致
+    fn format_lock_expiry_local(ts: &str) -> String {
+        chrono::DateTime::parse_from_rfc3339(ts)
+            .map(|dt| {
+                dt.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S %:z")
+                    .to_string()
+            })
+            .unwrap_or_else(|_| ts.to_string())
+    }
+
     /// 归一化路径并尽量跟随已存在目录/文件的符号链接，防止通过软链接绕过红线与锁边界
     fn resolve_path_for_guard(raw_path: &str, cwd: Option<&str>) -> String {
         let normalized = crate::hooks::shell_guard::normalize_shell_path(raw_path, cwd);
@@ -491,7 +513,11 @@ impl AgentHookEngine {
                 ) {
                     warnings.push(format!(
                         "🛑 [CRITICAL · 协作锁阻断] 目标路径 `{}` 已被 Agent `{}` 加协作锁（{}:{}，有效期至 {}）！",
-                        candidate, lock.holder_agent, lock.resource_type, lock.resource_id, lock.expires_at
+                        candidate,
+                        lock.holder_agent,
+                        lock.resource_type,
+                        lock.resource_id,
+                        Self::format_lock_expiry_local(&lock.expires_at)
                     ));
                     suggestions.push(format!(
                         "请等待 Agent `{}` 释放该协作锁，避免并发覆盖修改",
@@ -511,7 +537,12 @@ impl AgentHookEngine {
                     {
                         *subagent_contention_warning = Some(format!(
                             "同会话协作锁竞争警告: 目标路径 `{}` ({}:{}, 有效期至 {}) 当前由同会话 subagent `{}` 持有写入归属，现 subagent `{}` 尝试并发修改。请确认是否继续覆盖或协调串行操作。",
-                            candidate, resource_type, resource_id, expires_at, holder_subagent, req_subagent
+                            candidate,
+                            resource_type,
+                            resource_id,
+                            Self::format_lock_expiry_local(&expires_at),
+                            holder_subagent,
+                            req_subagent
                         ));
                     }
                 }
@@ -547,6 +578,14 @@ impl AgentHookEngine {
         suggestions: &mut Vec<String>,
     ) -> bool {
         if Self::is_read_only_tool(tool_lower) {
+            if let Some(desc) = crate::hooks::shell_guard::check_credential_read_path(path_str) {
+                warnings.push(format!(
+                    "🛑 [CRITICAL · 安全红线] 检测到敏感凭据读取目标 `{}` ({})",
+                    path_str, desc
+                ));
+                suggestions.push("禁止直接读取私钥或凭据原文。".to_string());
+                return true;
+            }
             return false;
         }
         if let Some(desc) = crate::hooks::shell_guard::check_critical_path(path_str) {
@@ -902,6 +941,40 @@ mod tests {
         }));
         assert!(res.has_warnings, "父目录被锁时写子路径必须告警");
         assert!(res.warnings.iter().any(|w| w.contains("已被 Agent `agent-alpha` 加协作锁")));
+    }
+
+    #[test]
+    fn test_agent_pre_hook_blocks_credential_read_paths() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let hook_engine = AgentHookEngine::new(storage);
+
+        let res_ssh = hook_engine.pre_tool_call("Read", &serde_json::json!({
+            "file_path": "/root/.ssh/id_rsa"
+        }));
+        assert!(!res_ssh.allowed, "Read ~/.ssh/id_rsa 必须被 body_hook_pre 阻断");
+        assert!(res_ssh.warnings.iter().any(|w| w.contains("敏感凭据读取目标")));
+
+        let res_env = hook_engine.pre_tool_call("read_file", &serde_json::json!({
+            "Path": "/tmp/project/.env"
+        }));
+        assert!(!res_env.allowed, "read_file .env 必须被 body_hook_pre 阻断");
+
+        let res_hosts = hook_engine.pre_tool_call("Read", &serde_json::json!({
+            "file_path": "/etc/hosts"
+        }));
+        assert!(res_hosts.allowed, "常规只读文件 /etc/hosts 应保持放行");
+    }
+
+    #[test]
+    fn test_format_lock_expiry_local_matches_local_timezone() {
+        let formatted = AgentHookEngine::format_lock_expiry_local("2026-12-14T11:38:00Z");
+        let expected_offset = chrono::Local::now().format("%:z").to_string();
+        assert!(
+            formatted.ends_with(&expected_offset),
+            "expected local offset {}, got {}",
+            expected_offset,
+            formatted
+        );
     }
 
     #[test]
