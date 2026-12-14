@@ -164,10 +164,18 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             _ => {
-                eprintln!(
-                    "Agent Body 尚未初始化（未找到 {}），未创建任何状态目录。请先运行 `agent-body init` 完成初始化；如已卸载，请同时移除客户端配置中的残留引用。",
-                    missing_path.display()
-                );
+                if loaded_cfg_opt.is_some() {
+                    eprintln!(
+                        "Agent Body 尚未完成目标存储初始化（已检测到配置 {}，但未找到 {}），未创建任何状态目录。若刚修改了 data_dir/db_path，请重新运行 `agent-body init` 完成新目录建库（如需保留旧数据请先迁移原 body.db）。",
+                        guard_config_path.display(),
+                        missing_path.display()
+                    );
+                } else {
+                    eprintln!(
+                        "Agent Body 尚未初始化（未找到 {}），未创建任何状态目录。请先运行 `agent-body init` 完成初始化；如已卸载，请同时移除客户端配置中的残留引用。",
+                        missing_path.display()
+                    );
+                }
                 std::process::exit(1);
             }
         }

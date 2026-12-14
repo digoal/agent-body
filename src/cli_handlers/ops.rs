@@ -258,14 +258,15 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     if ok {
                         println!("✅ 锁 `{}` 已成功解除！(force={})", display_id, force);
                     } else if resolved_id.is_some() && !force {
-                        println!(
-                            "⚠️ 锁 `{}` 释放被拒绝：当前非持有者 (请指定正确的 --holder-agent 或使用 --force=true)。",
+                        anyhow::bail!(
+                            "锁 `{}` 释放被拒绝：当前非持有者 (请指定正确的 --holder-agent 或使用 --force=true)",
                             display_id
                         );
-                        anyhow::bail!("锁 `{}` 释放被拒绝：当前非持有者", display_id);
                     } else {
-                        println!("⚠️ 未找到指定锁（lock_id/资源标识均未命中活跃锁）或该锁已自动过期。");
-                        anyhow::bail!("未找到活跃锁或已过期: {}", display_id);
+                        anyhow::bail!(
+                            "未找到指定锁（lock_id/资源标识均未命中活跃锁）或该锁已自动过期: {}",
+                            display_id
+                        );
                     }
                 }
                 CoordinationCommands::Renew {

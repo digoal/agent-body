@@ -497,7 +497,7 @@ fn is_matching_agent_body_cmd(cur_cmd: &str, tpl_cmd: &str) -> bool {
 }
 
 fn backup_existing_file(full_path: &Path, existing_content: &str) -> Result<String> {
-    let ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
+    let ts = chrono::Local::now().format("%Y%m%d%H%M%S");
     let fname = full_path
         .file_name()
         .and_then(|s| s.to_str())
