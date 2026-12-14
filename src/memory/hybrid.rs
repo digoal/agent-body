@@ -339,6 +339,11 @@ impl HybridSearchEngine {
                     "fts_fallback".to_string(),
                     Some("embedding_unavailable".to_string()),
                 )
+            } else if all_memories_map.is_empty() {
+                (
+                    "hybrid_rrf".to_string(),
+                    Some("no_active_memories".to_string()),
+                )
             } else if !has_indexed_vectors {
                 (
                     "fts_only_no_vectors".to_string(),

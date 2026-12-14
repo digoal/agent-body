@@ -55,9 +55,10 @@ impl PortChecker {
             let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
 
             let advice = if let Some(ref p) = conflict_info {
+                let compact_cmd = Self::summarize_command_for_advice(&p.command);
                 format!(
                     "⚠️ 端口 {} 已被进程 '{}' (PID: {}, 用户: {}) 占用，命令行: {}。为避免服务冲突与踩踏，建议改用推荐空闲端口: {:?}",
-                    port, p.name, p.pid, p.owner, p.command, free_ports
+                    port, p.name, p.pid, p.owner, compact_cmd, free_ports
                 )
             } else {
                 format!(
@@ -94,6 +95,19 @@ impl PortChecker {
                     advice: format!("⚠️ 端口 {} 无法直接绑定 (可能处于 TIME_WAIT 或特殊权限受限)。建议改用推荐空闲端口: {:?}", port, free_ports),
                 })
             }
+        }
+    }
+
+    /// 将长多行命令行压缩为单行并在 120 字符处安全截断，避免 `advice` 可读性劣化
+    fn summarize_command_for_advice(cmd: &str) -> String {
+        let normalized: String = cmd.split_whitespace().collect::<Vec<_>>().join(" ");
+        const MAX_CHARS: usize = 120;
+        let mut chars = normalized.chars();
+        let prefix: String = chars.by_ref().take(MAX_CHARS).collect();
+        if chars.next().is_some() {
+            format!("{}...", prefix)
+        } else {
+            prefix
         }
     }
 
@@ -269,5 +283,14 @@ mod tests {
     fn test_check_port_rejects_zero() {
         let err = PortChecker::check_port(0, 3).expect_err("port 0 should be rejected");
         assert!(err.to_string().contains("1..=65535"));
+    }
+
+    #[test]
+    fn test_summarize_command_for_advice_truncates_multiline() {
+        let long_cmd = "python3 -c '\nimport time\n" .to_string() + &"x".repeat(150) + "\n'";
+        let summary = PortChecker::summarize_command_for_advice(&long_cmd);
+        assert!(!summary.contains('\n'));
+        assert!(summary.ends_with("..."));
+        assert!(summary.chars().count() <= 123);
     }
 }

@@ -421,6 +421,12 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                         for c in callers {
                             println!("  - [{}] {} ({}:{:?})", c.kind, c.qualified_name, c.file_path, c.line);
                         }
+                        if matches!(
+                            agent_body::links::codegraph_bridge::CodeGraphBridge::inspect_project(p),
+                            Ok(None)
+                        ) {
+                            println!("💡 提示: 未在 '{}' 及其父目录中检测到 .codegraph/ 索引，请先在仓库根目录执行 `codegraph init`。", path);
+                        }
                     } else {
                         let info = agent_body::links::codegraph_bridge::CodeGraphBridge::inspect_project(p)?;
                         match info {
