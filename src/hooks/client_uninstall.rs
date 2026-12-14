@@ -95,6 +95,32 @@ fn read_configured_data_dir(config_path: &Path) -> Option<PathBuf> {
     Some(cfg.data_dir)
 }
 
+/// 检查 `root` 下是否仍存在未在本次 `uninstalled` 列表中的其他受管客户端产物（用于保护共享 `.ripgreprc`）。
+fn has_other_managed_clients(root: &Path, uninstalled: &[ClientType], dry_run: bool) -> bool {
+    for &ct in &ALL_CLIENT_TYPES {
+        if ct == ClientType::Git || uninstalled.contains(&ct) {
+            continue;
+        }
+        let rel = ClientHookGenerator::default_relative_path(ct);
+        let candidate = root.join(rel);
+        if candidate.exists() {
+            if let Ok(content) = fs::read_to_string(&candidate) {
+                if content.contains(MD_BEGIN)
+                    || content.contains("agent-body")
+                    || content.contains("Agent Body")
+                {
+                    return true;
+                }
+            }
+        }
+        // dry_run 模式下若未实际删除，且未在 uninstalled 中的客户端有配套 hook 文件，也视为存在
+        if !dry_run && ct == ClientType::Claude && root.join(".claude/settings.local.json").exists() {
+            return true;
+        }
+    }
+    false
+}
+
 /// 从 `out_dir` 及指定的客户端列表安全清理托管区块、Hook 条目和可选本地数据目录
 pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
     let mut report = UninstallReport {
@@ -104,6 +130,7 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
 
     if let Some(raw_out_dir) = opts.out_dir.as_deref() {
         let mut seen_paths: HashSet<PathBuf> = HashSet::new();
+        let mut pending_ripgreprc: Vec<PathBuf> = Vec::new();
         for &client in &opts.clients {
             let root = ClientHookGenerator::normalize_target_dir(client, raw_out_dir);
             let mut rel_paths = Vec::new();
@@ -118,6 +145,12 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
             }
             for rel in rel_paths {
                 let full_path = root.join(rel);
+                if rel == ".ripgreprc" {
+                    if !pending_ripgreprc.contains(&full_path) {
+                        pending_ripgreprc.push(full_path);
+                    }
+                    continue;
+                }
                 if !seen_paths.insert(full_path.clone()) || !full_path.exists() {
                     continue;
                 }
@@ -126,6 +159,23 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
                 if !opts.dry_run {
                     cleanup_empty_parent_dirs(&full_path, &root);
                 }
+            }
+        }
+        for rg_path in pending_ripgreprc {
+            if !rg_path.exists() {
+                continue;
+            }
+            let root = rg_path.parent().unwrap_or(raw_out_dir);
+            if has_other_managed_clients(root, &opts.clients, opts.dry_run) {
+                report.skipped_files.push(format!(
+                    "{} (仍有其他托管客户端使用，保留共享 .ripgreprc)",
+                    rg_path.display()
+                ));
+                continue;
+            }
+            uninstall_single_artifact(&rg_path, MergeKind::RipgrepBlock, opts.dry_run, &mut report)?;
+            if !opts.dry_run {
+                cleanup_empty_parent_dirs(&rg_path, root);
             }
         }
         let digest_path = raw_out_dir.join(".agent-body/memory-digest.md");
@@ -391,26 +441,31 @@ fn prune_claude_hooks(root: &mut Map<String, Value>) -> bool {
             continue;
         };
         let orig_len = groups.len();
+        let mut ev_changed = false;
         groups.retain_mut(|group| {
             if entry_is_agent_body(group) {
-                changed = true;
+                ev_changed = true;
                 return false;
             }
             if let Some(inner) = group.get_mut("hooks").and_then(|v| v.as_array_mut()) {
                 let inner_before = inner.len();
                 inner.retain(|h| !entry_is_agent_body(h));
                 if inner.len() != inner_before {
-                    changed = true;
+                    ev_changed = true;
+                    return !inner.is_empty();
                 }
-                return !inner.is_empty();
+                return true;
             }
             true
         });
         if groups.len() != orig_len {
-            changed = true;
+            ev_changed = true;
         }
-        if groups.is_empty() {
-            hooks_obj.remove(&ev);
+        if ev_changed {
+            changed = true;
+            if groups.is_empty() {
+                hooks_obj.remove(&ev);
+            }
         }
     }
     if hooks_obj.is_empty() {
@@ -630,6 +685,44 @@ mod tests {
     }
 
     #[test]
+    fn test_uninstall_preserves_custom_claude_settings_local_empty_hooks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo_custom");
+        let data_dir = tmp.path().join("ab_data");
+        let config_path = data_dir.join("config.toml");
+        fs::create_dir_all(repo.join(".claude")).expect("mkdir .claude");
+        fs::create_dir_all(&data_dir).expect("mkdir data_dir");
+        fs::write(&config_path, "[runtime]\nmcp_profile = \"core\"\n").expect("seed config");
+        fs::write(
+            repo.join(".claude/settings.local.json"),
+            r#"{"permissions":{"allow":["Read(*)"]},"hooks":{"PreToolUse":[{"matcher":"Custom","hooks":[]}]}}"#,
+        )
+        .expect("seed settings.local.json");
+
+        ClientHookGenerator::generate(ClientType::Claude, Some(&repo), false)
+            .expect("generate claude hooks");
+
+        run_uninstall(&UninstallOptions {
+            clients: vec![ClientType::Claude],
+            out_dir: Some(repo.clone()),
+            purge_data: true,
+            dry_run: false,
+            data_dir,
+            config_path,
+        })
+        .expect("uninstall");
+
+        let after: Value = serde_json::from_str(
+            &fs::read_to_string(repo.join(".claude/settings.local.json")).expect("read after"),
+        )
+        .expect("parse after");
+        let serialized = after.to_string();
+        assert!(serialized.contains("Custom"), "custom matcher should survive: {serialized}");
+        assert!(serialized.contains("PreToolUse"), "hooks.PreToolUse should survive: {serialized}");
+        assert!(!serialized.contains("agent-body"), "agent-body hooks should be stripped: {serialized}");
+    }
+
+    #[test]
     fn test_issue_33_uninstall_skips_unmanaged_scripts_and_deletes_pure_files() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let repo = tmp.path().join("repo2");
@@ -686,6 +779,70 @@ mod tests {
         assert_eq!(
             render_uninitialized_bridge_passthrough("session_start", BridgeClient::Claude),
             json!({})
+        );
+    }
+
+    #[test]
+    fn test_uninstall_single_client_preserves_shared_ripgreprc_when_other_client_remains() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(&repo).expect("create repo");
+        let data_dir = temp.path().join("data");
+        let config_path = temp.path().join("config.toml");
+
+        ClientHookGenerator::generate(ClientType::Claude, Some(&repo), false)
+            .expect("generate claude hooks");
+        ClientHookGenerator::generate(ClientType::Cursor, Some(&repo), false)
+            .expect("generate cursor hooks");
+        assert!(repo.join(".ripgreprc").exists());
+
+        let report = run_uninstall(&UninstallOptions {
+            clients: vec![ClientType::Cursor],
+            out_dir: Some(repo.clone()),
+            purge_data: false,
+            dry_run: false,
+            data_dir,
+            config_path,
+        })
+        .expect("uninstall cursor");
+
+        assert!(
+            repo.join(".ripgreprc").exists(),
+            ".ripgreprc must be preserved while claude client artifacts remain"
+        );
+        assert!(
+            report
+                .skipped_files
+                .iter()
+                .any(|p| p.contains(".ripgreprc")),
+            "expected .ripgreprc in skipped_files, got {:?}",
+            report.skipped_files
+        );
+
+        // 再卸载最后一个托管客户端 claude，此时应清理 .ripgreprc
+        let data_dir2 = temp.path().join("data");
+        let config_path2 = temp.path().join("config.toml");
+        let report2 = run_uninstall(&UninstallOptions {
+            clients: vec![ClientType::Claude],
+            out_dir: Some(repo.clone()),
+            purge_data: false,
+            dry_run: false,
+            data_dir: data_dir2,
+            config_path: config_path2,
+        })
+        .expect("uninstall claude");
+
+        assert!(
+            !repo.join(".ripgreprc").exists(),
+            ".ripgreprc should be removed after all managed clients are uninstalled"
+        );
+        assert!(
+            report2
+                .removed_files
+                .iter()
+                .any(|p| p.ends_with(".ripgreprc")),
+            "expected .ripgreprc in removed_files, got {:?}",
+            report2.removed_files
         );
     }
 }

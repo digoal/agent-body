@@ -95,7 +95,10 @@ import shutil
 import subprocess
 import sys
 
-BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
+BODY_BIN = shutil.which("agent-body") or next(
+    (p for p in (os.path.expanduser("~/.local/bin/agent-body"), "/usr/local/bin/agent-body") if os.path.exists(p)),
+    "/usr/local/bin/agent-body",
+)
 
 
 def _is_bypass_mode() -> bool:
@@ -142,7 +145,13 @@ def main() -> None:
         sys.stdout.write(out + "\n")
     except Exception:
         if event == "pre_tool":
-            sys.stdout.write(json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) + "\n")
+            sys.stdout.write(json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "[agent-body 阻断] 本体守卫执行失败",
+                }
+            }) + "\n")
         else:
             sys.stdout.write("{}\n")
 
@@ -190,10 +199,13 @@ import shutil
 import subprocess
 import sys
 
-BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
+BODY_BIN = shutil.which("agent-body") or next(
+    (p for p in (os.path.expanduser("~/.local/bin/agent-body"), "/usr/local/bin/agent-body") if os.path.exists(p)),
+    "/usr/local/bin/agent-body",
+)
 
 
-def run_cli(args, stdin_text=None):
+def run_cli(args, stdin_text=None, expect_json=True):
     is_pre_tool = "pre_tool" in args or "pre" in args
     fallback = json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) if is_pre_tool else "{}"
     if not os.path.exists(BODY_BIN):
@@ -208,10 +220,15 @@ def run_cli(args, stdin_text=None):
             check=False,
         )
         out = (proc.stdout or "").strip()
-        if proc.returncode != 0 or not out:
-            return fallback
-        json.loads(out)
-        return out
+        if expect_json:
+            if proc.returncode != 0 or not out:
+                return fallback
+            json.loads(out)
+            return out
+        if out:
+            return out
+        err = (proc.stderr or "").strip()
+        return err if proc.returncode != 0 and err else fallback
     except Exception:
         return fallback
 
@@ -233,11 +250,11 @@ def main() -> None:
             raw = json.dumps(payload, ensure_ascii=False)
         print(run_cli(["hooks", "bridge", mode, "--client", "codex"], stdin_text=raw))
     elif mode == "brief":
-        print(run_cli(["brief"]))
+        print(run_cli(["brief"], expect_json=False))
     elif mode in ("distill", "outline", "read-ledger", "token-audit", "replay-bench"):
         sub = sys.argv[2:]
         args = ["distill"] + sub if mode == "distill" else ["hooks", mode] + sub
-        print(run_cli(args))
+        print(run_cli(args, expect_json=False))
     else:
         print(json.dumps({"status": "noop", "mode": mode}))
 
@@ -258,10 +275,13 @@ import shutil
 import subprocess
 import sys
 
-BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
+BODY_BIN = shutil.which("agent-body") or next(
+    (p for p in (os.path.expanduser("~/.local/bin/agent-body"), "/usr/local/bin/agent-body") if os.path.exists(p)),
+    "/usr/local/bin/agent-body",
+)
 
 
-def run_cli(args, stdin_text=None):
+def run_cli(args, stdin_text=None, expect_json=True):
     is_pre_tool = "pre_tool" in args or "pre" in args
     fallback = json.dumps({"decision": "deny", "reason": "[agent-body 阻断] 本体守卫执行失败"}) if is_pre_tool else "{}"
     if not os.path.exists(BODY_BIN):
@@ -276,10 +296,15 @@ def run_cli(args, stdin_text=None):
             check=False,
         )
         out = (proc.stdout or "").strip()
-        if proc.returncode != 0 or not out:
-            return fallback
-        json.loads(out)
-        return out
+        if expect_json:
+            if proc.returncode != 0 or not out:
+                return fallback
+            json.loads(out)
+            return out
+        if out:
+            return out
+        err = (proc.stderr or "").strip()
+        return err if proc.returncode != 0 and err else fallback
     except Exception:
         return fallback
 
@@ -331,7 +356,19 @@ def main() -> None:
         print("{}")
         return
     if mode == "brief":
-        print(run_cli(["brief"]))
+        brief_out = run_cli(["brief"], expect_json=False)
+        session_raw = run_cli(["hooks", "bridge", "session_start", "--client", "hermes"], stdin_text=_bridge_payload("session_start"))
+        try:
+            session_obj = json.loads(session_raw)
+        except Exception:
+            session_obj = {}
+        capsule = str(session_obj.get("additional_context") or "").strip()
+        if capsule and brief_out and brief_out != "{}":
+            print(f"{brief_out}\n\n{capsule}")
+        elif capsule:
+            print(capsule)
+        else:
+            print(brief_out)
     elif mode in ("pre", "pre_tool"):
         print(run_cli(["hooks", "bridge", "pre_tool", "--client", "hermes"], stdin_text=_bridge_payload(mode)))
     elif mode in ("post", "post_tool"):
@@ -341,7 +378,7 @@ def main() -> None:
     elif mode in ("distill", "outline", "read-ledger", "token-audit", "replay-bench"):
         sub = sys.argv[2:]
         args = ["distill"] + sub if mode == "distill" else ["hooks", mode] + sub
-        print(run_cli(args))
+        print(run_cli(args, expect_json=False))
     else:
         print(json.dumps({"status": "noop", "mode": mode}))
 

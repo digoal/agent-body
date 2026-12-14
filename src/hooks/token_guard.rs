@@ -241,7 +241,7 @@ pub(crate) fn has_any_slice_args(args: &Value) -> bool {
     has_any_slice_or_offset(args)
 }
 
-fn detect_noise_path(raw_path: &str, extra_dirs: &[String]) -> Option<String> {
+pub(crate) fn detect_noise_path(raw_path: &str, extra_dirs: &[String]) -> Option<String> {
     if raw_path.trim().is_empty() {
         return None;
     }
@@ -810,11 +810,10 @@ fn shell_single_quote(input: &str) -> String {
 }
 
 fn wrap_with_distill(cmd: &str, kind: DistillKind, max_lines: usize, max_bytes: usize) -> String {
-    let bin = std::env::var("AGENT_BODY_DISTILL_BIN").ok();
-    let bin_ref = bin.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("agent-body");
+    let bin = crate::hooks::distill::resolve_distill_bin();
     format!(
         "{} distill --kind {} --max-lines {} --max-bytes {} --shell {}",
-        bin_ref,
+        bin,
         kind.as_str(),
         max_lines,
         max_bytes,
@@ -1313,5 +1312,12 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn test_distill_skip_recognizes_absolute_path_binary() {
+        assert!(should_skip_distill(
+            "/home/user/.local/bin/agent-body distill --kind build_test --shell 'cargo test'"
+        ));
     }
 }

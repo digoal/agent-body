@@ -41,7 +41,7 @@ pub const OPS_EXTRA_TOOL_NAMES: &[&str] = &[
     "body_benchmark",
 ];
 
-/// Core 档位允许的 body_state 操作子集（6 个核心动作，拆解 23-action God Tool 膨胀）
+/// Core 档位允许的 body_state 操作子集（7 个核心动作，拆解 23-action God Tool 膨胀）
 pub const CORE_BODY_STATE_ACTIONS: &[&str] = &[
     "manifest",
     "vitals",
@@ -66,6 +66,44 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "tool_stats",
     "dashboard",
 ];
+
+/// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
+pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
+    "manifest",
+    "vitals",
+    "envelope",
+    "handoff_save",
+    "handoff_resume",
+    "heal",
+    "locks",
+    "peers",
+    "memory_trust_update",
+    "memory_quarantine",
+    "audit_pending_intents",
+    "runtime_mode",
+    "runtime_status",
+    "ab_report",
+    "ab_compare",
+    "perf_snapshot",
+    "perf_report",
+    "perf_awr",
+    "perf_snapshots",
+    "perf_reports",
+    "perf_delete",
+    "delete_snapshot",
+    "delete_perf_report",
+    "delete_awr_report",
+    "perf_tune",
+    "metrics",
+    "sessions",
+    "tool_stats",
+    "statements",
+    "dashboard",
+];
+
+pub fn is_known_body_state_action(action: &str) -> bool {
+    ALL_BODY_STATE_ACTIONS.contains(&action)
+}
 
 pub fn body_state_action_allowed_in_profile(profile: McpToolProfile, action: &str) -> bool {
     match profile {
@@ -170,6 +208,7 @@ fn compact_core_schema(mut schema: Value) -> Value {
                         "open_blockers": { "type": "array", "items": { "type": "string" } },
                         "next_step_hint": { "type": "string" },
                         "checkpoint_id": { "type": "string" },
+                        "workspace_root": { "type": "string" },
                         "lock_action": { "type": "string" },
                         "resource_type": { "type": "string" },
                         "resource_id": { "type": "string" },
@@ -746,8 +785,8 @@ mod tests {
         assert_eq!(core.len(), 10);
         let serialized = serde_json::to_string(&core).expect("serialize core schemas");
         assert!(
-            serialized.len() < 3_500,
-            "Core schemas should stay < 3500 B, got {} B",
+            serialized.len() < 3_600,
+            "Core schemas should stay < 3600 B, got {} B",
             serialized.len()
         );
 
@@ -801,7 +840,8 @@ mod tests {
         let core_props = core_body_state["inputSchema"]["properties"]
             .as_object()
             .expect("core body_state props");
-        assert_eq!(core_props.len(), 18);
+        assert_eq!(core_props.len(), 19);
+        assert!(core_props.contains_key("workspace_root"));
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         assert_eq!(full.len(), 43);

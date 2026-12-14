@@ -242,7 +242,25 @@ impl ContinuityManager {
             .as_deref()
             .and_then(Self::resolve_workspace_root);
         let checkpoint_id = if from_brain.starts_with("hook:") && !session_id.is_empty() {
-            format!("cp-auto-{}", &sha256_hex(&session_id)[..16])
+            let deterministic_id = format!("cp-auto-{}", &sha256_hex(&session_id)[..16]);
+            // 若该确定性自动胶囊已被消费（resumed）或退位（superseded），不可再被同 session 后续 Stop 复活为 active
+            let already_consumed = storage
+                .list_body_checkpoints(None, 50)
+                .ok()
+                .map(|list| {
+                    list.into_iter()
+                        .any(|cp| cp.checkpoint_id == deterministic_id && cp.status != "active")
+                })
+                .unwrap_or(false);
+            if already_consumed {
+                format!(
+                    "cp-auto-{}-{}",
+                    &sha256_hex(&session_id)[..12],
+                    &Uuid::new_v4().simple().to_string()[..4]
+                )
+            } else {
+                deterministic_id
+            }
         } else {
             format!("cp-{}", Uuid::new_v4())
         };
@@ -424,15 +442,36 @@ impl ContinuityManager {
     }
 
     /// 当当前无活跃待接力胶囊时，探测最近一条已被消费的接力胶囊，供调用方给出可观测提示
+    /// 查看最近一条已消费胶囊（`resumed`），用于防重复接力提示；未显式指定 `checkpoint_id` 且提供 `workspace_root` 时按工作区过滤。
     pub fn inspect_latest_resumed_hint(
         storage: &Storage,
         checkpoint_id: Option<&str>,
     ) -> Result<Option<BodyCheckpointRecord>> {
+        Self::inspect_latest_resumed_hint_in_workspace(storage, checkpoint_id, None)
+    }
+
+    /// 按工作区过滤查询最近一条已消费胶囊（`resumed`）。
+    pub fn inspect_latest_resumed_hint_in_workspace(
+        storage: &Storage,
+        checkpoint_id: Option<&str>,
+        workspace_root: Option<&str>,
+    ) -> Result<Option<BodyCheckpointRecord>> {
         let cid = checkpoint_id.map(str::trim).filter(|s| !s.is_empty());
+        let norm_ws = workspace_root.and_then(Self::normalize_workspace_root);
         let cps = storage.list_body_checkpoints(None, 20)?;
         let found = cps.into_iter().find(|c| {
             c.status == "resumed"
                 && cid.map(|target| c.checkpoint_id == target).unwrap_or(true)
+                && match (&norm_ws, cid) {
+                    (Some(ws), None) => {
+                        c.workspace_root
+                            .as_deref()
+                            .and_then(Self::normalize_workspace_root)
+                            .as_deref()
+                            == Some(ws.as_str())
+                    }
+                    _ => true,
+                }
         });
         Ok(found)
     }
@@ -552,9 +591,10 @@ impl ContinuityManager {
             _ => None,
         };
         if let Some(ref other) = other_hint {
+            let created_fmt = Self::format_capsule_timestamp(&other.created_at, Utc::now());
             let reason = format!(
-                "当前工作区暂无活跃待接力胶囊；检测到其他工作区 `{}` 存在未消费胶囊 `{}` (创建于 {})，如需跨项目恢复请显式传入 checkpoint_id=\"{}\"。",
-                other.workspace_root, other.checkpoint_id, other.created_at, other.checkpoint_id
+                "当前工作区暂无活跃待接力胶囊；检测到其他工作区 `{}` 存在未消费胶囊 `{}` (创建于 {})，如需跨项目恢复请显式传入 --checkpoint-id \"{}\"（MCP 参数 checkpoint_id=\"{}\"）。",
+                other.workspace_root, other.checkpoint_id, created_fmt, other.checkpoint_id, other.checkpoint_id
             );
             return Ok(serde_json::json!({
                 "resumed": false,
@@ -582,11 +622,12 @@ impl ContinuityManager {
                 now_dt,
             )? {
                 let reason = format!(
-                    "当前工作区暂无有效活跃待接力胶囊；最近自动胶囊 `{}` 创建于 {}，已超过 {} 天有效期（TTL={}d）并跳过自动恢复，如需强制恢复请显式传入 checkpoint_id=\"{}\"。",
+                    "当前工作区暂无有效活跃待接力胶囊；最近自动胶囊 `{}` 创建于 {}，已超过 {} 天有效期（TTL={}d）并跳过自动恢复，如需强制恢复请显式传入 --checkpoint-id \"{}\"（MCP 参数 checkpoint_id=\"{}\"）。",
                     expired.checkpoint_id,
                     Self::format_capsule_timestamp(&expired.created_at, now_dt),
                     ttl_days,
                     ttl_days,
+                    expired.checkpoint_id,
                     expired.checkpoint_id
                 );
                 return Ok(serde_json::json!({
@@ -604,9 +645,17 @@ impl ContinuityManager {
                 }));
             }
         }
-        let hint = Self::inspect_latest_resumed_hint(storage, checkpoint_id)?;
+        let hint = Self::inspect_latest_resumed_hint_in_workspace(
+            storage,
+            checkpoint_id,
+            effective_ws,
+        )?;
         let reason = if let Some(ref last) = hint {
-            let ts = last.resumed_at.as_deref().unwrap_or("unknown");
+            let ts = last
+                .resumed_at
+                .as_deref()
+                .map(|raw| Self::format_capsule_timestamp(raw, chrono::Utc::now()))
+                .unwrap_or_else(|| "unknown".to_string());
             let by = last.resumed_by_brain.as_deref().unwrap_or("unknown");
             if by.starts_with("hook:") {
                 format!(
@@ -1287,5 +1336,105 @@ mod tests {
             "{}",
             brain_reason
         );
+    }
+
+    #[test]
+    fn test_hook_stop_does_not_revive_consumed_auto_capsule() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("body.db");
+        let storage = Storage::open(&db).expect("open");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).expect("mkdir ws");
+
+        let first = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "hook:claude:stop".to_string(),
+                session_id: "sess-reuse-1".to_string(),
+                goal_summary: "first goal".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next 1".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(ws.to_string_lossy().to_string()),
+            },
+        )
+        .expect("save first");
+
+        ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "claude",
+            None,
+            Some(&ws.to_string_lossy()),
+        )
+        .expect("consume first");
+
+        let second = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "hook:claude:stop".to_string(),
+                session_id: "sess-reuse-1".to_string(),
+                goal_summary: "second goal".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next 2".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(ws.to_string_lossy().to_string()),
+            },
+        )
+        .expect("save second");
+
+        assert_ne!(
+            first.checkpoint_id, second.checkpoint_id,
+            "consumed auto capsule must never be revived under the same checkpoint_id"
+        );
+    }
+
+    #[test]
+    fn test_resume_miss_payload_isolates_resumed_hint_by_workspace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("body.db");
+        let storage = Storage::open(&db).expect("open");
+        let ws_a = dir.path().join("repo-a");
+        let ws_b = dir.path().join("repo-b");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+
+        ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "sess-a".to_string(),
+                goal_summary: "goal a".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next a".to_string(),
+                token_budget: Some(256),
+                workspace_root: Some(ws_a.to_string_lossy().to_string()),
+            },
+        )
+        .expect("save a");
+        ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "claude",
+            None,
+            Some(&ws_a.to_string_lossy()),
+        )
+        .expect("consume a");
+
+        let miss_b = ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&ws_b.to_string_lossy()),
+        )
+        .expect("miss b");
+        assert!(miss_b["already_resumed_by"].is_null(), "miss_b={miss_b}");
+        assert!(miss_b["last_resumed_checkpoint_id"].is_null(), "miss_b={miss_b}");
     }
 }

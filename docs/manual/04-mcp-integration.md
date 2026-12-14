@@ -42,9 +42,10 @@ sequenceDiagram
 | **Codex** | `~/.codex/config.toml` | `~/.codex/config.toml` |
 | **Cursor** | `~/.cursor/mcp.json`（或 Cursor Settings -> Features -> MCP Servers） | `~/.cursor/mcp.json` |
 | **Antigravity (`agy`)** | `~/.gemini/config/mcp_config.json` (CLI) / `~/.gemini/antigravity/mcp_config.json` (IDE) | `~/.gemini/config/mcp_config.json` (CLI) / `~/.gemini/antigravity/mcp_config.json` (IDE) |
+| **Hermes** | Hermes MCP 配置（`agent-body init --client hermes` 自动打印片段） | 移除对应 `mcpServers.agent-body` 条目 |
 
 ### 2.2 Claude Desktop / JSON 客户端通用配置
-在对应客户端 JSON 配置文件中添加以下片段（Codex TOML 片段由 `agent-body init --client codex` 自动打印）：
+在对应客户端 JSON 配置文件中添加以下片段（Codex TOML 片段由 `agent-body init --client codex` 自动打印；对于不继承交互式 `PATH` 的 GUI 客户端，建议直接填入 `init` 输出中的绝对路径如 `~/.local/bin/agent-body`）：
 
 ```json
 {
@@ -63,7 +64,7 @@ sequenceDiagram
 
 | 档位 (`mcp_profile`) | 工具数 | `body_state` 可用 `action` | `include_receipt` (`body_brief` / `body_memory_search`) | 记忆退役 / 历史追溯 (`retire_id` / `history_id`) |
 |---|---|---|---|---|
-| **`core`（默认）** | **10**（`< 4 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks` | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id/--history-id` |
+| **`core`（默认）** | **10**（`< 4 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`（必填 `goal_summary`，兼容别名 `goal`）, `handoff_resume`, `heal`, `locks`（配合 `lock_action`: `list`/`check`/`acquire`/`renew`/`release`；`core` 档位默认绑定当前会话 Agent 与 `exclusive`，省略 `holder_agent`/`scope` 以保持 `< 4 KB`） | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id <ID>`（追溯用 `--history-id <ID>`） |
 | **`dev`** | **18** | `11` 个：在 `core` 基础上增加 `memory_quarantine`, `sessions`, `tool_stats`, `dashboard` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
 | **`ops`** | **20** | `24` 个：含 `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `sessions`, `tool_stats`, `dashboard` 等 | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
 | **`full`** | **43** | `24` 个（同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
@@ -89,7 +90,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
-| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段） | `type`（兼容别名 `memory_type`）, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
+| `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段；默认 SQLite 长期记忆为宿主机全局共享，严格租户/项目隔离需 `pg_tx` + `tenant_scope`） | `type`（兼容别名 `memory_type`）, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
 | `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `include_receipt`（完整档另含 `as_of_epoch`, `include_history`, `tenant_scope`） |
 | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、`retire_id`/`history_id` 修订链追溯与 CAS 淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `retire_id`, `expected_version`, `retire_reason`, `history_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
@@ -120,7 +121,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_status`/`runtime_mode`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`delete_snapshot`/`delete_perf_report` 兼容 `delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `dry_run`, `label`, `set_baseline`, `snap_a`, `snap_b`, `vs_baseline`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit` |
+| `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、分布式资源锁 (`locks`，配合 `lock_action`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_mode` 兼容 `runtime_status`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`perf_delete` 兼容 `delete_snapshot`/`delete_perf_report`/`delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `workspace_root`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `dry_run`, `label`, `set_baseline`, `snap_a`, `snap_b`, `vs_baseline`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit`, `lock_action`, `lock_id`, `resource_type`, `resource_id`, `ttl_seconds`, `holder_agent`, `scope` |
 
 > [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43，属 `--profile dev/ops/full`）：
 >
@@ -174,7 +175,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
     "content": [
       {
         "type": "text",
-        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"~/workspace/shared_proj/sec_fetcher/\"\n命中规范规则:   shared_tools\n..."
+        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"<user_home>/agent-body-workspace/shared_proj/sec_fetcher/\"\n命中规范规则:   shared_tools\n..."
       }
     ]
   }
@@ -218,6 +219,25 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 
+### (4) 工具调用 (`tools/call`) — 使用反馈总账 (`body_feedback`)
+支持 `action`: `"list" | "add" | "sync" | "reconcile" | "probes"`（默认为 `"list"`）。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "method": "tools/call",
+  "params": {
+    "name": "body_feedback",
+    "arguments": {
+      "action": "probes",
+      "auto_heal": true,
+      "auto_feedback": false
+    }
+  }
+}
+```
+
 ### (5) 精简发行版 stdio MCP 与 `obs_telemetry` 算子（Phase 70~74）
 `agent-body-probe mcp` 与 `agent-body-dba mcp` 基于微内核 `KernelDispatcher` 暴露单点派发工具集（含第 10 个扩展 `contrib/obs_telemetry` 提供的 `body_obs_metrics` 与 `body_obs_diagnose`）；旗舰版可通过已有 `body_state` 的 `action="metrics"` 获取同等 OpenMetrics/JSON 遥测（维持 43 个原生工具零膨胀，第 11 扩展 `contrib/mem_pg_tx` 负责 M1~M3 事务记忆与旁路快权重控制面）：
 
@@ -237,20 +257,3 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
 - **MCP Schema 减税与 PreToolUse Token 守卫（Phase 58 / Phase 80）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具；可设 `"dev"` 使用 18 个高频研发工具（实测较 `full` 43 工具立减 **58.1%** 工具数、约省 **51.6%** Schema 上下文税），或显式设 `"full"` 恢复 43 工具。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
-支持 `action`: `"list" | "add" | "sync" | "reconcile" | "probes"`（默认为 `"list"`）。
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 5,
-  "method": "tools/call",
-  "params": {
-    "name": "body_feedback",
-    "arguments": {
-      "action": "probes",
-      "auto_heal": true,
-      "auto_feedback": false
-    }
-  }
-}
-```

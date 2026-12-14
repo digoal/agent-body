@@ -271,7 +271,10 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
     if primary_clauses.len() > 1 {
         candidates.push(primary_clauses.join(" OR "));
     } else if candidates.is_empty() && !trimmed.is_empty() {
-        candidates.push(trimmed.to_string());
+        let quoted = format!("\"{}\"", trimmed.replace('"', ""));
+        if quoted != "\"\"" {
+            candidates.push(quoted);
+        }
     }
     candidates
 }
@@ -727,6 +730,17 @@ mod fts_candidate_tests {
 
         let slash_cands = build_fts_query_candidates("src/main.rs 入口");
         assert!(slash_cands[0].contains(") AND \"入口\""), "{}", slash_cands[0]);
+    }
+
+    #[test]
+    fn test_build_fts_query_candidates_quotes_punctuation_only_queries() {
+        assert_eq!(build_fts_query_candidates("()"), vec!["\"()\""]);
+        assert!(build_fts_query_candidates("\"\"").is_empty());
+
+        let provider = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        provider.init().expect("init");
+        let hits = provider.search_memories_fts("()", 5).expect("punctuation query should not fail");
+        assert!(hits.is_empty());
     }
 
     #[test]

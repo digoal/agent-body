@@ -219,6 +219,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     supersedes,
                     expected_version,
                     evidence,
+                    expires_at,
                 } => {
                     let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
@@ -267,7 +268,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         Some("cli"),
                         vec![],
                         agent_body::memory::MemoryAddOptions {
-                            expires_at: None,
+                            expires_at,
                             supersedes_id: supersedes,
                             expected_version,
                             evidence_refs: evidence,
@@ -360,7 +361,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                                     let mut rec = agent_body::memory::RecallReceipt::empty(
                                         &query,
                                         "",
-                                        0,
+                                        1200,
                                         &snap.backend,
                                         "pg_tx",
                                     );
@@ -412,7 +413,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             let mut rec = agent_body::memory::RecallReceipt::empty(
                                 &query,
                                 "",
-                                0,
+                                1200,
                                 "sqlite",
                                 &trace.search_mode,
                             );
@@ -446,7 +447,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             let mut rec = agent_body::memory::RecallReceipt::empty(
                                 &query,
                                 "",
-                                0,
+                                1200,
                                 "sqlite",
                                 "fts_only",
                             );
@@ -583,23 +584,37 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             );
                         }
                     }
-                    if let Some(aid) = archive_id {
-                        mgr.archive_memory(&aid)?;
+                    if let Some(aid) = archive_id.as_deref() {
+                        mgr.archive_memory(aid)?;
                         println!("✅ 已将记忆条目 '{}' 状态归档为 'outdated'。", aid);
                     }
-                    let rep = mgr.audit_memories()?;
-                    println!("长期记忆体检报告 (总记录: {}, 活跃: {}):", rep.total_memories, rep.active_memories);
-                    println!("  - 发现对立认知矛盾: {} 处", rep.conflict_count);
-                    println!("  - 发现低热度衰减候选: {} 处", rep.decayed_count);
-                    if !rep.conflicts.is_empty() {
-                        println!("\n⚠️ 冲突矛盾对详情:");
-                        for c in &rep.conflicts {
-                            println!("\n  冲突原因: {}", c.conflict_reason);
-                            println!("  [条目 A ({})]: {}", c.memory_id_a, c.content_a);
-                            println!("  [条目 B ({})]: {}", c.memory_id_b, c.content_b);
-                            println!("  仲裁建议: {}", c.suggested_resolution);
+                    let only_history_lookup = history_id
+                        .as_deref()
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty())
+                        && retire_id
+                            .as_deref()
+                            .map(str::trim)
+                            .is_none_or(str::is_empty)
+                        && archive_id
+                            .as_deref()
+                            .map(str::trim)
+                            .is_none_or(str::is_empty);
+                    if !only_history_lookup {
+                        let rep = mgr.audit_memories()?;
+                        println!("长期记忆体检报告 (总记录: {}, 活跃: {}):", rep.total_memories, rep.active_memories);
+                        println!("  - 发现对立认知矛盾: {} 处", rep.conflict_count);
+                        println!("  - 发现低热度衰减候选: {} 处", rep.decayed_count);
+                        if !rep.conflicts.is_empty() {
+                            println!("\n⚠️ 冲突矛盾对详情:");
+                            for c in &rep.conflicts {
+                                println!("\n  冲突原因: {}", c.conflict_reason);
+                                println!("  [条目 A ({})]: {}", c.memory_id_a, c.content_a);
+                                println!("  [条目 B ({})]: {}", c.memory_id_b, c.content_b);
+                                println!("  仲裁建议: {}", c.suggested_resolution);
+                            }
+                            println!("\n💡 提示: 可通过 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
                         }
-                        println!("\n💡 提示: 可通过 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
                     }
                 }
                 MemoryCommands::Digest { out, limit, json } => {

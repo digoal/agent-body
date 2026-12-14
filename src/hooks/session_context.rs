@@ -421,11 +421,11 @@ pub(crate) fn build_session_start_injection_with_config(
         .map(render_capsule_snippet)
         .filter(|s| !s.trim().is_empty());
 
-    // #37 + #41: SessionStart 保持严格只读，先做原子 claim 仲裁再登记待消费标记；真正的消费推迟到首次 UserPromptSubmit
+    // #37 + #41: SessionStart 保持严格只读，先做原子 claim 仲裁再登记待消费标记；真正的消费推迟到首次 UserPromptSubmit（含手动/自动接力胶囊）
     if let Some(cfg_ref) = cfg {
         if !is_compact && capsule_text.is_some() {
             if let Some(ref cp) = active_cp {
-                if cp.status == "active" && ContinuityManager::is_auto_capsule(cp) {
+                if cp.status == "active" {
                     match try_claim_auto_capsule(cfg_ref, payload, &cp.checkpoint_id, client_name) {
                         Ok(()) => {
                             record_pending_auto_capsule_consume(
@@ -437,9 +437,12 @@ pub(crate) fn build_session_start_injection_with_config(
                             );
                         }
                         Err(holder) => {
+                            let claimed_local = chrono::DateTime::parse_from_rfc3339(&holder.claimed_at)
+                                .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S %:z").to_string())
+                                .unwrap_or_else(|_| holder.claimed_at.clone());
                             capsule_text = Some(format!(
                                 "⚠️ 自动接力胶囊 `{}` 已由会话 `{}` 于 {} 接管，本会话不再重复注入任务目标，避免双大脑并发冲突。",
-                                cp.checkpoint_id, holder.session_id, holder.claimed_at
+                                cp.checkpoint_id, holder.session_id, claimed_local
                             ));
                             record_pending_auto_capsule_consume(
                                 cfg_ref,

@@ -404,8 +404,10 @@ mod tests {
         // 验证 Clap 4 布尔标志支持显式 false 与隐式 true 写法
         let c1 = Cli::try_parse_from(["agent-body", "memory", "search", "pg", "--hybrid=false"]).expect("hybrid=false");
         assert!(matches!(c1.command, Commands::Memory { action: MemoryCommands::Search { hybrid: false, .. } }));
-        let c2 = Cli::try_parse_from(["agent-body", "memory", "search", "pg", "--hybrid", "false"]).expect("hybrid false");
-        assert!(matches!(c2.command, Commands::Memory { action: MemoryCommands::Search { hybrid: false, .. } }));
+        // require_equals: 防止 `--hybrid` 吞掉后续位置参数；空格写法 `--hybrid false` 必须被拒绝，显式 false 仅支持 `--hybrid=false`
+        assert!(Cli::try_parse_from(["agent-body", "memory", "search", "pg", "--hybrid", "false"]).is_err());
+        let c2 = Cli::try_parse_from(["agent-body", "memory", "search", "--hybrid", "pg"]).expect("hybrid before query");
+        assert!(matches!(c2.command, Commands::Memory { action: MemoryCommands::Search { hybrid: true, .. } }));
         let c3 = Cli::try_parse_from(["agent-body", "memory", "search", "pg", "--hybrid"]).expect("hybrid implicit true");
         assert!(matches!(c3.command, Commands::Memory { action: MemoryCommands::Search { hybrid: true, .. } }));
         let c4 = Cli::try_parse_from(["agent-body", "close", "s1", "--clean-temp=false"]).expect("clean-temp=false");

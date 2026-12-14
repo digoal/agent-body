@@ -376,7 +376,7 @@ impl AssetSearchEngine {
         let mut vec_sims: HashMap<String, f32> = HashMap::new();
         let base_min_sim = opts
             .min_vec_similarity
-            .unwrap_or(cfg.knowledge_graph.min_vec_similarity)
+            .unwrap_or(cfg.knowledge_graph.min_vec_similarity as f32)
             .clamp(0.05, 0.99);
         let eff_min_sim = if intent == QueryIntent::StrictIdentifier
             && cfg.knowledge_graph.strict_identifier_vec_gate

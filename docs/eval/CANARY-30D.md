@@ -19,8 +19,11 @@
 ### 步骤 A：安装与预检
 
 ```bash
-# 方式 1：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；可用 `--dry-run` 先预览；国内可用 AGENT_BODY_MIRROR=https://gh-proxy.com/ 仅加速 tarball，校验仍直连 GitHub）
+# 方式 1：一行命令下载签名 Release + SHA-256 校验（无需 Rust 工具链；国内可将 AGENT_BODY_MIRROR=https://gh-proxy.com/ 传给管道右侧的 sh 仅加速 tarball，校验仍直连 GitHub，如：`curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh`）
+# 注意：若由已接入 agent-body 的受控 Agent 代为执行，`curl | sh` 会触发 shell_guard 拦截，请先下载再审查执行
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+# 可先干跑预览：
+# curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --dry-run
 
 # 方式 2（从源码构建安装，需先克隆仓库并安装 Rust >= 1.89；`make install` 会执行 release 编译与全套基准门禁）
 git clone --depth 1 https://github.com/digoal/agent-body.git && cd agent-body && make install
@@ -45,10 +48,10 @@ agent-body memory digest
 ```
 
 > 档位与命令边界说明：
-> - `core` 档位（10 个核心 MCP 工具，净工具 Schema `3,485 B` / `tools/list` 约 `3.8 KB`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
+> - `core` 档位（10 个核心 MCP 工具，净 `inputSchema` `2,704 B` / 紧凑 `tools` 数组 `3,520 B` / 紧凑 `tools/list` 响应 `3,564 B`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
 > - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`（任意档位可用）；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
 > - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
-> - 团队仓库注意：`.claude/settings.local.json` 含本机绝对路径与个人 Hook，切勿提交到团队仓库；若仓库已跟踪 `CLAUDE.md` / `.ripgreprc`，提交前请先用 `git diff` 确认托管区块是否需要保留（或按需加入 `.gitignore`）。需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`claude mcp remove agent-body`、`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` / `~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。
+> - 团队仓库注意：`.claude/settings.local.json` 与 `.claude/hooks/` 含本机绝对路径及个人桥接脚本，建议连同 `.agent-body/` 一并加入 `.gitignore`（切勿提交到团队仓库）；若需让 `rg` 加载仓库 `.ripgreprc`，请设置 `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"`；若仓库已跟踪 `CLAUDE.md` / `.ripgreprc`，提交前请先用 `git diff` 确认托管区块是否需要保留（或按需加入 `.gitignore`）。需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`claude mcp remove agent-body`、`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` / `~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。
 
 ---
 
@@ -87,9 +90,10 @@ agent-body memory digest
      --token-metric uncached \
      --task-manifest tests/real_tasks/track3_cross_session.json \
      --runs-dir ~/.agent-body/eval/real_tasks \
-     --tasks 1 --models 1 --clients 1 --repeat 1 --paired \
+     --tasks 1 --models 1 --clients 1 --repeat 1 --paired --no-gate \
      --json-out /tmp/track3-uncached.json
    ```
+   > 注：`uncached` 报告追加 `--no-gate` 后，即使降幅未达 `-30%`（`passed: false`）也会正常写出 JSON 并以退出码 `0` 结束，方便与 `canary_feedback_tally.py draft` 串联。
 
 ---
 

@@ -45,8 +45,8 @@ impl FastWeightOrchestrator {
     pub fn gate_policy(cfg: &Config) -> FastWeightGatePolicy {
         FastWeightGatePolicy {
             max_norm_ratio: cfg.memory.fast_weight_max_norm_ratio,
-            min_eval_glue_delta: cfg.memory.fast_weight_min_glue_delta,
-            max_unlearn_leak_rate: cfg.memory.fast_weight_max_unlearn_leak,
+            min_eval_glue_delta: cfg.memory.fast_weight_min_glue_delta as f32,
+            max_unlearn_leak_rate: cfg.memory.fast_weight_max_unlearn_leak as f32,
         }
     }
 

@@ -1029,6 +1029,87 @@ class ToolingAntiDriftGateTests(unittest.TestCase):
         expected = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
         self.assertEqual(section_nums[: len(expected)], expected)
 
+    def test_eval_docs_mirror_pipeline_syntax(self) -> None:
+        for rel in ("docs/eval/CANARY-RECRUITMENT.md", "docs/eval/CANARY-30D.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotRegex(
+                text,
+                r"AGENT_BODY_MIRROR=\S+\s+curl\b",
+                f"{rel} must pass AGENT_BODY_MIRROR to sh on the right side of the pipe",
+            )
+
+    def test_real_task_eval_skips_report_json_in_runs_dir(self) -> None:
+        manifest = ROOT / "tests/real_tasks/track3_cross_session.json"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runs_dir = Path(tmpdir)
+            for arm, tokens, cache_tokens in (("control", 30000, 100000), ("treatment", 20000, 60000)):
+                subprocess.run(
+                    [
+                        "python3",
+                        str(ROOT / "scripts/real_task_eval.py"),
+                        "record",
+                        "--task-manifest",
+                        str(manifest),
+                        "--arm",
+                        arm,
+                        "--task-id",
+                        "cs-01",
+                        "--model",
+                        "test-model",
+                        "--client",
+                        "claude-code",
+                        "--repeat",
+                        "1",
+                        "--success",
+                        "--tokens",
+                        str(tokens),
+                        "--cache-read-tokens",
+                        str(cache_tokens),
+                        "--latency-ms",
+                        "1000",
+                        "--runs-dir",
+                        str(runs_dir),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            first_report = runs_dir / "report-ci.json"
+            second_report = runs_dir / "report-uncached.json"
+            for metric, out_path in (("cache_inclusive", first_report), ("uncached", second_report)):
+                subprocess.run(
+                    [
+                        "python3",
+                        str(ROOT / "scripts/real_task_eval.py"),
+                        "report",
+                        "--track",
+                        "cross_session",
+                        "--token-metric",
+                        metric,
+                        "--task-manifest",
+                        str(manifest),
+                        "--runs-dir",
+                        str(runs_dir),
+                        "--tasks",
+                        "1",
+                        "--models",
+                        "1",
+                        "--clients",
+                        "1",
+                        "--repeat",
+                        "1",
+                        "--paired",
+                        "--no-gate",
+                        "--json-out",
+                        str(out_path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            self.assertTrue(first_report.exists())
+            self.assertTrue(second_report.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -151,29 +151,52 @@ pub(crate) fn handle_pre_invocation(payload: &Value) -> Value {
     })
 }
 
-fn spawn_close_from_args(args: Vec<String>) {
+fn run_close_from_args(args: Vec<String>) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-    if let Err(e) = Command::new(exe)
+    let mut child = match Command::new(exe)
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        eprintln!("[HooksBridge][WARN] 后台派生 close 失败: {}", e);
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[HooksBridge][WARN] 派生 close 失败: {}", e);
+            return;
+        }
+    };
+
+    // 同步等待落盘完成（最多 3s），彻底消除 Stop -> SessionStart 竞态条件
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    eprintln!("[HooksBridge][WARN] 等待 close 落盘超时 (3s)，转为后台完成");
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                eprintln!("[HooksBridge][WARN] 等待 close 退出失败: {}", e);
+                return;
+            }
+        }
     }
 }
 
 pub(crate) fn handle_stop(client: BridgeClient, payload: &Value) -> Value {
     if let Some(args) = extract_stop_handoff_args(client, payload) {
-        spawn_close_from_args(args);
+        run_close_from_args(args);
     }
     json!({})
 }
 
 pub(crate) fn handle_session_end(client: BridgeClient, payload: &Value) -> Value {
     if let Some(args) = extract_session_end_handoff_args(client, payload) {
-        spawn_close_from_args(args);
+        run_close_from_args(args);
     }
     json!({})
 }

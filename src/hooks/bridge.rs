@@ -4,8 +4,6 @@
 //! 对零 DB 事件（`pre_invocation`/`stop`/`session_end`/纯放行 `pre_tool`/常规 `post_tool`）走极速快路径。
 
 use std::io::Read;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -22,7 +20,11 @@ use crate::config::{Config, RuntimeMode};
 use crate::hooks::bridge_clients::{
     attach_agent_identity, normalize_incoming_payload, render_outgoing_response, BridgeClient,
 };
-use crate::hooks::bridge_helpers::extract_failure_text;
+pub(super) use crate::hooks::bridge_helpers::is_pre_tool_noise_path;
+use crate::hooks::bridge_helpers::{
+    append_rx_cache, extract_failure_text, inject_cli_cwd_if_missing, is_noise_path,
+    spawn_async_post_sync,
+};
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
     TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
@@ -45,10 +47,11 @@ pub fn handle_cli_bridge_for_client(
     if let Err(e) = std::io::stdin().read_to_string(&mut raw_stdin) {
         eprintln!("[HooksBridge][WARN] 读取 stdin 失败: {}", e);
     }
+    let effective_stdin = inject_cli_cwd_if_missing(&raw_stdin);
     let out = evaluate_cli_bridge_for_client_with_stores(
         event,
         client,
-        &raw_stdin,
+        effective_stdin.as_ref(),
         cfg,
         &ReadLedgerStore::default_host(),
         &WatermarkStore::default_host(),
@@ -960,64 +963,6 @@ fn handle_session_start(
     }
 
     Ok(json!({}))
-}
-
-fn spawn_async_post_sync(tool_name: &str, path: &str, conv_id: &str) {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("agent-body"));
-    let mut args_obj = serde_json::Map::new();
-    args_obj.insert("path".to_string(), json!(path));
-    let clean_conv = conv_id.trim();
-    if !clean_conv.is_empty() {
-        args_obj.insert("session_id".to_string(), json!(clean_conv));
-    }
-    let args_json = Value::Object(args_obj).to_string();
-    let mut cmd = Command::new(exe);
-    cmd.args(["hooks", "post", "-t", tool_name, "-a", &args_json, "--success"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if !clean_conv.is_empty() {
-        cmd.env("AGENT_BODY_SESSION_ID", clean_conv);
-    }
-    if let Err(e) = cmd.spawn()
-    {
-        eprintln!("[HooksBridge][WARN] 后台派生 post_sync 失败: {}", e);
-    }
-}
-
-fn append_rx_cache(payload: &Value, hint: &str) {
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
-    crate::hooks::prescription::push_rx_hint(conv_id, hint);
-}
-
-pub(super) fn is_pre_tool_noise_path(path: &str) -> bool {
-    if path.trim().is_empty() {
-        return true;
-    }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let home_gemini = if home.is_empty() {
-        String::new()
-    } else {
-        format!("{}/.gemini/", home.trim_end_matches('/'))
-    };
-    let home_body = if home.is_empty() {
-        String::new()
-    } else {
-        format!("{}/.agent-body/", home.trim_end_matches('/'))
-    };
-    path.starts_with("/root/.gemini/")
-        || path.starts_with("/root/.agent-body/")
-        || (!home_gemini.is_empty() && path.starts_with(&home_gemini))
-        || (!home_body.is_empty() && path.starts_with(&home_body))
-}
-
-fn is_noise_path(path: &str) -> bool {
-    path.starts_with("/tmp/")
-        || path.starts_with("/var/tmp/")
-        || is_pre_tool_noise_path(path)
 }
 
 #[cfg(test)]
@@ -2343,9 +2288,11 @@ mod tests {
     #[test]
     fn test_pre_tool_malformed_json_fail_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cfg = Config::default();
-        cfg.data_dir = dir.path().to_path_buf();
-        cfg.db_path = dir.path().join("body.db");
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: dir.path().join("body.db"),
+            ..Default::default()
+        };
         let ledger = ReadLedgerStore::with_dir(dir.path().to_path_buf());
         let wm = WatermarkStore::with_dir(dir.path().to_path_buf());
 
@@ -2374,6 +2321,97 @@ mod tests {
         assert_eq!(
             claude_out["hookSpecificOutput"]["permissionDecision"],
             "deny"
+        );
+    }
+
+    #[test]
+    fn test_manual_capsule_session_start_consumed_on_first_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open db");
+        let ws = dir.path().join("ws_manual");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_canon = crate::body::ContinuityManager::resolve_workspace_root(
+            ws.to_string_lossy().as_ref(),
+        )
+        .unwrap();
+
+        let cp = crate::storage::BodyCheckpointRecord {
+            checkpoint_id: "cp-manual-handoff-1".to_string(),
+            body_id: crate::body::manifest::compute_body_id(),
+            from_brain: "claude".to_string(),
+            session_id: "s-prev".to_string(),
+            goal_summary: "Manual handoff goal".to_string(),
+            active_files: vec![],
+            active_locks: vec![],
+            verified_facts: vec![],
+            open_blockers: vec![],
+            next_step_hint: "Continue work".to_string(),
+            token_budget: 300,
+            status: "active".to_string(),
+            evidence_sha256: "abc".to_string(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            resumed_by_brain: None,
+            resumed_at: None,
+            tx_epoch: 0,
+            fast_weight_base_model: None,
+            fast_weight_snapshot_id: None,
+            workspace_root: Some(ws_canon),
+        };
+        storage.insert_body_checkpoint(&cp).unwrap();
+
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db_path.clone(),
+            ..Default::default()
+        };
+        let ledger_store = ReadLedgerStore::with_dir(dir.path().to_path_buf());
+        let wm_store = WatermarkStore::with_dir(dir.path().to_path_buf());
+
+        let ss_out = evaluate_cli_bridge_for_client_with_stores(
+            "session_start",
+            BridgeClient::Claude,
+            &json!({ "session_id": "s-next-1", "cwd": ws.to_string_lossy() }).to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("session_start");
+        let injected = ss_out["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or("");
+        assert!(injected.contains("cp-manual-handoff-1"));
+
+        evaluate_cli_bridge_for_client_with_stores(
+            "pre_invocation",
+            BridgeClient::Claude,
+            &json!({
+                "session_id": "s-next-1",
+                "cwd": ws.to_string_lossy(),
+                "prompt": "start"
+            })
+            .to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("pre_invocation");
+
+        let ss_out_2 = evaluate_cli_bridge_for_client_with_stores(
+            "session_start",
+            BridgeClient::Claude,
+            &json!({ "session_id": "s-next-2", "cwd": ws.to_string_lossy() }).to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || Storage::open(&db_path),
+        )
+        .expect("second session_start");
+        assert!(
+            ss_out_2["hookSpecificOutput"]["additionalContext"].is_null(),
+            "already-consumed manual capsule must not re-inject on subsequent session"
         );
     }
 }

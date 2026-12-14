@@ -219,13 +219,16 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         println!("{:<36} {:<10} {:<24} {:<12} {:<10} {:<24}", "LOCK_ID", "TYPE", "RESOURCE_ID", "HOLDER", "SCOPE", "EXPIRES_AT");
                         println!("{:-<120}", "");
                         for l in locks {
-                            println!("{:<36} {:<10} {:<24} {:<12} {:<10} {:<24}",
+                            let exp_local = chrono::DateTime::parse_from_rfc3339(&l.expires_at)
+                                .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S %:z").to_string())
+                                .unwrap_or_else(|_| l.expires_at.clone());
+                            println!("{:<36} {:<10} {:<24} {:<12} {:<10} {:<26}",
                                 l.lock_id,
                                 l.resource_type,
                                 l.resource_id,
                                 l.holder_agent,
                                 l.scope,
-                                l.expires_at,
+                                exp_local,
                             );
                         }
                     }
@@ -367,8 +370,15 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     let client_type = client.parse::<ClientType>()?;
                     let res = ClientHookGenerator::generate_with_force(client_type, out_dir.as_deref(), dry_run, force)?;
 
+                    let banner_title = if res.write_action == "skipped_conflict" {
+                        "Agent 客户端 Hook 跳过冲突（未覆盖）"
+                    } else if res.is_dry_run {
+                        "Agent 客户端 Hook 预览完成 (Dry-Run)"
+                    } else {
+                        "Agent 客户端 Hook 自动化生成成功"
+                    };
                     println!("╔══════════════════════════════════════════════════════════════════════════════════════════╗");
-                    println!("║                   Agent 客户端 Hook 自动化生成成功                                         ║");
+                    println!("║                   {:<68} ║", banner_title);
                     println!("╠══════════════════════════════════════════════════════════════════════════════════════════╣");
                     println!("║ 客户端类型:   {:<75} ║", res.client);
                     println!("║ 推荐相对路径: {:<75} ║", res.relative_path);
@@ -789,6 +799,12 @@ pub(crate) fn handle_init(
     };
     let current_mode = agent_body::config::RuntimeMode::parse_str(&cfg.runtime.mode)
         .unwrap_or(agent_body::config::RuntimeMode::BodyOnly);
+    let existing_cfg_path = custom_config_path
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| cfg.data_dir.join("config.toml"));
+    let had_existing_config = existing_cfg_path.exists();
+    let prev_profile = cfg.runtime.mcp_profile.clone();
+    let profile_changed_on_existing = had_existing_config && prev_profile != parsed_profile.as_str();
 
     let (config_path_display, data_dir, active_cfg, storage_opt) = if dry_run {
         let cfg_hint = custom_config_path
@@ -816,6 +832,9 @@ pub(crate) fn handle_init(
     } else {
         agent_body::preflight::PreflightChecker::run_all(&data_dir, Some(&preview_cfg))
     };
+    if client_type.is_none() && out_dir.is_some() {
+        eprintln!("  - [init][WARN] 指定了 --out-dir 但未指定 --client，未生成任何客户端 Hook；请追加 --client <agy|cursor|claude|codex|hermes|git>");
+    }
     let hook_res = match client_type {
         Some(ct) => Some(agent_body::hooks::ClientHookGenerator::generate_with_force(ct, out_dir, dry_run, force)?),
         None => None,
@@ -835,6 +854,7 @@ pub(crate) fn handle_init(
         let out = serde_json::json!({
             "dry_run": dry_run,
             "mcp_profile": parsed_profile.as_str(),
+            "previous_mcp_profile": if profile_changed_on_existing { Some(prev_profile.as_str()) } else { None },
             "mcp_tools_active_count": rt_status["mcp_tools_active_count"],
             "schema_bytes_active": rt_status["schema_bytes_active"],
             "config_path": config_path_display.to_string_lossy(),
@@ -849,8 +869,8 @@ pub(crate) fn handle_init(
             "hook_write_action": hook_res.as_ref().map(|r| r.write_action.as_str()),
             "hook_conflicts": hook_res.as_ref().map(|r| &r.conflicts),
             "hook_backups": hook_res.as_ref().map(|r| &r.backups),
-            "mcp_config_hint": mcp_snippet.map(|(h, _)| h),
-            "mcp_config_snippet": mcp_snippet.map(|(_, s)| s),
+            "mcp_config_hint": mcp_snippet.as_ref().map(|(h, _)| *h),
+            "mcp_config_snippet": mcp_snippet.as_ref().map(|(_, s)| s.as_str()),
             "next_steps": [
                 "agent-body body manifest",
                 "agent-body preflight",
@@ -860,13 +880,21 @@ pub(crate) fn handle_init(
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else {
         let mode_label = if dry_run { "Dry-Run 预览 (未落盘)" } else { "已完成冷启动初始化" };
-        println!("🚀 Agent Body {}: profile={} ({} 工具, Schema {} B)",
+        println!("🚀 Agent Body {}: profile={} ({} 工具, tools {} B)",
             mode_label,
             parsed_profile.as_str(),
             rt_status["mcp_tools_active_count"].as_u64().unwrap_or(10),
             rt_status["schema_bytes_active"].as_u64().unwrap_or(0)
         );
         println!("  - 配置文件: {}", config_path_display.display());
+        if profile_changed_on_existing {
+            println!(
+                "  - [init][WARN] 检测到已有配置，全局 mcp_profile {} '{}' -> '{}'（若仅需为新仓库补装 Hook，可直接运行 `agent-body hooks generate --client <client> --out-dir .`）",
+                if dry_run { "将从" } else { "已从" },
+                prev_profile,
+                parsed_profile.as_str()
+            );
+        }
         println!("  - 数据目录: {} (DB: {})", data_dir.display(), preview_cfg.db_path.display());
         println!("  - 环境预检: {}", if preflight.passed_required { "PASS (必选依赖全部就绪)" } else { "FAIL (请执行 `agent-body preflight`)" });
         if let Some(m) = &manifest {
@@ -879,10 +907,15 @@ pub(crate) fn handle_init(
                     wp, res.write_action
                 );
                 for comp in &res.companion_files {
+                    let note = if comp.relative_path.ends_with("body_claude_bridge.py") {
+                        "；原生 Rust bridge 不可用时的 fallback 脚本"
+                    } else {
+                        ""
+                    };
                     if let Some(cp) = &comp.written_path {
-                        println!("      + 配套文件: {} ({})", cp, comp.write_action);
+                        println!("      + 配套文件: {} ({}{})", cp, comp.write_action, note);
                     } else if !comp.write_action.is_empty() && out_dir.is_some() {
-                        println!("      + 配套文件: {} ({})", comp.relative_path, comp.write_action);
+                        println!("      + 配套文件: {} ({}{})", comp.relative_path, comp.write_action, note);
                     }
                 }
             } else if out_dir.is_some() {
@@ -925,7 +958,15 @@ pub(crate) fn handle_init(
                     );
                 }
                 if written_files.iter().any(|p| p.ends_with(".claude/settings.local.json")) {
-                    println!("  - 💡 `.claude/settings.local.json` 含本机绝对路径与 fail-closed Hook，属个人本地配置切勿提交至团队仓库");
+                    println!("  - 💡 `.claude/settings.local.json` 与 `.claude/hooks/` 含本机绝对路径及桥接脚本，建议加入 `.gitignore`（切勿提交至团队仓库）；`agent-body memory digest` 生成的 `.agent-body/` 亦建议忽略");
+                }
+                if let Some(rc_path) = written_files.iter().find(|p| p.ends_with(".ripgreprc")) {
+                    let abs_rc = std::fs::canonicalize(rc_path)
+                        .unwrap_or_else(|_| std::path::PathBuf::from(rc_path));
+                    println!(
+                        "  - 💡 启用仓库 `.ripgreprc` 请设置环境变量: export RIPGREP_CONFIG_PATH=\"{}\"（`rg` 默认不自动读取当前目录 `.ripgreprc`）",
+                        abs_rc.display()
+                    );
                 }
                 if let Some(wp) = hook_written_path.as_deref() {
                     if wp.ends_with(".gemini/config/hooks.json") {

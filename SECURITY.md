@@ -45,7 +45,7 @@
 1. **最小权限非 root 执行**：
    - 运行与安装均面向普通用户（非 `root`）；Systemd 模板启用 `NoNewPrivileges`、`ProtectSystem` 等最小权限收敛。
 2. **默认本地回环与 Fail-Closed 鉴权**：
-   - Web 控制面默认仅监听本地回环地址（`127.0.0.1`）；若配置非回环监听，强制要求非空 `AGENT_BODY_WEB_TOKEN` 鉴权（Fail-Closed）与安全头/Origin/Content-Type 校验。
+   - Web 控制面默认仅监听本地回环地址（`127.0.0.1`）；若配置非回环监听且未设置 `AGENT_BODY_WEB_TOKEN`（或 `[web].auth_token`），所有 API 读/写端点、SSE 与 `/metrics` 强制 Fail-Closed 返回 `403 Forbidden`（仅静态首页壳 `/` 可访问），并强制安全头/Origin/Content-Type 校验。
 3. **脱敏与不可篡改审计链**：
    - 在持久化至 SQLite / 日志前执行内建密钥与凭据特征脱敏；
    - 关键 L2/L3 动作写入双域审计与基于 Ed25519 / 哈希链的防篡改日志流。

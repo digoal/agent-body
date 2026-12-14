@@ -286,7 +286,18 @@ impl McpToolRegistry {
                     AutonomyEnvelope, BodyManifestEngine, ContinuityInput, ContinuityManager,
                     HomeostasisVitalsEngine,
                 };
-                let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("manifest");
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        if args.get("lock_action").or_else(|| args.get("op")).is_some() {
+                            "locks"
+                        } else {
+                            "manifest"
+                        }
+                    });
                 match action {
                     "manifest" => {
                         let m = BodyManifestEngine::build(&self.storage);
@@ -311,11 +322,12 @@ impl McpToolRegistry {
                     "handoff_save" => {
                         let goal = args
                             .get("goal_summary")
+                            .or_else(|| args.get("goal"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .trim();
                         if goal.is_empty() {
-                            bail!("action=handoff_save 必须提供 goal_summary");
+                            bail!("action=handoff_save 必须提供 goal_summary（或别名 goal）");
                         }
                         let parse_vec = |k: &str| -> Vec<String> {
                             args.get(k)
@@ -358,6 +370,7 @@ impl McpToolRegistry {
                         let fw_snap_id = args.get("fast_weight_snapshot_id").and_then(|v| v.as_str());
                         let workspace_root = args
                             .get("workspace_root")
+                            .or_else(|| args.get("workspace"))
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
@@ -412,7 +425,10 @@ impl McpToolRegistry {
                             .unwrap_or_else(|| "mcp-brain".to_string());
                         let cid = args.get("checkpoint_id").and_then(|v| v.as_str());
                         let target_model = args.get("base_model_id").and_then(|v| v.as_str());
-                        let explicit_ws = args.get("workspace_root").and_then(|v| v.as_str());
+                        let explicit_ws = args
+                            .get("workspace_root")
+                            .or_else(|| args.get("workspace"))
+                            .and_then(|v| v.as_str());
                         let effective_ws = if cid.map(str::trim).is_some_and(|s| !s.is_empty()) {
                             explicit_ws.and_then(ContinuityManager::resolve_workspace_root)
                         } else {
@@ -448,209 +464,7 @@ impl McpToolRegistry {
                         let rep = HomeostasisVitalsEngine::run_l1_autonomic_heal(&self.storage)?;
                         Ok(serde_json::to_string_pretty(&rep)?)
                     }
-                    "locks" => {
-                        use crate::coordination::{
-                            CoordinationEngine, LockRequest, LockScope, ResourceType,
-                        };
-                        let lock_action = args
-                            .get("lock_action")
-                            .or_else(|| args.get("op"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("list");
-                        let engine = CoordinationEngine::new(self.storage.provider().clone());
-                        let ambient = crate::body::agent_identity::current();
-                        let ambient_agent = ambient.as_ref().map(|i| i.agent_id.as_str());
-                        let ambient_session = ambient
-                            .as_ref()
-                            .map(|i| i.session_id.as_str())
-                            .filter(|s| !s.is_empty());
-                        match lock_action {
-                            "list" => {
-                                let rt_opt = args
-                                    .get("resource_type")
-                                    .and_then(|v| v.as_str())
-                                    .map(ResourceType::from_str_loose);
-                                let list = engine.list_active_locks(rt_opt.as_ref())?;
-                                let enriched: Vec<serde_json::Value> = list
-                                    .into_iter()
-                                    .map(|lock| {
-                                        let (remaining_seconds, expiring_soon, renew_hint) =
-                                            crate::coordination::CoordinationEngine::annotate_lock_expiry(&lock);
-                                        let mut item = serde_json::to_value(&lock).unwrap_or_default();
-                                        if let Some(obj) = item.as_object_mut() {
-                                            if let Some(rem) = remaining_seconds {
-                                                obj.insert(
-                                                    "remaining_seconds".to_string(),
-                                                    serde_json::json!(rem),
-                                                );
-                                            }
-                                            obj.insert(
-                                                "expiring_soon".to_string(),
-                                                serde_json::json!(expiring_soon),
-                                            );
-                                            if let Some(hint) = renew_hint {
-                                                obj.insert(
-                                                    "renew_hint".to_string(),
-                                                    serde_json::json!(hint),
-                                                );
-                                            }
-                                        }
-                                        item
-                                    })
-                                    .collect();
-                                Ok(serde_json::to_string_pretty(&enriched)?)
-                            }
-                            "check" => {
-                                let rt_str = args
-                                    .get("resource_type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("file");
-                                let res_id = args
-                                    .get("resource_id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim();
-                                if res_id.is_empty() {
-                                    bail!("action=locks lock_action=check 需要提供 resource_id");
-                                }
-                                let rt = ResourceType::from_str_loose(rt_str);
-                                let info = if matches!(rt, ResourceType::File | ResourceType::Directory) {
-                                    engine.check_path_lock(res_id)?
-                                } else {
-                                    engine.check_resource(&rt, res_id)?
-                                };
-                                Ok(serde_json::to_string_pretty(&info)?)
-                            }
-                            "acquire" => {
-                                let rt_str = args
-                                    .get("resource_type")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("custom");
-                                let res_id = args
-                                    .get("resource_id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim();
-                                if res_id.is_empty() {
-                                    bail!("action=locks lock_action=acquire 需要提供 resource_id");
-                                }
-                                let scope_str = args
-                                    .get("scope")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("exclusive");
-                                let holder = args
-                                    .get("holder_agent")
-                                    .and_then(|v| v.as_str())
-                                    .or(ambient_agent)
-                                    .unwrap_or("current-agent");
-                                let ttl = args
-                                    .get("ttl_seconds")
-                                    .and_then(|v| v.as_u64())
-                                    .unwrap_or(300);
-                                let session_override = args
-                                    .get("session_id")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty());
-                                let mut meta = args.get("metadata").cloned();
-                                if let Some(sid) = session_override.or(ambient_session) {
-                                    let mut obj = match meta {
-                                        Some(serde_json::Value::Object(m)) => m,
-                                        _ => serde_json::Map::new(),
-                                    };
-                                    obj.entry("session_id".to_string())
-                                        .or_insert_with(|| serde_json::Value::String(sid.to_string()));
-                                    meta = Some(serde_json::Value::Object(obj));
-                                }
-                                let req = LockRequest {
-                                    resource_type: ResourceType::from_str_loose(rt_str),
-                                    resource_id: res_id.to_string(),
-                                    scope: LockScope::from_str_loose(scope_str),
-                                    holder_agent: holder.to_string(),
-                                    holder_pid: args
-                                        .get("holder_pid")
-                                        .and_then(|v| v.as_u64())
-                                        .map(|p| p as u32),
-                                    ttl_seconds: ttl,
-                                    metadata: meta,
-                                };
-                                let res = engine.try_acquire(&req)?;
-                                Ok(serde_json::to_string_pretty(&res)?)
-                            }
-                            "release" => {
-                                let lock_id = args.get("lock_id").and_then(|v| v.as_str());
-                                let resource_type =
-                                    args.get("resource_type").and_then(|v| v.as_str());
-                                let resource_id = args.get("resource_id").and_then(|v| v.as_str());
-                                let holder = args
-                                    .get("holder_agent")
-                                    .or_else(|| args.get("agent_id"))
-                                    .and_then(|v| v.as_str())
-                                    .or(ambient_agent)
-                                    .or(Some("current-agent"));
-                                let caller_session = args
-                                    .get("session_id")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty())
-                                    .or(ambient_session);
-                                let force = args
-                                    .get("force")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false);
-                                let fencing_token =
-                                    args.get("fencing_token").and_then(|v| v.as_u64());
-                                let (resolved_id, released) = engine.release_flexible_with_session(
-                                    lock_id,
-                                    resource_type,
-                                    resource_id,
-                                    holder,
-                                    caller_session,
-                                    force,
-                                    fencing_token,
-                                )?;
-                                Ok(serde_json::to_string_pretty(&serde_json::json!({
-                                    "lock_id": resolved_id.unwrap_or_default(),
-                                    "resource_type": resource_type,
-                                    "resource_id": resource_id,
-                                    "released": released,
-                                    "force": force,
-                                }))?)
-                            }
-                            "renew" => {
-                                let lock_id = args.get("lock_id").and_then(|v| v.as_str());
-                                let resource_type =
-                                    args.get("resource_type").and_then(|v| v.as_str());
-                                let resource_id = args.get("resource_id").and_then(|v| v.as_str());
-                                let holder = args
-                                    .get("holder_agent")
-                                    .or_else(|| args.get("agent_id"))
-                                    .and_then(|v| v.as_str())
-                                    .or(ambient_agent)
-                                    .or(Some("current-agent"));
-                                let caller_session = args
-                                    .get("session_id")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty())
-                                    .or(ambient_session);
-                                let ttl = args
-                                    .get("ttl_seconds")
-                                    .and_then(|v| v.as_u64())
-                                    .unwrap_or(300);
-                                let outcome = engine.renew_flexible_with_session(
-                                    lock_id,
-                                    resource_type,
-                                    resource_id,
-                                    holder,
-                                    caller_session,
-                                    ttl,
-                                )?;
-                                Ok(serde_json::to_string_pretty(&outcome)?)
-                            }
-                            other => bail!("未知 locks 子操作: {}（可选 list/acquire/renew/release/check）", other),
-                        }
-                    }
+                    "locks" => super::handle_body_state_locks(&self.storage, args),
                     "peers" => {
                         let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
                         let client = crate::mesh::MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
@@ -708,7 +522,7 @@ impl McpToolRegistry {
                             "intents": pending,
                         }))?)
                     }
-                    "runtime_mode" => {
+                    "runtime_mode" | "runtime_status" => {
                         let mode_arg = args.get("mode").and_then(|v| v.as_str());
                         let primary_arg = args.get("shadow_primary").and_then(|v| v.as_str());
                         let profile_arg = args.get("mcp_profile").and_then(|v| v.as_str());
@@ -843,12 +657,17 @@ impl McpToolRegistry {
                             "count": reports.len(),
                         }))?)
                     }
-                    "perf_delete" => {
+                    "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
+                        let default_kind = match action {
+                            "delete_snapshot" => "snapshot",
+                            "delete_perf_report" | "delete_awr_report" => "report",
+                            _ => "auto",
+                        };
                         let kind = args
                             .get("target_kind")
                             .or_else(|| args.get("kind"))
                             .and_then(|v| v.as_str())
-                            .unwrap_or("auto");
+                            .unwrap_or(default_kind);
                         let target_id = args
                             .get("target_id")
                             .or_else(|| args.get("id"))

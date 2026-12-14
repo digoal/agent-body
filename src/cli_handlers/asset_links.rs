@@ -179,6 +179,23 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     fencing_token,
                     holder_agent,
                 } => {
+                    const VALID_ASSET_TYPES: &[&str] = &[
+                        "directory",
+                        "project",
+                        "script",
+                        "document",
+                        "dataset",
+                        "config",
+                        "media",
+                        "other",
+                    ];
+                    if !VALID_ASSET_TYPES.contains(&r#type.as_str()) {
+                        anyhow::bail!(
+                            "无效资产类型 '{}'；合法值: {}",
+                            r#type,
+                            VALID_ASSET_TYPES.join(", ")
+                        );
+                    }
                     let ambient_agent = agent_body::body::agent_identity::current().map(|i| i.agent_id);
                     let effective_holder = holder_agent
                         .as_deref()

@@ -733,6 +733,20 @@ fn strip_keyword_call<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
     rest.chars().next().is_some_and(|c| c.is_ascii_whitespace()).then_some(trimmed)
 }
 
+/// Returns true only when `python` / `python3` executes stdin (`python3`, `python3 -`, `python3 -u -`).
+pub(super) fn is_python_stdin_exec(args: &[ShellToken]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-" { return true; }
+        if matches!(t, "-c" | "-m" | "-V" | "--version" | "-h" | "--help") || t.starts_with("-c") || t.starts_with("-m") {
+            return false;
+        }
+        i += if matches!(t, "-W" | "-X" | "--check-hash-based-pycs") { 2 } else if t.starts_with('-') { 1 } else { return false };
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::shell_guard::{analyze_shell_command, check_critical_path};

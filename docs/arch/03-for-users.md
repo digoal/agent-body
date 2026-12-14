@@ -149,5 +149,5 @@ agent-body web --port 8765
 | **执行命令报 `agent-body: command not found`** | `~/.local/bin` 或编译产物 `target/release/` 未加入系统 PATH | 预编译安装用户执行 `export PATH="$HOME/.local/bin:$PATH"`（并写入 `~/.bashrc` / `~/.zshrc`）；源码编译用户可执行 `export PATH="<workspace>/target/release:$PATH"` 或 `make install` |
 | **端口已被占用，本体如何处理？** | 内核 `/proc/net/tcp` 扫描到绑定记录 | `agent-body env port <PORT>` 会直接列出占用者的 PID、进程名及推荐的备选端口 |
 | **多 Agent 并发操作报 `CONFLICT` 锁冲突** | 另一 Agent 持有该资源排他锁或祖先目录排他锁 | 等待持锁 Agent 释放或租约到期；持有者可用 `coordination release --holder-agent` 正常释放，force 默认关闭 |
-| **Web 监控大屏在外部机器打不开** | 默认仅监听本地安全地址 `127.0.0.1` | 启动时添加 `--host 0.0.0.0` 允许跨网络访问：`agent-body web --host 0.0.0.0` |
+| **Web 监控大屏在外部机器打不开** | 默认仅监听本地安全地址 `127.0.0.1` | 启动时添加 `--host 0.0.0.0` 并配置 `AGENT_BODY_WEB_TOKEN`（或 `[web].auth_token`）允许跨网络访问与写操作：`AGENT_BODY_WEB_TOKEN=<token> agent-body web --host 0.0.0.0`（未配置 Token 时所有写端点与 `/api/v1/env/gc` 将 Fail-Closed 返回 `403`） |
 | **数据存放在哪里？如何备份？** | 默认全部持久化在 `~/.agent-body/` 目录下 | 备份 `~/.agent-body/body.db` 文件或通过 `agent-body storage migrate` 导出 |

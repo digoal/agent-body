@@ -422,12 +422,32 @@ def main() -> None:
             return
 
     payload = read_stdin_json()
-    tool_call = payload.get("toolCall") or {}
-    tool_name = str(tool_call.get("name") or "")
-    raw_args = tool_call.get("args") or {}
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict) and tool_call.get("name"):
+        tool_name = str(tool_call.get("name") or "")
+        raw_args = tool_call.get("args") or {}
+    else:
+        raw_name = str(payload.get("tool_name") or payload.get("toolName") or "").strip()
+        tool_map = {
+            "Read": "read_file",
+            "read": "read_file",
+            "Bash": "run_command",
+            "bash": "run_command",
+            "exec": "run_command",
+            "shell": "run_command",
+            "Grep": "grep_search",
+            "grep": "grep_search",
+            "Glob": "find_by_name",
+            "glob": "find_by_name",
+        }
+        tool_name = tool_map.get(raw_name, raw_name)
+        raw_args = payload.get("tool_input") or payload.get("toolInput") or {}
     if not isinstance(raw_args, dict):
         emit({"decision": "allow"})
         return
+    if "file_path" in raw_args and "Path" not in raw_args and "path" not in raw_args:
+        raw_args = dict(raw_args)
+        raw_args["path"] = raw_args["file_path"]
 
     if tool_name in ("read_file", "view_file"):
         emit(handle_read_file(tool_name, raw_args))

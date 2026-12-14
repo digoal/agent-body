@@ -21,7 +21,7 @@ agent-body [OPTIONS] <COMMAND>
 | `asset` | 资产分级扫描录入、手动注册与全文/语义检索 | 资产盘点与检索 |
 | `env` | 硬件规格、活跃动态任务进程、网络端口防撞检测 | 运维排障、资源防撞 |
 | `memory` | 跨会话长期记忆写入、混合 RRF 检索与矛盾仲裁审计 | 知识与决策沉淀 |
-| `mcp` | 启动标准 JSON-RPC 2.0 stdio MCP 服务端（43 工具） | 供 Agent 客户端挂载 |
+| `mcp` | 启动标准 JSON-RPC 2.0 stdio MCP 服务端（默认 `core` 10 工具，支持 `dev` 18 / `ops` 20 / `full` 43 工具） | 供 Agent 客户端挂载 |
 | `daemon` | 启动常驻后台守护主循环 (实时文件监听 + 60s 进程轮询 + 1800s 深度巡检) | 系统服务守护 |
 | `links` | 查询 `L1/L2/L3` 分层加权拓扑、导出 Mermaid、推演爆炸半径、断链修复与 CodeGraph 联动 | 改动代码前影响分析 |
 | `changes` | 查看自某个时间点以来的宿主环境变更历史 | 开工前了解环境变动 |
@@ -67,9 +67,10 @@ agent-body [OPTIONS] <COMMAND>
   已纳管资产数:   26091
   依赖关系边数:   6407 条
   放置规范规则:   8 条
-  分级扫描策略:   12 条
+  分级扫描策略:   10 条
   当前动态进程:   96 个
   ```
+  > 注：刚完成 `agent-body init`、尚未启动 `daemon` 或执行扫描前，`当前动态进程` 会显示为 `0 个`。
 
 ---
 
@@ -90,7 +91,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.3 `place` — 规范放置建议
-提供两大子命令：`suggest` 与 `rules`。
+提供三大子命令：`suggest`、`rules` 与 `learn`。
 
 #### (1) `place suggest`
 - **参数**:
@@ -107,7 +108,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║             Agent Body 对象放置与路径建议                ║
   ╚═══════════════════════════════════════════════════════╝
-  推荐目标路径:   "~/workspace/shared_proj/sec_scanner/"
+  推荐目标路径:   "<user_home>/agent-body-workspace/shared_proj/sec_scanner/"
   命中规范规则:   shared_tools
   规则理由:       长期沉淀的可复用脚本与程序库
   命名建议:       推荐命名格式: {name}/
@@ -207,6 +208,7 @@ agent-body [OPTIONS] <COMMAND>
   - `--supersedes <ID>`: 可选轻量修订声明，指定被替代的既有活跃记忆 ID（写 `(memory, new_id) --supersedes--> (memory, old_id)` 边、将旧记忆置为 `outdated`、新版本号 `+1` 且免自身误报矛盾隔离）
   - `--expected-version <N>`: 可选轻量 CAS 期望版本号（配合 `--supersedes` 使用，冲突时返回 `MEMORY_VERSION_CONFLICT`）
   - `--evidence <REF>`: 可重复传入证据引用（如 `memory:<id>` / `asset:<id>` / `file:<path>` / `service:<id>` / `change:<id>` / URL），持久化 `evidence:<ref>` 标签与 `references` 关系边
+  - `--expires-at <DATETIME>`: 可选记忆过期时间（RFC3339 或 `YYYY-MM-DD HH:MM:SS`，到期后自动失效）
 - **示例**:
   ```bash
   agent-body memory add -c "决定选用 Rust 编写核心守护进程" -s "选型决策" --fact-key "arch:daemon_lang" --evidence-tier L1_EXPLICIT
@@ -288,7 +290,7 @@ agent-body [OPTIONS] <COMMAND>
   agent-body links audit --fix
   ```
 
-#### (4) `links codegraph <PATH> [SYMBOL]`（CodeGraph 宏微联邦联动）
+#### (5) `links codegraph <PATH> [SYMBOL]`（CodeGraph 宏微联邦联动）
 - **说明**: 跨层联动局部工程内的 CodeGraph 代码图。在不传递 SYMBOL 时输出项目代码图概览；传递 SYMBOL 时输出函数/符号级代码调用方列表（包含文件路径与行号）。
 - **示例**:
   ```bash
@@ -296,7 +298,7 @@ agent-body [OPTIONS] <COMMAND>
   agent-body links codegraph ~/workspace/src/hk2 interactive
   ```
 
-#### (5) `links repair`（断链智能修复与重定向推演）
+#### (6) `links repair`（断链智能修复与重定向推演）
 - **说明**: 基于文件名相似度、Git 历史与代码指纹定位已迁移/重命名的断链目标，生成 diff 修复补丁，并支持一键替换修复。
 - **参数**:
   - `--apply`: 自动修改源文件并更新关联表。
@@ -384,7 +386,7 @@ agent-body [OPTIONS] <COMMAND>
   - `--retire-reason <TEXT>`: 配合 `--retire-id` 记录淘汰原因至审计流
   - `--history-id <ID>`: 沿 `supersedes` 边双向追溯指定记忆的完整版本演进链与 `evidence_refs`
   - `--tx-status`: 查看 PG 事务海马体健康态、当前 `tx_epoch`、活跃事件/分段及降级状态
-  - `--tombstone-fact-key <KEY>`: 对指定逻辑键执行写穿墓碑逻辑删除（清除所有向量/分段召回）
+  - `--tombstone-fact <KEY>`（兼容别名 `--tombstone-fact-key`）: 对指定逻辑键执行写穿墓碑逻辑删除（清除所有向量/分段召回）
   - `--sleep-action <status|run|dry_run|pause|resume>`: 控制 `L1_AUTONOMIC` 空闲睡眠整理（配合 `--force` 可立即触发；落盘前经过零 LLM 确定性准入门控，拦截空模板/占位词/纯协作寒暄/无源词重叠摘要并审计为 `sleep_compaction_admission_reject`，全拒返回 `rejected_admission` 且不归档源事件，放行摘要打标 `evidence_count:<N>`）
   - `--fast-weight-action <status|lineage|compact|unlearn|rollback>`: Phase 78 方案 B 旁路快权重控制
   - `--target-epoch <EPOCH>` / `--snapshot-id <UUID>` / `--base-model-id <ID>` / `--adapter-kind <KIND>`: 分别配合 `rollback` / `lineage` / `compact` / `unlearn` 使用
@@ -418,15 +420,21 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.13 `coordination` — 多 Agent 协作互斥锁管理
-- **说明**: 管理与查看跨 Agent 资源互斥锁，支持排他/共享模式、目录递归互斥与超时死锁强制解除。
+- **说明**: 管理与查看跨 Agent 资源协作锁，支持排他/共享模式、目录递归互斥、等待队列与 WFG 死锁检测。
 - **子命令**:
-  - `list`: 列出当前生效中的活跃协作锁 (`--resource-type <TYPE>`)
-  - `release --lock-id <ID> [--force=true]`: 手动释放指定资源锁（`--force` 强制释放他人锁默认 fail-closed，需在 `~/.agent-body/config.toml` 的 `[policy].allowed_actions` 加入 `"lock_force_release"` 放行）
-  - `gc`: 回收所有已超期的过期死锁
+  - `acquire -t <TYPE> -i <ID> [-s <exclusive|shared>] [-a <AGENT>] [--ttl-seconds <300>]`: 原子申请资源协作锁（`port`/`directory`/`service`/`file`/`custom`），返回 `lock_id` 与单调递增 `fencing_token`
+  - `list [--resource-type <TYPE>]`: 列出当前生效中的活跃协作锁
+  - `release [--lock-id <ID> | -t <TYPE> -i <ID>] [-a <AGENT>] [--force=true]`: 手动释放指定资源锁（`--force` 强制释放他人锁默认 fail-closed，需在 `~/.agent-body/config.toml` 的 `[policy].allowed_actions` 加入 `"lock_force_release"` 放行）
+  - `renew [--lock-id <ID> | -t <TYPE> -i <ID>] [-a <AGENT>] [--ttl-seconds <300>]`: 为已有活跃协作锁续期
+  - `wait -t <TYPE> -i <ID> [-s <exclusive|shared>] [-a <AGENT>] [--wait-timeout-ms <5000>]`: 排队等待并获取资源锁（含死锁环路预检）
+  - `deadlock`: 执行 Wait-For Graph (WFG) 全局死锁环路与等待队列检测
+  - `gc`: 回收所有已过期的过期死锁
 - **示例**:
   ```bash
+  agent-body coordination acquire -t directory -i /path/to/repo -s exclusive -a agent-1
   agent-body coordination list
-  agent-body coordination release --lock-id "lock-port-8080" --holder-agent "agent-1"
+  agent-body coordination release --lock-id "d2eacd62-8431-46d4-986a-7ce88bd17042" --holder-agent "agent-1"
+  agent-body coordination deadlock
   agent-body coordination gc
   ```
 
@@ -441,7 +449,7 @@ agent-body [OPTIONS] <COMMAND>
   agent-body preflight
   ```
 
-### 2.14b `init` — 一键冷启动初始化
+### 2.14.1 `init` — 一键冷启动初始化
 - **说明**: 串联持久化 `mcp_profile`（默认 `core`）、初始化 SQLite 存储与本体身份证、环境预检及可选客户端 Hook 生成。
 - **参数**:
   - `--profile <PROFILE>`: MCP 工具暴露档位（`core` / `dev` / `ops` / `full`，默认 `core`）
@@ -708,7 +716,7 @@ agent-body [OPTIONS] <COMMAND>
 
 ---
 
-### 2.28 `uninstall` — 可逆无损卸载
+### 2.27 `uninstall` — 可逆无损卸载
 - **说明**: 仅剥离 `agent-body` 在项目目录写入的受管标记区块与客户端 Hook 桥接条目（保留用户原有规则与自定义脚本）；可选 `--purge-data` 同步清理 `~/.agent-body/` 状态目录。
 - **参数**:
   - `--out-dir <DIR>`: 项目根目录（若曾运行过 `init --out-dir .`）
@@ -719,6 +727,10 @@ agent-body [OPTIONS] <COMMAND>
   agent-body uninstall --out-dir . --purge-data --dry-run
   agent-body uninstall --out-dir . --purge-data
   ```
+
+---
+
+### 2.28 精简发行版专用子命令（`probe` / `dba` / `kernel-minimal`）
 零 C++/DuckDB 依赖的精简发行版共用内核四端派发器，支持以下专用 CLI 子命令：
 - **`agent-body-probe`**（政务云 AIOps 探针，装配 8 个 `contrib` 扩展）：
   - `status` / `catalog` / `probe --root <PATH>` / `mcp` / `metrics [--format prometheus|json]` / `diagnose [--limit 20]` / `self-check`

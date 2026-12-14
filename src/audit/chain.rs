@@ -519,7 +519,14 @@ fn append_record_signed_inner(
         entry.sig = Some(hex_encode(&k.sign(entry.hash.as_bytes()).to_bytes()));
         entry.pubkey = Some(pubkey_hex(k));
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut open_opts = OpenOptions::new();
+    open_opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600);
+    }
+    let mut f = open_opts.open(path)?;
     writeln!(f, "{}", serde_json::to_string(&entry)?)?;
     Ok(Some(entry))
 }
@@ -950,5 +957,16 @@ mod tests {
         let vr = verify(&p).unwrap();
         assert!(vr.ok, "fast-appended chain must verify cleanly: {:?}", vr);
         assert_eq!(vr.total, 80);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_audit_chain_file_permissions_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("audit_chain.jsonl");
+        append_record_fast(&p, &rec("perm-1", true)).unwrap();
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "audit_chain.jsonl must be created with 0600 permissions");
     }
 }

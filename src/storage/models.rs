@@ -120,7 +120,18 @@ pub struct MemoryRecord {
 }
 
 pub(crate) fn normalize_rfc3339(value: &str) -> anyhow::Result<String> {
-    Ok(chrono::DateTime::parse_from_rfc3339(value)?.to_rfc3339())
+    let trimmed = value.trim();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(dt.to_rfc3339());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+        use chrono::TimeZone;
+        if let Some(dt) = chrono::Local.from_local_datetime(&naive).earliest() {
+            return Ok(dt.to_rfc3339());
+        }
+        return Ok(chrono::Utc.from_utc_datetime(&naive).to_rfc3339());
+    }
+    anyhow::bail!("timestamp must be RFC3339 or YYYY-MM-DD HH:MM:SS")
 }
 
 impl MemoryRecord {
@@ -139,8 +150,8 @@ impl MemoryRecord {
             ("last_verified_at", &self.last_verified_at),
         ] {
             if let Some(value) = value {
-                if chrono::DateTime::parse_from_rfc3339(value).is_err() {
-                    anyhow::bail!("memory {field} must be an RFC3339 timestamp");
+                if normalize_rfc3339(value).is_err() {
+                    anyhow::bail!("memory {field} must be an RFC3339 or YYYY-MM-DD HH:MM:SS timestamp");
                 }
             }
         }
@@ -158,9 +169,12 @@ impl MemoryRecord {
         let Some(expires_at) = self.expires_at.as_deref() else {
             return false;
         };
-        match chrono::DateTime::parse_from_rfc3339(expires_at) {
-            Ok(expires_at) => expires_at.with_timezone(&chrono::Utc) <= chrono::Utc::now(),
-            Err(_) => true,
+        match normalize_rfc3339(expires_at)
+            .ok()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+        {
+            Some(expires_at) => expires_at.with_timezone(&chrono::Utc) <= chrono::Utc::now(),
+            None => true,
         }
     }
 

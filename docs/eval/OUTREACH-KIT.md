@@ -21,7 +21,7 @@
 
 先说白搭的：**如果你装它是为了“单次一次性问答”省 Token，别装，直接劝退**。
 
-我们在 10 题冷启动对比（`Track 1`，`paired_runs=20`）里测得很清楚：接上本地工具后，`uncached` Token 中位反而多了 **`+1.11%`**（`36,408.5 -> 36,813.5`），含缓存总量多了 **`+5.92%`**。原因很符合第一性原理——一次性杂题根本没有跨会话复用的红利，工具调用本身还要交一笔“冷启动查询税”。甚至我还专门写了一个 `core` 档，把原本 43 个全量工具砍成 10 个核心工具、Schema 压到 `< 3.5 KB`（当前 `v1.2.6` 实测 `3,485 B`），在 `v1.2.2` 期间狠心删掉了 `12,248` 行过度设计的遗留代码，并在 `v1.2.4`–`v1.2.6` 中连续补齐了非破坏性 `init --out-dir .` 规则合并、`Stop` 自动跨会话接力胶囊、工作区胶囊隔离、同会话子代理防撞与可逆 `uninstall`，把冷启动误伤和上手心智负担压到最低。
+我们在 10 题冷启动对比（`Track 1`，`paired_runs=20`）里测得很清楚：接上本地工具后，`uncached` Token 中位反而多了 **`+1.11%`**（`36,408.5 -> 36,813.5`），含缓存总量多了 **`+5.92%`**。原因很符合第一性原理——一次性杂题根本没有跨会话复用的红利，工具调用本身还要交一笔“冷启动查询税”。甚至我还专门写了一个 `core` 档，把原本 43 个全量工具砍成 10 个核心工具、Schema 压到 `< 3 KB`（当前 `v1.2.8` 实测 `inputSchema` 净 Schema `2,704 B` / 紧凑 `tools` 数组 `3,520 B` / 紧凑 `tools/list` 响应 `3,564 B`），在 `v1.2.2` 期间狠心删掉了 `12,248` 行过度设计的遗留代码，并在 `v1.2.4`–`v1.2.6` 中连续补齐了非破坏性 `init --out-dir .` 规则合并、`Stop` 自动跨会话接力胶囊、工作区胶囊隔离、同会话子代理防撞与可逆 `uninstall`，把冷启动误伤和上手心智负担压到最低。
 
 那它到底什么时候值回票价？答案只有一类：**跨天、多轮交接、在同一个工程仓库里连续啃硬骨头（`Track 3`）**。
 
@@ -36,7 +36,8 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
-# 注：以上一行命令仅初始化全局 ~/.agent-body/ 并打印 MCP 片段；
+export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
+# 注：以上命令仅安装二进制并初始化全局 ~/.agent-body/；
 # 若需在当前仓库启用项目级 Stop 自动接力胶囊与 Hook，请再进入仓库执行：
 # agent-body init --profile core --client claude --out-dir .
 ```
@@ -53,9 +54,9 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 
 | 时间轴 | 画面操作（终端真机录屏） | 旁白核心词（口语化） |
 | --- | --- | --- |
-| **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.5 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，总共不到 3.5 KB 上下文（实测 3,485 B）。” |
+| **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.6 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，净 `inputSchema` 只有 2,704 B（紧凑 `tools` 数组 3,520 B / 完整 `tools/list` 响应 3,564 B）。” |
 | **0:20–0:55** | 左侧终端跑 `handoff_resume` 胶囊对比 `control` 从零 `grep`；右侧展示 `agent-body memory search "xxx" --receipt` 返回因果回执与 `supersedes` 修订版本链。 | “昨天聊完的上下文，今天换个窗口不用重扫一遍仓库，300 token 接力胶囊直接续上。68 组实测跨会话总 Token 降了 47%、轮次少三分之一；一次性问答别装，不省钱。” |
-| **0:55–1:30** | 两个终端演示：`agent-body coordination acquire -t directory -i /path/to/dir -s exclusive -a demo-a` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --path /path/to/dir --type file --fencing-token 0` 当场被拒；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零宿主机破坏 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
+| **0:55–1:30** | 两个终端演示：`agent-body coordination acquire -t directory -i /path/to/dir -s exclusive -a demo-a` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --path /path/to/dir/demo.txt --type other --fencing-token 0` 当场被拒（若需演示持有效令牌通过，需同时传 `--fencing-token <N> --holder-agent demo-a`）；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零宿主机破坏 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
 
 ---
 
@@ -65,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 > 哥们，最近看你天天重度用 Claude Code / Cursor 写项目，找你帮个小忙顺便蹭你真实踩坑。我用 Rust 写了个无外部服务依赖的本地底座 `agent-body`（单二进制，默认只写 `~/.agent-body/`，想退回随时跑 `agent-body uninstall --out-dir . --purge-data` 无损卸载），主要治跨会话失忆和双终端并发改乱目录。我不求你写啥正经报告——今晚抽 10 分钟我语音/远程陪你装上 `core` 精简档，你该干嘛干嘛正常用 5 天，第 6 天抽空语音喷我 3 分钟哪里难装、哪里反人类就行，先谢过！
 
 ### 2. 技术群公开版（PG / Rust / AI 编程群）
-> 给每天切着 Claude Code / Cursor / Codex 续做同一仓库的朋友求 3–5 位真机外测搭子。项目开源在这里：`https://github.com/digoal/agent-body`。先说丑话：**一次性杂题实测多花 `+1.11%` Token，别指望装了就省钱**；目前只推荐给**隔夜续开发/多终端并行**的场景（68 组 `agy` CLI 对照里跨会话 `cache_inclusive` 降 `-47.28%`、轮次少 `-33%`，`uncached` 还在 `-19%~-27%` 攻坚中）。一行命令 `curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude` 即可装完全局底座并打印 MCP 配置（如需项目级 Hook 请进仓库追加 `agent-body init --profile core --client claude --out-dir .`），遇到任何卡点哪怕第二天弃用都欢迎提一个匿名 Issue！
+> 给每天切着 Claude Code / Cursor / Codex 续做同一仓库的朋友求 3–5 位真机外测搭子。项目开源在这里：`https://github.com/digoal/agent-body`。先说丑话：**一次性杂题实测多花 `+1.11%` Token，别指望装了就省钱**；目前只推荐给**隔夜续开发/多终端并行**的场景（68 组 `agy` CLI 对照里跨会话 `cache_inclusive` 降 `-47.28%`、轮次少 `-33%`，`uncached` 还在 `-19%~-27%` 攻坚中）。一行命令 `curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude` 并确保 `export PATH="$HOME/.local/bin:$PATH"` 即可装完全局底座并打印 MCP 配置（如需项目级 Hook 请进仓库追加 `agent-body init --profile core --client claude --out-dir .`），遇到任何卡点哪怕第二天弃用都欢迎提一个匿名 Issue！
 
 ### 3. 第 6 天 3 分钟语音回访 3 问清单（创始人手记）
 1. **第一分钟卡点**：“装完并接到你的编辑器里花了多久？有没有卡在哪个命令、路径或报错上？”
@@ -86,7 +87,7 @@ If you switch between Claude Code, Cursor, and Codex across multi-day work on th
 
 I built **Agent Body** ([github.com/digoal/agent-body](https://github.com/digoal/agent-body)), a single-binary Rust MCP (`stdio`) + CLI + SQLite/FTS5 daemon that lives on your workstation instead of inside your prompt or git working tree (everything stays in `~/.agent-body/`).
 
-To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 tools (`< 3.5 KB` total JSON schema)** focused on:
+To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 tools (`2,704 B` `inputSchema` / `3,520 B` `tools` array / `3,564 B` compact `tools/list`)** focused on:
 - **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.8`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
@@ -110,7 +111,7 @@ I recently cut 12k lines of speculative code (`v1.2.2`) to focus purely on real-
 
 ### 1. `awesome-mcp-servers` / 生态索引 PR 条目
 ```markdown
-- [digoal/agent-body](https://github.com/digoal/agent-body) - Rust single-binary local embodiment substrate for coding agents: `<=300`-token cross-session handoff capsules, monotonic `fencing_token` directory/port collision guards, and SQLite FTS5 hybrid memory (`core` profile: 10 tools, `< 3.5 KB` schema; Linux/macOS).
+- [digoal/agent-body](https://github.com/digoal/agent-body) - Rust single-binary local embodiment substrate for coding agents: `<=300`-token cross-session handoff capsules, monotonic `fencing_token` directory/port collision guards, and SQLite FTS5 hybrid memory (`core` profile: 10 tools, `2,704 B` `inputSchema` / `3,564 B` compact `tools/list`; Linux/macOS).
 ```
 
 ### 2. Smithery / Glama / PulseMCP 元数据卡片
@@ -118,7 +119,7 @@ I recently cut 12k lines of speculative code (`v1.2.2`) to focus purely on real-
 - **Transport**: `stdio` (`agent-body mcp`)
 - **Homepage / Docs**: `https://github.com/digoal/agent-body` / `docs/eval/CANARY-30D.md`
 - **Category**: Developer Tools · Memory & Multi-Agent Coordination
-- **Key Differentiator**: Single Rust binary + bundled SQLite FTS5 (no cloud DB or Docker required); monotonic `fencing_token` write locks across CLI/MCP/Web; slim `10`-tool `core` profile (`< 3.5 KB` schema); archived paired A/B evals disclosing both `-47.28%` `cache_inclusive` gains and `+1.11%` one-shot limits.
+- **Key Differentiator**: Single Rust binary + bundled SQLite FTS5 (no cloud DB or Docker required); monotonic `fencing_token` write locks across CLI/MCP/Web; slim `10`-tool `core` profile (`2,704 B` `inputSchema` / `3,520 B` `tools` array); archived paired A/B evals disclosing both `-47.28%` `cache_inclusive` gains and `+1.11%` one-shot limits.
 
 ### 3. 至 `2027-01-08` 周节奏清单
 | 阶段 | 核心动作 | 量化检查点 |

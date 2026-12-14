@@ -152,6 +152,25 @@ impl HybridSearchEngine {
         }
     }
 
+    /// 判断查询是否为空白、纯标点符号或仅由 FTS 布尔操作符组成（避免向量检索返回噪声记忆）。
+    fn is_empty_or_non_lexical_query(query: &str) -> bool {
+        let trimmed = query.trim();
+        if trimmed.is_empty() || !trimmed.chars().any(|c| c.is_alphanumeric()) {
+            return true;
+        }
+        let tokens: Vec<&str> = trimmed
+            .split_whitespace()
+            .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|t| !t.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            return true;
+        }
+        tokens
+            .iter()
+            .all(|t| matches!(t.to_ascii_uppercase().as_str(), "AND" | "OR" | "NOT" | "NEAR"))
+    }
+
     /// 纯读内部混合检索（不触发 access_count / last_accessed_at 写入，避免非 Top-K 候选污染）
     async fn search_hybrid_inner_traced(
         &self,
@@ -164,6 +183,17 @@ impl HybridSearchEngine {
                 HybridGateTrace {
                     search_mode: "hybrid_rrf".to_string(),
                     fallback_reason: None,
+                    raw_hit_count: 0,
+                    candidate_count: 0,
+                },
+            ));
+        }
+        if Self::is_empty_or_non_lexical_query(query) {
+            return Ok((
+                Vec::new(),
+                HybridGateTrace {
+                    search_mode: "empty_query".to_string(),
+                    fallback_reason: Some("empty_or_non_lexical_query".to_string()),
                     raw_hit_count: 0,
                     candidate_count: 0,
                 },
@@ -1223,5 +1253,21 @@ mod tests {
             0,
             "truncated candidate must NOT be touched"
         );
+    }
+
+    #[test]
+    fn test_empty_or_non_lexical_query_short_circuits() {
+        for q in ["", "   \t ", "\"\"", "()*^", "AND OR NOT", "and or"] {
+            assert!(
+                HybridSearchEngine::is_empty_or_non_lexical_query(q),
+                "expected non-lexical query for {q:?}"
+            );
+        }
+        for q in ["C++", "foo:bar", "SQLite WAL", "test-case", "数据库"] {
+            assert!(
+                !HybridSearchEngine::is_empty_or_non_lexical_query(q),
+                "expected lexical query for {q:?}"
+            );
+        }
     }
 }

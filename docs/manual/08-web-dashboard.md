@@ -115,7 +115,7 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 | `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁与 24h 审计） | 开放 |
 | `GET` | `/api/v1/stream` | Server-Sent Events (SSE) 实时事件推流 | 开放 |
 
-> 💡 **安全与可观测说明**：所有写端点（包括回环地址）都必须配置 `[web].auth_token` 并携带 `Authorization: Bearer <token>`，否则返回 403；不可信 Origin 返回 403；带 Body 的写请求必须使用 `application/json`，否则返回 415。所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。
+> 💡 **安全与可观测说明**：所有写端点（包括回环地址）都必须配置 `[web].auth_token`（未配置返回 403）并携带 `Authorization: Bearer <token>`（未携带或 Token 无效返回 401）；不可信 Origin 返回 403；带 Body 的写请求必须使用 `application/json`，否则返回 415。所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。
 
 ---
 

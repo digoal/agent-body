@@ -99,6 +99,7 @@ source "$HOME/.cargo/env"
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
 # 如需指定版本、目标客户端（claude/cursor/codex/agy/hermes）或先干跑预览：
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --dry-run
@@ -110,7 +111,7 @@ agent-body uninstall --out-dir . --purge-data
 > 说明：`.sha256` 仅校验下载完整性，不防同源篡改；如对供应链安全有强校验需求，可使用 Cosign Keyless OIDC 或 GitHub Attestation 对下载的 Release 压缩包验签：
 ```bash
 VERSION="v1.2.8"
-ASSET="agent-body-${VERSION}-linux-x86_64.tar.gz"
+ASSET="agent-body-linux-x86_64.tar.gz"
 BASE="https://github.com/digoal/agent-body/releases/download/${VERSION}"
 curl -fsSLO "${BASE}/${ASSET}" -fsSLO "${BASE}/${ASSET}.sig" -fsSLO "${BASE}/${ASSET}.pem"
 

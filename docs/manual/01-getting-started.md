@@ -44,7 +44,7 @@ cargo build --release
 ```
 
 编译完成后，产物二进制文件位于：
-`target/release/agent-body`（静态内嵌 SQLite FTS5、DuckDB 列存引擎与 Web UI 2.0，单二进制约 79MB）。
+`target/release/agent-body`（静态内嵌 SQLite FTS5、DuckDB 列存引擎与 Web UI 2.0，单二进制约 97MB）。
 
 > [!NOTE]
 > **macOS 源码编译与零编译安装提示**:
@@ -76,10 +76,14 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 
 ## 3. 首次启动与数据初始化
 
-Agent 本体采用 **零配置引导（Zero-Config Bootstrap）** 机制。无需手动执行 SQL 建表脚本，Agent 本体在首次运行时会自动检测并创建所有必要目录和数据结构。
+Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免在卸载后或仅执行只读查询时意外重建 `~/.agent-body/`）。首次使用前请先执行 `init` 完成配置初始化与建表：
+
+```bash
+./target/release/agent-body init --profile core
+```
 
 ### 3.1 运行状态检查
-在终端中执行：
+初始化完成后，在终端中执行：
 
 ```bash
 ./target/release/agent-body status
@@ -96,12 +100,13 @@ Agent 本体采用 **零配置引导（Zero-Config Bootstrap）** 机制。无�
 已纳管资产数:   26091
 依赖关系边数:   6407 条
 放置规范规则:   8 条
-分级扫描策略:   12 条
+分级扫描策略:   10 条
 当前动态进程:   96 个
 ```
+> 注：刚完成 `agent-body init`、尚未启动 `daemon` 或执行扫描前，`当前动态进程` 会显示为 `0 个`。
 
 ### 3.2 自动初始化的文件系统结构
-首次运行后，将在当前用户家目录下生成以下文件：
+执行 `agent-body init` 后，将在当前用户家目录下生成以下文件：
 
 ```
 ~/.agent-body/

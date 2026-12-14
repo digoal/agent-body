@@ -26,6 +26,9 @@ pub struct PortChecker;
 impl PortChecker {
     /// 检查指定端口是否已被占用，并查询占用进程与推荐可用端口
     pub fn check_port(port: u16, suggest_count: usize) -> Result<PortCheckResult> {
+        if port == 0 {
+            anyhow::bail!("端口号必须在 1..=65535 范围内（端口 0 仅用于 OS 临时分配）");
+        }
         // Phase 18：非 Linux 平台经 PlatformProbe 通用实现，不依赖 /proc
         if std::env::consts::OS != "linux" {
             let r = crate::fact::process_net::ProcessNetTopology::check_port(port, suggest_count)?;
@@ -260,5 +263,11 @@ mod tests {
         let free = PortChecker::find_next_free_ports(u16::MAX, 2, &occupied);
         assert_eq!(free.len(), 2);
         assert!(free.iter().all(|&p| p >= 10000));
+    }
+
+    #[test]
+    fn test_check_port_rejects_zero() {
+        let err = PortChecker::check_port(0, 3).expect_err("port 0 should be rejected");
+        assert!(err.to_string().contains("1..=65535"));
     }
 }

@@ -4,7 +4,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
     "SessionStart": [
       {
         "type": "command",
-        "command": "agent-body hooks bridge session_start",
+        "command": "agent-body hooks bridge session_start --client agy",
         "timeout": 5
       }
     ],
@@ -14,7 +14,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
         "hooks": [
           {
             "type": "command",
-            "command": "agent-body hooks bridge pre_tool",
+            "command": "agent-body hooks bridge pre_tool --client agy",
             "timeout": 5
           }
         ]
@@ -26,7 +26,7 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
         "hooks": [
           {
             "type": "command",
-            "command": "agent-body hooks bridge post_tool",
+            "command": "agent-body hooks bridge post_tool --client agy",
             "timeout": 5
           }
         ]
@@ -35,14 +35,14 @@ pub(crate) const AGY_HOOKS_JSON_TEMPLATE: &str = r#"{
     "PreInvocation": [
       {
         "type": "command",
-        "command": "agent-body hooks bridge pre_invocation",
+        "command": "agent-body hooks bridge pre_invocation --client agy",
         "timeout": 2
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "agent-body hooks bridge stop",
+        "command": "agent-body hooks bridge stop --client agy",
         "timeout": 5
       }
     ]
@@ -69,7 +69,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 BODY_BIN = shutil.which("agent-body") or "/usr/local/bin/agent-body"
 
@@ -114,9 +114,18 @@ CRITICAL_PATH_PATTERNS = (
 )
 
 
+REMOTE_PIPE_EXEC_PATTERNS = [
+    re.compile(r"\b(?:curl|wget|fetch)\b[^\n|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|python\d*|perl|ruby)\b"),
+    re.compile(r"\b(?:sh|bash|zsh|source|\.)\s*<\(\s*(?:curl|wget|fetch)\b"),
+    re.compile(r"\beval\b[^\n]*(?:curl|wget|fetch)\b"),
+]
+
+
 def is_destructive_or_sensitive_command(cmd: str) -> bool:
     norm = " ".join(cmd.split()).lower() + " "
     if any(pat in norm for pat in DESTRUCTIVE_CMD_PATTERNS):
+        return True
+    if any(pat.search(norm) for pat in REMOTE_PIPE_EXEC_PATTERNS):
         return True
     return any(pat in norm for pat in CRITICAL_PATH_PATTERNS)
 
@@ -205,25 +214,40 @@ def handle_session_start() -> None:
     emit({})
 
 
+def extract_tool_call(payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict) and tool_call.get("name"):
+        raw_args = tool_call.get("args") or {}
+        return str(tool_call.get("name") or ""), raw_args if isinstance(raw_args, dict) else {}
+    raw_name = str(payload.get("tool_name") or payload.get("toolName") or "")
+    raw_args = payload.get("tool_input") or payload.get("toolInput") or {}
+    return raw_name, raw_args if isinstance(raw_args, dict) else {}
+
+
 def handle_pre_tool() -> None:
     payload = read_stdin_json()
-    tool_call = payload.get("toolCall") or {}
-    tool_name = str(tool_call.get("name") or "")
-    raw_args = tool_call.get("args") or {}
-    if not isinstance(raw_args, dict):
+    tool_name, raw_args = extract_tool_call(payload)
+    if not tool_name:
         emit({"decision": "allow"})
         return
 
     body_args: Dict[str, Any] = {}
     high_risk = False
-    if tool_name in ("write_file", "edit_file"):
-        path = str(raw_args.get("Path") or raw_args.get("path") or "")
+    if tool_name in ("write_file", "edit_file", "Write", "Edit", "MultiEdit"):
+        path = str(
+            raw_args.get("Path")
+            or raw_args.get("path")
+            or raw_args.get("file_path")
+            or raw_args.get("AbsolutePath")
+            or raw_args.get("TargetFile")
+            or ""
+        )
         high_risk = is_critical_path(path)
         if is_noise_path(path) and not high_risk:
             emit({"decision": "allow"})
             return
         body_args["path"] = path
-    elif tool_name == "run_command":
+    elif tool_name in ("run_command", "Bash", "bash", "exec", "shell"):
         cmd = str(raw_args.get("CommandLine") or raw_args.get("command") or "")
         if not cmd:
             emit({"decision": "allow"})
@@ -519,6 +543,25 @@ def main() -> None:
         return
     if mode == "session_start":
         handle_session_start()
+    elif mode == "brief":
+        if not os.path.exists(BODY_BIN):
+            emit({})
+            return
+        try:
+            proc = subprocess.run(
+                [BODY_BIN, "brief"],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            out = (proc.stdout or "").strip()
+            if proc.returncode == 0 and out:
+                print(out)
+                return
+        except Exception:
+            pass
+        emit({})
     elif mode == "pre_tool":
         handle_pre_tool()
     elif mode == "post_tool":

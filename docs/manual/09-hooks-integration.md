@@ -119,11 +119,12 @@ agent-body hooks generate --client claude --out-dir .
 
 ### 3. 原生 `hooks bridge`、`TokenGuardEngine` 与三态运行模式旁路 (Phase 58 / 80)
 对于支持 stdin/stdout Hook JSON 协议的客户端（Antigravity / Claude Code / Codex / Hermes），可直接将回调指向原生二进制命令 `agent-body hooks bridge`：
-- 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`；
+- 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`（支持 AGY `toolCall.args`/`toolCall.arguments` 与 Claude/Cursor/Codex/Hermes 标准格式）；`session_start`/`stop` 优先按 stdin 中的 `cwd`/`workspace_roots` 匹配所属项目胶囊与跨会话记忆，若 stdin 省略则自动回退到当前进程工作目录 (`current_dir`)；
 - 自动遵循 `[runtime].mode` 与 `AGENT_BODY_MODE` 环境变量覆盖：`bypass` 模式下直接零阻塞透传放行；`shadow_ab` 模式下同步采集对比样本并落库 `audit_events` (`category="ab_shadow"`)；`body_only`（默认）执行完整 AOPCC 前/后置检查、`<2ms` 碰壁自愈处方注入与 **Phase 80 原生 Token 守卫**。
+- **输入解析边界**：`pre_tool` 收到非空畸形 JSON 时按 Fail-Closed 返回阻断（`decision: "deny"`）；收到完全为空的 stdin（如空 EOF 探测）时按无操作返回 `{}`。
 - **Phase 80 原生 Token 守卫与 AGY 开箱套件**：
   - `body_hook_pre` / `hooks pre` / `hooks bridge pre_tool` 内置 `TokenGuardEngine`：阻断 `node_modules`/`__pycache__`/`dist`/`build`/Rust `target`/锁文件/单行压缩文件的无切片整读（保留 `StartLine`/`EndLine <= 200` 行逃生口），对 `>36KB` 或 `>600` 行大文件返回 `overwrite: {"StartLine": 1, "EndLine": 250}`，为 `rg` / 递归 `grep` / 独立 `find` 自动注入忽略规则与 `180` 行截断上限，并将拦截与改写记录至 `audit_events` (`category="hook_pre_token_guard"`)；支持 `AGENT_BODY_TOKEN_GUARD=0` 一键旁路；
-  - `hooks generate --client agy`（及 `body_hook_generate`）同步生成 `.gemini/config/hooks.json`（含 `"agent-body"` 与 `"token-optimizer"`）、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`。
+  - `hooks generate --client agy`（及 `body_hook_generate`）同步生成 `.gemini/config/hooks.json`（`"agent-body"` 节直连内置 `TokenGuardEngine` 的原生 `agent-body hooks bridge <event> --client agy`）、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`。
 
 ---
 
@@ -183,6 +184,10 @@ flowchart LR
 1. **零捏造原则**：事件总线仅发射物理存在的客观事件；
 2. **白黑名单深度法则**：黑名单目录（如 `node_modules`、`.git`、`target`）内的文件变化会被 HookDispatcher 自动阻断，绝不下发外部动作；
 3. **非阻塞异步机制**：所有总线广播与钩子分发均在独立 Tokio 任务中异步运行，保障毫秒级系统开销。
+4. **`hooks bridge pre_tool` 输入边界与客户端差异**：
+   - 遇到**非空畸形 JSON** 时（非 `bypass` 模式）直接 Fail-Closed 返回 `deny` 阻断；
+   - 遇到**空 stdin** 时有意视为无输入 no-op，返回 `{}` 放行；
+   - Claude Code 的 `.claude/settings.local.json` 为写/执行 matcher 显式声明了 `onFailure: "block"`（进程异常崩溃时由客户端兜底拦截），而 AGY 的 `.gemini/config/hooks.json` 当前未包含该字段，Fail-Closed 主要由 `agent-body hooks bridge pre_tool` 进程内校验承担。
 
 ---
 

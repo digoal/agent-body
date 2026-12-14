@@ -493,22 +493,6 @@ impl CoordinationEngine {
         crate::storage::capabilities::extract_lock_session_id(meta)
     }
 
-    /// 判断锁持有者是否与调用方属于同一逻辑会话所有者
-    pub fn same_lock_holder(
-        holder: &str,
-        lock_meta: Option<&serde_json::Value>,
-        caller_agent: &str,
-        caller_session: Option<&str>,
-    ) -> bool {
-        let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
-        match (Self::extract_session_id(lock_meta), caller_sid) {
-            // 同会话跨越 Claude/MCP/Hook 等不同客户端标识时仍视为同一所有者，避免自锁死
-            (Some(ls), Some(cs)) => ls == cs,
-            (None, None) => holder == caller_agent,
-            _ => false,
-        }
-    }
-
     /// 校验同会话内同持锁方下不同 subagent 的写入归属与潜在竞争（#29）
     pub fn check_same_session_subagent_contention(
         &self,
@@ -534,7 +518,17 @@ impl CoordinationEngine {
         let locks = self.storage.list_coordination_locks(None)?;
         let mut target_lock = None;
         if let Some(l) = locks.iter().find(|x| x.lock_id == lock_id) {
-            if !Self::same_lock_holder(&l.holder_agent, l.metadata.as_ref(), holder_agent, caller_session) {
+            let is_expired = chrono::DateTime::parse_from_rfc3339(&l.expires_at)
+                .map(|dt| dt.with_timezone(&Utc) <= Utc::now())
+                .unwrap_or(false);
+            if !is_expired
+                && !Self::same_lock_holder(
+                    &l.holder_agent,
+                    l.metadata.as_ref(),
+                    holder_agent,
+                    caller_session,
+                )
+            {
                 return Ok(false); // 拒绝非持有者或跨会话越权释放
             }
             target_lock = Some(l.clone());
@@ -568,9 +562,15 @@ impl CoordinationEngine {
                     }
                 }
                 self.notify_next_waiter(&l.resource_type, &l.resource_id);
+            } else {
+                self.ack_expired_lock_release(lock_id)?;
             }
+            return Ok(true);
         }
-        Ok(res)
+        if target_lock.is_none() {
+            return self.ack_expired_lock_release(lock_id);
+        }
+        Ok(false)
     }
 
     /// 强制释放锁（管理员/运维 CLI 操作）
@@ -669,7 +669,9 @@ impl CoordinationEngine {
         ) {
             let rt_enum = ResourceType::from_str_loose(rt);
             let norm_id = LockRegistry::normalize_resource_id(&rt_enum, rid);
-            let Some(existing) = self.storage.get_coordination_lock(rt_enum.as_str(), &norm_id)? else {
+            if let Some(existing) = self.storage.get_coordination_lock(rt_enum.as_str(), &norm_id)? {
+                existing.lock_id
+            } else {
                 if !force {
                     if let Some(tok) = fencing_token {
                         anyhow::bail!(
@@ -680,9 +682,12 @@ impl CoordinationEngine {
                         );
                     }
                 }
-                return Ok((None, false));
-            };
-            existing.lock_id
+                if let Some(expired_id) = self.find_recent_expired_lock_id(&rt_enum, &norm_id)? {
+                    expired_id
+                } else {
+                    return Ok((None, false));
+                }
+            }
         } else {
             anyhow::bail!("必须提供 lock_id 或 (resource_type + resource_id)");
         };
@@ -1467,5 +1472,104 @@ mod tests {
             .expect("query other session")
             .expect("expired lock notice must be returned");
         assert_eq!(noticed.holder_agent, "agent-alpha");
+    }
+
+    #[test]
+    fn test_canary_mcp_synthetic_and_expired_lock_list_release() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+
+        // 1. mcp_synthetic lock held by MCP server must be compatible with agt-* hook caller
+        let meta = serde_json::json!({ "mcp_synthetic": true });
+        assert!(CoordinationEngine::same_lock_holder(
+            "agt-mcp-1",
+            Some(&meta),
+            "agt-hook-2",
+            None,
+        ));
+        assert!(!CoordinationEngine::same_lock_holder(
+            "agt-mcp-1",
+            Some(&meta),
+            "external-agent",
+            None,
+        ));
+
+        // 2. Expired lock still in DB or already GC'd appears in list_recent_expired_locks
+        //    and can be released via release_flexible_with_session across sessions.
+        let past_exp = (Utc::now() - chrono::Duration::seconds(30)).to_rfc3339();
+        events::append_best_effort(
+            storage.provider().as_ref(),
+            "coordination.lock.acquired",
+            Some("lock-exp-1"),
+            serde_json::json!({
+                "resource_type": "directory",
+                "resource_id": "/tmp/canary-dir/",
+                "holder_agent": "agt-mcp-1",
+                "expires_at": past_exp,
+            }),
+        );
+
+        let expired = engine
+            .list_recent_expired_locks(900, Some(&ResourceType::Directory))
+            .expect("list_recent_expired_locks");
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].lock_id, "lock-exp-1");
+
+        let (resolved_id, released) = engine
+            .release_flexible_with_session(
+                None,
+                Some("directory"),
+                Some("/tmp/canary-dir"),
+                Some("agt-mcp-2"),
+                Some("sess-other"),
+                false,
+                None,
+            )
+            .expect("release expired lock");
+        assert!(released);
+        assert_eq!(resolved_id.as_deref(), Some("lock-exp-1"));
+
+        // After release, it must no longer appear in list_recent_expired_locks
+        assert!(engine
+            .list_recent_expired_locks(900, Some(&ResourceType::Directory))
+            .expect("list_recent_expired_locks after release")
+            .is_empty());
+
+        // 3. Re-acquiring the same resource supersedes prior expired notice
+        events::append_best_effort(
+            storage.provider().as_ref(),
+            "coordination.lock.acquired",
+            Some("lock-exp-2"),
+            serde_json::json!({
+                "resource_type": "directory",
+                "resource_id": "/tmp/canary-dir-2/",
+                "holder_agent": "agt-mcp-1",
+                "expires_at": past_exp,
+            }),
+        );
+        assert_eq!(
+            engine
+                .list_recent_expired_locks(900, Some(&ResourceType::Directory))
+                .expect("before supersede")
+                .len(),
+            1
+        );
+        let req = LockRequest {
+            resource_type: ResourceType::Directory,
+            resource_id: "/tmp/canary-dir-2".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agt-mcp-2".to_string(),
+            holder_pid: None,
+            ttl_seconds: 60,
+            metadata: Some(serde_json::json!({ "mcp_synthetic": true })),
+        };
+        match engine.try_acquire(&req).expect("re-acquire") {
+            LockResult::Granted { .. } => {}
+            other => panic!("expected Granted, got {:?}", other),
+        }
+        assert!(engine
+            .list_recent_expired_locks(900, Some(&ResourceType::Directory))
+            .expect("after supersede")
+            .is_empty());
     }
 }

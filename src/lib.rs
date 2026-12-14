@@ -42,7 +42,7 @@ pub const BUILD_GIT_HASH: &str = env!("BUILD_GIT_HASH");
 
 pub fn version_info() -> String {
     format!(
-        "v{} ({}, {}/{}, built at {})",
+        "v{} ({}, {}/{}, source ts {})",
         VERSION, BUILD_GIT_HASH, BUILD_OS, BUILD_ARCH, BUILD_TIMESTAMP
     )
 }

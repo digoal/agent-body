@@ -32,11 +32,11 @@ pub(super) fn default_fast_weight_max_norm_ratio() -> f32 {
     1.50
 }
 
-pub(super) fn default_fast_weight_min_glue_delta() -> f32 {
+pub(super) fn default_fast_weight_min_glue_delta() -> f64 {
     -0.03
 }
 
-pub(super) fn default_fast_weight_max_unlearn_leak() -> f32 {
+pub(super) fn default_fast_weight_max_unlearn_leak() -> f64 {
     0.001
 }
 
@@ -216,7 +216,7 @@ pub(super) fn default_kg_max_index_content_bytes() -> usize {
     131_072
 }
 
-pub(super) fn default_kg_min_vec_similarity() -> f32 {
+pub(super) fn default_kg_min_vec_similarity() -> f64 {
     0.58
 }
 

@@ -71,6 +71,99 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
     None
 }
 
+/// 当 CLI stdin JSON 对象缺少 `cwd` 与 `workspace_roots` 时，回退注入当前进程工作目录
+pub(crate) fn inject_cli_cwd_if_missing(raw_stdin: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = raw_stdin.trim();
+    let parsed: Option<Value> = if trimmed.is_empty() {
+        Some(serde_json::json!({}))
+    } else {
+        serde_json::from_str(trimmed).ok()
+    };
+    let Some(mut obj) = parsed else {
+        return std::borrow::Cow::Borrowed(raw_stdin);
+    };
+    let Some(map) = obj.as_object_mut() else {
+        return std::borrow::Cow::Borrowed(raw_stdin);
+    };
+    let has_cwd = map
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_roots = map
+        .get("workspace_roots")
+        .and_then(|v| v.as_array())
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_cwd && !has_roots {
+        if let Ok(cwd) = std::env::current_dir() {
+            map.insert(
+                "cwd".to_string(),
+                Value::String(cwd.to_string_lossy().into_owned()),
+            );
+            if let Ok(serialized) = serde_json::to_string(&obj) {
+                return std::borrow::Cow::Owned(serialized);
+            }
+        }
+    }
+    std::borrow::Cow::Borrowed(raw_stdin)
+}
+
+pub(crate) fn spawn_async_post_sync(tool_name: &str, path: &str, conv_id: &str) {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("agent-body"));
+    let mut args_obj = serde_json::Map::new();
+    args_obj.insert("path".to_string(), serde_json::json!(path));
+    let clean_conv = conv_id.trim();
+    if !clean_conv.is_empty() {
+        args_obj.insert("session_id".to_string(), serde_json::json!(clean_conv));
+    }
+    let args_json = Value::Object(args_obj).to_string();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["hooks", "post", "-t", tool_name, "-a", &args_json, "--success"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if !clean_conv.is_empty() {
+        cmd.env("AGENT_BODY_SESSION_ID", clean_conv);
+    }
+    if let Err(e) = cmd.spawn() {
+        eprintln!("[HooksBridge][WARN] 后台派生 post_sync 失败: {}", e);
+    }
+}
+
+pub(crate) fn append_rx_cache(payload: &Value, hint: &str) {
+    let conv_id = payload
+        .get("conversationId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    crate::hooks::prescription::push_rx_hint(conv_id, hint);
+}
+
+pub(crate) fn is_pre_tool_noise_path(path: &str) -> bool {
+    if path.trim().is_empty() {
+        return true;
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home_gemini = if home.is_empty() {
+        String::new()
+    } else {
+        format!("{}/.gemini/", home.trim_end_matches('/'))
+    };
+    let home_body = if home.is_empty() {
+        String::new()
+    } else {
+        format!("{}/.agent-body/", home.trim_end_matches('/'))
+    };
+    path.starts_with("/root/.gemini/")
+        || path.starts_with("/root/.agent-body/")
+        || (!home_gemini.is_empty() && path.starts_with(&home_gemini))
+        || (!home_body.is_empty() && path.starts_with(&home_body))
+}
+
+pub(crate) fn is_noise_path(path: &str) -> bool {
+    path.starts_with("/tmp/")
+        || path.starts_with("/var/tmp/")
+        || is_pre_tool_noise_path(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::extract_failure_text;

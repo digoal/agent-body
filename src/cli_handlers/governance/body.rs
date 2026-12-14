@@ -29,6 +29,9 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     for o in &m.organs {
                         println!("  - {:12} [{}] {}", o.name, o.status, o.label);
                     }
+                    if m.organs.iter().any(|o| o.name == "sensory" && o.status == "cold") {
+                        println!("💡 提示: 感官器官处于冷启动态，可按需运行 `agent-body asset scan .` 扫描纳管当前仓库资产");
+                    }
                 }
             }
             BodyCommands::Vitals { json } => {
@@ -139,11 +142,22 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             }
             BodyCommands::Resume {
                 by_brain,
+                session_id,
                 checkpoint_id,
                 workspace_root,
                 base_model_id,
                 json,
             } => {
+                let effective_brain = if by_brain == "cli-brain" {
+                    session_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| format!("cli-brain:{}", s))
+                        .unwrap_or_else(|| by_brain.clone())
+                } else {
+                    by_brain.clone()
+                };
                 let effective_ws = if checkpoint_id
                     .as_deref()
                     .map(str::trim)
@@ -160,7 +174,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 };
                 let outcome = ContinuityManager::resume_for_brain_in_workspace(
                     &storage,
-                    &by_brain,
+                    &effective_brain,
                     checkpoint_id.as_deref(),
                     base_model_id.as_deref(),
                     effective_ws.as_deref(),

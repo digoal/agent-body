@@ -176,11 +176,11 @@ fn maybe_attach_receipt(
 
 fn build_records_receipt(
     query: &str,
-    limit: usize,
+    budget_tokens: usize,
     mode: &str,
     items: &[crate::storage::models::MemoryRecord],
 ) -> crate::memory::RecallReceipt {
-    let mut receipt = crate::memory::RecallReceipt::empty(query, "", limit, "sqlite", mode);
+    let mut receipt = crate::memory::RecallReceipt::empty(query, "", budget_tokens, "sqlite", mode);
     receipt.search.raw_hit_count = items.len();
     receipt.search.candidate_count = items.len();
     for m in items {
@@ -199,12 +199,32 @@ fn build_records_receipt(
     receipt
 }
 
+/// 搜索响应不应携带向量（单条约 37KB，对 Web/Agent 无价值），递归剔除 `embedding` 字段。
+fn strip_embeddings(mut v: serde_json::Value) -> serde_json::Value {
+    fn walk(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.remove("embedding");
+                m.values_mut().for_each(walk);
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
+}
+
 pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let q = query_str(req, "q", "");
     let limit = query_str(req, "limit", "15")
         .parse::<usize>()
         .unwrap_or(15)
         .clamp(1, 100);
+    let budget_tokens = query_str(req, "budget_tokens", "1200")
+        .parse::<usize>()
+        .unwrap_or(1200)
+        .clamp(1, 100_000);
     let hybrid = query_str(req, "hybrid", "true") != "false";
     let as_of_epoch = query_str(req, "as_of_epoch", "").parse::<i64>().ok();
     let include_history = query_str(req, "include_history", "false") == "true";
@@ -243,7 +263,7 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
                         let mut r = crate::memory::RecallReceipt::empty(
                             q.trim(),
                             "",
-                            limit,
+                            budget_tokens,
                             &snap.backend,
                             "pg_tx",
                         );
@@ -276,7 +296,7 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
                         "items": snap.hits,
                     });
                     maybe_attach_receipt(&mut payload, receipt.as_ref());
-                    return WebResponse::success(payload);
+                    return WebResponse::success(strip_embeddings(payload));
                 }
                 _ => {}
             }
@@ -291,13 +311,13 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
             .filter(|memory| memory.is_recallable())
             .take(limit)
             .collect::<Vec<_>>();
-        let receipt = include_receipt.then(|| build_records_receipt("", limit, "recent", &items));
+        let receipt = include_receipt.then(|| build_records_receipt("", budget_tokens, "recent", &items));
         let mut payload = serde_json::json!({
             "mode": "recent",
             "items": items,
         });
         maybe_attach_receipt(&mut payload, receipt.as_ref());
-        return WebResponse::success(payload);
+        return WebResponse::success(strip_embeddings(payload));
     }
 
     let st = Storage::new(storage);
@@ -334,7 +354,7 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
                     let mut receipt = crate::memory::RecallReceipt::empty(
                         q.trim(),
                         "",
-                        limit,
+                        budget_tokens,
                         "sqlite",
                         &trace.search_mode,
                     );
@@ -356,7 +376,7 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
                     }
                     maybe_attach_receipt(&mut payload, Some(&receipt));
                 }
-                WebResponse::success(payload)
+                WebResponse::success(strip_embeddings(payload))
             }
             Err(e) => WebResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -368,13 +388,13 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
         match mm.search(q.trim(), limit) {
             Ok(list) => {
                 let receipt =
-                    include_receipt.then(|| build_records_receipt(q.trim(), limit, "fts", &list));
+                    include_receipt.then(|| build_records_receipt(q.trim(), budget_tokens, "fts", &list));
                 let mut payload = serde_json::json!({
                     "mode": "fts",
                     "items": list,
                 });
                 maybe_attach_receipt(&mut payload, receipt.as_ref());
-                WebResponse::success(payload)
+                WebResponse::success(strip_embeddings(payload))
             }
             Err(e) => WebResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR,

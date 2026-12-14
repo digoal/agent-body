@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：**`v1.2.8`**（或 `main` 源码构建版）已包含完整 `shell_guard` 护栏、FTS5 鲁棒化、镜像安装加速、`init --out-dir` 归一化、工作区胶囊隔离、可逆 `uninstall`、子代理接力防撞修复、资产遗忘路径、fail-closed Hook 模板及只读记忆摘要 `memory digest`；外部试用请直接安装最新 **`v1.2.8`** Release 或源码构建 `main`。  
+> 适用发布版本：**`v1.2.8`**（线上 Release tag `974b39d`）及 **`main` 源码构建版**。注：`v1.2.8` tag 之后合入的 Canary-30D 体验修复（含 `shell_guard`/fail-closed bridge/AGY 路径、`Stop` 托管文件过滤、混合检索空符号查询保护、`body resume --session-id` 对称参数与 `memory search --receipt` 默认预算对齐）目前位于 `main` 分支；如需立即体验最新修复，请从源码构建 `main`（`make install`），待新 Release 发布后 `install.sh` 将同步更新。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -12,7 +12,7 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 基于 `v1.2.0` GA 归档 68 次配对运行（Track 3 双模型 `n=48` + Track 1 单模型 `n=20`，均在单客户端 `agy` CLI 实测）与 R7 复盘，我们**先说清楚适合与不适合的场景，绝不画饼**：
 
 - **已验证成立的场景（你最可能受益）**：
-  - **隔天续做同一复杂工程仓库（`Track 3`）**：单客户端跨会话实测（`agy` CLI，`4` 题、`repeat=3`、`n=48`），`cache_inclusive` 总 Token 中位下降 **`-47.28%`**、交互轮次下降 **`-33.33%`**（`6 -> 4` 轮）、延迟下降 **`-22.44%`**、跨作用域隔离 **0 串库泄漏**。**跨客户端切换（Claude Code / Antigravity / Cursor / Codex）属于设计目标，尚未完成跨端对照评测，欢迎 Canary 期间实测反馈。**
+  - **隔天续做同一复杂工程仓库（`Track 3`）**：单客户端跨会话实测（`agy` CLI，`4` 题、`repeat=3`、`n=48`），`cache_inclusive` 总 Token 中位下降 **`-47.28%`**、交互轮次下降 **`-33.33%`**（`6 -> 4` 轮）、延迟下降 **`-22.44%`**、跨工作区接力胶囊隔离 **0 串库泄漏**（注：默认 SQLite 长期记忆为宿主机全局共享以复用跨项目经验，若需长期记忆也按项目/租户严格隔离，请配合 `pg_tx` 后端与 `--tenant-scope` / `full` 档）。**跨客户端切换（Claude Code / Antigravity / Cursor / Codex）属于设计目标，尚未完成跨端对照评测，欢迎 Canary 期间实测反馈。**
   - **多 Agent 并发写冲突与高风险动作护栏**：需要持久化目录互斥锁（`fencing_token`）、端口防撞及 L2 写前带外审批（`approval_token`）与审计轨迹的本地研发环境。
 - **明确不承诺立竿见影省 Token 的场景**：
   - **单次一次性冷启动杂题（`Track 1`）**：实测 `uncached` 中位 `+1.11%`（仅持平冷启动税），**不要**指望安装后跑一次性问答就能自动降本。
@@ -27,18 +27,19 @@ Agent Body 是一个跑在你自己电脑/工作站上的**单二进制“宿主
 详细步骤见 [`CANARY-30D.md`](CANARY-30D.md)，核心只需四步：
 
 ```bash
-# 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin（无需 Rust）
+# 1. 一行命令下载签名 Release + SHA-256 校验安装到 ~/.local/bin，并默认顺带执行一次 `agent-body init --profile core`（会创建 `~/.agent-body/`；仅装二进制请在 sh 后加 `-s -- --no-init`；交互终端会显示下载进度）（无需 Rust；注意：若由已接入 agent-body 的受控 Agent 代为执行，`curl | sh` 会触发 shell_guard 拦截，请先下载再审查执行）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
-# （可选：若国内下载较慢，可仅对 tarball 走镜像加速；.sha256 仍直连 GitHub 校验）
-# AGENT_BODY_MIRROR=https://gh-proxy.com/ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
-# 如需从源码编译最新版（v1.2.8 Release 已内置完整 shell_guard 护栏、工作区胶囊隔离、fail-closed hook 与 memory digest），可执行 `make install`
+# （可选：若国内下载较慢，可将 AGENT_BODY_MIRROR 传给管道右侧的 sh 仅对 tarball 走镜像加速；.sha256 仍直连 GitHub 校验）
+# curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh
+# 如需从源码编译最新版（含 main 分支最新 Canary-30D 体验修复与完整 shell_guard 护栏、工作区胶囊隔离、fail-closed hook 与 memory digest），可执行 `make install`
 export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
-agent-body --version
+agent-body --version   # 若显示 1.2.8，则 Release 尚不含下述 main 修复（如 Hook 写入 .claude/settings.local.json、`body resume --session-id`），请 `make install` 从源码构建
 agent-body preflight
 
 # 2. 在你的真实研发仓库执行冷启动初始化与感知
 #    默认不传 `--out-dir` 时仅写入 `~/.agent-body/`，不会生成项目内文件；
 #    如需在当前仓库根目录生成客户端 Hook（如 CLAUDE.md / .claude/settings.local.json / .ripgreprc），请显式追加 `--out-dir .`
+#    （注：若此前已初始化并调整过全局 mcp_profile，后续仅为新仓库补装 Hook 可直接运行 `agent-body hooks generate --client claude --out-dir .`）
 cd /path/to/your-repo
 agent-body init --profile core --client claude --out-dir .
 agent-body body manifest
@@ -50,8 +51,8 @@ agent-body body manifest
 ```
 
 > **安全、档位边界与退出保障**：
-> - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；Claude Code Hook 会写入个人本地配置 `.claude/settings.local.json`（含本机绝对路径，切勿提交到团队仓库），团队共享 `.claude/settings.json` 保持零改动；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。若被修改的 `CLAUDE.md` 已被 Git 跟踪，提交前请先 `git diff` 确认或按需忽略。
-> - `core` 档位（10 个工具，净工具 Schema `3,485 B` / `tools/list` 约 `3.8 KB`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
+> - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；Claude Code Hook 会写入个人本地配置 `.claude/settings.local.json`（含本机绝对路径，切勿提交到团队仓库，建议将 `.claude/settings.local.json`、`.claude/hooks/` 及 `memory digest` 生成的 `.agent-body/` 加入 `.gitignore`）；若需启用仓库内 `.ripgreprc`，请设置 `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"`（`rg` 默认不自动读取当前目录 `.ripgreprc`）。团队共享 `.claude/settings.json` 保持零改动；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。若被修改的 `CLAUDE.md` 已被 Git 跟踪，提交前请先 `git diff` 确认或按需忽略。
+> - `core` 档位（10 个工具，净 `inputSchema` `2,704 B` / 紧凑 `tools` 数组 `3,520 B` / 紧凑 `tools/list` 响应 `3,564 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
 > - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，**请务必先用 `uninstall` 剥离 Hook，不要直接删目录**（否则仓库残留的 fail-closed Hook 会阻断客户端工具调用）：
 >   - 若仓库生成过项目级 Hook：`agent-body uninstall --out-dir . --purge-data`（可先加 `--dry-run` 预览）；
 >   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` (AGY CLI) 或 `~/.gemini/antigravity/mcp_config.json` (IDE)）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。
@@ -60,7 +61,7 @@ agent-body body manifest
 
 ## 三、需要你做什么？（轻负担、真实优先）
 
-1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 CLI `agent-body body handoff` / `agent-body body resume` 或 MCP `body_state` 的 `handoff_save` / `handoff_resume` 动作——注意**每个接力胶囊设计为单大脑一次性接管**，已消费后再拉取会返回 `already_resumed_by` 提示、带证据链与 CAS 版本保护的记忆修订 `memory add --supersedes` / `memory audit --history-id`、按需脱敏召回自证 `memory search --receipt` 与协作锁/端口检查）。
+1. **真实日用 5+ 天**：不需要为了评测刻意编造玩具题目，只需在你日常的多天连续研发仓库里自然使用（尤其是隔夜续开发时的 CLI `agent-body body handoff --from-brain <client> --session-id <id> --goal "..."` / `agent-body body resume` 或 MCP `body_state` 的 `handoff_save` / `handoff_resume` 动作——注意**每个接力胶囊设计为单大脑一次性接管**，已消费后再拉取会返回 `already_resumed_by` 提示、带证据链与 CAS 版本保护的记忆修订 CLI `memory add --supersedes`（对应 MCP 参数 `supersedes_id`） / `memory audit --history-id`、按需脱敏召回自证 `memory search --receipt` 与协作锁/端口检查）。
    - 如果想核验本体每次给你注入了什么、淘汰了什么，可以直接跑 `--receipt` 或 `memory audit --history-id <id>` 查看脱敏因果回执与修订演进链。
 2. **（可选）贡献一组配对 A/B 账本**：如果你有兴趣对照 [`track3_cross_session.json`](../../tests/real_tasks/track3_cross_session.json) 跑量化对比，请同时上报 **`cache_inclusive` 与 `uncached`** 双口径（参考 [`docs/eval/README.md`](README.md) 中的 `real_task_eval.py` 命令）。
 3. **提交真实回执（必须脱敏）**：

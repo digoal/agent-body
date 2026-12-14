@@ -344,8 +344,10 @@ pub(crate) enum BodyCommands {
     },
     #[command(about = "恢复最近激活的跨大脑接力胶囊")]
     Resume {
-        #[arg(long, default_value = "cli-brain")]
+        #[arg(long, visible_alias = "from-brain", default_value = "cli-brain")]
         by_brain: String,
+        #[arg(long, help = "可选调用方会话标识（与 body handoff / MCP handoff_resume 对称）")]
+        session_id: Option<String>,
         #[arg(long)]
         checkpoint_id: Option<String>,
         #[arg(long, help = "工作区根目录（默认自动解析当前工作区）")]

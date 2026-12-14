@@ -734,7 +734,7 @@ pub(crate) enum EnvCommands {
 
     #[command(about = "端口防撞预警与空闲端口推荐")]
     Port {
-        #[arg(help = "拟占用的网络端口号")]
+        #[arg(value_parser = clap::value_parser!(u16).range(1..=65535), help = "拟占用的网络端口号 (1-65535)")]
         port: u16,
 
         #[arg(short, long, default_value_t = 3, help = "推荐备用空闲端口个数")]
@@ -775,6 +775,9 @@ pub(crate) enum MemoryCommands {
 
         #[arg(long, help = "可选：证据引用（可重复传入，如 memory:<id> / asset:<id> / file:<path> / URL）")]
         evidence: Vec<String>,
+
+        #[arg(long, help = "可选：记忆过期时间（RFC3339 或 YYYY-MM-DD HH:MM:SS，到期后自动失效）")]
+        expires_at: Option<String>,
     },
 
     #[command(about = "搜索记忆 (支持 FTS5/向量 RRF 与 pg_tx 双时态快照回溯)")]
@@ -785,7 +788,7 @@ pub(crate) enum MemoryCommands {
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
 
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true", help = "是否启用 Ollama 向量混合 RRF 检索")]
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true", help = "是否启用 Ollama 向量混合 RRF 检索")]
         hybrid: bool,
 
         #[arg(long, help = "可选逻辑纪元时间旅行 (tx_epoch <= as_of_epoch)")]
@@ -809,7 +812,7 @@ pub(crate) enum MemoryCommands {
         #[arg(long, default_value_t = false, help = "查看 PostgreSQL 事务级记忆健康状态与当前 tx_epoch")]
         tx_status: bool,
 
-        #[arg(long, help = "将指定 fact_key 墓碑化（0% 僵尸召回）")]
+        #[arg(long, alias = "tombstone-fact-key", help = "将指定 fact_key 墓碑化（0% 僵尸召回）")]
         tombstone_fact: Option<String>,
 
         #[arg(long, help = "L1_AUTONOMIC 空闲睡眠整理控制: status | run | dry_run | pause | resume")]

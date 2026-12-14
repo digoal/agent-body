@@ -17,6 +17,8 @@ pub struct ExpiredLockNotice {
     pub expired_seconds_ago: i64,
 }
 
+type LockTrackRow = (String, String, String, String, Option<String>, String);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExpiringLockNotice {
     pub lock_id: String,
@@ -254,17 +256,8 @@ impl CoordinationEngine {
         self.find_recent_expired_path_lock_any(&[path], caller_agent, caller_session, lookback_seconds)
     }
 
-    /// 对多个等价候选路径（如规范化路径与原始路径）合并执行一次 `coordination` 事件流回放，避免重复查询
-    pub fn find_recent_expired_path_lock_any(
-        &self,
-        paths: &[&str],
-        caller_agent: &str,
-        caller_session: Option<&str>,
-        lookback_seconds: u64,
-    ) -> Result<Option<ExpiredLockNotice>> {
-        if paths.is_empty() {
-            return Ok(None);
-        }
+    /// 重放 `coordination` 事件流，返回尚未显式释放的近期锁轨迹
+    fn replay_recent_lock_tracks(&self, lookback_seconds: u64) -> Result<Vec<LockTrackRow>> {
         let now = Utc::now();
         let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
         let query_since = (now - Duration::seconds(lookback_i64.saturating_add(86_400))).to_rfc3339();
@@ -278,18 +271,8 @@ impl CoordinationEngine {
             limit: 0,
         })?;
         if events.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-
-        let norm_pairs: Vec<(String, String)> = paths
-            .iter()
-            .map(|p| {
-                (
-                    LockRegistry::normalize_resource_id(&ResourceType::File, p),
-                    LockRegistry::normalize_resource_id(&ResourceType::Directory, p),
-                )
-            })
-            .collect();
 
         struct LockTrack {
             lock_id: String,
@@ -340,6 +323,17 @@ impl CoordinationEngine {
                     if rt.is_empty() || rid.is_empty() || expires_at.is_empty() {
                         continue;
                     }
+                    if ev.event_type == "coordination.lock.acquired" {
+                        // 新锁接管同一资源时，自动核销同资源旧锁的未释放过期提醒
+                        for prev in tracks.values_mut() {
+                            if prev.lock_id != lock_id
+                                && prev.resource_type == rt
+                                && prev.resource_id == rid
+                            {
+                                prev.released = true;
+                            }
+                        }
+                    }
                     tracks.insert(
                         lock_id.clone(),
                         LockTrack {
@@ -362,23 +356,167 @@ impl CoordinationEngine {
             }
         }
 
+        Ok(tracks
+            .into_values()
+            .filter(|t| !t.released)
+            .map(|t| {
+                (
+                    t.lock_id,
+                    t.resource_type,
+                    t.resource_id,
+                    t.holder_agent,
+                    t.holder_session,
+                    t.expires_at,
+                )
+            })
+            .collect())
+    }
+
+    /// 判断锁持有者是否与调用方属于同一逻辑会话所有者
+    pub fn same_lock_holder(
+        holder: &str,
+        lock_meta: Option<&serde_json::Value>,
+        caller_agent: &str,
+        caller_session: Option<&str>,
+    ) -> bool {
+        if lock_meta
+            .and_then(|m| m.get("mcp_synthetic"))
+            .and_then(|v| v.as_bool())
+            == Some(true)
+            && caller_agent.starts_with("agt-")
+        {
+            return true;
+        }
+        let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
+        match (Self::extract_session_id(lock_meta), caller_sid) {
+            // 同会话跨越 Claude/MCP/Hook 等不同客户端标识时仍视为同一所有者，避免自锁死
+            (Some(ls), Some(cs)) => ls == cs,
+            (None, None) => holder == caller_agent,
+            _ => false,
+        }
+    }
+
+    /// 列出最近 `lookback_seconds` 内自然过期且尚未显式释放的协作锁（供 `body_state(action=locks, lock_action=list)` 排查与释放）
+    pub fn list_recent_expired_locks(
+        &self,
+        lookback_seconds: u64,
+        resource_type: Option<&ResourceType>,
+    ) -> Result<Vec<ExpiredLockNotice>> {
+        let tracks = self.replay_recent_lock_tracks(lookback_seconds)?;
+        let now = Utc::now();
+        let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
+        let rt_filter = resource_type.map(|r| r.as_str());
+        let mut out = Vec::new();
+        for (lock_id, rt, rid, holder_agent, holder_session, expires_at) in tracks {
+            if let Some(rf) = rt_filter {
+                if rt != rf {
+                    continue;
+                }
+            }
+            let Ok(exp_dt) =
+                chrono::DateTime::parse_from_rfc3339(&expires_at).map(|dt| dt.with_timezone(&Utc))
+            else {
+                continue;
+            };
+            let ago = now.signed_duration_since(exp_dt).num_seconds();
+            if ago <= 0 || ago > lookback_i64 {
+                continue;
+            }
+            out.push(ExpiredLockNotice {
+                lock_id,
+                resource_type: rt,
+                resource_id: rid,
+                holder_agent,
+                holder_session,
+                expired_at: expires_at,
+                expired_seconds_ago: ago,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 确认并标记一条已过期但尚未显式释放的历史锁为已释放
+    pub(super) fn ack_expired_lock_release(&self, lock_id: &str) -> Result<bool> {
+        if let Some(expired) = self
+            .list_recent_expired_locks(900, None)?
+            .into_iter()
+            .find(|l| l.lock_id == lock_id)
+        {
+            events::append_best_effort(
+                self.storage.as_ref(),
+                "coordination.lock.released",
+                Some(&expired.lock_id),
+                serde_json::json!({
+                    "resource_type": expired.resource_type,
+                    "resource_id": expired.resource_id,
+                    "holder_agent": expired.holder_agent,
+                    "forced": false,
+                    "expired_ack": true,
+                }),
+            );
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// 按规范化资源定位最近已过期且未释放的锁 ID
+    pub(super) fn find_recent_expired_lock_id(
+        &self,
+        rt_enum: &ResourceType,
+        norm_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .list_recent_expired_locks(900, Some(rt_enum))?
+            .into_iter()
+            .find(|l| LockRegistry::normalize_resource_id(rt_enum, &l.resource_id) == norm_id)
+            .map(|l| l.lock_id))
+    }
+
+    /// 对多个等价候选路径（如规范化路径与原始路径）合并执行一次 `coordination` 事件流回放，避免重复查询
+    pub fn find_recent_expired_path_lock_any(
+        &self,
+        paths: &[&str],
+        caller_agent: &str,
+        caller_session: Option<&str>,
+        lookback_seconds: u64,
+    ) -> Result<Option<ExpiredLockNotice>> {
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let now = Utc::now();
+        let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
+        let tracks = self.replay_recent_lock_tracks(lookback_seconds)?;
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+
+        let norm_pairs: Vec<(String, String)> = paths
+            .iter()
+            .map(|p| {
+                (
+                    LockRegistry::normalize_resource_id(&ResourceType::File, p),
+                    LockRegistry::normalize_resource_id(&ResourceType::Directory, p),
+                )
+            })
+            .collect();
+
         let mut best: Option<ExpiredLockNotice> = None;
-        for track in tracks.into_values() {
-            if track.released || !matches!(track.resource_type.as_str(), "file" | "directory") {
+        for (lock_id, resource_type, resource_id, holder_agent, holder_session, expires_at) in tracks {
+            if !matches!(resource_type.as_str(), "file" | "directory") {
                 continue;
             }
             let path_matches = norm_pairs.iter().any(|(norm_file, norm_dir)| {
-                track.resource_id == *norm_file
-                    || track.resource_id == *norm_dir
+                resource_id == *norm_file
+                    || resource_id == *norm_dir
                     || crate::storage::capabilities::lock_paths_conflict(
-                        &track.resource_type,
-                        &track.resource_id,
+                        &resource_type,
+                        &resource_id,
                         "file",
                         norm_file,
                     )
                     || crate::storage::capabilities::lock_paths_conflict(
-                        &track.resource_type,
-                        &track.resource_id,
+                        &resource_type,
+                        &resource_id,
                         "directory",
                         norm_dir,
                     )
@@ -386,12 +524,11 @@ impl CoordinationEngine {
             if !path_matches {
                 continue;
             }
-            let holder_meta = track
-                .holder_session
+            let holder_meta = holder_session
                 .as_deref()
                 .map(|sid| serde_json::json!({ "session_id": sid }));
             if Self::same_lock_holder(
-                &track.holder_agent,
+                &holder_agent,
                 holder_meta.as_ref(),
                 caller_agent,
                 caller_session,
@@ -399,7 +536,7 @@ impl CoordinationEngine {
                 continue;
             }
             let Ok(exp_dt) =
-                chrono::DateTime::parse_from_rfc3339(&track.expires_at).map(|dt| dt.with_timezone(&Utc))
+                chrono::DateTime::parse_from_rfc3339(&expires_at).map(|dt| dt.with_timezone(&Utc))
             else {
                 continue;
             };
@@ -417,12 +554,12 @@ impl CoordinationEngine {
                 .unwrap_or(true);
             if replace {
                 best = Some(ExpiredLockNotice {
-                    lock_id: track.lock_id,
-                    resource_type: track.resource_type,
-                    resource_id: track.resource_id,
-                    holder_agent: track.holder_agent,
-                    holder_session: track.holder_session,
-                    expired_at: track.expires_at,
+                    lock_id,
+                    resource_type,
+                    resource_id,
+                    holder_agent,
+                    holder_session,
+                    expired_at: expires_at,
                     expired_seconds_ago: expired_ago,
                 });
             }

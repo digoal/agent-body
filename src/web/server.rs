@@ -249,17 +249,18 @@ impl WebServer {
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
         if !has_token {
-            emit_obs_log(
-                "WARN",
-                "web",
-                None,
-                &format!(
-                    "服务绑定在 `{}` 且未配置 [web].auth_token；所有写端点与 /api/v1/env/gc 将强制返回 403 Forbidden（包括回环地址）。",
+            let warn_msg = if non_loopback {
+                format!(
+                    "服务绑定在非回环地址 `{}` 且未配置 [web].auth_token / AGENT_BODY_WEB_TOKEN；所有 API 读/写端点、SSE 与 /metrics 将强制返回 403 Forbidden（静态首页仍可访问）。",
                     self.config.host
-                ),
-                None,
-                None,
-            );
+                )
+            } else {
+                format!(
+                    "服务绑定在 `{}` 且未配置 [web].auth_token；所有写端点与 /api/v1/env/gc 将强制返回 403 Forbidden（回环只读端点免鉴权）。",
+                    self.config.host
+                )
+            };
+            emit_obs_log("WARN", "web", None, &warn_msg, None, None);
         }
 
         let storage = self.storage.clone();
@@ -463,6 +464,19 @@ impl WebServer {
         auth_token: &Option<String>,
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
+        if req.method == Method::Head {
+            let mut get_req = req.clone();
+            get_req.method = Method::Get;
+            let mut resp = Self::route_request_arc_with_policy(
+                &get_req,
+                storage,
+                start_time,
+                auth_token,
+                enforce_token_for_writes,
+            );
+            resp.body.clear();
+            return resp;
+        }
         if let Some(origin) = req.headers.get("origin") {
             let host = req.headers.get("host").map(String::as_str);
             if !crate::web::http::is_trusted_origin(origin, host) {
@@ -728,6 +742,13 @@ impl WebServer {
         start_time: &Instant,
         auth_token: &Option<String>,
     ) -> HttpResponse {
+        if req.method == Method::Head {
+            let mut get_req = req.clone();
+            get_req.method = Method::Get;
+            let mut resp = Self::route_request(&get_req, storage, start_time, auth_token);
+            resp.body.clear();
+            return resp;
+        }
         // 静态资源分发
         if req.method == Method::Get {
             match req.path.as_str() {

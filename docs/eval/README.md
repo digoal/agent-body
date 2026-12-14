@@ -52,6 +52,6 @@ python3 scripts/real_task_eval.py report \
   --token-metric uncached \
   --task-manifest tests/real_tasks/track3_cross_session.json \
   --runs-dir ~/.agent-body/eval/real_tasks \
-  --tasks 4 --models 2 --clients 1 --repeat 3 --paired \
+  --tasks 4 --models 2 --clients 1 --repeat 3 --paired --no-gate \
   --json-out /tmp/track3-uncached.json
 ```

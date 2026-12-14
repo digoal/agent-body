@@ -23,8 +23,8 @@
 # 1. 下载签名 Release + SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 
-# 2. 源码版 / 最新版一键初始化默认轻量档位（10 个核心 MCP 工具，< 3.5 KB Schema）并打印客户端 MCP 配置片段
-agent-body init --profile core --client claude   # 支持: claude | cursor | codex | agy | hermes
+# 2. 源码版 / 最新版一键初始化默认轻量档位（10 个核心 MCP 工具，净 inputSchema 2,704 B / tools 数组 3,520 B）并打印客户端 MCP 配置片段
+agent-body init --profile core --client claude   # 支持: claude | cursor | codex | agy | hermes（追加 --out-dir . 可在当前仓库生成 Hook）
 ```
 
 **先说清适不适合你（来自仓内 68 组配对 A/B 实测，详见 [v1.2.0-ga-summary.md](docs/eval/v1.2.0-ga-summary.md)）**：
@@ -283,7 +283,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 - **canonical-first**：旗舰审计先写版本化 `kernel_event_log`，再投影 `audit_events`、JSONL 链、SIEM outbox 与 DuckDB；
 - **可重建、可验真**：新增 `storage projections rebuild|check`，支持删除投影后重建、幂等重放与首个差异定位；
 - **生命周期入账**：会话 started/closed 与协作锁、等待队列、GC 事件进入规范日志；
-- **边界不变**：43 MCP、31 顶层 CLI、现有 Web 交互与 `presentation/` 均保持不变；
+- **边界不变**：43 MCP、33 顶层 CLI、现有 Web 交互与 `presentation/` 均保持不变；
 - **回归基线**：全工作区 **744 passed / 0 failed / 6 ignored**（PG 真机强制运行；5 项 release benchmark 与 1 项 doctest 按门禁忽略）。
 
 详见 [roadmap-phase100.md](docs/src_doc/roadmap-phase100.md)。

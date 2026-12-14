@@ -61,8 +61,8 @@ impl ConventionsEngine {
             // 3. 数据真实性与权威底线
             EngineeringConvention {
                 category: "integrity".to_string(),
-                rule_title: "零幻觉事实与真实性门禁".to_string(),
-                requirement: "撰写技术长文、行业分析与事实报告时，核心数据与叙事必须有真实权威来源出处链接（可参考本地 [workspace].notes_dirs 权威网站列表）；绝对严禁凭空编造虚假数字或案例，无法核实的数据必须声明未核实或直接删掉，不硬圆。".to_string(),
+                rule_title: "事实与真实性门禁".to_string(),
+                requirement: "输出技术分析、排障结论或报告时，数据、命令输出与文件引用必须基于真实观测或可核验来源；严禁编造数据、版本或测试结果，无法核实的内容应明确标注未核实。".to_string(),
                 applies_to: vec!["article".to_string(), "all".to_string()],
                 severity: "CRITICAL".to_string(),
             },

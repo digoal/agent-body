@@ -46,6 +46,15 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
+fn is_memory_expired(expires_at: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(raw) = expires_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc) <= now)
+        .unwrap_or(false)
+}
+
 /// 基于现有只读存储接口构建人类可读记忆摘要（0 新表 / 0 新 SPI）
 pub fn build_memory_digest(
     storage: &Storage,
@@ -53,6 +62,7 @@ pub fn build_memory_digest(
     limit: usize,
 ) -> Result<MemoryDigestReport> {
     let all_memories = storage.list_all_memories(10_000)?;
+    let now = chrono::Utc::now();
     let mut active = Vec::new();
     let mut archived_count = 0usize;
     let mut outdated_count = 0usize;
@@ -63,6 +73,10 @@ pub fn build_memory_digest(
         total_access_hits = total_access_hits.saturating_add(m.access_count.max(0));
         match m.status.as_str() {
             "active" => {
+                if is_memory_expired(m.expires_at.as_deref(), now) {
+                    archived_count += 1;
+                    continue;
+                }
                 if m.trust_level == "low" || !m.contradiction_refs.is_empty() {
                     fallback_quarantined += 1;
                 }
@@ -91,6 +105,7 @@ pub fn build_memory_digest(
             .then_with(|| a.id.cmp(&b.id))
     });
 
+    let active_count = active.len();
     let take_n = limit.clamp(1, 50);
     let top_memories = active
         .into_iter()
@@ -120,12 +135,9 @@ pub fn build_memory_digest(
         .map(|meta| meta.len());
 
     Ok(MemoryDigestReport {
-        generated_at: chrono::Utc::now().to_rfc3339(),
+        generated_at: chrono::Local::now().to_rfc3339(),
         total_memories: all_memories.len(),
-        active_count: all_memories
-            .iter()
-            .filter(|m| m.status == "active")
-            .count(),
+        active_count,
         archived_count,
         outdated_count,
         quarantined_count,
@@ -276,5 +288,48 @@ mod tests {
         write_memory_digest_atomic(&out_path, &md).expect("write digest");
         let saved = std::fs::read_to_string(&out_path).expect("read digest");
         assert!(saved.contains("Prefer SQLite WAL"));
+    }
+
+    #[test]
+    fn test_digest_excludes_expired_memories_from_active() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = dir.path().join("body.db");
+        let storage = Storage::open(&db).expect("open sqlite");
+
+        let active_mem = MemoryRecord {
+            id: "mem-active".to_string(),
+            memory_type: "note".to_string(),
+            content: "Valid note".to_string(),
+            summary: Some("Valid note".to_string()),
+            source_agent: None,
+            source_session: None,
+            tags: vec![],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "user".to_string(),
+            confidence: 0.9,
+            trust_level: "medium".to_string(),
+            expires_at: Some("2099-01-01T00:00:00Z".to_string()),
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 1,
+            last_accessed_at: None,
+        };
+        let mut expired_mem = active_mem.clone();
+        expired_mem.id = "mem-expired".to_string();
+        expired_mem.summary = Some("Expired secret XYZ".to_string());
+        expired_mem.expires_at = Some("2020-01-01T00:00:00Z".to_string());
+
+        storage.insert_memory(&active_mem).unwrap();
+        storage.insert_memory(&expired_mem).unwrap();
+
+        let report = build_memory_digest(&storage, Some(&db), 10).unwrap();
+        assert_eq!(report.total_memories, 2);
+        assert_eq!(report.active_count, 1);
+        assert_eq!(report.archived_count, 1);
+        assert_eq!(report.top_memories.len(), 1);
+        assert_eq!(report.top_memories[0].id, "mem-active");
     }
 }

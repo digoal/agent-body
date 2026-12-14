@@ -123,17 +123,22 @@ impl ClientHookGenerator {
         "agent-body".to_string()
     }
 
-    /// 渲染 Claude `.claude/settings.local.json`：使用绝对路径并仅对写/执行类 `PreToolUse` 声明 `onFailure: "block"`。
-    pub(crate) fn render_claude_settings_json(bin: &str) -> String {
+    /// 通用 Hook JSON 模板渲染：将裸 `agent-body hooks bridge` 替换为已解析的可执行文件路径。
+    pub(crate) fn render_hooks_json(template: &str, bin: &str) -> String {
         let cmd_prefix = if bin.trim().is_empty() {
             "agent-body"
         } else {
             bin.trim()
         };
-        CLAUDE_SETTINGS_JSON_TEMPLATE.replace(
+        template.replace(
             "\"agent-body hooks bridge ",
             &format!("\"{} hooks bridge ", cmd_prefix),
         )
+    }
+
+    /// 渲染 Claude `.claude/settings.local.json`：使用绝对路径并仅对写/执行类 `PreToolUse` 声明 `onFailure: "block"`。
+    pub(crate) fn render_claude_settings_json(bin: &str) -> String {
+        Self::render_hooks_json(CLAUDE_SETTINGS_JSON_TEMPLATE, bin)
     }
 
     /// 配套生成文件清单（如 AGY / Claude / Hermes 的配置与桥接脚本）
@@ -166,7 +171,11 @@ impl ClientHookGenerator {
                 (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Cursor => vec![
-                (".cursor/hooks.json", CURSOR_HOOKS_JSON_TEMPLATE.to_string(), false),
+                (
+                    ".cursor/hooks.json",
+                    Self::render_hooks_json(CURSOR_HOOKS_JSON_TEMPLATE, &Self::resolve_hook_binary()),
+                    false,
+                ),
                 (".ripgreprc", RIPGREPRC_TEMPLATE.to_string(), false),
             ],
             ClientType::Codex => vec![
@@ -204,7 +213,7 @@ impl ClientHookGenerator {
   - Shared Tools: `<workspace_base>/shared_proj/`
   - Temporary files: `<temp_dir>/` (auto-cleaned)
 
-# 2. Automated Hook Integration & Token Guard (Phase 81~84)
+# 2. Automated Hook Integration & Token Guard
 - Native Cursor hooks are wired in `.cursor/hooks.json` via `agent-body hooks bridge <event> --client cursor` (zero-SQLite fast path):
   - `beforeShellExecution` / `beforeReadFile`: Token Guard, `distill` command output compression, `ReadLedger` duplicate/overlap protection, `outline` skeleton pre-read, and O(1) dynamic context watermark scaling (`Normal`/`Compact`/`Emergency`).
   - `afterFileEdit`: automatic `ReadLedger` invalidation + asset/topology sync.
@@ -219,17 +228,17 @@ impl ClientHookGenerator {
 
 ## System Rules & Constraints
 - **Agent Body Integration**: This host runs `agent-body` to manage environment facts, locks, continuity capsules, and assets.
-- **Claude Code Native Hooks (Phase 81~84)**: `.claude/settings.local.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionEnd`, with `.claude/hooks/body_claude_bridge.py` fallback).
-  - `Read`: automatically blocked on noisy dirs/lockfiles/minified bundles, sliced on large files (`updatedInput` `offset`/`limit`) with `outline` skeleton navigation, and guarded by `ReadLedger` against duplicate/overlapping re-reads.
+- **Claude Code Native Hooks**: `.claude/settings.local.json` invokes the zero-DB Rust bridge directly (`agent-body hooks bridge <event> --client claude` for `SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionEnd`, with `.claude/hooks/body_claude_bridge.py` fallback).
+  - `Read`: automatically blocked on noisy dirs/lockfiles/minified bundles, sliced on large files (>600 lines or >36 KB, `updatedInput` `offset`/`limit`) with `outline` skeleton navigation, and guarded by `ReadLedger` against duplicate/overlapping re-reads.
   - `Bash`: automatically wrapped with `agent-body distill` on build/test/diff/http/compound commands (exit-code & failure-stack preserved, full output logged to `~/.agent-body/tmp/distill/`).
   - **Dynamic Context Watermark**: `transcript_path` drives `Normal` (<50%) / `Compact` (>=50%) / `Emergency` (>=75%) tiers automatically, resetting immediately on `CHECKPOINT`.
-- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a `协作锁` via `body_state` (`lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body coordination acquire`.
-- **Cross-Brain Continuity & Memory (`接力` & 记忆沉淀)**:
+- **Port & Concurrency Safety**: Before binding any network port or launching background services, check for conflicts using `body_port_check` or run `agent-body env port <port>` / `agent-body platform ports`. Before editing shared files across concurrent sessions, acquire a coordination lock via `body_state` (`action`: `"locks"`, `lock_action`: `"acquire"` / `"renew"` / `"release"`) or `agent-body coordination acquire`.
+- **Cross-Brain Continuity & Memory**:
   - Save important architecture decisions or pitfalls into long-term memory with `body_memory_add` (or `agent-body memory add`).
-  - Save explicit cross-session `接力` capsules with `body_state(action="handoff_save")` before ending complex work. Native `Stop` hooks auto-checkpoint active sessions and `SessionStart` automatically injects active capsules into context (consumed on your first prompt), so do **not** call `body_state(action="handoff_resume")` when startup already injected context; use `handoff_resume` only when startup did not auto-inject, when resuming a manual capsule, or when recovering cross-workspace with `checkpoint_id`.
+  - Save explicit cross-session handoff capsules with `body_state(action="handoff_save")` before ending complex work. Native `Stop` hooks auto-checkpoint active sessions and `SessionStart` automatically injects active capsules into context (consumed on your first prompt), so do **not** call `body_state(action="handoff_resume")` when startup already injected context; use `handoff_resume` only when startup did not auto-inject, when resuming a manual capsule, or when recovering cross-workspace with `checkpoint_id`.
   - Inspect host status via `agent-body body manifest` / `agent-body body vitals` or `body_state`.
 - **Diagnostics & Replay Benchmark**: Use `agent-body hooks token-audit --path <transcript.jsonl>` (or `--session <ID>`), `agent-body hooks replay-bench --path <transcript.jsonl>` (or `--session <ID>`), `agent-body hooks read-ledger <id>`; to activate repo `.ripgreprc`, set `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"` (or generate a global one in `~`); set `[runtime].mcp_profile = "dev"` (18 tools) or `"core"` (10 tools) to minimize token tax.
-- **Temporary Files**: Put throwaway files in your configured temp sandbox (`agent-body place suggest --type tmp` or `/tmp/`). Never pollute root project directories with ad-hoc logs.
+- **Temporary Files**: Put throwaway files in your configured temp sandbox (`agent-body place suggest --type tmp --name <name> --intent "<intent>"` or `/tmp/`). Never pollute root project directories with ad-hoc logs.
 "#,
                 false,
             ),
@@ -238,8 +247,8 @@ impl ClientHookGenerator {
 
 ## Host Reality & Embodiment Protocol
 - **Session Bootstrap**: Start tasks by reading host context with `agent-body brief` (or `python3 .codex/hooks/body_codex_bridge.py session_start`, or MCP `body_brief`) instead of blindly re-scanning the filesystem.
-- **Port & Concurrency Safety**: Before starting listeners or background daemons, check ports with `agent-body env port <port>` / `agent-body coordination list` (or MCP `body_port_check` / `body_lock_acquire`).
-- **Unified Native Bridge, Distill & ReadLedger (Phase 81~84)**:
+- **Port & Concurrency Safety**: Before starting listeners or background daemons, check ports with `agent-body env port <port>` / `agent-body coordination list` (or MCP `body_port_check` / `body_state` with `action="locks"`).
+- **Unified Native Bridge, Distill & ReadLedger**:
   - Pre-check reads/commands/writes via `agent-body hooks bridge pre_tool --client codex` (or `.codex/hooks/body_codex_bridge.py pre_tool <tool> '<args>'`) to enforce Token Guard, `distill` wrapping, `ReadLedger` deduplication, `outline` skeleton hints, and `transcriptPath` dynamic watermark tiers (`Normal`/`Compact`/`Emergency`).
   - Post-hook updates via `agent-body hooks bridge post_tool --client codex` (or `agent-body hooks post`) for `ReadLedger` invalidation, AOPCC recovery prescriptions, and write-through asset sync.
   - Wrap noisy build/test commands directly with `agent-body distill --kind auto --shell "<cmd>"` and inspect sessions with `agent-body hooks token-audit --path <transcript.jsonl>` / `agent-body hooks replay-bench --path <transcript.jsonl>` (or `--session <ID>`).
@@ -253,12 +262,12 @@ impl ClientHookGenerator {
 
 ## Runtime Embodiment Integration
 - **Startup Brief**: Invoke `python3 .hermes/hooks/body_bridge.py brief` or `agent-body brief` at session start to obtain host facts, optimistic AOPCC leases, and active continuity capsules (when native `SessionStart` is wired, active capsules are injected automatically and consumed on your first prompt; only call `handoff_resume` when recovering manual or cross-workspace capsules).
-- **Native Rust Bridge, Distill, ReadLedger & Dynamic Watermark (Phase 81~84)**:
+- **Native Rust Bridge, Distill, ReadLedger & Dynamic Watermark**:
   - Pre-check reads/commands/writes: `python3 .hermes/hooks/body_bridge.py pre <tool_name> '<args_json>'` (routes directly to `agent-body hooks bridge pre_tool --client hermes` for Token Guard, `distill` command wrapping, `ReadLedger` duplicate/overlap protection, `outline` skeletons, and dynamic watermark scaling).
   - Post-sync & AOPCC failure recovery: `python3 .hermes/hooks/body_bridge.py post <tool_name> '<args_json>'` (routes to `agent-body hooks bridge post_tool --client hermes`).
   - Quick helpers: `python3 .hermes/hooks/body_bridge.py distill|outline|read-ledger|token-audit|replay-bench ...`
   - Configure `[runtime].mcp_profile = "dev"`/`"core"` and `~/.ripgreprc` to avoid scanning `node_modules`/`dist`/`target`.
-- **Multi-Agent Coordination**: Acquire/release locks via `agent-body coordination acquire` / `agent-body coordination release` (`body_lock_acquire` / `body_lock_release`).
+- **Multi-Agent Coordination**: Acquire/release locks via `agent-body coordination acquire` / `agent-body coordination release` (or MCP `body_state` with `action="locks"`, `lock_action="acquire"` / `"release"`).
 - **Telemetry & Perf Diagnostics**: Inspect host health with `agent-body body vitals` and `agent-body body perf-report`.
 "#,
                 false,
@@ -270,7 +279,9 @@ impl ClientHookGenerator {
 
 set -e
 
-BODY_BIN=$(which agent-body 2>/dev/null || echo "$HOME/.cargo/bin/agent-body")
+BODY_BIN=$(command -v agent-body 2>/dev/null || true)
+[ -x "$BODY_BIN" ] || BODY_BIN="$HOME/.local/bin/agent-body"
+[ -x "$BODY_BIN" ] || BODY_BIN="$HOME/.cargo/bin/agent-body"
 
 if [ -x "$BODY_BIN" ]; then
     # Trigger lightweight scan on current repo root without blocking commit flow
@@ -356,7 +367,14 @@ exit 0
         force: bool,
     ) -> Result<GeneratedHookConfig> {
         let relative_path = Self::default_relative_path(client);
-        let (content, executable) = Self::render_template(client);
+        let (template_content, executable) = Self::render_template(client);
+        let rendered_agy;
+        let content: &str = if client == ClientType::Agy {
+            rendered_agy = Self::render_hooks_json(template_content, &Self::resolve_hook_binary());
+            &rendered_agy
+        } else {
+            template_content
+        };
         let normalized_dir = target_dir.map(|d| Self::normalize_target_dir(client, d));
         let base_dir_ref = normalized_dir.as_deref();
 
@@ -446,12 +464,39 @@ exit 0
     }
 }
 
+/// 解析当前 `agent-body` 可执行文件绝对路径（GUI 客户端通常不继承交互式 shell `PATH`）。
+fn resolve_agent_body_command() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "agent-body".to_string())
+}
+
+fn format_stdio_mcp_json(command: &str) -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "agent-body": {
+                "command": command,
+                "args": ["mcp"]
+            }
+        }
+    }))
+    .unwrap_or_else(|_| {
+        format!(
+            "{{\n  \"mcpServers\": {{\n    \"agent-body\": {{\n      \"command\": \"{}\",\n      \"args\": [\"mcp\"]\n    }}\n  }}\n}}",
+            command
+        )
+    })
+}
+
 /// 默认全局初始化（未指定 `--client`）时返回的通用 MCP 接入片段。
-pub fn default_mcp_snippet() -> Option<(&'static str, &'static str)> {
-    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+pub fn default_mcp_snippet() -> Option<(&'static str, String)> {
+    let cmd = resolve_agent_body_command();
+    let snippet = format_stdio_mcp_json(&cmd);
     Some((
         "Claude Code: `claude mcp add agent-body -- agent-body mcp`；或写入客户端 mcpServers JSON",
-        STDIO_JSON,
+        snippet,
     ))
 }
 
@@ -488,21 +533,31 @@ pub fn detect_git_tracked_files(out_dir: Option<&std::path::Path>, paths: &[Stri
     tracked
 }
 
-/// 按客户端类型返回即插即用的 stdio MCP 配置提示与片段。
-pub fn client_mcp_snippet(ct: ClientType) -> Option<(&'static str, &'static str)> {
-    const STDIO_JSON: &str = "{\n  \"mcpServers\": {\n    \"agent-body\": {\n      \"command\": \"agent-body\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}";
+/// 按客户端类型返回即插即用的 stdio MCP 配置提示与片段（`command` 使用当前二进制绝对路径）。
+pub fn client_mcp_snippet(ct: ClientType) -> Option<(&'static str, String)> {
+    let cmd = resolve_agent_body_command();
+    let stdio_json = format_stdio_mcp_json(&cmd);
     match ct {
         ClientType::Claude => Some((
             "~/.claude.json 或执行 `claude mcp add agent-body -- agent-body mcp`",
-            STDIO_JSON,
+            stdio_json,
         )),
-        ClientType::Cursor => Some((".cursor/mcp.json 或 Cursor Settings -> MCP", STDIO_JSON)),
-        ClientType::Codex => Some((
-            "~/.codex/config.toml",
-            "[mcp_servers.agent-body]\ncommand = \"agent-body\"\nargs = [\"mcp\"]",
+        ClientType::Cursor => Some((
+            "~/.cursor/mcp.json 或 <repo>/.cursor/mcp.json（Cursor Settings -> MCP）",
+            stdio_json,
         )),
-        ClientType::Agy => Some(("Antigravity MCP 配置", STDIO_JSON)),
-        ClientType::Hermes => Some(("Hermes MCP 配置", STDIO_JSON)),
+        ClientType::Codex => {
+            let escaped = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+            Some((
+                "~/.codex/config.toml",
+                format!("[mcp_servers.agent-body]\ncommand = \"{}\"\nargs = [\"mcp\"]", escaped),
+            ))
+        }
+        ClientType::Agy => Some((
+            "~/.gemini/config/mcp_config.json (AGY CLI) 或 ~/.gemini/antigravity/mcp_config.json (IDE)",
+            stdio_json,
+        )),
+        ClientType::Hermes => Some(("Hermes MCP 配置", stdio_json)),
         ClientType::Git => None,
     }
 }
@@ -537,7 +592,7 @@ mod tests {
         );
         assert_eq!(
             parsed["agent-body"]["PreToolUse"][0]["hooks"][0]["command"],
-            "agent-body hooks bridge pre_tool"
+            "agent-body hooks bridge pre_tool --client agy"
         );
         assert!(parsed["agent-body"]["PostToolUse"].is_array());
         assert_eq!(
@@ -546,19 +601,19 @@ mod tests {
         );
         assert_eq!(
             parsed["agent-body"]["PostToolUse"][0]["hooks"][0]["command"],
-            "agent-body hooks bridge post_tool"
+            "agent-body hooks bridge post_tool --client agy"
         );
         assert_eq!(
             parsed["agent-body"]["SessionStart"][0]["command"],
-            "agent-body hooks bridge session_start"
+            "agent-body hooks bridge session_start --client agy"
         );
         assert_eq!(
             parsed["agent-body"]["PreInvocation"][0]["command"],
-            "agent-body hooks bridge pre_invocation"
+            "agent-body hooks bridge pre_invocation --client agy"
         );
         assert_eq!(
             parsed["agent-body"]["Stop"][0]["command"],
-            "agent-body hooks bridge stop"
+            "agent-body hooks bridge stop --client agy"
         );
         assert!(parsed.get("token-optimizer").is_none());
         assert_eq!(res.companion_files.len(), 3);
@@ -610,7 +665,7 @@ mod tests {
         assert_eq!(parsed["agent-body"]["enabled"], true);
         assert_eq!(
             parsed["agent-body"]["PreToolUse"][0]["hooks"][0]["command"],
-            "agent-body hooks bridge pre_tool"
+            "agent-body hooks bridge pre_tool --client agy"
         );
 
         #[cfg(unix)]
@@ -658,6 +713,11 @@ mod tests {
         let bridge_path = dir.path().join(".claude/hooks/body_claude_bridge.py");
         assert!(settings_path.exists());
         assert!(bridge_path.exists());
+        let bridge_src = fs::read_to_string(&bridge_path).unwrap();
+        assert!(bridge_src.contains("hookSpecificOutput"));
+        assert!(bridge_src.contains("permissionDecision"));
+        assert!(bridge_src.contains("~/.local/bin/agent-body"));
+        assert!(!bridge_src.contains("\"decision\": \"deny\""));
         assert!(dir.path().join(".ripgreprc").exists());
         let settings_str = fs::read_to_string(&settings_path).unwrap();
         let settings_json: serde_json::Value =
@@ -711,16 +771,24 @@ mod tests {
         let codex_bridge = dir.path().join(".codex/hooks/body_codex_bridge.py");
         assert!(codex_bridge.exists());
         assert!(codex.content.contains("agent-body hooks bridge pre_tool --client codex"));
+        assert!(codex.content.contains("body_state"));
+        assert!(!codex.content.contains("body_lock_acquire"));
+        let codex_src = fs::read_to_string(&codex_bridge).unwrap();
+        assert!(codex_src.contains("expect_json=False"));
 
         let hermes = ClientHookGenerator::generate(ClientType::Hermes, Some(dir.path()), false).unwrap();
         assert_eq!(hermes.relative_path, ".hermes/agent-body-rules.md");
         assert_eq!(hermes.companion_files.len(), 2);
         assert!(dir.path().join(".hermes/agent-body-rules.md").exists());
+        assert!(hermes.content.contains("body_state"));
+        assert!(!hermes.content.contains("body_lock_acquire"));
         let hermes_bridge = dir.path().join(".hermes/hooks/body_bridge.py");
         assert!(hermes_bridge.exists());
         let hermes_src = fs::read_to_string(&hermes_bridge).unwrap();
         assert!(hermes_src.contains("--client\", \"hermes\"") || hermes_src.contains("--client"));
         assert!(hermes_src.contains("replay-bench"));
+        assert!(hermes_src.contains("expect_json=False"));
+        assert!(hermes_src.contains("additional_context"));
 
         #[cfg(unix)]
         {
@@ -863,5 +931,24 @@ mod tests {
         assert!(fs::read_to_string(p.join(".git/hooks/post-commit"))
             .unwrap()
             .contains("asset scan"));
+    }
+
+    #[test]
+    fn test_render_hooks_json_resolves_binary_for_agy_and_cursor() {
+        let agy_rendered = ClientHookGenerator::render_hooks_json(
+            AGY_HOOKS_JSON_TEMPLATE,
+            "/usr/local/bin/agent-body",
+        );
+        assert!(agy_rendered.contains("/usr/local/bin/agent-body hooks bridge pre_tool --client agy"));
+        assert!(!agy_rendered.contains("\"agent-body hooks bridge "));
+
+        let cursor_rendered = ClientHookGenerator::render_hooks_json(
+            CURSOR_HOOKS_JSON_TEMPLATE,
+            "/usr/local/bin/agent-body",
+        );
+        assert!(
+            cursor_rendered.contains("/usr/local/bin/agent-body hooks bridge pre_tool --client cursor")
+        );
+        assert!(!cursor_rendered.contains("\"agent-body hooks bridge "));
     }
 }

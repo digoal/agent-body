@@ -240,6 +240,20 @@ mod tests {
         };
         let resp_404 = server::WebServer::route_request(&req_404, &storage, &start_time, &None);
         assert_eq!(resp_404.status, StatusCode::NOT_FOUND);
+
+        // 4. 测试 HEAD / 返回 200 且 body 为空但保留 Content-Length
+        let req_head = HttpRequest {
+            method: Method::Head,
+            path: "/".to_string(),
+            raw_query: "".to_string(),
+            query_params: Default::default(),
+            headers: Default::default(),
+            body: Vec::new(),
+        };
+        let resp_head = server::WebServer::route_request(&req_head, &storage, &start_time, &None);
+        assert_eq!(resp_head.status, StatusCode::OK);
+        assert!(resp_head.body.is_empty());
+        assert!(resp_head.headers.contains_key("Content-Length"));
     }
 
     #[test]

@@ -379,7 +379,13 @@ impl McpToolRegistry {
 
             "body_memory_add" => {
                 let mm = MemoryManager::new(self.storage.clone());
-                let mem_type = args.get("type").and_then(|v| v.as_str()).unwrap_or("decision");
+                let mem_type = args
+                    .get("type")
+                    .or_else(|| args.get("memory_type"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("decision");
                 let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
                 if content.is_empty() {
                     bail!("缺少必填参数 content（记忆正文不能为空）");
@@ -811,5 +817,43 @@ impl McpToolRegistry {
 
             _ => bail!("Unknown tool: {}", name),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+
+    #[test]
+    fn test_body_memory_add_honors_memory_type_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(&dir.path().join("body.db")).unwrap();
+        let reg = McpToolRegistry::new(storage.clone());
+
+        let res = reg
+            .call_core_tool_inner(
+                "body_memory_add",
+                &serde_json::json!({
+                    "memory_type": "note",
+                    "content": "Alias test note",
+                    "summary": "Alias test"
+                }),
+            )
+            .expect("memory_type=note should succeed");
+        assert!(res.contains("长期记忆已录入"));
+
+        let all = storage.list_all_memories(10).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].memory_type, "note");
+
+        let bad = reg.call_core_tool_inner(
+            "body_memory_add",
+            &serde_json::json!({
+                "memory_type": "pitfall",
+                "content": "Invalid type via alias"
+            }),
+        );
+        assert!(bad.is_err(), "invalid memory_type alias must be rejected");
     }
 }

@@ -239,12 +239,38 @@ impl SessionManager {
             }
         }
 
-        let saved_checkpoint_id = if let Some(goal) = handoff_goal
+        let mut effective_goal = handoff_goal
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            let mut skip_duplicate_or_richer = dry_run;
-            if !dry_run && is_hook_auto {
+            .map(str::to_string);
+        if is_hook_auto && effective_goal.is_some() && merged_active_files.is_empty() {
+            self.collect_hook_fallback_files(workspace_root, &mut merged_active_files);
+        }
+
+        let saved_checkpoint_id = if let Some(raw_goal) = effective_goal.take() {
+            let next_hint_trimmed = next_step_hint.unwrap_or("").trim();
+            let is_generic_goal = raw_goal.starts_with("会话 ") && raw_goal.contains("结束自动接力");
+            let is_generic_next = next_hint_trimmed.is_empty()
+                || next_hint_trimmed.starts_with("新会话启动时会自动注入该接力胶囊");
+
+            let goal = if is_hook_auto && is_generic_goal && !merged_active_files.is_empty() {
+                let preview = merged_active_files
+                    .iter()
+                    .take(4)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("变更 {}（会话 {} 自动接力）", preview, session_id)
+            } else {
+                raw_goal
+            };
+
+            let mut skip_duplicate_or_richer = dry_run
+                || (is_hook_auto
+                    && is_generic_goal
+                    && is_generic_next
+                    && merged_active_files.is_empty());
+            if !dry_run && !skip_duplicate_or_richer && is_hook_auto {
                 if let Some(existing) = self
                     .storage
                     .list_body_checkpoints(Some("active"), 50)
@@ -252,8 +278,16 @@ impl SessionManager {
                     .and_then(|cps| cps.into_iter().find(|c| c.session_id == session_id))
                 {
                     let existing_is_manual = !existing.from_brain.starts_with("hook:");
-                    let existing_has_rich_findings = existing.verified_facts.len() > 1
-                        || !existing.open_blockers.is_empty();
+                    let custom_fact_count = existing
+                        .verified_facts
+                        .iter()
+                        .filter(|f| {
+                            !f.ends_with("已完成归档结算")
+                                && !f.starts_with("自动捕获工作区变更文件")
+                        })
+                        .count();
+                    let existing_has_rich_findings =
+                        custom_fact_count > 0 || !existing.open_blockers.is_empty();
                     if existing_is_manual || existing_has_rich_findings {
                         skip_duplicate_or_richer = true;
                     } else {
@@ -272,7 +306,6 @@ impl SessionManager {
                             .workspace_root
                             .as_deref()
                             .and_then(crate::body::ContinuityManager::normalize_workspace_root);
-                        let next_hint_trimmed = next_step_hint.unwrap_or("").trim();
                         skip_duplicate_or_richer = existing.goal_summary.trim() == goal
                             && existing.next_step_hint.trim() == next_hint_trimmed
                             && existing.active_files == merged_active_files
@@ -284,17 +317,24 @@ impl SessionManager {
             if skip_duplicate_or_richer {
                 None
             } else {
+                let mut verified_facts = vec![format!("会话 {} 已完成归档结算", session_id)];
+                if is_hook_auto && !merged_active_files.is_empty() {
+                    verified_facts.push(format!(
+                        "自动捕获工作区变更文件 {} 个",
+                        merged_active_files.len()
+                    ));
+                }
                 crate::body::ContinuityManager::save_capsule(
                     &self.storage,
                     crate::body::ContinuityInput {
                         from_brain: resolved_from_brain.to_string(),
                         session_id: session_id.to_string(),
-                        goal_summary: goal.to_string(),
+                        goal_summary: goal,
                         active_files: merged_active_files,
                         active_locks: vec![],
-                        verified_facts: vec![format!("会话 {} 已完成归档结算", session_id)],
+                        verified_facts,
                         open_blockers: vec![],
-                        next_step_hint: next_step_hint.unwrap_or("").trim().to_string(),
+                        next_step_hint: next_hint_trimmed.to_string(),
                         token_budget: Some(300),
                         workspace_root: workspace_root.map(|s| s.to_string()),
                     },
@@ -344,6 +384,185 @@ impl SessionManager {
             is_dry_run: dry_run,
             saved_checkpoint_id,
         })
+    }
+
+    /// 判断路径是否为 agent-body 自身生成的托管产物（避免 `Stop` 自动接力胶囊把它们误当用户业务变更）。
+    fn is_agent_body_managed_path(path: &str) -> bool {
+        let norm = path.trim().trim_start_matches("./").replace('\\', "/");
+        if norm.is_empty() {
+            return true;
+        }
+        let exact_or_prefix = [
+            ".agent-body/",
+            ".claude/hooks/",
+            ".gemini/config/hooks/",
+            ".codex/hooks/",
+            ".hermes/hooks/",
+        ];
+        if exact_or_prefix
+            .iter()
+            .any(|p| norm.starts_with(p) || norm.contains(&format!("/{}", p)))
+        {
+            return true;
+        }
+        let exact_files = [
+            ".agent-body",
+            ".claude/settings.local.json",
+            ".gemini/config/hooks.json",
+            ".cursor/hooks.json",
+            ".hermes/agent-body-rules.md",
+            ".ripgreprc",
+        ];
+        exact_files
+            .iter()
+            .any(|f| norm == *f || norm.ends_with(&format!("/{}", f)))
+    }
+
+    /// 判断 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` 是否为 `init`/`hooks generate` 生成且未经用户修改的纯模板文件。
+    fn is_unmodified_agent_body_instruction_file(workspace_root: Option<&str>, candidate: &str) -> bool {
+        let norm = candidate.trim().trim_start_matches("./").replace('\\', "/");
+        let client_type = if norm == "CLAUDE.md" || norm.ends_with("/CLAUDE.md") {
+            crate::hooks::client_gen::ClientType::Claude
+        } else if norm == "AGENTS.md" || norm.ends_with("/AGENTS.md") {
+            crate::hooks::client_gen::ClientType::Codex
+        } else if norm == ".cursorrules" || norm.ends_with("/.cursorrules") {
+            crate::hooks::client_gen::ClientType::Cursor
+        } else {
+            return false;
+        };
+
+        let path = std::path::Path::new(candidate.trim());
+        let full_path = if path.is_absolute() {
+            path.to_path_buf()
+        } else if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+            std::path::Path::new(ws).join(&norm)
+        } else {
+            return false;
+        };
+
+        let Ok(content) = std::fs::read_to_string(&full_path) else {
+            return false;
+        };
+        let (template, _) = crate::hooks::client_gen::ClientHookGenerator::render_template(client_type);
+        let trimmed = content.trim();
+        let inner = trimmed
+            .strip_prefix("<!-- agent-body:begin -->")
+            .and_then(|s| s.strip_suffix("<!-- agent-body:end -->"))
+            .map(str::trim)
+            .unwrap_or(trimmed);
+        if inner == template.trim() {
+            return true;
+        }
+        // 老仓库已有 tracked CLAUDE.md / AGENTS.md / .cursorrules 且仅由 init/hooks generate 注入托管区块时，
+        // 剥离托管区块后若与 HEAD 内容完全一致，说明用户未改动业务规则，同样应予过滤。
+        if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+            let ws_path = std::path::Path::new(ws);
+            let rel = full_path
+                .strip_prefix(ws_path)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| norm.clone());
+            if let Some(stripped_cur) = Self::strip_agent_body_managed_block(&content) {
+                if let Ok(out) = std::process::Command::new("git")
+                    .args(["-C", ws, "show", &format!("HEAD:{}", rel)])
+                    .output()
+                {
+                    if out.status.success() {
+                        let head_raw = String::from_utf8_lossy(&out.stdout);
+                        let stripped_head = Self::strip_agent_body_managed_block(&head_raw)
+                            .unwrap_or_else(|| head_raw.trim().to_string());
+                        if stripped_cur == stripped_head {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn strip_agent_body_managed_block(content: &str) -> Option<String> {
+        let begin = content.find("<!-- agent-body:begin -->")?;
+        let after_begin = &content[begin..];
+        let end_rel = after_begin.find("<!-- agent-body:end -->")?;
+        let end = begin + end_rel + "<!-- agent-body:end -->".len();
+        let mut combined = String::with_capacity(content.len());
+        combined.push_str(&content[..begin]);
+        combined.push_str(&content[end..]);
+        Some(combined.trim().to_string())
+    }
+
+    /// 当 `Stop`/`SessionEnd` 自动接力缺少显式文件列表时，从最近 `hook_post_exec` 审计记录及工作区 `git status` 补充活跃变更文件。
+    fn collect_hook_fallback_files(&self, workspace_root: Option<&str>, out: &mut Vec<String>) {
+        let push_unique = |candidate: &str, buf: &mut Vec<String>| {
+            let trimmed = candidate.trim();
+            if !trimmed.is_empty()
+                && !Self::is_agent_body_managed_path(trimmed)
+                && !Self::is_unmodified_agent_body_instruction_file(workspace_root, trimmed)
+                && crate::hooks::token_guard::detect_noise_path(trimmed, &[]).is_none()
+                && buf.len() < 8
+                && !buf.iter().any(|existing| existing == trimmed)
+            {
+                buf.push(trimmed.to_string());
+            }
+        };
+
+        let norm_ws = workspace_root
+            .and_then(crate::body::ContinuityManager::normalize_workspace_root);
+
+        if let Ok(events) = self.storage.query_audit_events(&crate::storage::AuditQueryFilter {
+            category: Some("hook_post_exec".to_string()),
+            window: Some("1h".to_string()),
+            limit: 20,
+            ..Default::default()
+        }) {
+            for ev in events {
+                if ev.target_type != "file" {
+                    continue;
+                }
+                let path_str = ev.target_id.trim();
+                if path_str.is_empty() {
+                    continue;
+                }
+                if let Some(ws) = norm_ws.as_deref() {
+                    if !path_str.starts_with(ws) && std::path::Path::new(path_str).is_absolute() {
+                        continue;
+                    }
+                }
+                push_unique(path_str, out);
+                if out.len() >= 8 {
+                    return;
+                }
+            }
+        }
+
+        if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(output) = std::process::Command::new("git")
+                .arg("-C")
+                .arg(ws)
+                .args(["status", "--porcelain", "-uall"])
+                .output()
+            {
+                if output.status.success() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    for line in stdout.lines() {
+                        if line.len() <= 3 {
+                            continue;
+                        }
+                        let raw_path = line[3..].trim();
+                        let path = raw_path
+                            .rsplit(" -> ")
+                            .next()
+                            .unwrap_or(raw_path)
+                            .trim_matches('"');
+                        push_unique(path, out);
+                        if out.len() >= 8 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -543,5 +762,187 @@ mod tests {
             .expect("latest active checkpoint");
         assert_eq!(latest.goal_summary, "人工精炼接力目标");
         assert_eq!(latest.active_files, vec!["src/auth.rs".to_string()]);
+    }
+
+    #[test]
+    fn test_hook_auto_skips_empty_placeholder_and_collects_post_exec_files() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(
+            Storage::open(&temp.path().join("agent_body.db")).expect("open storage"),
+        );
+        let ws = temp.path().join("repo");
+        std::fs::create_dir_all(&ws).expect("create ws");
+        let ws_str = ws.to_string_lossy().to_string();
+        let sm = SessionManager::new(storage.clone());
+
+        // 1) 空会话的 hook:claude:stop 不应落盘空壳胶囊
+        let empty_res = sm
+            .close_session_with_handoff_details_in_workspace(
+                "sess-empty-hook",
+                false,
+                false,
+                Some("会话 sess-empty-hook 结束自动接力（cwd: /tmp）"),
+                Some("hook:claude:stop"),
+                Some("新会话启动时会自动注入该接力胶囊"),
+                &[],
+                Some(&ws_str),
+            )
+            .expect("close empty hook session");
+        assert!(empty_res.saved_checkpoint_id.is_none());
+        let empty_cps = storage
+            .list_body_checkpoints(Some("active"), 10)
+            .expect("list active checkpoints");
+        assert!(
+            empty_cps.iter().all(|c| c.session_id != "sess-empty-hook"),
+            "empty hook-auto session should not persist a placeholder capsule"
+        );
+
+        // 2) 记录 hook_post_exec 文件审计后，hook:claude:stop 应自动聚合该文件并升级目标摘要
+        let edited_file = ws.join("pool.py");
+        std::fs::write(&edited_file, "def connect(): pass\n").expect("write pool.py");
+        crate::audit::AuditLogger::record_best_effort(
+            &storage,
+            crate::audit::AuditEventInput::in_agent("hook", "hook_post_exec", "Write")
+                .with_target("file", edited_file.to_string_lossy().as_ref()),
+        );
+
+        let populated_res = sm
+            .close_session_with_handoff_details_in_workspace(
+                "sess-with-edit",
+                false,
+                false,
+                Some("会话 sess-with-edit 结束自动接力（cwd: /tmp）"),
+                Some("hook:claude:stop"),
+                Some("新会话启动时会自动注入该接力胶囊"),
+                &[],
+                Some(&ws_str),
+            )
+            .expect("close populated hook session");
+        assert!(populated_res.saved_checkpoint_id.is_some());
+
+        let cps = storage
+            .list_body_checkpoints(Some("active"), 10)
+            .expect("list active checkpoints");
+        let latest = cps
+            .into_iter()
+            .find(|c| c.session_id == "sess-with-edit")
+            .expect("populated checkpoint should be persisted");
+        assert!(
+            latest.active_files.iter().any(|f| f.ends_with("pool.py")),
+            "expected pool.py in active_files, got {:?}",
+            latest.active_files
+        );
+        assert!(
+            latest.goal_summary.contains("pool.py"),
+            "expected upgraded goal_summary mentioning pool.py, got {}",
+            latest.goal_summary
+        );
+    }
+
+    #[test]
+    fn test_is_agent_body_managed_path_filters_only_managed_artifacts() {
+        assert!(SessionManager::is_agent_body_managed_path(
+            ".agent-body/memory-digest.md"
+        ));
+        assert!(SessionManager::is_agent_body_managed_path(
+            "./.claude/hooks/body_claude_bridge.py"
+        ));
+        assert!(SessionManager::is_agent_body_managed_path(
+            "/tmp/repo/.claude/settings.local.json"
+        ));
+        assert!(SessionManager::is_agent_body_managed_path(
+            ".gemini/config/hooks.json"
+        ));
+        assert!(SessionManager::is_agent_body_managed_path(".ripgreprc"));
+        assert!(!SessionManager::is_agent_body_managed_path("src/main.rs"));
+        assert!(!SessionManager::is_agent_body_managed_path("CLAUDE.md"));
+        assert!(!SessionManager::is_agent_body_managed_path("README.md"));
+    }
+
+    #[test]
+    fn test_stop_hook_ignores_unmodified_init_instruction_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        let (claude_tpl, _) = crate::hooks::client_gen::ClientHookGenerator::render_template(
+            crate::hooks::client_gen::ClientType::Claude,
+        );
+        std::fs::write(
+            ws.join("CLAUDE.md"),
+            format!("<!-- agent-body:begin -->\n{}\n<!-- agent-body:end -->\n", claude_tpl.trim()),
+        )
+        .expect("write wrapped CLAUDE.md");
+        assert!(SessionManager::is_unmodified_agent_body_instruction_file(
+            Some(&ws_str),
+            "CLAUDE.md"
+        ));
+
+        // 用户向 CLAUDE.md 追加自定义内容后，应被识别为用户变更而非纯模板
+        std::fs::write(
+            ws.join("CLAUDE.md"),
+            format!(
+                "<!-- agent-body:begin -->\n{}\n<!-- agent-body:end -->\n\n## Custom Rule\n",
+                claude_tpl.trim()
+            ),
+        )
+        .expect("write modified CLAUDE.md");
+        assert!(!SessionManager::is_unmodified_agent_body_instruction_file(
+            Some(&ws_str),
+            "CLAUDE.md"
+        ));
+    }
+
+    #[test]
+    fn test_collect_hook_fallback_files_filters_noise_paths() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path();
+        std::process::Command::new("git").arg("-C").arg(ws).arg("init").output().expect("git init");
+        std::fs::create_dir_all(ws.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(ws.join("target/debug")).unwrap();
+        std::fs::write(ws.join("node_modules/pkg/index.js"), "x").unwrap();
+        std::fs::write(ws.join("target/debug/bin"), "x").unwrap();
+        std::fs::write(ws.join("main.rs"), "fn main() {}").unwrap();
+
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let sm = SessionManager::new(storage);
+        let mut out = Vec::new();
+        sm.collect_hook_fallback_files(Some(&ws.to_string_lossy()), &mut out);
+        assert!(out.contains(&"main.rs".to_string()), "out={out:?}");
+        assert!(!out.iter().any(|p| p.contains("node_modules") || p.contains("target")), "out={out:?}");
+    }
+
+    #[test]
+    fn test_stop_hook_ignores_tracked_instruction_file_with_only_managed_block_added() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path();
+        let ws_str = ws.to_string_lossy().to_string();
+        std::process::Command::new("git").args(["-C", &ws_str, "init"]).output().expect("git init");
+        std::fs::write(ws.join("CLAUDE.md"), "# Team Rules\nAlways test.\n").unwrap();
+        std::process::Command::new("git").args(["-C", &ws_str, "add", "CLAUDE.md"]).output().unwrap();
+        std::process::Command::new("git")
+            .args(["-C", &ws_str, "-c", "user.name=t", "-c", "user.email=t@t.com", "commit", "-m", "init"])
+            .output()
+            .unwrap();
+
+        std::fs::write(
+            ws.join("CLAUDE.md"),
+            "# Team Rules\nAlways test.\n\n<!-- agent-body:begin -->\nmanaged\n<!-- agent-body:end -->\n",
+        )
+        .unwrap();
+        assert!(SessionManager::is_unmodified_agent_body_instruction_file(
+            Some(&ws_str),
+            "CLAUDE.md"
+        ));
+
+        std::fs::write(
+            ws.join("CLAUDE.md"),
+            "# Team Rules\nAlways test.\nUser added line.\n\n<!-- agent-body:begin -->\nmanaged\n<!-- agent-body:end -->\n",
+        )
+        .unwrap();
+        assert!(!SessionManager::is_unmodified_agent_body_instruction_file(
+            Some(&ws_str),
+            "CLAUDE.md"
+        ));
     }
 }

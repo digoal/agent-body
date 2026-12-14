@@ -189,16 +189,19 @@ else
   LOCAL_TGZ="${TMP_DIR}/${ASSET_NAME}"
   LOCAL_SHA="${TMP_DIR}/${ASSET_NAME}.sha256"
   printf 'Downloading %s...\n' "$ASSET_URL"
+  if [ ! -t 2 ]; then
+    printf '(non-interactive: no progress bar; slow networks may take several minutes. Stalls >60s below 1KB/s abort and retry.)\n'
+  fi
   if [ -t 2 ]; then
-    curl -fL -# -C - --retry 3 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
-      || curl -fL -# --retry 2 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+    curl -fL -# -C - --retry 3 --connect-timeout 15 --speed-limit 1024 --speed-time 60 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || curl -fL -# --retry 2 --connect-timeout 15 --speed-limit 1024 --speed-time 60 -o "$LOCAL_TGZ" "$ASSET_URL" \
       || die "Failed to download ${ASSET_URL} (verify release tag/network/mirror or see INSTALL.md)"
   else
-    curl -fsSL -C - --retry 3 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
-      || curl -fsSL --retry 2 --connect-timeout 15 -o "$LOCAL_TGZ" "$ASSET_URL" \
+    curl -fsSL -C - --retry 3 --connect-timeout 15 --speed-limit 1024 --speed-time 60 -o "$LOCAL_TGZ" "$ASSET_URL" \
+      || curl -fsSL --retry 2 --connect-timeout 15 --speed-limit 1024 --speed-time 60 -o "$LOCAL_TGZ" "$ASSET_URL" \
       || die "Failed to download ${ASSET_URL} (verify release tag/network/mirror or see INSTALL.md)"
   fi
-  curl -fsSL --retry 3 --connect-timeout 15 -o "$LOCAL_SHA" "$SHA_URL" \
+  curl -fsSL --retry 3 --connect-timeout 15 --speed-limit 1024 --speed-time 60 -o "$LOCAL_SHA" "$SHA_URL" \
     || die "Failed to download ${SHA_URL}; refusing unverified install."
 fi
 

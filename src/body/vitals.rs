@@ -211,7 +211,7 @@ impl HomeostasisVitalsEngine {
             }
         };
         let sensory_score = if total_assets == 0 && total_nodes == 0 {
-            100.0
+            70.0
         } else {
             let desc_pct = if total_assets == 0 {
                 100.0
@@ -225,7 +225,9 @@ impl HomeostasisVitalsEngine {
             };
             ((desc_pct * 0.6 + conn_pct * 0.4) * 100.0).round() / 100.0
         };
-        if sensory_score < 75.0 {
+        if total_assets == 0 && total_nodes == 0 {
+            recommended_l1_actions.push("感官处于冷启动态，可按需运行 `agent-body asset scan .` 纳管当前仓库资产".to_string());
+        } else if sensory_score < 75.0 {
             recommended_l1_actions.push("触发增量向量回填与 L2_STRUCTURAL 图谱上卷".to_string());
         }
 
@@ -587,6 +589,16 @@ mod tests {
             sensory.score,
             sensory.detail
         );
+
+        let empty_storage = Storage::open_in_memory().expect("open empty");
+        let empty_rep = HomeostasisVitalsEngine::assess(&empty_storage);
+        let empty_sensory = empty_rep
+            .dimensions
+            .iter()
+            .find(|d| d.key == "sensory_clarity")
+            .expect("sensory_clarity");
+        assert_eq!(empty_sensory.score, 70.0);
+        assert_eq!(empty_sensory.status, "degraded");
     }
 
     #[test]

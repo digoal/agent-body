@@ -180,6 +180,11 @@ impl MemoryManager {
         let filter = MemoryIntakeFilter::default();
         let eval = filter.evaluate(canonical_type, &sanitized_content);
         let weight = if eval.accepted { eval.calculated_weight } else { 0.5 };
+        let expires_at = options
+            .expires_at
+            .as_deref()
+            .map(crate::storage::models::normalize_rfc3339)
+            .transpose()?;
         self.insert_sanitized_record(SanitizedMemoryDraft {
             memory_type: canonical_type,
             content: sanitized_content,
@@ -187,7 +192,7 @@ impl MemoryManager {
             source_agent,
             tags,
             weight,
-            expires_at: options.expires_at,
+            expires_at,
             supersedes_id: options.supersedes_id,
             expected_version: options.expected_version,
             evidence_refs: options.evidence_refs,

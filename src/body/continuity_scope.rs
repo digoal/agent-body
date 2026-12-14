@@ -192,6 +192,7 @@ impl ContinuityManager {
             return created_at.to_string();
         };
         let utc = dt.with_timezone(&Utc);
+        let local = dt.with_timezone(&chrono::Local);
         let secs = now.signed_duration_since(utc).num_seconds().max(0);
         let rel = if secs < 60 {
             "刚刚".to_string()
@@ -202,7 +203,7 @@ impl ContinuityManager {
         } else {
             format!("{}d前", secs / 86400)
         };
-        format!("{} UTC ({})", utc.format("%Y-%m-%d %H:%M"), rel)
+        format!("{} ({})", local.format("%Y-%m-%d %H:%M %:z"), rel)
     }
 
     /// SQL 下推优先按工作区查询最新胶囊，若无命中则兜底兼容历史未归一化行

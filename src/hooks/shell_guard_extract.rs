@@ -232,16 +232,20 @@ fn extract_download_write_targets(
     let mut first_url: Option<&str> = None;
     let mut i = 0;
 
+    let record_out = |dst: &str, dir: Option<&str>, stdout: &mut bool, out: &mut ShellAnalysis, seen: &mut HashSet<String>| {
+        if dst == "-" {
+            *stdout = true;
+        } else if !dst.is_empty() && !dst.starts_with("http") && !dst.starts_with('-') {
+            push_target(dst, dir.or(cwd), out, seen);
+        }
+    };
+
     while i < args.len() {
         let t = args[i].text.as_str();
         if matches!(t, "-o" | "--output" | "-O" | "--output-document") {
+            explicit_output = true;
             if let Some(dst) = args.get(i + 1) {
-                explicit_output = true;
-                if dst.text == "-" {
-                    stdout_output = true;
-                } else if !dst.text.starts_with("http") && !dst.text.starts_with('-') {
-                    push_target(&dst.text, dir_prefix.as_deref().or(cwd), out, seen_targets);
-                }
+                record_out(&dst.text, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
             }
             i += 2;
             continue;
@@ -252,13 +256,25 @@ fn extract_download_write_targets(
             .or_else(|| (t.len() > 2 && t.starts_with("-o")).then(|| &t[2..]))
         {
             explicit_output = true;
-            if dst == "-" {
-                stdout_output = true;
-            } else if !dst.is_empty() && !dst.starts_with("http") {
-                push_target(dst, dir_prefix.as_deref().or(cwd), out, seen_targets);
-            }
+            record_out(dst, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
             i += 1;
             continue;
+        }
+        if cmd_bin == "wget" && t.starts_with('-') && !t.starts_with("--") {
+            if let Some(o_pos) = t[1..].find('O') {
+                explicit_output = true;
+                let after = &t[1 + o_pos + 1..];
+                if !after.is_empty() {
+                    record_out(after, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
+                    i += 1;
+                } else {
+                    if let Some(dst) = args.get(i + 1) {
+                        record_out(&dst.text, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
+                    }
+                    i += 2;
+                }
+                continue;
+            }
         }
         if cmd_bin == "wget" {
             if matches!(t, "-P" | "--directory-prefix") {
@@ -823,14 +839,8 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             out.destructive_reason = Some("底层块设备裸写指令 (若 of=/dev/... 将不可逆覆盖磁盘)");
         }
         "chmod" => {
-            let joined = args
-                .iter()
-                .map(|a| a.text.to_ascii_lowercase())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if (joined.contains("-r") && joined.contains("777") && joined.ends_with(" /"))
-                || joined == "-r 777 /"
-            {
+            let j = args.iter().map(|a| a.text.to_ascii_lowercase()).collect::<Vec<_>>().join(" ");
+            if (j.contains("-r") && j.contains("777") && j.ends_with(" /")) || j == "-r 777 /" {
                 out.destructive_reason = Some("全局放开根目录权限将破坏系统安全模型");
             }
         }
@@ -851,17 +861,64 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             out.destructive_reason = Some("系统运行级别切换关机/重启指令");
         }
         "kill" => {
-            let has_sig9 = args.iter().any(|a| {
-                matches!(
-                    a.text.to_ascii_uppercase().as_str(),
-                    "-9" | "-KILL" | "-SIGKILL"
-                )
-            });
+            let has_sig9 = args.iter().any(|a| matches!(a.text.to_ascii_uppercase().as_str(), "-9" | "-KILL" | "-SIGKILL"));
             let targets_pid1 = args.iter().any(|a| matches!(a.text.as_str(), "1" | "-1"));
             if has_sig9 && targets_pid1 {
                 out.destructive_reason = Some("向 init/全进程发送 SIGKILL (kill -9 1/-1)");
             }
         }
+        "git" if args.iter().any(|a| a.text == "push")
+            && args.iter().any(|a| matches!(a.text.as_str(), "--force" | "-f")) => {
+            out.destructive_reason = Some("强制推送 (git push --force / -f) 会覆盖远端历史，请改用 --force-with-lease 或人工确认");
+        }
         _ => {}
     }
+    check_interpreter_remote_subst(cmd_bin, args, out);
+}
+
+pub(super) fn check_interpreter_remote_subst(cmd_bin: &str, args: &[&ShellToken], out: &mut ShellAnalysis) {
+    if out.destructive_reason.is_some()
+        || !matches!(
+            cmd_bin,
+            "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "fish" | "source" | "." | "eval" | "python" | "python3"
+        )
+    {
+        return;
+    }
+    let check_cmd_subst = matches!(cmd_bin, "eval" | "source" | "." | "sh" | "bash" | "zsh" | "dash");
+    let joined: String = args
+        .iter()
+        .filter(|t| !t.single_quoted)
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let hit_proc = subst_has_remote_fetch(&joined, "<(");
+    let hit_subst = check_cmd_subst
+        && (subst_has_remote_fetch(&joined, "$(")
+            || joined.split('`').skip(1).step_by(2).any(has_remote_fetch_word));
+    if hit_proc || hit_subst {
+        out.destructive_reason = Some(
+            "远程下载脚本直接管道/替换执行风险 (curl/wget | sh 或 <(curl)/eval)，请先下载审查后再执行",
+        );
+    }
+}
+
+fn subst_has_remote_fetch(text: &str, opener: &str) -> bool {
+    let mut rest = text;
+    while let Some(pos) = rest.find(opener) {
+        let after = &rest[pos + opener.len()..];
+        if let Some(end) = after.find(')') {
+            if has_remote_fetch_word(&after[..end]) {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
+}
+
+fn has_remote_fetch_word(snippet: &str) -> bool {
+    super::shell_guard::tokenize_shell_words(snippet)
+        .iter()
+        .any(|t| matches!(super::shell_guard::cmd_basename(&t.text).as_str(), "curl" | "wget" | "fetch"))
 }

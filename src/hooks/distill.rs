@@ -13,6 +13,33 @@ use anyhow::{Context, Result};
 
 const DEFAULT_MAX_LOG_FILES: usize = 200;
 
+/// 解析用于 Hook 改写的 `agent-body` 可执行文件路径，优先环境变量，其次当前 `agent-body` 二进制绝对路径
+pub(crate) fn resolve_distill_bin() -> String {
+    if let Some(custom) = std::env::var("AGENT_BODY_DISTILL_BIN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return custom;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let is_agent_body = exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "agent-body" || n == "agent-body.exe");
+        if is_agent_body {
+            let s = exe.to_string_lossy();
+            if s.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.' | b':' | b'\\')
+            }) {
+                return s.into_owned();
+            }
+            return format!("'{}'", s.replace('\'', "'\\''"));
+        }
+    }
+    "agent-body".to_string()
+}
+
 /// 命令输出蒸馏分类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DistillKind {

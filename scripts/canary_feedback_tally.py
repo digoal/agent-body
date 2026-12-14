@@ -221,6 +221,10 @@ def inspect_binary_version_and_preflight(
             check=False,
         )
         combined = f"{pre.stdout}\n{pre.stderr}"
+        # Prefer richer version+commit string emitted by `preflight` (e.g. `v1.2.8 (9fe0c61, ...)`)
+        cm = re.search(r"(v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)\s*\(([0-9a-f]{7,40})\b", combined)
+        if cm:
+            version_str = f"{cm.group(1)} ({cm.group(2)})"
         pass_cnt = len(re.findall(r"\bPASS\b", combined))
         fail_cnt = len(re.findall(r"\bFAIL\b", combined))
         warn_cnt = len(re.findall(r"\bWARN\b", combined))
@@ -276,7 +280,11 @@ def summarize_eval_reports(report_paths: list[str]) -> list[str]:
         lat_val = tvc.get("latency_reduction_actual")
         sr_t = data.get("success_rate")
         sr_c = data.get("baseline_success_rate")
-        runs = data.get("total_runs") or data.get("runs_count")
+        runs = (
+            data.get("run_count")
+            if data.get("run_count") is not None
+            else (data.get("total_runs") or data.get("runs_count"))
+        )
 
         lines.append(
             f"- eval report (`track={track}`, `token_metric={metric}`, `passed={passed}`, `runs={runs}`): "

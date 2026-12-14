@@ -29,11 +29,9 @@ fn enforce_cli_policy(
         Commands::Gc { apply: true, tmp_dir, .. } => {
             ("env_gc", tmp_dir.as_ref().map(|path| path.to_string_lossy().to_string()), false)
         }
-        Commands::Body { action: BodyCommands::RuntimeMode { set, shadow_primary, mcp_profile, .. } }
-            if set.is_some() || shadow_primary.is_some() || mcp_profile.is_some() =>
-        {
-            ("runtime_mode_update", None, false)
-        }
+        // Note: `body runtime-mode` via direct human CLI is an operator emergency bypass
+        // (documented in 07-troubleshooting.md) and must work without `[policy].allowed_actions`.
+        // MCP `body_state(action="runtime_mode")` remains L2 fail-closed in `PolicyDecisionPoint`.
         _ => return Ok(()),
     };
     let pdp = agent_body::body::PolicyDecisionPoint::from_config(policy)?;
@@ -108,16 +106,23 @@ mod tests {
                 from_agent: "agent-1".to_string(),
             } },
             Commands::Links { action: LinksCommands::Repair { apply: true } },
-            Commands::Body { action: BodyCommands::RuntimeMode {
-                set: Some("bypass".to_string()),
-                shadow_primary: None,
-                mcp_profile: None,
-                json: false,
-            } },
         ];
         for command in commands {
             assert!(enforce_cli_policy(&command, &Default::default()).is_err());
         }
+    }
+
+    #[test]
+    fn cli_policy_allows_operator_runtime_mode_switch() {
+        let cmd = Commands::Body {
+            action: BodyCommands::RuntimeMode {
+                set: Some("bypass".to_string()),
+                shadow_primary: None,
+                mcp_profile: None,
+                json: false,
+            },
+        };
+        assert!(enforce_cli_policy(&cmd, &Default::default()).is_ok());
     }
 
     #[test]

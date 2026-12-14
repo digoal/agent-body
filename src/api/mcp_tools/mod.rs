@@ -54,6 +54,25 @@ impl McpToolRegistry {
                 .get("action")
                 .and_then(|v| v.as_str())
                 .unwrap_or("manifest");
+            if !crate::api::mcp_schemas::is_known_body_state_action(action) {
+                let valid = match self.profile {
+                    crate::config::McpToolProfile::Core => {
+                        crate::api::mcp_schemas::CORE_BODY_STATE_ACTIONS.join(", ")
+                    }
+                    crate::config::McpToolProfile::Dev => {
+                        crate::api::mcp_schemas::DEV_BODY_STATE_ACTIONS.join(", ")
+                    }
+                    crate::config::McpToolProfile::Ops | crate::config::McpToolProfile::Full => {
+                        crate::api::mcp_schemas::ALL_BODY_STATE_ACTIONS.join(", ")
+                    }
+                };
+                bail!(
+                    "Unknown body_state action '{}' (valid actions for profile '{}': {})",
+                    action,
+                    self.profile.as_str(),
+                    valid
+                );
+            }
             if !crate::api::mcp_schemas::body_state_action_allowed_in_profile(self.profile, action) {
                 let required_hint = if crate::api::mcp_schemas::body_state_action_allowed_in_profile(
                     crate::config::McpToolProfile::Dev,
@@ -313,5 +332,223 @@ fn to_sdk_autonomy_level(level: crate::body::AutonomyLevel) -> agent_body_sdk::A
         crate::body::AutonomyLevel::L1Autonomic => agent_body_sdk::AutonomyLevel::L1Autonomic,
         crate::body::AutonomyLevel::L2Supervised => agent_body_sdk::AutonomyLevel::L2Supervised,
         crate::body::AutonomyLevel::L3Forbidden => agent_body_sdk::AutonomyLevel::L3Forbidden,
+    }
+}
+
+pub(super) fn handle_body_state_locks(
+    storage: &crate::storage::Storage,
+    args: &Value,
+) -> Result<String> {
+    use crate::coordination::{CoordinationEngine, LockRequest, LockScope, ResourceType};
+    let lock_action = args
+        .get("lock_action")
+        .or_else(|| args.get("op"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("list");
+    let engine = CoordinationEngine::new(storage.provider().clone());
+    let ambient = crate::body::agent_identity::current();
+    let ambient_agent = ambient.as_ref().map(|i| i.agent_id.as_str());
+    let ambient_session = ambient
+        .as_ref()
+        .map(|i| i.session_id.as_str())
+        .filter(|s| !s.is_empty());
+    match lock_action {
+        "list" => {
+            let rt_opt = args
+                .get("resource_type")
+                .and_then(|v| v.as_str())
+                .map(ResourceType::from_str_loose);
+            let list = engine.list_active_locks(rt_opt.as_ref())?;
+            let mut enriched: Vec<serde_json::Value> = list
+                .into_iter()
+                .map(|lock| {
+                    let (remaining_seconds, expiring_soon, renew_hint) =
+                        CoordinationEngine::annotate_lock_expiry(&lock);
+                    let mut item = serde_json::to_value(&lock).unwrap_or_default();
+                    if let Some(obj) = item.as_object_mut() {
+                        if let Some(rem) = remaining_seconds {
+                            obj.insert("remaining_seconds".to_string(), serde_json::json!(rem));
+                        }
+                        obj.insert("expiring_soon".to_string(), serde_json::json!(expiring_soon));
+                        if let Some(hint) = renew_hint {
+                            obj.insert("renew_hint".to_string(), serde_json::json!(hint));
+                        }
+                    }
+                    item
+                })
+                .collect();
+            let mut seen_ids: std::collections::HashSet<String> = enriched
+                .iter()
+                .filter_map(|v| v.get("lock_id").and_then(|s| s.as_str()).map(str::to_string))
+                .collect();
+            for exp in engine.list_recent_expired_locks(900, rt_opt.as_ref())? {
+                if seen_ids.insert(exp.lock_id.clone()) {
+                    enriched.push(serde_json::json!({
+                        "lock_id": exp.lock_id,
+                        "resource_type": exp.resource_type,
+                        "resource_id": exp.resource_id,
+                        "holder_agent": exp.holder_agent,
+                        "holder_session": exp.holder_session,
+                        "expires_at": exp.expired_at,
+                        "expired_seconds_ago": exp.expired_seconds_ago,
+                        "expired": true,
+                        "status": "expired",
+                    }));
+                }
+            }
+            Ok(serde_json::to_string_pretty(&enriched)?)
+        }
+        "check" => {
+            let rt_str = args
+                .get("resource_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("file");
+            let res_id = args
+                .get("resource_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if res_id.is_empty() {
+                bail!("action=locks lock_action=check 需要提供 resource_id");
+            }
+            let rt = ResourceType::from_str_loose(rt_str);
+            let info = if matches!(rt, ResourceType::File | ResourceType::Directory) {
+                engine.check_path_lock(res_id)?
+            } else {
+                engine.check_resource(&rt, res_id)?
+            };
+            Ok(serde_json::to_string_pretty(&info)?)
+        }
+        "acquire" => {
+            let rt_str = args
+                .get("resource_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("custom");
+            let res_id = args
+                .get("resource_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if res_id.is_empty() {
+                bail!("action=locks lock_action=acquire 需要提供 resource_id");
+            }
+            let scope_str = args
+                .get("scope")
+                .and_then(|v| v.as_str())
+                .unwrap_or("exclusive");
+            let holder = args
+                .get("holder_agent")
+                .or_else(|| args.get("agent_id"))
+                .and_then(|v| v.as_str())
+                .or(ambient_agent)
+                .unwrap_or("current-agent");
+            let ttl = args
+                .get("ttl_seconds")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(300);
+            let session_override = args
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let mut meta = args.get("metadata").cloned();
+            if session_override.is_some() || ambient_session.is_some() {
+                let mut obj = match meta {
+                    Some(serde_json::Value::Object(m)) => m,
+                    _ => serde_json::Map::new(),
+                };
+                if let Some(sid) = session_override {
+                    obj.entry("session_id".to_string())
+                        .or_insert_with(|| serde_json::Value::String(sid.to_string()));
+                } else if let Some(sid) = ambient_session {
+                    if sid.starts_with("mcp-") {
+                        obj.insert("mcp_synthetic".to_string(), serde_json::Value::Bool(true));
+                    } else {
+                        obj.entry("session_id".to_string())
+                            .or_insert_with(|| serde_json::Value::String(sid.to_string()));
+                    }
+                }
+                meta = Some(serde_json::Value::Object(obj));
+            }
+            let req = LockRequest {
+                resource_type: ResourceType::from_str_loose(rt_str),
+                resource_id: res_id.to_string(),
+                scope: LockScope::from_str_loose(scope_str),
+                holder_agent: holder.to_string(),
+                holder_pid: args
+                    .get("holder_pid")
+                    .and_then(|v| v.as_u64())
+                    .map(|p| p as u32),
+                ttl_seconds: ttl,
+                metadata: meta,
+            };
+            Ok(serde_json::to_string_pretty(&engine.try_acquire(&req)?)?)
+        }
+        "release" => {
+            let lock_id = args.get("lock_id").and_then(|v| v.as_str());
+            let resource_type = args.get("resource_type").and_then(|v| v.as_str());
+            let resource_id = args.get("resource_id").and_then(|v| v.as_str());
+            let holder = args
+                .get("holder_agent")
+                .or_else(|| args.get("agent_id"))
+                .and_then(|v| v.as_str())
+                .or(ambient_agent)
+                .or(Some("current-agent"));
+            let caller_session = args
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| ambient_session.filter(|s| !s.starts_with("mcp-")));
+            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
+            let (resolved_id, released) = engine.release_flexible_with_session(
+                lock_id,
+                resource_type,
+                resource_id,
+                holder,
+                caller_session,
+                force,
+                fencing_token,
+            )?;
+            Ok(serde_json::to_string_pretty(&serde_json::json!({
+                "lock_id": resolved_id.unwrap_or_default(),
+                "resource_type": resource_type,
+                "resource_id": resource_id,
+                "released": released,
+                "force": force,
+            }))?)
+        }
+        "renew" => {
+            let lock_id = args.get("lock_id").and_then(|v| v.as_str());
+            let resource_type = args.get("resource_type").and_then(|v| v.as_str());
+            let resource_id = args.get("resource_id").and_then(|v| v.as_str());
+            let holder = args
+                .get("holder_agent")
+                .or_else(|| args.get("agent_id"))
+                .and_then(|v| v.as_str())
+                .or(ambient_agent)
+                .or(Some("current-agent"));
+            let caller_session = args
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| ambient_session.filter(|s| !s.starts_with("mcp-")));
+            let ttl = args
+                .get("ttl_seconds")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(300);
+            let outcome = engine.renew_flexible_with_session(
+                lock_id,
+                resource_type,
+                resource_id,
+                holder,
+                caller_session,
+                ttl,
+            )?;
+            Ok(serde_json::to_string_pretty(&outcome)?)
+        }
+        other => bail!("未知 locks 子操作: {}（可选 list/acquire/renew/release/check）", other),
     }
 }

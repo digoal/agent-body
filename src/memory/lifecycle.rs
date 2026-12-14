@@ -48,7 +48,7 @@ impl<'a> MemoryLifecycleManager<'a> {
 
     /// 全面体检长期记忆健康度（检测潜在认知矛盾与衰减淘汰候选）
     pub fn audit_memories(&self) -> Result<MemoryAuditReport> {
-        let memories = self.storage.list_all_active_memories(1000)?;
+        let memories = self.storage.list_all_memories(1000)?;
         let total_memories = memories.len();
         let active_memories = memories.iter().filter(|m| m.status == "active").count();
 

@@ -185,7 +185,7 @@ impl AgentHookEngine {
 
         let mut class = ConcurrencyPolicyClassifier::classify(tool_name, args);
         let mut warnings = Vec::new();
-        let mut suggestions = tg_suggestions;
+        let mut suggestions = Vec::new();
         let mut critical_blocked = false;
         let mut subagent_contention_warning: Option<String> = None;
 
@@ -282,10 +282,10 @@ impl AgentHookEngine {
                 }
             }
 
-            // B. 用户文件放置规范校验 (如果是在创建新文件)
+            // B. 用户文件放置规范校验 (仅针对非仓库内的独立脚本/笔记/项目，且需真实命中规则)
             if tool_lower.contains("create") || tool_lower.contains("write") {
-                let placement_engine = PlacementEngineV2::new(self.storage.clone());
                 let p = Path::new(path_str);
+                let in_git_repo = p.ancestors().any(|a| a.join(".git").exists());
                 let fname = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
                 let parent = p.parent().and_then(|d| d.to_str()).unwrap_or("");
 
@@ -295,19 +295,22 @@ impl AgentHookEngine {
                     else if fname.ends_with(".rs") { "project" }
                     else { "other" };
 
-                let req = crate::placement::engine_v2::PlacementRequestV2 {
-                    object_type: obj_type.to_string(),
-                    name: fname.to_string(),
-                    intent: format!("创建文件 {}", fname),
-                    tags: vec![],
-                    security_level: "internal".to_string(),
-                    current_workspace: None,
-                };
+                if !in_git_repo && obj_type != "other" {
+                    let placement_engine = PlacementEngineV2::new(self.storage.clone());
+                    let req = crate::placement::engine_v2::PlacementRequestV2 {
+                        object_type: obj_type.to_string(),
+                        name: fname.to_string(),
+                        intent: format!("创建文件 {}", fname),
+                        tags: vec![],
+                        security_level: "internal".to_string(),
+                        current_workspace: None,
+                    };
 
-                if let Ok(eval) = placement_engine.suggest(&req) {
-                    let sug_parent = eval.suggested_path.parent().and_then(|d| d.to_str()).unwrap_or("");
-                    if !sug_parent.is_empty() && !parent.starts_with(sug_parent) {
-                        suggestions.push(format!("💡 规范放置建议: 用户偏好将此类文件存放于 `{}` 目录下（当前为 `{}`）", sug_parent, parent));
+                    if let Ok(eval) = placement_engine.suggest(&req) {
+                        let sug_parent = eval.suggested_path.parent().and_then(|d| d.to_str()).unwrap_or("");
+                        if eval.confidence_score > 0.0 && !sug_parent.is_empty() && !parent.starts_with(sug_parent) {
+                            suggestions.push(format!("💡 规范放置建议: 用户偏好将此类文件存放于 `{}` 目录下（当前为 `{}`）", sug_parent, parent));
+                        }
                     }
                 }
             }
@@ -417,6 +420,9 @@ impl AgentHookEngine {
                 })),
         );
 
+        if !critical_blocked {
+            suggestions.extend(tg_suggestions);
+        }
         PreHookResult {
             allowed: !critical_blocked,
             has_warnings,
@@ -424,7 +430,11 @@ impl AgentHookEngine {
             suggestions,
             concurrency_mode: class.mode.as_str().to_string(),
             concurrency_reason: class.reason,
-            overwrite: token_guard_overwrite,
+            overwrite: if critical_blocked {
+                None
+            } else {
+                token_guard_overwrite
+            },
             subagent_contention_warning,
         }
     }
@@ -586,9 +596,10 @@ impl AgentHookEngine {
                 "🛑 [CRITICAL · 安全红线] Shell 命令触及高危路径 `{}` ({})",
                 hit, desc
             ));
-            suggestions.push(
-                "禁止通过 Shell 命令读写或篡改高危系统/凭据文件。".to_string(),
-            );
+            let msg = "禁止通过 Shell 命令读写或篡改高危系统/凭据文件。";
+            if !suggestions.iter().any(|s| s == msg) {
+                suggestions.push(msg.to_string());
+            }
             blocked = true;
         }
 
@@ -601,7 +612,10 @@ impl AgentHookEngine {
                     "🛑 [CRITICAL · 安全红线] Shell 写入目标触及高危路径 `{}` ({})",
                     target, desc
                 ));
-                suggestions.push("禁止通过 Shell 命令改写高危系统或凭据路径。".to_string());
+                let msg = "禁止通过 Shell 命令改写高危系统或凭据路径。";
+                if !suggestions.iter().any(|s| s == msg) {
+                    suggestions.push(msg.to_string());
+                }
                 blocked = true;
             }
             blocked |= Self::check_path_lock_conflict(
@@ -1106,6 +1120,44 @@ mod tests {
             !res_released.has_warnings,
             "explicitly released lock must not trigger expiry warning: {:?}",
             res_released.warnings
+        );
+    }
+
+    #[test]
+    fn locked_write_in_git_repo_does_not_emit_bogus_cron_placement_hint() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join(".git")).expect("create .git");
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let coord = crate::coordination::CoordinationEngine::new(storage.provider().clone());
+        let dir_str = dir.path().to_string_lossy().to_string();
+        coord
+            .try_acquire(&crate::coordination::LockRequest {
+                resource_type: crate::coordination::ResourceType::Directory,
+                resource_id: dir_str,
+                scope: crate::coordination::LockScope::Exclusive,
+                holder_agent: "demo-a".to_string(),
+                holder_pid: None,
+                ttl_seconds: 60,
+                metadata: None,
+            })
+            .expect("acquire dir lock");
+
+        let target_file = dir.path().join("bar.txt");
+        let engine = AgentHookEngine::new(storage);
+        let res = engine.pre_tool_call_with_context(
+            "write_file",
+            &serde_json::json!({ "path": target_file.to_string_lossy() }),
+            crate::config::RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-b"),
+            Some("sess-b"),
+            None,
+        );
+        assert!(!res.allowed, "directory lock must block write_file");
+        assert!(
+            !res.suggestions.iter().any(|s| s.contains("cron")),
+            "must not emit bogus cron placement hint: {:?}",
+            res.suggestions
         );
     }
 }

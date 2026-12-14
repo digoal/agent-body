@@ -90,11 +90,11 @@ pub struct MemoryConfig {
 
     /// Phase 78 (方案 B / M3): 通用基准回归允许下限 (默认 -0.03，即衰减 < 3%)
     #[serde(default = "default_fast_weight_min_glue_delta")]
-    pub fast_weight_min_glue_delta: f32,
+    pub fast_weight_min_glue_delta: f64,
 
     /// Phase 78 (方案 B / M3): 定向遗忘墓碑诱导召回泄漏率上限 (默认 0.001，即 < 0.1%)
     #[serde(default = "default_fast_weight_max_unlearn_leak")]
-    pub fast_weight_max_unlearn_leak: f32,
+    pub fast_weight_max_unlearn_leak: f64,
 
     #[serde(default)]
     pub powercontext_url: Option<String>,
@@ -447,7 +447,7 @@ pub struct KnowledgeGraphConfig {
 
     /// 语义向量召回最低余弦相似度门禁 (默认 0.58，防止弱相似无关资产充当多余噪音)
     #[serde(default = "default_kg_min_vec_similarity")]
-    pub min_vec_similarity: f32,
+    pub min_vec_similarity: f64,
 
     /// 对严格代码标识符查询启用精准门禁 (已命中精确/模糊/FTS 时不再填充纯语义弱相关噪声)
     #[serde(default = "default_true_flag")]

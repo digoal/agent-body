@@ -53,6 +53,9 @@ def load_runs(runs_dir: Path) -> list[dict]:
             raise ValueError(f"invalid run record {path}: {exc}") from exc
         if not isinstance(record, dict):
             raise ValueError(f"run record must be an object: {path}")
+        # Skip generated summary reports if a user passed --json-out inside --runs-dir.
+        if "arms" in record and "claim_scope" in record and "arm" not in record:
+            continue
         runs.append(record)
     return runs
 
@@ -571,15 +574,18 @@ def report(args: argparse.Namespace) -> int:
     if coverage_errors:
         print("ERROR: incomplete real-task coverage", file=sys.stderr)
         return 2
-    if out["success_rate_non_inferior"] is False:
-        print("ERROR: task success rate is below the registered non-inferiority margin", file=sys.stderr)
-        return 1
-    if out["token_target_met"] is False:
-        if track == "cold_start":
-            print("ERROR: median token overhead exceeds the registered cold-start overhead guard", file=sys.stderr)
-        else:
-            print("ERROR: median token usage is below the registered reduction target", file=sys.stderr)
-        return 1
+    if not getattr(args, "no_gate", False):
+        if out["success_rate_non_inferior"] is False:
+            print("ERROR: task success rate is below the registered non-inferiority margin", file=sys.stderr)
+            return 1
+        if out["token_target_met"] is False:
+            if track == "cold_start":
+                print("ERROR: median token overhead exceeds the registered cold-start overhead guard", file=sys.stderr)
+            else:
+                print("ERROR: median token usage is below the registered reduction target", file=sys.stderr)
+            return 1
+    elif out["success_rate_non_inferior"] is False or out["token_target_met"] is False:
+        print("WARN: gate threshold not met (ignored due to --no-gate; see JSON 'passed: false')", file=sys.stderr)
     return 0
 
 
@@ -666,6 +672,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="target token reduction ratio (defaults to 0.30 for default/long_horizon, -max_overhead_pct for cold_start)",
     )
     report_parser.add_argument("--json-out")
+    report_parser.add_argument(
+        "--no-gate",
+        action="store_true",
+        help="still compute 'passed' in JSON, but exit 0 even if success/token gate thresholds are not met",
+    )
     return parser
 
 

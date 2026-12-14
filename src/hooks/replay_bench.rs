@@ -444,7 +444,10 @@ impl ReplayRunner {
                 .or_else(|| overwrite.get("cmd"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            if new_cmd.starts_with("agent-body distill ") {
+            if new_cmd.starts_with("agent-body distill ")
+                || new_cmd.contains("/agent-body distill ")
+                || new_cmd.contains("agent-body' distill ")
+            {
                 let raw_cmd = eval_args
                     .get("CommandLine")
                     .or_else(|| eval_args.get("command"))
