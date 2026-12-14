@@ -1878,4 +1878,82 @@ mod tests {
             "uninitialized MCP server must not create ~/.agent-body"
         );
     }
+
+    #[test]
+    fn test_mcp_body_hook_pre_allows_own_session_lock() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::with_profile(storage, crate::config::McpToolProfile::Core);
+        let _guard = crate::body::agent_identity::enter(crate::body::agent_identity::AgentIdentity {
+            agent_id: "agt-1111222233334444".to_string(),
+            principal: String::new(),
+            client: "mcp".to_string(),
+            session_id: "mcp-1111222233334444".to_string(),
+        });
+
+        let acq_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 201,
+            "method": "tools/call",
+            "params": {
+                "name": "body_state",
+                "arguments": {
+                    "action": "locks",
+                    "lock_action": "acquire",
+                    "resource_type": "directory",
+                    "resource_id": "/tmp/ab-own-lock-test"
+                }
+            }
+        });
+        let acq_resp = server.handle_message(&acq_req.to_string()).expect("acquire");
+        let acq_v: Value = serde_json::from_str(&acq_resp).expect("json");
+        assert_eq!(acq_v["result"]["isError"], false, "{}", acq_resp);
+
+        let pre_own_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 202,
+            "method": "tools/call",
+            "params": {
+                "name": "body_hook_pre",
+                "arguments": {
+                    "tool_name": "Write",
+                    "args": { "file_path": "/tmp/ab-own-lock-test/main.rs" }
+                }
+            }
+        });
+        let pre_own_resp = server.handle_message(&pre_own_req.to_string()).expect("pre own");
+        let pre_own_v: Value = serde_json::from_str(&pre_own_resp).expect("json");
+        assert_eq!(pre_own_v["result"]["isError"], false, "{}", pre_own_resp);
+        let pre_own_body: Value = serde_json::from_str(
+            pre_own_v["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text"),
+        )
+        .expect("pre body");
+        assert_eq!(pre_own_body["allowed"], true, "own session lock must not self-block: {}", pre_own_body);
+
+        // Foreign holder lock must still block
+        let pre_foreign_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 203,
+            "method": "tools/call",
+            "params": {
+                "name": "body_hook_pre",
+                "arguments": {
+                    "tool_name": "Write",
+                    "holder_agent": "other-external-agent",
+                    "session_id": "other-session",
+                    "args": { "file_path": "/tmp/ab-own-lock-test/main.rs" }
+                }
+            }
+        });
+        let pre_foreign_resp = server.handle_message(&pre_foreign_req.to_string()).expect("pre foreign");
+        let pre_foreign_v: Value = serde_json::from_str(&pre_foreign_resp).expect("json");
+        let pre_foreign_body: Value = serde_json::from_str(
+            pre_foreign_v["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text"),
+        )
+        .expect("pre foreign body");
+        assert_eq!(pre_foreign_body["allowed"], false, "foreign agent must be blocked: {}", pre_foreign_body);
+    }
 }

@@ -264,7 +264,33 @@ impl McpToolRegistry {
                 let tool_name = args.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
                 let tool_args = args.get("args").cloned().unwrap_or(serde_json::json!({}));
                 let engine = crate::api::hooks::AgentHookEngine::new(self.storage.clone());
-                let res = engine.pre_tool_call(tool_name, &tool_args);
+                let ambient = crate::body::agent_identity::current();
+                let caller_agent = args
+                    .get("holder_agent")
+                    .or_else(|| args.get("agent_id"))
+                    .and_then(|v| v.as_str())
+                    .or_else(|| ambient.as_ref().map(|i| i.agent_id.as_str()));
+                let caller_session = args
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        ambient
+                            .as_ref()
+                            .map(|i| i.session_id.as_str())
+                            .filter(|s| !s.is_empty())
+                    });
+                let cfg = crate::config::Config::load_effective_or_default();
+                let res = engine.pre_tool_call_with_context(
+                    tool_name,
+                    &tool_args,
+                    cfg.effective_runtime_mode(),
+                    &cfg.runtime.shadow_primary,
+                    caller_agent,
+                    caller_session,
+                    None,
+                );
                 Ok(serde_json::to_string_pretty(&res)?)
             }
 

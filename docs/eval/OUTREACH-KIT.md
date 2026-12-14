@@ -1,6 +1,6 @@
 # Agent Body 主动出击工具包（`R9-2` 外推实战资产）
 
-> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 **`v1.2.8`**，已包含非破坏合并、工作区胶囊隔离、可逆 `uninstall`、子代理防撞、资产遗忘路径、fail-closed Hook 模板及只读记忆账本 `memory digest`）。  
+> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐优先体验已签名发布的 **`v1.2.9`**，已包含非破坏合并、工作区胶囊隔离、可逆 `uninstall`、子代理防撞、资产遗忘路径、fail-closed Hook 模板及只读记忆账本 `memory digest`）。  
 > **事实红线**：本文 68 组 A/B 基线数据严格取自仓内可复现归档 [`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)、[`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md) 与 [`v1.2.2.md`](../releases/v1.2.2.md)，`v1.2.4`–`v1.2.6` 冷启动合并、工作区隔离、可逆卸载与自动接力能力分别以 [`v1.2.4.md`](../releases/v1.2.4.md) 与 [`v1.2.6.md`](../releases/v1.2.6.md) 实测为准，绝不虚构外部案例或夸大 `uncached` 指标。
 
 ---
@@ -88,7 +88,7 @@ If you switch between Claude Code, Cursor, and Codex across multi-day work on th
 I built **Agent Body** ([github.com/digoal/agent-body](https://github.com/digoal/agent-body)), a single-binary Rust MCP (`stdio`) + CLI + SQLite/FTS5 daemon that lives on your workstation instead of inside your prompt or git working tree (everything stays in `~/.agent-body/`).
 
 To avoid the usual bloated-MCP trap, the default `--profile core` exposes **10 tools (`2,704 B` `inputSchema` / `3,520 B` `tools` array / `3,564 B` compact `tools/list`)** focused on:
-- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.8`)
+- **`<= 300`-token cross-session handoff capsules** (`handoff_save` / `handoff_resume`, plus automatic `Stop` hook capture and workspace isolation in `v1.2.4`–`v1.2.9`)
 - **Write fencing & port checks** (`fencing_token` monotonic lock guard + `/proc` port collision checks)
 - **Versioned memory with causal receipts** (`supersedes_id`, `expected_version` CAS, and `--receipt` / `include_receipt` showing what was recalled or dropped)
 - **Non-destructive client onboarding & clean uninstall**: `init --out-dir .` merges managed markers/hooks without overwriting existing `CLAUDE.md`, `AGENTS.md`, or `.claude/settings.local.json` rules, and `agent-body uninstall --out-dir . --purge-data` cleanly strips only managed blocks/hooks without resurrecting `~/.agent-body/` on stale hook invocations.
