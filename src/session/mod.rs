@@ -243,6 +243,12 @@ impl SessionManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        if is_hook_auto {
+            merged_active_files.retain(|p| {
+                !Self::is_agent_body_managed_path(p)
+                    && !Self::is_unmodified_agent_body_instruction_file(workspace_root, p)
+            });
+        }
         if is_hook_auto && effective_goal.is_some() && merged_active_files.is_empty() {
             self.collect_hook_fallback_files(workspace_root, &mut merged_active_files);
         }
@@ -387,7 +393,7 @@ impl SessionManager {
     }
 
     /// 判断路径是否为 agent-body 自身生成的托管产物（避免 `Stop` 自动接力胶囊把它们误当用户业务变更）。
-    fn is_agent_body_managed_path(path: &str) -> bool {
+    pub(crate) fn is_agent_body_managed_path(path: &str) -> bool {
         let norm = path.trim().trim_start_matches("./").replace('\\', "/");
         if norm.is_empty() {
             return true;
@@ -419,7 +425,7 @@ impl SessionManager {
     }
 
     /// 判断 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` 是否为 `init`/`hooks generate` 生成且未经用户修改的纯模板文件。
-    fn is_unmodified_agent_body_instruction_file(workspace_root: Option<&str>, candidate: &str) -> bool {
+    pub(crate) fn is_unmodified_agent_body_instruction_file(workspace_root: Option<&str>, candidate: &str) -> bool {
         let norm = candidate.trim().trim_start_matches("./").replace('\\', "/");
         let client_type = if norm == "CLAUDE.md" || norm.ends_with("/CLAUDE.md") {
             crate::hooks::client_gen::ClientType::Claude

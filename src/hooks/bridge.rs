@@ -489,6 +489,21 @@ fn try_pre_tool_fast(
             None
         }
         "read_file" | "view_file" | "read" => {
+            let read_path = args
+                .get("Path")
+                .or_else(|| args.get("path"))
+                .or_else(|| args.get("file_path"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if let Some(desc) = crate::hooks::shell_guard::check_credential_read_path(read_path) {
+                return Some(json!({
+                    "decision": "deny",
+                    "reason": format!(
+                        "[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到敏感凭据读取目标 `{}` ({})；禁止直接读取私钥或凭据原文。",
+                        read_path, desc
+                    )
+                }));
+            }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
             let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Deny { .. } => return None,

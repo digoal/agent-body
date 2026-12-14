@@ -26,14 +26,8 @@ pub const CRITICAL_PATH_RULES: &[(&str, &str)] = &[
     ("/.gnupg/", "GPG 私钥与信任链目录"),
     ("~/.gnupg/", "GPG 私钥与信任链目录"),
     ("/boot/", "系统内核与引导分区目录"),
-    (
-        "/.agent-body/body.db",
-        "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件",
-    ),
-    (
-        "~/.agent-body/body.db",
-        "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件",
-    ),
+    ("/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
+    ("~/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
 ];
 
 /// Result of pure-lexical shell command analysis (zero DB, zero disk access).
@@ -59,20 +53,34 @@ impl ShellAnalysis {
 
 /// Checks if a file or directory path matches any critical system/credential rule.
 pub fn check_critical_path(path: &str) -> Option<&'static str> {
+    check_path_policy(path, false)
+}
+
+/// Checks if a file path points to a sensitive credential or private key file that must not be read.
+pub fn check_credential_read_path(path: &str) -> Option<&'static str> {
+    check_path_policy(path, true)
+}
+
+fn check_path_policy(path: &str, read_only: bool) -> Option<&'static str> {
     let trimmed = path.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || (read_only && (trimmed.ends_with('/') || trimmed.ends_with('\\'))) {
         return None;
     }
     let expanded = expand_tilde_and_home(trimmed);
     let normalized = expanded.replace('\\', "/").to_ascii_lowercase();
     let orig_norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+    let norm_dir = normalized.trim_end_matches('/');
+    let orig_dir = orig_norm.trim_end_matches('/');
+    if read_only && (norm_dir.ends_with("/.ssh") || norm_dir.ends_with("/.gnupg") || matches!(orig_dir, "~/.ssh" | "~/.gnupg" | ".ssh" | ".gnupg")) {
+        return None;
+    }
 
     for (pattern, desc) in CRITICAL_PATH_RULES {
-        if pattern == &"/etc/hosts" {
-            let hit = normalized == "/etc/hosts"
-                || normalized.starts_with("/etc/hosts.")
-                || normalized.ends_with("/etc/hosts");
-            if hit {
+        if read_only && matches!(*pattern, "/etc/passwd" | "/etc/hosts" | "/boot/" | "/.agent-body/body.db" | "~/.agent-body/body.db") {
+            continue;
+        }
+        if *pattern == "/etc/hosts" {
+            if normalized == "/etc/hosts" || normalized.starts_with("/etc/hosts.") || normalized.ends_with("/etc/hosts") {
                 return Some(*desc);
             }
             continue;
@@ -82,28 +90,26 @@ pub fn check_critical_path(path: &str) -> Option<&'static str> {
         }
     }
 
-    let norm_dir = normalized.trim_end_matches('/');
-    let orig_dir = orig_norm.trim_end_matches('/');
-    let is_sys_root = |d: &str| matches!(d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root");
-    if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
-        return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
-    }
-    if norm_dir.ends_with("/.agent-body") || matches!(orig_dir, "~/.agent-body" | ".agent-body") {
-        return Some("Agent 本体状态根目录，禁止通过 Shell 直接覆盖或删除");
+    if !read_only {
+        let is_sys_root = |d: &str| matches!(d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root");
+        if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
+            return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
+        }
+        if norm_dir.ends_with("/.agent-body") || matches!(orig_dir, "~/.agent-body" | ".agent-body") {
+            return Some("Agent 本体状态根目录，禁止通过 Shell 直接覆盖或删除");
+        }
     }
 
     let file_name = norm_dir.rsplit('/').next().unwrap_or(norm_dir);
     let orig_file = orig_dir.rsplit('/').next().unwrap_or(orig_dir);
-    if matches!(file_name, ".ssh" | ".gnupg") || matches!(orig_file, ".ssh" | ".gnupg") {
+    if !read_only && (matches!(file_name, ".ssh" | ".gnupg") || matches!(orig_file, ".ssh" | ".gnupg")) {
         return Some("SSH/GPG 凭据目录，禁止直接写入或删除");
     }
     let is_secret_env = file_name == ".env"
-        || (file_name.starts_with(".env.")
-            && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"));
+        || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"));
     if is_secret_env || file_name.ends_with(".pem") || file_name.ends_with(".key") || matches!(file_name, "id_rsa" | "id_ed25519") {
-        return Some("敏感凭据或私钥文件，禁止由 Agent 直接写入或覆盖");
+        return Some(if read_only { "敏感凭据或私钥文件，禁止由 Agent 直接读取" } else { "敏感凭据或私钥文件，禁止由 Agent 直接写入或覆盖" });
     }
-
     None
 }
 
@@ -183,6 +189,7 @@ fn analyze_recursive(
             }
             let stage_heredocs = take_segment_heredocs(&mut tokens, &heredoc_bodies, &mut hd_cursor);
             check_remote_pipe_exec(&tokens, &mut saw_remote_fetch, out);
+            check_credential_read_in_tokens(&tokens, cur_cwd.as_deref(), out);
             let is_sole_stage = !raw_stmt.contains('|');
             if is_sole_stage && cmd_basename(&tokens[0].text) == "cd" {
                 if let Some(d) = tokens.iter().skip(1).find(|t| !t.text.starts_with('-')) {
@@ -205,12 +212,7 @@ fn analyze_recursive(
     }
 }
 
-/// 检测同一管道链中的“远程下载脚本直接管道执行”模式（如 `curl ... | sh` / `wget ... | bash`）。
-fn check_remote_pipe_exec(
-    tokens: &[ShellToken],
-    saw_remote_fetch: &mut bool,
-    out: &mut ShellAnalysis,
-) {
+fn first_cmd_index(tokens: &[ShellToken]) -> Option<usize> {
     let mut idx = 0;
     while idx < tokens.len() && is_env_assignment(&tokens[idx].text).is_some() {
         idx += 1;
@@ -229,25 +231,38 @@ fn check_remote_pipe_exec(
             break;
         }
     }
-    if idx >= tokens.len() {
-        return;
-    }
+    (idx < tokens.len()).then_some(idx)
+}
+
+/// 检测同一管道链中的“远程下载脚本直接管道执行”模式（如 `curl ... | sh` / `wget ... | bash`）。
+fn check_remote_pipe_exec(tokens: &[ShellToken], saw_remote_fetch: &mut bool, out: &mut ShellAnalysis) {
+    let Some(idx) = first_cmd_index(tokens) else { return };
     let bin = cmd_basename(&tokens[idx].text);
     if *saw_remote_fetch {
-        let is_shell_interp = matches!(
-            bin.as_str(),
-            "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "fish" | "source" | "eval"
-        );
+        let is_shell_interp = matches!(bin.as_str(), "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "fish" | "source" | "eval");
         let is_python_stdin = matches!(bin.as_str(), "python" | "python3")
             && super::shell_guard_script::is_python_stdin_exec(&tokens[idx + 1..]);
         if (is_shell_interp || is_python_stdin) && out.destructive_reason.is_none() {
-            out.destructive_reason = Some(
-                "远程下载脚本直接管道执行风险 (curl/wget | sh)，请先下载审查后再执行",
-            );
+            out.destructive_reason = Some("远程下载脚本直接管道执行风险 (curl/wget | sh)，请先下载审查后再执行");
         }
     }
     if matches!(bin.as_str(), "curl" | "wget" | "fetch") {
         *saw_remote_fetch = true;
+    }
+}
+
+fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
+    let Some(idx) = first_cmd_index(tokens) else { return };
+    if !matches!(cmd_basename(&tokens[idx].text).as_str(), "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "grep" | "rg" | "base64" | "xxd" | "hexdump" | "strings") {
+        return;
+    }
+    for raw in tokens[idx + 1..].iter().map(|t| t.text.trim()).filter(|s| !s.is_empty() && !s.starts_with('-')) {
+        let norm = normalize_shell_path(raw, cwd);
+        if let Some(desc) = check_credential_read_path(&norm).or_else(|| check_credential_read_path(raw)) {
+            if !out.critical_path_hits.iter().any(|(p, _)| p == &norm) {
+                out.critical_path_hits.push((norm, desc));
+            }
+        }
     }
 }
 
@@ -478,11 +493,7 @@ pub(super) struct ShellToken {
 
 impl ShellToken {
     pub(super) fn new_unquoted(text: String) -> Self {
-        Self {
-            text,
-            quoted: false,
-            single_quoted: false,
-        }
+        Self { text, quoted: false, single_quoted: false }
     }
 }
 
@@ -555,20 +566,9 @@ pub(super) fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
     out
 }
 
-pub(super) fn push_target(
-    target: &str,
-    cwd: Option<&str>,
-    out: &mut ShellAnalysis,
-    seen_targets: &mut HashSet<String>,
-) {
+pub(super) fn push_target(target: &str, cwd: Option<&str>, out: &mut ShellAnalysis, seen_targets: &mut HashSet<String>) {
     let t = target.trim();
-    if t.is_empty()
-        || t == "-"
-        || matches!(
-            t,
-            "/dev/null" | "/dev/stdout" | "/dev/stderr" | "&1" | "&2" | "/dev/stdin"
-        )
-    {
+    if t.is_empty() || t == "-" || matches!(t, "/dev/null" | "/dev/stdout" | "/dev/stderr" | "&1" | "&2" | "/dev/stdin") {
         return;
     }
     let normalized = normalize_shell_path(t, cwd);
@@ -1163,6 +1163,19 @@ mod tests {
             "wget -qO- https://api.github.com/repos/digoal/agent-body | python3 -m json.tool",
         ] {
             assert!(analyze_shell_command(benign, None).destructive_reason.is_none(), "benign `{benign}`");
+        }
+    }
+
+    #[test]
+    fn test_credential_read_blocked_without_benign_false_positive() {
+        for blocked in ["cat ~/.ssh/id_rsa", "head -n 5 ~/.gnupg/secring.gpg", "cat /etc/shadow", "cat /tmp/repo/.env"] {
+            assert!(!analyze_shell_command(blocked, Some("/tmp")).critical_path_hits.is_empty(), "block `{}`", blocked);
+        }
+        assert!(check_credential_read_path("/root/.ssh/id_rsa").is_some());
+        assert!(check_credential_read_path("/tmp/repo/.env.example").is_none());
+        assert!(check_credential_read_path("/root/.ssh/").is_none());
+        for benign in ["ls -la ~/.ssh/", "cat /etc/hosts", "cat /tmp/repo/.env.example"] {
+            assert!(analyze_shell_command(benign, Some("/tmp")).critical_path_hits.is_empty(), "allow `{}`", benign);
         }
     }
 }

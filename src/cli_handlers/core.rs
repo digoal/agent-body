@@ -546,6 +546,15 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         let health = tx_prov.tx_health()?;
                         println!("{}", serde_json::to_string_pretty(&health)?);
                     }
+                    if retire_id.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                        anyhow::bail!("INVALID_ARGUMENT: --retire-id 不能为空或纯空白");
+                    }
+                    if history_id.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                        anyhow::bail!("INVALID_ARGUMENT: --history-id 不能为空或纯空白");
+                    }
+                    if archive_id.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                        anyhow::bail!("INVALID_ARGUMENT: --archive-id 不能为空或纯空白");
+                    }
                     let mgr = agent_body::memory::lifecycle::MemoryLifecycleManager::new(&storage);
                     if let Some(rid) = retire_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         let out = agent_body::memory::retire_memory(

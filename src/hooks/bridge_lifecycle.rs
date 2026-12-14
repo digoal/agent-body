@@ -424,6 +424,7 @@ fn collect_edited_file_from_tool(tool_name: &str, input: Option<&Value>, edited:
         .unwrap_or("");
     if !path.is_empty()
         && !super::bridge::is_pre_tool_noise_path(path)
+        && !crate::session::SessionManager::is_agent_body_managed_path(path)
         && !edited.iter().any(|existing| existing == path)
         && edited.len() < 8
     {
@@ -596,9 +597,20 @@ fn extract_handoff_args_inner(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let (user_goal, assistant_snippet, edited_files) = transcript_path
+    let (user_goal, assistant_snippet, raw_edited_files) = transcript_path
         .map(parse_transcript_for_handoff)
         .unwrap_or((None, None, Vec::new()));
+    let cwd_opt = payload
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let edited_files: Vec<String> = raw_edited_files
+        .into_iter()
+        .filter(|f| {
+            !crate::session::SessionManager::is_unmodified_agent_body_instruction_file(cwd_opt, f)
+        })
+        .collect();
 
     let payload_assistant = payload
         .get("lastAssistantMessage")
@@ -618,11 +630,6 @@ fn extract_handoff_args_inner(
         return None;
     }
 
-    let cwd_opt = payload
-        .get("cwd")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
     let cwd = cwd_opt.unwrap_or("-");
 
     let goal = user_goal.unwrap_or_else(|| {
@@ -668,4 +675,23 @@ pub(crate) fn extract_session_end_handoff_args(
     payload: &Value,
 ) -> Option<Vec<String>> {
     extract_handoff_args_inner(client, payload, "session_end")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_collect_edited_file_skips_managed_paths() {
+        let mut edited = Vec::new();
+        for p in [
+            "/tmp/repo/.agent-body/memory-digest.md",
+            "/tmp/repo/.claude/settings.local.json",
+            "/tmp/repo/.claude/hooks/body_claude_bridge.py",
+            "/tmp/repo/src/main.rs",
+        ] {
+            collect_edited_file_from_tool("Edit", Some(&serde_json::json!({ "file_path": p })), &mut edited);
+        }
+        assert_eq!(edited, vec!["/tmp/repo/src/main.rs".to_string()]);
+    }
 }
