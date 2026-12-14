@@ -9,6 +9,23 @@ pub enum QueryIntent {
     NaturalLanguage,
 }
 
+/// 判断是否为短 ASCII 查询（<= 3 字符，如 `pg` / `rg` / `go` / `k8s`）
+pub(crate) fn is_short_ascii_query(q: &str) -> bool {
+    let q_trim = q.trim();
+    q_trim.is_ascii() && !q_trim.is_empty() && q_trim.len() <= 3
+}
+
+/// 词边界匹配：短 ASCII 查询按非字母数字边界精确匹配词元，避免 `pg` 误命中 `ripgrep` 或 `rg` 误命中 `target`
+pub(crate) fn matches_query_term_boundary(hay_lower: &str, term_lower: &str) -> bool {
+    if is_short_ascii_query(term_lower) {
+        hay_lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == term_lower)
+    } else {
+        hay_lower.contains(term_lower)
+    }
+}
+
 /// 识别查询词是否属于严格标识符（驼峰/蛇形/模块路径/带扩展名文件名）
 pub fn classify_query_intent(query: &str) -> QueryIntent {
     let q = query.trim();
@@ -117,13 +134,7 @@ pub(super) fn fuzzy_text_score_prepared(prep: &PreparedFuzzyQuery, haystack: &st
         return 0.0;
     }
     let hay_lower = haystack.to_ascii_lowercase();
-    let exact_hit = if prep.q_lower.is_ascii() && prep.q_lower.len() <= 3 {
-        hay_lower
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
-            .any(|w| w == prep.q_lower)
-    } else {
-        hay_lower.contains(&prep.q_lower)
-    };
+    let exact_hit = matches_query_term_boundary(&hay_lower, &prep.q_lower);
     let mut score = 0.0f64;
 
     if exact_hit {
@@ -133,14 +144,7 @@ pub(super) fn fuzzy_text_score_prepared(prep: &PreparedFuzzyQuery, haystack: &st
     let mut matched_terms = 0usize;
     if !prep.q_terms.is_empty() {
         for t in &prep.q_terms {
-            let hit = if t.is_ascii() && t.len() <= 3 {
-                hay_lower
-                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
-                    .any(|w| w == t)
-            } else {
-                hay_lower.contains(t)
-            };
-            if hit {
+            if matches_query_term_boundary(&hay_lower, t) {
                 matched_terms += 1;
             }
         }

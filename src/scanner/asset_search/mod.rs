@@ -18,6 +18,7 @@ pub use fuzzy_and_gate::{
     classify_query_intent, compute_scalar_modulation, fuzzy_text_score, QueryIntent,
 };
 use fuzzy_and_gate::{apply_precision_gate, fuzzy_text_score_prepared, PreparedFuzzyQuery};
+pub(crate) use fuzzy_and_gate::{is_short_ascii_query, matches_query_term_boundary};
 
 /// 统一资产检索选项（支持 DB Fuzzy 索引加速 + BM25 + 标量下推 + 校准向量 + 知识图谱 + 互链 Omni-RRF）
 #[derive(Debug, Clone)]
@@ -304,6 +305,7 @@ impl AssetSearchEngine {
         let candidate_limit = (limit * 8).clamp(80, 600);
         let intent = classify_query_intent(q);
         let prep_q = PreparedFuzzyQuery::new(q);
+        let is_short_ascii = is_short_ascii_query(&prep_q.q_lower);
         let scope_ref = opts.scope_path.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
         let mut candidate_assets: HashMap<String, AssetRecord> = HashMap::new();
@@ -322,16 +324,25 @@ impl AssetSearchEngine {
                 if !Self::matches_filters(&h.asset, opts) {
                     continue;
                 }
+                let hay = Self::build_searchable_haystack(&h.asset);
+                let hay_lower = hay.to_ascii_lowercase();
+                let snippet_boundary_hit = h.matched_snippet.as_deref().is_some_and(|s| {
+                    matches_query_term_boundary(&s.to_ascii_lowercase(), &prep_q.q_lower)
+                });
+                let hay_boundary_hit = matches_query_term_boundary(&hay_lower, &prep_q.q_lower);
+                if is_short_ascii && !hay_boundary_hit && !snippet_boundary_hit {
+                    continue;
+                }
                 let p = h.asset.path.clone();
                 if let Some(ref snip) = h.matched_snippet {
                     line_meta.entry(p.clone()).or_insert((h.matched_line, Some(snip.clone())));
                 } else if h.matched_line.is_some() {
                     line_meta.entry(p.clone()).or_insert((h.matched_line, None));
                 }
-                let hay = Self::build_searchable_haystack(&h.asset);
-                let hay_lower = hay.to_ascii_lowercase();
-                if h.matched_line.is_some()
-                    || (!prep_q.q_lower.is_empty() && hay_lower.contains(&prep_q.q_lower))
+                if (is_short_ascii && (hay_boundary_hit || snippet_boundary_hit))
+                    || (!is_short_ascii
+                        && (h.matched_line.is_some()
+                            || (!prep_q.q_lower.is_empty() && hay_lower.contains(&prep_q.q_lower))))
                 {
                     let rank = exact_ranks.len();
                     exact_ranks.entry(p.clone()).or_insert(rank);
@@ -357,11 +368,14 @@ impl AssetSearchEngine {
             if !Self::matches_filters(&a, opts) {
                 continue;
             }
+            let hay_lower = Self::build_searchable_haystack(&a).to_ascii_lowercase();
+            if is_short_ascii && !matches_query_term_boundary(&hay_lower, &prep_q.q_lower) {
+                continue;
+            }
             let p = a.path.clone();
             let r = bm25_ranks.len();
             bm25_ranks.entry(p.clone()).or_insert(r);
-            let hay_lower = Self::build_searchable_haystack(&a).to_ascii_lowercase();
-            if !prep_q.q_lower.is_empty() && hay_lower.contains(&prep_q.q_lower) {
+            if !prep_q.q_lower.is_empty() && matches_query_term_boundary(&hay_lower, &prep_q.q_lower) {
                 let er = exact_ranks.len();
                 exact_ranks.entry(p.clone()).or_insert(er);
             }
@@ -879,5 +893,46 @@ mod tests {
         assert_eq!(id_hits.len(), 1, "精确标识符命中时应阻止低相关向量噪音填充");
         assert_eq!(id_hits[0].asset.path, "/tmp/omni/runtime_ab.rs");
         assert!(id_hits[0].matched_channels.contains(&"exact_id".to_string()));
+    }
+
+    #[test]
+    fn test_short_acronym_pg_rg_no_substring_cross_hit() {
+        let storage = crate::storage::Storage::open_in_memory().expect("open memory");
+
+        let pg_file = sample_asset(
+            "/tmp/repo/src/db_pg.py",
+            "script",
+            "PostgreSQL database connector (pg)",
+            json!({"modality": "code"}),
+        );
+        let rg_file = sample_asset(
+            "/tmp/repo/.ripgreprc",
+            "other",
+            "Global token-saving defaults for ripgrep (rg)",
+            json!({"modality": "text"}),
+        );
+        let target_file = sample_asset(
+            "/tmp/repo/.claude/settings.json",
+            "config",
+            "hooks command /tmp/target/release/agent-body",
+            json!({"modality": "config"}),
+        );
+        storage.upsert_asset(&pg_file).expect("upsert pg");
+        storage.upsert_asset(&rg_file).expect("upsert rg");
+        storage.upsert_asset(&target_file).expect("upsert target");
+
+        let mut opts_pg = AssetSearchOptions::new("pg", 10);
+        opts_pg.hybrid = false;
+        let pg_hits = AssetSearchEngine::search_with_query_vec(storage.provider().as_ref(), &opts_pg, None)
+            .expect("search pg");
+        let pg_paths: Vec<&str> = pg_hits.iter().map(|h| h.asset.path.as_str()).collect();
+        assert_eq!(pg_paths, vec!["/tmp/repo/src/db_pg.py"], "pg 不应误召回 ripgrep: {:?}", pg_paths);
+
+        let mut opts_rg = AssetSearchOptions::new("rg", 10);
+        opts_rg.hybrid = false;
+        let rg_hits = AssetSearchEngine::search_with_query_vec(storage.provider().as_ref(), &opts_rg, None)
+            .expect("search rg");
+        let rg_paths: Vec<&str> = rg_hits.iter().map(|h| h.asset.path.as_str()).collect();
+        assert_eq!(rg_paths, vec!["/tmp/repo/.ripgreprc"], "rg 不应误召回 target: {:?}", rg_paths);
     }
 }

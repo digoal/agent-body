@@ -53,6 +53,7 @@ pub(crate) fn extract_line_and_snippet(
         return (None, None);
     }
     let q_lower = q_trim.to_lowercase();
+    let is_short_ascii = crate::scanner::asset_search::is_short_ascii_query(&q_lower);
     let tokens: Vec<String> = q_lower
         .split_whitespace()
         .map(str::to_string)
@@ -63,12 +64,19 @@ pub(crate) fn extract_line_and_snippet(
         let mut fallback_token_match: Option<(usize, String)> = None;
         for (idx, line) in content_text.lines().enumerate() {
             let line_lower = line.to_lowercase();
-            if line_lower.contains(&q_lower) {
+            let line_hit = if is_short_ascii {
+                crate::scanner::asset_search::matches_query_term_boundary(&line_lower, &q_lower)
+            } else {
+                line_lower.contains(&q_lower)
+            };
+            if line_hit {
                 return (Some(idx + 1), Some(truncate_snippet(line)));
             }
             if fallback_token_match.is_none()
                 && !tokens.is_empty()
-                && tokens.iter().all(|t| line_lower.contains(t.as_str()))
+                && tokens
+                    .iter()
+                    .all(|t| crate::scanner::asset_search::matches_query_term_boundary(&line_lower, t))
             {
                 fallback_token_match = Some((idx + 1, truncate_snippet(line)));
             }
@@ -78,7 +86,10 @@ pub(crate) fn extract_line_and_snippet(
         }
         for (idx, line) in content_text.lines().enumerate() {
             let line_lower = line.to_lowercase();
-            if tokens.iter().any(|t| line_lower.contains(t.as_str())) {
+            if tokens
+                .iter()
+                .any(|t| crate::scanner::asset_search::matches_query_term_boundary(&line_lower, t))
+            {
                 return (Some(idx + 1), Some(truncate_snippet(line)));
             }
         }
@@ -482,6 +493,13 @@ impl SqliteStorageProvider {
             dyn_params.push(Box::new(pat));
             idx += 1;
         }
+        let is_short_ascii_single =
+            tokens.len() == 1 && crate::scanner::asset_search::is_short_ascii_query(q_lower);
+        let sql_limit = if is_short_ascii_single {
+            (limit * 6).clamp(80, 500)
+        } else {
+            limit
+        };
         let exact_pat = format!("%{}%", escape_sql_like(q_lower));
         sql.push_str(&format!(
             " ORDER BY CASE WHEN LOWER(path) LIKE ?{} ESCAPE '\\' THEN 0 ELSE 1 END, updated_at DESC LIMIT ?{}",
@@ -489,7 +507,7 @@ impl SqliteStorageProvider {
             idx + 1
         ));
         dyn_params.push(Box::new(exact_pat));
-        dyn_params.push(Box::new(limit as i64));
+        dyn_params.push(Box::new(sql_limit as i64));
 
         let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
@@ -499,6 +517,33 @@ impl SqliteStorageProvider {
         })?;
         for (idx_rank, row_res) in rows.enumerate() {
             let (asset, content_text) = row_res?;
+            if is_short_ascii_single {
+                let boundary_hit = crate::scanner::asset_search::matches_query_term_boundary(
+                    &asset.path.to_ascii_lowercase(),
+                    q_lower,
+                ) || asset.description.as_deref().is_some_and(|d| {
+                    crate::scanner::asset_search::matches_query_term_boundary(
+                        &d.to_ascii_lowercase(),
+                        q_lower,
+                    )
+                }) || asset.usage.as_deref().is_some_and(|u| {
+                    crate::scanner::asset_search::matches_query_term_boundary(
+                        &u.to_ascii_lowercase(),
+                        q_lower,
+                    )
+                }) || asset.tags.iter().any(|t| {
+                    crate::scanner::asset_search::matches_query_term_boundary(
+                        &t.to_ascii_lowercase(),
+                        q_lower,
+                    )
+                }) || crate::scanner::asset_search::matches_query_term_boundary(
+                    &content_text.to_ascii_lowercase(),
+                    q_lower,
+                );
+                if !boundary_hit {
+                    continue;
+                }
+            }
             let (matched_line, matched_snippet) =
                 extract_line_and_snippet(&asset, &content_text, q_lower);
             out.push(DbFuzzyAssetHit {
@@ -508,6 +553,9 @@ impl SqliteStorageProvider {
                 matched_line,
                 matched_snippet,
             });
+            if out.len() >= limit {
+                break;
+            }
         }
         Ok(out)
     }
