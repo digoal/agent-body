@@ -210,6 +210,8 @@ pub(crate) fn handle_init(
                         if home_hooks.as_deref() != Some(std::path::Path::new(wp)) {
                             println!("  - 💡 注意: AGY CLI 全局 Hook 从 ~/.gemini/config/hooks.json 加载；若需全局生效请使用 `--out-dir ~`");
                         }
+                    } else if wp.ends_with("AGENTS.md") || wp.ends_with(".hermes/agent-body-rules.md") {
+                        println!("  - 💡 注意: 当前客户端仅生成了规则与桥接脚本，不会自动修改客户端全局 Hook 配置；如需启用 Hook 请按客户端版本手工注册（详见 docs/manual/09-hooks-integration.md）");
                     }
                 }
             }

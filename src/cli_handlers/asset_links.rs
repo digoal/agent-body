@@ -230,6 +230,9 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     };
                     storage.upsert_asset(&record)?;
                     println!("✅ 资产登记成功: {} [{}]", path, r#type);
+                    if !std::path::Path::new(&path).exists() {
+                        println!("  - ⚠️ 提示: 目标路径当前在磁盘上尚不存在（已作为逻辑资产预登记）");
+                    }
                 }
                 AssetCommands::List { limit } => {
                     let results = storage.list_assets(limit)?;
