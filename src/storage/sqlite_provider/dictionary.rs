@@ -141,9 +141,11 @@ mod tests {
         let data_dir = dir.path().join(".agent-body");
         std::fs::create_dir_all(&data_dir).expect("create data_dir");
 
-        let mut cfg = Config::default();
-        cfg.data_dir = data_dir.clone();
-        cfg.db_path = data_dir.join("body.db");
+        let cfg = Config {
+            data_dir: data_dir.clone(),
+            db_path: data_dir.join("body.db"),
+            ..Default::default()
+        };
         let dict_path = cfg.dictionary_path();
         assert!(!dict_path.exists());
 

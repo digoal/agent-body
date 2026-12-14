@@ -377,6 +377,16 @@ exit 0
         };
         let normalized_dir = target_dir.map(|d| Self::normalize_target_dir(client, d));
         let base_dir_ref = normalized_dir.as_deref();
+        if client == ClientType::Git && !dry_run {
+            if let Some(base_dir) = base_dir_ref {
+                if !base_dir.join(".git").exists() {
+                    anyhow::bail!(
+                        "目录 '{}' 不是 Git 仓库（缺少 .git 目录），无法写入 Git Hook",
+                        base_dir.display()
+                    );
+                }
+            }
+        }
 
         let mut written_path = None;
         let mut write_action = if dry_run { "preview_stdout" } else { "stdout" }.to_string();
@@ -681,6 +691,7 @@ mod tests {
     #[test]
     fn test_generate_write_to_directory() {
         let dir = tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
         let res = ClientHookGenerator::generate(ClientType::Git, Some(dir.path()), false).unwrap();
         assert_eq!(res.client, "git");
         assert!(res.executable);
@@ -700,6 +711,19 @@ mod tests {
             let mode = meta.permissions().mode();
             assert_eq!(mode & 0o111, 0o111, "Git hook 必须具有可执行权限");
         }
+    }
+
+    #[test]
+    fn test_generate_git_requires_git_dir() {
+        let dir = tempdir().unwrap();
+        let err = ClientHookGenerator::generate(ClientType::Git, Some(dir.path()), false)
+            .expect_err("non-git directory should reject git hook write");
+        assert!(err.to_string().contains(".git"));
+        assert!(!dir.path().join(".git/hooks/post-commit").exists());
+
+        // dry_run should still succeed for preview
+        let dry = ClientHookGenerator::generate(ClientType::Git, Some(dir.path()), true).unwrap();
+        assert_eq!(dry.write_action, "preview_create");
     }
 
     #[test]

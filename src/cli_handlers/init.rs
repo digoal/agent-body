@@ -52,6 +52,17 @@ pub(crate) fn handle_init(
         updated_cfg.runtime.mcp_profile = parsed_profile.as_str().to_string();
         let storage = Storage::from_config(&updated_cfg)?;
         let ddir = updated_cfg.data_dir.clone();
+        let duckdb_path = ddir.join("body.duckdb");
+        agent_body::audit::projections::rebuild(
+            &storage,
+            agent_body::audit::projections::ProjectionSelection {
+                duckdb: true,
+                ..Default::default()
+            },
+            true,
+            Some(&duckdb_path),
+            None,
+        )?;
         (cfg_path, ddir, updated_cfg, Some(storage))
     };
 

@@ -203,6 +203,7 @@ fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
             let content = obj
                 .get("content")
                 .or_else(|| obj.get("output"))
+                .or_else(|| obj.get("stdout"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if is_err || interrupted || explicit_err_exit || !err_field.is_empty() {
@@ -1048,6 +1049,19 @@ mod tests {
         let norm_native_snake = normalize_incoming_payload(BridgeClient::Agy, "post_tool", &native_snake);
         assert!(
             crate::hooks::bridge_helpers::extract_failure_text(&norm_native_snake)
+                .as_deref()
+                .unwrap_or("")
+                .contains("Connection refused")
+        );
+
+        let stdout_error = json!({
+            "tool_name": "run_command",
+            "tool_input": { "CommandLine": "psql -p 5433" },
+            "tool_response": { "is_error": true, "stdout": "psql: error: Connection refused" }
+        });
+        let norm_stdout = normalize_incoming_payload(BridgeClient::Claude, "post_tool", &stdout_error);
+        assert!(
+            crate::hooks::bridge_helpers::extract_failure_text(&norm_stdout)
                 .as_deref()
                 .unwrap_or("")
                 .contains("Connection refused")

@@ -119,7 +119,7 @@ agent-body hooks generate --client claude --out-dir .
 
 ### 3. 原生 `hooks bridge`、`TokenGuardEngine` 与三态运行模式旁路 (Phase 58 / 80)
 对于支持 stdin/stdout Hook JSON 协议的客户端（Antigravity / Claude Code / Codex / Hermes），可直接将回调指向原生二进制命令 `agent-body hooks bridge`：
-- 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`（支持 AGY `toolCall.args`/`toolCall.arguments` + `toolResponse`/`tool_response`/`toolResult` 与 Claude/Cursor/Codex/Hermes 标准格式）；`session_start`/`stop` 优先按 stdin 中的 `cwd`/`workspace_roots` 匹配所属项目胶囊与跨会话记忆，若 stdin 省略则自动回退到当前进程工作目录 (`current_dir`)；
+- 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`（支持 AGY `toolCall.args`/`toolCall.arguments` + `toolResponse`/`tool_response`/`toolResult` 与 Claude/Cursor/Codex/Hermes 标准格式；`tool_response` 支持纯文本或对象，失败判定识别 `isError`/`is_error: true` 或非零 `exitCode`/`exit_code`，错误文本提取顺序为 `stderr` / `error` / `content` / `output` / `stdout`）；`session_start`/`stop` 优先按 stdin 中的 `cwd`/`workspace_roots` 匹配所属项目胶囊与跨会话记忆，若 stdin 省略则自动回退到当前进程工作目录 (`current_dir`)；
 - 自动遵循 `[runtime].mode` 与 `AGENT_BODY_MODE` 环境变量覆盖：`bypass` 模式下直接零阻塞透传放行；`shadow_ab` 模式下同步采集对比样本并落库 `audit_events` (`category="ab_shadow"`)；`body_only`（默认）执行完整 AOPCC 前/后置检查、`<2ms` 碰壁自愈处方注入（注：Claude/Cursor/Codex/Hermes 在 `post_tool` 当场返回自愈上下文；AGY 由 `post_tool` 缓存处方并返回 `{}`，随后在紧邻的 `pre_invocation` 通过 `injectSteps` 注入）与 **Phase 80 原生 Token 守卫**。
 - **`PreToolUse` 破坏性命令拦截范围（`Bash`，实测清单；仅列这些，其余一律放行）**：
   - 拦截（`deny`）：`curl|wget … | sh/bash/sudo bash`（含 `bash -c "…|sh"`）、对根目录/`~`/`$HOME`/`/*` 的递归强制删除（`rm -rf`/`rm -fr`）、`git push -f`/`--force`、`chmod -R 777 /`、`mkfs*`、Fork 炸弹。

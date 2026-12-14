@@ -636,10 +636,13 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         "error"  => "🔴",
                         _        => "❓",
                     };
+                    let local_ts = chrono::DateTime::parse_from_rfc3339(&r.last_event_at)
+                        .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
+                        .unwrap_or_else(|_| r.last_event_at.clone());
                     println!(
                         "{} [{}] agent={} session={} client={} events={} mcp={} hook={} errors={} elapsed={}s p95={:.1}ms wm={}",
                         status_icon,
-                        r.last_event_at,
+                        local_ts,
                         r.agent_id,
                         &r.session_id[..r.session_id.len().min(12)],
                         r.client,

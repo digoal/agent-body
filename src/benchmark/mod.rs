@@ -229,7 +229,7 @@ impl BenchmarkEngine {
             &competitors,
         );
         let duration_ms = t0.elapsed().as_millis() as i64;
-        let created_at = chrono::Utc::now().to_rfc3339();
+        let created_at = chrono::Local::now().to_rfc3339();
 
         let payload = BenchmarkReportPayload {
             spec_version: BENCHMARK_SPEC_VERSION.to_string(),

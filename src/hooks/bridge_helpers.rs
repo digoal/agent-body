@@ -54,6 +54,7 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
                 .or_else(|| obj.get("output"))
                 .or_else(|| obj.get("error"))
                 .or_else(|| obj.get("content"))
+                .or_else(|| obj.get("stdout"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let matched_sig =
