@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.2.8 (Web UI 2.0 · Phase 64 · Agent 本体中枢版)  
+> 版本: v1.2.9 (Web UI 2.0 · Phase 64 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 9 大工作台 · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -83,7 +83,7 @@ auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 4
 | `GET` | `/api/v1/ecosystem/route?intent=<q>&budget=600` | Context 防爆路由器演练与 Token 节省估算 | 开放 |
 | `GET` | `/api/v1/brief?intent=<q>&budget=1500&include_receipt=true` | 组装自适应开工简报（传 `include_receipt=true` 附 `agent-body.recall_receipt.v1` 脱敏回执） | 开放 |
 | `GET` | `/api/v1/governance?q=<kw>` | 放置规则、扫描策略、长期记忆、变更审计流与 Preflight 预检 | 开放 |
-| `POST` | `/api/v1/memories/add` | 写入长期记忆（可选 `supersedes_id`、`expected_version` CAS 409、逗号/数组 `evidence_refs` 与 `expires_at`） | Bearer Token |
+| `POST` | `/api/v1/memories/add` | 写入长期记忆（必填 `content`，`type`/`memory_type` 兼容别名，可选 `supersedes_id`、`expected_version` CAS 409、逗号/数组 `evidence_refs` 与 `expires_at`） | Bearer Token |
 | `GET` | `/api/v1/memories/search?q=<kw>&include_receipt=true` | 混合/FTS/双时态记忆检索（传 `include_receipt=true` 返回 `search_mode`/`fallback_reason` 与 `RecallReceipt`） | 开放 |
 | `GET` | `/api/v1/memories/audit` | 认知记忆体检，或传 `?history_id=<id>` 沿 `supersedes` 边追溯版本链（另有 `tx_status`/`sleep_action`/`fast_weight_action` 只读探测） | 开放 |
 | `POST` | `/api/v1/memories/audit` | 记忆归档、`retire_id` CAS 淘汰（`outdated` 区别于 `archived`，mismatch 返回 409）、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理（含零 LLM 确定性准入门控）与 M3 旁路快权重控制 | Bearer Token |

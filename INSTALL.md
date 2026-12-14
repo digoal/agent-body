@@ -18,7 +18,7 @@ Agent 本体采用 Rust 开发，核心设计理念是**“除旗舰版系统 C+
 | **Rust 工具链** | *编译期* | >= 1.89.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
-| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.2.8` 内置 `AGENT_BODY_CONFIG`、可逆 `uninstall` 与 `memory digest`） | 仅信息提示 |
+| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.2.9` 内置 `AGENT_BODY_CONFIG`、可逆 `uninstall`、`memory digest` 与完整 Canary-30D 体验修复） | 仅信息提示 |
 | **多模态外部探针 (`poppler`/`ffmpeg`)** | OPTIONAL | `pdfinfo`, `pdftotext`, `ffprobe` | PDF 页数/正文深层提取与音视频精确流探测（`<= 500ms` 有界超时） | **自动降级**为纯 Rust L1A 内置头/Thrift Footer 解析，0 阻断 |
 | **Ollama 向量服务** | OPTIONAL | >= 0.1.20 (`nomic-embed-text` / `bge-m3`) | 长期记忆双路向量混合检索 (RRF) | **自动降级**为内置 SQLite FTS5 纯全文检索（或 `[embedding].fallback_fts_only=false` 显式报错） |
 | **Ollama 元数据标注模型** | OPTIONAL | >= 0.1.20 (`qwen3.5:0.8b`) | 资产 L2 本地异步脱敏语义标注精炼 | **自动降级**为纯 L1 Rust 确定性语法提取，零云端 Token |

@@ -240,8 +240,12 @@ impl HomeostasisVitalsEngine {
                 ..Default::default()
             })
             .unwrap_or_default();
-        let lease_hits = audits_24h.iter().filter(|a| a.outcome == "success").count();
-        let lease_misses = audits_24h
+        let reflex_audits: Vec<_> = audits_24h
+            .iter()
+            .filter(|a| a.category != "cli_command")
+            .collect();
+        let lease_hits = reflex_audits.iter().filter(|a| a.outcome == "success").count();
+        let lease_misses = reflex_audits
             .iter()
             .filter(|a| a.category == "hook_post_recovery" || a.outcome == "failed")
             .count();
@@ -707,5 +711,24 @@ mod tests {
             "超过 2000 条资产时不得再采样截断为 2000，实测: {}",
             sensory.detail
         );
+    }
+
+    #[test]
+    fn test_vitals_ignores_cli_validation_failures_in_reflex_accuracy() {
+        let storage = Storage::open_in_memory().expect("open");
+        crate::audit::AuditLogger::record_best_effort(
+            &storage,
+            crate::audit::AuditEventInput::in_agent("cli", "cli_command", "memory")
+                .with_target("command", "memory")
+                .with_outcome("failed"),
+        );
+        let rep = HomeostasisVitalsEngine::assess(&storage);
+        let reflex = rep
+            .dimensions
+            .iter()
+            .find(|d| d.key == "reflex_accuracy")
+            .expect("reflex_accuracy");
+        assert_eq!(reflex.score, 100.0);
+        assert!(reflex.detail.contains("24h 反射样本 0 条"));
     }
 }

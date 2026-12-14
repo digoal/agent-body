@@ -722,6 +722,15 @@ mod tests {
             &None,
         );
         assert_eq!(r_madd.status, StatusCode::OK);
+        let r_madd_alias = server::WebServer::route_request_arc(
+            &post_req("/api/v1/memories/add", serde_json::json!({"type": "note", "content": "parity web memory type alias test"})),
+            storage.clone(),
+            &start_time,
+            &None,
+        );
+        assert_eq!(r_madd_alias.status, StatusCode::OK);
+        let madd_alias_body = std::str::from_utf8(&r_madd_alias.body).unwrap();
+        assert!(madd_alias_body.contains("\"memory_type\":\"note\""), "{}", madd_alias_body);
         let r_ms = server::WebServer::route_request_arc(&get_req("/api/v1/memories/search", &[("q", "parity"), ("hybrid", "false")]), storage.clone(), &start_time, &None);
         assert_eq!(r_ms.status, StatusCode::OK);
         let ms_body = std::str::from_utf8(&r_ms.body).unwrap();

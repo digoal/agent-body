@@ -17,6 +17,7 @@ use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
 
 #[derive(Debug, Deserialize)]
 pub struct MemoryAddBody {
+    #[serde(default, alias = "type")]
     pub memory_type: Option<String>,
     pub content: String,
     pub summary: Option<String>,
