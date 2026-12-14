@@ -375,9 +375,11 @@ impl OptimisticFailureDiagnoser {
             let mut actions = Vec::new();
             let active_ports = ProcessNetTopology::scan_listening_ports().unwrap_or_default();
             let target_alive = active_ports.iter().any(|p| p.port == port);
+            let mut seen_ports = std::collections::HashSet::new();
             let active_list: Vec<String> = active_ports
                 .iter()
                 .filter(|p| !p.is_system_daemon)
+                .filter(|p| seen_ports.insert((p.port, p.process_name.clone())))
                 .take(6)
                 .map(|p| {
                     format!(

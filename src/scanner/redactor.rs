@@ -104,20 +104,22 @@ impl SecretRedactor {
             "auth_token",
             "password",
             "passwd",
+            "token",
+            "secret",
         ];
         let lower = line.to_ascii_lowercase();
         let trimmed_start = line.trim_start();
-        let looks_like_secret_kv = SECRET_KV_KEYS.iter().any(|k| lower.contains(k))
-            && (line.contains('=') || line.contains(':'))
-            && !trimmed_start.starts_with("//")
+        let has_sep = line.contains('=') || line.contains(':');
+        let not_comment_or_cli_uri = !trimmed_start.starts_with("//")
             && !trimmed_start.starts_with('#')
             // CLI 命令行（含 `--flag`）与 URI 交由内联脱敏器精准替换参数值，避免整行截断丢失命令上下文
             && !lower.contains("--password")
             && !lower.contains("--passwd")
             && !lower.contains("--token")
+            && !lower.contains("--secret")
             && !lower.contains("://");
 
-        if looks_like_secret_kv {
+        if has_sep && not_comment_or_cli_uri {
             if let Some(idx) = line.find('=').or_else(|| line.find(':')) {
                 let raw_prefix = trimmed_start.strip_prefix("export ").unwrap_or(trimmed_start);
                 let prefix_before_sep = raw_prefix
@@ -125,8 +127,10 @@ impl SecretRedactor {
                     .or_else(|| raw_prefix.find(':'))
                     .map(|p| raw_prefix[..p].trim())
                     .unwrap_or("");
+                let prefix_lower = prefix_before_sep.to_ascii_lowercase();
                 let is_standalone_kv = !prefix_before_sep.is_empty()
-                    && !prefix_before_sep.chars().any(char::is_whitespace);
+                    && !prefix_before_sep.chars().any(char::is_whitespace)
+                    && SECRET_KV_KEYS.iter().any(|k| prefix_lower == *k);
                 if is_standalone_kv {
                     let key_part = &line[..=idx];
                     return format!("{} \"<REDACTED>\"", key_part);
@@ -490,5 +494,22 @@ mod tests {
         assert_eq!(once, "Use PostgreSQL 18 with api_key=<REDACTED> for testing");
         let twice = SecretRedactor::redact_single_line(&once);
         assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn test_redact_token_and_secret_kv_without_false_positive_on_fencing_token() {
+        let raw = "redact: token=tok12345 secret=mysec123 fencing_token=42 max_tokens=100";
+        let once = SecretRedactor::redact_single_line(raw);
+        assert_eq!(
+            once,
+            "redact: token=<REDACTED> secret=<REDACTED> fencing_token=42 max_tokens=100"
+        );
+        assert_eq!(SecretRedactor::redact_single_line(&once), once);
+
+        let standalone = SecretRedactor::redact_single_line("fencing_token=42");
+        assert_eq!(standalone, "fencing_token=42");
+
+        let standalone_secret = SecretRedactor::redact_single_line("token=tok12345");
+        assert_eq!(standalone_secret, "token= \"<REDACTED>\"");
     }
 }

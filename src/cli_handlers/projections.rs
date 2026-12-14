@@ -92,6 +92,16 @@ pub fn handle_projections(
                             .unwrap_or_default()
                     );
                 }
+                if !report.ok
+                    && report.projections.iter().any(|item| {
+                        item.kind == projections::ProjectionKind::DuckDb
+                            && item.first_difference.as_deref() == Some("DuckDB 投影文件不存在")
+                    })
+                {
+                    println!(
+                        "💡 提示: 如需初始化/补齐 DuckDB 投影请执行 `agent-body storage projections rebuild --apply`；如仅检查 SQLite/JSONL/SIEM 投影，可传 `--projection audit,chain,siem`"
+                    );
+                }
             }
             ensure!(report.ok, "审计投影与规范日志不一致");
             Ok(())

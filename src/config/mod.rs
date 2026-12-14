@@ -905,12 +905,19 @@ fn detect_misplaced_storage_keys(content: &str) -> Vec<(String, &'static str)> {
 }
 
 fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
+    type WarnedKeySet =
+        std::sync::Mutex<std::collections::HashSet<(PathBuf, String, &'static str)>>;
+    static WARNED_KEYS: std::sync::OnceLock<WarnedKeySet> = std::sync::OnceLock::new();
     let misplaced = detect_misplaced_storage_keys(content);
+    let cache = WARNED_KEYS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     for (section, key) in misplaced {
-        eprintln!(
-            "[config][WARN] {:?} 中 [{}] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
-            config_path, section, key
-        );
+        if guard.insert((config_path.to_path_buf(), section.clone(), key)) {
+            eprintln!(
+                "[config][WARN] {:?} 中 [{}] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
+                config_path, section, key
+            );
+        }
     }
 }
 
