@@ -336,8 +336,8 @@ def build_tech_deck() -> None:
                         "icon": "graph",
                         "accent": C_TEAL,
                         "lines": [
-                            "精确错误码/端口靠 FTS5，语义改写靠本地向量",
-                            ("RRF(d) = 1/(60+rank_fts) + 1/(60+rank_vec)", True),
+                            "精确符号靠 FTS5 + 短缩写扩展，语义改写靠向量",
+                            ("RRF(d) + 向量>=0.55 相关性熔断门禁", True),
                         ],
                     },
                     {

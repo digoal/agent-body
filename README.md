@@ -45,7 +45,7 @@ agent-body init --profile core --client claude   # 支持: claude | cursor | cod
 
 | 孤魂 Agent 的典型翻车现场 | 接入 Agent 本体后的确定性护航 |
 |---|---|
-| 不知道机器上已有 `pdftotext` 或源码仓库，反复 `pip install` / 重新克隆编译 | **宿主机事实感官**：直接查询工具能力、进程/端口、Systemd/Cron、Git 仓库与 Know-How 知识网络 |
+| 不知道机器上已有 `pdftotext` 或源码仓库，反复 `pip install` / 重新克隆编译 | **宿主机事实感官 × 精准召回防护**：直接查询工具能力（`<=3` 字符词边界守卫 + `pg`/`k8s`/`ck` 短缩写单向词典防误命中）、进程/端口、Systemd/Cron、Git 仓库与 Know-How 知识网络 |
 | 启动服务直接 `bind :8080` 撞崩线上进程；多 Agent 并发改同目录互相覆盖 | **小脑反射 × 协作锁**：`body_port_check` 毫秒防撞 + 祖先/后代目录互斥锁 + WFG 死锁环路检测 |
 | 改动一个公共脚本，无意击穿下游 3 个 Systemd 服务和定时任务 | **宏微联邦爆炸半径**：`L1/L2/L3` 有向加权图谱多跳推演 + 桥接 `CodeGraph` 穿透函数级调用链 |
 | 每次都要事前查表多走一整轮 LLM 对话税，或改文件后旧向量/旧记忆长期僵尸驻留 | **AOPCC 自适应并发 × 写穿保鲜**：开工签发乐观直通租约，碰壁 `< 2ms` 反查注入处方；改删即写穿失效 |

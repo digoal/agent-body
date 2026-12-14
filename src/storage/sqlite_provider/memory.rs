@@ -104,6 +104,17 @@ impl SqliteStorageProvider {
     }
 
 
+fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool {
+    let check = |s: &str| {
+        s.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .any(|w| w == q_lower)
+    };
+    check(&rec.content)
+        || rec.summary.as_deref().is_some_and(check)
+        || rec.tags.iter().any(|t| check(t))
+}
+
     pub(super) fn impl_search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let candidates = super::build_fts_query_candidates(query);
         if candidates.is_empty() || limit == 0 {
@@ -169,9 +180,14 @@ impl SqliteStorageProvider {
                  ORDER BY updated_at DESC
                  LIMIT ?2",
             )?;
+            let q_lower = query.trim().to_ascii_lowercase();
+            let is_short_ascii = q_lower.is_ascii() && q_lower.len() <= 3;
             let rows = like_stmt.query_map(params![kw, limit as i64], map_memory_row)?;
             for r in rows {
                 let rec = r?;
+                if is_short_ascii && !Self::matches_short_ascii_word_boundary(&rec, &q_lower) {
+                    continue;
+                }
                 if seen_ids.insert(rec.id.clone()) {
                     merged.push(rec);
                     if merged.len() >= limit {
@@ -205,9 +221,14 @@ impl SqliteStorageProvider {
              ORDER BY pinned DESC, weight DESC, updated_at DESC
              LIMIT ?2",
         )?;
+        let q_lower = q_trim.to_ascii_lowercase();
+        let is_short_ascii = q_lower.is_ascii() && q_lower.len() <= 3;
         let rows = stmt
             .query_map(params![pat, limit as i64], map_memory_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|rec| !is_short_ascii || Self::matches_short_ascii_word_boundary(rec, &q_lower))
+            .collect();
         Ok(rows)
     }
 

@@ -58,12 +58,13 @@ flowchart TD
 传统的 SQLite FTS5 全文搜索依赖关键词的字面精确匹配。当用户使用口语表述（例如“看看以前做过什么容灾预案”）而数据库中记录的是“PostgreSQL 连接池故障应急方案”时，单纯的全文搜索召回为 0 条。
 
 ### 3.2 原理与机制
-Agent 本体无缝融合了本地部署的 Ollama（推荐 `bge-m3:latest` 1024 维模型）：
-1. **关键词通道**: FTS5 全文索引，负责精准命中专业术语；
-2. **向量语义通道**: 异步计算 Query 向量，基于余弦相似度计算前 500 条记忆的语义距离；
-3. **RRF 融合重排 (Reciprocal Rank Fusion)**:
+Agent 本体无缝融合了本地部署的 Ollama（如 `nomic-embed-text` / `bge-m3:latest`）与纯 Rust 确定性文本通道，并通过**三层精准召回防护**解决“极短缩写词误命中”与“RRF 低相关噪音注入”两大经典痛点：
+1. **短缩写词边界守卫（`<=3` 字符防误伤）**：对 `pg`、`rg`、`jq` 等极短缩写禁止裸子串包含与 2-gram 模糊扩散（杜绝 `pg` 误命中 `ri[pg]rep`），强制按词边界精确匹配；
+2. **领域短缩写单向同义扩展（`AliasCanonicalizer`）**：内置高频工程缩写词典（如 `pg -> postgresql`、`k8s -> kubectl`、`ck -> clickhouse`、`es -> elasticsearch`、`prom -> prometheus`、`py -> python3` 等，支持在 `[knowledge_graph.aliases]` 自定义扩展），在宿主事实查询与 FTS5 召回阶段做单向扩展，消除简写零命中；
+3. **RRF 融合重排 + 相关性熔断门禁（Abstention Gate）**：
    $$RRF\_score = \frac{1}{60 + rank_{fts}} + \frac{1}{60 + rank_{vec}}$$
-4. **全自动优雅降级**: 若本地 Ollama 服务未启动或网络超时，Agent 本体自动无感知降级为纯 FTS5 检索，系统 100% 不报错。
+   纯 RRF 只看排名不看绝对相关性。本体在向量通道设置了基于实测校准的余弦下限（`MIN_MEMORY_VEC_SIM = 0.55`），且当 FTS5、向量与图谱均未命中而仅靠模糊通道弱命中（`< 0.45`）时直接熔断拒答（宁缺毋滥，不把无关噪音注入大脑上下文）；
+4. **全自动优雅降级**：若本地 Ollama 服务未启动或网络超时，Agent 本体自动无感知降级为纯 FTS5 检索（除非显式设置 `[embedding].fallback_fts_only = false`），系统 100% 不报错。
 
 ### 3.3 使用方式
 - **CLI**: `agent-body memory search "容灾预案" --hybrid`

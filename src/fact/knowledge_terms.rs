@@ -214,8 +214,33 @@ impl AliasCanonicalizer {
         let mut map = HashMap::new();
         let builtins = [
             ("pg", "postgresql"),
+            ("psql", "postgresql"),
             ("postgres", "postgresql"),
             ("postgresql", "postgresql"),
+            ("k8s", "kubectl"),
+            ("kubectl", "kubectl"),
+            ("ck", "clickhouse"),
+            ("clickhouse", "clickhouse"),
+            ("es", "elasticsearch"),
+            ("elasticsearch", "elasticsearch"),
+            ("prom", "prometheus"),
+            ("prometheus", "prometheus"),
+            ("py", "python3"),
+            ("python", "python3"),
+            ("python3", "python3"),
+            ("js", "node"),
+            ("node", "node"),
+            ("nodejs", "node"),
+            ("ts", "typescript"),
+            ("typescript", "typescript"),
+            ("tf", "terraform"),
+            ("terraform", "terraform"),
+            ("dk", "docker"),
+            ("docker", "docker"),
+            ("my", "mysql"),
+            ("mysql", "mysql"),
+            ("rd", "redis"),
+            ("redis", "redis"),
             ("fts", "fts5"),
             ("fts5", "fts5"),
             ("vec", "embedding"),
@@ -268,6 +293,27 @@ impl AliasCanonicalizer {
             return mapped.clone();
         }
         lower
+    }
+
+    /// 展开查询中的短缩写与同义词（保留原词并附加归一化标准词，去重保序）
+    pub fn expand_query_terms(&self, query: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for tok in query
+            .trim()
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .filter(|s| !s.is_empty())
+        {
+            if !out.iter().any(|x| x == tok) {
+                out.push(tok.to_string());
+            }
+            if let Some(mapped) = self.map.get(tok) {
+                if !out.iter().any(|x| x == mapped) {
+                    out.push(mapped.clone());
+                }
+            }
+        }
+        out
     }
 }
 
@@ -481,4 +527,22 @@ pub(crate) fn term_node_id(canonical_term: &str) -> String {
 
 pub(crate) fn file_anchor_id(path: &str) -> String {
     format!("file:{}", sha256_prefix_hex(path, 8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_expand_query_terms_short_acronyms() {
+        let canon = AliasCanonicalizer::default();
+        assert_eq!(
+            canon.expand_query_terms("pg k8s"),
+            vec!["pg", "postgresql", "k8s", "kubectl"]
+        );
+        assert_eq!(
+            canon.expand_query_terms("py ck"),
+            vec!["py", "python3", "ck", "clickhouse"]
+        );
+    }
 }

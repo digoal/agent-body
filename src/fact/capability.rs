@@ -237,7 +237,22 @@ impl CapabilityEngine {
                 version: None,
                 best_practice_args: "sqlite3 -header -column data.db \"SELECT * FROM sqlite_master;\"".to_string(),
                 notes: "适合本地单文件关系型数据库调试与轻量持久化，使用 .mode box 或 -header -column 可获得清晰表格输出".to_string(),
-                alternatives: vec!["duckdb".to_string()],
+                alternatives: vec!["duckdb".to_string(), "psql".to_string()],
+            },
+            ToolCapability {
+                tool_name: "psql".to_string(),
+                category: "database".to_string(),
+                description: "PostgreSQL 官方交互式命令行客户端，支持 SQL 执行、元命令查看与数据导入导出".to_string(),
+                tags: vec![
+                    "postgres".to_string(), "postgresql".to_string(), "pg".to_string(),
+                    "psql".to_string(), "sql".to_string(), "database".to_string(), "数据库".to_string(),
+                ],
+                installed: false,
+                path: None,
+                version: None,
+                best_practice_args: "psql -h 127.0.0.1 -U postgres -d postgres -c \"SELECT version();\"".to_string(),
+                notes: "PostgreSQL 生态核心客户端；配合 -X 忽略 ~/.psqlrc 避免非预期配置干扰".to_string(),
+                alternatives: vec!["sqlite3".to_string(), "duckdb".to_string()],
             },
 
             // 4. 文本检索与代码分析族谱
@@ -483,6 +498,8 @@ impl CapabilityEngine {
             .split(|c: char| c.is_whitespace() || c == ',' || c == '，' || c == '。' || c == '/' || c == '-' || c == '_')
             .filter(|s| !s.is_empty())
             .collect();
+        let alias_canon = super::AliasCanonicalizer::default();
+        let expanded_terms = alias_canon.expand_query_terms(&normalized);
 
         let mut scored_tools: Vec<(i32, ToolCapability)> = Vec::new();
         let mut strong_builtin_hit = false;
@@ -493,7 +510,10 @@ impl CapabilityEngine {
 
             // 1. 工具名匹配：精确词匹配 (+120，高于模糊+已安装的上限) 或前缀/包含匹配 (+50)
             //    注意：禁止 <=3 字符短工具名（如 rg/jq）对长查询做裸子串包含匹配，避免 "cargo" 误命中 "rg"。
-            if normalized == tool_lower || tokens.iter().any(|t| *t == tool_lower) {
+            if normalized == tool_lower
+                || tokens.iter().any(|t| *t == tool_lower)
+                || expanded_terms.iter().any(|t| t == &tool_lower)
+            {
                 semantic_score += 120;
                 strong_builtin_hit = true;
             } else if (tool_lower.len() >= 4 && normalized.contains(&tool_lower))
@@ -521,7 +541,17 @@ impl CapabilityEngine {
             }
 
             // 4. 描述与备注包含匹配 (+15)
-            if cap.description.to_lowercase().contains(&normalized) {
+            //    注意：<=3 字符短查询（如 "pg" / "rg" / "go"）禁止对长描述做裸子串匹配，
+            //    避免 "pg" 误命中 "ripgrep" 中的 "ri[pg]rep"；短查询仅按词边界精确命中。
+            let desc_lower = cap.description.to_lowercase();
+            let desc_hit = if normalized.chars().count() >= 4 {
+                desc_lower.contains(&normalized)
+            } else {
+                desc_lower
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                    .any(|w| w == normalized)
+            };
+            if desc_hit {
                 semantic_score += 15;
             }
 
@@ -854,6 +884,20 @@ mod tests {
         let result = engine.query("cargo");
         let top = result.top_recommendation.expect("cargo 应精确命中内置 cargo");
         assert_eq!(top.tool_name, "cargo", "未安装 cargo 时也不应被已安装短工具 rg 抢占");
+        assert!(!result.all_matching_tools.iter().any(|t| t.tool_name == "rg"));
+    }
+
+    #[test]
+    fn test_query_pg_does_not_mismatch_ripgrep_and_hits_psql() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("rg"), "#!/bin/sh\necho ripgrep\n").expect("write rg");
+        let mut engine = CapabilityEngine::new();
+        engine.path_dirs = vec![dir.path().to_path_buf()];
+        engine.scan_host_paths_only();
+
+        let result = engine.query("pg");
+        let top = result.top_recommendation.expect("pg 应命中内置 psql");
+        assert_eq!(top.tool_name, "psql", "pg 不应误命中 ripgrep (rg)");
         assert!(!result.all_matching_tools.iter().any(|t| t.tool_name == "rg"));
     }
 }

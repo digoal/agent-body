@@ -117,7 +117,13 @@ pub(super) fn fuzzy_text_score_prepared(prep: &PreparedFuzzyQuery, haystack: &st
         return 0.0;
     }
     let hay_lower = haystack.to_ascii_lowercase();
-    let exact_hit = hay_lower.contains(&prep.q_lower);
+    let exact_hit = if prep.q_lower.is_ascii() && prep.q_lower.len() <= 3 {
+        hay_lower
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .any(|w| w == prep.q_lower)
+    } else {
+        hay_lower.contains(&prep.q_lower)
+    };
     let mut score = 0.0f64;
 
     if exact_hit {
@@ -127,7 +133,14 @@ pub(super) fn fuzzy_text_score_prepared(prep: &PreparedFuzzyQuery, haystack: &st
     let mut matched_terms = 0usize;
     if !prep.q_terms.is_empty() {
         for t in &prep.q_terms {
-            if hay_lower.contains(t) {
+            let hit = if t.is_ascii() && t.len() <= 3 {
+                hay_lower
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+                    .any(|w| w == t)
+            } else {
+                hay_lower.contains(t)
+            };
+            if hit {
                 matched_terms += 1;
             }
         }
@@ -165,7 +178,7 @@ pub(super) fn fuzzy_text_score_prepared(prep: &PreparedFuzzyQuery, haystack: &st
         score += best_edit_bonus;
     }
 
-    if !prep.q_bigrams.is_empty() {
+    if !prep.q_bigrams.is_empty() && !(prep.q_lower.is_ascii() && prep.q_lower.len() <= 3) {
         let hb = char_bigrams(&hay_lower.chars().take(800).collect::<String>());
         if !hb.is_empty() {
             let inter = prep.q_bigrams.intersection(&hb).count() as f64;
@@ -285,4 +298,20 @@ pub(super) fn apply_precision_gate(
     out.extend(exp_hits);
     out.truncate(limit);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_short_acronym_pg_does_not_match_ripgrep() {
+        assert_eq!(
+            fuzzy_text_score("pg", "ripgrep：全球最快的行级正文递归检索工具"),
+            0.0,
+            "短缩写 pg 不应子串误命中 ripgrep"
+        );
+        let pos = fuzzy_text_score("pg", "决定采用 PostgreSQL 连接池优化并发");
+        assert!(pos >= 0.30, "短缩写 pg 应通过别名扩展命中 PostgreSQL, got {}", pos);
+    }
 }

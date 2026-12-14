@@ -212,14 +212,28 @@ impl HybridSearchEngine {
         let q_vec_ref = query_vec.as_deref();
         run_sync_storage(move || {
             // 1. 获取 BM25 / FTS5 关键词排序列表（失败时记录诊断原因供 HybridGateTrace 透出）
+            //    同时通过 AliasCanonicalizer 对短缩写做单向同义词扩展（如 pg -> postgresql）
+            let aliases = crate::fact::AliasCanonicalizer::default();
             let mut fts_error: Option<String> = None;
-            let fts_results = match storage.search_memories_fts(query, limit * 2) {
+            let mut fts_results = match storage.search_memories_fts(query, limit * 2) {
                 Ok(rows) => rows,
                 Err(err) => {
                     fts_error = Some(err.to_string());
                     Vec::new()
                 }
             };
+            let expanded_terms = aliases.expand_query_terms(query);
+            for term in &expanded_terms {
+                if !term.eq_ignore_ascii_case(query.trim()) {
+                    if let Ok(extra) = storage.search_memories_fts(term, limit) {
+                        for row in extra {
+                            if !fts_results.iter().any(|r| r.id == row.id) {
+                                fts_results.push(row);
+                            }
+                        }
+                    }
+                }
+            }
             let mut fts_ranks: HashMap<String, usize> = HashMap::new();
             for (idx, m) in fts_results.iter().enumerate() {
                 fts_ranks.insert(m.id.clone(), idx + 1);
@@ -263,12 +277,13 @@ impl HybridSearchEngine {
                 }
             }
             fuzzy_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            let mut fuzzy_scores_map: HashMap<String, f64> = HashMap::new();
             let mut fuzzy_ranks: HashMap<String, usize> = HashMap::new();
-            for (idx, (m_id, _)) in fuzzy_scored.into_iter().take(limit * 3).enumerate() {
+            for (idx, (m_id, fz)) in fuzzy_scored.into_iter().take(limit * 3).enumerate() {
+                fuzzy_scores_map.insert(m_id.clone(), fz);
                 fuzzy_ranks.insert(m_id, idx + 1);
             }
 
-            let aliases = crate::fact::AliasCanonicalizer::default();
             let g_exp = crate::fact::expand_graph_for_query(
                 storage.provider().as_ref(),
                 query,
@@ -292,7 +307,9 @@ impl HybridSearchEngine {
                 let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::CpuVectorCosine);
                 let mut scored_memories: Vec<(String, f32)> = Vec::new();
 
-                const MIN_MEMORY_VEC_SIM: f32 = 0.52;
+                // 实测校准 (nomic-embed-text): 无关噪声余弦集中在 0.44~0.51，有效语义匹配 >= 0.58；
+                // 取 0.55 作为熔断下限，防止 RRF 纯按排名把低相关性噪音注入大脑上下文。
+                const MIN_MEMORY_VEC_SIM: f32 = 0.55;
                 for m in all_memories {
                     if !m.embedding.is_empty() && m.embedding.len() == q_emb.len() {
                         let sim = cosine_similarity(q_emb, &m.embedding);
@@ -364,6 +381,15 @@ impl HybridSearchEngine {
                 let fuzzy_r = fuzzy_ranks.get(&id).copied();
                 let graph_r = graph_ranks.get(&id).copied();
                 let sim = cos_sims.get(&id).copied();
+
+                // 相关性熔断门禁 (Abstention Gate)：
+                // 若 FTS5、向量与知识图谱均未命中，仅靠模糊通道弱命中 (< 0.45) 时直接熔断拒答，宁缺毋滥。
+                if fts_r.is_none() && vec_r.is_none() && graph_r.is_none() {
+                    let fz = fuzzy_scores_map.get(&id).copied().unwrap_or(0.0);
+                    if fz < 0.45 {
+                        continue;
+                    }
+                }
 
                 let score_fts = fts_r.map(|r| 1.2 / (k + r as f32)).unwrap_or(0.0);
                 let score_vec = vec_r.map(|r| 1.0 / (k + r as f32)).unwrap_or(0.0);
