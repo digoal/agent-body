@@ -179,21 +179,28 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         ttl_seconds,
                         metadata: None,
                     };
-                    let res = engine.try_acquire(&req)?;
+                    let mut res = engine.try_acquire(&req)?;
+                    match &mut res {
+                        agent_body::coordination::LockResult::Granted { expires_at, .. } => {
+                            *expires_at = format_local_rfc3339(expires_at);
+                        }
+                        agent_body::coordination::LockResult::Denied {
+                            holder_since,
+                            expires_at,
+                            ..
+                        } => {
+                            *holder_since = format_local_rfc3339(holder_since);
+                            *expires_at = format_local_rfc3339(expires_at);
+                        }
+                        _ => {}
+                    }
                     println!("{}", serde_json::to_string_pretty(&res)?);
                     match &res {
                         agent_body::coordination::LockResult::Granted { .. } => {}
-                        agent_body::coordination::LockResult::Denied {
-                            holder_agent,
-                            expires_at,
-                            suggestion,
-                            ..
-                        } => {
+                        agent_body::coordination::LockResult::Denied { holder_agent, .. } => {
                             anyhow::bail!(
-                                "协调锁申请被拒绝: 资源已被 {} 持有 (过期={}) - {}",
-                                holder_agent,
-                                expires_at,
-                                suggestion
+                                "协调锁申请被拒绝: 资源已被 {} 持有 (详见上方 JSON)",
+                                holder_agent
                             );
                         }
                         agent_body::coordination::LockResult::Deadlock { cycle_agents, .. } => {
@@ -992,4 +999,26 @@ pub(crate) fn handle_init(
         anyhow::bail!("preflight required checks failed; run `agent-body preflight` for details");
     }
     Ok(())
+}
+
+/// 将 RFC3339 时间戳转换为宿主本地时区 RFC3339 字符串；无法解析时原样返回。
+fn format_local_rfc3339(ts: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
+        .unwrap_or_else(|_| ts.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_local_rfc3339;
+
+    #[test]
+    fn test_format_local_rfc3339_preserves_instant_and_invalid_input() {
+        let utc = "2026-12-14T08:00:00+00:00";
+        let converted = format_local_rfc3339(utc);
+        let parsed_in = chrono::DateTime::parse_from_rfc3339(utc).expect("valid utc");
+        let parsed_out = chrono::DateTime::parse_from_rfc3339(&converted).expect("valid local");
+        assert_eq!(parsed_in.timestamp(), parsed_out.timestamp());
+        assert_eq!(format_local_rfc3339("not-a-timestamp"), "not-a-timestamp");
+    }
 }
