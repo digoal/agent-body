@@ -61,7 +61,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║      Agent Body (Rust 版) — 系统状态          ║
   ╚═══════════════════════════════════════════════════════╝
-  版本:           v1.2.8 (<git-commit>, linux/x86_64)
+  版本:           v1.2.9 (<git-commit>, linux/x86_64)
   数据目录:       "<user_home>/.agent-body"
   数据库文件:     "<user_home>/.agent-body/body.db"
   已纳管资产数:   26091
@@ -325,7 +325,7 @@ agent-body [OPTIONS] <COMMAND>
 ### 2.8 `close` — 会话完工结算与垃圾回收
 - **参数**:
   - `<SESSION_ID>`: 当前会话 ID
-  - `--clean-temp`: 是否清理 `~/workspace/tmp/` 下临时文件（默认 true）
+  - `--clean-temp`: 是否清理 `temp_dir`（默认 `/tmp/agent-body`）下临时文件（默认 true）
 - **示例**:
   ```bash
   agent-body close session-20261115-demo
@@ -365,9 +365,9 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.10 `gc` — 宿主垃圾回收与孤儿进程诊断
-- **说明**: 安全扫描 `~/workspace/tmp/` 超期孤儿临时文件与后台僵尸测试进程，支持预览与清理。
+- **说明**: 安全扫描临时目录（默认 `/tmp/agent-body`）超期孤儿临时文件与后台僵尸测试进程，支持预览与清理。
 - **参数**:
-  - `--tmp-dir <DIR>`: 待清理的临时目录路径 (强制安全白名单，默认 `~/workspace/tmp`)
+  - `--tmp-dir <DIR>`: 待清理的临时目录路径 (强制安全白名单，默认读取 `[workspace].temp_dir` 即 `/tmp/agent-body`)
   - `--max-age-hours <HOURS>`: 文件超期阈值（默认 72）
   - `--apply`: 直接执行清理删除（默认仅 dry-run 预览）
 - **示例**:
@@ -615,7 +615,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.2.8`
+  - **版本 / Commit**: `v1.2.9`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS
@@ -681,7 +681,7 @@ agent-body [OPTIONS] <COMMAND>
   - `vitals [--json]`: 计算五维本体生命体征雷达评分（`sensory_clarity` / `reflex_accuracy` / `memory_purity` / `metabolic_health` / `immune_traceability`）。
   - `envelope [--action <ACT>] [--target <PATH>] [--dry-run] [--json]`: 展示 `L0~L3` 策略矩阵或判定特定动作的自治边界。
   - `handoff --goal <TEXT> [--from-brain <NAME>] [--files <CSV>] [--facts <CSV>] [--blockers <CSV>] [--next-step <TEXT>] [--base-model-id <ID>] [--fast-weight-snapshot-id <UUID>]`: 脱敏防投毒后保存 `<=300 tok` 接力胶囊（可选绑定基座模型与活跃快权重快照）。
-  - `resume [--by-brain <NAME>] [--checkpoint-id <ID>] [--base-model-id <ID>]`: 恢复最新未消费接力胶囊并标注接替大脑；若提供 `--base-model-id` 且与胶囊绑定的快权重同基座即热挂载（`Attached`），异构或不可达自动优雅回退纯文本胶囊（`Fallback`）。
+  - `resume [--by-brain <NAME>] [--session-id <ID>] [--checkpoint-id <ID>] [--base-model-id <ID>] [--json]`: 恢复最新未消费接力胶囊并标注接替大脑；若提供 `--base-model-id` 且与胶囊绑定的快权重同基座即热挂载（`Attached`），异构或不可达自动优雅回退纯文本胶囊（`Fallback`）。
   - `heal [--json]`: 严格在 `L1_AUTONOMIC` 包络内执行过期锁清理、租约校准与新鲜度对账。
   - `peers [--json]`: 拉取多机 Mesh 节点 `/api/v1/mesh/body_manifest` 本体名片。
   - `perf-snapshot [--label <NAME>] [--set-baseline] [--json]`: 抓取本体内生 6 类 18 种等待事件与 `/proc/self` 内核性能快照（可选设为 `Golden Baseline` 黄金性能基准）。

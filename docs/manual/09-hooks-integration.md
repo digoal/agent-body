@@ -16,7 +16,7 @@
 **HOOK 模式（Phase 42 已升级 AOPCC 悲观-乐观自适应并发控制）**将Agent 本体能力深度内嵌进宿主与会话执行回路：
 - **开工阶段（SessionStart / `body_brief`）**：签发 MVCC **乐观直通契约 (`Optimistic Leases`)**（`<= 120 tok`），允许高置信可逆操作（如本机 `psql -p 5432`、`<workspace>/tmp/` 沙盒与已装 CLI）免除回路前置查询税；
 - **执行前（Pre-Hook）**：通过 `ConcurrencyPolicyClassifier` 划分 `OPTIMISTIC` / `CAUTIOUS_CAS` / `PESSIMISTIC_LOCK`，对端口 `bind`、高危系统路径、破坏性命令与多 Agent 锁冲突执行强制悲观前置排查，并对乐观客户端动作零阻塞放行；
-- **执行后（Post-Hook）**：成功写操作自动登记资产索引与拓扑；当乐观执行报错（`Connection refused` / `password authentication failed` / `command not found` / `Address already in use`）时，`OptimisticFailureDiagnoser` 在 `< 2 ms` 内反查宿主机真实端口/工具/服务并注入自愈处方，同时触发对应乐观租约置信度降级；
+- **执行后（Post-Hook）**：成功写操作自动登记资产索引与拓扑；当乐观执行报错（`Connection refused` / `password authentication failed` / `command not found` / `Address already in use`）时，`OptimisticFailureDiagnoser` 在毫秒级（纯内存诊断 `< 2 ms`，含 `/proc` 端口反查约 `10~25 ms`）内反查宿主机真实端口/工具/服务并注入自愈处方，同时触发对应乐观租约置信度降级；
 - **守护端（EventBus）**：inotify 与内核态变更事件由异步总线快速广播（延迟 < 1ms），按规则触发外部脚本或 Webhook。
 
 ---

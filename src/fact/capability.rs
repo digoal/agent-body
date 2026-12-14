@@ -443,15 +443,22 @@ impl CapabilityEngine {
             let stderr = String::from_utf8_lossy(&output.stderr);
             if let Some(first_line) = stderr.lines().next() {
                 let trimmed = first_line.trim();
-                if !trimmed.is_empty() {
+                let lower = trimmed.to_ascii_lowercase();
+                if !trimmed.is_empty()
+                    && !lower.starts_with("error:")
+                    && !lower.starts_with("fatal:")
+                    && !lower.starts_with("usage:")
+                {
                     return Some(trimmed.to_string());
                 }
             }
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if let Some(first_line) = stdout.lines().next() {
-                let trimmed = first_line.trim();
-                if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if let Some(first_line) = stdout.lines().next() {
+                    let trimmed = first_line.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
                 }
             }
         }
@@ -484,11 +491,12 @@ impl CapabilityEngine {
             let mut semantic_score = 0;
             let tool_lower = cap.tool_name.to_lowercase();
 
-            // 1. 工具名匹配：精确词匹配 (+80) 或前缀/包含匹配 (+50)
+            // 1. 工具名匹配：精确词匹配 (+120，高于模糊+已安装的上限) 或前缀/包含匹配 (+50)
+            //    注意：禁止 <=3 字符短工具名（如 rg/jq）对长查询做裸子串包含匹配，避免 "cargo" 误命中 "rg"。
             if normalized == tool_lower || tokens.iter().any(|t| *t == tool_lower) {
-                semantic_score += 80;
+                semantic_score += 120;
                 strong_builtin_hit = true;
-            } else if normalized.contains(&tool_lower)
+            } else if (tool_lower.len() >= 4 && normalized.contains(&tool_lower))
                 || (normalized.len() >= 3 && tool_lower.contains(&normalized))
                 || tokens.iter().any(|t| t.len() >= 3 && tool_lower.contains(*t))
             {
@@ -507,7 +515,7 @@ impl CapabilityEngine {
                 if tokens.iter().any(|t| *t == tag_lower) {
                     semantic_score += 25;
                     strong_builtin_hit = true;
-                } else if normalized.contains(&tag_lower) {
+                } else if tag_lower.len() >= 4 && normalized.contains(&tag_lower) {
                     semantic_score += 15;
                 }
             }
@@ -832,5 +840,20 @@ mod tests {
         assert!(top.installed);
         assert!(top.version.is_none(), "热路径 query() 不应派生外部子进程探测 version");
         assert!(!sentinel.exists(), "动态发现不应在 query() 中执行目标二进制");
+    }
+
+    #[test]
+    fn test_query_cargo_does_not_mismatch_short_tool_rg() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rg_path = dir.path().join("rg");
+        std::fs::write(&rg_path, "#!/bin/sh\necho ripgrep\n").expect("write rg");
+        let mut engine = CapabilityEngine::new();
+        engine.path_dirs = vec![dir.path().to_path_buf()];
+        engine.scan_host_paths_only();
+
+        let result = engine.query("cargo");
+        let top = result.top_recommendation.expect("cargo 应精确命中内置 cargo");
+        assert_eq!(top.tool_name, "cargo", "未安装 cargo 时也不应被已安装短工具 rg 抢占");
+        assert!(!result.all_matching_tools.iter().any(|t| t.tool_name == "rg"));
     }
 }
