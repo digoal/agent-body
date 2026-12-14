@@ -354,7 +354,7 @@ impl HomeostasisVitalsEngine {
                 weight_pct: 25,
                 score: sensory_score,
                 status: Self::status_from_score(sensory_score),
-                detail: format!("资产 {} 条 · 节点 {} · 边 {}", total_assets, total_nodes, total_edges),
+                detail: format!("资产 {} 条 · 事实节点 {} · 事实边 {}", total_assets, total_nodes, total_edges),
             },
             VitalDimension {
                 key: "reflex_accuracy".to_string(),

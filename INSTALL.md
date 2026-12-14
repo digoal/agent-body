@@ -156,14 +156,16 @@ make preflight   # 预检依赖
 ```
 
 ### 方案 C：按需编译零 C++ 依赖精简发行版（政务云探针 / DBA 哨兵 / 纯微内核）
-无需 CMake 与 `libstdc++6` / DuckDB 运行时，单二进制仅 `3.9~6.7 MB`：
+无需 CMake 与 `libstdc++6` / DuckDB 运行时，单二进制仅 `3.9~6.7 MB`（各精简发行版独立于根 workspace，需传 `--manifest-path`）：
 ```bash
-cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-./target/release/agent-body-kernel-minimal self-check
-./target/release/agent-body-probe self-check
-./target/release/agent-body-probe metrics | head -n 20
-./target/release/agent-body-probe diagnose
-./target/release/agent-body-dba self-check
+cargo build --locked --release --manifest-path distributions/kernel-minimal/Cargo.toml
+cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml
+cargo build --locked --release --manifest-path distributions/dba-sentinel/Cargo.toml
+./distributions/kernel-minimal/target/release/agent-body-kernel-minimal self-check
+./distributions/aiops-probe/target/release/agent-body-probe self-check
+./distributions/aiops-probe/target/release/agent-body-probe metrics | head -n 20
+./distributions/aiops-probe/target/release/agent-body-probe diagnose
+./distributions/dba-sentinel/target/release/agent-body-dba self-check
 ```
 
 ### 方案 D：Docker 容器镜像（旗舰版 & `--target probe` 零 C++ 镜像）

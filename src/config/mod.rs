@@ -261,8 +261,9 @@ impl Config {
         if config_path.exists() {
             let content = std::fs::read_to_string(&config_path)
                 .with_context(|| format!("读取配置文件失败: {:?}", config_path))?;
-            let cfg: Config = toml::from_str(&content)
+            let mut cfg: Config = toml::from_str(&content)
                 .with_context(|| format!("解析配置文件 TOML 失败: {:?}", config_path))?;
+            cfg.normalize_paths();
             cfg.validate()
                 .with_context(|| format!("配置文件校验未通过: {:?}", config_path))?;
             Ok(cfg)
@@ -280,6 +281,13 @@ impl Config {
             restrict_private_permissions(&config_path, false);
             cfg.validate()?;
             Ok(cfg)
+        }
+    }
+
+    /// 当 `data_dir` 被自定义（非默认 `~/.agent-body`）而 `db_path` 仍为默认值时，自动联动到 `<data_dir>/body.db`
+    pub fn normalize_paths(&mut self) {
+        if self.data_dir != default_data_dir() && self.db_path == default_db_path() {
+            self.db_path = self.data_dir.join("body.db");
         }
     }
 
@@ -1102,5 +1110,49 @@ timeout_ms = 1000
         assert_eq!(reloaded.runtime.mode, "shadow_ab");
         assert_eq!(reloaded.runtime.mcp_profile, "core");
         assert_eq!(reloaded.runtime.shadow_primary, "live");
+    }
+
+    #[test]
+    fn test_custom_data_dir_auto_links_db_path() {
+        let tmp_dir = tempfile::tempdir().expect("tempdir");
+        let custom_data = tmp_dir.path().join("isolated_data");
+        let cfg_path = tmp_dir.path().join("custom.toml");
+
+        // 仅覆盖 data_dir（省略 db_path）
+        std::fs::write(
+            &cfg_path,
+            format!("data_dir = \"{}\"\n", custom_data.display()),
+        )
+        .expect("write custom toml");
+        let loaded = Config::load_or_default(Some(&cfg_path)).expect("load");
+        assert_eq!(loaded.data_dir, custom_data);
+        assert_eq!(loaded.db_path, custom_data.join("body.db"));
+
+        // 从默认配置拷贝并仅修改 data_dir（db_path 仍为 default_db_path）
+        std::fs::write(
+            &cfg_path,
+            format!(
+                "data_dir = \"{}\"\ndb_path = \"{}\"\n",
+                custom_data.display(),
+                default_db_path().display()
+            ),
+        )
+        .expect("write copied toml");
+        let loaded2 = Config::load_or_default(Some(&cfg_path)).expect("load2");
+        assert_eq!(loaded2.db_path, custom_data.join("body.db"));
+
+        // 显式指定自定义 db_path 时不覆盖
+        let explicit_db = tmp_dir.path().join("explicit.db");
+        std::fs::write(
+            &cfg_path,
+            format!(
+                "data_dir = \"{}\"\ndb_path = \"{}\"\n",
+                custom_data.display(),
+                explicit_db.display()
+            ),
+        )
+        .expect("write explicit toml");
+        let loaded3 = Config::load_or_default(Some(&cfg_path)).expect("load3");
+        assert_eq!(loaded3.db_path, explicit_db);
     }
 }

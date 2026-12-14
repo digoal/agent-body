@@ -160,11 +160,13 @@ make build && make install
 export PATH="$HOME/.local/bin:$PATH"
 agent-body preflight && agent-body status
 
-# 方式 B：按需编译零 DuckDB / 零 C++ 运行时精简发行版并自检
-cargo build --locked --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-./target/release/agent-body-probe self-check && ./target/release/agent-body-dba self-check
-./target/release/agent-body-probe metrics | head -n 20
-./target/release/agent-body-probe diagnose
+# 方式 B：按需编译零 DuckDB / 零 C++ 运行时精简发行版并自检（各发行版独立于根 workspace）
+cargo build --locked --release --manifest-path distributions/kernel-minimal/Cargo.toml
+cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml
+cargo build --locked --release --manifest-path distributions/dba-sentinel/Cargo.toml
+./distributions/aiops-probe/target/release/agent-body-probe self-check && ./distributions/dba-sentinel/target/release/agent-body-dba self-check
+./distributions/aiops-probe/target/release/agent-body-probe metrics | head -n 20
+./distributions/aiops-probe/target/release/agent-body-probe diagnose
 ```
 
 ### 2. 日常高频 CLI 工作流

@@ -60,16 +60,18 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ### 2.3 精简发行版编译与自检（零 C++/DuckDB 依赖）
-针对仅需服务端/数据库只读采集而无需 DuckDB 与 Web UI 的场景，可按需编译纯 Rust 精简发行版（`3.9~6.7 MB`）：
+针对仅需服务端/数据库只读采集而无需 DuckDB 与 Web UI 的场景，可按需编译纯 Rust 精简发行版（`3.9~6.7 MB`，各发行版独立于根 workspace，需传 `--manifest-path`）：
 
 ```bash
-cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-./target/release/agent-body-kernel-minimal self-check
-./target/release/agent-body-probe self-check
-./target/release/agent-body-probe metrics | head -n 15
-./target/release/agent-body-probe diagnose
-./target/release/agent-body-dba self-check
-./target/release/agent-body-dba metrics | head -n 15
+cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml
+cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml
+cargo build --release --manifest-path distributions/dba-sentinel/Cargo.toml
+./distributions/kernel-minimal/target/release/agent-body-kernel-minimal self-check
+./distributions/aiops-probe/target/release/agent-body-probe self-check
+./distributions/aiops-probe/target/release/agent-body-probe metrics | head -n 15
+./distributions/aiops-probe/target/release/agent-body-probe diagnose
+./distributions/dba-sentinel/target/release/agent-body-dba self-check
+./distributions/dba-sentinel/target/release/agent-body-dba metrics | head -n 15
 ```
 
 ---
