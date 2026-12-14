@@ -746,7 +746,7 @@ pub(crate) enum EnvCommands {
 pub(crate) enum MemoryCommands {
     #[command(about = "写入一条新记忆（支持 pg_tx 双时态 fact_key 与 expected_epoch）")]
     Add {
-        #[arg(short, long, visible_alias = "category", help = "记忆类型 (decision/task/experience/fact/note)", default_value = "decision")]
+        #[arg(short, long, visible_alias = "category", help = "记忆类型 (decision/task/experience/preference/fact/note)", default_value = "decision")]
         r#type: String,
 
         #[arg(short, long, help = "记忆正文内容")]

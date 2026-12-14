@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "agent-body", version = agent_body::VERSION, about = "Agent Body — 脑体分离 Agent 本体（宿主机具身底座 · Rust 版）")]
+#[command(name = "agent-body", version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"), about = "Agent Body — 脑体分离 Agent 本体（宿主机具身底座 · Rust 版）")]
 pub(crate) struct Cli {
     #[arg(short, long, help = "自定义配置文件路径")]
     pub(crate) config: Option<PathBuf>,

@@ -173,6 +173,9 @@ impl MemoryManager {
         options: MemoryAddOptions,
     ) -> Result<MemoryWriteOutcome> {
         let canonical_type = Self::normalize_memory_type(memory_type)?;
+        if content.trim().is_empty() {
+            anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白");
+        }
         let sanitized_content =
             crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
         let sanitized_summary =
@@ -209,6 +212,9 @@ impl MemoryManager {
         tags: Vec<String>,
     ) -> Result<(Option<String>, MemoryIntakeEvaluation)> {
         let canonical_type = Self::normalize_memory_type(memory_type)?;
+        if content.trim().is_empty() {
+            anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白");
+        }
         let sanitized_content = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(content);
         let sanitized_summary = summary.map(crate::scanner::metadata::SecretRedactor::redact_single_line);
         let filter = MemoryIntakeFilter::default();
@@ -489,6 +495,17 @@ impl MemoryManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_memory_add_rejects_blank_content() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let mgr = MemoryManager::new(storage);
+        for blank in ["", "   ", "\n\t "] {
+            let err = mgr.add("decision", blank, None, None, vec![]).unwrap_err();
+            assert!(err.to_string().contains("EMPTY_MEMORY_CONTENT"), "{err}");
+            assert!(mgr.add_filtered("decision", blank, None, None, vec![]).is_err());
+        }
+    }
 
     #[test]
     fn test_memory_add_and_search() {

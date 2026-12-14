@@ -121,6 +121,10 @@ agent-body hooks generate --client claude --out-dir .
 对于支持 stdin/stdout Hook JSON 协议的客户端（Antigravity / Claude Code / Codex / Hermes），可直接将回调指向原生二进制命令 `agent-body hooks bridge`：
 - 读取标准输入 `{ "hook_event_name", "tool_name", "tool_input", "tool_response" }`（支持 AGY `toolCall.args`/`toolCall.arguments` 与 Claude/Cursor/Codex/Hermes 标准格式）；`session_start`/`stop` 优先按 stdin 中的 `cwd`/`workspace_roots` 匹配所属项目胶囊与跨会话记忆，若 stdin 省略则自动回退到当前进程工作目录 (`current_dir`)；
 - 自动遵循 `[runtime].mode` 与 `AGENT_BODY_MODE` 环境变量覆盖：`bypass` 模式下直接零阻塞透传放行；`shadow_ab` 模式下同步采集对比样本并落库 `audit_events` (`category="ab_shadow"`)；`body_only`（默认）执行完整 AOPCC 前/后置检查、`<2ms` 碰壁自愈处方注入与 **Phase 80 原生 Token 守卫**。
+- **`PreToolUse` 破坏性命令拦截范围（`Bash`，实测清单；仅列这些，其余一律放行）**：
+  - 拦截（`deny`）：`curl|wget … | sh/bash/sudo bash`（含 `bash -c "…|sh"`）、对根目录/`~`/`$HOME`/`/*` 的递归强制删除（`rm -rf`/`rm -fr`）、`git push -f`/`--force`、`chmod -R 777 /`、`mkfs*`、Fork 炸弹。
+  - **不拦截**：`git reset --hard`、`git clean -fdx`、SQL `DROP DATABASE/TABLE`、`rm -rf ./build` 等项目内删除、先下载再执行（`curl -o f && sh f`）。这些由客户端自身的权限确认或 L2 `approval_token` 兜底，请勿误以为已被本体全部防住。
+- **Codex 接线说明**：`agent-body init --client codex --out-dir .` 仅生成 `AGENTS.md`、`.codex/hooks/body_codex_bridge.py` 与 MCP TOML 片段，**不会**替你在 Codex 配置中注册 Hook；MCP 需手工写入 `~/.codex/config.toml`，Hook 是否被 Codex 加载取决于你的 Codex 版本，目前未做端到端验证。
 - **输入解析边界**：`pre_tool` 收到非空畸形 JSON 时按 Fail-Closed 返回阻断（`decision: "deny"`）；收到完全为空的 stdin（如空 EOF 探测）时按无操作返回 `{}`。
 - **Phase 80 原生 Token 守卫与 AGY 开箱套件**：
   - `body_hook_pre` / `hooks pre` / `hooks bridge pre_tool` 内置 `TokenGuardEngine`：阻断 `node_modules`/`__pycache__`/`dist`/`build`/Rust `target`/锁文件/单行压缩文件的无切片整读（保留 `StartLine`/`EndLine <= 200` 行逃生口），对 `>36KB` 或 `>600` 行大文件返回 `overwrite: {"StartLine": 1, "EndLine": 250}`，为 `rg` / 递归 `grep` / 独立 `find` 自动注入忽略规则与 `180` 行截断上限，并将拦截与改写记录至 `audit_events` (`category="hook_pre_token_guard"`)；支持 `AGENT_BODY_TOKEN_GUARD=0` 一键旁路；

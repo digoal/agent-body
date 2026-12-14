@@ -221,6 +221,9 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     evidence,
                     expires_at,
                 } => {
+                    if content.trim().is_empty() {
+                        anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白 (--content)");
+                    }
                     let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
                         || fk_opt.is_some()
