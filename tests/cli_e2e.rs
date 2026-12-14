@@ -33,6 +33,7 @@ enabled = false
     std::fs::write(&cfg_path, cfg_content).expect("write config.toml");
 
     let bin = env!("CARGO_BIN_EXE_agent-body");
+    bootstrap_isolated_db(bin, &cfg_path);
 
     // 1. status
     let status_out = Command::new(bin)
@@ -161,7 +162,7 @@ enabled = false
 #[test]
 fn test_cli_projection_rebuild_and_check() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (cfg_path, _db_path) = write_isolated_cli_config(tmp.path());
+    let (cfg_path, _db_path) = write_and_init_isolated_cli_config(tmp.path());
     let chain_path = tmp.path().join("audit_chain.jsonl");
     let duckdb_path = tmp.path().join("projection.duckdb");
     let bin = env!("CARGO_BIN_EXE_agent-body");
@@ -263,6 +264,24 @@ enabled = false
     (cfg_path, db_path)
 }
 
+fn write_and_init_isolated_cli_config(tmp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (cfg_path, db_path) = write_isolated_cli_config(tmp);
+    bootstrap_isolated_db(env!("CARGO_BIN_EXE_agent-body"), &cfg_path);
+    (cfg_path, db_path)
+}
+
+fn bootstrap_isolated_db(bin: &str, cfg_path: &std::path::Path) {
+    let init_out = Command::new(bin)
+        .args(["--config", cfg_path.to_str().expect("utf8"), "init", "--profile", "core"])
+        .output()
+        .expect("run init");
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+}
+
 #[test]
 fn test_cli_legacy_db_auto_migration_and_bench_run() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -299,6 +318,7 @@ fn test_cli_legacy_db_auto_migration_and_bench_run() {
     }
 
     let bin = env!("CARGO_BIN_EXE_agent-body");
+    bootstrap_isolated_db(bin, &cfg_path);
     let cfg = cfg_path.to_str().expect("utf8");
 
     // 1. CLI bench run --suite micro 应自动迁移旧库并成功落库
@@ -328,8 +348,9 @@ fn test_cli_legacy_db_auto_migration_and_bench_run() {
 #[test]
 fn test_cli_memory_placement_locks_and_demo_commands() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (cfg_path, _db_path) = write_isolated_cli_config(tmp.path());
+    let (cfg_path, _db_path) = write_and_init_isolated_cli_config(tmp.path());
     let bin = env!("CARGO_BIN_EXE_agent-body");
+    bootstrap_isolated_db(bin, &cfg_path);
     let cfg = cfg_path.to_str().expect("utf8");
 
     // 1. memory add (troubleshooting 别名 + 脱敏) & search
@@ -614,6 +635,7 @@ fn test_cli_asset_register_fencing_token_guard() {
     .expect("write config");
 
     let bin = env!("CARGO_BIN_EXE_agent-body");
+    bootstrap_isolated_db(bin, &cfg_path);
     let cfg = cfg_path.to_str().expect("utf8");
     let target_str = target_file.to_str().expect("utf8");
 
