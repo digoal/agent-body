@@ -324,11 +324,15 @@ impl CoordinationEngine {
                         continue;
                     }
                     if ev.event_type == "coordination.lock.acquired" {
-                        // 新锁接管同一资源时，自动核销同资源旧锁的未释放过期提醒
+                        // 新锁接管同一资源时，自动核销同资源旧锁的未释放过期提醒（兼容未规范化或跨符号链接的路径）
+                        let rt_enum = ResourceType::from_str_loose(&rt);
+                        let norm_rid = LockRegistry::normalize_resource_id(&rt_enum, &rid);
                         for prev in tracks.values_mut() {
                             if prev.lock_id != lock_id
                                 && prev.resource_type == rt
-                                && prev.resource_id == rid
+                                && (prev.resource_id == rid
+                                    || LockRegistry::normalize_resource_id(&rt_enum, &prev.resource_id)
+                                        == norm_rid)
                             {
                                 prev.released = true;
                             }

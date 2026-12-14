@@ -23,7 +23,16 @@ const LOCK_STALE: Duration = Duration::from_secs(2);
 const DEFAULT_MAX_CHAIN_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_CHAIN_ARCHIVES: usize = 5;
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_MAX_CHAIN_BYTES_OVERRIDE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn max_chain_bytes() -> u64 {
+    #[cfg(test)]
+    if let Some(v) = TEST_MAX_CHAIN_BYTES_OVERRIDE.with(|c| c.get()) {
+        return v;
+    }
     std::env::var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
@@ -894,15 +903,22 @@ mod tests {
 
     #[test]
     fn append_rotates_and_caps_archives_keeping_valid_chains() {
+        struct MaxBytesGuard;
+        impl Drop for MaxBytesGuard {
+            fn drop(&mut self) {
+                super::TEST_MAX_CHAIN_BYTES_OVERRIDE.with(|c| c.set(None));
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("audit_chain.jsonl");
-        std::env::set_var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES", "250");
+        super::TEST_MAX_CHAIN_BYTES_OVERRIDE.with(|c| c.set(Some(250)));
+        let _guard = MaxBytesGuard;
         for i in 0..16 {
             let mut r = rec(&format!("rot-{}", i), true);
             r.event_id = format!("rot-ev-{}", i);
             append_record_signed(&p, &r, None).unwrap();
         }
-        std::env::remove_var("AGENT_BODY_AUDIT_CHAIN_MAX_BYTES");
+        drop(_guard);
 
         let active_verify = verify(&p).unwrap();
         assert!(active_verify.ok, "active rotated chain must verify: {:?}", active_verify);

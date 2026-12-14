@@ -1503,7 +1503,7 @@ mod tests {
             Some("lock-exp-1"),
             serde_json::json!({
                 "resource_type": "directory",
-                "resource_id": "/tmp/canary-dir/",
+                "resource_id": LockRegistry::normalize_resource_id(&ResourceType::Directory, "/tmp/canary-dir"),
                 "holder_agent": "agt-mcp-1",
                 "expires_at": past_exp,
             }),
@@ -1542,7 +1542,7 @@ mod tests {
             Some("lock-exp-2"),
             serde_json::json!({
                 "resource_type": "directory",
-                "resource_id": "/tmp/canary-dir-2/",
+                "resource_id": LockRegistry::normalize_resource_id(&ResourceType::Directory, "/tmp/canary-dir-2"),
                 "holder_agent": "agt-mcp-1",
                 "expires_at": past_exp,
             }),

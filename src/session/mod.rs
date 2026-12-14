@@ -525,8 +525,23 @@ impl SessionManager {
                     continue;
                 }
                 if let Some(ws) = norm_ws.as_deref() {
-                    if !path_str.starts_with(ws) && std::path::Path::new(path_str).is_absolute() {
-                        continue;
+                    if std::path::Path::new(path_str).is_absolute() {
+                        let norm_path =
+                            crate::body::ContinuityManager::normalize_workspace_root(path_str);
+                        let matches_norm = norm_path
+                            .as_deref()
+                            .map(|p| p.starts_with(ws))
+                            .unwrap_or(false);
+                        let matches_raw = workspace_root
+                            .map(|raw| {
+                                let raw_trimmed = raw.trim().replace('\\', "/");
+                                let raw_base = raw_trimmed.trim_end_matches('/');
+                                !raw_base.is_empty() && path_str.replace('\\', "/").starts_with(raw_base)
+                            })
+                            .unwrap_or(false);
+                        if !matches_norm && !matches_raw {
+                            continue;
+                        }
                     }
                 }
                 push_unique(path_str, out);
