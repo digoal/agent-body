@@ -321,13 +321,13 @@ pub(crate) enum BodyCommands {
     },
     #[command(about = "保存跨大脑连续性接力胶囊 (<=300 tok, 强制脱敏防投毒)")]
     Handoff {
-        #[arg(long)]
+        #[arg(long, visible_alias = "goal-summary")]
         goal: String,
         #[arg(long, default_value = "cli-brain")]
         from_brain: String,
         #[arg(long, default_value = "cli-live")]
         session_id: String,
-        #[arg(long)]
+        #[arg(long, visible_alias = "active-files")]
         files: Option<String>,
         #[arg(long)]
         facts: Option<String>,

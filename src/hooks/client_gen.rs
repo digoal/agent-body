@@ -505,7 +505,7 @@ pub fn default_mcp_snippet() -> Option<(&'static str, String)> {
     let cmd = resolve_agent_body_command();
     let snippet = format_stdio_mcp_json(&cmd);
     Some((
-        "Claude Code: `claude mcp add agent-body -- agent-body mcp`；或写入客户端 mcpServers JSON",
+        "Claude Code: `claude mcp add agent-body -- \"$(which agent-body)\" mcp`；或写入客户端 mcpServers JSON",
         snippet,
     ))
 }
@@ -549,7 +549,7 @@ pub fn client_mcp_snippet(ct: ClientType) -> Option<(&'static str, String)> {
     let stdio_json = format_stdio_mcp_json(&cmd);
     match ct {
         ClientType::Claude => Some((
-            "~/.claude.json 或执行 `claude mcp add agent-body -- agent-body mcp`",
+            "~/.claude.json 或执行 `claude mcp add agent-body -- \"$(which agent-body)\" mcp`",
             stdio_json,
         )),
         ClientType::Cursor => Some((

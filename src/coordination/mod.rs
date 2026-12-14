@@ -95,8 +95,8 @@ impl From<CoordinationLock> for LockInfo {
             scope: c.scope,
             holder_agent: c.holder_agent,
             holder_pid: c.holder_pid,
-            acquired_at: c.acquired_at,
-            expires_at: c.expires_at,
+            acquired_at: format_local_rfc3339(&c.acquired_at),
+            expires_at: format_local_rfc3339(&c.expires_at),
             fencing_token,
             metadata: c.metadata,
         }

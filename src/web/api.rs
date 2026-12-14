@@ -26,7 +26,7 @@ impl<T: Serialize> WebResponse<T> {
             code: 200,
             message: "success".to_string(),
             data: Some(data),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: chrono::Local::now().to_rfc3339(),
         };
         HttpResponse::json(StatusCode::OK, &resp)
     }
@@ -36,7 +36,7 @@ impl<T: Serialize> WebResponse<T> {
             code: status.0,
             message: message.to_string(),
             data: Some(data),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: chrono::Local::now().to_rfc3339(),
         };
         HttpResponse::json(status, &resp)
     }
@@ -48,7 +48,7 @@ impl WebResponse<()> {
             code: status.0,
             message: message.to_string(),
             data: None,
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: chrono::Local::now().to_rfc3339(),
         };
         HttpResponse::json(status, &resp)
     }

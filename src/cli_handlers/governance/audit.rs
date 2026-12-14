@@ -40,7 +40,7 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     for r in &rows {
                         println!(
                             "  [{}] {} | {} | {}.{} | outcome={} | target={} | trace={}",
-                            r.created_at,
+                            agent_body::coordination::format_local_rfc3339(&r.created_at),
                             r.domain,
                             r.actor_kind,
                             r.category,
