@@ -229,7 +229,14 @@ impl FactFacade {
             "automation".to_string()
         } else if q.starts_with('/') && (q.ends_with(".conf") || q.ends_with(".toml") || q.ends_with(".sh") || q.ends_with(".service")) {
             "impact".to_string()
-        } else if q.contains("源码") || q.contains("仓库") || q.contains("git") || q.contains("repo") {
+        } else if q.contains("源码")
+            || q.contains("仓库")
+            || q.contains("repo")
+            || q.contains("github")
+            || q.contains("gitee")
+            || q.contains("gitlab")
+            || (q.contains("git") && !q.eq_ignore_ascii_case("git"))
+        {
             "repo".to_string()
         } else if q.contains("资料") || q.contains("笔记") || q.contains("权威") || q.contains("文档") {
             "doc".to_string()

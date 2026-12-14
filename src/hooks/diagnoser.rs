@@ -196,8 +196,10 @@ impl OptimisticFailureDiagnoser {
         }
         let err_lower = combined_err.to_lowercase();
         let cmd_str = args
-            .get("command")
+            .get("CommandLine")
+            .or_else(|| args.get("command"))
             .or_else(|| args.get("cmd"))
+            .or_else(|| args.get("Command"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
@@ -226,8 +228,18 @@ impl OptimisticFailureDiagnoser {
 
         // 模式 4：端口占用冲突 (Address already in use / EADDRINUSE)
         if err_lower.contains("address already in use") || err_lower.contains("eaddrinuse") {
-            let port = extract_port_hint(args, &combined_err, cmd_str).unwrap_or(8080);
             let mut actions = Vec::new();
+            let Some(port) = extract_port_hint(args, &combined_err, cmd_str) else {
+                actions.push("请运行 `agent-body platform ports` 查看当前占用端口，或使用 `--port <空闲端口>` 重试".to_string());
+                return Some(FailureRecoveryPrescription {
+                    failure_kind: "PORT_ADDR_IN_USE".to_string(),
+                    target: "port:unknown".to_string(),
+                    root_cause: "发生端口绑定冲突 (EADDRINUSE)，未能从命令或报错文本中识别具体端口号".to_string(),
+                    recovery_actions: actions,
+                    lease_downgraded: false,
+                    elapsed_us: t0.elapsed().as_micros(),
+                });
+            };
             let root_cause = match ProcessNetTopology::check_port(port, 3) {
                 Ok(res) if res.status.eq_ignore_ascii_case("occupied") => {
                     let proc_info = res
@@ -675,8 +687,9 @@ fn extract_port_hint(args: &Value, err_text: &str, cmd_str: &str) -> Option<u16>
     let combined = format!("{} {}", err_text, cmd_str);
     let patterns = [
         r"(?i)port\s+[:=]?\s*(\d{2,5})",
-        r"(?i)(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})",
+        r"(?i)(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::\]|::1?):(\d{2,5})",
         r"(?i)(?:--port|-p)\s*[=\s]?\s*(\d{2,5})",
+        r":(\d{2,5})\b",
     ];
     for pat in patterns {
         if let Ok(re) = regex::Regex::new(pat) {
@@ -687,6 +700,17 @@ fn extract_port_hint(args: &Value, err_text: &str, cmd_str: &str) -> Option<u16>
                             return Some(p);
                         }
                     }
+                }
+            }
+        }
+    }
+    // 命令行常见独立端口位置参数，如 `python3 -m http.server 8756`、`nc -l 8756`
+    for tok in cmd_str.split_whitespace().rev() {
+        let cleaned = tok.trim_matches(|c: char| !c.is_ascii_digit());
+        if cleaned.len() >= 4 && cleaned.len() <= 5 && cleaned == tok {
+            if let Ok(p) = cleaned.parse::<u16>() {
+                if (1024..=65535).contains(&p) {
+                    return Some(p);
                 }
             }
         }
@@ -875,5 +899,25 @@ mod tests {
         assert_eq!(infer_capability_intent("target", "target: command not found"), "target");
         assert_eq!(infer_capability_intent("rg", "zsh: command not found: rg"), "search");
         assert_eq!(infer_capability_intent("ag", "ag: command not found"), "search");
+    }
+
+    #[test]
+    fn test_extract_port_hint_handles_positional_and_unknown_ports() {
+        assert_eq!(
+            extract_port_hint(
+                &serde_json::json!({"CommandLine": "python3 -m http.server 8756"}),
+                "OSError: [Errno 98] Address already in use",
+                "python3 -m http.server 8756"
+            ),
+            Some(8756)
+        );
+        assert_eq!(
+            extract_port_hint(
+                &serde_json::json!({"command": "serve"}),
+                "Address already in use",
+                "serve"
+            ),
+            None
+        );
     }
 }

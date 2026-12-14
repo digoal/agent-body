@@ -99,7 +99,18 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
                 .map(|s| s.trim().is_empty())
                 .unwrap_or(true);
             if missing_name {
-                if let Some(raw_tool) = extract_str(raw, &["tool_name", "toolName", "name"]) {
+                let inner_tool = ["toolName", "tool_name", "name"]
+                    .iter()
+                    .find_map(|k| {
+                        tc.get(*k)
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string)
+                    });
+                if let Some(raw_tool) =
+                    inner_tool.or_else(|| extract_str(raw, &["tool_name", "toolName", "name"]))
+                {
                     tc.insert("name".to_string(), Value::String(map_tool_name(&raw_tool)));
                 }
             }
@@ -1066,5 +1077,19 @@ mod tests {
                 .unwrap_or("")
                 .contains("Connection refused")
         );
+    }
+
+    #[test]
+    fn normalize_agy_tool_call_fills_name_from_inner_tool_name() {
+        let raw = json!({
+            "hook_event_name": "PreToolUse",
+            "toolCall": {
+                "toolName": "read_file",
+                "arguments": {"Path": "/repo/node_modules/a/index.js"}
+            }
+        });
+        let norm = normalize_incoming_payload(BridgeClient::Agy, "pre_tool", &raw);
+        assert_eq!(norm["toolCall"]["name"], "read_file");
+        assert_eq!(norm["toolCall"]["args"]["Path"], "/repo/node_modules/a/index.js");
     }
 }
