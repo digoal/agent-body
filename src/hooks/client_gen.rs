@@ -686,6 +686,32 @@ mod tests {
             let opt_mode = fs::metadata(&opt_file).unwrap().permissions().mode();
             assert_eq!(opt_mode & 0o111, 0o111, "token_optimizer.py 必须具有可执行权限");
         }
+
+        let opt_src = fs::read_to_string(&opt_file).unwrap();
+        assert!(
+            opt_src.contains("toolCall") && opt_src.contains("toolName"),
+            "token_optimizer.py 必须兼容 AGY toolCall.toolName"
+        );
+        if let Ok(mut child) = std::process::Command::new("python3")
+            .arg(&opt_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+        {
+            use std::io::Write;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(
+                    br#"{"toolCall":{"toolName":"read_file","args":{"Path":"/tmp/demo/package-lock.json"}}}"#,
+                );
+            }
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                stdout.contains("\"deny\""),
+                "token_optimizer.py 应对 AGY toolCall.toolName 未切片读取锁文件返回 deny, got: {stdout}"
+            );
+        }
     }
 
     #[test]
