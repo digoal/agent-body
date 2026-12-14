@@ -145,18 +145,20 @@ GET /api/v1/sessions/tool-stats   # 兼容别名 /api/v1/sessions/statements
   &sort_by=p95        # 排序字段：p95 | total | calls | errors
 ```
 
-返回 JSON 结构 `SessionToolStatsReport`：
+返回 JSON 结构 `SessionStatementsReport`：
 
 | 字段 | 说明 |
 |---|---|
 | `generated_at` | 报告生成时间（ISO 8601） |
-| `window_secs` | 统计窗口 |
-| `top_tools` | `ToolStatRow[]` — 慢工具 Top-N |
-| `agent_trends` | `AgentP95Trend[]` — 跨 Agent P95 时序趋势 |
+| `window_secs` | 统计窗口（秒） |
+| `sort_by` | 排序字段（`p95` / `total` / `calls` / `errors`） |
+| `total_events` | 窗口内纳入统计的总事件数 |
+| `top_slow_tools` | `ToolStatRow[]` — 慢工具 Top-N |
+| `agent_p95_trends` | `AgentP95Trend[]` — 跨 Agent P95 时序趋势 |
 
-**ToolStatRow 字段**：`tool_key`（`category:tool_name`）、`calls`、`errors`、`p50_ms`、`p95_ms`、`p99_ms`、`total_ms`、`stddev_ms`、`last_seen`
+**ToolStatRow 字段**：`tool_key`（`category:tool_name`）、`category`、`tool_name`、`calls`、`error_count`、`error_rate_pct`、`total_time_ms`、`mean_time_ms`、`min_time_ms`、`max_time_ms`、`p95_time_ms`、`p99_time_ms`、`stddev_time_ms`、`total_out_bytes`、`agents_used`、`last_seen_at`
 
-**AgentP95Trend 字段**：`agent_id`、`buckets`（时间分桶 P95 数组）、`trend_direction`（`improving` / `degrading` / `stable` / `insufficient_data`）
+**AgentP95Trend 字段**：`agent_id`、`client`、`total_calls`、`error_count`、`mean_time_ms`、`p50_time_ms`、`p95_time_ms`、`max_time_ms`、`buckets`（时间分桶 `{ bucket_start, calls, errors, p95_ms, mean_ms }` 数组）、`trend_direction`（`improving` / `degrading` / `stable` / `insufficient`）、`delta_pct`
 
 ### ActiveSessionRow 新增字段
 

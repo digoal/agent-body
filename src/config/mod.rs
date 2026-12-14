@@ -261,6 +261,7 @@ impl Config {
         if config_path.exists() {
             let content = std::fs::read_to_string(&config_path)
                 .with_context(|| format!("读取配置文件失败: {:?}", config_path))?;
+            warn_misplaced_storage_keys(&content, &config_path);
             let mut cfg: Config = toml::from_str(&content)
                 .with_context(|| format!("解析配置文件 TOML 失败: {:?}", config_path))?;
             cfg.normalize_paths();
@@ -884,6 +885,33 @@ pub fn restrict_private_permissions(path: &Path, is_dir: bool) {
     }
 }
 
+/// 检测误写在 `[storage]` 节下的顶层路径键（`data_dir` / `db_path`），避免被 serde 静默忽略
+fn detect_misplaced_storage_keys(content: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let Ok(toml::Value::Table(root)) = toml::from_str::<toml::Value>(content) else {
+        return found;
+    };
+    if let Some(toml::Value::Table(storage)) = root.get("storage") {
+        if storage.contains_key("data_dir") {
+            found.push("data_dir");
+        }
+        if storage.contains_key("db_path") {
+            found.push("db_path");
+        }
+    }
+    found
+}
+
+fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
+    let misplaced = detect_misplaced_storage_keys(content);
+    if !misplaced.is_empty() {
+        eprintln!(
+            "[config][WARN] {:?} 中 [storage] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
+            config_path, misplaced
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1154,5 +1182,13 @@ timeout_ms = 1000
         .expect("write explicit toml");
         let loaded3 = Config::load_or_default(Some(&cfg_path)).expect("load3");
         assert_eq!(loaded3.db_path, explicit_db);
+    }
+
+    #[test]
+    fn test_detect_misplaced_storage_keys() {
+        let bad = "[storage]\ndata_dir = \"/tmp/x\"\ndb_path = \"/tmp/x/body.db\"\n";
+        assert_eq!(detect_misplaced_storage_keys(bad), vec!["data_dir", "db_path"]);
+        let good = "data_dir = \"/tmp/x\"\n[storage]\nprovider = \"sqlite\"\n";
+        assert!(detect_misplaced_storage_keys(good).is_empty());
     }
 }
