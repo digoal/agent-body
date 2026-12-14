@@ -200,10 +200,17 @@ impl AgentHookEngine {
 
         let tool_lower = tool_name.to_lowercase();
 
-        // 1. 端口占用预警 (如 bind_port, run_server, start_daemon 等工具或带 port 参数)
+        // 1. 端口占用预警 (如 bind_port, run_server, start_daemon 等工具或带 port 参数 / 命令行监听端口)
         let port_opt = args.get("port")
             .and_then(|v| v.as_u64())
-            .map(|p| p as u16);
+            .map(|p| p as u16)
+            .or_else(|| {
+                args.get("command")
+                    .or_else(|| args.get("cmd"))
+                    .or_else(|| args.get("CommandLine"))
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::hooks::shell_guard::extract_listen_port)
+            });
 
         if let Some(port) = port_opt {
             // 物理端口检查
@@ -1171,6 +1178,29 @@ mod tests {
             !res.suggestions.iter().any(|s| s.contains("cron")),
             "must not emit bogus cron placement hint: {:?}",
             res.suggestions
+        );
+    }
+
+    #[test]
+    fn pre_tool_call_detects_occupied_listen_port_from_bash_command() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind temp port");
+        let port = listener.local_addr().expect("local_addr").port();
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = AgentHookEngine::new(storage);
+        let res = engine.pre_tool_call_with_context(
+            "Bash",
+            &serde_json::json!({ "command": format!("python3 -m http.server {}", port) }),
+            crate::config::RuntimeMode::BodyOnly,
+            "live",
+            Some("agent-a"),
+            Some("sess-a"),
+            None,
+        );
+        assert!(
+            res.has_warnings && res.warnings.iter().any(|w| w.contains(&port.to_string())),
+            "expected occupied port warning for {}, got {:?}",
+            port,
+            res
         );
     }
 }

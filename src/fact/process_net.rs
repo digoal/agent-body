@@ -208,11 +208,12 @@ impl ProcessNetTopology {
             let ip = Ipv4Addr::from(ip_num.to_be());
             Some((ip.to_string(), port))
         } else {
-            // IPv6
+            // Linux /proc/net/tcp6 按 4 个宿主机字节序 u32 存储 IPv6 地址
             if parts[0].len() == 32 {
                 let mut bytes = [0u8; 16];
-                for (i, slot) in bytes.iter_mut().enumerate() {
-                    *slot = u8::from_str_radix(&parts[0][i * 2..i * 2 + 2], 16).ok()?;
+                for i in 0..4 {
+                    let word = u32::from_str_radix(&parts[0][i * 8..(i + 1) * 8], 16).ok()?;
+                    bytes[i * 4..(i + 1) * 4].copy_from_slice(&word.to_ne_bytes());
                 }
                 let ip = Ipv6Addr::from(bytes);
                 Some((ip.to_string(), port))
@@ -466,5 +467,14 @@ mod tests {
         assert!(!sanitized.contains("TopSecret9"));
         assert!(!sanitized.contains("sk-1234567890abcdef"));
         assert!(sanitized.contains("postgres://admin:<REDACTED>@10.0.0.5:5432/app"));
+    }
+
+    #[test]
+    fn test_parse_ip_port_hex_ipv6_loopback() {
+        let parsed = ProcessNetTopology::parse_ip_port_hex(
+            "00000000000000000000000001000000:1538",
+            "tcp6",
+        );
+        assert_eq!(parsed, Some(("::1".to_string(), 5432)));
     }
 }

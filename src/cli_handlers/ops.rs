@@ -727,7 +727,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     let ports = probe.listening_ports()?;
                     println!("平台探针 `{}` 识别监听端口 {} 个：", probe.name(), ports.len());
                     for p in ports.iter().filter(|p| !p.is_system_daemon) {
-                        println!("  - {}/{} {} pid={:?} {}", p.port, p.protocol, p.bind_ip, p.pid, p.process_name.as_deref().unwrap_or("-"));
+                        let pid_str = p.pid.map(|id| id.to_string()).unwrap_or_else(|| "-".to_string());
+                        println!("  - {}/{} {} pid={} {}", p.port, p.protocol, p.bind_ip, pid_str, p.process_name.as_deref().unwrap_or("-"));
                     }
                 }
                 PlatformCommands::Services => {

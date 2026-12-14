@@ -755,32 +755,38 @@ impl LinksEngine {
 }
 
 fn resolve_python_import_target(asset_path: &str, mod_name: &str, bases: &[String]) -> Option<String> {
+    let mod_rel = mod_name.replace('.', "/");
+    // 1. 优先沿源码路径向上查找同仓库内模块 (<ancestor>/<mod>.py 或 <ancestor>/<mod>/__init__.py)
+    if let Some(parent) = std::path::Path::new(asset_path).parent() {
+        for ancestor in parent.ancestors().take(6) {
+            if ancestor.as_os_str().is_empty() || ancestor == std::path::Path::new("/") {
+                break;
+            }
+            let cand_py = ancestor.join(format!("{}.py", mod_rel));
+            if cand_py.exists() {
+                let resolved = std::fs::canonicalize(&cand_py).unwrap_or(cand_py);
+                return Some(resolved.to_string_lossy().to_string());
+            }
+            let cand_pkg = ancestor.join(&mod_rel).join("__init__.py");
+            if cand_pkg.exists() {
+                let resolved = std::fs::canonicalize(&cand_pkg).unwrap_or(cand_pkg);
+                return Some(resolved.to_string_lossy().to_string());
+            }
+        }
+    }
     if mod_name.starts_with("shared_proj") {
-        let rel = mod_name.replace('.', "/");
         for b in bases {
-            let py_file = format!("{}/{}.py", b, rel);
+            let py_file = format!("{}/{}.py", b, mod_rel);
             if std::path::Path::new(&py_file).exists() {
                 return Some(py_file);
             }
-            let dir_path = format!("{}/{}", b, rel);
+            let dir_path = format!("{}/{}", b, mod_rel);
             if std::path::Path::new(&dir_path).exists() {
                 return Some(dir_path);
             }
         }
         if let Some(first_base) = bases.first() {
-            return Some(format!("{}/{}", first_base, rel));
-        }
-    }
-    let mod_rel = mod_name.replace('.', "/");
-    // 1. 优先检查脚本所在同级目录是否存在 <mod>.py 或 <mod>/__init__.py
-    if let Some(parent) = std::path::Path::new(asset_path).parent() {
-        let sibling_py = parent.join(format!("{}.py", mod_rel));
-        if sibling_py.exists() {
-            return Some(sibling_py.to_string_lossy().to_string());
-        }
-        let sibling_pkg = parent.join(&mod_rel).join("__init__.py");
-        if sibling_pkg.exists() {
-            return Some(sibling_pkg.to_string_lossy().to_string());
+            return Some(format!("{}/{}", first_base, mod_rel));
         }
     }
     // 2. 其次检查工作区 shared_proj/ 下是否存在对应模块
@@ -997,5 +1003,28 @@ mod tests {
             .unwrap();
         let _ = std::fs::remove_file(&tmp_md);
         assert_eq!(cnt_md, 0, "真实 .md 中的 CLI 示例与端口文本不应产生假边");
+    }
+
+    #[test]
+    fn test_resolve_python_import_target_same_repo_ancestor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let shared = dir.path().join("shared_proj");
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&shared).expect("create shared_proj");
+        std::fs::create_dir_all(&src).expect("create src");
+        let helper = shared.join("helper.py");
+        let app = src.join("app.py");
+        std::fs::write(&helper, "def connect_pg(): pass\n").expect("write helper");
+        std::fs::write(&app, "from shared_proj.helper import connect_pg\n").expect("write app");
+
+        let storage = std::sync::Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let engine = LinksEngine::new(storage);
+        let cnt = engine.refresh_links_for_asset(&app).expect("refresh_links_for_asset");
+        assert_eq!(cnt, 1);
+        let links = engine
+            .query_links("asset", &helper.to_string_lossy())
+            .expect("query_links");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].source_id, app.to_string_lossy());
     }
 }
