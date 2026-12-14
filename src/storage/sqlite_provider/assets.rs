@@ -32,13 +32,13 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
              WHERE type = 'table' AND name IN (
                  'memories', 'assets', 'coordination_locks', 'body_checkpoints',
                  'fact_nodes', 'fact_edges', 'scan_jobs', 'placement_rules',
-                 'scan_policies', 'kernel_event_log', 'audit_events'
+                 'scan_policies', 'kernel_event_log', 'audit_events', 'semantic_dictionary'
              )",
             [],
             |row| row.get(0),
         )
         .unwrap_or(0);
-    if critical_count != 11 {
+    if critical_count != 12 {
         return false;
     }
     let has_workspace_root: i64 = conn

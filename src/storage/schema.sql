@@ -662,3 +662,16 @@ CREATE TABLE IF NOT EXISTS graph_neg_cache (
 );
 
 CREATE INDEX IF NOT EXISTS idx_graph_neg_cache_rule_exp ON graph_neg_cache(rule_kind, expires_at);
+
+CREATE TABLE IF NOT EXISTS semantic_dictionary (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind                  TEXT NOT NULL,
+    term                  TEXT NOT NULL,
+    canonical             TEXT NOT NULL,
+    source                TEXT NOT NULL DEFAULT 'file',
+    updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    UNIQUE(kind, term)
+);
+
+CREATE INDEX IF NOT EXISTS idx_semantic_dict_kind_term ON semantic_dictionary(kind, term);
+CREATE INDEX IF NOT EXISTS idx_semantic_dict_canonical ON semantic_dictionary(canonical);

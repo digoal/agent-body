@@ -504,6 +504,19 @@ CREATE TABLE IF NOT EXISTS graph_neg_cache (
 
 CREATE INDEX IF NOT EXISTS idx_pg_graph_neg_cache_rule_exp ON graph_neg_cache(rule_kind, expires_at);
 
+CREATE TABLE IF NOT EXISTS semantic_dictionary (
+    id                    BIGSERIAL PRIMARY KEY,
+    kind                  TEXT NOT NULL,
+    term                  TEXT NOT NULL,
+    canonical             TEXT NOT NULL,
+    source                TEXT NOT NULL DEFAULT 'file',
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(kind, term)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pg_semantic_dict_kind_term ON semantic_dictionary(kind, term);
+CREATE INDEX IF NOT EXISTS idx_pg_semantic_dict_canonical ON semantic_dictionary(canonical);
+
 CREATE TABLE IF NOT EXISTS migrations (
     version INTEGER PRIMARY KEY,
     description TEXT NOT NULL,

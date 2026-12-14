@@ -439,6 +439,19 @@ CREATE TABLE IF NOT EXISTS graph_neg_cache (
 
 CREATE INDEX IF NOT EXISTS idx_duck_graph_neg_cache_rule_exp ON graph_neg_cache(rule_kind, expires_at);
 
+CREATE TABLE IF NOT EXISTS semantic_dictionary (
+    id                    INTEGER PRIMARY KEY,
+    kind                  VARCHAR NOT NULL,
+    term                  VARCHAR NOT NULL,
+    canonical             VARCHAR NOT NULL,
+    source                VARCHAR NOT NULL DEFAULT 'file',
+    updated_at            VARCHAR DEFAULT (strftime(now(), '%Y-%m-%dT%H:%M:%SZ')),
+    UNIQUE(kind, term)
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_semantic_dict_kind_term ON semantic_dictionary(kind, term);
+CREATE INDEX IF NOT EXISTS idx_duck_semantic_dict_canonical ON semantic_dictionary(canonical);
+
 CREATE TABLE IF NOT EXISTS migrations (
     version INTEGER PRIMARY KEY,
     description VARCHAR NOT NULL,

@@ -457,6 +457,10 @@ pub struct KnowledgeGraphConfig {
     #[serde(default)]
     pub aliases: std::collections::HashMap<String, String>,
 
+    /// 可编辑语义字典文件路径（默认 None -> `{data_dir}/dictionary.toml`）
+    #[serde(default)]
+    pub dictionary_path: Option<PathBuf>,
+
     /// 是否启用 Relate 嵌入式 openCypher 图谱引擎 (contrib/graph_relate + librelate_ffi.so)
     #[serde(default)]
     pub relate_enabled: bool,

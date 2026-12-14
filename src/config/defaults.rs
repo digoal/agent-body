@@ -244,6 +244,7 @@ impl Default for KnowledgeGraphConfig {
             min_vec_similarity: default_kg_min_vec_similarity(),
             strict_identifier_vec_gate: default_true_flag(),
             aliases: std::collections::HashMap::new(),
+            dictionary_path: None,
             relate_enabled: false,
             relate_db_path: None,
             relate_lib_path: None,

@@ -38,18 +38,19 @@ pub use event_archive::{
 #[derive(Clone)]
 pub struct Storage {
     provider: Arc<dyn StorageProvider>,
+    sqlite: Option<SqliteStorageProvider>,
     event_bus: Option<crate::hooks::EventBusHandle>,
 }
 
 impl Storage {
     /// 基于自定义 StorageProvider 构建存储门面
     pub fn new(provider: Arc<dyn StorageProvider>) -> Self {
-        Self { provider, event_bus: None }
+        Self { provider, sqlite: None, event_bus: None }
     }
 
     /// 关联异步事件总线句柄
     pub fn with_event_bus(provider: Arc<dyn StorageProvider>, event_bus: crate::hooks::EventBusHandle) -> Self {
-        Self { provider, event_bus: Some(event_bus) }
+        Self { provider, sqlite: None, event_bus: Some(event_bus) }
     }
 
     pub fn set_event_bus(&mut self, event_bus: crate::hooks::EventBusHandle) {
@@ -75,7 +76,8 @@ impl Storage {
     pub fn open(path: &Path) -> Result<Self> {
         let provider = SqliteStorageProvider::open(path)?;
         Ok(Self {
-            provider: Arc::new(provider),
+            provider: Arc::new(provider.clone()),
+            sqlite: Some(provider),
             event_bus: None,
         })
     }
@@ -84,7 +86,8 @@ impl Storage {
     pub fn open_in_memory() -> Result<Self> {
         let provider = SqliteStorageProvider::open_in_memory()?;
         Ok(Self {
-            provider: Arc::new(provider),
+            provider: Arc::new(provider.clone()),
+            sqlite: Some(provider),
             event_bus: None,
         })
     }
@@ -107,6 +110,7 @@ impl Storage {
                 let provider = PgStorageProvider::connect(url)?;
                 Ok(Self {
                     provider: Arc::new(provider),
+                    sqlite: None,
                     event_bus: None,
                 })
             }
@@ -117,6 +121,7 @@ impl Storage {
                 let provider = DuckDbStorageProvider::open(&path)?;
                 Ok(Self {
                     provider: Arc::new(provider),
+                    sqlite: None,
                     event_bus: None,
                 })
             }
@@ -125,8 +130,21 @@ impl Storage {
                     &config.db_path,
                     busy_timeout_ms,
                 )?;
+                let dict_path = config.dictionary_path();
+                if config.data_dir.exists() || dict_path.exists() {
+                    if let Err(err) = provider.sync_semantic_dictionary_if_needed(
+                        &dict_path,
+                        &config.knowledge_graph.aliases,
+                    ) {
+                        eprintln!(
+                            "[DICT][WARN] 同步语义字典 {:?} 至数据库失败（将回退默认字典）: {}",
+                            dict_path, err
+                        );
+                    }
+                }
                 Ok(Self {
-                    provider: Arc::new(provider),
+                    provider: Arc::new(provider.clone()),
+                    sqlite: Some(provider),
                     event_bus: None,
                 })
             }
@@ -136,6 +154,44 @@ impl Storage {
     /// 手工触发底层 Schema 初始化与热迁移
     pub fn init_schema(&self) -> Result<()> {
         self.provider.init()
+    }
+
+    /// 将可编辑语义字典同步导入数据库（返回是否发生了写入更新）
+    pub fn sync_semantic_dictionary(
+        &self,
+        dict_path: &Path,
+        config_aliases: &std::collections::HashMap<String, String>,
+    ) -> Result<bool> {
+        match &self.sqlite {
+            Some(sqlite) => sqlite.sync_semantic_dictionary_if_needed(dict_path, config_aliases),
+            None => Ok(false),
+        }
+    }
+
+    /// 从数据库加载最新术语别名与停用词字典（非 SQLite 或未同步时回退默认内置字典）
+    pub fn load_alias_canonicalizer(&self) -> crate::fact::AliasCanonicalizer {
+        if let Some(sqlite) = &self.sqlite {
+            if let Ok(canon) = sqlite.load_alias_canonicalizer() {
+                return canon;
+            }
+        }
+        crate::fact::AliasCanonicalizer::default()
+    }
+
+    /// 基于数据库索引快速反查单条术语规范词
+    pub fn lookup_dictionary_alias(&self, term: &str) -> Result<Option<String>> {
+        match &self.sqlite {
+            Some(sqlite) => sqlite.lookup_dictionary_alias(term),
+            None => Ok(None),
+        }
+    }
+
+    /// 基于数据库索引快速判断是否为停用词
+    pub fn is_dictionary_stopword(&self, term: &str) -> Result<bool> {
+        match &self.sqlite {
+            Some(sqlite) => sqlite.is_dictionary_stopword(term),
+            None => Ok(false),
+        }
     }
 }
 

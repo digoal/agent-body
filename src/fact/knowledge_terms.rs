@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use crate::scanner::redactor::{PromptInjectionScanner, SecretRedactor};
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,7 @@ pub(crate) fn make_preview(heading_path: &str, body: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct AliasCanonicalizer {
     map: HashMap<String, String>,
+    stopwords: HashSet<String>,
 }
 
 impl Default for AliasCanonicalizer {
@@ -212,70 +213,8 @@ impl Default for AliasCanonicalizer {
 impl AliasCanonicalizer {
     pub fn new(custom: &HashMap<String, String>) -> Self {
         let mut map = HashMap::new();
-        let builtins = [
-            ("pg", "postgresql"),
-            ("psql", "postgresql"),
-            ("postgres", "postgresql"),
-            ("postgresql", "postgresql"),
-            ("k8s", "kubectl"),
-            ("kubectl", "kubectl"),
-            ("ck", "clickhouse"),
-            ("clickhouse", "clickhouse"),
-            ("es", "elasticsearch"),
-            ("elasticsearch", "elasticsearch"),
-            ("prom", "prometheus"),
-            ("prometheus", "prometheus"),
-            ("py", "python3"),
-            ("python", "python3"),
-            ("python3", "python3"),
-            ("js", "node"),
-            ("node", "node"),
-            ("nodejs", "node"),
-            ("ts", "typescript"),
-            ("typescript", "typescript"),
-            ("tf", "terraform"),
-            ("terraform", "terraform"),
-            ("dk", "docker"),
-            ("docker", "docker"),
-            ("my", "mysql"),
-            ("mysql", "mysql"),
-            ("rd", "redis"),
-            ("redis", "redis"),
-            ("fts", "fts5"),
-            ("fts5", "fts5"),
-            ("vec", "embedding"),
-            ("vector", "embedding"),
-            ("vectors", "embedding"),
-            ("embedding", "embedding"),
-            ("embeddings", "embedding"),
-            ("向量", "embedding"),
-            ("词向量", "embedding"),
-            ("rag", "graphrag"),
-            ("graphrag", "graphrag"),
-            ("sqlite", "sqlite"),
-            ("sqlite3", "sqlite"),
-            ("duckdb", "duckdb"),
-            ("wal", "wal"),
-            ("checkpoint", "checkpoint"),
-            ("mvcc", "mvcc"),
-            ("rrf", "rrf"),
-            ("bm25", "bm25"),
-            ("mcp", "mcp"),
-            ("olap", "olap"),
-            ("oltp", "oltp"),
-            ("hbm", "hbm"),
-            ("gpu", "gpu"),
-            ("svg", "svg"),
-            ("agent-body", "agent-body"),
-            ("agent_body", "agent-body"),
-            ("know-how", "knowhow"),
-            ("knowhow", "knowhow"),
-            ("aopcc", "aopcc"),
-            ("shadow_ab", "shadow_ab"),
-            ("shadow-ab", "shadow_ab"),
-        ];
-        for (k, v) in builtins {
-            map.insert(k.to_string(), v.to_string());
+        for (k, v) in crate::fact::dictionary::default_builtin_aliases() {
+            map.insert((*k).to_string(), (*v).to_string());
         }
         for (k, v) in custom {
             let kk = k.trim().to_ascii_lowercase();
@@ -284,7 +223,38 @@ impl AliasCanonicalizer {
                 map.insert(kk, vv);
             }
         }
-        Self { map }
+        let stopwords = crate::fact::dictionary::default_builtin_stopwords()
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        Self { map, stopwords }
+    }
+
+    pub fn from_entries(
+        aliases: impl IntoIterator<Item = (String, String)>,
+        stopwords: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut map = HashMap::new();
+        for (k, v) in aliases {
+            let kk = k.trim().to_ascii_lowercase();
+            let vv = v.trim().to_ascii_lowercase();
+            if !kk.is_empty() && !vv.is_empty() {
+                map.insert(kk, vv);
+            }
+        }
+        let mut sw = HashSet::new();
+        for s in stopwords {
+            let ss = s.trim().to_ascii_lowercase();
+            if !ss.is_empty() {
+                sw.insert(ss);
+            }
+        }
+        Self { map, stopwords: sw }
+    }
+
+    pub fn is_stopword(&self, term: &str) -> bool {
+        let lower = term.trim().to_ascii_lowercase();
+        self.stopwords.contains(&lower)
     }
 
     pub fn canonicalize(&self, raw: &str) -> String {
@@ -317,83 +287,6 @@ impl AliasCanonicalizer {
     }
 }
 
-fn is_stopword(term: &str) -> bool {
-    matches!(
-        term,
-        "the"
-            | "and"
-            | "for"
-            | "with"
-            | "from"
-            | "that"
-            | "this"
-            | "are"
-            | "was"
-            | "were"
-            | "into"
-            | "use"
-            | "using"
-            | "not"
-            | "but"
-            | "can"
-            | "will"
-            | "has"
-            | "have"
-            | "true"
-            | "false"
-            | "none"
-            | "null"
-            | "pub"
-            | "fn"
-            | "let"
-            | "mut"
-            | "self"
-            | "str"
-            | "string"
-            | "vec"
-            | "result"
-            | "option"
-            | "struct"
-            | "impl"
-            | "mod"
-            | "http"
-            | "https"
-            | "com"
-            | "org"
-            | "users"
-            | "digoal"
-            | "new"
-            | "src"
-            | "doc"
-            | "docs"
-            | "markdown"
-            | "md"
-            | "如果"
-            | "但是"
-            | "因为"
-            | "所以"
-            | "可以"
-            | "需要"
-            | "进行"
-            | "实现"
-            | "支持"
-            | "相关"
-            | "使用"
-            | "通过"
-            | "问题"
-            | "方案"
-            | "我们"
-            | "你们"
-            | "他们"
-            | "以及"
-            | "或者"
-            | "一个"
-            | "什么"
-            | "如何"
-            | "怎么"
-    )
-}
-
 fn is_cjk_char(c: char) -> bool {
     matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF)
 }
@@ -403,7 +296,7 @@ fn push_ascii_identifier_tokens(seg: &str, aliases: &AliasCanonicalizer, out: &m
         return;
     }
     let whole = aliases.canonicalize(seg);
-    if whole.len() >= 2 && !is_stopword(&whole) && !out.contains(&whole) {
+    if whole.len() >= 2 && !aliases.is_stopword(&whole) && !out.contains(&whole) {
         out.push(whole);
     }
 
@@ -423,7 +316,7 @@ fn push_ascii_identifier_tokens(seg: &str, aliases: &AliasCanonicalizer, out: &m
             let is_digit_boundary = i > 0 && ch.is_ascii_digit() != chars[i - 1].is_ascii_digit();
             if (is_upper_boundary || is_digit_boundary) && !cur.is_empty() {
                 let c_sub = aliases.canonicalize(&cur);
-                if c_sub.len() >= 2 && !is_stopword(&c_sub) && !out.contains(&c_sub) {
+                if c_sub.len() >= 2 && !aliases.is_stopword(&c_sub) && !out.contains(&c_sub) {
                     out.push(c_sub);
                 }
                 cur.clear();
@@ -432,7 +325,7 @@ fn push_ascii_identifier_tokens(seg: &str, aliases: &AliasCanonicalizer, out: &m
         }
         if !cur.is_empty() {
             let c_sub = aliases.canonicalize(&cur);
-            if c_sub.len() >= 2 && !is_stopword(&c_sub) && !out.contains(&c_sub) {
+            if c_sub.len() >= 2 && !aliases.is_stopword(&c_sub) && !out.contains(&c_sub) {
                 out.push(c_sub);
             }
         }
@@ -456,7 +349,7 @@ fn push_cjk_run_tokens(run: &str, aliases: &AliasCanonicalizer, out: &mut Vec<St
         let sc: Vec<char> = sr.chars().collect();
         if sc.len() <= 5 {
             let cand = aliases.canonicalize(&sr);
-            if !is_stopword(&cand) && !out.contains(&cand) {
+            if !aliases.is_stopword(&cand) && !out.contains(&cand) {
                 out.push(cand);
             }
         }
@@ -466,7 +359,7 @@ fn push_cjk_run_tokens(run: &str, aliases: &AliasCanonicalizer, out: &mut Vec<St
                     for w in sc.windows(win_size) {
                         let s: String = w.iter().collect();
                         let cand = aliases.canonicalize(&s);
-                        if !is_stopword(&cand) && !out.contains(&cand) {
+                        if !aliases.is_stopword(&cand) && !out.contains(&cand) {
                             out.push(cand);
                             if out.len() >= 24 {
                                 return;

@@ -282,7 +282,7 @@ impl KnowHowExtractor {
         }
         rep.ollama_available = true;
 
-        let aliases = AliasCanonicalizer::new(&kg_cfg.aliases);
+        let aliases = storage.load_alias_canonicalizer();
         let mut assets: Vec<_> = storage
             .list_assets(5000)?
             .into_iter()

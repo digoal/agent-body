@@ -827,6 +827,13 @@ impl Config {
     }
 
     /// 解析 Relate 图谱扩展运行配置
+    pub fn dictionary_path(&self) -> PathBuf {
+        self.knowledge_graph
+            .dictionary_path
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("dictionary.toml"))
+    }
+
     pub fn resolve_relate_config(&self) -> ext_graph_relate::RelateGraphConfig {
         let db_path = self
             .knowledge_graph

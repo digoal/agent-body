@@ -5,6 +5,7 @@ pub mod assets_catalog;
 pub mod property_graph;
 pub(crate) mod property_graph_helpers;
 pub mod semantic_discovery;
+pub mod dictionary;
 pub mod knowledge_graph;
 pub mod knowledge_terms;
 pub mod knowhow_extractor;
@@ -160,7 +161,7 @@ impl FactFacade {
                         rep.pmi_edges
                     ));
                 }
-                let aliases = AliasCanonicalizer::new(&cfg.knowledge_graph.aliases);
+                let aliases = storage.load_alias_canonicalizer();
                 let exp = expand_graph_for_query(
                     storage.provider().as_ref(),
                     trimmed_query,

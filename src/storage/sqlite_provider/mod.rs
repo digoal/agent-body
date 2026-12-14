@@ -283,6 +283,7 @@ mod assets;
 pub(crate) mod assets_search;
 mod audit;
 mod audit_projection;
+mod dictionary;
 mod events;
 mod facts;
 mod locks;

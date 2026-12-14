@@ -213,7 +213,7 @@ impl HybridSearchEngine {
         run_sync_storage(move || {
             // 1. 获取 BM25 / FTS5 关键词排序列表（失败时记录诊断原因供 HybridGateTrace 透出）
             //    同时通过 AliasCanonicalizer 对短缩写做单向同义词扩展（如 pg -> postgresql）
-            let aliases = crate::fact::AliasCanonicalizer::default();
+            let aliases = storage.load_alias_canonicalizer();
             let mut fts_error: Option<String> = None;
             let mut fts_results = match storage.search_memories_fts(query, limit * 2) {
                 Ok(rows) => rows,

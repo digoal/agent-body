@@ -37,7 +37,7 @@ impl KnowledgeGraphBuilder {
             return Ok(report);
         }
 
-        let aliases = AliasCanonicalizer::new(&cfg.aliases);
+        let aliases = storage.load_alias_canonicalizer();
         drop(storage.delete_fact_edges_by_tier("L1_KNOWLEDGE"));
         drop(storage.delete_fact_edges_by_tier("L2_KNOWLEDGE_PMI"));
 
