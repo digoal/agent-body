@@ -107,10 +107,34 @@ fn main() -> Result<()> {
     }
 
     // Issue #35：全局未初始化（或已 `uninstall --purge-data`）零写盘守卫。
-    // 在 `Config::load_or_default` 与 `Storage::from_config` 之前拦截，杜绝任何入口隐式重建 `~/.agent-body/`。
+    // 在 `Storage::from_config` 之前拦截，杜绝任何入口隐式重建 `~/.agent-body/`（含自定义 `AGENT_BODY_CONFIG` 但尚未 `init` 建库的场景）。
     let (guard_config_path, guard_data_dir) =
         agent_body::hooks::client_uninstall::resolve_uninstall_paths(cli.config.as_deref());
-    if !guard_config_path.exists() {
+    let (loaded_cfg_opt, guard_missing_path) = if !guard_config_path.exists() {
+        (None, Some(guard_config_path.clone()))
+    } else {
+        let cfg = Config::load_or_default(cli.config.as_deref())?;
+        let storage_ready = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
+            cfg.db_path.exists()
+        } else {
+            cfg.data_dir.exists()
+        };
+        if storage_ready {
+            (Some(cfg), None)
+        } else {
+            let missing = if cfg.storage.provider.eq_ignore_ascii_case("sqlite") {
+                cfg.db_path.clone()
+            } else {
+                cfg.data_dir.clone()
+            };
+            (Some(cfg), Some(missing))
+        }
+    };
+    if let Some(missing_path) = guard_missing_path {
+        let preflight_dir = loaded_cfg_opt
+            .as_ref()
+            .map(|c| c.data_dir.as_path())
+            .unwrap_or(guard_data_dir.as_path());
         match &cli.command {
             Commands::Hooks {
                 action: HooksCommands::Bridge { event, client },
@@ -122,11 +146,13 @@ fn main() -> Result<()> {
                 );
             }
             Commands::Mcp { .. } => {
-                return agent_body::api::mcp::run_uninitialized_stdio_server(&guard_config_path);
+                return agent_body::api::mcp::run_uninitialized_stdio_server(&missing_path);
             }
             Commands::Preflight { json } => {
-                let report =
-                    agent_body::preflight::PreflightChecker::run_all(&guard_data_dir, None);
+                let report = agent_body::preflight::PreflightChecker::run_all(
+                    preflight_dir,
+                    loaded_cfg_opt.as_ref(),
+                );
                 if *json {
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
@@ -140,13 +166,16 @@ fn main() -> Result<()> {
             _ => {
                 eprintln!(
                     "Agent Body 尚未初始化（未找到 {}），未创建任何状态目录。请先运行 `agent-body init` 完成初始化；如已卸载，请同时移除客户端配置中的残留引用。",
-                    guard_config_path.display()
+                    missing_path.display()
                 );
                 std::process::exit(1);
             }
         }
     }
-    let cfg = Config::load_or_default(cli.config.as_deref())?;
+    let cfg = match loaded_cfg_opt {
+        Some(c) => c,
+        None => Config::load_or_default(cli.config.as_deref())?,
+    };
 
     // 极速零 DB 快路径：distill 包装器与 hooks bridge 无 DB 事件不打开 SQLite
     match &cli.command {

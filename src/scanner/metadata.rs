@@ -982,6 +982,13 @@ mod tests {
         assert_eq!(redacted_j["auth_token"], "<REDACTED>");
         assert!(!redacted_j["cmd"].as_str().unwrap().contains("xyz123"));
         assert!(!redacted_j["nested"][0].as_str().unwrap().contains("p123"));
+
+        // 5. 中文句子内联 api_key=sk-... 脱敏不应吞掉后续正文
+        let prose = "测试 api_key=sk-1234567890abcdef123456 脱敏";
+        let out_prose = SecretRedactor::redact_single_line(prose);
+        assert!(!out_prose.contains("sk-1234567890abcdef123456"));
+        assert!(out_prose.contains("<REDACTED>"));
+        assert!(out_prose.ends_with(" 脱敏"), "后续正文被吞: {}", out_prose);
     }
 
     #[test]

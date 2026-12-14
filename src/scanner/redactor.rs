@@ -96,19 +96,22 @@ impl SecretRedactor {
     }
 
     fn redact_line(line: &str) -> String {
+        const SECRET_KV_KEYS: &[&str] = &[
+            "api_key",
+            "apikey",
+            "secret_key",
+            "access_token",
+            "auth_token",
+            "password",
+            "passwd",
+        ];
         let lower = line.to_ascii_lowercase();
         let trimmed_start = line.trim_start();
-        let looks_like_secret_kv = (lower.contains("api_key")
-            || lower.contains("apikey")
-            || lower.contains("secret_key")
-            || lower.contains("access_token")
-            || lower.contains("auth_token")
-            || lower.contains("password")
-            || lower.contains("passwd"))
+        let looks_like_secret_kv = SECRET_KV_KEYS.iter().any(|k| lower.contains(k))
             && (line.contains('=') || line.contains(':'))
             && !trimmed_start.starts_with("//")
             && !trimmed_start.starts_with('#')
-            // CLI 命令行（含空格与 `--flag`）交由内联参数脱敏器精准替换参数值，避免整行截断丢失命令上下文
+            // CLI 命令行（含 `--flag`）与 URI 交由内联脱敏器精准替换参数值，避免整行截断丢失命令上下文
             && !lower.contains("--password")
             && !lower.contains("--passwd")
             && !lower.contains("--token")
@@ -116,12 +119,81 @@ impl SecretRedactor {
 
         if looks_like_secret_kv {
             if let Some(idx) = line.find('=').or_else(|| line.find(':')) {
-                let key_part = &line[..=idx];
-                return format!("{} \"<REDACTED>\"", key_part);
+                let raw_prefix = trimmed_start.strip_prefix("export ").unwrap_or(trimmed_start);
+                let prefix_before_sep = raw_prefix
+                    .find('=')
+                    .or_else(|| raw_prefix.find(':'))
+                    .map(|p| raw_prefix[..p].trim())
+                    .unwrap_or("");
+                let is_standalone_kv = !prefix_before_sep.is_empty()
+                    && !prefix_before_sep.chars().any(char::is_whitespace);
+                if is_standalone_kv {
+                    let key_part = &line[..=idx];
+                    return format!("{} \"<REDACTED>\"", key_part);
+                }
+                let inline_masked = Self::mask_inline_kv_secrets(line, SECRET_KV_KEYS);
+                return Self::mask_inline_tokens(&inline_masked);
             }
         }
 
         Self::mask_inline_tokens(line)
+    }
+
+    fn mask_inline_kv_secrets(line: &str, keys: &[&str]) -> String {
+        let mut result = line.to_string();
+        for key in keys {
+            let mut search_from = 0usize;
+            while search_from < result.len() {
+                let lower_slice = result[search_from..].to_ascii_lowercase();
+                let Some(rel_pos) = lower_slice.find(key) else {
+                    break;
+                };
+                let key_start = search_from + rel_pos;
+                let key_end = key_start + key.len();
+                let prev_ok = key_start == 0
+                    || result[..key_start]
+                        .chars()
+                        .next_back()
+                        .map(|c| !c.is_ascii_alphanumeric() && c != '_')
+                        .unwrap_or(true);
+                if !prev_ok {
+                    search_from = key_end;
+                    continue;
+                }
+                let rest = &result[key_end..];
+                let ws_len = rest.len() - rest.trim_start().len();
+                let after_ws = &rest[ws_len..];
+                let Some(sep) = after_ws.chars().next().filter(|c| *c == '=' || *c == ':') else {
+                    search_from = key_end;
+                    continue;
+                };
+                let after_sep_idx = key_end + ws_len + sep.len_utf8();
+                let val_ws_len = result[after_sep_idx..].len()
+                    - result[after_sep_idx..].trim_start().len();
+                let val_start = after_sep_idx + val_ws_len;
+                if val_start >= result.len() {
+                    break;
+                }
+                let first_val_char = result[val_start..].chars().next();
+                let (replace_end, replacement) = if let Some(q @ ('"' | '\'')) = first_val_char {
+                    let inner_start = val_start + 1;
+                    let end = result[inner_start..]
+                        .find(q)
+                        .map(|off| inner_start + off + 1)
+                        .unwrap_or(result.len());
+                    (end, format!("{q}<REDACTED>{q}"))
+                } else {
+                    let end = result[val_start..]
+                        .find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '>'))
+                        .map(|off| val_start + off)
+                        .unwrap_or(result.len());
+                    (end, "<REDACTED>".to_string())
+                };
+                result.replace_range(val_start..replace_end, &replacement);
+                search_from = val_start + replacement.len();
+            }
+        }
+        result
     }
 
     fn redact_private_keys(input: &str) -> String {
