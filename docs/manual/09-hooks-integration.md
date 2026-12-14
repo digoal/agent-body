@@ -127,7 +127,7 @@ agent-body hooks generate --client claude --out-dir .
 - **Codex 接线说明**：`agent-body init --client codex --out-dir .` 仅生成 `AGENTS.md`、`.codex/hooks/body_codex_bridge.py` 与 MCP TOML 片段，**不会**替你在 Codex 配置中注册 Hook；MCP 需手工写入 `~/.codex/config.toml`，Hook 是否被 Codex 加载取决于你的 Codex 版本，目前未做端到端验证。
 - **输入解析边界**：`pre_tool` 收到非空畸形 JSON 时按 Fail-Closed 返回阻断（`decision: "deny"`）；收到完全为空的 stdin（如空 EOF 探测）时按无操作返回 `{}`。
 - **Phase 80 原生 Token 守卫与 AGY 开箱套件**：
-  - `body_hook_pre` / `hooks pre` / `hooks bridge pre_tool` 内置 `TokenGuardEngine`：阻断 `node_modules`/`__pycache__`/`dist`/`build`/Rust `target`/锁文件/单行压缩文件的无切片整读（保留 `StartLine`/`EndLine <= 200` 行逃生口），对 `>36KB` 或 `>600` 行大文件返回 `overwrite: {"StartLine": 1, "EndLine": 250}`，为 `rg` / 递归 `grep` / 独立 `find` 自动注入忽略规则与 `180` 行截断上限，并将拦截与改写记录至 `audit_events` (`category="hook_pre_token_guard"`)；支持 `AGENT_BODY_TOKEN_GUARD=0` 一键旁路；
+  - `body_hook_pre` / `hooks pre` / `hooks bridge pre_tool` 内置 `TokenGuardEngine`：阻断 `node_modules`/`__pycache__`/`dist`/`build`/Rust `target`（`target/debug`、`target/release` 或同级含 `Cargo.toml`）/锁文件/单行压缩文件的无切片整读（保留 `StartLine`/`EndLine <= 200` 行逃生口），对 `>36KB` 或 `>600` 行大文件返回 `overwrite: {"StartLine": 1, "EndLine": 250}`，为 `rg` / 递归 `grep` / 独立 `find` 自动注入忽略规则与 `180` 行截断上限，并将拦截与改写记录至 `audit_events` (`category="hook_pre_token_guard"`)；支持 `AGENT_BODY_TOKEN_GUARD=0` 一键旁路；
   - `hooks generate --client agy`（及 `body_hook_generate`）同步生成 `.gemini/config/hooks.json`（`"agent-body"` 节直连内置 `TokenGuardEngine` 的原生 `agent-body hooks bridge <event> --client agy`）、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`。
 
 ---

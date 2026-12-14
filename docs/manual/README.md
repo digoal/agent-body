@@ -18,7 +18,7 @@
 |---|---|---|---|---|
 | **[01-getting-started.md](01-getting-started.md)** | **快速上手与编译部署** | 运行环境准备、Cargo 编译、数据与配置文件初始化、首次冒烟验证 | 全体用户 / Agent | ✅ 已完成 |
 | **[02-core-concepts.md](02-core-concepts.md)** | **核心架构与设计哲学** | 三位一体架构、白名单深挖到底、黑名单浅层阻断、受限扫描与动态进程感知 | 架构师 / 开发者 | ✅ 已完成 |
-| **[03-cli-reference.md](03-cli-reference.md)** | **全量 CLI 命令行实战字典** | 涵盖 status, brief, place, asset, env, memory, links, coordination, ecosystem, mesh, demo, bench, feedback, audit, body 等全量 33 顶级命令 | 终端用户 / 运维 | ✅ 已完成 |
+| **[03-cli-reference.md](03-cli-reference.md)** | **全量 CLI 命令行实战字典** | 涵盖 status, brief, place, asset, env, memory, links, coordination, ecosystem, mesh, demo, bench, feedback, audit, body 等全量 33 个业务顶级命令（不含 `help`） | 终端用户 / 运维 | ✅ 已完成 |
 | **[04-mcp-integration.md](04-mcp-integration.md)** | **Agent 接入与 MCP 协议指南** | JSON-RPC 2.0 stdio 协议、43 个原生工具规格、Cursor / Claude / Antigravity 配置 | Agent 开发者 | ✅ 已完成 |
 | **[05-daemon-and-watcher.md](05-daemon-and-watcher.md)** | **守护进程与 inotify 实时监听** | 300ms 防抖、写穿失效与删除级联、FreshnessReconciler 对账、双频后台巡检（60s 进程轮询 + 1800s 深度巡检）与 systemd/LaunchAgent 自启 | 系统运维 | ✅ 已完成 |
 | **[06-advanced-features.md](06-advanced-features.md)** | **进阶特性指南** | 端口防撞、分层加权图谱与断链修复、MeshEnvelope 零信任协同、AOPCC 乐观租约、新鲜度探针与 TUI | 进阶开发者 / DBA | ✅ 已完成 |
