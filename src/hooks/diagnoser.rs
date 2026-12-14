@@ -736,7 +736,7 @@ fn infer_capability_intent(missing_bin: &str, err_lower: &str) -> String {
         "pdf".to_string()
     } else if bl.contains("avconv") || bl.contains("mencoder") || bl.contains("ffmpeg") {
         "video".to_string()
-    } else if bl.contains("ag") || bl.contains("ack") || bl.contains("rg") {
+    } else if matches!(bl.as_str(), "ag" | "ack" | "rg" | "ripgrep") {
         "search".to_string()
     } else if bl.contains("jq") || bl.contains("json") {
         "json".to_string()
@@ -865,5 +865,13 @@ mod tests {
             ),
             Some("foo".to_string())
         );
+    }
+
+    #[test]
+    fn test_infer_capability_intent_avoids_substring_false_positives() {
+        assert_eq!(infer_capability_intent("cargo", "bash: cargo: command not found"), "cargo");
+        assert_eq!(infer_capability_intent("target", "target: command not found"), "target");
+        assert_eq!(infer_capability_intent("rg", "zsh: command not found: rg"), "search");
+        assert_eq!(infer_capability_intent("ag", "ag: command not found"), "search");
     }
 }

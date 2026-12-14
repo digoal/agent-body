@@ -339,7 +339,7 @@ pub fn build_session_dashboard_from_rows(
     let stall_threshold = stall_threshold_secs(window_secs, &th);
     let stalled_sessions = rows
         .iter()
-        .filter(|r| r.idle_secs >= stall_threshold)
+        .filter(|r| is_stalled_session(r, stall_threshold))
         .count() as u64;
 
     SessionDashboard {
@@ -431,6 +431,11 @@ fn stall_threshold_secs(window_secs: u64, th: &SessionInsightThresholds) -> u64 
     th.stall_idle_secs.max(window_secs / 2)
 }
 
+/// 仅长驻交互会话（非一次性 cli 短命令）才纳入 S1 停滞阻塞判定
+fn is_stalled_session(row: &ActiveSessionRow, stall_threshold: u64) -> bool {
+    !row.client.eq_ignore_ascii_case("cli") && row.idle_secs >= stall_threshold
+}
+
 /// Phase 89: 计算洞察结论（纯函数，便于单测）
 fn compute_insights(
     rows: &[ActiveSessionRow],
@@ -458,7 +463,7 @@ fn compute_insights(
     let stall_threshold = stall_threshold_secs(window_secs, th);
     let mut stalled: Vec<&ActiveSessionRow> = rows
         .iter()
-        .filter(|r| r.idle_secs >= stall_threshold)
+        .filter(|r| is_stalled_session(r, stall_threshold))
         .collect();
     stalled.sort_by_key(|a| std::cmp::Reverse(a.idle_secs));
     if !stalled.is_empty() {
@@ -744,7 +749,10 @@ pub fn compute_health(
     };
 
     let stall_threshold = stall_threshold_secs(window_secs, th);
-    let stalled = rows.iter().filter(|r| r.idle_secs >= stall_threshold).count() as u64;
+    let stalled = rows
+        .iter()
+        .filter(|r| is_stalled_session(r, stall_threshold))
+        .count() as u64;
     let emergency = rows
         .iter()
         .filter(|r| r.watermark == WatermarkLevel::Emergency)
@@ -1055,6 +1063,32 @@ mod tests {
         let s1 = find_insight(&insights, "S1").expect("应触发 S1 停滞洞察");
         assert_eq!(s1.severity, "warn");
         assert!(s1.evidence.contains("120"), "证据应含静默秒数: {}", s1.evidence);
+
+        // 一次性 CLI 短命令（client="cli"）不应被误判为停滞阻塞
+        let mut cli_row = make_row(
+            "cli-short",
+            "agt-cli",
+            SessionStatus::Idle,
+            1,
+            1,
+            0,
+            10,
+            10.0,
+            120,
+            0,
+            0.0,
+            None,
+            WatermarkLevel::Normal,
+        );
+        cli_row.client = "cli".to_string();
+        let cli_insights = compute_insights(
+            &[cli_row],
+            &[],
+            &HashMap::new(),
+            60,
+            &SessionInsightThresholds::default(),
+        );
+        assert!(find_insight(&cli_insights, "S1").is_none(), "client=cli 短命令不应触发 S1 停滞告警");
     }
 
     #[test]
