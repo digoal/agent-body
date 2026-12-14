@@ -60,7 +60,7 @@ agent-body web --host 0.0.0.0 --port 8765 --auth-token "my-admin-token"
 enabled = true
 host = "0.0.0.0"
 port = 8765
-auth_token = "secret123" # 写端点必需；未配置时所有写请求返回 403
+auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，已配置但缺失/错误 Bearer Token 时返回 401
 ```
 
 ---

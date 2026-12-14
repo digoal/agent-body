@@ -788,7 +788,7 @@ pub(crate) enum MemoryCommands {
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
 
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true", help = "是否启用 Ollama 向量混合 RRF 检索")]
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, num_args = 0..=1, require_equals = true, default_missing_value = "true", help = "是否启用 Ollama 向量混合 RRF 检索（关闭请传 --hybrid=false）")]
         hybrid: bool,
 
         #[arg(long, help = "可选逻辑纪元时间旅行 (tx_epoch <= as_of_epoch)")]

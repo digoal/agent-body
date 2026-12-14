@@ -219,7 +219,7 @@ agent-body [OPTIONS] <COMMAND>
 - **参数**:
   - `<QUERY>`: 搜索关键词或语义描述
   - `-l, --limit <N>`: 限制返回条数（默认 10）
-  - `--hybrid`: 是否启用 Ollama 向量 + FTS5 混合 RRF 检索（默认为 true）
+  - `--hybrid[=true|false]`: 是否启用 Ollama 向量 + FTS5 混合 RRF 检索（默认为 true；关闭请显式传 `--hybrid=false`，不可用空格）
   - `--as-of-epoch <N>`: 可选双时态逻辑纪元时间旅行回放（仅查询 `tx_epoch <= N` 视图）
   - `--include-history`: 是否包含已覆盖的历史双时态事件版本
   - `--receipt`: 在输出末尾附加脱敏可校验召回回执（`agent-body.recall_receipt.v1`，含 `query_sha256`、`search_mode`/`fallback_reason` 与 `omitted` 预算裁剪追踪）

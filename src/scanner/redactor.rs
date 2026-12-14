@@ -175,6 +175,10 @@ impl SecretRedactor {
                     break;
                 }
                 let first_val_char = result[val_start..].chars().next();
+                if result[val_start..].starts_with("<REDACTED") {
+                    search_from = val_start + "<REDACTED".len();
+                    continue;
+                }
                 let (replace_end, replacement) = if let Some(q @ ('"' | '\'')) = first_val_char {
                     let inner_start = val_start + 1;
                     let end = result[inner_start..]
@@ -472,5 +476,19 @@ impl PromptInjectionScanner {
             matched_patterns: matched,
             sanitized,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_redact_single_line_idempotent_on_kv_placeholders() {
+        let raw = "Use PostgreSQL 18 with api_key=sk-ant-1234567890abcdef for testing";
+        let once = SecretRedactor::redact_single_line(raw);
+        assert_eq!(once, "Use PostgreSQL 18 with api_key=<REDACTED> for testing");
+        let twice = SecretRedactor::redact_single_line(&once);
+        assert_eq!(twice, once);
     }
 }

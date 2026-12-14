@@ -885,18 +885,20 @@ pub fn restrict_private_permissions(path: &Path, is_dir: bool) {
     }
 }
 
-/// 检测误写在 `[storage]` 节下的顶层路径键（`data_dir` / `db_path`），避免被 serde 静默忽略
-fn detect_misplaced_storage_keys(content: &str) -> Vec<&'static str> {
+/// 检测误写在任意子节（如 `[storage]` / `[runtime]` / `[memory]`）下的顶层路径键（`data_dir` / `db_path`），避免被 serde 静默忽略
+fn detect_misplaced_storage_keys(content: &str) -> Vec<(String, &'static str)> {
     let mut found = Vec::new();
     let Ok(toml::Value::Table(root)) = toml::from_str::<toml::Value>(content) else {
         return found;
     };
-    if let Some(toml::Value::Table(storage)) = root.get("storage") {
-        if storage.contains_key("data_dir") {
-            found.push("data_dir");
-        }
-        if storage.contains_key("db_path") {
-            found.push("db_path");
+    for (section, val) in &root {
+        if let toml::Value::Table(tbl) = val {
+            if tbl.contains_key("data_dir") {
+                found.push((section.clone(), "data_dir"));
+            }
+            if tbl.contains_key("db_path") {
+                found.push((section.clone(), "db_path"));
+            }
         }
     }
     found
@@ -904,10 +906,10 @@ fn detect_misplaced_storage_keys(content: &str) -> Vec<&'static str> {
 
 fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
     let misplaced = detect_misplaced_storage_keys(content);
-    if !misplaced.is_empty() {
+    for (section, key) in misplaced {
         eprintln!(
-            "[config][WARN] {:?} 中 [storage] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
-            config_path, misplaced
+            "[config][WARN] {:?} 中 [{}] 节包含无效键 {:?}（将被忽略）；`data_dir` 与 `db_path` 必须置于 config.toml 顶层",
+            config_path, section, key
         );
     }
 }
@@ -1186,8 +1188,18 @@ timeout_ms = 1000
 
     #[test]
     fn test_detect_misplaced_storage_keys() {
-        let bad = "[storage]\ndata_dir = \"/tmp/x\"\ndb_path = \"/tmp/x/body.db\"\n";
-        assert_eq!(detect_misplaced_storage_keys(bad), vec!["data_dir", "db_path"]);
+        let bad_storage = "[storage]\ndata_dir = \"/tmp/x\"\ndb_path = \"/tmp/x/body.db\"\n";
+        assert_eq!(
+            detect_misplaced_storage_keys(bad_storage),
+            vec![
+                ("storage".to_string(), "data_dir"),
+                ("storage".to_string(), "db_path")
+            ]
+        );
+        let bad_runtime_mem = "[runtime]\ndata_dir = \"/tmp/x\"\n[memory]\ndb_path = \"/tmp/x.db\"\n";
+        let got = detect_misplaced_storage_keys(bad_runtime_mem);
+        assert!(got.contains(&("runtime".to_string(), "data_dir")));
+        assert!(got.contains(&("memory".to_string(), "db_path")));
         let good = "data_dir = \"/tmp/x\"\n[storage]\nprovider = \"sqlite\"\n";
         assert!(detect_misplaced_storage_keys(good).is_empty());
     }
