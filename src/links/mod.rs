@@ -1021,8 +1021,9 @@ mod tests {
         let engine = LinksEngine::new(storage);
         let cnt = engine.refresh_links_for_asset(&app).expect("refresh_links_for_asset");
         assert_eq!(cnt, 1);
+        let canonical_helper = std::fs::canonicalize(&helper).unwrap_or_else(|_| helper.clone());
         let links = engine
-            .query_links("asset", &helper.to_string_lossy())
+            .query_links("asset", &canonical_helper.to_string_lossy())
             .expect("query_links");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].source_id, app.to_string_lossy());
