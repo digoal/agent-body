@@ -88,6 +88,7 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
             || (raw.get("tool_name").is_none()
                 && raw.get("toolName").is_none()
                 && raw.get("tool_response").is_none()
+                && raw.get("toolResponse").is_none()
                 && raw.get("toolResult").is_none()))
     {
         let mut out = raw.clone();
@@ -176,7 +177,11 @@ fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
         );
     }
 
-    if let Some(resp) = raw.get("tool_response").or_else(|| raw.get("toolResult")) {
+    if let Some(resp) = raw
+        .get("tool_response")
+        .or_else(|| raw.get("toolResponse"))
+        .or_else(|| raw.get("toolResult"))
+    {
         if let Some(obj) = resp.as_object() {
             let is_err = obj.get("is_error").and_then(|v| v.as_bool()) == Some(true);
             let interrupted = obj.get("interrupted").and_then(|v| v.as_bool()) == Some(true);
@@ -195,7 +200,11 @@ fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
                 .or_else(|| obj.get("error"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let content = obj.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let content = obj
+                .get("content")
+                .or_else(|| obj.get("output"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if is_err || interrupted || explicit_err_exit || !err_field.is_empty() {
                 let code = obj
                     .get("exitCode")
@@ -1002,5 +1011,46 @@ mod tests {
         assert!(!msg.contains("StartLine"));
         assert!(!msg.contains("EndLine"));
         assert!(msg.contains("指定起止行范围"));
+    }
+
+    #[test]
+    fn test_agy_post_tool_tool_response_variants_detected() {
+        let camel_no_toolcall = json!({
+            "tool_name": "run_command",
+            "tool_input": { "CommandLine": "psql -p 5433" },
+            "toolResponse": { "exitCode": 2, "output": "psql: error: Connection refused" }
+        });
+        let norm_camel = normalize_incoming_payload(BridgeClient::Agy, "post_tool", &camel_no_toolcall);
+        assert_eq!(norm_camel["toolResult"]["exitCode"], 2);
+        assert!(
+            crate::hooks::bridge_helpers::extract_failure_text(&norm_camel)
+                .as_deref()
+                .unwrap_or("")
+                .contains("Connection refused")
+        );
+
+        let native_camel = json!({
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "psql -p 5433" } },
+            "toolResponse": { "exitCode": 2, "output": "psql: error: Connection refused" }
+        });
+        let norm_native_camel = normalize_incoming_payload(BridgeClient::Agy, "post_tool", &native_camel);
+        assert!(
+            crate::hooks::bridge_helpers::extract_failure_text(&norm_native_camel)
+                .as_deref()
+                .unwrap_or("")
+                .contains("Connection refused")
+        );
+
+        let native_snake = json!({
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "psql -p 5433" } },
+            "tool_response": { "is_error": true, "content": "psql: error: Connection refused" }
+        });
+        let norm_native_snake = normalize_incoming_payload(BridgeClient::Agy, "post_tool", &native_snake);
+        assert!(
+            crate::hooks::bridge_helpers::extract_failure_text(&norm_native_snake)
+                .as_deref()
+                .unwrap_or("")
+                .contains("Connection refused")
+        );
     }
 }

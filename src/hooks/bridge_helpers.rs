@@ -27,7 +27,14 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
             }
         }
     }
-    for key in ["toolResult", "response", "result", "output"] {
+    for key in [
+        "toolResult",
+        "toolResponse",
+        "tool_response",
+        "response",
+        "result",
+        "output",
+    ] {
         let Some(val) = payload.get(key) else {
             continue;
         };
