@@ -888,7 +888,7 @@ pub(crate) fn handle_init(
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else {
         let mode_label = if dry_run { "Dry-Run 预览 (未落盘)" } else { "已完成冷启动初始化" };
-        println!("🚀 Agent Body {}: profile={} ({} 工具, tools {} B)",
+        println!("🚀 Agent Body {}: profile={} ({} 工具, tools_schema {} B)",
             mode_label,
             parsed_profile.as_str(),
             rt_status["mcp_tools_active_count"].as_u64().unwrap_or(10),
