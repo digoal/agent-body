@@ -1,6 +1,6 @@
 # Agent Body — 生产安装与可移植部署指南 (INSTALL.md)
 
-> **适用版本**: v1.2.8（最新稳定版）  
+> **适用版本**: v1.2.9（最新稳定版）  
 > **更新时间**: 2026-12-12  
 > **文档目标**: 本文档全面说明 Agent Body 在不同操作系统与容器环境下的**编译依赖**、**运行时依赖**、**可选增强服务**与**一键部署流程**，防止因环境差异导致部署或运行失败。
 
@@ -110,7 +110,7 @@ agent-body uninstall --out-dir . --purge-data
 #### 可选：验证 Cosign 签名与 SLSA 构建溯源
 > 说明：`.sha256` 仅校验下载完整性，不防同源篡改；如对供应链安全有强校验需求，可使用 Cosign Keyless OIDC 或 GitHub Attestation 对下载的 Release 压缩包验签：
 ```bash
-VERSION="v1.2.8"
+VERSION="v1.2.9"
 ASSET="agent-body-linux-x86_64.tar.gz"
 BASE="https://github.com/digoal/agent-body/releases/download/${VERSION}"
 curl -fsSLO "${BASE}/${ASSET}" -fsSLO "${BASE}/${ASSET}.sig" -fsSLO "${BASE}/${ASSET}.pem"
@@ -209,7 +209,7 @@ agent-body preflight
 ✅ PASS   OPTIONAL     Ollama 向量服务与模型           服务正常且已拉取嵌入模型 `nomic-embed-text`
 ✅ PASS   OPTIONAL     Ollama 元数据标注模型           服务正常且已拉取小模型 `qwen3.5:0.8b` (L2 自动语义标注就绪)
 ✅ PASS   INFO         系统内核 inotify watch 限制    max_user_watches = 123055 (建议大项目 >= 65536)
-✅ PASS   INFO         Agent Body 软件包版本      v1.2.8 (example, x86_64/arm64, release profile)
+✅ PASS   INFO         Agent Body 软件包版本      v1.2.9 (example, x86_64/arm64, release profile)
 --------------------------------------------------------------------------------------------
 🚀 结论: 所有 REQUIRED 基础环境依赖全部满足，Agent 本体可稳定上线运行。
 ```

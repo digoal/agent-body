@@ -3,7 +3,7 @@
 > **脑体分离架构**：大语言模型与客户端是可随时切换的**瞬态大脑**，本项目是永驻物理宿主机的 **Agent 本体（Agent Embodiment Substrate）**。  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态代谢与自进化 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.2.8-245A6B.svg)](docs/releases/v1.2.8.md)
+[![Version](https://img.shields.io/badge/Version-v1.2.9-245A6B.svg)](docs/releases/v1.2.9.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-744_Passed-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
@@ -358,7 +358,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 11 卷官方使用手册
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.2.8`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.2.9`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
