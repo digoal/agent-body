@@ -765,11 +765,7 @@ fn analyze_pipeline_stage(
 
     if cmd_bin == "eval" {
         super::shell_guard_extract::check_interpreter_remote_subst(&cmd_bin, args, out);
-        let joined: String = args
-            .iter()
-            .map(|t| t.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let joined: String = args.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
         let mut child_vars = vars.clone();
         analyze_recursive(&joined, cwd, depth + 1, &mut child_vars, out, seen_targets);
         return Vec::new();
@@ -786,25 +782,9 @@ fn analyze_pipeline_stage(
             analyze_recursive(body, cwd, depth + 1, &mut child_vars, out, seen_targets);
         } else if matches!(
             cmd_bin.as_str(),
-            "python"
-                | "python3"
-                | "python2"
-                | "node"
-                | "nodejs"
-                | "perl"
-                | "ruby"
-                | "awk"
-                | "gawk"
-                | "mawk"
+            "python" | "python3" | "python2" | "node" | "nodejs" | "perl" | "ruby" | "awk" | "gawk" | "mawk"
         ) {
-            super::shell_guard_script::analyze_inline_script_code(
-                &cmd_bin,
-                body,
-                cwd,
-                out,
-                seen_targets,
-                depth + 1,
-            );
+            super::shell_guard_script::analyze_inline_script_code(&cmd_bin, body, cwd, out, seen_targets, depth + 1);
         }
     }
 
@@ -836,31 +816,18 @@ fn analyze_cmd_with_port(
     seen_targets: &mut HashSet<String>,
 ) {
     if matches!(cmd_bin, "sh" | "bash" | "zsh" | "dash") {
-        let mut a_i = 0;
-        while a_i < args.len() {
-            if matches!(args[a_i].text.as_str(), "-c" | "-lc" | "-xc") {
-                if let Some(script) = args.get(a_i + 1) {
-                    analyze_shell_snippet(&script.text, cwd, depth + 1, out, seen_targets);
-                }
-                break;
+        if let Some(pos) = args.iter().position(|a| matches!(a.text.as_str(), "-c" | "-lc" | "-xc")) {
+            if let Some(script) = args.get(pos + 1) {
+                analyze_shell_snippet(&script.text, cwd, depth + 1, out, seen_targets);
             }
-            a_i += 1;
         }
     }
 
     super::shell_guard_extract::check_segment_destructive(cmd_bin, args, out);
-    super::shell_guard_extract::extract_segment_write_targets(
-        cmd_bin,
-        args,
-        cwd,
-        depth,
-        out,
-        seen_targets,
-    );
+    super::shell_guard_extract::extract_segment_write_targets(cmd_bin, args, cwd, depth, out, seen_targets);
 
     if out.listen_port.is_none() {
-        out.listen_port =
-            super::shell_guard_ports::extract_segment_listen_port(cmd_bin, args, env_port);
+        out.listen_port = super::shell_guard_ports::extract_segment_listen_port(cmd_bin, args, env_port);
     }
 }
 
