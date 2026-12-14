@@ -15,8 +15,8 @@ fn enforce_cli_policy(
     policy: &agent_body::body::PolicyConfig,
 ) -> Result<()> {
     let (action, target, dry_run) = match cmd {
-        Commands::Coordination { action: CoordinationCommands::Release { force: true, lock_id, resource_id, .. } } => {
-            ("lock_force_release", lock_id.clone().or_else(|| resource_id.clone()), false)
+        Commands::Coordination { action: CoordinationCommands::Release { force: true, lock_id, lock_id_pos, resource_id, .. } } => {
+            ("lock_force_release", lock_id.clone().or_else(|| lock_id_pos.clone()).or_else(|| resource_id.clone()), false)
         }
         Commands::Mesh { action: MeshCommands::TransferSend { file, .. } } => {
             ("mesh_transfer_send", Some(file.clone()), false)
@@ -97,6 +97,7 @@ mod tests {
             Commands::Coordination { action: CoordinationCommands::Release {
                 force: true,
                 lock_id: None,
+                lock_id_pos: None,
                 resource_type: None,
                 resource_id: Some("lock-1".to_string()),
                 holder_agent: None,
@@ -131,6 +132,7 @@ mod tests {
         assert!(enforce_cli_policy(&Commands::Coordination { action: CoordinationCommands::Release {
             force: false,
             lock_id: None,
+            lock_id_pos: None,
             resource_type: None,
             resource_id: Some("lock-1".to_string()),
             holder_agent: Some("agent-1".to_string()),

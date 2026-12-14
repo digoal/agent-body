@@ -331,10 +331,13 @@ pub(crate) enum CoordinationCommands {
         #[arg(short, long, help = "按资源类别过滤: port, directory, service, file, custom")]
         resource_type: Option<String>,
     },
-    #[command(about = "手动释放指定资源锁 (支持 --lock-id 或 -t/-i 资源匹配，--force=false 校验持有者)")]
+    #[command(about = "手动释放指定资源锁 (支持 --lock-id / 位置参数 <LOCK_ID> 或 -t/-i 资源匹配，--force=false 校验持有者)")]
     Release {
         #[arg(long, help = "锁的唯一标识 lock_id（可与 -t/-i 二选一）")]
         lock_id: Option<String>,
+
+        #[arg(value_name = "LOCK_ID", conflicts_with = "lock_id", help = "锁的唯一标识 lock_id（位置参数，等价于 --lock-id）")]
+        lock_id_pos: Option<String>,
 
         #[arg(short = 't', long, help = "按资源类型匹配释放: port, directory, service, file, custom")]
         resource_type: Option<String>,

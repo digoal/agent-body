@@ -179,21 +179,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         ttl_seconds,
                         metadata: None,
                     };
-                    let mut res = engine.try_acquire(&req)?;
-                    match &mut res {
-                        agent_body::coordination::LockResult::Granted { expires_at, .. } => {
-                            *expires_at = format_local_rfc3339(expires_at);
-                        }
-                        agent_body::coordination::LockResult::Denied {
-                            holder_since,
-                            expires_at,
-                            ..
-                        } => {
-                            *holder_since = format_local_rfc3339(holder_since);
-                            *expires_at = format_local_rfc3339(expires_at);
-                        }
-                        _ => {}
-                    }
+                    let res = engine.try_acquire(&req)?.into_local_timestamps();
                     println!("{}", serde_json::to_string_pretty(&res)?);
                     match &res {
                         agent_body::coordination::LockResult::Granted { .. } => {}
@@ -242,13 +228,15 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                 }
                 CoordinationCommands::Release {
                     lock_id,
+                    lock_id_pos,
                     resource_type,
                     resource_id,
                     holder_agent,
                     force,
                 } => {
+                    let effective_lock_id = lock_id.as_deref().or(lock_id_pos.as_deref());
                     let (resolved_id, ok) = engine.release_flexible(
-                        lock_id.as_deref(),
+                        effective_lock_id,
                         resource_type.as_deref(),
                         resource_id.as_deref(),
                         holder_agent.as_deref(),
@@ -778,16 +766,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
 pub(crate) use super::init::{InitOptions, handle_init};
 
-/// 将 RFC3339 时间戳转换为宿主本地时区 RFC3339 字符串；无法解析时原样返回。
-fn format_local_rfc3339(ts: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(ts)
-        .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
-        .unwrap_or_else(|_| ts.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::format_local_rfc3339;
+    use agent_body::coordination::format_local_rfc3339;
 
     #[test]
     fn test_format_local_rfc3339_preserves_instant_and_invalid_input() {

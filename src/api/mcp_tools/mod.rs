@@ -482,7 +482,7 @@ pub(super) fn handle_body_state_locks(
                 ttl_seconds: ttl,
                 metadata: meta,
             };
-            Ok(serde_json::to_string_pretty(&engine.try_acquire(&req)?)?)
+            Ok(serde_json::to_string_pretty(&engine.try_acquire(&req)?.into_local_timestamps())?)
         }
         "release" => {
             let lock_id = args.get("lock_id").and_then(|v| v.as_str());

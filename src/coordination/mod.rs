@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 pub use lock_registry::{LockRegistry, LockScope, ResourceType};
 pub use deadlock::{DeadlockCycle, DeadlockDetector, DeadlockReport};
-pub use lease::{ExpiredLockNotice, ExpiringLockNotice, LockRenewOutcome};
+pub use lease::{format_local_rfc3339, ExpiredLockNotice, ExpiringLockNotice, LockRenewOutcome};
 use crate::storage::{CoordinationLock, LockWaitEntry, StorageProvider};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -386,7 +386,10 @@ impl CoordinationEngine {
                     expires_at: existing.expires_at.clone(),
                     suggestion: format!(
                         "资源 '{}:{}' 当前被 Agent '{}' 持有至 {}。建议等待或申请其他资源。",
-                        rt_str, norm_id, holder_desc, existing.expires_at
+                        rt_str,
+                        norm_id,
+                        holder_desc,
+                        format_local_rfc3339(&existing.expires_at)
                     ),
                 });
             }
@@ -1571,5 +1574,61 @@ mod tests {
             .list_recent_expired_locks(900, Some(&ResourceType::Directory))
             .expect("after supersede")
             .is_empty());
+    }
+
+    #[test]
+    fn test_denied_suggestion_and_into_local_timestamps_use_local_tz() {
+        let storage = Storage::open_in_memory().expect("storage");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+        let req_a = LockRequest {
+            resource_type: ResourceType::Directory,
+            resource_id: "/tmp/tz-lock-dir".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "agent-a".to_string(),
+            holder_pid: None,
+            ttl_seconds: 120,
+            metadata: None,
+        };
+        assert!(matches!(
+            engine.try_acquire(&req_a).expect("acquire a"),
+            LockResult::Granted { .. }
+        ));
+        let req_b = LockRequest {
+            holder_agent: "agent-b".to_string(),
+            ..req_a
+        };
+        let denied = engine
+            .try_acquire(&req_b)
+            .expect("acquire b")
+            .into_local_timestamps();
+        match denied {
+            LockResult::Denied {
+                holder_since,
+                expires_at,
+                suggestion,
+                ..
+            } => {
+                let local_offset = chrono::Local::now().offset().to_string();
+                assert!(
+                    holder_since.ends_with(&local_offset),
+                    "holder_since should use local tz offset {}, got {}",
+                    local_offset,
+                    holder_since
+                );
+                assert!(
+                    expires_at.ends_with(&local_offset),
+                    "expires_at should use local tz offset {}, got {}",
+                    local_offset,
+                    expires_at
+                );
+                assert!(
+                    suggestion.contains(&expires_at),
+                    "suggestion `{}` should contain local expires_at `{}`",
+                    suggestion,
+                    expires_at
+                );
+            }
+            other => panic!("expected Denied, got {:?}", other),
+        }
     }
 }

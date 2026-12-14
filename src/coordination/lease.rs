@@ -646,6 +646,34 @@ impl CoordinationEngine {
     }
 }
 
+/// 将 RFC3339 时间戳转换为宿主本地时区 RFC3339 字符串；无法解析时原样返回。
+pub fn format_local_rfc3339(ts: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
+        .unwrap_or_else(|_| ts.to_string())
+}
+
+impl super::LockResult {
+    /// 将 Granted/Denied 中的时间戳转换为宿主本地时区 RFC3339 字符串，便于 CLI/MCP 统一展示。
+    pub fn into_local_timestamps(mut self) -> Self {
+        match &mut self {
+            super::LockResult::Granted { expires_at, .. } => {
+                *expires_at = format_local_rfc3339(expires_at);
+            }
+            super::LockResult::Denied {
+                holder_since,
+                expires_at,
+                ..
+            } => {
+                *holder_since = format_local_rfc3339(holder_since);
+                *expires_at = format_local_rfc3339(expires_at);
+            }
+            _ => {}
+        }
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

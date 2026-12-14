@@ -56,7 +56,7 @@ export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found
 | --- | --- | --- |
 | **0:00–0:20** | 干净目录，执行一键安装或 `agent-body init --profile core --client claude --dry-run` 再实装，展示终端打印 `< 3.6 KB` `core` 档与 MCP JSON 片段。 | “给 Claude Code 装个持久化身体需要几步？一条命令下好单二进制、校验 SHA-256、直接吐出 `core` 10 工具的 MCP 配置，净 `inputSchema` 只有 2,704 B（`tools` 数组 3,520 B / 完整 `tools/list` 响应 3,564 B）。” |
 | **0:20–0:55** | 左侧终端跑 `handoff_resume` 胶囊对比 `control` 从零 `grep`；右侧展示 `agent-body memory search "xxx" --receipt` 返回因果回执与 `supersedes` 修订版本链。 | “昨天聊完的上下文，今天换个窗口不用重扫一遍仓库，300 token 接力胶囊直接续上。68 组实测跨会话总 Token 降了 47%、轮次少三分之一；一次性问答别装，不省钱。” |
-| **0:55–1:30** | 两个终端演示：`agent-body coordination acquire -t directory -i /path/to/dir -s exclusive -a demo-a` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --path /path/to/dir/demo.txt --type other --fencing-token 0` 当场被拒（若需演示持有效令牌通过，需同时传 `--fencing-token <N> --holder-agent demo-a`）；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零宿主机破坏 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
+| **0:55–1:30** | 两个终端演示：`agent-body coordination acquire -t directory -i /path/to/dir -s exclusive -a demo-a` 后另一侧未持有效 `fencing_token` 执行 `agent-body asset register --path /path/to/dir/demo.txt --type other --fencing-token 0` 当场被拒（若需演示持有效令牌通过，需同时传 `--fencing-token <N> --holder-agent demo-a`；收尾用 `agent-body coordination release --lock-id <LOCK_ID> --holder-agent demo-a` 或位置参数 `<LOCK_ID>` 释放锁）；结尾切回 GitHub 页面指向 `canary_feedback.yml`。 | “多 Agent 并行也不怕改乱目录，没拿到最新 fencing token 直接拦下。零宿主机破坏 `core` 档已开源，欢迎来真实项目试用 5 天，不好用直接来 GitHub Issue 骂我。” |
 
 ---
 
