@@ -53,6 +53,9 @@ agent-body web
 agent-body web --host 0.0.0.0 --port 8765 --auth-token "my-admin-token"
 ```
 
+> [!TIP]
+> 若本地终端配置了 `http_proxy` / `https_proxy` 环境变量，在终端用 `curl` 探活回环地址时请加上 `--noproxy '*'`（或设置 `no_proxy=127.0.0.1,localhost`），避免本地请求误走外部代理返回 `503`。
+
 在 `~/.agent-body/config.toml` 中配置 `[web]` 节点后，`agent-body daemon` 将自动拉起 Web 控制台，并通过 `EventBus` 将 `FileWatcher` 与后台巡检事件实时推流至右侧 SSE 事件栏：
 
 ```toml

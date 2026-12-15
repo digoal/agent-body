@@ -263,6 +263,19 @@ pub fn distill_output(
     let out_lines = final_text.lines().count();
     let out_bytes = final_text.len();
 
+    // 若蒸馏后文本并未比原文更短且原文未超字节上限，直接透传原文避免“越蒸馏越大”的负收益
+    if out_bytes >= cleaned.len() && cleaned.len() <= max_bytes {
+        return DistillOutput {
+            out_bytes: cleaned.len(),
+            out_lines: raw_lines,
+            text: cleaned,
+            distilled: false,
+            raw_bytes,
+            raw_lines,
+            kind: resolved_kind,
+        };
+    }
+
     DistillOutput {
         text: final_text,
         distilled: true,
@@ -940,5 +953,18 @@ mod tests {
         assert!(res.text.contains("HEADER_START_MARKER: claude-help-usage"));
         assert!(res.text.contains("---CI---"));
         assert!(res.text.contains("47724920794 d9c737a completed success CI"));
+    }
+
+    #[test]
+    fn test_distill_short_output_passes_through_when_marker_would_inflate_bytes() {
+        let raw = (1..=20)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let res = distill_output(&raw, DistillKind::SearchList, 0, 5, 512);
+        assert!(!res.distilled, "蒸馏后字节数反增时应直接透传原文");
+        assert_eq!(res.out_bytes, raw.len());
+        assert_eq!(res.out_lines, 20);
+        assert_eq!(res.text, raw);
     }
 }

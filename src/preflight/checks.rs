@@ -163,12 +163,17 @@ impl PreflightChecker {
                     }
                 }
                 Ok(resp) => {
+                    let remedy = if cfg!(target_os = "macos") {
+                        "检查 Ollama 服务状态或代理设置: curl --noproxy '*' http://localhost:11434/api/tags (如需启动: ollama serve)".to_string()
+                    } else {
+                        "检查 Ollama 服务状态: systemctl status ollama".to_string()
+                    };
                     report.add(CheckItem {
                         name: "Ollama 向量服务与模型".to_string(),
                         category: CheckCategory::Optional,
                         status: CheckStatus::Warn,
                         message: format!("Ollama 返回 HTTP 状态码: {} (自动降级为 FTS5 检索)", resp.status()),
-                        remedy: Some("检查 Ollama 服务状态: systemctl status ollama".to_string()),
+                        remedy: Some(remedy),
                     });
                 }
                 Err(_) => {
