@@ -107,7 +107,7 @@ Agent 本体首次启动或跨版本升级时会自动在用户家目录初始�
 # db_path = "/path/to/your/.agent-body/body.db"
 
 [workspace]
-# 留空自动探测 $AGENT_BODY_WORKSPACE / $HOME；可显式配置工作区根目录
+# 留空自动探测 $AGENT_BODY_WORKSPACE_BASE / $HOME；可显式配置工作区根目录
 # base_dir = "/path/to/your/workspace"
 
 [storage]

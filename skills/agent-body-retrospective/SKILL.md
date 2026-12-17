@@ -73,7 +73,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 - **未闭环/受阻（Blocked / Open）**：有硬退出门未过（例如 Post-GA RustSec 红灯、A/B 核心口径未达 `-30%`、外部试用为零）。
 - **违反非目标/纪律漂移（Scope or Discipline Drift）**：冻结目录继续加码、逾期不执行落日 ADR、或反向修改历史复盘文件。
 
-### Step 3: 四视角联合对抗审视、资深 Canary 用户找茬与 16 大反模式排查
+### Step 3: 四视角联合对抗审视、资深 Canary 用户找茬与 19 大反模式排查
 
 围绕命中怀疑点的高信号源码、CI 日志、真实活体库与 GitHub API 状态，以四个独立视角做严格质证：
 

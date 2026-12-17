@@ -104,7 +104,7 @@ python3 scripts/evolution_manifest.py --json | python3 -c "import sys,json; prin
 | `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "34 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
 
 ```bash
-rg "^CREATE TABLE" src/storage/schema.sql | wc -l
+rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql | wc -l
 ```
 
 ---
@@ -308,7 +308,7 @@ make evolution-check && make citizen-audit
 | C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
-| C06 | 存储表数 | `34 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
+| C06 | 存储表数 | `34 表` | `rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |
@@ -359,7 +359,7 @@ make citizen-impact                           # 改动后受影响毛细血管�
 # 一等公民逐项核查
 cargo test --workspace --no-fail-fast 2>&1 | grep "^test result"   # C02 测试数
 agent-body --help 2>&1 | grep -cE "^\s{4}[a-z]"                    # C03 CLI 子命令数
-rg "^CREATE TABLE" src/storage/schema.sql | wc -l                   # C06 表数
+rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql | wc -l                   # C06 表数
 ls docs/manual/*.md | wc -l                                          # C13 手册卷数
 ls presentation/*.html | wc -l                                       # C16 演说 HTML 数
 ls skills/*/SKILL.md                                                 # C15 Skill 清单
