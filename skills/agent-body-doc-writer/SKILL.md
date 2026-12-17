@@ -29,7 +29,7 @@ description: 专门用于协助 Agent 编写、维护、同步与迭代本项目
    - 全局相对链接与文件引用必须 100% 真实有效，严禁出现断链或死链。
 5. **双轮驱动 × 16 类一等公民 O(1) 同步机制**：
    - 先运行 `make citizen-impact` 锁定本次代码变动真正波及的毛细血管（源码注释/Rustdoc、`tests/`、CLI `--help`、MCP/Web、`config.example.toml`、Schema、Benchmark、根目录 `README.md`、`docs/manual/`、`docs/releases/`、`docs/markdown/` 与 `presentation/`），**严禁盲目全仓扫描**；
-   - 收口强制通过 `make citizen-audit` 7 项动态交叉审计，确保每条战线 0 漂移、0 断链。
+   - 收口强制通过 `make citizen-audit` 8 项动态交叉审计，确保每条战线 0 漂移、0 断链。
 6. **断点式增量推进**：
    - 当需要重构或批量撰写 `docs/manual/` 多章节长手册时，必须在 [docs/manual/README.md](../../docs/manual/README.md) 中维护章节目录进度清单，按章节串行步进。
 

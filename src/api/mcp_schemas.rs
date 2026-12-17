@@ -171,6 +171,7 @@ fn core_allowed_properties(tool_name: &str) -> Option<&'static [&'static str]> {
         ]),
         "body_fact_query" => Some(&["query", "fact_type", "budget_tokens"]),
         "body_links_impact" => Some(&["target", "max_depth"]),
+        "body_hook_pre" => Some(&["tool_name", "args"]),
         _ => None,
     }
 }

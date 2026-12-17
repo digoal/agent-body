@@ -115,7 +115,7 @@ cargo test --locked --test pg_tx_memory_integration
 ### 3. Playwright 双端无头验真（WebUI 14 工作台 + 16 份演说 HTML）
 
 ```bash
-# 验证真实老库无损迁移 + WebUI 9 大工作台交互零报错（scripts/verify_webui_e2e.py）
+# 验证真实老库无损迁移 + WebUI 14 大工作台交互零报错（scripts/verify_webui_e2e.py）
 make verify-webui
 
 # 验证全套 16 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）

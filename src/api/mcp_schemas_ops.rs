@@ -45,6 +45,14 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "args": {
                             "type": "object",
                             "description": "工具入参对象（如包含 port, path/Path, command/CommandLine, StartLine/EndLine 等参数键值）"
+                        },
+                        "holder_agent": {
+                            "type": "string",
+                            "description": "可选：调用方 Agent 标识（用于协作锁归属判定，未传时默认回落为 default）"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "可选：当前会话 ID（用于 AOPCC 并发路由与审计追踪）"
                         }
                     },
                     "required": ["tool_name", "args"]

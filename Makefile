@@ -221,7 +221,7 @@ evolution-check:
 citizen-impact:
 	python3 scripts/citizen_sync.py --impact
 
-# 全仓 16 类一等公民 7 项动态交叉审计（配置/测试/Rustdoc/演说/长文/发版/边界）
+# 全仓 16 类一等公民 8 项动态交叉审计（配置/测试/Rustdoc/演说/长文/发版/边界/工具对齐）
 citizen-audit:
 	python3 scripts/citizen_sync.py --audit
 

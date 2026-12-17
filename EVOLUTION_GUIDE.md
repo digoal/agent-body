@@ -49,7 +49,7 @@ flowchart LR
    make evolution-check
    # 改完代码后一键路由受影响的毛细血管与最小验证命令（替代全仓扫描，省 90%+ Token）
    make citizen-impact
-   # 执行 16 类一等公民 7 项动态交叉审计（CC-1 ~ CC-7）
+   # 执行 16 类一等公民 8 项动态交叉审计（CC-1 ~ CC-8）
    make citizen-audit
    ```
 3. **查源码符号优先用 CodeGraph**：

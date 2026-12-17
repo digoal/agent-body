@@ -238,7 +238,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - **写穿保鲜与无损自愈**：`FreshnessReconciler` 周期对账物理磁盘、`/proc` 端口与 `.codegraph/`，自动重置变更向量与剪枝幽灵节点；[schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs) 启动即完成老库事务式列改名/补列、FTS5 脱同步自动重建与 SQLite WAL `64MB` 有界控容（详见 [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md)）。
   - **五点探针 × 双域审计 × Shadow A/B 证伪**：`P1~P5` 探针与 `IN_AGENT`/`OUT_OF_AGENT` 双域审计流驱动 AOPCC 乐观租约滑窗升降级与 `PlacementLearner` 目录聚类演化；三态 `[runtime]` 支持 `shadow_ab` 真实世界对照与 `H1~H5` 自动写穿自愈，异常证据自动去重入账 [user_feedback.md](user_feedback.md)（详见 [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md)）。
 - **工程态自进化（Engineering Self-Evolution · O(1) 一等公民传导）**：
-  - 任何战略、架构或源码变更就像公司下发指令，必须高效、精准穿透到全仓毛细血管而不漏一处。新会话遵循 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 **Tier-0 零重扫协议**，编码后执行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的 16 类一等公民毛细血管与最小验证命令，告别全仓盲扫），提交前由 7 项确定性门禁（含 `evolution-check` 与 `citizen-audit` 7 项动态交叉审计）自动守卫配置、测试、Rustdoc、CLI help、手册、发版说明、演说 HTML 与技术长文零漂移。
+  - 任何战略、架构或源码变更就像公司下发指令，必须高效、精准穿透到全仓毛细血管而不漏一处。新会话遵循 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 **Tier-0 零重扫协议**，编码后执行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的 16 类一等公民毛细血管与最小验证命令，告别全仓盲扫），提交前由 7 项确定性门禁（含 `evolution-check` 与 `citizen-audit` 8 项动态交叉审计）自动守卫配置、测试、Rustdoc、CLI help、手册、发版说明、演说 HTML 与技术长文零漂移。
 
 ---
 
@@ -330,7 +330,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 ### 2. 官方使用手册（[`docs/manual/`](docs/manual/README.md) · 11 卷）
 
 - [01-getting-started.md](docs/manual/01-getting-started.md) 快速上手与编译部署 · [02-core-concepts.md](docs/manual/02-core-concepts.md) 核心理念与黑白名单分级扫描 · [03-cli-reference.md](docs/manual/03-cli-reference.md) 全量 33 组 CLI 实战字典 · [04-mcp-integration.md](docs/manual/04-mcp-integration.md) 43 个原生 MCP 工具接入 · [05-daemon-and-watcher.md](docs/manual/05-daemon-and-watcher.md) 常驻守护与 `inotify` 防抖
-- [06-advanced-features.md](docs/manual/06-advanced-features.md) 端口防撞/断链修复/WFG 死锁/GC/TUI · [07-troubleshooting.md](docs/manual/07-troubleshooting.md) 排障 FAQ · [08-web-dashboard.md](docs/manual/08-web-dashboard.md) Web UI 2.0 昼夜蓝图与 9 工作台 · [09-hooks-integration.md](docs/manual/09-hooks-integration.md) Hook 驱动引擎与 Pipeline · [10-benchmark-and-roi.md](docs/manual/10-benchmark-and-roi.md) 实证 Benchmark v4.1 与 `PR-01~16` 存证账本
+- [06-advanced-features.md](docs/manual/06-advanced-features.md) 端口防撞/断链修复/WFG 死锁/GC/TUI · [07-troubleshooting.md](docs/manual/07-troubleshooting.md) 排障 FAQ · [08-web-dashboard.md](docs/manual/08-web-dashboard.md) Web UI 2.0 昼夜蓝图与 14 工作台 · [09-hooks-integration.md](docs/manual/09-hooks-integration.md) Hook 驱动引擎与 Pipeline · [10-benchmark-and-roi.md](docs/manual/10-benchmark-and-roi.md) 实证 Benchmark v4.1 与 `PR-01~16` 存证账本
 
 ### 3. 核心架构与技术规格说明书（[`docs/design_doc/`](docs/design_doc/)）
 

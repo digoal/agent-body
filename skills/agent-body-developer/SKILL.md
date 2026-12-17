@@ -146,7 +146,7 @@ flowchart TD
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && RUST_TEST_THREADS=1 cargo test --workspace
    ```
-   **门禁要求**: 全工作区 **805 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 9 工作台 + 老库无损迁移 E2E）。
+   **门禁要求**: 全工作区 **805 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 14 工作台 + 老库无损迁移 E2E）。
 2. 运行 release 生产构建（旗舰版与精简发行版按需编译）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && cargo build --release
@@ -165,7 +165,7 @@ flowchart TD
 ### 步骤 5: 文档同步与交付小结
 1. 优先运行 `make citizen-impact` 获取精准受影响的 **16 类一等公民** 列表（涵盖 Rustdoc/源码注释、`tests/`、CLI `--help`、MCP/Web、`config.example.toml`、`schema*.sql`、Benchmark/PR 账本、`docs/manual/`、`docs/design_doc/`、`docs/releases/`、`docs/markdown/`、`skills/`、`presentation/` 等），逐项核对补齐，禁止只改部分文档。
 2. 凡新增或调整 CLI / MCP 工具，同步更新 [docs/manual/03-cli-reference.md](../../docs/manual/03-cli-reference.md)、[docs/manual/04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)、[docs/manual/09-hooks-integration.md](../../docs/manual/09-hooks-integration.md) 与 [docs/src_doc/progress.md](../../docs/src_doc/progress.md)。
-3. 凡新增或调整配置项、`tests/*.rs` 或 `contrib/`，同步对齐 `config.example.toml`、`INSTALL.md`、`docs/src_doc/development.md` 与 `EVOLUTION_GUIDE.md`，并确保 `make citizen-audit` 7 项交叉审计全绿。
+3. 凡新增或调整配置项、`tests/*.rs` 或 `contrib/`，同步对齐 `config.example.toml`、`INSTALL.md`、`docs/src_doc/development.md` 与 `EVOLUTION_GUIDE.md`，并确保 `make citizen-audit` 8 项交叉审计全绿。
 4. 更新 Roadmap 中的任务状态为 `✅ 已完成`，并记录完成时间。
 5. 按照“digoal德哥”三段式交付格式向用户汇报：
    - **文件路径**: 改动和新建的文件列表。
@@ -210,7 +210,7 @@ flowchart TD
 - [ ] **本体边界与命名兼容自检（规约 #2 & #27）**：是否严守脑体分离不内置业务 LLM 规划循环？自治行为是否遵守 `L0~L3` 权限包络（不越权执行 `L2/L3`）？对外叙事升级为「Agent 本体」的同时，是否保证 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容？
 - [ ] 新增的字段和表结构是否已在 `schema.sql`/`pg_schema.sql`/`duckdb_schema.sql`、`models.rs`、`spi.rs` 保持同步，并在 `src/storage/sqlite_provider/schema_reconcile.rs` 与 `tests/schema_migration_regression.rs` 覆盖老库无损迁移？
 - [ ] **新增外部依赖或环境假设时，是否已同步在 `INSTALL.md` 说明并在 `src/preflight/mod.rs` 中增加预检探针？**
-- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 7 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**805 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
+- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 8 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**805 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
 - [ ] **二进制位置无关与发版一致性自检（规约 #11 & #28）**：生产路径是否 0 处 `env!("CARGO_MANIFEST_DIR")`？改名/核心修复提交后是否已重编安装 `make restart` 并核验 `agent-body --version` hash 与 `HEAD` 一致且 `DQ5 >= 98%`？
 - [ ] 是否执行了 `agent-body preflight` 验证环境诊断通过？
 - [ ] 是否执行了 `cargo build --release` 并且生成了可执行文件？

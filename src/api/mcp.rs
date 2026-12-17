@@ -464,6 +464,51 @@ mod tests {
     }
 
     #[test]
+    fn test_mcp_tools_call_analytics_trend_metric() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::new(storage);
+
+        let req_changes = r#"{
+            "jsonrpc": "2.0",
+            "id": 106,
+            "method": "tools/call",
+            "params": {
+                "name": "body_analytics_trend",
+                "arguments": {
+                    "metric": "changes",
+                    "days": 7
+                }
+            }
+        }"#;
+        let resp = server.handle_message(req_changes).expect("handle_message");
+        let v: Value = serde_json::from_str(&resp).expect("parse response");
+        assert_eq!(v["id"], 106);
+        assert_eq!(v["result"]["isError"], false);
+        let text = v["result"]["content"][0]["text"].as_str().expect("text");
+        let payload: Value = serde_json::from_str(text).expect("parse payload");
+        assert_eq!(payload["metric"], "changes");
+        assert!(payload["changes_heatmap"].is_array());
+
+        let req_invalid = r#"{
+            "jsonrpc": "2.0",
+            "id": 107,
+            "method": "tools/call",
+            "params": {
+                "name": "body_analytics_trend",
+                "arguments": {
+                    "metric": "unknown_metric"
+                }
+            }
+        }"#;
+        let resp_err = server.handle_message(req_invalid).expect("handle_message");
+        let v_err: Value = serde_json::from_str(&resp_err).expect("parse err response");
+        assert_eq!(v_err["id"], 107);
+        assert_eq!(v_err["result"]["isError"], true);
+        let err_text = v_err["result"]["content"][0]["text"].as_str().expect("err text");
+        assert!(err_text.contains("unknown_metric"));
+    }
+
+    #[test]
     fn test_mcp_tools_call_placement() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let server = McpServer::new(storage);

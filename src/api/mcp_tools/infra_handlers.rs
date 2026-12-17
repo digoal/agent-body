@@ -328,17 +328,37 @@ impl McpToolRegistry {
 
             "body_analytics_trend" => {
                 use crate::storage::AnalyticsProvider;
+                let metric = args
+                    .get("metric")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("assets");
+                if !matches!(metric, "assets" | "memories" | "changes") {
+                    bail!(
+                        "不支持的 metric='{}'，合法值为 assets | memories | changes",
+                        metric
+                    );
+                }
                 let days = args.get("days").and_then(|v| v.as_u64()).unwrap_or(30) as usize;
                 let engine = crate::storage::DuckDbAnalyticsEngine::from_synced_storage(self.storage.provider().clone())?;
                 let trend = engine.asset_growth_trend(days)?;
                 let decay = engine.memory_decay_curve()?;
                 let stats = engine.fact_graph_stats()?;
-                Ok(serde_json::to_string_pretty(&serde_json::json!({
+                let mut payload = serde_json::json!({
+                    "metric": metric,
                     "time_span_days": days,
                     "asset_growth_trend": trend,
                     "memory_decay": decay,
                     "graph_stats": stats,
-                }))?)
+                });
+                if metric == "changes" {
+                    let heatmap = engine.changes_heatmap(days)?;
+                    if let Some(obj) = payload.as_object_mut() {
+                        obj.insert("changes_heatmap".to_string(), serde_json::json!(heatmap));
+                    }
+                }
+                Ok(serde_json::to_string_pretty(&payload)?)
             }
 
             "body_analytics_export" => {
@@ -559,7 +579,7 @@ impl McpToolRegistry {
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
                     "bootstrap" => {
-                        let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+                        let cfg = crate::config::Config::load_effective_or_default();
                         let count = mgr.bootstrap_from_config(&cfg)?;
                         Ok(serde_json::to_string_pretty(&serde_json::json!({ "bootstrapped": count }))?)
                     }
@@ -611,7 +631,7 @@ impl McpToolRegistry {
                 use crate::coordination::{LockRequest, LockScope, ResourceType};
                 use crate::mesh::{build_local_facts, MeshClient};
                 let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("ping");
-                let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+                let cfg = crate::config::Config::load_effective_or_default();
                 let client = MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
                 match action {
                     "local" => Ok(serde_json::to_string_pretty(&build_local_facts())?),

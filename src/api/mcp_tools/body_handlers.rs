@@ -466,7 +466,7 @@ impl McpToolRegistry {
                     }
                     "locks" => super::handle_body_state_locks(&self.storage, args),
                     "peers" => {
-                        let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+                        let cfg = crate::config::Config::load_effective_or_default();
                         let client = crate::mesh::MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
                         let peers = client.query_peer_body_manifests();
                         Ok(serde_json::to_string_pretty(&serde_json::json!({
