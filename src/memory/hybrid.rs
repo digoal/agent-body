@@ -30,11 +30,40 @@ pub struct HybridSearchEngine {
     http_client: reqwest::Client,
 }
 
-fn build_embedding_http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(1500))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+fn is_loopback_endpoint(endpoint: &str) -> bool {
+    let lower = endpoint.trim().to_ascii_lowercase();
+    lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("https://127.0.0.1")
+        || lower.starts_with("http://localhost")
+        || lower.starts_with("https://localhost")
+        || lower.starts_with("http://[::1]")
+        || lower.starts_with("https://[::1]")
+}
+
+fn build_embedding_http_client(endpoint: &str) -> reqwest::Client {
+    static LOOPBACK_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    static REMOTE_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+    if is_loopback_endpoint(endpoint) {
+        LOOPBACK_CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(std::time::Duration::from_millis(1500))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            })
+            .clone()
+    } else {
+        REMOTE_CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_millis(1500))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            })
+            .clone()
+    }
 }
 
 /// 在 Tokio 异步上下文内调用同步 StorageProvider（如 PgStorageProvider 的 postgres::Client）时，
@@ -64,7 +93,7 @@ impl HybridSearchEngine {
             ollama_endpoint: cfg.ollama_url.trim_end_matches('/').to_string(),
             model_name: cfg.model.clone(),
             fallback_fts_only: cfg.fallback_fts_only,
-            http_client: build_embedding_http_client(),
+            http_client: build_embedding_http_client(&cfg.ollama_url),
         }
     }
 
@@ -75,7 +104,7 @@ impl HybridSearchEngine {
             ollama_endpoint: ollama_endpoint.trim_end_matches('/').to_string(),
             model_name: model_name.to_string(),
             fallback_fts_only: true,
-            http_client: build_embedding_http_client(),
+            http_client: build_embedding_http_client(ollama_endpoint),
         }
     }
 
@@ -89,6 +118,9 @@ impl HybridSearchEngine {
 
     /// 尝试调用本地 Ollama 获取文本的 embedding 向量（端点与模型由 `[embedding]` 配置决定）
     pub async fn fetch_embedding(&self, text: &str) -> Option<Vec<f32>> {
+        if self.model_name.trim().eq_ignore_ascii_case("offline") && self.fallback_fts_only {
+            return None;
+        }
         let body = serde_json::json!({
             "model": self.model_name,
             "prompt": text,

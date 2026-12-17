@@ -54,6 +54,17 @@ impl HostGarbageCollector {
         max_age_hours: u64,
         dry_run: bool,
     ) -> Result<HostGcReport> {
+        Self::run_gc_with_cache_dirs(tmp_dir, max_age_hours, dry_run, None)
+    }
+
+    /// Execute host GC while optionally overriding build-cache roots
+    /// (e.g. `Some(&[])` for isolated in-memory benchmarks).
+    pub fn run_gc_with_cache_dirs(
+        tmp_dir: &Path,
+        max_age_hours: u64,
+        dry_run: bool,
+        cache_roots: Option<&[std::path::PathBuf]>,
+    ) -> Result<HostGcReport> {
         // 安全红线校验: 严禁将非临时目录作为 GC 目标（按路径组件严格匹配并拒绝 '..'）
         let tmp_str = tmp_dir.to_string_lossy().to_string();
         let has_unsafe_parent = tmp_dir
@@ -147,13 +158,15 @@ impl HostGarbageCollector {
         // 诊断孤儿进程 (PPID == 1 或 PPID 不在活跃列表中的 Agent Worker)
         let orphan_processes = Self::diagnose_orphan_processes();
         // 只读巡检工作区与镜像仓库中的冗余构建缓存（target/、node_modules/），绝不自动删除
-        let scan_dirs = if cfg!(test)
-            && std::env::var_os("AGENT_BODY_CONFIG").is_none()
-            && std::env::var_os("AGENT_BODY_WORKSPACE_BASE").is_none()
-        {
-            Vec::new()
-        } else {
-            crate::config::Config::load_effective_or_default().effective_build_cache_scan_dirs()
+        let scan_dirs = match cache_roots {
+            Some(roots) => roots.to_vec(),
+            None if cfg!(test)
+                && std::env::var_os("AGENT_BODY_CONFIG").is_none()
+                && std::env::var_os("AGENT_BODY_WORKSPACE_BASE").is_none() =>
+            {
+                Vec::new()
+            }
+            None => crate::config::Config::load_effective_or_default().effective_build_cache_scan_dirs(),
         };
         let scan_refs: Vec<&Path> = scan_dirs.iter().map(|p| p.as_path()).collect();
         let build_caches = Self::scan_redundant_build_caches(&scan_refs);
@@ -179,8 +192,19 @@ impl HostGarbageCollector {
         max_age_hours: u64,
         dry_run: bool,
     ) -> Result<HostGcReport> {
+        Self::run_gc_audited_with_cache_dirs(storage, tmp_dir, max_age_hours, dry_run, None)
+    }
+
+    /// Audited host GC with optional build-cache root override (e.g. `Some(&[])` in benchmarks).
+    pub fn run_gc_audited_with_cache_dirs(
+        storage: &crate::storage::Storage,
+        tmp_dir: &Path,
+        max_age_hours: u64,
+        dry_run: bool,
+        cache_roots: Option<&[std::path::PathBuf]>,
+    ) -> Result<HostGcReport> {
         let t0 = std::time::Instant::now();
-        let rep = Self::run_gc(tmp_dir, max_age_hours, dry_run)?;
+        let rep = Self::run_gc_with_cache_dirs(tmp_dir, max_age_hours, dry_run, cache_roots)?;
         let sample_paths: Vec<&str> = rep.tmp_files.iter().take(20).map(|f| f.path.as_str()).collect();
         crate::audit::AuditLogger::record_best_effort(
             storage,

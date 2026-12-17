@@ -184,14 +184,39 @@ impl McpToolRegistry {
                         }
                     }
                     crate::config::RuntimeMode::ShadowAb => {
-                        let (cmp, live_hits, body_hits) =
-                            crate::body::ShadowAbEngine::compare_asset_search(
-                                &self.storage,
-                                &cfg,
-                                query,
-                                limit,
-                                "mcp-live",
-                            )?;
+                        let ab_opts = crate::body::AbCompareOptions {
+                            scope_path: search_opts.scope_path.clone(),
+                            hybrid: search_opts.hybrid,
+                            fuzzy: search_opts.fuzzy,
+                            use_fuzzy_index: search_opts.use_fuzzy_index,
+                            graph_hops: search_opts.graph_hops,
+                            include_links: search_opts.include_links,
+                            modality: search_opts.modality.clone(),
+                            asset_type: search_opts.asset_type.clone(),
+                            kv_filter: search_opts.kv_filter.clone(),
+                        };
+                        let rep = crate::body::ShadowAbEngine::compare_asset_search_detailed(
+                            &self.storage,
+                            &cfg,
+                            query,
+                            limit,
+                            &ab_opts,
+                            "mcp-live",
+                        )?;
+                        let cmp = rep.comparison;
+                        let body_hits = rep.healed_records;
+                        let live_hits: Vec<crate::body::LiveAssetHit> = rep
+                            .live_hits
+                            .into_iter()
+                            .map(|h| crate::body::LiveAssetHit {
+                                path: h.path,
+                                snippet: match (h.line_number, h.snippet.is_empty()) {
+                                    (Some(ln), false) => format!("L{}: {}", ln, h.snippet),
+                                    _ => h.snippet,
+                                },
+                                match_score: h.match_score,
+                            })
+                            .collect();
                         let mut out = if cfg.runtime.shadow_primary == "live" {
                             crate::body::ShadowAbEngine::format_live_hits_text(&live_hits, query)
                         } else {
@@ -310,7 +335,10 @@ impl McpToolRegistry {
             }
 
             "body_asset_scan" => {
-                let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if path_str.is_empty() {
+                    bail!("缺少必填参数 path（扫描目录不能为空）");
+                }
                 let enrich = args.get("enrich_with_ollama").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mine_kg = args.get("mine_knowledge").and_then(|v| v.as_bool()).unwrap_or(false);
                 let extract_kh = args.get("extract_knowhow").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -729,7 +757,10 @@ impl McpToolRegistry {
                 let arc_storage = Arc::new(self.storage.clone());
                 let engine = LinksEngine::new(arc_storage);
                 let node_type = args.get("type").and_then(|v| v.as_str()).unwrap_or("asset");
-                let node_id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let node_id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if node_id.is_empty() {
+                    bail!("缺少必填参数 id（节点标识不能为空）");
+                }
                 let max_hops = args.get("max_hops").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
                 let min_weight = args.get("min_weight").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 let include_semantic = args.get("include_semantic").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -780,7 +811,10 @@ impl McpToolRegistry {
             "body_links_impact" => {
                 let arc_storage = Arc::new(self.storage.clone());
                 let analyzer = crate::links::impact::ImpactAnalyzer::new(arc_storage);
-                let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+                let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if target.is_empty() {
+                    bail!("缺少必填参数 target（目标路径或标识不能为空）");
+                }
                 let max_depth = args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
                 let min_weight = args.get("min_weight").and_then(|v| v.as_f64()).unwrap_or(0.50) as f32;
                 let include_semantic = args.get("include_semantic").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -797,7 +831,10 @@ impl McpToolRegistry {
             }
 
             "body_codegraph_bridge" => {
-                let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if path_str.is_empty() {
+                    bail!("缺少必填参数 path（工程目录不能为空）");
+                }
                 let symbol_opt = args.get("symbol").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
                 let p = std::path::Path::new(path_str);
 
@@ -859,5 +896,75 @@ mod tests {
             }),
         );
         assert!(bad.is_err(), "invalid memory_type alias must be rejected");
+    }
+
+    #[test]
+    fn test_body_asset_search_shadow_ab_honors_filters() {
+        struct ModeEnvGuard(Option<String>);
+        impl Drop for ModeEnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("AGENT_BODY_MODE", v),
+                    None => std::env::remove_var("AGENT_BODY_MODE"),
+                }
+            }
+        }
+        let _guard = ModeEnvGuard(std::env::var("AGENT_BODY_MODE").ok());
+        std::env::set_var("AGENT_BODY_MODE", "shadow_ab");
+
+        let dir = tempfile::tempdir().unwrap();
+        let dir_a = dir.path().join("alpha");
+        let dir_b = dir.path().join("beta");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let file_a = dir_a.join("shadow_filter_probe.rs");
+        let file_b = dir_b.join("shadow_filter_probe.md");
+        std::fs::write(&file_a, "fn shadow_filter_probe_token() {}\n").unwrap();
+        std::fs::write(&file_b, "# shadow_filter_probe_token\n").unwrap();
+
+        let storage = Storage::open(&dir.path().join("body.db")).unwrap();
+        for (p, atype) in [(&file_a, "script"), (&file_b, "document")] {
+            storage
+                .upsert_asset(&AssetRecord {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    path: p.to_string_lossy().to_string(),
+                    asset_type: atype.to_string(),
+                    owner: "test".to_string(),
+                    security_level: "internal".to_string(),
+                    scan_tier: "deep".to_string(),
+                    description: Some("shadow_filter_probe_token".to_string()),
+                    desc_kv: serde_json::json!({
+                        "symbols": ["shadow_filter_probe_token"]
+                    }),
+                    usage: None,
+                    size_bytes: None,
+                    file_count: None,
+                    tags: vec![],
+                    status: "active".to_string(),
+                })
+                .unwrap();
+        }
+
+        let reg = McpToolRegistry::new(storage);
+        let out = reg
+            .call_core_tool_inner(
+                "body_asset_search",
+                &serde_json::json!({
+                    "query": "shadow_filter_probe_token",
+                    "scope_path": dir_a.to_string_lossy(),
+                    "asset_type": "script",
+                    "limit": 10
+                }),
+            )
+            .expect("body_asset_search in shadow_ab mode should succeed");
+
+        assert!(
+            out.contains("shadow_filter_probe.rs"),
+            "expected alpha code file in filtered shadow_ab result, got: {out}"
+        );
+        assert!(
+            !out.contains("shadow_filter_probe.md"),
+            "beta doc file should be filtered out by scope_path/asset_type in shadow_ab mode, got: {out}"
+        );
     }
 }

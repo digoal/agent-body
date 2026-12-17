@@ -228,7 +228,7 @@ ls docs/markdown/svg/*.svg 2>/dev/null | head -10
            ├─ 评估优先级：P1（阻塞/安全）/ P2（核心功能）/ P3（增强/文档）
            ├─ 拆解为 ≤ 30 分钟原子任务
            ├─ 标记初始状态 ⬜ 待办
-           └─ 追加至 docs/src_doc/roadmap-phase<最新编号>.md 末尾的"未来规划"节
+           └─ 追加至 docs/src_doc/roadmap-endgame-m0-m4.md 末尾的"未来规划"节
 ```
 
 ---
@@ -267,7 +267,7 @@ cargo test --workspace --no-fail-fast 2>&1 | grep "^test result" | tee /tmp/citi
 
 ### Step 4 — C 类追加 Roadmap 条目
 
-**格式标准（追加至最新 `docs/src_doc/roadmap-phase<N>.md` 末尾）：**
+**格式标准（追加至最新 `docs/src_doc/roadmap-endgame-m0-m4.md` 末尾）：**
 
 ```markdown
 ## 附录：一等公民对齐 Roadmap 追加（来源：citizen-align，<YYYY-MM-DD>）
@@ -304,11 +304,11 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `805 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `807 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
-| C06 | 存储表数 | `34 表` | `rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` | — | — |
+| C06 | 存储表数 | `34 表` | `grep -E "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |
@@ -318,7 +318,7 @@ make evolution-check && make citizen-audit
 | C13 | 官方手册卷数 | `10 卷` | `ls docs/manual/*.md` | — | — |
 | C14 | 版本 badge | README badge 版本 | `Cargo.toml version` | — | — |
 | C15 | 内置 Skill 数 | `5 个 Skill` | `ls skills/*/SKILL.md` | — | — |
-| C16 | 演说 HTML / SVG | `16 份演说` / `architecture.svg` | `ls presentation/*.html` | — | — |
+| C16 | 演说 HTML / SVG | `16 份演说（另含 index.html 索引页，共 17 个 HTML）` / `architecture.svg` | `ls presentation/*.html` | — | — |
 
 ---
 

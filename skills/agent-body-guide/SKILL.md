@@ -443,7 +443,7 @@ sequenceDiagram
     S-->>Agent: 硬件规格、活跃任务、最近变动、长期记忆
 
     Note over Agent, S: 2. 规范放置
-    Agent->>S: body_placement_suggest(object_type="script", name="spider")
+    Agent->>S: body_placement_suggest(object_type="script", name="spider", intent="爬取数据脚本")
     S-->>Agent: 建议目录: ~/new/shared_proj/spider/
 
     Note over Agent, S: 3. 依赖体检与端口防撞

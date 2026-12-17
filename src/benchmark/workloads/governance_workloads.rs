@@ -369,7 +369,8 @@ pub(super) fn run_w16_dual_domain_audit_and_lease_self_evolution() -> Result<Wor
     // 3. OUT_OF_AGENT 守护巡检闭环 (Host GC + FreshnessReconciler)
     let tmp_dir = std::env::temp_dir().join("body_w16_gc_empty");
     std::fs::create_dir_all(&tmp_dir)?;
-    let _gc_rep = HostGarbageCollector::run_gc_audited(&storage, &tmp_dir, 24, true)?;
+    let _gc_rep =
+        HostGarbageCollector::run_gc_audited_with_cache_dirs(&storage, &tmp_dir, 24, true, Some(&[]))?;
     if tmp_dir.exists() {
         std::fs::remove_dir_all(&tmp_dir)?;
     }

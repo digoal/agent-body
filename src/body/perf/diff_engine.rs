@@ -544,7 +544,12 @@ impl BodyPerfEngine {
         persist: bool,
     ) -> Result<PerfDiffReport> {
         let provider = storage.provider();
-        let current_live = Self::sample_transient_snapshot(storage, "实时当前态");
+        let mut live_cache: Option<PerfSnapshot> = None;
+        let mut get_live = || -> PerfSnapshot {
+            live_cache
+                .get_or_insert_with(|| Self::sample_transient_snapshot(storage, "实时当前态"))
+                .clone()
+        };
 
         let a_clean = snap_a_opt.map(str::trim).filter(|s| !s.is_empty());
         let b_clean = snap_b_opt.map(str::trim).filter(|s| !s.is_empty());
@@ -552,40 +557,42 @@ impl BodyPerfEngine {
         let (mode, base_snap, target_snap) = match (a_clean, b_clean) {
             (Some(a), Some(b)) => {
                 let sa = if a == "live" {
-                    current_live.clone()
+                    get_live()
                 } else {
-                    Self::load_snapshot(provider.as_ref(), a).unwrap_or_else(|| current_live.clone())
+                    Self::load_snapshot(provider.as_ref(), a).unwrap_or_else(&mut get_live)
                 };
                 let sb = if b == "live" {
-                    current_live.clone()
+                    get_live()
                 } else {
-                    Self::load_snapshot(provider.as_ref(), b).unwrap_or_else(|| current_live.clone())
+                    Self::load_snapshot(provider.as_ref(), b).unwrap_or_else(&mut get_live)
                 };
                 ("snap_a_vs_snap_b".to_string(), sa, sb)
             }
             (Some(a), None) => {
-                let sa = Self::load_snapshot(provider.as_ref(), a).unwrap_or_else(|| current_live.clone());
-                ("snap_a_vs_snap_b".to_string(), sa, current_live)
+                let sa = Self::load_snapshot(provider.as_ref(), a).unwrap_or_else(&mut get_live);
+                ("snap_a_vs_snap_b".to_string(), sa, get_live())
             }
             (None, Some(b)) => {
-                let base = Self::load_snapshot(provider.as_ref(), "baseline")
-                    .unwrap_or_else(|| current_live.clone());
+                let base =
+                    Self::load_snapshot(provider.as_ref(), "baseline").unwrap_or_else(&mut get_live);
                 let sb = if b == "live" {
-                    current_live.clone()
+                    get_live()
                 } else {
-                    Self::load_snapshot(provider.as_ref(), b).unwrap_or(current_live)
+                    Self::load_snapshot(provider.as_ref(), b).unwrap_or_else(&mut get_live)
                 };
                 ("baseline_vs_target".to_string(), base, sb)
             }
             (None, None) => {
                 if vs_baseline {
                     if let Some(base) = Self::load_snapshot(provider.as_ref(), "baseline") {
-                        ("baseline_vs_current".to_string(), base, current_live)
+                        ("baseline_vs_current".to_string(), base, get_live())
                     } else {
-                        ("single_snapshot".to_string(), current_live.clone(), current_live)
+                        let live = get_live();
+                        ("single_snapshot".to_string(), live.clone(), live)
                     }
                 } else {
-                    ("single_snapshot".to_string(), current_live.clone(), current_live)
+                    let live = get_live();
+                    ("single_snapshot".to_string(), live.clone(), live)
                 }
             }
         };
