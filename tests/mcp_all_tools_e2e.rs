@@ -1,3 +1,5 @@
+mod common;
+
 use agent_body::api::mcp::McpServer;
 use agent_body::config::McpToolProfile;
 use agent_body::storage::sqlite_provider::SqliteStorageProvider;
@@ -126,6 +128,7 @@ fn test_mcp_jsonrpc_protocol_and_profile_exposure() {
 
 #[test]
 fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
+    let _iso = common::IsolatedBodyEnv::new();
     let tmp = tempfile::tempdir().expect("tempdir");
     let sample_dir = tmp.path().join("sample_proj");
     std::fs::create_dir_all(&sample_dir).expect("mkdir");
@@ -219,6 +222,7 @@ fn test_mcp_all_43_tools_exhaustive_dispatch_matrix() {
 
 #[test]
 fn test_mcp_benchmark_and_body_state_on_migrated_legacy_db() {
+    let _iso = common::IsolatedBodyEnv::new();
     let tmp = tempfile::tempdir().expect("tempdir");
     let db_path = tmp.path().join("mcp_legacy.db");
     let lp = ["st", "ew", "ard"].concat();
@@ -298,6 +302,7 @@ fn test_mcp_benchmark_and_body_state_on_migrated_legacy_db() {
 
 #[test]
 fn test_mcp_security_boundaries_redaction_and_error_handling() {
+    let _iso = common::IsolatedBodyEnv::new();
     let storage = Storage::open_in_memory().expect("storage");
     let server = McpServer::new(storage.clone());
 

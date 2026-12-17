@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.2.8`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
+> **章节目标**: 详细介绍 Agent Body (`v1.2.9`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
 
 ---
 

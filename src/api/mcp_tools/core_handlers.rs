@@ -283,7 +283,11 @@ impl McpToolRegistry {
                 let default_owner = crate::config::Config::load_effective_or_default().effective_default_owner();
                 let owner = args.get("owner").and_then(|v| v.as_str()).unwrap_or(&default_owner);
                 let security_level = args.get("security_level").and_then(|v| v.as_str()).unwrap_or("internal");
-                let description = args.get("description").and_then(|v| v.as_str()).map(|s| s.to_string());
+                let description = args
+                    .get("description")
+                    .or_else(|| args.get("desc"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
                 let desc_kv = args.get("desc_kv").cloned().unwrap_or(serde_json::json!({}));
 
                 let record = AssetRecord {

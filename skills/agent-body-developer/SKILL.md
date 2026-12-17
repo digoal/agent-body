@@ -12,7 +12,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 ## 零、零重扫三步开工协议（Zero-Rescan Protocol，必先执行）
 
 任何新会话接手迭代任务时，**严禁全仓 `grep` 或扫描历史 `docs/src_doc/archive/roadmap-phase*.md` / `docs/src_doc/archive/progress-phase*.md`**，必须先执行以下 3 步（2 轮内精准锁定改点）：
-1. **读 `Tier-0` 入口（仅 2 文件）**：[EVOLUTION_GUIDE.md](../../EVOLUTION_GUIDE.md)（双引擎自进化架构 + 16 类一等公民全景图 + 10 大场景 O(1) 变更触点矩阵）+ 当前活跃 `docs/src_doc/roadmap-phase*.md`；
+1. **读 `Tier-0` 入口（仅 2 文件）**：[EVOLUTION_GUIDE.md](../../EVOLUTION_GUIDE.md)（双引擎自进化架构 + 16 类一等公民全景图 + 10 大场景 O(1) 变更触点矩阵）+ 当前活跃 `docs/src_doc/roadmap-endgame-m0-m4.md`；
 2. **跑确定性架构快照与影响路由**：`make evolution-check`（`<200ms` 获取最新计数与零漂移校验）；编码后立即运行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的毛细血管清单，**严禁靠盲目全仓扫描发现变更面**）；
 3. **查符号用 CodeGraph**：`codegraph explore "<SymbolName>"` 穿透源码定义与调用链。
 
@@ -27,8 +27,8 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 2. **放置建议（Placement Advice）是第一优先级**:
    - 任何产生新文件、新项目、新技能、新笔记的行为，必须优先通过 `PlacementEngine` 给出规范目录和命名，禁止散落。
 3. **颗粒度分级与白黑名单深度法则（Granularity Tiering）**:
-   - **白名单目录**（如 `/root/new/shared_proj/`, `/root/new/work/`）：必须深度递归解析到底，构建完整元数据与全文索引。
-   - **黑名单目录**（如 `**/node_modules/**`, `**/.cache/**`, `**/.git/**`, `/root/.ssh/**`, `/proc/**`）：**仅记录当前目录实体本身**（`type: directory, scan_tier: shallow`），**严禁递归下钻，严禁扫描子文件，严禁入库子文件 FTS/向量**，防止数据库扫爆与敏感信息泄露。
+   - **白名单目录**（如 `~/new/shared_proj/`, `~/new/work/`）：必须深度递归解析到底，构建完整元数据与全文索引。
+   - **黑名单目录**（如 `**/node_modules/**`, `**/.cache/**`, `**/.git/**`, `~/.ssh/**`, `/proc/**`）：**仅记录当前目录实体本身**（`type: directory, scan_tier: shallow`），**严禁递归下钻，严禁扫描子文件，严禁入库子文件 FTS/向量**，防止数据库扫爆与敏感信息泄露。
    - **受限目录**（`restricted`）：受限深度扫描（如开源代码库仅索引 README 与入口）。
 4. **动态任务进程过滤底噪**:
    - 进程纳管只抓取 Agent 会话任务、Python 脚本、构建编译 Worker、常见轻量测试服务；系统底噪（如内核工作线程、systemd 基础进程）必须通过白名单与启发式规则过滤。
@@ -36,7 +36,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
    - Agent 本体负责**宏观宿主拓扑**（文件、服务、端口、定时任务间的依赖网络）；
    - 微观符号调用（函数、类、AST）下钻交给 **CodeGraph**，Agent 本体通过 `CodeGraphBridge` 无缝桥接，绝不重复造轮子。
 6. **零破坏与断点续传（No Breaking & Resumable）**:
-   - 严禁一次性大范围盲改；必须使用串行原子化分步执行，在 `docs/src_doc/roadmap-phase*.md` 中建立检查点追踪。
+   - 严禁一次性大范围盲改；必须使用串行原子化分步执行，在 `docs/src_doc/roadmap-endgame-m0-m4.md` 中建立检查点追踪。
 7. **纵深安全防御、全链路脱敏与抗投毒（Defense-in-Depth，对齐规约 #8 & #19）**:
    - 任何写入资产库、`/proc` 进程记录、长期记忆、变更审计流水与本地大模型输入的内容，必须经过 `SecretRedactor` 脱敏；
    - `HookDispatcher` 命令插值强制安全转义防 Shell 注入，导出操作严格限定目录白名单与 SQL 转义；
@@ -115,9 +115,9 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 
 ```mermaid
 flowchart TD
-    A["步骤 1: 需求对齐与设计查验<br/>(核对 design_doc 与 README)"] --> B["步骤 2: 任务拆解与断点登记<br/>(更新 docs/src_doc/roadmap-phase*.md)"]
+    A["步骤 1: 需求对齐与设计查验<br/>(核对 design_doc 与 README)"] --> B["步骤 2: 任务拆解与断点登记<br/>(更新 docs/src_doc/roadmap-endgame-m0-m4.md)"]
     B --> C["步骤 3: 串行编码与单元测试驱动<br/>(TDD + cargo test 局部验证)"]
-    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 452 tests 全绿 + release 构建)"]
+    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 805 tests 全绿 + release 构建)"]
     D --> E["步骤 5: 文档同步与交付三段式小结<br/>(更新手册/README + 状态标记)"]
 ```
 
@@ -128,7 +128,7 @@ flowchart TD
 
 ### 步骤 2: 任务拆解与断点登记（严禁大步跨越）
 1. 将大任务拆解为粒度在 30 分钟以内的原子任务（如：数据模型扩展 -> 核心算法实现 -> MCP 工具注册 -> CLI 命令暴露 -> 单元测试）。
-2. 在 `docs/src_doc/roadmap-phase*.md` 中追加或认领任务，标记当前正在进行的任务为 `⏳ 进行中`。
+2. 在 `docs/src_doc/roadmap-endgame-m0-m4.md` 中追加或认领任务，标记当前正在进行的任务为 `⏳ 进行中`。
 3. 确保任何环节遭遇会话重置或中断，后续 Agent 只需读取该状态表即可瞬间无缝续传。
 
 ### 步骤 3: 串行编码与测试驱动
@@ -146,7 +146,7 @@ flowchart TD
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && RUST_TEST_THREADS=1 cargo test --workspace
    ```
-   **门禁要求**: 全工作区 **452 项测试全部 `ok`**（根包 401 + `kernel` 27 + `contrib` 20 + `distributions` 4），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 9 工作台 + 老库无损迁移 E2E）。
+   **门禁要求**: 全工作区 **805 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 9 工作台 + 老库无损迁移 E2E）。
 2. 运行 release 生产构建（旗舰版与精简发行版按需编译）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && cargo build --release
@@ -166,8 +166,8 @@ flowchart TD
 1. 优先运行 `make citizen-impact` 获取精准受影响的 **16 类一等公民** 列表（涵盖 Rustdoc/源码注释、`tests/`、CLI `--help`、MCP/Web、`config.example.toml`、`schema*.sql`、Benchmark/PR 账本、`docs/manual/`、`docs/design_doc/`、`docs/releases/`、`docs/markdown/`、`skills/`、`presentation/` 等），逐项核对补齐，禁止只改部分文档。
 2. 凡新增或调整 CLI / MCP 工具，同步更新 [docs/manual/03-cli-reference.md](../../docs/manual/03-cli-reference.md)、[docs/manual/04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)、[docs/manual/09-hooks-integration.md](../../docs/manual/09-hooks-integration.md) 与 [docs/src_doc/progress.md](../../docs/src_doc/progress.md)。
 3. 凡新增或调整配置项、`tests/*.rs` 或 `contrib/`，同步对齐 `config.example.toml`、`INSTALL.md`、`docs/src_doc/development.md` 与 `EVOLUTION_GUIDE.md`，并确保 `make citizen-audit` 7 项交叉审计全绿。
-3. 更新 Roadmap 中的任务状态为 `✅ 已完成`，并记录完成时间。
-4. 按照“digoal德哥”三段式交付格式向用户汇报：
+4. 更新 Roadmap 中的任务状态为 `✅ 已完成`，并记录完成时间。
+5. 按照“digoal德哥”三段式交付格式向用户汇报：
    - **文件路径**: 改动和新建的文件列表。
    - **做了什么**: 核心逻辑与功能演进。
    - **验证与下一步建议**: 包含测试用例通过数、编译耗时以及下一步规划。
@@ -210,10 +210,10 @@ flowchart TD
 - [ ] **本体边界与命名兼容自检（规约 #2 & #27）**：是否严守脑体分离不内置业务 LLM 规划循环？自治行为是否遵守 `L0~L3` 权限包络（不越权执行 `L2/L3`）？对外叙事升级为「Agent 本体」的同时，是否保证 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容？
 - [ ] 新增的字段和表结构是否已在 `schema.sql`/`pg_schema.sql`/`duckdb_schema.sql`、`models.rs`、`spi.rs` 保持同步，并在 `src/storage/sqlite_provider/schema_reconcile.rs` 与 `tests/schema_migration_regression.rs` 覆盖老库无损迁移？
 - [ ] **新增外部依赖或环境假设时，是否已同步在 `INSTALL.md` 说明并在 `src/preflight/mod.rs` 中增加预检探针？**
-- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 7 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**452 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
+- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 7 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**805 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
 - [ ] **二进制位置无关与发版一致性自检（规约 #11 & #28）**：生产路径是否 0 处 `env!("CARGO_MANIFEST_DIR")`？改名/核心修复提交后是否已重编安装 `make restart` 并核验 `agent-body --version` hash 与 `HEAD` 一致且 `DQ5 >= 98%`？
 - [ ] 是否执行了 `agent-body preflight` 验证环境诊断通过？
 - [ ] 是否执行了 `cargo build --release` 并且生成了可执行文件？
-- [ ] 相关的文档（`product-manual.md` / `INSTALL.md` / `roadmap-phase*.md`）是否已同步刷新？
-- [ ] 工作区改动是否已通过 `make sync-mirror`（`rsync -a --delete --exclude 'target/'`）镜像同步至 `/root/new/shared_git/agent-body`？
+- [ ] 相关的文档（`product-manual.md` / `INSTALL.md` / `roadmap-endgame-m0-m4.md`）是否已同步刷新？
+- [ ] 工作区改动是否已通过 `make sync-mirror`（`rsync -a --delete --exclude 'target/'`）镜像同步至 `~/new/shared_git/agent-body`？
 - [ ] 是否给出了清晰规范的 Git Commit 建议？

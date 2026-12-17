@@ -20,9 +20,13 @@ pub fn env_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-const ISOLATED_SCALAR_VARS: &[(&str, &str)] = &[("AGENT_BODY_AUDIT_SIGN", "0")];
+const ISOLATED_SCALAR_VARS: &[(&str, &str)] = &[
+    ("AGENT_BODY_AUDIT_SIGN", "0"),
+    ("AGENT_BODY_MODE", "body_only"),
+];
 
 const ISOLATED_LEDGER_VARS: &[(&str, &str)] = &[
+    ("AGENT_BODY_CONFIG", "config.toml"),
     ("AGENT_BODY_PRESCRIPTION_INJECTIONS", "prescription_injections.jsonl"),
     ("AGENT_BODY_READ_LEDGER", "read_ledger"),
     ("AGENT_BODY_AUDIT_CHAIN", "audit_chain.jsonl"),

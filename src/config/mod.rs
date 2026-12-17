@@ -76,6 +76,49 @@ pub fn home_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// 判断 URL 是否指向本机回环地址（127.x / localhost / ::1 / 0.0.0.0），
+/// 用于在宿主机启用了 HTTP_PROXY / ALL_PROXY 时显式绕过代理直连本机服务。
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    match parsed.host_str() {
+        Some(host) => {
+            let h = host.trim_start_matches('[').trim_end_matches(']');
+            h.eq_ignore_ascii_case("localhost")
+                || h == "127.0.0.1"
+                || h == "::1"
+                || h == "0.0.0.0"
+                || h.starts_with("127.")
+        }
+        None => false,
+    }
+}
+
+/// 构造尊重回环直连的 blocking reqwest Client：目标为本机回环 URL 时自动禁用代理。
+pub fn build_blocking_http_client(
+    url: &str,
+    timeout: std::time::Duration,
+) -> std::result::Result<reqwest::blocking::Client, reqwest::Error> {
+    let mut builder = reqwest::blocking::Client::builder().timeout(timeout);
+    if is_loopback_url(url) {
+        builder = builder.no_proxy();
+    }
+    builder.build()
+}
+
+/// 构造尊重回环直连的 async reqwest Client：目标为本机回环 URL 时自动禁用代理。
+pub fn build_async_http_client(
+    url: &str,
+    timeout: std::time::Duration,
+) -> std::result::Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder().timeout(timeout);
+    if is_loopback_url(url) {
+        builder = builder.no_proxy();
+    }
+    builder.build()
+}
+
 pub fn default_data_dir() -> PathBuf {
     home_dir().join(".agent-body")
 }

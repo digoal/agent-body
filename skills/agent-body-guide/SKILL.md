@@ -46,7 +46,7 @@ Agent 本体采用 **Rust** 编写，原生单二进制交付，依赖极简、�
 | **操作系统与架构** | Linux & macOS（`x86_64` & `ARM64/aarch64`） | Linux 使用 `/proc` + `inotify`；macOS 自动切换 `FSEvents` + `lsof` + `LaunchAgent`；提供四平台预编译发版包 |
 | **C/C++ 工具链 (旗舰版编译期)** | GCC/G++ >= 9 或 Apple Clang (Xcode CLT), CMake >= 3.15, make | 旗舰版 DuckDB bundled 构建必须；macOS 请勿设置 `CPLUS_INCLUDE_PATH` 指向 SDK `c++/v1`（`Makefile` 已自动清理并在需要时注入 `xcrun --show-sdk-path` 头文件；直接跑 `cargo test` 若遇 `<memory>` 缺失请改用 `make test` 或显式传 `CXXFLAGS="-isystem $(xcrun --show-sdk-path)/usr/include/c++/v1"`）；精简发行版无需 CMake/DuckDB |
 | **C++ 运行时 (`libstdc++.so.6`)** | 仅旗舰全功能版必选 | 精简发行版 `agent-body-probe` (6.7M) / `agent-body-dba` (6.4M) / `agent-body-kernel-minimal` (3.9M) **零 C++ 运行时依赖** |
-| **Rust 工具链 (编译期)** | Rust >= 1.88 (实测 1.99+) + Cargo | 源码编译构建工具（`Cargo.lock` 依赖 `edition = "2024"` crate），安装于 `$HOME/.cargo/bin` |
+| **Rust 工具链 (编译期)** | Rust >= 1.89 (实测 1.99+) + Cargo | 源码编译构建工具（`Cargo.lock` 依赖 `edition = "2024"` crate），安装于 `$HOME/.cargo/bin` |
 | **SQLite3 运行环境** | 内置 Bundled FTS5 (无需外装系统级动态库) | `rusqlite` 以 bundled 特性编译，单二进制自包含 |
 | **本地 Ollama (可选)** | `http://127.0.0.1:11434` (模型推荐 `nomic-embed-text` 或 `bge-m3`) | 提供语义向量混合检索（RRF）。若未安装自动降级为 FTS5 |
 | **PostgreSQL (可选)** | PostgreSQL >= 14 (`pgvector` 可选) | 跨机多 Agent 高并发共享存储后端（默认应用层余弦运算，无需强装扩展） |
@@ -83,7 +83,7 @@ make install
 export PATH="$HOME/.local/bin:$PATH"
 which agent-body
 agent-body --version
-# 输出示例: agent-body 1.2.4
+# 输出示例: agent-body 1.2.9
 
 # 5. 运行环境与依赖完整性预检 (Preflight)
 agent-body preflight
@@ -379,7 +379,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
-| **开工与全景** | `body_brief` | 一键获取宿主机全局上下文、自适应融合简报与 AOPCC 乐观直通租约 (`<=120 tok`)；非 `core` 档支持 `include_receipt` 输出脱敏 `RecallReceipt` |
+| **开工与全景** | `body_brief` | 一键获取宿主机全局上下文、自适应融合简报与 AOPCC 乐观直通租约 (`<=120 tok`)；全档位（含 `core` 档）支持 `include_receipt` 输出脱敏 `RecallReceipt` |
 | **规范放置** | `body_placement_suggest` | 咨询新文件/工程的规范存放路径与命名建议 |
 | | `body_placement_rules` | 查看生效的 8 大目录放置规则清单 |
 | | `body_placement_learn` | 放置规范自演化：聚类挖掘新规则候选与持久化；`accept=true` 时触发 `L2_SUPERVISED` (`placement_rule_apply`)，支持 `candidate_id` 与 `expected_rule_count` CAS 防撞 |
@@ -394,8 +394,8 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | | `body_env_show` | 查看宿主机 CPU、内存、磁盘与系统规格 |
 | | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 (默认 dry-run) |
 | | `body_port_check` | 探测网络端口冲突并推荐连续空闲端口 |
-| **长期记忆** | `body_memory_add` | 写入架构决策、踩坑教训或项目笔记 (可插拔内置 SQLite / PG 事务海马体 `pg_tx` 双时态写穿 / Mem0 / Letta + 脱敏)；非 `core` 档支持 `supersedes_id`、`expected_version` CAS 与 `evidence_refs` |
-| | `body_memory_search` | BGE-M3/Nomic 向量 + FTS5 RRF 混合检索；启用 `pg_tx` 时支持 `as_of_epoch` 时间旅行与 `include_history`；非 `core` 档支持 `include_receipt` 返回脱敏回执 |
+| **长期记忆** | `body_memory_add` | 写入架构决策、踩坑教训或项目笔记 (可插拔内置 SQLite / PG 事务海马体 `pg_tx` 双时态写穿 / Mem0 / Letta + 脱敏)；全档位（含 `core` 档）支持 `supersedes_id` 与 `expected_version` CAS（非 `core` 档另支持 `evidence_refs` 等完整字段） |
+| | `body_memory_search` | BGE-M3/Nomic 向量 + FTS5 RRF 混合检索；全档位（含 `core` 档）支持 `include_receipt` 返回脱敏回执；启用 `pg_tx` 时（非 `core` 档）支持 `as_of_epoch` 时间旅行与 `include_history` |
 | | `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰仲裁、PG 事务健康状态 (`tx_status`)、逻辑键墓碑失效 (`tombstone_fact_key`)、轻量修订退场 (`retire_id`/`expected_version`/`retire_reason`) 与双向修订谱系 (`history_id`)、M2 睡眠整理 (`sleep_action`) 与 M3 旁路快权重 (`fast_weight_action`) |
 | **图智能与联邦**| `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 |
 | | `body_links_visualize` | 将资产与项目依赖关系导出为 Mermaid 图表 (支持触发 L2/L3 挖掘) |

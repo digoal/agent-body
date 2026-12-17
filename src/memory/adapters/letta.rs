@@ -79,9 +79,10 @@ impl LettaAdapter {
         if agent_id.is_empty() {
             return Err(anyhow!("LettaAdapter: agent_id 不能为空"));
         }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()?;
+        let client = crate::config::build_blocking_http_client(
+            base_url,
+            Duration::from_secs(20),
+        )?;
         Ok(Self {
             client,
             base_url: base_url.trim_end_matches('/').to_string(),

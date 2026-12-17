@@ -65,10 +65,10 @@ impl EmbeddingClient {
     pub fn is_available(&self) -> bool {
         let tags_url = format!("{}/api/tags", self.ollama_url);
         run_blocking_safe(|| {
-            let Ok(client) = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_millis(800))
-                .build()
-            else {
+            let Ok(client) = crate::config::build_blocking_http_client(
+                &tags_url,
+                Duration::from_millis(800),
+            ) else {
                 return false;
             };
             match client.get(&tags_url).send() {
@@ -91,10 +91,11 @@ impl EmbeddingClient {
         let model = self.model.clone();
 
         run_blocking_safe(move || {
-            let client = reqwest::blocking::Client::builder()
-                .timeout(Duration::from_millis(5000))
-                .build()
-                .ok()?;
+            let client = crate::config::build_blocking_http_client(
+                &endpoint,
+                Duration::from_millis(5000),
+            )
+            .ok()?;
 
             let body = json!({
                 "model": model,

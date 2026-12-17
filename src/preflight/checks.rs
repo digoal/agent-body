@@ -86,9 +86,10 @@ impl PreflightChecker {
             return;
         }
         let tags_url = format!("{}/api/tags", cfg.ollama_url.trim_end_matches('/'));
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(1500))
-            .build();
+        let client = crate::config::build_blocking_http_client(
+            &tags_url,
+            Duration::from_millis(1500),
+        );
         match client {
             Ok(cli) => match cli.get(&tags_url).send() {
                 Ok(resp) if resp.status().is_success() => {
@@ -136,9 +137,10 @@ impl PreflightChecker {
     /// 检查 Ollama 本地向量服务
     pub fn check_ollama(report: &mut PreflightReport, url: &str, model: &str, fallback_fts: bool) {
         let tags_url = format!("{}/api/tags", url.trim_end_matches('/'));
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(1500))
-            .build();
+        let client = crate::config::build_blocking_http_client(
+            &tags_url,
+            Duration::from_millis(1500),
+        );
 
         match client {
             Ok(cli) => match cli.get(&tags_url).send() {
@@ -686,10 +688,10 @@ impl PreflightChecker {
             "method": "fast_weight.health",
             "params": {}
         });
-        let client = match reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(1500))
-            .build()
-        {
+        let client = match crate::config::build_blocking_http_client(
+            fw_url,
+            Duration::from_millis(1500),
+        ) {
             Ok(cli) => cli,
             Err(e) => {
                 let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(

@@ -93,9 +93,10 @@ impl PowerContextAdapter {
     /// - `base_url`: 如 "http://127.0.0.1:8000"
     /// - `scope_id`: 预设 scope；传空字符串则自动从 `/v1/scopes/default` 获取
     pub fn new(base_url: &str, scope_id: &str) -> Result<Self> {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()?;
+        let client = crate::config::build_blocking_http_client(
+            base_url,
+            Duration::from_secs(10),
+        )?;
 
         let resolved_scope = if scope_id.is_empty() {
             // 自动发现 default scope

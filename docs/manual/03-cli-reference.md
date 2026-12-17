@@ -309,6 +309,19 @@ agent-body [OPTIONS] <COMMAND>
   agent-body links repair --apply
   ```
 
+#### (7) `links relate-status / relate-sync / relate-query`（Relate 嵌入式图引擎 FFI）
+- **说明**: 探测 Relate 嵌入式图引擎（`librelate_ffi.so`）可用性与图库统计、将主存储资产与关联图谱增量同步至 `graph.rl`，以及执行 openCypher 查询（默认只读护栏）。
+- **参数**:
+  - `--db <PATH>`: 可选 Relate 图库路径（默认使用配置中的 `graph.rl`）
+  - `--lib <PATH>`: 可选显式 `librelate_ffi.so` 路径
+  - `relate-query <CYPHER> [--allow-write] [--max-rows 200]`: 执行 openCypher 查询，`--allow-write` 显式允许写操作（默认只读）。
+- **示例**:
+  ```bash
+  agent-body links relate-status
+  agent-body links relate-sync
+  agent-body links relate-query "MATCH (n) RETURN count(n)" --max-rows 50
+  ```
+
 ---
 
 ### 2.7 `changes` — 宿主环境变更回溯
@@ -654,6 +667,7 @@ agent-body [OPTIONS] <COMMAND>
   - `query [--domain IN_AGENT|OUT_OF_AGENT] [--limit <N>]`: 查询脱敏审计事件明细。
   - `evolve`: 基于历史审计流运行 AOPCC 租约自适应阈值自进化。
   - `export --output-path <PATH>`: 导出审计流水 CSV/Parquet 数据集。
+  - `flush-outbox [--path <PATH>] [--json]`: 手动回放并清空规范审计降级 outbox 文件（默认 `~/.agent-body/audit-outbox.jsonl`）。
 - **调用示例**:
   ```bash
   agent-body audit summary --window 7d --days 7
@@ -686,6 +700,8 @@ agent-body [OPTIONS] <COMMAND>
   - `peers [--json]`: 拉取多机 Mesh 节点 `/api/v1/mesh/body_manifest` 本体名片。
   - `perf-snapshot [--label <NAME>] [--set-baseline] [--json]`: 抓取本体内生 6 类 18 种等待事件与 `/proc/self` 内核性能快照（可选设为 `Golden Baseline` 黄金性能基准）。
   - `perf-report [--snap-a <ID>] [--snap-b <ID>] [--vs-baseline true|false] [--json]`（兼容别名 `perf-awr`）: 生成性能体检快照/黄金基线差分报告与 `DIAG-00~05` 瓶颈自诊调优处方。
+  - `perf-snapshots [--json]`: 列出已保存的性能快照库元数据与黄金基线标识。
+  - `perf-reports [--json]`: 列出已保存的历史性能体检差分报告清单。
   - `perf-tune [--json]`: 在 `L1_AUTONOMIC` 包络内执行一键性能与内存自优化（`PRAGMA optimize` + `wal_checkpoint` + `shrink_memory` + `malloc_trim(0)`）。
   - `metrics [--format prometheus|json] [--json]`: 导出与 Web `GET /metrics` 同源的 OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件、RSS/FD/WAL 与 24h 审计汇总）。
   - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
@@ -695,6 +711,7 @@ agent-body [OPTIONS] <COMMAND>
   - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
   - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
   - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
+  - `approve --action <ACTION> [--target <TARGET>] [--issued-by <USER>] [--ttl-secs 300] [--json]`: 签发带外一次性 L2 审批令牌（用于 `lock_force_release` / `env_gc` / `link_repair_apply` / `runtime_mode_update` 等高风险操作，防 AI 自确认、原子防重放）。
 - **调用示例**:
   ```bash
   agent-body body manifest

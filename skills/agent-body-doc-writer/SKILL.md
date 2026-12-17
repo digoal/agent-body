@@ -74,9 +74,9 @@ flowchart TD
 
 ### 步骤 1: 提取代码事实
 在动笔前，Agent 必须快速查阅：
-- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 64 核心 SPI + 8 窄能力 SPI / 29 表 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版 / 744 项全工作区测试锚点与 10 大演进场景触点矩阵；
+- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 64 核心 SPI + 8 窄能力 SPI / 29 表 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版 / 805 项全工作区测试锚点与 10 大演进场景触点矩阵；
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划与四大发行版装配规格；
-- `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 30 个顶级子命令与 flags 参数；
+- `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 33 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；
 - `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf/*`）；
 - `src/config/mod.rs`：当前的 `config.toml` 配置项结构体（含 `AGENT_BODY_CONFIG`、`[workspace]` 与三态 `[runtime]`）；
@@ -111,26 +111,26 @@ flowchart TD
   - 错误写法: `A[客户端(Agent)]`
   - 正确写法: `A["客户端 (Agent)"]`
 - **SVG 图表规范**：矢量图保存为独立 `.svg` 文件置于 `docs/markdown/svg/`，保证自适应与文字高对比度无遮挡；
-- **死链检查与防漂移门禁**：运行 `make quality-gate`（含 `make evolution-check` 校验 `27` 模块 / `43` 工具 / `64` 核心 SPI / `29` 表 / 微内核 `3` crates / `contrib` `11` 扩展 / 发行版 `3` 个 / `744` 测试 / Benchmark `v4.1` 与活跃 `.md` 0 死链 + `make arch-check` 防腐边界门禁）；默认已解耦 `presentation/*.html`（需 `--include-decks` 显式纳入）且严禁擅改 `presentation/*.html` 或在无实证时篡改指标；涉及 Web UI 变更时追加 `make verify-webui`；并自检 URL 内无 `**bold**`、无未配对 `$...$` 冲突与 Mermaid 括号双引号包裹。
+- **死链检查与防漂移门禁**：运行 `make quality-gate`（含 `make evolution-check` 校验 `27` 模块 / `43` 工具 / `64` 核心 SPI / `29` 表 / 微内核 `3` crates / `contrib` `11` 扩展 / 发行版 `3` 个 / `805` 测试 / Benchmark `v4.1` 与活跃 `.md` 0 死链 + `make arch-check` 防腐边界门禁）；默认已解耦 `presentation/*.html`（需 `--include-decks` 显式纳入）且严禁擅改 `presentation/*.html` 或在无实证时篡改指标；涉及 Web UI 变更时追加 `make verify-webui`；并自检 URL 内无 `**bold**`、无未配对 `$...$` 冲突与 Mermaid 括号双引号包裹。
 
 ### 步骤 5: 交付检查与 Commit
 - 检查 `README.md`、`docs/manual/` 与 `docs/src_doc/` 是否无缝互引；
 - 交付三段式小结给用户，并附上规范的 Git Commit Message；
-- 同步更新 `/root/new/shared_git/agent-body` 开源镜像。
+- 同步更新 `~/new/shared_git/agent-body` 开源镜像。
 
 ---
 
 ## 四、文档风格与表达指南（"德哥"接地气风范）
 
 - **杜绝官话套话**：不要写“本系统采用了高效的分布式协同机制”，而要写“Agent 本体死守一条原则：白名单深挖到底，黑名单绝不下钻，哪怕你目录里有十万个 node_modules 垃圾碎片，也绝不把 SQLite 扫爆”。
-- **注重实战场景**：多举具体路径（如 `/root/new/shared_proj/`, `/root/new/work/`, `/root/new/tmp/`, `/root/new/skills/`）。
+- **注重实战场景**：多举具体路径（如 `~/new/shared_proj/`, `~/new/work/`, `~/new/tmp/`, `~/new/skills/`）。
 - **善用图解**：复杂的数据流动与生命周期，用 Mermaid 流程图直观表现；系统全景架构与宏微联邦用矢量 SVG 清晰展示。
 
 ---
 
 ## 五、自检 Checklist（发布文档前必对）
 
-- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/main.rs`（30 个顶级子命令）中的定义 100% 吻合？
+- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/main.rs`（33 个顶级子命令）中的定义 100% 吻合？
 - [ ] 文档中的 MCP 工具名是否与 `src/api/mcp_schemas.rs` / `src/api/mcp_tools/mod.rs`（共 43 个）100% 吻合？
 - [ ] 文档中贴出的 JSON 输出是否经过实际命令运行捕获，而非凭空假想？
 - [ ] Mermaid 节点文字中的括号是否全部加了双引号（防渲染崩溃）？

@@ -92,9 +92,10 @@ impl Mem0Adapter {
     /// - `api_key`: Mem0 API Key（私有化部署可传空字符串）
     /// - `user_id`: 在 Mem0 中标识当前使用者的 ID（如 "agent-body"）
     pub fn new(base_url: &str, api_key: &str, user_id: &str) -> Result<Self> {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()?;
+        let client = crate::config::build_blocking_http_client(
+            base_url,
+            Duration::from_secs(15),
+        )?;
 
         Ok(Self {
             client,

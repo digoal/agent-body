@@ -138,9 +138,10 @@ impl ExternalContactsManager {
         let (status, detail) = if probe_target.starts_with("http://") || probe_target.starts_with("https://") {
             let target_url = probe_target.to_string();
             let http_probe = move || -> Result<(String, String)> {
-                let client = reqwest::blocking::Client::builder()
-                    .timeout(Duration::from_millis(1500))
-                    .build()?;
+                let client = crate::config::build_blocking_http_client(
+                    &target_url,
+                    Duration::from_millis(1500),
+                )?;
                 match client.get(&target_url).send() {
                     Ok(resp) if resp.status().is_success() => {
                         Ok(("healthy".to_string(), format!("HTTP {}", resp.status().as_u16())))

@@ -30,7 +30,7 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 
 # Step 0b — 读 Tier-0 入口（仅 2 份文档）
 # 1. EVOLUTION_GUIDE.md — 一等公民 16 维图谱 + 10 大场景变更触点矩阵
-# 2. 最新 docs/src_doc/roadmap-phase*.md — 活跃任务状态
+# 2. 最新 docs/src_doc/roadmap-endgame-m0-m4.md — 活跃任务状态
 
 # Step 0c — 查符号用 CodeGraph（非 grep）
 codegraph explore "<SymbolName>"
@@ -65,7 +65,7 @@ rg "^//!" src/lib.rs src/body/mod.rs src/brief/mod.rs src/storage/mod.rs | head 
 | `RUST_TEST_THREADS=1 make test` → 看 passed 数 | README badge `452 Passed` 与真实测试数不符 | **数字更新**→ 修 README badge 数字与 `docs/releases/` 发版说明；若差值 > 10 说明有未测功能 → 追加 roadmap 条目 |
 
 ```bash
-export PATH="/root/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 cargo test --workspace --no-fail-fast 2>&1 | grep -E "^test result|passed|failed" | tail -6
 ```
 
@@ -88,7 +88,7 @@ agent-body --help 2>&1 | grep -E "^\s{4}[a-z]"           # 列出所有子命令
 
 ```bash
 # 获取 MCP 工具实际数量
-export PATH="/root/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$PATH"
 ./target/release/agent-body mcp list-tools 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d.get('tools', [])))" 2>/dev/null || echo "需先 cargo build --release"
 ```
 
@@ -305,16 +305,16 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `744 Passed` | `cargo test --workspace` | — | — |
-| C03 | CLI 子命令数 | `31 CLI` | `agent-body --help` | — | — |
+| C02 | 测试套件数 | `805 Passed` | `cargo test --workspace` | — | — |
+| C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
 | C06 | 存储表数 | `29 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |
-| C10 | 架构规格书链接 | `design_doc/05~22` | `ls docs/design_doc/` | — | — |
-| C11 | 活跃路线图引用 | README 中 roadmap 链接 | `ls roadmap-phase*.md` | — | — |
+| C10 | 架构规格书链接 | `design_doc/05~23` | `ls docs/design_doc/` | — | — |
+| C11 | 活跃路线图引用 | README 中 roadmap 链接 | `ls docs/src_doc/roadmap-endgame-m0-m4.md` | — | — |
 | C12 | 安装手册/开发指南 | INSTALL.md / docs/arch/ | 文件存在性核查 | — | — |
 | C13 | 官方手册卷数 | `10 卷` | `ls docs/manual/*.md` | — | — |
 | C14 | 版本 badge | README badge 版本 | `Cargo.toml version` | — | — |
@@ -371,6 +371,6 @@ grep -oE 'docs/design_doc/[^)]+' README.md | sort -u | while read f; do
   [ -f "./$f" ] && echo "✅ $f" || echo "❌ $f"
 done
 
-# 最新 roadmap（追加 C 类条目用）
-ls docs/src_doc/roadmap-phase*.md | sort -V | tail -1
+# 活跃 roadmap（追加 C 类条目用）
+ls docs/src_doc/roadmap-endgame-m0-m4.md
 ```

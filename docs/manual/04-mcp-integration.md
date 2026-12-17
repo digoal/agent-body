@@ -83,16 +83,16 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_placement_suggest` | 索取新文件/工程的标准存放路径与命名建议 | `object_type`, `name`, `intent`, `security_level` |
 | `body_placement_rules` | 查看生效的 8 大目录放置规范 | 无 |
 | `body_placement_learn` | 放置规范自演化：聚类挖掘新规则候选与持久化（`accept=true` 受 `L2_SUPERVISED` 门控并内置同名/CAS 防覆写保护） | `min_samples`, `accept`, `candidate_id`, `expected_rule_count`, `approval_token` |
-| `body_asset_search` | 全信号 Omni-RRF + 知识网络召回已知纳管资产（支持三级 Token 披露与多模态/KV 过滤） | `query`, `limit`, `detail_level` (`micro`/`standard`/`full`), `asset_type`, `modality`, `kv_filter`, `graph_hops`, `fuzzy`, `include_links` |
-| `body_asset_register` | 手动注册一个新资产对象 | `path`, `type`, `owner`, `desc` |
+| `body_asset_search` | 全信号 Omni-RRF + 知识网络召回已知纳管资产（支持三级 Token 披露与多模态/KV 过滤） | `query`, `limit`, `budget_tokens`, `detail_level` (`micro`/`standard`/`full`), `domain`, `asset_type`, `modality`, `scope_path`, `kv_filter`, `kv_key`, `kv_value`, `graph_hops`, `hybrid`, `fuzzy`, `use_fuzzy_index`, `include_links` |
+| `body_asset_register` | 手动注册一个新资产对象 | `path`, `type`, `owner`, `description`（兼容别名 `desc`）, `desc_kv`, `security_level`, `holder_agent`, `fencing_token` |
 | `body_asset_scan` | 触发指定目录白黑名单分级扫描（含纯 Rust 多模态 L1A 提取、`schema_version=2.0` 回填与可选 Know-How/Ollama 标注） | `path`, `enrich_with_ollama`, `enrich_limit`, `mine_knowledge`, `extract_knowhow`, `backfill_multimodal` |
 | `body_env_processes` | 检索当前运行的普通任务进程 (过滤底噪与脱敏 cmdline) | 无 |
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
 | `body_env_gc` | 宿主垃圾回收：安全清理超期临时文件与孤儿进程 | `tmp_dir`, `max_age_hours`, `apply` |
 | `body_port_check` | 端口防撞检测与空闲可用端口推荐 | `port`, `suggest_count` |
 | `body_memory_add` | 写入跨会话长期记忆（支持轻量修订链 `supersedes_id`、CAS `expected_version` 与 `evidence_refs` 边，以及 `pg_tx` 双时态写穿与 `expires_at` 过期遗忘；`core` 档保留核心 6 字段；默认 SQLite 长期记忆为宿主机全局共享，严格租户/项目隔离需 `pg_tx` + `tenant_scope`） | `type`（兼容别名 `memory_type`）, `content`, `summary`, `expires_at`, `supersedes_id`, `expected_version`（完整档另含 `evidence_refs`, `fact_key`, `evidence_tier`, `expected_epoch`, `tenant_scope`） |
-| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `hybrid`, `include_receipt`（完整档另含 `as_of_epoch`, `include_history`, `tenant_scope`） |
-| `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、`retire_id`/`history_id` 修订链追溯与 CAS 淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `retire_id`, `expected_version`, `retire_reason`, `history_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id` |
+| `body_memory_search` | 语义+全文混合 RRF 检索记忆（支持 `pg_tx` `as_of_epoch` 时间旅行、历史版本与脱敏召回回执 `RecallReceipt`） | `query`, `limit`, `budget_tokens`, `detail_level`, `hybrid`, `include_receipt`（完整档另含 `as_of_epoch`, `include_history`, `tenant_scope`） |
+| `body_memory_audit` | 长期记忆体检：认知矛盾对、衰减淘汰、`retire_id`/`history_id` 修订链追溯与 CAS 淘汰、PG 事务健康 (`tx_status`)、墓碑失效、M2 睡眠整理与 M3 旁路快权重控制 (`fast_weight_action`) | `archive_id`, `retire_id`, `expected_version`, `retire_reason`, `history_id`, `tx_status`, `tombstone_fact_key`, `sleep_action`, `force`, `fast_weight_action`, `target_epoch`, `snapshot_id`, `base_model_id`, `adapter_kind` |
 | `body_links_query` | 查询实体双向依赖与 `L1/L2/L3` 分层有向加权属性图谱 | `type`, `id`, `max_hops`, `min_weight`, `include_semantic` |
 | `body_links_visualize` | 导出当前实体拓扑关系为 Mermaid 架构图 (支持触发 L2/L3 挖掘) | `limit`, `discover_semantic` |
 | `body_links_impact` | 变更爆炸半径推演 (加权衰减 BFS，支持 `L1+L2` 基准与可选 `L3` 语义) | `target`, `max_depth`, `min_weight`, `include_semantic` |
@@ -101,27 +101,27 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_codegraph_bridge` | CodeGraph 宏微联邦联动与符号调用方下钻 | `path`, `symbol` |
 | `body_changes_since` | 查看自指定时间点以来的宿主环境变更历史 | `since`, `limit` |
 | `body_session_close` | 会话完工结算与垃圾回收 | `session_id`, `clean_temp` |
-| `body_fact_query` | 宿主机客观事实图谱查询 (工具能力/端口/Systemd/Cron/资料) | `query`, `fact_type` |
+| `body_fact_query` | 宿主机客观事实图谱查询 (工具能力/端口/Systemd/Cron/资料) | `query`, `fact_type`, `budget_tokens`, `cypher` |
 | `body_hook_pre` | Agent 工作流前置检查钩子 (AOPCC 三态并发路由、端口防撞、协作锁、爆炸半径) | `tool_name`, `args` |
 | `body_hook_post` | Agent 工作流后置通知与 AOPCC 自愈钩子 (成功自动建档/刷新拓扑；`success=false` 触发 `<2ms` 碰壁处方注入) | `tool_name`, `args`, `success`, `error_output` |
 | `body_hook_generate` | Agent 客户端 Hook 自动生成器 (AGY / Cursor / Claude / Git) | `client`, `out_dir`, `dry_run` |
-| `body_lock_acquire` | 获取多 Agent 资源协作互斥锁 (端口/目录/服务/文件) | `resource_type`, `resource_id`, `scope`, `holder_agent`, `ttl_seconds` |
-| `body_lock_release` | 释放指定资源协作互斥锁 | `lock_id`, `holder_agent` |
+| `body_lock_acquire` | 获取多 Agent 资源协作互斥锁 (端口/目录/服务/文件) | `resource_type`, `resource_id`, `scope`, `holder_agent`, `holder_pid`, `ttl_seconds`, `metadata` |
+| `body_lock_release` | 释放指定资源协作互斥锁 | `lock_id`, `holder_agent`, `agent_id`, `resource_type`, `resource_id`, `fencing_token`, `force` |
 | `body_lock_list` | 列出当前所有活跃的协作互斥锁 | `resource_type` |
 | `body_analytics_heatmap` | 宿主变更活跃度热力图与密度聚合分析 (DuckDB) | `days` |
 | `body_analytics_trend` | 资产增长趋势与类别分布聚合统计 (DuckDB) | `metric`, `days` |
 | `body_analytics_export` | 导出宿主分析数据为 Parquet 列存文件 (DuckDB) | `table`, `output_path` |
 | `body_mcp_catalog` | 扫描/列出/路由宿主机已纳管的 MCP Server 与工具摘要 | `action`, `query`, `limit` |
 | `body_skill_route` | 扫描 120+ SKILL 目录并按 Token 预算防爆路由推荐 Top-K | `action`, `intent`, `budget_tokens`, `max_skills` |
-| `body_service_contact` | 外部可用服务通讯录管理（脱敏登记、查询与健康探活） | `action`, `service_name`, `endpoint`, `auth_env_var` |
-| `body_lock_wait` | 排队等待获取协作锁，支持超时与主动唤醒（含死锁拦截） | `resource_type`, `resource_id`, `holder_agent`, `wait_timeout_ms` |
+| `body_service_contact` | 外部可用服务通讯录管理（脱敏登记、查询与健康探活） | `action`, `service_name`, `category`, `endpoint`, `protocol`, `health_endpoint`, `auth_type`, `auth_env_var`, `capabilities`, `usage_example`, `query` |
+| `body_lock_wait` | 排队等待获取协作锁，支持超时与主动唤醒（含死锁拦截） | `resource_type`, `resource_id`, `scope`, `holder_agent`, `ttl_seconds`, `wait_timeout_ms`, `priority` |
 | `body_lock_deadlock_check` | 运行 Wait-For Graph (WFG) 环路检测，诊断多 Agent 死锁 | 无 |
-| `body_mesh_query` | `MeshEnvelope v1.0` HMAC 防重放联邦协同：ping/facts/locks/port/acquire/跨机图谱/脱敏对话/<=10MB 沙盒投递 | `action`, `port`, `peer`, `query`, `thread_id`, `intent`, `content`, `file_path`, `transfer_id` |
+| `body_mesh_query` | `MeshEnvelope v1.0` HMAC 防重放联邦协同：ping/facts/locks/port/acquire/跨机图谱/脱敏对话/<=10MB 沙盒投递 | `action`, `port`, `peer`, `query`, `hops`, `resource_type`, `resource_id`, `scope`, `holder_agent`, `ttl_seconds`, `thread_id`, `dialogue_id`, `to_agent`, `intent`, `content`, `file_path`, `dest_dir`, `transfer_id` |
 | `body_demo_scenario` | Web 路演与黑屏同源场景演示引擎（7 大剧目、ROI、43/43 Parity、沙盒重置） | `action`, `scenario_id` |
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、分布式资源锁 (`locks`，配合 `lock_action`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_mode` 兼容 `runtime_status`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`perf_delete` 兼容 `delete_snapshot`/`delete_perf_report`/`delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `workspace_root`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `dry_run`, `label`, `set_baseline`, `snap_a`, `snap_b`, `vs_baseline`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit`, `lock_action`, `lock_id`, `resource_type`, `resource_id`, `ttl_seconds`, `holder_agent`, `scope` |
+| `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、分布式资源锁 (`locks`，配合 `lock_action`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_mode` 兼容 `runtime_status`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`perf_delete` 兼容 `delete_snapshot`/`delete_perf_report`/`delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `format`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `scope_path`, `hybrid`, `use_fuzzy_index`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `workspace_root`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `memory_id`, `trust_level`, `contradiction_refs`, `approval_token`, `dry_run`, `force`, `label`, `set_baseline`, `snap_a`, `snap_b`, `report_id`, `vs_baseline`, `target_kind`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit`, `lock_action`, `lock_id`, `resource_type`, `resource_id`, `holder_agent`, `scope`, `ttl_seconds` |
 
 > [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43，属 `--profile dev/ops/full`）：
 >

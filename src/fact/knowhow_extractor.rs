@@ -407,10 +407,10 @@ impl KnowHowExtractor {
 
 fn is_ollama_online(ollama_url: &str) -> bool {
     let url = format!("{}/api/tags", ollama_url.trim_end_matches('/'));
-    let Ok(client) = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(1200))
-        .build()
-    else {
+    let Ok(client) = crate::config::build_blocking_http_client(
+        &url,
+        Duration::from_millis(1200),
+    ) else {
         return false;
     };
     client.get(&url).send().map(|r| r.status().is_success()).unwrap_or(false)
@@ -454,9 +454,10 @@ fn build_knowhow_prompt(heading_path: &str, sanitized_text: &str) -> String {
 
 fn call_ollama_knowhow(ann_cfg: &AnnotationConfig, prompt: &str) -> Result<Vec<KnowHowTriple>> {
     let url = format!("{}/api/generate", ann_cfg.ollama_url.trim_end_matches('/'));
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(ann_cfg.timeout_ms.max(15_000)))
-        .build()?;
+    let client = crate::config::build_blocking_http_client(
+        &url,
+        Duration::from_millis(ann_cfg.timeout_ms.max(15_000)),
+    )?;
 
     let body = json!({
         "model": ann_cfg.model,

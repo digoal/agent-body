@@ -449,6 +449,8 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "lock_action": { "type": "string", "enum": ["list", "check", "acquire", "renew", "release"] },
                         "resource_type": { "type": "string" },
                         "resource_id": { "type": "string" },
+                        "holder_agent": { "type": "string", "description": "持有锁的 Agent ID" },
+                        "scope": { "type": "string", "description": "锁作用域（如 exclusive / shared）" },
                         "ttl_seconds": { "type": "integer" },
                         "lock_id": { "type": "string" },
                         "force": { "type": "boolean" },

@@ -56,10 +56,10 @@ impl OllamaAnnotator {
             return false;
         }
         let tags_url = format!("{}/api/tags", self.config.ollama_url.trim_end_matches('/'));
-        let Ok(client) = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(1200))
-            .build()
-        else {
+        let Ok(client) = crate::config::build_blocking_http_client(
+            &tags_url,
+            Duration::from_millis(1200),
+        ) else {
             return false;
         };
         match client.get(&tags_url).send() {
@@ -482,9 +482,10 @@ impl OllamaAnnotator {
 
     fn call_ollama_json(&self, prompt: &str) -> Result<Value> {
         let url = format!("{}/api/generate", self.config.ollama_url.trim_end_matches('/'));
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(self.config.timeout_ms))
-            .build()?;
+        let client = crate::config::build_blocking_http_client(
+            &url,
+            Duration::from_millis(self.config.timeout_ms),
+        )?;
 
         let body = json!({
             "model": self.config.model,
@@ -526,9 +527,10 @@ impl OllamaAnnotator {
 
     fn call_ollama_vision_json(&self, prompt: &str, image_base64: &str) -> Result<Value> {
         let url = format!("{}/api/generate", self.config.ollama_url.trim_end_matches('/'));
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(self.config.timeout_ms.max(20_000)))
-            .build()?;
+        let client = crate::config::build_blocking_http_client(
+            &url,
+            Duration::from_millis(self.config.timeout_ms.max(20_000)),
+        )?;
 
         let body = json!({
             "model": self.config.vision_model,
