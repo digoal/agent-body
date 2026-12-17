@@ -400,6 +400,42 @@ impl CoordinationEngine {
         }
     }
 
+    pub(super) fn find_matching_lock_for_acquire(
+        &self,
+        rt_str: &str,
+        norm_id: &str,
+        holder_agent: &str,
+        caller_session: Option<&str>,
+    ) -> Result<Option<crate::storage::CoordinationLock>> {
+        let matching: Vec<crate::storage::CoordinationLock> = self
+            .storage
+            .list_coordination_locks(Some(rt_str))?
+            .into_iter()
+            .filter(|l| l.resource_id == norm_id)
+            .collect();
+        let same_holder = matching
+            .iter()
+            .find(|l| Self::same_lock_holder(&l.holder_agent, l.metadata.as_ref(), holder_agent, caller_session))
+            .cloned();
+        Ok(same_holder.or_else(|| matching.into_iter().next()))
+    }
+
+    pub(super) fn merge_lock_metadata(
+        existing: Option<serde_json::Value>,
+        incoming: Option<serde_json::Value>,
+    ) -> Option<serde_json::Value> {
+        match (existing, incoming) {
+            (Some(serde_json::Value::Object(mut base)), Some(serde_json::Value::Object(upd))) => {
+                for (k, v) in upd {
+                    base.insert(k, v);
+                }
+                Some(serde_json::Value::Object(base))
+            }
+            (_, Some(new_m)) => Some(new_m),
+            (old_m, None) => old_m,
+        }
+    }
+
     /// 列出最近 `lookback_seconds` 内自然过期且尚未显式释放的协作锁（供 `body_state(action=locks, lock_action=list)` 排查与释放）
     pub fn list_recent_expired_locks(
         &self,

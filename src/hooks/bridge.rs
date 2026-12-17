@@ -740,22 +740,25 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
     json!({ "decision": "allow" })
 }
 
+fn extract_write_target_path(args: &Value) -> &str {
+    args.get("Path")
+        .or_else(|| args.get("path"))
+        .or_else(|| args.get("file_path"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+}
+
 fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option<Value> {
     if extract_failure_text(payload).is_some() {
         return None;
     }
     let tc = payload.get("toolCall")?;
-    let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    if !matches!(tname, "write_file" | "edit_file") {
+    let tname = tc.get("name").or_else(|| tc.get("toolName")).and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(tname.as_str(), "write_file" | "edit_file") {
         return Some(json!({}));
     }
     let args = tc.get("args")?;
-    let path = args
-        .get("Path")
-        .or_else(|| args.get("path"))
-        .or_else(|| args.get("file_path"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let path = extract_write_target_path(args);
     let conv_id = payload
         .get("conversationId")
         .and_then(|v| v.as_str())
@@ -765,7 +768,7 @@ fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option
     if is_noise_path(path) {
         return Some(json!({}));
     }
-    spawn_async_post_sync(tname, path, conv_id);
+    spawn_async_post_sync(&tname, path, conv_id);
     Some(json!({}))
 }
 
@@ -816,24 +819,11 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
         return json!({});
     }
 
-    if matches!(tname, "write_file" | "edit_file") {
-        let path = raw_args
-            .get("Path")
-            .or_else(|| raw_args.get("path"))
-            .or_else(|| raw_args.get("file_path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let conv_id = payload
-            .get("conversationId")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+    if matches!(tname.trim().to_ascii_lowercase().as_str(), "write_file" | "edit_file") {
+        let path = extract_write_target_path(&raw_args);
+        let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
         let cwd = payload.get("cwd").and_then(|v| v.as_str());
-        ReadLedgerStore::default_host().invalidate_path(
-            conv_id,
-            path,
-            cwd,
-            extract_step_idx(payload),
-        );
+        ReadLedgerStore::default_host().invalidate_path(conv_id, path, cwd, extract_step_idx(payload));
         if !is_noise_path(path) {
             let engine = AgentHookEngine::new(storage.clone());
             let mut sync_args = serde_json::Map::new();

@@ -65,7 +65,7 @@ flowchart LR
 | 圈层 | 编号 | 一等公民类别 | 真相源与关键落点 |
 |:---:|:---:|---|---|
 | **Ring 1 · 内核与契约源头** | **C01** | 源码内联注释、Rustdoc 与错误消息 | `src/lib.rs` (`//!`) · 各引擎 Rustdoc (`ledger.rs`/`probes.rs`/`types.rs`) |
-| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`29` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
+| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`23` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
 | | **C03** | CLI 命令树与 `--help` 文本 | `src/main.rs` · `src/cli_args.rs` · `src/cli_subcommands.rs` · `src/cli_handlers/*` |
 | | **C04** | MCP Schema、Web API、Parity 与 UI | `src/api/mcp_schemas*.rs` · `src/web/{server.rs,parity_api/*,assets/*}` |
 | | **C05** | 配置模板、环境变量与部署清单 | `config.example.toml`（与 `src/config/types.rs` 逐字段对齐）· `Dockerfile` · `docker-compose.yml` · `Makefile` |
@@ -73,7 +73,7 @@ flowchart LR
 | **Ring 2 · 自动化验证与门禁** | **C07** | 三轨实证 Benchmark 与 PR 账本 | `src/benchmark/{mod,dq,provenance,ledger}.rs` · `workloads/*` |
 | | **C08** | 7 项确定性质量门禁与 CI/CD | `evolution_manifest.py` · `citizen_sync.py` · `arch_boundary_check.py` · `code_hygiene.py` · `package_release.py` · `verify_release.py` · `real_task_eval.py` · `tests/real_tasks/test_tooling.py` · `.github/workflows/{ci,release}.yml` |
 | | **C09** | 自进化活地图与 CodeGraph 索引 | `EVOLUTION_GUIDE.md`（`<!-- MANIFEST: -->` + 矩阵）· `.codegraph/codegraph.db` |
-| **Ring 3 · 工程知识与操作手册** | **C10** | 架构规格书与产品边界准则 | `docs/design_doc/05~22` · `docs/src_doc/product-boundaries-and-governance.md` |
+| **Ring 3 · 工程知识与操作手册** | **C10** | 架构规格书与产品边界准则 | `docs/design_doc/05~23` · `docs/src_doc/product-boundaries-and-governance.md` |
 | | **C11** | 需求账、体验总账与活跃路线图 | `ISSUE.md` · `user_feedback.md` · `docs/src_doc/roadmap-endgame-m0-m4.md` · `progress.md` |
 | | **C12** | 开发指南、安装手册与三视角指南 | `docs/src_doc/development.md` · `INSTALL.md` · `docs/arch/01~03` |
 | | **C13** | 10 卷官方使用手册与总索引 | `docs/README.md` · `docs/src_doc/product-manual.md` · `docs/manual/README.md` + `01~10` |
@@ -96,7 +96,7 @@ flowchart LR
 | 层级 | 文档集合 | 阅读规则 |
 |:---:|---|---|
 | **`Tier-0`** | `EVOLUTION_GUIDE.md` + 唯一活跃 `docs/src_doc/roadmap-endgame-m0-m4.md` | **每次新会话必读** |
-| **`Tier-1`** | `docs/design_doc/05~22`、`docs/manual/01~10`、`docs/src_doc/{development,progress}.md`、`user_feedback.md`、`ISSUE.md` | **按变更场景精准跳读** |
+| **`Tier-1`** | `docs/design_doc/05~23`、`docs/manual/01~10`、`docs/src_doc/{development,progress}.md`、`user_feedback.md`、`ISSUE.md` | **按变更场景精准跳读** |
 | **`Tier-2`** | `docs/src_doc/archive/`、`docs/src_doc/roadmap-phase52..75.md`、`docs/design_doc/review*.md`、`docs/retrospective/` | **历史冻结；复盘任务按需精准读取，常规迭代禁止全量扫描** |
 
 ---

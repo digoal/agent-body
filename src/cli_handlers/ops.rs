@@ -273,6 +273,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         ttl_seconds,
                     )?;
                     println!("{}", serde_json::to_string_pretty(&outcome)?);
+                    if !outcome.renewed {
+                        anyhow::bail!("协作锁续期失败 (renewed=false，请检查锁是否存在或持有者归属)");
+                    }
                 }
                 CoordinationCommands::Gc => {
                     let count = engine.gc_expired_locks()?;
@@ -288,8 +291,23 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         ttl_seconds,
                         metadata: None,
                     };
-                    let res = engine.wait_and_acquire(&req, wait_timeout_ms, priority)?;
+                    let res = engine.wait_and_acquire(&req, wait_timeout_ms, priority)?.into_local_timestamps();
                     println!("{}", serde_json::to_string_pretty(&res)?);
+                    match &res {
+                        agent_body::coordination::LockResult::Granted { .. } => {}
+                        agent_body::coordination::LockResult::Denied { holder_agent, .. } => {
+                            anyhow::bail!("协调锁等待被拒绝: 资源已被 {} 持有 (详见上方 JSON)", holder_agent);
+                        }
+                        agent_body::coordination::LockResult::Deadlock { cycle_agents, .. } => {
+                            anyhow::bail!("协调锁等待检测到死锁环: {}", cycle_agents.join(" -> "));
+                        }
+                        agent_body::coordination::LockResult::Timeout { wait_id, .. } => {
+                            anyhow::bail!("协调锁等待超时 (wait_id={})", wait_id);
+                        }
+                        agent_body::coordination::LockResult::Error { message } => {
+                            anyhow::bail!("协调锁等待失败: {}", message);
+                        }
+                    }
                 }
                 CoordinationCommands::Deadlock => {
                     let rep = engine.detect_deadlocks()?;
@@ -406,14 +424,14 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                 }
                 HooksCommands::Pre { tool_name, args } => {
                     let parsed_args: serde_json::Value = serde_json::from_str(&args)
-                        .unwrap_or_else(|_| serde_json::json!({}));
+                        .map_err(|e| anyhow::anyhow!("hooks pre --args 非法 JSON: {}", e))?;
                     let engine = agent_body::api::hooks::AgentHookEngine::new(storage);
                     let res = engine.pre_tool_call(&tool_name, &parsed_args);
                     println!("{}", serde_json::to_string_pretty(&res)?);
                 }
                 HooksCommands::Post { tool_name, args, success, error_output } => {
                     let parsed_args: serde_json::Value = serde_json::from_str(&args)
-                        .unwrap_or_else(|_| serde_json::json!({}));
+                        .map_err(|e| anyhow::anyhow!("hooks post --args 非法 JSON: {}", e))?;
                     let engine = agent_body::api::hooks::AgentHookEngine::new(storage);
                     let res = engine.post_tool_call_with_error(&tool_name, &parsed_args, success, error_output.as_deref());
                     println!("{}", serde_json::to_string_pretty(&res)?);

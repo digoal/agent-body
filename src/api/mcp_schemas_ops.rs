@@ -203,6 +203,10 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "metadata": {
                             "type": "object",
                             "description": "锁附加元数据（例如任务目的、关联项目）"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "可选会话标识（用于同会话重入与归属校验）"
                         }
                     },
                     "required": ["resource_type", "resource_id"]
@@ -244,6 +248,10 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                             "type": "integer",
                             "minimum": 1,
                             "description": "可选单调 fencing_token；非强制释放时若提供则必须与当前活动锁一致"
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "可选会话标识（用于同会话归属校验）"
                         }
                     }
                 }
@@ -418,7 +426,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "actor_kind": { "type": "string" },
                         "category": { "type": "string" },
                         "filter_action": { "type": "string", "description": "action=query 时按审计动作名过滤" },
-                        "outcome": { "type": "string", "enum": ["success", "warn", "blocked", "failed", "recovered", "dry_run"] },
+                        "outcome": { "type": "string", "enum": ["intent", "success", "warn", "blocked", "failed", "recovered", "dry_run"] },
                         "trace_id": { "type": "string", "description": "action=trace 时指定因果链路 trace_id" },
                         "session_id": { "type": "string" },
                         "target_contains": { "type": "string" },
@@ -465,8 +473,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "resource_id": { "type": "string" },
                         "holder_agent": { "type": "string", "description": "持有锁的 Agent ID" },
                         "scope": { "type": "string", "description": "锁作用域（如 exclusive / shared）" },
+                        "holder_pid": { "type": "integer", "description": "持有锁的进程 PID（可选）" },
                         "ttl_seconds": { "type": "integer" },
                         "lock_id": { "type": "string" },
+                        "metadata": { "type": "object", "description": "锁附加元数据" },
+                        "fencing_token": { "type": "integer", "minimum": 1, "description": "可选单调 fencing_token" },
                         "force": { "type": "boolean" },
                         "base_model_id": { "type": "string" },
                         "fast_weight_snapshot_id": { "type": "string" },
@@ -485,12 +496,14 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "vs_baseline": { "type": "boolean", "default": true },
                         "target_kind": { "type": "string", "enum": ["auto", "snapshot", "report"], "default": "auto" },
                         "target_id": { "type": "string" },
+                        "snapshot_id": { "type": "string", "description": "perf_delete 等动作可选目标 snapshot_id（target_id 别名）" },
+                        "fuzzy": { "type": "boolean", "description": "ab_compare 模糊对比模式开关" },
                         "ttl_secs": { "type": "integer", "default": 60 },
                         "window_secs": { "type": "integer", "default": 3600 },
                         "top_n": { "type": "integer", "default": 10 },
                         "buckets": { "type": "integer", "default": 8 },
                         "sort_by": { "type": "string", "enum": ["p95", "total", "calls", "errors"], "default": "p95" },
-                        "limit": { "type": "integer", "default": 20 }
+                        "limit": { "type": "integer", "description": "返回条数上限（各 action 默认值不同：ab_compare=10, memory_quarantine/audit_pending_intents/sessions/dashboard=50, ab_report=200）" }
                     }
                 }
             })

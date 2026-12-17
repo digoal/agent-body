@@ -286,18 +286,7 @@ impl McpToolRegistry {
                     AutonomyEnvelope, BodyManifestEngine, ContinuityInput, ContinuityManager,
                     HomeostasisVitalsEngine,
                 };
-                let action = args
-                    .get("action")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| {
-                        if args.get("lock_action").or_else(|| args.get("op")).is_some() {
-                            "locks"
-                        } else {
-                            "manifest"
-                        }
-                    });
+                let action = super::resolve_body_state_action(args);
                 match action {
                     "manifest" => {
                         let m = BodyManifestEngine::build(&self.storage);

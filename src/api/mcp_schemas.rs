@@ -213,6 +213,8 @@ fn compact_core_schema(mut schema: Value) -> Value {
                         "lock_action": { "type": "string" },
                         "resource_type": { "type": "string" },
                         "resource_id": { "type": "string" },
+                        "scope": { "type": "string" },
+                        "holder_agent": { "type": "string" },
                         "ttl_seconds": { "type": "integer" },
                         "lock_id": { "type": "string" },
                         "force": { "type": "boolean" }
@@ -714,7 +716,7 @@ pub fn all_tool_schemas() -> Vec<Value> {
                         "accept": { "type": "boolean", "default": false, "description": "是否自动采纳并入库发现的规则候选（L2_SUPERVISED，需提供已签发的 OOB approval_token）" },
                         "candidate_id": { "type": "string", "description": "可选：配合 accept=true 仅定向采纳指定 candidate_id 或 rule_name" },
                         "expected_rule_count": { "type": "integer", "minimum": 0, "description": "可选 CAS 乐观并发校验：期望当前 placement_rules 表规则总数，防止并发覆写" },
-                        "approval_token": { "type": "string", "description": "accept=true 时必填的 L2 一次性人工/OOB 审批令牌（via body state approval_issue）" }
+                        "approval_token": { "type": "string", "description": "accept=true 时必填的 L2 一次性人工/OOB 审批令牌" }
                     }
                 }
             }),
@@ -842,7 +844,9 @@ mod tests {
         let core_props = core_body_state["inputSchema"]["properties"]
             .as_object()
             .expect("core body_state props");
-        assert_eq!(core_props.len(), 19);
+        assert_eq!(core_props.len(), 21);
+        assert!(core_props.contains_key("scope"));
+        assert!(core_props.contains_key("holder_agent"));
         assert!(core_props.contains_key("workspace_root"));
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);

@@ -78,15 +78,34 @@ impl McpToolRegistry {
             }
 
             "body_memory_audit" => {
-                let mgr = crate::memory::lifecycle::MemoryLifecycleManager::new(&self.storage);
-                if let Some(aid) = args.get("archive_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
-                    mgr.archive_memory(aid)?;
-                }
+                let sleep_act = args.get("sleep_action").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+                let fw_act = args.get("fast_weight_action").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+                let archive_id = args.get("archive_id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
                 let retire_id = args
                     .get("retire_id")
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                let history_id = args
+                    .get("history_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let tx_status_req = args.get("tx_status").and_then(|v| v.as_bool()).unwrap_or(false);
+                let tomb_key = args.get("tombstone_fact_key").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+
+                if (fw_act.is_some() || sleep_act.is_some())
+                    && (archive_id.is_some() || retire_id.is_some() || history_id.is_some() || tomb_key.is_some() || tx_status_req)
+                {
+                    anyhow::bail!(
+                        "body_memory_audit 参数冲突：fast_weight_action/sleep_action 不可与 archive_id/retire_id/history_id/tombstone_fact_key/tx_status 同时传入，请分次调用以免早退丢弃副作用"
+                    );
+                }
+
+                let mgr = crate::memory::lifecycle::MemoryLifecycleManager::new(&self.storage);
+                if let Some(aid) = archive_id {
+                    mgr.archive_memory(aid)?;
+                }
                 let expected_version = super::parse_optional_expected_version(args)?;
                 let retire_reason = args
                     .get("retire_reason")
@@ -103,20 +122,11 @@ impl McpToolRegistry {
                     )?),
                     None => None,
                 };
-                let history_outcome = match args
-                    .get("history_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
+                let history_outcome = match history_id {
                     Some(hid) => Some(crate::memory::get_memory_history(&self.storage, hid)?),
                     None => None,
                 };
-                let tx_status_req = args.get("tx_status").and_then(|v| v.as_bool()).unwrap_or(false);
-                let tomb_key = args.get("tombstone_fact_key").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
-                let sleep_act = args.get("sleep_action").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
                 let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-                let fw_act = args.get("fast_weight_action").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
 
                 if let Some(fw) = fw_act {
                     let cfg = crate::config::Config::load_effective_or_default();

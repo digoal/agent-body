@@ -65,30 +65,43 @@ impl HostGarbageCollector {
         dry_run: bool,
         cache_roots: Option<&[std::path::PathBuf]>,
     ) -> Result<HostGcReport> {
-        // 安全红线校验: 严禁将非临时目录作为 GC 目标（按路径组件严格匹配并拒绝 '..'）
+        // 安全红线校验: 严禁将非临时目录或符号链接作为 GC 目标（按路径组件严格匹配并拒绝 '..'）
         let tmp_str = tmp_dir.to_string_lossy().to_string();
+        if let Ok(meta) = std::fs::symlink_metadata(tmp_dir) {
+            if meta.file_type().is_symlink() {
+                bail!(
+                    "安全红线阻断: GC 目标路径禁止为符号链接: {}",
+                    tmp_str
+                );
+            }
+        }
         let has_unsafe_parent = tmp_dir
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir));
-        let is_valid_tmp_component = tmp_dir.components().any(|c| {
-            if let std::path::Component::Normal(os) = c {
-                let low = os.to_string_lossy().to_lowercase();
-                low == "tmp"
-                    || low == "temp"
-                    || low == "tmp_test"
-                    || low.starts_with("tmp-")
-                    || low.starts_with("tmp_")
-                    || low.starts_with(".tmp")
-            } else {
-                false
-            }
-        });
+        let path_has_tmp_component = |p: &std::path::Path| {
+            p.components().any(|c| {
+                if let std::path::Component::Normal(os) = c {
+                    let low = os.to_string_lossy().to_lowercase();
+                    low == "tmp"
+                        || low == "temp"
+                        || low == "tmp_test"
+                        || low.starts_with("tmp-")
+                        || low.starts_with("tmp_")
+                        || low.starts_with(".tmp")
+                } else {
+                    false
+                }
+            })
+        };
+        let is_valid_tmp_component = path_has_tmp_component(tmp_dir);
         let os_tmp = std::env::temp_dir();
         let os_tmp_canon = std::fs::canonicalize(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
         let tmp_canon = std::fs::canonicalize(tmp_dir).unwrap_or_else(|_| tmp_dir.to_path_buf());
         let is_under_os_temp_dir = (tmp_dir.starts_with(&os_tmp) && tmp_dir != os_tmp)
             || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
-        if has_unsafe_parent || (!is_valid_tmp_component && !is_under_os_temp_dir) {
+        let canon_valid = path_has_tmp_component(&tmp_canon)
+            || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
+        if has_unsafe_parent || (!is_valid_tmp_component && !is_under_os_temp_dir) || !canon_valid {
             bail!(
                 "安全红线阻断: GC 目标路径必须包含独立 'tmp'/'temp' 目录组件或位于 OS 临时子目录下且禁止 '..'，严禁扫描生产工作目录: {}",
                 tmp_str
@@ -96,7 +109,7 @@ impl HostGarbageCollector {
         }
 
         let now = SystemTime::now();
-        let max_age = Duration::from_secs(max_age_hours * 3600);
+        let max_age = Duration::from_secs(max_age_hours.saturating_mul(3600));
 
         let mut candidate_files = Vec::new();
         let mut candidate_bytes = 0u64;

@@ -186,7 +186,16 @@ pub fn handle_facts(storage: &dyn StorageProvider) -> HttpResponse {
 
 /// 处理 GET /api/v1/ecosystem (MCP / SKILL / 外部服务通讯录)
 pub fn handle_ecosystem(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
-    let query = req.query_params.get("q").map(|s| s.trim()).unwrap_or("");
+    let query_owned = req
+        .query_params
+        .get("q")
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|d| d.into_owned())
+                .unwrap_or_else(|_| s.clone())
+        })
+        .unwrap_or_default();
+    let query = query_owned.trim();
 
     let mcps = storage.list_mcp_catalog().unwrap_or_default();
     let all_skills = storage.list_skills_catalog().unwrap_or_default();

@@ -327,7 +327,11 @@ impl WebServer {
                 Ok(Ok(n)) => {
                     raw.extend_from_slice(&buffer[..n]);
                     if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                        header_end_opt = Some(pos);
+                        header_end_opt = Some((pos, 4));
+                        break;
+                    }
+                    if let Some(pos) = raw.windows(2).position(|w| w == b"\n\n") {
+                        header_end_opt = Some((pos, 2));
                         break;
                     }
                     if raw.len() > MAX_HEADER_BYTES {
@@ -344,7 +348,7 @@ impl WebServer {
 
         // 若请求体分包到达 (如 reqwest 先发头后发体)，按 Content-Length 补读剩余请求体
         // 安全边界: 仅 /api/v1/mesh/transfer 放宽至 15MB (承载 10MB + Base64 信封)，其余一律限制 64KB 防 DoS
-        if let Some(header_end) = header_end_opt {
+        if let Some((header_end, delim_len)) = header_end_opt {
             if header_end > MAX_HEADER_BYTES {
                 let resp = HttpResponse::bad_request("Request headers exceed 32KB limit");
                 stream.write_all(&resp.to_bytes()).await?;
@@ -357,9 +361,21 @@ impl WebServer {
             let content_len = header_text
                 .lines()
                 .find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
-                .unwrap_or(0)
-                .min(max_body_limit);
-            let body_start = header_end + 4;
+                .unwrap_or(0);
+            if content_len > max_body_limit {
+                let resp = HttpResponse::json(
+                    crate::web::http::StatusCode(413, "Payload Too Large"),
+                    &serde_json::json!({
+                        "code": 413,
+                        "error": "Payload Too Large",
+                        "message": format!("Request body {} bytes exceeds limit {} bytes", content_len, max_body_limit),
+                    }),
+                );
+                stream.write_all(&resp.to_bytes()).await?;
+                stream.flush().await?;
+                return Ok(());
+            }
+            let body_start = header_end + delim_len;
             while raw.len() < body_start + content_len {
                 match tokio::time::timeout(std::time::Duration::from_millis(500), stream.read(&mut buffer)).await {
                     Ok(Ok(0)) | Err(_) => break,

@@ -317,9 +317,9 @@ impl CoordinationEngine {
         let norm_id = LockRegistry::normalize_resource_id(&req.resource_type, &req.resource_id);
         let rt_str = req.resource_type.as_str();
 
-        // 1. 查询当前是否已被加锁
+        // 1. 查询当前资源上是否已被加锁（遍历活跃锁优先匹配同持有者，避免多共享锁时 LIMIT 1 错过重入）
         let caller_session = Self::extract_session_id(req.metadata.as_ref());
-        if let Some(existing) = self.storage.get_coordination_lock(rt_str, &norm_id)? {
+        if let Some(existing) = self.find_matching_lock_for_acquire(rt_str, &norm_id, &req.holder_agent, caller_session)? {
             // 如果已经被同一 Agent 且同一会话持有，允许重入并续期
             if Self::same_lock_holder(
                 &existing.holder_agent,
@@ -329,8 +329,8 @@ impl CoordinationEngine {
             ) {
                 let ttl = req.ttl_seconds.clamp(5, 3600);
                 let new_expires = (Utc::now() + Duration::seconds(ttl as i64)).to_rfc3339();
-                let meta_with_ttl =
-                    inject_ttl_metadata(req.metadata.clone().or(existing.metadata.clone()), ttl);
+                let merged_meta = Self::merge_lock_metadata(existing.metadata.clone(), req.metadata.clone());
+                let meta_with_ttl = inject_ttl_metadata(merged_meta, ttl);
                 let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
                 let updated_lock = CoordinationLock {
                     lock_id: existing.lock_id.clone(),

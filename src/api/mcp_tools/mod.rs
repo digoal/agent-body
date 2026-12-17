@@ -50,10 +50,7 @@ impl McpToolRegistry {
             );
         }
         if name == "body_state" {
-            let action = args
-                .get("action")
-                .and_then(|v| v.as_str())
-                .unwrap_or("manifest");
+            let action = resolve_body_state_action(&args);
             if !crate::api::mcp_schemas::is_known_body_state_action(action) {
                 let valid = match self.profile {
                     crate::config::McpToolProfile::Core => {
@@ -297,6 +294,20 @@ fn extract_mcp_target_id(args: &Value) -> String {
         .or_else(|| args.get("peer"))
         .map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string()))
         .unwrap_or_default()
+}
+
+pub(super) fn resolve_body_state_action(args: &Value) -> &str {
+    args.get("action")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if args.get("lock_action").or_else(|| args.get("op")).is_some() {
+                "locks"
+            } else {
+                "manifest"
+            }
+        })
 }
 
 pub(super) fn parse_optional_expected_version(args: &Value) -> Result<Option<u32>> {
