@@ -687,7 +687,8 @@ pub fn all_tool_schemas() -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "session_id": { "type": "string", "description": "当前会话的唯一标识" },
-                        "clean_temp": { "type": "boolean", "default": true, "description": "是否清理配置临时目录 ([workspace].temp_dir) 下属于本会话的临时文件" }
+                        "clean_temp": { "type": "boolean", "default": true, "description": "是否清理配置临时目录 ([workspace].temp_dir) 下属于本会话的临时文件" },
+                        "dry_run": { "type": "boolean", "default": false, "description": "仅预览待清理临时文件与归档摘要，不物理删除" }
                     },
                     "required": ["session_id"]
                 }

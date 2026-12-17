@@ -66,8 +66,8 @@ sequenceDiagram
 |---|---|---|---|---|
 | **`core`（默认）** | **10**（`< 4 KB`） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`（必填 `goal_summary`，兼容别名 `goal`）, `handoff_resume`, `heal`, `locks`（配合 `lock_action`: `list`/`check`/`acquire`/`renew`/`release`；`core` 档位默认绑定当前会话 Agent 与 `exclusive`，省略 `holder_agent`/`scope` 以保持 `< 4 KB`） | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id <ID>`（追溯用 `--history-id <ID>`） |
 | **`dev`** | **18** | `11` 个：在 `core` 基础上增加 `memory_quarantine`, `sessions`, `tool_stats`, `dashboard` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`ops`** | **20** | `24` 个：含 `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `sessions`, `tool_stats`, `dashboard` 等 | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`full`** | **43** | `24` 个（同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
+| **`ops`** | **20** | `24` 个标准动作（含兼容别名共 30 个）：含 `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_snapshots`, `perf_reports`, `memory_trust_update`, `audit_pending_intents`, `sessions`, `tool_stats`, `dashboard` 等 | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`full`** | **43** | `24` 个标准动作（含兼容别名共 30 个，同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
 
 > **`core` 档位 10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
 
@@ -100,11 +100,11 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_links_repair` | 断链智能修复与重定向推演 (生成 patch 或自动应用) | `apply` |
 | `body_codegraph_bridge` | CodeGraph 宏微联邦联动与符号调用方下钻 | `path`, `symbol` |
 | `body_changes_since` | 查看自指定时间点以来的宿主环境变更历史 | `since`, `limit` |
-| `body_session_close` | 会话完工结算与垃圾回收 | `session_id`, `clean_temp` |
+| `body_session_close` | 会话完工结算与垃圾回收 | `session_id`, `clean_temp`, `dry_run` |
 | `body_fact_query` | 宿主机客观事实图谱查询 (工具能力/端口/Systemd/Cron/资料) | `query`, `fact_type`, `budget_tokens`, `cypher` |
 | `body_hook_pre` | Agent 工作流前置检查钩子 (AOPCC 三态并发路由、端口防撞、协作锁、爆炸半径) | `tool_name`, `args` |
 | `body_hook_post` | Agent 工作流后置通知与 AOPCC 自愈钩子 (成功自动建档/刷新拓扑；`success=false` 触发 `<2ms` 碰壁处方注入) | `tool_name`, `args`, `success`, `error_output` |
-| `body_hook_generate` | Agent 客户端 Hook 自动生成器 (AGY / Cursor / Claude / Git) | `client`, `out_dir`, `dry_run` |
+| `body_hook_generate` | Agent 客户端 Hook 自动生成器 (AGY / Cursor / Claude / Git) | `client`, `out_dir`, `dry_run`, `force` |
 | `body_lock_acquire` | 获取多 Agent 资源协作互斥锁 (端口/目录/服务/文件) | `resource_type`, `resource_id`, `scope`, `holder_agent`, `holder_pid`, `ttl_seconds`, `metadata` |
 | `body_lock_release` | 释放指定资源协作互斥锁 | `lock_id`, `holder_agent`, `agent_id`, `resource_type`, `resource_id`, `fencing_token`, `force` |
 | `body_lock_list` | 列出当前所有活跃的协作互斥锁 | `resource_type` |
@@ -120,7 +120,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_demo_scenario` | Web 路演与黑屏同源场景演示引擎（7 大剧目、ROI、43/43 Parity、沙盒重置） | `action`, `scenario_id` |
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
-| `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
+| `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `filter_action`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
 | `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、分布式资源锁 (`locks`，配合 `lock_action`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_mode` 兼容 `runtime_status`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`perf_delete` 兼容 `delete_snapshot`/`delete_perf_report`/`delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `format`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `scope_path`, `hybrid`, `use_fuzzy_index`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `workspace_root`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `memory_id`, `trust_level`, `contradiction_refs`, `approval_token`, `dry_run`, `force`, `label`, `set_baseline`, `snap_a`, `snap_b`, `report_id`, `vs_baseline`, `target_kind`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit`, `lock_action`, `lock_id`, `resource_type`, `resource_id`, `holder_agent`, `scope`, `ttl_seconds` |
 
 > [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43，属 `--profile dev/ops/full`）：
@@ -146,7 +146,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 **响应**:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"agent-body","version":"1.2.9"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.2.9"}}}
 ```
 
 ### (2) 工具调用 (`tools/call`) — 放置建议

@@ -71,7 +71,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 | `src/` | Rust 旗舰版源码目录（27 个顶层模块） | 旗舰业务实现与单元测试所在（`<1000L` / 模块） |
 | ├── `src/config/` | 配置文件结构体与 `~/.agent-body/config.toml` 引导、参数校验 | 保持向后兼容 |
 | ├── `src/preflight/` | 运行时环境与依赖完整性预检引擎 | 严格保障可移植部署与优雅降级 |
-| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、64 核心方法 + 8 窄能力 SPI、29 张表与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
+| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 8 窄能力 SPI、34 张表与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
 | ├── `src/audit/` | 双域行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、脱敏防洪与 AOPCC 自进化 | 写入严禁 Panic，强制脱敏 |
 | ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
 | ├── `src/coordination/` | 多 Agent 协作锁中枢 (Port/Dir/File 互斥、TTL、WFG 死锁、Advisory Lock) | 跨 Agent 资源互斥保证 |
@@ -95,7 +95,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 | ├── `src/mesh/` | 轻量多机联邦 HTTP Peer Mesh & `MeshEnvelope v1.0` | 写接口鉴权、HMAC 签名防重放与沙盒收件箱 |
 | ├── `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | 严禁存明文密钥 |
 | ├── `src/tui/` | 终端单屏实时看板 | 轻量 ANSI 交互刷新 |
-| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 9 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`) | 写端点强制鉴权与 100% 黑白屏对齐 |
+| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 14 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`) | 写端点强制鉴权与 100% 黑白屏对齐 |
 | `EVOLUTION_GUIDE.md` | 双引擎自进化手册、零重扫演进活地图与 10 大场景变更触点矩阵 | 新会话 `Tier-0` 必读入口 |
 | `INSTALL.md` | 生产安装、依赖矩阵、Docker 与 Systemd 部署指南 | 与 `preflight` 保持事实对齐 |
 | `ISSUE.md` | 未来演进与待探讨 ISSUE 总账 | 与 Roadmap 及反馈总账协同 |

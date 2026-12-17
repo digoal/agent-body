@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体开发者全景开发指南 (面向开发者)
 
 > **目标受众**：Rust 研发工程师、开源贡献者、智能体插件与 MCP 工具生态开发者  
-> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，27 模块 / 43 MCP / 64 核心 SPI + 8 窄能力 SPI / 29 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
+> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，27 模块 / 43 MCP / 66 核心 SPI + 8 窄能力 SPI / 34 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
 > **工程要求**：严格类型安全 · 零内存泄漏 · 100% 测试全绿门禁 · 工业级可调试性
 
 ---
@@ -37,9 +37,9 @@ graph TD
         end
 
     subgraph Infrastructure["系统基础设施"]
-        STORAGE["src/storage/ (统一存储门面/64 核心+8 窄 SPI/SQLite/PG/DuckDB)"]
+        STORAGE["src/storage/ (统一存储门面/66 核心+8 窄 SPI/SQLite/PG/DuckDB)"]
         PRE["src/preflight/ (环境依赖三级预检引擎)"]
-        WEB["src/web/ (内嵌HTTP/REST API/SSE推流/9大工作台)"]
+        WEB["src/web/ (内嵌HTTP/REST API/SSE推流/14大工作台)"]
         MCP["src/api/ (MCP stdio 服务端 43 Tools / AOPCC Hook门面)"]
         DAEMON["src/daemon/ (常驻守护/inotify监听/后台自巡检)"]
         CFG["src/config/ (TOML配置管理与参数校验)"]
@@ -54,7 +54,7 @@ graph TD
 
 | 目录/模块 | 核心职责 | 关键数据类型 / 入口结构 |
 |:---|:---|:---|
-| `src/storage/` | 存储中枢、多后端分域 SPI (64 核心方法 + 8 窄能力 SPI，29 表)、三端规范事件日志与事务式老库无损自愈 (`schema_reconcile.rs`) | `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `SqliteStorageProvider`, `PgStorageProvider`, `DuckDbStorageProvider` |
+| `src/storage/` | 存储中枢、多后端分域 SPI (66 核心方法 + 8 窄能力 SPI，34 表)、三端规范事件日志与事务式老库无损自愈 (`schema_reconcile.rs`) | `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `SqliteStorageProvider`, `PgStorageProvider`, `DuckDbStorageProvider` |
 | `src/body/` | Agent 本体中枢（身份证、跨大脑接力胶囊、五维稳态、`L0~L3` 包络、三态运行模式与 Shadow A/B 证伪、`18/18` Wait Events 性能体检与瓶颈自诊） | `BodyManifestEngine`, `ContinuityManager`, `HomeostasisVitalsEngine`, `AutonomyEnvelope`, `BodyPerfEngine`, `ShadowAbEngine` |
 | `src/audit/` | 双域全链路行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、60s 折叠与自进化 | `AuditLogger`, `AuditEvolutionAnalyzer` |
 | `src/fact/` | 宿主机只读物理事实采集、L1~L3 属性图与行业 Know-How/Hierarchy 知识网络 | `FactFacade`, `CapabilityAnnotation`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeNetworkEngine` |
@@ -72,7 +72,7 @@ graph TD
 | `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | `McpConfigScanner`, `SkillCatalogScanner`, `ExternalContactsManager`, `ContextBudgetRouter` |
 | `src/hooks/` | HOOK 事件总线、自动同步、客户端生成（含 `token_optimizer.py`/`.ripgreprc`）、PreToolUse Token Guard 与碰壁秒级自愈 | `EventBus`, `AutoSyncEngine`, `ClientHookGenerator`, `TokenGuardEngine`, `OptimisticFailureDiagnoser` |
 | `src/session/` | 会话生命周期自动绑定与安全归档 | `SessionManager`, `SessionLifecycleManager` |
-| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 9 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
+| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 14 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
 | `src/preflight/` | 运行时依赖预检与降级保护 | `PreflightChecker`, `PreflightReport`, `CheckItem` |
 | `src/brief/` | 自适应情境上下文组装器与 AOPCC 乐观租约 | `BriefAssembler`, `BriefQuality`, `OptimisticLeaseEngine` |
 | `src/changes/` | 宿主变更历史与开工回溯摘要 | `ChangesEngine` |
@@ -106,7 +106,7 @@ cargo check
 # 2. 运行全工作区 805 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
 RUST_TEST_THREADS=1 cargo test --workspace
 
-# 2b. 单独校验微内核防腐边界、Playwright WebUI 9 工作台 + 老库迁移 E2E 与精简发行版自检
+# 2b. 单独校验微内核防腐边界、Playwright WebUI 14 大工作台 + 老库迁移 E2E 与精简发行版自检
 make arch-check && make verify-webui
 cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
 ./target/release/agent-body-probe self-check && ./target/release/agent-body-dba self-check

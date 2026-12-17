@@ -500,9 +500,22 @@ relate_max_rows = 200
 # 当 librelate_ffi.so 不可用或未同步时是否自动无损回退 SQLite/PG
 relate_fallback_to_sqlite = true
 
+# 可编辑语义字典文件路径（留空默认 {data_dir}/dictionary.toml）
+# dictionary_path = "~/.agent-body/dictionary.toml"
+
 # 自定义行业术语别名归一化映射（自动与内置 PG/FTS5/SQLite/DuckDB 等合并）
 [knowledge_graph.aliases]
 # "pgvector" = "pgvector"
+
+# ==============================================================================
+# 8. Agent 身份与多大脑协同配置 (可选)
+# ==============================================================================
+# [identity]
+# agent_id = ""
+# principal = ""
+# profile = ""
+# sign = false
+
 
 
 

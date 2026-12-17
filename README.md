@@ -24,7 +24,7 @@
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 
 # 2. 源码版 / 最新版一键初始化默认轻量档位（10 个核心 MCP 工具，净 inputSchema 2,704 B / tools 数组 3,520 B / tools/list 3,564 B）并打印客户端 MCP 配置片段
-agent-body init --profile core --client claude   # 支持: claude | cursor | codex | agy | hermes（追加 --out-dir . 可在当前仓库生成 Hook）
+agent-body init --profile core --client claude   # 支持: claude | cursor | codex | agy | hermes | git（追加 --out-dir . 可在当前仓库生成 Hook）
 # （10 个核心 MCP 工具，净 inputSchema 2,704 B / tools 数组 3,520 B / tools/list 完整响应 3,564 B）
 ```
 
@@ -140,7 +140,7 @@ $ agent-body env port 8765
 
 | 发行版 | 二进制名 | 体积参考 | 运行依赖 | 核心能力与适用场景 |
 |---|---|---|---|---|
-| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 33 CLI + 昼夜 9 工作台 Web UI + 7 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
+| **个人旗舰版** | `agent-body` | 全功能单二进制 | SQLite + DuckDB (`libstdc++6`) + Web UI | 43 MCP + 33 CLI + 昼夜 14 大工作台 Web UI + 7 幕路演 + Benchmark v4.1 + `/metrics` + W3C Trace |
 | **政务云 AIOps 探针** | `agent-body-probe` | `~6.7 MB` | **纯 Rust（零 DuckDB / 零 C++）** | Linux/JVM/Nginx 只读采集、mTLS/RLS、合规脱敏、SIEM、CMDB 轨 B 沙盒与 `obs_telemetry` (`metrics`/`diagnose`) |
 | **DBA 专项哨兵** | `agent-body-dba` | `~6.4 MB` | **纯 Rust（零 DuckDB / 零 C++）** | PostgreSQL / 达梦 / 人大金仓实例与参数诊断、脱敏合规与 `OBS-01~05` 自诊断 |
 | **纯微内核最小版** | `agent-body-kernel-minimal` | `~3.9 MB` | **纯 Rust（`0` `contrib`）** | 8 张 `body_cat_*` 目录表 + 7 Hook + 6 Routine + 轨 B 沙盒最小防腐验证基座 |
@@ -193,7 +193,7 @@ agent-body memory search "数据库连接池故障应急" --hybrid
 agent-body body manifest && agent-body body vitals
 agent-body body metrics --format prometheus | head -n 20
 
-# 7. 启动单二进制 Web 2.0 监控大屏（9 大工作台 / 昼夜双主题 / SSE / 7 幕真引擎路演 / 默认 :8765）
+# 7. 启动单二进制 Web 2.0 监控大屏（14 大工作台 / 昼夜双主题 / SSE / 7 幕真引擎路演 / 默认 :8765）
 agent-body web --port 8765
 
 # 8. 会话完工自洁（清理临时测试文件并沉淀工单纪要进长期记忆）
@@ -224,7 +224,7 @@ agent-body uninstall --out-dir . --purge-data --dry-run
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
 RUST_TEST_THREADS=1 make test     # 全工作区 805 项单元/集成/契约/迁移/MCP/Web E2E 测试
-make verify-webui                 # Playwright 9 大 WebUI 工作台 + 7 幕路演 + 老库无损迁移 E2E 验真
+make verify-webui                 # Playwright 14 大 WebUI 工作台 + 7 幕路演 + 老库无损迁移 E2E 验真
 make verify-decks                 # Playwright 16 份演说 HTML 视觉与快捷键全检
 ```
 
@@ -349,7 +349,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（11 个标准五件套模块，含 `obs_telemetry` 可观测导出、`mem_pg_tx` PG 事务海马体与 `graph_relate` 嵌入式 openCypher 图谱）
 - `distributions/` : 零 C++/DuckDB 精简发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`）
-- `tests/` : 29 个自动化集成、契约、PG 18 百万事件/并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E 测试套件（805 项全绿）
+- `tests/` : 23 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、PG 18 百万事件/并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，805 项全绿）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py` 16 类一等公民增量路由与交叉审计、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、4 套演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
@@ -413,7 +413,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 13. **测试驱动、无损自愈与六重确定性门禁**：新增特性或表结构变更必须同步补齐测试与无损迁移回归（`tests/schema_migration_regression.rs`、`tests/storage_spi_contract.rs`、`tests/canonical_projection_integration.rs`、`tests/pg_tx_memory_integration.rs`、`tests/sleep_compaction_integration.rs`、`tests/fast_weight_m3_integration.rs`、`tests/mcp_all_tools_e2e.rs`、`tests/web_full_e2e.rs`）；任何提交前须通过 `make quality-gate`（`evolution-check` + `citizen-audit` + `arch-check` + `lint-panic` + `lint-hygiene` + `lint-strict`）与 `RUST_TEST_THREADS=1 make test`（805 项全绿），前端/演说改动须追加通过 `make verify-webui` 与 `make verify-decks`。
 14. **断点续传与零碎片追踪**：大型演进在活跃 `docs/src_doc/roadmap-phase*.md` 维护原子检查点，收口同步更新 [docs/src_doc/progress.md](docs/src_doc/progress.md) 与 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) 的 `Tier-0` 指针，确保任意中断可瞬间续传。
 15. **宏微联邦与不重复造轮子**：Agent 本体负责宏观拓扑与文件依赖上卷，微观 AST/符号调用通过 `CodeGraphBridge` 桥接 CodeGraph；长期记忆通过开放 SPI 兼容内置 SQLite、Phase 76~78 已全量落地的 PostgreSQL 事务海马体方案 A→B 闭环（`contrib/mem_pg_tx/` + `kernel/body-sdk/src/fast_weight.rs`，详见 [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)）及 Mem0 / Letta / PowerContext，一切快权重前向计算与后台神经合并留在旁路模型运行时。
-16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、33 组 CLI 命令、Web REST API 与 9 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
+16. **黑白屏动作级 1:1:1 双向同步**：43 个原生 MCP 工具、33 组 CLI 命令、Web REST API 与 14 大工作台按子动作粒度严格对齐（新能力优先以 `action` 子模式内聚防 Context 膨胀），由 `/api/v1/parity/matrix` 与自动化契约测试守卫 100% 一致。
 17. **真引擎路演与 Decks-as-Code 代码化演说**：Web 端 7 幕路演与黑屏 `body_demo_scenario` 同源且运行在 `demo:*` 沙盒；所有演说 HTML 均由确定性 Python 引擎（`scripts/deck_engine.py` + `scripts/deck_visuals.py` + `scripts/build_*.py`）动态读取架构快照生成，严禁手工打补丁，并经 `make verify-decks` Playwright 无头验真。
 
 ### 五、实证基准、安全防御与演进地图（#18 ~ #20）

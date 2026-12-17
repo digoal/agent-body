@@ -95,6 +95,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                             "type": "boolean",
                             "default": false,
                             "description": "是否仅预览生成内容而不真正写入磁盘"
+                        },
+                        "force": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "覆盖已有非托管客户端文件前先备份（默认仅非破坏式合并并跳过冲突脚本）"
                         }
                     },
                     "required": ["client"]
@@ -404,6 +409,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "domain": { "type": "string", "enum": ["IN_AGENT", "OUT_OF_AGENT"], "description": "审计域过滤" },
                         "actor_kind": { "type": "string" },
                         "category": { "type": "string" },
+                        "filter_action": { "type": "string", "description": "action=query 时按审计动作名过滤" },
                         "outcome": { "type": "string", "enum": ["success", "warn", "blocked", "failed", "recovered", "dry_run"] },
                         "trace_id": { "type": "string", "description": "action=trace 时指定因果链路 trace_id" },
                         "session_id": { "type": "string" },

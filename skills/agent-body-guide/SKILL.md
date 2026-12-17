@@ -72,7 +72,7 @@ cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-
 env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY RUST_TEST_THREADS=1 make test
 # 或按需仅验证单个模块（macOS 推荐经 Makefile 环境变量参数编译）:
 # RUST_TEST_THREADS=1 cargo test --locked --lib ecosystem::scanner
-# 可选 WebUI 9 工作台 + 老库无损迁移验真: make verify-webui
+# 可选 WebUI 14 大工作台 + 老库无损迁移验真: make verify-webui
 
 # 4. 安装 Release 优化版至用户 PATH（默认 ~/.local/bin/agent-body，无需 root）
 #    - 仅通过 AGY / Claude MCP stdio 与 Hooks 按需调用（不启动空闲常驻守护）:

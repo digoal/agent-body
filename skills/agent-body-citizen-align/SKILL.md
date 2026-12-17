@@ -84,12 +84,11 @@ agent-body --help 2>&1 | grep -E "^\s{4}[a-z]"           # 列出所有子命令
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| `agent-body mcp list-tools 2>/dev/null \| jq length` 或 `make evolution-check` 中 `mcp_tools` 计数 | README/badge 写了 "43 MCP"，但实际工具数不同；或声称 MCP/CLI/Web `1:1:1` 但 parity 矩阵有缺口 | **计数纠错**→ 修 README badge + `EVOLUTION_GUIDE.md MANIFEST` 注释；**parity 缺口**→ 核实是否是已规划 roadmap 条目，若无 → 追加 |
+| `python3 scripts/evolution_manifest.py --json` 或 `body_demo_scenario(action="parity")` | README/badge 写了 "43 MCP"，但实际工具数不同；或声称 MCP/CLI/Web `1:1:1` 但 parity 矩阵有缺口 | **计数纠错**→ 修 README badge + `EVOLUTION_GUIDE.md MANIFEST` 注释；**parity 缺口**→ 核实是否是已规划 roadmap 条目，若无 → 追加 |
 
 ```bash
 # 获取 MCP 工具实际数量
-export PATH="$HOME/.cargo/bin:$PATH"
-./target/release/agent-body mcp list-tools 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d.get('tools', [])))" 2>/dev/null || echo "需先 cargo build --release"
+python3 scripts/evolution_manifest.py --json | python3 -c "import sys,json; print(json.load(sys.stdin)['mcp_tools'])"
 ```
 
 #### **C05 — 配置模板、环境变量与部署清单**
@@ -102,7 +101,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "29 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
+| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "34 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
 
 ```bash
 rg "^CREATE TABLE" src/storage/schema.sql | wc -l
@@ -309,7 +308,7 @@ make evolution-check && make citizen-audit
 | C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
-| C06 | 存储表数 | `29 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
+| C06 | 存储表数 | `34 表` | `rg "^CREATE TABLE" schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |
