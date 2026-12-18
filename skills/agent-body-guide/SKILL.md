@@ -424,7 +424,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
 | **Agent 本体中枢** | `body_state` | 六器官自省 (`manifest`)、五维稳态 (`vitals`)、三态模式 (`runtime_mode` / 兼容别名 `runtime_status`、`ab_compare`、`ab_report`)、OpenMetrics/JSON 实时指标 (`metrics`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `Continuity v2` 热挂)、`L1` 自愈 (`heal`) 与性能体检自诊 (`perf_*`) |
-| **可观测与追踪** | `GET /metrics` & `X-Trace-Id` | 旗舰 Web 端暴露 Prometheus `/metrics` 与 W3C `traceparent` 响应头，支持 `AGENT_BODY_LOG_FORMAT=json`；精简发行版挂载第 10 扩展 `contrib/obs_telemetry` 提供 `body_obs_metrics` 与 `body_obs_diagnose` (`OBS-01~05`) |
+| **可观测与追踪** | `GET /metrics` & `X-Trace-Id` | 旗舰 Web 端暴露 Prometheus `/metrics` 与 W3C `traceparent` 响应头，支持 `AGENT_BODY_LOG_FORMAT=json`；精简发行版按需挂载 `contrib/obs_telemetry`（11 个 `contrib/` 扩展之一）提供 `body_obs_metrics` 与 `body_obs_diagnose` (`OBS-01~05`) |
 
 ---
 

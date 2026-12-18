@@ -169,17 +169,8 @@ pub(super) fn extract_segment_write_targets(
             if let Some(db_path) = positional.first() {
                 let rest = positional[1..].join(" ").to_ascii_lowercase();
                 let mutating_sql = [
-                    "drop ",
-                    "delete ",
-                    "update ",
-                    "insert ",
-                    "alter ",
-                    "replace ",
-                    "create ",
-                    "vacuum",
-                    ".import",
-                    "attach ",
-                    "pragma writable_schema",
+                    "drop ", "delete ", "update ", "insert ", "alter ", "replace ",
+                    "create ", "vacuum", ".import", "attach ", "pragma writable_schema",
                 ]
                 .iter()
                 .any(|kw| rest.contains(kw));
@@ -190,38 +181,19 @@ pub(super) fn extract_segment_write_targets(
                 }
             }
         }
-        "git" => {
-            extract_git_write_targets(args, cwd, out, seen_targets);
-        }
-        "curl" | "wget" => {
-            extract_download_write_targets(cmd_bin, args, cwd, out, seen_targets);
-        }
-        "rsync" => {
-            extract_rsync_write_targets(args, cwd, out, seen_targets);
-        }
-        "patch" => {
-            extract_patch_write_targets(args, cwd, out, seen_targets);
-        }
-        "tar" => {
-            extract_tar_write_targets(args, cwd, out, seen_targets);
-        }
-        "unzip" => {
-            extract_unzip_write_targets(args, cwd, out, seen_targets);
-        }
-        "find" => {
-            extract_find_actions(args, cwd, depth, out, seen_targets);
-        }
+        "git" => extract_git_write_targets(args, cwd, out, seen_targets),
+        "curl" | "wget" => extract_download_write_targets(cmd_bin, args, cwd, out, seen_targets),
+        "rsync" => extract_rsync_write_targets(args, cwd, out, seen_targets),
+        "patch" => extract_patch_write_targets(args, cwd, out, seen_targets),
+        "tar" => extract_tar_write_targets(args, cwd, out, seen_targets),
+        "unzip" => extract_unzip_write_targets(args, cwd, out, seen_targets),
+        "find" => extract_find_actions(args, cwd, depth, out, seen_targets),
         "awk" | "gawk" | "mawk" => {
             super::shell_guard_script::extract_awk_write_targets(args, cwd, out, seen_targets);
         }
         "python" | "python3" | "python2" | "node" | "nodejs" | "bun" | "deno" | "perl" | "ruby" => {
             super::shell_guard_script::extract_inline_script_writes(
-                cmd_bin,
-                args,
-                cwd,
-                out,
-                seen_targets,
-                depth,
+                cmd_bin, args, cwd, out, seen_targets, depth,
             );
         }
         _ => {}
@@ -794,54 +766,25 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             }
             if has_r
                 && targets.iter().any(|t| {
+                    const DANGER_EXACT: &[&str] = &[
+                        "/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*", ".",
+                        "./*", "..", "../*", "/usr", "/var/lib", "/home", "/home/*", "/root",
+                        "/root/*", "/etc", "/boot", "/bin", "/sbin", "/lib", "/lib64",
+                    ];
+                    const DANGER_PREFIXES: &[&str] = &[
+                        "/etc/", "/boot/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/usr/",
+                        "/var/lib/",
+                    ];
+                    fn clean_path(s: &str) -> &str {
+                        if s.len() > 1 { s.trim_end_matches('/') } else { s }
+                    }
                     let trimmed = t.trim();
-                    let raw_clean = if trimmed.len() > 1 {
-                        trimmed.trim_end_matches('/')
-                    } else {
-                        trimmed
-                    };
                     let norm_owned = super::shell_guard::normalize_shell_path(trimmed, None);
-                    let norm_clean = if norm_owned.len() > 1 {
-                        norm_owned.trim_end_matches('/')
-                    } else {
-                        norm_owned.as_str()
+                    let is_danger = |c: &str| {
+                        DANGER_EXACT.contains(&c)
+                            || DANGER_PREFIXES.iter().any(|p| c.starts_with(p))
                     };
-                    let is_danger = |clean: &str| {
-                        matches!(
-                            clean,
-                            "/" | "/*"
-                                | "~"
-                                | "~/*"
-                                | "$HOME"
-                                | "${HOME}"
-                                | "$HOME/*"
-                                | "${HOME}/*"
-                                | "."
-                                | "./*"
-                                | ".."
-                                | "../*"
-                                | "/usr"
-                                | "/var/lib"
-                                | "/home"
-                                | "/home/*"
-                                | "/root"
-                                | "/root/*"
-                                | "/etc"
-                                | "/boot"
-                                | "/bin"
-                                | "/sbin"
-                                | "/lib"
-                                | "/lib64"
-                        ) || clean.starts_with("/etc/")
-                            || clean.starts_with("/boot/")
-                            || clean.starts_with("/bin/")
-                            || clean.starts_with("/sbin/")
-                            || clean.starts_with("/lib/")
-                            || clean.starts_with("/lib64/")
-                            || clean.starts_with("/usr/")
-                            || clean.starts_with("/var/lib/")
-                    };
-                    is_danger(raw_clean) || is_danger(norm_clean)
+                    is_danger(clean_path(trimmed)) || is_danger(clean_path(norm_owned.as_str()))
                 })
             {
                 out.destructive_reason = Some("根目录、家目录或系统关键路径递归删除风险 (rm -r / rm -rf)");

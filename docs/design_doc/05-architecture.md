@@ -1,7 +1,7 @@
 # 05 — 架构设计（Architecture）· 三位一体架构体系
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期重构期（2026-11-15）。当前 **`v1.1.0`** 全量 **27** 顶层模块、**88** 方法存储 SPI、**3** 微内核 Crate + **11** `contrib/` 标准五件套、**4** 大发行版及全栈可观测体系，请以 [docs/arch/01-for-architects.md](../arch/01-for-architects.md)、[docs/arch/02-for-developers.md](../arch/02-for-developers.md)、[20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 与 [22-pg-tx-memory-spi-a-to-b-spec.md](22-pg-tx-memory-spi-a-to-b-spec.md) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期重构期（2026-11-15）。当前 **`v1.2.9`** 全量 **27** 顶层模块、**66** 核心方法存储 SPI（+ 10 窄能力 SPI）、**34** 张 SQLite 表、**3** 微内核 Crate + **11** `contrib/` 标准五件套、**3** 大精简发行版（及旗舰版）与全栈可观测体系，请以 [docs/arch/01-for-architects.md](../arch/01-for-architects.md)、[docs/arch/02-for-developers.md](../arch/02-for-developers.md)、[20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 与 [22-pg-tx-memory-spi-a-to-b-spec.md](22-pg-tx-memory-spi-a-to-b-spec.md) 为准。
 
 > Agent Body 产品设计 · 交付件 5/7  
 > 版本: v2.0 (三模块重构版) · 更新: 2026-11-15  
@@ -352,7 +352,7 @@ Go 生态可用 `yanyiwu/gojieba` 或 `go-ego/gse`（纯 Go，无 cgo 依赖）�
       启动管理     │  └──────────────┘ │
                   │  ┌──────────────┐ │
                   │  │ REST Server  │ │◄─── curl / Web UI / 脚本
-                  │  │ (HTTP 9527)  │ │
+                  │  │ (HTTP 8765)  │ │
                   │  └──────────────┘ │
                   │  ┌──────────────┐ │
                   │  │ Scheduler    │ │     内置定时器
@@ -399,7 +399,7 @@ Agent 启动 `agent-body mcp` 子进程，这个子进程通过 Unix Socket 连�
 
 **模式 B: SSE（P1）**
 ```
-Agent Process ──── HTTP/SSE ────► agent-body daemon:9527/mcp
+Agent Process ──── HTTP/SSE ────► agent-body web (127.0.0.1:8765)
 ```
 
 Agent 直接通过 HTTP SSE 连接 daemon 的 MCP endpoint，无需额外进程。

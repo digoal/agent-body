@@ -15,7 +15,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | 通道 | 协议 | 传输 | 使用者 |
 |------|------|------|--------|
 | MCP | JSON-RPC 2.0 | stdio / SSE | AI Agent |
-| REST | HTTP/JSON | TCP 127.0.0.1:9527 | 脚本、Web UI、外部集成 |
+| REST | HTTP/JSON | TCP 127.0.0.1:8765 | 脚本、Web UI、外部集成 |
 | CLI | 子命令 | 终端 | 人工操作、shell 脚本 |
 
 三套接口共享同一个 Service 层，行为完全一致。
@@ -32,27 +32,23 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ```json
 {
-  "section": {
+  "query": {
     "type": "string",
-    "enum": ["all", "memory", "assets", "env", "changes"],
-    "default": "all",
-    "description": "返回哪个维度的摘要"
+    "description": "可选：本次开工的焦点或关键词，用于优先检索相关的记忆、资产和上下文"
   },
-  "focus": {
+  "session_id": {
     "type": "string",
-    "description": "关键词过滤，只返回与该关键词相关的信息"
+    "description": "可选：当前会话 ID，用于关联会话级增量与上下文"
   },
-  "verbose": {
-    "type": "boolean",
-    "default": false,
-    "description": "详细模式，返回更多细节"
-  },
-  "max_tokens": {
+  "budget_tokens": {
     "type": "integer",
     "default": 2000,
-    "minimum": 200,
-    "maximum": 8000,
-    "description": "brief 输出的最大 token 预算。agent-body 会在此预算内自动裁剪：优先保留最近记忆和环境变更，压缩资产列表和服务详情"
+    "description": "可选：brief 输出的最大 token 预算"
+  },
+  "include_receipt": {
+    "type": "boolean",
+    "default": false,
+    "description": "可选：是否附加 RecallReceipt 可观测回执"
   }
 }
 ```
@@ -110,7 +106,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
 {
   "object_type": {
     "type": "string",
-    "enum": ["project", "script", "document", "dataset", "note", "tmp", "skill", "other"],
+    "enum": ["project", "script", "skill", "note", "tmp", "src", "other"],
     "required": true,
     "description": "准备生成的对象类别"
   },
@@ -660,7 +656,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ## 三、REST API 路由表
 
-所有 REST 接口前缀: `http://127.0.0.1:9527/api/v1`
+所有 REST 接口前缀: `http://127.0.0.1:8765/api/v1`
 
 认证: `Authorization: Bearer <token>`（token 在 `~/.agent-body/token`）
 
