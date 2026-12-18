@@ -190,6 +190,7 @@ impl AutonomyEnvelope {
                 | "memory_trust_update"
                 | "placement_rule_apply"
                 | "session_close_clean"
+                | "hook_generate"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

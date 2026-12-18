@@ -253,6 +253,7 @@ pub fn classify_mcp_action(
         .or_else(|| args.get("memory_id"))
         .or_else(|| args.get("resource_id"))
         .or_else(|| args.get("dest_dir"))
+        .or_else(|| args.get("out_dir"))
         .or_else(|| args.get("candidate_id"))
         .or_else(|| args.get("peer"))
         .and_then(|value| value.as_str())
@@ -265,8 +266,11 @@ pub fn classify_mcp_action(
                 Some(("lock_release".to_string(), target, false))
             }
         }
-        "body_lock_acquire" => Some(("lock_acquire".to_string(), target, false)),
+        "body_lock_acquire" | "body_lock_wait" => Some(("lock_acquire".to_string(), target, false)),
         "body_asset_register" => Some(("asset_register".to_string(), target, false)),
+        "body_hook_generate" if !args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false) => {
+            Some(("hook_generate".to_string(), target, false))
+        }
         "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("transfer_send") => {
             Some(("mesh_transfer_send".to_string(), target, false))
         }
@@ -279,31 +283,55 @@ pub fn classify_mcp_action(
         "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("acquire") => {
             Some(("mesh_lock_acquire".to_string(), target, false))
         }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("memory_trust_update") => {
-            Some(("memory_trust_update".to_string(), target, false))
-        }
-        "body_state"
-            if args.get("action").and_then(|v| v.as_str()) == Some("runtime_mode")
-                && ["mode", "shadow_primary", "mcp_profile"]
-                    .iter()
-                    .any(|key| args.get(*key).is_some()) =>
-        {
-            Some(("runtime_mode_update".to_string(), target, false))
-        }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("handoff_save") => {
-            Some(("handoff_save".to_string(), target, false))
-        }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("heal") => {
-            Some(("homeostasis_heal".to_string(), target, false))
-        }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("memory_quarantine") => {
-            Some(("memory_quarantine".to_string(), target, false))
-        }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("perf_delete") => {
-            Some(("perf_delete".to_string(), target, false))
-        }
-        "body_state" if args.get("action").and_then(|v| v.as_str()) == Some("perf_tune") => {
-            Some(("perf_tune".to_string(), target, false))
+        "body_state" => {
+            let state_action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if args.get("lock_action").or_else(|| args.get("op")).is_some() {
+                        "locks"
+                    } else {
+                        "manifest"
+                    }
+                });
+            match state_action {
+                "memory_trust_update" => Some(("memory_trust_update".to_string(), target, false)),
+                "runtime_mode" | "runtime_status"
+                    if ["mode", "shadow_primary", "mcp_profile"]
+                        .iter()
+                        .any(|key| args.get(*key).is_some()) =>
+                {
+                    Some(("runtime_mode_update".to_string(), target, false))
+                }
+                "locks" => {
+                    let lock_action = args
+                        .get("lock_action")
+                        .or_else(|| args.get("op"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("list");
+                    match lock_action {
+                        "acquire" | "renew" => Some(("lock_acquire".to_string(), target, false)),
+                        "release" => {
+                            if args.get("force").and_then(|v| v.as_bool()).unwrap_or(false) {
+                                Some(("lock_force_release".to_string(), target, false))
+                            } else {
+                                Some(("lock_release".to_string(), target, false))
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                "handoff_save" => Some(("handoff_save".to_string(), target, false)),
+                "heal" => Some(("homeostasis_heal".to_string(), target, false)),
+                "memory_quarantine" => Some(("memory_quarantine".to_string(), target, false)),
+                "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
+                    Some(("perf_delete".to_string(), target, false))
+                }
+                "perf_tune" => Some(("perf_tune".to_string(), target, false)),
+                _ => None,
+            }
         }
         "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("env_gc".to_string(), target, false))
@@ -402,6 +430,50 @@ mod tests {
                 "body_state",
                 serde_json::json!({"action": "runtime_mode", "mode": "bypass"}),
             ),
+            (
+                "body_state",
+                serde_json::json!({"action": "runtime_status", "mode": "bypass"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "locks", "lock_action": "release", "resource_id": "/tmp/x", "force": true}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"lock_action": "release", "resource_id": "/tmp/x", "force": true}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"op": "release", "resource_id": "/tmp/x", "force": true}),
+            ),
+            (
+                "body_hook_generate",
+                serde_json::json!({"client": "claude", "dry_run": false}),
+            ),
+            (
+                "body_hook_generate",
+                serde_json::json!({"client": "claude", "out_dir": "~/.ssh/hooks"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "locks", "lock_action": "acquire", "resource_id": "~/.ssh/id_rsa"}),
+            ),
+            (
+                "body_lock_wait",
+                serde_json::json!({"resource_id": "~/.ssh/id_rsa"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "delete_snapshot", "target": "~/.ssh/id_rsa"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "delete_perf_report", "target": "~/.ssh/id_rsa"}),
+            ),
+            (
+                "body_state",
+                serde_json::json!({"action": "delete_awr_report", "target": "~/.ssh/id_rsa"}),
+            ),
             ("body_env_gc", serde_json::json!({"apply": true})),
             (
                 "body_mesh_query",
@@ -432,6 +504,12 @@ mod tests {
             .evaluate_mcp(
                 "body_session_close",
                 &serde_json::json!({"session_id": "s-1", "clean_temp": false})
+            )
+            .allowed);
+        assert!(pdp
+            .evaluate_mcp(
+                "body_hook_generate",
+                &serde_json::json!({"client": "agy", "dry_run": true})
             )
             .allowed);
     }

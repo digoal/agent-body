@@ -572,3 +572,73 @@ fn test_mcp_security_boundaries_redaction_and_error_handling() {
         learn_conflict
     );
 }
+
+#[test]
+fn test_mcp_p0_security_bypass_and_dev_profile_alias_regression() {
+    let _iso = common::IsolatedBodyEnv::new();
+    let storage = Storage::open_in_memory().expect("storage");
+    let server = McpServer::new(storage.clone());
+
+    // P0-1: runtime_status alias must NOT bypass L2 runtime_mode_update policy
+    let (err_rt, out_rt) = call_tool(
+        &server,
+        901,
+        "body_state",
+        json!({"action": "runtime_status", "mode": "bypass"}),
+    );
+    assert!(err_rt, "runtime_status mode=bypass must be denied, got: {}", out_rt);
+    assert!(
+        out_rt.contains("runtime_mode_update"),
+        "expected runtime_mode_update policy error, got: {}",
+        out_rt
+    );
+
+    // P0-2: body_state locks force=true (explicit action and omitted action) must NOT bypass lock_force_release
+    for (req_id, args) in [
+        (
+            902,
+            json!({"action": "locks", "lock_action": "release", "resource_type": "file", "resource_id": "/tmp/x", "force": true}),
+        ),
+        (
+            903,
+            json!({"lock_action": "release", "resource_type": "file", "resource_id": "/tmp/x", "force": true}),
+        ),
+        (
+            904,
+            json!({"op": "release", "resource_type": "file", "resource_id": "/tmp/x", "force": true}),
+        ),
+    ] {
+        let (err_lk, out_lk) = call_tool(&server, req_id, "body_state", args);
+        assert!(err_lk, "req {} force release must be denied, got: {}", req_id, out_lk);
+        assert!(
+            out_lk.contains("lock_force_release"),
+            "req {} expected lock_force_release policy error, got: {}",
+            req_id,
+            out_lk
+        );
+    }
+
+    // P1-1: body_hook_generate with dry_run=false must be denied by L2 hook_generate policy
+    let (err_hg, out_hg) = call_tool(
+        &server,
+        905,
+        "body_hook_generate",
+        json!({"client": "agy", "dry_run": false}),
+    );
+    assert!(err_hg, "body_hook_generate dry_run=false must be denied, got: {}", out_hg);
+    assert!(
+        out_hg.contains("hook_generate"),
+        "expected hook_generate policy error, got: {}",
+        out_hg
+    );
+
+    // P1-2: dev profile must accept 'statements' alias of 'tool_stats'
+    let dev_server = McpServer::with_profile(storage, agent_body::config::McpToolProfile::Dev);
+    let (err_stmt, out_stmt) = call_tool(
+        &dev_server,
+        906,
+        "body_state",
+        json!({"action": "statements"}),
+    );
+    assert!(!err_stmt, "dev profile statements alias should succeed, got: {}", out_stmt);
+}

@@ -41,7 +41,7 @@ pub const OPS_EXTRA_TOOL_NAMES: &[&str] = &[
     "body_benchmark",
 ];
 
-/// Core 档位允许的 body_state 操作子集（7 个核心动作，拆解 23-action God Tool 膨胀）
+/// Core 档位允许的 body_state 操作子集（7 个核心动作，拆解 24-action God Tool 膨胀）
 pub const CORE_BODY_STATE_ACTIONS: &[&str] = &[
     "manifest",
     "vitals",
@@ -106,9 +106,13 @@ pub fn is_known_body_state_action(action: &str) -> bool {
 }
 
 pub fn body_state_action_allowed_in_profile(profile: McpToolProfile, action: &str) -> bool {
+    let canonical = match action {
+        "statements" => "tool_stats",
+        other => other,
+    };
     match profile {
-        McpToolProfile::Core => CORE_BODY_STATE_ACTIONS.contains(&action),
-        McpToolProfile::Dev => DEV_BODY_STATE_ACTIONS.contains(&action),
+        McpToolProfile::Core => CORE_BODY_STATE_ACTIONS.contains(&canonical),
+        McpToolProfile::Dev => DEV_BODY_STATE_ACTIONS.contains(&canonical),
         McpToolProfile::Ops | McpToolProfile::Full => true,
     }
 }
@@ -128,16 +132,16 @@ pub fn tool_allowed_in_profile(profile: McpToolProfile, name: &str) -> bool {
 
 fn core_compact_description(name: &str) -> Option<&'static str> {
     match name {
-        "body_brief" => Some("自适应开工简报"),
+        "body_brief" => Some("开工简报"),
         "body_fact_query" => Some("宿主事实查询"),
-        "body_asset_search" => Some("检索宿主机资产"),
-        "body_placement_suggest" => Some("规范放置路径建议"),
+        "body_asset_search" => Some("检索资产"),
+        "body_placement_suggest" => Some("放置路径建议"),
         "body_port_check" => Some("端口检测推荐"),
         "body_links_impact" => Some("变更影响推演"),
         "body_memory_search" => Some("检索长期记忆"),
         "body_memory_add" => Some("写入长期记忆"),
         "body_hook_pre" => Some("调用前置检查"),
-        "body_state" => Some("State(envelope/locks/handoff_save/handoff_resume)"),
+        "body_state" => Some("State(envelope/locks/handoff)"),
         _ => None,
     }
 }
@@ -217,7 +221,9 @@ fn compact_core_schema(mut schema: Value) -> Value {
                         "holder_agent": { "type": "string" },
                         "ttl_seconds": { "type": "integer" },
                         "lock_id": { "type": "string" },
-                        "force": { "type": "boolean" }
+                        "fencing_token": { "type": "integer" },
+                        "force": { "type": "boolean" },
+                        "approval_token": { "type": "string" }
                     }
                 }),
             );
@@ -360,7 +366,7 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "description": "保密级别"
                         }
                     },
-                    "required": ["object_type", "name", "intent"]
+                    "required": ["object_type"]
                 }
             }),
             serde_json::json!({
@@ -844,10 +850,12 @@ mod tests {
         let core_props = core_body_state["inputSchema"]["properties"]
             .as_object()
             .expect("core body_state props");
-        assert_eq!(core_props.len(), 21);
+        assert_eq!(core_props.len(), 23);
         assert!(core_props.contains_key("scope"));
         assert!(core_props.contains_key("holder_agent"));
         assert!(core_props.contains_key("workspace_root"));
+        assert!(core_props.contains_key("fencing_token"));
+        assert!(core_props.contains_key("approval_token"));
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         assert_eq!(full.len(), 43);
