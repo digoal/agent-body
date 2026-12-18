@@ -76,8 +76,8 @@ cargo test --workspace --no-fail-fast 2>&1 | grep -E "^test result|passed|failed
 | `agent-body --help` + `docs/manual/03-cli-reference.md` | README 写了 "30 CLI"，但 `--help` 实际只有 N 个；或某子命令已存在但 README Quick Start 示例用了错误命令名 | **数字/命令名纠错**→ 修 README；**命令存在但文档未登记**→ 修 `docs/manual/03`；**文档规划未实现**→ 追加 roadmap |
 
 ```bash
-agent-body --help 2>&1 | grep -E "^\s{4}[a-z]" | wc -l   # 统计顶级子命令数
-agent-body --help 2>&1 | grep -E "^\s{4}[a-z]"           # 列出所有子命令
+agent-body --help 2>&1 | grep -E "^\s{2}[a-z]" | grep -vE "^\s+help\b" | wc -l   # 统计顶级子命令数
+agent-body --help 2>&1 | grep -E "^\s{2}[a-z]" | grep -vE "^\s+help\b"           # 列出所有子命令
 ```
 
 #### **C04 — MCP Schema、Web API、Parity 与 UI**

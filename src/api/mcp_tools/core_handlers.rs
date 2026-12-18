@@ -901,17 +901,15 @@ mod tests {
 
     #[test]
     fn test_body_asset_search_shadow_ab_honors_filters() {
-        struct ModeEnvGuard(Option<String>);
-        impl Drop for ModeEnvGuard {
+        struct ModeTestGuard(Option<crate::config::RuntimeMode>);
+        impl Drop for ModeTestGuard {
             fn drop(&mut self) {
-                match &self.0 {
-                    Some(v) => std::env::set_var("AGENT_BODY_MODE", v),
-                    None => std::env::remove_var("AGENT_BODY_MODE"),
-                }
+                crate::config::Config::set_test_runtime_mode_override(self.0);
             }
         }
-        let _guard = ModeEnvGuard(std::env::var("AGENT_BODY_MODE").ok());
-        std::env::set_var("AGENT_BODY_MODE", "shadow_ab");
+        let _guard = ModeTestGuard(crate::config::Config::set_test_runtime_mode_override(Some(
+            crate::config::RuntimeMode::ShadowAb,
+        )));
 
         let dir = tempfile::tempdir().unwrap();
         let dir_a = dir.path().join("alpha");

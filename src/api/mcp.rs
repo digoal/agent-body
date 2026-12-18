@@ -1644,6 +1644,16 @@ mod tests {
                 .expect("upsert asset");
         }
 
+        struct ModeTestGuard(Option<crate::config::RuntimeMode>);
+        impl Drop for ModeTestGuard {
+            fn drop(&mut self) {
+                crate::config::Config::set_test_runtime_mode_override(self.0);
+            }
+        }
+        let _mode_guard = ModeTestGuard(crate::config::Config::set_test_runtime_mode_override(
+            Some(crate::config::RuntimeMode::BodyOnly),
+        ));
+
         let server = McpServer::new(storage);
 
         // 1. body_memory_search (hybrid=true, standard, budget_tokens=90): 触发 Recall Gate 并优先保关键记忆

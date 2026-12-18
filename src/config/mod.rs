@@ -61,6 +61,12 @@ pub struct Config {
 mod defaults;
 mod types;
 pub use types::*;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RUNTIME_MODE_OVERRIDE: std::cell::RefCell<Option<RuntimeMode>> =
+        const { std::cell::RefCell::new(None) };
+}
 /// 跨平台读取当前用户 Home 目录
 pub fn home_dir() -> PathBuf {
     if let Ok(h) = std::env::var("HOME") {
@@ -380,6 +386,10 @@ impl Config {
 
     /// 解析当前生效的运行模式（`AGENT_BODY_MODE` > override 文件 > `[runtime].mode`）
     pub fn effective_runtime_mode(&self) -> RuntimeMode {
+        #[cfg(test)]
+        if let Some(m) = TEST_RUNTIME_MODE_OVERRIDE.with(|cell| *cell.borrow()) {
+            return m;
+        }
         if let Ok(env_mode) = std::env::var("AGENT_BODY_MODE") {
             if let Some(m) = RuntimeMode::parse_str(&env_mode) {
                 return m;
@@ -391,6 +401,11 @@ impl Config {
             }
         }
         RuntimeMode::parse_str(&self.runtime.mode).unwrap_or(RuntimeMode::BodyOnly)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_runtime_mode_override(mode: Option<RuntimeMode>) -> Option<RuntimeMode> {
+        TEST_RUNTIME_MODE_OVERRIDE.with(|cell| cell.replace(mode))
     }
 
     pub fn read_mode_override_in(dir: &Path) -> Option<RuntimeMode> {

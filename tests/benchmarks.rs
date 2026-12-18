@@ -1,7 +1,10 @@
+use std::sync::Mutex;
 use std::time::Instant;
 use agent_body::storage::models::*;
 use agent_body::storage::Storage;
 use agent_body::placement::engine_v2::{PlacementEngineV2, PlacementRequestV2};
+
+static BENCH_AUDIT_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 #[ignore = "run in release benchmark job"]
@@ -194,6 +197,7 @@ fn bench_duckdb_parquet_export() {
 
 #[test]
 fn bench_empirical_mcp_ledger_and_ab_suite() {
+    let _audit_lock = BENCH_AUDIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::Arc;
     use agent_body::api::mcp_tools::McpToolRegistry;
     use agent_body::benchmark::BenchmarkEngine;
@@ -249,6 +253,7 @@ fn bench_empirical_mcp_ledger_and_ab_suite() {
 
 #[test]
 fn test_w4_sla_regression_on_populated_wal_and_large_audit_chain() {
+    let _audit_lock = BENCH_AUDIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use std::io::Write;
     use std::sync::Arc;
     use agent_body::benchmark::BenchmarkEngine;
