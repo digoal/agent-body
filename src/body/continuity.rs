@@ -250,7 +250,7 @@ impl ContinuityManager {
             let deterministic_id = format!("cp-auto-{}", &sha256_hex(&session_id)[..16]);
             // 若该确定性自动胶囊已被消费（resumed）或退位（superseded），不可再被同 session 后续 Stop 复活为 active
             let already_consumed = storage
-                .list_body_checkpoints(None, 50)
+                .list_body_checkpoints(None, 10_000)
                 .ok()
                 .map(|list| {
                     list.into_iter()

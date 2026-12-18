@@ -70,19 +70,7 @@ impl SyncPipeline {
             .lock()
             .map_err(|e| anyhow::anyhow!("DuckDB 连接锁异常: {}", e))?;
 
-        conn.execute_batch(
-            "BEGIN TRANSACTION;
-             DELETE FROM assets;
-             DELETE FROM changes;
-             DELETE FROM memories;
-             DELETE FROM fact_nodes;
-             DELETE FROM fact_edges;
-             DELETE FROM links;
-             DELETE FROM active_processes;
-             DELETE FROM body_checkpoints;
-             DELETE FROM audit_events;
-             DELETE FROM effectiveness_ledger;",
-        )?;
+        conn.execute_batch("BEGIN TRANSACTION;")?;
 
         struct SyncCounts {
             assets: usize,
@@ -98,6 +86,18 @@ impl SyncPipeline {
         }
 
         let write_res: Result<SyncCounts> = (|| {
+            conn.execute_batch(
+                "DELETE FROM assets;
+                 DELETE FROM changes;
+                 DELETE FROM memories;
+                 DELETE FROM fact_nodes;
+                 DELETE FROM fact_edges;
+                 DELETE FROM links;
+                 DELETE FROM active_processes;
+                 DELETE FROM body_checkpoints;
+                 DELETE FROM audit_events;
+                 DELETE FROM effectiveness_ledger;",
+            )?;
             // 1. assets (19 cols, content_text 分析镜像不落正文)
             let mut assets_synced = 0usize;
             {
@@ -553,9 +553,10 @@ impl SyncPipeline {
         let conn = conn_arc
             .lock()
             .map_err(|e| anyhow::anyhow!("DuckDB 连接锁异常: {}", e))?;
-        conn.execute_batch("BEGIN TRANSACTION; DELETE FROM audit_events;")?;
+        conn.execute_batch("BEGIN TRANSACTION;")?;
         let mut synced = 0usize;
         let res: Result<()> = (|| {
+            conn.execute_batch("DELETE FROM audit_events;")?;
             let mut seen_ids = HashSet::with_capacity(audits.len());
             let mut app = conn.appender("audit_events")?;
             for aud in audits {

@@ -297,6 +297,65 @@ pub fn validate_revision_precondition(
     }
 }
 
+/// 在同一 CAS 临界区内原子校验前任、写入新修订记录并淘汰前任；若淘汰前任失败则回滚新记录为 outdated，杜绝孤儿 active 记录。
+pub fn commit_revision_record(
+    storage: &Storage,
+    record: &crate::storage::MemoryRecord,
+    supersedes_id: Option<&str>,
+    expected_version: Option<u32>,
+    new_version: u32,
+    parsed_evidence: &[ParsedEvidenceRef],
+) -> Result<()> {
+    let _cas = revision_cas_guard();
+    if let Some(old_id) = supersedes_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let cur = storage
+            .get_memory_by_id(old_id)?
+            .ok_or_else(|| anyhow::anyhow!("MEMORY_NOT_FOUND: 被修订记忆 '{}' 不存在", old_id))?;
+        if cur.status != "active" {
+            anyhow::bail!(
+                "MEMORY_VERSION_CONFLICT: 记忆 '{}' 已被并发修订/淘汰（当前状态 '{}'）",
+                old_id,
+                cur.status
+            );
+        }
+        let current_ver = memory_version(&cur.tags);
+        if let Some(exp) = expected_version {
+            if exp != current_ver {
+                anyhow::bail!(
+                    "MEMORY_VERSION_CONFLICT: 记忆 '{}' 当前版本为 v{}，与 expected_version=v{} 不一致",
+                    old_id,
+                    current_ver,
+                    exp
+                );
+            }
+        }
+    }
+    storage.insert_memory(record)?;
+    if let Some(old_id) = supersedes_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let updated = storage.update_memory_status(old_id, "outdated")?;
+        if updated == 0 {
+            let _ = storage.update_memory_status(&record.id, "outdated");
+            anyhow::bail!("MEMORY_VERSION_CONFLICT: 记忆 '{}' 状态更新失败", old_id);
+        }
+        storage.add_link(&build_supersedes_link(&record.id, old_id))?;
+        let event = AuditEventInput::in_agent("memory_revision", "memory", "memory.revision.supersede")
+            .with_target("memory_id", &record.id)
+            .with_outcome("success")
+            .with_delta(serde_json::json!({
+                "new_memory_id": record.id,
+                "supersedes_id": old_id,
+                "new_version": new_version,
+            }));
+        AuditLogger::record_best_effort(storage, event);
+    }
+    for ev in parsed_evidence {
+        if let Some((ref target_type, ref target_id)) = ev.link_target {
+            storage.add_link(&build_evidence_link(&record.id, target_type, target_id))?;
+        }
+    }
+    Ok(())
+}
+
 /// 持久化修订边（`new_id --supersedes--> old_id`）、证据引用边，并将被替代记忆状态置为 `outdated`
 pub fn apply_revision_links_and_retire_predecessor(
     storage: &Storage,

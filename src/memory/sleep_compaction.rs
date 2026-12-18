@@ -461,7 +461,17 @@ impl SleepCompactionOrchestrator {
                 let summary_id = format!("sleep-sum-{}", topic);
                 let merged_content = match storage.get_memory_by_id(&summary_id)? {
                     Some(prev) if prev.status == "active" && !prev.content.trim().is_empty() && prev.content != clean_sum => {
-                        format!("{}\n---\n{}", prev.content.trim(), clean_sum)
+                        let combined = format!("{}\n---\n{}", prev.content.trim(), clean_sum);
+                        const MAX_SUMMARY_BYTES: usize = 16 * 1024;
+                        if combined.len() > MAX_SUMMARY_BYTES {
+                            let mut start = combined.len() - MAX_SUMMARY_BYTES;
+                            while start < combined.len() && !combined.is_char_boundary(start) {
+                                start += 1;
+                            }
+                            format!("...(older sleep summaries truncated)\n{}", &combined[start..])
+                        } else {
+                            combined
+                        }
                     }
                     _ => clean_sum,
                 };

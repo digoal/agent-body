@@ -90,7 +90,12 @@ impl CoordinationEngine {
             let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
             updated.expires_at = new_exp;
             updated.metadata = Some(meta_val);
-            let renewed = self.storage.insert_coordination_lock(&updated)?;
+            let renewed = self.storage.renew_coordination_lock(
+                &updated.lock_id,
+                &updated.holder_agent,
+                &updated.expires_at,
+                updated.metadata.as_ref(),
+            )?;
             if renewed {
                 events::append_best_effort(
                     self.storage.as_ref(),
@@ -259,7 +264,7 @@ impl CoordinationEngine {
     /// 重放 `coordination` 事件流，返回尚未显式释放的近期锁轨迹
     fn replay_recent_lock_tracks(&self, lookback_seconds: u64) -> Result<Vec<LockTrackRow>> {
         let now = Utc::now();
-        let lookback_i64 = lookback_seconds.min(i64::MAX as u64) as i64;
+        let lookback_i64 = lookback_seconds.min(365 * 86_400 * 10) as i64;
         let query_since = (now - Duration::seconds(lookback_i64.saturating_add(86_400))).to_rfc3339();
         let events = self.storage.event_query(&agent_body_sdk::EventQueryFilter {
             stream: Some("coordination".to_string()),
@@ -462,8 +467,9 @@ impl CoordinationEngine {
             else {
                 continue;
             };
-            let ago = now.signed_duration_since(exp_dt).num_seconds();
-            if ago <= 0 || ago > lookback_i64 {
+            let ago_ms = now.signed_duration_since(exp_dt).num_milliseconds();
+            let lookback_ms = lookback_i64.saturating_mul(1000);
+            if ago_ms <= 0 || ago_ms > lookback_ms {
                 continue;
             }
             out.push(ExpiredLockNotice {
@@ -473,7 +479,7 @@ impl CoordinationEngine {
                 holder_agent,
                 holder_session,
                 expired_at: expires_at,
-                expired_seconds_ago: ago,
+                expired_seconds_ago: ago_ms / 1000,
             });
         }
         Ok(out)

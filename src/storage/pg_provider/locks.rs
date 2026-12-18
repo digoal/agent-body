@@ -147,6 +147,22 @@ impl PgStorageProvider {
         Ok(affected > 0)
     }
 
+    pub(super) fn impl_renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        let mut client = self.lock_client()?;
+        let affected = client.execute(
+            "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
+             WHERE lock_id = $3 AND holder_agent = $4",
+            &[&expires_at, &metadata, &lock_id, &holder_agent],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub(super) fn impl_delete_coordination_lock_if_holder(
         &self,
         lock_id: &str,
@@ -341,17 +357,26 @@ impl PgStorageProvider {
             "UPDATE lock_wait_queue SET status = 'expired' WHERE status IN ('waiting','notified') AND timeout_at::timestamptz <= $1",
             &[&now],
         )?;
+        let cutoff = now - chrono::Duration::hours(24);
+        let _ = client.execute(
+            "DELETE FROM lock_wait_queue WHERE status IN ('expired','cancelled','granted') AND created_at::timestamptz < $1",
+            &[&cutoff],
+        );
         Ok(affected as usize)
     }
 
     pub(super) fn impl_next_fencing_token(&self) -> Result<u64> {
         let mut client = self.lock_client()?;
-        client.batch_execute("CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;")?;
-        let row = client.query_one("SELECT nextval('coordination_fencing_token_seq')", &[])?;
+        let mut tx = client.transaction()?;
+        tx.batch_execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('agent-body:fencing-token-seq', 0));
+             CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;",
+        )?;
+        let row = tx.query_one("SELECT nextval('coordination_fencing_token_seq')", &[])?;
         let val: i64 = row.get(0);
         if val <= 1 {
-            // 首次写入序列时扫描现存锁 metadata（PG 侧为 JSONB）中的最大 fencing_token，防止历史库令牌倒退
-            let rows = client.query(
+            // 首次写入序列时扫描现存锁 metadata 与 kernel_event_log 中的最大 fencing_token，防止历史库令牌倒退
+            let rows = tx.query(
                 "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
                 &[],
             )?;
@@ -368,15 +393,37 @@ impl PgStorageProvider {
                     }
                 }
             }
+            if let Ok(Some(_)) = tx.query_one("SELECT to_regclass('kernel_event_log')::text", &[]).map(|r| r.get::<_, Option<String>>(0)) {
+                if let Ok(ev_rows) = tx.query(
+                    "SELECT payload_json FROM kernel_event_log WHERE payload_json IS NOT NULL",
+                    &[],
+                ) {
+                    for r in ev_rows {
+                        let p_opt: Option<String> = r.get(0);
+                        if let Some(tok) = p_opt
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                            .and_then(|v| v.get("fencing_token").and_then(|x| x.as_u64()))
+                        {
+                            if let Ok(tok_i64) = i64::try_from(tok) {
+                                max_seen = max_seen.max(tok_i64);
+                            }
+                        }
+                    }
+                }
+            }
             if max_seen >= val {
-                let next_row = client.query_one(
+                let target = max_seen.saturating_add(1);
+                let next_row = tx.query_one(
                     "SELECT setval('coordination_fencing_token_seq', $1, true)",
-                    &[&(max_seen + 1)],
+                    &[&target],
                 )?;
                 let bumped: i64 = next_row.get(0);
+                tx.commit()?;
                 return Ok(u64::try_from(bumped).unwrap_or(1).max(1));
             }
         }
+        tx.commit()?;
         Ok(u64::try_from(val).unwrap_or(1).max(1))
     }
 
@@ -425,6 +472,16 @@ impl crate::storage::CoordinationStore for PgStorageProvider {
         metadata: &serde_json::Value,
     ) -> Result<bool> {
         self.impl_update_coordination_lock_metadata(lock_id, metadata)
+    }
+
+    fn renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

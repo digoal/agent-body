@@ -161,6 +161,23 @@ impl SqliteStorageProvider {
         Ok(affected > 0)
     }
 
+    pub(super) fn impl_renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+             WHERE lock_id = ?3 AND holder_agent = ?4",
+            params![expires_at, meta_str, lock_id, holder_agent],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub(super) fn impl_delete_coordination_lock_if_holder(
         &self,
         lock_id: &str,
@@ -518,6 +535,16 @@ impl crate::storage::CoordinationStore for SqliteStorageProvider {
         metadata: &serde_json::Value,
     ) -> Result<bool> {
         self.impl_update_coordination_lock_metadata(lock_id, metadata)
+    }
+
+    fn renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

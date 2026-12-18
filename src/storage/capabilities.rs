@@ -143,6 +143,16 @@ pub trait CoordinationStore: Send + Sync {
     ) -> Result<bool> {
         Ok(false)
     }
+    /// 仅更新已存在锁的 expires_at 与 metadata（绝不 INSERT，防止续期 TOCTOU 复活已释放锁）
+    fn renew_coordination_lock(
+        &self,
+        _lock_id: &str,
+        _holder_agent: &str,
+        _expires_at: &str,
+        _metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        unsupported("CoordinationStore", "renew_coordination_lock")
+    }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()>;
     fn list_lock_wait_queue(

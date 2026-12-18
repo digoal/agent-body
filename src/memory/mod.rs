@@ -317,11 +317,11 @@ impl MemoryManager {
         );
         record.contradiction_refs = contradiction_ids.clone();
 
-        self.storage.insert_memory(&record)?;
-        revision::apply_revision_links_and_retire_predecessor(
+        revision::commit_revision_record(
             &self.storage,
-            &record.id,
+            &record,
             clean_supersedes.as_deref(),
+            draft.expected_version,
             version,
             &parsed_evidence,
         )?;

@@ -169,6 +169,23 @@ impl DuckDbStorageProvider {
         Ok(affected > 0)
     }
 
+    pub(super) fn impl_renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        let conn = self.lock_conn()?;
+        let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+             WHERE lock_id = ?3 AND holder_agent = ?4",
+            params![expires_at, meta_str, lock_id, holder_agent],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub(super) fn impl_delete_coordination_lock_if_holder(
         &self,
         lock_id: &str,
@@ -394,13 +411,21 @@ impl DuckDbStorageProvider {
 
     pub(super) fn impl_gc_expired_lock_waits(&self) -> Result<usize> {
         let conn = self.lock_conn()?;
-        let now = chrono::Utc::now().to_rfc3339();
+        let now_dt = chrono::Utc::now();
+        let now = now_dt.to_rfc3339();
         let affected = conn.execute(
             "UPDATE lock_wait_queue SET status = 'expired'
              WHERE status IN ('waiting','notified')
                AND COALESCE(try_cast(timeout_at AS TIMESTAMPTZ) <= try_cast(?1 AS TIMESTAMPTZ), timeout_at <= ?1)",
             params![now],
         )?;
+        let cutoff = (now_dt - chrono::Duration::hours(24)).to_rfc3339();
+        let _ = conn.execute(
+            "DELETE FROM lock_wait_queue
+             WHERE status IN ('expired','cancelled','granted')
+               AND COALESCE(try_cast(created_at AS TIMESTAMPTZ) < try_cast(?1 AS TIMESTAMPTZ), created_at < ?1)",
+            params![cutoff],
+        );
         Ok(affected)
     }
 
@@ -494,6 +519,16 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
         metadata: &serde_json::Value,
     ) -> Result<bool> {
         self.impl_update_coordination_lock_metadata(lock_id, metadata)
+    }
+
+    fn renew_coordination_lock(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

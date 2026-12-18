@@ -247,7 +247,7 @@ impl HybridSearchEngine {
             //    同时通过 AliasCanonicalizer 对短缩写做单向同义词扩展（如 pg -> postgresql）
             let aliases = storage.load_alias_canonicalizer();
             let mut fts_error: Option<String> = None;
-            let mut fts_results = match storage.search_memories_fts(query, limit * 2) {
+            let mut fts_results = match storage.search_memories_fts(query, limit.saturating_mul(2)) {
                 Ok(rows) => rows,
                 Err(err) => {
                     fts_error = Some(err.to_string());
@@ -286,7 +286,7 @@ impl HybridSearchEngine {
                 all_memories_map.insert(fts_m.id.clone(), fts_m);
             }
             let db_fuzzy_mems = storage
-                .search_memories_fuzzy_db(query, limit * 3)
+                .search_memories_fuzzy_db(query, limit.saturating_mul(3))
                 .unwrap_or_default();
             for fm in db_fuzzy_mems {
                 let next_rank = fts_ranks.len() + 1;
@@ -311,7 +311,7 @@ impl HybridSearchEngine {
             fuzzy_scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
             let mut fuzzy_scores_map: HashMap<String, f64> = HashMap::new();
             let mut fuzzy_ranks: HashMap<String, usize> = HashMap::new();
-            for (idx, (m_id, fz)) in fuzzy_scored.into_iter().take(limit * 3).enumerate() {
+            for (idx, (m_id, fz)) in fuzzy_scored.into_iter().take(limit.saturating_mul(3)).enumerate() {
                 fuzzy_scores_map.insert(m_id.clone(), fz);
                 fuzzy_ranks.insert(m_id, idx + 1);
             }
@@ -329,7 +329,7 @@ impl HybridSearchEngine {
                     .then_with(|| a.0.cmp(&b.0))
             });
             let mut graph_ranks: HashMap<String, usize> = HashMap::new();
-            for (idx, (m_id, _)) in g_mem_vec.into_iter().take(limit * 3).enumerate() {
+            for (idx, (m_id, _)) in g_mem_vec.into_iter().take(limit.saturating_mul(3)).enumerate() {
                 graph_ranks.insert(m_id, idx + 1);
             }
 
@@ -355,7 +355,7 @@ impl HybridSearchEngine {
                 // 按余弦相似度倒序排序
                 scored_memories.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
-                for (idx, (m_id, sim)) in scored_memories.into_iter().take(limit * 2).enumerate() {
+                for (idx, (m_id, sim)) in scored_memories.into_iter().take(limit.saturating_mul(2)).enumerate() {
                     vec_ranks.insert(m_id.clone(), idx + 1);
                     cos_sims.insert(m_id, sim);
                 }
