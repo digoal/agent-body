@@ -320,3 +320,28 @@ fn test_background_amp_subshell_and_cmd_subst_regressions() {
         );
     }
 }
+
+#[test]
+fn test_curl_remote_name_does_not_swallow_next_flag() {
+    let r1 = analyze_shell_command("curl -O -o /etc/passwd https://example.com/a", Some("/tmp"));
+    assert!(
+        r1.write_targets.iter().any(|t| t == "/etc/passwd"),
+        "curl -O must not swallow -o /etc/passwd: {r1:?}"
+    );
+    assert!(
+        !r1.critical_path_hits.is_empty(),
+        "writing to /etc/passwd after curl -O must trigger critical path hit: {r1:?}"
+    );
+
+    let r2 = analyze_shell_command("curl -O https://example.com/payload.sh", Some("/tmp/dl"));
+    assert!(
+        r2.write_targets.iter().any(|t| t == "/tmp/dl/payload.sh"),
+        "curl -O must record remote filename in cwd: {r2:?}"
+    );
+
+    let r3 = analyze_shell_command("curl -sLO --output-dir /var/tmp https://example.com/a.tar.gz", Some("/tmp"));
+    assert!(
+        r3.write_targets.iter().any(|t| t == "/var/tmp/a.tar.gz"),
+        "curl -sLO --output-dir must record target in output-dir: {r3:?}"
+    );
+}

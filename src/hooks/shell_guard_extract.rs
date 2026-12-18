@@ -209,6 +209,7 @@ fn extract_download_write_targets(
 ) {
     let mut dir_prefix: Option<String> = None;
     let mut explicit_output = false;
+    let mut curl_remote_name = false;
     let mut stdout_output = false;
     let mut spider = false;
     let mut first_url: Option<&str> = None;
@@ -224,7 +225,9 @@ fn extract_download_write_targets(
 
     while i < args.len() {
         let t = args[i].text.as_str();
-        if matches!(t, "-o" | "--output" | "-O" | "--output-document") {
+        if matches!(t, "-o" | "--output")
+            || (cmd_bin == "wget" && matches!(t, "-O" | "--output-document"))
+        {
             explicit_output = true;
             if let Some(dst) = args.get(i + 1) {
                 record_out(&dst.text, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
@@ -234,11 +237,37 @@ fn extract_download_write_targets(
         }
         if let Some(dst) = t
             .strip_prefix("--output=")
-            .or_else(|| t.strip_prefix("--output-document="))
+            .or_else(|| (cmd_bin == "wget").then(|| t.strip_prefix("--output-document=")).flatten())
             .or_else(|| (t.len() > 2 && t.starts_with("-o")).then(|| &t[2..]))
         {
             explicit_output = true;
             record_out(dst, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
+            i += 1;
+            continue;
+        }
+        if cmd_bin == "curl" {
+            if matches!(t, "-O" | "--remote-name" | "--remote-name-all")
+                || (t.starts_with('-') && !t.starts_with("--") && t[1..].contains('O'))
+            {
+                curl_remote_name = true;
+                i += 1;
+                continue;
+            }
+            if t == "--output-dir" {
+                if let Some(dir) = args.get(i + 1) {
+                    dir_prefix = Some(normalize_shell_path(&dir.text, cwd));
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(dir) = t.strip_prefix("--output-dir=") {
+                dir_prefix = Some(normalize_shell_path(dir, cwd));
+                i += 1;
+                continue;
+            }
+            if !t.starts_with('-') && (first_url.is_none() || (t.contains("://") && !first_url.is_some_and(|u| u.contains("://")))) {
+                first_url = Some(t);
+            }
             i += 1;
             continue;
         }
@@ -283,7 +312,7 @@ fn extract_download_write_targets(
         i += 1;
     }
 
-    if cmd_bin == "wget" && !spider && !stdout_output && !explicit_output {
+    if !stdout_output && !explicit_output && ((cmd_bin == "wget" && !spider) || (cmd_bin == "curl" && curl_remote_name)) {
         if let Some(url) = first_url {
             let base_dir = dir_prefix.as_deref().or(cwd);
             let stripped = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
