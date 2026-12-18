@@ -93,7 +93,7 @@ pub struct RoiReport {
 pub struct DemoEngine;
 
 impl DemoEngine {
-    /// 列出 6 大黄金路演剧目元数据
+    /// 列出 7 大黄金路演剧目元数据
     pub fn list_scenarios() -> Vec<DemoScenarioMeta> {
         vec![
             DemoScenarioMeta {

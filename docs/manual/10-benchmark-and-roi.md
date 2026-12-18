@@ -50,7 +50,7 @@ agent-body bench reset
 
 ---
 
-## 三、第 40 个原生 MCP 工具：`body_benchmark`
+## 三、原生 MCP 工具：`body_benchmark`
 
 ```json
 {

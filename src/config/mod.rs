@@ -242,6 +242,8 @@ pub(super) fn default_ignore_patterns() -> Vec<String> {
         ".agent-body".to_string(),
         "target".to_string(),
         ".venv".to_string(),
+        ".idea".to_string(),
+        ".vscode".to_string(),
         "dist".to_string(),
         "build".to_string(),
         ".next".to_string(),

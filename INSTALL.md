@@ -87,7 +87,7 @@ brew install cmake
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 ```
-> ⚠️ **macOS 编译器提示**: Apple Clang 17+ 已自动搜索内置 `c++/v1`，**不要**手动设置 `CPLUS_INCLUDE_PATH=<SDK>/usr/include/c++/v1`（否则会造成双 `c++/v1` 遮蔽 `#include_next <stdint.h>`，触发 `libduckdb-sys` 编译报 `unknown type name 'int32_t'`）。使用 `make build` / `make restart` 时 Makefile 已自动屏蔽该环境变量。
+> ⚠️ **macOS 编译器提示**: Apple Clang 17+ 已自动搜索内置 `c++/v1`，**不要**手动设置 `CPLUS_INCLUDE_PATH=<SDK>/usr/include/c++/v1`（否则会造成双 `c++/v1` 遮蔽 `#include_next <stdint.h>`，触发 `libduckdb-sys` 编译报 `unknown type name 'int32_t'`）；反之，若在旧版 CommandLineTools 下直接调用 `cargo` 编译 `libduckdb-sys` 报 `'type_traits' file not found`，可优先改用 `make build` / `make test`，或临时指定 `CPLUS_INCLUDE_PATH="$(xcrun --show-sdk-path)/usr/include/c++/v1"`。使用 `make build` / `make restart` 时 Makefile 已按本机 Clang 版本自动适配。
 
 ---
 

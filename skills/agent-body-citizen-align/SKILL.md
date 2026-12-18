@@ -358,9 +358,9 @@ make citizen-impact                           # 改动后受影响毛细血管�
 
 # 一等公民逐项核查
 cargo test --workspace --no-fail-fast 2>&1 | grep "^test result"   # C02 测试数
-agent-body --help 2>&1 | grep -cE "^\s{4}[a-z]"                    # C03 CLI 子命令数
-rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql | wc -l                   # C06 表数
-ls docs/manual/*.md | wc -l                                          # C13 手册卷数
+agent-body --help 2>&1 | grep -E "^\s{2}[a-z]" | grep -vE "^\s+help\b" | wc -l  # C03 CLI 子命令数
+grep -cE "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql                       # C06 表数
+ls docs/manual/[0-9]*.md | wc -l                                                 # C13 手册卷数
 ls presentation/*.html | wc -l                                       # C16 演说 HTML 数
 ls skills/*/SKILL.md                                                 # C15 Skill 清单
 grep '^version' Cargo.toml | head -1                                 # C14 版本

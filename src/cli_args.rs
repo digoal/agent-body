@@ -688,9 +688,9 @@ pub(crate) enum BenchCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum DemoCommands {
-    #[command(about = "列出 6 大黄金路演演示剧目")]
+    #[command(about = "列出 7 大黄金路演演示剧目")]
     List,
-    #[command(about = "用真实宿主机引擎执行指定路演剧目 (scene-1 ~ scene-6)")]
+    #[command(about = "用真实宿主机引擎执行指定路演剧目 (scene-1 ~ scene-7)")]
     Run {
         #[arg(help = "剧目 ID，如 scene-1")]
         scenario_id: String,

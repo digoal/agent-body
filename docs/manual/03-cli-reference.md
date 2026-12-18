@@ -661,11 +661,14 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.25 `audit` — 双域全链路行为审计与自进化 (Phase 43)
-- **这是什么**: 查询 `IN_AGENT`（接入调用）与 `OUT_OF_AGENT`（守护巡检/Watcher 60s 折叠/GC/修复/对账）双域审计流水，触发 DuckDB OLAP 聚合与基于审计流的 AOPCC 租约自进化（对应第 42 个 MCP 工具 `body_audit_query`）。
+- **这是什么**: 查询 `IN_AGENT`（接入调用）与 `OUT_OF_AGENT`（守护巡检/Watcher 60s 折叠/GC/修复/对账）双域审计流水，触发 DuckDB OLAP 聚合与基于审计流的 AOPCC 租约自进化（对应原生 MCP 工具 `body_audit_query`）。
 - **子命令与参数**:
   - `summary [--window 24h|7d|30d|all] [--days <N>]`: 查看双域审计事件与拒绝分布统计。
   - `query [--domain IN_AGENT|OUT_OF_AGENT] [--limit <N>]`: 查询脱敏审计事件明细。
+  - `trace <TRACE_ID> [--json]`: 按 `trace_id` 回溯因果审计链路。
   - `evolve`: 基于历史审计流运行 AOPCC 租约自适应阈值自进化。
+  - `verify [--path <FILE>] [--require-signed] [--pubkey <HEX>] [--json]`: 校验 Agent 行为哈希链账本完整性（见下方 Phase 85 说明）。
+  - `agent [--agent-id <ID>] [--path <FILE>] [--limit <N>] [--export <FILE>] [--json]`: 按 `agent_id` 追溯行为链并可导出证据包（见下方 Phase 85 说明）。
   - `export --output-path <PATH>`: 导出审计流水 CSV/Parquet 数据集。
   - `flush-outbox [--path <PATH>] [--json]`: 手动回放并清空规范审计降级 outbox 文件（默认 `~/.agent-body/audit-outbox.jsonl`）。
 - **调用示例**:
@@ -689,7 +692,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.26 `body` — Agent 本体中枢（六器官自省、五维稳态与跨大脑接力，Phase 44）
-- **这是什么**: 面向脑体分离架构的 Agent 本体主控制命令族，提供确定性 `body_id` 自省、五维稳态体检、四级自治包络评估、跨大脑 `<300 tok` 接力胶囊写入/恢复与 `L1_AUTONOMIC` 反射自愈（对应第 43 个 MCP 工具 `body_state`）。
+- **这是什么**: 面向脑体分离架构的 Agent 本体主控制命令族，提供确定性 `body_id` 自省、五维稳态体检、四级自治包络评估、跨大脑 `<300 tok` 接力胶囊写入/恢复与 `L1_AUTONOMIC` 反射自愈（对应原生 MCP 工具 `body_state`）。
 - **子命令与参数**:
   - `manifest [--json]`: 输出 `body_id`、宿主指纹与六大生理器官（感官/小脑/海马体/脊柱/代谢/社会）健康状态。
   - `vitals [--json]`: 计算五维本体生命体征雷达评分（`sensory_clarity` / `reflex_accuracy` / `memory_purity` / `metabolic_health` / `immune_traceability`）。
