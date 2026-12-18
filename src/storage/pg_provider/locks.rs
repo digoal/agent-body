@@ -157,7 +157,7 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let affected = client.execute(
             "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
-             WHERE lock_id = $3 AND holder_agent = $4",
+             WHERE lock_id = $3 AND holder_agent = $4 AND expires_at::timestamptz > NOW()",
             &[&expires_at, &metadata, &lock_id, &holder_agent],
         )?;
         Ok(affected > 0)
@@ -359,7 +359,7 @@ impl PgStorageProvider {
         )?;
         let cutoff = now - chrono::Duration::hours(24);
         let _ = client.execute(
-            "DELETE FROM lock_wait_queue WHERE status IN ('expired','cancelled','granted') AND created_at::timestamptz < $1",
+            "DELETE FROM lock_wait_queue WHERE status IN ('expired','cancelled','granted') AND COALESCE(timeout_at, enqueued_at)::timestamptz < $1",
             &[&cutoff],
         );
         Ok(affected as usize)

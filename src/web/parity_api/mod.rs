@@ -8,6 +8,17 @@ pub(super) fn query_str(req: &HttpRequest, key: &str, default_val: &str) -> Stri
         .unwrap_or_else(|| default_val.to_string())
 }
 
+pub(super) fn parse_optional_json_or<T: serde::de::DeserializeOwned>(
+    req: &HttpRequest,
+    default_fn: impl FnOnce() -> T,
+) -> Result<T, HttpResponse> {
+    if req.body.is_empty() {
+        return Ok(default_fn());
+    }
+    req.json()
+        .map_err(|e| WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)))
+}
+
 pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Option<HttpResponse> {
     if let Some(expected_token) = auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let auth_header = req.headers.get("authorization").cloned().unwrap_or_default();

@@ -184,24 +184,7 @@ impl MemoryManager {
             .into_iter()
             .map(|t| crate::scanner::metadata::SecretRedactor::redact_single_line(&t))
             .collect();
-        let injection_scan =
-            crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&sanitized_content);
-        if injection_scan.suspected {
-            crate::audit::AuditLogger::record_best_effort(
-                &self.storage,
-                crate::audit::AuditEventInput::in_agent("memory", "memory_intake", "memory_add")
-                    .with_target("memory_type", canonical_type)
-                    .with_outcome("blocked")
-                    .with_delta(serde_json::json!({
-                        "reason": "prompt_injection_suspected",
-                        "matched_patterns": injection_scan.matched_patterns,
-                    })),
-            );
-            anyhow::bail!(
-                "PROMPT_INJECTION_BLOCKED: 安全拦截，记忆正文命中疑似间接提示词注入模式 ({})",
-                injection_scan.matched_patterns.join(", ")
-            );
-        }
+        self.reject_if_prompt_injection(canonical_type, &sanitized_content)?;
         let filter = MemoryIntakeFilter::default();
         let eval = filter.evaluate(canonical_type, &sanitized_content);
         let weight = if eval.accepted { eval.calculated_weight } else { 0.5 };
@@ -243,6 +226,7 @@ impl MemoryManager {
             .into_iter()
             .map(|t| crate::scanner::metadata::SecretRedactor::redact_single_line(&t))
             .collect();
+        self.reject_if_prompt_injection(canonical_type, &sanitized_content)?;
         let filter = MemoryIntakeFilter::default();
         let eval = filter.evaluate(canonical_type, &sanitized_content);
         if !eval.accepted {
@@ -262,6 +246,28 @@ impl MemoryManager {
             evidence_refs: Vec::new(),
         })?;
         Ok((Some(outcome.id), eval))
+    }
+
+    fn reject_if_prompt_injection(&self, canonical_type: &str, sanitized_content: &str) -> Result<()> {
+        let injection_scan =
+            crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(sanitized_content);
+        if injection_scan.suspected {
+            crate::audit::AuditLogger::record_best_effort(
+                &self.storage,
+                crate::audit::AuditEventInput::in_agent("memory", "memory_intake", "memory_add")
+                    .with_target("memory_type", canonical_type)
+                    .with_outcome("blocked")
+                    .with_delta(serde_json::json!({
+                        "reason": "prompt_injection_suspected",
+                        "matched_patterns": injection_scan.matched_patterns,
+                    })),
+            );
+            anyhow::bail!(
+                "PROMPT_INJECTION_BLOCKED: 安全拦截，记忆正文命中疑似间接提示词注入模式 ({})",
+                injection_scan.matched_patterns.join(", ")
+            );
+        }
+        Ok(())
     }
 
     fn insert_sanitized_record(&self, draft: SanitizedMemoryDraft<'_>) -> Result<MemoryWriteOutcome> {

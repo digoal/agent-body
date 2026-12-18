@@ -202,10 +202,15 @@ pub fn flush_audit_outbox(provider: &dyn StorageProvider, outbox_path: &Path) ->
     flush_audit_outbox_store(provider, outbox_path)
 }
 
+static OUTBOX_FLUSH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
     provider: &P,
     outbox_path: &Path,
 ) -> Result<usize> {
+    let _guard = OUTBOX_FLUSH_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if !outbox_path.exists() {
         return Ok(0);
     }
@@ -223,11 +228,14 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
             quarantined.push(trimmed.to_string());
             continue;
         };
-        let event = audit_event_to_kernel_event(
+        let Ok(event) = audit_event_to_kernel_event(
             &entry.record,
             Some(&entry.action),
             CanonicalAuditOrigin::Live,
-        )?;
+        ) else {
+            quarantined.push(trimmed.to_string());
+            continue;
+        };
         match provider.event_append("audit", &event) {
             Ok(()) => replayed += 1,
             Err(_) => remaining.push(trimmed.to_string()),

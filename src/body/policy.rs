@@ -400,7 +400,7 @@ pub fn classify_mcp_action(
                 "handoff_save" => Some(("handoff_save".to_string(), default_target(), false)),
                 "handoff_resume" => Some((
                     "handoff_resume".to_string(),
-                    pick_non_empty_str(args, &["capsule_id", "handoff_id", "id", "target"]),
+                    pick_non_empty_str(args, &["capsule_id", "handoff_id", "checkpoint_id", "id", "target"]),
                     false,
                 )),
                 "heal" => Some(("homeostasis_heal".to_string(), default_target(), false)),

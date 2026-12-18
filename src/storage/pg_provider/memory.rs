@@ -195,7 +195,7 @@ impl PgStorageProvider {
              SET status = $2,
                  embedding = CASE WHEN $2 = 'archived' THEN '[]' ELSE embedding END,
                  updated_at = NOW()
-             WHERE id = $1",
+             WHERE id = $1 AND status = 'active'",
             &[&memory_id, &status],
         )?;
         Ok(count as usize)

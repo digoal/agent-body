@@ -242,7 +242,7 @@ pub fn accept_transfer_to_dir(
     transfer_id: &str,
     dest_dir: &Path,
 ) -> anyhow::Result<MeshTransferRecord> {
-    let transfers = storage.list_mesh_transfers(200)?;
+    let transfers = storage.list_mesh_transfers(100_000)?;
     let rec = transfers
         .into_iter()
         .find(|t| t.transfer_id == transfer_id)
@@ -355,7 +355,7 @@ pub fn accept_transfer_to_dir(
 
 /// 拒绝并物理清除沙盒中的隔离文件
 pub fn reject_transfer(storage: &dyn StorageProvider, transfer_id: &str) -> anyhow::Result<bool> {
-    let transfers = storage.list_mesh_transfers(200)?;
+    let transfers = storage.list_mesh_transfers(100_000)?;
     if let Some(rec) = transfers.into_iter().find(|t| t.transfer_id == transfer_id) {
         let p = Path::new(&rec.inbox_path);
         if p.is_file() {

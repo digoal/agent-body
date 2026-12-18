@@ -274,7 +274,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
              SET status = ?2,
                  embedding = CASE WHEN ?2 = 'archived' THEN X'' ELSE embedding END,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
-             WHERE id = ?1",
+             WHERE id = ?1 AND status = 'active'",
             params![memory_id, status],
         )?;
         Ok(rows)

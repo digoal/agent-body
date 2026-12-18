@@ -170,10 +170,11 @@ impl SqliteStorageProvider {
     ) -> Result<bool> {
         let conn = self.lock_conn()?;
         let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let now = chrono::Utc::now().to_rfc3339();
         let affected = conn.execute(
             "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-             WHERE lock_id = ?3 AND holder_agent = ?4",
-            params![expires_at, meta_str, lock_id, holder_agent],
+             WHERE lock_id = ?3 AND holder_agent = ?4 AND expires_at > ?5",
+            params![expires_at, meta_str, lock_id, holder_agent, now],
         )?;
         Ok(affected > 0)
     }

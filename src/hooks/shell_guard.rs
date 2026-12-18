@@ -146,25 +146,36 @@ fn analyze_recursive(
     }
 }
 
+fn advance_wrapper_tokens<T: AsRef<str>>(tokens: &[T], idx: &mut usize, mut on_env: impl FnMut(&str, &str)) {
+    while *idx < tokens.len() {
+        let b = cmd_basename(tokens[*idx].as_ref());
+        if !matches!(b.as_str(), "sudo" | "command" | "nohup" | "env" | "timeout") { break; }
+        *idx += 1;
+        while *idx < tokens.len() {
+            let t = tokens[*idx].as_ref();
+            if t.starts_with('-') {
+                *idx += 1;
+                let takes_val = (b == "sudo" && matches!(t, "-u"|"-g"|"-C"|"-D"|"-R"|"-T"|"-h"|"-p"|"-r"|"-t"|"-U"))
+                    || (b == "env" && matches!(t, "-u"|"--unset"|"-C"|"--chdir"|"-S"|"--split-string"))
+                    || (b == "timeout" && matches!(t, "-k"|"--kill-after"|"-s"|"--signal"));
+                if takes_val && *idx < tokens.len() { *idx += 1; }
+            } else if b == "env" {
+                if let Some((k, v)) = is_env_assignment(t) { on_env(k, v); *idx += 1; } else { break; }
+            } else {
+                break;
+            }
+        }
+        if b == "timeout" && *idx < tokens.len() { *idx += 1; }
+    }
+}
+impl AsRef<str> for ShellToken { fn as_ref(&self) -> &str { &self.text } }
+
 fn first_cmd_index(tokens: &[ShellToken]) -> Option<usize> {
     let mut idx = 0;
     while idx < tokens.len() && is_env_assignment(&tokens[idx].text).is_some() {
         idx += 1;
     }
-    while idx < tokens.len() {
-        let b = cmd_basename(&tokens[idx].text);
-        if matches!(b.as_str(), "sudo" | "command" | "nohup" | "env") {
-            idx += 1;
-            while idx < tokens.len()
-                && (tokens[idx].text.starts_with('-')
-                    || (b == "env" && is_env_assignment(&tokens[idx].text).is_some()))
-            {
-                idx += 1;
-            }
-        } else {
-            break;
-        }
-    }
+    advance_wrapper_tokens(tokens, &mut idx, |_, _| {});
     (idx < tokens.len()).then_some(idx)
 }
 
@@ -266,6 +277,8 @@ fn extract_heredoc_delim(rest: &str) -> String {
             delim.push(ch);
         } else if ch.is_ascii_whitespace() || matches!(ch, ';' | '&' | '|' | '>' | '<') {
             break;
+        } else if quote.is_none() && ch == '\\' {
+            continue;
         } else {
             delim.push(ch);
         }
@@ -394,12 +407,13 @@ fn strip_outer_group(stmt: &str) -> Option<&str> {
 fn extract_cmd_substs(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let chars: Vec<char> = s.chars().collect();
-    let (mut i, mut in_sq, mut esc) = (0usize, false, false);
+    let (mut i, mut in_sq, mut in_dq, mut esc) = (0usize, false, false, false);
     while i < chars.len() {
         let ch = chars[i];
         if esc { esc = false; i += 1; continue; }
         if ch == '\\' && !in_sq { esc = true; i += 1; continue; }
-        if ch == '\'' { in_sq = !in_sq; i += 1; continue; }
+        if ch == '\'' && !in_dq { in_sq = !in_sq; i += 1; continue; }
+        if ch == '"' && !in_sq { in_dq = !in_dq; i += 1; continue; }
         if !in_sq && ch == '$' && chars.get(i + 1) == Some(&'(') {
             let (mut d, mut j, mut sq, mut dq, mut e) = (1usize, i + 2, false, false, false);
             while j < chars.len() && d > 0 {
@@ -619,6 +633,7 @@ fn strip_redirections_and_collect<'a>(
     cwd: Option<&str>,
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
+    here_strings: &mut Vec<String>,
 ) -> Vec<&'a ShellToken> {
     let mut cmd_tokens = Vec::new();
     let mut i = 0;
@@ -633,10 +648,16 @@ fn strip_redirections_and_collect<'a>(
                 continue;
             }
             if tok.text == "<<<" {
+                if let Some(next_tok) = tokens.get(i + 1) {
+                    here_strings.push(next_tok.text.clone());
+                }
                 i += 2;
                 continue;
             }
-            if tok.text.starts_with("<<<") {
+            if let Some(rest) = tok.text.strip_prefix("<<<") {
+                if !rest.is_empty() {
+                    here_strings.push(rest.to_string());
+                }
                 i += 1;
                 continue;
             }
@@ -737,7 +758,8 @@ fn analyze_pipeline_stage(
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) -> Vec<String> {
-    let tokens = strip_redirections_and_collect(raw_tokens, cwd, out, seen_targets);
+    let mut here_strings = Vec::new();
+    let tokens = strip_redirections_and_collect(raw_tokens, cwd, out, seen_targets, &mut here_strings);
     if tokens.is_empty() {
         return Vec::new();
     }
@@ -777,46 +799,13 @@ fn analyze_pipeline_stage(
         return Vec::new();
     }
 
-    // Advance past simple command wrappers (`sudo`, `env`, `command`, `nohup`, `timeout N`).
-    while idx < tokens.len() {
-        let b = cmd_basename(&tokens[idx].text);
-        match b.as_str() {
-            "sudo" | "command" | "nohup" => {
-                idx += 1;
-                while idx < tokens.len() && tokens[idx].text.starts_with('-') {
-                    idx += 1;
-                }
+    advance_wrapper_tokens(&tokens, &mut idx, |k, v| {
+        if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
+            if let Ok(p) = v.parse::<u16>() {
+                if p >= 1 { env_port = Some(p); }
             }
-            "env" => {
-                idx += 1;
-                while idx < tokens.len()
-                    && (tokens[idx].text.starts_with('-')
-                        || is_env_assignment(&tokens[idx].text).is_some())
-                {
-                    if let Some((k, v)) = is_env_assignment(&tokens[idx].text) {
-                        if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
-                            if let Ok(p) = v.parse::<u16>() {
-                                if p >= 1 {
-                                    env_port = Some(p);
-                                }
-                            }
-                        }
-                    }
-                    idx += 1;
-                }
-            }
-            "timeout" => {
-                idx += 1;
-                while idx < tokens.len() && tokens[idx].text.starts_with('-') {
-                    idx += 1;
-                }
-                if idx < tokens.len() {
-                    idx += 1;
-                }
-            }
-            _ => break,
         }
-    }
+    });
     if idx >= tokens.len() {
         return Vec::new();
     }
@@ -838,7 +827,7 @@ fn analyze_pipeline_stage(
         return Vec::new();
     }
 
-    for body in stage_heredocs {
+    for body in stage_heredocs.iter().chain(here_strings.iter()) {
         if matches!(cmd_bin.as_str(), "sh" | "bash" | "zsh" | "dash") {
             let mut child_vars = vars.clone();
             analyze_recursive(body, cwd, depth + 1, &mut child_vars, out, seen_targets);
@@ -878,7 +867,10 @@ fn analyze_cmd_with_port(
     seen_targets: &mut HashSet<String>,
 ) {
     if matches!(cmd_bin, "sh" | "bash" | "zsh" | "dash") {
-        if let Some(pos) = args.iter().position(|a| matches!(a.text.as_str(), "-c" | "-lc" | "-xc")) {
+        if let Some(pos) = args.iter().position(|a| {
+            let t = a.text.as_str();
+            t.starts_with('-') && !t.starts_with("--") && t[1..].chars().all(|c| c.is_ascii_alphabetic()) && t.contains('c')
+        }) {
             if let Some(script) = args.get(pos + 1) {
                 analyze_shell_snippet(&script.text, cwd, depth + 1, out, seen_targets);
             }

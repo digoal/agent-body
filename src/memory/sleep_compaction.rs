@@ -459,29 +459,46 @@ impl SleepCompactionOrchestrator {
                     .fold(0.85f32, f32::min)
                     .clamp(0.1, 0.85);
                 let summary_id = format!("sleep-sum-{}", topic);
-                let merged_content = match storage.get_memory_by_id(&summary_id)? {
-                    Some(prev) if prev.status == "active" && !prev.content.trim().is_empty() && prev.content != clean_sum => {
-                        let combined = format!("{}\n---\n{}", prev.content.trim(), clean_sum);
-                        const MAX_SUMMARY_BYTES: usize = 16 * 1024;
-                        if combined.len() > MAX_SUMMARY_BYTES {
-                            let mut start = combined.len() - MAX_SUMMARY_BYTES;
-                            while start < combined.len() && !combined.is_char_boundary(start) {
-                                start += 1;
+                let prev_opt = storage.get_memory_by_id(&summary_id)?;
+                if prev_opt
+                    .as_ref()
+                    .is_some_and(|p| p.status == "quarantined")
+                {
+                    continue;
+                }
+                let mut merged_trust = summary_trust.to_string();
+                let mut merged_contradictions = Vec::new();
+                let merged_content = match prev_opt {
+                    Some(prev) => {
+                        if prev.trust_level == "low" {
+                            merged_trust = "low".to_string();
+                        }
+                        merged_contradictions = prev.contradiction_refs;
+                        if prev.status == "active" && !prev.content.trim().is_empty() && prev.content != clean_sum {
+                            let combined = format!("{}\n---\n{}", prev.content.trim(), clean_sum);
+                            const MAX_SUMMARY_BYTES: usize = 16 * 1024;
+                            if combined.len() > MAX_SUMMARY_BYTES {
+                                let mut start = combined.len() - MAX_SUMMARY_BYTES;
+                                while start < combined.len() && !combined.is_char_boundary(start) {
+                                    start += 1;
+                                }
+                                format!("...(older sleep summaries truncated)\n{}", &combined[start..])
+                            } else {
+                                combined
                             }
-                            format!("...(older sleep summaries truncated)\n{}", &combined[start..])
                         } else {
-                            combined
+                            clean_sum
                         }
                     }
-                    _ => clean_sum,
+                    None => clean_sum,
                 };
                 let rec = MemoryRecord {
                     provenance: "sleep_compaction".to_string(),
                     confidence: min_conf,
-                    trust_level: summary_trust.to_string(),
+                    trust_level: merged_trust,
                     expires_at: None,
                     last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
-                    contradiction_refs: Vec::new(),
+                    contradiction_refs: merged_contradictions,
                     access_count: 0,
                     last_accessed_at: None,
                     id: summary_id,

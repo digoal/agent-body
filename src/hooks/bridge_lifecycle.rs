@@ -27,11 +27,21 @@ pub(crate) fn handle_pre_tool_storage_unavailable(payload: &Value, err: &anyhow:
     let tc = payload.get("toolCall").cloned().unwrap_or_else(|| json!({}));
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let mapped_tname = crate::hooks::bridge_clients::map_tool_name(tname);
+    let lower = mapped_tname.trim().to_ascii_lowercase();
     if !args.is_object() {
+        if matches!(
+            lower.as_str(),
+            "write_file" | "edit_file" | "write" | "edit" | "multiedit" | "run_command" | "bash" | "exec"
+        ) {
+            return json!({
+                "decision": "deny",
+                "reason": format!("[agent-body 阻断] 工具 `{}` 的 args 非对象格式（{}；存储降级模式下按 fail-closed 拦截）", mapped_tname, err_note)
+            });
+        }
         return json!({"decision": "allow"});
     }
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    let lower = tname.trim().to_ascii_lowercase();
 
     if matches!(
         lower.as_str(),

@@ -178,10 +178,12 @@ impl DuckDbStorageProvider {
     ) -> Result<bool> {
         let conn = self.lock_conn()?;
         let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let now = chrono::Utc::now().to_rfc3339();
         let affected = conn.execute(
             "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-             WHERE lock_id = ?3 AND holder_agent = ?4",
-            params![expires_at, meta_str, lock_id, holder_agent],
+             WHERE lock_id = ?3 AND holder_agent = ?4
+               AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)",
+            params![expires_at, meta_str, lock_id, holder_agent, now],
         )?;
         Ok(affected > 0)
     }
@@ -423,7 +425,7 @@ impl DuckDbStorageProvider {
         let _ = conn.execute(
             "DELETE FROM lock_wait_queue
              WHERE status IN ('expired','cancelled','granted')
-               AND COALESCE(try_cast(created_at AS TIMESTAMPTZ) < try_cast(?1 AS TIMESTAMPTZ), created_at < ?1)",
+               AND COALESCE(try_cast(COALESCE(timeout_at, enqueued_at) AS TIMESTAMPTZ) < try_cast(?1 AS TIMESTAMPTZ), COALESCE(timeout_at, enqueued_at) < ?1)",
             params![cutoff],
         );
         Ok(affected)

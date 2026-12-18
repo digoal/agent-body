@@ -503,7 +503,10 @@ pub struct MemoryAuditActionBody {
 }
 
 pub fn handle_memories_audit_action(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: MemoryAuditActionBody = req.json().unwrap_or_default();
+    let body: MemoryAuditActionBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let st = Storage::new(storage);
     let cfg = Config::load_effective_or_default();
     let mgr = MemoryLifecycleManager::new(&st);

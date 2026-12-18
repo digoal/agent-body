@@ -83,7 +83,17 @@ impl CoordinationEngine {
             let current_exp = chrono::DateTime::parse_from_rfc3339(&l.expires_at)
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or(now);
-            let new_exp = (current_exp.max(now) + Duration::seconds(add_sec as i64)).to_rfc3339();
+            if current_exp <= now {
+                return Ok(LockRenewOutcome {
+                    lock_id: Some(l.lock_id),
+                    resource_type: Some(l.resource_type),
+                    resource_id: Some(l.resource_id),
+                    renewed: false,
+                    expires_at: Some(l.expires_at),
+                    fencing_token: None,
+                });
+            }
+            let new_exp = (current_exp + Duration::seconds(add_sec as i64)).to_rfc3339();
 
             let mut updated = l;
             let meta_with_ttl = inject_ttl_metadata(updated.metadata.take(), add_sec);
@@ -394,17 +404,18 @@ impl CoordinationEngine {
         if let (Some(ls), Some(cs)) = (lock_sid, caller_sid) {
             return ls == cs;
         }
-        if lock_meta
-            .and_then(|m| m.get("mcp_synthetic"))
-            .and_then(|v| v.as_bool())
-            == Some(true)
-            && holder.starts_with("agt-")
-            && caller_agent.starts_with("agt-")
-        {
-            return true;
-        }
         match (lock_sid, caller_sid) {
-            (None, None) => holder == caller_agent,
+            (None, None) => {
+                if holder == caller_agent {
+                    return true;
+                }
+                lock_meta
+                    .and_then(|m| m.get("mcp_synthetic"))
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                    && holder.starts_with("agt-")
+                    && caller_agent.starts_with("agt-")
+            }
             _ => false,
         }
     }

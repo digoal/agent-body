@@ -94,7 +94,10 @@ fn enforce_http_policy(
     let apply_in_query = req
         .query_params
         .get("apply")
-        .map(|v| v == "true" || v == "1")
+        .map(|v| {
+            let t = v.trim();
+            t == "true" || t == "1"
+        })
         .unwrap_or(false);
     let apply_in_body = body_json
         .as_ref()
@@ -450,6 +453,12 @@ impl WebServer {
                     Ok(Err(e)) => return Err(e.into()),
                 }
             }
+            if raw.len() < body_start + content_len {
+                let resp = HttpResponse::bad_request("Truncated HTTP request body");
+                stream.write_all(&resp.to_bytes()).await?;
+                stream.flush().await?;
+                return Ok(());
+            }
         }
 
         let req = match HttpRequest::parse(&raw) {
@@ -475,6 +484,22 @@ impl WebServer {
 
         // 处理 SSE 实时流；非回环暴露时先执行与 REST 统一的鉴权。
         if req.method == Method::Get && matches!(req.path.as_str(), "/api/v1/stream" | "/api/v1/sessions/stream") {
+            if let Some(origin) = origin_hdr.as_deref() {
+                let host = req.headers.get("host").map(String::as_str);
+                if !crate::web::http::is_trusted_origin(origin, host) {
+                    let resp = HttpResponse::json(
+                        StatusCode::FORBIDDEN,
+                        &serde_json::json!({
+                            "code": 403,
+                            "error": "Forbidden",
+                            "message": "Untrusted Origin"
+                        }),
+                    );
+                    stream.write_all(&resp.to_bytes()).await?;
+                    stream.flush().await?;
+                    return Ok(());
+                }
+            }
             if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, enforce_token_for_writes) {
                 resp.apply_cors_for_origin(origin_hdr.as_deref());
                 stream.write_all(&resp.to_bytes()).await?;
@@ -650,7 +675,7 @@ impl WebServer {
                 );
             }
         }
-        if let Some(response) = enforce_http_policy(req, storage.as_ref()) {
+        if let Some(mut response) = enforce_http_policy(req, storage.as_ref()) {
             if let Some(st_arc) = audit_storage.clone() {
                 let st = crate::storage::Storage::new(st_arc);
                 crate::audit::AuditLogger::record_best_effort(
@@ -671,6 +696,8 @@ impl WebServer {
                     })),
                 );
             }
+            response.headers.insert("X-Trace-Id".to_string(), trace_id);
+            response.headers.insert("traceparent".to_string(), traceparent);
             return response;
         }
         let mut resp = match (req.method.clone(), req.path.as_str()) {

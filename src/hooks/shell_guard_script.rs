@@ -49,6 +49,11 @@ pub(super) fn extract_inline_script_writes(
                 i += 2;
                 continue;
             }
+        } else if let Some(code) = t.strip_prefix("-c").or_else(|| t.strip_prefix("-e")).or_else(|| t.strip_prefix("-E")).or_else(|| t.strip_prefix("--eval=")) {
+            if !code.is_empty() {
+                script_snippets.push(code.to_string());
+                saw_inline_flag = true;
+            }
         } else if matches!(t, "-m" | "-W" | "-I" | "-r" | "--require") {
             i += 2;
             continue;

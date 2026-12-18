@@ -175,10 +175,13 @@ pub struct AuditEvolveBody {
 
 /// 处理 POST /api/v1/audit/evolve
 pub fn handle_audit_evolve(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: AuditEvolveBody = req.json().unwrap_or(AuditEvolveBody {
+    let body: AuditEvolveBody = match super::parse_optional_json_or(req, || AuditEvolveBody {
         auto_feedback: Some(false),
         min_hits: Some(3),
-    });
+    }) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let st = Storage::new(storage);
     let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
     match crate::audit::AuditEvolutionAnalyzer::run_evolution_cycle(
@@ -203,7 +206,11 @@ pub struct AuditExportBody {
 /// 处理 POST /api/v1/audit/export
 pub fn handle_audit_export(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     use crate::storage::duckdb_analytics::{AnalyticsProvider, DuckDbAnalyticsEngine};
-    let body: AuditExportBody = req.json().unwrap_or(AuditExportBody { output_path: None });
+    let body: AuditExportBody =
+        match super::parse_optional_json_or(req, || AuditExportBody { output_path: None }) {
+            Ok(b) => b,
+            Err(resp) => return resp,
+        };
     let default_out = Config::load_effective_or_default()
         .effective_temp_dir()
         .join("audit_events_export.csv")
@@ -346,11 +353,14 @@ pub struct BodyResumeBody {
 
 pub fn handle_body_resume(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyResumeBody = req.json().unwrap_or(BodyResumeBody {
+    let body: BodyResumeBody = match super::parse_optional_json_or(req, || BodyResumeBody {
         by_brain: None,
         checkpoint_id: None,
         base_model_id: None,
-    });
+    }) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let storage_ref = storage.clone();
     let st = Storage::new(storage);
     let by = body.by_brain.as_deref().unwrap_or("web-console");
@@ -400,7 +410,10 @@ pub struct BodyPerfSnapshotBody {
 
 pub fn handle_body_perf_snapshot(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyPerfSnapshotBody = req.json().unwrap_or_default();
+    let body: BodyPerfSnapshotBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let storage_ref = storage.clone();
     let st = Storage::new(storage);
     let set_base = body.set_baseline.unwrap_or(false);
@@ -525,7 +538,10 @@ pub fn handle_body_perf_report(req: &HttpRequest, storage: Arc<dyn StorageProvid
 /// POST /api/v1/body/perf/report (兼容 /api/v1/body/perf/awr) —— 生成并持久化保存性能体检差分报告（受 write auth 保护）
 pub fn handle_body_perf_report_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyPerfReportBody = req.json().unwrap_or_default();
+    let body: BodyPerfReportBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let snap_a_q = req
         .query_params
         .get("snap_a")
@@ -593,7 +609,10 @@ pub struct BodyPerfDeleteBody {
 /// POST/DELETE /api/v1/body/perf/delete —— 删除指定性能快照或历史诊断报告（受 write auth 保护）
 pub fn handle_body_perf_delete(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyPerfDeleteBody = req.json().unwrap_or_default();
+    let body: BodyPerfDeleteBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let kind = body
         .target_kind
         .as_deref()
@@ -732,7 +751,10 @@ pub struct BodyAbCompareBody {
 
 pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let t0 = std::time::Instant::now();
-    let body: BodyAbCompareBody = req.json().unwrap_or_default();
+    let body: BodyAbCompareBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
     let q = body
         .query
         .as_deref()

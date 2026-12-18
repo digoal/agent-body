@@ -79,12 +79,12 @@ pub struct AnalyticsExportBody {
 }
 
 pub fn handle_analytics_export(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: AnalyticsExportBody = match req.json() {
+    let body: AnalyticsExportBody = match super::parse_optional_json_or(req, || AnalyticsExportBody {
+        table: None,
+        output_path: None,
+    }) {
         Ok(b) => b,
-        Err(_) => AnalyticsExportBody {
-            table: None,
-            output_path: None,
-        },
+        Err(resp) => return resp,
     };
     let cfg = Config::load_effective_or_default();
     let table = body.table.unwrap_or_else(|| "assets".to_string());
@@ -252,13 +252,13 @@ pub struct SessionCloseBody {
 }
 
 pub fn handle_session_close(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: SessionCloseBody = match req.json() {
+    let body: SessionCloseBody = match super::parse_optional_json_or(req, || SessionCloseBody {
+        session_id: None,
+        clean_temp: None,
+        dry_run: None,
+    }) {
         Ok(b) => b,
-        Err(_) => SessionCloseBody {
-            session_id: None,
-            clean_temp: None,
-            dry_run: None,
-        },
+        Err(resp) => return resp,
     };
     let session_id = body
         .session_id
@@ -500,9 +500,9 @@ pub struct DemoRunBody {
 }
 
 pub fn handle_demo_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: DemoRunBody = match req.json() {
+    let body: DemoRunBody = match super::parse_optional_json_or(req, || DemoRunBody { scenario_id: None }) {
         Ok(b) => b,
-        Err(_) => DemoRunBody { scenario_id: None },
+        Err(resp) => return resp,
     };
     let id = body
         .scenario_id
@@ -583,12 +583,12 @@ fn collect_failed_benchmark_gates(
 }
 
 pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let body: BenchmarkRunBody = match req.json() {
+    let body: BenchmarkRunBody = match super::parse_optional_json_or(req, || BenchmarkRunBody {
+        suite: None,
+        save: None,
+    }) {
         Ok(b) => b,
-        Err(_) => BenchmarkRunBody {
-            suite: None,
-            save: None,
-        },
+        Err(resp) => return resp,
     };
     let suite = body
         .suite

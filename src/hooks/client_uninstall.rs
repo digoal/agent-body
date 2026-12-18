@@ -113,6 +113,14 @@ fn has_other_managed_clients(root: &Path, uninstalled: &[ClientType], _dry_run: 
                 }
             }
         }
+        if ct == ClientType::Cursor {
+            let cursor_hooks = root.join(".cursor/hooks.json");
+            if let Ok(content) = fs::read_to_string(&cursor_hooks) {
+                if content.contains("agent-body") {
+                    return true;
+                }
+            }
+        }
         // 无论是否 dry_run，只要未在 uninstalled 中的客户端仍存在托管的 Claude 配置，即视为存在
         if ct == ClientType::Claude {
             let claude_settings = root.join(".claude/settings.local.json");

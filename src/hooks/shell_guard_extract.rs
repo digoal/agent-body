@@ -677,6 +677,13 @@ fn extract_git_write_targets(
                 i += 1;
                 continue;
             }
+            if matches!(
+                t,
+                "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--exec-path" | "--config-env"
+            ) {
+                i += 2;
+                continue;
+            }
             if t.starts_with('-') {
                 i += 1;
                 continue;

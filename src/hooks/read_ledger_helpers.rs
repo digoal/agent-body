@@ -15,7 +15,6 @@ use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::extract_file_outline;
 
 const TRANSCRIPT_SCAN_TAIL_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_LINE_COUNT_SCAN_BYTES: usize = 2 * 1024 * 1024;
 const OVERLAP_CONTEXT_LINES: usize = 5;
 const MIN_OVERLAP_LINES_TO_TRIM: usize = 40;
 const MIN_UNCOVERED_LINES_TO_TRIM: usize = 10;
@@ -273,16 +272,23 @@ pub(crate) fn meta_version(meta: &fs::Metadata) -> (u64, u32, u64) {
 
 fn count_file_lines(path: &Path) -> Option<usize> {
     let mut f = File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(64 * 1024);
-    (&mut f)
-        .take(MAX_LINE_COUNT_SCAN_BYTES as u64)
-        .read_to_end(&mut buf)
-        .ok()?;
-    if buf.is_empty() {
+    let mut buf = [0u8; 64 * 1024];
+    let mut total_bytes = 0usize;
+    let mut newlines = 0usize;
+    let mut last_byte = None;
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        total_bytes += n;
+        newlines += buf[..n].iter().filter(|&&b| b == b'\n').count();
+        last_byte = Some(buf[n - 1]);
+    }
+    if total_bytes == 0 {
         return Some(1);
     }
-    let newlines = buf.iter().filter(|&&b| b == b'\n').count();
-    if buf.last() == Some(&b'\n') {
+    if last_byte == Some(b'\n') {
         Some(newlines.max(1))
     } else {
         Some(newlines + 1)

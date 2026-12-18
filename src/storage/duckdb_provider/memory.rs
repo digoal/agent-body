@@ -168,7 +168,7 @@ impl DuckDbStorageProvider {
              SET status = ?1,
                  embedding = CASE WHEN ?1 = 'archived' THEN '[]' ELSE embedding END,
                  updated_at = ?3
-             WHERE id = ?2",
+             WHERE id = ?2 AND status = 'active'",
             params![status, memory_id, now],
         )?;
         Ok(rows)
