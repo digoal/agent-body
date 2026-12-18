@@ -258,7 +258,7 @@ impl PgTxEngine {
             Ok(FastWeightUnlearnResult {
                 processed_job_ids: job_ids,
                 job_state: "aborted".to_string(),
-                purged_event_ids: tomb_ids,
+                purged_event_ids: Vec::new(),
                 gate_verdict: Some(verdict),
                 metrics: Some(metrics),
                 snapshot: None,

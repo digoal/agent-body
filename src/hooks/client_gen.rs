@@ -123,16 +123,19 @@ impl ClientHookGenerator {
         "agent-body".to_string()
     }
 
-    /// 通用 Hook JSON 模板渲染：将裸 `agent-body hooks bridge` 替换为已解析的可执行文件路径。
+    /// 通用 Hook JSON 模板渲染：将裸 `agent-body hooks bridge` 替换为已解析并经过 JSON 字符串转义的可执行文件路径。
     pub(crate) fn render_hooks_json(template: &str, bin: &str) -> String {
         let cmd_prefix = if bin.trim().is_empty() {
             "agent-body"
         } else {
             bin.trim()
         };
+        let escaped_prefix = serde_json::to_string(cmd_prefix)
+            .map(|s| s.trim_matches('"').to_string())
+            .unwrap_or_else(|_| cmd_prefix.to_string());
         template.replace(
             "\"agent-body hooks bridge ",
-            &format!("\"{} hooks bridge ", cmd_prefix),
+            &format!("\"{} hooks bridge ", escaped_prefix),
         )
     }
 

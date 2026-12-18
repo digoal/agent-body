@@ -61,7 +61,7 @@ impl GovComplianceRedactor {
             )?,
             bearer_re: Regex::new(r"(?i)((?:Bearer|Basic)\s+)[A-Za-z0-9._\-+/=]{8,}")?,
             env_secret_re: Regex::new(
-                r#"(?i)(\b(?:PGPASSWORD|MYSQL_PWD|API_SECRET|SECRET_KEY|ACCESS_TOKEN|PASSWORD|PASSWD|TOKEN|SECRET)=)([^\s"';`]+)"#,
+                r#"(?i)(\b(?:PGPASSWORD|MYSQL_PWD|API_SECRET|SECRET_KEY|ACCESS_TOKEN|PASSWORD|PASSWD|TOKEN|SECRET)=)(?:"[^"]*"|'[^']*'|[^\s"';`]+)"#,
             )?,
             id_card_re: Regex::new(
                 r"(^|[^0-9])([1-9]\d{2})\d{3}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(\d{3}[\dXx])([^0-9A-Za-z]|$)",

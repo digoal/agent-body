@@ -152,19 +152,23 @@ pub struct ChainEntry {
 
 impl ChainEntry {
     fn compute_hash(&self) -> String {
-        sha256_hex(&format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-            self.prev,
-            self.seq,
-            self.event_id,
-            self.agent_id,
-            self.session_id,
-            self.principal,
-            self.action,
-            self.target,
-            self.outcome,
-            self.evidence_sha256
-        ))
+        let fields: [&str; 10] = [
+            &self.prev,
+            &self.ts,
+            &self.event_id,
+            &self.agent_id,
+            &self.session_id,
+            &self.principal,
+            &self.action,
+            &self.target,
+            &self.outcome,
+            &self.evidence_sha256,
+        ];
+        let mut canonical = format!("seq={};", self.seq);
+        for f in fields {
+            canonical.push_str(&format!("{}:{};", f.len(), f));
+        }
+        sha256_hex(&canonical)
     }
 }
 
@@ -601,6 +605,9 @@ pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
         }
         if e.hash != e.compute_hash() {
             return Ok(broken("hash 与内容不符（疑似篡改）"));
+        }
+        if e.sig.is_some() != e.pubkey.is_some() {
+            return Ok(broken("签名与公钥字段不完整（疑似半剥离）"));
         }
         match verify_sig(&e) {
             Ok(true) => {

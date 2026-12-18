@@ -22,9 +22,13 @@ pub fn is_forbidden_mesh_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4() {
                 return !v6.is_loopback() && is_forbidden_mesh_ip(IpAddr::V4(v4));
             }
+            let segs = v6.segments();
+            // 拦截 AWS IPv6 IMDS (fd00:ec2::254)、链路本地 fe80::/10、未指定、组播
+            let is_aws_imds_v6 = segs == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
             v6.is_unspecified()
                 || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || (segs[0] & 0xffc0) == 0xfe80
+                || is_aws_imds_v6
         }
     }
 }

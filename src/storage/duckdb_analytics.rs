@@ -117,6 +117,7 @@ impl DuckDbAnalyticsEngine {
             latest_asset: String,
             latest_change: Option<i64>,
             latest_memory: (String, String),
+            counts_sig: (usize, usize, usize),
             created_at: Instant,
             conn: Arc<Mutex<Connection>>,
         }
@@ -143,11 +144,19 @@ impl DuckDbAnalyticsEngine {
             .ok()
             .and_then(|v| v.into_iter().next().map(|m| (m.id, m.status)))
             .unwrap_or_default();
+        let asset_count = source.asset_vitals_stats().map(|s| s.total_assets).unwrap_or(0);
+        let graph_counts = source.fact_graph_counts().ok();
+        let counts_sig = (
+            asset_count,
+            graph_counts.as_ref().map(|g| g.total_nodes).unwrap_or(0),
+            graph_counts.as_ref().map(|g| g.total_edges).unwrap_or(0),
+        );
         if let Some(ref cached) = *guard {
             if cached.source_ptr == source_ptr
                 && cached.latest_asset == latest_asset
                 && cached.latest_change == latest_change
                 && cached.latest_memory == latest_memory
+                && cached.counts_sig == counts_sig
                 && cached.created_at.elapsed() < Duration::from_secs(15)
             {
                 return Ok(Self::new(cached.conn.clone()));
@@ -163,6 +172,7 @@ impl DuckDbAnalyticsEngine {
             latest_asset,
             latest_change,
             latest_memory,
+            counts_sig,
             created_at: Instant::now(),
             conn: conn.clone(),
         });
@@ -497,22 +507,46 @@ pub fn validate_safe_export_path(output_path: &str) -> Result<std::path::PathBuf
         );
     }
 
-    // 若父目录已存在，进一步解析真实规范路径防止软链接逃逸
-    if let Some(parent) = path.parent() {
-        if parent.exists() {
-            let canon_parent = std::fs::canonicalize(parent)?;
-            let canon_allowed = allowed_roots.iter().any(|root| {
-                std::fs::canonicalize(root)
-                    .map(|cr| canon_parent.starts_with(&cr))
-                    .unwrap_or_else(|_| canon_parent.starts_with(root))
-            });
-            if !canon_allowed {
-                anyhow::bail!("安全拦截：导出目录软链接逃逸出安全白名单: {}", canon_parent.display());
-            }
+    // 沿最深已存在祖先解析符号链接并校验规范路径，防多层未创建子目录绕过
+    let mut cur = path;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+    }
+    if cur.as_os_str().is_empty() {
+        anyhow::bail!("安全拦截：导出路径无法解析有效祖先目录: {}", trimmed);
+    }
+    // 严格拒绝目标路径本身及任何已存在前缀组件为符号链接
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            anyhow::bail!("安全拦截：禁止覆盖符号链接导出目标: {}", trimmed);
         }
     }
+    let canon_ancestor = std::fs::canonicalize(cur)?;
+    let mut resolved = canon_ancestor;
+    for comp in tail.into_iter().rev() {
+        resolved.push(comp);
+    }
+    let canon_allowed = allowed_roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|cr| resolved.starts_with(&cr))
+            .unwrap_or_else(|_| resolved.starts_with(root))
+    });
+    if !canon_allowed {
+        anyhow::bail!(
+            "安全拦截：导出路径软链接逃逸出安全白名单: {}",
+            resolved.display()
+        );
+    }
 
-    Ok(path.to_path_buf())
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -563,5 +597,27 @@ mod tests {
             .expect("export audit_events");
         assert_eq!(exp.row_count, 2);
         assert!(out_csv.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_p0_13_export_blocks_nested_symlink_ancestor_escape() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let link_dir = tmp.path().join("escape_link");
+        // /etc 肯定不在 cwd / ~/.agent-body / temp_dir 白名单内
+        std::os::unix::fs::symlink(std::path::Path::new("/etc"), &link_dir).expect("symlink");
+        // 未创建的多层子目录 nested/sub/out.csv，父目录不存在但祖先 escape_link 指向白名单外
+        let nested = link_dir.join("nested").join("sub").join("out.csv");
+        let err = validate_safe_export_path(&nested.to_string_lossy())
+            .expect_err("must block symlink ancestor escape");
+        assert!(err.to_string().contains("安全拦截"), "unexpected err: {}", err);
+
+        // 指向外部文件的符号链接目标本身也必须被拦截
+        let sym_target = tmp.path().join("sym_out.csv");
+        std::os::unix::fs::symlink(std::path::Path::new("/etc/hosts"), &sym_target)
+            .expect("symlink target");
+        let err2 = validate_safe_export_path(&sym_target.to_string_lossy())
+            .expect_err("must block symlink file target");
+        assert!(err2.to_string().contains("符号链接"), "unexpected err: {}", err2);
     }
 }

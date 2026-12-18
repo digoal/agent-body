@@ -30,17 +30,15 @@ fn main() -> Result<()> {
         json,
     } = &cli.command
     {
-        let init_cfg = match cli.config.as_deref() {
-            Some(p) if p.exists() => Config::load_or_default(Some(p))?,
-            Some(_) => Config::default(),
-            None => {
-                let def = Config::default();
-                if def.data_dir.join("config.toml").exists() {
-                    Config::load_or_default(None)?
-                } else {
-                    def
-                }
-            }
+        let env_cfg = std::env::var("AGENT_BODY_CONFIG").ok();
+        let resolved_init_cfg = agent_body::config::resolve_config_path_with(
+            cli.config.as_deref(),
+            env_cfg.as_deref(),
+        );
+        let init_cfg = if resolved_init_cfg.exists() {
+            Config::load_or_default(Some(&resolved_init_cfg))?
+        } else {
+            Config::default()
         };
         return cli_handlers::ops::handle_init(
             &init_cfg,

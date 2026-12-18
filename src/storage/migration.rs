@@ -84,6 +84,11 @@ impl StorageMigrator {
         for asset in &assets {
             target.upsert_asset(asset)?;
             assets_count += 1;
+            if let Ok(Some(ct)) = source.get_asset_content(&asset.path) {
+                if !ct.is_empty() {
+                    target.update_asset_content(&asset.path, &ct)?;
+                }
+            }
             let emb = source.get_asset_embedding(&asset.path)?;
             if !emb.is_empty() {
                 target.update_asset_embedding(&asset.path, &emb)?;
@@ -106,12 +111,25 @@ impl StorageMigrator {
             memories_count += 1;
         }
 
-        // 6. 迁移 Changes (变更审计轨迹)
+        // 6. 迁移 Changes (变更审计轨迹，按内容键去重以保障重复迁移幂等)
         let changes = source.list_changes(1_000_000)?;
+        let existing_changes: std::collections::HashSet<(String, String, Option<String>, String)> = target
+            .list_changes(1_000_000)?
+            .into_iter()
+            .map(|c| (c.change_type, c.target, c.description, c.source))
+            .collect();
         let mut changes_count = 0;
         for change in &changes {
-            target.record_change(change)?;
-            changes_count += 1;
+            let key = (
+                change.change_type.clone(),
+                change.target.clone(),
+                change.description.clone(),
+                change.source.clone(),
+            );
+            if !existing_changes.contains(&key) {
+                target.record_change(change)?;
+                changes_count += 1;
+            }
         }
 
         // 7. 迁移 Links (关联网络与行号溯源)

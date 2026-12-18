@@ -238,6 +238,27 @@ pub struct HttpFastWeightRuntime {
     client: reqwest::blocking::Client,
 }
 
+impl std::fmt::Debug for HttpFastWeightRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpFastWeightRuntime")
+            .field("endpoint", &sanitize_endpoint_for_log(&self.endpoint))
+            .field("bearer_token", &self.bearer_token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+fn sanitize_endpoint_for_log(ep: &str) -> String {
+    if let Some((scheme, rest)) = ep.split_once("://") {
+        if let Some((authority, path)) = rest.split_once('/') {
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            return format!("{}://{}/{}", scheme, host, path);
+        }
+        let host = rest.rsplit('@').next().unwrap_or(rest);
+        return format!("{}://{}", scheme, host);
+    }
+    ep.to_string()
+}
+
 fn is_loopback_endpoint(ep: &str) -> bool {
     let rest = ep
         .strip_prefix("http://")
@@ -267,7 +288,8 @@ impl HttpFastWeightRuntime {
             );
         }
         let mut builder = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_millis(timeout_ms.clamp(500, 120_000)));
+            .timeout(Duration::from_millis(timeout_ms.clamp(500, 120_000)))
+            .redirect(reqwest::redirect::Policy::none());
         if is_loopback_endpoint(&ep) {
             builder = builder.no_proxy();
         }
@@ -296,9 +318,10 @@ impl HttpFastWeightRuntime {
         if let Some(ref tok) = self.bearer_token {
             req = req.bearer_auth(tok);
         }
+        let safe_ep = sanitize_endpoint_for_log(&self.endpoint);
         let resp = req
             .send()
-            .with_context(|| format!("调用旁路快权重 JSON-RPC '{}' 失败 ({})", method, self.endpoint))?;
+            .with_context(|| format!("调用旁路快权重 JSON-RPC '{}' 失败 ({})", method, safe_ep))?;
         let status = resp.status();
         let payload: serde_json::Value = resp
             .json()

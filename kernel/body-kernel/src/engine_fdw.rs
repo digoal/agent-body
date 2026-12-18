@@ -140,49 +140,52 @@ pub(crate) fn scan_fdw_inner(
     ctx.caller = caller.clone();
     ctx.action = Some(action.clone());
 
-    let primary_entity = fdw
-        .supported_types()
-        .first()
-        .copied()
-        .unwrap_or("entity:fdw");
-    match hooks.run_object_access(&ObjectAccessContext {
-        caller: caller.clone(),
-        op: AccessOp::Read,
-        entity_type: primary_entity.to_string(),
-        proc_name: Some(fdw_id.to_string()),
-    }) {
-        AccessVerdict::Allow => {}
-        AccessVerdict::AllowWithRls(pred) => {
-            ctx.rls_filter = Some(match ctx.rls_filter.take() {
-                None => pred,
-                Some(existing) => intersect_rls(existing, pred),
-            });
-        }
-        AccessVerdict::Deny { reason } => {
-            action = action.with_policy(PolicyDecision::Deny {
-                reason: reason.clone(),
-            });
-            emit_fdw_audit(
-                hooks,
-                waits,
-                &trace_id,
-                &caller,
-                fdw_id,
-                "denied",
-                serde_json::json!({"reason": reason}),
-                "",
-                &action,
-            );
-            record_fdw_obs(
-                obs,
-                &trace_id,
-                fdw_id,
-                &caller.caller_id,
-                "denied",
-                started,
-                Some(reason.clone()),
-            );
-            bail!("ACCESS_DENIED: {reason}");
+    let supported = fdw.supported_types();
+    let entity_types: Vec<&str> = if supported.is_empty() {
+        vec!["entity:fdw"]
+    } else {
+        supported.to_vec()
+    };
+    for entity_type in &entity_types {
+        match hooks.run_object_access(&ObjectAccessContext {
+            caller: caller.clone(),
+            op: AccessOp::Read,
+            entity_type: (*entity_type).to_string(),
+            proc_name: Some(fdw_id.to_string()),
+        }) {
+            AccessVerdict::Allow => {}
+            AccessVerdict::AllowWithRls(pred) => {
+                ctx.rls_filter = Some(match ctx.rls_filter.take() {
+                    None => pred,
+                    Some(existing) => intersect_rls(existing, pred),
+                });
+            }
+            AccessVerdict::Deny { reason } => {
+                action = action.with_policy(PolicyDecision::Deny {
+                    reason: reason.clone(),
+                });
+                emit_fdw_audit(
+                    hooks,
+                    waits,
+                    &trace_id,
+                    &caller,
+                    fdw_id,
+                    "denied",
+                    serde_json::json!({"reason": reason, "entity_type": entity_type}),
+                    "",
+                    &action,
+                );
+                record_fdw_obs(
+                    obs,
+                    &trace_id,
+                    fdw_id,
+                    &caller.caller_id,
+                    "denied",
+                    started,
+                    Some(reason.clone()),
+                );
+                bail!("ACCESS_DENIED: {reason}");
+            }
         }
     }
 
@@ -262,12 +265,46 @@ pub(crate) fn scan_fdw_inner(
 
     let mut out = Vec::with_capacity(raw_tuples.len());
     for mut tuple in raw_tuples {
-        for (k, v) in &ctx.params {
-            if let Some(label_key) = k.strip_prefix("host_label:") {
-                tuple
-                    .host_labels
-                    .entry(label_key.to_string())
-                    .or_insert_with(|| v.clone());
+        // 禁止从不可信调用方 ctx.params 注入 host_label:*（防止伪造 RLS 宿主机标签）
+        // 若元组返回的 entity_type 未在前置 supported_types 中校验过，补充执行对象访问控制
+        let mut per_tuple_rls = None;
+        if !entity_types.contains(&tuple.entity_type.as_str()) {
+            match hooks.run_object_access(&ObjectAccessContext {
+                caller: caller.clone(),
+                op: AccessOp::Read,
+                entity_type: tuple.entity_type.clone(),
+                proc_name: Some(fdw_id.to_string()),
+            }) {
+                AccessVerdict::Allow => {}
+                AccessVerdict::AllowWithRls(pred) => {
+                    per_tuple_rls = Some(pred);
+                }
+                AccessVerdict::Deny { reason } => {
+                    action = action.with_policy(PolicyDecision::Deny {
+                        reason: reason.clone(),
+                    });
+                    emit_fdw_audit(
+                        hooks,
+                        waits,
+                        &trace_id,
+                        &caller,
+                        fdw_id,
+                        "denied",
+                        serde_json::json!({"reason": reason, "entity_type": tuple.entity_type}),
+                        "",
+                        &action,
+                    );
+                    record_fdw_obs(
+                        obs,
+                        &trace_id,
+                        fdw_id,
+                        &caller.caller_id,
+                        "denied",
+                        started,
+                        Some(reason.clone()),
+                    );
+                    bail!("ACCESS_DENIED: {reason}");
+                }
             }
         }
 
@@ -314,6 +351,11 @@ pub(crate) fn scan_fdw_inner(
             }
         }
 
+        if let Some(ref rls) = per_tuple_rls {
+            if !rls.matches_tuple(&tuple) {
+                continue;
+            }
+        }
         if let Some(ref rls) = ctx.rls_filter {
             if !rls.matches_tuple(&tuple) {
                 continue;
@@ -370,4 +412,188 @@ fn emit_fdw_audit(
         recorded_at: Utc::now().to_rfc3339(),
         action: Some(action.clone()),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_body_sdk::{
+        ClientAuthHook, FdwScanState, HookRegistration, ObjectAccessHook, RowFilterPredicate,
+        TransportKind,
+    };
+
+    struct DummyScanState {
+        tuples: Vec<EvidenceTuple>,
+        done: bool,
+    }
+
+    impl FdwScanState for DummyScanState {
+        fn iterate_scan(&mut self, _batch_size: usize) -> anyhow::Result<Vec<EvidenceTuple>> {
+            if self.done {
+                return Ok(Vec::new());
+            }
+            self.done = true;
+            Ok(std::mem::take(&mut self.tuples))
+        }
+
+        fn end_scan(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct MultiTypeFdw {
+        types: &'static [&'static str],
+        tuples: Vec<EvidenceTuple>,
+    }
+
+    impl FdwRoutine for MultiTypeFdw {
+        fn fdw_id(&self) -> &'static str {
+            "fdw:test_p0_19"
+        }
+
+        fn supported_types(&self) -> &'static [&'static str] {
+            self.types
+        }
+
+        fn explain_source(&self, _ctx: &ProbeContext) -> FdwSourceHealth {
+            FdwSourceHealth {
+                healthy: true,
+                degraded_reason: None,
+                missing_deps: vec![],
+            }
+        }
+
+        fn begin_scan(
+            &self,
+            _target: Option<&str>,
+            _ctx: &ProbeContext,
+        ) -> anyhow::Result<Box<dyn FdwScanState>> {
+            Ok(Box::new(DummyScanState {
+                tuples: self.tuples.clone(),
+                done: false,
+            }))
+        }
+
+        fn poll_drift(
+            &self,
+            _cursor: Option<&str>,
+            _ctx: &ProbeContext,
+        ) -> anyhow::Result<(Vec<EvidenceTuple>, Option<String>)> {
+            Ok((vec![], None))
+        }
+    }
+
+    struct DenySecretAndRlsHook;
+
+    impl ObjectAccessHook for DenySecretAndRlsHook {
+        fn hook_id(&self) -> &'static str {
+            "hook:test_p0_19"
+        }
+
+        fn authorize(&self, ctx: &ObjectAccessContext) -> anyhow::Result<AccessVerdict> {
+            if ctx.entity_type == "entity:secret" {
+                return Ok(AccessVerdict::Deny {
+                    reason: "secret entity denied".to_string(),
+                });
+            }
+            Ok(AccessVerdict::AllowWithRls(RowFilterPredicate {
+                env: Some("prod".to_string()),
+                ..Default::default()
+            }))
+        }
+    }
+
+    struct AllowAllAuth;
+
+    impl ClientAuthHook for AllowAllAuth {
+        fn hook_id(&self) -> &'static str {
+            "auth:test_allow"
+        }
+
+        fn authenticate(&self, _ctx: &ClientAuthContext) -> anyhow::Result<AuthVerdict> {
+            Ok(AuthVerdict::Allow(CallerIdentity::default()))
+        }
+    }
+
+    #[test]
+    fn test_p0_19_fdw_blocks_host_label_spoofing_and_checks_all_supported_types() {
+        let mut hooks = HookChain::new();
+        hooks.register(HookRegistration::ClientAuth(Arc::new(AllowAllAuth)));
+        hooks.register(HookRegistration::ObjectAccess(Arc::new(DenySecretAndRlsHook)));
+
+        let waits = KernelWaitRegistry::new();
+        let auth_ctx = ClientAuthContext {
+            transport: TransportKind::Cli,
+            cert: None,
+            bearer_token: None,
+            method: "cli".to_string(),
+            path: "fdw".to_string(),
+            is_loopback: true,
+            is_read_only: true,
+        };
+
+        // 1. supported_types 第 2 个是受限类型 entity:secret，必须被拒绝（不可仅检查 first()）
+        let mut fdws1: BTreeMap<String, Arc<dyn FdwRoutine>> = BTreeMap::new();
+        fdws1.insert(
+            "fdw:test_p0_19".to_string(),
+            Arc::new(MultiTypeFdw {
+                types: &["entity:public", "entity:secret"],
+                tuples: vec![],
+            }),
+        );
+        let mut ctx1 = ProbeContext::default();
+        let err = scan_fdw_inner(
+            &fdws1,
+            &hooks,
+            &waits,
+            None,
+            "fdw:test_p0_19",
+            Some("t"),
+            &mut ctx1,
+            &auth_ctx,
+        )
+        .expect_err("second supported_type entity:secret must be denied");
+        assert!(err.to_string().contains("ACCESS_DENIED"), "unexpected err: {}", err);
+
+        // 2. 调用方在 ctx.params 伪造 host_label:env=prod 不得绕过 RLS 过滤
+        let tuple = EvidenceTuple {
+            evidence_id: "ev-1".to_string(),
+            host_id: "host-a".to_string(),
+            host_labels: BTreeMap::new(),
+            entity_type: "entity:public".to_string(),
+            entity_id: "e1".to_string(),
+            source_ext: "ext:demo".to_string(),
+            evidence_tier: "L1_EXPLICIT".to_string(),
+            collected_at: "2026-12-18T00:00:00Z".to_string(),
+            ttl_sec: 30,
+            payload: serde_json::json!({}),
+            redacted: false,
+            evidence_sha256: String::new(),
+        };
+        let mut fdws2: BTreeMap<String, Arc<dyn FdwRoutine>> = BTreeMap::new();
+        fdws2.insert(
+            "fdw:test_p0_19".to_string(),
+            Arc::new(MultiTypeFdw {
+                types: &["entity:public"],
+                tuples: vec![tuple],
+            }),
+        );
+        let mut ctx2 = ProbeContext::default();
+        ctx2.params.insert("host_label:env".to_string(), "prod".to_string());
+        let rows = scan_fdw_inner(
+            &fdws2,
+            &hooks,
+            &waits,
+            None,
+            "fdw:test_p0_19",
+            Some("t"),
+            &mut ctx2,
+            &auth_ctx,
+        )
+        .expect("probe should succeed and filter out unlabelled tuple");
+        assert!(
+            rows.is_empty(),
+            "spoofed host_label:env=prod from ctx.params must NOT satisfy RLS"
+        );
+    }
 }

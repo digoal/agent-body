@@ -31,7 +31,9 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# TYPE agent_body_uptime_seconds gauge"));
     append_line(&mut out, format_args!("agent_body_uptime_seconds {:.6}", uptime_secs.max(0.0)));
 
-    let telemetry = KernelSelfTelemetry::collect(None);
+    let cfg_db = crate::config::Config::load_effective_or_default().db_path;
+    let db_arg = cfg_db.exists().then_some(cfg_db.as_path());
+    let telemetry = KernelSelfTelemetry::collect(db_arg);
     append_line(&mut out, format_args!("# HELP agent_body_process_rss_bytes Resident set size of agent-body process in bytes."));
     append_line(&mut out, format_args!("# TYPE agent_body_process_rss_bytes gauge"));
     append_line(&mut out, format_args!("agent_body_process_rss_bytes {}", telemetry.rss_kb.saturating_mul(1024)));
@@ -141,7 +143,9 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
 
 /// 生成与 `/metrics` 同源的结构化 JSON 遥测快照（供 CLI `--format json` 与 MCP `body_state(action="metrics")` 共用）
 pub fn flagship_metrics_json_value(storage: &dyn StorageProvider, uptime_secs: f64) -> serde_json::Value {
-    let telemetry = KernelSelfTelemetry::collect(None);
+    let cfg_db = crate::config::Config::load_effective_or_default().db_path;
+    let db_arg = cfg_db.exists().then_some(cfg_db.as_path());
+    let telemetry = KernelSelfTelemetry::collect(db_arg);
     let wait_events = WaitEventRegistry::snapshot_all();
     let active_locks = storage.list_coordination_locks(None).map(|v| v.len()).unwrap_or(0);
     let vitals = HomeostasisVitalsEngine::assess_provider(storage);

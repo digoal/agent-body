@@ -236,7 +236,7 @@ def run_cli(args, stdin_text=None, expect_json=True):
 def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else "brief"
     if mode in ("session_start", "pre_tool", "post_tool", "pre_invocation", "stop"):
-        raw = sys.stdin.read() if not sys.stdin.isatty() else "{}"
+        raw = sys.stdin.read() if not sys.stdin.isatty() else ""
         if not raw.strip():
             conv = os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID") or "codex-default"
             tp = os.environ.get("CODEX_TRANSCRIPT_PATH") or ""

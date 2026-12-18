@@ -496,7 +496,7 @@ impl SqliteStorageProvider {
         let is_short_ascii_single =
             tokens.len() == 1 && crate::scanner::asset_search::is_short_ascii_query(q_lower);
         let sql_limit = if is_short_ascii_single {
-            (limit * 6).clamp(80, 500)
+            (limit * 20).clamp(500, 5000)
         } else {
             limit
         };

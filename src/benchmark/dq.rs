@@ -190,9 +190,10 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
         let has_token = ["sk-", "ghp_", "gho_", "glpat-", "xoxb-", "akia"]
             .iter()
             .any(|p| {
-                text.find(p)
+                lower
+                    .find(p)
                     .map(|pos| {
-                        let rem = &text[pos..];
+                        let rem = &lower[pos..];
                         let len = rem
                             .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';'))
                             .unwrap_or(rem.len());

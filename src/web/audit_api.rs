@@ -46,12 +46,18 @@ pub(crate) fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
         .get("session")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let path = req
+    if req
         .query_params
         .get("path")
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(std::path::PathBuf::from);
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "arbitrary 'path' query parameter is disabled over HTTP; use 'session' and 'latest'",
+        );
+    }
+    let path = None;
     let latest = req
         .query_params
         .get("latest")
@@ -63,11 +69,8 @@ pub(crate) fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
         .get("compact_only")
         .map(|s| matches!(s.as_str(), "1" | "true"))
         .unwrap_or(false);
-    let no_cache = req
-        .query_params
-        .get("no_cache")
-        .map(|s| matches!(s.as_str(), "1" | "true"))
-        .unwrap_or(false);
+    // GET 端点保持只读无副作用：默认禁用磁盘缓存写入
+    let no_cache = true;
 
     let opts = crate::hooks::TokenAuditOptions {
         path,
@@ -92,12 +95,18 @@ pub(crate) fn handle_hooks_replay_bench(req: &HttpRequest) -> HttpResponse {
         .get("session")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let path = req
+    if req
         .query_params
         .get("path")
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(std::path::PathBuf::from);
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "arbitrary 'path' query parameter is disabled over HTTP; use 'session' and 'latest'",
+        );
+    }
+    let path = None;
     let latest = req
         .query_params
         .get("latest")
@@ -263,14 +272,26 @@ pub(crate) fn handle_audit_outbox_flush(
             }
         }
     };
-    let outbox_path = payload
+    if payload
         .path
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(crate::storage::canonical::default_audit_outbox_path);
-    match crate::storage::canonical::flush_audit_outbox(storage, &outbox_path) {
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "Custom outbox path is forbidden over HTTP; omit `path` to flush the server-managed audit outbox",
+        );
+    }
+    let outbox_path = crate::storage::canonical::default_audit_outbox_path();
+    handle_audit_outbox_flush_at(storage, &outbox_path)
+}
+
+pub(crate) fn handle_audit_outbox_flush_at(
+    storage: &dyn StorageProvider,
+    outbox_path: &std::path::Path,
+) -> HttpResponse {
+    match crate::storage::canonical::flush_audit_outbox(storage, outbox_path) {
         Ok(flushed) => {
             let remaining_pending_intents =
                 crate::storage::canonical::pending_audit_intents(storage, 200)
@@ -474,12 +495,18 @@ mod tests {
         )
         .expect("write spilled outbox");
 
-        let req = post_json(
+        // P0-08: HTTP 客户端传入任意 path 必须被 400 拒绝且绝不触碰目标文件
+        let req_custom = post_json(
             "/api/v1/audit/outbox/flush",
             serde_json::json!({ "path": outbox.to_string_lossy() }),
             None,
         );
-        let resp = handle_audit_outbox_flush(&req, storage.as_ref());
+        let resp_custom = handle_audit_outbox_flush(&req_custom, storage.as_ref());
+        assert_eq!(resp_custom.status, StatusCode::BAD_REQUEST);
+        assert!(outbox.exists(), "custom path rejected over HTTP must not delete target file");
+
+        // 服务端内部指定托管 outbox 路径回放成功
+        let resp = handle_audit_outbox_flush_at(storage.as_ref(), &outbox);
         assert_eq!(resp.status, StatusCode::OK);
         let json: serde_json::Value = serde_json::from_slice(&resp.body).expect("resp json");
         assert_eq!(json["data"]["flushed"], 1);

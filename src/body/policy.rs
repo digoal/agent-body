@@ -241,47 +241,111 @@ impl PolicyDecisionPoint {
     }
 }
 
+fn pick_non_empty_str(args: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    // 优先检查所有候选键中是否藏匿了 L3 禁区目标，防止多字段影子覆盖绕过
+    for key in keys {
+        if let Some(s) = args
+            .get(*key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if AutonomyEnvelope::is_forbidden_target(s).is_some() {
+                return Some(s.to_string());
+            }
+        }
+    }
+    for key in keys {
+        if let Some(s) = args
+            .get(*key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s.to_string());
+        }
+    }
+    None
+}
+
 pub fn classify_mcp_action(
     name: &str,
     args: &serde_json::Value,
 ) -> Option<(String, Option<String>, bool)> {
-    let target = args
-        .get("path")
-        .or_else(|| args.get("file_path"))
-        .or_else(|| args.get("source_file"))
-        .or_else(|| args.get("target"))
-        .or_else(|| args.get("memory_id"))
-        .or_else(|| args.get("resource_id"))
-        .or_else(|| args.get("dest_dir"))
-        .or_else(|| args.get("out_dir"))
-        .or_else(|| args.get("candidate_id"))
-        .or_else(|| args.get("peer"))
-        .and_then(|value| value.as_str())
-        .map(str::to_string);
+    let default_keys = [
+        "path",
+        "file_path",
+        "source_file",
+        "target",
+        "memory_id",
+        "resource_id",
+        "dest_dir",
+        "out_dir",
+        "candidate_id",
+        "peer",
+    ];
+    let default_target = || pick_non_empty_str(args, &default_keys);
+
     match name {
         "body_lock_release" => {
+            let tgt = pick_non_empty_str(args, &["resource_id", "lock_id", "path", "target"]);
             if args.get("force").and_then(|v| v.as_bool()).unwrap_or(false) {
-                Some(("lock_force_release".to_string(), target, false))
+                Some(("lock_force_release".to_string(), tgt, false))
             } else {
-                Some(("lock_release".to_string(), target, false))
+                Some(("lock_release".to_string(), tgt, false))
             }
         }
-        "body_lock_acquire" | "body_lock_wait" => Some(("lock_acquire".to_string(), target, false)),
-        "body_asset_register" => Some(("asset_register".to_string(), target, false)),
+        "body_lock_acquire" | "body_lock_wait" => Some((
+            "lock_acquire".to_string(),
+            pick_non_empty_str(args, &["resource_id", "path", "target"]),
+            false,
+        )),
+        "body_asset_register" => Some((
+            "asset_register".to_string(),
+            pick_non_empty_str(args, &["path", "file_path", "target"]),
+            false,
+        )),
         "body_hook_generate" if !args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("hook_generate".to_string(), target, false))
+            Some((
+                "hook_generate".to_string(),
+                pick_non_empty_str(args, &["out_dir", "dest_dir", "path", "target", "client"]),
+                false,
+            ))
         }
-        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("transfer_send") => {
-            Some(("mesh_transfer_send".to_string(), target, false))
-        }
-        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("transfer_accept") => {
-            Some(("mesh_transfer_accept".to_string(), target, false))
-        }
-        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("dialogue_send") => {
-            Some(("mesh_dialogue_send".to_string(), target, false))
-        }
-        "body_mesh_query" if args.get("action").and_then(|v| v.as_str()) == Some("acquire") => {
-            Some(("mesh_lock_acquire".to_string(), target, false))
+        "body_mesh_query" => {
+            match args.get("action").and_then(|v| v.as_str()).map(str::trim) {
+                Some("transfer_send") => Some((
+                    "mesh_transfer_send".to_string(),
+                    pick_non_empty_str(args, &["file_path", "path", "source_file", "target", "peer"]),
+                    false,
+                )),
+                Some("transfer_accept") => Some((
+                    "mesh_transfer_accept".to_string(),
+                    pick_non_empty_str(args, &["dest_dir", "out_dir", "path", "target", "transfer_id", "id"]),
+                    false,
+                )),
+                Some("transfer_reject") => Some((
+                    "mesh_transfer_reject".to_string(),
+                    pick_non_empty_str(args, &["transfer_id", "id", "target", "peer"]),
+                    false,
+                )),
+                Some("dialogue_send") => Some((
+                    "mesh_dialogue_send".to_string(),
+                    pick_non_empty_str(args, &["peer", "target", "dialogue_id"]),
+                    false,
+                )),
+                Some("dialogue_ack") => Some((
+                    "mesh_dialogue_ack".to_string(),
+                    pick_non_empty_str(args, &["dialogue_id", "id", "peer", "target"]),
+                    false,
+                )),
+                Some("acquire") => Some((
+                    "mesh_lock_acquire".to_string(),
+                    pick_non_empty_str(args, &["resource_id", "path", "target", "peer"]),
+                    false,
+                )),
+                _ => None,
+            }
         }
         "body_state" => {
             let state_action = args
@@ -297,13 +361,21 @@ pub fn classify_mcp_action(
                     }
                 });
             match state_action {
-                "memory_trust_update" => Some(("memory_trust_update".to_string(), target, false)),
+                "memory_trust_update" => Some((
+                    "memory_trust_update".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
                 "runtime_mode" | "runtime_status"
                     if ["mode", "shadow_primary", "mcp_profile"]
                         .iter()
                         .any(|key| args.get(*key).is_some()) =>
                 {
-                    Some(("runtime_mode_update".to_string(), target, false))
+                    Some((
+                        "runtime_mode_update".to_string(),
+                        pick_non_empty_str(args, &["mode", "mcp_profile", "target"]),
+                        false,
+                    ))
                 }
                 "locks" => {
                     let lock_action = args
@@ -311,39 +383,71 @@ pub fn classify_mcp_action(
                         .or_else(|| args.get("op"))
                         .and_then(|v| v.as_str())
                         .unwrap_or("list");
+                    let lock_tgt =
+                        pick_non_empty_str(args, &["resource_id", "lock_id", "path", "target"]);
                     match lock_action {
-                        "acquire" | "renew" => Some(("lock_acquire".to_string(), target, false)),
+                        "acquire" | "renew" => Some(("lock_acquire".to_string(), lock_tgt, false)),
                         "release" => {
                             if args.get("force").and_then(|v| v.as_bool()).unwrap_or(false) {
-                                Some(("lock_force_release".to_string(), target, false))
+                                Some(("lock_force_release".to_string(), lock_tgt, false))
                             } else {
-                                Some(("lock_release".to_string(), target, false))
+                                Some(("lock_release".to_string(), lock_tgt, false))
                             }
                         }
                         _ => None,
                     }
                 }
-                "handoff_save" => Some(("handoff_save".to_string(), target, false)),
-                "heal" => Some(("homeostasis_heal".to_string(), target, false)),
-                "memory_quarantine" => Some(("memory_quarantine".to_string(), target, false)),
+                "handoff_save" => Some(("handoff_save".to_string(), default_target(), false)),
+                "handoff_resume" => Some((
+                    "handoff_resume".to_string(),
+                    pick_non_empty_str(args, &["capsule_id", "handoff_id", "id", "target"]),
+                    false,
+                )),
+                "heal" => Some(("homeostasis_heal".to_string(), default_target(), false)),
+                "memory_quarantine" => Some((
+                    "memory_quarantine".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
                 "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
-                    Some(("perf_delete".to_string(), target, false))
+                    Some((
+                        "perf_delete".to_string(),
+                        pick_non_empty_str(
+                            args,
+                            &["target_id", "id", "report_id", "snapshot_id", "target"],
+                        ),
+                        false,
+                    ))
                 }
-                "perf_tune" => Some(("perf_tune".to_string(), target, false)),
+                "perf_tune" => Some(("perf_tune".to_string(), default_target(), false)),
+                "perf_snapshot" => Some(("perf_snapshot".to_string(), default_target(), false)),
+                "perf_report" => Some(("perf_report".to_string(), default_target(), false)),
+                "perf_awr" => Some(("perf_awr".to_string(), default_target(), false)),
+                "ab_compare" => Some(("ab_compare".to_string(), default_target(), false)),
                 _ => None,
             }
         }
-        "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("env_gc".to_string(), target, false))
-        }
+        "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => Some((
+            "env_gc".to_string(),
+            pick_non_empty_str(args, &["tmp_dir", "path", "dest_dir", "target"]),
+            false,
+        )),
         "body_placement_learn" if args.get("accept").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("placement_rule_apply".to_string(), target, false))
+            Some((
+                "placement_rule_apply".to_string(),
+                pick_non_empty_str(args, &["candidate_id", "path", "target"]),
+                false,
+            ))
         }
         "body_links_repair" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("link_repair_apply".to_string(), target, false))
+            Some((
+                "link_repair_apply".to_string(),
+                pick_non_empty_str(args, &["path", "file_path", "target", "root"]),
+                false,
+            ))
         }
         "body_links_audit" if args.get("fix_dangling").and_then(|v| v.as_bool()).unwrap_or(false) => {
-            Some(("links_audit_fix".to_string(), target, false))
+            Some(("links_audit_fix".to_string(), default_target(), false))
         }
         "body_memory_audit" => {
             let non_empty = |k: &str| {
@@ -354,44 +458,43 @@ pub fn classify_mcp_action(
             };
             if let Some(fw) = non_empty("fast_weight_action") {
                 match fw.to_ascii_lowercase().as_str() {
-                    "compact" => Some(("fast_weight_compaction".to_string(), target, false)),
-                    "unlearn" => Some(("selective_unlearn".to_string(), target, false)),
-                    "rollback" => Some(("fast_weight_rollback".to_string(), target, false)),
-                    _ => None,
+                    "compact" => return Some(("fast_weight_compaction".to_string(), default_target(), false)),
+                    "unlearn" => return Some(("selective_unlearn".to_string(), default_target(), false)),
+                    "rollback" => return Some(("fast_weight_rollback".to_string(), default_target(), false)),
+                    _ => {}
                 }
-            } else if let Some(sa) = non_empty("sleep_action") {
-                match sa.to_ascii_lowercase().as_str() {
-                    "run" | "pause" | "resume" => Some(("sleep_compaction".to_string(), target, false)),
-                    _ => None,
-                }
-            } else if let Some(aid) = non_empty("archive_id") {
-                Some(("duplicate_memory_archive".to_string(), Some(aid.to_string()), false))
-            } else if let Some(rid) = non_empty("retire_id") {
-                Some(("memory_retire".to_string(), Some(rid.to_string()), false))
-            } else {
-                non_empty("tombstone_fact_key")
-                    .map(|tk| ("memory_tombstone".to_string(), Some(tk.to_string()), false))
             }
+            if let Some(sa) = non_empty("sleep_action") {
+                match sa.to_ascii_lowercase().as_str() {
+                    "run" | "pause" | "resume" => {
+                        return Some(("sleep_compaction".to_string(), default_target(), false));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(aid) = non_empty("archive_id") {
+                return Some(("duplicate_memory_archive".to_string(), Some(aid.to_string()), false));
+            }
+            if let Some(rid) = non_empty("retire_id") {
+                return Some(("memory_retire".to_string(), Some(rid.to_string()), false));
+            }
+            non_empty("tombstone_fact_key")
+                .map(|tk| ("memory_tombstone".to_string(), Some(tk.to_string()), false))
         }
         "body_session_close" => {
             let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
             let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
             if clean_temp && !dry_run {
-                Some(("session_close_clean".to_string(), target, false))
+                Some(("session_close_clean".to_string(), default_target(), false))
             } else {
                 None
             }
         }
-        "body_memory_add" => {
-            for key in ["source_file", "path", "target"] {
-                if let Some(candidate) = args.get(key).and_then(|v| v.as_str()) {
-                    if AutonomyEnvelope::is_forbidden_target(candidate).is_some() {
-                        return Some(("memory_add".to_string(), Some(candidate.to_string()), false));
-                    }
-                }
-            }
-            Some(("memory_add".to_string(), target, false))
-        }
+        "body_memory_add" => Some((
+            "memory_add".to_string(),
+            pick_non_empty_str(args, &["source_file", "path", "file_path", "target"]),
+            false,
+        )),
         _ => None,
     }
 }
@@ -795,6 +898,85 @@ mod tests {
             classify_mcp_action("body_links_audit", &serde_json::json!({"fix_dangling": true}))
                 .map(|(a, _, _)| a),
             Some("links_audit_fix".to_string())
+        );
+    }
+
+    #[test]
+    fn test_p0_06_07_policy_target_shadowing_null_and_l3_normalization() {
+        // P0-07: lexical normalization blocks //, /./, /../, and /. tricks
+        for tricky in [
+            "/etc//shadow",
+            "/etc/./passwd",
+            "/etc/foo/../shadow",
+            "/tmp/.env/.",
+            "/tmp/cert.pem/.",
+            "/.ssh/.",
+        ] {
+            assert!(
+                AutonomyEnvelope::is_forbidden_target(tricky).is_some(),
+                "L3 must reject normalized target: {}",
+                tricky
+            );
+        }
+
+        // P0-06: null path must not swallow dest_dir, and benign path must not shadow forbidden dest_dir
+        let res_null = classify_mcp_action(
+            "body_mesh_query",
+            &serde_json::json!({"action": "transfer_accept", "path": null, "dest_dir": "/etc//passwd"}),
+        )
+        .expect("classified");
+        assert_eq!(res_null.0, "mesh_transfer_accept");
+        assert_eq!(res_null.1.as_deref(), Some("/etc//passwd"));
+
+        let res_shadow = classify_mcp_action(
+            "body_mesh_query",
+            &serde_json::json!({"action": "transfer_accept", "path": "/tmp/ok", "dest_dir": "/etc/shadow"}),
+        )
+        .expect("classified");
+        assert_eq!(res_shadow.1.as_deref(), Some("/etc/shadow"));
+
+        // P0-06: body_env_gc reads tmp_dir
+        let res_gc = classify_mcp_action(
+            "body_env_gc",
+            &serde_json::json!({"apply": true, "tmp_dir": "/etc/passwd"}),
+        )
+        .expect("classified");
+        assert_eq!(res_gc.0, "env_gc");
+        assert_eq!(res_gc.1.as_deref(), Some("/etc/passwd"));
+
+        // P1-16: fast_weight_action=status must not shadow mutating retire_id
+        let res_audit = classify_mcp_action(
+            "body_memory_audit",
+            &serde_json::json!({"fast_weight_action": "status", "retire_id": "mem-99"}),
+        )
+        .expect("classified");
+        assert_eq!(res_audit.0, "memory_retire");
+        assert_eq!(res_audit.1.as_deref(), Some("mem-99"));
+
+        // P1-17: perf_delete extracts target_id / report_id / snapshot_id
+        let res_perf = classify_mcp_action(
+            "body_state",
+            &serde_json::json!({"action": "perf_delete", "report_id": "rep-42"}),
+        )
+        .expect("classified");
+        assert_eq!(res_perf.0, "perf_delete");
+        assert_eq!(res_perf.1.as_deref(), Some("rep-42"));
+
+        // P0-06: newly classified mutating actions
+        assert_eq!(
+            classify_mcp_action("body_mesh_query", &serde_json::json!({"action": "transfer_reject", "id": "t-1"}))
+                .map(|(a, _, _)| a),
+            Some("mesh_transfer_reject".to_string())
+        );
+        assert_eq!(
+            classify_mcp_action("body_state", &serde_json::json!({"action": "handoff_resume", "id": "h-1"}))
+                .map(|(a, _, _)| a),
+            Some("handoff_resume".to_string())
+        );
+        assert_eq!(
+            classify_mcp_action("body_state", &serde_json::json!({"action": "perf_snapshot"}))
+                .map(|(a, _, _)| a),
+            Some("perf_snapshot".to_string())
         );
     }
 }

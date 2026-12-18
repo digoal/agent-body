@@ -67,7 +67,9 @@ function esc(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/`/g, "&#96;");
 }
 
 function rawJsonDrawer(data, title) {
@@ -347,7 +349,11 @@ function mirrorBlackScreen(cliCmd, mcpTool, mcpArgs) {
   const cliEl = document.getElementById("mirror-cli");
   const mcpEl = document.getElementById("mirror-mcp");
   if (cliEl) cliEl.textContent = cliCmd;
-  if (mcpEl) mcpEl.textContent = JSON.stringify({ name: mcpTool, arguments: mcpArgs || {} });
+  if (mcpEl) {
+    mcpEl.textContent = mcpTool
+      ? JSON.stringify({ name: mcpTool, arguments: mcpArgs || {} })
+      : "(CLI / HTTP only — no MCP tool)";
+  }
 }
 
 async function copyTextToClipboard(text) {

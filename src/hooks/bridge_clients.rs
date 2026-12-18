@@ -93,26 +93,25 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
     {
         let mut out = raw.clone();
         if let Some(tc) = out.get_mut("toolCall").and_then(|v| v.as_object_mut()) {
-            let missing_name = tc
+            let existing_name = tc
                 .get("name")
                 .and_then(|v| v.as_str())
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true);
-            if missing_name {
-                let inner_tool = ["toolName", "tool_name", "name"]
-                    .iter()
-                    .find_map(|k| {
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let resolved_tool = existing_name
+                .or_else(|| {
+                    ["toolName", "tool_name", "name"].iter().find_map(|k| {
                         tc.get(*k)
                             .and_then(|v| v.as_str())
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .map(ToString::to_string)
-                    });
-                if let Some(raw_tool) =
-                    inner_tool.or_else(|| extract_str(raw, &["tool_name", "toolName", "name"]))
-                {
-                    tc.insert("name".to_string(), Value::String(map_tool_name(&raw_tool)));
-                }
+                    })
+                })
+                .or_else(|| extract_str(raw, &["tool_name", "toolName", "name"]));
+            if let Some(raw_tool) = resolved_tool {
+                tc.insert("name".to_string(), Value::String(map_tool_name(&raw_tool)));
             }
             if tc.get("args").is_none() {
                 if let Some(arguments) = tc.get("arguments").cloned() {
@@ -655,11 +654,17 @@ fn build_claude_updated_input(raw_payload: &Value, overwrite: &Value) -> Value {
     Value::Object(updated)
 }
 
-fn map_tool_name(raw: &str) -> String {
+pub(crate) fn map_tool_name(raw: &str) -> String {
     match raw.trim() {
         "Read" | "read" | "view_file" | "read_file" => "read_file".to_string(),
-        "Write" | "write" | "write_file" => "write_file".to_string(),
-        "Edit" | "MultiEdit" | "edit" | "edit_file" => "edit_file".to_string(),
+        "Write" | "write" | "write_file" | "write_to_file" => "write_file".to_string(),
+        "Edit"
+        | "MultiEdit"
+        | "NotebookEdit"
+        | "edit"
+        | "edit_file"
+        | "replace_file_content"
+        | "multi_replace_file_content" => "edit_file".to_string(),
         "Bash" | "bash" | "exec" | "shell" | "run_command" => "run_command".to_string(),
         "Grep" | "grep" | "grep_search" => "grep_search".to_string(),
         "Glob" | "glob" | "find_by_name" => "find_by_name".to_string(),

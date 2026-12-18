@@ -423,3 +423,66 @@ impl Default for PlacementConfig {
         }
     }
 }
+
+/// 展开路径前缀 `~` / `~/` / `~\` 为当前用户 Home 目录
+pub(super) fn expand_tilde_path(path: &std::path::Path) -> std::path::PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if raw == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home_dir().join(rest);
+    }
+    path.to_path_buf()
+}
+
+/// 展开配置中的 `~` 路径并执行 `data_dir -> db_path` 联动
+pub(super) fn normalize_config_paths(cfg: &mut Config) {
+    cfg.data_dir = expand_tilde_path(&cfg.data_dir);
+    cfg.db_path = expand_tilde_path(&cfg.db_path);
+    cfg.workspace.base_dir = expand_tilde_path(&cfg.workspace.base_dir);
+    cfg.workspace.temp_dir = expand_tilde_path(&cfg.workspace.temp_dir);
+    for p in &mut cfg.workspace.workspace_roots {
+        *p = expand_tilde_path(p);
+    }
+    for p in &mut cfg.workspace.skills_dirs {
+        *p = expand_tilde_path(p);
+    }
+    for p in &mut cfg.workspace.notes_dirs {
+        *p = expand_tilde_path(p);
+    }
+    for p in &mut cfg.workspace.shared_git_dirs {
+        *p = expand_tilde_path(p);
+    }
+    for p in &mut cfg.assets.auto_scan_dirs {
+        *p = expand_tilde_path(p);
+    }
+    if cfg.data_dir != default_data_dir() && cfg.db_path == default_db_path() {
+        cfg.db_path = cfg.data_dir.join("body.db");
+    }
+}
+
+/// 注入环境变量覆盖（`AGENT_BODY_WEB_TOKEN` / `AGENT_BODY_AUTH_TOKEN` -> `[web].auth_token`）
+pub(super) fn apply_config_env_overrides(cfg: &mut Config) {
+    let token_missing = cfg
+        .web
+        .auth_token
+        .as_deref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    if token_missing {
+        let env_tok = std::env::var("AGENT_BODY_WEB_TOKEN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("AGENT_BODY_AUTH_TOKEN")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            });
+        if let Some(tok) = env_tok {
+            cfg.web.auth_token = Some(tok.trim().to_string());
+        }
+    }
+}

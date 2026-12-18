@@ -29,7 +29,7 @@ async function loadDemoTheater() {
     const btnWrap = document.getElementById("demo-scene-buttons");
     if (btnWrap) {
       btnWrap.innerHTML = demoScenariosCache.map((s, idx) =>
-        `<button class="scene-card-btn ${idx === demoCurrentIdx ? "active" : ""}" data-scene="${esc(s.id)}" onclick="runDemoScenario('${esc(s.id)}', ${idx})">
+        `<button class="scene-card-btn ${idx === demoCurrentIdx ? "active" : ""}" data-scene="${esc(s.id)}" onclick="runDemoScenario(this.dataset.scene, ${idx})">
           <div class="scene-card-top">
             <span class="badge">第 ${s.order} 幕</span>
             <span class="muted-text mono" style="font-size:10px;">${esc(s.category)}</span>
@@ -800,7 +800,7 @@ async function loadAuditWorkbench() {
               <td><code>${esc(ev.category)}.${esc(ev.action)}</code></td>
               <td><code>${esc(ev.target_id || "-")}</code></td>
               <td>${esc(ev.concurrency_mode || "-")} / <strong>${esc(ev.outcome)}</strong></td>
-              <td><a href="javascript:void(0)" onclick="filterAuditByTrace('${esc(ev.trace_id)}')" title="按此 trace_id 钻取因果链路"><code>${esc(traceShort)}</code></a></td>
+              <td><a href="javascript:void(0)" data-trace-id="${esc(ev.trace_id)}" onclick="filterAuditByTrace(this.dataset.traceId)" title="按此 trace_id 钻取因果链路"><code>${esc(traceShort)}</code></a></td>
               <td><details><summary><code>${esc(shortDelta)}</code></summary><pre style="max-width:460px;overflow:auto;font-size:11px;">${esc(JSON.stringify(ev.before_after_delta || {}, null, 2))}\nSHA256: ${esc(ev.evidence_sha256 || "")}</pre></details></td>
             </tr>`;
           }).join("") +
@@ -865,7 +865,7 @@ async function loadAuditChainVerify() {
   const box = document.getElementById("audit-chain-box");
   if (!box) return;
   box.innerHTML = '<div class="muted-text">正在校验 SHA-256 审计哈希链...</div>';
-  mirrorBlackScreen("agent-body audit chain verify", "body_audit_query", { action: "chain_verify" });
+  mirrorBlackScreen("agent-body audit verify", "body_audit_query", { action: "chain_verify" });
   try {
     const res = await apiGet("/api/v1/audit/chain/verify");
     const ok = Boolean(res.valid ?? res.ok);
@@ -890,7 +890,7 @@ async function loadAgentTrace() {
   const qs = new URLSearchParams({ limit });
   if (agentId) qs.set("agent_id", agentId);
   box.innerHTML = '<div class="muted-text">正在拉取 Agent 行为链...</div>';
-  mirrorBlackScreen(`agent-body audit agent-trace${agentId ? ` --agent-id "${agentId}"` : ""} --limit ${limit}`, "body_audit_query", { action: "agent_trace", agent_id: agentId, limit: Number(limit) });
+  mirrorBlackScreen(`agent-body audit agent${agentId ? ` --agent-id "${agentId}"` : ""} --limit ${limit}`, "body_audit_query", { action: "agent_trace", agent_id: agentId, limit: Number(limit) });
   try {
     const res = await apiGet(`/api/v1/audit/agent-trace?${qs.toString()}`);
     const entries = res.entries || [];

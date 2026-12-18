@@ -368,7 +368,7 @@ impl BodyPerfEngine {
 
         let report = PerfTuneReport {
             body_id: compute_body_id(),
-            tuned_at: Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string(),
+            tuned_at: Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
             before_rss_kb: before_kernel.rss_kb,
             after_rss_kb: after_kernel.rss_kb,
             rss_freed_kb,

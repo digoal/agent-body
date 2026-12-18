@@ -44,6 +44,8 @@ pub struct AbCompareOptions {
     pub include_links: bool,
     pub modality: Option<String>,
     pub asset_type: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
     pub kv_filter: Option<String>,
 }
 
@@ -58,6 +60,7 @@ impl Default for AbCompareOptions {
             include_links: true,
             modality: None,
             asset_type: None,
+            domain: None,
             kv_filter: None,
         }
     }
@@ -296,6 +299,7 @@ impl ShadowAbEngine {
         body_opts.include_links = opts.include_links;
         body_opts.modality = opts.modality.clone();
         body_opts.asset_type = opts.asset_type.clone();
+        body_opts.domain = opts.domain.clone();
         body_opts.kv_filter = opts.kv_filter.clone();
 
         let raw_body_hits = crate::scanner::AssetSearchEngine::search(
@@ -378,7 +382,10 @@ impl ShadowAbEngine {
         if !live_hits.is_empty() && body_us > live_us + 20_000 {
             hindering_flags.push("H3_LATENCY_DRAG".to_string());
         }
-        if body_tokens > live_tokens + 120 && overlap_count == 0 && body_extra_count == 0 {
+        if body_tokens > live_tokens + 120
+            && body_tokens > live_tokens.saturating_mul(2)
+            && body_extra_count == 0
+        {
             hindering_flags.push("H4_TOKEN_INFLATION".to_string());
         }
 
@@ -408,6 +415,19 @@ impl ShadowAbEngine {
                 let p = Path::new(&lh.path);
                 if !p.is_file() {
                     continue;
+                }
+                if crate::body::AutonomyEnvelope::is_forbidden_target(&lh.path).is_some()
+                    || crate::hooks::shell_guard::check_credential_read_path(&lh.path).is_some()
+                {
+                    continue;
+                }
+                if let Ok(canon) = std::fs::canonicalize(p) {
+                    let canon_s = canon.to_string_lossy();
+                    if crate::body::AutonomyEnvelope::is_forbidden_target(&canon_s).is_some()
+                        || crate::hooks::shell_guard::check_credential_read_path(&canon_s).is_some()
+                    {
+                        continue;
+                    }
                 }
                 let cls = classify_asset_path(p);
                 let sz = p.metadata().ok().map(|m| m.len() as i64);

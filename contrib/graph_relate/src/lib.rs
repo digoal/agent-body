@@ -9,7 +9,6 @@ pub mod engine;
 pub mod ffi;
 pub(crate) mod ffi_decode;
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agent_body_sdk::{
@@ -356,30 +355,37 @@ impl IndexAmRoutine for GraphRelateIndexAm {
     }
 }
 
-fn resolve_proc_config(ext_cfg: &RelateGraphConfig, args: &Value) -> RelateGraphConfig {
-    let mut cfg = ext_cfg.clone();
-    if let Some(db) = args
+fn resolve_proc_config(
+    ext_cfg: &RelateGraphConfig,
+    args: &Value,
+    force_read_only: bool,
+) -> anyhow::Result<RelateGraphConfig> {
+    if args
         .get("db_path")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .is_some_and(|s| !s.is_empty())
     {
-        cfg.db_path = db.to_string();
+        anyhow::bail!("安全拦截: 禁止调用方通过参数覆盖宿主机配置的 db_path");
     }
-    if let Some(lib) = args
+    if args
         .get("lib_path")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .is_some_and(|s| !s.is_empty())
     {
-        cfg.lib_path = Some(PathBuf::from(lib));
+        anyhow::bail!("安全拦截: 禁止调用方通过参数覆盖宿主机配置的 lib_path");
+    }
+    let mut cfg = ext_cfg.clone();
+    if force_read_only && cfg.db_path != ":memory:" {
+        cfg.read_only = true;
     }
     if let Some(max_rows) = args.get("max_rows").and_then(Value::as_u64) {
         if max_rows > 0 {
-            cfg.max_rows = max_rows as usize;
+            cfg.max_rows = (max_rows as usize).clamp(1, 1000);
         }
     }
-    cfg
+    Ok(cfg)
 }
 
 struct GraphRelateStatusProc {
@@ -397,10 +403,7 @@ impl ProcRoutine for GraphRelateStatusProc {
             autonomy_level: AutonomyLevel::L0Observe,
             input_schema: serde_json::json!({
                 "type": "object",
-                "properties": {
-                    "db_path": { "type": "string" },
-                    "lib_path": { "type": "string" }
-                }
+                "properties": {}
             }),
             provenance_rule: Some("PR-GRAPH-RELATE"),
         }
@@ -411,7 +414,7 @@ impl ProcRoutine for GraphRelateStatusProc {
         fcinfo: FunctionCallInfo,
         ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
-        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args);
+        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
         let payload = match RelateGraphEngine::open(cfg.clone()) {
             Ok(eng) => serde_json::to_value(eng.status()?)?,
             Err(_) => {
@@ -447,8 +450,6 @@ impl ProcRoutine for GraphRelateQueryProc {
                 "properties": {
                     "cypher": { "type": "string" },
                     "params": { "type": "object" },
-                    "db_path": { "type": "string" },
-                    "lib_path": { "type": "string" },
                     "max_rows": { "type": "integer" }
                 },
                 "required": ["cypher"]
@@ -473,7 +474,7 @@ impl ProcRoutine for GraphRelateQueryProc {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args);
+        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
         let eng = RelateGraphEngine::open(cfg)?;
         let out = eng.query_readonly(cypher, &params)?;
         Ok(serde_json::to_value(out)?)
@@ -499,9 +500,7 @@ impl ProcRoutine for GraphRelateImpactProc {
                     "target": { "type": "string" },
                     "max_depth": { "type": "integer" },
                     "min_weight": { "type": "number" },
-                    "include_semantic": { "type": "boolean" },
-                    "db_path": { "type": "string" },
-                    "lib_path": { "type": "string" }
+                    "include_semantic": { "type": "boolean" }
                 },
                 "required": ["target"]
             }),
@@ -534,7 +533,7 @@ impl ProcRoutine for GraphRelateImpactProc {
             .get("include_semantic")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args);
+        let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
         let eng = RelateGraphEngine::open(cfg)?;
         let hits = eng.analyze_impact(target, max_depth, min_weight, include_semantic)?;
         Ok(serde_json::to_value(hits)?)

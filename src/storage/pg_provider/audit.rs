@@ -845,7 +845,7 @@ impl PgStorageProvider {
         let affected = client.execute(
             "UPDATE body_checkpoints
              SET status = 'resumed', resumed_by_brain = $2, resumed_at = $3
-             WHERE checkpoint_id = $1",
+             WHERE checkpoint_id = $1 AND status = 'active'",
             &[&checkpoint_id, &by_brain, &resumed_at],
         )?;
         Ok(affected > 0)

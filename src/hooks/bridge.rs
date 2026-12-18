@@ -22,8 +22,8 @@ use crate::hooks::bridge_clients::{
 };
 pub(super) use crate::hooks::bridge_helpers::is_pre_tool_noise_path;
 use crate::hooks::bridge_helpers::{
-    append_rx_cache, extract_failure_text, inject_cli_cwd_if_missing, is_noise_path,
-    spawn_async_post_sync,
+    append_rx_cache, check_resolved_path_policy, extract_failure_text, extract_tool_file_path,
+    inject_cli_cwd_if_missing, is_noise_path, spawn_async_post_sync,
 };
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
@@ -488,31 +488,27 @@ fn try_pre_tool_fast(
     let tc = payload.get("toolCall")?;
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let args = tc.get("args").filter(|v| v.is_object())?;
-    let lower = tname.trim().to_ascii_lowercase();
+    let mapped = crate::hooks::bridge_clients::map_tool_name(tname);
+    let lower = mapped.trim().to_ascii_lowercase();
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
 
     match lower.as_str() {
         "write_file" | "edit_file" => {
-            let path = args
-                .get("Path")
-                .or_else(|| args.get("path"))
-                .or_else(|| args.get("file_path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if is_pre_tool_noise_path(path)
-                && crate::hooks::shell_guard::check_critical_path(path).is_none()
-            {
+            let path = extract_tool_file_path(args);
+            if path.is_empty() {
+                return None;
+            }
+            if let Some(desc) = check_resolved_path_policy(path, cwd, false) {
+                return Some(json!({"decision": "deny", "reason": format!("[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到高危系统/凭据写入目标 `{}` ({})；禁止直接修改。", path, desc)}));
+            }
+            if is_pre_tool_noise_path(path) {
                 return Some(json!({"decision": "allow"}));
             }
             None
         }
         "read_file" | "view_file" | "read" => {
-            let read_path = args
-                .get("Path")
-                .or_else(|| args.get("path"))
-                .or_else(|| args.get("file_path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if let Some(desc) = crate::hooks::shell_guard::check_credential_read_path(read_path) {
+            let read_path = extract_tool_file_path(args);
+            if let Some(desc) = check_resolved_path_policy(read_path, cwd, true) {
                 return Some(json!({
                     "decision": "deny",
                     "reason": format!(
@@ -626,23 +622,35 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
     }
 
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    let lower = tname.trim().to_ascii_lowercase();
+    let mapped_tname = crate::hooks::bridge_clients::map_tool_name(tname);
+    let lower = mapped_tname.trim().to_ascii_lowercase();
     if matches!(lower.as_str(), "write_file" | "edit_file") {
-        let path = args
-            .get("Path")
-            .or_else(|| args.get("path"))
-            .or_else(|| args.get("file_path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if is_pre_tool_noise_path(&path)
-            && crate::hooks::shell_guard::check_critical_path(&path).is_none()
-        {
+        let path = extract_tool_file_path(&args).to_string();
+        if path.is_empty() {
+            return json!({"decision": "deny", "reason": "[agent-body 阻断] 写入/编辑工具缺失目标路径字段，已按 fail-closed 拦截"});
+        }
+        if let Some(desc) = check_resolved_path_policy(&path, cwd, false) {
+            return json!({"decision": "deny", "reason": format!("[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到高危系统/凭据写入目标 `{}` ({})；禁止直接修改。", path, desc)});
+        }
+        if is_pre_tool_noise_path(&path) {
             return json!({"decision": "allow"});
         }
         if args.get("path").is_none() {
             if let Some(obj) = args.as_object_mut() {
                 obj.insert("path".to_string(), json!(path));
+            }
+        }
+    } else if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
+        let read_path = extract_tool_file_path(&args).to_string();
+        if !read_path.is_empty() {
+            if let Some(desc) = check_resolved_path_policy(&read_path, cwd, true) {
+                return json!({
+                    "decision": "deny",
+                    "reason": format!(
+                        "[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到敏感凭据读取目标 `{}` ({})；禁止直接读取私钥或凭据原文。",
+                        read_path, desc
+                    )
+                });
             }
         }
     } else if matches!(lower.as_str(), "run_command" | "bash" | "exec") {

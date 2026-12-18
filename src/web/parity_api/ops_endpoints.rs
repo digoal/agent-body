@@ -248,6 +248,7 @@ pub fn handle_env_gc_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>) 
 pub struct SessionCloseBody {
     pub session_id: Option<String>,
     pub clean_temp: Option<bool>,
+    pub dry_run: Option<bool>,
 }
 
 pub fn handle_session_close(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
@@ -256,19 +257,20 @@ pub fn handle_session_close(req: &HttpRequest, storage: Arc<dyn StorageProvider>
         Err(_) => SessionCloseBody {
             session_id: None,
             clean_temp: None,
+            dry_run: None,
         },
     };
     let session_id = body
         .session_id
         .unwrap_or_else(|| "web-preview-session".to_string());
     let clean_temp = body.clean_temp.unwrap_or(true);
+    let dry_run = body.dry_run.unwrap_or(true);
     let sm = SessionManager::new(Arc::new(Storage::new(storage)));
-    // 默认强制 dry_run=true 预览结清清单
-    match sm.close_session_with_dry_run(&session_id, clean_temp, true) {
+    match sm.close_session_with_dry_run(&session_id, clean_temp, dry_run) {
         Ok(rep) => WebResponse::success(rep),
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Session close preview failed: {}", e),
+            &format!("Session close failed: {}", e),
         ),
     }
 }

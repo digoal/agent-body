@@ -213,13 +213,14 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
         .with_context(|| format!("读取审计 outbox 失败: {}", outbox_path.display()))?;
     let mut replayed = 0usize;
     let mut remaining = Vec::new();
+    let mut quarantined = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         let Ok(entry) = serde_json::from_str::<AuditOutboxEntry>(trimmed) else {
-            remaining.push(trimmed.to_string());
+            quarantined.push(trimmed.to_string());
             continue;
         };
         let event = audit_event_to_kernel_event(
@@ -232,8 +233,22 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
             Err(_) => remaining.push(trimmed.to_string()),
         }
     }
+    if !quarantined.is_empty() {
+        let quarantine_path = outbox_path.with_extension("quarantine.jsonl");
+        let mut qfile = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&quarantine_path)?;
+        for bad in &quarantined {
+            writeln!(qfile, "{bad}")?;
+        }
+    }
     if remaining.is_empty() {
-        let _ = fs::remove_file(outbox_path);
+        if let Err(err) = fs::remove_file(outbox_path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(err.into());
+            }
+        }
     } else {
         let tmp_path = outbox_path.with_extension("jsonl.tmp");
         let content = format!("{}\n", remaining.join("\n"));

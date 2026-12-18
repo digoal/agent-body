@@ -32,9 +32,14 @@ impl DeadlockDetector {
         let mut adj: HashMap<String, Vec<(String, String)>> = HashMap::new();
         let mut edge_count = 0usize;
 
-        let mut add_wait_edges = |waiter: &str, rt: &str, rid: &str| {
+        let mut add_wait_edges = |waiter: &str, rt: &str, rid: &str, req_scope: &str| {
             for lock in active_locks {
                 if lock.holder_agent == waiter {
+                    continue;
+                }
+                if req_scope.eq_ignore_ascii_case("shared")
+                    && lock.scope.eq_ignore_ascii_case("shared")
+                {
                     continue;
                 }
                 if Self::resources_conflict(rt, rid, &lock.resource_type, &lock.resource_id) {
@@ -49,12 +54,12 @@ impl DeadlockDetector {
 
         for w in wait_queue {
             if w.status == "waiting" || w.status == "notified" {
-                add_wait_edges(&w.waiting_agent, &w.resource_type, &w.resource_id);
+                add_wait_edges(&w.waiting_agent, &w.resource_type, &w.resource_id, &w.scope);
             }
         }
 
         if let Some((applicant, rt, rid)) = pending_request {
-            add_wait_edges(applicant, rt, rid);
+            add_wait_edges(applicant, rt, rid, "exclusive");
         }
 
         // DFS 环路检测
@@ -155,10 +160,18 @@ impl DeadlockDetector {
         if rt_a == rt_b && rid_a == rid_b {
             return true;
         }
-        // 目录/文件层级互斥传递
+        // 目录/文件层级互斥传递（统一归一化后再做祖先/后代比较，避免相对路径或符号链接漏检）
         if (rt_a == "directory" || rt_a == "file") && (rt_b == "directory" || rt_b == "file") {
-            let pa = Path::new(rid_a);
-            let pb = Path::new(rid_b);
+            let norm_a = crate::coordination::lock_registry::LockRegistry::normalize_resource_id(
+                &crate::coordination::lock_registry::ResourceType::from_str_loose(rt_a),
+                rid_a,
+            );
+            let norm_b = crate::coordination::lock_registry::LockRegistry::normalize_resource_id(
+                &crate::coordination::lock_registry::ResourceType::from_str_loose(rt_b),
+                rid_b,
+            );
+            let pa = Path::new(&norm_a);
+            let pb = Path::new(&norm_b);
             if pa.starts_with(pb) || pb.starts_with(pa) {
                 return true;
             }

@@ -35,7 +35,9 @@ impl PgStorageProvider {
             &[&lock.resource_type, &lock.resource_id, &now],
         )?;
 
+        let mut same_owner_old_ids: Vec<String> = Vec::new();
         for row in rows {
+            let existing_lock_id: String = row.get(0);
             let existing_scope: String = row.get(1);
             let existing_holder: String = row.get(2);
             let existing_meta: Option<serde_json::Value> = row.get(3);
@@ -46,12 +48,23 @@ impl PgStorageProvider {
                 &lock.holder_agent,
                 lock.metadata.as_ref(),
             ) {
+                if existing_lock_id != lock.lock_id
+                    && (existing_scope == "exclusive" || lock.scope == "exclusive")
+                {
+                    same_owner_old_ids.push(existing_lock_id);
+                }
                 continue;
             }
 
             if lock.scope == "exclusive" || existing_scope == "exclusive" {
                 return Ok(false);
             }
+        }
+        for old_id in &same_owner_old_ids {
+            tx.execute(
+                "DELETE FROM coordination_locks WHERE lock_id = $1",
+                &[old_id],
+            )?;
         }
 
         if matches!(lock.resource_type.as_str(), "file" | "directory") {
@@ -294,23 +307,20 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let now = chrono::Utc::now();
         let rows = client.query(
-            "SELECT wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status
-             FROM lock_wait_queue
-             WHERE resource_type = $1 AND resource_id = $2 AND status = 'waiting' AND timeout_at::timestamptz > $3
-             ORDER BY priority ASC, enqueued_at ASC LIMIT 1",
+            "UPDATE lock_wait_queue
+             SET status = 'notified'
+             WHERE wait_id = (
+                 SELECT wait_id
+                 FROM lock_wait_queue
+                 WHERE resource_type = $1 AND resource_id = $2 AND status = 'waiting' AND timeout_at::timestamptz > $3
+                 ORDER BY priority ASC, enqueued_at ASC
+                 LIMIT 1
+                 FOR UPDATE SKIP LOCKED
+             )
+             RETURNING wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status",
             &[&resource_type, &resource_id, &now],
         )?;
-        if let Some(r) = rows.into_iter().next() {
-            let mut item = Self::row_to_wait(&r);
-            client.execute(
-                "UPDATE lock_wait_queue SET status = 'notified' WHERE wait_id = $1",
-                &[&item.wait_id],
-            )?;
-            item.status = "notified".to_string();
-            Ok(Some(item))
-        } else {
-            Ok(None)
-        }
+        Ok(rows.into_iter().next().map(|r| Self::row_to_wait(&r)))
     }
 
 

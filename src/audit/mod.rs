@@ -566,6 +566,28 @@ mod tests {
         );
         assert!(sum.recovered_count >= 1, "碰壁自愈应记为 recovered");
     }
+
+    #[test]
+    fn test_p0_15_audit_intent_outcome_persists_and_rebuilds_cleanly() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let rec = AuditLogger::record(
+            &storage,
+            AuditEventInput::in_agent("mcp", "policy", "lock_force_release")
+                .with_target("lock", "file:/tmp/demo")
+                .with_outcome("intent"),
+        )
+        .expect("intent outcome must pass CHECK constraint")
+        .expect("record emitted");
+        assert_eq!(rec.outcome, "intent");
+
+        let selection = crate::audit::projections::ProjectionSelection {
+            audit: true,
+            ..Default::default()
+        };
+        let report = crate::audit::projections::rebuild(&storage, selection, true, None, None)
+            .expect("projection rebuild");
+        assert!(report.source_events >= 1);
+    }
 }
 
 #[cfg(test)]

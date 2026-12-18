@@ -407,13 +407,20 @@ impl KnowHowExtractor {
 
 fn is_ollama_online(ollama_url: &str) -> bool {
     let url = format!("{}/api/tags", ollama_url.trim_end_matches('/'));
-    let Ok(client) = crate::config::build_blocking_http_client(
-        &url,
-        Duration::from_millis(1200),
-    ) else {
-        return false;
+    let probe = || {
+        let Ok(client) = crate::config::build_blocking_http_client(
+            &url,
+            Duration::from_millis(1200),
+        ) else {
+            return false;
+        };
+        client.get(&url).send().map(|r| r.status().is_success()).unwrap_or(false)
     };
-    client.get(&url).send().map(|r| r.status().is_success()).unwrap_or(false)
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|s| s.spawn(probe).join().unwrap_or(false))
+    } else {
+        probe()
+    }
 }
 
 fn has_supersedes_signal(chunk_text: &str) -> bool {

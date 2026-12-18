@@ -335,7 +335,12 @@ impl SleepCompactionOrchestrator {
 
         let mut by_topic: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
         for (idx, m) in active.iter().enumerate() {
-            if m.pinned || m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary") {
+            if m.pinned
+                || m.status != "active"
+                || m.trust_level == "low"
+                || !m.contradiction_refs.is_empty()
+                || m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary")
+            {
                 continue;
             }
             let mut peers = Vec::with_capacity(all_texts.len().saturating_sub(1));
@@ -394,7 +399,7 @@ impl SleepCompactionOrchestrator {
                     .with_trace(sc_cfg.audit_trace_id.clone())
                     .with_target("memory_cluster", &topic)
                     .with_concurrency_mode("L1_AUTONOMIC")
-                    .with_outcome("rejected_admission")
+                    .with_outcome("blocked")
                     .with_delta(serde_json::json!({
                         "topic": topic,
                         "reasons": verdict.reasons,
@@ -431,31 +436,61 @@ impl SleepCompactionOrchestrator {
 
         if !sc_cfg.dry_run && !writes.is_empty() {
             for (topic, clean_sum, tag_vec, group) in writes {
-                for src in &group {
-                    storage.update_memory_status(&src.id, "archived")?;
-                }
+                // 可信度与置信度封顶为源记忆组中的最小值，严禁低/中可信记忆在睡眠整理中被洗白为 high
+                let trust_rank = |t: &str| match t {
+                    "low" => 0u8,
+                    "medium" => 1u8,
+                    "high" => 2u8,
+                    _ => 0u8,
+                };
+                let min_trust_rank = group
+                    .iter()
+                    .map(|m| trust_rank(&m.trust_level))
+                    .min()
+                    .unwrap_or(1);
+                let summary_trust = match min_trust_rank {
+                    2 => "high",
+                    1 => "medium",
+                    _ => "low",
+                };
+                let min_conf = group
+                    .iter()
+                    .map(|m| m.confidence)
+                    .fold(0.85f32, f32::min)
+                    .clamp(0.1, 0.85);
+                let summary_id = format!("sleep-sum-{}", topic);
+                let merged_content = match storage.get_memory_by_id(&summary_id)? {
+                    Some(prev) if prev.status == "active" && !prev.content.trim().is_empty() && prev.content != clean_sum => {
+                        format!("{}\n---\n{}", prev.content.trim(), clean_sum)
+                    }
+                    _ => clean_sum,
+                };
                 let rec = MemoryRecord {
                     provenance: "sleep_compaction".to_string(),
-                    confidence: 0.85,
-                    trust_level: "high".to_string(),
+                    confidence: min_conf,
+                    trust_level: summary_trust.to_string(),
                     expires_at: None,
                     last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
                     contradiction_refs: Vec::new(),
                     access_count: 0,
                     last_accessed_at: None,
-                    id: format!("sleep-sum-{}", topic),
+                    id: summary_id,
                     memory_type: "experience".to_string(),
-                    content: clean_sum,
+                    content: merged_content,
                     summary: Some(format!("Sleep compacted summary ({})", topic)),
                     source_agent: Some("sleep_time_compactor".to_string()),
                     source_session: Some(sc_cfg.audit_trace_id.clone()),
                     tags: tag_vec,
-                    weight: 0.85,
+                    weight: min_conf.max(0.5),
                     pinned: false,
                     status: "active".to_string(),
                     embedding: vec![],
                 };
+                // 先持久化合并摘要，成功后再归档源记忆，防止摘要写入失败导致源记忆丢失
                 storage.insert_memory(&rec)?;
+                for src in &group {
+                    storage.update_memory_status(&src.id, "archived")?;
+                }
             }
         }
 
@@ -625,5 +660,43 @@ mod tests {
         let active = storage.list_all_active_memories(50).expect("list active");
         assert_eq!(active.len(), 1);
         assert!(active[0].tags.iter().any(|t| t == "evidence_count:3"));
+        assert_eq!(
+            active[0].trust_level, "medium",
+            "medium sources must never be laundered into high trust"
+        );
+    }
+
+    #[test]
+    fn test_p0_14_sleep_compaction_excludes_low_trust_and_contradicted_memories() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for i in 0..3 {
+            let mut low_mem = mk_mem(
+                &format!("low-{i}"),
+                &format!(
+                    "Unverified external telemetry log #{i}: wal_level=minimal shared_buffers=1GB checkpoint_timeout=5min repetitive trace output for testing trust laundering defense."
+                ),
+                "untrusted",
+            );
+            low_mem.trust_level = "low".to_string();
+            low_mem.confidence = 0.25;
+            storage.insert_memory(&low_mem).expect("insert low mem");
+        }
+        let mut conflicted = mk_mem(
+            "conf-1",
+            "PostgreSQL port=5433 production database config repetitive trace padding for testing contradiction quarantine exclusion in sleep compaction.",
+            "conflict_topic",
+        );
+        conflicted.contradiction_refs = vec!["conf-other".to_string()];
+        storage.insert_memory(&conflicted).expect("insert conflicted");
+
+        let cfg = SleepCompactionConfig {
+            dry_run: false,
+            min_events: 2,
+            ..Default::default()
+        };
+        let rep = SleepCompactionOrchestrator::compact_sqlite_memories(&storage, &cfg)
+            .expect("compact sqlite");
+        assert_eq!(rep.events_compacted, 0, "low-trust and contradicted memories must be excluded");
+        assert_eq!(rep.clusters_created, 0);
     }
 }

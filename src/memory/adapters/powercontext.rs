@@ -93,33 +93,41 @@ impl PowerContextAdapter {
     /// - `base_url`: 如 "http://127.0.0.1:8000"
     /// - `scope_id`: 预设 scope；传空字符串则自动从 `/v1/scopes/default` 获取
     pub fn new(base_url: &str, scope_id: &str) -> Result<Self> {
+        let normalized_base = base_url.trim_end_matches('/').to_string();
         let client = crate::config::build_blocking_http_client(
-            base_url,
+            &normalized_base,
             Duration::from_secs(10),
         )?;
 
         let resolved_scope = if scope_id.is_empty() {
             // 自动发现 default scope
-            let url = format!("{}/v1/scopes/default", base_url);
-            let resp = client
-                .get(&url)
-                .send()
-                .map_err(|e| anyhow!("PowerContext 不可达 ({}): {}", url, e))?;
-            if !resp.status().is_success() {
-                return Err(anyhow!(
-                    "PowerContext /v1/scopes/default 返回 {}",
-                    resp.status()
-                ));
+            let url = format!("{}/v1/scopes/default", normalized_base);
+            let fetch = || -> Result<String> {
+                let resp = client
+                    .get(&url)
+                    .send()
+                    .map_err(|e| anyhow!("PowerContext 不可达 ({}): {}", url, e))?;
+                if !resp.status().is_success() {
+                    return Err(anyhow!(
+                        "PowerContext /v1/scopes/default 返回 {}",
+                        resp.status()
+                    ));
+                }
+                let desc: PcScopeDescriptor = resp.json()?;
+                Ok(desc.scope_id)
+            };
+            if tokio::runtime::Handle::try_current().is_ok() {
+                std::thread::scope(|s| s.spawn(fetch).join().map_err(|_| anyhow!("PowerContext HTTP 工作线程异常终止"))?)?
+            } else {
+                fetch()?
             }
-            let desc: PcScopeDescriptor = resp.json()?;
-            desc.scope_id
         } else {
             scope_id.to_string()
         };
 
         Ok(Self {
             client,
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url: normalized_base,
             scope_id: resolved_scope,
         })
     }
@@ -153,7 +161,7 @@ impl MemoryProvider for PowerContextAdapter {
         &self,
         query: &str,
         limit: usize,
-        _filter: Option<&MemoryFilter>,
+        filter: Option<&MemoryFilter>,
     ) -> Result<Vec<MemoryItem>> {
         let url = format!("{}/v1/memory/search", self.base_url);
         let req_body = PcSearchRequest {
@@ -162,28 +170,53 @@ impl MemoryProvider for PowerContextAdapter {
             limit: limit.min(50), // PowerContext 上限 50
         };
 
-        let resp = self
-            .client
-            .post(&url)
-            .json(&req_body)
-            .send()
-            .map_err(|e| anyhow!("PowerContext search 请求失败: {}", e))?;
+        let run = || -> Result<PcSearchResponse> {
+            let resp = self
+                .client
+                .post(&url)
+                .json(&req_body)
+                .send()
+                .map_err(|e| anyhow!("PowerContext search 请求失败: {}", e))?;
 
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().unwrap_or_default();
-            return Err(anyhow!("PowerContext search 返回 {}: {}", status, body));
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().unwrap_or_default();
+                return Err(anyhow!("PowerContext search 返回 {}: {}", status, body));
+            }
+
+            Ok(resp.json()?)
+        };
+        let pc_resp = if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(run).join().map_err(|_| anyhow!("PowerContext HTTP 工作线程异常终止"))?)?
+        } else {
+            run()?
+        };
+        let mut items: Vec<MemoryItem> = pc_resp.hits.into_iter().map(Self::hit_to_item).collect();
+        if let Some(f) = filter {
+            if let Some(mt) = f.memory_type.as_deref() {
+                items.retain(|i| i.memory_type.eq_ignore_ascii_case(mt));
+            }
+            if !f.tags.is_empty() {
+                items.retain(|i| f.tags.iter().all(|t| i.tags.contains(t)));
+            }
+            if let Some(min_s) = f.min_score {
+                items.retain(|i| i.score.unwrap_or(0.0) >= min_s);
+            }
         }
-
-        let pc_resp: PcSearchResponse = resp.json()?;
-        let items = pc_resp.hits.into_iter().map(Self::hit_to_item).collect();
+        items.truncate(limit);
         Ok(items)
     }
 
     fn store(&self, item: &MemoryItem) -> Result<String> {
         let url = format!("{}/v1/memory/remember", self.base_url);
+        let safe_content =
+            crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(&item.content);
+        let safe_summary = item
+            .summary
+            .as_deref()
+            .map(crate::scanner::metadata::SecretRedactor::redact_single_line);
         // description 最多 200 字符，单行（基于字符切片，防止多字节 UTF-8 越界 Panic）
-        let desc_raw = item.summary.as_deref().unwrap_or(item.content.as_str());
+        let desc_raw = safe_summary.as_deref().unwrap_or(safe_content.as_str());
         let desc_single: String = desc_raw
             .chars()
             .filter(|c| *c != '\n' && *c != '\r')
@@ -193,7 +226,7 @@ impl MemoryProvider for PowerContextAdapter {
         let req_body = PcRememberRequest {
             scope_id: &self.scope_id,
             kind: &item.memory_type,
-            text: &item.content,
+            text: &safe_content,
             description: if desc_single.is_empty() {
                 None
             } else {

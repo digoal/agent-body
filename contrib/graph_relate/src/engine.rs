@@ -632,26 +632,35 @@ impl RelateGraphEngine {
     }
 }
 
-/// 静态只读 Cypher 护栏：剔除注释和字符串字面量后检查是否包含写操作关键字
+/// 静态只读 Cypher 护栏：剔除注释和字符串字面量后强校验只读起始子句并拒绝写/过程/多语句操作
 pub fn ensure_readonly_cypher(cypher: &str) -> Result<()> {
     let stripped = strip_cypher_strings_and_comments(cypher);
+    if stripped.contains(';') {
+        bail!("只读 Cypher 护栏拒绝多语句分号");
+    }
     let upper = stripped.to_ascii_uppercase();
     let tokens: Vec<&str> = upper
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|t| !t.is_empty())
         .collect();
 
-    const WRITE_KEYWORDS: &[&str] = &[
-        "CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "DROP", "FOREACH",
+    let Some(&first) = tokens.first() else {
+        bail!("只读 Cypher 护栏拒绝空查询");
+    };
+    const ALLOWED_START: &[&str] = &[
+        "MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN", "EXPLAIN", "PROFILE",
     ];
-    for kw in WRITE_KEYWORDS {
-        if tokens.contains(kw) {
-            bail!("只读 Cypher 护栏拒绝写操作关键字: {}", kw);
-        }
+    if !ALLOWED_START.contains(&first) {
+        bail!("只读 Cypher 护栏拒绝非只读起始子句: {}", first);
     }
-    for win in tokens.windows(2) {
-        if win == ["LOAD", "CSV"] {
-            bail!("只读 Cypher 护栏拒绝 LOAD CSV 语句");
+
+    const FORBIDDEN_KEYWORDS: &[&str] = &[
+        "CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "DROP", "FOREACH", "CALL",
+        "ALTER", "LOAD", "IMPORT", "COPY", "USE", "GRANT", "REVOKE", "DENY", "START", "STOP",
+    ];
+    for kw in FORBIDDEN_KEYWORDS {
+        if tokens.contains(kw) {
+            bail!("只读 Cypher 护栏拒绝危险或写操作关键字: {}", kw);
         }
     }
     Ok(())

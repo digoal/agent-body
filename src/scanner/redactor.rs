@@ -135,9 +135,12 @@ impl SecretRedactor {
                     let key_part = &line[..=idx];
                     return format!("{} \"<REDACTED>\"", key_part);
                 }
-                let inline_masked = Self::mask_inline_kv_secrets(line, SECRET_KV_KEYS);
-                return Self::mask_inline_tokens(&inline_masked);
             }
+        }
+
+        if has_sep {
+            let inline_masked = Self::mask_inline_kv_secrets(line, SECRET_KV_KEYS);
+            return Self::mask_inline_tokens(&inline_masked);
         }
 
         Self::mask_inline_tokens(line)

@@ -221,14 +221,15 @@ impl OutOfProcessFdwAdapter {
             if start.elapsed() >= timeout {
                 if let Err(kill_err) = child.kill() {
                     let wait_res = child.wait();
-                    let _join_res = reader_handle.join();
+                    // 孙进程可能继承了 stdout FD，超时强杀路径直接分离 reader 线程，避免 join 永久阻塞
+                    drop(reader_handle);
                     bail!(
                         "轨 B 沙盒 '{}' 超时 ({timeout_ms}ms) 且终止失败: {kill_err}; wait={wait_res:?}",
                         self.manifest.extension.id
                     );
                 }
                 let _wait_status = child.wait();
-                let _join_res = reader_handle.join();
+                drop(reader_handle);
                 bail!(
                     "轨 B 沙盒 '{}' 执行超时 ({timeout_ms}ms)，已强杀并回收子进程",
                     self.manifest.extension.id

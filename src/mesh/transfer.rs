@@ -239,13 +239,18 @@ pub fn accept_transfer_to_dir(
         anyhow::bail!("传输状态 `{}` 不可再次放行", rec.status);
     }
     let src_path = Path::new(&rec.inbox_path);
-    if !src_path.is_file() {
-        anyhow::bail!("沙盒文件不存在: {}", rec.inbox_path);
+    let src_meta = fs::symlink_metadata(src_path)
+        .map_err(|_| anyhow::anyhow!("沙盒文件不存在: {}", rec.inbox_path))?;
+    if src_meta.file_type().is_symlink() || !src_meta.file_type().is_file() {
+        anyhow::bail!("拒绝放行非普通文件或符号链接沙盒源: {}", rec.inbox_path);
     }
     let safe_name = validate_safe_file_name(&rec.file_name).map_err(|e| anyhow::anyhow!(e))?;
     let dest_raw = dest_dir.to_string_lossy();
     if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&dest_raw) {
         anyhow::bail!("禁止将沙盒文件放行至 L3 受保护目录 ({}): {}", dest_dir.display(), reason);
+    }
+    if let Some(reason) = crate::hooks::shell_guard::check_critical_path(&dest_raw) {
+        anyhow::bail!("禁止将沙盒文件放行至关键系统目录 ({}): {}", dest_dir.display(), reason);
     }
     // 沿最深已存在祖先解析符号链接并校验规范路径，防 symlink / .. 绕过
     let mut cur = dest_dir;
@@ -269,15 +274,62 @@ pub fn accept_transfer_to_dir(
             if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&canon_str) {
                 anyhow::bail!("禁止将沙盒文件放行至 L3 受保护规范路径 ({}): {}", canon.display(), reason);
             }
+            if let Some(reason) = crate::hooks::shell_guard::check_critical_path(&canon_str) {
+                anyhow::bail!("禁止将沙盒文件放行至关键系统规范路径 ({}): {}", canon.display(), reason);
+            }
         }
     }
     fs::create_dir_all(dest_dir)?;
-    let target = dest_dir.join(&safe_name);
+    let canon_dest = fs::canonicalize(dest_dir)?;
+    let canon_dest_str = canon_dest.to_string_lossy();
+    if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&canon_dest_str) {
+        anyhow::bail!("禁止将沙盒文件放行至 L3 受保护目标目录 ({}): {}", canon_dest.display(), reason);
+    }
+    if let Some(reason) = crate::hooks::shell_guard::check_critical_path(&canon_dest_str) {
+        anyhow::bail!("禁止将沙盒文件放行至关键系统目标目录 ({}): {}", canon_dest.display(), reason);
+    }
+
+    let target = canon_dest.join(&safe_name);
     let target_check = target.to_string_lossy();
     if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&target_check) {
         anyhow::bail!("禁止写入 L3 受保护目标路径 ({}): {}", target.display(), reason);
     }
-    fs::copy(src_path, &target)?;
+    if let Some(reason) = crate::hooks::shell_guard::check_critical_path(&target_check) {
+        anyhow::bail!("禁止写入关键系统目标路径 ({}): {}", target.display(), reason);
+    }
+    if let Ok(tmeta) = fs::symlink_metadata(&target) {
+        if tmeta.file_type().is_symlink() {
+            anyhow::bail!("禁止覆盖符号链接目标路径: {}", target.display());
+        }
+    }
+    // 原子临时文件写入后替换，避免竞争条件下跟随符号链接覆盖敏感目标
+    let stage_path = canon_dest.join(format!(".{}.mesh-stage-{}", safe_name, uuid::Uuid::new_v4()));
+    let mut stage_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&stage_path)?;
+    let mut src_file = fs::File::open(src_path)?;
+    if let Err(e) = std::io::copy(&mut src_file, &mut stage_file) {
+        if let Err(rem_err) = fs::remove_file(&stage_path) {
+            eprintln!("[Mesh][WARN] 清理暂存文件失败 ({}): {}", stage_path.display(), rem_err);
+        }
+        return Err(e.into());
+    }
+    drop(stage_file);
+    if let Ok(tmeta) = fs::symlink_metadata(&target) {
+        if tmeta.file_type().is_symlink() {
+            if let Err(rem_err) = fs::remove_file(&stage_path) {
+                eprintln!("[Mesh][WARN] 清理暂存文件失败 ({}): {}", stage_path.display(), rem_err);
+            }
+            anyhow::bail!("禁止覆盖符号链接目标路径: {}", target.display());
+        }
+    }
+    if let Err(e) = fs::rename(&stage_path, &target) {
+        if let Err(rem_err) = fs::remove_file(&stage_path) {
+            eprintln!("[Mesh][WARN] 清理暂存文件失败 ({}): {}", stage_path.display(), rem_err);
+        }
+        return Err(e.into());
+    }
 
     let target_str = target.to_string_lossy().to_string();
     storage.update_mesh_transfer_status(transfer_id, "accepted", Some(&target_str))?;
@@ -404,5 +456,46 @@ mod tests {
             .expect_err("must block .ssh dest_dir");
         assert!(err.to_string().contains("L3"), "unexpected err: {}", err);
         assert!(!forbidden_dir.exists(), "must not create forbidden directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_p0_11_accept_transfer_blocks_symlink_target() {
+        let storage = crate::storage::Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox_file = tmp.path().join("sandbox_note.txt");
+        fs::write(&inbox_file, b"pwned").expect("write sandbox");
+        let victim = tmp.path().join("victim.txt");
+        fs::write(&victim, b"original").expect("write victim");
+        let dest_dir = tmp.path().join("dest");
+        fs::create_dir_all(&dest_dir).expect("mkdir dest");
+        std::os::unix::fs::symlink(&victim, dest_dir.join("sandbox_note.txt"))
+            .expect("create target symlink");
+
+        let rec = MeshTransferRecord {
+            transfer_id: "tx-sym-1".to_string(),
+            from_node: "peer-a".to_string(),
+            from_agent: "agent-a".to_string(),
+            to_node: "local".to_string(),
+            file_name: "sandbox_note.txt".to_string(),
+            size_bytes: 5,
+            sha256: "abc".to_string(),
+            inbox_path: inbox_file.to_string_lossy().to_string(),
+            secret_warnings: 0,
+            verified_signature: true,
+            status: "quarantined".to_string(),
+            accepted_path: None,
+            created_at: "2026-12-18T00:00:00Z".to_string(),
+            updated_at: "2026-12-18T00:00:00Z".to_string(),
+        };
+        storage
+            .provider()
+            .insert_mesh_transfer(&rec)
+            .expect("insert transfer");
+
+        let err = accept_transfer_to_dir(storage.provider().as_ref(), "tx-sym-1", &dest_dir)
+            .expect_err("must reject symlink target");
+        assert!(err.to_string().contains("符号链接"), "unexpected err: {}", err);
+        assert_eq!(fs::read_to_string(&victim).expect("read victim"), "original");
     }
 }

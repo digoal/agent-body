@@ -119,9 +119,7 @@ impl ProcRoutine for MemPgTxStatusProc {
             autonomy_level: AutonomyLevel::L0Observe,
             input_schema: serde_json::json!({
                 "type": "object",
-                "properties": {
-                    "pg_url": { "type": "string", "description": "可选覆盖 PostgreSQL 连接串" }
-                }
+                "properties": {}
             }),
             provenance_rule: Some("PR-MEM-PG-TX"),
         }
@@ -132,18 +130,20 @@ impl ProcRoutine for MemPgTxStatusProc {
         fcinfo: FunctionCallInfo,
         ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
-        let url_opt = fcinfo
+        if fcinfo
             .args
             .get("pg_url")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| self.ext.pg_url.clone())
-            .or_else(|| {
-                std::env::var("AGENT_BODY_MEMORY_PG_URL")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-            });
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
+        {
+            anyhow::bail!("安全拦截: 禁止调用方通过参数覆盖宿主机配置的 pg_url");
+        }
+        let url_opt = self.ext.pg_url.clone().or_else(|| {
+            std::env::var("AGENT_BODY_MEMORY_PG_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
 
         let payload = match url_opt {
             Some(url) => {
@@ -195,11 +195,9 @@ impl ProcRoutine for MemPgTxQueryProc {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "tenant_scope": { "type": "string" },
                     "as_of_epoch": { "type": "integer" },
                     "include_history": { "type": "boolean" },
-                    "limit": { "type": "integer" },
-                    "pg_url": { "type": "string" }
+                    "limit": { "type": "integer" }
                 }
             }),
             provenance_rule: Some("PR-MEM-PG-TX"),
@@ -211,13 +209,19 @@ impl ProcRoutine for MemPgTxQueryProc {
         fcinfo: FunctionCallInfo,
         _ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
-        let url = fcinfo
+        if fcinfo
             .args
             .get("pg_url")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| self.ext.pg_url.clone())
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
+        {
+            anyhow::bail!("安全拦截: 禁止调用方通过参数覆盖宿主机配置的 pg_url");
+        }
+        let url = self
+            .ext
+            .pg_url
+            .clone()
             .or_else(|| {
                 std::env::var("AGENT_BODY_MEMORY_PG_URL")
                     .ok()
@@ -230,26 +234,39 @@ impl ProcRoutine for MemPgTxQueryProc {
             .get("query")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let tenant_scope = fcinfo
+        let configured_scope = if self.ext.tenant_scope.trim().is_empty() {
+            "default"
+        } else {
+            self.ext.tenant_scope.trim()
+        };
+        if let Some(req_scope) = fcinfo
             .args
             .get("tenant_scope")
             .and_then(|v| v.as_str())
-            .unwrap_or(if self.ext.tenant_scope.is_empty() {
-                "default"
-            } else {
-                &self.ext.tenant_scope
-            });
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if req_scope != configured_scope {
+                anyhow::bail!(
+                    "安全拦截: 禁止调用方越权切换 tenant_scope（请求 '{}' != 宿主机 '{}'）",
+                    req_scope,
+                    configured_scope
+                );
+            }
+        }
+        let tenant_scope = configured_scope;
         let as_of_epoch = fcinfo.args.get("as_of_epoch").and_then(|v| v.as_i64());
         let include_history = fcinfo
             .args
             .get("include_history")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let limit = fcinfo
+        let limit = (fcinfo
             .args
             .get("limit")
             .and_then(|v| v.as_u64())
-            .unwrap_or(15) as usize;
+            .unwrap_or(15) as usize)
+            .clamp(1, 500);
 
         let engine = PgTxEngine::connect(PgTxConfig::new(url))?;
         let snap = engine.search(query, tenant_scope, limit, as_of_epoch, include_history)?;

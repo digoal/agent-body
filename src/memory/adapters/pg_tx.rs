@@ -24,7 +24,7 @@ use crate::storage::models::MemoryRecord;
 use crate::storage::Storage;
 
 /// `PgTxMemoryAdapter` 连接与降级配置
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PgTxAdapterConfig {
     pub pg_url: String,
     pub pool_size: usize,
@@ -32,6 +32,19 @@ pub struct PgTxAdapterConfig {
     pub vector_backend: String,
     pub fallback_to_sqlite: bool,
     pub mirror_writes_to_sqlite: bool,
+}
+
+impl std::fmt::Debug for PgTxAdapterConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgTxAdapterConfig")
+            .field("pg_url", &if self.pg_url.is_empty() { "" } else { "<redacted>" })
+            .field("pool_size", &self.pool_size)
+            .field("tenant_scope", &self.tenant_scope)
+            .field("vector_backend", &self.vector_backend)
+            .field("fallback_to_sqlite", &self.fallback_to_sqlite)
+            .field("mirror_writes_to_sqlite", &self.mirror_writes_to_sqlite)
+            .finish()
+    }
 }
 
 impl Default for PgTxAdapterConfig {
@@ -101,7 +114,8 @@ impl PgTxMemoryAdapter {
                 fallback_reason: None,
             }),
             Err(err) if config.fallback_to_sqlite => {
-                let reason = format!("PostgreSQL 事务记忆不可达，已自动降级 SQLite: {}", err);
+                let safe_err = SecretRedactor::redact_single_line(&err.to_string());
+                let reason = format!("PostgreSQL 事务记忆不可达，已自动降级 SQLite: {}", safe_err);
                 eprintln!("[PgTx][WARN] {}", reason);
                 AuditLogger::record_best_effort(
                     &storage,
@@ -145,7 +159,16 @@ impl PgTxMemoryAdapter {
             return Ok(0);
         };
         let body_id = compute_body_id();
-        let memories = self.storage.list_all_active_memories(limit.clamp(1, 5000))?;
+        let memories: Vec<MemoryRecord> = self
+            .storage
+            .list_all_active_memories(limit.clamp(1, 5000))?
+            .into_iter()
+            .filter(|m| {
+                m.trust_level != "low"
+                    && m.contradiction_refs.is_empty()
+                    && !m.tags.iter().any(|t| t == "quarantined")
+            })
+            .collect();
         let mut synced = 0usize;
         for m in memories {
             let input = TxMemoryWriteInput {
@@ -230,7 +253,11 @@ impl PgTxMemoryAdapter {
             evidence_tier: input.evidence_tier.as_str().to_string(),
             content: scan_content.sanitized,
             summary: clean_summary,
-            tags: input.tags.clone(),
+            tags: input
+                .tags
+                .iter()
+                .map(|t| SecretRedactor::redact_single_line(t))
+                .collect(),
             salience_score: input.salience_score.clamp(0.0, 1.0),
             expected_epoch: input.expected_epoch,
             source_agent: input.source_agent.clone(),
@@ -513,10 +540,15 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
         } else {
             0
         };
-        // 同步归档本地 SQLite 镜像记录
-        let mirror_id = format!("pgtx-{}", fact_key.replace(':', "_"));
-        if let Err(e) = self.storage.update_memory_status(&mirror_id, "archived") {
-            eprintln!("[PgTx][WARN] 归档 SQLite 镜像记录 '{}' 失败: {}", mirror_id, e);
+        // 同步归档本地 SQLite 镜像与降级记录
+        let sanitized_key = fact_key.replace(':', "_");
+        for local_id in [
+            format!("pgtx-{}", sanitized_key),
+            format!("fallback-{}", sanitized_key),
+        ] {
+            if let Err(e) = self.storage.update_memory_status(&local_id, "archived") {
+                eprintln!("[PgTx][WARN] 归档 SQLite 镜像记录 '{}' 失败: {}", local_id, e);
+            }
         }
         AuditLogger::record_best_effort(
             &self.storage,
@@ -590,12 +622,19 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
                 hits: snap.hits.into_iter().map(convert_row).collect(),
             });
         }
-        // SQLite 降级快照检索
-        let local = if query.trim().is_empty() {
+        // SQLite 降级快照检索（过滤隔离/低可信/存在冲突引用的记忆）
+        let local: Vec<MemoryRecord> = if query.trim().is_empty() {
             self.storage.list_all_active_memories(opts.limit)?
         } else {
             self.storage.search_memories_fts(query, opts.limit)?
-        };
+        }
+        .into_iter()
+        .filter(|m| {
+            m.trust_level != "low"
+                && m.contradiction_refs.is_empty()
+                && !m.tags.iter().any(|t| t == "quarantined")
+        })
+        .collect();
         let now = Utc::now().to_rfc3339();
         if !query.trim().is_empty() && !local.is_empty() {
             let ids: Vec<&str> = local.iter().map(|m| m.id.as_str()).collect();

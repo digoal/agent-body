@@ -510,7 +510,7 @@ impl McpToolRegistry {
                         let list = self.storage.list_mcp_catalog()?;
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
-                    _ => {
+                    "search" | "query" => {
                         let list = if query.trim().is_empty() {
                             self.storage.list_mcp_catalog()?.into_iter().take(limit).collect()
                         } else {
@@ -518,6 +518,7 @@ impl McpToolRegistry {
                         };
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
+                    other => bail!("未知 body_mcp_catalog action: {}", other),
                 }
             }
 
@@ -540,7 +541,7 @@ impl McpToolRegistry {
                         let list = self.storage.list_skills_catalog()?;
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
-                    _ => {
+                    "route" => {
                         let router = ContextBudgetRouter::new(self.storage.clone());
                         let plan = router.route(&ContextRouteRequest {
                             intent: intent.to_string(),
@@ -551,6 +552,7 @@ impl McpToolRegistry {
                         })?;
                         Ok(serde_json::to_string_pretty(&plan)?)
                     }
+                    other => bail!("未知 body_skill_route action: {}", other),
                 }
             }
 
@@ -598,11 +600,12 @@ impl McpToolRegistry {
                         let count = mgr.bootstrap_from_config(&cfg)?;
                         Ok(serde_json::to_string_pretty(&serde_json::json!({ "bootstrapped": count }))?)
                     }
-                    _ => {
+                    "list" => {
                         let cat = args.get("category").and_then(|v| v.as_str());
                         let list = self.storage.list_external_services(cat)?;
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
+                    other => bail!("未知 body_service_contact action: {}", other),
                 }
             }
 
@@ -742,7 +745,8 @@ impl McpToolRegistry {
                         let ok = crate::mesh::transfer::reject_transfer(self.storage.provider().as_ref(), tid)?;
                         Ok(serde_json::to_string_pretty(&serde_json::json!({ "transfer_id": tid, "rejected": ok }))?)
                     }
-                    _ => Ok(serde_json::to_string_pretty(&client.ping_all())?),
+                    "ping" => Ok(serde_json::to_string_pretty(&client.ping_all())?),
+                    other => bail!("未知 body_mesh_query action: {}", other),
                 }
             }
 

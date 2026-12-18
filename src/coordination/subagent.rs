@@ -79,11 +79,26 @@ pub fn check_or_claim_same_session_subagent(
     lock: &LockInfo,
     caller_subagent: Option<&str>,
 ) -> SubagentLockCheck {
+    static SUBAGENT_CLAIM_MUTEX: std::sync::OnceLock<std::sync::Mutex<()>> =
+        std::sync::OnceLock::new();
     let Some(caller) = normalize_subagent_id(caller_subagent) else {
         return SubagentLockCheck::Allow;
     };
 
-    if let Some(holder) = extract_lock_subagent_owner(lock.metadata.as_ref()) {
+    let _guard = SUBAGENT_CLAIM_MUTEX
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+
+    // 持锁重读底层存储中的最新 metadata，消除并发 subagent 首次认领 TOCTOU 竞态
+    let latest_meta = store
+        .list_coordination_locks(Some(&lock.resource_type))
+        .ok()
+        .and_then(|locks| locks.into_iter().find(|l| l.lock_id == lock.lock_id))
+        .and_then(|l| l.metadata)
+        .or_else(|| lock.metadata.clone());
+
+    if let Some(holder) = extract_lock_subagent_owner(latest_meta.as_ref()) {
         if holder == caller {
             return SubagentLockCheck::Allow;
         }
@@ -96,7 +111,7 @@ pub fn check_or_claim_same_session_subagent(
         };
     }
 
-    let mut map = match lock.metadata.as_ref() {
+    let mut map = match latest_meta.as_ref() {
         Some(serde_json::Value::Object(m)) => m.clone(),
         _ => serde_json::Map::new(),
     };
@@ -107,6 +122,13 @@ pub fn check_or_claim_same_session_subagent(
             "[Coordination][WARN] 绑定同会话 subagent_id 到锁 '{}' 失败: {}",
             lock.lock_id, e
         );
+        return SubagentLockCheck::Contention {
+            holder_subagent: "metadata_persist_failed".to_string(),
+            caller_subagent: caller,
+            resource_type: lock.resource_type.clone(),
+            resource_id: lock.resource_id.clone(),
+            expires_at: lock.expires_at.clone(),
+        };
     }
     SubagentLockCheck::ClaimedFirstSubagent
 }

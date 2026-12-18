@@ -155,7 +155,25 @@ impl MemoryProvider for BuiltinMemoryProvider {
     }
 
     fn store(&self, item: &MemoryItem) -> Result<String> {
-        let record = Self::item_to_record(item);
+        let mut record = Self::item_to_record(item);
+        record.content =
+            crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(&record.content);
+        record.summary = record
+            .summary
+            .as_deref()
+            .map(crate::scanner::metadata::SecretRedactor::redact_single_line);
+        record.tags = record
+            .tags
+            .iter()
+            .map(|t| crate::scanner::metadata::SecretRedactor::redact_single_line(t))
+            .collect();
+        let scan = crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&record.content);
+        if scan.suspected {
+            anyhow::bail!(
+                "PROMPT_INJECTION_BLOCKED: BuiltinMemoryProvider 拒绝疑似间接提示词注入 ({})",
+                scan.matched_patterns.join(", ")
+            );
+        }
         let id = record.id.clone();
         self.storage.insert_memory(&record)?;
         Ok(id)

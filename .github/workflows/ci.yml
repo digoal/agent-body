@@ -58,6 +58,13 @@ jobs:
       - name: Verify optional kernel runtime bridge
         run: cargo test --locked --features kernel-runtime --lib body::kernel_runtime::tests
 
+      - name: Verify standalone contrib extensions and slim distributions
+        run: make check-extensions
+
+      - name: Validate Dockerfile syntax (Ubuntu)
+        if: runner.os == 'Linux'
+        run: docker build --check .
+
   pg-integration:
     name: PostgreSQL 18 Transactional Memory (required)
     runs-on: ubuntu-latest

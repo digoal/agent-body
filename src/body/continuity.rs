@@ -219,7 +219,12 @@ impl ContinuityManager {
                 active_locks = locks
                     .into_iter()
                     .take(3)
-                    .map(|l| format!("{}:{} ({})", l.resource_type, l.resource_id, l.holder_agent))
+                    .map(|l| {
+                        Self::clean_text(
+                            &format!("{}:{} ({})", l.resource_type, l.resource_id, l.holder_agent),
+                            80,
+                        )
+                    })
                     .collect();
             }
         }
@@ -412,7 +417,9 @@ impl ContinuityManager {
             40,
         );
         let now = Utc::now().to_rfc3339();
-        storage.mark_body_checkpoint_resumed(&cp.checkpoint_id, &clean_brain, &now)?;
+        if !storage.mark_body_checkpoint_resumed(&cp.checkpoint_id, &clean_brain, &now)? {
+            return Ok(None);
+        }
         cp.status = "resumed".to_string();
         cp.resumed_by_brain = Some(clean_brain.clone());
         cp.resumed_at = Some(now);

@@ -121,6 +121,96 @@ impl LinkRepairer {
         best_match
     }
 
+    /// 判断路径是否允许自动断链改写：禁止符号链接、L3 受保护目录、关键系统路径及凭据文件
+    fn is_safe_repair_path(path_str: &str, must_be_regular_file: bool) -> bool {
+        let norm = crate::hooks::shell_guard::normalize_shell_path(path_str, None);
+        for candidate in [path_str, norm.as_str()] {
+            if crate::body::AutonomyEnvelope::is_forbidden_target(candidate).is_some()
+                || crate::hooks::shell_guard::check_critical_path(candidate).is_some()
+                || crate::hooks::shell_guard::check_credential_read_path(candidate).is_some()
+            {
+                return false;
+            }
+        }
+        let path = Path::new(path_str);
+        if must_be_regular_file {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                return false;
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return false;
+            }
+        }
+        if let Ok(canon) = fs::canonicalize(path) {
+            let canon_str = canon.to_string_lossy();
+            if crate::body::AutonomyEnvelope::is_forbidden_target(&canon_str).is_some()
+                || crate::hooks::shell_guard::check_critical_path(&canon_str).is_some()
+                || crate::hooks::shell_guard::check_credential_read_path(&canon_str).is_some()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 精确替换源文件内容：优先按行号定位替换，禁止跨整文件的无约束短文件名误替换
+    fn replace_reference_safely(
+        content: &str,
+        target: &str,
+        candidate: &str,
+        line_number: Option<i32>,
+        confidence: &str,
+    ) -> Option<String> {
+        let missing_name = Path::new(target)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("");
+        let candidate_name = Path::new(candidate)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("");
+
+        // 1. 存在明确行号时，仅修改目标行，防止误伤正文其他位置的同名文本
+        if let Some(ln) = line_number.filter(|&n| n >= 1) {
+            let target_idx = (ln - 1) as usize;
+            let segments: Vec<&str> = content.split_inclusive('\n').collect();
+            if target_idx < segments.len() {
+                let line = segments[target_idx];
+                let replaced_line = if line.contains(target) {
+                    line.replacen(target, candidate, 1)
+                } else if confidence == "HIGH"
+                    && !missing_name.is_empty()
+                    && !candidate_name.is_empty()
+                    && line.contains(missing_name)
+                {
+                    line.replacen(missing_name, candidate_name, 1)
+                } else {
+                    line.to_string()
+                };
+                if replaced_line != line {
+                    let mut out = String::with_capacity(content.len() + candidate.len());
+                    for (idx, seg) in segments.iter().enumerate() {
+                        if idx == target_idx {
+                            out.push_str(&replaced_line);
+                        } else {
+                            out.push_str(seg);
+                        }
+                    }
+                    return Some(out);
+                }
+            }
+        }
+
+        // 2. 无行号或行号漂移时，仅允许替换完整路径 target（绝不做全文件裸文件名替换）
+        if content.contains(target) {
+            let new_content = content.replace(target, candidate);
+            if new_content != content {
+                return Some(new_content);
+            }
+        }
+        None
+    }
+
     /// 诊断断链并生成/应用修复建议
     pub fn repair_links(&self, apply: bool) -> Result<LinkRepairReport> {
         let audit_report = self.auditor.audit_links(false)?;
@@ -145,6 +235,7 @@ impl LinkRepairer {
                     candidate
                 );
 
+                let confidence_for_apply = confidence.clone();
                 suggestions.push(LinkRepairSuggestion {
                     source_file: issue.source.clone(),
                     missing_target: issue.target.clone(),
@@ -157,33 +248,38 @@ impl LinkRepairer {
                 });
 
                 if apply {
-                    // 执行应用替换
+                    if !Self::is_safe_repair_path(&issue.source, true)
+                        || !Self::is_safe_repair_path(&candidate, false)
+                    {
+                        continue;
+                    }
+                    // 若目标源文件正被并发协作锁持有，跳过自动覆盖以免踩踏其他 Agent 编辑
+                    if matches!(
+                        self.storage.get_coordination_lock("file", &issue.source),
+                        Ok(Some(_))
+                    ) {
+                        continue;
+                    }
                     let source_path = Path::new(&issue.source);
-                    if source_path.exists() && source_path.is_file() {
-                        if let Ok(content) = fs::read_to_string(source_path) {
-                            // 替换直接路径引用，或者相对路径文件名
-                            let missing_name = Path::new(&issue.target)
-                                .file_name()
-                                .and_then(|f| f.to_str())
-                                .unwrap_or("");
-                            let candidate_name = Path::new(&candidate)
-                                .file_name()
-                                .and_then(|f| f.to_str())
-                                .unwrap_or("");
-
-                            let mut new_content = content.replace(&issue.target, &candidate);
-                            if new_content == content && !missing_name.is_empty() && !candidate_name.is_empty() {
-                                new_content = content.replace(missing_name, candidate_name);
-                            }
-
-                            if new_content != content
-                                && fs::write(source_path, new_content).is_ok() {
-                                    applied_count += 1;
-                                    // 同步更新 links 表
-                                    if let Err(e) = self.storage.update_link_target(&issue.source, &issue.target, &candidate) {
-                                        eprintln!("[Links][WARN] 同步更新 links 表失败: {}", e);
-                                    }
+                    if let Ok(content) = fs::read_to_string(source_path) {
+                        if let Some(new_content) = Self::replace_reference_safely(
+                            &content,
+                            &issue.target,
+                            &candidate,
+                            issue.line_number,
+                            &confidence_for_apply,
+                        ) {
+                            if fs::write(source_path, new_content).is_ok() {
+                                applied_count += 1;
+                                // 同步更新 links 表
+                                if let Err(e) = self.storage.update_link_target(
+                                    &issue.source,
+                                    &issue.target,
+                                    &candidate,
+                                ) {
+                                    eprintln!("[Links][WARN] 同步更新 links 表失败: {}", e);
                                 }
+                            }
                         }
                     }
                 }
@@ -309,6 +405,81 @@ pub mod tests {
         let audit_report = auditor.audit_links(false)?;
         assert_eq!(audit_report.issues.len(), 0);
 
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_p0_17_link_repair_blocks_symlink_and_avoids_blind_global_basename_replace() -> Result<()> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test_repair_p0_17.db");
+        let storage = Arc::new(Storage::open(&db_path)?);
+
+        // 1) 符号链接源文件必须被拒绝改写
+        let real_file = dir.path().join("real.py");
+        let sym_source = dir.path().join("sym_caller.py");
+        let missing = dir.path().join("old_helper.py");
+        let candidate = dir.path().join("new_helper.py");
+        fs::write(&real_file, format!("import {}\n", missing.to_str().unwrap()))?;
+        fs::write(&candidate, "# candidate\n")?;
+        std::os::unix::fs::symlink(&real_file, &sym_source)?;
+
+        storage.upsert_asset(&AssetRecord {
+            id: "asset_cand_1".to_string(),
+            path: candidate.to_str().unwrap().to_string(),
+            asset_type: "script".to_string(),
+            owner: "test".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: None,
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: Some(1),
+            tags: vec![],
+            status: "active".to_string(),
+        })?;
+        storage.add_link(&LinkRecord {
+            id: None,
+            source_type: "asset".to_string(),
+            source_id: sym_source.to_str().unwrap().to_string(),
+            target_type: "asset".to_string(),
+            target_id: missing.to_str().unwrap().to_string(),
+            relation: "depends_on".to_string(),
+            confidence: 0.9,
+            auto_discovered: true,
+            line_number: Some(1),
+            snippet: None,
+            provenance: Some("test".to_string()),
+            created_at: None,
+        })?;
+
+        // 2) 非 HIGH 置信度且仅凭文件名匹配时，不得对全文无关行盲替换
+        let doc_file = dir.path().join("notes.md");
+        fs::write(&doc_file, "header mentions old_helper.py\nline2 mentions old_helper.py\n")?;
+        storage.add_link(&LinkRecord {
+            id: None,
+            source_type: "asset".to_string(),
+            source_id: doc_file.to_str().unwrap().to_string(),
+            target_type: "asset".to_string(),
+            target_id: missing.to_str().unwrap().to_string(),
+            relation: "references".to_string(),
+            confidence: 0.75,
+            auto_discovered: true,
+            line_number: Some(2),
+            snippet: None,
+            provenance: Some("test".to_string()),
+            created_at: None,
+        })?;
+
+        let repairer = LinkRepairer::new(storage);
+        let applied = repairer.repair_links(true)?;
+        assert_eq!(applied.applied_count, 0, "symlink and MEDIUM basename-only fallback must not apply");
+        assert!(fs::read_to_string(&real_file)?.contains("old_helper.py"));
+        assert_eq!(
+            fs::read_to_string(&doc_file)?,
+            "header mentions old_helper.py\nline2 mentions old_helper.py\n"
+        );
         Ok(())
     }
 }

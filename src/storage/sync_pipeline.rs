@@ -51,12 +51,9 @@ impl SyncPipeline {
         let mem_ts = self.source.list_created_at_map("memories").unwrap_or_default();
         let nodes = self.source.list_all_fact_nodes(500_000)?;
         let edges = self.source.list_all_fact_edges(500_000)?;
-        let links = self.source.list_all_links(500_000).unwrap_or_default();
-        let procs = self.source.list_active_processes().unwrap_or_default();
-        let checkpoints = self
-            .source
-            .list_body_checkpoints(None, 10_000)
-            .unwrap_or_default();
+        let links = self.source.list_all_links(500_000)?;
+        let procs = self.source.list_active_processes()?;
+        let checkpoints = self.source.list_body_checkpoints(None, 10_000)?;
         let audits = crate::storage::canonical::load_canonical_audit_events(
             self.source.as_ref(),
         )?
@@ -65,9 +62,8 @@ impl SyncPipeline {
         .collect::<Vec<_>>();
         let ledger_events = self
             .source
-            .query_effectiveness_ledger("all", None, 100_000)
-            .map(|s| s.recent_events)
-            .unwrap_or_default();
+            .query_effectiveness_ledger("all", None, 100_000)?
+            .recent_events;
 
         let conn_arc = self.target.conn();
         let conn = conn_arc

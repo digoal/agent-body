@@ -53,11 +53,11 @@ impl PlacementEngine {
         // 2. 格式化名称为 snake_case 风格
         let clean_name = sanitize_name(&req.name);
 
-        // 3. 计算建议目标路径
+        // 3. 计算建议目标路径（强约束在 base_dir 边界内，禁止路径穿越）
         let base_dir = PathBuf::from(&matched_rule.target_base_dir);
         let pattern = matched_rule.naming_pattern.as_deref().unwrap_or("{name}/");
         let sub_path = pattern.replace("{name}", &clean_name);
-        let suggested_path = base_dir.join(sub_path);
+        let suggested_path = confine_subpath(&base_dir, &sub_path)?;
 
         // 4. 冲突检查 (检查本地文件系统或 assets 表中是否存在)
         let conflict_detected = suggested_path.exists() || 
@@ -151,8 +151,33 @@ impl PlacementEngine {
 }
 
 fn sanitize_name(name: &str) -> String {
-    let s = name.trim().replace([' ', '-', '.'], "_");
-    s.to_lowercase()
+    let s = name
+        .trim()
+        .replace([' ', '-', '.', '/', '\\'], "_")
+        .to_lowercase();
+    let trimmed = s.trim_matches('_');
+    if trimmed.is_empty() {
+        "unnamed_asset".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn confine_subpath(base_dir: &std::path::Path, sub_path: &str) -> Result<PathBuf> {
+    let rel = std::path::Path::new(sub_path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        anyhow::bail!("拒绝越界放置路径 '{}': 禁止绝对路径或 '..' 目录穿越", sub_path);
+    }
+    Ok(base_dir.join(rel))
 }
 
 #[cfg(test)]

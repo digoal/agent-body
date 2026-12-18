@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use agent_body_sdk::{
-    body_module_magic, AccessVerdict, AuthVerdict, BodyExtension, CallerIdentity,
+    body_module_magic, AccessOp, AccessVerdict, AuthVerdict, BodyExtension, CallerIdentity,
     ClientAuthContext, ClientAuthHook, ExtensionKind, ExtensionMeta, ExtensionRegistrar,
     FailPolicy, HookRegistration, MigrationScript, ObjectAccessContext, ObjectAccessHook,
     PlanRewriteVerdict, PlannerRewriteHook, ProbeContext, RowFilterPredicate, SearchPlan,
@@ -96,9 +96,30 @@ impl BodyExtension for HookAuthMtlsRbacExtension {
 
 body_module_magic!();
 
-/// 提取 X.509 Subject 中的 `CN=` 值
+/// 提取 X.509 Subject 中的 `CN=` 值（遵循 RFC 2253 转义规则，正确处理 `\,` 转义逗号）
 pub fn extract_cert_cn(subject: &str) -> Option<String> {
-    for part in subject.split(',') {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut escaped = false;
+    for ch in subject.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == ',' {
+            parts.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    if escaped {
+        current.push('\\');
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    for part in parts {
         let trimmed = part.trim();
         if let Some(cn) = trimmed
             .strip_prefix("CN=")
@@ -223,16 +244,55 @@ impl ObjectAccessHook for TenantRlsObjectHook {
             }
         }
 
-        if ctx.caller.tenant_id.is_none() && ctx.caller.env.is_none() {
+        if matches!(ctx.op, AccessOp::Write | AccessOp::Exec) {
+            let has_write_role = ctx.caller.roles.iter().any(|r| {
+                matches!(
+                    r.as_str(),
+                    "super_admin" | "admin" | "operator" | "writer" | "dba" | "maintainer"
+                )
+            });
+            if !has_write_role {
+                return Ok(AccessVerdict::Deny {
+                    reason: format!(
+                        "caller '{}' lacks write/exec role for operation {:?}",
+                        ctx.caller.caller_id, ctx.op
+                    ),
+                });
+            }
+        }
+
+        let clean_tenant = ctx
+            .caller
+            .tenant_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let clean_project = ctx
+            .caller
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let clean_env = ctx
+            .caller
+            .env
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        if clean_tenant.is_none() && clean_env.is_none() {
             return Ok(AccessVerdict::Deny {
-                reason: "non-admin caller must carry tenant_id or env scope".to_string(),
+                reason: "non-admin caller must carry non-empty tenant_id or env scope".to_string(),
             });
         }
 
         Ok(AccessVerdict::AllowWithRls(RowFilterPredicate {
-            tenant_id: ctx.caller.tenant_id.clone(),
-            project_id: ctx.caller.project_id.clone(),
-            env: ctx.caller.env.clone(),
+            tenant_id: clean_tenant,
+            project_id: clean_project,
+            env: clean_env,
             ..Default::default()
         }))
     }

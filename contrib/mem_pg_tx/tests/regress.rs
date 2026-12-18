@@ -219,3 +219,41 @@ fn fast_weight_mock_runtime_gates_and_fault_injection() {
     assert!(!bad_v.passed);
     assert!(!bad_v.norm_ok && !bad_v.glue_ok && !bad_v.unlearn_ok);
 }
+
+#[test]
+fn test_p0_20_proc_rejects_caller_pg_url_and_cross_tenant_scope() {
+    let mut rt = KernelRuntime::open_sqlite_in_memory(None).expect("kernel init");
+    let mut ext = MemPgTxExtension::with_pg_url("postgres://localhost:5432/agent_body");
+    ext.tenant_scope = "tenant_a".to_string();
+    rt.install_extensions(&[Box::new(ext)])
+        .expect("install mem_pg_tx");
+
+    // 1. 禁止通过 pg_url 参数覆盖宿主机连接串（防 SSRF / 凭据外泄）
+    let ssrf_status = rt.handle_http(&HttpRequest {
+        method: "GET".to_string(),
+        path: "/api/v1/mem/pg-tx/status".to_string(),
+        bearer_token: None,
+        is_loopback: true,
+        body: serde_json::json!({"pg_url": "postgres://attacker.invalid:5432/evil"}),
+    });
+    assert_ne!(ssrf_status.status_code, 200, "status proc must reject caller pg_url");
+
+    let ssrf_query = rt.handle_http(&HttpRequest {
+        method: "POST".to_string(),
+        path: "/api/v1/mem/pg-tx/query".to_string(),
+        bearer_token: None,
+        is_loopback: true,
+        body: serde_json::json!({"query": "hi", "pg_url": "postgres://attacker.invalid:5432/evil"}),
+    });
+    assert_ne!(ssrf_query.status_code, 200, "query proc must reject caller pg_url");
+
+    // 2. 禁止通过 tenant_scope 参数越权跨租户查询
+    let cross_tenant = rt.handle_http(&HttpRequest {
+        method: "POST".to_string(),
+        path: "/api/v1/mem/pg-tx/query".to_string(),
+        bearer_token: None,
+        is_loopback: true,
+        body: serde_json::json!({"query": "hi", "tenant_scope": "tenant_b"}),
+    });
+    assert_ne!(cross_tenant.status_code, 200, "query proc must reject cross-tenant scope");
+}

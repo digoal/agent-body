@@ -137,7 +137,13 @@ impl ProcRoutine for BodyObsMetricsProc {
         fcinfo: FunctionCallInfo,
         ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
-        let snap = require_obs_snapshot(ctx)?;
+        let mut snap = require_obs_snapshot(ctx)?;
+        let is_super_admin = fcinfo.caller.roles.iter().any(|r| r == "super_admin");
+        if !is_super_admin {
+            let caller_id = fcinfo.caller.caller_id.as_str();
+            snap.in_flight.retain(|op| op.caller_id == caller_id);
+            snap.slow_ops.retain(|op| op.caller_id == caller_id);
+        }
         let siem_dropped = read_siem_dropped_from_kv(ctx);
         let fmt = fcinfo
             .args
@@ -204,7 +210,13 @@ impl ProcRoutine for BodyObsDiagnoseProc {
         fcinfo: FunctionCallInfo,
         ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
-        let snap = require_obs_snapshot(ctx)?;
+        let mut snap = require_obs_snapshot(ctx)?;
+        let is_super_admin = fcinfo.caller.roles.iter().any(|r| r == "super_admin");
+        if !is_super_admin {
+            let caller_id = fcinfo.caller.caller_id.as_str();
+            snap.in_flight.retain(|op| op.caller_id == caller_id);
+            snap.slow_ops.retain(|op| op.caller_id == caller_id);
+        }
         let siem_dropped = read_siem_dropped_from_kv(ctx);
         let limit = fcinfo
             .args

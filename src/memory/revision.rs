@@ -7,6 +7,16 @@
 //! - `retire` 复用 `memories.status = 'outdated'` 与 `archived`（冷存储淘汰）严格区分。
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::{Mutex, OnceLock};
+
+static REVISION_CAS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn revision_cas_guard() -> std::sync::MutexGuard<'static, ()> {
+    REVISION_CAS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -295,12 +305,25 @@ pub fn apply_revision_links_and_retire_predecessor(
     new_version: u32,
     parsed_evidence: &[ParsedEvidenceRef],
 ) -> Result<()> {
+    let _cas = revision_cas_guard();
     if let Some(old_id) = supersedes_id.map(str::trim).filter(|s| !s.is_empty()) {
-        storage.update_memory_status(old_id, "outdated")?;
+        if let Some(cur) = storage.get_memory_by_id(old_id)? {
+            if cur.status != "active" {
+                anyhow::bail!(
+                    "MEMORY_VERSION_CONFLICT: 记忆 '{}' 已被并发修订/淘汰（当前状态 '{}'）",
+                    old_id,
+                    cur.status
+                );
+            }
+        }
+        let updated = storage.update_memory_status(old_id, "outdated")?;
+        if updated == 0 {
+            anyhow::bail!("MEMORY_VERSION_CONFLICT: 记忆 '{}' 状态更新失败", old_id);
+        }
         storage.add_link(&build_supersedes_link(new_id, old_id))?;
         let event = AuditEventInput::in_agent("memory_revision", "memory", "memory.revision.supersede")
             .with_target("memory_id", new_id)
-            .with_outcome("ok")
+            .with_outcome("success")
             .with_delta(serde_json::json!({
                 "new_memory_id": new_id,
                 "supersedes_id": old_id,
@@ -326,6 +349,7 @@ pub fn retire_memory(
     reason: Option<&str>,
     actor: Option<&str>,
 ) -> Result<MemoryRetireOutcome> {
+    let _cas = revision_cas_guard();
     let target_id = memory_id.trim();
     if target_id.is_empty() {
         anyhow::bail!("retire 需要提供非空 memory id");
@@ -367,7 +391,7 @@ pub fn retire_memory(
         "memory.lifecycle.retire",
     )
     .with_target("memory_id", target_id)
-    .with_outcome("ok")
+    .with_outcome("success")
     .with_delta(serde_json::json!({
         "previous_status": rec.status,
         "new_status": "outdated",

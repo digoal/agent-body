@@ -1,6 +1,4 @@
-use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
@@ -62,15 +60,22 @@ impl LockScope {
 pub struct LockRegistry;
 
 impl LockRegistry {
-    /// 文件/目录路径规范化：折叠 `.` / `..` / 多余 `/`，并对最深已存在祖先解析符号链接真实路径
+    /// 文件/目录路径规范化：锚定相对路径、折叠 `.` / `..` / 多余 `/`，并对最深已存在祖先解析符号链接真实路径
     fn normalize_fs_path(raw: &str, is_dir: bool) -> String {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return if is_dir { "/".to_string() } else { String::new() };
         }
-        let is_abs = trimmed.starts_with('/');
+        let anchored = if trimmed.starts_with('/') {
+            trimmed.to_string()
+        } else if let Ok(cwd) = std::env::current_dir() {
+            cwd.join(trimmed).to_string_lossy().to_string()
+        } else {
+            trimmed.to_string()
+        };
+        let is_abs = anchored.starts_with('/');
         let mut segments: Vec<&str> = Vec::new();
-        for seg in trimmed.split('/') {
+        for seg in anchored.split('/') {
             if seg.is_empty() || seg == "." {
                 continue;
             }
@@ -165,12 +170,22 @@ impl LockRegistry {
         }
     }
 
-    /// 计算 64 位整数哈希，用于 PostgreSQL Advisory Lock (pg_try_advisory_lock)
+    /// 计算跨进程/跨版本稳定的 64 位 FNV-1a 哈希，用于 PostgreSQL Advisory Lock (pg_try_advisory_lock)
     pub fn hash_to_i64(resource_type: &ResourceType, resource_id: &str) -> i64 {
-        let mut hasher = DefaultHasher::new();
-        resource_type.as_str().hash(&mut hasher);
-        resource_id.hash(&mut hasher);
-        hasher.finish() as i64
+        const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+        const FNV_PRIME: u64 = 0x100000001b3;
+        let mut h = FNV_OFFSET_BASIS;
+        for &b in resource_type.as_str().as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+        h ^= u64::from(b':');
+        h = h.wrapping_mul(FNV_PRIME);
+        for &b in resource_id.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+        h as i64
     }
 }
 

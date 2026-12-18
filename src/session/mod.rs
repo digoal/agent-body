@@ -111,30 +111,14 @@ impl SessionManager {
 
         if clean_temp {
             let tmp_dir_buf = crate::config::Config::load_effective_or_default().effective_temp_dir();
-            let tmp_dir = tmp_dir_buf.as_path();
-            if tmp_dir.exists() && tmp_dir.is_dir() {
-                if let Ok(entries) = fs::read_dir(tmp_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_file() {
-                            let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-                            // 匹配属于该 session 或测试遗留的临时文件
-                            if file_name.contains(session_id) || file_name.starts_with("test_") || file_name.starts_with("tmp_") {
-                                if let Ok(meta) = entry.metadata() {
-                                    freed_bytes += meta.len();
-                                }
-                                cleaned_files_count += 1;
-                                cleaned_paths.push(path.to_string_lossy().to_string());
-                                if !dry_run {
-                                    if let Err(e) = fs::remove_file(&path) {
-                                        eprintln!("[Session][WARN] 清理临时文件失败 ({:?}): {}", path, e);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Self::clean_session_temp_files(
+                tmp_dir_buf.as_path(),
+                session_id,
+                dry_run,
+                &mut cleaned_files_count,
+                &mut freed_bytes,
+                &mut cleaned_paths,
+            );
         }
 
         let resolved_from_brain = from_brain
@@ -585,6 +569,67 @@ impl SessionManager {
             }
         }
     }
+
+    /// 仅清理当前会话归属的普通临时文件：禁止空/过短 session_id 误删、禁止符号链接、禁止越权清扫其他会话的 test_/tmp_ 文件
+    pub(crate) fn clean_session_temp_files(
+        tmp_dir: &std::path::Path,
+        session_id: &str,
+        dry_run: bool,
+        cleaned_files_count: &mut usize,
+        freed_bytes: &mut u64,
+        cleaned_paths: &mut Vec<String>,
+    ) {
+        let sid = session_id.trim();
+        if sid.len() < 4 || sid.contains('/') || sid.contains('\\') || sid.contains("..") {
+            return;
+        }
+        let Ok(dir_meta) = fs::symlink_metadata(tmp_dir) else {
+            return;
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+            return;
+        }
+        let raw_dir = tmp_dir.to_string_lossy();
+        if crate::body::AutonomyEnvelope::is_forbidden_target(&raw_dir).is_some()
+            || crate::hooks::shell_guard::check_critical_path(&raw_dir).is_some()
+        {
+            return;
+        }
+        let Ok(canon_dir) = fs::canonicalize(tmp_dir) else {
+            return;
+        };
+        let canon_dir_str = canon_dir.to_string_lossy();
+        if crate::body::AutonomyEnvelope::is_forbidden_target(&canon_dir_str).is_some()
+            || crate::hooks::shell_guard::check_critical_path(&canon_dir_str).is_some()
+        {
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(&canon_dir) {
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                // 严格拒绝符号链接和子目录，仅处理普通文件
+                if !ft.is_file() {
+                    continue;
+                }
+                let path = entry.path();
+                let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+                if file_name.contains(sid) {
+                    if let Ok(meta) = entry.metadata() {
+                        *freed_bytes += meta.len();
+                    }
+                    *cleaned_files_count += 1;
+                    cleaned_paths.push(path.to_string_lossy().to_string());
+                    if !dry_run {
+                        if let Err(e) = fs::remove_file(&path) {
+                            eprintln!("[Session][WARN] 清理临时文件失败 ({:?}): {}", path, e);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -965,5 +1010,40 @@ mod tests {
             Some(&ws_str),
             "CLAUDE.md"
         ));
+    }
+
+    #[test]
+    fn test_p0_21_clean_session_temp_files_strictly_scoped_and_ignores_short_sid_and_cross_session() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        let own_file = dir.join("work_sess-alpha-1.log");
+        let other_test = dir.join("test_other_session.log");
+        let other_tmp = dir.join("tmp_concurrent_job.dat");
+        std::fs::write(&own_file, "mine").unwrap();
+        std::fs::write(&other_test, "other").unwrap();
+        std::fs::write(&other_tmp, "other2").unwrap();
+
+        // 1) 空或过短 session_id 不得删除任何文件
+        let mut count = 0;
+        let mut bytes = 0;
+        let mut paths = Vec::new();
+        SessionManager::clean_session_temp_files(dir, "", false, &mut count, &mut bytes, &mut paths);
+        SessionManager::clean_session_temp_files(dir, "ab", false, &mut count, &mut bytes, &mut paths);
+        assert_eq!(count, 0);
+        assert!(own_file.exists() && other_test.exists() && other_tmp.exists());
+
+        // 2) 合法 session_id 只删归属自己的文件，绝不删 test_* / tmp_* 跨会话文件
+        SessionManager::clean_session_temp_files(
+            dir,
+            "sess-alpha-1",
+            false,
+            &mut count,
+            &mut bytes,
+            &mut paths,
+        );
+        assert_eq!(count, 1);
+        assert!(!own_file.exists());
+        assert!(other_test.exists(), "must not delete cross-session test_* file");
+        assert!(other_tmp.exists(), "must not delete cross-session tmp_* file");
     }
 }

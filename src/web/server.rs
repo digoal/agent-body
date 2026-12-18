@@ -103,12 +103,75 @@ fn enforce_http_policy(
         .unwrap_or(false);
     let apply_requested = apply_in_query || apply_in_body;
 
-    let action = match (req.method.clone(), req.path.as_str()) {
-        (Method::Post, "/api/v1/body/runtime-mode") => Some("runtime_mode_update"),
-        (Method::Post, "/api/v1/env/gc") if apply_requested => Some("env_gc"),
-        (Method::Post, "/api/v1/links/repair") if apply_requested => Some("link_repair_apply"),
-        _ => None,
-    }?;
+    let pick_str = |keys: &[&str]| -> Option<String> {
+        for key in keys {
+            if let Some(s) = body_json
+                .as_ref()
+                .and_then(|v| v.get(*key))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(s.to_string());
+            }
+            if let Some(s) = req
+                .query_params
+                .get(*key)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                return Some(s.to_string());
+            }
+        }
+        None
+    };
+
+    let mut actions: Vec<(&'static str, Option<String>)> = Vec::new();
+    match (req.method.clone(), req.path.as_str()) {
+        (Method::Post, "/api/v1/body/runtime-mode") => {
+            actions.push(("runtime_mode_update", pick_str(&["mode", "mcp_profile", "target"])));
+        }
+        (Method::Post, "/api/v1/env/gc") if apply_requested => {
+            actions.push(("env_gc", pick_str(&["tmp_dir", "path", "target"])));
+        }
+        (Method::Post, "/api/v1/links/repair") if apply_requested => {
+            actions.push(("link_repair_apply", pick_str(&["path", "file_path", "target", "root"])));
+        }
+        (Method::Post | Method::Delete, "/api/v1/body/perf/delete") => {
+            actions.push((
+                "perf_delete",
+                pick_str(&["target_id", "id", "report_id", "snapshot_id", "target"]),
+            ));
+        }
+        (Method::Post, "/api/v1/memories/audit") => {
+            if let Some(rid) = pick_str(&["retire_id"]) {
+                actions.push(("memory_retire", Some(rid)));
+            }
+            if let Some(aid) = pick_str(&["archive_id"]) {
+                actions.push(("duplicate_memory_archive", Some(aid)));
+            }
+            if let Some(tk) = pick_str(&["tombstone_fact_key"]) {
+                actions.push(("memory_tombstone", Some(tk)));
+            }
+            if let Some(sa) = pick_str(&["sleep_action"]) {
+                if matches!(sa.to_ascii_lowercase().as_str(), "run" | "pause" | "resume") {
+                    actions.push(("sleep_compaction", pick_str(&["target", "path"])));
+                }
+            }
+            if let Some(fw) = pick_str(&["fast_weight_action"]) {
+                match fw.to_ascii_lowercase().as_str() {
+                    "compact" => actions.push(("fast_weight_compaction", pick_str(&["target", "path"]))),
+                    "unlearn" => actions.push(("selective_unlearn", pick_str(&["target", "path"]))),
+                    "rollback" => actions.push(("fast_weight_rollback", pick_str(&["target", "path"]))),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    if actions.is_empty() {
+        return None;
+    }
 
     let approval_token = req
         .headers
@@ -124,33 +187,37 @@ fn enforce_http_policy(
         });
 
     let policy = crate::config::Config::load_effective_or_default().policy;
-    let decision = match crate::body::PolicyDecisionPoint::from_config(&policy) {
-        Ok(pdp) => pdp
-            .evaluate_with_approval_token(action, None, false, approval_token, Some(storage))
-            .0,
-        Err(err) => crate::body::EnvelopeDecision {
-            action: action.to_string(),
-            target: String::new(),
-            level: crate::body::AutonomyLevel::L3Forbidden,
-            level_code: crate::body::AutonomyLevel::L3Forbidden.as_str().to_string(),
-            allowed: false,
-            requires_confirmation: false,
-            reason: format!("invalid policy configuration: {err}"),
-        },
+    let pdp = match crate::body::PolicyDecisionPoint::from_config(&policy) {
+        Ok(pdp) => pdp,
+        Err(err) => {
+            return Some(HttpResponse::json(
+                StatusCode::FORBIDDEN,
+                &serde_json::json!({
+                    "code": 403,
+                    "error": "Forbidden",
+                    "message": format!("invalid policy configuration: {err}"),
+                    "requires_approval_token": false,
+                }),
+            ));
+        }
     };
-    if decision.allowed {
-        None
-    } else {
-        Some(HttpResponse::json(
-            StatusCode::FORBIDDEN,
-            &serde_json::json!({
-                "code": 403,
-                "error": "Forbidden",
-                "message": decision.reason,
-                "requires_approval_token": decision.requires_confirmation,
-            }),
-        ))
+    for (action, target) in actions {
+        let decision = pdp
+            .evaluate_with_approval_token(action, target.as_deref(), false, approval_token, Some(storage))
+            .0;
+        if !decision.allowed {
+            return Some(HttpResponse::json(
+                StatusCode::FORBIDDEN,
+                &serde_json::json!({
+                    "code": 403,
+                    "error": "Forbidden",
+                    "message": decision.reason,
+                    "requires_approval_token": decision.requires_confirmation,
+                }),
+            ));
+        }
     }
+    None
 }
 
 /// 统一校验写端点与敏感端点的 Bearer Token 鉴权

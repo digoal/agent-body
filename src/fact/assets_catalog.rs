@@ -231,8 +231,8 @@ impl AssetsCatalogEngine {
             let trimmed = content.trim();
             if let Some(ref_path) = trimmed.strip_prefix("ref: refs/heads/") {
                 return Some(ref_path.to_string());
-            } else if trimmed.len() >= 7 {
-                return Some(trimmed[..7].to_string()); // Detached HEAD SHA
+            } else if trimmed.chars().count() >= 7 {
+                return Some(trimmed.chars().take(7).collect()); // Detached HEAD SHA
             }
         }
         None

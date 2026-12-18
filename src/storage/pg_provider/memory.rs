@@ -37,13 +37,29 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
     })
 }
 
+fn parse_pg_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&chrono::Utc));
+    }
+    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, fmt) {
+            return Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc));
+        }
+    }
+    None
+}
+
 impl PgStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
         mem.validate_trust()?;
         let mut client = self.lock_client()?;
-        let expires_at = mem.expires_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
-        let last_verified_at = mem.last_verified_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
-        let last_accessed_at = mem.last_accessed_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&chrono::Utc));
+        let expires_at = mem.expires_at.as_deref().and_then(parse_pg_timestamp);
+        let last_verified_at = mem.last_verified_at.as_deref().and_then(parse_pg_timestamp);
+        let last_accessed_at = mem.last_accessed_at.as_deref().and_then(parse_pg_timestamp);
         let access_count_i32 = mem.access_count.clamp(0, i32::MAX as i64) as i32;
         let emb_str = if mem.status == "archived" {
             "[]".to_string()
@@ -110,7 +126,8 @@ impl PgStorageProvider {
              FROM memories
              WHERE (fts_doc @@ plainto_tsquery('simple', $1)
                 OR content ILIKE '%' || $1 || '%'
-                OR summary ILIKE '%' || $1 || '%')
+                OR summary ILIKE '%' || $1 || '%'
+                OR tags::text ILIKE '%' || $1 || '%')
                AND status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')

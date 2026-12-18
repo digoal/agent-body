@@ -147,7 +147,7 @@ pub(crate) fn append_rx_cache(payload: &Value, hint: &str) {
 
 pub(crate) fn is_pre_tool_noise_path(path: &str) -> bool {
     if path.trim().is_empty() {
-        return true;
+        return false;
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let home_gemini = if home.is_empty() {
@@ -164,6 +164,55 @@ pub(crate) fn is_pre_tool_noise_path(path: &str) -> bool {
         || path.starts_with("/root/.agent-body/")
         || (!home_gemini.is_empty() && path.starts_with(&home_gemini))
         || (!home_body.is_empty() && path.starts_with(&home_body))
+}
+
+pub(crate) fn extract_tool_file_path(args: &Value) -> &str {
+    for key in ["Path", "path", "file_path", "TargetFile", "AbsolutePath"] {
+        if let Some(s) = args.get(key).and_then(|v| v.as_str()).map(str::trim) {
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    ""
+}
+
+pub(crate) fn check_resolved_path_policy(
+    raw_path: &str,
+    cwd: Option<&str>,
+    read_only: bool,
+) -> Option<&'static str> {
+    if raw_path.trim().is_empty() {
+        return None;
+    }
+    let checker: fn(&str) -> Option<&'static str> = if read_only {
+        crate::hooks::shell_guard::check_credential_read_path
+    } else {
+        crate::hooks::shell_guard::check_critical_path
+    };
+    if let Some(desc) = checker(raw_path) {
+        return Some(desc);
+    }
+    let norm = crate::hooks::shell_guard::normalize_shell_path(raw_path, cwd);
+    if let Some(desc) = checker(&norm) {
+        return Some(desc);
+    }
+    let norm_path = std::path::Path::new(&norm);
+    if let Ok(canon) = std::fs::canonicalize(norm_path) {
+        if let Some(desc) = checker(&canon.to_string_lossy()) {
+            return Some(desc);
+        }
+    } else if let Some(parent) = norm_path.parent() {
+        if let (Ok(canon_parent), Some(fname)) =
+            (std::fs::canonicalize(parent), norm_path.file_name())
+        {
+            let resolved = canon_parent.join(fname);
+            if let Some(desc) = checker(&resolved.to_string_lossy()) {
+                return Some(desc);
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn is_noise_path(path: &str) -> bool {

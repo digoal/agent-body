@@ -30,6 +30,9 @@ fn enforce_cli_policy(
         Commands::Gc { apply: true, tmp_dir, .. } => {
             ("env_gc", tmp_dir.as_ref().map(|path| path.to_string_lossy().to_string()), false)
         }
+        Commands::Body { action: BodyCommands::PerfDelete { id, .. } } => {
+            ("perf_delete", Some(id.clone()), false)
+        }
         // Note: `body runtime-mode` via direct human CLI is an operator emergency bypass
         // (documented in 07-troubleshooting.md) and must work without `[policy].allowed_actions`.
         // MCP `body_state(action="runtime_mode")` remains L2 fail-closed in `PolicyDecisionPoint`.

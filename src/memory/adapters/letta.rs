@@ -61,12 +61,21 @@ struct LettaArchivalInsertRequest {
 // ─── 适配器主体 ─────────────────────────────────────────────────────────────
 
 /// Letta/MemGPT 记忆适配器
-#[derive(Debug)]
 pub struct LettaAdapter {
     client: Client,
     base_url: String,
     agent_id: String,
     token: String,
+}
+
+impl std::fmt::Debug for LettaAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LettaAdapter")
+            .field("base_url", &self.base_url)
+            .field("agent_id", &self.agent_id)
+            .field("token", &if self.token.is_empty() { "" } else { "<redacted>" })
+            .finish()
+    }
 }
 
 impl LettaAdapter {
@@ -91,38 +100,52 @@ impl LettaAdapter {
         })
     }
 
-    fn get<T: for<'de> serde::Deserialize<'de>>(&self, path: &str) -> Result<T> {
+    fn get<T: for<'de> serde::Deserialize<'de> + Send>(&self, path: &str) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = self.client.get(&url);
-        if !self.token.is_empty() {
-            req = req.bearer_auth(&self.token);
+        let run = || {
+            let mut req = self.client.get(&url);
+            if !self.token.is_empty() {
+                req = req.bearer_auth(&self.token);
+            }
+            let resp = req.send().map_err(|e| anyhow!("Letta GET {} 失败: {}", url, e))?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().unwrap_or_default();
+                return Err(anyhow!("Letta GET {} 返回 {}: {}", path, status, body));
+            }
+            resp.json().map_err(|e| anyhow!("Letta 响应解析失败: {}", e))
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(run).join().map_err(|_| anyhow!("Letta HTTP 工作线程异常终止"))?)
+        } else {
+            run()
         }
-        let resp = req.send().map_err(|e| anyhow!("Letta GET {} 失败: {}", url, e))?;
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().unwrap_or_default();
-            return Err(anyhow!("Letta GET {} 返回 {}: {}", path, status, body));
-        }
-        resp.json().map_err(|e| anyhow!("Letta 响应解析失败: {}", e))
     }
 
-    fn post<B: Serialize, T: for<'de> serde::Deserialize<'de>>(
+    fn post<B: Serialize + Sync, T: for<'de> serde::Deserialize<'de> + Send>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = self.client.post(&url);
-        if !self.token.is_empty() {
-            req = req.bearer_auth(&self.token);
+        let run = || {
+            let mut req = self.client.post(&url);
+            if !self.token.is_empty() {
+                req = req.bearer_auth(&self.token);
+            }
+            let resp = req.json(body).send().map_err(|e| anyhow!("Letta POST {} 失败: {}", url, e))?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().unwrap_or_default();
+                return Err(anyhow!("Letta POST {} 返回 {}: {}", path, status, body));
+            }
+            resp.json().map_err(|e| anyhow!("Letta 响应解析失败: {}", e))
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(run).join().map_err(|_| anyhow!("Letta HTTP 工作线程异常终止"))?)
+        } else {
+            run()
         }
-        let resp = req.json(body).send().map_err(|e| anyhow!("Letta POST {} 失败: {}", url, e))?;
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().unwrap_or_default();
-            return Err(anyhow!("Letta POST {} 返回 {}: {}", path, status, body));
-        }
-        resp.json().map_err(|e| anyhow!("Letta 响应解析失败: {}", e))
     }
 
     /// 将 Archival Entry 转换为 SPI MemoryItem
@@ -151,32 +174,45 @@ impl MemoryProvider for LettaAdapter {
         &self,
         query: &str,
         limit: usize,
-        _filter: Option<&MemoryFilter>,
+        filter: Option<&MemoryFilter>,
     ) -> Result<Vec<MemoryItem>> {
         // Letta 通过 archival memory 搜索接口检索长期记忆
         // GET /v1/agents/{agent_id}/archival?query=...&limit=...
         let path = format!(
             "/v1/agents/{}/archival?query={}&limit={}",
-            self.agent_id,
+            urlencoding::encode(&self.agent_id),
             urlencoding::encode(query),
             limit
         );
 
         let resp: LettaArchivalListResponse = self.get(&path)?;
-        let items = resp
+        let mut items: Vec<MemoryItem> = resp
             .archival_memory
             .into_iter()
-            .take(limit)
             .map(Self::archival_to_item)
             .collect();
+        if let Some(f) = filter {
+            if let Some(mt) = f.memory_type.as_deref() {
+                items.retain(|i| i.memory_type.eq_ignore_ascii_case(mt));
+            }
+            if !f.tags.is_empty() {
+                items.retain(|i| f.tags.iter().all(|t| i.tags.contains(t)));
+            }
+            if let Some(min_s) = f.min_score {
+                items.retain(|i| i.score.unwrap_or(0.0) >= min_s);
+            }
+        }
+        items.truncate(limit);
         Ok(items)
     }
 
     fn store(&self, item: &MemoryItem) -> Result<String> {
-        // 写入 Archival Memory（长期持久化记忆）
-        let path = format!("/v1/agents/{}/archival", self.agent_id);
+        // 写入 Archival Memory（长期持久化记忆，出站前强制脱敏）
+        let path = format!("/v1/agents/{}/archival", urlencoding::encode(&self.agent_id));
+        let safe_content =
+            crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(&item.content);
         let body = LettaArchivalInsertRequest {
-            content: item.content.clone(),
+            content: safe_content,
         };
 
         // Letta 插入返回新创建的条目列表
@@ -190,7 +226,7 @@ impl MemoryProvider for LettaAdapter {
 
     fn get_context(&self, session_id: &str) -> Result<SessionContext> {
         // 1. 获取 Agent 的核心记忆块（persona / human 等）
-        let path = format!("/v1/agents/{}/memory", self.agent_id);
+        let path = format!("/v1/agents/{}/memory", urlencoding::encode(&self.agent_id));
         let mem_resp: LettaMemoryResponse = self.get(&path)?;
 
         let core_items: Vec<MemoryItem> = mem_resp

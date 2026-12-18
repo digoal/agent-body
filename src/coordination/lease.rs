@@ -383,18 +383,22 @@ impl CoordinationEngine {
         caller_agent: &str,
         caller_session: Option<&str>,
     ) -> bool {
+        let lock_sid = Self::extract_session_id(lock_meta);
+        let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
+        // 显式双端会话均存在时，严格要求会话一致，禁止任何 synthetic 标志跨会话劫持
+        if let (Some(ls), Some(cs)) = (lock_sid, caller_sid) {
+            return ls == cs;
+        }
         if lock_meta
             .and_then(|m| m.get("mcp_synthetic"))
             .and_then(|v| v.as_bool())
             == Some(true)
+            && holder.starts_with("agt-")
             && caller_agent.starts_with("agt-")
         {
             return true;
         }
-        let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
-        match (Self::extract_session_id(lock_meta), caller_sid) {
-            // 同会话跨越 Claude/MCP/Hook 等不同客户端标识时仍视为同一所有者，避免自锁死
-            (Some(ls), Some(cs)) => ls == cs,
+        match (lock_sid, caller_sid) {
             (None, None) => holder == caller_agent,
             _ => false,
         }

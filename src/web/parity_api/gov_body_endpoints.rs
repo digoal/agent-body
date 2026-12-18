@@ -284,6 +284,9 @@ pub struct BodyHandoffBody {
     pub next_step_hint: Option<String>,
     pub base_model_id: Option<String>,
     pub fast_weight_snapshot_id: Option<String>,
+    pub active_locks: Option<Vec<String>>,
+    pub token_budget: Option<usize>,
+    pub workspace_root: Option<String>,
 }
 
 pub fn handle_body_handoff(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
@@ -309,12 +312,12 @@ pub fn handle_body_handoff(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
             session_id: body.session_id.unwrap_or_else(|| "web-live".to_string()),
             goal_summary: body.goal_summary,
             active_files: body.active_files.unwrap_or_default(),
-            active_locks: Vec::new(),
+            active_locks: body.active_locks.unwrap_or_default(),
             verified_facts: body.verified_facts.unwrap_or_default(),
             open_blockers: body.open_blockers.unwrap_or_default(),
             next_step_hint: body.next_step_hint.unwrap_or_default(),
-            token_budget: Some(300),
-            workspace_root: None,
+            token_budget: Some(body.token_budget.unwrap_or(300)),
+            workspace_root: body.workspace_root,
         },
         tx_ep,
         body.base_model_id.as_deref(),
@@ -751,6 +754,7 @@ pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvide
         include_links: body.include_links.unwrap_or(true),
         modality: body.modality.filter(|s| !s.trim().is_empty()),
         asset_type: body.asset_type.filter(|s| !s.trim().is_empty()),
+        domain: None,
         kv_filter: body.kv_filter.filter(|s| !s.trim().is_empty()),
     };
     let st = Storage::new(storage.clone());

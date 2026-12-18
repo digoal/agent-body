@@ -288,13 +288,49 @@ impl TableAmRoutine for MemoryTableAm {
                 }
             }
             if let Some(pred) = rls {
-                if let Some(ref eid) = ev.entity_id {
-                    let ok = guard
-                        .entities
-                        .values()
-                        .any(|t| &t.entity_id == eid && pred.matches_tuple(t));
-                    if !ok {
-                        continue;
+                let has_filter = pred.tenant_id.is_some()
+                    || pred.project_id.is_some()
+                    || pred.env.is_some()
+                    || pred.allowed_host_ids.is_some()
+                    || !pred.custom_labels.is_empty();
+                if has_filter {
+                    if let Some(ref eid) = ev.entity_id {
+                        let ok = guard
+                            .entities
+                            .values()
+                            .any(|t| &t.entity_id == eid && pred.matches_tuple(t));
+                        if !ok {
+                            continue;
+                        }
+                    } else {
+                        let label_match = |key: &str, expected: &Option<String>| -> bool {
+                            match expected {
+                                None => true,
+                                Some(v) => {
+                                    ev.payload.get(key).and_then(|x| x.as_str()) == Some(v.as_str())
+                                }
+                            }
+                        };
+                        let host_ok = match &pred.allowed_host_ids {
+                            None => true,
+                            Some(hosts) => ev
+                                .payload
+                                .get("host_id")
+                                .and_then(|x| x.as_str())
+                                .map(|h| hosts.iter().any(|allowed| allowed == h))
+                                .unwrap_or(false),
+                        };
+                        let custom_ok = pred.custom_labels.iter().all(|(k, v)| {
+                            ev.payload.get(k).and_then(|x| x.as_str()) == Some(v.as_str())
+                        });
+                        if !(label_match("tenant_id", &pred.tenant_id)
+                            && label_match("project_id", &pred.project_id)
+                            && label_match("env", &pred.env)
+                            && host_ok
+                            && custom_ok)
+                        {
+                            continue;
+                        }
                     }
                 }
             }

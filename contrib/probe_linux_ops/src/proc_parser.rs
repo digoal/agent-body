@@ -221,7 +221,7 @@ fn parse_hex_ip_port(hex: &str, protocol: &str) -> Option<(String, u16)> {
         let mut bytes = [0u8; 16];
         for (idx, chunk) in bytes.chunks_mut(4).enumerate() {
             let word = u32::from_str_radix(&ip_hex[idx * 8..idx * 8 + 8], 16).ok()?;
-            chunk.copy_from_slice(&word.to_be_bytes());
+            chunk.copy_from_slice(&word.to_ne_bytes());
         }
         Some((Ipv6Addr::from(bytes).to_string(), port))
     } else {

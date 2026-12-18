@@ -663,7 +663,7 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     # --- CC-6: 发版说明、对外技术长文、SVG 与边界文档同步校验 ---
     rel_note = ROOT / f"docs/releases/v{app_ver}.md"
     draft_notes = sorted((ROOT / "docs/releases").glob("v*-rc*.md"))
-    active_note = draft_notes[-1] if draft_notes else rel_note
+    active_note = rel_note if rel_note.exists() else (draft_notes[-1] if draft_notes else rel_note)
     if not active_note.exists():
         checks["CC-6_release_article_boundary_sync"].append(f"缺少当前版本发版说明 {active_note.relative_to(ROOT)}")
     else:

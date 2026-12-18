@@ -100,7 +100,9 @@ pub fn build_blocking_http_client(
     url: &str,
     timeout: std::time::Duration,
 ) -> std::result::Result<reqwest::blocking::Client, reqwest::Error> {
-    let mut builder = reqwest::blocking::Client::builder().timeout(timeout);
+    let mut builder = reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
     if is_loopback_url(url) {
         builder = builder.no_proxy();
     }
@@ -310,11 +312,12 @@ impl Config {
             let mut cfg: Config = toml::from_str(&content)
                 .with_context(|| format!("解析配置文件 TOML 失败: {:?}", config_path))?;
             cfg.normalize_paths();
+            cfg.apply_env_overrides();
             cfg.validate()
                 .with_context(|| format!("配置文件校验未通过: {:?}", config_path))?;
             Ok(cfg)
         } else {
-            let cfg = Config::default();
+            let mut cfg = Config::default();
             if let Some(parent) = config_path.parent() {
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("创建配置目录失败: {:?}", parent))?;
@@ -325,16 +328,20 @@ impl Config {
             std::fs::write(&config_path, toml_str)
                 .with_context(|| format!("写入默认配置文件失败: {:?}", config_path))?;
             restrict_private_permissions(&config_path, false);
+            cfg.apply_env_overrides();
             cfg.validate()?;
             Ok(cfg)
         }
     }
 
-    /// 当 `data_dir` 被自定义（非默认 `~/.agent-body`）而 `db_path` 仍为默认值时，自动联动到 `<data_dir>/body.db`
+    /// 展开 `~/` 路径；当 `data_dir` 被自定义而 `db_path` 仍为默认值时自动联动到 `<data_dir>/body.db`
     pub fn normalize_paths(&mut self) {
-        if self.data_dir != default_data_dir() && self.db_path == default_db_path() {
-            self.db_path = self.data_dir.join("body.db");
-        }
+        defaults::normalize_config_paths(self);
+    }
+
+    /// 注入文档承诺的环境变量覆盖（如 `AGENT_BODY_WEB_TOKEN`）
+    pub fn apply_env_overrides(&mut self) {
+        defaults::apply_config_env_overrides(self);
     }
 
     /// 无异常读取当前生效配置；若加载失败则安全回退到 `Config::default()`
@@ -527,19 +534,22 @@ impl Config {
         if !allowed.iter().any(|r| path.starts_with(r)) {
             return false;
         }
-        if let Some(parent) = path.parent() {
-            if parent.exists() {
-                if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+        // 向上回溯至最深已存在祖先目录进行 canonicalize，杜绝嵌套不存在子目录借软链接祖先逃逸
+        let mut cursor = Some(path);
+        while let Some(cur) = cursor {
+            if cur.exists() {
+                if let Ok(canon) = std::fs::canonicalize(cur) {
                     return allowed.iter().any(|r| {
                         std::fs::canonicalize(r)
-                            .map(|cr| canon_parent.starts_with(&cr))
-                            .unwrap_or_else(|_| canon_parent.starts_with(r))
+                            .map(|cr| canon.starts_with(&cr))
+                            .unwrap_or_else(|_| canon.starts_with(r))
                     });
                 }
                 return false;
             }
+            cursor = cur.parent();
         }
-        true
+        false
     }
 
     /// 根据 `[memory]` 配置经由 `MemoryFactory` 构建 `MemoryProvider`（外部适配器失败时安全降级）
@@ -1261,5 +1271,54 @@ timeout_ms = 1000
         assert!(got.contains(&("memory".to_string(), "db_path")));
         let good = "data_dir = \"/tmp/x\"\n[storage]\nprovider = \"sqlite\"\n";
         assert!(detect_misplaced_storage_keys(good).is_empty());
+    }
+
+    #[test]
+    fn test_p1_02_web_token_env_and_p1_13_tilde_expansion() {
+        let mut cfg = Config {
+            data_dir: PathBuf::from("~/custom-ab-data"),
+            ..Default::default()
+        };
+        cfg.workspace.base_dir = PathBuf::from("~/custom-ws");
+        cfg.workspace.workspace_roots = vec![PathBuf::from("~/custom-ws/src")];
+        cfg.normalize_paths();
+        let expected_data = home_dir().join("custom-ab-data");
+        assert_eq!(cfg.data_dir, expected_data);
+        assert_eq!(cfg.db_path, expected_data.join("body.db"));
+        assert_eq!(cfg.workspace.base_dir, home_dir().join("custom-ws"));
+        assert_eq!(cfg.workspace.workspace_roots[0], home_dir().join("custom-ws/src"));
+
+        let prev = std::env::var("AGENT_BODY_WEB_TOKEN").ok();
+        std::env::set_var("AGENT_BODY_WEB_TOKEN", "env-secret-token-123456");
+        cfg.web.auth_token = None;
+        cfg.apply_env_overrides();
+        assert_eq!(cfg.web.auth_token.as_deref(), Some("env-secret-token-123456"));
+        // 显式配置的 token 不被环境变量覆盖
+        cfg.web.auth_token = Some("explicit-token-999999".to_string());
+        cfg.apply_env_overrides();
+        assert_eq!(cfg.web.auth_token.as_deref(), Some("explicit-token-999999"));
+        match prev {
+            Some(v) => std::env::set_var("AGENT_BODY_WEB_TOKEN", v),
+            None => std::env::remove_var("AGENT_BODY_WEB_TOKEN"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_p1_14_is_allowed_temp_path_blocks_nested_symlink_escape() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().to_path_buf();
+        let link = tmp.path().join("esc_etc");
+        std::os::unix::fs::symlink("/etc", &link).expect("symlink");
+        // 嵌套不存在子目录：直接 parent 不存在，但祖先 link 指向 /etc，必须拒绝
+        let nested = link.join("nonexistent_sub").join("pwn.txt");
+        assert!(
+            !cfg.is_allowed_temp_path(&nested),
+            "nested nonexistent child under symlink escaping temp_dir must be rejected"
+        );
+        // 合法嵌套不存在子目录必须允许
+        let ok_nested = tmp.path().join("safe_sub").join("out.txt");
+        assert!(cfg.is_allowed_temp_path(&ok_nested));
     }
 }

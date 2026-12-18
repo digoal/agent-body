@@ -166,6 +166,16 @@ fn is_target_config_file(path: &Path) -> bool {
     )
 }
 
+fn is_within_conf_root(root: &Path, candidate: &Path) -> bool {
+    let Ok(canon_root) = fs::canonicalize(root) else {
+        return false;
+    };
+    let Ok(canon_cand) = fs::canonicalize(candidate) else {
+        return false;
+    };
+    canon_cand.starts_with(&canon_root)
+}
+
 /// 解析 PG / KingbaseES 风格配置文件（支持 `include` / `include_if_exists` / `include_dir` 及 HBA 文件）
 fn parse_pg_like_instance(
     engine: DbEngineKind,
@@ -175,17 +185,23 @@ fn parse_pg_like_instance(
     let mut all_params = BTreeMap::new();
     let mut referenced = BTreeSet::new();
     let mut visited_files = BTreeSet::new();
-
-    parse_pg_conf_recursive(cfg_path, &mut visited_files, &mut referenced, &mut all_params)?;
-
     let base_dir = cfg_path.parent().unwrap_or_else(|| Path::new("."));
+
+    parse_pg_conf_recursive(
+        cfg_path,
+        base_dir,
+        &mut visited_files,
+        &mut referenced,
+        &mut all_params,
+    )?;
+
     let mut hba_rules = Vec::new();
     let hba_path = all_params
         .get("hba_file")
         .map(|raw| resolve_rel_path(base_dir, raw))
         .unwrap_or_else(|| base_dir.join(hba_filename));
 
-    if hba_path.is_file() {
+    if hba_path.is_file() && is_within_conf_root(base_dir, &hba_path) {
         referenced.insert(hba_path.to_string_lossy().to_string());
         hba_rules = parse_hba_file(&hba_path)?;
     }
@@ -238,10 +254,14 @@ fn parse_pg_like_instance(
 
 fn parse_pg_conf_recursive(
     file_path: &Path,
+    conf_root: &Path,
     visited: &mut BTreeSet<PathBuf>,
     referenced: &mut BTreeSet<String>,
     params: &mut BTreeMap<String, String>,
 ) -> anyhow::Result<()> {
+    if !is_within_conf_root(conf_root, file_path) {
+        return Ok(());
+    }
     let canon = fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf());
     if !visited.insert(canon) {
         return Ok(());
@@ -266,13 +286,13 @@ fn parse_pg_conf_recursive(
         match key_lower.as_str() {
             "include" | "include_if_exists" => {
                 let inc_path = resolve_rel_path(parent, &val);
-                if inc_path.is_file() {
-                    parse_pg_conf_recursive(&inc_path, visited, referenced, params)?;
+                if inc_path.is_file() && is_within_conf_root(conf_root, &inc_path) {
+                    parse_pg_conf_recursive(&inc_path, conf_root, visited, referenced, params)?;
                 }
             }
             "include_dir" => {
                 let inc_dir = resolve_rel_path(parent, &val);
-                if inc_dir.is_dir() {
+                if inc_dir.is_dir() && is_within_conf_root(conf_root, &inc_dir) {
                     if let Ok(entries) = fs::read_dir(&inc_dir) {
                         let mut conf_files: Vec<PathBuf> = entries
                             .flatten()
@@ -280,11 +300,12 @@ fn parse_pg_conf_recursive(
                             .filter(|p| {
                                 p.is_file()
                                     && p.extension().and_then(|s| s.to_str()) == Some("conf")
+                                    && is_within_conf_root(conf_root, p)
                             })
                             .collect();
                         conf_files.sort();
                         for cf in conf_files {
-                            parse_pg_conf_recursive(&cf, visited, referenced, params)?;
+                            parse_pg_conf_recursive(&cf, conf_root, visited, referenced, params)?;
                         }
                     }
                 }

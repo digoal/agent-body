@@ -2,7 +2,7 @@ target/
 .codegraph/
 .qoder/
 .freebuff/
-.DS_Store/
+.DS_Store
 .claude/
 
 # Python bytecode

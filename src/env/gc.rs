@@ -97,13 +97,23 @@ impl HostGarbageCollector {
         let os_tmp = std::env::temp_dir();
         let os_tmp_canon = std::fs::canonicalize(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
         let tmp_canon = std::fs::canonicalize(tmp_dir).unwrap_or_else(|_| tmp_dir.to_path_buf());
+        let is_system_temp_root = tmp_dir == os_tmp
+            || tmp_canon == os_tmp_canon
+            || matches!(
+                tmp_canon.to_string_lossy().as_ref(),
+                "/tmp" | "/var/tmp" | "/private/tmp" | "/private/var/tmp"
+            );
         let is_under_os_temp_dir = (tmp_dir.starts_with(&os_tmp) && tmp_dir != os_tmp)
             || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
         let canon_valid = path_has_tmp_component(&tmp_canon)
             || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
-        if has_unsafe_parent || (!is_valid_tmp_component && !is_under_os_temp_dir) || !canon_valid {
+        if has_unsafe_parent
+            || is_system_temp_root
+            || (!is_valid_tmp_component && !is_under_os_temp_dir)
+            || !canon_valid
+        {
             bail!(
-                "安全红线阻断: GC 目标路径必须包含独立 'tmp'/'temp' 目录组件或位于 OS 临时子目录下且禁止 '..'，严禁扫描生产工作目录: {}",
+                "安全红线阻断: GC 目标路径禁止指向系统全局临时根目录（/tmp、/var/tmp 等），必须位于独立受管临时子目录且禁止 '..': {}",
                 tmp_str
             );
         }

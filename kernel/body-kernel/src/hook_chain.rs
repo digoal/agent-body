@@ -301,14 +301,21 @@ pub(crate) fn intersect_rls(
     mut base: RowFilterPredicate,
     extra: RowFilterPredicate,
 ) -> RowFilterPredicate {
-    if base.tenant_id.is_none() {
-        base.tenant_id = extra.tenant_id;
+    let mut conflict = false;
+    match (&base.tenant_id, extra.tenant_id) {
+        (None, Some(v)) => base.tenant_id = Some(v),
+        (Some(a), Some(b)) if a != &b => conflict = true,
+        _ => {}
     }
-    if base.project_id.is_none() {
-        base.project_id = extra.project_id;
+    match (&base.project_id, extra.project_id) {
+        (None, Some(v)) => base.project_id = Some(v),
+        (Some(a), Some(b)) if a != &b => conflict = true,
+        _ => {}
     }
-    if base.env.is_none() {
-        base.env = extra.env;
+    match (&base.env, extra.env) {
+        (None, Some(v)) => base.env = Some(v),
+        (Some(a), Some(b)) if a != &b => conflict = true,
+        _ => {}
     }
     if let Some(extra_hosts) = extra.allowed_host_ids {
         base.allowed_host_ids = Some(match base.allowed_host_ids {
@@ -320,7 +327,17 @@ pub(crate) fn intersect_rls(
         });
     }
     for (k, v) in extra.custom_labels {
-        base.custom_labels.entry(k).or_insert(v);
+        if let Some(existing) = base.custom_labels.get(&k) {
+            if existing != &v {
+                conflict = true;
+            }
+        } else {
+            base.custom_labels.insert(k, v);
+        }
+    }
+    if conflict {
+        // 互斥 RLS 谓词交集为空，强制收紧为不可满足的空主机白名单（FailClosed）
+        base.allowed_host_ids = Some(Vec::new());
     }
     base
 }

@@ -509,6 +509,26 @@ impl PgTxEngine {
         )?;
 
         if verdict.passed {
+            let active_epoch_opt: Option<i64> = tx
+                .query_opt(
+                    "SELECT anchored_epoch FROM ext_mem_pg_tx__fast_weight_snapshots
+                     WHERE body_id = $1 AND tenant_scope = $2 AND status = 'active'
+                     ORDER BY anchored_epoch DESC LIMIT 1",
+                    &[&body_id, &scope],
+                )?
+                .map(|r| r.get(0));
+            if let Some(cur_ep) = active_epoch_opt {
+                if cur_ep > to_epoch {
+                    verdict.passed = false;
+                    verdict.reasons.push(format!(
+                        "stale_epoch: 当前 active 快照 anchored_epoch={} 已新于待切换 epoch={}",
+                        cur_ep, to_epoch
+                    ));
+                }
+            }
+        }
+
+        if verdict.passed {
             tx.execute(
                 "UPDATE ext_mem_pg_tx__fast_weight_snapshots
                  SET status = 'compacted'

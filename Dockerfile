@@ -5,7 +5,7 @@
 # ------------------------------------------------------------------------------
 # 阶段 1A: 极简政务云探针编译构建 (零 DuckDB / 零 C++ 构建)
 # ------------------------------------------------------------------------------
-FROM rust:1.88-bookworm AS builder-probe
+FROM rust:1.89-bookworm AS builder-probe
 
 WORKDIR /usr/src/agent-body
 COPY Cargo.toml Cargo.lock build.rs ./
@@ -17,7 +17,9 @@ COPY docs ./docs
 COPY tests ./tests
 COPY presentation ./presentation
 
-RUN cargo build --release -p agent-body-probe -p agent-body-dba -p agent-body-kernel-minimal
+RUN cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir /usr/src/agent-body/target \
+ && cargo build --release --manifest-path distributions/dba-sentinel/Cargo.toml --target-dir /usr/src/agent-body/target \
+ && cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml --target-dir /usr/src/agent-body/target
 
 # ------------------------------------------------------------------------------
 # 可选目标 `--target probe`: 零 libstdc++6 极简探针运行镜像
@@ -45,7 +47,7 @@ CMD ["self-check"]
 # ------------------------------------------------------------------------------
 # 阶段 1B: 旗舰版全功能编译构建 (SQLite & DuckDB bundled)
 # ------------------------------------------------------------------------------
-FROM rust:1.88-bookworm AS builder
+FROM rust:1.89-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \

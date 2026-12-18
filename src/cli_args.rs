@@ -138,19 +138,19 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false, help = "仅预览待清理临时文件与归档摘要，不物理删除")]
         dry_run: bool,
 
-        #[arg(long, help = "可选目标接力摘要（提供后自动写入跨大脑断点续传胶囊）")]
+        #[arg(long, allow_hyphen_values = true, help = "可选目标接力摘要（提供后自动写入跨大脑断点续传胶囊）")]
         handoff_goal: Option<String>,
 
-        #[arg(long, help = "接力来源标识（如 hook:claude:stop 或人工指定）")]
+        #[arg(long, allow_hyphen_values = true, help = "接力来源标识（如 hook:claude:stop 或人工指定）")]
         from_brain: Option<String>,
 
-        #[arg(long = "next-step", help = "下一步建议说明")]
+        #[arg(long = "next-step", allow_hyphen_values = true, help = "下一步建议说明")]
         next_steps: Vec<String>,
 
-        #[arg(long = "active-file", help = "活跃工作文件路径（可多次传入，写入接力胶囊）")]
+        #[arg(long = "active-file", allow_hyphen_values = true, help = "活跃工作文件路径（可多次传入，写入接力胶囊）")]
         active_files: Vec<String>,
 
-        #[arg(long = "workspace-root", help = "所属工作区根目录（用于跨项目接力胶囊隔离）")]
+        #[arg(long = "workspace-root", allow_hyphen_values = true, help = "所属工作区根目录（用于跨项目接力胶囊隔离）")]
         workspace_root: Option<String>,
     },
 

@@ -219,7 +219,10 @@ impl<'a> ThriftCur<'a> {
         self.pos += len;
         Some(s)
     }
-    fn skip_value(&mut self, wtype: u8) -> bool {
+    fn skip_value(&mut self, wtype: u8, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
         match wtype {
             1 | 2 => true,
             3 => self.read_u8().is_some(),
@@ -246,7 +249,7 @@ impl<'a> ThriftCur<'a> {
                 let Some((et, cnt)) = self.read_list_hdr() else {
                     return false;
                 };
-                (0..cnt.min(4096)).all(|_| self.skip_value(if et == 2 { 1 } else { et }))
+                (0..cnt.min(4096)).all(|_| self.skip_value(if et == 2 { 1 } else { et }, depth + 1))
             }
             11 => {
                 let Some(cnt) = self.read_uvarint() else {
@@ -260,8 +263,8 @@ impl<'a> ThriftCur<'a> {
                 };
                 let (kt, vt) = ((kv_t >> 4) & 0x0F, kv_t & 0x0F);
                 (0..(cnt as usize).min(2048)).all(|_| {
-                    self.skip_value(if kt == 2 { 1 } else { kt })
-                        && self.skip_value(if vt == 2 { 1 } else { vt })
+                    self.skip_value(if kt == 2 { 1 } else { kt }, depth + 1)
+                        && self.skip_value(if vt == 2 { 1 } else { vt }, depth + 1)
                 })
             }
             12 => {
@@ -273,7 +276,7 @@ impl<'a> ThriftCur<'a> {
                     if fid == 0 {
                         return true;
                     }
-                    if !self.skip_value(wt) {
+                    if !self.skip_value(wt, depth + 1) {
                         return false;
                     }
                 }
@@ -310,7 +313,7 @@ fn read_parquet_schema_elem(cur: &mut ThriftCur<'_>) -> Option<(String, Option<S
             (4, 8) => name = cur.read_string()?,
             (5, 5) => num_children = Some(cur.read_zigzag_i64()? as i32),
             _ => {
-                if !cur.skip_value(wtype) {
+                if !cur.skip_value(wtype, 0) {
                     return None;
                 }
             }
@@ -372,7 +375,7 @@ pub fn parse_parquet_footer_l1a(
             }
             (3, 6) => num_rows = cur.read_zigzag_i64(),
             _ => {
-                if !cur.skip_value(wtype) {
+                if !cur.skip_value(wtype, 0) {
                     break;
                 }
             }

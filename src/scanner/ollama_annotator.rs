@@ -56,15 +56,22 @@ impl OllamaAnnotator {
             return false;
         }
         let tags_url = format!("{}/api/tags", self.config.ollama_url.trim_end_matches('/'));
-        let Ok(client) = crate::config::build_blocking_http_client(
-            &tags_url,
-            Duration::from_millis(1200),
-        ) else {
-            return false;
+        let probe = move || -> bool {
+            let Ok(client) = crate::config::build_blocking_http_client(
+                &tags_url,
+                Duration::from_millis(1200),
+            ) else {
+                return false;
+            };
+            match client.get(&tags_url).send() {
+                Ok(resp) => resp.status().is_success(),
+                Err(_) => false,
+            }
         };
-        match client.get(&tags_url).send() {
-            Ok(resp) => resp.status().is_success(),
-            Err(_) => false,
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(probe).join().unwrap_or(false))
+        } else {
+            probe()
         }
     }
 
@@ -400,19 +407,21 @@ impl OllamaAnnotator {
         let prompt = build_grounding_prompt(&asset.path, &asset.asset_type, domain_hint, &static_anchors, &redacted);
         let generated = self.call_ollama_json(&prompt)?;
 
-        let purpose = generated
+        let raw_purpose = generated
             .get("purpose")
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow!("Ollama 返回的 purpose 为空"))?;
+        let purpose = PromptInjectionScanner::scan_and_sanitize(&SecretRedactor::redact_single_line(&raw_purpose)).sanitized;
 
-        let domain = generated
+        let raw_domain = generated
             .get("domain")
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| domain_hint.to_string());
+        let domain = PromptInjectionScanner::scan_and_sanitize(&SecretRedactor::redact_single_line(&raw_domain)).sanitized;
 
         let capabilities: Vec<String> = generated
             .get("capabilities")
@@ -421,6 +430,7 @@ impl OllamaAnnotator {
                 arr.iter()
                     .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
                     .filter(|s| !s.is_empty())
+                    .map(|s| PromptInjectionScanner::scan_and_sanitize(&SecretRedactor::redact_single_line(&s)).sanitized)
                     .take(4)
                     .collect()
             })
@@ -429,19 +439,19 @@ impl OllamaAnnotator {
         let entry_point = generated
             .get("entry_point")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
+            .map(|s| SecretRedactor::redact_single_line(s.trim()))
             .unwrap_or_default();
 
         let io_contract = generated
             .get("io_contract")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
+            .map(|s| PromptInjectionScanner::scan_and_sanitize(&SecretRedactor::redact_single_line(s.trim())).sanitized)
             .unwrap_or_default();
 
         let usage_hint = generated
             .get("usage_hint")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
+            .map(|s| PromptInjectionScanner::scan_and_sanitize(&SecretRedactor::redact_single_line(s.trim())).sanitized)
             .filter(|s| !s.is_empty());
 
         let mut kv_map: Map<String, Value> = asset.desc_kv.as_object().cloned().unwrap_or_default();
@@ -482,11 +492,7 @@ impl OllamaAnnotator {
 
     fn call_ollama_json(&self, prompt: &str) -> Result<Value> {
         let url = format!("{}/api/generate", self.config.ollama_url.trim_end_matches('/'));
-        let client = crate::config::build_blocking_http_client(
-            &url,
-            Duration::from_millis(self.config.timeout_ms),
-        )?;
-
+        let timeout = Duration::from_millis(self.config.timeout_ms);
         let body = json!({
             "model": self.config.model,
             "prompt": prompt,
@@ -509,29 +515,34 @@ impl OllamaAnnotator {
                 "required": ["purpose", "domain", "capabilities", "entry_point", "io_contract", "usage_hint"]
             }
         });
-
-        let resp = client.post(&url).json(&body).send()?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Ollama HTTP 状态异常: {}", resp.status()));
+        let run = move || -> Result<Value> {
+            let client = crate::config::build_blocking_http_client(&url, timeout)?;
+            let resp = client.post(&url).json(&body).send()?;
+            if !resp.status().is_success() {
+                return Err(anyhow!("Ollama HTTP 状态异常: {}", resp.status()));
+            }
+            let resp_json: Value = resp.json()?;
+            let raw_text = resp_json
+                .get("response")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Ollama 响应缺少 response 字段"))?;
+            let parsed: Value = serde_json::from_str(raw_text)?;
+            Ok(parsed)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(run)
+                    .join()
+                    .map_err(|_| anyhow!("Ollama JSON 请求线程异常终止"))?
+            })
+        } else {
+            run()
         }
-
-        let resp_json: Value = resp.json()?;
-        let raw_text = resp_json
-            .get("response")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("Ollama 响应缺少 response 字段"))?;
-
-        let parsed: Value = serde_json::from_str(raw_text)?;
-        Ok(parsed)
     }
 
     fn call_ollama_vision_json(&self, prompt: &str, image_base64: &str) -> Result<Value> {
         let url = format!("{}/api/generate", self.config.ollama_url.trim_end_matches('/'));
-        let client = crate::config::build_blocking_http_client(
-            &url,
-            Duration::from_millis(self.config.timeout_ms.max(20_000)),
-        )?;
-
+        let timeout = Duration::from_millis(self.config.timeout_ms.max(20_000));
         let body = json!({
             "model": self.config.vision_model,
             "prompt": prompt,
@@ -554,18 +565,29 @@ impl OllamaAnnotator {
                 "required": ["visual_summary", "purpose", "domain"]
             }
         });
-
-        let resp = client.post(&url).json(&body).send()?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Ollama Vision HTTP 状态异常: {}", resp.status()));
+        let run = move || -> Result<Value> {
+            let client = crate::config::build_blocking_http_client(&url, timeout)?;
+            let resp = client.post(&url).json(&body).send()?;
+            if !resp.status().is_success() {
+                return Err(anyhow!("Ollama Vision HTTP 状态异常: {}", resp.status()));
+            }
+            let resp_json: Value = resp.json()?;
+            let raw_text = resp_json
+                .get("response")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("Ollama Vision 响应缺少 response 字段"))?;
+            let parsed: Value = serde_json::from_str(raw_text)?;
+            Ok(parsed)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(run)
+                    .join()
+                    .map_err(|_| anyhow!("Ollama Vision 请求线程异常终止"))?
+            })
+        } else {
+            run()
         }
-        let resp_json: Value = resp.json()?;
-        let raw_text = resp_json
-            .get("response")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("Ollama Vision 响应缺少 response 字段"))?;
-        let parsed: Value = serde_json::from_str(raw_text)?;
-        Ok(parsed)
     }
 }
 

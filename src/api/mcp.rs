@@ -156,6 +156,20 @@ impl McpServer {
                 }
             }
 
+            "resources/list" => JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: Some(id),
+                result: Some(serde_json::json!({ "resources": [] })),
+                error: None,
+            },
+
+            "prompts/list" => JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: Some(id),
+                result: Some(serde_json::json!({ "prompts": [] })),
+                error: None,
+            },
+
             "tools/call" => {
                 let params = req.params.unwrap_or(Value::Null);
                 let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");

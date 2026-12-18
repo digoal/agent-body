@@ -62,11 +62,18 @@ pub(crate) fn scan_transcript_for_checkpoint(
             continue;
         }
         first = false;
-        if !buf.contains("\"CHECKPOINT\"") {
+        if !buf.contains("\"CHECKPOINT\"")
+            && !buf.contains("compact_boundary")
+            && !buf.contains("isCompactSummary")
+        {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(buf.trim()) {
-            if v.get("type").and_then(|t| t.as_str()) == Some("CHECKPOINT") {
+            let is_ag_checkpoint = v.get("type").and_then(|t| t.as_str()) == Some("CHECKPOINT");
+            let is_claude_compact = v.get("subtype").and_then(|t| t.as_str()) == Some("compact_boundary")
+                || v.get("type").and_then(|t| t.as_str()) == Some("compact_boundary")
+                || v.get("isCompactSummary").and_then(|b| b.as_bool()) == Some(true);
+            if is_ag_checkpoint || is_claude_compact {
                 found = true;
             }
         }

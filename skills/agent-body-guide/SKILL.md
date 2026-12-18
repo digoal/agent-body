@@ -62,8 +62,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 # 2. 编译生产优化二进制 (旗舰版含 DuckDB/WebUI；精简发行版零 DuckDB/C++)
 make build
-# 或按需编译精简发行版：
-cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+# 或按需编译精简发行版（distributions 独立于主工作区，需 --manifest-path）：
+cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml --target-dir target
+cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir target
+cargo build --release --manifest-path distributions/dba-sentinel/Cargo.toml --target-dir target
 ./target/release/agent-body-probe self-check && ./target/release/agent-body-dba self-check
 ./target/release/agent-body-probe metrics | head -n 20
 ./target/release/agent-body-probe diagnose

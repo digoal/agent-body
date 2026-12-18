@@ -137,8 +137,18 @@ pub(super) fn extract_segment_write_targets(
             }
             if let Some(dir) = target_dir {
                 push_target(dir, cwd, out, seen_targets);
-            } else if let Some(dst) = positional.last() {
+                if matches!(cmd_bin, "cp" | "install") {
+                    for src in &positional {
+                        super::shell_guard::check_credential_read_target(src, cwd, out);
+                    }
+                }
+            } else if let Some((dst, srcs)) = positional.split_last() {
                 push_target(dst, cwd, out, seen_targets);
+                if matches!(cmd_bin, "cp" | "install") {
+                    for src in srcs {
+                        super::shell_guard::check_credential_read_target(src, cwd, out);
+                    }
+                }
             }
         }
         "dd" => {
@@ -770,66 +780,103 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
     }
     match cmd_bin {
         "rm" => {
-            let (mut has_r, mut has_f) = (false, false);
+            let mut has_r = false;
             let mut targets = Vec::new();
             for a in args {
                 let t = a.text.as_str();
                 if t == "--recursive" {
                     has_r = true;
-                } else if t == "--force" {
-                    has_f = true;
                 } else if t.starts_with('-') && !t.starts_with("--") && t.len() > 1 {
                     has_r |= t.contains('r') || t.contains('R');
-                    has_f |= t.contains('f');
                 } else if !t.starts_with('-') {
                     targets.push(t);
                 }
             }
             if has_r
-                && has_f
                 && targets.iter().any(|t| {
                     let trimmed = t.trim();
-                    let clean = if trimmed.len() > 1 {
+                    let raw_clean = if trimmed.len() > 1 {
                         trimmed.trim_end_matches('/')
                     } else {
                         trimmed
                     };
-                    matches!(
-                        clean,
-                        "/" | "/*"
-                            | "~"
-                            | "~/*"
-                            | "$HOME"
-                            | "${HOME}"
-                            | "$HOME/*"
-                            | "${HOME}/*"
-                            | "."
-                            | "./*"
-                            | ".."
-                            | "../*"
-                            | "/usr"
-                            | "/var/lib"
-                            | "/home"
-                            | "/home/*"
-                            | "/root"
-                            | "/root/*"
-                            | "/etc"
-                            | "/boot"
-                            | "/bin"
-                            | "/sbin"
-                            | "/lib"
-                            | "/lib64"
-                    ) || clean.starts_with("/etc/")
-                        || clean.starts_with("/boot/")
-                        || clean.starts_with("/bin/")
-                        || clean.starts_with("/sbin/")
-                        || clean.starts_with("/lib/")
-                        || clean.starts_with("/lib64/")
-                        || clean.starts_with("/usr/")
-                        || clean.starts_with("/var/lib/")
+                    let norm_owned = super::shell_guard::normalize_shell_path(trimmed, None);
+                    let norm_clean = if norm_owned.len() > 1 {
+                        norm_owned.trim_end_matches('/')
+                    } else {
+                        norm_owned.as_str()
+                    };
+                    let is_danger = |clean: &str| {
+                        matches!(
+                            clean,
+                            "/" | "/*"
+                                | "~"
+                                | "~/*"
+                                | "$HOME"
+                                | "${HOME}"
+                                | "$HOME/*"
+                                | "${HOME}/*"
+                                | "."
+                                | "./*"
+                                | ".."
+                                | "../*"
+                                | "/usr"
+                                | "/var/lib"
+                                | "/home"
+                                | "/home/*"
+                                | "/root"
+                                | "/root/*"
+                                | "/etc"
+                                | "/boot"
+                                | "/bin"
+                                | "/sbin"
+                                | "/lib"
+                                | "/lib64"
+                        ) || clean.starts_with("/etc/")
+                            || clean.starts_with("/boot/")
+                            || clean.starts_with("/bin/")
+                            || clean.starts_with("/sbin/")
+                            || clean.starts_with("/lib/")
+                            || clean.starts_with("/lib64/")
+                            || clean.starts_with("/usr/")
+                            || clean.starts_with("/var/lib/")
+                    };
+                    is_danger(raw_clean) || is_danger(norm_clean)
                 })
             {
-                out.destructive_reason = Some("根目录、家目录或系统关键路径递归强制删除风险 (rm -rf)");
+                out.destructive_reason = Some("根目录、家目录或系统关键路径递归删除风险 (rm -r / rm -rf)");
+            }
+        }
+        "agent-body" => {
+            let mut pos = Vec::new();
+            let mut has_set_flag = false;
+            let mut i = 0;
+            while i < args.len() {
+                let t = args[i].text.as_str();
+                if matches!(t, "-c" | "--config") {
+                    i += 2;
+                    continue;
+                }
+                if t == "--set" || t.starts_with("--set=") {
+                    has_set_flag = true;
+                    i += 1;
+                    continue;
+                }
+                if !t.starts_with('-') {
+                    pos.push(t.to_ascii_lowercase());
+                }
+                i += 1;
+            }
+            if pos.len() >= 2 && pos[0] == "body" && pos[1] == "approve" {
+                out.destructive_reason =
+                    Some("禁止 Agent 通过 Shell 自签发带外审批令牌 (agent-body body approve)");
+            } else if pos.len() >= 2
+                && pos[0] == "body"
+                && pos[1] == "runtime-mode"
+                && has_set_flag
+            {
+                out.destructive_reason =
+                    Some("禁止 Agent 通过 Shell 篡改本体运行模式 (agent-body body runtime-mode --set)");
             }
         }
         s if s == "mkfs" || s.starts_with("mkfs.") => {

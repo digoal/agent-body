@@ -57,20 +57,20 @@ fn validate_prefix_contract(ext_id: &str, table_prefix: &str) -> anyhow::Result<
     Ok(())
 }
 
-/// 剥离 SQL 注释并按语句切分（保留单引号字符串字面量内部的分号与字符）
+/// 剥离 SQL 注释并按语句切分（保留单引号字符串字面量内部的分号与完整 UTF-8 字符）
 fn split_sql_statements(sql: &str) -> anyhow::Result<Vec<String>> {
     let mut cleaned = String::with_capacity(sql.len());
-    let bytes = sql.as_bytes();
+    let chars: Vec<char> = sql.chars().collect();
     let mut i = 0usize;
     let mut in_single_quote = false;
     let mut in_double_quote = false;
 
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
+    while i < chars.len() {
+        let ch = chars[i];
         if in_single_quote {
             cleaned.push(ch);
             if ch == '\'' {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                if i + 1 < chars.len() && chars[i + 1] == '\'' {
                     cleaned.push('\'');
                     i += 2;
                     continue;
@@ -83,6 +83,11 @@ fn split_sql_statements(sql: &str) -> anyhow::Result<Vec<String>> {
         if in_double_quote {
             cleaned.push(ch);
             if ch == '"' {
+                if i + 1 < chars.len() && chars[i + 1] == '"' {
+                    cleaned.push('"');
+                    i += 2;
+                    continue;
+                }
                 in_double_quote = false;
             }
             i += 1;
@@ -100,17 +105,17 @@ fn split_sql_statements(sql: &str) -> anyhow::Result<Vec<String>> {
             i += 1;
             continue;
         }
-        if ch == '-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
-            while i < bytes.len() && bytes[i] != b'\n' {
+        if ch == '-' && i + 1 < chars.len() && chars[i + 1] == '-' {
+            while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
             continue;
         }
-        if ch == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
             i += 2;
             let mut closed = false;
-            while i + 1 < bytes.len() {
-                if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            while i + 1 < chars.len() {
+                if chars[i] == '*' && chars[i + 1] == '/' {
                     i += 2;
                     closed = true;
                     break;
@@ -135,16 +140,26 @@ fn split_sql_statements(sql: &str) -> anyhow::Result<Vec<String>> {
     let mut current = String::new();
     let mut in_sq = false;
     let mut in_dq = false;
-    let c_bytes = cleaned.as_bytes();
+    let c_chars: Vec<char> = cleaned.chars().collect();
     let mut idx = 0usize;
-    while idx < c_bytes.len() {
-        let ch = c_bytes[idx] as char;
+    while idx < c_chars.len() {
+        let ch = c_chars[idx];
         if ch == '\'' && !in_dq {
+            current.push(ch);
+            if in_sq && idx + 1 < c_chars.len() && c_chars[idx + 1] == '\'' {
+                current.push('\'');
+                idx += 2;
+                continue;
+            }
             in_sq = !in_sq;
-            current.push(ch);
         } else if ch == '"' && !in_sq {
-            in_dq = !in_dq;
             current.push(ch);
+            if in_dq && idx + 1 < c_chars.len() && c_chars[idx + 1] == '"' {
+                current.push('"');
+                idx += 2;
+                continue;
+            }
+            in_dq = !in_dq;
         } else if ch == ';' && !in_sq && !in_dq {
             let trimmed = current.trim();
             if !trimmed.is_empty() {
@@ -163,50 +178,100 @@ fn split_sql_statements(sql: &str) -> anyhow::Result<Vec<String>> {
     Ok(out)
 }
 
-fn tokenize_head(stmt: &str) -> Vec<String> {
+#[derive(Debug, Clone)]
+struct SqlToken {
+    raw: String,
+    upper: String,
+    is_string_literal: bool,
+}
+
+fn tokenize_all(stmt: &str) -> Vec<SqlToken> {
     let mut tokens = Vec::new();
     let mut buf = String::new();
     let mut chars = stmt.chars().peekable();
+    let push_buf = |tokens: &mut Vec<SqlToken>, buf: &mut String| {
+        if !buf.is_empty() {
+            let raw = std::mem::take(buf);
+            let upper = raw.to_ascii_uppercase();
+            tokens.push(SqlToken {
+                raw,
+                upper,
+                is_string_literal: false,
+            });
+        }
+    };
+
     while let Some(ch) = chars.next() {
-        if ch.is_ascii_whitespace() {
-            if !buf.is_empty() {
-                tokens.push(std::mem::take(&mut buf));
-                if tokens.len() >= 12 {
-                    break;
-                }
-            }
+        if ch.is_whitespace() {
+            push_buf(&mut tokens, &mut buf);
         } else if matches!(ch, '(' | ')' | ',' | ';') {
-            if !buf.is_empty() {
-                tokens.push(std::mem::take(&mut buf));
-                if tokens.len() >= 12 {
+            push_buf(&mut tokens, &mut buf);
+            let s = ch.to_string();
+            tokens.push(SqlToken {
+                raw: s.clone(),
+                upper: s,
+                is_string_literal: false,
+            });
+        } else if ch == '\'' {
+            push_buf(&mut tokens, &mut buf);
+            let mut lit = String::new();
+            while let Some(inner) = chars.next() {
+                if inner == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        chars.next();
+                        lit.push('\'');
+                        continue;
+                    }
                     break;
                 }
+                lit.push(inner);
             }
-            tokens.push(ch.to_string());
-            if tokens.len() >= 12 {
-                break;
+            tokens.push(SqlToken {
+                raw: lit,
+                upper: String::new(),
+                is_string_literal: true,
+            });
+        } else if ch == '"' || ch == '`' {
+            push_buf(&mut tokens, &mut buf);
+            let quote = ch;
+            let mut ident = String::new();
+            while let Some(inner) = chars.next() {
+                if inner == quote {
+                    if chars.peek() == Some(&quote) {
+                        chars.next();
+                        ident.push(quote);
+                        continue;
+                    }
+                    break;
+                }
+                ident.push(inner);
             }
-        } else if ch == '"' {
-            // 保留双引号标识符并在末尾截断
+            let upper = ident.to_ascii_uppercase();
+            tokens.push(SqlToken {
+                raw: ident,
+                upper,
+                is_string_literal: false,
+            });
+        } else if ch == '[' {
+            push_buf(&mut tokens, &mut buf);
+            let mut ident = String::new();
             for inner in chars.by_ref() {
-                if inner == '"' {
+                if inner == ']' {
                     break;
                 }
-                buf.push(inner);
+                ident.push(inner);
             }
-            if !buf.is_empty() {
-                tokens.push(std::mem::take(&mut buf));
-                if tokens.len() >= 12 {
-                    break;
-                }
-            }
+            let upper = ident.to_ascii_uppercase();
+            tokens.push(SqlToken {
+                raw: ident,
+                upper,
+                is_string_literal: false,
+            });
         } else {
             buf.push(ch);
         }
     }
-    if !buf.is_empty() && tokens.len() < 12 {
-        tokens.push(buf);
-    }
+    push_buf(&mut tokens, &mut buf);
     tokens
 }
 
@@ -229,17 +294,108 @@ fn check_prefixed_ident(ext_id: &str, prefix: &str, ident: &str, stmt: &str) -> 
     Ok(())
 }
 
+fn validate_all_table_references(
+    ext_id: &str,
+    prefix: &str,
+    stmt: &str,
+    tokens: &[SqlToken],
+) -> anyhow::Result<()> {
+    const FORBIDDEN_KEYWORDS: &[&str] = &[
+        "ATTACH",
+        "DETACH",
+        "PRAGMA",
+        "VACUUM",
+        "TRIGGER",
+        "VIEW",
+        "VIRTUAL",
+        "TEMP",
+        "TEMPORARY",
+        "EXPLAIN",
+        "REINDEX",
+        "ANALYZE",
+        "WITH",
+        "SAVEPOINT",
+        "RELEASE",
+    ];
+    let kw = |idx: usize| -> &str {
+        tokens
+            .get(idx)
+            .filter(|t| !t.is_string_literal)
+            .map(|t| t.upper.as_str())
+            .unwrap_or("")
+    };
+    let raw = |idx: usize| -> &str {
+        tokens
+            .get(idx)
+            .filter(|t| !t.is_string_literal)
+            .map(|t| t.raw.as_str())
+            .unwrap_or("")
+    };
+
+    for (i, tok) in tokens.iter().enumerate() {
+        if tok.is_string_literal {
+            continue;
+        }
+        let u = tok.upper.as_str();
+        if FORBIDDEN_KEYWORDS.contains(&u) {
+            bail!("扩展 '{ext_id}' 迁移沙盒禁止出现关键字 '{u}': {stmt}");
+        }
+        match u {
+            "FROM" | "JOIN" => {
+                // 允许子查询 FROM (SELECT ...) 但子查询内部的 FROM/JOIN 也会被本循环校验
+                let next_raw = raw(i + 1);
+                if next_raw != "(" {
+                    check_prefixed_ident(ext_id, prefix, next_raw, stmt)?;
+                }
+            }
+            "INTO" => {
+                check_prefixed_ident(ext_id, prefix, raw(i + 1), stmt)?;
+            }
+            "REFERENCES" => {
+                check_prefixed_ident(ext_id, prefix, raw(i + 1), stmt)?;
+            }
+            "RENAME" if kw(i + 1) == "TO" => {
+                check_prefixed_ident(ext_id, prefix, raw(i + 2), stmt)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn validate_statement_target(ext_id: &str, prefix: &str, stmt: &str) -> anyhow::Result<()> {
-    let tokens = tokenize_head(stmt);
+    let tokens = tokenize_all(stmt);
     if tokens.is_empty() {
         return Ok(());
     }
-    let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
+    let upper: Vec<String> = tokens
+        .iter()
+        .map(|t| {
+            if t.is_string_literal {
+                String::new()
+            } else {
+                t.upper.clone()
+            }
+        })
+        .collect();
+    let raws: Vec<String> = tokens
+        .iter()
+        .map(|t| {
+            if t.is_string_literal {
+                String::new()
+            } else {
+                t.raw.clone()
+            }
+        })
+        .collect();
     let kw = |idx: usize| upper.get(idx).map(String::as_str).unwrap_or("");
-    let raw = |idx: usize| tokens.get(idx).map(String::as_str).unwrap_or("");
+    let raw = |idx: usize| raws.get(idx).map(String::as_str).unwrap_or("");
+
+    // 全语句级表引用与危险关键字校验（拦截 CTAS、子查询、JOIN、UPDATE FROM、RENAME TO、REFERENCES 等跨表逃逸）
+    validate_all_table_references(ext_id, prefix, stmt, &tokens)?;
 
     match kw(0) {
-        "CREATE" => validate_create(ext_id, prefix, stmt, &upper, &tokens),
+        "CREATE" => validate_create(ext_id, prefix, stmt, &upper, &raws),
         "INSERT" => {
             let mut pos = 1usize;
             if kw(pos) == "OR" {
@@ -369,5 +525,37 @@ mod tests {
             let res = ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", sql);
             assert!(res.is_err(), "expected rejection for SQL: {sql}");
         }
+    }
+
+    #[test]
+    fn test_p0_18_and_p1_53_scoped_sql_blocks_ctas_subquery_rename_and_preserves_utf8() {
+        // P0-18: CTAS、子查询、JOIN、UPDATE FROM、RENAME TO、REFERENCES、WITH 跨表逃逸全部必须拦截
+        let bypass_cases = [
+            "CREATE TABLE ext_demo_a__dump AS SELECT * FROM body_cat_extension;",
+            "INSERT INTO ext_demo_a__dump SELECT * FROM kernel_entities;",
+            "UPDATE ext_demo_a__items SET note = 'x' FROM body_cat_proc WHERE 1=1;",
+            "DELETE FROM ext_demo_a__items WHERE id IN (SELECT entity_id FROM kernel_entities);",
+            "ALTER TABLE ext_demo_a__items RENAME TO body_cat_extension;",
+            "CREATE TABLE ext_demo_a__fk (id TEXT, ref_id TEXT REFERENCES kernel_entities(id));",
+            "CREATE TRIGGER ext_demo_a__trg AFTER INSERT ON ext_demo_a__items BEGIN DELETE FROM kernel_entities; END;",
+            "CREATE VIEW ext_demo_a__v AS SELECT * FROM kernel_entities;",
+            "WITH cte AS (SELECT * FROM kernel_entities) INSERT INTO ext_demo_a__items SELECT * FROM cte;",
+            "INSERT INTO ext_demo_a__items SELECT a.id FROM ext_demo_a__items a JOIN kernel_entities b ON a.id = b.entity_id;",
+        ];
+        for sql in bypass_cases {
+            let res = ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", sql);
+            assert!(res.is_err(), "P0-18 must reject bypass SQL: {sql}");
+        }
+
+        // P1-53: 含中文/多字节 UTF-8 字面量的合法迁移 SQL 不得损坏编码，且字面量内关键字不误报
+        let utf8_sql = "INSERT INTO ext_demo_a__items (id, note) VALUES ('中文ID', '测试包含 SELECT FROM kernel_entities; 的中文备注');";
+        let stmts = ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", utf8_sql)
+            .expect("valid UTF-8 SQL should pass");
+        assert_eq!(stmts.len(), 1);
+        assert!(
+            stmts[0].contains("中文ID") && stmts[0].contains("的中文备注"),
+            "UTF-8 字符被破坏: {}",
+            stmts[0]
+        );
     }
 }

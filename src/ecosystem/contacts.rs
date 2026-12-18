@@ -135,7 +135,19 @@ impl ExternalContactsManager {
 
         let start = std::time::Instant::now();
         let probe_target = rec.health_endpoint.as_deref().unwrap_or(&rec.endpoint);
-        let (status, detail) = if probe_target.starts_with("http://") || probe_target.starts_with("https://") {
+        let probe_lower = probe_target.to_ascii_lowercase();
+        let is_cloud_imds = probe_lower.contains("169.254.169.254")
+            || probe_lower.contains("169.254.170.2")
+            || probe_lower.contains("fd00:ec2::254")
+            || probe_lower.contains("metadata.google.internal")
+            || probe_lower.contains("metadata.goog")
+            || probe_lower.contains("100.100.100.200");
+        let (status, detail) = if is_cloud_imds {
+            (
+                "blocked".to_string(),
+                "安全拦截: 禁止向云元数据服务 (IMDS) 发起探活请求".to_string(),
+            )
+        } else if probe_target.starts_with("http://") || probe_target.starts_with("https://") {
             let target_url = probe_target.to_string();
             let http_probe = move || -> Result<(String, String)> {
                 let client = crate::config::build_blocking_http_client(

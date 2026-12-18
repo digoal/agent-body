@@ -87,11 +87,11 @@ impl PlacementEngineV2 {
         }
         let (best_rule, score) = self.score_and_match_rule(&global_rules, req)?;
 
-        // 4. 计算建议绝对路径
+        // 4. 计算建议绝对路径（强约束在 base_dir 边界内）
         let base_dir = PathBuf::from(&best_rule.target_base_dir);
         let pattern = best_rule.naming_pattern.as_deref().unwrap_or("{name}/");
         let sub_path = pattern.replace("{name}", &sanitized);
-        let suggested_path = base_dir.join(sub_path);
+        let suggested_path = super::confine_subpath(&base_dir, &sub_path)?;
 
         // 5. 冲突探测
         let conflict_detected = suggested_path.exists()
@@ -138,8 +138,8 @@ impl PlacementEngineV2 {
 
         let pattern = matched.naming_pattern.as_deref().unwrap_or("{name}");
         let sub_file = pattern.replace("{name}", sanitized_name);
-        let target_dir = workspace.join(&matched.target_sub_dir);
-        let suggested_path = target_dir.join(sub_file);
+        let target_dir = super::confine_subpath(workspace, &matched.target_sub_dir).ok()?;
+        let suggested_path = super::confine_subpath(&target_dir, &sub_file).ok()?;
         let conflict_detected = suggested_path.exists();
 
         let mut guidelines = Vec::new();
@@ -274,7 +274,7 @@ pub fn sanitize_name_v2(name: &str) -> String {
         if c.is_ascii_alphanumeric() {
             out.push(c.to_ascii_lowercase());
             prev_is_sep = false;
-        } else if (c == '-' || c == '_' || c.is_whitespace() || c == '.' || c == '/')
+        } else if (c == '-' || c == '_' || c.is_whitespace() || c == '.' || c == '/' || c == '\\')
             && !prev_is_sep && !out.is_empty() {
                 out.push('_');
                 prev_is_sep = true;

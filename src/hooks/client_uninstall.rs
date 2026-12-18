@@ -96,7 +96,7 @@ fn read_configured_data_dir(config_path: &Path) -> Option<PathBuf> {
 }
 
 /// 检查 `root` 下是否仍存在未在本次 `uninstalled` 列表中的其他受管客户端产物（用于保护共享 `.ripgreprc`）。
-fn has_other_managed_clients(root: &Path, uninstalled: &[ClientType], dry_run: bool) -> bool {
+fn has_other_managed_clients(root: &Path, uninstalled: &[ClientType], _dry_run: bool) -> bool {
     for &ct in &ALL_CLIENT_TYPES {
         if ct == ClientType::Git || uninstalled.contains(&ct) {
             continue;
@@ -113,9 +113,14 @@ fn has_other_managed_clients(root: &Path, uninstalled: &[ClientType], dry_run: b
                 }
             }
         }
-        // dry_run 模式下若未实际删除，且未在 uninstalled 中的客户端有配套 hook 文件，也视为存在
-        if !dry_run && ct == ClientType::Claude && root.join(".claude/settings.local.json").exists() {
-            return true;
+        // 无论是否 dry_run，只要未在 uninstalled 中的客户端仍存在托管的 Claude 配置，即视为存在
+        if ct == ClientType::Claude {
+            let claude_settings = root.join(".claude/settings.local.json");
+            if let Ok(content) = fs::read_to_string(&claude_settings) {
+                if content.contains("agent-body") {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -180,17 +185,24 @@ pub fn run_uninstall(opts: &UninstallOptions) -> Result<UninstallReport> {
         }
         let digest_path = raw_out_dir.join(".agent-body/memory-digest.md");
         if digest_path.exists() {
-            let digest_display = digest_path.to_string_lossy().to_string();
-            remove_if_signature_matches(
-                &digest_path,
-                &["# Agent Body Memory Digest", "单向只读摘要"],
-                "非 agent-body 生成的摘要文件",
-                opts.dry_run,
-                &digest_display,
-                &mut report,
-            )?;
-            if !opts.dry_run {
-                cleanup_empty_parent_dirs(&digest_path, raw_out_dir);
+            if has_other_managed_clients(raw_out_dir, &opts.clients, opts.dry_run) {
+                report.skipped_files.push(format!(
+                    "{} (仍有其他托管客户端使用，保留共享 memory-digest.md)",
+                    digest_path.display()
+                ));
+            } else {
+                let digest_display = digest_path.to_string_lossy().to_string();
+                remove_if_signature_matches(
+                    &digest_path,
+                    &["# Agent Body Memory Digest", "单向只读摘要"],
+                    "非 agent-body 生成的摘要文件",
+                    opts.dry_run,
+                    &digest_display,
+                    &mut report,
+                )?;
+                if !opts.dry_run {
+                    cleanup_empty_parent_dirs(&digest_path, raw_out_dir);
+                }
             }
         }
     }

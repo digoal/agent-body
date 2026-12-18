@@ -318,9 +318,9 @@ fn sleep_compaction_sqlite_fallback_pause_resume_and_audit() {
     for i in 1..=5 {
         storage
             .insert_memory(&MemoryRecord {
-                provenance: "unknown".to_string(),
-                confidence: 0.0,
-                trust_level: "low".to_string(),
+                provenance: "hook".to_string(),
+                confidence: 0.7,
+                trust_level: "medium".to_string(),
                 expires_at: None,
                 last_verified_at: None,
                 contradiction_refs: Vec::new(),

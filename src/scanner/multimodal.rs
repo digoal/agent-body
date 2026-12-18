@@ -168,7 +168,7 @@ fn parse_raster_image_header(bytes: &[u8], _fmt: &str) -> (Option<u32>, Option<u
                 marker,
                 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
             );
-            if is_sof && seg_len >= 7 {
+            if is_sof && seg_len >= 8 && idx + 8 <= bytes.len() {
                 let h = u16::from_be_bytes([bytes[idx + 3], bytes[idx + 4]]) as u32;
                 let w = u16::from_be_bytes([bytes[idx + 5], bytes[idx + 6]]) as u32;
                 let comp = bytes[idx + 7];

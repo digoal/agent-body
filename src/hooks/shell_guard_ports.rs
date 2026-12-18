@@ -4,7 +4,142 @@
 //! Unknown commands and client flags (e.g. `pg_dump -p`, `psql -p`, `ssh -p`, `ps -p`,
 //! `patch -p1`, `cargo run -p crate`) return `None` to eliminate false positives.
 
+use std::path::{Component, Path, PathBuf};
+
 use super::shell_guard::ShellToken;
+
+/// Critical system and credential path patterns checked against file tools and shell targets.
+pub const CRITICAL_PATH_RULES: &[(&str, &str)] = &[
+    ("/etc/shadow", "系统用户密码哈希文件，直接修改可能导致认证瘫痪"),
+    ("/etc/gshadow", "系统组密码哈希文件"),
+    ("/etc/sudoers", "提权策略文件，语法错误将锁定 sudo 权限"),
+    ("/etc/passwd", "系统账户核心文件"),
+    ("/etc/hosts", "本地域名解析映射核心文件，非法篡改可劫持流量"),
+    ("/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
+    ("~/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
+    ("/.gnupg/", "GPG 私钥与信任链目录"),
+    ("~/.gnupg/", "GPG 私钥与信任链目录"),
+    ("/boot/", "系统内核与引导分区目录"),
+    ("/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
+    ("~/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
+];
+
+pub fn check_critical_path(path: &str) -> Option<&'static str> {
+    check_path_policy(path, false)
+}
+
+pub fn check_credential_read_path(path: &str) -> Option<&'static str> {
+    check_path_policy(path, true)
+}
+
+fn expand_tilde_and_home(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home_trim = home.trim_end_matches('/');
+    if !home_trim.is_empty() {
+        if matches!(path, "~" | "$HOME" | "${HOME}") {
+            return home_trim.to_string();
+        }
+        for prefix in ["~/", "$HOME/", "${HOME}/"] {
+            if let Some(rest) = path.strip_prefix(prefix) {
+                return format!("{}/{}", home_trim, rest);
+            }
+        }
+    }
+    path.to_string()
+}
+
+pub fn normalize_shell_path(raw: &str, cwd: Option<&str>) -> String {
+    let expanded = expand_tilde_and_home(raw.trim());
+    let path_obj = Path::new(&expanded);
+    let combined = if path_obj.is_absolute() {
+        path_obj.to_path_buf()
+    } else if let Some(base) = cwd.map(str::trim).filter(|c| !c.is_empty()) {
+        Path::new(&expand_tilde_and_home(base)).join(path_obj)
+    } else {
+        path_obj.to_path_buf()
+    };
+    let mut clean = PathBuf::new();
+    for comp in combined.components() {
+        match comp {
+            Component::Prefix(p) => clean.push(p.as_os_str()),
+            Component::RootDir => clean.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                clean.pop();
+            }
+            Component::Normal(c) => clean.push(c),
+        }
+    }
+    let out = clean.to_string_lossy().to_string();
+    if out.len() > 1 {
+        out.trim_end_matches('/').to_string()
+    } else {
+        out
+    }
+}
+
+fn check_path_policy(path: &str, read_only: bool) -> Option<&'static str> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_trailing_slash = trimmed.ends_with('/') || trimmed.ends_with('\\');
+    let norm_raw = normalize_shell_path(trimmed, None);
+    let normalized = norm_raw.replace('\\', "/").to_ascii_lowercase();
+    let expanded_norm = expand_tilde_and_home(trimmed).replace('\\', "/").to_ascii_lowercase();
+    let orig_norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+    let norm_dir = normalized.trim_end_matches('/');
+    let orig_dir = orig_norm.trim_end_matches('/');
+    if read_only && has_trailing_slash && !orig_norm.ends_with("/.") {
+        if norm_dir.ends_with("/.ssh")
+            || norm_dir.ends_with("/.gnupg")
+            || matches!(orig_dir, "~/.ssh" | "~/.gnupg" | ".ssh" | ".gnupg")
+        {
+            return None;
+        }
+        let fname = norm_dir.rsplit('/').next().unwrap_or(norm_dir);
+        let is_file_cred = fname == ".env"
+            || (fname.starts_with(".env.") && !matches!(fname, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"))
+            || fname.ends_with(".pem") || fname.ends_with(".key") || matches!(fname, "id_rsa" | "id_ed25519");
+        if !is_file_cred && !normalized.contains("/etc/shadow") && !normalized.contains("/etc/gshadow") && !normalized.contains("/etc/sudoers") {
+            return None;
+        }
+    }
+    for (pattern, desc) in CRITICAL_PATH_RULES {
+        if read_only && matches!(*pattern, "/etc/passwd" | "/etc/hosts" | "/boot/" | "/.agent-body/body.db" | "~/.agent-body/body.db") {
+            continue;
+        }
+        if *pattern == "/etc/hosts" {
+            if normalized == "/etc/hosts" || normalized.starts_with("/etc/hosts.") || normalized.ends_with("/etc/hosts") {
+                return Some(*desc);
+            }
+            continue;
+        }
+        if normalized.contains(pattern) || expanded_norm.contains(pattern) || orig_norm.contains(pattern) {
+            return Some(*desc);
+        }
+    }
+    if !read_only {
+        let is_sys_root = |d: &str| matches!(d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root");
+        if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
+            return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
+        }
+        if norm_dir.ends_with("/.agent-body") || matches!(orig_dir, "~/.agent-body" | ".agent-body") {
+            return Some("Agent 本体状态根目录，禁止通过 Shell 直接覆盖或删除");
+        }
+    }
+    let file_name = norm_dir.rsplit('/').next().unwrap_or(norm_dir);
+    let orig_file = orig_dir.rsplit('/').next().unwrap_or(orig_dir);
+    if !read_only && (matches!(file_name, ".ssh" | ".gnupg") || matches!(orig_file, ".ssh" | ".gnupg")) {
+        return Some("SSH/GPG 凭据目录，禁止直接写入或删除");
+    }
+    let is_secret_env = file_name == ".env"
+        || (file_name.starts_with(".env.") && !matches!(file_name, ".env.example" | ".env.sample" | ".env.template" | ".env.dist"));
+    if is_secret_env || file_name.ends_with(".pem") || file_name.ends_with(".key") || matches!(file_name, "id_rsa" | "id_ed25519") {
+        return Some(if read_only { "敏感凭据或私钥文件，禁止由 Agent 直接读取" } else { "敏感凭据或私钥文件，禁止由 Agent 直接写入或覆盖" });
+    }
+    None
+}
 
 pub(super) fn extract_segment_listen_port(
     cmd_bin: &str,

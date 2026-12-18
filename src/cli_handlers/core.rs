@@ -225,41 +225,52 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白 (--content)");
                     }
                     let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let has_local_cas_opts = supersedes.is_some()
+                        || expected_version.is_some()
+                        || expires_at.is_some()
+                        || !evidence.is_empty();
                     if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
                         || fk_opt.is_some()
                         || expected_epoch.is_some()
                     {
-                        if let Ok(tx_prov) = cfg.build_tx_memory_provider(storage.clone()) {
-                            if tx_prov.tx_health().map(|h| h.connected).unwrap_or(false) {
-                                let fk = fk_opt
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| format!("cli:{}", uuid::Uuid::new_v4()));
-                                let scope = tenant_scope
-                                    .as_deref()
-                                    .map(str::trim)
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or(&cfg.memory.pg_tenant_scope)
-                                    .to_string();
-                                let out = tx_prov.append_tx_event(&agent_body::memory::TxMemoryWriteInput {
-                                    body_id: agent_body::body::manifest::compute_body_id(),
-                                    tenant_scope: scope,
-                                    fact_key: fk.clone(),
-                                    memory_type: r#type.clone(),
-                                    content: content.clone(),
-                                    summary: summary.clone(),
-                                    tags: vec![],
-                                    evidence_tier: agent_body::memory::TxEvidenceTier::parse_str(&evidence_tier),
-                                    salience_score: 0.75,
-                                    expected_epoch,
-                                    source_agent: Some("cli".to_string()),
-                                    source_session: None,
-                                    embedding_ref: None,
-                                })?;
-                                println!(
-                                    "✅ 事务级记忆已保存 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
-                                    out.event_id, fk, out.tx_epoch, out.retries
-                                );
-                                return Ok(());
+                        if has_local_cas_opts && (fk_opt.is_some() || expected_epoch.is_some()) {
+                            anyhow::bail!(
+                                "CONFLICTING_MEMORY_OPTIONS: --fact-key/--expected-epoch (PG MVCC) 与 --supersedes/--expected-version/--expires-at/--evidence (本地版本 CAS) 不可同时混用，请按目标后端二选一"
+                            );
+                        }
+                        if !has_local_cas_opts {
+                            if let Ok(tx_prov) = cfg.build_tx_memory_provider(storage.clone()) {
+                                if tx_prov.tx_health().map(|h| h.connected).unwrap_or(false) {
+                                    let fk = fk_opt
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| format!("cli:{}", uuid::Uuid::new_v4()));
+                                    let scope = tenant_scope
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or(&cfg.memory.pg_tenant_scope)
+                                        .to_string();
+                                    let out = tx_prov.append_tx_event(&agent_body::memory::TxMemoryWriteInput {
+                                        body_id: agent_body::body::manifest::compute_body_id(),
+                                        tenant_scope: scope,
+                                        fact_key: fk.clone(),
+                                        memory_type: r#type.clone(),
+                                        content: content.clone(),
+                                        summary: summary.clone(),
+                                        tags: vec![],
+                                        evidence_tier: agent_body::memory::TxEvidenceTier::parse_str(&evidence_tier),
+                                        salience_score: 0.75,
+                                        expected_epoch,
+                                        source_agent: Some("cli".to_string()),
+                                        source_session: None,
+                                        embedding_ref: None,
+                                    })?;
+                                    println!(
+                                        "✅ 事务级记忆已保存 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
+                                        out.event_id, fk, out.tx_epoch, out.retries
+                                    );
+                                    return Ok(());
+                                }
                             }
                         }
                     }

@@ -100,7 +100,8 @@ impl NonceCache {
                 return false;
             }
         }
-        map.insert(key, now_ms + window_ms);
+        // 保留 2 * window_ms 防止未来时间戳信封在时间窗内提前过期并被重放
+        map.insert(key, now_ms.saturating_add(window_ms.saturating_mul(2)));
         true
     }
 }
@@ -167,15 +168,29 @@ pub fn verify_envelope(
         )
     })?;
 
-    // 1. 校验时间窗
+    // 1. 校验时间窗与 TTL（使用无溢出 abs_diff，避免极端 timestamp_ms 触发 i64 溢出 panic）
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let window_ms = (mesh_cfg.replay_window_secs.max(10) as i64) * 1000;
-    if (now_ms - env.timestamp_ms).abs() > window_ms {
+    let window_ms_u64 = (mesh_cfg.replay_window_secs.max(10)).saturating_mul(1000);
+    if now_ms.abs_diff(env.timestamp_ms) > window_ms_u64 {
         return Err(MeshAuthError::new(
             StatusCode::UNAUTHORIZED,
             "Unauthorized: envelope timestamp outside replay window",
         ));
     }
+    if env.ttl_secs == 0 {
+        return Err(MeshAuthError::new(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: envelope ttl_secs must be positive",
+        ));
+    }
+    let ttl_ms = (env.ttl_secs as i128).saturating_mul(1000);
+    if (now_ms as i128) > (env.timestamp_ms as i128).saturating_add(ttl_ms) {
+        return Err(MeshAuthError::new(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: envelope TTL expired",
+        ));
+    }
+    let window_ms = i64::try_from(window_ms_u64).unwrap_or(i64::MAX / 4);
 
     // 2. 校验 payload_sha256
     let actual_sha = sha256_json_hex(&env.payload).map_err(|e| {
@@ -197,16 +212,49 @@ pub fn verify_envelope(
         ));
     }
 
-    // 4. 校验 Scope（如果节点配置了 peer_scopes，则必须在白名单内）
-    if let Some(allowed) = mesh_cfg.peer_scopes.get(&env.from_node) {
-        if !allowed.iter().any(|s| s == required_scope || s == "*") {
+    // 3.5 校验目标节点绑定（当本机配置了 node_id 且信封指定非 URL 逻辑节点名时，防跨节点定向重放）
+    if let Some(local_node) = mesh_cfg
+        .node_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let target_node = env.to_node.trim();
+        let is_url_addressed =
+            target_node.starts_with("http://") || target_node.starts_with("https://");
+        if !target_node.is_empty() && !is_url_addressed && target_node != local_node {
             return Err(MeshAuthError::new(
                 StatusCode::FORBIDDEN,
-                format!("Forbidden: peer `{}` lacks required scope `{}`", env.from_node, required_scope),
+                format!(
+                    "Forbidden: envelope to_node `{}` does not match local node_id `{}`",
+                    target_node, local_node
+                ),
             ));
         }
     }
-    if !env.scopes.is_empty() && !env.scopes.iter().any(|s| s == required_scope || s == "*") {
+
+    // 4. 校验 Scope（配置了 peer_scopes 时采用默认拒绝策略；且信封自身 scopes 必须显式包含所需 scope）
+    if !mesh_cfg.peer_scopes.is_empty() {
+        let Some(allowed) = mesh_cfg.peer_scopes.get(&env.from_node) else {
+            return Err(MeshAuthError::new(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "Forbidden: peer `{}` is not registered in configured peer_scopes",
+                    env.from_node
+                ),
+            ));
+        };
+        if !allowed.iter().any(|s| s == required_scope || s == "*") {
+            return Err(MeshAuthError::new(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "Forbidden: peer `{}` lacks required scope `{}`",
+                    env.from_node, required_scope
+                ),
+            ));
+        }
+    }
+    if !env.scopes.iter().any(|s| s == required_scope || s == "*") {
         return Err(MeshAuthError::new(
             StatusCode::FORBIDDEN,
             format!("Forbidden: envelope scopes do not include `{}`", required_scope),
@@ -284,5 +332,118 @@ mod tests {
         .expect("build");
         let deny_scope = verify_envelope(&env2, "transfer:artifact", &cfg, &secret, &cache).unwrap_err();
         assert_eq!(deny_scope.status, StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn test_p0_11_envelope_header_tamper_ttl_overflow_and_peer_scope_default_deny() {
+        let mut cfg = MeshConfig {
+            node_id: Some("node-b".into()),
+            ..Default::default()
+        };
+        cfg.peer_scopes.insert("node-a".into(), vec!["exchange:dialogue".into()]);
+        let secret = Some("mesh-sec-p0-11".to_string());
+        let cache = NonceCache::new();
+
+        // 1) 篡改 from_agent / scopes / ttl_secs 必须触发签名失效 (401)
+        let mut tampered_agent = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-a",
+            "agent-1",
+            "node-b",
+            "agent-2",
+            vec!["exchange:dialogue".into()],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        tampered_agent.from_agent = "impersonated-admin".into();
+        let err = verify_envelope(&tampered_agent, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::UNAUTHORIZED);
+
+        // 2) 极端 timestamp_ms = i64::MIN 不得触发溢出 panic，应返回 401
+        let mut extreme_ts = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-a",
+            "agent-1",
+            "node-b",
+            "agent-2",
+            vec!["exchange:dialogue".into()],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        extreme_ts.timestamp_ms = i64::MIN;
+        let err = verify_envelope(&extreme_ts, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::UNAUTHORIZED);
+
+        // 3) 过期 TTL（即使仍在 replay_window 内）必须拒绝
+        let mut expired_ttl = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-a",
+            "agent-1",
+            "node-b",
+            "agent-2",
+            vec!["exchange:dialogue".into()],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        expired_ttl.timestamp_ms = chrono::Utc::now().timestamp_millis() - 10_000;
+        expired_ttl.ttl_secs = 2;
+        expired_ttl.signature =
+            hmac_sha256_hex("mesh-sec-p0-11", expired_ttl.canonical_signing_string().as_bytes());
+        let err = verify_envelope(&expired_ttl, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::UNAUTHORIZED);
+
+        // 4) 未在 peer_scopes 中注册的节点必须默认拒绝 (403)
+        let unlisted = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-stranger",
+            "agent-x",
+            "node-b",
+            "agent-2",
+            vec!["exchange:dialogue".into()],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        let err = verify_envelope(&unlisted, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+
+        // 5) 发往其他逻辑节点的信封在本节点必须拒绝 (403)
+        let wrong_target = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-a",
+            "agent-1",
+            "node-other",
+            "agent-2",
+            vec!["exchange:dialogue".into()],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        let err = verify_envelope(&wrong_target, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
+
+        // 6) 空 scopes 必须拒绝 (403)
+        let empty_scopes = MeshEnvelope::build_signed(
+            "dialogue",
+            "node-a",
+            "agent-1",
+            "node-b",
+            "agent-2",
+            vec![],
+            serde_json::json!({"content": "hi"}),
+            "mesh-sec-p0-11",
+        )
+        .expect("build");
+        let err = verify_envelope(&empty_scopes, "exchange:dialogue", &cfg, &secret, &cache)
+            .unwrap_err();
+        assert_eq!(err.status, StatusCode::FORBIDDEN);
     }
 }

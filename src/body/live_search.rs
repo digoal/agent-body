@@ -114,8 +114,14 @@ fn collect_rg_stream(
 }
 
 fn parse_grep_line(line: &str) -> Option<(String, usize, String)> {
-    // Format: /abs/or/rel/path:123:line text
-    let first_colon = line.find(':')?;
+    // Format: /abs/or/rel/path:123:line text (also supports Windows drive letter C:\path:123:text)
+    let bytes = line.as_bytes();
+    let search_from = if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        2
+    } else {
+        0
+    };
+    let first_colon = search_from + line[search_from..].find(':')?;
     let path = &line[..first_colon];
     let rest = &line[first_colon + 1..];
     let second_colon = rest.find(':')?;
@@ -411,8 +417,13 @@ fn run_walkdir_full_baseline(
             let mut matched_ln = None;
             let mut snippet = String::new();
 
-            if let Ok(bytes) = std::fs::read(p) {
-                if bytes.len() <= 5 * 1024 * 1024 && !bytes[..bytes.len().min(2048)].contains(&0) {
+            let file_size_ok = entry
+                .metadata()
+                .map(|m| m.len() <= 5 * 1024 * 1024)
+                .unwrap_or(false);
+            if file_size_ok {
+                if let Ok(bytes) = std::fs::read(p) {
+                    if !bytes[..bytes.len().min(2048)].contains(&0) {
                     let body = String::from_utf8_lossy(&bytes);
                     let body_lower = body.to_ascii_lowercase();
                     if body_lower.contains(&q_lower) {
@@ -437,6 +448,7 @@ fn run_walkdir_full_baseline(
                             matched_ln = Some(idx + 1);
                             snippet = truncate_line(line, 140);
                         }
+                    }
                     }
                 }
             }

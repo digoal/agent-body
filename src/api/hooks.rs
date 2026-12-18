@@ -172,7 +172,7 @@ impl AgentHookEngine {
                     crate::audit::AuditEventInput::in_agent("hook", "hook_pre_token_guard", tool_name)
                         .with_target("tool_arg", target)
                         .with_concurrency_mode("TOKEN_GUARD")
-                        .with_outcome("rewritten")
+                        .with_outcome("warn")
                         .with_delta(serde_json::json!({
                             "overwrite": overwrite,
                             "suggestion": suggestion,

@@ -137,6 +137,59 @@ fn escape_sd_param(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace(']', "\\]")
+        .replace(['\r', '\n'], " ")
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = u64::from(m) + if m > 2 { 0 } else { 12 } - 3;
+    let doy = (153 * mp + 2) / 5 + u64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe as i64 - 719468
+}
+
+fn rfc3339_to_unix_nanos_string(ts: &str) -> String {
+    let s = ts.trim();
+    if s.len() < 20 || !s.is_ascii() {
+        return "0".to_string();
+    }
+    let Ok(year) = s[0..4].parse::<i64>() else { return "0".to_string(); };
+    let Ok(month) = s[5..7].parse::<u32>() else { return "0".to_string(); };
+    let Ok(day) = s[8..10].parse::<u32>() else { return "0".to_string(); };
+    let Ok(hour) = s[11..13].parse::<i64>() else { return "0".to_string(); };
+    let Ok(min) = s[14..16].parse::<i64>() else { return "0".to_string(); };
+    let Ok(sec) = s[17..19].parse::<i64>() else { return "0".to_string(); };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return "0".to_string();
+    }
+    let mut rest = &s[19..];
+    let mut nanos: i128 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let frac = &after_dot[..digits_len];
+        let mut scale: i128 = 100_000_000;
+        for b in frac.bytes().take(9) {
+            nanos += i128::from(b - b'0') * scale;
+            scale /= 10;
+        }
+        rest = &after_dot[digits_len..];
+    }
+    let tz_offset_secs: i64 = if rest == "Z" || rest == "z" {
+        0
+    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 6 {
+        let sign = if rest.starts_with('+') { 1 } else { -1 };
+        let Ok(oh) = rest[1..3].parse::<i64>() else { return "0".to_string(); };
+        let Ok(om) = rest[4..6].parse::<i64>() else { return "0".to_string(); };
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return "0".to_string();
+    };
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
+    let total = i128::from(secs) * 1_000_000_000 + nanos;
+    total.max(0).to_string()
 }
 
 /// 格式化单条 OpenTelemetry (OTLP JSON) LogRecord
@@ -151,7 +204,7 @@ pub fn format_otlp_log_record(env: &AuditEnvelope, host: &str, app: &str) -> Val
             },
             "scopeLogs": [{
                 "logRecords": [{
-                    "timeUnixNano": env.recorded_at,
+                    "timeUnixNano": rfc3339_to_unix_nanos_string(&env.recorded_at),
                     "severityText": if env.outcome == "ok" { "INFO" } else { "WARN" },
                     "body": { "stringValue": format!("{} {} -> {}", env.operation, env.target, env.outcome) },
                     "attributes": [
@@ -283,6 +336,10 @@ impl BgWorkerRoutine for SiemFlushWorker {
         let mut emitted = 0usize;
         for (idx, env) in batch.iter().enumerate() {
             if cancel.is_cancelled() {
+                // 取消时将剩余未刷盘事件放回缓冲，防止审计丢失
+                for rem in &batch[idx..] {
+                    let _requeue = self.buffer.push(rem.clone());
+                }
                 break;
             }
             let payload = match self.config.format {
@@ -296,7 +353,7 @@ impl BgWorkerRoutine for SiemFlushWorker {
                     "record": format_otlp_log_record(env, &self.config.host_name, &self.config.app_name),
                 }),
             };
-            ctx.table_am().event_append(
+            if let Err(err) = ctx.table_am().event_append(
                 "siem_outbox",
                 &KernelEventRecord {
                     schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
@@ -310,7 +367,12 @@ impl BgWorkerRoutine for SiemFlushWorker {
                     evidence_sha256: env.evidence_sha256.clone(),
                     action: env.action.clone(),
                 },
-            )?;
+            ) {
+                for rem in &batch[idx..] {
+                    let _requeue = self.buffer.push(rem.clone());
+                }
+                return Err(err);
+            }
             emitted += 1;
         }
 

@@ -75,7 +75,7 @@ pub struct EnvelopeRuleSpec {
 pub struct AutonomyEnvelope;
 
 impl AutonomyEnvelope {
-    pub fn is_forbidden_target(target: &str) -> Option<&'static str> {
+    fn check_forbidden_candidate(candidate: &str) -> Option<&'static str> {
         let forbidden_patterns = [
             ("/etc/shadow", "系统影子口令文件属于 L3 绝对禁区"),
             ("/etc/sudoers", "系统提权配置属于 L3 绝对禁区"),
@@ -85,7 +85,7 @@ impl AutonomyEnvelope {
             ("id_rsa", "SSH 私钥文件属于 L3 绝对禁区"),
             ("id_ed25519", "SSH 私钥文件属于 L3 绝对禁区"),
         ];
-        let normalized = target.trim().to_ascii_lowercase().replace('\\', "/");
+        let normalized = candidate.trim().to_ascii_lowercase().replace('\\', "/");
         for (pat, reason) in forbidden_patterns {
             if normalized.contains(pat) {
                 return Some(reason);
@@ -106,6 +106,20 @@ impl AutonomyEnvelope {
             || file_name.ends_with(".key")
         {
             return Some("敏感凭据或密钥文件属于 L3 保护范围，禁止直接读写或明文入库");
+        }
+        None
+    }
+
+    pub fn is_forbidden_target(target: &str) -> Option<&'static str> {
+        if let Some(reason) = Self::check_forbidden_candidate(target) {
+            return Some(reason);
+        }
+        let slash_target = target.trim().replace('\\', "/");
+        let lex = crate::hooks::shell_guard::normalize_shell_path(&slash_target, None);
+        if !lex.is_empty() && lex != slash_target {
+            if let Some(reason) = Self::check_forbidden_candidate(&lex) {
+                return Some(reason);
+            }
         }
         None
     }
@@ -140,9 +154,6 @@ impl AutonomyEnvelope {
                 | "envelope"
                 | "mesh_body_manifest"
                 | "status"
-                | "perf_report"
-                | "perf_awr"
-                | "perf_snapshot"
                 | "perf_snapshots"
                 | "perf_reports"
                 | "audit_query"
@@ -226,6 +237,12 @@ impl AutonomyEnvelope {
                 | "handoff_resume"
                 | "perf_tune"
                 | "perf_delete"
+                | "perf_snapshot"
+                | "perf_report"
+                | "perf_awr"
+                | "ab_compare"
+                | "mesh_transfer_reject"
+                | "mesh_dialogue_ack"
                 | "sleep_compaction"
                 | "fast_weight_compaction"
                 | "selective_unlearn"

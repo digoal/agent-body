@@ -38,7 +38,8 @@ impl McpToolRegistry {
                             "tools": tools.iter().filter_map(|t| t.get("name").and_then(|v| v.as_str())).collect::<Vec<_>>(),
                         }))?)
                     }
-                    _ => Ok(serde_json::to_string_pretty(&DemoEngine::list_scenarios())?),
+                    "list" => Ok(serde_json::to_string_pretty(&DemoEngine::list_scenarios())?),
+                    other => bail!("未知 body_demo_scenario action: {}", other),
                 }
             }
 
@@ -259,7 +260,7 @@ impl McpToolRegistry {
                         let exp = engine.export_to_parquet("audit_events", out_path)?;
                         Ok(serde_json::to_string_pretty(&exp)?)
                     }
-                    _ => {
+                    "query" | "list" => {
                         let filter = AuditQueryFilter {
                             domain: args.get("domain").and_then(|v| v.as_str()).map(|s| s.to_string()),
                             actor_kind: args.get("actor_kind").and_then(|v| v.as_str()).map(|s| s.to_string()),
@@ -278,6 +279,7 @@ impl McpToolRegistry {
                             "events": rows,
                         }))?)
                     }
+                    other => bail!("未知 body_audit_query action: {}", other),
                 }
             }
 

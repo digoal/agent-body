@@ -150,7 +150,7 @@ impl HomeostasisVitalsEngine {
         cache_roots: &[std::path::PathBuf],
     ) -> HomeostasisVitals {
         let body_id = compute_body_id();
-        let assessed_at = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
+        let assessed_at = Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
         let mut recommended_l1_actions = Vec::new();
 
         // 1. 感官清晰度 (25%): 资产描述 + 向量回填 + 事实图谱项目连通度（SQL 精确计数，消除采样截断）
@@ -244,10 +244,13 @@ impl HomeostasisVitalsEngine {
             .iter()
             .filter(|a| a.category != "cli_command")
             .collect();
-        let lease_hits = reflex_audits.iter().filter(|a| a.outcome == "success").count();
         let lease_misses = reflex_audits
             .iter()
             .filter(|a| a.category == "hook_post_recovery" || a.outcome == "failed")
+            .count();
+        let lease_hits = reflex_audits
+            .iter()
+            .filter(|a| a.category != "hook_post_recovery" && a.outcome == "success")
             .count();
         let reflex_samples = lease_hits + lease_misses;
         let reflex_score = if reflex_samples == 0 {
@@ -284,12 +287,34 @@ impl HomeostasisVitalsEngine {
             recommended_l1_actions.push("执行 freshness_reconcile 与记忆冲突归档".to_string());
         }
 
-        // 4. 代谢健康度 (20%): 磁盘余量 + 过期协作锁清理健康度
+        // 4. 代谢健康度 (20%): 磁盘余量（忽略只读/虚拟挂载点如 squashfs/overlay/tmpfs）+ 过期协作锁清理健康度
         let disks = Disks::new_with_refreshed_list();
         let max_used_pct = disks
             .list()
             .iter()
-            .filter(|d| d.total_space() > 0)
+            .filter(|d| {
+                if d.total_space() == 0 {
+                    return false;
+                }
+                let fs = d.file_system().to_string_lossy().to_ascii_lowercase();
+                let mp = d.mount_point().to_string_lossy();
+                if mp.starts_with("/snap/") || mp.starts_with("/System/Volumes/VM") {
+                    return false;
+                }
+                !matches!(
+                    fs.as_str(),
+                    "squashfs"
+                        | "overlay"
+                        | "tmpfs"
+                        | "devtmpfs"
+                        | "devfs"
+                        | "autofs"
+                        | "iso9660"
+                        | "cramfs"
+                        | "erofs"
+                        | "fuse.squashfuse"
+                )
+            })
             .map(|d| {
                 let used = d.total_space().saturating_sub(d.available_space());
                 (used as f64 / d.total_space() as f64) * 100.0

@@ -1067,7 +1067,7 @@ function showNodeDrawer(node) {
       ${rawJsonDrawer(node.metadata, "查看完整元数据 JSON")}
     </div>
   `;
-  mirrorBlackScreen(`agent-body links query --id "${node.id}"`, "body_links_query", { id: node.id, type: node.nt });
+  mirrorBlackScreen(`agent-body links query "${node.id}"`, "body_links_query", { id: node.id, type: node.nt });
 
   document.getElementById("btn-expand-dir-node")?.addEventListener("click", () => {
     if (node.canonical_path) {
@@ -1093,7 +1093,7 @@ function showNodeDrawer(node) {
     extra.innerHTML = '<div class="muted-text">正在穿透 CodeGraph...</div>';
     try {
       const cg = await apiGet(`/api/v1/links/codegraph?path=${encodeURIComponent(cgPath)}`);
-      mirrorBlackScreen(`agent-body links codegraph --path "${cgPath}"`, "body_codegraph_bridge", { path: cgPath });
+      mirrorBlackScreen(`agent-body links codegraph "${cgPath}"`, "body_codegraph_bridge", { path: cgPath });
       const info = cg.project_info || {};
       extra.innerHTML = `
         <div class="item-top"><strong>🔬 CodeGraph 状态</strong> ${cg.has_codegraph ? '<span class="badge badge-ok">已索引</span>' : '<span class="badge">未索引</span>'}</div>
@@ -1429,7 +1429,7 @@ async function registerAssetFromWeb() {
   const description = document.getElementById("asset-reg-desc")?.value || "";
   try {
     await apiPost("/api/v1/assets/register", { path, asset_type, description });
-    mirrorBlackScreen(`agent-body asset register --path "${path}" --asset-type ${asset_type}`, "body_asset_register", { path, type: asset_type, description });
+    mirrorBlackScreen(`agent-body asset register --path "${path}" --type ${asset_type}`, "body_asset_register", { path, type: asset_type, description });
     loadAssetsPanel();
   } catch (e) {
     alert("登记失败: " + e.message);

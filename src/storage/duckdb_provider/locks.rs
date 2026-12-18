@@ -25,7 +25,9 @@ impl DuckDbStorageProvider {
             )?;
             let mut rows = stmt.query(params![lock.resource_type, lock.resource_id, now])?;
 
+            let mut same_owner_old_ids: Vec<String> = Vec::new();
             while let Some(row) = rows.next()? {
+                let existing_lock_id: String = row.get(0)?;
                 let existing_scope: String = row.get(1)?;
                 let existing_holder: String = row.get(2)?;
                 let existing_meta_raw: Option<String> = row.get(3)?;
@@ -39,6 +41,11 @@ impl DuckDbStorageProvider {
                     &lock.holder_agent,
                     lock.metadata.as_ref(),
                 ) {
+                    if existing_lock_id != lock.lock_id
+                        && (existing_scope == "exclusive" || lock.scope == "exclusive")
+                    {
+                        same_owner_old_ids.push(existing_lock_id);
+                    }
                     continue;
                 }
 
@@ -48,6 +55,12 @@ impl DuckDbStorageProvider {
             }
             drop(rows);
             drop(stmt);
+            for old_id in &same_owner_old_ids {
+                conn.execute(
+                    "DELETE FROM coordination_locks WHERE lock_id = ?1",
+                    params![old_id],
+                )?;
+            }
 
             if matches!(lock.resource_type.as_str(), "file" | "directory") {
                 let mut hierarchy_stmt = conn.prepare(
@@ -328,26 +341,43 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_pop_next_lock_waiter(&self, resource_type: &str, resource_id: &str) -> Result<Option<LockWaitEntry>> {
         let conn = self.lock_conn()?;
         let now = chrono::Utc::now().to_rfc3339();
-        let mut stmt = conn.prepare(
-            "SELECT wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status
-             FROM lock_wait_queue
-             WHERE resource_type = ?1 AND resource_id = ?2 AND status = 'waiting'
-               AND COALESCE(try_cast(timeout_at AS TIMESTAMPTZ) > try_cast(?3 AS TIMESTAMPTZ), timeout_at > ?3)
-             ORDER BY priority ASC, enqueued_at ASC LIMIT 1"
-        )?;
-        let mut rows = stmt.query_map(params![resource_type, resource_id, now], Self::map_wait_row)?;
-        if let Some(first) = rows.next() {
-            let mut item = first?;
-            drop(rows);
-            drop(stmt);
-            conn.execute(
-                "UPDATE lock_wait_queue SET status = 'notified' WHERE wait_id = ?1",
-                params![item.wait_id],
+        conn.execute_batch("BEGIN TRANSACTION;")?;
+        let res: Result<Option<LockWaitEntry>> = (|| {
+            let mut stmt = conn.prepare(
+                "SELECT wait_id, resource_type, resource_id, scope, waiting_agent, priority, enqueued_at, timeout_at, status
+                 FROM lock_wait_queue
+                 WHERE resource_type = ?1 AND resource_id = ?2 AND status = 'waiting'
+                   AND COALESCE(try_cast(timeout_at AS TIMESTAMPTZ) > try_cast(?3 AS TIMESTAMPTZ), timeout_at > ?3)
+                 ORDER BY priority ASC, enqueued_at ASC LIMIT 1"
             )?;
-            item.status = "notified".to_string();
-            Ok(Some(item))
-        } else {
-            Ok(None)
+            let mut rows = stmt.query_map(params![resource_type, resource_id, now], Self::map_wait_row)?;
+            if let Some(first) = rows.next() {
+                let mut item = first?;
+                drop(rows);
+                drop(stmt);
+                let affected = conn.execute(
+                    "UPDATE lock_wait_queue SET status = 'notified' WHERE wait_id = ?1 AND status = 'waiting'",
+                    params![item.wait_id],
+                )?;
+                if affected > 0 {
+                    item.status = "notified".to_string();
+                    Ok(Some(item))
+                } else {
+                    Ok(None)
+                }
+            } else {
+                Ok(None)
+            }
+        })();
+        match res {
+            Ok(v) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _rb = conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
         }
     }
 

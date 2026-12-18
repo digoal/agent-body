@@ -232,7 +232,6 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 }
             }
             BodyCommands::Peers { json } => {
-                let cfg = Config::load_or_default(None).unwrap_or_default();
                 let client = agent_body::mesh::MeshClient::new(&cfg.mesh, cfg.web.auth_token.clone());
                 let peers = client.query_peer_body_manifests();
                 if json {
@@ -644,7 +643,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         status_icon,
                         local_ts,
                         r.agent_id,
-                        &r.session_id[..r.session_id.len().min(12)],
+                        r.session_id.chars().take(12).collect::<String>(),
                         r.client,
                         r.event_count,
                         r.mcp_calls,
@@ -767,7 +766,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         println!(
                             "  #{:<2} {:<14} agent={:<18} client={:<10} {}={}{} events={} err={} p95={:.1}ms idle={}s wm={}",
                             e.rank,
-                            &e.session_id[..e.session_id.len().min(12)],
+                            e.session_id.chars().take(12).collect::<String>(),
                             e.agent_id,
                             e.client,
                             e.metric_label,
@@ -804,6 +803,14 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             ttl_secs,
             json,
         } => {
+            if std::env::var("AGENT_BODY_SESSION_ID")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false)
+            {
+                anyhow::bail!(
+                    "安全红线拦截：检测到活跃 Agent 会话环境变量 (AGENT_BODY_SESSION_ID)，禁止在 Agent 进程内自签发带外 L2 审批令牌；请在人工终端执行 `agent-body body approve`"
+                );
+            }
             let env_user = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .ok()

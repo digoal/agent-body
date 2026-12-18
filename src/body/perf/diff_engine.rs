@@ -27,7 +27,7 @@ pub struct BodyPerfEngine;
 
 impl BodyPerfEngine {
     fn save_meta_json(provider: &dyn StorageProvider, key: &str, val: serde_json::Value) -> Result<()> {
-        let now = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
+        let now = Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
         let rec = crate::storage::models::BenchmarkRunRecord {
             run_id: key.to_string(),
             suite_name: "perf_internal".to_string(),
@@ -155,7 +155,7 @@ impl BodyPerfEngine {
             body_id: compute_body_id(),
             label: label.unwrap_or("manual").to_string(),
             is_baseline: set_baseline,
-            captured_at: Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string(),
+            captured_at: Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
             homeostasis_score: vitals.overall_score,
             time_model,
             wait_events,
@@ -254,7 +254,7 @@ impl BodyPerfEngine {
             body_id: compute_body_id(),
             label: label.to_string(),
             is_baseline: false,
-            captured_at: Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string(),
+            captured_at: Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
             homeostasis_score: vitals.overall_score,
             time_model,
             wait_events,
@@ -688,7 +688,7 @@ impl BodyPerfEngine {
             target_snap.top_operations.into_iter().take(6).collect();
 
         let report_id = format!("perf-{}", Local::now().format("%Y%m%d-%H%M%S-%3f"));
-        let generated_at = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
+        let generated_at = Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
 
         let mut md = String::new();
         writeln!(md, "# 📈 Agent Body 性能体检与快照差分报告 ({})\n", report_id)?;

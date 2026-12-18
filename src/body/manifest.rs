@@ -58,7 +58,7 @@ impl BodyManifestEngine {
     pub fn build(storage: &Storage) -> BodyManifest {
         let body_id = compute_body_id();
         let hostname = System::host_name().unwrap_or_else(|| "localhost".to_string());
-        let generated_at = Local::now().format("%Y-%m-%dT%H:%M:%S+08:00").to_string();
+        let generated_at = Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
 
         let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
         let fact_edges = storage.list_all_fact_edges(4000).unwrap_or_default();

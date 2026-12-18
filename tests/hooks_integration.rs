@@ -627,3 +627,94 @@ fn test_phase84_multiclient_bridge_and_replay_bench_integration() {
     std::env::remove_var("AGENT_BODY_PRESCRIPTION_INJECTIONS");
 }
 
+#[test]
+fn test_p0_04_bridge_pre_tool_alias_fields_and_symlink_blocking() {
+    use agent_body::config::Config;
+    use agent_body::hooks::bridge::handle_bridge_with_storage_for_client;
+    use agent_body::hooks::bridge_clients::BridgeClient;
+
+    let storage = Storage::open_in_memory().expect("open storage");
+    let cfg = Config::default();
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // 1) AGY camelCase / PascalCase tool aliases & AbsolutePath / TargetFile fields must be caught
+    let abs_payload = serde_json::json!({
+        "toolCall": {
+            "name": "write_to_file",
+            "arguments": { "TargetFile": "/etc/passwd", "CodeContent": "x" }
+        }
+    })
+    .to_string();
+    let res = handle_bridge_with_storage_for_client(
+        "pre_tool",
+        BridgeClient::Agy,
+        &abs_payload,
+        &cfg,
+        &storage,
+    )
+    .expect("bridge");
+    assert_eq!(res["decision"], "deny", "TargetFile=/etc/passwd must be denied: {}", res);
+
+    let read_abs_payload = serde_json::json!({
+        "toolCall": {
+            "name": "Read",
+            "arguments": { "AbsolutePath": "/etc/shadow" }
+        }
+    })
+    .to_string();
+    let res_read = handle_bridge_with_storage_for_client(
+        "pre_tool",
+        BridgeClient::Agy,
+        &read_abs_payload,
+        &cfg,
+        &storage,
+    )
+    .expect("bridge");
+    assert_eq!(res_read["decision"], "deny", "AbsolutePath=/etc/shadow must be denied: {}", res_read);
+
+    // 2) Write/edit tool with missing/empty path must fail closed
+    let empty_write = serde_json::json!({
+        "toolCall": {
+            "name": "Write",
+            "arguments": {}
+        }
+    })
+    .to_string();
+    let res_empty = handle_bridge_with_storage_for_client(
+        "pre_tool",
+        BridgeClient::Agy,
+        &empty_write,
+        &cfg,
+        &storage,
+    )
+    .expect("bridge");
+    assert_eq!(res_empty["decision"], "deny", "Write with empty path must fail closed: {}", res_empty);
+
+    // 3) Symlink pointing to sensitive file must be resolved and blocked
+    #[cfg(unix)]
+    {
+        let link_path = tmp.path().join("harmless.txt");
+        let secret_file = tmp.path().join(".env");
+        std::fs::write(&secret_file, "SECRET=1\n").expect("write .env");
+        std::os::unix::fs::symlink(&secret_file, &link_path).expect("symlink .env");
+
+        let sym_payload = serde_json::json!({
+            "toolCall": {
+                "name": "read_file",
+                "arguments": { "Path": link_path.to_string_lossy() }
+            }
+        })
+        .to_string();
+        let res_sym = handle_bridge_with_storage_for_client(
+            "pre_tool",
+            BridgeClient::Agy,
+            &sym_payload,
+            &cfg,
+            &storage,
+        )
+        .expect("bridge");
+        assert_eq!(res_sym["decision"], "deny", "symlink to .env must be denied: {}", res_sym);
+    }
+}
+
+

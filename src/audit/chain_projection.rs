@@ -31,8 +31,19 @@ pub fn rebuild(path: &Path, records: &[AuditEventRecord]) -> Result<usize> {
             if !path.exists() {
                 return Err(first_error.into());
             }
-            fs::remove_file(path)?;
-            fs::rename(&temp_path, path)?;
+            let backup_path = parent.join(format!(".audit_chain_backup_{}", Uuid::new_v4()));
+            fs::rename(path, &backup_path)?;
+            if let Err(second_error) = fs::rename(&temp_path, path) {
+                if let Err(restore_err) = fs::rename(&backup_path, path) {
+                    eprintln!("[AuditChain] 恢复备份文件失败: {}", restore_err);
+                }
+                return Err(second_error.into());
+            }
+            if let Err(rm_err) = fs::remove_file(&backup_path) {
+                if rm_err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("[AuditChain] 清理备份文件失败: {}", rm_err);
+                }
+            }
         }
         Ok(records.len())
     })();

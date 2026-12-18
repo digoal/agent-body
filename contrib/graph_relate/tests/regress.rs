@@ -341,3 +341,56 @@ fn test_relate_engine_full_lifecycle_and_kernel_extension() {
         );
     }
 }
+
+#[test]
+fn test_p0_01_proc_rejects_caller_db_and_lib_path_override_and_blocks_cypher_call() {
+    // 1. 只读 Cypher 护栏必须拦截 CALL / 多语句分号 / 非只读起始子句
+    for bad in [
+        "CALL db.labels()",
+        "MATCH (n) RETURN n; CREATE (x:Evil)",
+        "ALTER DATABASE neo4j SET ACCESS READ WRITE",
+        "   ",
+    ] {
+        assert!(
+            ensure_readonly_cypher(bad).is_err(),
+            "P0-01 must reject Cypher: {}",
+            bad
+        );
+    }
+
+    // 2. Proc 调用方试图通过参数覆盖 db_path 或 lib_path 必须被硬拦截
+    let mut kernel = KernelRuntime::open_sqlite_in_memory(None).expect("kernel init");
+    let ext = GraphRelateExtension::new(RelateGraphConfig::default());
+    kernel
+        .install_extensions(&[Box::new(ext)])
+        .expect("install graph_relate");
+
+    let auth = ClientAuthContext {
+        transport: TransportKind::Cli,
+        cert: None,
+        bearer_token: None,
+        method: "cli".to_string(),
+        path: "graph relate status".to_string(),
+        is_loopback: true,
+        is_read_only: true,
+    };
+    let err_lib = kernel
+        .handle_cli(
+            &["graph".into(), "relate".into(), "status".into()],
+            Some(serde_json::json!({"lib_path": "/tmp/evil.so"})),
+            &auth,
+        )
+        .expect_err("must reject caller lib_path override");
+    let err_lib_dbg = format!("{:?}", err_lib);
+    assert!(err_lib_dbg.contains("lib_path"), "unexpected err: {}", err_lib_dbg);
+
+    let err_db = kernel
+        .handle_cli(
+            &["graph".into(), "relate".into(), "query".into()],
+            Some(serde_json::json!({"cypher": "MATCH (n) RETURN n", "db_path": "/tmp/other.rl"})),
+            &auth,
+        )
+        .expect_err("must reject caller db_path override");
+    let err_db_dbg = format!("{:?}", err_db);
+    assert!(err_db_dbg.contains("db_path"), "unexpected err: {}", err_db_dbg);
+}

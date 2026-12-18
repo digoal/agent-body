@@ -193,6 +193,7 @@ impl McpToolRegistry {
                             include_links: search_opts.include_links,
                             modality: search_opts.modality.clone(),
                             asset_type: search_opts.asset_type.clone(),
+                            domain: search_opts.domain.clone(),
                             kv_filter: search_opts.kv_filter.clone(),
                         };
                         let rep = crate::body::ShadowAbEngine::compare_asset_search_detailed(

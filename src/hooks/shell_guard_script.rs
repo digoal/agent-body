@@ -220,6 +220,8 @@ fn analyze_python_code(
                 if let Some(p) = args.first().and_then(|a| resolve_str_expr(a, &str_vars)) {
                     push_target(&p, cwd, out, seen_targets);
                 }
+            } else if let Some(p) = args.first().and_then(|a| resolve_str_expr(a, &str_vars)) {
+                super::shell_guard::check_credential_read_target(&p, cwd, out);
             }
         }
     }
@@ -290,6 +292,13 @@ fn handle_path_method(
                 if let Some(p) = path {
                     push_target(p, cwd, out, seen_targets);
                 }
+            } else if let Some(p) = path {
+                super::shell_guard::check_credential_read_target(p, cwd, out);
+            }
+        }
+        "read_text" | "read_bytes" => {
+            if let Some(p) = path {
+                super::shell_guard::check_credential_read_target(p, cwd, out);
             }
         }
         "rename" | "replace" => {

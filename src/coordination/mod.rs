@@ -264,11 +264,14 @@ impl CoordinationEngine {
                 }
             }
             for other in &matching {
-                if other.scope == "exclusive" && other.holder_agent != matched.holder_agent {
+                if other.holder_agent != matched.holder_agent
+                    && (other.scope == "exclusive" || other.scope == "shared")
+                {
                     anyhow::bail!(
-                        "resource {}:{} has conflicting exclusive lock held by '{}'",
+                        "resource {}:{} has conflicting {} lock held by '{}'",
                         norm_rt,
                         norm_id,
+                        other.scope,
                         other.holder_agent
                     );
                 }
@@ -278,15 +281,16 @@ impl CoordinationEngine {
 
         let clean_holder = holder_agent.map(str::trim).filter(|s| !s.is_empty());
         for lock in matching {
-            if lock.scope == "exclusive"
+            if (lock.scope == "exclusive" || lock.scope == "shared")
                 && clean_holder
                     .map(|h| h != lock.holder_agent)
                     .unwrap_or(true)
             {
                 anyhow::bail!(
-                    "resource {}:{} is exclusively locked by '{}' (lock_id={}); provide matching holder/fencing_token",
+                    "resource {}:{} is {} locked by '{}' (lock_id={}); provide matching holder/fencing_token",
                     norm_rt,
                     norm_id,
+                    lock.scope,
                     lock.holder_agent,
                     lock.lock_id
                 );

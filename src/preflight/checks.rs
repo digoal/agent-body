@@ -688,15 +688,38 @@ impl PreflightChecker {
             "method": "fast_weight.health",
             "params": {}
         });
-        let client = match crate::config::build_blocking_http_client(
-            fw_url,
-            Duration::from_millis(1500),
-        ) {
-            Ok(cli) => cli,
-            Err(e) => {
-                let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(
-                    &e.to_string(),
-                );
+        let do_probe = || -> Result<(u16, Result<serde_json::Value, String>), (bool, String)> {
+            let client = crate::config::build_blocking_http_client(
+                fw_url,
+                Duration::from_millis(1500),
+            )
+            .map_err(|e| (true, e.to_string()))?;
+            let resp = client
+                .post(fw_url)
+                .json(&rpc_body)
+                .send()
+                .map_err(|e| (false, e.to_string()))?;
+            let code = resp.status().as_u16();
+            if resp.status().is_success() {
+                let body = resp.json::<serde_json::Value>().map_err(|e| e.to_string());
+                Ok((code, body))
+            } else {
+                Ok((code, Err(String::new())))
+            }
+        };
+        let probe_res = if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| {
+                s.spawn(do_probe)
+                    .join()
+                    .unwrap_or_else(|_| Err((false, "probe thread panicked".to_string())))
+            })
+        } else {
+            do_probe()
+        };
+
+        match probe_res {
+            Err((true, err_msg)) => {
+                let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(&err_msg);
                 report.add(CheckItem {
                     name: "旁路快权重控制面 (Fast-Weight)".to_string(),
                     category: CheckCategory::Optional,
@@ -704,78 +727,67 @@ impl PreflightChecker {
                     message: format!("旁路 HTTP 客户端构建失败: {}", safe_err),
                     remedy: Some("检查系统 TLS/HTTP 运行环境及 [memory].fast_weight_runtime_url".to_string()),
                 });
-                return;
             }
-        };
-
-        match client.post(fw_url).json(&rpc_body).send() {
-            Ok(resp) if resp.status().is_success() => {
-                let status_code = resp.status();
-                match resp.json::<serde_json::Value>() {
-                    Ok(payload) => {
-                        if let Some(err_val) = payload.get("error").filter(|v| !v.is_null()) {
-                            let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(
-                                &err_val.to_string(),
-                            );
-                            report.add(CheckItem {
-                                name: "旁路快权重控制面 (Fast-Weight)".to_string(),
-                                category: CheckCategory::Optional,
-                                status: CheckStatus::Warn,
-                                message: format!(
-                                    "旁路服务 ({}) 返回 JSON-RPC 错误（快照血缘控制面仍可安全运行于元数据/回退模式）: {}",
-                                    safe_fw_url, safe_err
-                                ),
-                                remedy: Some("检查外部 Model Runtime JSON-RPC 接口及 [memory].fast_weight_runtime_url".to_string()),
-                            });
-                            return;
-                        }
-                        let result_obj = payload.get("result");
-                        let runtime_kind = result_obj
-                            .and_then(|r| r.get("runtime_kind"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("http_jsonrpc");
-                        let models: Vec<&str> = result_obj
-                            .and_then(|r| r.get("active_base_models"))
-                            .and_then(|v| v.as_array())
-                            .map(|arr| arr.iter().filter_map(|m| m.as_str()).collect())
-                            .unwrap_or_default();
-                        let models_note = if models.is_empty() {
-                            "models=未声明".to_string()
-                        } else {
-                            format!("models=[{}]", models.join(", "))
-                        };
-                        report.add(CheckItem {
-                            name: "旁路快权重控制面 (Fast-Weight)".to_string(),
-                            category: CheckCategory::Optional,
-                            status: CheckStatus::Pass,
-                            message: format!(
-                                "旁路 JSON-RPC 探活就绪 ({}, HTTP {}, runtime_kind='{}', {})",
-                                safe_fw_url,
-                                status_code.as_u16(),
-                                runtime_kind,
-                                models_note
-                            ),
-                            remedy: None,
-                        });
-                    }
-                    Err(e) => {
-                        let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(
-                            &e.to_string(),
-                        );
-                        report.add(CheckItem {
-                            name: "旁路快权重控制面 (Fast-Weight)".to_string(),
-                            category: CheckCategory::Optional,
-                            status: CheckStatus::Warn,
-                            message: format!(
-                                "旁路服务 ({}) 响应非合法 JSON-RPC 载荷（快照血缘控制面仍可安全运行于元数据/回退模式）: {}",
-                                safe_fw_url, safe_err
-                            ),
-                            remedy: Some("确认 [memory].fast_weight_runtime_url 指向实现 fast_weight.health 的 JSON-RPC 2.0 端点".to_string()),
-                        });
-                    }
+            Ok((status_code, Ok(payload))) if (200..300).contains(&status_code) => {
+                if let Some(err_val) = payload.get("error").filter(|v| !v.is_null()) {
+                    let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(
+                        &err_val.to_string(),
+                    );
+                    report.add(CheckItem {
+                        name: "旁路快权重控制面 (Fast-Weight)".to_string(),
+                        category: CheckCategory::Optional,
+                        status: CheckStatus::Warn,
+                        message: format!(
+                            "旁路服务 ({}) 返回 JSON-RPC 错误（快照血缘控制面仍可安全运行于元数据/回退模式）: {}",
+                            safe_fw_url, safe_err
+                        ),
+                        remedy: Some("检查外部 Model Runtime JSON-RPC 接口及 [memory].fast_weight_runtime_url".to_string()),
+                    });
+                    return;
                 }
+                let result_obj = payload.get("result");
+                let runtime_kind = result_obj
+                    .and_then(|r| r.get("runtime_kind"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("http_jsonrpc");
+                let models: Vec<&str> = result_obj
+                    .and_then(|r| r.get("active_base_models"))
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|m| m.as_str()).collect())
+                    .unwrap_or_default();
+                let models_note = if models.is_empty() {
+                    "models=未声明".to_string()
+                } else {
+                    format!("models=[{}]", models.join(", "))
+                };
+                report.add(CheckItem {
+                    name: "旁路快权重控制面 (Fast-Weight)".to_string(),
+                    category: CheckCategory::Optional,
+                    status: CheckStatus::Pass,
+                    message: format!(
+                        "旁路 JSON-RPC 探活就绪 ({}, HTTP {}, runtime_kind='{}', {})",
+                        safe_fw_url,
+                        status_code,
+                        runtime_kind,
+                        models_note
+                    ),
+                    remedy: None,
+                });
             }
-            Ok(resp) => {
+            Ok((status_code, Err(err_msg))) if (200..300).contains(&status_code) => {
+                let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(&err_msg);
+                report.add(CheckItem {
+                    name: "旁路快权重控制面 (Fast-Weight)".to_string(),
+                    category: CheckCategory::Optional,
+                    status: CheckStatus::Warn,
+                    message: format!(
+                        "旁路服务 ({}) 响应非合法 JSON-RPC 载荷（快照血缘控制面仍可安全运行于元数据/回退模式）: {}",
+                        safe_fw_url, safe_err
+                    ),
+                    remedy: Some("确认 [memory].fast_weight_runtime_url 指向实现 fast_weight.health 的 JSON-RPC 2.0 端点".to_string()),
+                });
+            }
+            Ok((status_code, _)) => {
                 report.add(CheckItem {
                     name: "旁路快权重控制面 (Fast-Weight)".to_string(),
                     category: CheckCategory::Optional,
@@ -783,15 +795,13 @@ impl PreflightChecker {
                     message: format!(
                         "旁路服务 ({}) 返回 HTTP {}，快照血缘控制面仍可安全运行于元数据/回退模式",
                         safe_fw_url,
-                        resp.status()
+                        status_code
                     ),
                     remedy: Some("检查外部快权重服务状态及 [memory].fast_weight_runtime_url".to_string()),
                 });
             }
-            Err(e) => {
-                let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(
-                    &e.to_string(),
-                );
+            Err((false, e)) => {
+                let safe_err = crate::scanner::metadata::SecretRedactor::redact_single_line(&e);
                 report.add(CheckItem {
                     name: "旁路快权重控制面 (Fast-Weight)".to_string(),
                     category: CheckCategory::Optional,

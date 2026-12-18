@@ -398,7 +398,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     target_type        TEXT NOT NULL DEFAULT 'none',
     target_id          TEXT NOT NULL DEFAULT '',
     concurrency_mode   TEXT DEFAULT NULL,
-    outcome            TEXT NOT NULL CHECK (outcome IN ('success', 'warn', 'blocked', 'failed', 'recovered', 'dry_run')),
+    outcome            TEXT NOT NULL CHECK (outcome IN ('success', 'warn', 'blocked', 'failed', 'recovered', 'dry_run', 'intent')),
     before_after_delta TEXT NOT NULL DEFAULT '{}',
     elapsed_us         BIGINT NOT NULL DEFAULT 0,
     evidence_sha256    TEXT NOT NULL,

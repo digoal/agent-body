@@ -345,7 +345,8 @@ impl HeuristicMetadataExtractor {
             _ => Self::extract_other(&snippet, &ext, &file_name, loc, actual_size, &mut kv),
         };
 
-        let purpose_scan = PromptInjectionScanner::scan_and_sanitize(&raw_purpose);
+        let redacted_purpose = SecretRedactor::redact_single_line(&raw_purpose);
+        let purpose_scan = PromptInjectionScanner::scan_and_sanitize(&redacted_purpose);
         let purpose = if purpose_scan.suspected {
             kv.insert("security_flags".to_string(), json!(["prompt_injection_suspected"]));
             kv.insert("injection_patterns".to_string(), json!(purpose_scan.matched_patterns));

@@ -439,7 +439,18 @@ impl MeshClient {
                 }
                 let resp = rb.send()?;
                 let status = resp.status();
-                let text = resp.text()?;
+                const MAX_MESH_RESP_BYTES: u64 = 8 * 1024 * 1024;
+                if let Some(cl) = resp.content_length() {
+                    if cl > MAX_MESH_RESP_BYTES {
+                        return Err(anyhow!("Mesh 响应体超过上限 ({} > {} bytes)", cl, MAX_MESH_RESP_BYTES));
+                    }
+                }
+                let mut limited = std::io::Read::take(resp, MAX_MESH_RESP_BYTES + 1);
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut limited, &mut text)?;
+                if text.len() as u64 > MAX_MESH_RESP_BYTES {
+                    return Err(anyhow!("Mesh 响应体超过上限 ({} bytes)", MAX_MESH_RESP_BYTES));
+                }
                 let v: Value = serde_json::from_str(&text).map_err(|e| anyhow!("响应非 JSON: {}", e))?;
                 if !status.is_success() {
                     let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("未知错误");

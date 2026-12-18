@@ -142,7 +142,7 @@ function renderEcosystemLists() {
       <strong>${esc(s.service_name)}</strong>
       <div>
         <span class="badge ${s.status === "healthy" ? "badge-ok" : ""}">${esc(s.status)}</span>
-        <button class="btn btn-ghost btn-xs" onclick="checkExternalService('${esc(s.service_name)}')">⚡ 探活</button>
+        <button class="btn btn-ghost btn-xs" data-service-name="${esc(s.service_name)}" onclick="checkExternalService(this.dataset.serviceName)">⚡ 探活</button>
       </div>
     </div>
     <div class="mono muted-text">${esc(s.endpoint)}</div>
@@ -693,7 +693,7 @@ async function runHooksTokenAudit() {
   if (session) qs.set("session", session);
   if (compactOnly) qs.set("compact_only", "true");
   box.innerHTML = '<div class="muted-text">正在执行 Token Guard 归因审计...</div>';
-  mirrorBlackScreen(`agent-body hooks token-audit --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, "body_hooks_token_audit", { session, latest: Number(latest), compact_only: compactOnly });
+  mirrorBlackScreen(`agent-body hooks token-audit --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, null, { session, latest: Number(latest), compact_only: compactOnly });
   try {
     const res = await apiGet(`/api/v1/hooks/token-audit?${qs.toString()}`);
     const reports = res.reports || res.sessions || [];
@@ -722,7 +722,7 @@ async function runHooksReplayBench() {
   if (session) qs.set("session", session);
   if (compactOnly) qs.set("compact_only", "true");
   box.innerHTML = '<div class="muted-text">正在回放离线 Transcript 进行 A/B 压测...</div>';
-  mirrorBlackScreen(`agent-body hooks replay-bench --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, "body_hooks_replay_bench", { session, latest: Number(latest), compact_only: compactOnly });
+  mirrorBlackScreen(`agent-body hooks replay-bench --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, null, { session, latest: Number(latest), compact_only: compactOnly });
   try {
     const res = await apiGet(`/api/v1/hooks/replay-bench?${qs.toString()}`);
     const runs = res.runs || res.sessions || [];

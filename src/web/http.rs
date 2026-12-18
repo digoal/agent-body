@@ -234,7 +234,7 @@ impl HttpResponse {
         headers.insert("Access-Control-Allow-Methods".to_string(), "GET, POST, DELETE, OPTIONS".to_string());
         headers.insert(
             "Access-Control-Allow-Headers".to_string(),
-            "Content-Type, Authorization, X-Trace-Id, traceparent".to_string(),
+            "Content-Type, Authorization, X-Approval-Token, X-Trace-Id, traceparent".to_string(),
         );
         headers.insert(
             "Access-Control-Expose-Headers".to_string(),
@@ -286,7 +286,9 @@ impl HttpResponse {
     }
 
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.headers.insert(key.to_string(), value.to_string());
+        let safe_k: String = key.chars().filter(|&c| c != '\r' && c != '\n' && c != '\0').collect();
+        let safe_v: String = value.chars().filter(|&c| c != '\r' && c != '\n' && c != '\0').collect();
+        self.headers.insert(safe_k, safe_v);
         self
     }
 
@@ -346,7 +348,9 @@ impl HttpResponse {
         resp.extend_from_slice(status_line.as_bytes());
 
         for (k, v) in &self.headers {
-            resp.extend_from_slice(format!("{}: {}\r\n", k, v).as_bytes());
+            let safe_k: String = k.chars().filter(|&c| c != '\r' && c != '\n' && c != '\0').collect();
+            let safe_v: String = v.chars().filter(|&c| c != '\r' && c != '\n' && c != '\0').collect();
+            resp.extend_from_slice(format!("{}: {}\r\n", safe_k, safe_v).as_bytes());
         }
         resp.extend_from_slice(b"\r\n");
         resp.extend_from_slice(&self.body);

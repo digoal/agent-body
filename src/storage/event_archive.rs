@@ -16,8 +16,14 @@ use crate::storage::models::AuditQueryFilter;
 use crate::storage::spi::StorageProvider;
 
 /// 允许自动归档与裁剪的内核事件流（绝不包含永久保留的 `system` 元数据流）
-pub const ARCHIVABLE_EVENT_STREAMS: &[&str] =
-    &["audit", "session", "coordination", "approval", "siem_outbox"];
+pub const ARCHIVABLE_EVENT_STREAMS: &[&str] = &[
+    "audit",
+    "session",
+    "coordination",
+    "approval",
+    "policy_approval",
+    "siem_outbox",
+];
 
 const LEGACY_BACKFILL_PROBE_GUARD: usize = 8;
 

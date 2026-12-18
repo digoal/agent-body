@@ -227,7 +227,22 @@ pub(crate) fn rls_allows_event(
             Some(v) => ev.payload.get(key).and_then(|x| x.as_str()) == Some(v.as_str()),
         }
     };
+    let host_ok = match &pred.allowed_host_ids {
+        None => true,
+        Some(hosts) => ev
+            .payload
+            .get("host_id")
+            .and_then(|x| x.as_str())
+            .map(|h| hosts.iter().any(|allowed| allowed == h))
+            .unwrap_or(false),
+    };
+    let custom_ok = pred
+        .custom_labels
+        .iter()
+        .all(|(k, v)| ev.payload.get(k).and_then(|x| x.as_str()) == Some(v.as_str()));
     Ok(label_match("tenant_id", &pred.tenant_id)
         && label_match("project_id", &pred.project_id)
-        && label_match("env", &pred.env))
+        && label_match("env", &pred.env)
+        && host_ok
+        && custom_ok)
 }

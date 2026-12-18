@@ -563,39 +563,52 @@ impl PgTxEngine {
             let fk = &plan.fact_key;
             let ev_ids = &plan.event_ids;
             let tag_vec = &plan.tags;
-            // 重新获取干净摘要文本以确保与 clusters 对齐
-            let clean_summary = {
+            // 重新获取干净摘要文本以确保与 clusters 对齐，并锁定行复核租户边界与并发墓碑
+            let (locked_ids, clean_summary) = {
                 let source_rows = tx.query(
-                    "SELECT fact_key, payload_redacted->>'content'
+                    "SELECT event_id, fact_key, payload_redacted->>'content'
                      FROM ext_mem_pg_tx__events
                      WHERE event_id = ANY($1)
-                     ORDER BY tx_epoch ASC",
-                    &[ev_ids],
+                       AND body_id = $2
+                       AND tenant_scope = $3
+                       AND upper_inf(valid_range)
+                       AND embedding_status <> 'tombstoned'
+                     ORDER BY tx_epoch ASC
+                     FOR UPDATE",
+                    &[ev_ids, &body_id, &scope],
                 )?;
-                let pairs: Vec<(String, String)> = source_rows
-                    .into_iter()
-                    .map(|r| {
-                        let k: String = r.get(0);
-                        let c: Option<String> = r.get(1);
-                        (k, c.unwrap_or_default())
-                    })
-                    .collect();
+                let mut ids: Vec<i64> = Vec::with_capacity(source_rows.len());
+                let mut pairs: Vec<(String, String)> = Vec::with_capacity(source_rows.len());
+                for r in source_rows {
+                    let eid: i64 = r.get(0);
+                    let k: String = r.get(1);
+                    let c: Option<String> = r.get(2);
+                    ids.push(eid);
+                    pairs.push((k, c.unwrap_or_default()));
+                }
                 let (s_raw, _) = compact_episodic_texts(topic, &pairs);
-                sanitize(&s_raw)
+                (ids, sanitize(&s_raw))
             };
+            if locked_ids.is_empty() {
+                continue;
+            }
 
             // 标记被吸收的源事件为 sleep_compacted（保留事件行本体用于不可预测查询旁路），仅折叠其检索段
             tx.execute(
                 "UPDATE ext_mem_pg_tx__events
                  SET consolidation_st = 'sleep_compacted'
-                 WHERE event_id = ANY($1)",
-                &[ev_ids],
+                 WHERE event_id = ANY($1)
+                   AND body_id = $2
+                   AND tenant_scope = $3
+                   AND upper_inf(valid_range)
+                   AND embedding_status <> 'tombstoned'",
+                &[&locked_ids, &body_id, &scope],
             )?;
             tx.execute(
                 "UPDATE ext_mem_pg_tx__segments
                  SET is_deleted = TRUE, updated_at = clock_timestamp()
                  WHERE event_id = ANY($1) AND NOT is_deleted",
-                &[ev_ids],
+                &[&locked_ids],
             )?;
 
             // 对同 fact_key 旧活跃摘要执行写穿覆盖并追加新摘要事件

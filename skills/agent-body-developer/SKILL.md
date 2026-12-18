@@ -150,8 +150,10 @@ flowchart TD
 2. 运行 release 生产构建（旗舰版与精简发行版按需编译）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && cargo build --release
-   # 零 C++/DuckDB 精简发行版按需构建与自检：
-   cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
+   # 零 C++/DuckDB 精简发行版按需构建与自检（distributions 独立于主工作区）：
+   cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml --target-dir target
+   cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir target
+   cargo build --release --manifest-path distributions/dba-sentinel/Cargo.toml --target-dir target
    ./target/release/agent-body-probe self-check
    ```
    **门禁要求**: 编译无 error，旗舰产物位于 `target/release/agent-body`，精简探针产物位于 `target/release/agent-body-probe`（`< 12 MB`）。

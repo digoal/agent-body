@@ -315,7 +315,25 @@ pub(crate) fn lease_try_acquire(
         params![req.resource_type, req.resource_id],
         |r| r.get(0),
     )?;
-    let next_fence = max_fence.unwrap_or(0).max(0) as u64 + 1;
+    let fence_key = format!("{}::{}", req.resource_type, req.resource_id);
+    let stored_fence: u64 = tx
+        .query_row(
+            "SELECT val_json FROM kernel_checkpoints WHERE namespace = '__kernel_lease_fence__' AND k = ?1",
+            params![&fence_key],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|raw| serde_json::from_str::<u64>(&raw).ok())
+        .unwrap_or(0);
+    let next_fence = (max_fence.unwrap_or(0).max(0) as u64).max(stored_fence) + 1;
+    tx.execute(
+        "INSERT INTO kernel_checkpoints (namespace, k, val_json, updated_at)
+         VALUES ('__kernel_lease_fence__', ?1, ?2, ?3)
+         ON CONFLICT(namespace, k) DO UPDATE SET
+            val_json = excluded.val_json,
+            updated_at = excluded.updated_at",
+        params![fence_key, next_fence.to_string(), now_iso],
+    )?;
     let lock_id = Uuid::new_v4().to_string();
     let mode_label = match req.mode {
         LeaseMode::Shared => "Shared",

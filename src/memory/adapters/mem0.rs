@@ -144,15 +144,23 @@ impl Mem0Adapter {
         }
     }
 
-    fn build_request<B: Serialize>(&self, method: reqwest::Method, path: &str, body: &B) -> Result<reqwest::blocking::Response> {
+    fn build_request<B: Serialize + Sync>(&self, method: reqwest::Method, path: &str, body: &B) -> Result<reqwest::blocking::Response> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = self.client.request(method, &url);
-        if !self.api_key.is_empty() {
-            req = req.header("Authorization", self.auth_header());
+        let auth = self.auth_header();
+        let send = || {
+            let mut req = self.client.request(method.clone(), &url);
+            if !auth.is_empty() {
+                req = req.header("Authorization", &auth);
+            }
+            req.json(body)
+                .send()
+                .map_err(|e| anyhow!("Mem0 请求 {} 失败: {}", url, e))
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(send).join().map_err(|_| anyhow!("Mem0 HTTP 工作线程异常终止"))?)
+        } else {
+            send()
         }
-        req.json(body)
-            .send()
-            .map_err(|e| anyhow!("Mem0 请求 {} 失败: {}", url, e))
     }
 }
 
@@ -165,7 +173,7 @@ impl MemoryProvider for Mem0Adapter {
         &self,
         query: &str,
         limit: usize,
-        _filter: Option<&MemoryFilter>,
+        filter: Option<&MemoryFilter>,
     ) -> Result<Vec<MemoryItem>> {
         let req_body = Mem0SearchRequest {
             query,
@@ -185,30 +193,49 @@ impl MemoryProvider for Mem0Adapter {
             .json()
             .map_err(|e| anyhow!("Mem0 search 响应解析失败: {}", e))?;
 
-        let items = mem0_resp
+        let mut items: Vec<MemoryItem> = mem0_resp
             .results
             .into_iter()
-            .take(limit)
             .map(Self::mem0_to_item)
             .collect();
+        if let Some(f) = filter {
+            if let Some(mt) = f.memory_type.as_deref() {
+                items.retain(|i| i.memory_type.eq_ignore_ascii_case(mt));
+            }
+            if !f.tags.is_empty() {
+                items.retain(|i| f.tags.iter().all(|t| i.tags.contains(t)));
+            }
+            if let Some(min_s) = f.min_score {
+                items.retain(|i| i.score.unwrap_or(0.0) >= min_s);
+            }
+        }
+        items.truncate(limit);
         Ok(items)
     }
 
     fn store(&self, item: &MemoryItem) -> Result<String> {
+        let safe_content =
+            crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(&item.content);
         // Mem0 以 messages 格式写入，把记忆内容包装为 user 消息
         let mut metadata_map = serde_json::Map::new();
         metadata_map.insert("memory_type".to_string(), serde_json::Value::String(item.memory_type.clone()));
         if let Some(ref agent) = item.source_agent {
-            metadata_map.insert("source_agent".to_string(), serde_json::Value::String(agent.clone()));
+            metadata_map.insert(
+                "source_agent".to_string(),
+                serde_json::Value::String(crate::scanner::metadata::SecretRedactor::redact_single_line(agent)),
+            );
         }
         for (k, v) in &item.extra {
-            metadata_map.insert(k.clone(), serde_json::Value::String(v.clone()));
+            metadata_map.insert(
+                k.clone(),
+                serde_json::Value::String(crate::scanner::metadata::SecretRedactor::redact_single_line(v)),
+            );
         }
 
         let req_body = Mem0AddRequest {
             messages: vec![Mem0Message {
                 role: "user",
-                content: &item.content,
+                content: &safe_content,
             }],
             user_id: &self.user_id,
             metadata: Some(serde_json::Value::Object(metadata_map)),

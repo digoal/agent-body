@@ -100,10 +100,17 @@ impl PgStorageProvider {
             idx += 1;
         }
         for tok in &tokens {
-            sql.push_str(&format!(
-                " AND (path || ' ' || coalesce(description, '') || ' ' || coalesce(desc_kv::text, '') || ' ' || coalesce(usage, '') || ' ' || coalesce(tags::text, '') || ' ' || coalesce(content_text, '')) ILIKE ${} ESCAPE '\\'",
-                idx
-            ));
+            if has_trgm_idx {
+                sql.push_str(&format!(
+                    " AND (coalesce(path, '') || ' ' || coalesce(description, '') || ' ' || coalesce(content_text, '')) ILIKE ${} ESCAPE '\\'",
+                    idx
+                ));
+            } else {
+                sql.push_str(&format!(
+                    " AND (coalesce(path, '') || ' ' || coalesce(description, '') || ' ' || coalesce(desc_kv::text, '') || ' ' || coalesce(usage, '') || ' ' || coalesce(tags::text, '') || ' ' || coalesce(content_text, '')) ILIKE ${} ESCAPE '\\'",
+                    idx
+                ));
+            }
             params_owned.push(tok.clone());
             idx += 1;
         }

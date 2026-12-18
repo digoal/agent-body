@@ -540,6 +540,63 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         [],
     )?;
 
+    // 升级旧库 audit_events 表的 outcome CHECK 约束以合法支持 write-ahead 'intent' 记录
+    let audit_ddl: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(ddl) = audit_ddl {
+        if !ddl.contains("'intent'") {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE audit_events RENAME TO audit_events_legacy_p015;
+                 CREATE TABLE audit_events (
+                     event_id           TEXT PRIMARY KEY,
+                     trace_id           TEXT NOT NULL,
+                     session_id         TEXT NOT NULL DEFAULT 'system',
+                     domain             TEXT NOT NULL CHECK (domain IN ('IN_AGENT', 'OUT_OF_AGENT')),
+                     actor_kind         TEXT NOT NULL,
+                     actor_id           TEXT NOT NULL DEFAULT 'agent-body',
+                     source_channel     TEXT NOT NULL,
+                     category           TEXT NOT NULL,
+                     action             TEXT NOT NULL,
+                     target_type        TEXT NOT NULL DEFAULT 'none',
+                     target_id          TEXT NOT NULL DEFAULT '',
+                     concurrency_mode   TEXT DEFAULT NULL,
+                     outcome            TEXT NOT NULL CHECK (outcome IN ('success', 'warn', 'blocked', 'failed', 'recovered', 'dry_run', 'intent')),
+                     before_after_delta TEXT NOT NULL DEFAULT '{}',
+                     elapsed_us         INTEGER NOT NULL DEFAULT 0,
+                     evidence_sha256    TEXT NOT NULL,
+                     created_at         TEXT NOT NULL
+                 );
+                 INSERT INTO audit_events (
+                     event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                     source_channel, category, action, target_type, target_id,
+                     concurrency_mode, outcome, before_after_delta, elapsed_us,
+                     evidence_sha256, created_at
+                 )
+                 SELECT
+                     event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                     source_channel, category, action, target_type, target_id,
+                     concurrency_mode, outcome, before_after_delta, elapsed_us,
+                     evidence_sha256, created_at
+                 FROM audit_events_legacy_p015;
+                 DROP TABLE audit_events_legacy_p015;
+                 CREATE INDEX IF NOT EXISTS idx_audit_domain_time ON audit_events(domain, created_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_audit_trace ON audit_events(trace_id);
+                 CREATE INDEX IF NOT EXISTS idx_audit_actor_cat ON audit_events(actor_kind, category, created_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_events(target_id, created_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at DESC);
+                 COMMIT;",
+            )
+            .context("无损升级 audit_events outcome CHECK 约束以支持 intent 失败")?;
+            migrated_any = true;
+        }
+    }
+
     conn.execute(
         "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
         params![

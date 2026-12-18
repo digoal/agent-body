@@ -90,19 +90,32 @@ impl MeshEnvelope {
         Ok(env)
     }
 
-    /// 规范签名原文（固定字段顺序 `\n` 拼接）
+    /// 规范签名原文（覆盖全部安全关键头字段，采用长度前缀编码消除 `\n` 边界歧义）
     pub fn canonical_signing_string(&self) -> String {
-        format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            self.protocol,
-            self.message_id,
-            self.msg_type,
-            self.from_node,
-            self.to_node,
-            self.timestamp_ms,
-            self.nonce,
-            self.payload_sha256
-        )
+        fn push_field(buf: &mut String, val: &str) {
+            buf.push_str(&val.len().to_string());
+            buf.push(':');
+            buf.push_str(val);
+            buf.push('\n');
+        }
+
+        let mut buf = String::with_capacity(256);
+        push_field(&mut buf, &self.protocol);
+        push_field(&mut buf, &self.message_id);
+        push_field(&mut buf, &self.msg_type);
+        push_field(&mut buf, &self.from_node);
+        push_field(&mut buf, &self.from_agent);
+        push_field(&mut buf, &self.to_node);
+        push_field(&mut buf, &self.to_agent);
+        push_field(&mut buf, &self.timestamp_ms.to_string());
+        push_field(&mut buf, &self.nonce);
+        push_field(&mut buf, &self.ttl_secs.to_string());
+        push_field(&mut buf, &self.scopes.len().to_string());
+        for scope in &self.scopes {
+            push_field(&mut buf, scope);
+        }
+        push_field(&mut buf, &self.payload_sha256);
+        buf
     }
 }
 
