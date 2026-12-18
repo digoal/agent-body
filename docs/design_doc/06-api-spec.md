@@ -1,7 +1,7 @@
 # 06 — 接口规范（API Spec）
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.1.0`** 全部 **43 个原生 MCP 工具**（含 `body_state` `action="metrics"`）、**30** 组 CLI 命令、Web REST API（含 `GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.2.9`** 全部 **43 个原生 MCP 工具**（含 `body_state` `action="metrics"`）、**33** 组 CLI 命令、Web REST API（含 `GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
 
 > Agent Body 产品设计 · 交付件 6/7
 > 版本: v2.0 · 更新: 2026-11-15 (新增端口防撞、混合检索、爆炸半径推演、会话完工结清工具)
@@ -345,58 +345,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ---
 
-### 2.4 body_memory_list — 列出记忆
+### 2.4 记忆生命周期治理（已收敛至 `body_memory_audit`）
 
-```json
-{
-  "last": {
-    "type": "integer",
-    "description": "最近 N 条",
-    "default": 20
-  },
-  "type": {"type": "string"},
-  "status": {"type": "string", "default": "active"},
-  "offset": {"type": "integer", "default": 0}
-}
-```
-
----
-
-### 2.5 body_memory_update — 更新记忆
-
-```json
-{
-  "id": {
-    "type": "string",
-    "required": true,
-    "description": "记忆 ID"
-  },
-  "content": {"type": "string", "description": "更新正文"},
-  "summary": {"type": "string"},
-  "status": {"type": "string", "enum": ["active", "archived", "outdated"]},
-  "tags": {"type": "array", "items": {"type": "string"}},
-  "pinned": {"type": "boolean"},
-  "weight": {"type": "number", "minimum": 0, "maximum": 1}
-}
-```
-
----
-
-### 2.6 body_memory_delete — 删除记忆
-
-```json
-{
-  "id": {
-    "type": "string",
-    "required": true
-  },
-  "hard": {
-    "type": "boolean",
-    "default": false,
-    "description": "true=物理删除, false=标记为 archived"
-  }
-}
-```
+> 早期设计中的独立列表、更新、删除工具已统一收敛为 **`body_memory_audit`**（支持列表/审计、状态退场 `outdated`、修订谱系追溯 `history_id`、Fast-Weight 与 Sleep Compaction），新增修订请使用 `body_memory_add`（支持 `supersedes_id` + `expected_version`）。完整参数见 [04-mcp-integration.md](../manual/04-mcp-integration.md)。
 
 ---
 
@@ -617,74 +568,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ---
 
-### 2.11 body_env_snapshot — 拍环境快照
+### 2.11 环境快照与跨维度检索（已收敛）
 
-```json
-{
-  "label": {
-    "type": "string",
-    "description": "快照标签（可选）"
-  }
-}
-```
-
-**返回:**
-
-```json
-{
-  "snapshot_id": "uuid",
-  "timestamp": "2026-11-15T10:30:00+08:00",
-  "label": "before-upgrade",
-  "summary": {
-    "services": 5,
-    "software_packages": 1234,
-    "env_vars": 89,
-    "cron_jobs": 17
-  }
-}
-```
-
----
-
-### 2.12 body_search — 跨维度搜索
-
-```json
-{
-  "query": {
-    "type": "string",
-    "required": true,
-    "description": "搜索查询"
-  },
-  "scope": {
-    "type": "array",
-    "items": {"type": "string", "enum": ["memory", "assets", "env", "changes"]},
-    "default": ["memory", "assets", "env"],
-    "description": "搜索范围"
-  },
-  "limit": {
-    "type": "integer",
-    "default": 10,
-    "description": "每个维度的最大结果数"
-  }
-}
-```
-
-**返回:**
-
-```json
-{
-  "memory": [
-    {"id": "uuid", "type": "decision", "summary": "...", "score": 0.92}
-  ],
-  "assets": [
-    {"id": "uuid", "path": "/root/...", "type": "project", "score": 0.85}
-  ],
-  "env": [
-    {"type": "service", "name": "PostgreSQL", "relevance": "version matches query"}
-  ],
-  "query_time_ms": 120
-}
-```
+> 早期设计中的环境快照与跨维度搜索已分别收敛至 **`body_env_show`**（环境状态展示与变更对比）、**`body_changes_since`**（增量变更）、**`body_memory_search`**（记忆混合检索）与 **`body_asset_search`**（资产 Omni-RRF 检索），详见 [04-mcp-integration.md](../manual/04-mcp-integration.md)。
 
 ---
 
@@ -784,16 +670,16 @@ agent-body 对外提供三套等价接口，功能完全一致：
 | POST | `/memory`（parity 路由 `/api/v1/memories/add` 支持 `supersedes_id`/`expected_version`/`evidence_refs`） | body_memory_add |
 | GET | `/memory/search?q=...`（parity 路由 `/api/v1/memories/search` 支持 `?include_receipt=true`） | body_memory_search |
 | GET/POST | `/api/v1/memories/audit`（支持 `?history_id=` 双向修订谱系查询，及 `retire_id`/`expected_version`/`retire_reason` 受控退场 `outdated`） | body_memory_audit |
-| GET | `/memory?last=20` | body_memory_list |
-| PATCH | `/memory/:id` | body_memory_update |
-| DELETE | `/memory/:id` | body_memory_delete |
+| GET | `/memory?last=20` | body_memory_audit / CLI `memory list` |
+| PATCH | `/memory/:id` | body_memory_audit / body_memory_add |
+| DELETE | `/memory/:id` | body_memory_audit (retire) |
 | POST | `/asset` | body_asset_register |
 | GET | `/asset/search?q=...` | body_asset_search |
 | POST | `/asset/scan` | body_asset_scan |
 | GET | `/env` | body_env_show |
 | GET | `/env/service/:name` | body_env_show (service_name) |
-| POST | `/env/snapshot` | body_env_snapshot |
-| GET | `/search?q=...` | body_search |
+| POST | `/env/snapshot` | body_env_show / CLI `env snapshot` |
+| GET | `/search?q=...` | body_memory_search + body_asset_search |
 | GET | `/health` | 健康检查（无需认证） |
 | GET | `/status` | 服务状态 |
 
@@ -1019,5 +905,21 @@ url = "http://localhost:8080/notify"
 2. **`hooks bridge pre_tool` 与 `body_hook_generate(client="agy")`**：
    - `agent-body hooks bridge pre_tool` 在 `res.allowed && !res.has_warnings && res.overwrite.is_some()` 时向 Antigravity stdout 输出 `{"decision":"allow","overwrite": ...}`；
    - `body_hook_generate(client="agy")` 同步产出 `.gemini/config/hooks.json`（含 `"agent-body"` 与 `"token-optimizer"`）、`.gemini/config/hooks/body_bridge.py`、`.gemini/config/hooks/token_optimizer.py` 与 `.ripgreprc`。
+
+---
+
+### 7.5 全部 43 个原生 MCP 工具完整索引（v1.2.9 对齐）
+
+以下列出当前 `src/api/mcp_schemas.rs` 与 `src/api/mcp_schemas_ops.rs` 注册的全部 **43 个原生 MCP 工具**（完整参数 Schema 见 [04-mcp-integration.md](../manual/04-mcp-integration.md)）：
+
+| 分组 | 工具名 | 核心职责 |
+|------|--------|----------|
+| 上下文与规范 | `body_brief`, `body_placement_suggest`, `body_placement_rules`, `body_placement_learn`, `body_skill_route` | 会话摘要、目录规范建议/规则/学习、技能路由 |
+| 资产与环境 | `body_asset_search`, `body_asset_register`, `body_asset_scan`, `body_env_processes`, `body_env_show`, `body_env_gc`, `body_port_check`, `body_changes_since`, `body_service_contact` | 资产检索/注册/扫描、进程/环境/端口/变更感知、环境 GC、服务联系卡片 |
+| 记忆与事实 | `body_memory_add`, `body_memory_search`, `body_memory_audit`, `body_fact_query` | 记忆写入/修订、混合检索、审计/退场/Fast-Weight/Sleep Compaction、结构化事实查询 |
+| 图谱与关联 | `body_links_query`, `body_links_visualize`, `body_links_impact`, `body_links_audit`, `body_links_repair`, `body_codegraph_bridge` | 依赖图查询/可视化/爆炸半径/审计/修复、CodeGraph 联邦桥接 |
+| 钩子与分析 | `body_hook_pre`, `body_hook_post`, `body_hook_generate`, `body_analytics_heatmap`, `body_analytics_trend`, `body_analytics_export`, `body_audit_query`, `body_feedback` | Pre/Post/Generate 钩子、热点/趋势/导出分析、审计查询、用户反馈 |
+| 协作锁与网格 | `body_lock_acquire`, `body_lock_release`, `body_lock_list`, `body_lock_wait`, `body_lock_deadlock_check`, `body_mesh_query` | 协作锁申请/释放/列表/等待队列/死锁检测、跨节点 Mesh 查询 |
+| 状态、目录与治理 | `body_state`, `body_session_close`, `body_mcp_catalog`, `body_demo_scenario`, `body_benchmark` | 运行态/指标/胶囊/预算统一入口、会话结算、MCP 目录、演练、基准评测 |
 
 *下一步: 07-data-model.md — 核心数据模型*
