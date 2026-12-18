@@ -342,10 +342,77 @@ fn validate_all_table_references(
         }
         match u {
             "FROM" | "JOIN" => {
-                // 允许子查询 FROM (SELECT ...) 但子查询内部的 FROM/JOIN 也会被本循环校验
-                let next_raw = raw(i + 1);
-                if next_raw != "(" {
-                    check_prefixed_ident(ext_id, prefix, next_raw, stmt)?;
+                // 允许子查询 FROM (SELECT ...)（子查询内部的 FROM/JOIN 也会被外层循环校验），
+                // 同时必须沿逗号连接列表 (FROM t1, t2, ...) 逐一校验所有表引用，防止 Comma-Join 跨表读取绕过。
+                let mut pos = i + 1;
+                loop {
+                    if pos >= tokens.len() {
+                        break;
+                    }
+                    let next_raw = raw(pos);
+                    if next_raw == "(" {
+                        let mut depth = 0usize;
+                        while pos < tokens.len() {
+                            match raw(pos) {
+                                "(" => depth += 1,
+                                ")" => {
+                                    depth = depth.saturating_sub(1);
+                                    if depth == 0 {
+                                        pos += 1;
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                            pos += 1;
+                        }
+                    } else {
+                        check_prefixed_ident(ext_id, prefix, next_raw, stmt)?;
+                        pos += 1;
+                    }
+                    // 跳过可选别名: [AS] alias
+                    if kw(pos) == "AS" {
+                        pos += 2;
+                    } else if pos < tokens.len() {
+                        let k = kw(pos);
+                        if !matches!(
+                            k,
+                            "" | ","
+                                | ")"
+                                | ";"
+                                | "WHERE"
+                                | "GROUP"
+                                | "HAVING"
+                                | "ORDER"
+                                | "LIMIT"
+                                | "OFFSET"
+                                | "UNION"
+                                | "INTERSECT"
+                                | "EXCEPT"
+                                | "ON"
+                                | "USING"
+                                | "SET"
+                                | "VALUES"
+                                | "RETURNING"
+                                | "INNER"
+                                | "LEFT"
+                                | "RIGHT"
+                                | "FULL"
+                                | "CROSS"
+                                | "NATURAL"
+                                | "OUTER"
+                                | "JOIN"
+                                | "FROM"
+                                | "INTO"
+                        ) {
+                            pos += 1;
+                        }
+                    }
+                    if raw(pos) == "," {
+                        pos += 1;
+                    } else {
+                        break;
+                    }
                 }
             }
             "INTO" => {
@@ -541,6 +608,10 @@ mod tests {
             "CREATE VIEW ext_demo_a__v AS SELECT * FROM kernel_entities;",
             "WITH cte AS (SELECT * FROM kernel_entities) INSERT INTO ext_demo_a__items SELECT * FROM cte;",
             "INSERT INTO ext_demo_a__items SELECT a.id FROM ext_demo_a__items a JOIN kernel_entities b ON a.id = b.entity_id;",
+            "INSERT INTO ext_demo_a__dump SELECT b.* FROM ext_demo_a__items a, kernel_entities b;",
+            "CREATE TABLE ext_demo_a__dump AS SELECT * FROM ext_demo_a__items, sqlite_master;",
+            "DELETE FROM ext_demo_a__items WHERE EXISTS (SELECT 1 FROM ext_demo_a__items, body_cat_extension);",
+            "INSERT INTO ext_demo_a__dump SELECT * FROM (SELECT id FROM ext_demo_a__items) s, kernel_entities;",
         ];
         for sql in bypass_cases {
             let res = ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", sql);

@@ -485,7 +485,7 @@ fn estimate_prefix_bytes(path: &Path, max_lines: usize) -> u64 {
 }
 
 fn has_complex_shell_ops(cmd: &str, allow_pipe: bool) -> bool {
-    let basic = ["\n", ";", "&&", "||", ">", "<", "$(", "`"];
+    let basic = ["\n", ";", "&&", "||", "&", ">", "<", "$(", "`"];
     if basic.iter().any(|op| cmd.contains(op)) {
         return true;
     }

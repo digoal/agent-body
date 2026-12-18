@@ -203,6 +203,7 @@ impl AgentHookEngine {
         // 1. 端口占用预警 (如 bind_port, run_server, start_daemon 等工具或带 port 参数 / 命令行监听端口)
         let port_opt = args.get("port")
             .and_then(|v| v.as_u64())
+            .filter(|&p| (1..=65535).contains(&p))
             .map(|p| p as u16)
             .or_else(|| {
                 args.get("command")
@@ -281,8 +282,8 @@ impl AgentHookEngine {
             }
 
             // A. 反向依赖影响排查（乐观直通动作与非绝对路径跳过重磁盘扫描，践行 AOPCC 零无效税原则）
-            if class.mode != ActionConcurrencyMode::Optimistic && path_str.starts_with('/') {
-                if let Ok(report) = AutomationTopology::find_impact_on_file(path_str) {
+            if class.mode != ActionConcurrencyMode::Optimistic && resolved_str.starts_with('/') {
+                if let Ok(report) = AutomationTopology::find_impact_on_file(&resolved_str) {
                     if !report.impacted_services.is_empty() || !report.impacted_cron_jobs.is_empty() {
                         warnings.push(format!("⚠️ 正在修改具有重要系统依赖的文件 `{}`: {}", path_str, report.advice));
                         for s in report.impacted_services {
@@ -297,7 +298,7 @@ impl AgentHookEngine {
 
             // B. 用户文件放置规范校验 (仅针对非仓库内的独立脚本/笔记/项目，且需真实命中规则)
             if tool_lower.contains("create") || tool_lower.contains("write") {
-                let p = Path::new(path_str);
+                let p = Path::new(&resolved_str);
                 let in_git_repo = p.ancestors().any(|a| a.join(".git").exists());
                 let fname = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
                 let parent = p.parent().and_then(|d| d.to_str()).unwrap_or("");
@@ -681,11 +682,16 @@ impl AgentHookEngine {
         }
 
         if analysis.has_opaque_write {
-            if let Some(cwd_path) = cwd {
+            let cwd_owned = cwd.map(str::to_string).or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned())
+            });
+            if let Some(cwd_path) = cwd_owned.as_deref() {
                 blocked |= Self::check_path_lock_conflict(
                     coord,
                     cwd_path,
-                    cwd,
+                    cwd_owned.as_deref(),
                     caller_agent,
                     caller_session,
                     caller_subagent,

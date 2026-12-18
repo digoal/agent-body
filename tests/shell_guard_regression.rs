@@ -296,3 +296,27 @@ fn test_p0_02_03_05_shell_guard_bypass_regressions() {
     let ro = analyze_shell_command("agent-body body runtime-mode --json", Some("/tmp"));
     assert!(ro.destructive_reason.is_none(), "read-only runtime-mode should not be blocked: {ro:?}");
 }
+
+#[test]
+fn test_background_amp_subshell_and_cmd_subst_regressions() {
+    // Single `&` background command chaining must split statements without confusing `&>` / `&&`
+    for bg in ["echo ok & rm -rf /", "ls & cat ~/.ssh/id_rsa"] {
+        let r = analyze_shell_command(bg, Some("/tmp"));
+        assert!(
+            r.destructive_reason.is_some() || !r.critical_path_hits.is_empty(),
+            "single `&` chained dangerous command must be caught for `{bg}`: {r:?}"
+        );
+    }
+    // `2>&1` / `&>` redirections must not break benign commands
+    let ok_redir = analyze_shell_command("cargo test 2>&1", Some("/tmp"));
+    assert!(ok_redir.destructive_reason.is_none(), "benign redir failed: {ok_redir:?}");
+
+    // Subshell `(...)` and brace group `{ ...; }`
+    for grouped in ["(rm -rf /)", "{ rm -rf /; }", "echo $(cat /etc/shadow)", "echo `rm -rf /`"] {
+        let r = analyze_shell_command(grouped, Some("/tmp"));
+        assert!(
+            r.destructive_reason.is_some() || !r.critical_path_hits.is_empty(),
+            "grouped/substituted dangerous command must be caught for `{grouped}`: {r:?}"
+        );
+    }
+}

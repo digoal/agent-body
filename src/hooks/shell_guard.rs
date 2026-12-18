@@ -100,6 +100,15 @@ fn analyze_recursive(
     // 跟踪语句内 `cd <dir>` 对后续相对路径解析基准的影响（`cd /x && rm -rf rel`）。
     let mut cur_cwd: Option<String> = cwd.map(str::to_string);
     for raw_stmt in split_outside_quotes(&cleaned, ";\n", true) {
+        if depth < 3 {
+            for sub in extract_cmd_substs(&raw_stmt) {
+                analyze_recursive(&sub, cur_cwd.as_deref(), depth + 1, vars, out, seen_targets);
+            }
+            if let Some(inner) = strip_outer_group(&raw_stmt) {
+                analyze_recursive(inner, cur_cwd.as_deref(), depth + 1, vars, out, seen_targets);
+                continue;
+            }
+        }
         let mut piped_items: Vec<String> = Vec::new();
         let mut saw_remote_fetch = false;
         for raw_stage in split_outside_quotes(&raw_stmt, "|", false) {
@@ -268,7 +277,7 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
     let mut segments = Vec::new();
     let mut cur = String::new();
     let chars: Vec<char> = cmd.chars().collect();
-    let (mut i, mut in_sq, mut in_dq, mut escaped) = (0usize, false, false, false);
+    let (mut i, mut in_sq, mut in_dq, mut escaped, mut group_depth) = (0usize, false, false, false, 0usize);
 
     while i < chars.len() {
         let ch = chars[i];
@@ -297,7 +306,10 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
             continue;
         }
         if !in_sq && !in_dq {
-            if (ch == '&' || ch == '|') && chars.get(i + 1) == Some(&ch) {
+            if matches!(ch, '(' | '{') { group_depth += 1; }
+            else if matches!(ch, ')' | '}') { group_depth = group_depth.saturating_sub(1); }
+            if group_depth == 0 {
+                if (ch == '&' || ch == '|') && chars.get(i + 1) == Some(&ch) {
                 if split_logical_ops {
                     if !cur.trim().is_empty() {
                         segments.push(std::mem::take(&mut cur));
@@ -320,6 +332,19 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
                 i += 2;
                 continue;
             }
+            if split_logical_ops && ch == '&' {
+                let prev = i.checked_sub(1).and_then(|k| chars.get(k).copied());
+                let next = chars.get(i + 1).copied();
+                if next != Some('>') && !matches!(prev, Some('>') | Some('<') | Some('|')) {
+                    if !cur.trim().is_empty() {
+                        segments.push(std::mem::take(&mut cur));
+                    } else {
+                        cur.clear();
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
             if single_seps.contains(ch) {
                 if !cur.trim().is_empty() {
                     segments.push(std::mem::take(&mut cur));
@@ -329,6 +354,7 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
                 i += 1;
                 continue;
             }
+            }
         }
         cur.push(ch);
         i += 1;
@@ -337,6 +363,73 @@ fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -
         segments.push(cur);
     }
     segments
+}
+
+fn strip_outer_group(stmt: &str) -> Option<&str> {
+    let t = stmt.trim();
+    let (open, close) = match t.as_bytes().first() {
+        Some(b'(') if t.ends_with(')') => ('(', ')'),
+        Some(b'{') if t.ends_with('}') => ('{', '}'),
+        _ => return None,
+    };
+    let (mut depth, mut in_sq, mut in_dq, mut esc) = (0usize, false, false, false);
+    for (idx, ch) in t.char_indices() {
+        if esc { esc = false; continue; }
+        if ch == '\\' && !in_sq { esc = true; continue; }
+        if ch == '\'' && !in_dq { in_sq = !in_sq; continue; }
+        if ch == '"' && !in_sq { in_dq = !in_dq; continue; }
+        if !in_sq && !in_dq {
+            if ch == open { depth += 1; }
+            else if ch == close {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return (idx + ch.len_utf8() == t.len()).then(|| t[1..t.len() - 1].trim());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_cmd_substs(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let (mut i, mut in_sq, mut esc) = (0usize, false, false);
+    while i < chars.len() {
+        let ch = chars[i];
+        if esc { esc = false; i += 1; continue; }
+        if ch == '\\' && !in_sq { esc = true; i += 1; continue; }
+        if ch == '\'' { in_sq = !in_sq; i += 1; continue; }
+        if !in_sq && ch == '$' && chars.get(i + 1) == Some(&'(') {
+            let (mut d, mut j, mut sq, mut dq, mut e) = (1usize, i + 2, false, false, false);
+            while j < chars.len() && d > 0 {
+                let c = chars[j];
+                if e { e = false; }
+                else if c == '\\' && !sq { e = true; }
+                else if c == '\'' && !dq { sq = !sq; }
+                else if c == '"' && !sq { dq = !dq; }
+                else if !sq && !dq {
+                    if c == '(' { d += 1; } else if c == ')' { d -= 1; }
+                }
+                j += 1;
+            }
+            if d == 0 {
+                let inner: String = chars[i + 2..j - 1].iter().collect();
+                if !inner.trim().is_empty() { out.push(inner); }
+                i = j;
+                continue;
+            }
+        } else if !in_sq && ch == '`' {
+            if let Some(end) = chars[i + 1..].iter().position(|&c| c == '`') {
+                let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                if !inner.trim().is_empty() { out.push(inner); }
+                i = i + 2 + end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 fn expand_vars_in_str(input: &str, vars: &HashMap<String, String>) -> String {
