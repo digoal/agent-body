@@ -243,8 +243,40 @@ pub fn accept_transfer_to_dir(
         anyhow::bail!("沙盒文件不存在: {}", rec.inbox_path);
     }
     let safe_name = validate_safe_file_name(&rec.file_name).map_err(|e| anyhow::anyhow!(e))?;
+    let dest_raw = dest_dir.to_string_lossy();
+    if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&dest_raw) {
+        anyhow::bail!("禁止将沙盒文件放行至 L3 受保护目录 ({}): {}", dest_dir.display(), reason);
+    }
+    // 沿最深已存在祖先解析符号链接并校验规范路径，防 symlink / .. 绕过
+    let mut cur = dest_dir;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+    }
+    if !cur.as_os_str().is_empty() {
+        if let Ok(mut canon) = fs::canonicalize(cur) {
+            for comp in tail.into_iter().rev() {
+                canon.push(comp);
+            }
+            let canon_str = canon.to_string_lossy();
+            if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&canon_str) {
+                anyhow::bail!("禁止将沙盒文件放行至 L3 受保护规范路径 ({}): {}", canon.display(), reason);
+            }
+        }
+    }
     fs::create_dir_all(dest_dir)?;
     let target = dest_dir.join(&safe_name);
+    let target_check = target.to_string_lossy();
+    if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&target_check) {
+        anyhow::bail!("禁止写入 L3 受保护目标路径 ({}): {}", target.display(), reason);
+    }
     fs::copy(src_path, &target)?;
 
     let target_str = target.to_string_lossy().to_string();
@@ -338,5 +370,39 @@ mod tests {
         assert!(validate_safe_file_name(".env.prod").is_err());
         assert!(validate_safe_file_name("server.key").is_err());
         assert!(validate_safe_file_name("id_rsa").is_err());
+    }
+
+    #[test]
+    fn test_accept_transfer_blocks_forbidden_dest_dir() {
+        let storage = crate::storage::Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let inbox_file = tmp.path().join("sandbox_note.txt");
+        fs::write(&inbox_file, b"hello").expect("write sandbox");
+        let rec = MeshTransferRecord {
+            transfer_id: "tx-sec-1".to_string(),
+            from_node: "peer-a".to_string(),
+            from_agent: "agent-a".to_string(),
+            to_node: "local".to_string(),
+            file_name: "sandbox_note.txt".to_string(),
+            size_bytes: 5,
+            sha256: "abc".to_string(),
+            inbox_path: inbox_file.to_string_lossy().to_string(),
+            secret_warnings: 0,
+            verified_signature: true,
+            status: "quarantined".to_string(),
+            accepted_path: None,
+            created_at: "2026-12-18T00:00:00Z".to_string(),
+            updated_at: "2026-12-18T00:00:00Z".to_string(),
+        };
+        storage
+            .provider()
+            .insert_mesh_transfer(&rec)
+            .expect("insert transfer");
+
+        let forbidden_dir = tmp.path().join(".ssh");
+        let err = accept_transfer_to_dir(storage.provider().as_ref(), "tx-sec-1", &forbidden_dir)
+            .expect_err("must block .ssh dest_dir");
+        assert!(err.to_string().contains("L3"), "unexpected err: {}", err);
+        assert!(!forbidden_dir.exists(), "must not create forbidden directory");
     }
 }

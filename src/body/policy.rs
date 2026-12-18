@@ -342,6 +342,37 @@ pub fn classify_mcp_action(
         "body_links_repair" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => {
             Some(("link_repair_apply".to_string(), target, false))
         }
+        "body_links_audit" if args.get("fix_dangling").and_then(|v| v.as_bool()).unwrap_or(false) => {
+            Some(("links_audit_fix".to_string(), target, false))
+        }
+        "body_memory_audit" => {
+            let non_empty = |k: &str| {
+                args.get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            };
+            if let Some(fw) = non_empty("fast_weight_action") {
+                match fw.to_ascii_lowercase().as_str() {
+                    "compact" => Some(("fast_weight_compaction".to_string(), target, false)),
+                    "unlearn" => Some(("selective_unlearn".to_string(), target, false)),
+                    "rollback" => Some(("fast_weight_rollback".to_string(), target, false)),
+                    _ => None,
+                }
+            } else if let Some(sa) = non_empty("sleep_action") {
+                match sa.to_ascii_lowercase().as_str() {
+                    "run" | "pause" | "resume" => Some(("sleep_compaction".to_string(), target, false)),
+                    _ => None,
+                }
+            } else if let Some(aid) = non_empty("archive_id") {
+                Some(("duplicate_memory_archive".to_string(), Some(aid.to_string()), false))
+            } else if let Some(rid) = non_empty("retire_id") {
+                Some(("memory_retire".to_string(), Some(rid.to_string()), false))
+            } else {
+                non_empty("tombstone_fact_key")
+                    .map(|tk| ("memory_tombstone".to_string(), Some(tk.to_string()), false))
+            }
+        }
         "body_session_close" => {
             let clean_temp = args.get("clean_temp").and_then(|v| v.as_bool()).unwrap_or(true);
             let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -733,5 +764,37 @@ mod tests {
         assert!(approved_dec.allowed);
         assert_eq!(approved_dec.level, AutonomyLevel::L2Supervised);
         assert_eq!(approver.as_deref(), Some("operator:digoal"));
+    }
+
+    #[test]
+    fn test_classify_mcp_action_covers_memory_audit_and_links_audit_writes() {
+        assert_eq!(
+            classify_mcp_action("body_memory_audit", &serde_json::json!({"sleep_action": "status"})),
+            None
+        );
+        assert_eq!(
+            classify_mcp_action("body_memory_audit", &serde_json::json!({"sleep_action": "run"}))
+                .map(|(a, _, _)| a),
+            Some("sleep_compaction".to_string())
+        );
+        assert_eq!(
+            classify_mcp_action("body_memory_audit", &serde_json::json!({"fast_weight_action": "rollback"}))
+                .map(|(a, _, _)| a),
+            Some("fast_weight_rollback".to_string())
+        );
+        assert_eq!(
+            classify_mcp_action("body_memory_audit", &serde_json::json!({"retire_id": "mem-1"}))
+                .map(|(a, t, _)| (a, t)),
+            Some(("memory_retire".to_string(), Some("mem-1".to_string())))
+        );
+        assert_eq!(
+            classify_mcp_action("body_links_audit", &serde_json::json!({"fix_dangling": false})),
+            None
+        );
+        assert_eq!(
+            classify_mcp_action("body_links_audit", &serde_json::json!({"fix_dangling": true}))
+                .map(|(a, _, _)| a),
+            Some("links_audit_fix".to_string())
+        );
     }
 }

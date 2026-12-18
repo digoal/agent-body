@@ -86,7 +86,7 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `8` 窄能力 SPI / `34` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
+| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `10` 窄能力 SPI / `34` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
 | **代码质量与自愈硬化** | **807 项全工作区测试全绿**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `1/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
 | **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |

@@ -2001,4 +2001,24 @@ mod tests {
         .expect("pre foreign body");
         assert_eq!(pre_foreign_body["allowed"], false, "foreign agent must be blocked: {}", pre_foreign_body);
     }
+
+    #[test]
+    fn test_body_memory_audit_rejects_fast_weight_and_sleep_together() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let registry = McpToolRegistry::with_profile(storage, crate::config::McpToolProfile::Full);
+        let err = registry
+            .call_tool(
+                "body_memory_audit",
+                serde_json::json!({
+                    "fast_weight_action": "status",
+                    "sleep_action": "status"
+                }),
+            )
+            .expect_err("must reject fast_weight_action + sleep_action together");
+        assert!(
+            err.to_string().contains("互斥"),
+            "unexpected conflict error: {}",
+            err
+        );
+    }
 }

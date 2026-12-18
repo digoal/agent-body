@@ -94,11 +94,16 @@ impl McpToolRegistry {
                 let tx_status_req = args.get("tx_status").and_then(|v| v.as_bool()).unwrap_or(false);
                 let tomb_key = args.get("tombstone_fact_key").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
 
-                if (fw_act.is_some() || sleep_act.is_some())
-                    && (archive_id.is_some() || retire_id.is_some() || history_id.is_some() || tomb_key.is_some() || tx_status_req)
+                if (fw_act.is_some() && sleep_act.is_some())
+                    || ((fw_act.is_some() || sleep_act.is_some())
+                        && (archive_id.is_some()
+                            || retire_id.is_some()
+                            || history_id.is_some()
+                            || tomb_key.is_some()
+                            || tx_status_req))
                 {
                     anyhow::bail!(
-                        "body_memory_audit 参数冲突：fast_weight_action/sleep_action 不可与 archive_id/retire_id/history_id/tombstone_fact_key/tx_status 同时传入，请分次调用以免早退丢弃副作用"
+                        "body_memory_audit 参数冲突：fast_weight_action 与 sleep_action 互斥，且均不可与 archive_id/retire_id/history_id/tombstone_fact_key/tx_status 同时传入，请分次调用以免早退丢弃副作用"
                     );
                 }
 

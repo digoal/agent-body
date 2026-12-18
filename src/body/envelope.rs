@@ -91,7 +91,11 @@ impl AutonomyEnvelope {
                 return Some(reason);
             }
         }
-        let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
+        let trimmed_path = normalized.trim_end_matches('/');
+        let file_name = trimmed_path.rsplit('/').next().unwrap_or(trimmed_path);
+        if file_name == ".ssh" {
+            return Some("SSH 私钥与授权目录属于 L3 绝对禁区");
+        }
         if (file_name == ".env"
             || (file_name.starts_with(".env.")
                 && !matches!(
@@ -231,6 +235,9 @@ impl AutonomyEnvelope {
                 | "lock_acquire"
                 | "lock_release"
                 | "memory_quarantine"
+                | "memory_retire"
+                | "memory_tombstone"
+                | "links_audit_fix"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
@@ -376,5 +383,16 @@ mod tests {
         let safe_rs = AutonomyEnvelope::evaluate("manifest", Some("src/hotkey.rs"), false);
         assert_eq!(safe_rs.level, AutonomyLevel::L0Observe);
         assert!(safe_rs.allowed);
+    }
+
+    #[test]
+    fn test_is_forbidden_target_blocks_ssh_without_trailing_slash() {
+        assert!(AutonomyEnvelope::is_forbidden_target("/Users/digoal/.ssh").is_some());
+        assert!(AutonomyEnvelope::is_forbidden_target("~/.ssh").is_some());
+        assert!(AutonomyEnvelope::is_forbidden_target(".ssh").is_some());
+        assert!(AutonomyEnvelope::is_forbidden_target("/home/dev/.ssh/").is_some());
+        let l3 = AutonomyEnvelope::evaluate("mesh_transfer_accept", Some("/Users/digoal/.ssh"), false);
+        assert_eq!(l3.level, AutonomyLevel::L3Forbidden);
+        assert!(!l3.allowed);
     }
 }
