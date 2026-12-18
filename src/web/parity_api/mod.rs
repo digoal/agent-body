@@ -4,7 +4,7 @@ use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
 pub(super) fn query_str(req: &HttpRequest, key: &str, default_val: &str) -> String {
     req.query_params
         .get(key)
-        .map(|s| urlencoding::decode(s).map(|d| d.into_owned()).unwrap_or_else(|_| s.clone()))
+        .cloned()
         .unwrap_or_else(|| default_val.to_string())
 }
 

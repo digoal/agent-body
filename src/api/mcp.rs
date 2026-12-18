@@ -101,6 +101,19 @@ impl McpServer {
 
         // 如果没有 id，则是通知 (Notification)，无需响应
         let id = req.id.clone()?;
+        if req.jsonrpc != "2.0" {
+            let err_resp = JsonRpcResponse {
+                jsonrpc: "2.0".to_string(),
+                id: Some(id),
+                result: None,
+                error: Some(JsonRpcError {
+                    code: -32600,
+                    message: format!("Invalid Request: unsupported jsonrpc version '{}'", req.jsonrpc),
+                    data: None,
+                }),
+            };
+            return serde_json::to_string(&err_resp).ok();
+        }
 
         let resp = match req.method.as_str() {
             "initialize" => {
@@ -277,6 +290,19 @@ pub fn handle_uninitialized_message(raw: &str, config_path: &std::path::Path) ->
     };
 
     let id = req.id.clone()?;
+    if req.jsonrpc != "2.0" {
+        let err_resp = JsonRpcResponse {
+            jsonrpc: "2.0".to_string(),
+            id: Some(id),
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32600,
+                message: format!("Invalid Request: unsupported jsonrpc version '{}'", req.jsonrpc),
+                data: None,
+            }),
+        };
+        return serde_json::to_string(&err_resp).ok();
+    }
     let resp = match req.method.as_str() {
         "initialize" => JsonRpcResponse {
             jsonrpc: "2.0".to_string(),
@@ -2034,5 +2060,16 @@ mod tests {
             "unexpected conflict error: {}",
             err
         );
+    }
+
+    #[test]
+    fn test_mcp_rejects_invalid_jsonrpc_version() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::with_profile(storage, crate::config::McpToolProfile::Full);
+        let resp_str = server
+            .handle_message(r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)
+            .expect("response");
+        let resp: Value = serde_json::from_str(&resp_str).expect("valid json");
+        assert_eq!(resp["error"]["code"], -32600);
     }
 }

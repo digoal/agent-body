@@ -121,6 +121,19 @@ pub fn handle_mesh_transfer(
         Err(msg) => return WebResponse::error(StatusCode::FORBIDDEN, msg),
     };
 
+    let non_ws_len = tp.content_base64.bytes().filter(|b| !b.is_ascii_whitespace()).count();
+    let min_decoded_len = (non_ws_len / 4).saturating_mul(3).saturating_sub(2);
+    if min_decoded_len > mesh_cfg.max_transfer_bytes {
+        return WebResponse::error(
+            StatusCode(413, "Payload Too Large"),
+            &format!(
+                "Encoded transfer size (~{} bytes) exceeds max_transfer_bytes {}",
+                min_decoded_len,
+                mesh_cfg.max_transfer_bytes
+            ),
+        );
+    }
+
     let bytes = match base64_decode(&tp.content_base64) {
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Base64 decode failed: {}", e)),
@@ -382,13 +395,20 @@ pub fn base64_decode(input: &str) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("Invalid base64 length");
     }
     let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
-    for chunk in cleaned.chunks(4) {
+    let total_chunks = cleaned.len() / 4;
+    for (chunk_idx, chunk) in cleaned.chunks(4).enumerate() {
+        let is_last = chunk_idx + 1 == total_chunks;
         let mut vals = [0u32; 4];
         let mut pad = 0usize;
         for (i, &b) in chunk.iter().enumerate() {
             if b == b'=' {
+                if !is_last || i < 2 {
+                    anyhow::bail!("Invalid base64 padding position");
+                }
                 vals[i] = 0;
                 pad += 1;
+            } else if pad > 0 {
+                anyhow::bail!("Invalid base64 data after padding");
             } else if let Some(idx) = B64_TABLE.iter().position(|&c| c == b) {
                 vals[i] = idx as u32;
             } else {
@@ -497,5 +517,19 @@ mod tests {
             .expect_err("must reject symlink target");
         assert!(err.to_string().contains("符号链接"), "unexpected err: {}", err);
         assert_eq!(fs::read_to_string(&victim).expect("read victim"), "original");
+    }
+
+    #[test]
+    fn test_base64_decode_rejects_misplaced_padding() {
+        for bad in ["====", "=AAA", "AA=A", "A===", "SGVsbG8=SGVsbG8="] {
+            assert!(
+                base64_decode(bad).is_err(),
+                "must reject misplaced padding in `{bad}`"
+            );
+        }
+        assert_eq!(
+            base64_decode("SGVsbG8=").expect("valid padded base64"),
+            b"Hello"
+        );
     }
 }

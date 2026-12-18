@@ -90,8 +90,10 @@ impl HttpRequest {
                     continue;
                 }
                 let mut kv = pair.splitn(2, '=');
-                let k = kv.next().unwrap_or("").to_string();
-                let v = kv.next().unwrap_or("").to_string();
+                let raw_k = kv.next().unwrap_or("");
+                let raw_v = kv.next().unwrap_or("");
+                let k = urlencoding::decode(raw_k).map(|d| d.into_owned()).unwrap_or_else(|_| raw_k.to_string());
+                let v = urlencoding::decode(raw_v).map(|d| d.into_owned()).unwrap_or_else(|_| raw_v.to_string());
                 query_params.insert(k, v);
             }
         }

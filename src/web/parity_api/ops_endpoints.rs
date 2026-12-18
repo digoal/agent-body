@@ -298,6 +298,9 @@ pub fn handle_locks_acquire(
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)),
     };
+    if body.resource_id.trim().is_empty() {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "Missing required field: resource_id");
+    }
     let engine = CoordinationEngine::new(storage);
     let lreq = LockRequest {
         resource_type: ResourceType::from_str_loose(&body.resource_type),
@@ -329,6 +332,9 @@ pub fn handle_locks_wait(
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)),
     };
+    if body.resource_id.trim().is_empty() {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "Missing required field: resource_id");
+    }
     let engine = CoordinationEngine::new(storage);
     let lreq = LockRequest {
         resource_type: ResourceType::from_str_loose(&body.resource_type),

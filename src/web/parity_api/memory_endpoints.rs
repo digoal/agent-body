@@ -326,7 +326,35 @@ pub fn handle_memories_search(req: &HttpRequest, storage: Arc<dyn StorageProvide
         let engine = HybridSearchEngine::new(Arc::new(st));
         let fut = engine.search_hybrid_traced(q.trim(), limit);
         let results = match tokio::runtime::Handle::try_current() {
-            Ok(rt) => rt.block_on(fut),
+            Ok(rt) => {
+                if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+                    tokio::task::block_in_place(|| rt.block_on(fut))
+                } else {
+                    match std::thread::scope(|s| {
+                        s.spawn(|| {
+                            tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .map(|local_rt| local_rt.block_on(fut))
+                        })
+                        .join()
+                    }) {
+                        Ok(Ok(r)) => r,
+                        Ok(Err(e)) => {
+                            return WebResponse::error(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                &format!("Runtime init failed: {}", e),
+                            )
+                        }
+                        Err(_) => {
+                            return WebResponse::error(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "Hybrid search worker thread panicked",
+                            )
+                        }
+                    }
+                }
+            }
             Err(_) => match tokio::runtime::Runtime::new() {
                 Ok(rt) => rt.block_on(fut),
                 Err(e) => {

@@ -56,6 +56,8 @@ pub struct ReleaseLockRequest {
     pub approval_token: Option<String>,
     #[serde(default)]
     pub fencing_token: Option<u64>,
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 fn record_lock_audit_best_effort(
@@ -374,6 +376,21 @@ pub(crate) fn handle_lock_release_with_policy(
                     StatusCode::FORBIDDEN,
                     "Agent mismatch: lock held by another agent",
                 );
+            }
+            let lock_session =
+                crate::coordination::CoordinationEngine::extract_session_id(lock.metadata.as_ref());
+            let req_session = payload
+                .session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let (Some(ls), Some(rs)) = (lock_session, req_session) {
+                if ls != rs {
+                    return WebResponse::error(
+                        StatusCode::FORBIDDEN,
+                        "Session mismatch: lock held by another session",
+                    );
+                }
             }
             if let Some(req_tok) = payload.fencing_token {
                 let active_tok =

@@ -415,16 +415,11 @@ impl McpToolRegistry {
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let mut meta = args.get("metadata").cloned();
-                if let Some(sid) = session_override.or(ambient_session) {
-                    let mut obj = match meta {
-                        Some(serde_json::Value::Object(m)) => m,
-                        _ => serde_json::Map::new(),
-                    };
-                    obj.entry("session_id".to_string())
-                        .or_insert_with(|| serde_json::Value::String(sid.to_string()));
-                    meta = Some(serde_json::Value::Object(obj));
-                }
+                let meta = super::inject_lock_session_metadata(
+                    args.get("metadata").cloned(),
+                    session_override,
+                    ambient_session,
+                );
 
                 let engine = CoordinationEngine::new(self.storage.provider().clone());
                 let req = LockRequest {
@@ -457,12 +452,10 @@ impl McpToolRegistry {
                     .and_then(|v| v.as_str())
                     .or(ambient_agent)
                     .or(Some("current-agent"));
-                let caller_session = args
-                    .get("session_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .or(ambient_session);
+                let caller_session = super::effective_caller_session(
+                    args.get("session_id").and_then(|v| v.as_str()),
+                    ambient_session,
+                );
                 let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
                 let engine = CoordinationEngine::new(self.storage.provider().clone());
@@ -661,7 +654,14 @@ impl McpToolRegistry {
                     "facts" => Ok(serde_json::to_string_pretty(&client.facts_all())?),
                     "locks" => Ok(serde_json::to_string_pretty(&client.locks_all())?),
                     "port" => {
-                        let port = args.get("port").and_then(|v| v.as_u64()).unwrap_or(0) as u16;
+                        let Some(port) = args
+                            .get("port")
+                            .and_then(|v| v.as_u64())
+                            .filter(|&p| (1..=65535).contains(&p))
+                            .map(|p| p as u16)
+                        else {
+                            bail!("action=port 缺少合法必填参数 port (1-65535)");
+                        };
                         Ok(serde_json::to_string_pretty(&client.federated_port_check(port))?)
                     }
                     "acquire" => {

@@ -346,6 +346,38 @@ fn to_sdk_autonomy_level(level: crate::body::AutonomyLevel) -> agent_body_sdk::A
     }
 }
 
+pub(super) fn inject_lock_session_metadata(
+    meta: Option<serde_json::Value>,
+    session_override: Option<&str>,
+    ambient_session: Option<&str>,
+) -> Option<serde_json::Value> {
+    if session_override.is_none() && ambient_session.is_none() {
+        return meta;
+    }
+    let mut obj = match meta {
+        Some(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    if let Some(sid) = session_override.or(ambient_session) {
+        obj.entry("session_id".to_string())
+            .or_insert_with(|| serde_json::Value::String(sid.to_string()));
+        if session_override.is_none() && sid.starts_with("mcp-") {
+            obj.insert("mcp_synthetic".to_string(), serde_json::Value::Bool(true));
+        }
+    }
+    Some(serde_json::Value::Object(obj))
+}
+
+pub(super) fn effective_caller_session<'a>(
+    session_override: Option<&'a str>,
+    ambient_session: Option<&'a str>,
+) -> Option<&'a str> {
+    session_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| ambient_session.filter(|s| !s.starts_with("mcp-")))
+}
+
 pub(super) fn handle_body_state_locks(
     storage: &crate::storage::Storage,
     args: &Value,
@@ -462,25 +494,11 @@ pub(super) fn handle_body_state_locks(
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let mut meta = args.get("metadata").cloned();
-            if session_override.is_some() || ambient_session.is_some() {
-                let mut obj = match meta {
-                    Some(serde_json::Value::Object(m)) => m,
-                    _ => serde_json::Map::new(),
-                };
-                if let Some(sid) = session_override {
-                    obj.entry("session_id".to_string())
-                        .or_insert_with(|| serde_json::Value::String(sid.to_string()));
-                } else if let Some(sid) = ambient_session {
-                    if sid.starts_with("mcp-") {
-                        obj.insert("mcp_synthetic".to_string(), serde_json::Value::Bool(true));
-                    } else {
-                        obj.entry("session_id".to_string())
-                            .or_insert_with(|| serde_json::Value::String(sid.to_string()));
-                    }
-                }
-                meta = Some(serde_json::Value::Object(obj));
-            }
+            let meta = inject_lock_session_metadata(
+                args.get("metadata").cloned(),
+                session_override,
+                ambient_session,
+            );
             let req = LockRequest {
                 resource_type: ResourceType::from_str_loose(rt_str),
                 resource_id: res_id.to_string(),

@@ -331,6 +331,9 @@ impl KernelDispatcher {
             return RpcResponse::err(id, RpcError::new(-32602, "missing params.name"));
         };
         let Some(routine) = self.procs.get(name) else {
+            if let Err(err) = run_auth_gate(auth_ctx, hooks, waits) {
+                return RpcResponse::err(id, RpcError::new(-32001, err.message()));
+            }
             return RpcResponse::err(id, RpcError::new(-32601, format!("unknown tool '{name}'")));
         };
         let args = params
@@ -671,6 +674,13 @@ impl KernelDispatcher {
             }
         }
 
+        if let Err(err) = run_auth_gate(&auth_ctx, hooks, waits) {
+            record_http_deny_audit_and_obs(hooks, waits, obs, &trace_id, &req.path, "auth_denied", &err, started);
+            return HttpResponse::json(
+                err.status_code(),
+                serde_json::json!({ "error": err.message(), "trace_id": trace_id }),
+            );
+        }
         HttpResponse::json(
             404,
             serde_json::json!({ "error": format!("route '{} {}' not found", req.method, req.path) }),
