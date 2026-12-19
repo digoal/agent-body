@@ -241,7 +241,7 @@ impl PolicyDecisionPoint {
     }
 }
 
-fn pick_non_empty_str(args: &serde_json::Value, keys: &[&str]) -> Option<String> {
+pub(crate) fn pick_non_empty_str(args: &serde_json::Value, keys: &[&str]) -> Option<String> {
     // 优先检查所有候选键中是否藏匿了 L3 禁区目标，防止多字段影子覆盖绕过
     for key in keys {
         if let Some(s) = args
@@ -302,6 +302,11 @@ pub fn classify_mcp_action(
         )),
         "body_asset_register" => Some((
             "asset_register".to_string(),
+            pick_non_empty_str(args, &["path", "file_path", "target"]),
+            false,
+        )),
+        "body_asset_scan" => Some((
+            "asset_scan".to_string(),
             pick_non_empty_str(args, &["path", "file_path", "target"]),
             false,
         )),
@@ -419,6 +424,14 @@ pub fn classify_mcp_action(
                     pick_non_empty_str(args, &["memory_id", "id", "target"]),
                     false,
                 )),
+                "memory_override" => Some((
+                    "memory_override".to_string(),
+                    pick_non_empty_str(
+                        args,
+                        &["winner_id", "memory_id", "existing_id", "new_id", "target"],
+                    ),
+                    false,
+                )),
                 "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
                     Some((
                         "perf_delete".to_string(),
@@ -434,7 +447,11 @@ pub fn classify_mcp_action(
                 "perf_report" => Some(("perf_report".to_string(), default_target(), false)),
                 "perf_awr" => Some(("perf_awr".to_string(), default_target(), false)),
                 "ab_compare" => Some(("ab_compare".to_string(), default_target(), false)),
-                other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args).or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args)).or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args)).or_else(|| crate::feedback::anti_entropy_ops::classify_body_state_anti_entropy_action(other, args)),
+                other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args)
+                    .or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args))
+                    .or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args))
+                    .or_else(|| crate::feedback::anti_entropy_ops::classify_body_state_anti_entropy_action(other, args))
+                    .or_else(|| crate::fact::manual_entry::classify_body_state_fact_manual_action(other, args)),
             }
         }
         "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => Some((
@@ -988,5 +1005,128 @@ mod tests {
                 .map(|(a, _, _)| a),
             Some("perf_snapshot".to_string())
         );
+    }
+
+    #[test]
+    fn r2_mcp_pdp_and_shadow_field_l3_bypass_regressions() {
+        let pdp = PolicyDecisionPoint::from_config(&PolicyConfig::default()).expect("pdp");
+
+        // body_asset_scan + memory_override + 7 mutating fact_* actions must classify & block L3
+        let asset_scan = classify_mcp_action(
+            "body_asset_scan",
+            &serde_json::json!({"path": "/home/u/.ssh"}),
+        )
+        .expect("body_asset_scan classified");
+        assert_eq!(asset_scan.0, "asset_scan");
+        assert!(!pdp
+            .evaluate(&PolicyRequest {
+                action: asset_scan.0,
+                target: asset_scan.1,
+                dry_run: false,
+                confirmed: false,
+            })
+            .allowed);
+
+        let override_act = classify_mcp_action(
+            "body_state",
+            &serde_json::json!({"action": "memory_override", "winner_id": "/etc/shadow"}),
+        )
+        .expect("memory_override classified");
+        assert_eq!(override_act.0, "memory_override");
+        assert_eq!(override_act.1.as_deref(), Some("/etc/shadow"));
+
+        for fact_action in [
+            "fact_asset_upsert",
+            "fact_segment_upsert",
+            "fact_segment_delete",
+            "fact_node_upsert",
+            "fact_node_delete",
+            "fact_edge_upsert",
+            "fact_edge_delete",
+        ] {
+            let res = classify_mcp_action(
+                "body_state",
+                &serde_json::json!({"action": fact_action, "target": "/root/.ssh/id_rsa"}),
+            )
+            .expect("fact mutating action must be classified");
+            assert_eq!(res.0, fact_action);
+            assert_eq!(res.1.as_deref(), Some("/root/.ssh/id_rsa"));
+            assert!(!pdp
+                .evaluate(&PolicyRequest {
+                    action: res.0,
+                    target: res.1,
+                    dry_run: false,
+                    confirmed: false,
+                })
+                .allowed);
+        }
+
+        // Read-only fact list actions remain unclassified
+        for ro in ["fact_nodes_list", "fact_edges_list"] {
+            assert!(
+                classify_mcp_action("body_state", &serde_json::json!({"action": ro})).is_none()
+            );
+        }
+
+        // Shadow-field L3 bypasses in 3 delegate classifiers
+        for (payload, expected_action, expected_target) in [
+            (
+                serde_json::json!({
+                    "action": "skill_vault_park",
+                    "skill_name": "benign-skill",
+                    "vault_root": "/Users/dev/.ssh"
+                }),
+                "skill_vault_park",
+                "/Users/dev/.ssh",
+            ),
+            (
+                serde_json::json!({
+                    "action": "skill_wake",
+                    "skill_name": "benign-skill",
+                    "target_dir": "/etc/sudoers"
+                }),
+                "skill_wake",
+                "/etc/sudoers",
+            ),
+            (
+                serde_json::json!({
+                    "action": "session_register_resource",
+                    "path": "/tmp/safe.txt",
+                    "target": "/Users/dev/.ssh/id_rsa"
+                }),
+                "session_register_resource",
+                "/Users/dev/.ssh/id_rsa",
+            ),
+            (
+                serde_json::json!({
+                    "action": "session_reclaim",
+                    "path": "/tmp/safe-dir",
+                    "note_dir": "/app/.env"
+                }),
+                "session_reclaim",
+                "/app/.env",
+            ),
+            (
+                serde_json::json!({
+                    "action": "artifact_promote_canonical",
+                    "location": "/tmp/safe.md",
+                    "path": "/etc/shadow"
+                }),
+                "artifact_promote_canonical",
+                "/etc/shadow",
+            ),
+        ] {
+            let res = classify_mcp_action("body_state", &payload).expect("delegate classified");
+            assert_eq!(res.0, expected_action);
+            assert_eq!(res.1.as_deref(), Some(expected_target));
+            assert!(!pdp
+                .evaluate(&PolicyRequest {
+                    action: res.0,
+                    target: res.1,
+                    dry_run: false,
+                    confirmed: false,
+                })
+                .allowed);
+        }
     }
 }

@@ -488,6 +488,21 @@ impl DuckDbStorageProvider {
         Ok(affected)
     }
 
+    /// 精确删除单条事实图谱边（不扩大 StorageProvider 66 方法契约）
+    pub fn delete_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM fact_edges WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3",
+            params![source_id, target_id, relation],
+        )?;
+        Ok(affected)
+    }
+
 
     pub(super) fn impl_update_fact_node_embedding(&self, id: &str, embedding: &[f32]) -> Result<()> {
         let conn = self.lock_conn()?;

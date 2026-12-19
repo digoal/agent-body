@@ -995,5 +995,35 @@ mod tests {
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
         assert_eq!(dev_actions.len(), 38);
+
+        let full = tool_schemas_for_profile(McpToolProfile::Full);
+        let full_body_state = full
+            .iter()
+            .find(|s| s["name"] == "body_state")
+            .expect("full body_state");
+        assert!(full_body_state["inputSchema"]["properties"]
+            .get("direction_kind")
+            .is_some());
+
+        let core = tool_schemas_for_profile(McpToolProfile::Core);
+        assert_eq!(core.len(), 10);
+        let core_body_state = core
+            .iter()
+            .find(|s| s["name"] == "body_state")
+            .expect("core body_state");
+        assert_eq!(
+            core_body_state["inputSchema"]["properties"]["action"]["enum"]
+                .as_array()
+                .expect("core action enum")
+                .len(),
+            7
+        );
+        assert_eq!(
+            core_body_state["inputSchema"]["properties"]
+                .as_object()
+                .expect("core properties")
+                .len(),
+            23
+        );
     }
 }

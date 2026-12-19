@@ -444,6 +444,15 @@ def collect_mcp_surface() -> dict[str, Any]:
             m_enum = re.search(r'"action"\s*:\s*\{[^}]*?"enum"\s*:\s*\[([^\]]+)\]', block, re.S)
             if m_enum:
                 full_body_state_actions = re.findall(r'"([^"]+)"', m_enum.group(1))
+            elif "ALL_BODY_STATE_ACTIONS" in block:
+                schemas_text = read_text_safe(ROOT / "src" / "api" / "mcp_schemas.rs")
+                m_const = re.search(
+                    r"pub\s+const\s+ALL_BODY_STATE_ACTIONS\s*:\s*&\[&str\]\s*=\s*&\[([^\]]+)\]",
+                    schemas_text,
+                    re.S,
+                )
+                if m_const:
+                    full_body_state_actions = re.findall(r'"([^"]+)"', m_const.group(1))
             props_pos = block.find('"properties"')
             if props_pos != -1:
                 brace_pos = block.find("{", props_pos)
@@ -589,6 +598,15 @@ def _count_downstream_fencing_enforcers() -> dict[str, Any]:
             if brace != -1:
                 reg_blk = extract_balanced_block(asset_links_text, brace, "{", "}")
                 cli_asset_register_guarded = "guard_resource_write" in reg_blk
+                if (
+                    not cli_asset_register_guarded
+                    and "FactManualEntryService::upsert_asset" in reg_blk
+                    and "fencing_token" in reg_blk
+                ):
+                    manual_entry_text = prod_part(
+                        read_text_safe(ROOT / "src" / "fact" / "manual_entry.rs")
+                    )
+                    cli_asset_register_guarded = "guard_resource_write" in manual_entry_text
 
     enforcers_count = len(write_guard_sites) + len(release_validator_sites)
     return {
@@ -889,7 +907,12 @@ def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
     return ghosts
 
 
-CLI_SOURCE_FILES = ("src/cli_args.rs", "src/cli_subcommands.rs")
+CLI_SOURCE_FILES = (
+    "src/cli_args.rs",
+    "src/cli_subcommands.rs",
+    "src/cli_fact_subcommands.rs",
+    "src/cli_memory_args.rs",
+)
 DOC_CLI_SCAN_GLOBS = ("README.md", "INSTALL.md", "docs/eval/*.md", "docs/manual/*.md")
 BUILTIN_CLI_FLAGS = {"help", "version"}
 
@@ -977,7 +1000,7 @@ def _parse_long_flags(text: str) -> set[str]:
             continue
         if re.search(r"(?<![A-Za-z0-9_-])long\s*(?:,|\))", attr):
             m_field = re.match(
-                r"[\s\]]*(?:#\[[^\]]*\]\s*)*(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*:",
+                r"[\s\]]*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*:",
                 text[end_idx : end_idx + 400],
             )
             if m_field:
@@ -1116,6 +1139,8 @@ def _iter_doc_cli_usages() -> list[dict[str, Any]]:
                                 }
                             )
             if in_fence:
+                if line.lstrip().startswith("#"):
+                    continue
                 while line.rstrip().endswith("\\") and idx < len(lines):
                     line = line.rstrip()[:-1] + " " + lines[idx]
                     idx += 1

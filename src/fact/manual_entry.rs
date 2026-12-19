@@ -908,7 +908,9 @@ impl FactManualEntryService {
 
 }
 
-pub use super::manual_entry_graph::dispatch_body_state_fact_manual_action;
+pub use super::manual_entry_graph::{
+    classify_body_state_fact_manual_action, dispatch_body_state_fact_manual_action,
+};
 
 #[cfg(test)]
 mod tests {

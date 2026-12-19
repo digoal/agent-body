@@ -1361,4 +1361,81 @@ mod tests {
         );
         assert_eq!(r_reclaim_conflict.status, StatusCode::BAD_REQUEST);
     }
+
+    #[test]
+    fn test_r2_http_policy_guard_routes_and_keys() {
+        let storage = std::sync::Arc::new(
+            SqliteStorageProvider::open_in_memory().expect("sqlite memory init"),
+        );
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let token = Some("guard-token".to_string());
+
+        let make_req = |method: Method, path: &str, query: &str, body: &[u8]| {
+            let mut headers = std::collections::HashMap::new();
+            headers.insert("authorization".to_string(), "Bearer guard-token".to_string());
+            headers.insert("content-type".to_string(), "application/json".to_string());
+            let mut query_params = std::collections::HashMap::new();
+            for pair in query.split('&').filter(|p| !p.is_empty()) {
+                if let Some((k, v)) = pair.split_once('=') {
+                    query_params.insert(k.to_string(), v.to_string());
+                }
+            }
+            HttpRequest {
+                method,
+                path: path.to_string(),
+                raw_query: query.to_string(),
+                query_params,
+                headers,
+                body: body.to_vec(),
+            }
+        };
+
+        // 1. session/close dry-run defaults to true -> allowed; dry_run=false -> L2 403
+        let r_sc_dry = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/session/close", "", br#"{"session_id":"s-r2"}"#),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_sc_dry.status, StatusCode::OK);
+        let r_sc_live = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/session/close",
+                "",
+                br#"{"session_id":"s-r2","clean_temp":true,"dry_run":false}"#,
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_sc_live.status, StatusCode::FORBIDDEN);
+
+        // 2. Newly covered L1/L3 routes & missing pick_str keys block L3 targets
+        for (method, path, body) in [
+            (Method::Post, "/api/v1/assets/scan", br#"{"path":"/Users/dev/.ssh"}"#.as_slice()),
+            (Method::Post, "/api/v1/memories/override", br#"{"winner_id":"/etc/shadow"}"#.as_slice()),
+            (Method::Delete, "/api/v1/facts/nodes", br#"{"node_id":"/Users/dev/.ssh/id_rsa"}"#.as_slice()),
+            (Method::Post, "/api/v1/skills/vault/park", br#"{"skill":"ok","path":"/etc/sudoers","dry_run":true}"#.as_slice()),
+            (Method::Post, "/api/v1/memories/%2Fetc%2Fshadow/demote", br#"{}"#.as_slice()),
+        ] {
+            let r = server::WebServer::route_request_arc(
+                &make_req(method, path, "", body),
+                storage.clone(),
+                &start_time,
+                &token,
+            );
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "expected 403 for {}", path);
+        }
+
+        // 3. Case-insensitive GET /api/v1/env/gc?apply=TRUE -> 405
+        let r_gc = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/env/gc", "apply=TRUE", b""),
+            storage,
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_gc.status, StatusCode::METHOD_NOT_ALLOWED);
+    }
 }

@@ -449,15 +449,10 @@ pub fn classify_body_state_ephemeral_action(
     state_action: &str,
     args: &serde_json::Value,
 ) -> Option<(String, Option<String>, bool)> {
-    let target = ["session_id", "path", "target"]
-        .iter()
-        .find_map(|key| {
-            args.get(*key)
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        });
+    let target = crate::body::policy::pick_non_empty_str(
+        args,
+        &["path", "note_dir", "target", "session_id"],
+    );
     match state_action {
         "session_resources" => Some(("session_resources".to_string(), target, true)),
         "session_register_resource" => {

@@ -323,12 +323,7 @@ impl FactManualEntryService {
         }
         let rel = validate_enum("relation", relation, VALID_EDGE_RELATIONS)?;
         let channel = normalize_channel(channel);
-        let sp = storage.sqlite_provider().ok_or_else(|| {
-            ManualEntryError::Internal(anyhow::anyhow!(
-                "delete_fact_edge requires SQLite storage backend"
-            ))
-        })?;
-        let deleted_edges = sp.delete_fact_edge(src, dst, &rel)?;
+        let deleted_edges = storage.delete_fact_edge(src, dst, &rel)?;
         if deleted_edges == 0 {
             return Err(ManualEntryError::NotFound(format!(
                 "fact edge ({}) -[{}]-> ({}) not found",
@@ -394,6 +389,47 @@ impl FactManualEntryService {
         }
         edges.truncate(clamped);
         Ok(edges)
+    }
+}
+
+/// 供 `body/policy.rs` 复用的 `body_state` 事实手工维护写动作策略分类（7 个写动作均走 PDP + L3 目标扫描）。
+pub fn classify_body_state_fact_manual_action(
+    state_action: &str,
+    args: &Value,
+) -> Option<(String, Option<String>, bool)> {
+    let pick = |keys: &[&str]| crate::body::policy::pick_non_empty_str(args, keys);
+    match state_action {
+        "fact_asset_upsert" => Some((
+            "fact_asset_upsert".to_string(),
+            pick(&["path", "asset_path", "target"]),
+            false,
+        )),
+        "fact_segment_upsert" => Some((
+            "fact_segment_upsert".to_string(),
+            pick(&["asset_path", "path", "target"]),
+            false,
+        )),
+        "fact_segment_delete" => Some((
+            "fact_segment_delete".to_string(),
+            pick(&["asset_path", "path", "segment_id", "target"]),
+            false,
+        )),
+        "fact_node_upsert" => Some((
+            "fact_node_upsert".to_string(),
+            pick(&["node_id", "id", "name", "target"]),
+            false,
+        )),
+        "fact_node_delete" => Some((
+            "fact_node_delete".to_string(),
+            pick(&["node_id", "id", "target"]),
+            false,
+        )),
+        "fact_edge_upsert" | "fact_edge_delete" => Some((
+            state_action.to_string(),
+            pick(&["source_id", "target_id", "target"]),
+            false,
+        )),
+        _ => None,
     }
 }
 

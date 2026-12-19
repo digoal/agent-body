@@ -259,6 +259,7 @@ impl AutonomyEnvelope {
                 | "selective_unlearn"
                 | "fast_weight_rollback"
                 | "asset_register"
+                | "asset_scan"
                 | "memory_add"
                 | "lock_acquire"
                 | "lock_release"

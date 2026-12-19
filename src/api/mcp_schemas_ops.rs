@@ -573,6 +573,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("weight", serde_json::json!({ "type": "number", "description": "边权重 (0.0, 1.0]" })),
             ("confidence", serde_json::json!({ "type": "number", "description": "置信度 (0.0, 1.0]" })),
             ("evidence_tier", serde_json::json!({ "type": "string", "enum": ["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC", "L1_KNOWLEDGE", "L2_KNOWLEDGE_PMI", "L2_KNOWHOW"], "default": "L1_EXPLICIT" })),
+            ("direction_kind", serde_json::json!({ "type": "string", "description": "边方向语义（缺省按 relation 推断，如 forward_dependency/reverse_schedule/derivation_flow/symmetric_affinity/structural_containment/concept_reference/statistical_association）" })),
             ("override_mode", serde_json::json!({ "type": "string", "enum": ["keep_existing", "replace_with_new"], "description": "记忆权威覆盖模式" })),
             ("winner_id", serde_json::json!({ "type": "string", "description": "keep_existing 模式下胜出的权威记忆 ID" })),
             ("retire_ids", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "待覆盖淘汰的记忆 ID 列表" })),

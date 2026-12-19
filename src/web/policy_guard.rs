@@ -39,11 +39,7 @@ pub(crate) fn enforce_http_policy(
 ) -> Option<HttpResponse> {
     if req.method == Method::Get
         && req.path == "/api/v1/env/gc"
-        && req
-            .query_params
-            .get("apply")
-            .map(|v| v == "true" || v == "1")
-            .unwrap_or(false)
+        && is_truthy_query(req, "apply")
     {
         let mut resp = HttpResponse::json(
             StatusCode::METHOD_NOT_ALLOWED,
@@ -62,14 +58,7 @@ pub(crate) fn enforce_http_policy(
     } else {
         serde_json::from_slice(&req.body).ok()
     };
-    let apply_in_query = req
-        .query_params
-        .get("apply")
-        .map(|v| {
-            let t = v.trim();
-            t == "true" || t == "1"
-        })
-        .unwrap_or(false);
+    let apply_in_query = is_truthy_query(req, "apply");
     let apply_in_body = body_json
         .as_ref()
         .and_then(|v| v.get("apply"))
@@ -127,6 +116,57 @@ pub(crate) fn enforce_http_policy(
 
     let mut actions: Vec<(&'static str, Option<String>)> = Vec::new();
     match (req.method.clone(), req.path.as_str()) {
+        (Method::Post, "/api/v1/assets/register") => {
+            actions.push(("asset_register", pick_str(&["path", "file_path", "target"])));
+        }
+        (Method::Post, "/api/v1/assets/scan") => {
+            actions.push(("asset_scan", pick_str(&["path", "file_path", "target"])));
+        }
+        (Method::Post, "/api/v1/session/close") => {
+            let clean_temp = body_json
+                .as_ref()
+                .and_then(|v| v.get("clean_temp"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let dry_run = body_json
+                .as_ref()
+                .and_then(|v| v.get("dry_run"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            if clean_temp && !dry_run {
+                actions.push((
+                    "session_close_clean",
+                    pick_str(&["path", "target", "session_id"]),
+                ));
+            }
+        }
+        (Method::Post, "/api/v1/body/heal") => {
+            actions.push(("homeostasis_heal", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/handoff") => {
+            actions.push(("handoff_save", pick_str(&["target", "path", "from_brain"])));
+        }
+        (Method::Post, "/api/v1/body/resume") => {
+            actions.push((
+                "handoff_resume",
+                pick_str(&["capsule_id", "handoff_id", "checkpoint_id", "id", "target"]),
+            ));
+        }
+        (Method::Post, "/api/v1/body/perf/snapshot") => {
+            actions.push(("perf_snapshot", pick_str(&["label", "target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/perf/report") => {
+            actions.push(("perf_report", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/perf/awr") => {
+            actions.push(("perf_awr", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/perf/tune") => {
+            actions.push(("perf_tune", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/body/ab-compare") => {
+            actions.push(("ab_compare", pick_str(&["target", "path"])));
+        }
         (Method::Post, "/api/v1/body/runtime-mode") => {
             actions.push((
                 "runtime_mode_update",
@@ -193,7 +233,7 @@ pub(crate) fn enforce_http_policy(
         (Method::Post, "/api/v1/memories/override") => {
             actions.push((
                 "memory_override",
-                pick_str(&["memory_id", "existing_id", "new_id", "target"]),
+                pick_str(&["winner_id", "memory_id", "existing_id", "new_id", "target"]),
             ));
         }
         (Method::Post, "/api/v1/facts/manual/asset") => {
@@ -215,7 +255,7 @@ pub(crate) fn enforce_http_policy(
             actions.push(("fact_node_upsert", pick_str(&["path", "id", "name", "target"])));
         }
         (Method::Delete, "/api/v1/facts/nodes") => {
-            actions.push(("fact_node_delete", pick_str(&["id", "target"])));
+            actions.push(("fact_node_delete", pick_str(&["node_id", "id", "target"])));
         }
         (Method::Post, "/api/v1/facts/edges") => {
             actions.push((
@@ -232,25 +272,25 @@ pub(crate) fn enforce_http_policy(
         (Method::Post, "/api/v1/skills/vault/park") => {
             actions.push((
                 "skill_vault_park",
-                pick_str(&["skill_name", "name", "vault_root", "target"]),
+                pick_str(&["skill_name", "skill", "name", "vault_root", "path", "target"]),
             ));
         }
         (Method::Post, "/api/v1/skills/vault/restore") => {
             actions.push((
                 "skill_vault_restore",
-                pick_str(&["skill_name", "name", "vault_root", "target"]),
+                pick_str(&["skill_name", "skill", "name", "vault_root", "target"]),
             ));
         }
         (Method::Post, "/api/v1/skills/wake") => {
             actions.push((
                 "skill_wake",
-                pick_str(&["skill_name", "name", "target_dir", "target"]),
+                pick_str(&["skill_name", "skill", "name", "vault_root", "target_dir", "target"]),
             ));
         }
         (Method::Post, "/api/v1/skills/unstage") => {
             actions.push((
                 "skill_unstage",
-                pick_str(&["skill_name", "name", "target_dir", "target"]),
+                pick_str(&["skill_name", "skill", "name", "vault_root", "target_dir", "target"]),
             ));
         }
         (Method::Post, path) => {
@@ -269,11 +309,17 @@ pub(crate) fn enforce_http_policy(
             } else if let Some(mem_id) =
                 extract_single_segment(path, "/api/v1/memories/", "/demote")
             {
-                actions.push(("memory_demote", Some(mem_id.to_string())));
+                let decoded = urlencoding::decode(mem_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| mem_id.to_string());
+                actions.push(("memory_demote", Some(decoded)));
             } else if let Some(mem_id) =
                 extract_single_segment(path, "/api/v1/memories/", "/restore")
             {
-                actions.push(("memory_restore", Some(mem_id.to_string())));
+                let decoded = urlencoding::decode(mem_id)
+                    .map(|s| s.into_owned())
+                    .unwrap_or_else(|_| mem_id.to_string());
+                actions.push(("memory_restore", Some(decoded)));
             }
         }
         _ => {}

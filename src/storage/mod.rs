@@ -599,6 +599,32 @@ impl Storage {
         self.provider.delete_fact_edges_by_tier(tier)
     }
 
+    /// 精确删除单条事实图谱边（跨 SQLite/PG/DuckDB 三端同源，不扩大 StorageProvider 66 方法契约）
+    pub fn delete_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<usize> {
+        if let Some(sp) = self.sqlite.as_ref() {
+            return sp.delete_fact_edge(source_id, target_id, relation);
+        }
+        let any_ref: &dyn std::any::Any = self.provider.as_ref();
+        if let Some(sp) = any_ref.downcast_ref::<SqliteStorageProvider>() {
+            return sp.delete_fact_edge(source_id, target_id, relation);
+        }
+        if let Some(pg) = any_ref.downcast_ref::<PgStorageProvider>() {
+            return pg.delete_fact_edge(source_id, target_id, relation);
+        }
+        if let Some(duck) = any_ref.downcast_ref::<DuckDbStorageProvider>() {
+            return duck.delete_fact_edge(source_id, target_id, relation);
+        }
+        anyhow::bail!(
+            "delete_fact_edge is not supported for storage provider '{}'",
+            self.provider_name()
+        )
+    }
+
     // ─── Mesh Dialogues & Transfers (Phase 41) ───────────────────────
 
     pub fn insert_mesh_dialogue(&self, rec: &MeshDialogueRecord) -> Result<()> {

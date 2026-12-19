@@ -38,7 +38,7 @@ command = "agent-body asset scan {path}"
 event = "on_memory_added"
 filter = { tags_contain = ["decision", "architecture"] }
 action = "webhook"
-url = "http://127.0.0.1:8765/api/v1/notify"
+url = "http://127.0.0.1:9000/webhook/notify"
 timeout_ms = 3000
 ```
 

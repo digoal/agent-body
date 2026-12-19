@@ -461,15 +461,10 @@ pub fn classify_body_state_artifact_action(
     args: &serde_json::Value,
 ) -> Option<(String, Option<String>, bool)> {
     let pick_target = || {
-        ["artifact_id", "name", "location", "target"]
-            .iter()
-            .find_map(|key| {
-                args.get(*key)
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })
+        crate::body::policy::pick_non_empty_str(
+            args,
+            &["location", "path", "artifact_id", "name", "target"],
+        )
     };
     match state_action {
         "artifacts_sync"

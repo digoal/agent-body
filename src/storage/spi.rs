@@ -24,6 +24,7 @@ pub trait StorageProvider:
     + SessionChangesStore
     + AssetSegmentStore
     + ArtifactRegistryStore
+    + std::any::Any
     + Send
     + Sync
 {

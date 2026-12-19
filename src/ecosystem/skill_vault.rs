@@ -720,13 +720,10 @@ pub fn classify_body_state_skill_action(
     args: &serde_json::Value,
 ) -> Option<(String, Option<String>, bool)> {
     let pick_target = || {
-        ["skill_name", "path", "target"].iter().find_map(|key| {
-            args.get(*key)
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        })
+        crate::body::policy::pick_non_empty_str(
+            args,
+            &["skill_name", "skill", "vault_root", "target_dir", "path", "target"],
+        )
     };
     match state_action {
         "skill_vault_park" | "skill_vault_restore" | "skill_wake" | "skill_unstage" => {

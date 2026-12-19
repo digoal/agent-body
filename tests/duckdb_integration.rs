@@ -1319,3 +1319,78 @@ fn test_duckdb_archived_memory_clears_embedding_and_compact_codec_dual_read() {
         .expect("select raw embedding");
     assert!(stored_raw.starts_with("f32le:"), "DuckDB must persist compact f32le encoding, got: {stored_raw}");
 }
+
+#[test]
+fn test_delete_fact_edge_parity_sqlite_and_duckdb_via_storage_new() {
+    use agent_body::fact::{
+        FactManualEntryService, ManualFactEdgeUpsertRequest, ManualFactNodeUpsertRequest,
+    };
+    use agent_body::storage::SqliteStorageProvider;
+
+    let tmp = tempdir().expect("tempdir");
+    let duck_prov = DuckDbStorageProvider::open(&tmp.path().join("edge_parity.duckdb"))
+        .expect("duck open");
+    let sqlite_prov = SqliteStorageProvider::open_in_memory().expect("sqlite open");
+    sqlite_prov.init().expect("sqlite init");
+
+    let cases: Vec<(&str, Storage)> = vec![
+        ("sqlite", Storage::new(Arc::new(sqlite_prov))),
+        ("duckdb", Storage::new(Arc::new(duck_prov))),
+    ];
+
+    for (label, st) in cases {
+        let p = st.provider().as_ref();
+        let n1 = FactManualEntryService::upsert_fact_node(
+            p,
+            ManualFactNodeUpsertRequest {
+                id: Some("proj:parity_src".to_string()),
+                node_type: "project".to_string(),
+                name: Some("parity_src".to_string()),
+                label: "Parity Src".to_string(),
+                summary: None,
+                properties: None,
+                merge: Some(true),
+                channel: Some("cli".to_string()),
+            },
+        )
+        .expect("node 1");
+        let n2 = FactManualEntryService::upsert_fact_node(
+            p,
+            ManualFactNodeUpsertRequest {
+                id: Some("port:parity_dst".to_string()),
+                node_type: "port".to_string(),
+                name: Some("parity_dst".to_string()),
+                label: "Parity Dst".to_string(),
+                summary: None,
+                properties: None,
+                merge: Some(true),
+                channel: Some("cli".to_string()),
+            },
+        )
+        .expect("node 2");
+        FactManualEntryService::upsert_fact_edge(
+            p,
+            ManualFactEdgeUpsertRequest {
+                source_id: n1.node.id.clone(),
+                target_id: n2.node.id.clone(),
+                relation: "listens_on".to_string(),
+                weight: Some(1.0),
+                confidence: Some(1.0),
+                evidence_tier: Some("L1_EXPLICIT".to_string()),
+                direction_kind: None,
+                properties: None,
+                channel: Some("cli".to_string()),
+            },
+        )
+        .expect("edge upsert");
+        let del = FactManualEntryService::delete_fact_edge(
+            &st,
+            &n1.node.id,
+            &n2.node.id,
+            "listens_on",
+            Some("cli"),
+        )
+        .unwrap_or_else(|e| panic!("{label} delete_fact_edge failed: {e}"));
+        assert_eq!(del.deleted_edges, 1, "{label} should delete 1 edge");
+    }
+}

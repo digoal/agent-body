@@ -438,13 +438,13 @@ pub(crate) fn unix_now_secs() -> u64 {
 ///
 /// 支持格式：`2024-01-02T03:04:05Z` / `2024-01-02T03:04:05.123Z` / `2024-01-02 03:04:05`
 pub(crate) fn parse_unix_secs(ts: &str) -> u64 {
-    // 简化解析：截取前 19 字符 "YYYY-MM-DDTHH:MM:SS"
+    // 简化解析：按字符边界安全截取前 19 字符 "YYYY-MM-DD HH:MM:SS"
     let s = ts.replace('T', " ");
     let s = s.trim_end_matches('Z');
-    let s = if s.len() >= 19 { &s[..19] } else { s };
+    let prefix: String = s.chars().take(19).collect();
 
     // 手动解析
-    let parts: Vec<&str> = s.splitn(2, ' ').collect();
+    let parts: Vec<&str> = prefix.splitn(2, ' ').collect();
     if parts.len() != 2 {
         return 0;
     }
@@ -460,6 +460,15 @@ pub(crate) fn parse_unix_secs(ts: &str) -> u64 {
     let h = time_parts[0] as u64;
     let mi = time_parts[1] as u64;
     let sc = time_parts[2] as u64;
+    if !(1970..=9999).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || h > 23
+        || mi > 59
+        || sc > 59
+    {
+        return 0;
+    }
     // 从 1970 粗估（Zeller 简化）
     let days_per_month = [0u64, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let year_days = (y - 1970) * 365 + (y - 1969) / 4; // 粗略闰年
@@ -925,5 +934,15 @@ mod tests {
             .unwrap();
         assert_eq!(imp.trend_direction, "improving");
         assert!(imp.delta_pct < -15.0);
+    }
+
+    #[test]
+    fn test_parse_unix_secs_guards_utf8_and_bounds() {
+        assert_eq!(parse_unix_secs("中文2024-01-02T03:04:05Z"), 0);
+        assert_eq!(parse_unix_secs("1969-12-31T23:59:59Z"), 0);
+        assert_eq!(parse_unix_secs("2024-00-10T01:02:03Z"), 0);
+        assert_eq!(parse_unix_secs("2024-13-10T01:02:03Z"), 0);
+        assert_eq!(parse_unix_secs("2024-01-10T24:02:03Z"), 0);
+        assert!(parse_unix_secs("2024-01-02T03:04:05Z") > 0);
     }
 }
