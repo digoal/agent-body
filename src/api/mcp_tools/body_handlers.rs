@@ -939,6 +939,14 @@ impl McpToolRegistry {
                             args,
                         )
                     }
+                    "session_resources"
+                    | "session_register_resource"
+                    | "session_reclaim" => {
+                        crate::session::ephemeral_ledger::dispatch_body_state_ephemeral_action(
+                            action,
+                            args,
+                        )
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

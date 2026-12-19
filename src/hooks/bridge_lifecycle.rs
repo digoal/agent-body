@@ -216,9 +216,32 @@ fn run_close_from_args(args: Vec<String>) {
     }
 }
 
+fn audit_session_residue_hint(payload: &Value) -> Option<String> {
+    let conv_id = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let report = crate::session::ephemeral_ledger::audit_session_residue(conv_id).ok()?;
+    let msg = crate::session::ephemeral_ledger::format_residue_warning(&report)?;
+    eprintln!("[HooksBridge][RESIDUE] {}", msg);
+    Some(msg)
+}
+
 pub(crate) fn handle_stop(client: BridgeClient, payload: &Value) -> Value {
     if let Some(args) = extract_stop_handoff_args(client, payload) {
         run_close_from_args(args);
+    }
+    if let Some(hint) = audit_session_residue_hint(payload) {
+        return json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": hint
+                }
+            }]
+        });
     }
     json!({})
 }
@@ -228,6 +251,15 @@ pub(crate) fn handle_session_end(client: BridgeClient, payload: &Value) -> Value
     cleanup_stages_for_session_in_vault(payload, &vault_root);
     if let Some(args) = extract_session_end_handoff_args(client, payload) {
         run_close_from_args(args);
+    }
+    if let Some(hint) = audit_session_residue_hint(payload) {
+        return json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": hint
+                }
+            }]
+        });
     }
     json!({})
 }

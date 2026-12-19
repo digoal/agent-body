@@ -171,6 +171,7 @@ impl AutonomyEnvelope {
                 | "skill_audit"
                 | "artifacts_collisions"
                 | "artifact_check_create"
+                | "session_resources"
                 | "service_contact"
                 | "demo_scenario"
                 | "benchmark"
@@ -212,6 +213,7 @@ impl AutonomyEnvelope {
                 | "hook_generate"
                 | "skill_vault_park"
                 | "skill_vault_restore"
+                | "session_reclaim"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
@@ -266,6 +268,7 @@ impl AutonomyEnvelope {
                 | "links_audit_fix"
                 | "skill_wake"
                 | "skill_unstage"
+                | "session_register_resource"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

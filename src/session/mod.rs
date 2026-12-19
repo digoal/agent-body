@@ -5,6 +5,7 @@ use anyhow::Result;
 use crate::storage::{Storage, models::MemoryRecord};
 use crate::changes::ChangesEngine;
 
+pub mod ephemeral_ledger;
 pub mod events;
 pub mod lifecycle;
 pub use lifecycle::{SessionLifecycleManager, SessionState};
@@ -21,6 +22,8 @@ pub struct SessionCloseResult {
     pub is_dry_run: bool,
     #[serde(default)]
     pub saved_checkpoint_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ephemeral_residue_warning: Option<String>,
 }
 
 pub struct SessionManager {
@@ -367,6 +370,10 @@ impl SessionManager {
             }),
         );
 
+        let ephemeral_residue_warning = crate::session::ephemeral_ledger::audit_session_residue(session_id)
+            .ok()
+            .and_then(|rep| crate::session::ephemeral_ledger::format_residue_warning(&rep));
+
         Ok(SessionCloseResult {
             session_id: session_id.to_string(),
             cleaned_files_count,
@@ -376,6 +383,7 @@ impl SessionManager {
             saved_memory_id,
             is_dry_run: dry_run,
             saved_checkpoint_id,
+            ephemeral_residue_warning,
         })
     }
 

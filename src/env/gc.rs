@@ -42,6 +42,8 @@ pub struct HostGcReport {
     pub orphan_processes: Vec<OrphanProcessCandidate>,
     #[serde(default)]
     pub build_caches: Vec<BuildCacheCandidate>,
+    #[serde(default)]
+    pub stale_session_ledgers: Vec<crate::session::ephemeral_ledger::StaleLedgerSummary>,
     pub dry_run: bool,
 }
 
@@ -193,6 +195,15 @@ impl HostGarbageCollector {
         };
         let scan_refs: Vec<&Path> = scan_dirs.iter().map(|p| p.as_path()).collect();
         let build_caches = Self::scan_redundant_build_caches(&scan_refs);
+        let stale_session_ledgers = if cfg!(test)
+            && std::env::var_os("AGENT_BODY_CONFIG").is_none()
+            && std::env::var_os("AGENT_BODY_DATA_DIR").is_none()
+        {
+            Vec::new()
+        } else {
+            let ledger_dir = crate::session::ephemeral_ledger::default_ledger_dir();
+            crate::session::ephemeral_ledger::scan_stale_ledgers(&ledger_dir, max_age_hours)
+        };
 
         let candidate_files_count = candidate_files.len();
         Ok(HostGcReport {
@@ -204,6 +215,7 @@ impl HostGarbageCollector {
             tmp_files: candidate_files,
             orphan_processes,
             build_caches,
+            stale_session_ledgers,
             dry_run,
         })
     }

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 /// 返回工具 #23~43 的 MCP JSON Schema 定义（从 mcp_schemas.rs 拆分，保持单文件高可读性）
 pub(crate) fn ops_tool_schemas() -> Vec<Value> {
-    vec![
+    let mut schemas = vec![
             serde_json::json!({
                 "name": "body_fact_query",
                 "description": "宿主机客观事实图谱只读查询（零幻觉真相底座）。查询：1. 机器已装CLI工具与能力推荐(如'有没有处理PDF的东西'、'如何转视频雪碧图')；2. 端口被谁占用与排障(如'8080')；3. 修改某配置会影响哪些systemd服务或cron调度；4. 本地已克隆哪些开源源码(CodeGraph状态)与权威资料清单等。",
@@ -438,7 +438,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     }
                 }
             }),
-            serde_json::json!({
+        serde_json::json!({
                 "name": "body_state",
                 "description": "Agent 本体中枢：manifest/vitals/envelope/接力/自愈/peers/runtime_mode/A-B/metrics/记忆隔离与可信度/审计待办/性能体检调优。",
                 "inputSchema": {
@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -524,5 +524,23 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                 }
             })
 
-    ]
+    ];
+    if let Some(props) = schemas
+        .iter_mut()
+        .find(|s| s.get("name").and_then(|v| v.as_str()) == Some("body_state"))
+        .and_then(|s| s.get_mut("inputSchema"))
+        .and_then(|s| s.get_mut("properties"))
+        .and_then(|p| p.as_object_mut())
+    {
+        props.insert("resource_kind".to_string(), serde_json::json!({ "type": "string", "enum": ["temp_file", "temp_clone", "verify_process", "docker_container", "reusable_env"], "description": "会话临时资源类型" }));
+        props.insert("disposition".to_string(), serde_json::json!({ "type": "string", "enum": ["ephemeral", "reusable_env"], "description": "会话资源处置策略" }));
+        props.insert("pid".to_string(), serde_json::json!({ "type": "integer", "description": "实证进程 PID（可选）" }));
+        props.insert("port".to_string(), serde_json::json!({ "type": "integer", "description": "实证服务监听端口（可选）" }));
+        props.insert("command".to_string(), serde_json::json!({ "type": "string", "description": "启动/克隆命令（写入前自动脱敏）" }));
+        props.insert("container_id".to_string(), serde_json::json!({ "type": "string", "description": "Docker 容器 ID 或名称" }));
+        props.insert("purpose".to_string(), serde_json::json!({ "type": "string", "description": "资源用途说明" }));
+        props.insert("apply".to_string(), serde_json::json!({ "type": "boolean", "default": false, "description": "session_reclaim 是否实际执行清理（默认 false 仅预览，true 走 L2 审批）" }));
+        props.insert("note_dir".to_string(), serde_json::json!({ "type": "string", "description": "可复用环境备忘笔记目录（可选覆盖）" }));
+    }
+    schemas
 }

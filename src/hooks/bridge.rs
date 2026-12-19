@@ -778,6 +778,8 @@ fn handle_post_tool_with_storage_and_ledger(
         storage,
         ledger_store,
     );
+    let _captured =
+        crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
     json!({})
 }
 

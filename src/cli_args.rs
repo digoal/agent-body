@@ -512,6 +512,51 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// 会话级临时资源账本查询、登记与分级回收（0 新 DB 表）
+    #[command(about = "会话临时资源账本追踪与安全分级回收 (resources / register-resource / reclaim)")]
+    Session {
+        #[command(subcommand)]
+        action: SessionCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SessionCommands {
+    #[command(about = "列出并审计会话登记的临时资源与存活残留")]
+    Resources {
+        #[arg(help = "会话 ID")]
+        session_id: String,
+    },
+    #[command(name = "register-resource", about = "显式登记会话临时资源或可复用实证环境")]
+    RegisterResource {
+        #[arg(help = "会话 ID")]
+        session_id: String,
+        #[arg(long, help = "资源类型: temp_file | temp_clone | verify_process | docker_container | reusable_env")]
+        kind: String,
+        #[arg(long, help = "处置策略: ephemeral | reusable_env")]
+        disposition: Option<String>,
+        #[arg(long, help = "文件/目录路径")]
+        path: Option<String>,
+        #[arg(long, help = "进程 PID")]
+        pid: Option<u32>,
+        #[arg(long, help = "监听端口")]
+        port: Option<u16>,
+        #[arg(long, help = "启动或克隆命令（自动脱敏）")]
+        command: Option<String>,
+        #[arg(long, help = "Docker 容器 ID 或名称")]
+        container_id: Option<String>,
+        #[arg(long, default_value = "", help = "资源用途说明")]
+        purpose: String,
+    },
+    #[command(about = "安全分级回收会话临时资源（默认 dry-run 预览）")]
+    Reclaim {
+        #[arg(help = "会话 ID")]
+        session_id: String,
+        #[arg(long, default_value_t = false, help = "真实执行清理/停服/写备忘笔记（默认仅 dry-run 预览）")]
+        apply: bool,
+        #[arg(long, help = "可复用环境备忘笔记目录（默认 ~/new/note/）")]
+        note_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

@@ -884,6 +884,63 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 println!("  - token:      {}", payload["approval_token"].as_str().unwrap_or(""));
             }
         }
+        BodyCommands::Session { action } => {
+            use agent_body::session::ephemeral_ledger::{
+                audit_session_residue, default_ledger_dir, load_session_resources,
+                reclaim_session, register_resource, RegisterResourceInput, ResourceDisposition,
+                ResourceKind,
+            };
+            match action {
+                SessionCommands::Resources { session_id } => {
+                    let resources = load_session_resources(&default_ledger_dir(), &session_id)?;
+                    let audit = audit_session_residue(&session_id)?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "session_id": audit.session_id,
+                            "resources": resources,
+                            "audit": audit,
+                        }))?
+                    );
+                }
+                SessionCommands::RegisterResource {
+                    session_id,
+                    kind,
+                    disposition,
+                    path,
+                    pid,
+                    port,
+                    command,
+                    container_id,
+                    purpose,
+                } => {
+                    let entry = register_resource(RegisterResourceInput {
+                        session_id,
+                        kind: ResourceKind::parse(&kind)?,
+                        disposition: disposition
+                            .as_deref()
+                            .map(ResourceDisposition::parse)
+                            .transpose()?,
+                        id: None,
+                        path,
+                        pid,
+                        port,
+                        command,
+                        container_id,
+                        purpose,
+                    })?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                }
+                SessionCommands::Reclaim {
+                    session_id,
+                    apply,
+                    note_dir,
+                } => {
+                    let rep = reclaim_session(&session_id, !apply, note_dir.as_deref(), None)?;
+                    println!("{}", serde_json::to_string_pretty(&rep)?);
+                }
+            }
+        }
     }
 
     Ok(())

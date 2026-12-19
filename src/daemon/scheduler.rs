@@ -29,6 +29,8 @@ pub struct SchedulerCycleReport {
     pub events_archived_pruned: usize,
     #[serde(default)]
     pub audit_outbox_flushed: usize,
+    #[serde(default)]
+    pub stale_session_ledgers: usize,
 }
 
 /// 后台巡查与增量调度引擎
@@ -172,6 +174,20 @@ impl BackgroundScheduler {
             }
         };
 
+        // 8.8 会话临时资源账本只读巡检（仅告警记录，绝不擅自破坏性删除）
+        let stale_ledgers = crate::session::ephemeral_ledger::scan_stale_ledgers(
+            &crate::session::ephemeral_ledger::default_ledger_dir(),
+            24,
+        );
+        let stale_session_ledgers = stale_ledgers.len();
+        if stale_session_ledgers > 0 {
+            let total_live: usize = stale_ledgers.iter().map(|s| s.live_residue_count).sum();
+            eprintln!(
+                "[Scheduler][Residue][WARN] 发现 {} 个超期未清理会话资源账本（实测存活残留 {} 条，只读巡检未自动删除）",
+                stale_session_ledgers, total_live
+            );
+        }
+
         // 9. 五维本体稳态体检与 L1 自主自愈反射 (Phase 44)
         let mut vitals = crate::body::HomeostasisVitalsEngine::assess(&self.storage);
         let mut homeostasis_healed = false;
@@ -226,6 +242,7 @@ impl BackgroundScheduler {
             expired_memories_archived,
             events_archived_pruned,
             audit_outbox_flushed,
+            stale_session_ledgers,
         };
 
         crate::audit::AuditLogger::record_best_effort(
