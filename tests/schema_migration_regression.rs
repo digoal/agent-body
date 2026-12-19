@@ -856,6 +856,9 @@ fn test_r4_embedding_blob_dual_read_archived_clear_and_compact() {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         })
         .expect("insert active mem");
 
@@ -880,6 +883,9 @@ fn test_r4_embedding_blob_dual_read_archived_clear_and_compact() {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         })
         .expect("insert archive mem");
     provider
@@ -1059,6 +1065,9 @@ fn test_r4_legacy_curated_memories_promoted_and_access_count_incremented() {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         })
         .expect("insert low record");
     drop(provider);
@@ -1293,6 +1302,93 @@ fn test_v125_legacy_body_checkpoints_migrates_workspace_root() {
     assert_eq!(cps[0].checkpoint_id, "cp-legacy-v124");
     assert_eq!(cps[0].goal_summary, "legacy goal without workspace_root");
     assert_eq!(cps[0].workspace_root, None);
+
+    let _clean = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_legacy_memories_migrates_demote_columns() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ab-demote-cols-migrate-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).expect("mkdir");
+    let db_path = tmp_dir.join("legacy_demote.db");
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw sqlite");
+        conn.execute_batch(
+            r#"
+            CREATE TABLE config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
+            );
+            INSERT INTO config(key, value) VALUES ('schema_version', '2'), ('body_version', '1.2.4');
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY,
+                type TEXT NOT NULL,
+                content TEXT NOT NULL,
+                summary TEXT,
+                source_agent TEXT,
+                source_session TEXT,
+                tags TEXT DEFAULT '[]',
+                weight REAL DEFAULT 1.0,
+                pinned INTEGER DEFAULT 0,
+                sensitive INTEGER DEFAULT 0,
+                status TEXT DEFAULT 'active',
+                embedding TEXT DEFAULT '[]',
+                created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                updated_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                last_accessed_at TEXT,
+                access_count INTEGER DEFAULT 0,
+                provenance TEXT NOT NULL DEFAULT 'unknown',
+                confidence REAL NOT NULL DEFAULT 0.8,
+                trust_level TEXT NOT NULL DEFAULT 'high',
+                expires_at TEXT,
+                last_verified_at TEXT,
+                contradiction_refs TEXT DEFAULT '[]'
+            );
+            INSERT INTO memories (id, type, content, summary, trust_level, confidence)
+            VALUES ('legacy-no-demote-1', 'decision', 'Legacy decision demotemigcheck42', 'legacy', 'high', 0.8);
+            "#,
+        )
+        .expect("seed legacy memories schema without demote columns");
+    }
+
+    let provider = SqliteStorageProvider::open(&db_path).expect("open migrated provider");
+    let storage = Storage::new(Arc::new(provider.clone()));
+
+    let before = storage
+        .get_memory_by_id("legacy-no-demote-1")
+        .expect("get migrated memory")
+        .expect("legacy memory exists");
+    assert_eq!(before.demote_count, 0);
+    assert!(before.demote_reason.is_none());
+    assert!(before.demoted_at.is_none());
+    assert!(before.is_recallable());
+    assert_eq!(
+        storage
+            .search_memories_fts("demotemigcheck42", 10)
+            .expect("fts before")
+            .len(),
+        1
+    );
+
+    let res = agent_body::memory::MemoryDemoteEngine::demote_memory(
+        &storage,
+        "legacy-no-demote-1",
+        "migrated legacy bad recall",
+        false,
+        "migration-test",
+    )
+    .expect("demote migrated memory");
+    assert_eq!(res.memory.demote_count, 1);
+    assert!(storage
+        .search_memories_fts("demotemigcheck42", 10)
+        .expect("fts after")
+        .is_empty());
 
     let _clean = std::fs::remove_dir_all(&tmp_dir);
 }

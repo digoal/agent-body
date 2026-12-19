@@ -409,6 +409,16 @@ pub fn classify_mcp_action(
                     pick_non_empty_str(args, &["memory_id", "id", "target"]),
                     false,
                 )),
+                "memory_demote" => Some((
+                    "memory_demote".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
+                "memory_restore" => Some((
+                    "memory_restore".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
                 "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
                     Some((
                         "perf_delete".to_string(),

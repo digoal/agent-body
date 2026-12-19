@@ -29,6 +29,9 @@ fn map_memory_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryRecord> {
         contradiction_refs,
         access_count: row.get(17)?,
         last_accessed_at: row.get(18)?,
+        demote_count: row.get(19)?,
+        demote_reason: row.get(20)?,
+        demoted_at: row.get(21)?,
     })
 }
 
@@ -50,10 +53,15 @@ impl SqliteStorageProvider {
             .last_accessed_at
             .as_deref()
             .map(|s| normalize_rfc3339(s).unwrap_or_else(|_| s.to_string()));
+        let demoted_at = mem
+            .demoted_at
+            .as_deref()
+            .map(normalize_rfc3339)
+            .transpose()?;
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, demote_count, demote_reason, demoted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -77,6 +85,9 @@ impl SqliteStorageProvider {
                 contradiction_refs = excluded.contradiction_refs,
                 access_count = MAX(COALESCE(memories.access_count, 0), excluded.access_count),
                 last_accessed_at = COALESCE(excluded.last_accessed_at, memories.last_accessed_at),
+                demote_count = excluded.demote_count,
+                demote_reason = excluded.demote_reason,
+                demoted_at = excluded.demoted_at,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
                 mem.id,
@@ -98,6 +109,9 @@ impl SqliteStorageProvider {
                 refs_str,
                 mem.access_count,
                 last_accessed_at.as_deref(),
+                mem.demote_count,
+                mem.demote_reason.as_deref(),
+                demoted_at.as_deref(),
             ],
         )?;
         Ok(())
@@ -122,13 +136,14 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
         }
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding, m.provenance, m.confidence, m.trust_level, m.expires_at, m.last_verified_at, m.contradiction_refs, COALESCE(m.access_count, 0), m.last_accessed_at
+            "SELECT m.id, m.type, m.content, m.summary, m.source_agent, m.source_session, m.tags, m.weight, m.pinned, m.status, m.embedding, m.provenance, m.confidence, m.trust_level, m.expires_at, m.last_verified_at, m.contradiction_refs, COALESCE(m.access_count, 0), m.last_accessed_at, COALESCE(m.demote_count, 0), m.demote_reason, m.demoted_at
              FROM memories_fts f
              JOIN memories m ON f.rowid = m.rowid
              WHERE memories_fts MATCH ?1 AND m.status = 'active'
                AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday('now'))
               AND m.trust_level IN ('medium', 'high')
               AND m.contradiction_refs = '[]'
+              AND COALESCE(m.demote_count, 0) = 0
              ORDER BY bm25(memories_fts, 1.5, 3.0, 2.5)
              LIMIT ?2"
         )?;
@@ -170,12 +185,13 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
             }
             let kw = format!("%{}%", query.trim().to_lowercase());
             let mut like_stmt = conn.prepare(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
                  FROM memories
                  WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
                    AND trust_level IN ('medium', 'high')
                    AND contradiction_refs = '[]'
+                   AND COALESCE(demote_count, 0) = 0
                    AND (lower(content) LIKE ?1 OR lower(COALESCE(summary, '')) LIKE ?1 OR lower(tags) LIKE ?1)
                  ORDER BY updated_at DESC
                  LIMIT ?2",
@@ -209,12 +225,13 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", super::assets_search::escape_sql_like(&q_trim.to_lowercase()));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
                    AND trust_level IN ('medium', 'high')
                    AND contradiction_refs = '[]'
+                   AND COALESCE(demote_count, 0) = 0
                AND (LOWER(content) LIKE ?1 ESCAPE '\\'
                     OR LOWER(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\'
                     OR LOWER(tags) LIKE ?1 ESCAPE '\\')
@@ -236,7 +253,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
@@ -253,7 +270,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
@@ -476,7 +493,7 @@ impl SqliteStorageProvider {
         }
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
              FROM memories
              WHERE id = ?1",
         )?;
@@ -496,7 +513,7 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         if q_trim.is_empty() {
             let mut stmt = conn.prepare(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
                  FROM memories
                  WHERE status = 'active'
                    AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
@@ -514,7 +531,7 @@ impl SqliteStorageProvider {
             crate::storage::sqlite_provider::assets_search::escape_sql_like(&q_trim)
         );
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')

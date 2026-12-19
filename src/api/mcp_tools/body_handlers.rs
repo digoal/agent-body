@@ -502,6 +502,51 @@ impl McpToolRegistry {
                             "items": items,
                         }))?)
                     }
+                    "memory_demote" => {
+                        let memory_id = args.get("memory_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if memory_id.is_empty() {
+                            bail!("action=memory_demote 必须提供 memory_id");
+                        }
+                        let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("mcp_demote");
+                        let hard = args.get("hard").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let res = crate::memory::MemoryDemoteEngine::demote_memory(
+                            &self.storage,
+                            memory_id,
+                            reason,
+                            hard,
+                            "mcp",
+                        )?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "demoted": true,
+                            "circuit_broken": res.circuit_broken,
+                            "memory": res.memory,
+                        }))?)
+                    }
+                    "memory_restore" => {
+                        let memory_id = args.get("memory_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if memory_id.is_empty() {
+                            bail!("action=memory_restore 必须提供 memory_id");
+                        }
+                        let trust_level = args.get("trust_level").and_then(|v| v.as_str());
+                        let restored = crate::memory::MemoryDemoteEngine::restore_memory(
+                            &self.storage,
+                            memory_id,
+                            trust_level,
+                            "mcp",
+                        )?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "restored": true,
+                            "memory": restored,
+                        }))?)
+                    }
+                    "memory_demoted" => {
+                        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                        let items = crate::memory::MemoryDemoteEngine::list_demoted(&self.storage, limit)?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "count": items.len(),
+                            "items": items,
+                        }))?)
+                    }
                     "audit_pending_intents" => {
                         let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
                         let pending = crate::storage::canonical::pending_audit_intents(

@@ -117,6 +117,12 @@ pub struct MemoryRecord {
     pub access_count: i64,
     #[serde(default)]
     pub last_accessed_at: Option<String>,
+    #[serde(default)]
+    pub demote_count: i64,
+    #[serde(default)]
+    pub demote_reason: Option<String>,
+    #[serde(default)]
+    pub demoted_at: Option<String>,
 }
 
 pub(crate) fn normalize_rfc3339(value: &str) -> anyhow::Result<String> {
@@ -158,6 +164,14 @@ impl MemoryRecord {
         if self.contradiction_refs.iter().any(|id| id.trim().is_empty()) {
             anyhow::bail!("memory contradiction_refs must not contain empty ids");
         }
+        if self.demote_count < 0 {
+            anyhow::bail!("memory demote_count must be >= 0");
+        }
+        if let Some(ref demoted_at) = self.demoted_at {
+            if normalize_rfc3339(demoted_at).is_err() {
+                anyhow::bail!("memory demoted_at must be an RFC3339 or YYYY-MM-DD HH:MM:SS timestamp");
+            }
+        }
         Ok(())
     }
 
@@ -178,8 +192,12 @@ impl MemoryRecord {
         }
     }
 
+    pub fn is_demoted(&self) -> bool {
+        self.demote_count > 0
+    }
+
     pub fn is_recallable(&self) -> bool {
-        self.status == "active" && self.is_trusted() && !self.is_expired()
+        self.status == "active" && self.is_trusted() && !self.is_expired() && !self.is_demoted()
     }
 
     pub fn is_quarantined(&self) -> bool {

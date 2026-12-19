@@ -768,6 +768,9 @@ mod fts_candidate_tests {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         provider.insert_memory(&rec).expect("insert_memory");
 

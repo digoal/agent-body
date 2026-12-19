@@ -37,6 +37,13 @@ impl BuiltinMemoryProvider {
         if let Some(last_accessed_at) = rec.last_accessed_at {
             extra.insert("last_accessed_at".to_string(), last_accessed_at);
         }
+        extra.insert("demote_count".to_string(), rec.demote_count.to_string());
+        if let Some(demote_reason) = rec.demote_reason {
+            extra.insert("demote_reason".to_string(), demote_reason);
+        }
+        if let Some(demoted_at) = rec.demoted_at {
+            extra.insert("demoted_at".to_string(), demoted_at);
+        }
 
         MemoryItem {
             id: rec.id,
@@ -73,6 +80,9 @@ impl BuiltinMemoryProvider {
             contradiction_refs: item.extra.get("contradiction_refs").and_then(|v| serde_json::from_str(v).ok()).unwrap_or_default(),
             access_count: item.extra.get("access_count").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
             last_accessed_at: item.extra.get("last_accessed_at").cloned(),
+            demote_count: item.extra.get("demote_count").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
+            demote_reason: item.extra.get("demote_reason").cloned(),
+            demoted_at: item.extra.get("demoted_at").cloned(),
             id: if item.id.is_empty() {
                 format!("mem-{}", uuid::Uuid::new_v4())
             } else {

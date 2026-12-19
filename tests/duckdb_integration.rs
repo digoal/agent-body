@@ -236,6 +236,9 @@ fn test_sync_pipeline_incremental() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
         id: "mem-sync-1".to_string(),
         memory_type: "experience".to_string(),
         content: "DuckDB 列存分析同步验证成功".to_string(),
@@ -463,6 +466,9 @@ fn test_sync_pipeline_timestamps_all_tables_olap_and_export() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
         id: "m-old-arch".to_string(),
         memory_type: "fact".to_string(),
         content: "40 天前已归档的历史记忆".to_string(),
@@ -702,6 +708,9 @@ fn test_storage_migration_full_20_entities_and_idempotent() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
         id: "mig-mem-arch".to_string(),
         memory_type: "note".to_string(),
         content: "archived mig memory".to_string(),
@@ -1052,6 +1061,9 @@ fn test_duckdb_touch_memories_accessed_and_cooldown() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
         id: "duck-touch-1".to_string(),
         memory_type: "decision".to_string(),
         content: "duckdb_cooldown_token single update check".to_string(),
@@ -1172,6 +1184,9 @@ fn test_duckdb_v6_curated_memory_promotion_and_idempotency() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
     })
     .expect("insert explicit low");
     drop(duck);
@@ -1215,6 +1230,9 @@ fn test_duckdb_archived_memory_clears_embedding_and_compact_codec_dual_read() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
     };
     duck.insert_memory(&active_mem).expect("insert active with vec");
 

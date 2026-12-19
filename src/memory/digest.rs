@@ -267,6 +267,9 @@ mod tests {
             contradiction_refs: vec![],
             access_count: 12,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         let mut m2 = m1.clone();
         m2.id = "mem-2".to_string();
@@ -316,6 +319,9 @@ mod tests {
             contradiction_refs: vec![],
             access_count: 1,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         let mut expired_mem = active_mem.clone();
         expired_mem.id = "mem-expired".to_string();

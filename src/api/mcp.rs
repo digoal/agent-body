@@ -640,6 +640,9 @@ mod tests {
                 contradiction_refs,
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: id.to_string(),
                 memory_type: "decision".to_string(),
                 content: format!("{id} PostgreSQL decision"),
@@ -685,6 +688,9 @@ mod tests {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: "mem-token-budget".to_string(),
             memory_type: "decision".to_string(),
             content: format!("token-budget decision {}", "long memory content ".repeat(200)),
@@ -1396,6 +1402,9 @@ mod tests {
             contradiction_refs: vec![],
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         storage.insert_memory(&mem).expect("insert memory");
 
@@ -1507,6 +1516,9 @@ mod tests {
             contradiction_refs: vec![],
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         storage.insert_memory(&mem).expect("insert memory");
         assert_ne!(mem.trust_level, "high");
@@ -1591,6 +1603,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
             })
             .expect("insert critical memory");
 
@@ -1616,6 +1631,9 @@ mod tests {
                     contradiction_refs: Vec::new(),
                     access_count: 0,
                     last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
                 })
                 .expect("insert noise memory");
         }

@@ -248,7 +248,7 @@ impl HybridSearchEngine {
             let aliases = storage.load_alias_canonicalizer();
             let mut fts_error: Option<String> = None;
             let mut fts_results = match storage.search_memories_fts(query, limit.saturating_mul(2)) {
-                Ok(rows) => rows,
+                Ok(rows) => rows.into_iter().filter(|m| !m.is_demoted()).collect(),
                 Err(err) => {
                     fts_error = Some(err.to_string());
                     Vec::new()
@@ -259,7 +259,7 @@ impl HybridSearchEngine {
                 if !term.eq_ignore_ascii_case(query.trim()) {
                     if let Ok(extra) = storage.search_memories_fts(term, limit) {
                         for row in extra {
-                            if !fts_results.iter().any(|r| r.id == row.id) {
+                            if !row.is_demoted() && !fts_results.iter().any(|r| r.id == row.id) {
                                 fts_results.push(row);
                             }
                         }
@@ -287,7 +287,9 @@ impl HybridSearchEngine {
             }
             let db_fuzzy_mems = storage
                 .search_memories_fuzzy_db(query, limit.saturating_mul(3))
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| !m.is_demoted());
             for fm in db_fuzzy_mems {
                 let next_rank = fts_ranks.len() + 1;
                 fts_ranks.entry(fm.id.clone()).or_insert(next_rank);
@@ -456,7 +458,7 @@ impl HybridSearchEngine {
             let mut final_results = Vec::new();
             for (id, rrf_score, fts_rank, vec_rank, cosine_similarity) in rrf_scored {
                 if let Some(mem) = all_memories_map.get(&id) {
-                    if !mem.is_recallable() {
+                    if !mem.is_recallable() || mem.is_demoted() {
                         continue;
                     }
                     final_results.push(HybridSearchResult {
@@ -560,7 +562,12 @@ impl HybridSearchEngine {
             run_sync_storage(|| self.storage.list_all_memories(1000).unwrap_or_default());
         let mut archived_hits: Vec<(usize, HybridSearchResult)> = Vec::new();
         for m in all_archived {
-            if m.status != "archived" || !m.is_trusted() || m.is_expired() || seen.contains(&m.id) {
+            if m.status != "archived"
+                || !m.is_trusted()
+                || m.is_expired()
+                || m.is_demoted()
+                || seen.contains(&m.id)
+            {
                 continue;
             }
             if !m.pinned && is_auto_session_memory(&m) {
@@ -667,6 +674,9 @@ mod tests {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
         };
         // 1. 插入一条活跃决策记忆，命中 FTS + 摘要
         let active_dec = make_rec(
@@ -744,6 +754,9 @@ mod tests {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: "mem-test-1".to_string(),
             memory_type: "decision".to_string(),
             content: "PostgreSQL pool failover plan".to_string(),
@@ -799,6 +812,9 @@ mod tests {
             contradiction_refs,
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: id.to_string(),
             memory_type: "decision".to_string(),
             content: format!("{id} PostgreSQL shared_buffers decision"),
@@ -865,6 +881,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "mem-wal-1".to_string(),
                 memory_type: "decision".to_string(),
                 content: "Checkpointer spike causes WAL bloat on OLTP writes".to_string(),
@@ -905,6 +924,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "sleep-sum-pg".to_string(),
                 memory_type: "experience".to_string(),
                 content: "[sleep_summary:pg] primary port=5432 max_wal_size=2GB".to_string(),
@@ -928,6 +950,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "raw-orig-1".to_string(),
                 memory_type: "experience".to_string(),
                 content: "Root trace in PgTxEngine::search_raw_bypass hit SQLSTATE 40001 during burst".to_string(),
@@ -968,6 +993,9 @@ mod tests {
             contradiction_refs: Vec::new(),
             access_count,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: id.to_string(),
             memory_type: "decision".to_string(),
             content: "zyxwvu heatboost benchmark tuning parameter".to_string(),
@@ -1021,6 +1049,9 @@ mod tests {
                     contradiction_refs: Vec::new(),
                     access_count: 0,
                     last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
                     id: format!("topk-cand-{idx}"),
                     memory_type: "decision".to_string(),
                     content: "qlmtopk isolation database indexing strategy".to_string(),
@@ -1090,6 +1121,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "vec-only-hit".to_string(),
                 memory_type: "decision".to_string(),
                 content: "aurora borealis magnetosphere observation".to_string(),
@@ -1147,6 +1181,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "fuzzy-only-hit".to_string(),
                 memory_type: "decision".to_string(),
                 content: "Checkpointer spike causes WAL bloat".to_string(),
@@ -1184,6 +1221,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "kg-only-hit".to_string(),
                 memory_type: "fact".to_string(),
                 content: "Deterministic kernel routing boundary handbook".to_string(),
@@ -1257,6 +1297,9 @@ mod tests {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: "gate-archived-hit".to_string(),
                 memory_type: "experience".to_string(),
                 content: "Root trace in PgTxEngine::gate_bypass_token SQLSTATE 40001".to_string(),
@@ -1281,6 +1324,9 @@ mod tests {
                     contradiction_refs: Vec::new(),
                     access_count: 0,
                     last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
                     id: format!("gate-lowrank-{idx}"),
                     memory_type: "experience".to_string(),
                     content: "SQLSTATE 40001 background note".to_string(),

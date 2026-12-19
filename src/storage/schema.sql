@@ -59,7 +59,10 @@ CREATE TABLE IF NOT EXISTS memories (
     trust_level     TEXT NOT NULL DEFAULT 'low',
     expires_at      TEXT,
     last_verified_at TEXT,
-    contradiction_refs TEXT DEFAULT '[]'
+    contradiction_refs TEXT DEFAULT '[]',
+    demote_count    INTEGER NOT NULL DEFAULT 0,
+    demote_reason   TEXT,
+    demoted_at      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(type);

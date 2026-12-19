@@ -3,6 +3,7 @@ use crate::storage::Storage;
 use crate::storage::models::MemoryRecord;
 
 pub mod contradiction;
+pub mod demote;
 pub mod hybrid;
 pub mod jit_pack;
 pub mod lifecycle;
@@ -45,6 +46,7 @@ pub use revision::{
     get_memory_history, memory_evidence_refs, memory_version, retire_memory, MemoryHistoryReport,
     MemoryRetireOutcome, MemoryRevisionEntry,
 };
+pub use demote::{MemoryDemoteEngine, MemoryDemoteResult, RECALL_DEMOTED_TAG};
 
 pub struct MemoryManager {
     storage: Storage,
@@ -301,6 +303,9 @@ impl MemoryManager {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: id.clone(),
             memory_type: draft.memory_type.to_string(),
             content: draft.content,
@@ -446,7 +451,12 @@ impl MemoryManager {
 
     /// 全文检索记忆
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
-        let hits = self.storage.search_memories_fts(query, limit)?;
+        let hits: Vec<MemoryRecord> = self
+            .storage
+            .search_memories_fts(query, limit)?
+            .into_iter()
+            .filter(|m| !m.is_demoted())
+            .collect();
         let ids: Vec<&str> = hits.iter().map(|m| m.id.as_str()).collect();
         if !ids.is_empty() {
             if let Err(e) = self.storage.touch_memories_accessed(&ids) {
@@ -572,6 +582,9 @@ mod tests {
             contradiction_refs,
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: id.to_string(),
             memory_type: "decision".to_string(),
             content: format!("{id} quarantine decision"),
@@ -611,6 +624,9 @@ mod tests {
             contradiction_refs: Vec::new(),
             access_count: 0,
             last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
             id: "mem-trust-update".to_string(),
             memory_type: "decision".to_string(),
             content: "trust update decision".to_string(),

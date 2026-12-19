@@ -177,7 +177,7 @@ impl SyncPipeline {
                 app.flush()?;
             }
 
-            // 3. memories (22 cols: 保留 embedding、时间戳、sensitive 与可信度契约)
+            // 3. memories (25 cols: 保留 embedding、时间戳、sensitive、可信度与降级熔断契约)
             let mut memories_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(memories.len());
@@ -190,6 +190,7 @@ impl SyncPipeline {
                     let emb = serde_json::to_string(&m.embedding).unwrap_or_else(|_| "[]".into());
                     let refs = serde_json::to_string(&m.contradiction_refs).unwrap_or_else(|_| "[]".into());
                     let created_ts = mem_ts.get(&m.id).map(String::as_str).unwrap_or(&now_str);
+                    let demote_count_i32 = m.demote_count.clamp(0, i32::MAX as i64) as i32;
                     app.append_row(duckdb::params![
                         m.id,
                         m.memory_type,
@@ -212,7 +213,10 @@ impl SyncPipeline {
                         m.trust_level,
                         m.expires_at,
                         m.last_verified_at,
-                        refs
+                        refs,
+                        demote_count_i32,
+                        m.demote_reason,
+                        m.demoted_at
                     ])?;
                     memories_synced += 1;
                 }

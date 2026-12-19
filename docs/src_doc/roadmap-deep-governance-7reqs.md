@@ -10,7 +10,7 @@
 
 | # | 需求主题 | 状态 | 核心改动文件 | 最小验收命令 | Commit |
 |:---:|---|:---:|---|---|---|
-| 1 | 错误记忆召回降级与熔断闭环 | ⏳ 待开工 | `src/memory/demote.rs`, `src/storage/{schema,pg_schema,duckdb_schema}.sql`, `schema_reconcile.rs`, `models.rs`, `memory.rs`, `hybrid.rs`, CLI/MCP/Web | `cargo test --lib memory::demote && cargo test --test schema_migration_regression` | - |
+| 1 | 错误记忆召回降级与熔断闭环 | ✅ 已完成 | `src/memory/demote.rs`, `src/storage/{schema,pg_schema,duckdb_schema}.sql`, `schema_reconcile.rs`, `sync_pipeline.rs`, `models.rs`, `{sqlite,pg,duckdb}_provider/memory.rs`, `hybrid.rs`, CLI/MCP/Web | `cargo test --lib memory::demote && cargo test --test schema_migration_regression && cargo test --test duckdb_integration` | (本 commit) |
 | 2 | 内容级切片与多模态语义元数据 | ⏳ 待开工 | `src/scanner/{office_extract,semantic_chunks}.rs`, `asset_segments` 三端表, `AssetSegmentStore` | `cargo test --lib scanner:: && cargo test --test multimodal_integration` | - |
 | 3 | SKILL 按需唤醒真相审计与冷库按需注入 | ⏳ 待开工 | `src/ecosystem/skill_vault.rs`, `scanner.rs`, `router.rs`, `hooks/bridge*.rs`, CLI/MCP/Web | `cargo test --lib ecosystem:: && cargo test --test ecosystem_integration` | - |
 | 4 | 同步实时 Write-Through 失效与读时校验屏障 | ⏳ 待开工 | `src/hooks/write_through.rs`, `bridge*.rs`, `src/scanner/asset_search/` | `cargo test --lib hooks::write_through && cargo test --lib scanner::asset_search` | - |

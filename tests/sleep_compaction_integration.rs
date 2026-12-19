@@ -326,6 +326,9 @@ fn sleep_compaction_sqlite_fallback_pause_resume_and_audit() {
                 contradiction_refs: Vec::new(),
                 access_count: 0,
                 last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
                 id: format!("auto_sync:local-{}", i),
                 memory_type: "note".to_string(),
                 content: format!(

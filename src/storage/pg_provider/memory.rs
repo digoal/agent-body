@@ -14,6 +14,9 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
     let last_verified_at: Option<chrono::DateTime<chrono::Utc>> = row.get(15);
     let access_count: i64 = row.get(17);
     let last_accessed_at: Option<chrono::DateTime<chrono::Utc>> = row.get(18);
+    let demote_count: i64 = row.get(19);
+    let demote_reason: Option<String> = row.get(20);
+    let demoted_at: Option<chrono::DateTime<chrono::Utc>> = row.get(21);
     Ok(MemoryRecord {
         id: row.get(0),
         memory_type: row.get(1),
@@ -34,6 +37,9 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
         contradiction_refs,
         access_count,
         last_accessed_at: last_accessed_at.map(|dt| dt.to_rfc3339()),
+        demote_count,
+        demote_reason,
+        demoted_at: demoted_at.map(|dt| dt.to_rfc3339()),
     })
 }
 
@@ -61,14 +67,16 @@ impl PgStorageProvider {
         let last_verified_at = mem.last_verified_at.as_deref().and_then(parse_pg_timestamp);
         let last_accessed_at = mem.last_accessed_at.as_deref().and_then(parse_pg_timestamp);
         let access_count_i32 = mem.access_count.clamp(0, i32::MAX as i64) as i32;
+        let demote_count_i32 = mem.demote_count.clamp(0, i32::MAX as i64) as i32;
+        let demoted_at = mem.demoted_at.as_deref().and_then(parse_pg_timestamp);
         let emb_str = if mem.status == "archived" {
             "[]".to_string()
         } else {
             encode_embedding_compact_str(&mem.embedding)
         };
         client.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, demote_count, demote_reason, demoted_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
              ON CONFLICT (id) DO UPDATE SET
                 type = EXCLUDED.type,
                 content = EXCLUDED.content,
@@ -92,6 +100,9 @@ impl PgStorageProvider {
                 contradiction_refs = EXCLUDED.contradiction_refs,
                 access_count = GREATEST(COALESCE(memories.access_count, 0), EXCLUDED.access_count),
                 last_accessed_at = COALESCE(EXCLUDED.last_accessed_at, memories.last_accessed_at),
+                demote_count = EXCLUDED.demote_count,
+                demote_reason = EXCLUDED.demote_reason,
+                demoted_at = EXCLUDED.demoted_at,
                 updated_at = NOW()",
             &[
                 &mem.id,
@@ -113,6 +124,9 @@ impl PgStorageProvider {
                 &serde_json::to_value(&mem.contradiction_refs)?,
                 &access_count_i32,
                 &last_accessed_at,
+                &demote_count_i32,
+                &mem.demote_reason,
+                &demoted_at,
             ],
         )?;
         Ok(())
@@ -122,7 +136,7 @@ impl PgStorageProvider {
     pub(super) fn impl_search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              WHERE (fts_doc @@ plainto_tsquery('simple', $1)
                 OR content ILIKE '%' || $1 || '%'
@@ -132,6 +146,7 @@ impl PgStorageProvider {
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')
                AND contradiction_refs = '[]'::jsonb
+               AND COALESCE(demote_count, 0) = 0
              ORDER BY 
                 CASE WHEN fts_doc @@ plainto_tsquery('simple', $1)
                      THEN ts_rank(fts_doc, plainto_tsquery('simple', $1)) + 1.0
@@ -153,7 +168,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
@@ -173,7 +188,7 @@ impl PgStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT $1",
@@ -353,12 +368,13 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let rows = client.query(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')
                AND contradiction_refs = '[]'::jsonb
+               AND COALESCE(demote_count, 0) = 0
                AND (content ILIKE $1 ESCAPE '\\' OR coalesce(summary, '') ILIKE $1 ESCAPE '\\' OR tags::text ILIKE $1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC
              LIMIT $2",
@@ -414,7 +430,7 @@ impl PgStorageProvider {
         }
         let mut client = self.lock_client()?;
         let row = client.query_opt(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              WHERE id = $1",
             &[&id_trim],
@@ -434,7 +450,7 @@ impl PgStorageProvider {
         let mut client = self.lock_client()?;
         let rows = if q_trim.is_empty() {
             client.query(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
                  FROM memories
                  WHERE status = 'active'
                    AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
@@ -449,7 +465,7 @@ impl PgStorageProvider {
                 crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim)
             );
             client.query(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
                  FROM memories
                  WHERE status = 'active'
                    AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')

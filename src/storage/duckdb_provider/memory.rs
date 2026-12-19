@@ -32,6 +32,9 @@ fn map_memory_row(row: &duckdb::Row<'_>) -> duckdb::Result<MemoryRecord> {
         contradiction_refs,
         access_count: row.get(17)?,
         last_accessed_at: row.get(18)?,
+        demote_count: row.get(19)?,
+        demote_reason: row.get(20)?,
+        demoted_at: row.get(21)?,
     })
 }
 
@@ -52,11 +55,16 @@ impl DuckDbStorageProvider {
             .last_accessed_at
             .as_deref()
             .map(|s| normalize_rfc3339(s).unwrap_or_else(|_| s.to_string()));
+        let demoted_at = mem
+            .demoted_at
+            .as_deref()
+            .map(normalize_rfc3339)
+            .transpose()?;
         let now = chrono::Utc::now().to_rfc3339();
 
         conn.execute(
-            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)
+            "INSERT INTO memories (id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, access_count, last_accessed_at, demote_count, demote_reason, demoted_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?23)
              ON CONFLICT(id) DO UPDATE SET
                 type = excluded.type,
                 content = excluded.content,
@@ -80,6 +88,9 @@ impl DuckDbStorageProvider {
                 contradiction_refs = excluded.contradiction_refs,
                 access_count = GREATEST(COALESCE(memories.access_count, 0), excluded.access_count),
                 last_accessed_at = COALESCE(excluded.last_accessed_at, memories.last_accessed_at),
+                demote_count = excluded.demote_count,
+                demote_reason = excluded.demote_reason,
+                demoted_at = excluded.demoted_at,
                 updated_at = excluded.updated_at",
             params![
                 mem.id,
@@ -101,6 +112,9 @@ impl DuckDbStorageProvider {
                 refs_str,
                 mem.access_count,
                 last_accessed_at.as_deref(),
+                mem.demote_count,
+                mem.demote_reason.as_deref(),
+                demoted_at.as_deref(),
                 now,
             ],
         )?;
@@ -112,11 +126,12 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let query_pattern = format!("%{}%", query);
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              WHERE (content ILIKE ?1 OR summary ILIKE ?1 OR tags ILIKE ?1) AND status = 'active' AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
                AND trust_level IN ('medium', 'high')
                AND contradiction_refs = '[]'
+               AND COALESCE(demote_count, 0) = 0
              ORDER BY updated_at DESC
              LIMIT ?2"
         )?;
@@ -129,7 +144,7 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_active_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
@@ -146,7 +161,7 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_list_all_memories(&self, limit: usize) -> Result<Vec<MemoryRecord>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              ORDER BY updated_at DESC
              LIMIT ?1",
@@ -331,12 +346,13 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let pat = format!("%{}%", crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim));
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
                AND trust_level IN ('medium', 'high')
                AND contradiction_refs = '[]'
+               AND COALESCE(demote_count, 0) = 0
                AND (content ILIKE ?1 ESCAPE '\\' OR COALESCE(summary, '') ILIKE ?1 ESCAPE '\\' OR tags ILIKE ?1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC
              LIMIT ?2",
@@ -401,7 +417,7 @@ impl DuckDbStorageProvider {
         }
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              WHERE id = ?1",
         )?;
@@ -422,7 +438,7 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         if q_trim.is_empty() {
             let mut stmt = conn.prepare(
-                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+                "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
                  FROM memories
                  WHERE status = 'active'
                    AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')
@@ -440,7 +456,7 @@ impl DuckDbStorageProvider {
             crate::storage::sqlite_provider::assets_search::escape_sql_like(q_trim)
         );
         let mut stmt = conn.prepare(
-            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at
+            "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, CAST(COALESCE(access_count, 0) AS BIGINT), last_accessed_at, CAST(COALESCE(demote_count, 0) AS BIGINT), demote_reason, demoted_at
              FROM memories
              WHERE status = 'active'
                AND (COALESCE(trust_level, 'low') NOT IN ('medium', 'high')

@@ -219,6 +219,9 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                 ("expires_at", "TEXT"),
                 ("last_verified_at", "TEXT"),
                 ("contradiction_refs", "TEXT DEFAULT '[]'"),
+                ("demote_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("demote_reason", "TEXT"),
+                ("demoted_at", "TEXT"),
             ],
         ),
         (

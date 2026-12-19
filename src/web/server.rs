@@ -723,6 +723,7 @@ impl WebServer {
             (Method::Get, "/api/v1/memories/search") => parity_api::handle_memories_search(req, storage),
             (Method::Get, "/api/v1/memories/audit") => parity_api::handle_memories_audit(req, storage),
             (Method::Post, "/api/v1/memories/audit") => parity_api::handle_memories_audit_action(req, storage),
+            (Method::Get, "/api/v1/memories/demoted") => parity_api::handle_memories_demoted(req, storage),
             (Method::Get, "/api/v1/env/gc") => parity_api::handle_env_gc(req),
             (Method::Post, "/api/v1/env/gc") => parity_api::handle_env_gc_post(req, storage),
             (Method::Post, "/api/v1/session/close") => parity_api::handle_session_close(req, storage),
@@ -790,6 +791,10 @@ impl WebServer {
                     start_time.elapsed().as_secs_f64(),
                 );
                 HttpResponse::prometheus(&text)
+            }
+            (Method::Post, p) if p.starts_with("/api/v1/memories/") => {
+                parity_api::try_route_memory_action(req, storage.clone())
+                    .unwrap_or_else(|| Self::route_request(req, storage.as_ref(), start_time, auth_token))
             }
             _ => Self::route_request(req, storage.as_ref(), start_time, auth_token),
         };

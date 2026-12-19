@@ -31,6 +31,30 @@ impl DuckDbStorageProvider {
         )
         .context("执行 DuckDB 增量列迁移失败")?;
 
+        // 按 information_schema.columns 幂等补齐 memories 降级熔断三列（兼容历史 DuckDB 库）
+        {
+            let mut stmt = conn.prepare(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'memories'",
+            )?;
+            let existing_cols: std::collections::HashSet<String> = stmt
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect();
+            for (col_name, col_def) in [
+                ("demote_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("demote_reason", "VARCHAR"),
+                ("demoted_at", "VARCHAR"),
+            ] {
+                if !existing_cols.contains(col_name) {
+                    let ddl = format!("ALTER TABLE memories ADD COLUMN {} {}", col_name, col_def);
+                    conn.execute(&ddl, [])
+                        .with_context(|| format!("DuckDB 增量补列 memories.{} 失败", col_name))?;
+                }
+            }
+        }
+
         // 幂等无损重命名历史 DuckDB 库中的旧版列名（benchmark_runs / effectiveness_ledger）
         let rename_duckdb_legacy = |table: &str, canonical: &str, predicate: &dyn Fn(&str) -> bool| -> Result<()> {
             let mut stmt = conn.prepare(&format!("PRAGMA table_info('{}')", table))?;

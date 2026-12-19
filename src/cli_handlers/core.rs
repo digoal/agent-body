@@ -682,6 +682,60 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         print!("{md}");
                     }
                 }
+                MemoryCommands::Demote { id, reason, hard } => {
+                    let res = agent_body::memory::MemoryDemoteEngine::demote_memory(
+                        &storage,
+                        &id,
+                        &reason,
+                        hard,
+                        "cli",
+                    )?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "demoted": true,
+                            "circuit_broken": res.circuit_broken,
+                            "memory_id": res.memory.id,
+                            "status": res.memory.status,
+                            "demote_count": res.memory.demote_count,
+                            "weight": res.memory.weight,
+                            "confidence": res.memory.confidence,
+                            "trust_level": res.memory.trust_level,
+                            "demote_reason": res.memory.demote_reason,
+                            "demoted_at": res.memory.demoted_at,
+                            "tags": res.memory.tags,
+                        }))?
+                    );
+                }
+                MemoryCommands::Restore { id, trust_level } => {
+                    let mem = agent_body::memory::MemoryDemoteEngine::restore_memory(
+                        &storage,
+                        &id,
+                        trust_level.as_deref(),
+                        "cli",
+                    )?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "restored": true,
+                            "memory_id": mem.id,
+                            "status": mem.status,
+                            "demote_count": mem.demote_count,
+                            "trust_level": mem.trust_level,
+                            "tags": mem.tags,
+                        }))?
+                    );
+                }
+                MemoryCommands::Demoted { limit } => {
+                    let items = agent_body::memory::MemoryDemoteEngine::list_demoted(&storage, limit)?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "count": items.len(),
+                            "items": items,
+                        }))?
+                    );
+                }
             }
         }
 

@@ -863,4 +863,31 @@ pub(crate) enum MemoryCommands {
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出摘要报告")]
         json: bool,
     },
+
+    #[command(about = "降级或硬熔断指定错误记忆（下次起全通道 0 召回，可平反恢复）")]
+    Demote {
+        #[arg(help = "目标记忆 ID")]
+        id: String,
+
+        #[arg(long, default_value = "manual_demote", help = "降级原因（自动脱敏写入审计账本）")]
+        reason: String,
+
+        #[arg(long, default_value_t = false, help = "硬熔断（直接置 status=outdated）")]
+        hard: bool,
+    },
+
+    #[command(about = "平反恢复一条被降级/熔断的记忆")]
+    Restore {
+        #[arg(help = "目标记忆 ID")]
+        id: String,
+
+        #[arg(long, help = "恢复后的信任等级 (low/medium/high，默认 medium)")]
+        trust_level: Option<String>,
+    },
+
+    #[command(about = "列出已降级/熔断的记忆记录")]
+    Demoted {
+        #[arg(short, long, default_value_t = 20, help = "返回条数上限")]
+        limit: usize,
+    },
 }

@@ -112,7 +112,10 @@ CREATE TABLE IF NOT EXISTS memories (
     trust_level     VARCHAR NOT NULL DEFAULT 'low',
     expires_at      VARCHAR,
     last_verified_at VARCHAR,
-    contradiction_refs VARCHAR DEFAULT '[]'
+    contradiction_refs VARCHAR DEFAULT '[]',
+    demote_count    INTEGER NOT NULL DEFAULT 0,
+    demote_reason   VARCHAR,
+    demoted_at      VARCHAR
 );
 
 CREATE TABLE IF NOT EXISTS changes (

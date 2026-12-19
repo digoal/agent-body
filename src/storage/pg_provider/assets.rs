@@ -30,6 +30,9 @@ impl PgStorageProvider {
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;
              ALTER TABLE memories ADD COLUMN IF NOT EXISTS contradiction_refs JSONB DEFAULT '[]'::jsonb;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS demote_count INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS demote_reason TEXT;
+             ALTER TABLE memories ADD COLUMN IF NOT EXISTS demoted_at TIMESTAMPTZ;
              ALTER TABLE fact_nodes ADD COLUMN IF NOT EXISTS embedding TEXT DEFAULT '[]';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS evidence_tier TEXT NOT NULL DEFAULT 'L1_EXPLICIT';
              ALTER TABLE fact_edges ADD COLUMN IF NOT EXISTS weight REAL NOT NULL DEFAULT 1.0;

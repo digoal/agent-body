@@ -630,3 +630,122 @@ pub fn handle_memories_audit_action(req: &HttpRequest, storage: Arc<dyn StorageP
         ),
     }
 }
+
+#[derive(Debug, Default, Deserialize)]
+pub struct MemoryDemoteBody {
+    pub reason: Option<String>,
+    pub hard: Option<bool>,
+}
+
+pub fn handle_memories_demote(
+    req: &HttpRequest,
+    memory_id: &str,
+    storage: Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let body: MemoryDemoteBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let st = Storage::new(storage);
+    let reason = body.reason.as_deref().unwrap_or("web_demote");
+    let hard = body.hard.unwrap_or(false);
+    match crate::memory::MemoryDemoteEngine::demote_memory(&st, memory_id, reason, hard, "web_console") {
+        Ok(res) => WebResponse::success(strip_embeddings(serde_json::json!({
+            "demoted": true,
+            "circuit_broken": res.circuit_broken,
+            "memory": res.memory,
+        }))),
+        Err(e) => {
+            let msg = e.to_string();
+            let status = if msg.contains("MEMORY_NOT_FOUND") {
+                StatusCode::NOT_FOUND
+            } else if msg.contains("EMPTY_MEMORY_ID") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            WebResponse::error(status, &format!("Memory demote failed: {msg}"))
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct MemoryRestoreBody {
+    pub trust_level: Option<String>,
+}
+
+pub fn handle_memories_restore(
+    req: &HttpRequest,
+    memory_id: &str,
+    storage: Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let body: MemoryRestoreBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let st = Storage::new(storage);
+    match crate::memory::MemoryDemoteEngine::restore_memory(
+        &st,
+        memory_id,
+        body.trust_level.as_deref(),
+        "web_console",
+    ) {
+        Ok(mem) => WebResponse::success(strip_embeddings(serde_json::json!({
+            "restored": true,
+            "memory": mem,
+        }))),
+        Err(e) => {
+            let msg = e.to_string();
+            let status = if msg.contains("MEMORY_NOT_FOUND") {
+                StatusCode::NOT_FOUND
+            } else if msg.contains("EMPTY_MEMORY_ID") || msg.contains("INVALID_TRUST_LEVEL") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            WebResponse::error(status, &format!("Memory restore failed: {msg}"))
+        }
+    }
+}
+
+pub fn handle_memories_demoted(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let limit = query_str(req, "limit", "50")
+        .parse::<usize>()
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let st = Storage::new(storage);
+    match crate::memory::MemoryDemoteEngine::list_demoted(&st, limit) {
+        Ok(items) => WebResponse::success(strip_embeddings(serde_json::json!({
+            "count": items.len(),
+            "items": items,
+        }))),
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("List demoted memories failed: {e}"),
+        ),
+    }
+}
+
+/// 动态路由 `/api/v1/memories/:id/demote` 与 `/api/v1/memories/:id/restore`
+pub fn try_route_memory_action(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+) -> Option<HttpResponse> {
+    let rest = req.path.strip_prefix("/api/v1/memories/")?;
+    if let Some(raw_id) = rest.strip_suffix("/demote") {
+        if !raw_id.is_empty() && !raw_id.contains('/') {
+            let decoded = urlencoding::decode(raw_id)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| raw_id.to_string());
+            return Some(handle_memories_demote(req, &decoded, storage));
+        }
+    } else if let Some(raw_id) = rest.strip_suffix("/restore") {
+        if !raw_id.is_empty() && !raw_id.contains('/') {
+            let decoded = urlencoding::decode(raw_id)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| raw_id.to_string());
+            return Some(handle_memories_restore(req, &decoded, storage));
+        }
+    }
+    None
+}

@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -484,6 +484,8 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "check_action": { "type": "string" },
                         "target": { "type": "string" },
                         "memory_id": { "type": "string", "description": "记忆 ID" },
+                        "reason": { "type": "string", "description": "操作原因（如 memory_demote 降级理由）" },
+                        "hard": { "type": "boolean", "default": false, "description": "是否硬熔断（memory_demote 直接置为 outdated）" },
                         "trust_level": { "type": "string", "enum": ["low", "medium", "high"] },
                         "contradiction_refs": { "type": "array", "items": { "type": "string" }, "description": "矛盾引用；空数组解除" },
                         "approval_token": { "type": "string", "description": "带外签发的一次性 L2 审批令牌（已废除 AI 自确认 confirm=true）" },

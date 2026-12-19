@@ -168,6 +168,9 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
         id: "mem-contract-1".into(),
         memory_type: "decision".into(),
         content: "SQLite and DuckDB share identical SPI contract invariants".into(),
@@ -1214,6 +1217,9 @@ fn test_pg_memory_trust_contract() {
         contradiction_refs: Vec::new(),
         access_count: 0,
         last_accessed_at: None,
+        demote_count: 0,
+        demote_reason: None,
+        demoted_at: None,
     };
     store.insert_memory(&memory).expect("insert pg memory");
     let recalled = store

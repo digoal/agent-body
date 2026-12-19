@@ -130,6 +130,9 @@ CREATE TABLE IF NOT EXISTS memories (
     expires_at      TIMESTAMPTZ,
     last_verified_at TIMESTAMPTZ,
     contradiction_refs JSONB DEFAULT '[]'::jsonb,
+    demote_count    INTEGER NOT NULL DEFAULT 0,
+    demote_reason   TEXT,
+    demoted_at      TIMESTAMPTZ,
     fts_doc         TSVECTOR GENERATED ALWAYS AS (
         to_tsvector('simple', coalesce(content, '') || ' ' || coalesce(summary, ''))
     ) STORED
