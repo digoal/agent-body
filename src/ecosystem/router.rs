@@ -32,6 +32,7 @@ pub struct RoutedSkill {
     pub skill_path: String,
     pub summary: String,
     pub full_est_tokens: usize,
+    pub residency: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,11 +131,19 @@ impl ContextBudgetRouter {
 
         let skills: Vec<RoutedSkill> = matched_skills
             .into_iter()
-            .map(|s| RoutedSkill {
-                skill_name: s.skill_name,
-                skill_path: s.skill_path,
-                summary: s.description.chars().take(90).collect(),
-                full_est_tokens: s.est_tokens,
+            .map(|s| {
+                let residency = if s.status == "cold_vault" || s.root_source == "cold_vault" {
+                    "cold_vault".to_string()
+                } else {
+                    "resident_native".to_string()
+                };
+                RoutedSkill {
+                    skill_name: s.skill_name,
+                    skill_path: s.skill_path,
+                    summary: s.description.chars().take(90).collect(),
+                    full_est_tokens: s.est_tokens,
+                    residency,
+                }
             })
             .collect();
 
@@ -238,7 +247,17 @@ impl ContextBudgetRouter {
         if !skills.is_empty() {
             out.push_str("- **推荐激活 SKILL (按需读取路径)**:\n");
             for s in skills {
-                out.push_str(&format!("  - `{}` ({} tok): {} -> `{}`\n", s.skill_name, s.full_est_tokens, s.summary, s.skill_path));
+                if s.residency == "cold_vault" {
+                    out.push_str(&format!(
+                        "  - `{}` [cold_vault · 可 `skill wake {}` 按需注入] ({} tok): {} -> `{}`\n",
+                        s.skill_name, s.skill_name, s.full_est_tokens, s.summary, s.skill_path
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "  - `{}` [resident_native] ({} tok): {} -> `{}`\n",
+                        s.skill_name, s.full_est_tokens, s.summary, s.skill_path
+                    ));
+                }
             }
         }
         if !mcps.is_empty() {

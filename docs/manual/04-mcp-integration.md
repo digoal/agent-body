@@ -112,7 +112,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_analytics_trend` | 资产增长趋势与类别分布聚合统计 (DuckDB) | `metric`, `days` |
 | `body_analytics_export` | 导出宿主分析数据为 Parquet 列存文件 (DuckDB) | `table`, `output_path` |
 | `body_mcp_catalog` | 扫描/列出/路由宿主机已纳管的 MCP Server 与工具摘要 | `action`, `query`, `limit` |
-| `body_skill_route` | 扫描 120+ SKILL 目录并按 Token 预算防爆路由推荐 Top-K | `action`, `intent`, `budget_tokens`, `max_skills` |
+| `body_skill_route` | 扫描原生与冷库 SKILL 目录并按 Token 预算防爆路由推荐 Top-K（注：不能剥离宿主原生 System Prompt 全量注入，须配合冷库停泊） | `action`, `intent`, `budget_tokens`, `max_skills` |
 | `body_service_contact` | 外部可用服务通讯录管理（脱敏登记、查询与健康探活） | `action`, `service_name`, `category`, `endpoint`, `protocol`, `health_endpoint`, `auth_type`, `auth_env_var`, `capabilities`, `usage_example`, `query` |
 | `body_lock_wait` | 排队等待获取协作锁，支持超时与主动唤醒（含死锁拦截） | `resource_type`, `resource_id`, `scope`, `holder_agent`, `ttl_seconds`, `wait_timeout_ms`, `priority` |
 | `body_lock_deadlock_check` | 运行 Wait-For Graph (WFG) 环路检测，诊断多 Agent 死锁 | 无 |
@@ -132,6 +132,8 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 > | `dashboard` | `SessionDashboard` | 会话维度 Top-N 排行 + S0~S8 确定性洞察 + 可复算健康分 |
 >
 > 示例调用：`{"name": "body_state", "arguments": {"action": "dashboard", "ttl_secs": 60, "top_n": 5}}`
+>
+> **SKILL 冷库与泄漏审计说明**（`body_state` 的 `dev`/`ops`/`full` 档位 action 分支，工具总数维持 43）：新增 `skill_audit`（L0 只读泄漏审计）、`skill_vault_park` / `skill_vault_restore`（L2 受控停泊/无损恢复）、`skill_wake`（`inject` 一次性队列注入 / `stage` TTL 临时软链）与 `skill_unstage`（仅删确认指向冷库的软链），与 Web REST `/api/v1/skills/{audit,vault/park,vault/restore,wake,unstage}` 1:1:1 对齐。
 >
 > **召回回执说明**：`body_brief` / `body_memory_search` 在全档位（**含默认 `core` 档**）均保持零新增必填项，且可直接传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，`<= 8 KiB`）。
 

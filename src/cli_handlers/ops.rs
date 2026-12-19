@@ -613,6 +613,65 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         plan.total_skills_catalog_count, plan.total_skills_full_tokens, plan.route_tokens_used, plan.saved_pct
                     );
                 }
+                SkillCommands::Audit { vault_root, json } => {
+                    let vr = vault_root.unwrap_or_else(agent_body::ecosystem::skill_vault::default_vault_root);
+                    let dirs = agent_body::ecosystem::skill_vault::default_native_skill_dirs();
+                    let rep = agent_body::ecosystem::skill_vault::audit_context_leak(&dirs, &vr)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("⚠️  {}", rep.honest_notice);
+                        println!(
+                            "📊 SKILL 常驻泄漏审计：原生常驻 {} 个（泄漏 description 约 {} tok）| 临时软链 {} 个 | 冷库停泊 {} 个（省约 {} tok）",
+                            rep.resident_native_count,
+                            rep.leaked_description_tokens,
+                            rep.staged_temporary_count,
+                            rep.cold_vault_count,
+                            rep.cold_vault_saved_description_tokens
+                        );
+                        for item in &rep.resident_native {
+                            println!("  [resident_native] {} (~{} desc tok) -> {}", item.skill_name, item.description_tokens, item.path);
+                        }
+                        for item in &rep.staged_temporary {
+                            println!("  [staged_temporary] {} (expires {}) -> {}", item.skill_name, item.expires_at.as_deref().unwrap_or("-"), item.path);
+                        }
+                        for item in &rep.cold_vault {
+                            println!("  [cold_vault] {} (~{} desc tok saved) -> {}", item.skill_name, item.description_tokens, item.path);
+                        }
+                    }
+                }
+                SkillCommands::VaultPark { skill, vault_root } => {
+                    let vr = vault_root.unwrap_or_else(agent_body::ecosystem::skill_vault::default_vault_root);
+                    let dirs = agent_body::ecosystem::skill_vault::default_native_skill_dirs();
+                    let entry = agent_body::ecosystem::skill_vault::park_skill(&skill, &dirs, &vr)?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                }
+                SkillCommands::VaultRestore { skill, vault_root } => {
+                    let vr = vault_root.unwrap_or_else(agent_body::ecosystem::skill_vault::default_vault_root);
+                    let entry = agent_body::ecosystem::skill_vault::restore_skill(&skill, &vr)?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                }
+                SkillCommands::Wake { skill, mode, conv_id, session_id, ttl_secs, vault_root } => {
+                    let vr = vault_root.unwrap_or_else(agent_body::ecosystem::skill_vault::default_vault_root);
+                    let wd = agent_body::ecosystem::skill_vault::default_wake_dir();
+                    let wake_mode = agent_body::ecosystem::skill_vault::WakeMode::parse_str(&mode)?;
+                    let res = agent_body::ecosystem::skill_vault::wake_skill(
+                        &skill,
+                        wake_mode,
+                        conv_id.as_deref(),
+                        session_id.as_deref(),
+                        None,
+                        ttl_secs,
+                        &vr,
+                        &wd,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
+                SkillCommands::Unstage { skill, vault_root } => {
+                    let vr = vault_root.unwrap_or_else(agent_body::ecosystem::skill_vault::default_vault_root);
+                    let res = agent_body::ecosystem::skill_vault::unstage_skill(&skill, &vr)?;
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                }
             }
         }
 

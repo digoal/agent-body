@@ -149,13 +149,32 @@ pub(crate) fn handle_session_start_storage_unavailable(err: &anyhow::Error) -> V
 }
 
 pub(crate) fn handle_pre_invocation(payload: &Value) -> Value {
-    let Some(trimmed) = crate::hooks::prescription::pop_rx_cache(payload) else {
-        return json!({});
+    let wake_dir = crate::ecosystem::skill_vault::default_wake_dir();
+    handle_pre_invocation_with_wake_dir(payload, &wake_dir)
+}
+
+pub(crate) fn handle_pre_invocation_with_wake_dir(
+    payload: &Value,
+    wake_dir: &std::path::Path,
+) -> Value {
+    let rx_hint = crate::hooks::prescription::pop_rx_cache(payload);
+    let conv_id = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let wake_hint = crate::ecosystem::skill_vault::consume_wake_queue(conv_id, wake_dir);
+    let combined = match (rx_hint, wake_hint) {
+        (Some(rx), Some(wake)) => format!("{}\n\n{}", rx, wake),
+        (Some(rx), None) => rx,
+        (None, Some(wake)) => wake,
+        (None, None) => return json!({}),
     };
     json!({
         "injectSteps": [{
             "systemMessage": {
-                "systemMessage": trimmed
+                "systemMessage": combined
             }
         }]
     })
@@ -205,10 +224,27 @@ pub(crate) fn handle_stop(client: BridgeClient, payload: &Value) -> Value {
 }
 
 pub(crate) fn handle_session_end(client: BridgeClient, payload: &Value) -> Value {
+    let vault_root = crate::ecosystem::skill_vault::default_vault_root();
+    cleanup_stages_for_session_in_vault(payload, &vault_root);
     if let Some(args) = extract_session_end_handoff_args(client, payload) {
         run_close_from_args(args);
     }
     json!({})
+}
+
+pub(crate) fn cleanup_stages_for_session_in_vault(payload: &Value, vault_root: &std::path::Path) {
+    let session_id = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(|v| v.as_str());
+    if let Err(err) = crate::ecosystem::skill_vault::cleanup_expired_stages(session_id, vault_root)
+    {
+        eprintln!(
+            "[HooksBridge][WARN] SessionEnd 清理临时 Skill 软链失败: {}",
+            err
+        );
+    }
 }
 
 fn truncate_sentence_safe(s: &str, max_chars: usize) -> String {
@@ -703,5 +739,69 @@ mod tests {
             collect_edited_file_from_tool("Edit", Some(&serde_json::json!({ "file_path": p })), &mut edited);
         }
         assert_eq!(edited, vec!["/tmp/repo/src/main.rs".to_string()]);
+    }
+
+    #[test]
+    fn test_pre_invocation_consumes_skill_wake_once_and_session_end_cleans_stage() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let native_dir = tmp.path().join("native");
+        let vault_root = tmp.path().join("vault");
+        let wake_dir = tmp.path().join("wake");
+        let skill_dir = native_dir.join("demo-wake");
+        std::fs::create_dir_all(&skill_dir).expect("mkdir");
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo-wake\ndescription: demo desc\n---\n# Body\nFollow step A\n",
+        )
+        .expect("write");
+
+        crate::ecosystem::skill_vault::park_skill(
+            "demo-wake",
+            std::slice::from_ref(&native_dir),
+            &vault_root,
+        )
+        .expect("park");
+        crate::ecosystem::skill_vault::wake_skill(
+            "demo-wake",
+            crate::ecosystem::skill_vault::WakeMode::Inject,
+            Some("conv-hook-test"),
+            None,
+            None,
+            0,
+            &vault_root,
+            &wake_dir,
+        )
+        .expect("wake inject");
+
+        let payload = json!({ "conversationId": "conv-hook-test" });
+        let first = handle_pre_invocation_with_wake_dir(&payload, &wake_dir);
+        let msg = first["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .expect("injected message");
+        assert!(msg.contains("demo-wake"));
+        assert!(msg.contains("Follow step A"));
+
+        let second = handle_pre_invocation_with_wake_dir(&payload, &wake_dir);
+        assert!(second.get("injectSteps").is_none());
+
+        let staged = crate::ecosystem::skill_vault::wake_skill(
+            "demo-wake",
+            crate::ecosystem::skill_vault::WakeMode::Stage,
+            Some("sess-hook-end"),
+            Some("sess-hook-end"),
+            Some(&native_dir),
+            3600,
+            &vault_root,
+            &wake_dir,
+        )
+        .expect("wake stage");
+        let sym = PathBuf::from(staged.symlink_path.expect("symlink path"));
+        assert!(std::fs::symlink_metadata(&sym)
+            .expect("meta")
+            .file_type()
+            .is_symlink());
+
+        cleanup_stages_for_session_in_vault(&json!({ "session_id": "sess-hook-end" }), &vault_root);
+        assert!(!sym.exists());
     }
 }

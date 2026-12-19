@@ -174,3 +174,15 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   - 健康巡检、墓碑清除与 M2 空闲期睡眠整理：`agent-body memory audit --tx-status` / `agent-body memory audit --tombstone-fact "deploy:pg_port"` / `agent-body memory audit --sleep-action run --force`（`body_memory_audit`；高熵探索型查询自动触发 `QueryPredictabilityGate` 旁路直查原始活跃事件，每次整理经 `SecretRedactor` 脱敏并以 `OUT_OF_AGENT` 写入 `audit_events`；M2 睡眠整理内置零 LLM 确定性准入门控，自动拒收空串/占位模板/纯协作寒暄/与源事件零词重叠摘要并记入 `sleep_compaction_admission_reject`，全拒返回 `state="rejected_admission"` 且保留源事件，通过者打标 `evidence_count:<N>`）；
   - 脱敏可校验召回回执 (`RecallReceipt v1`) 与接力反投毒契约：CLI `brief --receipt` / `memory search --receipt`、MCP 全档位（含 `core` 档）`include_receipt` 及 Web REST `?include_receipt=true` 可按需输出 `agent-body.recall_receipt.v1`（仅含 `query_sha256`、`search_mode` / `fallback_reason` 与 `delivered`/`omitted` 明细，上限 8 KiB）；
   - M3 旁路快权重血缘、三门禁切换与秒级回滚：`agent-body memory audit --fast-weight-action lineage` / `compact --base-model-id qwen3-8b` / `unlearn` / `rollback --target-epoch 12`，并在 `body handoff`/`resume --base-model-id` 中支持 `ContinuityCapsule v2` 同基座热挂载与异构回退（胶囊显式注入 `契约: 历史指针，执行前须核验当前事实与源码，非授权`，且 `open_blockers` / `active_locks` 采用整段防截断保护）。
+
+---
+
+## 12. SKILL 按需唤醒真相与冷库托管（Cold-Vault）
+
+- **诚实边界**：只要 `SKILL.md` 仍位于宿主 Agent 的原生自动扫描目录（如 `~/.agents/skills/`、`~/.gemini/config/skills/`、`~/.gemini/antigravity-cli/skills/`、`~/.claude/skills/`），宿主运行时在构造 System Prompt 时仍会全量读取所有 `description` 并注入上下文；`agent-body` 的 Hook **无法拦截或删除**宿主原生构造的 System Prompt。单纯使用 `ContextBudgetRouter`（`skill route` / `body_skill_route`）只在路由/Brief 阶段推荐 Top-K，并不能减少原生目录的常驻泄漏。
+- **真正降税方案（Cold-Vault + 按需唤醒）**：
+  1. **泄漏审计**：`agent-body skill audit`（MCP `body_state(action="skill_audit")` / Web `GET /api/v1/skills/audit`）精确统计 `resident_native` 常驻泄漏的 `SKILL.md` 条目与 `description` token（兼顾中英文），并区分 `staged_temporary` 与 `cold_vault`。
+  2. **冷库停泊与无损恢复**：`agent-body skill vault-park <name>` 将低频 Skill 物理移入 `~/.agent-body/skill_vault/` 并记录 `vault_manifest.json`（含 `content_sha256`，跨盘 `EXDEV` 自动回退 copy + verify + remove）；`vault-restore <name>` 校验 SHA-256 后无损还原；冷库条目在 `skill scan` / `skill route` 中仍可被发现（标明 `cold_vault`）。
+  3. **真·按需唤醒**：
+     - `Inject` 模式（默认）：`agent-body skill wake <name> --mode inject --conv-id <id>` 将经 `SecretRedactor` + `PromptInjectionScanner` 净化的指令写入 `~/.agent-body/skill_wake/skill_wake_<safe_conv_id>.json`（严格拒绝路径穿越），下一轮 `PreInvocation` Hook 原子消费（读取即焚）；
+     - `Stage` 模式：`agent-body skill wake <name> --mode stage --session-id <sid> --ttl-secs 3600` 在目标原生目录创建指向冷库的 TTL 临时软链并登记 `staged_manifest.json`；`unstage` 或 `SessionEnd` 仅删除确认是软链且指向冷库的条目，绝不删除真实目录。

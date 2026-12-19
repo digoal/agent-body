@@ -38,9 +38,11 @@ pub mod gov_body_endpoints;
 pub mod memory_endpoints;
 pub mod ops_endpoints;
 pub mod scan_policy_endpoints;
+pub mod skill_vault_endpoints;
 
 pub use core_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use memory_endpoints::*;
 pub use ops_endpoints::*;
 pub use scan_policy_endpoints::*;
+pub use skill_vault_endpoints::*;

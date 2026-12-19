@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -506,6 +506,11 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "top_n": { "type": "integer", "default": 10 },
                         "buckets": { "type": "integer", "default": 8 },
                         "sort_by": { "type": "string", "enum": ["p95", "total", "calls", "errors"], "default": "p95" },
+                        "skill_name": { "type": "string", "description": "SKILL 名称（用于 skill_vault_park/restore/wake/unstage）" },
+                        "wake_mode": { "type": "string", "enum": ["inject", "stage"], "default": "inject", "description": "skill_wake 模式（inject 一次性注入 / stage TTL 软链）" },
+                        "conv_id": { "type": "string", "description": "skill_wake(inject) 目标 conversationId" },
+                        "target_dir": { "type": "string", "description": "skill_wake(stage) 目标原生目录（可选）" },
+                        "vault_root": { "type": "string", "description": "可选显式指定冷库根目录" },
                         "limit": { "type": "integer", "description": "返回条数上限（各 action 默认值不同：ab_compare=10, memory_quarantine/audit_pending_intents/sessions/dashboard=50, ab_report=200）" }
                     }
                 }

@@ -116,7 +116,7 @@ pub(crate) enum McpCatalogCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum SkillCommands {
-    #[command(about = "扫描宿主机全局与本地 SKILL.md 摘要目录")]
+    #[command(about = "扫描宿主机全局与本地 SKILL.md 摘要目录（含冷库停泊项）")]
     Scan,
     #[command(about = "列出已索引的 SKILL 清单")]
     List,
@@ -128,6 +128,49 @@ pub(crate) enum SkillCommands {
         budget_tokens: usize,
         #[arg(short, long, default_value_t = 3)]
         max_skills: usize,
+    },
+    #[command(about = "诚实审计原生目录常驻泄漏的 SKILL.md 与 description Token 开销")]
+    Audit {
+        #[arg(long, help = "可选显式指定冷库根目录")]
+        vault_root: Option<PathBuf>,
+        #[arg(long, default_value_t = false, help = "输出 JSON 报告")]
+        json: bool,
+    },
+    #[command(about = "将低频原生 Skill 物理迁入冷库（保留 manifest 与 SHA-256 支持无损恢复）")]
+    VaultPark {
+        #[arg(help = "Skill 名称或原生目录路径")]
+        skill: String,
+        #[arg(long, help = "可选显式指定冷库根目录")]
+        vault_root: Option<PathBuf>,
+    },
+    #[command(about = "从冷库无损恢复 Skill 至原始原生目录")]
+    VaultRestore {
+        #[arg(help = "冷库中的 Skill 名称")]
+        skill: String,
+        #[arg(long, help = "可选显式指定冷库根目录")]
+        vault_root: Option<PathBuf>,
+    },
+    #[command(about = "按需唤醒冷库 Skill（inject=PreInvocation 一次性注入 / stage=TTL 临时软链）")]
+    Wake {
+        #[arg(help = "冷库中的 Skill 名称")]
+        skill: String,
+        #[arg(long, default_value = "inject", help = "唤醒模式: inject | stage")]
+        mode: String,
+        #[arg(long, help = "目标会话 conversationId（inject 模式防路径穿越校验）")]
+        conv_id: Option<String>,
+        #[arg(long, help = "归属会话 session_id（stage 模式供 SessionEnd 自动清理）")]
+        session_id: Option<String>,
+        #[arg(long, default_value_t = 3600, help = "stage 模式软链 TTL 秒数")]
+        ttl_secs: u64,
+        #[arg(long, help = "可选显式指定冷库根目录")]
+        vault_root: Option<PathBuf>,
+    },
+    #[command(about = "卸载冷库 Skill 的临时软链（仅删除确认指向冷库的软链，绝不删真实目录）")]
+    Unstage {
+        #[arg(default_value = "all", help = "Skill 名称或 all")]
+        skill: String,
+        #[arg(long, help = "可选显式指定冷库根目录")]
+        vault_root: Option<PathBuf>,
     },
 }
 

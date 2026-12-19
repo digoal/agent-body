@@ -107,3 +107,80 @@ fn test_ecosystem_end_to_end_and_35_mcp_tools() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_skill_vault_end_to_end_scan_route_and_policy() {
+    use agent_body::body::{AutonomyLevel, PolicyDecisionPoint};
+    use agent_body::config::McpToolProfile;
+    use agent_body::ecosystem::skill_vault::{audit_context_leak, park_skill, restore_skill};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let native_dir = tmp.path().join("native_skills");
+    let vault_root = tmp.path().join("skill_vault");
+    let sdir = native_dir.join("pg-vacuum-lab");
+    std::fs::create_dir_all(&sdir).expect("mkdir");
+    std::fs::write(
+        sdir.join("SKILL.md"),
+        "---\nname: pg-vacuum-lab\ndescription: PostgreSQL autovacuum bloat diagnosis helper\n---\n# Vacuum\n",
+    )
+    .expect("write");
+
+    let entry = park_skill("pg-vacuum-lab", std::slice::from_ref(&native_dir), &vault_root)
+        .expect("park");
+    assert_eq!(entry.skill_name, "pg-vacuum-lab");
+
+    let rep = audit_context_leak(std::slice::from_ref(&native_dir), &vault_root).expect("audit");
+    assert_eq!(rep.resident_native_count, 0);
+    assert_eq!(rep.cold_vault_count, 1);
+
+    let storage = Storage::open_in_memory().expect("open");
+    let scanner = SkillCatalogScanner::new(storage.clone());
+    let (vcnt, _) = scanner.scan_vault(&vault_root).expect("scan_vault");
+    assert_eq!(vcnt, 1);
+
+    let router = ContextBudgetRouter::new(storage.clone());
+    let plan = router
+        .route(&ContextRouteRequest {
+            intent: "autovacuum bloat".to_string(),
+            budget_tokens: 500,
+            max_skills: 2,
+            max_mcps: 1,
+            max_services: 1,
+        })
+        .expect("route");
+    assert_eq!(plan.skills.len(), 1);
+    assert_eq!(plan.skills[0].residency, "cold_vault");
+    assert!(plan.markdown.contains("[cold_vault"));
+
+    // Verify policy classification: audit is L0, park/restore are L2 fail-closed, wake/unstage are L1
+    let d_audit = PolicyDecisionPoint::evaluate_action("skill_audit", None, false);
+    assert_eq!(d_audit.level, AutonomyLevel::L0Observe);
+    assert!(d_audit.allowed);
+    let d_park = PolicyDecisionPoint::evaluate_action("skill_vault_park", Some("pg-vacuum-lab"), false);
+    assert_eq!(d_park.level, AutonomyLevel::L2Supervised);
+    assert!(!d_park.allowed);
+    let d_wake = PolicyDecisionPoint::evaluate_action("skill_wake", Some("pg-vacuum-lab"), false);
+    assert_eq!(d_wake.level, AutonomyLevel::L1Autonomic);
+    assert!(d_wake.allowed);
+
+    // Verify MCP tool count remains 43 and dev/full profile exposes skill_audit
+    let dev_reg = McpToolRegistry::with_profile(storage.clone(), McpToolProfile::Dev);
+    let full_reg = McpToolRegistry::with_profile(storage, McpToolProfile::Full);
+    assert_eq!(full_reg.list_tools().len(), 43);
+    let dev_state = dev_reg
+        .list_tools()
+        .into_iter()
+        .find(|t| t["name"] == "body_state")
+        .expect("dev body_state");
+    let dev_actions = dev_state["inputSchema"]["properties"]["action"]["enum"]
+        .as_array()
+        .expect("dev actions");
+    assert!(dev_actions.iter().any(|v| v == "skill_audit"));
+    assert!(dev_actions.iter().any(|v| v == "skill_vault_park"));
+    assert!(dev_actions.iter().any(|v| v == "skill_wake"));
+    assert!(dev_actions.iter().any(|v| v == "skill_unstage"));
+
+    let restored = restore_skill("pg-vacuum-lab", &vault_root).expect("restore");
+    assert_eq!(restored.skill_name, "pg-vacuum-lab");
+    assert!(sdir.join("SKILL.md").is_file());
+}

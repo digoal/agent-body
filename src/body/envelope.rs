@@ -168,6 +168,7 @@ impl AutonomyEnvelope {
                 | "deadlock_check"
                 | "mcp_catalog"
                 | "skill_route"
+                | "skill_audit"
                 | "service_contact"
                 | "demo_scenario"
                 | "benchmark"
@@ -207,6 +208,8 @@ impl AutonomyEnvelope {
                 | "placement_rule_apply"
                 | "session_close_clean"
                 | "hook_generate"
+                | "skill_vault_park"
+                | "skill_vault_restore"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
@@ -257,6 +260,8 @@ impl AutonomyEnvelope {
                 | "memory_retire"
                 | "memory_tombstone"
                 | "links_audit_fix"
+                | "skill_wake"
+                | "skill_unstage"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

@@ -564,7 +564,7 @@ agent-body [OPTIONS] <COMMAND>
 
 ### 2.19 `mcp-catalog` / `skill` / `service` — 生态认知与 Context 防爆路由器 (Phase 16)
 - `agent-body mcp-catalog <scan|list|route>`: 扫描宿主机客户端 MCP 配置（强制脱敏密钥）、列清单与按意图检索（对应 `body_mcp_catalog`）。
-- `agent-body skill <scan|list|route>`: 扫描宿主机 130+ SKILL 目录，按 `--budget-tokens` 渐进式路由 Top-K SKILL 路径，防止 Context 膨胀（对应 `body_skill_route`，示例：`agent-body skill route "PostgreSQL调优" --budget-tokens 500`）。
+- `agent-body skill <scan|list|route|audit|vault-park|vault-restore|wake|unstage>`: 扫描宿主机与冷库 SKILL 目录（`scan`/`list`）、按 `--budget-tokens` 路由 Top-K 路径（`route`，对应 `body_skill_route`），并诚实审计原生目录常驻泄漏（`audit`）、将低频 Skill 迁入 `~/.agent-body/skill_vault/` 冷库（`vault-park` / `vault-restore`）以及按需唤醒（`wake --mode inject|stage` / `unstage`）。**注意**：只要 `SKILL.md` 仍留在宿主原生自动扫描目录（如 `~/.agents/skills/`、`~/.gemini/*/skills`、`~/.claude/skills`），宿主构造 System Prompt 时仍会全量加载其 `description`，Hook 无法剥离；真正降低常驻上下文开销须使用 Cold-Vault 停泊配合 `PreInvocation` 一次性注入或 TTL 临时软链。
 - `agent-body service <register|list|query|check|bootstrap>`: 管理外部可用服务通讯录与轻量健康探活（对应 `body_service_contact`）。
 
 ---

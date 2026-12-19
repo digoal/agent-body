@@ -797,6 +797,10 @@ impl WebServer {
                 parity_api::try_route_memory_action(req, storage.clone())
                     .unwrap_or_else(|| Self::route_request(req, storage.as_ref(), start_time, auth_token))
             }
+            (_, p) if p.starts_with("/api/v1/skills/") => {
+                parity_api::try_route_skill_vault(req, auth_token)
+                    .unwrap_or_else(|| Self::route_request(req, storage.as_ref(), start_time, auth_token))
+            }
             _ => Self::route_request(req, storage.as_ref(), start_time, auth_token),
         };
         let elapsed_us = t0.elapsed().as_micros() as u64;

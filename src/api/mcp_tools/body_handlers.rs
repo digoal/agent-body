@@ -834,6 +834,101 @@ impl McpToolRegistry {
                             "segments": segments,
                         }))?)
                     }
+                    "skill_audit" => {
+                        let vault_root = args
+                            .get("vault_root")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_else(crate::ecosystem::skill_vault::default_vault_root);
+                        let native_dirs = crate::ecosystem::skill_vault::default_native_skill_dirs();
+                        let rep = crate::ecosystem::skill_vault::audit_context_leak(&native_dirs, &vault_root)?;
+                        Ok(serde_json::to_string_pretty(&rep)?)
+                    }
+                    "skill_vault_park" => {
+                        let skill = args
+                            .get("skill_name")
+                            .or_else(|| args.get("path"))
+                            .or_else(|| args.get("target"))
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| anyhow::anyhow!("skill_vault_park 需要 skill_name 或 path"))?;
+                        let vault_root = args
+                            .get("vault_root")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_else(crate::ecosystem::skill_vault::default_vault_root);
+                        let native_dirs = crate::ecosystem::skill_vault::default_native_skill_dirs();
+                        let entry = crate::ecosystem::skill_vault::park_skill(skill, &native_dirs, &vault_root)?;
+                        Ok(serde_json::to_string_pretty(&entry)?)
+                    }
+                    "skill_vault_restore" => {
+                        let skill = args
+                            .get("skill_name")
+                            .or_else(|| args.get("target"))
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| anyhow::anyhow!("skill_vault_restore 需要 skill_name"))?;
+                        let vault_root = args
+                            .get("vault_root")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_else(crate::ecosystem::skill_vault::default_vault_root);
+                        let entry = crate::ecosystem::skill_vault::restore_skill(skill, &vault_root)?;
+                        Ok(serde_json::to_string_pretty(&entry)?)
+                    }
+                    "skill_wake" => {
+                        let skill = args
+                            .get("skill_name")
+                            .or_else(|| args.get("target"))
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| anyhow::anyhow!("skill_wake 需要 skill_name"))?;
+                        let mode_raw = args
+                            .get("wake_mode")
+                            .or_else(|| args.get("mode"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("inject");
+                        let mode = crate::ecosystem::skill_vault::WakeMode::parse_str(mode_raw)?;
+                        let conv_id = args.get("conv_id").and_then(|v| v.as_str());
+                        let session_id = args.get("session_id").and_then(|v| v.as_str());
+                        let target_dir = args
+                            .get("target_dir")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from);
+                        let ttl_secs = args
+                            .get("ttl_secs")
+                            .or_else(|| args.get("ttl_seconds"))
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(crate::ecosystem::skill_vault::DEFAULT_STAGE_TTL_SECS);
+                        let vault_root = args
+                            .get("vault_root")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_else(crate::ecosystem::skill_vault::default_vault_root);
+                        let wake_dir = crate::ecosystem::skill_vault::default_wake_dir();
+                        let res = crate::ecosystem::skill_vault::wake_skill(
+                            skill,
+                            mode,
+                            conv_id,
+                            session_id,
+                            target_dir.as_deref(),
+                            ttl_secs,
+                            &vault_root,
+                            &wake_dir,
+                        )?;
+                        Ok(serde_json::to_string_pretty(&res)?)
+                    }
+                    "skill_unstage" => {
+                        let skill = args
+                            .get("skill_name")
+                            .or_else(|| args.get("target"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("all");
+                        let vault_root = args
+                            .get("vault_root")
+                            .and_then(|v| v.as_str())
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_else(crate::ecosystem::skill_vault::default_vault_root);
+                        let res = crate::ecosystem::skill_vault::unstage_skill(skill, &vault_root)?;
+                        Ok(serde_json::to_string_pretty(&res)?)
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

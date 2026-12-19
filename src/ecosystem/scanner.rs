@@ -214,10 +214,39 @@ impl SkillCatalogScanner {
         Self { storage }
     }
 
-    /// 扫描默认宿主机 SKILL 目录集合
+    /// 扫描默认宿主机 SKILL 目录集合及冷库停泊目录
     pub fn scan_default_roots(&self) -> Result<(usize, usize)> {
         let roots = crate::config::Config::load_effective_or_default().effective_skills_dirs();
-        self.scan_roots(&roots)
+        let (mut cnt, mut tokens) = self.scan_roots(&roots)?;
+        let vault_root = super::skill_vault::default_vault_root();
+        if vault_root.is_dir() {
+            if let Ok((vcnt, vtok)) = self.scan_vault(&vault_root) {
+                cnt += vcnt;
+                tokens += vtok;
+            }
+        }
+        Ok((cnt, tokens))
+    }
+
+    /// 扫描冷库停泊的 SKILL（保持可被发现与路由，标记 status/root_source = "cold_vault"）
+    pub fn scan_vault(&self, vault_root: &Path) -> Result<(usize, usize)> {
+        let manifest = super::skill_vault::load_vault_manifest(vault_root)?;
+        let mut count = 0usize;
+        let mut total_tokens = 0usize;
+        for entry in manifest.entries {
+            let dir_path = PathBuf::from(&entry.vault_path);
+            let skill_md = dir_path.join("SKILL.md");
+            if !dir_path.is_dir() || !skill_md.is_file() {
+                continue;
+            }
+            if let Ok(mut rec) = Self::parse_skill_dir(&dir_path, &skill_md, "cold_vault") {
+                rec.status = "cold_vault".to_string();
+                total_tokens += rec.est_tokens;
+                self.storage.upsert_skill_catalog(&rec)?;
+                count += 1;
+            }
+        }
+        Ok((count, total_tokens))
     }
 
     /// 扫描指定根目录列表下的一级 SKILL 子目录
@@ -298,7 +327,7 @@ impl SkillCatalogScanner {
         })
     }
 
-    fn extract_frontmatter(content: &str, fallback_name: &str) -> (String, String) {
+    pub(super) fn extract_frontmatter(content: &str, fallback_name: &str) -> (String, String) {
         let mut name = fallback_name.to_string();
         let mut desc = String::new();
 
