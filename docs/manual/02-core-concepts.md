@@ -102,3 +102,22 @@ Agent 本体直接深入 Linux 内核 `/proc` 文件系统与 `sysinfo`：
 - **全链路单一 `trace_id` & W3C `traceparent`**：从 HTTP/MCP/CLI 入口到内核审计 `AuditEnvelope`、`SlowOpRing` 与 SIEM RFC 5424 日志保持同一 `trace_id` 贯通；
 - **标准 Prometheus / OpenMetrics 0.0.4**：旗舰版暴露 `GET /metrics`（18 种 `WaitEventId` 单调累计直方图 + RSS/FD/SQLite WAL + 活跃锁 + 24h 审计），精简发行版内置 `obs_telemetry` 提供 `metrics` / `diagnose` (`OBS-01~05`)；
 - **结构化 JSONL 日志**：设置 `AGENT_BODY_LOG_FORMAT=json` 可零入侵切换守护进程与 Web 日志为单行 JSONL。
+
+---
+
+## 8. 活体治理与自愈免疫架构设计（Living Governance & Self-Healing）
+
+随着多 Agent 长期驻留运行，系统真正面对的敌人不再是“冷启动能不能搜到”，而是 **信息熵增、记忆毒化、上下文隐性泄漏与资源空转**。围绕这四个第一性原理问题，Agent Body 补齐了 9 大活体治理能力：
+
+1. **为什么不用内核 eBPF 做实时写穿失效？**
+   内核 eBPF 需要 `root` / `CAP_BPF` 特权，难以在 macOS 与非特权容器里开箱运行。Agent Body 采用**用户态三道同步写穿屏障**：Pre/Post Hook 内联同步写穿失效 + Shell 写重定向路径追踪（`>`/`>>`/`tee`/`cp`/`mv`/`sed -i` 等）+ 读时 `stat`（mtime/size/sha256）兜底，配合后台 `FileWatcher` 与 1800s `FreshnessReconciler` 实现零特权且无异步竞态窗口的一致性保证。
+2. **为什么 SKILL 省税必须靠物理冷库而不是“只靠 Hook”？**
+   只要 `SKILL.md` 仍躺在宿主原生自动扫描目录里，宿主客户端在拼装 System Prompt 时就会全量加载 `description`，Hook 无法撤回已经塞进提示词的内容。因此必须先用 `skill audit` 诚实量化常驻泄漏，再通过 `~/.agent-body/skill_vault/` 物理停泊，需要时由 `skill wake` 走 `inject`（一次性注入）或 `stage`（TTL 软链 + `SessionEnd` 自动卸载）。
+3. **为什么错误记忆与矛盾覆盖必须坚持 Append-Only 血缘？**
+   硬删除历史记录会破坏可追溯性，直接把旧版本 `supersedes` 边反转则会在回滚时制造 DAG 环路。因此错误召回采用 `memories.demote_count`/`demote_reason`/`demoted_at` 分级降级与熔断（可 `restore`）；矛盾与修订覆盖提供 `keep_existing`（目标曾被 supersede 时前向克隆防成环）与 `replace_with_new`（N→1 原子写入新权威并淘汰旧节点），同时自动清扫被淘汰节点残留的孤儿 `contradiction_refs`。
+4. **为什么事实层要下探到内容切片与手工收工录入？**
+   文件级元数据在面对 50 页 PDF、Word、PPT、表格、字幕或带元数据图片时严重失焦。新增 `asset_segments` + `asset_segments_fts` 双表（纯 Rust 提取 + 可选本地 Ollama L2 增强），并开放 Assets / Segments / `fact_nodes` / `fact_edges` 四类事实的 **1:1:1 三端手工收工录入**（`merge` 增量合并 + 协作锁 `fencing_token` 防脑裂）。
+5. **如何根治多 Agent 并行越用越乱与临时环境空转？**
+   - **`agent_artifacts` 统一注册表**：按同名异源、SHA-256 内容哈希、描述 Jaccard 相似度、端口路径做 **4D 碰撞检测**，新建前 `check-create`，冲突后 `promote-canonical` 归正唯一权威；
+   - **`session_resources/<session_id>.jsonl` 会话账本**：临时实证服务与下载代码收工前默认 `dry-run` 预览、`--apply` 白名单回收；标记为 `reusable_env` 的环境自动在 `~/new/note/` 沉淀备忘笔记（含物料/位置/用法）后再安全停服；
+   - **`AntiEntropyEngine` 6D 反熵增巡检**：持续扫描路径/哈希漂移、孤儿切片、悬空边、过期锁、陈旧记忆与技能目录漂移，提供幂等修复并保持 CLI / MCP / Web 三端 6D 全对等。

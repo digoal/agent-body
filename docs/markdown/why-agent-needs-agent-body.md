@@ -96,6 +96,22 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ---
 
+## 活体治理九大核心特色：让元数据和记忆“活起来”
+
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。最新迭代围绕日常痛点补齐了九项活体治理能力（CLI / MCP `body_state` 59 actions / WebUI 1:1:1 对等）：
+
+1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
+2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；
+3. **SKILL 冷库托管与真实按需唤醒**：低频 SKILL 移入 `~/.agent-body/skill_vault/`，根治热目录描述常驻上下文税，按 TTL `inject`/`stage` 并在 `SessionEnd` 自动卸载；
+4. **用户态三道同步写穿屏障**：零 eBPF、零特权、无异步竞态——Hook 内联写穿 + Shell 写重定向追踪 + 读时 `stat` 兜底；
+5. **多 Agent 沉淀资产 4D 碰撞防重**：统一注册表 `agent_artifacts` 管控 SKILL/MCP/脚本/实证环境，新建前预检并支持晋升 Canonical 唯一正版；
+6. **任务后临时实证环境回收账本**：`dry-run`/`--apply` 分级回收；若环境未来可复用，标记 `reusable_env` 后自动先落盘 `~/new/note/` 笔记再停服防空转；
+7. **活元数据 6D 反熵增巡检与自纠错**：`AntiEntropyEngine` 定期体检与确定性自修，WebServer 直连 `Storage` 三端对等；
+8. **事实层统一手工收工录入工作台**：Assets / Segments / `fact_nodes` / `fact_edges` 收工直录，支持默认合并与 `fencing_token` 防脑裂；
+9. **相互矛盾/修订记忆原子权威覆盖**：Append-Only 不可变血缘 DAG，`keep_existing` 前向克隆防成环、`replace_with_new` N→1 覆盖并自动清扫孤儿 `contradiction_refs`。
+
+---
+
 ## 极速上手与现网体验
 
 ```bash

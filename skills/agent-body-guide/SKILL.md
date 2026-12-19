@@ -292,6 +292,50 @@ agent-body asset search "" --asset-type document --kv-filter "schema_version=2.0
 agent-body asset scan /path/to/repo --mine-knowledge --extract-knowhow --backfill-multimodal
 ```
 
+#### 场景 9.6: 活体治理九大特色速查（Living Governance & Self-Healing）
+```bash
+# 1) 错误记忆分级降级 / 恢复 / 查看已降级清单
+agent-body memory demote <mem_id> --reason "版本过时导致误判"
+agent-body memory demoted
+agent-body memory restore <mem_id>
+
+# 2) 相互矛盾或修订记忆的原子权威覆盖（Append-Only 血缘 + keep_existing / replace_with_new）
+agent-body memory conflicts
+agent-body memory override --supersede <id1> --supersede <id2> --content "权威结论..."
+# 或保留既有胜出条目：
+# agent-body memory override --keep <win_id> --retire <old_id>
+
+# 3) 内容级切片与多模态语义元数据查看
+agent-body asset segments <asset_id_or_path>
+
+# 4) 事实层统一手工收工录入（默认合并，--no-merge 覆盖；CLI / 9 个 MCP fact_* / WebUI 1:1:1 对等）
+agent-body fact manual asset --path /abs/path/to/file --desc "说明"
+agent-body fact manual node --id svc:demo --node-type service --label demo
+agent-body fact manual edge --source-id svc:demo --target-id port:8080 --relation binds
+
+# 5) SKILL 冷库托管与真实按需唤醒（消除热目录 desc 常驻上下文税）
+agent-body skill audit
+agent-body skill vault-park <skill_name>
+agent-body skill wake <skill_name> --mode stage --ttl-secs 1800
+agent-body skill unstage <skill_name>
+
+# 6) 多 Agent 沉淀资产统一注册表与 4D 碰撞防重
+agent-body skill artifacts
+agent-body skill collisions
+agent-body skill check-create --kind skill --name my-tool --description "意图描述"
+agent-body skill promote-canonical <artifact_id>
+
+# 7) 任务后临时实证环境回收账本（默认 dry-run；reusable_env 自动记 ~/new/note/ 后停服）
+agent-body body session resources <session_id>
+agent-body body session reclaim <session_id>           # 先预览
+agent-body body session reclaim <session_id> --apply   # 确认后回收
+
+# 8) 活元数据 6D 反熵增巡检与自纠错（CLI / MCP / WebUI 三端直连对等）
+agent-body feedback anti-entropy
+agent-body feedback anti-entropy --repair --dry-run
+```
+> ℹ️ **用户态三道同步写穿屏障**：写穿失效为纯用户态同步机制（非 eBPF、零特权、无异步竞态）：① Hook 内联写穿 → ② Shell 写重定向追踪 → ③ 读时 `stat` 兜底。
+
 #### 场景 10: 会话结束完工结算与环境自洁
 ```bash
 agent-body close session-20261115-01 --clean-temp
@@ -423,7 +467,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
-| **Agent 本体中枢** | `body_state` | 六器官自省 (`manifest`)、五维稳态 (`vitals`)、三态模式 (`runtime_mode` / 兼容别名 `runtime_status`、`ab_compare`、`ab_report`)、OpenMetrics/JSON 实时指标 (`metrics`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `Continuity v2` 热挂)、`L1` 自愈 (`heal`) 与性能体检自诊 (`perf_*`) |
+| **Agent 本体中枢** | `body_state` | 共 **59** 个 action：核心/稳态/接力 (8: `manifest`/`vitals`/`envelope`/`handoff_save`/`handoff_resume`/`heal`/`locks`/`peers`)、记忆治理 (7: `memory_trust_update`/`memory_quarantine`/`memory_demote`/`memory_restore`/`memory_demoted`/`memory_conflicts`/`memory_override`)、审计/模式/AB (5)、性能诊断 (11)、会话观测 (4)、内容切片 (1: `asset_segments`)、SKILL 冷库 (5: `skill_audit`/`skill_vault_park`/`skill_vault_restore`/`skill_wake`/`skill_unstage`)、4D 资产防重 (4: `artifacts_sync`/`artifacts_collisions`/`artifact_check_create`/`artifact_promote_canonical`)、会话资源账本 (3: `session_resources`/`session_register_resource`/`session_reclaim`)、6D 反熵增 (2: `anti_entropy_report`/`anti_entropy_repair`)、事实手工录入 (9: `fact_asset_upsert`/`fact_segment_{upsert,delete}`/`fact_node_{upsert,delete}`/`fact_nodes_list`/`fact_edge_{upsert,delete}`/`fact_edges_list`) |
 | **可观测与追踪** | `GET /metrics` & `X-Trace-Id` | 旗舰 Web 端暴露 Prometheus `/metrics` 与 W3C `traceparent` 响应头，支持 `AGENT_BODY_LOG_FORMAT=json`；精简发行版按需挂载 `contrib/obs_telemetry`（11 个 `contrib/` 扩展之一）提供 `body_obs_metrics` 与 `body_obs_diagnose` (`OBS-01~05`) |
 
 ---
@@ -475,4 +519,7 @@ sequenceDiagram
 3. **动刀先请教（placement_suggest）**：产生任何新脚本、新工程、新技能先问放置建议，禁止散落；
 4. **写前与起网守悲观红线（hook_pre / port_check / links_impact）**：绑定服务端监听端口、修改高爆炸半径或系统高危路径前坚守悲观前置门禁，防止端口打架与破坏依赖；
 5. **遇码穿宏微（links_query & codegraph_bridge）**：宏观分层拓扑（`L1/L2/L3`）看 `agent-body`，微观代码符号穿透调用 CodeGraph；
-6. **经验随时存，出门随手关（memory_add & session_close）**：攻克棘手 bug 或做出架构决策立刻记一条长期记忆，任务结束清理垃圾并沉淀工单总结，保持宿主机自洁。
+6. **收工录入、冲突裁决与环境自洁（收工必做清单）**：
+   - 攻克棘手 bug 或做出架构决策立刻 `memory add`；发现召回失真及时 `memory demote`，遇到相互矛盾或已修订记忆用 `memory override` 原子权威覆盖；
+   - 新沉淀或变更的脚本/服务/文档/多模态结论通过 `fact manual`（或 `body_state(action="fact_*")`）做事实层收工录入；
+   - 任务结束执行 `body session reclaim <session_id>`（先预览再 `--apply`）回收临时实证环境与代码；若环境未来可能复用，标记为 `reusable_env`，系统会先落盘 `~/new/note/` 笔记说明物料与用法，再停服防空转；最后调用 `body_session_close` 归档工单。

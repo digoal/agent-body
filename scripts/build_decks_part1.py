@@ -455,7 +455,7 @@ def build_talk_02() -> None:
                     ("三层有向加权属性图", "L1_EXPLICIT (0.85~1) · L2_STRUCTURAL · L3_SEMANTIC", C_TEAL_3, C_PAPER),
                     ("宏微代码联邦 · CodeGraph Bridge", "Agent Body 宏观跨仓 + CodeGraph 微观 AST 符号穿透", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 2 讲 · 30 分钟单点说透 · 地层剖面规范",
+                right_tag="第 2 讲 · 30 分钟单点说透 · 16 页",
             ),
             "script": (
                 "欢迎来到第 2 讲。上一讲我们确立了脑体分离的世界观，这一讲我们拆解 Agent 本体的第一大器官——「感觉神经」，也就是宿主机物理感官图谱（Host Reality Graph）。\n"
@@ -751,12 +751,71 @@ def build_talk_02() -> None:
                 f"Step 3/4：{SPI_CNT} SPI 落盘三引擎——assets 与 skills_catalog 靠 SQLite AFTER Trigger 自动同步 FTS5",
                 "Step 4/4：EventBus 推向配置流水线与 Web SSE，下次 brief / changes_since 即刻可见最新状态",
             ],
-            "next": "感官数据收集齐了，但不能一股脑全倒进上下文——我们如何做到「索引先行，按需下钻」？",
+            "next": "文件级感知和四通道同步打通后，再把事实层下探到内容级多模态切片与三端手工收工录入。",
             "script": (
                 "把镜头拉近，看看宿主机环境发生变化后到底是怎么一步步体现在 Agent Body 数据库里的。\n"
-                "第一层是四条采集通道互补：常驻的 `FileWatcher` 走 `inotify`/`FSEvents`，500 毫秒防抖后送给 `ChangeHandler`；Agent 自己改完文件由 `PostToolUse` 钩子异步拉起 `AutoSyncEngine` 立即入库；`EnvCollector` 每 60 秒直读 `/proc` 与监听端口，过滤底噪并脱敏后事务级替换 `active_processes`；最后 `BackgroundScheduler` 每 1800 秒在独立 OS 线程跑 `FreshnessReconciler::reconcile` 做全量现实对账与生态目录重扫。\n"
+                "第一层是四条采集通道互补：常驻的 `FileWatcher` 走 `inotify`/`FSEvents`，500 毫秒防抖后送给 `ChangeHandler`；Agent 自己改完文件由 `PostToolUse` 钩子拉起 `AutoSyncEngine` 立即入库；`EnvCollector` 每 60 秒直读 `/proc` 与监听端口，过滤底噪并脱敏后事务级替换 `active_processes`；最后 `BackgroundScheduler` 每 1800 秒在独立 OS 线程跑 `FreshnessReconciler::reconcile` 做全量现实对账与生态目录重扫。\n"
                 "第二层是净化筛选与增删改写穿：新增或改写文件时，`merge_with_existing_asset` 发现内容哈希变了，立刻把旧向量标 `stale`；删除文件或关停端口时，不仅把 `assets.status` 置为 `missing`，还同步清理 `links` 双向断链、`fact_nodes` 幽灵节点并归档旧摘要记忆。\n"
                 "第三层是数据库自动触发器：`schema_reconcile.rs` 为 `assets` 和 `skills_catalog` 建好了 `AFTER INSERT/UPDATE/DELETE` 触发器，主表一变，6 列 `assets_fts`、`assets_trigram_fts` 和 `skills_catalog_fts` 自动原子更新，再经 `EventBus` 推到 Web SSE。"
+            ),
+        },
+        {
+            "eyebrow": "09.5 · 多模态切片与手工录入",
+            "title": "多模态语义切片、用户态同步写穿三屏障与事实层手工收工录入",
+            "lead": "asset_segments 双表切片 · <b>非 eBPF 用户态三屏障</b> · <b>MCP/CLI/WebUI 1:1:1 同源录入</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "CONTENT SEGMENTS · 441e2b3",
+                        "title": "多模态语义切片",
+                        "icon": "microscope",
+                        "metric": "双表",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "asset_segments + FTS5 触发器",
+                            "纯 Rust 抽 Office/PDF/字幕/PNG",
+                            ("可选 Ollama L2 语义增强", True),
+                        ],
+                        "foot_val": "agent-body asset segments",
+                    },
+                    {
+                        "tag": "WRITE-THROUGH · 0e3a282",
+                        "title": "用户态三道同步屏障",
+                        "icon": "shield",
+                        "metric": "0 特权",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "1) Hook 内联同步写穿失效",
+                            "2) Shell 写重定向路径追踪",
+                            ("3) 读时 stat(mtime/size/sha) 兜底", True),
+                        ],
+                        "foot_val": "非 eBPF · 无异步竞态",
+                    },
+                    {
+                        "tag": "MANUAL ENTRY · 3081178",
+                        "title": "事实层手工收工录入",
+                        "icon": "terminal",
+                        "metric": "1:1:1",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "Assets/Segments/Nodes/Edges",
+                            "9 个 fact_* MCP · CLI · WebUI",
+                            ("merge + fencing_token 防脑裂", True),
+                        ],
+                        "foot_val": "agent-body fact manual",
+                    },
+                ],
+                bottom_banner=(
+                    "事实层不再止步于文件名：下探到内容语义锚点，上接三端受控收工录入工作台。",
+                    "LIVING FACTS",
+                    "teal",
+                ),
+            ),
+            "next": "感官数据收集齐了，但不能一股脑全倒进上下文——我们如何做到「索引先行，按需下钻」？",
+            "script": (
+                "这一页把第 2 讲的事实层能力推到生产深水区：第一根柱子，新增 `asset_segments` 和 `asset_segments_fts`，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` 元数据，并可选接本地 Ollama 做 L2 语义提炼；\n"
+                "第二根柱子，明确回答 write-through 失效机制：我们不靠需要内核权限的 eBPF，而是用用户态三道同步屏障（Hook 内联同步写穿、Shell 写重定向追踪、读时 `stat` 兜底），零特权且没有后台异步竞态窗口；\n"
+                "第三根柱子，开放事实层统一手工收工录入，Assets/Segments/Nodes/Edges 四类事实全量对齐 CLI `fact manual`、MCP 9 个 `fact_*` action 与 WebUI 工作台，并带协作锁 `fencing_token` 防脑裂。"
             ),
         },
         {
@@ -939,7 +998,7 @@ def build_talk_03() -> None:
                     ("碰壁秒级自愈 · FailureDiagnoser", "PostToolUse 捕获 ECONNREFUSED/EADDRINUSE 自动给处方", C_TEAL_3, C_PAPER),
                     ("多 Agent 协作锁 · WFG 死锁破局", "共享/排他/目录树锁 + Wait-For Graph 成环拦截 + 推送唤醒", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 3 讲 · 30 分钟单点说透 · 地层剖面规范",
+                right_tag="第 3 讲 · 30 分钟单点说透 · 15 页",
             ),
             "script": (
                 "欢迎来到第 3 讲。这一讲的灵感直接来自数据库内核——悲观并发控制（PCC）与乐观并发控制（OCC）。\n"
@@ -1131,12 +1190,33 @@ def build_talk_03() -> None:
                 "Step 3/4：运行任务调 body_skill_route(intent) → FTS5 BM25 粗召回 → rank_skills 4 因子打分 → 预算裁剪",
                 "Step 4/4：返回 Top-3 摘要与绝对路径，大脑按需 read_file 加载命中那 1 份 SKILL.md，省 99.9% Token",
             ],
-            "next": "现在把并发拉高：如果 Agent A 和 Agent B 同时抢两个目录或端口锁，怎么防死锁？",
+            "next": "除了把 SKILL 路由跑通，如何防止固定目录悄悄泄漏 Token 以及多 Agent 重复造轮子？看冷库与 4D 防重。",
             "script": (
                 "这一页用一个真实端到端场景把 MCP、硬 Hook 和 SKILL 路由彻底串起来。\n"
                 "假设你把客户端自带的 `~/.agents/skills/` 或 `.claude/skills/` 删掉了，再也不让客户端开机把 100 多个技能全塞进系统提示词里烧几十万 Token。那运行任务时，Agent Body 怎么保证正确的 SKILL 被返回？\n"
                 "前提是技能实体统一托管在宿主机中立路径（例如 `~/new/skills/`，配置在 `[workspace].skills_dirs`）。`SkillCatalogScanner` 扫描时只抽每个 `SKILL.md` 的 YAML Frontmatter，做完防投毒和脱敏后写入 `skills_catalog` 与 `skills_catalog_fts`。\n"
                 "任务开始时，`SessionStart` 硬 Hook 注入简报与租约；任务中大脑调用 MCP `body_skill_route(intent, budget_tokens=600, max_skills=3)`（或在 `body_brief(query=...)` 自动触发）。`ContextBudgetRouter` 先用 `skills_catalog_fts MATCH` 粗召回（未命中自动降级 `LIKE` 与全库兜底），再用 `rank_skills` 按「全名 +60、词命中 +25、触发词 +20、描述 +15」排序并硬预算裁剪，精准返回 `~/new/skills/pgfaq/SKILL.md` 的绝对路径。大脑 `read_file` 读取那一份即可，动手前再由 `PreToolUse` 和 `PostToolUse` 兜住安全与落盘。"
+            ),
+        },
+        {
+            "eyebrow": "06.5 · 冷库真唤醒 × 4D 资产防重",
+            "title": "SKILL 冷库托管真按需唤醒 × 多 Agent 资产 4D 碰撞防重",
+            "lead": "物理搬离固定目录才真省上下文 · <b>agent_artifacts 终结多 Agent 重复建设</b>",
+            "svg": svg_compare_rows(
+                headers=("传统多 Agent 失控现状", "治理引擎", "Agent Body 工程解法"),
+                rows=[
+                    ("SKILL 留在固定目录仍被客户端全量注入", "skill_vault 冷库", "搬入 ~/.agent-body/skill_vault/ + audit 量化泄漏"),
+                    ("手动拷回客户端后常驻不卸载", "wake Inject / Stage", "Inject 仅注当前上下文 · Stage TTL + SessionEnd 卸载"),
+                    ("多 Agent 各自造同名/相似脚本与工具", "agent_artifacts", "同名异源 / SHA-256 / 描述 Jaccard / 端口路径 4D 碰撞"),
+                    ("新建前无人查重，事后难收敛正统版", "check-create / promote", "skill check-create 预检 + promote-canonical 归正"),
+                ],
+                takeaway=("先诚实搬进冷库，再按需唤醒；先做 4D 查重，再沉淀标准资产。", "d1c4ae8 · f53152a"),
+            ),
+            "next": "现在把并发拉高：如果 Agent A 和 Agent B 同时抢两个目录或端口锁，怎么防死锁？",
+            "script": (
+                "很多用户会直接戳破一个真相：如果 SKILL 还是躺在客户端固定扫描目录里，就算有 Hook，客户端照样把所有 desc 塞进 LLM 上下文。\n"
+                "所以我们绝不打补丁自欺欺人：直接上线冷库托管（`~/.agent-body/skill_vault/`），先用 `skill audit` 量化泄漏了多少 Token，把不常用的 SKILL 物理搬离冷库；需要时调 `skill wake`，`Inject` 只注入本次上下文，`Stage` 建立带 TTL 的临时链接并在 `SessionEnd` 自动 `unstage`。\n"
+                "同时，多 Agent 协作时会各自沉淀 script、skill、MCP 工具和实证环境。我们新增 `agent_artifacts` 注册表做四维碰撞检测（同名异源、内容哈希、描述 Jaccard 相似度、端口路径冲突），新建前先 `check-create`，冲突后用 `promote-canonical` 归正唯一正统版本。"
             ),
         },
         {

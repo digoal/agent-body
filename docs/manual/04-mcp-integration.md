@@ -83,8 +83,8 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_placement_suggest` | 索取新文件/工程的标准存放路径与命名建议 | `object_type`, `name`, `intent`, `security_level` |
 | `body_placement_rules` | 查看生效的 8 大目录放置规范 | 无 |
 | `body_placement_learn` | 放置规范自演化：聚类挖掘新规则候选与持久化（`accept=true` 受 `L2_SUPERVISED` 门控并内置同名/CAS 防覆写保护） | `min_samples`, `accept`, `candidate_id`, `expected_rule_count`, `approval_token` |
-| `body_asset_search` | 全信号 Omni-RRF + 知识网络召回已知纳管资产（支持三级 Token 披露与多模态/KV 过滤） | `query`, `limit`, `budget_tokens`, `detail_level` (`micro`/`standard`/`full`), `domain`, `asset_type`, `modality`, `scope_path`, `kv_filter`, `kv_key`, `kv_value`, `graph_hops`, `hybrid`, `fuzzy`, `use_fuzzy_index`, `include_links` |
-| `body_asset_register` | 手动注册一个新资产对象 | `path`, `type`, `owner`, `description`（兼容别名 `desc`）, `desc_kv`, `security_level`, `holder_agent`, `fencing_token` |
+| `body_asset_search` | 全信号 Omni-RRF + 知识网络召回已知纳管资产（融合 `asset_segments` 内容/多模态切片召回，支持三级 Token 披露与 KV 过滤） | `query`, `limit`, `budget_tokens`, `detail_level` (`micro`/`standard`/`full`), `domain`, `asset_type`, `modality`, `scope_path`, `kv_filter`, `kv_key`, `kv_value`, `graph_hops`, `hybrid`, `fuzzy`, `use_fuzzy_index`, `include_links` |
+| `body_asset_register` | 手动注册或合并一个新资产对象（支撑收工手工录入工作台） | `path`, `type`, `owner`, `description`（兼容别名 `desc`）, `usage`, `tags`, `desc_kv`, `scan_tier`, `merge`, `security_level`, `holder_agent`, `fencing_token` |
 | `body_asset_scan` | 触发指定目录白黑名单分级扫描（含纯 Rust 多模态 L1A 提取、`schema_version=2.0` 回填与可选 Know-How/Ollama 标注） | `path`, `enrich_with_ollama`, `enrich_limit`, `mine_knowledge`, `extract_knowhow`, `backfill_multimodal` |
 | `body_env_processes` | 检索当前运行的普通任务进程 (过滤底噪与脱敏 cmdline) | 无 |
 | `body_env_show` | 查看系统硬件规格 (CPU/内存/磁盘) | 无 |
@@ -121,19 +121,23 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `filter_action`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢：六器官自省 (`manifest`)、五维稳态 (`vitals`)、四级包络 (`envelope`)、跨大脑接力 (`handoff_save`/`handoff_resume` 含 `ContinuityCapsule v2` 热挂)、`L1` 自愈 (`heal`)、分布式资源锁 (`locks`，配合 `lock_action`)、多本体发现 (`peers`)、三态运行模式/Shadow A/B (`runtime_mode` 兼容 `runtime_status`/`ab_compare`/`ab_report`)、性能体检剖析 (`perf_snapshot`/`perf_report` 兼容 `perf_awr`/`perf_tune`/`perf_delete` 兼容 `delete_snapshot`/`delete_perf_report`/`delete_awr_report`) 与实时会话观测 (`sessions`/`tool_stats` 兼容 `statements`/`dashboard`) | `action`, `format`, `mode`, `mcp_profile`, `shadow_primary`, `query`, `scope_path`, `hybrid`, `use_fuzzy_index`, `window`, `from_brain`, `session_id`, `goal_summary`, `active_files`, `verified_facts`, `open_blockers`, `next_step_hint`, `checkpoint_id`, `workspace_root`, `base_model_id`, `fast_weight_snapshot_id`, `check_action`, `target`, `memory_id`, `trust_level`, `contradiction_refs`, `approval_token`, `dry_run`, `force`, `label`, `set_baseline`, `snap_a`, `snap_b`, `report_id`, `vs_baseline`, `target_kind`, `target_id`, `ttl_secs`, `window_secs`, `top_n`, `buckets`, `sort_by`, `limit`, `lock_action`, `lock_id`, `resource_type`, `resource_id`, `holder_agent`, `scope`, `ttl_seconds` |
+| `body_state` | Agent 本体中枢（**59 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 9 项手工录入** | `action` 见下方 59 action 分类字典 |
 
-> [!TIP] **实时会话观测三兄弟**（`body_state` 的 action 分支，不新增工具数，工具总数维持 43，属 `--profile dev/ops/full`）：
+> [!IMPORTANT] **`body_state` 全量 59 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
 >
-> | action | 返回 | 用途 |
-> |---|---|---|
-> | `sessions` | `active_sessions[]` | 当前 TTL 窗口内的活跃/空闲/错误会话实时活动列表 |
-> | `tool_stats`（兼容别名 `statements`） | `SessionToolStatsReport` | 工具耗时画像 Top-N + 跨 Agent P95 时序趋势 |
-> | `dashboard` | `SessionDashboard` | 会话维度 Top-N 排行 + S0~S8 确定性洞察 + 可复算健康分 |
->
-> 示例调用：`{"name": "body_state", "arguments": {"action": "dashboard", "ttl_secs": 60, "top_n": 5}}`
->
-> **SKILL 冷库与泄漏审计说明**（`body_state` 的 `dev`/`ops`/`full` 档位 action 分支，工具总数维持 43）：新增 `skill_audit`（L0 只读泄漏审计）、`skill_vault_park` / `skill_vault_restore`（L2 受控停泊/无损恢复）、`skill_wake`（`inject` 一次性队列注入 / `stage` TTL 临时软链）与 `skill_unstage`（仅删确认指向冷库的软链），与 Web REST `/api/v1/skills/{audit,vault/park,vault/restore,wake,unstage}` 1:1:1 对齐。
+> | 领域 | 数量 | Action 清单 |
+> |---|---:|---|
+> | **本体与稳态 / 接力** | 8 | `manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks`, `peers` |
+> | **记忆信任、降级与权威覆盖** | 7 | `memory_trust_update`, `memory_quarantine`, `memory_demote`, `memory_restore`, `memory_demoted`, `memory_conflicts`, `memory_override` |
+> | **审计意图 / 三态模式 / A-B** | 5 | `audit_pending_intents`, `runtime_mode`, `runtime_status`, `ab_report`, `ab_compare` |
+> | **性能体检与黄金基线** | 11 | `perf_snapshot`, `perf_report`, `perf_awr`, `perf_snapshots`, `perf_reports`, `perf_delete`, `delete_snapshot`, `delete_perf_report`, `delete_awr_report`, `perf_tune`, `metrics` |
+> | **实时会话观测** | 4 | `sessions`, `tool_stats`, `statements`, `dashboard` |
+> | **多模态内容切片** | 1 | `asset_segments` |
+> | **SKILL 冷库与泄漏审计** | 5 | `skill_audit`, `skill_vault_park`, `skill_vault_restore`, `skill_wake`, `skill_unstage` |
+> | **多 Agent 资产 4D 防重** | 4 | `artifacts_sync`, `artifacts_collisions`, `artifact_check_create`, `artifact_promote_canonical` |
+> | **会话临时实证资源账本回收** | 3 | `session_resources`, `session_register_resource`, `session_reclaim` |
+> | **活元数据 6D 反熵增** | 2 | `anti_entropy_report`, `anti_entropy_repair` |
+> | **事实层统一手工收工录入** | 9 | `fact_asset_upsert`, `fact_segment_upsert`, `fact_segment_delete`, `fact_node_upsert`, `fact_node_delete`, `fact_nodes_list`, `fact_edge_upsert`, `fact_edge_delete`, `fact_edges_list` |
 >
 > **召回回执说明**：`body_brief` / `body_memory_search` 在全档位（**含默认 `core` 档**）均保持零新增必填项，且可直接传 `"include_receipt": true` 获取脱敏可校验召回回执（`agent-body.recall_receipt.v1`，仅含 `query_sha256`、`search_mode`/`fallback_reason` 与 `delivered`/`omitted` 诊断明细，`<= 8 KiB`）。
 
@@ -259,3 +263,46 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
 - **MCP Schema 减税与 PreToolUse Token 守卫（Phase 58 / Phase 80）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具；可设 `"dev"` 使用 18 个高频研发工具（实测较 `full` 43 工具立减 **58.1%** 工具数、约省 **51.6%** Schema 上下文税），或显式设 `"full"` 恢复 43 工具。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+
+### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "tools/call",
+  "params": {
+    "name": "body_state",
+    "arguments": {
+      "action": "fact_asset_upsert",
+      "path": "/Users/demo/project/report.pdf",
+      "asset_type": "document",
+      "description": "2026 Q4 压测报告",
+      "usage": "性能基线核对",
+      "tags": "bench,q4",
+      "fencing_token": 42,
+      "holder_agent": "claude-code"
+    }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "tools/call",
+  "params": {
+    "name": "body_state",
+    "arguments": {
+      "action": "memory_override",
+      "supersede": ["mem-old-1", "mem-old-2"],
+      "content": "生产 PostgreSQL 主库监听端口已统一切换至 5433",
+      "memory_type": "decision",
+      "summary": "PG 主库端口统一为 5433",
+      "trust_level": "high",
+      "reason": "2026-12 端口变更完成后修订"
+    }
+  }
+}
+```

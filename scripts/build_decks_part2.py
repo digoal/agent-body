@@ -62,7 +62,7 @@ def build_talk_04() -> None:
                     ("现实对账器 · FreshnessReconciler", "定期抽检资产/图谱/记忆三端一致性 · DQ5 99.9%", C_TEAL_3, C_PAPER),
                     ("跨大脑接力 · body_checkpoints (#27)", "脱敏+防注入净化 <=300 tok 胶囊 · 换模型 1ms 无缝续跑", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 4 讲 · 30 分钟单点说透 · 地层剖面规范",
+                right_tag="第 4 讲 · 30 分钟单点说透 · 15 页",
             ),
             "script": (
                 "欢迎来到第 4 讲。今天我们专攻 Agent 本体的第三大器官——海马体。\n"
@@ -174,10 +174,107 @@ def build_talk_04() -> None:
                 "③ 周期防线：FreshnessReconciler 自动对账",
                 "④ W12 与 DQ5 实测 99.9% 健康度",
             ],
-            "next": "单会话的长期记忆干净了，现在进入本讲最高潮：跨模型、跨客户端的「换脑 1ms 接力」。",
+            "next": "除了后台写穿防霉，还有两个真实工程难题：错误记忆怎么降级覆盖？写穿失效靠 eBPF 吗？",
             "script": (
                 "我们用数据库缓存一致性的思路来治记忆发霉：写穿失效（Write-Through Invalidation）加后台对账（Reconciler）。\n"
                 "文件一改，旧向量和旧摘要当场作废；文件一删，资产、FTS、属性图、自动记忆四张表联动清理。哪怕守护进程曾经重启漏了事件，每 1800 秒的 `FreshnessReconciler` 也会跟物理磁盘重新对一次账，现网 DQ5 稳定在 99.9%。"
+            ),
+        },
+        {
+            "eyebrow": "03.3 · 降级与原子权威覆盖",
+            "title": "错误召回降级 × 原子权威覆盖（Append-Only 防成环血缘）",
+            "lead": "错的不再反复冒头 · <b>矛盾与修订记忆单事务裁决，永不篡改历史</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "DEMOTION · aaebe86",
+                        "title": "分级降级与自动熔断",
+                        "icon": "filter",
+                        "metric": "3 列",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "demote_count / reason / at",
+                            "全检索通道过滤降权/熔断记忆",
+                            ("支持 restore 一键恢复", True),
+                        ],
+                        "foot_val": "memory demote|restore|demoted",
+                    },
+                    {
+                        "tag": "KEEP_EXISTING · f71c829",
+                        "title": "防成环前向克隆回滚",
+                        "icon": "graph",
+                        "metric": "DAG",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "目标曾被 supersede 时不逆向改边",
+                            "前向克隆新权威版本指向双方",
+                            ("杜绝 bloodline 环路死循环", True),
+                        ],
+                        "foot_val": "memory override --keep",
+                    },
+                    {
+                        "tag": "REPLACE_WITH_NEW · f71c829",
+                        "title": "N→1 原子覆盖与清扫",
+                        "icon": "audit",
+                        "metric": "N→1",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "单事务写入新权威并淘汰旧记忆",
+                            "清扫孤儿 contradiction_refs",
+                            ("CLI / MCP / WebUI 卡片全同源", True),
+                        ],
+                        "foot_val": "POST /api/v1/memories/override",
+                    },
+                ],
+                bottom_banner=(
+                    "冲突查看：agent-body memory conflicts  |  MCP：body_state(action='memory_conflicts'|'memory_override')",
+                    "IMMUTABLE LINEAGE",
+                    "teal",
+                ),
+            ),
+            "next": "记忆纠错闭环了，再正面回答一个高频底层追问：write-through 失效依赖 eBPF 吗？",
+            "script": (
+                "记忆被错误召回时，靠 `memories` 新增的 `demote_count`/`demote_reason`/`demoted_at` 做分级降级与熔断，下次不再干扰推理；误伤还能随时 `restore`。\n"
+                "当两条或多条记忆互相矛盾，或修订后要覆盖旧版，走 Append-Only 原子权威覆盖引擎：`keep_existing` 若目标曾被 supersede 则前向克隆防成环；`replace_with_new` 单事务完成 N→1 多源覆盖，并自动清扫孤儿 `contradiction_refs`。"
+            ),
+        },
+        {
+            "eyebrow": "03.6 · 用户态三道同步写穿屏障",
+            "title": "用户态三道同步写穿屏障：为什么不需要 eBPF？",
+            "lead": "零 root / 零 CAP_BPF / 零异步竞态窗口 · <b>跨 macOS / Linux 全兼容</b>",
+            "svg": svg_pipeline(
+                steps=[
+                    {"tag": "BARRIER 1 · 实时写穿", "title": "Hook 内联同步失效", "icon": "terminal", "accent": C_CLAY, "lines": ["Pre/Post Hook 当场执行", "写完立刻刷新并失效旧索引"]},
+                    {"tag": "BARRIER 2 · Shell 追踪", "title": "写重定向路径解析", "icon": "filter", "accent": C_TEAL_D, "lines": ["> / >> / tee / cp / mv", "sed -i 等写入路径全捕获"]},
+                    {"tag": "BARRIER 3 · 读时兜底", "title": "stat 实时校验屏障", "icon": "shield", "accent": C_GREEN, "lines": ["读前比对 mtime/size/sha", "外部编辑器改档也瞬时拦截"]},
+                    {"tag": "ASYNC BACKUP · 兜底", "title": "Watcher + 巡检平账", "icon": "clock", "accent": C_GOLD, "lines": ["inotify/FSEvents 500ms", "1800s FreshnessReconciler"]},
+                ],
+                bottom_panels=[
+                    {
+                        "title": "诚实对比：为何不强绑内核 eBPF",
+                        "icon": "radar",
+                        "accent": C_TEAL,
+                        "lines": [
+                            "eBPF 需 root/CAP_BPF 且难以覆盖 macOS/精简容器",
+                            ("用户态三屏障零特权、位置无关、即刻同步生效", True),
+                        ],
+                    },
+                    {
+                        "title": "覆盖盲区与最终一致保证",
+                        "icon": "database",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "绕过 Hook 的第三方进程改动由读时 stat 屏障瞬时捕获",
+                            ("后台 Watcher 与 6D 反熵增巡检做最终全量对账", True),
+                        ],
+                    },
+                ],
+                mid="t04_wt3",
+            ),
+            "next": "单会话的长期记忆干净了，现在进入本讲最高潮：跨模型、跨客户端的「换脑 1ms 接力」。",
+            "script": (
+                "很多人直觉认为实时 write-through 必须用 eBPF 抓系统调用。其实我们在架构上做了清醒取舍：eBPF 要求 root 或 CAP_BPF 特权，在 macOS 和受限容器里直接跑不起来。\n"
+                "我们用用户态三道同步屏障给出了更稳的答案：第一道，Agent 读写走 Pre/Post Hook 内联同步写穿失效；第二道，Shell 命令解析捕获 `>`、`>>`、`tee`、`cp`、`mv`、`sed -i` 等写入目标；第三道，读前做 `stat`（mtime/size/sha256）屏障兜底。即便有外部进程绕过 Hook 改文件，读时照样拦截旧索引，再用 Watcher 和 1800 秒巡检平账。"
             ),
         },
         {
@@ -481,7 +578,7 @@ def build_talk_05() -> None:
                     ("审计驱动自进化 · AuditEvolution", "AOPCC 租约滑窗升降级 · Placement 聚类 · L1 稳态自愈", C_TEAL_3, C_PAPER),
                     ("多体联邦 · MeshEnvelope v1.0", "HMAC-SHA256 签名 · ±300s 防重放 · <=10MB 沙盒投递", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 5 讲 · 30 分钟单点说透 · 地层剖面规范",
+                right_tag="第 5 讲 · 30 分钟单点说透 · 15 页",
             ),
             "script": (
                 "欢迎来到第 5 讲。今天我们拆解 Agent 本体最硬核、也最决定生产可用性的两大器官——「稳态与免疫系统」和「多体联邦躯干」。\n"
@@ -590,10 +687,108 @@ def build_talk_05() -> None:
                 "Step 1/2：开发机 / GPU 算力机 / 跳板机各自独立自治，零分布式共识泥潭",
                 "Step 2/2：跨机通信统一封装 HMAC-SHA256 + Nonce 防重放信封，文件只落 0600 沙盒收件箱",
             ],
-            "next": "看实机实测数据：安全、审计、自进化与 Mesh 四条线跑出来的成绩单。",
+            "next": "多体零信任互联之外，看任务后实证环境回收账本与 6D 反熵增巡检引擎如何根治长期混乱。",
             "script": (
                 "多机协同最怕做成臃肿的分布式共识集群。我们用极其克制的 `MeshEnvelope v1.0` 解决了 90% 的真实跨机诉求：HMAC-SHA256 规范签名、正负 300 秒时间窗加 NonceCache 防重放、按 Peer 分配最小权限 Scope。\n"
                 "所有跨机传过来的文件只允许进 `~/.agent-body/mesh_inbox/` 隔离沙盒，限额 10MB 且验 SHA-256；Phase 44 还新增了 `/api/v1/mesh/body_manifest`，让一台主机的大脑能瞬间看清集群里其他宿主机的本体名片和稳态分。"
+            ),
+        },
+        {
+            "eyebrow": "05.3 · 实证环境账本回收",
+            "title": "任务后临时实证环境回收账本与可复用环境笔记停服",
+            "lead": "session_resources/&lt;id&gt;.jsonl · <b>dry-run 预览 + --apply 白名单</b> · <b>reusable_env 先记笔记再停服</b>",
+            "svg": svg_pipeline(
+                steps=[
+                    {"tag": "REGISTER · 登记", "title": "写入会话资源账本", "icon": "terminal", "accent": C_TEAL_D, "lines": ["临时服务/端口/克隆代码", "落盘 session_resources/*.jsonl"]},
+                    {"tag": "PREVIEW · dry-run", "title": "收工前安全预检", "icon": "microscope", "accent": C_TEAL, "lines": ["列出待清理项与复用项", "默认 dry-run 绝不误删"]},
+                    {"tag": "REUSABLE · 留痕", "title": "自动写 ~/new/note/", "icon": "database", "accent": C_GOLD, "lines": ["记录物料/路径/用法说明", "再安全停服防空转占资源"]},
+                    {"tag": "RECLAIM · --apply", "title": "白名单幂等回收", "icon": "shield", "accent": C_GREEN, "lines": ["仅删登记在册的临时资源", "WebUI / MCP / CLI 全同源"]},
+                ],
+                bottom_panels=[
+                    {
+                        "title": "CLI & MCP 入口",
+                        "icon": "plug",
+                        "accent": C_TEAL,
+                        "lines": [
+                            "CLI: agent-body body session resources|register-resource|reclaim",
+                            ("MCP: body_state(session_resources|register_resource|reclaim)", True),
+                        ],
+                    },
+                    {
+                        "title": "Web REST API",
+                        "icon": "server",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "GET/POST /api/v1/sessions/:id/resources",
+                            ("POST /api/v1/sessions/:id/reclaim（需 Bearer Token）", True),
+                        ],
+                    },
+                ],
+                mid="t05_reclaim",
+            ),
+            "next": "临时残留能回收了，那库里沉淀的元数据如何长期抵抗熵增、保持鲜活？看 6D 反熵增引擎。",
+            "script": (
+                "Agent 跑完实证测试后经常忘记停服务、删临时克隆的代码，时间一长开发机满地垃圾。\n"
+                "我们用会话级资源账本 `~/.agent-body/session_resources/<session_id>.jsonl` 彻底管住生命周期：创建时 `register-resource` 登记；收工时默认 `dry-run` 预览，确认无误再 `--apply` 按白名单安全回收；如果是以后还可能用到的 `reusable_env`，系统会先自动把环境内容、物料位置和用法写进 `~/new/note/` 备忘笔记，然后再停掉服务，既不丢成果又不白占资源。"
+            ),
+        },
+        {
+            "eyebrow": "05.6 · 6D 反熵增自纠错",
+            "title": "活元数据 6D 反熵增引擎：让宿主机图谱永不发霉",
+            "lead": "AntiEntropyEngine 六维巡检 · <b>FreshnessReconciler 同步刷新正文与分段</b>",
+            "svg": svg_matrix_2x2(
+                [
+                    {
+                        "tag": "DIM 1 & 2 · 资产与切片",
+                        "title": "路径/哈希漂移 × 孤儿切片",
+                        "accent": C_TEAL,
+                        "bg": C_TEAL_L,
+                        "lines": [
+                            "检测 content_sha256 与磁盘真实漂移",
+                            "定位父资产已失活的孤儿 asset_segments",
+                            "修复时同步刷新正文与分段，绝不留残影",
+                        ],
+                    },
+                    {
+                        "tag": "DIM 3 & 4 · 图谱与并发",
+                        "title": "悬空图谱边 × 过期协作锁",
+                        "accent": C_CLAY,
+                        "bg": C_CLAY_L,
+                        "lines": [
+                            "识别指向已删除节点的悬空 fact_edges",
+                            "清理超时残留的僵尸协作锁与等待项",
+                            "保护拓扑爆炸半径计算 0 误报",
+                        ],
+                    },
+                    {
+                        "tag": "DIM 5 & 6 · 记忆与技能",
+                        "title": "陈旧记忆 × 技能目录漂移",
+                        "accent": C_GREEN,
+                        "bg": C_GREEN_L,
+                        "lines": [
+                            "核查关联路径失活或矛盾未裁决记忆",
+                            "检测 skills_catalog 与冷库/磁盘路径漂移",
+                            "与 P1~P5 探针协同形成长期免疫闭环",
+                        ],
+                    },
+                    {
+                        "tag": "TRI-CHANNEL PARITY · beb907b",
+                        "title": "CLI / MCP / Web 三端 6D 全对等",
+                        "accent": C_GOLD,
+                        "bg": C_GOLD_L,
+                        "lines": [
+                            "WebServer 直连 Storage，拒绝缩水版",
+                            "CLI: agent-body feedback anti-entropy [--repair]",
+                            "API: /api/v1/feedback/anti-entropy[/repair]",
+                        ],
+                    },
+                ],
+                footer_banner="抵抗信息熵增靠的不是一次性大扫除，而是持续可审计的 6D 体检与幂等自纠错。",
+            ),
+            "next": "看实机实测数据：安全、审计、自进化与 Mesh 四条线跑出来的成绩单。",
+            "script": (
+                "任何本地元数据系统只要运行超过一个月，都会面临熵增腐烂：文件改名留下孤儿切片、节点删除留下悬空边、锁过期没释放、记忆和技能路径悄悄失真。\n"
+                "`AntiEntropyEngine` 从六个维度对整座本体库做全身体检并支持一键幂等修复；更重要的是我们修复了 `FreshnessReconciler` 同步刷新正文与分段，并让 WebServer 直连 `Storage`，实现 CLI、MCP 与 WebUI 的 6D 诊断完全对等。"
             ),
         },
         {
@@ -1238,14 +1433,14 @@ def build_index_hub() -> None:
     cards = [
         ("01", "脑体分离与 Agent 本体哲学", "01-brain-body-separation.html", "30 min · 14 页", "brain", C_TEAL_D,
          ["比较优势天平", "六大器官解剖", "递弱代偿红线"]),
-        ("02", "宿主机物理感官图谱与零污染扫盘", "02-host-reality-graph.html", "30 min · 15 页", "radar", C_TEAL,
-         ["0.2ms /proc 探针", "敲门不进屋", "四通道入库机制", "CodeGraph 显微镜"]),
-        ("03", "小脑反射与自适应并发控制 AOPCC", "03-cerebellum-and-aopcc.html", "30 min · 14 页", "bolt", C_CLAY,
-         ["ETC 乐观立交", "MCP×Hook×Skill路由", "<2ms 碰壁秒愈", "WFG 死锁破环"]),
-        ("04", "海马体保鲜与跨大脑 10ms 接力", "04-hippocampus-freshness-continuity.html", "30 min · 13 页", "capsule", C_GREEN,
-         ["三级写穿净水", "150t 发光胶囊", "三引擎热迁移"]),
-        ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 13 页", "shield", C_TEAL_2,
-         ["四道安全铁闸", "60s 折叠漏斗", "P1~P5 飞轮 / Mesh"]),
+        ("02", "宿主机物理感官图谱与零污染扫盘", "02-host-reality-graph.html", "30 min · 16 页", "radar", C_TEAL,
+         ["0.2ms /proc 探针", "多模态切片", "用户态三屏障", "事实手工录入"]),
+        ("03", "小脑反射与自适应并发控制 AOPCC", "03-cerebellum-and-aopcc.html", "30 min · 15 页", "bolt", C_CLAY,
+         ["ETC 乐观立交", "冷库真唤醒", "4D 资产防重", "WFG 死锁破环"]),
+        ("04", "海马体保鲜与跨大脑 10ms 接力", "04-hippocampus-freshness-continuity.html", "30 min · 15 页", "capsule", C_GREEN,
+         ["降级与原子覆盖", "非 eBPF 三屏障", "150t 发光胶囊"]),
+        ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 15 页", "shield", C_TEAL_2,
+         ["四道安全铁闸", "实证环境回收", "6D 反熵增 / Mesh"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 13 页", "trophy", C_GOLD,
          ["帕累托 -99.2%", "四赛道 VS 擂台", f"{TEST_CNT} 测 · 微内核"]),
     ]
@@ -1403,24 +1598,24 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">19 页 · 18~25 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">21 页 · 20~28 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
         <span class="chip">比较优势天平</span><span class="chip">蒙眼翻车现场</span><span class="chip">脑体解剖图</span>
-        <span class="chip">MCP×Hook全流程</span><span class="chip">环境变化入库</span><span class="chip">ETC 乐观立交</span><span class="chip">150t 发光胶囊</span><span class="chip">微内核 4 发行版</span>
+        <span class="chip">冷库真唤醒</span><span class="chip">用户态写穿三屏障</span><span class="chip">记忆降级/覆盖</span><span class="chip">多模态事实录入</span><span class="chip">4D 防重/6D 反熵增</span>
       </div>
       <span class="dc-go">打开路演版 →</span>
     </a>
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">27 页 · 50~65 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">30 页 · 55~70 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">去Skills目录路由</span><span class="chip">四通道入库机制</span><span class="chip">三层有向图</span><span class="chip">目录锁 + WFG</span>
-        <span class="chip">写穿净水器</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
+        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">59 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>
@@ -1430,7 +1625,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     {cards_html}
   </div>
   <div class="foot">
-    <span>digoal 德哥 · 2026-11 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 9/9 零溢出零重叠</span>
+    <span>digoal 德哥 · 2026-12 · 浅色纸基工程蓝图 · 零外部依赖 · Playwright 9/9 零溢出零重叠</span>
     <span>github.com/digoal/agent-body · Apache-2.0</span>
   </div>
 </div>

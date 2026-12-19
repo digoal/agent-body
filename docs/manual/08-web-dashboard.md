@@ -25,7 +25,7 @@
    - 顶部提供「脑体分离 · Agent 本体 —— 比较优势的终极工程形态」导览与宿主机商业价值 ROI 实时账单（Context Token 节省率、工具/资产/图谱规模、`43/43` 对齐认证）；
    - 采用 **三层渐进式故事舞台**：第 1 层展示每幕「💡 一句话生活比喻 (`analogy`)」「🎯 核心用意 (`intent_summary`)」、3 张核心收益数字卡 (`hero_metrics`) 与演讲者 30 秒提词卡；第 2 层左右分屏对比「盲人 Agent 三步翻车故事线」vs「7 套真引擎驱动的专属可视化组件」（含第 7 幕「换脑不失忆 · 跨大脑 1ms 本体接力」）；第 3 层提供默认收起的 `<details>` 技术专家原始 JSON 核验抽屉；
    - 支持 8 秒/幕自动巡航（`Space` 暂停 / `←→` 切幕）、演讲者大屏模式与一键无痕重置 `demo:*` 沙盒；
-   - 左侧内置 `/deck`（[presentation/agent-body-deck.html](../../presentation/agent-body-deck.html)，25 页深度技术交流版）与 `/presentation`（[presentation/presentation.html](../../presentation/presentation.html)，17 页对外路演版）离线 PPT 直达入口（Decks-as-Code 生成，全套 6 讲 30 分钟专题见 [presentation/index.html](../../presentation/index.html)），页脚内置全局「⌨️ 黑屏命令镜像器」实时回显等价 CLI 与 MCP JSON-RPC。
+   - 左侧内置 `/deck`（[presentation/agent-body-deck.html](../../presentation/agent-body-deck.html)，30 页深度技术交流版）与 `/presentation`（[presentation/presentation.html](../../presentation/presentation.html)，21 页对外路演版）离线 PPT 直达入口（Decks-as-Code 生成，全套 6 讲 30 分钟专题见 [presentation/index.html](../../presentation/index.html)），页脚内置全局「⌨️ 黑屏命令镜像器」实时回显等价 CLI 与 MCP JSON-RPC。
 7. **📊 实证基准、竞品对标与自进化探针 (Empirical Benchmark v4.1 & Feedback · Phase 27~78)**：
    - **轨道 A — A/B 对照基准跑批**：支持一键运行 `full` / `competitors` / `macro` / `micro` / `dq` / 单项负载（`W1`~`W22`，含 `W19` 多模态与 Know-How 回填、`W20` PG 事务记忆、`W21` 睡眠整理与旁路帕累托、`W22` 旁路快权重三门禁/定向遗忘与回滚），同机实时比对 Without Agent Body 裸奔基线 vs With Agent Body 真引擎的 Token 节省率、延迟加速比、四维上下文质量净胜（$\Delta Q$）、有效信息密度倍数、6 大微基准 SLA（`M1`~`M6`）与 12 项质量、睡眠整理与快权重血缘门禁（`DQ1`~`DQ12`），每批生成 **SHA-256 防篡改指纹**；
    - **轨道 B — 生产效能存证账本**：按 `24h` / `7d` / `30d` / `all` 时间窗展示日常每一次 MCP/CLI/Web/Hook 调用自动记账的 `PR-01`~`PR-16` 归因收益与溯源流水；
@@ -90,6 +90,35 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/memories/search?q=<kw>&include_receipt=true` | 混合/FTS/双时态记忆检索（传 `include_receipt=true` 返回 `search_mode`/`fallback_reason` 与 `RecallReceipt`） | 开放 |
 | `GET` | `/api/v1/memories/audit` | 认知记忆体检，或传 `?history_id=<id>` 沿 `supersedes` 边追溯版本链（另有 `tx_status`/`sleep_action`/`fast_weight_action` 只读探测） | 开放 |
 | `POST` | `/api/v1/memories/audit` | 记忆归档、`retire_id` CAS 淘汰（`outdated` 区别于 `archived`，mismatch 返回 409）、墓碑写穿（`tombstone_fact_key`）、M2 睡眠整理（含零 LLM 确定性准入门控）与 M3 旁路快权重控制 | Bearer Token |
+| `GET` | `/api/v1/memories/demoted` | 列出已降级 / 已熔断 (`demote_count > 0`) 的错误召回记忆清单 | 开放 |
+| `POST` | `/api/v1/memories/:id/demote` | 对错误召回的记忆执行分级降级与熔断 | Bearer Token |
+| `POST` | `/api/v1/memories/:id/restore` | 恢复已降级或已熔断记忆为正常召回状态 | Bearer Token |
+| `GET` | `/api/v1/memories/conflicts` | 列出相互矛盾或待修订裁决的记忆冲突对 | 开放 |
+| `POST` | `/api/v1/memories/override` | 原子权威覆盖（Append-Only 不可变血缘 + `keep_existing`/`replace_with_new` + 孤儿 `contradiction_refs` 自动清扫） | Bearer Token |
+| `GET` | `/api/v1/assets/segments` | 查询指定资产的内容级切片与多模态语义元数据（`asset_segments`） | 开放 |
+| `POST` | `/api/v1/assets/segments` | 手工录入或更新内容级切片 / 多模态语义元数据 | Bearer Token |
+| `DELETE` | `/api/v1/assets/segments` | 删除指定内容级切片记录 | Bearer Token |
+| `POST` | `/api/v1/facts/manual/asset` | 事实层手工收工录入：原子写入/更新资产记录（支持 `merge` 与 `fencing_token`） | Bearer Token |
+| `GET` | `/api/v1/facts/nodes` | 列出事实属性图节点（`fact_nodes`） | 开放 |
+| `POST` | `/api/v1/facts/nodes` | 手工录入或更新事实图节点（`fact_nodes`） | Bearer Token |
+| `DELETE` | `/api/v1/facts/nodes` | 删除指定事实图节点 | Bearer Token |
+| `GET` | `/api/v1/facts/edges` | 列出事实属性图关系边（`fact_edges`） | 开放 |
+| `POST` | `/api/v1/facts/edges` | 手工录入或更新事实图关系边（`fact_edges`） | Bearer Token |
+| `DELETE` | `/api/v1/facts/edges` | 删除指定事实图关系边 | Bearer Token |
+| `GET` | `/api/v1/skills/audit` | SKILL 冷库审计：识别热目录常驻描述税与低频候选 SKILL | 开放 |
+| `POST` | `/api/v1/skills/vault/park` | 将低频 SKILL 移入冷库 `~/.agent-body/skill_vault/` 消除描述常驻税 | Bearer Token |
+| `POST` | `/api/v1/skills/vault/restore` | 将冷库托管 SKILL 迁回 Agent 热目录 | Bearer Token |
+| `POST` | `/api/v1/skills/wake` | 真实按需唤醒冷库 SKILL（支持 `inject` / `stage` + TTL） | Bearer Token |
+| `POST` | `/api/v1/skills/unstage` | 卸载已 stage 的临时 SKILL（`SessionEnd` 自动兜底调用） | Bearer Token |
+| `GET` | `/api/v1/ecosystem/artifacts` | 查询多 Agent 统一沉淀资产注册表（`agent_artifacts`） | 开放 |
+| `GET` | `/api/v1/ecosystem/collisions` | 运行 4D 碰撞防重扫描（名称/语义/路径/入口碰撞） | 开放 |
+| `POST` | `/api/v1/ecosystem/check-create` | 新建 SKILL/MCP/脚本/实证环境前的防重预检 | Bearer Token |
+| `POST` | `/api/v1/ecosystem/promote` | 将重复资产中的优胜版本晋升为 Canonical 唯一正版 | Bearer Token |
+| `GET` | `/api/v1/sessions/:id/resources` | 查看指定会话的临时实证环境资源账本（`session_resources/<id>.jsonl`） | 开放 |
+| `POST` | `/api/v1/sessions/:id/resources` | 向会话资源账本登记临时文件、服务或 `reusable_env` | Bearer Token |
+| `POST` | `/api/v1/sessions/:id/reclaim` | 执行任务后资源回收（默认 `dry_run`；`reusable_env` 自动写 `~/new/note/` 后停服） | Bearer Token |
+| `GET` | `/api/v1/feedback/anti-entropy` | 执行活元数据 6D 反熵增巡检并输出健康报告（直连 `Storage`） | 开放 |
+| `POST` | `/api/v1/feedback/anti-entropy/repair` | 执行 6D 反熵增自纠错修复（支持预览 / 实修，与 CLI/MCP 三端对等） | Bearer Token |
 | `GET` | `/api/v1/mesh/status` / `/api/v1/mesh/query` | 本机跨平台探针、Peer Mesh 状态与联邦动作查询 | 开放 |
 | `GET` | `/api/v1/mesh/ping` / `facts` / `locks` / `graph` / `body_manifest` | 节点间图谱、事实与本体名片联邦端点（带 `MeshEnvelope` 校验） | Token / HMAC |
 | `POST` | `/api/v1/mesh/dialogue` / `transfer` | `MeshEnvelope v1.0` HMAC 签名防重放对话与 `<=10MB` 沙盒投递 | HMAC-SHA256 |
@@ -287,3 +316,22 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
 > [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+
+---
+
+## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
+
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 同步暴露 **活体治理九大核心特色** 的完整 REST 与页面入口，与 CLI、`body_state` **59 个 action** 保持 1:1:1 语义对等：
+
+| 治理能力 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
+|---|---|---|---|
+| **错误记忆分级降级与熔断** | `GET /api/v1/memories/demoted` · `POST /api/v1/memories/:id/demote` · `restore` | `agent-body memory demote/restore/demoted` | `memory_demote` / `memory_restore` / `memory_demoted` |
+| **冲突记忆原子权威覆盖** | `GET /api/v1/memories/conflicts` · `POST /api/v1/memories/override` | `agent-body memory conflicts/override` | `memory_conflicts` / `memory_override` |
+| **内容级切片与多模态语义元数据** | `GET/POST/DELETE /api/v1/assets/segments` | `agent-body asset segments` · `fact manual segment` | `asset_segments` / `fact_segment_upsert` / `fact_segment_delete` |
+| **事实层手工收工录入工作台** | `POST /api/v1/facts/manual/asset` · `GET/POST/DELETE /api/v1/facts/{nodes,edges}` | `agent-body fact manual {asset,segment,node,edge,...}` | `fact_asset_upsert` / `fact_node_*` / `fact_edge_*` (共 9 个) |
+| **SKILL 冷库托管与真实按需唤醒** | `GET /api/v1/skills/audit` · `POST /api/v1/skills/{vault/park,vault/restore,wake,unstage}` | `agent-body skill {audit,vault-park,vault-restore,wake,unstage}` | `skill_audit` / `skill_vault_park` / `skill_vault_restore` / `skill_wake` / `skill_unstage` |
+| **多 Agent 沉淀资产 4D 碰撞防重** | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
+| **任务后临时实证环境回收账本** | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |
+| **6D 反熵增巡检与自纠错** | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
+
+> [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均遵循统一的 `[web].auth_token` Bearer 鉴权、`X-Trace-Id` 审计留痕与 `application/json` 契约。

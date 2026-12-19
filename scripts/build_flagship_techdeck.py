@@ -13,16 +13,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deck_engine import (
     C_CLAY,
+    C_CLAY_L,
     C_GOLD,
+    C_GOLD_L,
     C_GREEN,
+    C_GREEN_L,
     C_TEAL,
     C_TEAL_2,
     C_TEAL_D,
+    C_TEAL_L,
     render_deck,
     svg_bars,
     svg_closing,
     svg_code_and_flow,
     svg_columns,
+    svg_compare_rows,
+    svg_matrix_2x2,
     svg_pipeline,
     vis_agent_usage_mcp_hook_skill,
     vis_aopcc_highway,
@@ -90,11 +96,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (27 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (30 页)",
             ),
             "script": (
-                "各位技术同行好，这份 27 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 45 到 60 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、AOPCC 期望代价数学边界、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
+                "各位技术同行好，这份 30 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 50 到 65 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、59 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -149,7 +155,7 @@ def build_tech_deck() -> None:
             "script": (
                 "先看源码级的接入调用链路：`src/hooks/client_templates.rs` 为 Antigravity、Claude、Cursor、Codex、Hermes 一键生成 `hooks.json` 与 `body_bridge.py`。\n"
                 "每次任务：开工 `SessionStart` 跑 `agent-body brief` 注入事实、租约与胶囊；任务中大脑通过 stdio JSON-RPC 按需调 `body_skill_route`、`body_fact_query`、`body_codegraph_bridge`、`body_lock_acquire` 等 MCP；动手前 `PreToolUse` 经 `src/api/hooks.rs` 做端口/目录锁/红线校验；完成后 `PostToolUse` 异步拉起 `AutoSyncEngine` 或在 2ms 内回注碰壁处方。\n"
-                "当删掉客户端自带 `skills/` 目录后，技能实体托管在 `[workspace].skills_dirs`（如 `~/new/skills/`），由 `src/ecosystem/scanner.rs` 抽 Frontmatter、防提示词投毒脱敏写入 `skills_catalog` + `skills_catalog_fts`；运行任务时 `src/ecosystem/router.rs` 经 FTS5 BM25 粗召回和 `rank_skills`（全名 +60、词命中 +25、触发词 +20、描述 +15）返回 Top-K 路径，大脑按需 `read_file` 加载。"
+                "当删掉客户端自带 `skills/` 目录后，技能实体托管在 `[workspace].skills_dirs`（如 `~/new/skills/`），同时支持 `~/.agent-body/skill_vault/` 冷库物理搬离（`skill audit` 量化固定目录泄漏 Token，`skill wake` 提供 `Inject` 注入或 `Stage` TTL 临时链接 + `SessionEnd` 自动 `unstage`）。`src/ecosystem/scanner.rs` 抽 Frontmatter 脱敏入库，`src/ecosystem/router.rs` 经 FTS5 BM25 粗召回和 `rank_skills`（全名 +60、词命中 +25、触发词 +20、描述 +15）返回 Top-K 路径，大脑按需 `read_file` 加载。"
             ),
         },
         # 05 感官层① · 零幻觉物理事实采集
@@ -232,18 +238,59 @@ def build_tech_deck() -> None:
         {
             "eyebrow": "06 · REALTIME DB SYNC · 4 CHANNELS & TRIGGERS",
             "title": "实时入库机制：四通道感知 × FTS5 触发器 × 级联写穿对账",
-            "lead": "FileWatcher + AutoSync + EnvCollector + Scheduler · <b>schema_reconcile Trigger 原子同步</b>",
+            "lead": "用户态三道同步写穿屏障（非 eBPF）× 4 通道 × <b>SQLite FTS5 Trigger 原子同步</b>",
             "svg": vis_env_change_to_db_pipeline(animated=True),
             "anim_caps": [
-                "Step 1/4：四通道采集——FileWatcher(500ms防抖) / PostToolUse(AutoSync) / 60s /proc / 1800s 巡检",
-                "Step 2/4：净化与写穿——改写标 embedding_status='stale'；删除清 links/fact_nodes/归档 memories",
+                "Step 1/4：三道同步屏障——Hook 内联写穿 / Shell 重定向路径追踪 / 读时 stat(mtime+size+sha256)",
+                "Step 2/4：四通道互补——FileWatcher(500ms) / AutoSync / 60s /proc / 1800s 巡检对账",
                 f"Step 3/4：{SPI_CNT} SPI 落盘——SQLite AFTER INS/UPD/DEL 触发器自动同步 6 列 assets_fts 与 trigram",
-                "Step 4/4：EventBus → [[hooks]]/[[pipelines]] + Web SSE 推送，下次 brief/changes_since 即刻可见",
+                "Step 4/4：EventBus → [[hooks]]/[[pipelines]] + Web SSE 推送，零内核特权、无异步竞态窗口",
             ],
-            "next": "节点元数据与实时入库机制齐备后，看如何织成 L1/L2/L3 有向加权图谱并桥接 CodeGraph。",
+            "next": "文件改删能实时同步后，再看如何把事实层下探到内容级多模态切片与三端手工收工录入。",
             "script": (
-                "环境变化落库靠四条独立互补的源码通道：`src/watcher/mod.rs` 的 `FileWatcher` 基于 inotify/FSEvents 在启动时剪枝黑名单、500ms 去重防抖后交 `ChangeHandler`；`src/hooks/auto_sync.rs` 由 `PostToolUse` 或 Git `post-commit` 异步触发秒级回写；`src/env/mod.rs` 每 60 秒读 `/proc` 与监听端口后原子替换 `active_processes`；`src/daemon/scheduler.rs` 每 1800 秒在独立 OS 线程跑 `FreshnessReconciler::reconcile` 兜底对账。\n"
-                "在写穿机制上：文件修改经 `merge_with_existing_asset` 发现哈希变化立即把旧向量标 `stale`，高并发写走 `AuditLogger` 60 秒滑动窗折叠；文件删除则置 `assets.status='missing'`，配合 `schema_reconcile.rs` 定义的 SQLite `AFTER INSERT/UPDATE/DELETE` 触发器实时同步 `assets_fts`、`assets_trigram_fts` 和 `skills_catalog_fts`，同时清除 `links` 断链、`fact_nodes` 幽灵节点与旧摘要记忆（PG 端写入墓碑），最后经 `EventBus` 推向 Web SSE。"
+                "很多人追问：write-through 失效用的是 eBPF 吗？是异步触发的吗？答案很诚实：我们刻意不依赖需要 root/CAP_BPF 的内核 eBPF，而是构建「用户态三道同步写穿屏障」：1) Pre/Post Hook 内联同步写穿失效，写入完毕即刻刷新元数据并失效旧索引；2) Shell 写重定向追踪（`>`/`>>`/`tee`/`cp`/`mv`/`sed -i` 等）；3) 读时 `stat`（mtime/size/sha256）屏障实时兜底。\n"
+                "在此之上叠四条互补采集通道：`src/watcher/mod.rs` 的 `FileWatcher`（500ms 防抖）、`src/hooks/auto_sync.rs`、`src/env/mod.rs` 60s `/proc`、`src/daemon/scheduler.rs` 1800s `FreshnessReconciler::reconcile`。改写发现哈希变更立即标 `stale`；删除则置 `missing` 并配合 SQLite Trigger 实时同步 FTS5、清断链与幽灵节点。"
+            ),
+        },
+        # 新增技术页 1 · 多模态语义切片与事实层三端手工录入
+        {
+            "eyebrow": "06.5 · MULTIMODAL SEGMENTS & MANUAL FACT WORKBENCH",
+            "title": "内容级多模态语义切片 × 事实层三端手工收工录入",
+            "lead": "asset_segments + FTS5 · <b>MCP(9 fact_*) / CLI / WebUI 1:1:1 同源 + Fencing Token</b>",
+            "svg": svg_pipeline(
+                steps=[
+                    {"tag": "EXTRACT · 纯 RUST", "title": "多模态内容解析", "icon": "microscope", "accent": C_TEAL_D, "lines": [".docx/.xlsx/.pptx/PDF", "字幕 / PNG tEXt 元数据"]},
+                    {"tag": "STORE · 双表索引", "title": "asset_segments", "icon": "database", "accent": C_TEAL, "lines": ["独立表 + FTS5 触发器", "支持定位锚点 locator"]},
+                    {"tag": "ENRICH · 零云端", "title": "可选 Ollama L2", "icon": "brain", "accent": C_GREEN, "lines": ["本地提炼语义摘要", "纯 Rust 路径零强依赖"]},
+                    {"tag": "WORKBENCH · 1:1:1", "title": "手工收工录入台", "icon": "terminal", "accent": C_CLAY, "lines": ["Assets/Segments/图谱", "merge + fencing_token"]},
+                ],
+                bottom_panels=[
+                    {
+                        "title": "三端同源契约（MCP / CLI / WebUI）",
+                        "icon": "plug",
+                        "accent": C_TEAL,
+                        "lines": [
+                            "CLI: agent-body fact manual asset|segment|node|edge",
+                            ("MCP: body_state 9 个 fact_* action · body_asset_register 增强", True),
+                        ],
+                    },
+                    {
+                        "title": "并发防脑裂与 Web REST API",
+                        "icon": "shield",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "POST /api/v1/facts/manual/asset · /api/v1/assets/segments",
+                            ("GET/POST/DELETE /api/v1/facts/{nodes,edges} + 锁令牌校验", True),
+                        ],
+                    },
+                ],
+                mid="tech_mm_fact",
+            ),
+            "next": "节点、切片与实时同步齐备后，看如何织成 L1/L2/L3 有向加权图谱并桥接 CodeGraph。",
+            "script": (
+                "过去事实层只停在文件级（assets 表），遇到 50 页 PDF、Word、PPT、音视频字幕或带元数据的 PNG，只靠文件名根本搜不到核心段落。\n"
+                "现在我们新增 `asset_segments` 与 `asset_segments_fts` 双表，纯 Rust 零外部工具提取 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` 切片并支持可选本地 Ollama L2 语义增强，`body_asset_search` 自动融合分段召回。\n"
+                "同时补齐了收工手工录入接口：Asset、Segment、`fact_nodes`、`fact_edges` 四类事实全部开放 1:1:1 同源的 CLI（`fact manual`）、MCP（9 个 `fact_*` action）与 WebUI 工作台，默认 `merge` 增量合并并支持 `fencing_token` 防并发脑裂。"
             ),
         },
         # 08 图谱智能 · L1/L2/L3 有向图与宏微联邦
@@ -368,9 +415,69 @@ def build_tech_deck() -> None:
                 "Step 2/3：中央三级净水滤芯——content_hash 标 STALE → ChangeHandler 级联冲刷 → 现实对账",
                 "Step 3/3：右侧出水口实测——589 项现网鲜活度 100.0%、向量覆盖 99.5%、0 僵尸召回",
             ],
-            "next": "单机保鲜 100% 后，看换脑中断时如何用 <=300 tok 发光胶囊 10ms 接棒。",
+            "next": "防霉只是第一关，还要治好「错误记忆反复召回」与「新旧记忆互相矛盾」。看海马体免疫引擎。",
             "script": (
-                "看这台三滤芯净水器：左边的改档旧向量、删档 FTS 僵尸、重复记忆一进来，先被哈希探针打标 STALE，再经 ChangeHandler 跨表级联冲洗，最后由 FreshnessReconciler 周期对账磁盘真值。现网 589 项全部 100% 鲜活。"
+                "看这台三滤芯净水器：左边的改档旧向量、删档 FTS 僵尸、重复记忆一进来，先被哈希探针打标 STALE，再经 ChangeHandler 跨表级联冲洗，最后由 FreshnessReconciler 周期对账磁盘真值（已修复同步刷新正文与分段）。现网 589 项全部 100% 鲜活。"
+            ),
+        },
+        # 新增技术页 2 · 错误召回降级与原子权威覆盖引擎
+        {
+            "eyebrow": "12.5 · HIPPOCAMPUS III · DEMOTION & ATOMIC OVERRIDE",
+            "title": "海马体免疫：错误召回分级降级 × 原子权威覆盖引擎",
+            "lead": "Append-Only 不可变血缘 DAG · <b>防成环前向克隆 · N→1 覆盖 · 孤儿引用清扫</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "DEMOTE · aaebe86",
+                        "title": "召回分级降级与熔断",
+                        "icon": "filter",
+                        "metric": "3 列",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "demote_count / reason / at",
+                            "错误召回自动降权与熔断过滤",
+                            ("支持 restore 一键平反恢复", True),
+                        ],
+                        "foot_val": "memory demote|restore|demoted",
+                    },
+                    {
+                        "tag": "KEEP_EXISTING · f71c829",
+                        "title": "防成环前向克隆回滚",
+                        "icon": "graph",
+                        "metric": "DAG",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "若旧权威曾被 supersede",
+                            "克隆新版本前向指向防成环",
+                            ("原版本保留完整历史血缘", True),
+                        ],
+                        "foot_val": "memory override --keep",
+                    },
+                    {
+                        "tag": "REPLACE_WITH_NEW · f71c829",
+                        "title": "N→1 原子覆盖与清扫",
+                        "icon": "audit",
+                        "metric": "N→1",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "单事务写入新权威并淘汰多条旧记忆",
+                            "自动清扫残留孤儿 contradiction_refs",
+                            ("MCP / CLI / WebUI 交互卡片同源", True),
+                        ],
+                        "foot_val": "POST /api/v1/memories/override",
+                    },
+                ],
+                bottom_banner=(
+                    "历史版本永不硬删篡改；任何矛盾仲裁与修订覆盖均以 Append-Only 血缘可审计回溯。",
+                    "CYCLE-FREE DAG",
+                    "teal",
+                ),
+            ),
+            "next": "单机保鲜与纠错闭环后，看换脑中断时如何用 <=300 tok 发光胶囊 10ms 接棒。",
+            "script": (
+                "生产记忆系统最头疼的两类毒药：一是「错的记忆反复被召回」，二是「新旧结论互相打架，或者以前覆盖错了想回滚」。\n"
+                "第一类毒药由分级降级治理：`memories` 表新增 `demote_count`/`demote_reason`/`demoted_at` 三列，召回错误即刻降级，全通道过滤，误伤还能 `restore`。\n"
+                "第二类毒药由原子权威覆盖引擎治理：坚持 Append-Only 不可变血缘。`keep_existing` 模式下，如果选中胜出的记忆历史上曾被其他记忆 supersede，引擎绝不反向改边制造环路，而是前向克隆出新权威版本指向双方；`replace_with_new` 模式则支持 N→1 单事务写入新权威并淘汰多条旧/矛盾记忆，同时自动清扫被淘汰节点残留的孤儿 `contradiction_refs`。"
             ),
         },
         # 12 跨大脑连续性 · 发光胶囊接力图
@@ -502,9 +609,68 @@ def build_tech_deck() -> None:
                 "Step 2/3：外环 P1~P5 五点探针覆盖事实漂移、召回退化、租约碰壁、规则摩擦与遥测",
                 "Step 3/3：右侧四大自动动作——升降级租约、聚类新规约、去重反馈、量化存证",
             ],
-            "next": "业务效果有了自进化飞轮，那本体自身内核性能如何观测？看数据库级 Wait Events。",
+            "next": "自进化飞轮之外，看多 Agent 资产防重、实证环境账本回收与 6D 反熵增巡检引擎。",
             "script": (
                 "把双域审计和外环 P1 到 P5 五个探针连起来，才真正构成自进化飞轮。上线首轮 P3 探针就自动捕获并修复了现网 3 条 stale 向量；同时每 24 小时按审计滑窗动态升降级 AOPCC 租约，让系统越用越稳。"
+            ),
+        },
+        # 新增技术页 3 · 多 Agent 资产 4D 防重、实证回收与 6D 反熵增
+        {
+            "eyebrow": "18.5 · ARTIFACT 4D DEDUP · EPHEMERAL LEDGER · 6D ANTI-ENTROPY",
+            "title": "多 Agent 资产防重 × 实证环境账本 × 6D 反熵增自愈",
+            "lead": "agent_artifacts · <b>session_resources/*.jsonl</b> · <b>AntiEntropyEngine 6D</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "4D COLLISION · f53152a",
+                        "title": "agent_artifacts 统一注册",
+                        "icon": "plug",
+                        "metric": "4 维",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "同名异源 / SHA-256 内容哈希",
+                            "描述 Jaccard / 端口路径冲突",
+                            ("check-create 防重 + promote 归正", True),
+                        ],
+                        "foot_val": "skill artifacts|collisions",
+                    },
+                    {
+                        "tag": "EPHEMERAL LEDGER · d0b59f7",
+                        "title": "临时实证环境账本回收",
+                        "icon": "clock",
+                        "metric": "白名单",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "session_resources/<id>.jsonl 记账",
+                            "dry-run 预览 + --apply 安全清理",
+                            ("reusable_env 自动写 ~/new/note/ 停服", True),
+                        ],
+                        "foot_val": "body session reclaim",
+                    },
+                    {
+                        "tag": "ANTI-ENTROPY · 2769a78",
+                        "title": "6D 反熵增巡检与自纠错",
+                        "icon": "radar",
+                        "metric": "6 维",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "漂移/孤儿切片/悬空边/过期锁",
+                            "陈旧记忆/技能漂移全盘扫描",
+                            ("WebServer 直连 Storage 全对等", True),
+                        ],
+                        "foot_val": "feedback anti-entropy --repair",
+                    },
+                ],
+                bottom_banner=(
+                    "全部通过 body_state 原生 action 与 /api/v1/{ecosystem,sessions,feedback/anti-entropy} 暴露。",
+                    "ZERO ENTROPY",
+                    "teal",
+                ),
+            ),
+            "next": "业务与生态有了反熵增引擎，再看本体自身内核性能如何观测：数据库级 Wait Events。",
+            "script": (
+                "多 Agent 并行工作一段时间后，三个工程隐患必然爆发：重复造脚本、临时测试环境忘了关、元数据慢慢漂移发霉。\n"
+                "左边是 `agent_artifacts` 统一注册表，按同名异源、内容哈希、描述 Jaccard 相似度、端口路径四维检测碰撞；中间是 `session_resources/<session_id>.jsonl` 会话资源账本，支持 `dry-run` 与 `--apply` 白名单回收，如果标记为 `reusable_env`，系统先自动生成 `~/new/note/` 备忘笔记交代物料和用法，再安全停服；右边是 `AntiEntropyEngine` 六维扫描与一键修复，且修复了 `FreshnessReconciler` 同步刷新正文与分段，达成 CLI/MCP/Web 三端 6D 全对等。"
             ),
         },
         # 18 内生性能工程① · 无锁 Wait Events 代码-机制联动图
@@ -657,7 +823,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 27 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 30 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

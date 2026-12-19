@@ -18,16 +18,16 @@ agent-body [OPTIONS] <COMMAND>
 | `tui` | 启动终端 ANSI 实时全景看板 | 终端实时运维观测 |
 | `brief` | 一键获取宿主系统硬件、活跃任务、最近资产与记忆简报 | Agent 开工首调 |
 | `place` | 咨询对象放置规范建议、列出规则或纠偏自演化学习 | 新建文件/工程防乱放 |
-| `asset` | 资产分级扫描录入、手动注册与全文/语义检索 | 资产盘点与检索 |
+| `asset` | 资产分级扫描录入、手动注册、内容/多模态切片 (`segments`) 与全文/语义检索 | 资产盘点与检索 |
 | `env` | 硬件规格、活跃动态任务进程、网络端口防撞检测 | 运维排障、资源防撞 |
-| `memory` | 跨会话长期记忆写入、混合 RRF 检索与矛盾仲裁审计 | 知识与决策沉淀 |
+| `memory` | 跨会话长期记忆写入、混合 RRF 检索、分级降级熔断 (`demote`/`restore`/`demoted`) 与冲突权威覆盖 (`conflicts`/`override`) | 知识与决策沉淀 |
 | `mcp` | 启动标准 JSON-RPC 2.0 stdio MCP 服务端（默认 `core` 10 工具，支持 `dev` 18 / `ops` 20 / `full` 43 工具） | 供 Agent 客户端挂载 |
 | `daemon` | 启动常驻后台守护主循环 (实时文件监听 + 60s 进程轮询 + 1800s 深度巡检) | 系统服务守护 |
 | `links` | 查询 `L1/L2/L3` 分层加权拓扑、导出 Mermaid、推演爆炸半径、断链修复与 CodeGraph 联动 | 改动代码前影响分析 |
 | `changes` | 查看自某个时间点以来的宿主环境变更历史 | 开工前了解环境变动 |
 | `close` | 会话完工结算、清理临时测试资产、归档沉淀长期记忆 | 会话结束自洁 |
 | `gc` | 安全清理白名单临时目录过期文件与诊断孤儿进程 | 宿主环境自洁 |
-| `fact` | 只读查询宿主机物理事实图谱（工具能力/进程端口/自动化/资料） | 零幻觉客观事实探查 |
+| `fact` | 只读查询物理事实图谱；`fact manual` 提供资产/切片/节点/边手工收工录入 | 零幻觉客观事实探查与维护 |
 | `storage` | 查看当前存储后端并执行 SQLite/PG/DuckDB 热迁移或分析副本同步 | 多引擎存储管理与迁移 |
 | `coordination` | 管理跨 Agent 资源协作锁、等待队列唤醒与 WFG 死锁检测 | 多 Agent 防踩踏协同 |
 | `preflight` | 运行时环境与系统依赖完整性预检（支持 `--json`） | 部署前与 CI/CD 校验 |
@@ -36,15 +36,15 @@ agent-body [OPTIONS] <COMMAND>
 | `distill` | 零 DB 确定性命令输出蒸馏器（保留退出码与失败栈，压缩长日志） | 节省大命令输出 Token |
 | `analytics` | 基于 DuckDB 列存统计变更热力图、趋势与 Parquet/CSV 导出 | 宿主时序聚合分析 |
 | `mcp-catalog` | 扫描与路由宿主机客户端已纳管 MCP Server（密钥脱敏） | 生态目录管理 |
-| `skill` | 扫描 120+ SKILL 目录并按 Token 预算防爆路由 Top-K | 防止大模型上下文爆炸 |
+| `skill` | 扫描与按 Token 预算路由 SKILL；含冷库真唤醒 (`audit`/`vault-park`/`vault-restore`/`wake`/`unstage`) 与多 Agent 4D 资产防重 (`artifacts`/`collisions`/`check-create`/`promote-canonical`) | 防止上下文爆炸与多 Agent 重复建设 |
 | `service` | 管理外部可用服务通讯录与轻量健康探活 | 外部服务目录治理 |
 | `mesh` | 轻量多机联邦 `MeshEnvelope v1.0`：跨机图谱、HMAC 签名对话与沙盒文件投递 | 多机集群联动 |
 | `platform` | 跨平台原生探针查看本机硬件、端口与自动化任务 | Linux/macOS/Windows 探测 |
 | `demo` | 真引擎路演场景演示、ROI 核算与 43 工具黑白屏对齐自检 | 产品路演与一致性验证 |
 | `bench` | 运行 `v4.1` 实证 Benchmark（`W1~W22` / `M1~M6` / `DQ1~DQ12` / `COMP-C1~C4`）与 `PR-01~16` 账本 | 实证效能评测与回归对比 |
-| `feedback` | `user_feedback.md` 双向管理、`reconcile` 新鲜度对账与 `P1~P5` 五点自进化探针 | 反馈闭环与自进化体检 |
+| `feedback` | `user_feedback.md` 双向管理、`reconcile` 对账、`P1~P5` 探针与 `anti-entropy` 6D 反熵增巡检修复 | 反馈闭环与自进化体检 |
 | `audit` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、DuckDB OLAP 与自进化 | 行为溯源与数据驱动进化 |
-| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` | 跨大脑连续性、稳态治理与性能体检诊断 |
+| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` / `session` (临时实证资源账本与回收) | 跨大脑连续性、稳态治理、性能诊断与资源回收 |
 
 ---
 
@@ -764,6 +764,60 @@ agent-body-probe self-check
 agent-body-probe metrics --format prometheus | head -n 20
 agent-body-probe diagnose --limit 10
 agent-body-dba probe --db-root /etc --os-root /proc
+```
+
+---
+
+### 2.29 活体治理与自愈免疫新命令速查（`memory` / `asset` / `skill` / `fact manual` / `body session` / `feedback`）
+
+> 以下全部旗标与子命令均已通过最新二进制 `--help` 实机核验。
+
+```bash
+# 1) 错误记忆分级降级、硬熔断、列表与平反恢复
+agent-body memory demote <ID> --reason "端口已迁移"
+agent-body memory demote <ID> --hard --reason "严重误导结论"
+agent-body memory demoted --limit 20
+agent-body memory restore <ID> --trust-level medium
+
+# 2) 矛盾与修订记忆查询及原子权威覆盖（Append-Only 防成环血缘）
+agent-body memory conflicts --limit 50 --json
+agent-body memory override --keep <ID> --reason "确认现行有效"
+agent-body memory override --supersede <OLD1> --supersede <OLD2> \
+  --content "生产主库端口统一为 5433" --type decision --summary "PG 端口修订" --reason "变更完成"
+
+# 3) 内容级与多模态语义切片查询
+agent-body asset segments <PATH> --limit 50
+
+# 4) 事实层元数据手工收工录入（asset/segment/segment-delete/node/node-delete/nodes/edge/edge-delete/edges）
+agent-body fact manual asset -p /path/to/doc.pdf -t document -d "Q4 压测报告" -u "基线核对" --tags "bench,q4"
+agent-body fact manual segment -p /path/to/doc.pdf --modality document --locator "page:3" -s "P99 延迟 4.2ms"
+agent-body fact manual node --node-type project --label "agent-body" --summary "宿主机具身底座"
+agent-body fact manual edge --source-id <SRC> --target-id <DST> --relation depends_on
+
+# 5) SKILL 冷库托管与真实按需唤醒
+agent-body skill audit --json
+agent-body skill vault-park <SKILL>
+agent-body skill wake <SKILL> --mode inject --conv-id <CONV_ID>
+agent-body skill wake <SKILL> --mode stage --session-id <SID> --ttl-secs 3600
+agent-body skill unstage all
+agent-body skill vault-restore <SKILL>
+
+# 6) 多 Agent 沉淀资产统一注册表与 4D 碰撞防重
+agent-body skill artifacts --sync --json
+agent-body skill collisions --json
+agent-body skill check-create --kind script --name sec_fetch --description "抓取财报数据"
+agent-body skill promote-canonical <ARTIFACT_ID>
+
+# 7) 任务后临时实证环境与残留资源账本回收（reusable_env 自动写 ~/new/note/ 后停服）
+agent-body body session register-resource <SID> --kind verify_process --port 18080 --purpose "压测验证"
+agent-body body session resources <SID>
+agent-body body session reclaim <SID>            # 默认 dry-run 预览
+agent-body body session reclaim <SID> --apply    # 白名单安全回收
+
+# 8) 活元数据 6D 反熵增巡检与自纠错（绝不删磁盘文件）
+agent-body feedback anti-entropy --json
+agent-body feedback anti-entropy --repair --dry-run
+agent-body feedback anti-entropy --repair
 ```
 
 

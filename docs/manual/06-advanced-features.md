@@ -186,3 +186,86 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   3. **真·按需唤醒**：
      - `Inject` 模式（默认）：`agent-body skill wake <name> --mode inject --conv-id <id>` 将经 `SecretRedactor` + `PromptInjectionScanner` 净化的指令写入 `~/.agent-body/skill_wake/skill_wake_<safe_conv_id>.json`（严格拒绝路径穿越），下一轮 `PreInvocation` Hook 原子消费（读取即焚）；
      - `Stage` 模式：`agent-body skill wake <name> --mode stage --session-id <sid> --ttl-secs 3600` 在目标原生目录创建指向冷库的 TTL 临时软链并登记 `staged_manifest.json`；`unstage` 或 `SessionEnd` 仅删除确认是软链且指向冷库的条目，绝不删除真实目录。
+
+---
+
+## 13. 错误记忆召回分级降级与原子权威覆盖（Append-Only 防成环血缘）
+
+### 13.1 错误召回分级降级与熔断
+当某条记忆在召回后被证明错误或过时，`memories` 表通过 `demote_count`、`demote_reason`、`demoted_at` 三个字段实施可逆分级治理：
+- **软降级**：`agent-body memory demote <ID> --reason "端口已变更"`（全检索通道不再召回，记录降级次数与脱敏原因）；
+- **硬熔断**：`agent-body memory demote <ID> --hard --reason "严重误导"`（直接置 `status=outdated`）；
+- **查看与平反**：`agent-body memory demoted --limit 20`；若误伤，执行 `agent-body memory restore <ID> --trust-level medium` 恢复；
+- **三端对齐**：MCP `body_state(action="memory_demote"|"memory_restore"|"memory_demoted")`、Web `POST /api/v1/memories/:id/demote` 与 `POST /api/v1/memories/:id/restore`。
+
+### 13.2 矛盾与修订记忆的原子权威覆盖
+遵循 **Append-Only 不可变血缘**（绝不硬删除历史记录或反转边造成 DAG 环路）：
+- **查看活跃矛盾**：`agent-body memory conflicts --limit 50`（Web `GET /api/v1/memories/conflicts`）；
+- **`keep_existing`（保留既有权威 + 防成环前向克隆）**：`agent-body memory override --keep <ID> --reason "确认现行有效"`。若目标记录历史上曾被其他记忆 supersede，引擎自动前向克隆新权威版本并指向双方，彻底避免血缘成环；
+- **`replace_with_new`（N→1 原子覆盖）**：`agent-body memory override --supersede <OLD1> --supersede <OLD2> --content "正确结论" --type decision --reason "修订覆盖"`。单事务写入新权威记忆、淘汰多条旧/矛盾记忆，并自动清扫残留的孤儿 `contradiction_refs`。
+
+---
+
+## 14. 内容级与多模态语义切片（`asset_segments`）及事实层三端手工收工录入
+
+- **双表多模态切片**：新增 `asset_segments` 与 `asset_segments_fts`，使用纯 Rust 零外部工具提取 `.docx` / `.xlsx` / `.pptx` / PDF / 字幕时间码 / PNG `tEXt` 元数据，并支持可选本地 Ollama L2 语义增强；
+- **查询切片**：`agent-body asset segments <PATH> --limit 50`（MCP `body_state(action="asset_segments")` / `body_asset_search` 自动融合分段召回）；
+- **事实层统一手工收工录入（1:1:1 同源）**：支持 Assets / Segments / `fact_nodes` / `fact_edges` 四类事实，默认 `merge` 增量合并并支持协作锁 `fencing_token` 防脑裂：
+  - CLI：`agent-body fact manual asset|segment|segment-delete|node|node-delete|nodes|edge|edge-delete|edges`；
+  - MCP：`body_state` 的 9 个 `fact_*` action 及增强版 `body_asset_register`；
+  - Web API：`POST /api/v1/facts/manual/asset`、`GET/POST/DELETE /api/v1/assets/segments`、`GET/POST/DELETE /api/v1/facts/nodes`、`GET/POST/DELETE /api/v1/facts/edges`。
+
+---
+
+## 15. 用户态三道同步写穿屏障（非 eBPF / 零特权）
+
+明确回答“write-through 失效是不是 eBPF、是不是异步触发”：
+- **刻意不依赖 eBPF**：无需 `root`/`CAP_BPF`，macOS 与非特权容器开箱即用；
+- **三道同步实时屏障**：
+  1. **Pre/Post Hook 内联同步写穿**：文件写入工具完成后当场刷新元数据并失效旧索引，无后台异步竞态窗口；
+  2. **Shell 写重定向追踪**：解析 `>` / `>>` / `tee` / `cp` / `mv` / `sed -i` 等写入目标路径并同步标记失效；
+  3. **读时 `stat` 实时兜底**：检索读取前核验 `mtime` / `size` / `content_sha256`，外部进程绕过 Hook 改档同样瞬时拦截；
+- **后台兜底**：叠加 `FileWatcher`（500ms 防抖）与 1800s `FreshnessReconciler` 完成最终一致性平账。
+
+---
+
+## 16. 多 Agent 沉淀资产统一注册表与 4D 碰撞防重治理（`agent_artifacts`）
+
+防止多个 Agent 各自重复创建 `skill` / `mcp` / `script` / `verify_env`：
+- **四维碰撞检测**：1) 同名异源；2) 异名同 SHA-256 哈希；3) 描述 Jaccard 语义重叠；4) 实证环境端口与路径冲突；
+- **标准操作**：
+  - 扫描清单：`agent-body skill artifacts --sync`；
+  - 检测碰撞：`agent-body skill collisions`；
+  - 新建前防撞预检：`agent-body skill check-create --kind script --name demo --description "说明"`；
+  - 晋升正统版本：`agent-body skill promote-canonical <ARTIFACT_ID>`（仅降标同组冲突为 `superseded`，绝不删源文件）；
+- **三端对齐**：MCP `body_state(action="artifacts_sync"|"artifacts_collisions"|"artifact_check_create"|"artifact_promote_canonical")`、Web `/api/v1/ecosystem/{artifacts,collisions,check-create,promote}`。
+
+---
+
+## 17. 任务后临时实证环境回收账本与可复用环境笔记停服
+
+- **会话资源账本**：持久化于 `~/.agent-body/session_resources/<session_id>.jsonl`，跟踪 `temp_file` / `temp_clone` / `verify_process` / `docker_container` / `reusable_env`；
+- **安全分级回收流程**：
+  1. 登记：`agent-body body session register-resource <SID> --kind verify_process --port 18080 --purpose "临时压测"`；
+  2. 查看：`agent-body body session resources <SID>`；
+  3. 预览：`agent-body body session reclaim <SID>`（默认 `dry-run` 零破坏）；
+  4. 执行：`agent-body body session reclaim <SID> --apply`（仅回收账本白名单内资源）；若资源标记为 `reusable_env`，系统先自动在 `~/new/note/`（或 `--note-dir`）沉淀物料/路径/用法备忘笔记，再安全停服防止空转占资源。
+
+---
+
+## 18. 活元数据 6D 反熵增巡检与自纠错闭环（`AntiEntropyEngine`）
+
+```mermaid
+flowchart LR
+    Scan["6D 扫描 (AntiEntropyEngine)"] --> D1["路径/SHA256 漂移"]
+    Scan --> D2["孤儿 asset_segments"]
+    Scan --> D3["悬空 fact_edges"]
+    Scan --> D4["过期协作锁"]
+    Scan --> D5["陈旧记忆"]
+    Scan --> D6["技能目录漂移"]
+    D1 & D2 & D3 & D4 & D5 & D6 --> Repair["幂等自纠错 (--repair / 绝不删磁盘文件)"]
+```
+
+- **CLI**：`agent-body feedback anti-entropy`（预览加 `--dry-run`，执行修复加 `--repair`，结构化输出加 `--json`）；
+- **MCP**：`body_state(action="anti_entropy_report"|"anti_entropy_repair")`；
+- **Web API**：`GET /api/v1/feedback/anti-entropy` 与 `POST /api/v1/feedback/anti-entropy/repair`（WebServer 直连 `Storage`，与 CLI / MCP 达成 6D 全对等，且修复路径已同步刷新正文与分段）。

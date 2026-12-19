@@ -231,3 +231,21 @@ sequenceDiagram
 1. **坚持只读事实核心**：宿主机事实图谱严禁推导不可验证的主观假设；
 2. **坚持 Agent-Native 语义输出**：数据响应以纯净、结构化、无幻觉为第一原则；
 3. **坚持轻量防踩踏底座**：Agent 本体不负责代替 Agent 写业务代码，而是作为哨兵规避物理世界碰撞。
+
+---
+
+## 六、活体治理与自愈免疫架构（六大器官映射）
+
+面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 59 actions / WebUI）语义 1:1:1 对等”：
+
+| 归属生理器官 | 活体治理能力 | 关键机制与数据契约 |
+|:---|:---|:---|
+| **海马体（记忆）** | 错误记忆分级降级与熔断 | 扩展 `memories.demote_count/demote_reason/demoted_at`；支持软降级、硬熔断与平反恢复，下次起全通道 0 召回 |
+| **海马体（记忆）** | 冲突/修订记忆原子权威覆盖 | Append-Only 不可变血缘 DAG；`keep_existing` 前向克隆防成环，`replace_with_new` N→1 覆盖，自动清扫孤儿 `contradiction_refs` |
+| **感官（事实）** | 内容级切片与多模态语义元数据 | 新增 `asset_segments` + `asset_segments_fts`；纯 Rust 零依赖提取 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 语义增强 |
+| **感官（事实）** | 事实层统一手工收工录入工作台 | 覆盖 Assets / Segments / `fact_nodes` / `fact_edges`，支持默认 `merge` 与 `fencing_token` 防脑裂，CLI / 9 个 MCP `fact_*` / WebUI 1:1:1 |
+| **感官（实时性）** | 用户态三道同步写穿屏障 | 非 eBPF / 零特权 / 无异步竞态：① Hook 内联写穿 → ② Shell 写重定向追踪 → ③ 读时 `stat` 兜底 |
+| **小脑（反射）** | SKILL 冷库托管与真实按需唤醒 | 将低频 SKILL 物理迁入 `~/.agent-body/skill_vault/`，根治热目录 desc 常驻税；`wake` 支持 `inject`/`stage` TTL + `SessionEnd` 自动 `unstage` |
+| **代谢与免疫** | 多 Agent 沉淀资产 4D 碰撞防重 | 新增 `agent_artifacts` 表；围绕名称/语义/路径/入口四维查重，新建前 `check-create`，支持 `promote-canonical` 晋升唯一正版 |
+| **代谢与免疫** | 任务后临时实证环境回收账本 | `~/.agent-body/session_resources/<session_id>.jsonl` 账本；默认 `dry-run`，`reusable_env` 先自动写 `~/new/note/` 再停服防空转 |
+| **代谢与免疫** | 活元数据 6D 反熵增巡检与自纠错 | `AntiEntropyEngine` 提供 6 维健康度评估与确定性自修复，WebServer 直连 `Storage` 实现三端对等 |

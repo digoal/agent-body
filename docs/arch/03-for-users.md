@@ -142,7 +142,56 @@ agent-body web --port 8765
 
 ---
 
-## 四、常见问题速查表 (FAQ)
+## 四、活体治理日常实操速查（九大新特色）
+
+除日常六部曲外，当长期使用 Agent 本体时，以下常用命令帮你保持记忆新鲜、上下文轻量、宿主机整洁：
+
+```bash
+# 1. 错误记忆降级 / 恢复 / 查看已降级列表
+agent-body memory demote <id> --reason "旧版本建议已失效"
+agent-body memory demoted
+agent-body memory restore <id>
+
+# 2. 冲突或修订记忆的原子权威覆盖
+agent-body memory conflicts
+agent-body memory override --supersede <id1> --supersede <id2> --content "权威结论..."
+# 若保留既有条目：agent-body memory override --keep <win_id> --retire <old_id>
+
+# 3. 查看文档/多模态文件的内容级语义切片
+agent-body asset segments <path>
+
+# 4. 收工手工录入事实元数据（默认合并，--no-merge 覆盖）
+agent-body fact manual asset --path /abs/path/to/file --desc "用途说明"
+agent-body fact manual node --id svc:demo --node-type service --label demo
+agent-body fact manual edge --source-id svc:demo --target-id port:8080 --relation binds
+
+# 5. SKILL 冷库托管与真实按需唤醒（省常驻上下文税）
+agent-body skill audit
+agent-body skill vault-park <skill_name>
+agent-body skill wake <skill_name> --mode stage --ttl-secs 1800
+agent-body skill unstage <skill_name>
+
+# 6. 多 Agent 资产 4D 碰撞防重
+agent-body skill artifacts
+agent-body skill collisions
+agent-body skill check-create --kind skill --name my-tool --description "意图描述"
+agent-body skill promote-canonical <artifact_id>
+
+# 7. 任务后临时实证环境回收（默认预览，确认加 --apply；reusable_env 自动写 ~/new/note/ 后停服）
+agent-body body session resources <session_id>
+agent-body body session reclaim <session_id>
+agent-body body session reclaim <session_id> --apply
+
+# 8. 6D 反熵增巡检与自纠错
+agent-body feedback anti-entropy
+agent-body feedback anti-entropy --repair --dry-run
+```
+
+> [!TIP] 写穿失效由纯用户态三道同步屏障保障（Hook 内联写穿 + Shell 写重定向追踪 + 读时 `stat` 兜底），无需 eBPF 或 root 权限。
+
+---
+
+## 五、常见问题速查表 (FAQ)
 
 | 疑问 / 现象 | 根因解释 | 快速解决指引 |
 |:---|:---|:---|

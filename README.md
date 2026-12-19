@@ -86,7 +86,7 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `10` 窄能力 SPI / `34` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
+| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `10` 窄能力 SPI / `37` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
 | **代码质量与自愈硬化** | **840 项全工作区测试**（`cargo test --workspace -- --list` 基线，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `3/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
 | **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
@@ -131,6 +131,24 @@ $ agent-body env port 8765
 ```
 
 </details>
+
+---
+
+## 活体治理九大核心特色（Living Governance & Self-Healing）
+
+不只“能存能搜”，更让宿主机本体在长期多 Agent 协作中**越用越准、越用越干净**：
+
+| 特色能力 | 核心机制 | 主要入口（CLI / MCP `body_state`） |
+|---|---|---|
+| **1. 错误记忆分级降级与熔断** | `memories` 新增 `demote_count`/`demote_reason`/`demoted_at`；全检索通道过滤，支持 `restore` 平反恢复 | `memory demote\|restore\|demoted` / `memory_demote\|restore\|demoted` |
+| **2. 内容级与多模态语义切片** | `asset_segments` + `asset_segments_fts` 双表；纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` + 可选 Ollama L2 | `asset segments` / `asset_segments` + `body_asset_search` |
+| **3. SKILL 冷库真按需唤醒** | 诚实量化原生目录常驻泄漏；物理停泊 `~/.agent-body/skill_vault/`，`wake` 支持 `inject` 一次注入 / `stage` TTL 软链 | `skill audit\|vault-park\|vault-restore\|wake\|unstage` / `skill_*` |
+| **4. 用户态三道同步写穿屏障** | 非 eBPF、零 root 特权、无异步竞态：Hook 内联写穿 + Shell 写重定向追踪 + 读时 `stat` 兜底 | `hooks pre\|post` / `body_hook_pre\|post`（自动生效） |
+| **5. 多 Agent 资产 4D 碰撞防重** | `agent_artifacts` 统一注册表；同名异源 / SHA-256 / 描述 Jaccard / 端口路径 4 维碰撞预检与权威归正 | `skill artifacts\|collisions\|check-create\|promote-canonical` / `artifact*` |
+| **6. 实证环境账本与笔记停服** | `~/.agent-body/session_resources/<id>.jsonl` 记账；`dry-run` 预览 + `--apply` 白名单回收；`reusable_env` 先写 `~/new/note/` 再停服 | `body session resources\|register-resource\|reclaim` / `session_*` |
+| **7. 活元数据 6D 反熵增自纠错** | `AntiEntropyEngine` 六维扫描（漂移/孤儿切片/悬空边/过期锁/陈旧记忆/技能漂移）与幂等自愈，CLI/MCP/Web 全对等 | `feedback anti-entropy [--repair]` / `anti_entropy_report\|repair` |
+| **8. 事实层三端手工收工录入** | Assets / Segments / `fact_nodes` / `fact_edges` 统一 `merge` 录入 + `fencing_token` 防脑裂（1:1:1 同源） | `fact manual asset\|segment\|node\|edge` / 9 个 `fact_*` |
+| **9. 矛盾/修订记忆原子权威覆盖** | Append-Only 不可变血缘；`keep_existing` 前向克隆防成环、`replace_with_new` N→1 覆盖 + 孤儿 `contradiction_refs` 自动清扫 | `memory conflicts\|override` / `memory_conflicts\|override` |
 
 ---
 

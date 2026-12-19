@@ -16,12 +16,18 @@ from deck_engine import (
     C_CLAY,
     C_GOLD,
     C_GREEN,
+    C_GREEN_L,
+    C_CLAY_L,
     C_TEAL,
     C_TEAL_2,
     C_TEAL_D,
+    C_TEAL_L,
+    C_GOLD_L,
     render_deck,
     svg_bars,
     svg_closing,
+    svg_compare_rows,
+    svg_matrix_2x2,
     vis_agent_usage_mcp_hook_skill,
     vis_aopcc_highway,
     vis_perf_telemetry,
@@ -83,7 +89,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (19 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (21 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -166,7 +172,7 @@ def build_roadshow_deck() -> None:
                 "第二步是任务中主动调 MCP：比如要排查 PostgreSQL 慢 SQL，大脑调用 `body_skill_route` 查技能、调 `body_fact_query` 查端口、调 `body_codegraph_bridge` 看函数调用、用 `body_lock_acquire` 锁目录。\n"
                 "第三步和第四步是动手前后的确定性硬 Hook：准备 `write_file` 或 `run_command` 时，`PreToolUse` 自动放行安全读或直连，拦截端口撞车、目录锁冲突与 `~/.ssh` 等红线；执行完成后 `PostToolUse` 异步写穿建档，万一碰壁则在 2 毫秒内塞回替代端口自愈处方。\n"
                 "再回答一个高频实战问题：如果我把客户端自带的 `~/.agents/skills/` 目录删掉了，运行任务时 Agent Body 怎么确保返回正确的 SKILL？\n"
-                "注意这里有一个清晰的前提：删掉的是客户端会全量塞进 Prompt 的本地技能目录，技能实体仍统一托管在宿主机的中立目录（如 `~/new/skills/`）。`SkillCatalogScanner` 离线只提取 Frontmatter 摘要并做防投毒脱敏，写入 `skills_catalog` 和 `skills_catalog_fts`。运行任务时，大脑调用 `body_skill_route(intent, budget=600)`（或在简报里自动触发），引擎先走 FTS5 BM25 粗召回，再按「全名命中 +60、词命中名 +25、触发词 +20、描述 +15」确定性排序并做预算裁剪，最后把 `~/new/skills/pgfaq/SKILL.md` 的绝对路径返给大脑，大脑再按需 `read_file` 加载那一份即可，既把 60.9 万 Token 压到 358 Token，又让所有客户端共享同一份技能库。"
+                "注意这里有一个清晰的前提：删掉的是客户端会全量塞进 Prompt 的本地技能目录，技能实体仍统一托管在宿主机的中立目录（如 `~/new/skills/`）。同时新增强的冷库托管 (`~/.agent-body/skill_vault/`) 支持 `skill audit` 量化固定目录泄漏 Token，`skill wake` 提供 `Inject`（仅注入当前上下文）与 `Stage`（带 TTL 临时链接 + `SessionEnd` 自动 `unstage`）。`SkillCatalogScanner` 离线只提取 Frontmatter 摘要并做防投毒脱敏，写入 `skills_catalog` 和 `skills_catalog_fts`。运行任务时，大脑调用 `body_skill_route(intent, budget=600)` 确定性返回 Top-K 路径，省 99.9% Token。"
             ),
         },
         # 06 器官 1 · 宿主机三层证据图谱与 CodeGraph 显微镜
@@ -203,8 +209,9 @@ def build_roadshow_deck() -> None:
             "next": "看清了物理世界与实时同步，但事事事前查询会不会太慢？看小脑反射 AOPCC 的破局。",
             "script": (
                 "既然身体是宿主机的物理底座，那么机器上一旦新建文件、删除脚本、重启服务或者换了端口，数据库怎么才能不发霉、实时反映这些变化？\n"
-                "Agent Body 靠「四通道采集 + 写穿级联 + 数据库触发器」三层机制完成闭环：\n"
-                "首先看左边四条通道：第一条是常驻守护进程的 `FileWatcher`（Linux `inotify` / macOS `FSEvents`），启动时就跳过 `.git`/`target`/`node_modules` 等黑名单目录，新目录自动补挂，500 毫秒防抖后交给 `ChangeHandler`；第二条是 Agent 每次 `write_file`/`edit_file` 或 `git post-commit` 后，由 `PostToolUse` 钩子异步拉起 `AutoSyncEngine` 秒级回写；第三条是每 60 秒 `EnvCollector` 0.2 毫秒直读 `/proc` 与监听端口，过滤 95% 系统底噪并脱敏后事务级替换 `active_processes` 快照；第四条是每 1800 秒在独立 OS 线程跑 `BackgroundScheduler`，由 `FreshnessReconciler` 兜底比对磁盘与数据库。\n"
+                "Agent Body 靠「四通道采集 + 用户态三道同步写穿屏障 + 数据库触发器」完成闭环（非 eBPF、零内核特权、无后台异步竞态）：\n"
+                "首先看实时屏障：1) Pre/Post Hook 内联同步写穿失效（写入完毕当场刷新元数据与失效旧索引）；2) Shell 写重定向路径追踪（`>`/`>>`/`tee`/`cp`/`mv`/`sed -i` 等）；3) 读时 `stat`（mtime/size/sha256）屏障实时兜底。\n"
+                "再看四条采集通道：第一条是常驻守护进程的 `FileWatcher`（Linux `inotify` / macOS `FSEvents`），启动时就跳过 `.git`/`target`/`node_modules` 等黑名单目录，新目录自动补挂，500 毫秒防抖后交给 `ChangeHandler`；第二条是 Agent 每次 `write_file`/`edit_file` 或 `git post-commit` 后，由 `PostToolUse` 钩子触发 `AutoSyncEngine` 秒级回写；第三条是每 60 秒 `EnvCollector` 0.2 毫秒直读 `/proc` 与监听端口，过滤 95% 系统底噪并脱敏后事务级替换 `active_processes` 快照；第四条是每 1800 秒在独立 OS 线程跑 `BackgroundScheduler`，由 `FreshnessReconciler` 兜底比对磁盘与数据库。\n"
                 "中间是净化与写穿机制：新增或修改时，先过白黑灰门禁与 `NoiseFilter`，抽取元数据与正文，一旦 `merge_with_existing_asset` 发现内容哈希变了，立刻把旧向量标成 `stale`；如果是删除文件或关闭端口，则把资产标 `missing`（FTS 检索强制只查 `active`），同步删掉 `links` 断链、`fact_nodes` 幽灵节点并归档旧摘要记忆。\n"
                 "最后看右边落盘：`assets` 和 `skills_catalog` 均配了 SQLite `AFTER INSERT/UPDATE/DELETE` 触发器，主表一动，6 列 `assets_fts` 和 `skills_catalog_fts` 自动原子同步，并通过 `EventBus` 推给 Web 指挥舱 SSE，保证大脑下一毫秒拿到的永远是热腾腾的物理真值。"
             ),
@@ -237,10 +244,70 @@ def build_roadshow_deck() -> None:
                 "Step 1/2：传统换脑拖着 5 万 Token 历史噪音重扫 20 分钟；本体压缩为 150 tok 脱敏胶囊",
                 "Step 2/2：上午 Claude 封存 → 底座保险箱 → 下午 Antigravity 10ms 续跑 → 凌晨 Cron 接棒",
             ],
-            "next": "记忆保鲜且可接力，再看第四器官：规约脊柱如何一键粉碎 60 万 Token 上下文爆炸。",
+            "next": "记忆保鲜且可接力，再看如何让记忆学会纠错免疫、把事实细化到多模态内容与手工收工录入。",
             "script": (
                 "传统记忆库既会发霉，又绑定在单一客户端壳里。我们不仅在底层用写穿失效把 589 项现网鲜活度做到 100%，更把跨大脑接力做成了一枚发光的 150 Token 胶囊。\n"
-                "看上方体积对比：左边是五万 Token 的聊天垃圾山，右边是只含未竟目标、变更文件、避坑红线和脱敏锁印的微型胶囊。上午 Claude 写到一半，下午换 Antigravity 10 毫秒着陆直接续跑。"
+                "看上方体积对比：左边是五万 Token 的聊天垃圾山，右边是只含未竟目标、变更文件、避坑红线和脱敏锁印的微型胶囊。上午 Claude 写到一半，下午换 Antigravity 10 毫秒着陆直接续跑。接下来这页，我们看看如何进一步治好「错误记忆反复召回」和「多模态事实看不见」两个硬骨头。"
+            ),
+        },
+        # 新增页 A · 记忆免疫与事实深化
+        {
+            "eyebrow": "08.5 · LIVING GOVERNANCE I · MEMORY & FACT",
+            "title": "记忆免疫与事实深化：降级熔断、权威覆盖与多模态收工录入",
+            "lead": "不只「记住」，更能<b>纠错、防成环、切片到段落、收工三端录入</b>",
+            "svg": svg_matrix_2x2(
+                [
+                    {
+                        "tag": "MEMORY DEMOTION · aaebe86",
+                        "title": "错误召回分级降级与熔断",
+                        "accent": C_CLAY,
+                        "bg": C_CLAY_L,
+                        "lines": [
+                            "memories 新增 demote_count/reason/at",
+                            "误导召回即刻降权，多次错误自动熔断",
+                            "全检索通道过滤 + 支持 restore 恢复",
+                        ],
+                    },
+                    {
+                        "tag": "ATOMIC OVERRIDE · f71c829",
+                        "title": "矛盾/修订记忆原子权威覆盖",
+                        "accent": C_TEAL,
+                        "bg": C_TEAL_L,
+                        "lines": [
+                            "Append-Only 不可变血缘，拒绝硬删篡改",
+                            "keep_existing 前向克隆防成环 · N→1 覆盖",
+                            "自动清扫被淘汰节点孤儿 contradiction_refs",
+                        ],
+                    },
+                    {
+                        "tag": "MULTIMODAL SEGMENTS · 441e2b3",
+                        "title": "内容级与多模态语义切片",
+                        "accent": C_GREEN,
+                        "bg": C_GREEN_L,
+                        "lines": [
+                            "asset_segments + FTS5 独立双表检索",
+                            "纯 Rust 抽 .docx/.xlsx/.pptx/PDF/字幕/PNG",
+                            "可选本地 Ollama L2 语义增强，零云端上传",
+                        ],
+                    },
+                    {
+                        "tag": "MANUAL FACT ENTRY · 3081178",
+                        "title": "事实层三端手工收工录入",
+                        "accent": C_GOLD,
+                        "bg": C_GOLD_L,
+                        "lines": [
+                            "Assets / Segments / Nodes / Edges 统一维护",
+                            "MCP(9 fact_*) · CLI · WebUI 1:1:1 同源",
+                            "merge 增量合并 + fencing_token 防脑裂",
+                        ],
+                    },
+                ],
+                footer_banner="CLI：memory demote/conflicts/override · asset segments · fact manual  |  WebUI 指挥舱实时同源",
+            ),
+            "next": "看清记忆纠错与事实深化后，再看第四器官：规约脊柱如何粉碎 60 万 Token 上下文爆炸。",
+            "script": (
+                "做久了生产级 Agent，你会发现光能「存和搜」远远不够——真正毁掉信任的是四件事：错误记忆反复冒头、新旧结论打架、多模态文档只存个文件名、以及收工时 AI 发现的新事实没法手工沉淀。\n"
+                "我们在最新版本里把这四块拼图一次补齐：左上，错误召回支持分级降级与熔断，彻底不再二次误导；右上，遇到矛盾或修订过的记忆，走 Append-Only 原子权威覆盖，`keep_existing` 前向克隆破环、`replace_with_new` 支持 N→1 多源覆盖，并自动清扫孤儿冲突引用；左下，把事实细化到 `asset_segments` 内容切片与多模态语义，纯 Rust 直解 Office/PDF/字幕/PNG 元数据；右下，开放事实层 1:1:1 三端手工收工录入工作台，带协作锁 `fencing_token` 防脑裂。"
             ),
         },
         # 08 器官 4 · 规约脊柱与 Context 防爆压缩柱状图
@@ -291,10 +358,31 @@ def build_roadshow_deck() -> None:
                 "Step 1/2：左侧 6 类 18 等待事件无锁直方图 (<100ns) + /proc/self 零特权实时探针",
                 "Step 2/2：右侧真实事故曲线——DIAG 秒级定位 600% CPU / 1.3G 尖峰并 L1 压降至 <2%",
             ],
-            "next": f"架构图讲得再透，最终要拿真机实测说话。看 Benchmark v{BENCH_VER} 帕累托成绩单。",
+            "next": "单机安全稳如磐石、内生体检实时兜底之前，先看活体生态四大自愈治理闭环。",
             "script": (
                 "作为系统老兵，我们在生产排查过一次 DuckDB 并发把 CPU 打到 600%、内存冲到 1.3G 的事故后，决定将无锁 Wait Events、性能黄金基线快照差分和 DIAG 瓶颈自诊原生写进本体。\n"
                 "看右边这条真实压降曲线：不到 100 纳秒的无锁埋点精准定位锁与内存瓶颈，一键 L1 调优触发内存收缩与堆页归还，常驻压回 2% CPU 与 90MB 以内。"
+            ),
+        },
+        # 新增页 B · 活体生态治理四大闭环
+        {
+            "eyebrow": "11.5 · LIVING GOVERNANCE II · ECOSYSTEM & ANTI-ENTROPY",
+            "title": "活体生态治理：冷库真唤醒、4D 资产防重、实证回收与 6D 反熵增",
+            "lead": "治好「越用越乱、越用越胖、服务空转、图谱发霉」四大长期熵增病",
+            "svg": svg_compare_rows(
+                headers=("传统多 Agent 越用越乱", "治理维度", "Agent Body 活体自愈闭环"),
+                rows=[
+                    ("固定目录自动扫入百个 SKILL 爆上下文", "SKILL 唤醒", "冷库 skill_vault + audit 量化 + Stage TTL 自动卸载"),
+                    ("多个 Agent 各自造脚本/工具、端口冲突", "资产防重", "agent_artifacts 统一注册 + 同名/哈希/Jaccard/端口 4D 碰撞"),
+                    ("临时实证服务与下载代码遗忘空转占资源", "资源回收", "session_resources 账本 dry-run/白名单 + 笔记沉淀再停服"),
+                    ("文件漂移、孤儿切片、悬空边长期堆积发霉", "反熵增引擎", "AntiEntropyEngine 6D 巡检 + 一键修复（三端全对等）"),
+                ],
+                takeaway=("用得越久不越乱，反而越用越准、越用越干净。", "Phase 2026-12 · 9 大特色闭环"),
+            ),
+            "next": f"架构图讲得再透，最终要拿真机实测说话。看 Benchmark v{BENCH_VER} 帕累托成绩单。",
+            "script": (
+                "很多人用多 Agent 半个月后就会放弃，原因很真实：系统越用越乱——技能目录越塞越胖、不同 Agent 反复造轮子、测试完的临时服务忘关、索引越久越脏。\n"
+                "这张对比图展示了我们的四重反熵增治理闭环：第一行，诚实把 SKILL 搬进 `~/.agent-body/skill_vault/` 冷库，用 `skill audit` 量化泄漏，按需 `Inject` 或带 TTL 临时 `Stage`；第二行，用 `agent_artifacts` 表做四维碰撞检测，造新工具前先 `check-create` 防重；第三行，每个会话记下 `session_resources` 账本，收工预览后白名单回收，可复用环境先自动写笔记到 `~/new/note/` 再停服；第四行，`AntiEntropyEngine` 六维扫描漂移、孤儿切片、悬空边、过期锁、陈旧记忆和技能漂移，一键自愈。"
             ),
         },
         # 11 实证一 · Benchmark v4.1 帕累托二维象限跃迁图
@@ -345,7 +433,7 @@ def build_roadshow_deck() -> None:
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源。\n"
+                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 59 个原生 action，全面覆盖事实手工录入、记忆降级/冲突覆盖、冷库唤醒、资产防重、实证回收与 6D 反熵增）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -412,7 +500,7 @@ def build_roadshow_deck() -> None:
                     ("2. 接入大脑 (2 分钟)", "挂载 MCP + 自动生成 7 大 Hook", "Antigravity / Claude / Cursor"),
                     ("3. 真机验真 (2 分钟)", "agent-body bench run --suite full", "Web :8765 体验 7 幕剧场"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (27 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (30 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (
