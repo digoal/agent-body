@@ -929,6 +929,16 @@ impl McpToolRegistry {
                         let res = crate::ecosystem::skill_vault::unstage_skill(skill, &vault_root)?;
                         Ok(serde_json::to_string_pretty(&res)?)
                     }
+                    "artifacts_sync"
+                    | "artifacts_collisions"
+                    | "artifact_check_create"
+                    | "artifact_promote_canonical" => {
+                        crate::ecosystem::governance::dispatch_body_state_artifact_action(
+                            &self.storage,
+                            action,
+                            args,
+                        )
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

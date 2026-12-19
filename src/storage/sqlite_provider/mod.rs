@@ -279,6 +279,7 @@ pub(super) fn build_fts_query_candidates(raw: &str) -> Vec<String> {
     candidates
 }
 
+mod artifacts;
 mod assets;
 pub(crate) mod assets_search;
 mod audit;

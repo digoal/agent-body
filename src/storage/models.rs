@@ -638,3 +638,47 @@ pub struct BodyCheckpointRecord {
     #[serde(default)]
     pub workspace_root: Option<String>,
 }
+
+/// 需求 5：多 Agent 沉淀资产统一注册表记录 (`agent_artifacts` — 第 37 张表)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentArtifactRecord {
+    pub id: String,
+    /// `skill` | `mcp` | `script` | `verify_env`
+    pub artifact_kind: String,
+    pub canonical_name: String,
+    pub source_agent: String,
+    pub location: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub content_sha256: String,
+    #[serde(default)]
+    pub listen_port: Option<i32>,
+    #[serde(default)]
+    pub is_canonical: bool,
+    /// `active` | `superseded` | `missing`
+    pub status: String,
+    #[serde(default)]
+    pub discovered_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub metadata_json: serde_json::Value,
+}
+
+/// 需求 5：多 Agent 资产 4 维碰撞检测告警项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtifactCollision {
+    /// `same_name_conflict` | `duplicate_content_hash` | `semantic_overlap` | `env_port_or_path_conflict`
+    pub dimension: String,
+    /// `high` | `medium` | `low`
+    pub severity: String,
+    pub artifact_kind: String,
+    pub summary: String,
+    #[serde(default)]
+    pub similarity: Option<f64>,
+    #[serde(default)]
+    pub conflict_key: Option<String>,
+    pub related_artifacts: Vec<AgentArtifactRecord>,
+    pub recommendation: String,
+}

@@ -72,6 +72,10 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "skill_vault_restore",
     "skill_wake",
     "skill_unstage",
+    "artifacts_sync",
+    "artifacts_collisions",
+    "artifact_check_create",
+    "artifact_promote_canonical",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -115,6 +119,10 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "skill_vault_restore",
     "skill_wake",
     "skill_unstage",
+    "artifacts_sync",
+    "artifacts_collisions",
+    "artifact_check_create",
+    "artifact_promote_canonical",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -887,7 +895,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 33);
+        assert_eq!(full_actions.len(), 37);
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
@@ -942,6 +950,6 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 18);
+        assert_eq!(dev_actions.len(), 22);
     }
 }

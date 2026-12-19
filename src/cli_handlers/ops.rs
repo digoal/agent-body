@@ -672,6 +672,94 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     let res = agent_body::ecosystem::skill_vault::unstage_skill(&skill, &vr)?;
                     println!("{}", serde_json::to_string_pretty(&res)?);
                 }
+                SkillCommands::Artifacts { kind, status, sync, limit, json } => {
+                    if sync {
+                        let sync_rep = agent_body::ecosystem::governance::sync_all_artifacts(&storage)?;
+                        if !json {
+                            println!(
+                                "🔄 已同步多 Agent 资产：skill={} mcp={} script={} verify_env={} (missing={}, 活跃碰撞={})",
+                                sync_rep.skills_synced,
+                                sync_rep.mcps_synced,
+                                sync_rep.scripts_synced,
+                                sync_rep.verify_envs_synced,
+                                sync_rep.missing_marked,
+                                sync_rep.active_collisions
+                            );
+                        }
+                    }
+                    let kind_norm = match kind.as_deref() {
+                        Some(k) if !k.trim().is_empty() => Some(agent_body::ecosystem::governance::normalize_artifact_kind(k)?),
+                        _ => None,
+                    };
+                    let list = storage.list_agent_artifacts(
+                        kind_norm.as_deref(),
+                        status.as_deref(),
+                        limit,
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else {
+                        println!("多 Agent 沉淀资产共 {} 条：", list.len());
+                        for a in list {
+                            let mark = if a.is_canonical { "★" } else { " " };
+                            println!(
+                                "  {} [{}] {}/{} ({}, {}) -> {}",
+                                mark, a.artifact_kind, a.source_agent, a.canonical_name, a.id, a.status, a.location
+                            );
+                        }
+                    }
+                }
+                SkillCommands::Collisions { kind, include_superseded, json } => {
+                    let rep = agent_body::ecosystem::governance::detect_collisions_in_storage(
+                        &storage,
+                        kind.as_deref(),
+                        include_superseded,
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!(
+                            "📊 4 维碰撞检测：扫描资产 {} 条，检出碰撞 {} 项 ({:?})",
+                            rep.total_artifacts, rep.total_collisions, rep.by_dimension
+                        );
+                        for c in &rep.collisions {
+                            println!("  [{}|{}] {} — {}", c.dimension, c.severity, c.summary, c.recommendation);
+                        }
+                    }
+                }
+                SkillCommands::CheckCreate { kind, name, description, sha256, port, location, json } => {
+                    let req = agent_body::ecosystem::governance::CreateCheckRequest {
+                        artifact_kind: kind,
+                        name,
+                        description,
+                        content_sha256: sha256,
+                        listen_port: port,
+                        location,
+                    };
+                    let rep = agent_body::ecosystem::governance::check_before_create(&storage, &req)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("{}", rep.recommendation);
+                        for c in &rep.collisions {
+                            println!("  ! [{}|{}] {}", c.dimension, c.severity, c.summary);
+                        }
+                    }
+                }
+                SkillCommands::PromoteCanonical { artifact_id, json } => {
+                    let rep = agent_body::ecosystem::governance::promote_canonical(&storage, &artifact_id)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!(
+                            "✅ 已晋升 {} ({}/{}) 为权威版本；降标 {} 个冲突条目（未删物理文件）",
+                            rep.canonical.id,
+                            rep.canonical.source_agent,
+                            rep.canonical.canonical_name,
+                            rep.superseded.len()
+                        );
+                    }
+                }
             }
         }
 

@@ -1453,3 +1453,78 @@ fn test_legacy_sqlite_migration_adds_asset_segments_and_fts() {
     assert_eq!(hits[0].segment.locator, "L10-L42");
     assert_eq!(hits[0].match_mode, "fts5");
 }
+
+#[test]
+fn test_legacy_sqlite_migrates_missing_agent_artifacts_table_losslessly() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("legacy_no_artifacts.db");
+    build_realistic_legacy_sqlite_db(&db_path);
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw");
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_artifacts'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count before");
+        assert_eq!(cnt, 0);
+    }
+
+    let storage = Storage::open(&db_path).expect("migrate legacy db");
+    assert!(
+        storage
+            .get_asset_by_path("/tmp/legacy_script.py")
+            .expect("query legacy asset")
+            .is_some(),
+        "existing assets must survive v9 migration"
+    );
+
+    let art_a = agent_body::storage::models::AgentArtifactRecord {
+        id: "art-mig-1".to_string(),
+        artifact_kind: "skill".to_string(),
+        canonical_name: "pg-tuning".to_string(),
+        source_agent: "claude".to_string(),
+        location: "/tmp/claude/skills/pg-tuning/SKILL.md".to_string(),
+        description: "PostgreSQL tuning v1".to_string(),
+        content_sha256: "aaaa1111".to_string(),
+        listen_port: None,
+        is_canonical: false,
+        status: "active".to_string(),
+        discovered_at: String::new(),
+        updated_at: String::new(),
+        metadata_json: serde_json::json!({}),
+    };
+    let mut art_b = art_a.clone();
+    art_b.id = "art-mig-2".to_string();
+    art_b.source_agent = "codex".to_string();
+    art_b.location = "/tmp/codex/skills/pg-tuning/SKILL.md".to_string();
+    art_b.content_sha256 = "bbbb2222".to_string();
+
+    storage.upsert_agent_artifact(&art_a).expect("upsert art_a");
+    storage.upsert_agent_artifact(&art_b).expect("upsert art_b");
+
+    let listed = storage
+        .list_agent_artifacts(Some("skill"), Some("active"), 10)
+        .expect("list artifacts");
+    assert_eq!(listed.len(), 2, "multi-agent artifacts must not overwrite each other");
+
+    let conn = rusqlite::Connection::open(&db_path).expect("open raw after");
+    let v9_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM migrations WHERE version = 9", [], |r| r.get(0))
+        .expect("count v9");
+    assert_eq!(v9_cnt, 1);
+    let idx_cnt: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+                'idx_agent_artifacts_kind_name',
+                'idx_agent_artifacts_sha256',
+                'idx_agent_artifacts_port'
+            )",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count indexes");
+    assert_eq!(idx_cnt, 3);
+}

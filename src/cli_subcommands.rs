@@ -172,6 +172,52 @@ pub(crate) enum SkillCommands {
         #[arg(long, help = "可选显式指定冷库根目录")]
         vault_root: Option<PathBuf>,
     },
+    #[command(about = "多 Agent 沉淀资产统一清单（Skill/MCP/Script/verify_env），消除静默覆盖")]
+    Artifacts {
+        #[arg(long, help = "按类型过滤: skill | mcp | script | verify_env")]
+        kind: Option<String>,
+        #[arg(long, help = "按状态过滤: active | superseded | missing")]
+        status: Option<String>,
+        #[arg(long, default_value_t = false, help = "先执行多 Agent 全量扫描入库")]
+        sync: bool,
+        #[arg(long, default_value_t = 200, help = "返回条数上限")]
+        limit: usize,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
+    #[command(about = "执行 4 维资产碰撞检测（同名异源/异名同哈希/语义重叠/实证环境端口与路径冲突）")]
+    Collisions {
+        #[arg(long, help = "按类型过滤: skill | mcp | script | verify_env")]
+        kind: Option<String>,
+        #[arg(long, default_value_t = false, help = "是否包含已降标 superseded 条目")]
+        include_superseded: bool,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
+    #[command(about = "新建前防撞预检：返回碰撞告警与可复用候选")]
+    CheckCreate {
+        #[arg(long, help = "资产类型: skill | mcp | script | verify_env")]
+        kind: String,
+        #[arg(long, help = "待新建资产名称")]
+        name: String,
+        #[arg(long, default_value = "", help = "待新建资产描述")]
+        description: String,
+        #[arg(long, help = "可选内容 SHA-256")]
+        sha256: Option<String>,
+        #[arg(long, help = "可选监听端口（verify_env）")]
+        port: Option<i32>,
+        #[arg(long, help = "可选目标路径")]
+        location: Option<String>,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
+    #[command(about = "晋升唯一权威版本并将同组冲突条目降标为 superseded（绝不删除源文件）")]
+    PromoteCanonical {
+        #[arg(help = "待晋升资产 ID")]
+        artifact_id: String,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

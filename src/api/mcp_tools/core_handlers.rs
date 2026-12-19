@@ -97,6 +97,12 @@ impl McpToolRegistry {
                 out.push_str(&format!("规则理由:     {}\n", suggestion.reason));
                 out.push_str(&format!("命名建议:     {}\n", suggestion.naming_convention));
                 out.push_str(&format!("冲突状态:     {}\n", if suggestion.conflict_detected { "⚠️ 路径已存在冲突！" } else { "✅ 路径空闲可用" }));
+                if !suggestion.artifact_warnings.is_empty() {
+                    out.push_str("多 Agent 资产碰撞/防重告警:\n");
+                    for w in &suggestion.artifact_warnings {
+                        out.push_str(&format!("  ! {}\n", w));
+                    }
+                }
                 out.push_str("伴随开发与安全指引:\n");
                 for g in suggestion.guidelines {
                     out.push_str(&format!("  * {}\n", g));

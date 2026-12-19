@@ -82,6 +82,7 @@ impl DuckDbStorageProvider {
     }
 }
 
+mod artifacts;
 mod assets;
 mod assets_search;
 mod audit;

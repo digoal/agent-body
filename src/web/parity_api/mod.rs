@@ -33,6 +33,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
     None
 }
 
+pub mod artifact_endpoints;
 pub mod core_endpoints;
 pub mod gov_body_endpoints;
 pub mod memory_endpoints;
@@ -40,6 +41,7 @@ pub mod ops_endpoints;
 pub mod scan_policy_endpoints;
 pub mod skill_vault_endpoints;
 
+pub use artifact_endpoints::*;
 pub use core_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use memory_endpoints::*;

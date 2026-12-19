@@ -116,6 +116,25 @@ impl PgStorageProvider {
                  );
                  CREATE INDEX IF NOT EXISTS idx_pg_asset_segments_path ON asset_segments(asset_path, segment_index);
                  CREATE INDEX IF NOT EXISTS idx_pg_asset_segments_fts ON asset_segments USING GIN(fts_doc);
+                 CREATE TABLE IF NOT EXISTS agent_artifacts (
+                     id             TEXT PRIMARY KEY,
+                     artifact_kind  TEXT NOT NULL CHECK (artifact_kind IN ('skill', 'mcp', 'script', 'verify_env')),
+                     canonical_name TEXT NOT NULL,
+                     source_agent   TEXT NOT NULL,
+                     location       TEXT NOT NULL,
+                     description    TEXT NOT NULL DEFAULT '',
+                     content_sha256 TEXT NOT NULL DEFAULT '',
+                     listen_port    INTEGER,
+                     is_canonical   BOOLEAN NOT NULL DEFAULT FALSE,
+                     status         TEXT NOT NULL DEFAULT 'active',
+                     discovered_at  TEXT NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"+00:00\"'),
+                     updated_at     TEXT NOT NULL DEFAULT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"+00:00\"'),
+                     metadata_json  TEXT NOT NULL DEFAULT '{}',
+                     UNIQUE(artifact_kind, canonical_name, source_agent, location)
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_pg_agent_artifacts_kind_name ON agent_artifacts(artifact_kind, canonical_name);
+                 CREATE INDEX IF NOT EXISTS idx_pg_agent_artifacts_sha256 ON agent_artifacts(content_sha256);
+                 CREATE INDEX IF NOT EXISTS idx_pg_agent_artifacts_port ON agent_artifacts(listen_port);
              END $$;",
         ) { eprintln!("[PG][WARN] 增量列/索引热迁移告警: {}", e); }
 

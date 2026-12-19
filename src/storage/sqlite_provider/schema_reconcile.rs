@@ -472,6 +472,43 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         }
     }
     fts_pairs.push(("asset_segments", "asset_segments_fts"));
+
+    // 3.7. 需求 5：补齐老库缺失的 agent_artifacts 统一注册表与索引
+    let artifact_cols = list_table_columns(conn, "agent_artifacts")?;
+    if artifact_cols.is_empty() {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_artifacts (
+                 id             TEXT PRIMARY KEY,
+                 artifact_kind  TEXT NOT NULL CHECK (artifact_kind IN ('skill', 'mcp', 'script', 'verify_env')),
+                 canonical_name TEXT NOT NULL,
+                 source_agent   TEXT NOT NULL,
+                 location       TEXT NOT NULL,
+                 description    TEXT NOT NULL DEFAULT '',
+                 content_sha256 TEXT NOT NULL DEFAULT '',
+                 listen_port    INTEGER,
+                 is_canonical   INTEGER NOT NULL DEFAULT 0,
+                 status         TEXT NOT NULL DEFAULT 'active',
+                 discovered_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                 updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                 metadata_json  TEXT NOT NULL DEFAULT '{}',
+                 UNIQUE(artifact_kind, canonical_name, source_agent, location)
+             );
+             CREATE INDEX IF NOT EXISTS idx_agent_artifacts_kind_name ON agent_artifacts(artifact_kind, canonical_name);
+             CREATE INDEX IF NOT EXISTS idx_agent_artifacts_sha256 ON agent_artifacts(content_sha256);
+             CREATE INDEX IF NOT EXISTS idx_agent_artifacts_port ON agent_artifacts(listen_port);",
+        )
+        .context("补齐历史库缺失的 agent_artifacts 表与索引失败")?;
+        if !is_fresh_db {
+            eprintln!("[SQLite][MIGRATE] 已自动补齐历史库缺失的 agent_artifacts 统一资产注册表");
+            migrated_any = true;
+        }
+    } else {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_agent_artifacts_kind_name ON agent_artifacts(artifact_kind, canonical_name);
+             CREATE INDEX IF NOT EXISTS idx_agent_artifacts_sha256 ON agent_artifacts(content_sha256);
+             CREATE INDEX IF NOT EXISTS idx_agent_artifacts_port ON agent_artifacts(listen_port);",
+        )?;
+    }
     for (base_table, fts_table) in fts_pairs {
         let base_cnt: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM {}", base_table), [], |r| r.get(0))
@@ -669,6 +706,14 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![
             8i64,
             "schema reconciler v8: asset_segments + asset_segments_fts content-level semantic slices"
+        ],
+    )?;
+
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            9i64,
+            "schema reconciler v9: agent_artifacts multi-agent artifact registry and collision governance"
         ],
     )?;
 

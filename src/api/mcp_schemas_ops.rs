@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -511,6 +511,14 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "conv_id": { "type": "string", "description": "skill_wake(inject) 目标 conversationId" },
                         "target_dir": { "type": "string", "description": "skill_wake(stage) 目标原生目录（可选）" },
                         "vault_root": { "type": "string", "description": "可选显式指定冷库根目录" },
+                        "artifact_kind": { "type": "string", "enum": ["skill", "mcp", "script", "verify_env"], "description": "多 Agent 资产类型" },
+                        "artifact_id": { "type": "string", "description": "多 Agent 资产 ID（artifact_promote_canonical）" },
+                        "name": { "type": "string", "description": "待新建资产名称（artifact_check_create）" },
+                        "description": { "type": "string", "description": "待新建资产描述（artifact_check_create）" },
+                        "content_sha256": { "type": "string", "description": "待新建资产内容 SHA-256（可选）" },
+                        "listen_port": { "type": "integer", "description": "待新建实证环境监听端口（可选）" },
+                        "location": { "type": "string", "description": "待新建资产目标路径（可选）" },
+                        "include_superseded": { "type": "boolean", "default": false, "description": "碰撞检测是否包含已降标条目" },
                         "limit": { "type": "integer", "description": "返回条数上限（各 action 默认值不同：ab_compare=10, memory_quarantine/audit_pending_intents/sessions/dashboard=50, ab_report=200）" }
                     }
                 }

@@ -727,3 +727,25 @@ CREATE TRIGGER IF NOT EXISTS asset_segments_fts_update AFTER UPDATE ON asset_seg
     INSERT INTO asset_segments_fts(rowid, title, content_text, semantic_summary, entities_json, locator)
     VALUES (NEW.rowid, NEW.title, NEW.content_text, NEW.semantic_summary, NEW.entities_json, NEW.locator);
 END;
+
+-- ─── 多 Agent 沉淀资产统一注册表与 4 维碰撞防重治理 (Requirement 5) ────────
+CREATE TABLE IF NOT EXISTS agent_artifacts (
+    id             TEXT PRIMARY KEY,
+    artifact_kind  TEXT NOT NULL CHECK (artifact_kind IN ('skill', 'mcp', 'script', 'verify_env')),
+    canonical_name TEXT NOT NULL,
+    source_agent   TEXT NOT NULL,
+    location       TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    content_sha256 TEXT NOT NULL DEFAULT '',
+    listen_port    INTEGER,
+    is_canonical   INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'active',
+    discovered_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    metadata_json  TEXT NOT NULL DEFAULT '{}',
+    UNIQUE(artifact_kind, canonical_name, source_agent, location)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_artifacts_kind_name ON agent_artifacts(artifact_kind, canonical_name);
+CREATE INDEX IF NOT EXISTS idx_agent_artifacts_sha256 ON agent_artifacts(content_sha256);
+CREATE INDEX IF NOT EXISTS idx_agent_artifacts_port ON agent_artifacts(listen_port);

@@ -45,7 +45,26 @@ impl DuckDbStorageProvider {
                  updated_at       VARCHAR,
                  UNIQUE(asset_path, segment_index)
              );
-             CREATE INDEX IF NOT EXISTS idx_duck_asset_segments_path ON asset_segments(asset_path, segment_index);",
+             CREATE INDEX IF NOT EXISTS idx_duck_asset_segments_path ON asset_segments(asset_path, segment_index);
+             CREATE TABLE IF NOT EXISTS agent_artifacts (
+                 id             VARCHAR PRIMARY KEY,
+                 artifact_kind  VARCHAR NOT NULL CHECK (artifact_kind IN ('skill', 'mcp', 'script', 'verify_env')),
+                 canonical_name VARCHAR NOT NULL,
+                 source_agent   VARCHAR NOT NULL,
+                 location       VARCHAR NOT NULL,
+                 description    VARCHAR NOT NULL DEFAULT '',
+                 content_sha256 VARCHAR NOT NULL DEFAULT '',
+                 listen_port    INTEGER,
+                 is_canonical   BOOLEAN NOT NULL DEFAULT FALSE,
+                 status         VARCHAR NOT NULL DEFAULT 'active',
+                 discovered_at  VARCHAR NOT NULL,
+                 updated_at     VARCHAR NOT NULL,
+                 metadata_json  VARCHAR NOT NULL DEFAULT '{}',
+                 UNIQUE(artifact_kind, canonical_name, source_agent, location)
+             );
+             CREATE INDEX IF NOT EXISTS idx_duck_agent_artifacts_kind_name ON agent_artifacts(artifact_kind, canonical_name);
+             CREATE INDEX IF NOT EXISTS idx_duck_agent_artifacts_sha256 ON agent_artifacts(content_sha256);
+             CREATE INDEX IF NOT EXISTS idx_duck_agent_artifacts_port ON agent_artifacts(listen_port);",
         )
         .context("执行 DuckDB 增量列迁移失败")?;
 

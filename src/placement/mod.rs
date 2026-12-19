@@ -29,6 +29,8 @@ pub struct PlacementSuggestion {
     pub naming_convention: String,
     pub conflict_detected: bool,
     pub guidelines: Vec<String>,
+    #[serde(default)]
+    pub artifact_warnings: Vec<String>,
 }
 
 pub struct PlacementEngine {
@@ -77,6 +79,21 @@ impl PlacementEngine {
             guidelines.push("工程规范: 建议在同目录下配备 README.md 说明用途、依赖库及执行示例。".to_string());
         }
 
+        // 6. 联动多 Agent 资产注册表：检测待建对象是否与既有资产重名/语义重叠/端口或路径冲突
+        let artifact_warnings = crate::ecosystem::governance::suggest_placement_warnings(
+            &self.storage,
+            &req.object_type,
+            &req.name,
+            &req.intent,
+            &suggested_path,
+        );
+        if !artifact_warnings.is_empty() {
+            guidelines.push(format!(
+                "防重告警: 检测到 {} 项已有资产碰撞/复用线索，请先核验是否可直接复用。",
+                artifact_warnings.len()
+            ));
+        }
+
         Ok(PlacementSuggestion {
             suggested_path,
             rule_matched: matched_rule.rule_name.clone(),
@@ -84,6 +101,7 @@ impl PlacementEngine {
             naming_convention: format!("推荐命名格式: {}", pattern),
             conflict_detected,
             guidelines,
+            artifact_warnings,
         })
     }
 

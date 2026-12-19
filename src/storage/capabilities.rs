@@ -371,3 +371,47 @@ pub trait AssetSegmentStore: Send + Sync {
         unsupported("AssetSegmentStore", "delete_asset_segments_for_path")
     }
 }
+
+/// 需求 5：多 Agent 沉淀资产统一注册表窄能力（不扩大 StorageProvider 核心 66 方法契约）
+pub trait ArtifactRegistryStore: Send + Sync {
+    fn upsert_agent_artifact(&self, _rec: &AgentArtifactRecord) -> Result<()> {
+        unsupported("ArtifactRegistryStore", "upsert_agent_artifact")
+    }
+
+    fn list_agent_artifacts(
+        &self,
+        _artifact_kind: Option<&str>,
+        _status: Option<&str>,
+        _limit: usize,
+    ) -> Result<Vec<AgentArtifactRecord>> {
+        unsupported("ArtifactRegistryStore", "list_agent_artifacts")
+    }
+
+    fn get_agent_artifact(&self, _id: &str) -> Result<Option<AgentArtifactRecord>> {
+        unsupported("ArtifactRegistryStore", "get_agent_artifact")
+    }
+
+    fn set_agent_artifact_canonical_state(
+        &self,
+        _id: &str,
+        _is_canonical: bool,
+        _status: &str,
+        _metadata_json: &serde_json::Value,
+    ) -> Result<bool> {
+        unsupported(
+            "ArtifactRegistryStore",
+            "set_agent_artifact_canonical_state",
+        )
+    }
+
+    fn mark_missing_agent_artifacts_not_in(
+        &self,
+        _source_agent: &str,
+        _active_ids: &[String],
+    ) -> Result<usize> {
+        unsupported(
+            "ArtifactRegistryStore",
+            "mark_missing_agent_artifacts_not_in",
+        )
+    }
+}

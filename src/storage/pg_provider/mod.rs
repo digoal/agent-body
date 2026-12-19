@@ -45,6 +45,7 @@ impl PgStorageProvider {
     }
 }
 
+mod artifacts;
 mod assets;
 mod assets_search;
 mod audit;
