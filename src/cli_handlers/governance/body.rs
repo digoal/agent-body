@@ -101,6 +101,15 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     .ok()
                     .and_then(|p| p.current_tx_epoch().ok())
                     .unwrap_or(0);
+                let custom_base = cfg.workspace.base_dir
+                    != agent_body::config::Config::default().workspace.base_dir;
+                let cwd_path = std::env::current_dir().ok();
+                let workspace_root = match cwd_path {
+                    Some(ref p) if !(custom_base && !p.starts_with(&cfg.workspace.base_dir)) => {
+                        Some(p.to_string_lossy().to_string())
+                    }
+                    _ => Some(cfg.effective_workspace_base().to_string_lossy().to_string()),
+                };
                 let cp = ContinuityManager::save_capsule_with_fast_weight(
                     &storage,
                     ContinuityInput {
@@ -113,9 +122,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         open_blockers: split_csv(blockers),
                         next_step_hint: next_step,
                         token_budget: Some(300),
-                        workspace_root: std::env::current_dir()
-                            .ok()
-                            .map(|p| p.to_string_lossy().to_string()),
+                        workspace_root,
                     },
                     tx_ep,
                     base_model_id.as_deref(),

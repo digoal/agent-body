@@ -61,109 +61,9 @@ pub fn handle_cli_bridge_for_client(
     Ok(())
 }
 
-/// CLI 零 DB 文件骨架提取 (`agent-body hooks outline <path>`)
-pub fn handle_cli_outline(
-    path: &std::path::Path,
-    max_items: usize,
-    after_line: Option<usize>,
-    max_bytes: usize,
-    json_out: bool,
-) -> Result<()> {
-    let outline = crate::hooks::extract_file_outline(path, max_items)?;
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&outline)?);
-        return Ok(());
-    }
-    if let Some(compact) = crate::hooks::format_outline_compact(&outline, after_line, max_bytes) {
-        println!("{}", compact);
-    } else {
-        println!(
-            "[agent-body 文件骨架导览] {} ({}, {}L) 未检测到结构化符号。",
-            outline.path, outline.language, outline.total_lines
-        );
-    }
-    Ok(())
-}
-
-/// CLI 零 DB Transcript Token 归因审计 (`agent-body hooks token-audit`)
-pub fn handle_cli_token_audit(
-    opts: &crate::hooks::TokenAuditOptions,
-    cfg: &Config,
-) -> Result<()> {
-    let policy = TokenGuardPolicy::from_config(cfg);
-    crate::hooks::run_token_audit_cli(opts, &policy)
-}
-
-/// CLI 零 DB 离线 Transcript 回放 A/B Benchmark (`agent-body hooks replay-bench`)
-pub fn handle_cli_replay_bench(
-    opts: &crate::hooks::ReplayBenchOptions,
-    cfg: &Config,
-) -> Result<()> {
-    let policy = TokenGuardPolicy::from_config(cfg);
-    crate::hooks::run_replay_bench_cli(opts, &policy)
-}
-
-/// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
-pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool) -> Result<()> {
-    let store = ReadLedgerStore::default_host();
-    if clear {
-        let removed = store.clear_session(conversation_id)?;
-        if json_out {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "conversation_id": conversation_id,
-                    "cleared": removed,
-                }))?
-            );
-        } else {
-            println!(
-                "[ReadLedger] 会话 `{}` 账本{}",
-                conversation_id,
-                if removed { "已清理" } else { "不存在或已为空" }
-            );
-        }
-        return Ok(());
-    }
-    let summary = store.inspect_session(conversation_id);
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
-        return Ok(());
-    }
-    println!(
-        "[ReadLedger] 会话: {} | Epoch: {} | Reads: {} | Denies: {} | EstSavedLines: {} | Files: {}",
-        summary.conversation_id,
-        summary.epoch,
-        summary.total_reads,
-        summary.total_denies,
-        summary.estimated_saved_lines,
-        summary.files.len()
-    );
-    for f in &summary.files {
-        let ranges = f
-            .covered_ranges
-            .iter()
-            .map(|(s, e)| format!("L{}~{}", s, e))
-            .collect::<Vec<_>>()
-            .join(", ");
-        println!(
-            "  - {} ({}L, step={}): [{}]",
-            f.path, f.total_lines, f.last_step, ranges
-        );
-    }
-    for sub in &summary.subagents {
-        println!(
-            "  [Subagent {}] Epoch: {} | Reads: {} | Denies: {} | EstSavedLines: {} | Files: {}",
-            sub.agent_id,
-            sub.epoch,
-            sub.total_reads,
-            sub.total_denies,
-            sub.estimated_saved_lines,
-            sub.files.len()
-        );
-    }
-    Ok(())
-}
+pub use super::bridge_cli::{
+    handle_cli_outline, handle_cli_read_ledger, handle_cli_replay_bench, handle_cli_token_audit,
+};
 
 /// 已持有 `Storage` 时的桥接入口（默认 AGY 协议）
 pub fn handle_bridge_with_storage(
@@ -175,7 +75,7 @@ pub fn handle_bridge_with_storage(
     handle_bridge_with_storage_for_client(event, BridgeClient::Agy, raw_stdin, cfg, storage)
 }
 
-/// 解析 Hook 标准输入 JSON；`pre_tool` 在非 Bypass 模式下遇到非空畸形 JSON 时直接 Fail-Closed 阻断。
+/// 解析 Hook 标准输入 JSON；`pre_tool` 在非 Bypass 模式下遇到空输入或非空畸形 JSON 时直接 Fail-Closed 阻断。
 fn parse_hook_stdin_or_fail_closed(
     ev: &str,
     client: BridgeClient,
@@ -184,10 +84,43 @@ fn parse_hook_stdin_or_fail_closed(
 ) -> std::result::Result<Value, Value> {
     let trimmed = raw_stdin.trim();
     if trimmed.is_empty() {
+        if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
+            let deny = json!({
+                "decision": "deny",
+                "reason": "[agent-body 阻断] pre_tool Hook 输入为空 (fail-closed)"
+            });
+            return Err(render_outgoing_response(
+                client,
+                ev,
+                &deny,
+                &json!({}),
+                &json!({}),
+            ));
+        }
         return Ok(json!({}));
     }
     match serde_json::from_str::<Value>(trimmed) {
-        Ok(val) => Ok(val),
+        Ok(val) => {
+            if !val.is_object() {
+                if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
+                    let deny = json!({
+                        "decision": "deny",
+                        "reason": "[agent-body 阻断] pre_tool Hook 输入必须是 JSON 对象 (fail-closed)"
+                    });
+                    Err(render_outgoing_response(
+                        client,
+                        ev,
+                        &deny,
+                        &json!({}),
+                        &json!({}),
+                    ))
+                } else {
+                    Ok(json!({}))
+                }
+            } else {
+                Ok(val)
+            }
+        }
         Err(err) => {
             if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
                 let deny = json!({
@@ -2354,6 +2287,47 @@ mod tests {
             claude_out["hookSpecificOutput"]["permissionDecision"],
             "deny"
         );
+
+        let agy_empty = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Agy,
+            "   \n",
+            &cfg,
+            &ledger,
+            &wm,
+            || Err(anyhow::anyhow!("no db")),
+        )
+        .expect("agy empty stdin fail-closed");
+        assert_eq!(agy_empty["decision"], "deny");
+
+        let claude_empty = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Claude,
+            "",
+            &cfg,
+            &ledger,
+            &wm,
+            || Err(anyhow::anyhow!("no db")),
+        )
+        .expect("claude empty stdin fail-closed");
+        assert_eq!(
+            claude_empty["hookSpecificOutput"]["permissionDecision"],
+            "deny"
+        );
+
+        let mut bypass_cfg = cfg.clone();
+        bypass_cfg.runtime.mode = "bypass".to_string();
+        let bypass_empty = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Agy,
+            "",
+            &bypass_cfg,
+            &ledger,
+            &wm,
+            || Err(anyhow::anyhow!("no db")),
+        )
+        .expect("bypass empty stdin allowed");
+        assert_eq!(bypass_empty["decision"], "allow");
     }
 
     #[test]
@@ -2484,5 +2458,41 @@ mod tests {
         )
         .expect_err("unknown event must fail instead of returning {}");
         assert!(err.to_string().contains("未知的 hooks bridge 事件"));
+    }
+
+    #[test]
+    fn test_pre_tool_cli_fail_closed_for_empty_and_non_object_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: dir.path().join("body.db"),
+            ..Config::default()
+        };
+        let ledger_store = ReadLedgerStore::with_dir(dir.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(dir.path().join("wm"));
+
+        for raw in ["", "   ", "[]", "123", "\"hello\"", "null", "{bad-json"] {
+            let eff = inject_cli_cwd_if_missing(raw);
+            let out = evaluate_cli_bridge_for_client_with_stores(
+                "pre_tool",
+                BridgeClient::Agy,
+                eff.as_ref(),
+                &cfg,
+                &ledger_store,
+                &wm_store,
+                Storage::open_in_memory,
+            )
+            .expect("fail-closed deny response");
+            assert_eq!(
+                out["decision"], "deny",
+                "raw input {:?} must fail-closed deny on pre_tool",
+                raw
+            );
+        }
+
+        // 合法对象缺少 cwd 时仍自动注入 cwd
+        let injected = inject_cli_cwd_if_missing(r#"{"toolCall":{"name":"read_file"}}"#);
+        let parsed: Value = serde_json::from_str(injected.as_ref()).expect("valid json");
+        assert!(parsed.get("cwd").and_then(|v| v.as_str()).is_some());
     }
 }

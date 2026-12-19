@@ -39,6 +39,7 @@ impl PolicyMatcher {
             "**/.venv/**", "**/.venv",
             "**/.agent-body/**", "**/.agent-body",
             "**/.state/**", "**/.state",
+            "**/.ssh/**", "**/.ssh",
             "/proc/**", "/proc",
         ] {
             if let Ok(glob) = GlobBuilder::new(default_shallow)
@@ -145,5 +146,7 @@ mod tests {
         assert_eq!(matcher.match_tier(Path::new("/root/new/work/app/.git/config")), "shallow");
         assert_eq!(matcher.match_tier(Path::new("/root/new/work/app/__pycache__")), "shallow");
         assert_eq!(matcher.match_tier(Path::new("/root/new/work/app/__pycache__/a.pyc")), "shallow");
+        assert_eq!(matcher.match_tier(Path::new("/tmp/proj/.ssh")), "shallow");
+        assert_eq!(matcher.match_tier(Path::new("/tmp/proj/.ssh/id_rsa")), "shallow");
     }
 }

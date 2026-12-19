@@ -230,7 +230,7 @@ impl SqliteStorageProvider {
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_edges_relation ON fact_edges(relation)", [])?;
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_edges_tier ON fact_edges(evidence_tier)", [])?;
 
-        let base = crate::config::default_workspace_base();
+        let base = crate::config::Config::load_effective_or_default().effective_workspace_base();
         let home = crate::config::home_dir();
         for r in crate::storage::default_seed_placement_rules(&base) {
             conn.execute(
@@ -1003,5 +1003,36 @@ mod tests {
         assert!(provider.impl_get_asset_by_path(&live_file.to_string_lossy()).unwrap().is_some());
         assert!(provider.impl_get_asset_by_path(&missing_marked.to_string_lossy()).unwrap().is_none());
         assert!(provider.impl_get_asset_by_path(&virtual_active.to_string_lossy()).unwrap().is_some());
+    }
+
+    #[test]
+    fn test_seed_placement_rules_honor_custom_workspace_base_dir() {
+        let dir = tempdir().unwrap();
+        let custom_base = dir.path().join("custom_ws");
+        let cfg_path = dir.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            format!("[workspace]\nbase_dir = \"{}\"\n", custom_base.to_string_lossy()),
+        )
+        .unwrap();
+
+        let prev = std::env::var_os("AGENT_BODY_CONFIG");
+        std::env::set_var("AGENT_BODY_CONFIG", &cfg_path);
+        let db_path = dir.path().join("body.db");
+        let open_res = SqliteStorageProvider::open(&db_path);
+        match prev {
+            Some(v) => std::env::set_var("AGENT_BODY_CONFIG", v),
+            None => std::env::remove_var("AGENT_BODY_CONFIG"),
+        }
+
+        let provider = open_res.expect("open sqlite with custom config");
+        let rules = provider.impl_get_placement_rules().expect("get placement rules");
+        let custom_str = custom_base.to_string_lossy().to_string();
+        assert!(
+            rules.iter().any(|r| r.target_base_dir.starts_with(&custom_str)),
+            "预置 placement_rules 应继承自定义 [workspace].base_dir={}，实际: {:?}",
+            custom_str,
+            rules.iter().map(|r| &r.target_base_dir).collect::<Vec<_>>()
+        );
     }
 }

@@ -1,0 +1,111 @@
+//! CLI 零 DB 子命令入口辅助（自 `bridge.rs` 拆分以维持单文件 <=1000 生产行卫生门禁）
+
+use anyhow::Result;
+use serde_json::json;
+
+use crate::config::Config;
+use crate::hooks::{ReadLedgerStore, TokenGuardPolicy};
+
+/// CLI 零 DB 文件骨架提取 (`agent-body hooks outline <path>`)
+pub fn handle_cli_outline(
+    path: &std::path::Path,
+    max_items: usize,
+    after_line: Option<usize>,
+    max_bytes: usize,
+    json_out: bool,
+) -> Result<()> {
+    let outline = crate::hooks::extract_file_outline(path, max_items)?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&outline)?);
+        return Ok(());
+    }
+    if let Some(compact) = crate::hooks::format_outline_compact(&outline, after_line, max_bytes) {
+        println!("{}", compact);
+    } else {
+        println!(
+            "[agent-body 文件骨架导览] {} ({}, {}L) 未检测到结构化符号。",
+            outline.path, outline.language, outline.total_lines
+        );
+    }
+    Ok(())
+}
+
+/// CLI 零 DB Transcript Token 归因审计 (`agent-body hooks token-audit`)
+pub fn handle_cli_token_audit(
+    opts: &crate::hooks::TokenAuditOptions,
+    cfg: &Config,
+) -> Result<()> {
+    let policy = TokenGuardPolicy::from_config(cfg);
+    crate::hooks::run_token_audit_cli(opts, &policy)
+}
+
+/// CLI 零 DB 离线 Transcript 回放 A/B Benchmark (`agent-body hooks replay-bench`)
+pub fn handle_cli_replay_bench(
+    opts: &crate::hooks::ReplayBenchOptions,
+    cfg: &Config,
+) -> Result<()> {
+    let policy = TokenGuardPolicy::from_config(cfg);
+    crate::hooks::run_replay_bench_cli(opts, &policy)
+}
+
+/// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
+pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool) -> Result<()> {
+    let store = ReadLedgerStore::default_host();
+    if clear {
+        let removed = store.clear_session(conversation_id)?;
+        if json_out {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "conversation_id": conversation_id,
+                    "cleared": removed,
+                }))?
+            );
+        } else {
+            println!(
+                "[ReadLedger] 会话 `{}` 账本{}",
+                conversation_id,
+                if removed { "已清理" } else { "不存在或已为空" }
+            );
+        }
+        return Ok(());
+    }
+    let summary = store.inspect_session(conversation_id);
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(());
+    }
+    println!(
+        "[ReadLedger] 会话: {} | Epoch: {} | Reads: {} | Denies: {} | EstSavedLines: {} | Files: {}",
+        summary.conversation_id,
+        summary.epoch,
+        summary.total_reads,
+        summary.total_denies,
+        summary.estimated_saved_lines,
+        summary.files.len()
+    );
+    for f in &summary.files {
+        let ranges = f
+            .covered_ranges
+            .iter()
+            .map(|(s, e)| format!("L{}~{}", s, e))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "  - {} ({}L, step={}): [{}]",
+            f.path, f.total_lines, f.last_step, ranges
+        );
+    }
+    for sub in &summary.subagents {
+        println!(
+            "  [Subagent {}] Epoch: {} | Reads: {} | Denies: {} | EstSavedLines: {} | Files: {}",
+            sub.agent_id,
+            sub.epoch,
+            sub.total_reads,
+            sub.total_denies,
+            sub.estimated_saved_lines,
+            sub.files.len()
+        );
+    }
+    Ok(())
+}

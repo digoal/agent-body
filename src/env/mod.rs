@@ -178,10 +178,19 @@ pub fn normalize_process_command(raw: &str) -> String {
 
 fn is_noise_process(name: &str, command: &str) -> bool {
     let lower = name.to_lowercase();
-    if command.trim().is_empty() {
+    let cmd_trimmed = command.trim();
+    if cmd_trimmed.is_empty() {
         return true;
     }
-    if command.contains("CODEGRAPH_NO_WATCHDOG") {
+    if cmd_trimmed.contains("CODEGRAPH_NO_WATCHDOG") {
+        return true;
+    }
+    // macOS 系统级守护与底噪进程（仅当进程未监听业务端口时会被外层过滤）
+    if cmd_trimmed.starts_with("/System/")
+        || cmd_trimmed.starts_with("/usr/libexec/")
+        || cmd_trimmed.starts_with("/Library/Apple/")
+        || cmd_trimmed.contains("com.apple.")
+    {
         return true;
     }
     const NOISE_PREFIXES: &[&str] = &[
@@ -197,12 +206,30 @@ fn is_noise_process(name: &str, command: &str) -> bool {
         "libuv-worker",
         "v8worker",
         "asyncio_",
+        "mdworker",
     ];
     if NOISE_PREFIXES.iter().any(|p| lower.starts_with(p)) {
         return true;
     }
     const NOISE_EXACT: &[&str] = &[
         "init",
+        "launchd",
+        "windowserver",
+        "mds",
+        "mds_stores",
+        "cfprefsd",
+        "distnoted",
+        "loginwindow",
+        "trustd",
+        "usereventagent",
+        "coreaudiod",
+        "controlcenter",
+        "finder",
+        "dock",
+        "spotlight",
+        "notifyd",
+        "syslogd",
+        "logd",
         "agetty",
         "getty",
         "dbus-daemon",
@@ -333,5 +360,15 @@ mod tests {
             "MainThread",
             "node -e console.log(1) // CODEGRAPH_NO_WATCHDOG=1"
         ));
+    }
+
+    #[test]
+    fn test_is_noise_process_filters_macos_system_daemons() {
+        assert!(is_noise_process("WindowServer", "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"));
+        assert!(is_noise_process("mds_stores", "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores"));
+        assert!(is_noise_process("cfprefsd", "/usr/sbin/cfprefsd agent"));
+        assert!(is_noise_process("trustd", "/usr/libexec/trustd --agent"));
+        assert!(is_noise_process("mdworker_shared", "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mdworker_shared"));
+        assert!(!is_noise_process("postgres", "/opt/homebrew/bin/postgres -D /var/lib/pg"));
     }
 }

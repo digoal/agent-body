@@ -1364,6 +1364,19 @@ mod tests {
         };
         storage.insert_effectiveness_event(&ev1).expect("insert ev1");
         storage.insert_effectiveness_event(&ev2).expect("insert ev2");
+        storage.upsert_skill_catalog(&SkillCatalogRecord {
+            id: "bench:comp_c2_skill_0".to_string(),
+            skill_name: "bench_skill_0".to_string(),
+            root_source: "bench:comp_c2".to_string(),
+            skill_path: "/tmp/bench/SKILL.md".to_string(),
+            description: "bench temp skill".to_string(),
+            triggers: vec![],
+            est_tokens: 100,
+            has_scripts: false,
+            has_references: false,
+            status: "active".to_string(),
+            last_scanned_at: None,
+        }).expect("insert bench skill");
 
         let summary = storage.query_effectiveness_ledger("7d", None, 10).expect("query ledger");
         assert_eq!(summary.total_events, 2);
@@ -1372,7 +1385,8 @@ mod tests {
         assert_eq!(summary.by_rule.len(), 2);
 
         let removed = storage.delete_bench_sandbox_records().expect("delete sandbox");
-        assert_eq!(removed, 2); // run + ev2
+        assert_eq!(removed, 3); // run + ev2 + bench skill
+        assert!(storage.list_skills_catalog().expect("skills").is_empty());
         let after = storage.query_effectiveness_ledger("7d", None, 10).expect("query after");
         assert_eq!(after.total_events, 1);
     }

@@ -34,18 +34,15 @@ pub(crate) fn handle_init(
     };
     let current_mode = agent_body::config::RuntimeMode::parse_str(&cfg.runtime.mode)
         .unwrap_or(agent_body::config::RuntimeMode::BodyOnly);
-    let existing_cfg_path = custom_config_path
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| cfg.data_dir.join("config.toml"));
+    let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
+    let existing_cfg_path =
+        agent_body::config::resolve_config_path_with(custom_config_path, ab_env.as_deref());
     let had_existing_config = existing_cfg_path.exists();
     let prev_profile = cfg.runtime.mcp_profile.clone();
     let profile_changed_on_existing = had_existing_config && prev_profile != parsed_profile.as_str();
 
     let (config_path_display, data_dir, active_cfg, storage_opt) = if dry_run {
-        let cfg_hint = custom_config_path
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| cfg.data_dir.join("config.toml"));
-        (cfg_hint, cfg.data_dir.clone(), cfg.clone(), None)
+        (existing_cfg_path.clone(), cfg.data_dir.clone(), cfg.clone(), None)
     } else {
         let (cfg_path, mut updated_cfg) =
             Config::update_runtime_mode(custom_config_path, current_mode, None, Some(parsed_profile))?;

@@ -361,9 +361,9 @@ fn pg_tx_live_pg18_16thread_mvcc_stress_and_p99() {
     // 4. SQLite ⇄ PostgreSQL 双向热同步 + ContinuityCapsule 锚定真实 tx_epoch
     storage
         .insert_memory(&MemoryRecord {
-            provenance: "unknown".to_string(),
-            confidence: 0.0,
-            trust_level: "low".to_string(),
+            provenance: "explicit".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
             expires_at: None,
             last_verified_at: None,
             contradiction_refs: Vec::new(),

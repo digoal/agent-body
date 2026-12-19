@@ -731,8 +731,16 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                 }
                 PlatformCommands::Ports => {
                     let ports = probe.listening_ports()?;
-                    println!("平台探针 `{}` 识别监听端口 {} 个：", probe.name(), ports.len());
-                    for p in ports.iter().filter(|p| !p.is_system_daemon) {
+                    let user_ports: Vec<_> = ports.iter().filter(|p| !p.is_system_daemon).collect();
+                    let filtered_sys = ports.len().saturating_sub(user_ports.len());
+                    println!(
+                        "平台探针 `{}` 识别监听端口 {} 个（非系统服务 {} 个，已过滤系统底噪 {} 个）：",
+                        probe.name(),
+                        ports.len(),
+                        user_ports.len(),
+                        filtered_sys
+                    );
+                    for p in user_ports {
                         let pid_str = p.pid.map(|id| id.to_string()).unwrap_or_else(|| "-".to_string());
                         println!("  - {}/{} {} pid={} {}", p.port, p.protocol, p.bind_ip, pid_str, p.process_name.as_deref().unwrap_or("-"));
                     }

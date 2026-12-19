@@ -2053,6 +2053,29 @@ mod tests {
     }
 
     #[test]
+    fn test_mcp_body_hook_pre_rejects_missing_or_invalid_required_args() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let registry = McpToolRegistry::with_profile(storage, crate::config::McpToolProfile::Full);
+
+        for (label, payload) in [
+            ("missing_both", serde_json::json!({})),
+            ("empty_tool_name", serde_json::json!({"tool_name": "   ", "args": {}})),
+            ("missing_args", serde_json::json!({"tool_name": "run_command"})),
+            ("non_object_args", serde_json::json!({"tool_name": "run_command", "args": "ls"})),
+        ] {
+            let err = registry
+                .call_tool("body_hook_pre", payload)
+                .expect_err(&format!("{} must be rejected", label));
+            assert!(
+                err.to_string().contains("body_hook_pre 缺少必填参数或参数非法"),
+                "unexpected error for {}: {}",
+                label,
+                err
+            );
+        }
+    }
+
+    #[test]
     fn test_body_memory_audit_rejects_fast_weight_and_sleep_together() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let registry = McpToolRegistry::with_profile(storage, crate::config::McpToolProfile::Full);

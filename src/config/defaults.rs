@@ -486,3 +486,18 @@ pub(super) fn apply_config_env_overrides(cfg: &mut Config) {
         }
     }
 }
+
+static PROCESS_CONFIG_PATH: std::sync::RwLock<Option<PathBuf>> =
+    std::sync::RwLock::new(None);
+
+/// 注册当前进程通过 `--config` 传入的配置文件路径，供无参 `Config::load_effective_or_default()` 统一读取。
+pub fn set_process_config_path(path: Option<&std::path::Path>) {
+    if let Ok(mut guard) = PROCESS_CONFIG_PATH.write() {
+        *guard = path.map(std::path::Path::to_path_buf);
+    }
+}
+
+/// 读取当前进程注册的 `--config` 配置文件路径。
+pub fn process_config_path() -> Option<PathBuf> {
+    PROCESS_CONFIG_PATH.read().ok().and_then(|g| g.clone())
+}

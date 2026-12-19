@@ -25,7 +25,13 @@ pub fn handle_projections(
             let duckdb_path = duckdb_path
                 .map(PathBuf::from)
                 .unwrap_or_else(|| cfg.data_dir.join("body.duckdb"));
-            let chain_path = chain_path.map(PathBuf::from);
+            let chain_path = chain_path.map(PathBuf::from).or_else(|| {
+                if std::env::var_os("AGENT_BODY_AUDIT_CHAIN").is_some() {
+                    None
+                } else {
+                    Some(cfg.data_dir.join("audit_chain.jsonl"))
+                }
+            });
             let report = projections::rebuild(
                 &storage,
                 selection,
@@ -63,7 +69,13 @@ pub fn handle_projections(
             let duckdb_path = duckdb_path
                 .map(PathBuf::from)
                 .unwrap_or_else(|| cfg.data_dir.join("body.duckdb"));
-            let chain_path = chain_path.map(PathBuf::from);
+            let chain_path = chain_path.map(PathBuf::from).or_else(|| {
+                if std::env::var_os("AGENT_BODY_AUDIT_CHAIN").is_some() {
+                    None
+                } else {
+                    Some(cfg.data_dir.join("audit_chain.jsonl"))
+                }
+            });
             let report = projections::check(
                 &storage,
                 selection,

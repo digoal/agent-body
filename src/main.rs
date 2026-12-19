@@ -21,6 +21,9 @@ fn main() -> Result<()> {
     }
 
     let cli = Cli::parse();
+    if let Some(cfg_path) = cli.config.as_deref() {
+        agent_body::config::set_process_config_path(Some(cfg_path));
+    }
     if let Commands::Init {
         profile,
         client,

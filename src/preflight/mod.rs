@@ -231,7 +231,10 @@ impl PreflightChecker {
             let db_file = config
                 .map(|c| c.db_path.clone())
                 .unwrap_or_else(|| data_dir.join("body.db"));
-            for path in [&config_file, &db_file] {
+            let duckdb_file = config
+                .and_then(|c| c.storage.duckdb_path.clone())
+                .unwrap_or_else(|| data_dir.join("body.duckdb"));
+            for path in [&config_file, &db_file, &duckdb_file] {
                 if path.exists() {
                     if let Ok(meta) = fs::metadata(path) {
                         let mode = meta.permissions().mode() & 0o777;

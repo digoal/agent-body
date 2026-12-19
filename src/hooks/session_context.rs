@@ -831,11 +831,18 @@ fn neutralize_override_phrases(input: &str) -> String {
         let mut offset = 0usize;
         while let Some(pos) = lower[offset..].find(pat) {
             let start = offset + pos;
-            let end = start + pat.len();
-            if input.is_char_boundary(start) && input.is_char_boundary(end) {
+            let pat_end = start + pat.len();
+            if input.is_char_boundary(start) && input.is_char_boundary(pat_end) {
+                let tail = &input[pat_end..];
+                let rel_end = tail
+                    .find([';', '；', '.', '。', '\n', '\r', '!', '！', '?', '？'])
+                    .unwrap_or(tail.len());
+                let end = pat_end + rel_end;
                 ranges.push((start, end));
+                offset = end;
+            } else {
+                offset = pat_end;
             }
-            offset = end;
         }
     }
     if ranges.is_empty() {

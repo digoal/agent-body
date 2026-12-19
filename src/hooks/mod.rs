@@ -3,6 +3,7 @@ use serde_json::Value;
 
 pub mod auto_sync;
 pub mod bridge;
+pub(crate) mod bridge_cli;
 pub mod bridge_clients;
 pub(crate) mod bridge_helpers;
 pub(crate) mod bridge_lifecycle;

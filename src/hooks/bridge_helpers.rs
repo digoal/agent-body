@@ -80,13 +80,15 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
 }
 
 /// 当 CLI stdin JSON 对象缺少 `cwd` 与 `workspace_roots` 时，回退注入当前进程工作目录
+///
+/// 安全契约：仅改写已成功解析为 JSON 对象的输入；空输入、非法 JSON 或非对象 JSON 原样透传，
+/// 确保 `pre_tool` 等 Fail-Closed 校验不被伪造的 `{"cwd": ...}` 绕过。
 pub(crate) fn inject_cli_cwd_if_missing(raw_stdin: &str) -> std::borrow::Cow<'_, str> {
     let trimmed = raw_stdin.trim();
-    let parsed: Option<Value> = if trimmed.is_empty() {
-        Some(serde_json::json!({}))
-    } else {
-        serde_json::from_str(trimmed).ok()
-    };
+    if trimmed.is_empty() {
+        return std::borrow::Cow::Borrowed(raw_stdin);
+    }
+    let parsed: Option<Value> = serde_json::from_str(trimmed).ok();
     let Some(mut obj) = parsed else {
         return std::borrow::Cow::Borrowed(raw_stdin);
     };

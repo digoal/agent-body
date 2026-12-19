@@ -276,8 +276,14 @@ impl AuditLogger {
             }
         }
 
-        let action = input.action_envelope.clone();
+        let explicit_action = input.action_envelope.clone();
         let rec = Self::build_sanitized_record(input);
+        let action = Some(explicit_action.unwrap_or_else(|| {
+            ActionEnvelope::new(
+                &rec.trace_id,
+                format!("audit.{}.{}", rec.domain.to_lowercase(), rec.category),
+            )
+        }));
         crate::storage::canonical::record_audit_event(
             storage.provider().as_ref(),
             &rec,
@@ -587,6 +593,30 @@ mod tests {
         let report = crate::audit::projections::rebuild(&storage, selection, true, None, None)
             .expect("projection rebuild");
         assert!(report.source_events >= 1);
+    }
+
+    #[test]
+    fn test_record_populates_fallback_action_envelope_for_canonical_event() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let rec = AuditLogger::record(
+            &storage,
+            AuditEventInput::in_agent("cli", "demo", "check_envelope")
+                .with_target("system", "local")
+                .with_outcome("success"),
+        )
+        .expect("record")
+        .expect("emitted");
+        let event = storage
+            .provider()
+            .event_get(&rec.event_id)
+            .expect("event_get")
+            .expect("kernel_event_log record should exist");
+        let action_id = event.action.as_ref().map(|a| a.action_id.as_str());
+        assert!(
+            action_id.is_some_and(|s| s.starts_with("action-")),
+            "未显式传 ActionEnvelope 时应自动补齐 action_id，实际: {:?}",
+            action_id
+        );
     }
 }
 

@@ -57,8 +57,8 @@ pub struct Config {
     pub pipelines: Vec<crate::hooks::HookPipeline>,
 }
 
-
 mod defaults;
+pub use defaults::{process_config_path, set_process_config_path};
 mod types;
 pub use types::*;
 
@@ -350,18 +350,17 @@ impl Config {
         defaults::apply_config_env_overrides(self);
     }
 
-    /// 无异常读取当前生效配置；若加载失败则安全回退到 `Config::default()`
-    /// 单元测试模式下除非显式指定 `AGENT_BODY_CONFIG`，否则隔离宿主机真实配置以保持零外部污染
     /// 仅在已显式配置且配置文件已存在时读取 TOML；测试态或未初始化时返回默认值且绝不写盘
     pub fn load_effective_or_default() -> Self {
+        if let Some(p) = process_config_path() {
+            return if p.exists() { Self::load_or_default(Some(&p)).unwrap_or_default() } else { Self::default() };
+        }
         if cfg!(test) && std::env::var_os("AGENT_BODY_CONFIG").is_none() {
             return Self::default();
         }
         let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
         let config_path = resolve_config_path_with(None, ab_env.as_deref());
-        if !config_path.exists() {
-            return Self::default();
-        }
+        if !config_path.exists() { return Self::default(); }
         Self::load_or_default(None).unwrap_or_default()
     }
 
@@ -1335,5 +1334,27 @@ timeout_ms = 1000
         // 合法嵌套不存在子目录必须允许
         let ok_nested = tmp.path().join("safe_sub").join("out.txt");
         assert!(cfg.is_allowed_temp_path(&ok_nested));
+    }
+
+    #[test]
+    fn test_process_config_path_overrides_load_effective_or_default() {
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                set_process_config_path(None);
+            }
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let custom_ws = tmp.path().join("custom_ws");
+        let cfg_path = tmp.path().join("config.toml");
+        let toml_body = format!(
+            "[workspace]\nbase_dir = \"{}\"\n",
+            custom_ws.to_string_lossy().replace('\\', "\\\\")
+        );
+        std::fs::write(&cfg_path, toml_body).expect("write config");
+        let _guard = ResetGuard;
+        set_process_config_path(Some(&cfg_path));
+        let loaded = Config::load_effective_or_default();
+        assert_eq!(loaded.effective_workspace_base(), custom_ws);
     }
 }

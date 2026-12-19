@@ -26,6 +26,23 @@ pub struct LinksEngine {
     workspace_bases: Vec<String>,
 }
 
+/// 词法规范化路径（消除 `.` 与 `..`，不要求路径已存在）
+fn normalize_lexical_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// 判断路径是否为动态格式化模板、示例占位符或临时日志路径（避免产生假阳性依赖边）
 pub(crate) fn is_non_static_link_target(target: &str, trailing_char: Option<char>) -> bool {
     if target.is_empty() {
@@ -567,7 +584,22 @@ impl LinksEngine {
             // 2. 语法级 Shell source 或外部脚本调用
             if is_shell {
                 if let Some(cap) = sh_source_re.captures(trimmed).or_else(|| sh_exec_re.captures(trimmed)) {
-                let script_target = cap[1].to_string();
+                let raw_target = cap[1].to_string();
+                let script_target = if !raw_target.starts_with('/') && !raw_target.contains('$') {
+                    if let Some(parent) = std::path::Path::new(asset_path).parent() {
+                        let candidate = normalize_lexical_path(&parent.join(&raw_target));
+                        let cand_str = candidate.to_string_lossy().to_string();
+                        if candidate.exists() || base_prefixes.iter().any(|p| cand_str.starts_with(p)) {
+                            cand_str
+                        } else {
+                            raw_target.clone()
+                        }
+                    } else {
+                        raw_target.clone()
+                    }
+                } else {
+                    raw_target.clone()
+                };
                 let in_workspace = base_prefixes.iter().any(|p| script_target.starts_with(p));
                 if in_workspace || script_target.ends_with(".sh") || script_target.ends_with(".py") {
                     let link = LinkRecord {
@@ -1027,5 +1059,27 @@ mod tests {
             .expect("query_links");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].source_id, app.to_string_lossy());
+    }
+
+    #[test]
+    fn test_discover_links_shell_relative_python_script_and_impact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app_py = dir.path().join("app.py");
+        let run_sh = dir.path().join("run.sh");
+        std::fs::write(&app_py, "print('ok')\n").expect("write app.py");
+        std::fs::write(&run_sh, "#!/bin/sh\npython3 app.py\n").expect("write run.sh");
+
+        let storage = std::sync::Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let engine = LinksEngine::new(storage);
+        let cnt = engine.refresh_links_for_asset(&run_sh).expect("refresh run.sh");
+        assert_eq!(cnt, 1, "run.sh 调用 relative python3 app.py 应建立依赖边");
+
+        let app_str = app_py.to_string_lossy().to_string();
+        let inbound = engine.query_links("asset", &app_str).expect("query inbound");
+        assert!(
+            inbound.iter().any(|l| l.source_id == run_sh.to_string_lossy() && l.target_id == app_str),
+            "app.py 应能反查到 run.sh 的绝对路径依赖边，实际: {:?}",
+            inbound
+        );
     }
 }

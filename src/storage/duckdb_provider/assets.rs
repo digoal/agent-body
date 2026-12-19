@@ -108,7 +108,7 @@ impl DuckDbStorageProvider {
         }
 
         let now = chrono::Utc::now().to_rfc3339();
-        let base = crate::config::default_workspace_base();
+        let base = crate::config::Config::load_effective_or_default().effective_workspace_base();
         let home = crate::config::home_dir();
 
         // 预置放置规则（使用 ON CONFLICT DO NOTHING 避免覆写用户自定义规则）

@@ -399,11 +399,20 @@ impl PgStorageProvider {
                     &[],
                 ) {
                     for r in ev_rows {
-                        let p_opt: Option<String> = r.get(0);
-                        if let Some(tok) = p_opt
-                            .as_deref()
-                            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-                            .and_then(|v| v.get("fencing_token").and_then(|x| x.as_u64()))
+                        let p_val = r
+                            .try_get::<_, Option<serde_json::Value>>(0)
+                            .ok()
+                            .flatten()
+                            .or_else(|| {
+                                r.try_get::<_, Option<String>>(0)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                            });
+                        if let Some(tok) = p_val
+                            .as_ref()
+                            .and_then(|v| v.get("fencing_token"))
+                            .and_then(|x| x.as_u64())
                         {
                             if let Ok(tok_i64) = i64::try_from(tok) {
                                 max_seen = max_seen.max(tok_i64);

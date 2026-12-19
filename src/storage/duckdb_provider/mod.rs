@@ -17,9 +17,11 @@ impl DuckDbStorageProvider {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("创建 DuckDB 数据库目录失败: {:?}", parent))?;
+            crate::config::restrict_private_permissions(parent, true);
         }
         let conn = Connection::open(path)
             .with_context(|| format!("打开 DuckDB 数据库文件失败: {:?}", path))?;
+        crate::config::restrict_private_permissions(path, false);
         if let Err(e) = conn.execute_batch("SET threads = 2; SET memory_limit = '256MB';") { eprintln!("[DuckDB][WARN] 设置内存限制失败: {}", e); }
         let provider = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -629,5 +631,18 @@ pub mod tests {
         assert_eq!(sum.total_events, 2);
         assert_eq!(sum.in_agent_count, 1);
         assert_eq!(sum.out_of_agent_count, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_duckdb_open_restricts_file_mode_to_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("body.duckdb");
+        let _provider = DuckDbStorageProvider::open(&db_path).expect("open duckdb");
+        let file_mode = std::fs::metadata(&db_path).expect("file metadata").permissions().mode() & 0o777;
+        let dir_mode = std::fs::metadata(dir.path()).expect("dir metadata").permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600, "body.duckdb 权限应收紧为 0600，实际 {:o}", file_mode);
+        assert_eq!(dir_mode, 0o700, "body.duckdb 父目录权限应收紧为 0700，实际 {:o}", dir_mode);
     }
 }

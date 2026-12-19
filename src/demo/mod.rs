@@ -769,6 +769,9 @@ impl DemoEngine {
                     .map(|c| ContinuityManager::render_brief_snippet(c, 300))
                     .unwrap_or_default();
 
+                let ready_organs = manifest.organs.iter().filter(|o| o.status == "ready").count();
+                let total_organs = manifest.organs.len();
+
                 Ok(DemoExecutionResult {
                     scenario_id: "scene-7".into(),
                     title: "换脑不失忆 · 跨大脑 1ms 本体接力".into(),
@@ -776,7 +779,7 @@ impl DemoEngine {
                     analogy: "大脑（LLM）像随时可以换班的主治医生，而 Agent 本体是永驻宿主机、自带六大器官体征和病历接力胶囊的数字躯干——早班医生交棒，晚班医生 1 毫秒无缝接手不重新拍片。".into(),
                     intent_summary: "当任务从 Antigravity 切换到 Claude Code 或定时 Cron 时，由宿主机本体保管脱敏防投毒接力胶囊与五维生命体征，实现换脑不失忆、换壳不换魂。".into(),
                     hero_metrics: vec![
-                        serde_json::json!({"label": "6 器官本体就绪", "value": format!("{} / 6 Ready", manifest.organs.len()), "tone": "ok"}),
+                        serde_json::json!({"label": "6 器官本体就绪", "value": format!("{} / {} Ready", ready_organs, total_organs), "tone": if ready_organs == total_organs { "ok" } else { "info" }}),
                         serde_json::json!({"label": "五维稳态评分", "value": format!("{:.1} / 100", vitals.overall_score), "tone": "info"}),
                         serde_json::json!({"label": "接力与红线", "value": "1ms 接棒 · L3 拦截", "tone": "ok"}),
                     ],

@@ -189,6 +189,8 @@ pub(crate) fn scan_fdw_inner(
         }
     }
 
+    // 剥离调用方直接传入的不可信 host_label:*，仅保留内核注册的 PlannerRewriteHook 注入的可信标签
+    ctx.params.retain(|k, _| !k.starts_with("host_label:"));
     if let PlanRewriteVerdict::Reject { reason } = hooks.run_planner_rewrite_probe(ctx) {
         action = action.with_policy(PolicyDecision::Deny {
             reason: reason.clone(),
@@ -215,6 +217,11 @@ pub(crate) fn scan_fdw_inner(
         );
         bail!("PLAN_REJECTED: {reason}");
     }
+    let trusted_host_labels: std::collections::BTreeMap<String, String> = ctx
+        .params
+        .iter()
+        .filter_map(|(k, v)| k.strip_prefix("host_label:").map(|lk| (lk.to_string(), v.clone())))
+        .collect();
     action = action.with_policy(PolicyDecision::Allow);
     ctx.action = Some(action.clone());
 
@@ -265,7 +272,19 @@ pub(crate) fn scan_fdw_inner(
 
     let mut out = Vec::with_capacity(raw_tuples.len());
     for mut tuple in raw_tuples {
-        // 禁止从不可信调用方 ctx.params 注入 host_label:*（防止伪造 RLS 宿主机标签）
+        // 仅注入由内核注册的可信 PlannerRewriteHook 产出的 host_label:* 标签
+        if !trusted_host_labels.is_empty() {
+            let mut labeled = false;
+            for (k, v) in &trusted_host_labels {
+                if let std::collections::btree_map::Entry::Vacant(e) = tuple.host_labels.entry(k.clone()) {
+                    e.insert(v.clone());
+                    labeled = true;
+                }
+            }
+            if labeled {
+                tuple = tuple.with_computed_sha256();
+            }
+        }
         // 若元组返回的 entity_type 未在前置 supported_types 中校验过，补充执行对象访问控制
         let mut per_tuple_rls = None;
         if !entity_types.contains(&tuple.entity_type.as_str()) {
@@ -595,5 +614,100 @@ mod tests {
             rows.is_empty(),
             "spoofed host_label:env=prod from ctx.params must NOT satisfy RLS"
         );
+    }
+
+    struct TrustedEnvLabelHook;
+
+    impl agent_body_sdk::PlannerRewriteHook for TrustedEnvLabelHook {
+        fn hook_id(&self) -> &'static str {
+            "hook:test_trusted_labels"
+        }
+
+        fn priority(&self) -> i32 {
+            10
+        }
+
+        fn fail_policy(&self) -> agent_body_sdk::FailPolicy {
+            agent_body_sdk::FailPolicy::FailClosed
+        }
+
+        fn rewrite_search_plan(
+            &self,
+            _plan: &mut agent_body_sdk::SearchPlan,
+            _caller: &CallerIdentity,
+        ) -> anyhow::Result<PlanRewriteVerdict> {
+            Ok(PlanRewriteVerdict::Proceed)
+        }
+
+        fn rewrite_probe_context(
+            &self,
+            ctx: &mut ProbeContext,
+        ) -> anyhow::Result<PlanRewriteVerdict> {
+            ctx.params
+                .insert("host_label:env".to_string(), "prod".to_string());
+            Ok(PlanRewriteVerdict::Modified)
+        }
+    }
+
+    #[test]
+    fn test_fdw_stamps_trusted_planner_rewrite_host_labels_for_rls() {
+        let mut hooks = HookChain::new();
+        hooks.register(HookRegistration::ClientAuth(Arc::new(AllowAllAuth)));
+        hooks.register(HookRegistration::ObjectAccess(Arc::new(DenySecretAndRlsHook)));
+        hooks.register(HookRegistration::PlannerRewrite(Arc::new(
+            TrustedEnvLabelHook,
+        )));
+
+        let waits = KernelWaitRegistry::new();
+        let auth_ctx = ClientAuthContext {
+            transport: TransportKind::Cli,
+            cert: None,
+            bearer_token: None,
+            method: "cli".to_string(),
+            path: "fdw".to_string(),
+            is_loopback: true,
+            is_read_only: true,
+        };
+
+        let tuple = EvidenceTuple {
+            evidence_id: "ev-trusted-1".to_string(),
+            host_id: "host-a".to_string(),
+            host_labels: BTreeMap::new(),
+            entity_type: "entity:public".to_string(),
+            entity_id: "e1".to_string(),
+            source_ext: "ext:demo".to_string(),
+            evidence_tier: "L1_EXPLICIT".to_string(),
+            collected_at: "2026-12-18T00:00:00Z".to_string(),
+            ttl_sec: 30,
+            payload: serde_json::json!({}),
+            redacted: false,
+            evidence_sha256: String::new(),
+        };
+        let mut fdws: BTreeMap<String, Arc<dyn FdwRoutine>> = BTreeMap::new();
+        fdws.insert(
+            "fdw:test_trusted".to_string(),
+            Arc::new(MultiTypeFdw {
+                types: &["entity:public"],
+                tuples: vec![tuple],
+            }),
+        );
+        let mut ctx = ProbeContext::default();
+        // 调用方尝试伪造额外标签，必须在前置剥离
+        ctx.params
+            .insert("host_label:tenant_id".to_string(), "evil".to_string());
+        let rows = scan_fdw_inner(
+            &fdws,
+            &hooks,
+            &waits,
+            None,
+            "fdw:test_trusted",
+            Some("t"),
+            &mut ctx,
+            &auth_ctx,
+        )
+        .expect("trusted planner hook labels should pass RLS");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].host_labels.get("env").map(String::as_str), Some("prod"));
+        assert!(!rows[0].host_labels.contains_key("tenant_id"));
     }
 }

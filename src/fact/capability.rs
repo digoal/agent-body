@@ -563,20 +563,32 @@ impl CapabilityEngine {
             }
         }
 
-        // 若内置字典未高分命中，尝试按单命令 token 在宿主机 $PATH 中直接探测真实二进制
+        // 若内置字典未高分命中，尝试按原始词与别名扩展词在宿主机 $PATH 中直接探测真实二进制
         if !strong_builtin_hit {
-            for token in &tokens {
+            let mut candidates: Vec<&str> = Vec::with_capacity(tokens.len() + expanded_terms.len());
+            for t in &tokens {
+                if !candidates.contains(t) {
+                    candidates.push(*t);
+                }
+            }
+            for t in &expanded_terms {
+                let s = t.as_str();
+                if !candidates.contains(&s) {
+                    candidates.push(s);
+                }
+            }
+            for token in candidates {
                 let valid_cmd = token.len() >= 2
                     && token.len() <= 32
                     && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'));
-                if valid_cmd && !self.registry.contains_key(*token) {
+                if valid_cmd && !self.registry.contains_key(token) {
                     if let Some(abs_path) = Self::find_binary_in_paths(token, &self.path_dirs) {
                         // query() 为热路径内存/路径语义检索，禁止同步派生外部子进程；版本探测由离线 scan_host() 负责。
                         let dyn_cap = ToolCapability {
-                            tool_name: (*token).to_string(),
+                            tool_name: token.to_string(),
                             category: "host_binary".to_string(),
                             description: format!("宿主机 $PATH 中探测到的本地可执行工具 `{}`", token),
-                            tags: vec![(*token).to_string()],
+                            tags: vec![token.to_string()],
                             installed: true,
                             path: Some(abs_path.to_string_lossy().to_string()),
                             version: None,
@@ -899,5 +911,29 @@ mod tests {
         let top = result.top_recommendation.expect("pg 应命中内置 psql");
         assert_eq!(top.tool_name, "psql", "pg 不应误命中 ripgrep (rg)");
         assert!(!result.all_matching_tools.iter().any(|t| t.tool_name == "rg"));
+    }
+
+    #[test]
+    fn test_query_k8s_expands_and_hits_fake_kubectl_in_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kubectl = dir.path().join("kubectl");
+        std::fs::write(&kubectl, "#!/bin/sh\necho kubectl-fake\n").expect("write kubectl");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&kubectl).expect("meta").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&kubectl, perms).expect("chmod");
+        }
+        let mut engine = CapabilityEngine::new();
+        engine.path_dirs = vec![dir.path().to_path_buf()];
+        engine.scan_host_paths_only();
+
+        let result = engine.query("k8s");
+        assert!(
+            result.all_matching_tools.iter().any(|t| t.tool_name == "kubectl" && t.installed),
+            "query(\"k8s\") 应通过词表扩展命中 PATH 中的 kubectl，实际: {:?}",
+            result.all_matching_tools.iter().map(|t| (&t.tool_name, t.installed)).collect::<Vec<_>>()
+        );
     }
 }

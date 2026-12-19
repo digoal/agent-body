@@ -276,8 +276,25 @@ impl McpToolRegistry {
             }
 
             "body_hook_pre" => {
-                let tool_name = args.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
-                let tool_args = args.get("args").cloned().unwrap_or(serde_json::json!({}));
+                let tool_name = args
+                    .get("tool_name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "body_hook_pre 缺少必填参数或参数非法: tool_name 必须为非空字符串"
+                        )
+                    })?;
+                let tool_args = args
+                    .get("args")
+                    .filter(|v| v.is_object())
+                    .cloned()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "body_hook_pre 缺少必填参数或参数非法: args 必须为 JSON 对象"
+                        )
+                    })?;
                 let engine = crate::api::hooks::AgentHookEngine::new(self.storage.clone());
                 let ambient = crate::body::agent_identity::current();
                 let caller_agent = args

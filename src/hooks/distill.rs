@@ -244,7 +244,11 @@ pub fn distill_output(
         DistillKind::GitDiff => distill_git_diff(&lines, max_lines),
         DistillKind::SearchList => distill_search_list(&lines, max_lines),
         DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => {
-            distill_head_tail(&lines, max_lines)
+            if exit_code != 0 {
+                distill_head_tail_with_anchors(&lines, max_lines)
+            } else {
+                distill_head_tail(&lines, max_lines)
+            }
         }
     };
 
@@ -331,14 +335,24 @@ fn is_build_summary_line(line: &str) -> bool {
 
 fn is_failure_anchor(line: &str) -> bool {
     let t = line.trim();
+    let lower = t.to_ascii_lowercase();
     t.contains("FAILED")
         || t.contains("panicked at")
-        || t.starts_with("error[")
-        || t.starts_with("error:")
+        || lower.starts_with("error[")
+        || lower.starts_with("error:")
+        || lower.starts_with("[error]")
+        || lower.starts_with("fatal:")
+        || lower.starts_with("[fatal]")
+        || lower.starts_with("critical:")
+        || lower.starts_with("[critical]")
         || t.contains("assertion")
         || t == "failures:"
         || t.starts_with("---- ")
         || t.contains("Error:")
+        || lower.contains(" error:")
+        || lower.contains("[error]")
+        || lower.contains("fatal:")
+        || lower.contains("critical:")
         || t.contains("Traceback (most recent call last)")
         || t.contains("exit status")
 }
@@ -533,6 +547,55 @@ fn distill_search_list(lines: &[&str], max_lines: usize) -> Vec<String> {
     out
 }
 
+fn distill_head_tail_with_anchors(lines: &[&str], max_lines: usize) -> Vec<String> {
+    if lines.len() <= max_lines {
+        return lines.iter().map(|s| (*s).to_string()).collect();
+    }
+    let anchor_indices: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| is_failure_anchor(l).then_some(i))
+        .take(20)
+        .collect();
+    if anchor_indices.is_empty() {
+        return distill_head_tail(lines, max_lines);
+    }
+    let usable = max_lines.saturating_sub(2).max(4);
+    let anchor_budget = anchor_indices.len().min((usable / 3).max(1));
+    let remaining = usable.saturating_sub(anchor_budget);
+    let head_n = (remaining * 50) / 100;
+    let tail_n = remaining.saturating_sub(head_n);
+    let tail_start = lines.len().saturating_sub(tail_n);
+
+    let mut out: Vec<String> = Vec::with_capacity(max_lines);
+    for l in &lines[..head_n] {
+        out.push((*l).to_string());
+    }
+    let mid_anchors: Vec<usize> = anchor_indices
+        .into_iter()
+        .filter(|&i| i >= head_n && i < tail_start)
+        .take(anchor_budget)
+        .collect();
+    if !mid_anchors.is_empty() {
+        out.push(format!(
+            "... [保留中间 {} 条错误锚点行] ...",
+            mid_anchors.len()
+        ));
+        for idx in mid_anchors {
+            out.push(lines[idx].to_string());
+        }
+    } else {
+        let skipped = tail_start.saturating_sub(head_n);
+        out.push(format!("... [省略 {} 行] ...", skipped));
+    }
+    if tail_n > 0 {
+        for l in &lines[tail_start..] {
+            out.push((*l).to_string());
+        }
+    }
+    out
+}
+
 fn distill_head_tail(lines: &[&str], max_lines: usize) -> Vec<String> {
     if lines.len() <= max_lines {
         return lines.iter().map(|s| (*s).to_string()).collect();
@@ -642,6 +705,21 @@ fn cap_bytes_head_tail_utf8(text: &str, max_bytes: usize) -> String {
 }
 
 fn distill_log_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("AGENT_BODY_TMP_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("distill");
+        }
+    }
+    let cfg = crate::config::Config::load_effective_or_default();
+    let default_tmp = crate::config::Config::default().workspace.temp_dir;
+    if cfg.workspace.temp_dir != default_tmp
+        || std::env::var("AGENT_BODY_CONFIG")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return cfg.effective_temp_dir().join("distill");
+    }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| "/tmp".to_string());
@@ -966,5 +1044,35 @@ mod tests {
         assert_eq!(res.out_bytes, raw.len());
         assert_eq!(res.out_lines, 20);
         assert_eq!(res.text, raw);
+    }
+
+    #[test]
+    fn test_generic_nonzero_preserves_uppercase_error_anchor_and_honors_tmp_env() {
+        let mut lines: Vec<String> = (1..=40).map(|i| format!("info line {}", i)).collect();
+        lines[20] = "ERROR: connection refused on port 5432".to_string();
+        let raw = lines.join("\n");
+        let res = distill_output(&raw, DistillKind::Generic, 1, 16, 4096);
+        assert!(res.distilled);
+        assert!(
+            res.text.contains("ERROR: connection refused on port 5432"),
+            "uppercase ERROR anchor missing: {}",
+            res.text
+        );
+        assert!(is_failure_anchor("[ERROR] boom"));
+        assert!(is_failure_anchor("FATAL: out of memory"));
+        assert!(is_failure_anchor("CRITICAL: corrupted state"));
+
+        let prev = std::env::var("AGENT_BODY_TMP_DIR").ok();
+        std::env::set_var("AGENT_BODY_TMP_DIR", "/tmp/ab-distill-env-test");
+        let resolved = distill_log_dir();
+        if let Some(v) = prev {
+            std::env::set_var("AGENT_BODY_TMP_DIR", v);
+        } else {
+            std::env::remove_var("AGENT_BODY_TMP_DIR");
+        }
+        assert_eq!(
+            resolved,
+            PathBuf::from("/tmp/ab-distill-env-test").join("distill")
+        );
     }
 }

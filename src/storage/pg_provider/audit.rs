@@ -427,6 +427,10 @@ impl PgStorageProvider {
             "DELETE FROM audit_events WHERE session_id LIKE 'bench:%' OR target_id LIKE '%bench:%'",
             &[],
         )? as usize;
+        removed += client.execute(
+            "DELETE FROM skills_catalog WHERE id LIKE 'bench:%' OR id LIKE 'bench-%' OR root_source LIKE 'bench:%'",
+            &[],
+        )? as usize;
         Ok(removed)
     }
 

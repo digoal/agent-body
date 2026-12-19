@@ -129,7 +129,7 @@ impl PgStorageProvider {
                 .context("记录 PostgreSQL v6 迁移版本失败")?;
         }
 
-        let base = crate::config::default_workspace_base();
+        let base = crate::config::Config::load_effective_or_default().effective_workspace_base();
         let home = crate::config::home_dir();
 
         // 预置放置规范规则

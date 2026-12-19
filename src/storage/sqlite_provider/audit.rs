@@ -496,6 +496,10 @@ impl SqliteStorageProvider {
             "DELETE FROM audit_events WHERE session_id LIKE 'bench:%' OR target_id LIKE '%bench:%'",
             [],
         )?;
+        removed += conn.execute(
+            "DELETE FROM skills_catalog WHERE id LIKE 'bench:%' OR id LIKE 'bench-%' OR root_source LIKE 'bench:%'",
+            [],
+        )?;
         Ok(removed)
     }
 
