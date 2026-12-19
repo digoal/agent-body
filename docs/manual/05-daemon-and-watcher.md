@@ -40,6 +40,7 @@ Agent 本体在 `src/watcher/mod.rs` 中实现了 **300 毫秒批处理防抖队
    - **新增/修改文件**：先经 `PolicyMatcher`（黑名单目录仅记目录本身，子文件直接跳过）与 `NoiseFilter` 去噪；再通过 `HeuristicMetadataExtractor` 生成 L1 语义元数据、更新 `assets` 与 FTS5；若内容哈希/尺寸变化，执行写穿失效（将旧向量重置为 `'[]'` 并标 `embedding_status="stale"`、旧 L2 标注标为 `"needs_re_enrich"`）；若属于 `deep` 白名单目录，同步触发 `LinksEngine::refresh_links_for_asset` 幂等刷新依赖边，并记录 `changes` 与推送 `EventBus`；
    - **删除文件**：将 `assets` 对应记录置为 `missing`（`search_assets_fts` 三后端强制仅召回 `status = 'active'` 零僵尸返回），级联清理 `fact_nodes`、`links` 入出边（`delete_auto_links_for_source` & `delete_links_for_target`）与同路径关联 `auto_sync` 记忆，记录 `file_deleted` 并推送 `EventBus`。
 4. **双频后台巡检协同（`src/daemon/mod.rs` & `src/daemon/scheduler.rs`）**：每 **60 秒**轻量轮询 `/proc`（macOS 下为 `libproc/lsof`）刷新动态任务进程；每 **1800 秒（30 分钟）**在独立 OS 线程运行 `BackgroundScheduler::run_inspection_cycle`，构建多层属性图（含 `L2` 结构上卷与 `L3` 语义发现）、审计记忆冲突、推进断点扫描任务、回收过期协作锁、刷新 MCP/SKILL 生态目录、运行 `FreshnessReconciler::reconcile` 核对磁盘存在性/剪除幽灵端口节点/检验 `.codegraph` 时效，并按 `annotation.auto_enrich_batch_size` 调用本地 Ollama（`qwen3.5:0.8b`）异步精炼待标注资产的 L2 语义元数据。
+5. **与实时屏障的协作定位（非 eBPF/内核拦截）**：OS 监听（Linux `inotify` / macOS `FSEvents` / Windows `ReadDirectoryChangesW`）是**用户态三道实时屏障**中的第二道，与同步有界 `PostToolUse` Write-Through（含 Shell 写命令目标路径追踪）及读时 `stat` 新鲜度校验屏障互补——即使 daemon 未启动或文件被外部进程绕过 Hook 修改/删除，也能保持检索结果与 DB 一致。
 
 ---
 

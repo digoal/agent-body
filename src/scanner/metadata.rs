@@ -254,11 +254,11 @@ impl HeuristicMetadataExtractor {
         let loc = snippet.lines().count();
         let fs_meta = std::fs::metadata(path).ok();
         let actual_size = size_bytes.or_else(|| fs_meta.as_ref().map(|m| m.len() as i64));
-        let mtime_secs = fs_meta
+        let mtime_pair = fs_meta
             .as_ref()
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
+            .map(|d| (d.as_secs(), d.subsec_nanos()));
         let last_modified_at = fs_meta
             .as_ref()
             .and_then(|m| m.modified().ok())
@@ -284,8 +284,9 @@ impl HeuristicMetadataExtractor {
         if let Some(sz) = actual_size {
             kv.insert("size_bytes".to_string(), json!(sz));
         }
-        if let Some(secs) = mtime_secs {
+        if let Some((secs, nanos)) = mtime_pair {
             kv.insert("mtime_secs".to_string(), json!(secs));
+            kv.insert("mtime_nanos".to_string(), json!(nanos));
         }
         if let Some(ref mode) = file_mode {
             kv.insert("file_mode".to_string(), json!(mode));
@@ -737,14 +738,18 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
 
     if !content_changed && old_hash.is_some() && old_hash == new_hash {
         let fresh_mtime = new_rec.desc_kv.get("mtime_secs").cloned();
+        let fresh_mtime_nanos = new_rec.desc_kv.get("mtime_nanos").cloned();
         if is_rich_old {
             // 文件实质内容未变，完整保留已有的 Ollama 语义标注、用法与向量状态
             new_rec.description = old.description.clone();
             new_rec.usage = old.usage.clone();
             new_rec.desc_kv = old.desc_kv.clone();
-            if let Some(m) = fresh_mtime {
-                if let Some(obj) = new_rec.desc_kv.as_object_mut() {
+            if let Some(obj) = new_rec.desc_kv.as_object_mut() {
+                if let Some(m) = fresh_mtime {
                     obj.insert("mtime_secs".to_string(), m);
+                }
+                if let Some(ns) = fresh_mtime_nanos {
+                    obj.insert("mtime_nanos".to_string(), ns);
                 }
             }
         } else if old

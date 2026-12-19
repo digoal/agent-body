@@ -136,7 +136,12 @@ impl AutoSyncEngine {
         };
 
         let existing = self.storage.get_asset_by_path(path_str).ok().flatten();
-        let merged = crate::scanner::metadata::merge_with_existing_asset(asset_rec, existing.as_ref());
+        let mut merged = crate::scanner::metadata::merge_with_existing_asset(asset_rec, existing.as_ref());
+        if let Some(obj) = merged.desc_kv.as_object_mut() {
+            obj.remove("stale_pending");
+            obj.remove("stale_reason");
+            obj.remove("pending_size_bytes");
+        }
         self.storage.upsert_asset(&merged)?;
         let base_txt = crate::scanner::metadata::extract_indexable_content_text(
             path,
@@ -163,6 +168,10 @@ impl AutoSyncEngine {
             if let Err(e) = self.storage.replace_asset_segments(path_str, &segs) {
                 eprintln!("[AutoSync][WARN] 更新语义切片失败 ({}): {}", path_str, e);
             }
+        } else if merged.scan_tier != "shallow" && merged.asset_type != "directory" {
+            if let Err(e) = self.storage.delete_asset_segments_for_path(path_str) {
+                eprintln!("[AutoSync][WARN] 清理旧语义切片失败 ({}): {}", path_str, e);
+            }
         }
         let final_txt = match base_txt {
             Some(t) if !t.trim().is_empty() => Some(t),
@@ -172,6 +181,10 @@ impl AutoSyncEngine {
         if let Some(txt) = final_txt {
             if let Err(e) = self.storage.update_asset_content(path_str, &txt) {
                 eprintln!("[AutoSync][WARN] 更新正文索引失败 ({}): {}", path_str, e);
+            }
+        } else if merged.scan_tier != "shallow" && merged.asset_type != "directory" {
+            if let Err(e) = self.storage.update_asset_content(path_str, "") {
+                eprintln!("[AutoSync][WARN] 清空正文索引失败 ({}): {}", path_str, e);
             }
         }
         res.asset_registered = true;

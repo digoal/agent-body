@@ -34,6 +34,8 @@ pub(crate) mod token_audit_helpers;
 pub mod token_guard;
 pub(crate) mod token_guard_templates;
 pub mod watermark;
+pub mod write_through;
+pub(crate) mod write_through_shell;
 
 pub use auto_sync::{AutoSyncEngine, AutoSyncResult};
 pub use bridge_clients::BridgeClient;
@@ -70,6 +72,11 @@ pub use push::{bridge_event_bus_to_sse, WebhookDeliveryReport, WebhookPusher};
 pub use token_guard::{TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy};
 pub use watermark::{
     apply_watermark_to_policy, ContextWatermarkTier, WatermarkSnapshot, WatermarkStore,
+};
+pub use write_through::{
+    configured_sync_max_bytes, extract_shell_write_targets, invalidate_and_sync_file,
+    invalidate_and_sync_file_with_limit, is_async_post_sync_forced, WriteThroughAction,
+    WriteThroughReport, DEFAULT_SYNC_MAX_BYTES, ENV_ASYNC_POST_SYNC,
 };
 
 /// Agent Body 系统生命周期与宿主物理事实事件枚举 (零捏造，规约 #5)

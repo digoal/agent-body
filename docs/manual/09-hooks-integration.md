@@ -17,7 +17,7 @@
 - **开工阶段（SessionStart / `body_brief`）**：签发 MVCC **乐观直通契约 (`Optimistic Leases`)**（`<= 120 tok`），允许高置信可逆操作（如本机 `psql -p 5432`、`<workspace>/tmp/` 沙盒与已装 CLI）免除回路前置查询税；
 - **执行前（Pre-Hook）**：通过 `ConcurrencyPolicyClassifier` 划分 `OPTIMISTIC` / `CAUTIOUS_CAS` / `PESSIMISTIC_LOCK`，对端口 `bind`、高危系统路径、破坏性命令与多 Agent 锁冲突执行强制悲观前置排查，并对乐观客户端动作零阻塞放行；
 - **执行后（Post-Hook）**：成功写操作自动登记资产索引与拓扑；当乐观执行报错（`Connection refused` / `password authentication failed` / `command not found` / `Address already in use`）时，`OptimisticFailureDiagnoser` 在毫秒级（纯内存诊断 `< 2 ms`，含 `/proc` 端口反查约 `10~25 ms`）内反查宿主机真实端口/工具/服务并注入自愈处方，同时触发对应乐观租约置信度降级；
-- **守护端（EventBus）**：inotify 与内核态变更事件由异步总线快速广播（延迟 < 1ms），按规则触发外部脚本或 Webhook。
+- **守护端（EventBus）**：跨平台 OS 文件监听（Linux `inotify` / macOS `FSEvents` / Windows `ReadDirectoryChangesW`）与用户态事件由异步总线快速广播（延迟 < 1ms），按规则触发外部脚本或 Webhook。
 
 ---
 
@@ -74,10 +74,15 @@ flowchart TD
     H --> J["完成一体化回写，输出 AutoSyncResult"]
 ```
 
-### 核心特性
-1. **0 LLM 开销的摘要提取**：严格遵守设计规约 #2，不调用外部大模型做文本摘要，纯粹通过高效的首行结构化切分提炼关键信息；
+### 核心特性与用户态三道实时屏障（诚实说明）
+> **不是 Linux eBPF / 内核层拦截**：eBPF 强依赖 Linux root/`CAP_BPF` 且不支持 macOS。`agent-body` 采用跨平台、零特权的**用户态三道确定性实时屏障**保障资产索引与 `ReadLedger` 新鲜度：
+> 1. **同步有界 `PostToolUse` Write-Through (`src/hooks/write_through.rs`)**：`write_file`/`edit_file` 返回前默认同步失效 `ReadLedger` 并调用 `AutoSyncEngine::sync_file_output` 刷新 `assets`、`content_text` 与 `asset_segments`（单文件默认上限 `4 MiB`，超大文件标记 `stale_pending` 并回退异步补齐；紧急逃生门：`AGENT_BODY_ASYNC_POST_SYNC=1`）；`run_command` 通过确定性词法提取 `>`/`>>`/`tee`/`rm`/`mv`/`cp`/`touch`/`sed -i`/`git checkout -- <path>`/`truncate` 目标路径，同步刷新存在文件并将已删文件标记为 `missing`（清理旧切片）；
+> 2. **OS 文件系统监听（`notify` crate）**：常驻 daemon 下通过 Linux `inotify` / macOS `FSEvents` / Windows `ReadDirectoryChangesW`（300ms 防抖）捕获进程外磁盘变更；
+> 3. **读时 `stat` 新鲜度校验屏障 (`src/scanner/asset_search/stat_barrier.rs`)**：`AssetSearchEngine` 返回 Top-K 命中前执行微秒级 `fs::metadata` 核验（存在性 / `size` / `mtime`），绕过 Hook 的外部修改就地刷新 DB 与返回片段，已删本地文件立即标记 `missing` 并剔除过期命中。
+
+1. **0 LLM 开销的摘要提取**：严格遵守设计规约 #2，不调用外部大模型做文本摘要，纯粹通过高效的结构化切分提炼关键信息；
 2. **多层入库门禁**：结合 `RuleBasedImportanceScorer`（规约 #4），拦截缓存、构建产物等底噪干扰；
-3. **宏观拓扑自动建链**：产出文件即时建立 `FactNodeRecord`（类型为 `file`），自动融入全局属性图；
+3. **宏观拓扑自动建链**：产出文件即时建立 `FactNodeRecord`（类型为 `file`），自动融入全局属性图，变更记录落入 `changes` 表；
 4. **全链路零 Panic**：依据规约 #12，存储或分词异常均受防护并返回安全结果，不影响宿主调用主链路。
 
 ---

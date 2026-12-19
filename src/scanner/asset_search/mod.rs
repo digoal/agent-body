@@ -13,12 +13,17 @@ use crate::storage::models::{AssetRecord, AssetScalarFilter};
 use crate::storage::spi::StorageProvider;
 
 mod fuzzy_and_gate;
+mod stat_barrier;
 
 pub use fuzzy_and_gate::{
     classify_query_intent, compute_scalar_modulation, fuzzy_text_score, QueryIntent,
 };
 use fuzzy_and_gate::{apply_precision_gate, fuzzy_text_score_prepared, PreparedFuzzyQuery};
 pub(crate) use fuzzy_and_gate::{is_short_ascii_query, matches_query_term_boundary};
+pub use stat_barrier::{
+    mark_asset_missing_and_clean, refresh_asset_from_disk, verify_and_refresh_hits_stat,
+    DEFAULT_STAT_REFRESH_MAX_BYTES,
+};
 
 /// 统一资产检索选项（支持 DB Fuzzy 索引加速 + BM25 + 标量下推 + 校准向量 + 知识图谱 + 互链 Omni-RRF）
 #[derive(Debug, Clone)]
@@ -305,7 +310,7 @@ impl AssetSearchEngine {
                     }
                 }
             }
-            return Ok(hits);
+            return Ok(verify_and_refresh_hits_stat(storage, hits));
         }
 
         let candidate_limit = (limit * 8).clamp(80, 600);
@@ -679,7 +684,7 @@ impl AssetSearchEngine {
             eff_min_sim,
             limit,
         );
-        Ok(gated)
+        Ok(verify_and_refresh_hits_stat(storage, gated))
     }
 
     /// 统一渲染搜索结果文本（供 CLI / MCP 复用）

@@ -23,7 +23,7 @@ use crate::hooks::bridge_clients::{
 pub(super) use crate::hooks::bridge_helpers::is_pre_tool_noise_path;
 use crate::hooks::bridge_helpers::{
     append_rx_cache, check_resolved_path_policy, extract_failure_text, extract_tool_file_path,
-    inject_cli_cwd_if_missing, is_noise_path, spawn_async_post_sync,
+    inject_cli_cwd_if_missing,
 };
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
@@ -354,7 +354,11 @@ where
                 fast
             } else {
                 match load_storage() {
-                    Ok(storage) => handle_post_tool_with_storage(&payload, &storage),
+                    Ok(storage) => handle_post_tool_with_storage_and_ledger(
+                        &payload,
+                        &storage,
+                        ledger_store,
+                    ),
                     Err(err) => {
                         eprintln!("[HooksBridge][WARN] post_tool 存储暂不可用，跳过同步: {}", err);
                         json!({})
@@ -683,39 +687,40 @@ fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage
     json!({ "decision": "allow" })
 }
 
-fn extract_write_target_path(args: &Value) -> &str {
-    args.get("Path")
-        .or_else(|| args.get("path"))
-        .or_else(|| args.get("file_path"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-}
-
 fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option<Value> {
     if extract_failure_text(payload).is_some() {
         return None;
     }
     let tc = payload.get("toolCall")?;
-    let tname = tc.get("name").or_else(|| tc.get("toolName")).and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(tname.as_str(), "write_file" | "edit_file") {
-        return Some(json!({}));
-    }
-    let args = tc.get("args")?;
-    let path = extract_write_target_path(args);
-    let conv_id = payload
-        .get("conversationId")
+    let tname = tc
+        .get("name")
+        .or_else(|| tc.get("toolName"))
         .and_then(|v| v.as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let args = tc.get("args")?;
+    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    ledger_store.invalidate_path(conv_id, path, cwd, extract_step_idx(payload));
-    if is_noise_path(path) {
-        return Some(json!({}));
-    }
-    spawn_async_post_sync(&tname, path, conv_id);
-    Some(json!({}))
+    crate::hooks::write_through::try_post_tool_fast_dispatch(
+        &tname,
+        args,
+        conv_id,
+        cwd,
+        extract_step_idx(payload),
+        ledger_store,
+    )
 }
 
 fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
+    handle_post_tool_with_storage_and_ledger(payload, storage, &ReadLedgerStore::default_host())
+}
+
+fn handle_post_tool_with_storage_and_ledger(
+    payload: &Value,
+    storage: &Storage,
+    ledger_store: &ReadLedgerStore,
+) -> Value {
     let tc = payload.get("toolCall").cloned().unwrap_or_else(|| json!({}));
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("run_command");
     let raw_args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -762,26 +767,17 @@ fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
         return json!({});
     }
 
-    if matches!(tname.trim().to_ascii_lowercase().as_str(), "write_file" | "edit_file") {
-        let path = extract_write_target_path(&raw_args);
-        let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
-        let cwd = payload.get("cwd").and_then(|v| v.as_str());
-        ReadLedgerStore::default_host().invalidate_path(conv_id, path, cwd, extract_step_idx(payload));
-        if !is_noise_path(path) {
-            let engine = AgentHookEngine::new(storage.clone());
-            let mut sync_args = serde_json::Map::new();
-            sync_args.insert("path".to_string(), json!(path));
-            if !conv_id.trim().is_empty() {
-                sync_args.insert("session_id".to_string(), json!(conv_id.trim()));
-            }
-            let _res = engine.post_tool_call_with_error(
-                tname,
-                &Value::Object(sync_args),
-                true,
-                None,
-            );
-        }
-    }
+    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let _reports = crate::hooks::write_through::handle_post_tool_write_through(
+        tname,
+        &raw_args,
+        conv_id,
+        cwd,
+        extract_step_idx(payload),
+        storage,
+        ledger_store,
+    );
     json!({})
 }
 
@@ -1126,7 +1122,7 @@ mod tests {
             &post_edit,
             &cfg,
             &store,
-            || panic!("常规 edit_file post_tool 走异步零 DB"),
+            Storage::open_in_memory,
         )
         .expect("post_edit");
         assert_eq!(p_res, json!({}));
