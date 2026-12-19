@@ -155,7 +155,7 @@ def build_tech_deck() -> None:
         # 05 感官层① · 零幻觉物理事实采集
         {
             "eyebrow": "04 · SENSORY I · GROUND-TRUTH PROBES",
-            "title": "感官层①：/proc 0.2ms 直读与 95% 内核底噪过滤",
+            "title": "感官层①：Linux /proc 0.2ms 直读与 95% 内核底噪过滤",
             "lead": "索引优先替代暴力 fork · <b>cmdline 全链路强制脱敏</b>",
             "svg": svg_columns(
                 [
@@ -179,8 +179,8 @@ def build_tech_deck() -> None:
                         "metric": "0.2ms",
                         "accent": C_TEAL,
                         "lines": [
-                            "直读 /proc 映 PID↔Port",
-                            "过滤 kworker 系统底噪",
+                            "Linux 直读 /proc（macOS lsof ~25–30ms）",
+                            "过滤 kworker / 系统后台底噪",
                             ("折叠长脚本 + 强制脱敏", True),
                         ],
                         "foot_val": "src/fact/process_net.rs",
@@ -278,7 +278,7 @@ def build_tech_deck() -> None:
             ],
             "next": "单 Agent 回路用 AOPCC 加速，多 Agent 并发如何防踩踏与破死锁？",
             "script": (
-                "即便本地查端口只要 0.2ms，大模型多走一轮对话就要付 2~4 秒和上万 Token。对于可逆且成功率 >95% 的客户端连接，全悲观在数学上必亏。\n"
+                "即便本地查端口在 Linux 下只要 0.2ms（macOS lsof 约 25–30ms），大模型多走一轮对话就要付 2~4 秒和上万 Token。对于可逆且成功率 >95% 的客户端连接，全悲观在数学上必亏。\n"
                 "AOPCC 用 MVCC 乐观租约放行 ETC 绿道，用 1ms Pre-Hook 守死红灯高危写，用 <2ms Post-Hook 兜底偶发碰壁，W15 实测省 Token 83.9%、加速 3.22x。"
             ),
         },
@@ -572,7 +572,7 @@ def build_tech_deck() -> None:
             ],
             "next": "看完自对照与生产存证，再看四大赛道开源竞品的同机真跑擂台。",
             "script": (
-                f"我们用确定的四维质量函数守住帕累托双门禁：{WL_CNT} 个业务负载全部实现省 Token 与质量双赢，总体 Token 省 99.23%，信息密度提 94.5 倍，{MICRO_CNT} 大内核微基准全部微秒级通过，PG 18.6 M3 百万事件流 P99 4.42 ms。"
+                f"我们用确定的四维质量函数守住帕累托双门禁：{WL_CNT} 个业务负载全部实现省 Token 与质量双赢，总体 Token 省 99.23%，信息密度提 94.5 倍，{MICRO_CNT} 大内核微基准全部微秒级通过，PG 18.6 M3 百万事件流 P99 4.42 ms。同时如实披露真实编码任务 A/B 实测：Track 3 cache_inclusive -47.28%、uncached -19.29%，单次轻量探索 Track 1 为 +1.11%，不把实验室微基准与端到端任务混为一谈。"
             ),
         },
         # 21 实证评测② · 四大赛道同机 VS 擂台

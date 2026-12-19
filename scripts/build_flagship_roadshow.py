@@ -137,7 +137,7 @@ def build_roadshow_deck() -> None:
             "svg": vis_brain_body_anatomy(animated=True),
             "anim_caps": [
                 "Step 1/3：顶部 Claude / Antigravity / Cursor / Cron 均是可随时热插拔的无状态大脑",
-                "Step 2/3：统一神经总线将 43 MCP、30 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
+                "Step 2/3：统一神经总线将 43 MCP、33 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
                 "Step 3/3：永驻宿主机的六大生理器官：感官、小脑、海马体、脊柱、免疫与联邦",
             ],
             "next": "接上身体后，一次真实任务里 Agent 怎么经 MCP 和硬 Hook 使用它？删掉自带 skills 目录还能找对技能吗？",
@@ -311,7 +311,7 @@ def build_roadshow_deck() -> None:
             "next": "跟裸奔的自己比完，再拉上四大开源热门赛道同机真跑对决！",
             "script": (
                 "我们定下死规矩：严禁靠删信息刷压缩率。看左边这张二维帕累托象限图，右下角是「丢事实骗省钱」的红区，会被门禁直接熔断。\n"
-                f"真机跑出来的 Benchmark v{BENCH_VER} 成绩单上，Agent Body 从左下角 35.6 分一路跃迁到右上角黄金区 98.0 分，同时把 66.25 万 Token 压到 5,114，有效信息密度暴涨 94.5 倍，全部内核微基准跑在微秒级；PG 18.6 百万事件流检索 P99 稳定在 4.42 ms。"
+                f"真机跑出来的 Benchmark v{BENCH_VER} 成绩单上，Agent Body 从左下角 35.6 分一路跃迁到右上角黄金区 98.0 分，同时把 66.25 万 Token 压到 5,114，有效信息密度暴涨 94.5 倍，全部内核微基准跑在微秒级；PG 18.6 百万事件流检索 P99 稳定在 4.42 ms。同时我们也如实披露真实编码任务 A/B 实测：Track 3 cache_inclusive 省 -47.28%、uncached 省 -19.29%，单次轻量探索 Track 1 为 +1.11%，不把实验室微基准与端到端任务混为一谈。"
             ),
         },
         # 12 实证二 · 四大赛道同机 VS 擂台图
@@ -339,9 +339,9 @@ def build_roadshow_deck() -> None:
             "lead": "黑屏给大脑极速调用 · <b>白屏 Web 指挥舱实时治理与一键路演</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧黑屏接口——43 MCP 工具、30 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
+                "Step 1/3：左侧黑屏接口——43 MCP 工具、33 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
                 "Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 43/43 1:1:1 零漂移同源",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 9 大工作台与 7 幕沙盒真引擎剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大工作台与 7 幕沙盒真引擎剧场",
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
@@ -352,7 +352,7 @@ def build_roadshow_deck() -> None:
         # 14 微内核与四大发行版 · 星型插件与积木塔
         {
             "eyebrow": "15 · POSTGRESQL-STYLE MICROKERNEL",
-            "title": "微内核与周边分离：3 核 × 10 磁吸扩展 → 4 大发行版积木",
+            "title": f"微内核与周边分离：{KERNEL_CNT} 核 × {CONTRIB_CNT} 磁吸扩展 → {DIST_CNT} 大发行版积木",
             "lead": f"Phase 70~75 · <b>Probe 6.7MB / DBA 6.4MB / Minimal 3.9MB (零 C++)</b>",
             "svg": vis_microkernel_hub(animated=True),
             "anim_caps": [

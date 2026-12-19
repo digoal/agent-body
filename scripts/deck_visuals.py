@@ -362,7 +362,7 @@ def _cover_illustration(theme: str) -> str:
             parts.append(f'<rect x="{bx - 12}" y="176" width="24" height="16" rx="4" fill="{col}"/>')
         # Unified Neural Bus
         parts.append(f'<rect x="52" y="196" width="656" height="46" rx="12" fill="{C_TEAL_D}"/>')
-        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · 43 MCP · 30 CLI · Hooks · Web</text>')
+        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · 43 MCP · 33 CLI · Hooks · Web</text>')
         # Host Body chassis with 6 organs orbiting central core
         parts.append(f'<rect x="52" y="274" width="656" height="366" rx="22" fill="{C_TEAL_L}" fill-opacity="0.45" stroke="{C_TEAL}" stroke-width="2"/>')
         parts.append(f'<line x1="380" y1="242" x2="380" y2="274" stroke="{C_TEAL_D}" stroke-width="3.5"/>')
@@ -394,7 +394,7 @@ def _cover_illustration(theme: str) -> str:
         # Microkernel + Layered Architecture Blueprint
         parts.append(f'<text x="380" y="42" font-family="var(--f-m)" font-size="12" fill="{C_MUTE}" text-anchor="middle" letter-spacing="2.2">MICROKERNEL &amp; LAYERED BLUEPRINT</text>')
         # Top interface pills
-        for lbl, x, col in [("43 MCP", 130, C_TEAL), ("30 CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
+        for lbl, x, col in [("43 MCP", 130, C_TEAL), ("33 CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
             parts.append(f'<rect x="{x - 66}" y="64" width="132" height="44" rx="22" fill="{col}"/>')
             parts.append(f'<text x="{x}" y="91" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
             parts.append(f'<line x1="{x}" y1="108" x2="{x}" y2="148" stroke="{col}" stroke-width="2" stroke-dasharray="5 4" class="flow-line"/>')
@@ -415,7 +415,7 @@ def _cover_illustration(theme: str) -> str:
         parts.append(f'<polygon points="{hex_pts}" fill="{C_TEAL_D}"/>')
         parts.append(icon("gear", cx, cy - 16, 36, C_PAPER))
         parts.append(f'<text x="{cx}" y="{cy + 26}" font-family="var(--f-r)" font-size="17" fill="{C_PAPER}" font-weight="700" text-anchor="middle">Kernel</text>')
-        parts.append(f'<text x="{cx}" y="{cy + 46}" font-family="var(--f-m)" font-size="11" fill="#B5D4D8" text-anchor="middle">3 Crates · 88 SPI</text>')
+        parts.append(f'<text x="{cx}" y="{cy + 46}" font-family="var(--f-m)" font-size="11" fill="#B5D4D8" text-anchor="middle">3 Crates · 66 SPI</text>')
         # Bottom 3 storage engines (start stem cleanly below bottom mTLS chip at y=512)
         parts.append(f'<line x1="380" y1="514" x2="380" y2="538" stroke="{C_TEAL_D}" stroke-width="2.5"/>')
         parts.append(f'<line x1="160" y1="538" x2="600" y2="538" stroke="{C_TEAL_D}" stroke-width="2.5"/>')
@@ -643,7 +643,7 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
     parts.append(f'<rect x="16" y="192" width="1440" height="60" rx="14" fill="{C_TEAL_D}"/>')
     parts.append(icon("plug", 62, 222, 28, C_PAPER))
     parts.append(f'<text x="92" y="228" font-family="var(--f-r)" font-size="20" fill="{C_PAPER}" font-weight="700">统一神经接口总线</text>')
-    bus_pills = [("43 MCP 工具", 470), ("30 CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 9 工作台", 1130), ("10ms 接力", 1340)]
+    bus_pills = [("43 MCP 工具", 470), ("33 CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 9 工作台", 1130), ("10ms 接力", 1340)]
     for lbl, px in bus_pills:
         parts.append(f'<rect x="{px - 88}" y="205" width="176" height="34" rx="17" fill="#27697D"/>')
         parts.append(f'<text x="{px}" y="227" font-family="var(--f-m)" font-size="13" fill="{C_PAPER}" font-weight="600" text-anchor="middle">{lbl}</text>')
@@ -656,8 +656,8 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
     parts.append(f'<text x="44" y="314" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL_D}" font-weight="700" letter-spacing="2">PERSISTENT HOST BODY · 永驻宿主机的六大生理器官（Rust 单二进制 · 0 云端 Token）</text>')
     organs = [
         ("01 感觉神经", "物理事实图谱", "/proc · 端口 · CodeGraph", "eye", C_TEAL_D, 44, 336),
-        ("02 小脑反射", "AOPCC 与协作锁", "乐观直通 · <2ms 自愈 · WFG", "bolt", C_CLAY, 514, 336),
-        ("03 海马体", "保鲜与跨脑接力", "写穿失效 · <=300t 胶囊", "capsule", C_GREEN, 984, 336),
+        ("02 小脑反射", "AOPCC 与协作锁", "乐观直通 · &lt;2ms 自愈 · WFG", "bolt", C_CLAY, 514, 336),
+        ("03 海马体", "保鲜与跨脑接力", "写穿失效 · &lt;=300t 胶囊", "capsule", C_GREEN, 984, 336),
         ("04 规约脊柱", "放置与防爆路由", "41μs 放置 · 60万→358t", "spine", C_GOLD, 44, 482),
         ("05 免疫代谢", "安全审计与性能体检", "脱敏 0 漏 · 18 等待事件", "shield", C_TEAL_2, 514, 482),
         ("06 多体联邦", "跨机零信任协同", "HMAC 签名 · 沙盒收件箱", "mesh", C_TEAL, 984, 482),
@@ -1057,7 +1057,7 @@ def vis_aopcc_highway(animated: bool = True) -> str:
     heal_steps = [
         ("偶发碰壁", "ECONNREFUSED", "warning", C_RED, 160),
         ("反查宿主", "/proc 找真实端口", "radar", C_TEAL, 510),
-        ("注入处方", "返回正确命令 (<2ms)", "bolt", C_GREEN, 860),
+        ("注入处方", "返回正确命令 (&lt;2ms)", "bolt", C_GREEN, 860),
         ("降级租约", "防止下次再踩坑", "flywheel", C_CLAY, 1240),
     ]
     for idx, (ht, hs, ic, col, hx) in enumerate(heal_steps):
@@ -1460,7 +1460,7 @@ def vis_perf_telemetry(animated: bool = True) -> str:
     # /proc/self 3 mini KPI boxes
     parts.append(f'<line x1="44" y1="398" x2="684" y2="398" stroke="{C_LINE}" stroke-width="1"/>')
     parts.append(f'<text x="44" y="426" font-family="var(--f-m)" font-size="12" fill="{C_MUTE}" font-weight="700">/PROC/SELF 零特权实时探针 + 32 份黄金基线快照</text>')
-    for i, (kv, kl, col) in enumerate([("<100 ns", "无锁埋点开销", C_GREEN), ("18 / 18", "WaitEvent 全埋点", C_TEAL), ("/metrics", "Prometheus + W3C", C_CLAY)]):
+    for i, (kv, kl, col) in enumerate([("&lt;100 ns", "无锁埋点开销", C_GREEN), ("18 / 18", "WaitEvent 全埋点", C_TEAL), ("/metrics", "Prometheus + W3C", C_CLAY)]):
         kx = 44 + i * 218
         parts.append(f'<rect x="{kx}" y="444" width="204" height="84" rx="14" fill="{C_PAPER}" stroke="{col}" stroke-width="1.5"/>')
         parts.append(f'<text x="{kx + 102}" y="484" font-family="var(--f-m)" font-size="24" fill="{col}" font-weight="700" text-anchor="middle">{kv}</text>')
@@ -1834,7 +1834,7 @@ def vis_do_dont_wall(animated: bool = True) -> str:
     dos = [
         ("零幻觉物理感官", "/proc · 端口 · L1/L2/L3 图谱", "eye", C_TEAL_D),
         ("毫秒反射防撞", "AOPCC 租约 · 锁 · 放置规约", "bolt", C_TEAL),
-        ("保鲜海马体", "写穿失效 · <=300t 跨脑胶囊", "capsule", C_GREEN),
+        ("保鲜海马体", "写穿失效 · &lt;=300t 跨脑胶囊", "capsule", C_GREEN),
         ("稳态与审计", "双域留痕 · 性能体检 · 轻量 Mesh", "shield", C_TEAL_2),
     ]
     for i, (dt, ds, ic, col) in enumerate(dos):
@@ -1892,7 +1892,7 @@ def vis_storage_tri_engine(animated: bool = True) -> str:
     parts.append(s(1))
     parts.append(f'<rect x="16" y="14" width="1440" height="92" rx="16" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="1.8"/>')
     parts.append(f'<text x="44" y="46" font-family="var(--f-m)" font-size="12" fill="{C_TEAL}" font-weight="700">LAYER 1 · 零业务逻辑接入层</text>')
-    for lbl, lx, col in [("43 MCP Tools", 220, C_TEAL_D), ("30 CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
+    for lbl, lx, col in [("43 MCP Tools", 220, C_TEAL_D), ("33 CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
         parts.append(f'<rect x="{lx - 110}" y="54" width="220" height="38" rx="19" fill="{col}"/>')
         parts.append(f'<text x="{lx}" y="78" font-family="var(--f-m)" font-size="13.5" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
     parts.append(f'<line x1="736" y1="106" x2="736" y2="142" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#st_t)"/>')
@@ -1962,7 +1962,7 @@ def vis_parity_console(animated: bool = True) -> str:
     # Terminal visual pills
     term_items = [
         ("43 原生 MCP 工具", "JSON-RPC 2.0 stdio · body_*", 112, "#357B92"),
-        ("30 顶层 CLI 命令", "$ agent-body brief / links / perf-report", 222, "#2E7B64"),
+        ("33 顶层 CLI 命令", "$ agent-body brief / links / body perf-report", 222, "#2E7B64"),
         ("7 大确定性 Hook", "SessionStart · PreToolUse · PostToolUse", 332, "#B86B43"),
         ("3 套内置 SKILL", "guide / developer / doc-writer", 442, "#9B7B32"),
     ]
@@ -2059,7 +2059,7 @@ def vis_quality_gates(
     # Step 2: Bottom 3 Runtime Engineering Bills (Big Visual Numbers)
     parts.append(s(2))
     bills = [
-        ("6.7 MB", "政务探针极致体积", "0 libc++ · 0 DuckDB · 旗舰 CLI <15MB", "rocket", C_CLAY, 16),
+        ("6.7 MB", "政务探针极致体积", "0 libc++ · 0 DuckDB · 旗舰 CLI &lt;15MB", "rocket", C_CLAY, 16),
         ("100%", "位置无关 &amp; 跨平台", "单二进制任意目录即跑 · Linux/Mac/Win", "cube", C_TEAL, 504),
         (f"{mod_cnt} / {tool_cnt}", "零重扫演进体系", "EVOLUTION_GUIDE + .codegraph 2 轮定位", "microscope", C_GREEN, 992),
     ]
@@ -2344,7 +2344,7 @@ def vis_agent_usage_mcp_hook_skill(animated: bool = True) -> str:
 
 def vis_env_change_to_db_pipeline(animated: bool = True) -> str:
     """Diagram: How host environment changes propagate into the Agent Body database
-    (4 capture channels -> purification & write-through cascade -> 88 SPI + SQLite FTS5 triggers -> live consumption)."""
+    (4 capture channels -> purification & write-through cascade -> 66 SPI + SQLite FTS5 triggers -> live consumption)."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
     parts = [
@@ -2429,7 +2429,7 @@ def vis_env_change_to_db_pipeline(animated: bool = True) -> str:
     parts.append(s(3))
     parts.append(f'<line x1="950" y1="280" x2="974" y2="280" stroke="{C_GREEN}" stroke-width="2.6" marker-end="url(#ec_g)"/>')
     parts.append(f'<rect x="978" y="14" width="478" height="534" rx="16" fill="{C_WHITE}" stroke="{C_LINE}" stroke-width="1.5" filter="url(#ec_sh)"/>')
-    parts.append(f'<text x="998" y="40" font-family="var(--f-m)" font-size="12" fill="{C_TEAL_D}" font-weight="700" letter-spacing="1.2">STEP 3 · 88 SPI 数据库落盘 × TRIGGER 同步</text>')
+    parts.append(f'<text x="998" y="40" font-family="var(--f-m)" font-size="12" fill="{C_TEAL_D}" font-weight="700" letter-spacing="1.2">STEP 3 · 66 SPI 数据库落盘 × TRIGGER 同步</text>')
 
     parts.append(f'<rect x="994" y="54" width="446" height="30" rx="8" fill="{C_TEAL_L}"/>')
     parts.append(f'<text x="1217" y="74" font-family="var(--f-m)" font-size="11.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">SQLite WAL (内嵌) ↔ PostgreSQL (集群) ↔ DuckDB (OLAP)</text>')

@@ -248,7 +248,7 @@ def build_talk_04() -> None:
                     {"tag": "BRAIN A 收尾", "title": "session_close / handoff", "accent": C_TEAL_D, "lines": ["传入未竟目标与文件", "ContinuityManager 净化", "写入 body_checkpoints", "status = active"]},
                     {"tag": "HOST BODY", "title": "宿主机静默守护", "accent": C_TEAL_2, "lines": ["Brain A 彻底关闭退出", "胶囊安全留在本地 DB", "无云端同步隐私风险"]},
                     {"tag": "BRAIN B 开工", "title": "BriefAssembler 组装", "accent": C_GREEN, "bg": C_GREEN_L, "lines": ["budget >= 800 自动检测", "跳过 bench:/demo: 隔离", "注入 <=150 tok 接力段", "携带 active_capsule_id"]},
-                    {"tag": "HANDOFF DONE", "title": "1ms 确认接盘", "accent": C_GOLD, "lines": ["body handoff resume", "记录 resumed_by_brain", "计入 PR-13 效能账本", "零重扫直奔下一行代码"]},
+                    {"tag": "HANDOFF DONE", "title": "1ms 确认接盘", "accent": C_GOLD, "lines": ["body resume", "记录 resumed_by_brain", "计入 PR-13 效能账本", "零重扫直奔下一行代码"]},
                 ],
                 [
                     {
@@ -338,7 +338,7 @@ def build_talk_04() -> None:
                 f"agent-body v{APP_VER} CLI",
                 [
                     "# 1. 写入长期记忆（自动脱敏+去噪）与 RRF 混合检索",
-                    "agent-body memory add \"PG 19 ASAN 构建需开启 -O1\" --tags pg,debug",
+                    "agent-body memory add --type experience --content \"PG 19 ASAN 构建需开启 -O1\" --summary \"PG 19 ASAN 编译参数\"",
                     "agent-body memory search \"postgres sanitizer 编译参数\"",
                     "",
                     "# 2. 主动执行记忆矛盾审计与全链路新鲜度对账",
@@ -346,12 +346,12 @@ def build_talk_04() -> None:
                     "agent-body feedback reconcile",
                     "",
                     "# 3. Brain A 封存跨大脑接力胶囊（自动脱敏+限额 <=300 tok）",
-                    "agent-body body handoff save --brain antigravity \\",
+                    "agent-body body handoff --from-brain antigravity \\",
                     "  --goal \"完成 Phase 46 演讲体系\" --files \"presentation/index.html\"",
                     "",
-                    "# 4. Brain B 查看并接盘最近活跃胶囊",
-                    "agent-body body handoff list",
-                    "agent-body body handoff resume --brain claude-code",
+                    "# 4. Brain B 查看本体体征并接盘最近活跃胶囊",
+                    "agent-body body vitals",
+                    "agent-body body resume --by-brain claude-code",
                 ],
                 "等价 MCP 闭环调用",
                 [
@@ -363,7 +363,7 @@ def build_talk_04() -> None:
             ),
             "next": "海马体与接力讲清了，但还有一个工程边界必须提前说明：什么东西「不该」塞进记忆和胶囊？",
             "script": (
-                "你可以自己试一个极爽的实验：在终端用 `--brain antigravity` 存一枚故意带了 `sk-test1234567890abcdef` 假密钥的胶囊，再用 `handoff list` 看落盘内容——密钥已经被自动替换成脱敏占位符，再调 `brief` 就能看到它稳稳躺在开工简报里。"
+                "你可以自己试一个极爽的实验：在终端用 `body handoff --from-brain antigravity` 存一枚故意带了 `sk-test1234567890abcdef` 假密钥的胶囊，再用 `body resume --json` 看落盘内容——密钥已经被自动替换成脱敏占位符，再调 `brief` 就能看到它稳稳躺在开工简报里。"
             ),
         },
         {
@@ -637,10 +637,10 @@ def build_talk_05() -> None:
                     "# 2. 按双域查询审计流水、聚合统计与自进化调优",
                     "agent-body audit query --domain out_of_agent --limit 20",
                     "agent-body audit summary --days 7",
-                    "agent-body audit evolve --apply",
+                    "agent-body audit evolve --auto-feedback",
                     "",
                     "# 3. 一键运行 P1~P5 五点对比探针",
-                    "agent-body feedback probe",
+                    "agent-body feedback probes",
                     "",
                     "# 4. 查询本地五维稳态 & 跨宿主机 Mesh 本体名片",
                     "agent-body body vitals",
@@ -959,7 +959,7 @@ def build_talk_06() -> None:
                     ["W20 / W21 / W22", "PG18 事务记忆 · 睡眠压缩 · 旁路快权重", "2,530 → 215 (-91.5%)", "PG18 1M P99=4.42ms", "3.73x / 回滚24ms"],
                 ],
                 [18, 180, 560, 880, 1180],
-                footnote=f"Benchmark v{BENCH_VER} · 全部 {WL_CNT} 项负载均 100% 命中真值事实断言 · PG 18.6 实测",
+                footnote=f"Benchmark v{BENCH_VER} 实验室微基准 · 全部 {WL_CNT} 项负载均 100% 命中真值断言 · 真实编码任务 A/B: Track 3 cache_inclusive -47.28% / uncached -19.29% / Track 1 +1.11%",
             ),
             "next": "大场景赢了，底层 Rust 内核的微秒级延迟和宿主机数据质量门禁守得住吗？",
             "script": (

@@ -423,6 +423,8 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     is_prerelease = "-" in app_ver
     if include_decks:
         for html_p in sorted((ROOT / "presentation").glob("*.html")):
+            if html_p.name.startswith("why-"):
+                continue
             htxt = html_p.read_text(encoding="utf-8")
             if not is_prerelease and f"v{app_ver}" not in htxt:
                 errors.append(f"{html_p.relative_to(ROOT)} 缺少当前版本号 v{app_ver}")
@@ -475,12 +477,16 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                     f"parity_api 工具 `{tool_name}` 路由 `{m_ep.group(1)}` 未在 src/web/server.rs 注册"
                 )
 
-    # Check D/E/F: 一等公民交叉防漂移（contrib 数量 / 六重门禁 / 默认端口 8765 / 静态测试计数）
+    # Check D/E/F: 一等公民交叉防漂移（contrib 数量 / CLI 与 SPI / 六重门禁 / 默认端口 8765 / SVG XML 合法性）
     contrib_cnt = counts["contrib_exts"]
+    cli_cnt = len(manifest["cli_commands"])
+    spi_cnt = counts["spi_methods"]
     stale_contrib_re = re.compile(
-        r"(?:contrib\s*(?:9|九)\s*(?:个)?(?:扩展|插件)?|(?:9|九)\s*(?:个|套)?\s*(?:`?contrib`?|周边|标准五件套)\s*(?:扩展|模块|插件)?)",
+        r"(?:contrib\s*(?:9|10|九|十)\s*(?:个)?(?:扩展|插件)?|(?:9|10|九|十)\s*(?:个|套)?\s*(?:`?contrib`?|周边|标准五件套|磁吸)\s*(?:扩展|模块|插件)?)",
         re.IGNORECASE,
     )
+    stale_cli_re = re.compile(r"\b30\s*(?:组)?(?:顶层\s*)?CLI(?:\s*(?:命令|Commands))?\b")
+    stale_spi_re = re.compile(r"(?:64\s*核心方法|8\s*窄能力\s*SPI)")
     stale_five_gate_re = re.compile(r"(?:五重|5\s*重)\s*(?:确定性)?(?:工程|质量)?门禁")
     stale_port_re = re.compile(r"(?:localhost|127\.0\.0\.1|:|--port\s+)8756\b")
     for doc in active_docs:
@@ -488,12 +494,24 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             continue
         rel_doc = doc.relative_to(ROOT).as_posix()
         txt_doc = doc.read_text(encoding="utf-8")
-        if contrib_cnt >= 10:
+        if contrib_cnt >= 11:
             for m in stale_contrib_re.finditer(txt_doc):
                 ctx = txt_doc[max(0, m.start() - 32) : min(len(txt_doc), m.end() + 32)]
-                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期")):
+                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期", "第 10 个扩展")):
                     continue
                 errors.append(f"[Check D] {rel_doc} 残留过时 contrib 扩展计数 '{m.group(0)}' (实测 {contrib_cnt})")
+        if cli_cnt >= 33:
+            for m in stale_cli_re.finditer(txt_doc):
+                ctx = txt_doc[max(0, m.start() - 24) : min(len(txt_doc), m.end() + 24)]
+                if any(tok in ctx for tok in ("历史", "早期", "Phase 4", "Phase 5", "→")):
+                    continue
+                errors.append(f"[Check D] {rel_doc} 残留过时 CLI 计数 '{m.group(0)}' (实测 {cli_cnt})")
+        if spi_cnt >= 66:
+            for m in stale_spi_re.finditer(txt_doc):
+                ctx = txt_doc[max(0, m.start() - 24) : min(len(txt_doc), m.end() + 24)]
+                if any(tok in ctx for tok in ("历史", "早期", "Phase 7", "→")):
+                    continue
+                errors.append(f"[Check D] {rel_doc} 残留过时 SPI 计数 '{m.group(0)}' (实测 {spi_cnt})")
         if not rel_doc.startswith("docs/design_doc/0"):
             for m in stale_five_gate_re.finditer(txt_doc):
                 ctx = txt_doc[max(0, m.start() - 32) : min(len(txt_doc), m.end() + 32)]
@@ -505,6 +523,19 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             if "192.168." in ctx or "mesh" in ctx.lower():
                 continue
             errors.append(f"[Check F] {rel_doc} 残留旧默认端口 8756: '{m.group(0)}' (当前 8765)")
+
+    if include_decks:
+        import xml.etree.ElementTree as ET
+        for deck in sorted((ROOT / "presentation").glob("*.html")):
+            if deck.name.startswith("why-"):
+                continue
+            rel_deck = deck.relative_to(ROOT).as_posix()
+            dtxt = deck.read_text(encoding="utf-8")
+            for idx, sm in enumerate(re.finditer(r"<svg\b.*?</svg>", dtxt, re.S), 1):
+                try:
+                    ET.fromstring(sm.group(0))
+                except ET.ParseError as exc:
+                    errors.append(f"[Check SVG] {rel_deck} svg#{idx} XML 解析失败: {exc}")
 
     arch_svg = ROOT / "docs/markdown/svg/architecture.svg"
     if arch_svg.exists() and "8756" in arch_svg.read_text(encoding="utf-8"):

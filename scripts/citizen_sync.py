@@ -90,7 +90,7 @@ CITIZEN_REGISTRY: list[dict] = [
     {
         "id": "C08",
         "ring": "Ring 2 · 自动化验证与门禁",
-        "name": "六重确定性质量门禁与四平台 GitHub Actions CI/CD (Linux/macOS × x86_64/ARM64)",
+        "name": "七重确定性质量门禁与四平台 GitHub Actions CI/CD (Linux/macOS × x86_64/ARM64)",
         "paths": [
             "scripts/evolution_manifest.py",
             "scripts/citizen_sync.py",
