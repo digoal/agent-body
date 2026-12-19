@@ -103,10 +103,9 @@ pub fn default_scan_sources() -> ArtifactScanSources {
     }
 
     let mut verify_env_roots = Vec::new();
-    for (agent, p) in [("host_work", ws_base.join("work"))] {
-        if p.is_dir() {
-            verify_env_roots.push((agent.to_string(), p));
-        }
+    let host_work = ws_base.join("work");
+    if host_work.is_dir() {
+        verify_env_roots.push(("host_work".to_string(), host_work));
     }
 
     ArtifactScanSources {

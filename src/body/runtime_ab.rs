@@ -803,7 +803,7 @@ mod tests {
                     description: Some(desc.to_string()),
                     desc_kv: serde_json::json!({"symbols": syms, "importance_score": 0.8}),
                     usage: None,
-                    size_bytes: Some(40),
+                    size_bytes: std::fs::metadata(path).ok().map(|m| m.len() as i64),
                     file_count: None,
                     tags: vec![],
                     status: "active".to_string(),

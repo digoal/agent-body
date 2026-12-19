@@ -1021,10 +1021,12 @@ mod tests {
         assert_eq!(vhits[0].matched_segment_locator.as_deref(), Some("00:00:42-00:01:05"));
 
         // Verify OllamaAnnotator gracefully degrades to L1 when Ollama is unreachable
-        let mut cfg = crate::config::AnnotationConfig::default();
-        cfg.enabled = true;
-        cfg.ollama_url = "http://127.0.0.1:1".to_string();
-        cfg.timeout_ms = 200;
+        let cfg = crate::config::AnnotationConfig {
+            enabled: true,
+            ollama_url: "http://127.0.0.1:1".to_string(),
+            timeout_ms: 200,
+            ..Default::default()
+        };
         let annotator = crate::scanner::OllamaAnnotator::new(storage.clone(), cfg);
         let rep = annotator.enrich_pending_assets(5, None).expect("graceful degrade");
         assert!(!rep.ollama_available);
