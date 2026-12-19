@@ -147,7 +147,13 @@ impl McpServer {
             }
 
             "notifications/initialized" => {
-                return None;
+                req.id.as_ref()?;
+                JsonRpcResponse {
+                    jsonrpc: "2.0".to_string(),
+                    id: Some(id),
+                    result: Some(serde_json::json!({})),
+                    error: None,
+                }
             }
 
             "ping" => {
@@ -2122,5 +2128,22 @@ mod tests {
             .expect("response");
         let resp: Value = serde_json::from_str(&resp_str).expect("valid json");
         assert_eq!(resp["error"]["code"], -32600);
+    }
+
+    #[test]
+    fn test_mcp_notifications_initialized_respects_id() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let server = McpServer::with_profile(storage, crate::config::McpToolProfile::Full);
+        // Notification without id -> no response
+        assert!(server
+            .handle_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .is_none());
+        // Request carrying an id -> empty {} result response
+        let resp_str = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":42,"method":"notifications/initialized"}"#)
+            .expect("must reply when id is present");
+        let resp: Value = serde_json::from_str(&resp_str).expect("valid json");
+        assert_eq!(resp["id"], 42);
+        assert_eq!(resp["result"], serde_json::json!({}));
     }
 }

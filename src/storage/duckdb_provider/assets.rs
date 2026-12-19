@@ -344,6 +344,16 @@ impl DuckDbStorageProvider {
     }
 
 
+    pub(super) fn impl_delete_scan_policy(&self, id: &str, path_pattern: &str) -> Result<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM scan_policies WHERE id = ?1 OR path_pattern = ?2",
+            params![id, path_pattern],
+        )?;
+        Ok(())
+    }
+
+
     pub(super) fn impl_upsert_asset(&self, asset: &AssetRecord) -> Result<()> {
         let conn = self.lock_conn()?;
         let desc_kv_str = serde_json::to_string(&asset.desc_kv)?;

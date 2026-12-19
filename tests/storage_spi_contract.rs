@@ -1061,11 +1061,37 @@ fn test_sqlite_legacy_event_rows_default_to_schema_v1() {
 #[test]
 fn test_duckdb_silent_storage_defaults_are_explicitly_unsupported() {
     let provider = DuckDbStorageProvider::open_in_memory().expect("duckdb in-memory");
-    assert_unsupported(
+    let custom = ScanPolicy {
+        id: "duck-policy-temp".into(),
+        path_pattern: "**/duck_temp/**".into(),
+        tier: "shallow".into(),
+        max_depth: 2,
+        enable_fts: false,
+        enable_vec: false,
+        enable_graph: false,
+        notes: Some("temp policy for delete_scan_policy contract".into()),
+    };
+    provider
+        .upsert_scan_policy(&custom)
+        .expect("upsert_scan_policy");
+    assert!(
         provider
-            .delete_scan_policy("missing", "**/missing/**")
-            .expect_err("delete_scan_policy must be unsupported"),
-        "StorageProvider::delete_scan_policy",
+            .get_scan_policies()
+            .expect("get_scan_policies after upsert")
+            .iter()
+            .any(|p| p.id == custom.id),
+        "inserted scan policy must be present"
+    );
+    provider
+        .delete_scan_policy(&custom.id, &custom.path_pattern)
+        .expect("delete_scan_policy");
+    assert!(
+        provider
+            .get_scan_policies()
+            .expect("get_scan_policies after delete")
+            .iter()
+            .all(|p| p.id != custom.id),
+        "deleted scan policy must be removed"
     );
     assert_unsupported(
         provider

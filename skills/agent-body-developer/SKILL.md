@@ -56,6 +56,9 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
     - 新行业与运维能力一律在 `contrib/<ext>/` 以标准五件套（`Cargo.toml` + `<ext>.control.toml` + `sql/` `ext_<ext>__*` + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs`）落地，并按需组装至 `distributions/`，由 [arch_boundary_check.py](../../scripts/arch_boundary_check.py) 强制守卫。
 14. **存量数据库无损 Schema 自愈与三后端契约红线（对齐规约 #13 & #21）**:
     - 严禁只改 `schema.sql` 却不兼容已部署的老版本 `body.db`；任何新增或改名表/列操作，必须同步在 `src/storage/sqlite_provider/schema_reconcile.rs` 补齐事务式无损迁移与 FTS5 脱同步校验，并在 `tests/schema_migration_regression.rs` 与 `tests/storage_spi_contract.rs` 固化老库升级与 SQLite/DuckDB 等价回归。
+15. **活体治理 9 大自愈能力与 HTTP PDP 门禁红线**:
+    - 九大活体治理能力覆盖：① 错误记忆分级降级与熔断（`src/memory/revision.rs`）、② 内容级/多模态语义切片 `asset_segments` / `asset_segments_fts`（`src/scanner/semantic_chunks.rs`）、③ SKILL 冷库托管 SHA-256 与 TTL 按需唤醒（`src/ecosystem/skill_vault.rs`）、④ 用户态三道同步写穿屏障（`src/hooks/write_through.rs`）、⑤ 多 Agent 资产注册表与 4D 碰撞防重（`src/ecosystem/governance.rs`）、⑥ 任务后临时环境回收账本（默认 `dry-run`、`reusable_env` 先落 `~/new/note/` 再停服，`src/session/ephemeral_ledger.rs`）、⑦ 活元数据 6D 反熵增三端对等（`src/feedback/anti_entropy.rs`）、⑧ 事实层统一手工收工录入（`07_fact_manual.js`）、⑨ 冲突/修订记忆 Append-Only 原子权威覆盖（`src/memory/override_engine.rs`、`08_memory_override.js`）。
+    - 所有 HTTP 写路由与带副作用查询（含 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes`）必须经过 `src/web/policy_guard.rs` 鉴权与 PDP `L1/L2/L3` 策略评估；`/api/v1/benchmark/run` SLA/质量门禁失败返回 `422 Unprocessable Entity`，`/api/v1/sessions/:id/reclaim` 拒绝矛盾参数 `{"apply":true,"dry_run":true}`（`400 Bad Request`）。
 
 ---
 
@@ -71,7 +74,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 | `src/` | Rust 旗舰版源码目录（27 个顶层模块） | 旗舰业务实现与单元测试所在（`<1000L` / 模块） |
 | ├── `src/config/` | 配置文件结构体与 `~/.agent-body/config.toml` 引导、参数校验 | 保持向后兼容 |
 | ├── `src/preflight/` | 运行时环境与依赖完整性预检引擎 | 严格保障可移植部署与优雅降级 |
-| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 10 窄能力 SPI、34 张表与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
+| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 12 窄能力 SPI（另含 `AnalyticsProvider`）、37 张表（31 实表 + 6 FTS5 虚表）与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
 | ├── `src/audit/` | 双域行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、脱敏防洪与 AOPCC 自进化 | 写入严禁 Panic，强制脱敏 |
 | ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
 | ├── `src/coordination/` | 多 Agent 协作锁中枢 (Port/Dir/File 互斥、TTL、WFG 死锁、Advisory Lock) | 跨 Agent 资源互斥保证 |
@@ -95,7 +98,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 | ├── `src/mesh/` | 轻量多机联邦 HTTP Peer Mesh & `MeshEnvelope v1.0` | 写接口鉴权、HMAC 签名防重放与沙盒收件箱 |
 | ├── `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | 严禁存明文密钥 |
 | ├── `src/tui/` | 终端单屏实时看板 | 轻量 ANSI 交互刷新 |
-| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 14 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`) | 写端点强制鉴权与 100% 黑白屏对齐 |
+| └── `src/web/` | 内嵌单二进制 HTTP/SSE、昼夜双主题 14 大工作台 (`assets/{index.html,style.css,js/*.js}`, `parity_api/*`, `policy_guard.rs`) | 写端点与副作用查询强制鉴权/PDP 门禁，100% 黑白屏对齐 |
 | `EVOLUTION_GUIDE.md` | 双引擎自进化手册、零重扫演进活地图与 10 大场景变更触点矩阵 | 新会话 `Tier-0` 必读入口 |
 | `INSTALL.md` | 生产安装、依赖矩阵、Docker 与 Systemd 部署指南 | 与 `preflight` 保持事实对齐 |
 | `ISSUE.md` | 未来演进与待探讨 ISSUE 总账 | 与 Roadmap 及反馈总账协同 |
@@ -117,7 +120,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 flowchart TD
     A["步骤 1: 需求对齐与设计查验<br/>(核对 design_doc 与 README)"] --> B["步骤 2: 任务拆解与断点登记<br/>(更新 docs/src_doc/roadmap-endgame-m0-m4.md)"]
     B --> C["步骤 3: 串行编码与单元测试驱动<br/>(TDD + cargo test 局部验证)"]
-    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 807 tests 全绿 + release 构建)"]
+    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 900 tests 全绿 + release 构建)"]
     D --> E["步骤 5: 文档同步与交付三段式小结<br/>(更新手册/README + 状态标记)"]
 ```
 
@@ -146,7 +149,7 @@ flowchart TD
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && RUST_TEST_THREADS=1 cargo test --workspace
    ```
-   **门禁要求**: 全工作区 **807 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 14 工作台 + 老库无损迁移 E2E）。
+   **门禁要求**: 全工作区 **900 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 14 工作台 + 老库无损迁移 E2E）。
 2. 运行 release 生产构建（旗舰版与精简发行版按需编译）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && cargo build --release
@@ -212,7 +215,8 @@ flowchart TD
 - [ ] **本体边界与命名兼容自检（规约 #2 & #27）**：是否严守脑体分离不内置业务 LLM 规划循环？自治行为是否遵守 `L0~L3` 权限包络（不越权执行 `L2/L3`）？对外叙事升级为「Agent 本体」的同时，是否保证 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容？
 - [ ] 新增的字段和表结构是否已在 `schema.sql`/`pg_schema.sql`/`duckdb_schema.sql`、`models.rs`、`spi.rs` 保持同步，并在 `src/storage/sqlite_provider/schema_reconcile.rs` 与 `tests/schema_migration_regression.rs` 覆盖老库无损迁移？
 - [ ] **新增外部依赖或环境假设时，是否已同步在 `INSTALL.md` 说明并在 `src/preflight/mod.rs` 中增加预检探针？**
-- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 8 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**807 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
+- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 8 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**900 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
+- [ ] **活体治理与 PDP 门禁自检**：新增或修改 9 大活体治理能力/路由时，是否已接入 `src/web/policy_guard.rs`（含副作用 GET 鉴权与 L1/L2/L3 PDP 评估），并通过 `python3 scripts/verify_webui_e2e.py --mode both`（`12/12`，含 `07_fact_manual.js` 与 `08_memory_override.js`）？
 - [ ] **二进制位置无关与发版一致性自检（规约 #11 & #28）**：生产路径是否 0 处 `env!("CARGO_MANIFEST_DIR")`？改名/核心修复提交后是否已重编安装 `make restart` 并核验 `agent-body --version` hash 与 `HEAD` 一致且 `DQ5 >= 98%`？
 - [ ] 是否执行了 `agent-body preflight` 验证环境诊断通过？
 - [ ] 是否执行了 `cargo build --release` 并且生成了可执行文件？

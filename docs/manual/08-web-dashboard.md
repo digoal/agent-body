@@ -315,23 +315,23 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `limit` | integer | 50 | 纳入统计的会话上限 |
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
-> [!NOTE] 本 Phase 零新增 SQLite 表（维持 28 张）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.2.9` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
 
 ---
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 同步暴露 **活体治理九大核心特色** 的完整 REST 与页面入口，与 CLI、`body_state` **59 个 action** 保持 1:1:1 语义对等：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 通过 **REST API** 全面暴露 **活体治理九大核心特色**，与 CLI、`body_state` **59 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）与**冲突记忆覆盖/巡检**（`08_memory_override.js`）提供独立 WebUI 交互面板，其余 4 组治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
-| 治理能力 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
-|---|---|---|---|
-| **错误记忆分级降级与熔断** | `GET /api/v1/memories/demoted` · `POST /api/v1/memories/:id/demote` · `restore` | `agent-body memory demote/restore/demoted` | `memory_demote` / `memory_restore` / `memory_demoted` |
-| **冲突记忆原子权威覆盖** | `GET /api/v1/memories/conflicts` · `POST /api/v1/memories/override` | `agent-body memory conflicts/override` | `memory_conflicts` / `memory_override` |
-| **内容级切片与多模态语义元数据** | `GET/POST/DELETE /api/v1/assets/segments` | `agent-body asset segments` · `fact manual segment` | `asset_segments` / `fact_segment_upsert` / `fact_segment_delete` |
-| **事实层手工收工录入工作台** | `POST /api/v1/facts/manual/asset` · `GET/POST/DELETE /api/v1/facts/{nodes,edges}` | `agent-body fact manual {asset,segment,node,edge,...}` | `fact_asset_upsert` / `fact_node_*` / `fact_edge_*` (共 9 个) |
-| **SKILL 冷库托管与真实按需唤醒** | `GET /api/v1/skills/audit` · `POST /api/v1/skills/{vault/park,vault/restore,wake,unstage}` | `agent-body skill {audit,vault-park,vault-restore,wake,unstage}` | `skill_audit` / `skill_vault_park` / `skill_vault_restore` / `skill_wake` / `skill_unstage` |
-| **多 Agent 沉淀资产 4D 碰撞防重** | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
-| **任务后临时实证环境回收账本** | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |
-| **6D 反熵增巡检与自纠错** | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
+| 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
+|---|---|---|---|---|
+| **错误记忆分级降级与熔断** | REST-only | `GET /api/v1/memories/demoted` · `POST /api/v1/memories/:id/demote` · `restore` | `agent-body memory demote/restore/demoted` | `memory_demote` / `memory_restore` / `memory_demoted` |
+| **冲突记忆原子权威覆盖** | **WebUI + REST** (`08_memory_override.js`) | `GET /api/v1/memories/conflicts` · `POST /api/v1/memories/override` | `agent-body memory conflicts/override` | `memory_conflicts` / `memory_override` |
+| **内容级切片与多模态语义元数据** | **WebUI + REST** (`07_fact_manual.js`) | `GET/POST/DELETE /api/v1/assets/segments` | `agent-body asset segments` · `fact manual segment` | `asset_segments` / `fact_segment_upsert` / `fact_segment_delete` |
+| **事实层手工收工录入工作台** | **WebUI + REST** (`07_fact_manual.js`) | `POST /api/v1/facts/manual/asset` · `GET/POST/DELETE /api/v1/facts/{nodes,edges}` | `agent-body fact manual {asset,segment,node,edge,...}` | `fact_asset_upsert` / `fact_node_*` / `fact_edge_*` (共 9 个) |
+| **SKILL 冷库托管与真实按需唤醒** | REST-only | `GET /api/v1/skills/audit` · `POST /api/v1/skills/{vault/park,vault/restore,wake,unstage}` | `agent-body skill {audit,vault-park,vault-restore,wake,unstage}` | `skill_audit` / `skill_vault_park` / `skill_vault_restore` / `skill_wake` / `skill_unstage` |
+| **多 Agent 沉淀资产 4D 碰撞防重** | REST-only | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
+| **任务后临时实证环境回收账本** | REST-only | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |
+| **6D 反熵增巡检与自纠错** | REST-only | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
 
-> [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均遵循统一的 `[web].auth_token` Bearer 鉴权、`X-Trace-Id` 审计留痕与 `application/json` 契约。
+> [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作（以及带同步副作用的 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes`）均强制执行统一 `[web].auth_token` Bearer 鉴权、`policy_guard` PDP `L1/L2/L3` 策略门禁、`X-Trace-Id` 审计留痕与 `application/json` 契约；此外 `POST /api/v1/sessions/:id/reclaim` 会拒绝相互矛盾的 `{"apply":true,"dry_run":true}`（返回 `400 Bad Request`），`POST /api/v1/benchmark/run` 在 SLA/质量门禁未通过时返回 `422 Unprocessable Entity`。

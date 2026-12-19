@@ -128,6 +128,12 @@ fn handle_reclaim_session(req: &HttpRequest, session_id: &str) -> HttpResponse {
             }
         }
     };
+    if body.apply && body.dry_run == Some(true) {
+        return WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "Conflicting parameters: apply=true cannot be combined with dry_run=true",
+        );
+    }
     let dry_run = !body.apply && body.dry_run.unwrap_or(true);
     let note_dir = body.note_dir.as_deref().map(std::path::Path::new);
     match reclaim_session(session_id, dry_run, note_dir, None) {

@@ -363,7 +363,7 @@ pub fn promote_canonical(storage: &Storage, artifact_id: &str) -> Result<Promote
         &target.metadata_json,
     )?;
 
-    let _ = storage.record_change(&ChangeRecord {
+    if let Err(err) = storage.record_change(&ChangeRecord {
         id: None,
         change_type: "artifact_promoted".to_string(),
         target: target.id.clone(),
@@ -384,7 +384,12 @@ pub fn promote_canonical(storage: &Storage, artifact_id: &str) -> Result<Promote
         source: "ecosystem_governance".to_string(),
         source_session: None,
         created_at: None,
-    });
+    }) {
+        eprintln!(
+            "[Ecosystem][WARN] 记录 artifact_promoted 变更日志失败 ({}): {}",
+            target.id, err
+        );
+    }
 
     Ok(PromoteCanonicalReport {
         note: "已完成权威版本元数据晋升收敛；所有源文件均保持原样，未执行任何物理删除。".to_string(),

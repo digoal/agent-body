@@ -1173,10 +1173,67 @@ mod tests {
         assert_eq!(sub_l12.edges.len(), 2, "仅应保留 L1 和 L2 边");
         assert!(sub_l12.edges.iter().all(|e| e.evidence_tier != "L3_SEMANTIC"));
 
+        // 4b. 2-hop 中间边被过滤时，不可达远端节点与挂接边必须被 BFS 剪枝
+        storage.upsert_fact_node(&FactNodeRecord {
+            id: "project:ghost_mid".to_string(),
+            node_type: "project".to_string(),
+            name: "ghost_mid".to_string(),
+            label: "Ghost Mid".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        }).expect("insert project ghost_mid");
+        storage.upsert_fact_node(&FactNodeRecord {
+            id: "project:c".to_string(),
+            node_type: "project".to_string(),
+            name: "c".to_string(),
+            label: "Project C".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        }).expect("insert project c");
+        storage.upsert_fact_edge(&FactEdgeRecord {
+            id: None,
+            source_id: "project:a".to_string(),
+            target_id: "project:ghost_mid".to_string(),
+            relation: "semantically_related".to_string(),
+            properties: serde_json::json!({}),
+            confidence: 0.45,
+            evidence_tier: "L3_SEMANTIC".to_string(),
+            weight: 0.45,
+            direction_kind: "symmetric_affinity".to_string(),
+            updated_at: None,
+        }).expect("insert L3 a->ghost_mid");
+        storage.upsert_fact_edge(&FactEdgeRecord {
+            id: None,
+            source_id: "project:ghost_mid".to_string(),
+            target_id: "project:c".to_string(),
+            relation: "depends_on".to_string(),
+            properties: serde_json::json!({}),
+            confidence: 0.95,
+            evidence_tier: "L1_EXPLICIT".to_string(),
+            weight: 0.95,
+            direction_kind: "forward_dependency".to_string(),
+            updated_at: None,
+        }).expect("insert L1 ghost_mid->c");
+        let sub_unfiltered = storage
+            .traverse_fact_graph("project:a", 3)
+            .expect("unfiltered traverse");
+        assert!(
+            sub_unfiltered.nodes.iter().any(|n| n.id == "project:c"),
+            "未过滤遍历应能经由 ghost_mid 到达 project:c"
+        );
+        let sub_pruned = storage
+            .traverse_fact_graph_filtered("project:a", 3, 0.50, Some(&["L1_EXPLICIT", "L2_STRUCTURAL"]))
+            .expect("filtered traverse with pruned middle hop");
+        let node_ids: std::collections::HashSet<&str> =
+            sub_pruned.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert!(!node_ids.contains("project:ghost_mid"), "L3 中间节点必须被过滤剪枝");
+        assert!(!node_ids.contains("project:c"), "中间 L3 边被过滤后 project:c 不可达");
+        assert!(sub_pruned.edges.iter().all(|e| e.target_id != "project:c"));
+
         // 5. 按层清理验证（只清 L3 不伤 L1/L2）
         let deleted = storage.delete_fact_edges_by_tier("L3_SEMANTIC").expect("delete L3");
-        assert_eq!(deleted, 1);
-        assert_eq!(storage.list_all_fact_edges(50).expect("list after delete").len(), 2);
+        assert_eq!(deleted, 2);
+        assert_eq!(storage.list_all_fact_edges(50).expect("list after delete").len(), 3);
     }
 
     #[test]

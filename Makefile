@@ -42,9 +42,9 @@ arch-check:
 check:
 	export PATH="$$HOME/.cargo/bin:$$PATH" && cargo check --locked --workspace --all-targets
 
-# 生产代码零 Panic 门禁检查（禁止在 #[cfg(test)] 前出现 .unwrap( / .expect(）
+# 生产代码零 Panic 门禁检查（精确剥离 #[cfg(test)] 项后禁止出现 .unwrap( / .expect(）
 lint-panic:
-	@python3 -c 'import glob, re, sys; files=sorted(glob.glob("src/**/*.rs", recursive=True)+glob.glob("kernel/**/src/**/*.rs", recursive=True)+glob.glob("contrib/**/src/**/*.rs", recursive=True)+glob.glob("distributions/**/src/**/*.rs", recursive=True)); hits=[(p,i,l.strip()) for p in files for i,l in enumerate(open(p).read().split("#[cfg(test)]")[0].splitlines(),1) if re.search(r"\.(unwrap|expect)\(", l)]; print("\n".join(f"{p}:{i}: {l}" for p,i,l in hits) if hits else "✅ 生产代码零 unwrap/expect 检查通过"); sys.exit(1 if hits else 0)'
+	@python3 scripts/code_hygiene.py --lint-panic
 
 # 代码卫生与位置无关性门禁（规约 #13 & #28）
 lint-hygiene:

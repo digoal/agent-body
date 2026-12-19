@@ -4,7 +4,7 @@
 设计目的（把战略/代码变更精确、低成本地传导至全仓毛细血管，杜绝高成本盲目全仓扫描）:
   1. --registry : 打印四圈层 16 类一等公民全景注册表
   2. --impact   : O(1) 基于 git diff / 指定文件，路由出受影响毛细血管清单、改动分级(L1/L2/L3)与最小验证命令
-  3. --audit    : 7 项全动态跨端交叉审计 (CC-1 ~ CC-7)，纳入 `make quality-gate` 自动拦截漏网之鱼
+  3. --audit    : 8 项全动态跨端交叉审计 (CC-1 ~ CC-8)，纳入 `make quality-gate` 自动拦截漏网之鱼
 """
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C14",
         "ring": "Ring 4 · 对外阵地与智能体认知",
         "name": "项目总门面 (`README.md`) 与版本发版说明 (`docs/releases/`)",
-        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.1.0.md"],
+        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.2.9.md"],
         "verify": "make evolution-check && make citizen-audit",
     },
     {
@@ -330,7 +330,7 @@ IMPACT_RULES: list[dict] = [
         "tier": "L2",
         "targets": [
             ("src/feedback/probes.rs", "C01 · 更新 P1~P5 探针治愈建议与 PR 编号文案"),
-            ("docs/src_doc/roadmap-phase76-78.md", "C11 · 更新阶段检查点与实机验收数据"),
+            ("docs/src_doc/roadmap-endgame-m0-m4.md", "C11 · 更新阶段检查点与实机验收数据"),
             ("docs/src_doc/progress.md", "C11 · 刷新进度总表"),
             ("docs/src_doc/product-boundaries-and-governance.md", "C10 · 核对脑体分离与递弱代偿边界"),
             ("docs/manual/06-advanced-features.md", "C13 · 更新事务记忆/胶囊进阶实操"),
@@ -358,7 +358,7 @@ IMPACT_RULES: list[dict] = [
         "tier": "L3",
         "targets": [
             ("docs/releases/README.md", "C14 · 更新发版汇总表当前版本行"),
-            ("docs/releases/v1.1.0.md", "C14 · 补充当前版本增量交付章节"),
+            ("docs/releases/v1.2.9.md", "C14 · 补充当前版本增量交付章节"),
             ("docs/src_doc/progress.md", "C11 · 更新交付台账状态"),
             ("README.md", "C14 · 刷新演进路线表与规约"),
             ("docs/src_doc/product-manual.md", "C13 · 同步指向当前 Benchmark 版本"),
@@ -439,7 +439,7 @@ def compute_impact(changed_files: list[str]) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 三、7 项动态跨端交叉一致性审计 (CC-1 ~ CC-7 · 零硬编码旧值)
+# 三、8 项动态跨端交叉一致性审计 (CC-1 ~ CC-8 · 零硬编码旧值)
 # ---------------------------------------------------------------------------
 
 def _ver_tuple(ver_str: str) -> tuple[int, ...]:
@@ -771,7 +771,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Agent Body 16 类一等公民增量路由与交叉一致性审计")
     parser.add_argument("--registry", action="store_true", help="输出 16 类一等公民全景图谱")
     parser.add_argument("--impact", action="store_true", help="O(1) 计算当前改动影响的毛细血管与最小验证命令")
-    parser.add_argument("--audit", action="store_true", help="运行 7 项动态跨端交叉一致性审计 (CC-1~CC-7)")
+    parser.add_argument("--audit", action="store_true", help="运行 8 项动态跨端交叉一致性审计 (CC-1~CC-8)")
     parser.add_argument("--base", help="git diff 基准引用 (默认同时含工作区改动)")
     parser.add_argument("--files", nargs="*", default=[], help="显式指定变更文件路径")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")

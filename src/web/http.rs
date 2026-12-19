@@ -153,6 +153,7 @@ impl StatusCode {
     pub const NOT_FOUND: StatusCode = StatusCode(404, "Not Found");
     pub const METHOD_NOT_ALLOWED: StatusCode = StatusCode(405, "Method Not Allowed");
     pub const CONFLICT: StatusCode = StatusCode(409, "Conflict");
+    pub const UNPROCESSABLE_ENTITY: StatusCode = StatusCode(422, "Unprocessable Entity");
     pub const INTERNAL_SERVER_ERROR: StatusCode = StatusCode(500, "Internal Server Error");
 }
 

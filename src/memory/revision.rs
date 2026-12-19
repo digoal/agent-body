@@ -378,7 +378,12 @@ pub fn commit_revision_record(
     if let Some(old_id) = supersedes_id.map(str::trim).filter(|s| !s.is_empty()) {
         let updated = storage.update_memory_status(old_id, "outdated")?;
         if updated == 0 {
-            let _ = storage.update_memory_status(&record.id, "outdated");
+            if let Err(rollback_err) = storage.update_memory_status(&record.id, "outdated") {
+                eprintln!(
+                    "[Memory][WARN] compensating rollback failed for {}: {}",
+                    record.id, rollback_err
+                );
+            }
             anyhow::bail!("MEMORY_VERSION_CONFLICT: 记忆 '{}' 状态更新失败", old_id);
         }
         storage.add_link(&build_supersedes_link(&record.id, old_id))?;

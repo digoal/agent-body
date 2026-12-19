@@ -272,7 +272,7 @@ def run_browser_checks(
                     f"非回环未鉴权降级阶段 JS Page Errors ({len(unauth_page_errors)}): {unauth_page_errors[:5]}"
                 )
             unauth_ctx.close()
-            print("  ✅ [0/10] 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线正常")
+            print("  ✅ [0/12] 非回环未鉴权降级（SSE 需 Token）→ 点击输入 Token → 免刷新自动重连在线正常")
 
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         context.add_init_script(
@@ -310,7 +310,7 @@ def run_browser_checks(
             "() => (document.getElementById('sse-badge')?.innerText || '').includes('SSE 在线')",
             timeout=15000,
         )
-        print("  ✅ [1/10] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
+        print("  ✅ [1/12] 首页拓扑、43/43 对齐徽章与 SSE 在线建连正常")
 
         # 主题切换测试
         page.click("#btn-theme-toggle")
@@ -323,7 +323,7 @@ def run_browser_checks(
         page.wait_for_selector("#view-facts.active")
         page.click("#btn-pc-run")
         page.wait_for_selector("#facts-qa-result:not(.hidden)")
-        print("  ✅ [2/10] 运行时事实雷达与端口防撞诊断正常")
+        print("  ✅ [2/12] 运行时事实雷达与端口防撞诊断正常")
 
         # 3. 协作锁申请 + 使用全局 Token 按持有者释放 (验证 releaseLock 鉴权与 PDP 默认拒绝 force)
         page.click("button.nav-btn[data-view='locks']")
@@ -339,7 +339,7 @@ def run_browser_checks(
             "() => !(document.getElementById('locks-active-list')?.innerText || '').includes('e2e-browser-lock-99')",
             timeout=10000,
         )
-        print("  ✅ [3/10] 多 Agent 协作锁申请与持有者释放正常")
+        print("  ✅ [3/12] 多 Agent 协作锁申请与持有者释放正常")
 
         # 4. 生态防爆路由器 & Hook 门禁
         page.click("button.nav-btn[data-view='ecosystem']")
@@ -349,7 +349,7 @@ def run_browser_checks(
             "() => (document.getElementById('hook-result')?.innerText || '').includes('Pre-Hook')",
             timeout=10000,
         )
-        print("  ✅ [4/10] 生态防爆路由与 Pre-Hook 演练正常")
+        print("  ✅ [4/12] 生态防爆路由与 Pre-Hook 演练正常")
 
         # 5. 规约、记忆、DuckDB 分析与对齐矩阵
         page.click("button.nav-btn[data-view='governance']")
@@ -372,7 +372,7 @@ def run_browser_checks(
             "() => (document.getElementById('parity-matrix-box')?.innerText || '').includes('body_benchmark')",
             timeout=10000,
         )
-        print("  ✅ [5/10] 规约推导、记忆写入与 43/43 对齐矩阵正常")
+        print("  ✅ [5/12] 规约推导、记忆写入与 43/43 对齐矩阵正常")
 
         # 6. 本体中枢、五维稳态与性能体检快照/差分报告（验证老库迁移后 benchmark_runs 性能快照正常）
         page.click("button.nav-btn[data-view='body']")
@@ -396,7 +396,7 @@ def run_browser_checks(
             "() => (document.getElementById('body-perf-metrics-box')?.innerText || '').includes('agent_body_homeostasis_score')",
             timeout=15000,
         )
-        print("  ✅ [6/10] 本体中枢体征、黄金基准快照、性能体检报告与 /metrics 实时拉取正常")
+        print("  ✅ [6/12] 本体中枢体征、黄金基准快照、性能体检报告与 /metrics 实时拉取正常")
 
         # 7. 双域行为审计
         page.click("button.nav-btn[data-view='audit']")
@@ -405,7 +405,7 @@ def run_browser_checks(
             "() => (document.getElementById('aud-kpi-total')?.innerText || '-') !== '-'",
             timeout=10000,
         )
-        print("  ✅ [7/10] 双域行为审计与 DuckDB OLAP 面板正常")
+        print("  ✅ [7/12] 双域行为审计与 DuckDB OLAP 面板正常")
 
         # 8. 实证 Benchmark 与效能账本（核心回归：在迁移后的老库上点击真实运行按钮！）
         page.click("button.nav-btn[data-view='benchmark']")
@@ -440,7 +440,7 @@ def run_browser_checks(
             "() => (document.getElementById('bench-micro-box')?.innerText || '').includes('M1')",
             timeout=25000,
         )
-        print("  ✅ [8/10] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
+        print("  ✅ [8/12] 实证 Benchmark（老库自动迁移 + 历史保留 + W1/micro 真机跑批落库）正常")
 
         # 9. 路演演示剧场
         page.click("button.nav-btn[data-view='demo']")
@@ -451,7 +451,7 @@ def run_browser_checks(
             "() => (document.getElementById('demo-stage')?.innerText || '').includes('真引擎实测')",
             timeout=15000,
         )
-        print("  ✅ [9/10] 路演演示剧场真引擎执行与渲染正常")
+        print("  ✅ [9/12] 路演演示剧场真引擎执行与渲染正常")
 
         # 10. 活跃会话实时视图：会话维度 Top-N 排行 + 实时洞察 + 健康分 + SSE 实时连接 (Phase 89)
         page.click("button.nav-btn[data-view='sessions']")
@@ -481,7 +481,54 @@ def run_browser_checks(
         rank_txt = page.inner_text("#dashboard-rank-box")
         if "e2e-sess" not in rank_txt:
             errors.append(f"会话排行表未渲染会话行: {rank_txt[:200]}")
-        print("  ✅ [10/10] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
+        print("  ✅ [10/12] 活跃会话排行 Top-N + 实时洞察 + 健康分面板正常")
+
+        # 11. 事实层手工录入工作台 (07_fact_manual.js)
+        page.click("button.nav-btn[data-view='facts']")
+        page.wait_for_selector("#view-facts.active")
+        page.click("#facts-subtabs button.subtab[data-sub='manual-entry']")
+        page.wait_for_selector("#fm-asset-path", timeout=10000)
+        page.fill("#fm-asset-path", "/e2e/manual-asset-check.md")
+        page.fill("#fm-asset-desc", "Playwright E2E manual fact asset")
+        page.click("#btn-fm-asset-save")
+        page.wait_for_function(
+            "() => (document.getElementById('fm-asset-msg')?.innerText || '').includes('✅')",
+            timeout=10000,
+        )
+        print("  ✅ [11/12] 事实层手工录入工作台 (07_fact_manual.js) 资产写入正常")
+
+        # 12. 记忆冲突检出与原子权威覆盖工作台 (08_memory_override.js)
+        page.click("button.nav-btn[data-view='governance']")
+        page.wait_for_selector("#view-governance.active")
+        page.click("#gov-subtabs button[data-sub='memory']")
+        page.click("#btn-mem-conflicts")
+        page.wait_for_function(
+            "() => (document.getElementById('mem-audit-result')?.innerText || '').includes('活跃矛盾对')",
+            timeout=10000,
+        )
+        target_mem_id = page.evaluate(
+            """async () => {
+                const res = await apiGet('/api/v1/memories/search?q=Playwright&hybrid=false');
+                const items = res.items || [];
+                const hit = items.find((it) => {
+                    const m = it.memory || it;
+                    return (m.content || '').includes('Playwright E2E');
+                });
+                const m = hit ? (hit.memory || hit) : null;
+                return m ? (m.id || '') : '';
+            }"""
+        )
+        if not target_mem_id:
+            errors.append("记忆覆盖 E2E 未能通过 /api/v1/memories/search 获取测试记忆 ID")
+        else:
+            page.fill("#mem-ov-targets", target_mem_id)
+            page.fill("#mem-ov-content", "Playwright E2E 原子覆盖后的权威记忆")
+            page.click("#btn-mem-override-submit")
+            page.wait_for_function(
+                "() => (document.getElementById('mem-audit-result')?.innerText || '').includes('新权威记忆已覆盖')",
+                timeout=10000,
+            )
+        print("  ✅ [12/12] 记忆冲突检出与原子权威覆盖工作台 (08_memory_override.js) 正常")
 
         browser.close()
 

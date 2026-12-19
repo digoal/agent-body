@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "memory_conflicts", "memory_override", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim", "anti_entropy_report", "anti_entropy_repair", "fact_asset_upsert", "fact_segment_upsert", "fact_segment_delete", "fact_node_upsert", "fact_node_delete", "fact_nodes_list", "fact_edge_upsert", "fact_edge_delete", "fact_edges_list"],
+                            "enum": crate::api::mcp_schemas::ALL_BODY_STATE_ACTIONS,
                             "default": "manifest",
                             "description": "操作类型"
                         },

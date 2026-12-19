@@ -4,6 +4,7 @@ pub mod audit_api;
 pub mod topology;
 pub mod locks_api;
 pub mod parity_api;
+pub(crate) mod policy_guard;
 pub mod assets;
 pub mod server;
 pub mod sessions;
@@ -1202,5 +1203,162 @@ mod tests {
             })
             .expect("query gc blocked audit");
         assert!(audits.iter().any(|e| e.target_id == "/api/v1/env/gc"));
+    }
+
+    #[test]
+    fn test_web_ecosystem_artifacts_sync_requires_auth_and_new_routes_enforce_pdp() {
+        let storage = std::sync::Arc::new(
+            SqliteStorageProvider::open_in_memory().expect("sqlite memory init"),
+        );
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let token = Some("guard-token".to_string());
+
+        let make_req = |method: Method, path: &str, raw_query: &str, body: Vec<u8>, auth: Option<&str>| {
+            let mut headers = std::collections::HashMap::new();
+            headers.insert("content-type".to_string(), "application/json".to_string());
+            if let Some(t) = auth {
+                headers.insert("authorization".to_string(), format!("Bearer {}", t));
+            }
+            let query_params = raw_query
+                .split('&')
+                .filter(|s| !s.is_empty())
+                .filter_map(|kv| {
+                    let (k, v) = kv.split_once('=')?;
+                    Some((k.to_string(), v.to_string()))
+                })
+                .collect();
+            HttpRequest {
+                method,
+                path: path.to_string(),
+                raw_query: raw_query.to_string(),
+                query_params,
+                headers,
+                body,
+            }
+        };
+
+        // 1. BUG-001: loopback 配 auth_token 时 GET ?sync=true 无 token 返回 401；只读 GET 返回 200；带 token ?sync=true 返回 200
+        let r_unauth_sync = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/ecosystem/artifacts", "sync=true", vec![], None),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_unauth_sync.status, StatusCode::UNAUTHORIZED);
+
+        let r_readonly = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/ecosystem/artifacts", "", vec![], None),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_readonly.status, StatusCode::OK);
+
+        let r_auth_sync = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Get,
+                "/api/v1/ecosystem/artifacts",
+                "sync=true",
+                vec![],
+                Some("guard-token"),
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_auth_sync.status, StatusCode::OK);
+
+        // 2. BUG-002: L3 禁区目标拦截（fact_asset_upsert /etc/shadow）
+        let r_l3 = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/facts/manual/asset",
+                "",
+                br#"{"path":"/etc/shadow","asset_type":"file"}"#.to_vec(),
+                Some("guard-token"),
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_l3.status, StatusCode::FORBIDDEN);
+
+        // 3. BUG-002: L2 skill_vault_park 在默认空 allowed_actions 下被 fail-closed 拦截返回 403
+        let r_park = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/skills/vault/park",
+                "",
+                br#"{"skill_name":"demo-skill"}"#.to_vec(),
+                Some("guard-token"),
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_park.status, StatusCode::FORBIDDEN);
+        let park_json: serde_json::Value =
+            serde_json::from_slice(&r_park.body).expect("parse park 403");
+        assert!(
+            park_json["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("skill_vault_park"),
+            "unexpected park 403 body: {park_json}"
+        );
+
+        // 4. BUG-002: L2 session_reclaim {"apply":true} 在默认空 allowed_actions 下返回 403，{"dry_run":true} 放行
+        let r_reclaim_apply = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/sessions/s1/reclaim",
+                "",
+                br#"{"apply":true}"#.to_vec(),
+                Some("guard-token"),
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_reclaim_apply.status, StatusCode::FORBIDDEN);
+        let reclaim_json: serde_json::Value =
+            serde_json::from_slice(&r_reclaim_apply.body).expect("parse reclaim 403");
+        assert!(
+            reclaim_json["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("session_reclaim"),
+            "unexpected reclaim 403 body: {reclaim_json}"
+        );
+
+        let r_reclaim_dry = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/sessions/s1/reclaim",
+                "",
+                br#"{"dry_run":true}"#.to_vec(),
+                Some("guard-token"),
+            ),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_reclaim_dry.status, StatusCode::OK);
+
+        // 5. BUG-007: contradictory {"apply":true,"dry_run":true} 必须返回 400
+        let r_reclaim_conflict = server::WebServer::route_request_arc(
+            &make_req(
+                Method::Post,
+                "/api/v1/sessions/s1/reclaim",
+                "",
+                br#"{"apply":true,"dry_run":true}"#.to_vec(),
+                Some("guard-token"),
+            ),
+            storage,
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_reclaim_conflict.status, StatusCode::BAD_REQUEST);
     }
 }

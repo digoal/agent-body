@@ -186,6 +186,36 @@ pub trait StorageProvider:
                     .map(|ts| ts.iter().any(|t| *t == e.evidence_tier))
                     .unwrap_or(true)
         });
+        let reachable: std::collections::HashSet<String> = {
+            let mut adj: std::collections::HashMap<&str, Vec<&str>> =
+                std::collections::HashMap::new();
+            for e in &sub.edges {
+                adj.entry(e.source_id.as_str())
+                    .or_default()
+                    .push(e.target_id.as_str());
+                adj.entry(e.target_id.as_str())
+                    .or_default()
+                    .push(e.source_id.as_str());
+            }
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut queue: std::collections::VecDeque<&str> = std::collections::VecDeque::new();
+            seen.insert(root_id.to_string());
+            queue.push_back(root_id);
+            while let Some(cur) = queue.pop_front() {
+                if let Some(neighbors) = adj.get(cur) {
+                    for &next in neighbors {
+                        if seen.insert(next.to_string()) {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+            seen
+        };
+        sub.edges.retain(|e| {
+            reachable.contains(e.source_id.as_str()) && reachable.contains(e.target_id.as_str())
+        });
+        sub.nodes.retain(|n| reachable.contains(n.id.as_str()));
         Ok(sub)
     }
     fn list_all_fact_nodes(&self, limit: usize) -> Result<Vec<FactNodeRecord>>;

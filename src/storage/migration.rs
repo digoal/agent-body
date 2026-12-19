@@ -392,8 +392,14 @@ mod tests {
             .unwrap_or_else(|_| "postgresql://postgres@127.0.0.1:5432/agent_body_test".to_string());
         let pg_provider = match PgStorageProvider::connect(&pg_url) {
             Ok(p) => p,
-            Err(_) => {
-                eprintln!("跳过真实 PG 迁移测试 (本地 PG 暂不可用)");
+            Err(err) => {
+                if std::env::var("AGENT_BODY_REQUIRE_PG").as_deref() == Ok("1") {
+                    panic!("AGENT_BODY_REQUIRE_PG=1 但 PostgreSQL 不可达: {}", err);
+                }
+                eprintln!(
+                    "[SKIP][PG] PostgreSQL unreachable: {} (set AGENT_BODY_REQUIRE_PG=1 to fail closed)",
+                    err
+                );
                 return;
             }
         };

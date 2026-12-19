@@ -50,6 +50,224 @@ CORE_ZERO_SILENT_PREFIXES = (
 )
 
 
+def _skip_rust_ws_and_comments(text: str, pos: int) -> int:
+    n = len(text)
+    while pos < n:
+        ch = text[pos]
+        if ch in " \t\r\n":
+            pos += 1
+        elif ch == "/" and pos + 1 < n and text[pos + 1] == "/":
+            nl = text.find("\n", pos + 2)
+            pos = n if nl == -1 else nl + 1
+        elif ch == "/" and pos + 1 < n and text[pos + 1] == "*":
+            depth = 1
+            pos += 2
+            while pos < n and depth > 0:
+                if text[pos] == "/" and pos + 1 < n and text[pos + 1] == "*":
+                    depth += 1
+                    pos += 2
+                elif text[pos] == "*" and pos + 1 < n and text[pos + 1] == "/":
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+        else:
+            break
+    return pos
+
+
+def _skip_rust_string_or_char(text: str, pos: int) -> int | None:
+    n = len(text)
+    ch = text[pos]
+    if ch == "b" and pos + 1 < n and text[pos + 1] in ('"', "'", "r"):
+        pos += 1
+        ch = text[pos]
+    if ch == "r":
+        prev = text[pos - 1] if pos > 0 else " "
+        if not (prev.isalnum() or prev == "_"):
+            j = pos + 1
+            hashes = 0
+            while j < n and text[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                close = '"' + ("#" * hashes)
+                end = text.find(close, j + 1)
+                return n if end == -1 else end + len(close)
+        return None
+    if ch == '"':
+        pos += 1
+        while pos < n:
+            if text[pos] == "\\":
+                pos += 2
+            elif text[pos] == '"':
+                return pos + 1
+            else:
+                pos += 1
+        return n
+    if ch == "'":
+        # 区分字符字面量 ('a', '\n', '\x41', '\u{...}') 与生命周期 ('a, 'static)
+        if pos + 2 < n and text[pos + 1] == "\\":
+            end = text.find("'", pos + 2)
+            if end != -1 and end - pos <= 12:
+                return end + 1
+        elif pos + 2 < n and text[pos + 2] == "'" and text[pos + 1] != "\n":
+            return pos + 3
+        return None
+    return None
+
+
+def _blank_preserving_newlines(buf: list[str], start: int, end: int) -> None:
+    for idx in range(start, min(end, len(buf))):
+        if buf[idx] != "\n":
+            buf[idx] = " "
+
+
+def _skip_rust_attr_block(text: str, pos: int) -> int:
+    # 跳过 #[...]，支持嵌套括号/字符串
+    n = len(text)
+    if pos + 1 >= n or text[pos : pos + 2] != "#[":
+        return pos
+    pos += 2
+    depth = 1
+    while pos < n and depth > 0:
+        str_end = _skip_rust_string_or_char(text, pos)
+        if str_end is not None:
+            pos = str_end
+            continue
+        if text[pos] == "[":
+            depth += 1
+        elif text[pos] == "]":
+            depth -= 1
+        pos += 1
+    return pos
+
+
+def strip_cfg_test_items(text: str) -> str:
+    """精确剥离所有 #[cfg(test)] 修饰的项（use / fn / mod / struct / impl 等），保留换行符以保持行号不变。"""
+    n = len(text)
+    buf = list(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+        str_end = _skip_rust_string_or_char(text, i)
+        if str_end is not None:
+            i = str_end
+            continue
+        if ch == "#" and text[i : i + 2] == "#[":
+            # 检查是否为行首（允许前导空白）上的 #[cfg(test)]
+            line_start = text.rfind("\n", 0, i) + 1
+            if not text[line_start:i].strip():
+                attr_end = _skip_rust_attr_block(text, i)
+                attr_inner = re.sub(r"\s+", "", text[i:attr_end])
+                if attr_inner == "#[cfg(test)]":
+                    pos = _skip_rust_ws_and_comments(text, attr_end)
+                    # 跳过紧随其后的其他属性 #[...]
+                    while pos < n and text[pos : pos + 2] == "#[":
+                        pos = _skip_rust_attr_block(text, pos)
+                        pos = _skip_rust_ws_and_comments(text, pos)
+                    # 跳过被修饰的 item：遇 ; 结束（如 use ...;），遇 { ... } 追踪花括号配对结束
+                    paren_depth = 0
+                    brace_depth = 0
+                    entered_brace = False
+                    while pos < n:
+                        c = text[pos]
+                        if c == "/" and pos + 1 < n and text[pos + 1] == "/":
+                            nl = text.find("\n", pos + 2)
+                            pos = n if nl == -1 else nl + 1
+                            continue
+                        if c == "/" and pos + 1 < n and text[pos + 1] == "*":
+                            d = 1
+                            pos += 2
+                            while pos < n and d > 0:
+                                if text[pos] == "/" and pos + 1 < n and text[pos + 1] == "*":
+                                    d += 1
+                                    pos += 2
+                                elif text[pos] == "*" and pos + 1 < n and text[pos + 1] == "/":
+                                    d -= 1
+                                    pos += 2
+                                else:
+                                    pos += 1
+                            continue
+                        se = _skip_rust_string_or_char(text, pos)
+                        if se is not None:
+                            pos = se
+                            continue
+                        if c == "(":
+                            paren_depth += 1
+                        elif c == ")" and paren_depth > 0:
+                            paren_depth -= 1
+                        elif c == "{":
+                            brace_depth += 1
+                            entered_brace = True
+                        elif c == "}":
+                            if brace_depth > 0:
+                                brace_depth -= 1
+                                if entered_brace and brace_depth == 0:
+                                    pos += 1
+                                    break
+                        elif c == ";" and paren_depth == 0 and brace_depth == 0:
+                            pos += 1
+                            break
+                        pos += 1
+                    _blank_preserving_newlines(buf, i, pos)
+                    i = pos
+                    continue
+                i = attr_end
+                continue
+        i += 1
+    return "".join(buf)
+
+
+def collect_prod_rs_files() -> list[Path]:
+    return sorted(
+        {
+            Path(p)
+            for pat in (
+                "src/**/*.rs",
+                "kernel/**/src/**/*.rs",
+                "contrib/**/src/**/*.rs",
+                "distributions/**/src/**/*.rs",
+            )
+            for p in glob.glob(str(ROOT / pat), recursive=True)
+        }
+    )
+
+
+def run_lint_panic() -> int:
+    hits: list[str] = []
+    for p in collect_prod_rs_files():
+        rel = p.relative_to(ROOT).as_posix()
+        raw_lines = p.read_text(encoding="utf-8").splitlines()
+        prod_text = strip_cfg_test_items("\n".join(raw_lines))
+        for idx, line in enumerate(prod_text.splitlines(), 1):
+            if re.search(r"\.(unwrap|expect)\(", line):
+                src_line = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else line.strip()
+                hits.append(f"{rel}:{idx}: {src_line}")
+    if hits:
+        print("\n".join(hits))
+        return 1
+    print("✅ 生产代码零 unwrap/expect 检查通过")
+    return 0
+
+
 def prod_slice(path: Path) -> str:
     text = path.read_text(encoding="utf-8")
     # 先屏蔽 Rust 原始字符串 r#*"..."#* 内的假 #[cfg(test)] 文本（要求 r 前非标识符字符），避免误截断或吞掉后续代码
@@ -67,18 +285,7 @@ def run_checks() -> tuple[list[str], list[str]]:
     errors: list[str] = []
     notes: list[str] = []
 
-    rs_files = sorted(
-        {
-            Path(p)
-            for pat in (
-                "src/**/*.rs",
-                "kernel/**/src/**/*.rs",
-                "contrib/**/src/**/*.rs",
-                "distributions/**/src/**/*.rs",
-            )
-            for p in glob.glob(str(ROOT / pat), recursive=True)
-        }
-    )
+    rs_files = collect_prod_rs_files()
 
     # 1. 生产代码禁止 env!("CARGO_MANIFEST_DIR") 与非基准硬编码 /root/new/ & user:digoal
     manifest_dir_hits: list[str] = []
@@ -232,16 +439,23 @@ def run_checks() -> tuple[list[str], list[str]]:
         errors.append(f"存在 {len(legacy_hits)} 处旧命名残留（应统一为 Agent 本体 / agent-body）: {sample}")
     notes.append(f"旧命名残留: {len(legacy_hits)} 处")
 
-    # 7. WebUI 前端鉴权/SSE 契约与 JS 语法门禁
+    # 7. WebUI 前端鉴权/SSE 契约与 JS 语法门禁（动态枚举并与 src/web/assets/mod.rs 双向对账）
     js_dir = ROOT / "src/web/assets/js"
-    js_order = [
-        "01_core.js",
-        "02_topology_facts.js",
-        "03_locks_eco_gov.js",
-        "04_demo_bench_audit.js",
-        "05_body.js",
-        "06_active_sessions.js",
-    ]
+    js_order = sorted(p.name for p in js_dir.glob("*.js"))
+    assets_mod_path = ROOT / "src/web/assets/mod.rs"
+    if assets_mod_path.exists():
+        assets_mod_txt = assets_mod_path.read_text(encoding="utf-8")
+        bundled_js = sorted(re.findall(r'include_str!\("js/([^"]+)"\)', assets_mod_txt))
+        unbundled = sorted(set(js_order) - set(bundled_js))
+        missing_from_disk = sorted(set(bundled_js) - set(js_order))
+        if unbundled:
+            errors.append(
+                f"src/web/assets/js 存在未打包进 src/web/assets/mod.rs 的 JS 文件: {', '.join(unbundled)}"
+            )
+        if missing_from_disk:
+            errors.append(
+                f"src/web/assets/mod.rs 引用了不存在的 JS 文件: {', '.join(missing_from_disk)}"
+            )
 
     def _strip_js_comments(src: str) -> str:
         out: list[str] = []
@@ -405,7 +619,15 @@ def run_checks() -> tuple[list[str], list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Agent Body 代码质量与卫生门禁")
     parser.add_argument("--check", action="store_true", help="执行门禁校验，违规返回非零退出码")
+    parser.add_argument(
+        "--lint-panic",
+        action="store_true",
+        help="精确剥离所有 #[cfg(test)] 项后检查生产代码零 unwrap/expect",
+    )
     args = parser.parse_args()
+
+    if args.lint_panic:
+        return run_lint_panic()
 
     errors, notes = run_checks()
     for n in notes:

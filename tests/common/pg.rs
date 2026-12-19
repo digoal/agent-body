@@ -19,7 +19,7 @@ impl TempPgDatabase {
                     panic!("AGENT_BODY_REQUIRE_PG=1 但 PostgreSQL 不可达: {}", err);
                 }
                 eprintln!(
-                    "[pg_test] 本地 PostgreSQL 不可达 ({})，跳过真机 PG 用例",
+                    "[SKIP][PG] PostgreSQL unreachable: {} (set AGENT_BODY_REQUIRE_PG=1 to fail closed)",
                     err
                 );
                 return None;

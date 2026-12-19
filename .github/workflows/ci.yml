@@ -186,8 +186,8 @@ jobs:
           python3 -m pip install --upgrade playwright
           python3 -m playwright install chromium --with-deps
 
-      - name: Run non-loopback real-browser WebUI E2E
-        run: python3 scripts/verify_webui_e2e.py --mode non-loopback --bin target/debug/agent-body
+      - name: Run real-browser WebUI E2E (non-loopback + loopback)
+        run: python3 scripts/verify_webui_e2e.py --mode both --bin target/debug/agent-body
 
   release-artifacts:
     name: Build Release Artifacts (${{ matrix.target }})

@@ -932,7 +932,14 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 53);
+        assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
+        let full_set: std::collections::HashSet<&str> = full_actions
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        let all_set: std::collections::HashSet<&str> =
+            ALL_BODY_STATE_ACTIONS.iter().copied().collect();
+        assert_eq!(full_set, all_set, "full body_state enum must equal ALL_BODY_STATE_ACTIONS");
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());

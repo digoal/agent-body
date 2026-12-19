@@ -484,17 +484,26 @@ mod tests {
 
     fn get_test_provider() -> Option<PgStorageProvider> {
         let url = std::env::var("AGENT_BODY_TEST_PG_URL").unwrap_or_else(|_| PG_TEST_URL.to_string());
-        PgStorageProvider::connect(&url).ok()
+        match PgStorageProvider::connect(&url) {
+            Ok(p) => Some(p),
+            Err(err) => {
+                if std::env::var("AGENT_BODY_REQUIRE_PG").as_deref() == Ok("1") {
+                    panic!("AGENT_BODY_REQUIRE_PG=1 但 PostgreSQL 不可达: {}", err);
+                }
+                eprintln!(
+                    "[SKIP][PG] PostgreSQL unreachable: {} (set AGENT_BODY_REQUIRE_PG=1 to fail closed)",
+                    err
+                );
+                None
+            }
+        }
     }
 
     #[test]
     fn test_pg_provider_schema_init_and_presets() {
         let provider = match get_test_provider() {
             Some(p) => p,
-            None => {
-                eprintln!("跳过本地 PG 测试 (本地 PG 未就绪)");
-                return;
-            }
+            None => return,
         };
 
         assert_eq!(provider.provider_name(), "postgres");
@@ -592,13 +601,9 @@ mod tests {
 
     #[test]
     fn test_pg_provider_phase53_parity() {
-        let pg_url = std::env::var("AGENT_BODY_TEST_PG_URL").unwrap_or_else(|_| PG_TEST_URL.to_string());
-        let provider = match PgStorageProvider::connect(&pg_url) {
-            Ok(p) => p,
-            Err(_) => {
-                eprintln!("跳过 Phase 53 PG 一致性测试 (PG 暂不可用)");
-                return;
-            }
+        let provider = match get_test_provider() {
+            Some(p) => p,
+            None => return,
         };
 
         // 1. 验证无需 vector 扩展也可建库，且 memories.sensitive 列存在
@@ -761,7 +766,9 @@ mod tests {
         // 6. Preflight PostgreSQL 连通性探针通过
         let mut cfg = crate::config::Config::default();
         cfg.storage.provider = "postgres".to_string();
-        cfg.storage.pg_url = Some(pg_url);
+        cfg.storage.pg_url = Some(
+            std::env::var("AGENT_BODY_TEST_PG_URL").unwrap_or_else(|_| PG_TEST_URL.to_string()),
+        );
         let mut rep = crate::preflight::PreflightReport::new();
         crate::preflight::PreflightChecker::check_storage_backend(&mut rep, &cfg);
         assert!(rep.passed_required);

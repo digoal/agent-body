@@ -115,6 +115,9 @@ impl StorageProvider for DuckDbStorageProvider {
     fn upsert_scan_policy(&self, policy: &ScanPolicy) -> Result<()> {
         self.impl_upsert_scan_policy(policy)
     }
+    fn delete_scan_policy(&self, id: &str, path_pattern: &str) -> Result<()> {
+        self.impl_delete_scan_policy(id, path_pattern)
+    }
     fn upsert_asset(&self, asset: &AssetRecord) -> Result<()> {
         self.impl_upsert_asset(asset)
     }

@@ -269,3 +269,31 @@ flowchart LR
 - **CLI**：`agent-body feedback anti-entropy`（预览加 `--dry-run`，执行修复加 `--repair`，结构化输出加 `--json`）；
 - **MCP**：`body_state(action="anti_entropy_report"|"anti_entropy_repair")`；
 - **Web API**：`GET /api/v1/feedback/anti-entropy` 与 `POST /api/v1/feedback/anti-entropy/repair`（WebServer 直连 `Storage`，与 CLI / MCP 达成 6D 全对等，且修复路径已同步刷新正文与分段）。
+
+---
+
+## 19. 环境变量全量参考（源码实证口径）
+
+以下环境变量直接对应 `src/` 与 `tests/common/pg.rs` 中的读取点，默认值与解析规则均以源码为准：
+
+| 环境变量 | 解析/类型 | 默认值或回退逻辑 | 作用与源码位置 |
+|---|---|---|---|
+| `AGENT_BODY_AUDIT_OUTBOX_PATH` | 字符串路径 | `~/.agent-body/audit-outbox.jsonl` | 审计 Outbox 缓冲文件路径（`src/storage/canonical.rs`） |
+| `AGENT_BODY_AUTH_TOKEN` | 非空字符串 | 无（回退 `AGENT_BODY_WEB_TOKEN` 优先于本变量） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`） |
+| `AGENT_BODY_CAPSULE_TTL_DAYS` | 正整数 `i64`（`> 0`） | `7` | 自动接力胶囊过期天数，手动胶囊永不过期（`src/body/continuity_scope.rs`） |
+| `AGENT_BODY_DATA_DIR` | 目录存在性判断 | 无（测试期与 `AGENT_BODY_CONFIG` 同用于隔离检测） | 测试隔离下判断是否跳过宿主机过期会话账本扫描（`src/env/gc.rs`） |
+| `AGENT_BODY_FAST_WEIGHT_TOKEN` | 可选字符串 | 无（未设置则不附带鉴权头） | 外部快权重 JSON-RPC 运行时鉴权 Token（`src/memory/fast_weight.rs`） |
+| `AGENT_BODY_LOCALE` | 前缀 `zh*` 判断 | 中立（尊重宿主机/仓库语言） | 仅当显式设为 `zh*` 时附加北京时间与中文倾向（`src/placement/conventions.rs`） |
+| `AGENT_BODY_MEMORY_PG_URL` | 连接串 | 无（回退 `[memory].pg_url` / `[storage].pg_url`） | PostgreSQL 事务级记忆连接串（`src/config/mod.rs`、`src/memory/adapters/pg_tx.rs`） |
+| `AGENT_BODY_MULTIMODAL_TOOLS` | 枚举 `0`/`false`/`off`/`disabled` | 读取 `[annotation].multimodal_tools_enabled` | 关闭外部多模态只读探针（`src/scanner/multimodal_ext/mod.rs`） |
+| `AGENT_BODY_PG_URL` | 示例引用变量 | 无（仅作 `auth_env_var` 元数据引用） | 自动注册 `svc:postgres` 时登记的外部鉴权环境变量名（`src/ecosystem/contacts.rs`） |
+| `AGENT_BODY_PRESCRIPTION_INJECTIONS` | 字符串路径 | `~/.agent-body/prescription_injections.jsonl` | 碰壁自愈处方注入账本路径（`src/hooks/prescription.rs`） |
+| `AGENT_BODY_REQUIRE_PG` | 精确匹配 `"1"` | 非 `"1"` 时打印 `[SKIP][PG]` 并跳过 | PostgreSQL 集成测试不可达时设为 `"1"` 强制 fail-closed（`tests/common/pg.rs`、`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
+| `AGENT_BODY_SESSION_BRIEF` | 忽略大小写匹配 `"full"` | `false`（关闭） | `SessionStart` Hook 是否注入最多 1200 字符完整开工简报（`src/hooks/bridge.rs`） |
+| `AGENT_BODY_SESSION_ID` | 非空字符串 | 回退 `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID` / `CURSOR_SESSION_ID` 或生成 `mcp-<pid>-<8hex>` | 当前会话 ID；同时存在时禁止进程内自签发带外 L2 审批令牌（`src/api/mcp.rs`、`src/api/hooks.rs`、`src/cli_handlers/governance/body.rs`） |
+| `AGENT_BODY_SQLITE_BUSY_TIMEOUT_MS` | 正整数 `u64`（`> 0`） | `open_with_busy_timeout` 参数（默认 `5000`，下限 `100`） | SQLite `busy_timeout` 毫秒数（`src/storage/sqlite_provider/mod.rs`） |
+| `AGENT_BODY_SUBAGENT_ID` | 规范化字符串 | 无（优先读取 `CLAUDE_CODE_AGENT_ID`） | CLI 等路径记录子代理首写归属（`src/coordination/subagent.rs`） |
+| `AGENT_BODY_TEST_PG_ADMIN_URL` | PostgreSQL URL | `host=127.0.0.1 port=5432 user=postgres dbname=postgres connect_timeout=2` | 集成测试创建/清理临时库的管理连接串（`tests/common/pg.rs`） |
+| `AGENT_BODY_TEST_PG_URL` | PostgreSQL URL | `postgresql://postgres@127.0.0.1:5432/agent_body_test` | 单测连接的 PostgreSQL 测试库（`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
+| `AGENT_BODY_TMP_DIR` | 字符串路径 | `{workspace_base}/tmp`（若存在）否则 `OS temp_dir/agent-body` | 受管安全临时验证与导出目录（`src/config/mod.rs`、`src/hooks/distill.rs`） |
+| `AGENT_BODY_WRITE_THROUGH_MAX_BYTES` | 正整数 `u64`（`> 0`） | `4194304`（4 MiB） | 单文件同步 Write-Through 最大字节阈值，超限标记 `stale_pending` 并异步补齐（`src/hooks/write_through.rs`） |

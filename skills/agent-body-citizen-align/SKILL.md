@@ -101,7 +101,13 @@ python3 scripts/evolution_manifest.py --json | python3 -c "import sys,json; prin
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "34 表"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
+| `make evolution-check` → `tables` 计数；`make citizen-audit` CC-1 | README 写了 "37 表（31 实表 + 6 FTS5 虚表）"，实际 schema.sql 表数不符 | **计数纠错**→ 修 README + `EVOLUTION_GUIDE.md MANIFEST` |
+
+#### **C06b — 活体治理 9 大核心特性与 HTTP PDP 边界对齐**
+
+| 核查方法 | 常见差异 | 处理规则 |
+|---|---|---|
+| 对照 `src/web/policy_guard.rs`、`src/web/assets/js/*.js`、`docs/manual/08-web-dashboard.md` 与 `docs/releases/v1.2.9.md` | 误将 REST-only 治理能力（`feedback/anti-entropy*`、`skills/*`、`ecosystem/{artifacts,collisions,check-create,promote}`、`sessions/:id/{resources,reclaim}`）宣传为已有前端页面入口；或新增写路由 / `GET /api/v1/ecosystem/artifacts?sync=true\|1\|yes` 漏过 PDP `L1/L2` 与 Bearer 鉴权；或发版说明漏记 9 大活体治理特性 | 明确区分 WebUI+REST（`07_fact_manual.js` 事实层手工录入、`08_memory_override.js` 冲突记忆原子覆盖）与 REST-only；确认 `asset_segments` / `asset_segments_fts` 已纳入 `37` 表统计且 `verify_webui_e2e.py --mode both`（`12/12`）通过 |
 
 ```bash
 rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql | wc -l
@@ -304,11 +310,11 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `807 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `900 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |
-| C06 | 存储表数 | `34 表` | `grep -E "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` | — | — |
+| C06 | 存储表数 | `37 表（31 实表 + 6 FTS5 虚表）` | `grep -E "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` | — | — |
 | C07 | Benchmark 负载 | `W:22,M:6,DQ:12,COMP:4,PR:16` | `make evolution-check` | — | — |
 | C08 | 质量门禁数 | `7 项` | `grep quality-gate Makefile` | — | — |
 | C09 | EVOLUTION_GUIDE MANIFEST | 见 `<!-- MANIFEST: -->` | `make evolution-check` | — | — |

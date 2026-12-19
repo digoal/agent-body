@@ -606,7 +606,7 @@ pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>
             if !failed_gates.is_empty() {
                 msg.push_str(&format!(" | failed_gates=[{}]", failed_gates.join(", ")));
             }
-            WebResponse::error_with_data(StatusCode::INTERNAL_SERVER_ERROR, &msg, report)
+            WebResponse::error_with_data(StatusCode::UNPROCESSABLE_ENTITY, &msg, report)
         }
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -761,7 +761,7 @@ mod tests {
             body: br#"{"suite":"dq","save":false}"#.to_vec(),
         };
         let resp = handle_benchmark_run(&req, storage);
-        assert_eq!(resp.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(resp.status, StatusCode::UNPROCESSABLE_ENTITY);
 
         let body_str = String::from_utf8(resp.body).expect("utf8");
         let parsed: serde_json::Value = serde_json::from_str(&body_str).expect("json");

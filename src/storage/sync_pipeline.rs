@@ -137,7 +137,7 @@ impl SyncPipeline {
                 app.flush()?;
             }
 
-            // 2. changes (7 cols)
+            // 2. changes (8 cols)
             let mut changes_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(changes.len());

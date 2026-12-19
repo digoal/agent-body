@@ -41,7 +41,18 @@ pub fn try_route_ecosystem_artifacts(
     auth_token: &Option<String>,
 ) -> Option<HttpResponse> {
     match (&req.method, req.path.as_str()) {
-        (Method::Get, "/api/v1/ecosystem/artifacts") => Some(handle_artifacts_list(req, storage)),
+        (Method::Get, "/api/v1/ecosystem/artifacts") => {
+            let do_sync = matches!(
+                query_str(req, "sync", "false").trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes"
+            );
+            if do_sync {
+                if let Some(resp) = check_auth(req, auth_token) {
+                    return Some(resp);
+                }
+            }
+            Some(handle_artifacts_list(req, storage))
+        }
         (Method::Get, "/api/v1/ecosystem/collisions") => {
             Some(handle_artifacts_collisions(req, storage))
         }
