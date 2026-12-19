@@ -346,11 +346,23 @@ ov.addEventListener('click', e => { if(e.target === ov) hideOv(); });
 function toggleFS(){
   const k = document.querySelector('.k[data-key="f"]');
   if(!document.fullscreenElement){
-    (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen || function(){}).call(document.documentElement);
-    k.classList.add('on');
+    const req = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
+    if(!req) return;
+    if(k) k.classList.add('on');
+    try {
+      const p = req.call(document.documentElement);
+      if(p && typeof p.catch === 'function') p.catch(() => { if(k) k.classList.remove('on'); });
+    } catch(_e) {
+      if(k) k.classList.remove('on');
+    }
   } else {
-    (document.exitFullscreen || document.webkitExitFullscreen || function(){}).call(document);
-    k.classList.remove('on');
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if(!exit) return;
+    if(k) k.classList.remove('on');
+    try {
+      const p = exit.call(document);
+      if(p && typeof p.catch === 'function') p.catch(() => {});
+    } catch(_e) {}
   }
 }
 document.addEventListener('fullscreenchange', () => {
