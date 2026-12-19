@@ -646,9 +646,10 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         .ok();
     if let Some(ddl) = audit_ddl {
         if !ddl.contains("'intent'") {
+            // 注意：当前已在 reconcile_sqlite_schema 的外层 BEGIN IMMEDIATE 事务内执行，
+            // 禁止嵌套 BEGIN/COMMIT，否则 SQLite 会报错 cannot start a transaction within a transaction。
             conn.execute_batch(
-                "BEGIN IMMEDIATE;
-                 ALTER TABLE audit_events RENAME TO audit_events_legacy_p015;
+                "ALTER TABLE audit_events RENAME TO audit_events_legacy_p015;
                  CREATE TABLE audit_events (
                      event_id           TEXT PRIMARY KEY,
                      trace_id           TEXT NOT NULL,
@@ -685,10 +686,10 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
                  CREATE INDEX IF NOT EXISTS idx_audit_trace ON audit_events(trace_id);
                  CREATE INDEX IF NOT EXISTS idx_audit_actor_cat ON audit_events(actor_kind, category, created_at DESC);
                  CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_events(target_id, created_at DESC);
-                 CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at DESC);
-                 COMMIT;",
+                 CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_events(created_at DESC);",
             )
             .context("无损升级 audit_events outcome CHECK 约束以支持 intent 失败")?;
+            eprintln!("[SQLite][MIGRATE] 已无损升级 audit_events 表 outcome CHECK 约束以支持 intent");
             migrated_any = true;
         }
     }

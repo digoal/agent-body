@@ -1528,3 +1528,118 @@ fn test_legacy_sqlite_migrates_missing_agent_artifacts_table_losslessly() {
         .expect("count indexes");
     assert_eq!(idx_cnt, 3);
 }
+
+#[test]
+fn test_legacy_sqlite_audit_events_upgrade_adds_intent_without_nested_tx() {
+    let tmp_dir = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp_dir.path().join("legacy_audit_no_intent.db");
+    build_realistic_legacy_sqlite_db(&db_path);
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw");
+        conn.execute_batch(
+            r#"
+            DROP TABLE IF EXISTS audit_events;
+            CREATE TABLE audit_events (
+                event_id           TEXT PRIMARY KEY,
+                trace_id           TEXT NOT NULL,
+                session_id         TEXT NOT NULL DEFAULT 'system',
+                domain             TEXT NOT NULL CHECK (domain IN ('IN_AGENT', 'OUT_OF_AGENT')),
+                actor_kind         TEXT NOT NULL,
+                actor_id           TEXT NOT NULL DEFAULT 'agent-body',
+                source_channel     TEXT NOT NULL,
+                category           TEXT NOT NULL,
+                action             TEXT NOT NULL,
+                target_type        TEXT NOT NULL DEFAULT 'none',
+                target_id          TEXT NOT NULL DEFAULT '',
+                concurrency_mode   TEXT DEFAULT NULL,
+                outcome            TEXT NOT NULL CHECK (outcome IN ('success', 'warn', 'blocked', 'failed', 'recovered', 'dry_run')),
+                before_after_delta TEXT NOT NULL DEFAULT '{}',
+                elapsed_us         INTEGER NOT NULL DEFAULT 0,
+                evidence_sha256    TEXT NOT NULL,
+                created_at         TEXT NOT NULL
+            );
+            INSERT INTO audit_events (
+                event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                source_channel, category, action, target_type, target_id,
+                outcome, before_after_delta, elapsed_us, evidence_sha256, created_at
+            ) VALUES (
+                'legacy-audit-1', 'trace-legacy-1', 'sess-legacy', 'IN_AGENT', 'system', 'agent-body',
+                'cli', 'migration', 'legacy_seed', 'db', 'body.db',
+                'success', '{}', 42, 'abc123', '2026-11-26T09:01:42.637+00:00'
+            );
+            "#,
+        )
+        .expect("seed legacy audit_events without intent");
+    }
+
+    let storage = Storage::open(&db_path).expect("migrate legacy audit_events without nested tx error");
+    drop(storage);
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw after");
+        let ddl: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("read audit_events ddl");
+        assert!(
+            ddl.contains("'intent'"),
+            "upgraded audit_events DDL must include 'intent': {}",
+            ddl
+        );
+
+        let legacy_leftover: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_events_legacy_p015'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count leftover table");
+        assert_eq!(legacy_leftover, 0, "legacy temp table must be dropped");
+
+        let idx_cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+                    'idx_audit_domain_time',
+                    'idx_audit_trace',
+                    'idx_audit_actor_cat',
+                    'idx_audit_target',
+                    'idx_audit_created_at'
+                )",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count audit_events indexes");
+        assert_eq!(idx_cnt, 5, "all 5 audit_events indexes must exist");
+
+        let preserved_outcome: String = conn
+            .query_row(
+                "SELECT outcome FROM audit_events WHERE event_id = 'legacy-audit-1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("legacy audit row must survive migration");
+        assert_eq!(preserved_outcome, "success");
+
+        conn.execute(
+            "INSERT INTO audit_events (
+                event_id, trace_id, session_id, domain, actor_kind, actor_id,
+                source_channel, category, action, target_type, target_id,
+                outcome, before_after_delta, elapsed_us, evidence_sha256, created_at
+            ) VALUES (
+                'intent-audit-1', 'trace-intent-1', 'sess-intent', 'OUT_OF_AGENT', 'agent', 'agent-body',
+                'mcp', 'write', 'write_ahead', 'file', '/tmp/x',
+                'intent', '{}', 10, 'def456', '2026-12-19T08:00:00.000+00:00'
+            )",
+            [],
+        )
+        .expect("inserting outcome='intent' must succeed after migration");
+    }
+
+    // Re-open to verify idempotency on subsequent opens
+    let reopened = Storage::open(&db_path).expect("reopen migrated db idempotently");
+    drop(reopened);
+}
