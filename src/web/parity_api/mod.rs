@@ -33,6 +33,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
     None
 }
 
+pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
 pub mod core_endpoints;
 pub mod gov_body_endpoints;
@@ -42,6 +43,7 @@ pub mod scan_policy_endpoints;
 pub mod session_resource_endpoints;
 pub mod skill_vault_endpoints;
 
+pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
 pub use core_endpoints::*;
 pub use gov_body_endpoints::*;
@@ -50,3 +52,28 @@ pub use ops_endpoints::*;
 pub use scan_policy_endpoints::*;
 pub use session_resource_endpoints::*;
 pub use skill_vault_endpoints::*;
+
+/// 统一分发带前缀的 parity API 路由组（使 `web/server.rs` 严守 `< 1000L`）。
+pub fn try_route_prefixed(
+    req: &HttpRequest,
+    storage: std::sync::Arc<dyn crate::storage::StorageProvider>,
+    auth_token: &Option<String>,
+) -> Option<HttpResponse> {
+    let path = req.path.as_str();
+    if req.method == crate::web::http::Method::Post && path.starts_with("/api/v1/memories/") {
+        return try_route_memory_action(req, storage);
+    }
+    if path.starts_with("/api/v1/skills/") {
+        return try_route_skill_vault(req, auth_token);
+    }
+    if path.starts_with("/api/v1/ecosystem/") {
+        return try_route_ecosystem_artifacts(req, storage, auth_token);
+    }
+    if path.starts_with("/api/v1/sessions/") {
+        return try_route_session_resources(req, auth_token);
+    }
+    if path.starts_with("/api/v1/feedback/anti-entropy") {
+        return try_route_anti_entropy(req, storage, auth_token);
+    }
+    None
+}

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::memory::MemoryManager;
 use crate::storage::Storage;
 
+pub mod anti_entropy;
+pub mod anti_entropy_ops;
 pub mod probes;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

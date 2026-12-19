@@ -15,8 +15,8 @@
 | 3 | SKILL 按需唤醒真相审计与冷库按需注入 | ✅ 已完成 | `src/ecosystem/{skill_vault,skill_vault_fs}.rs`, `scanner.rs`, `router.rs`, `hooks/bridge_lifecycle.rs`, CLI/MCP/Web, `docs/manual/*` | `cargo test --lib ecosystem:: && cargo test --lib hooks:: && cargo test --test ecosystem_integration` | `d1c4ae8` |
 | 4 | 同步实时 Write-Through 失效与读时校验屏障 | ✅ 已完成 | `src/hooks/{write_through,write_through_shell}.rs`, `bridge.rs`, `auto_sync.rs`, `src/scanner/asset_search/stat_barrier.rs`, `metadata.rs`, 文档校准 | `cargo test --lib hooks:: && cargo test --lib scanner:: && cargo test --test hooks_integration` | `0e3a282` |
 | 5 | 多 Agent 沉淀资产统一治理与碰撞防重 | ✅ 已完成 | `src/ecosystem/{governance,governance_scan,governance_collision}.rs`, `agent_artifacts` 三端表, `ArtifactRegistryStore`, CLI/MCP/Web | `cargo test --lib ecosystem:: && cargo test --test schema_migration_regression && cargo test --test duckdb_integration` | `f53152a` |
-| 6 | 任务后未清理实证环境与临时代码/文件回收 | ✅ 已完成 | `src/session/{ephemeral_ledger,ephemeral_ledger_capture,ephemeral_ledger_ops}.rs`, `hooks/bridge*.rs`, `env/gc.rs`, `daemon/scheduler.rs`, CLI/MCP/Web | `cargo test --lib session:: && cargo test --lib env::gc && cargo test --test hooks_integration` | (本 commit) |
-| 7 | 活的元数据：抗熵增引擎与自纠错闭环 | ⏳ 执行中 | `src/feedback/anti_entropy.rs`, `probes.rs`, `daemon/scheduler.rs`, CLI/MCP/Web | `cargo test --lib feedback:: && cargo test --test mcp_all_tools_e2e` | - |
+| 6 | 任务后未清理实证环境与临时代码/文件回收 | ✅ 已完成 | `src/session/{ephemeral_ledger,ephemeral_ledger_capture,ephemeral_ledger_ops}.rs`, `hooks/bridge*.rs`, `env/gc.rs`, `daemon/scheduler.rs`, CLI/MCP/Web | `cargo test --lib session:: && cargo test --lib env::gc && cargo test --test hooks_integration` | `d0b59f7` |
+| 7 | 活的元数据：抗熵增引擎与自纠错闭环 | ✅ 已完成 | `src/feedback/{anti_entropy,anti_entropy_ops,probes}.rs`, `stat_barrier.rs`, `metadata.rs`, `daemon/scheduler.rs`, CLI/MCP/Web | `cargo test --lib feedback:: && cargo test --test mcp_all_tools_e2e` | (本 commit) |
 
 ---
 

@@ -64,6 +64,11 @@ impl Storage {
         &self.provider
     }
 
+    /// 当底层为内置 SQLite 后端时返回 `SqliteStorageProvider` 引用（供抗熵增等 SQLite 专有巡检使用）
+    pub fn sqlite_provider(&self) -> Option<&SqliteStorageProvider> {
+        self.sqlite.as_ref()
+    }
+
     /// 获取底层 Provider 的技术栈标识名称（如 "sqlite", "postgres", "duckdb"）
     pub fn provider_name(&self) -> &'static str {
         self.provider.provider_name()

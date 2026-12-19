@@ -12,8 +12,10 @@ use crate::fact::process_net::ProcessNetTopology;
 use crate::feedback::FeedbackEngine;
 use crate::links::LinksEngine;
 use crate::memory::builtin_provider::BuiltinMemoryProvider;
-use crate::scanner::metadata::{merge_with_existing_asset, HeuristicMetadataExtractor};
-use crate::storage::models::AssetRecord;
+use crate::scanner::asset_search::{
+    compute_bounded_file_sha256, is_virtual_or_non_local_path, mark_asset_missing_and_clean,
+    refresh_asset_from_disk, DEFAULT_STAT_REFRESH_MAX_BYTES,
+};
 use crate::storage::Storage;
 
 /// 全生命周期信息新鲜度与现实对账报告 (ISSUE #21)
@@ -22,6 +24,10 @@ pub struct FreshnessReconcileReport {
     pub checked_assets: usize,
     pub missing_assets_marked: usize,
     pub drifted_assets_refreshed: usize,
+    #[serde(default)]
+    pub segments_refreshed: usize,
+    #[serde(default)]
+    pub segments_cleaned: usize,
     pub ghost_fact_nodes_pruned: usize,
     pub duplicate_memories_archived: usize,
     #[serde(default)]
@@ -70,13 +76,12 @@ impl FreshnessReconciler {
         let links_engine = LinksEngine::new(Arc::new(storage.clone()));
         let active_memories = storage.list_all_active_memories(1000).unwrap_or_default();
         let mut archived_mem_ids: HashSet<String> = HashSet::new();
-        let pg_tx_opt = {
-            let cfg = crate::config::Config::load_effective_or_default();
-            if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
-                cfg.build_tx_memory_provider(storage.clone()).ok()
-            } else {
-                None
-            }
+        let cfg = crate::config::Config::load_effective_or_default();
+        let default_owner = cfg.effective_default_owner();
+        let pg_tx_opt = if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
+            cfg.build_tx_memory_provider(storage.clone()).ok()
+        } else {
+            None
         };
         let body_id_for_tomb = crate::body::manifest::compute_body_id();
 
@@ -84,30 +89,29 @@ impl FreshnessReconciler {
             if asset.status != "active" {
                 continue;
             }
-            if asset.path.starts_with("bench:") || asset.path.starts_with("demo:") {
+            if asset.path.starts_with("bench:")
+                || asset.path.starts_with("demo:")
+                || is_virtual_or_non_local_path(&asset.path)
+            {
                 continue;
             }
             rep.checked_assets += 1;
             let path = Path::new(&asset.path);
 
             if !path.exists() {
-                let mut missing_rec = asset.clone();
-                missing_rec.status = "missing".to_string();
-                if let Err(e) = storage.upsert_asset(&missing_rec) {
-                    eprintln!("[Reconcile][WARN] 标记失活资产失败 ({}): {}", asset.path, e);
-                }
-                if let Err(e) = storage.delete_auto_links_for_source(&asset.path) {
-                    eprintln!("[Reconcile][WARN] 清理失活资产源边失败 ({}): {}", asset.path, e);
-                }
-                if let Err(e) = storage.delete_links_for_target(&asset.path) {
-                    eprintln!("[Reconcile][WARN] 清理失活资产目标边失败 ({}): {}", asset.path, e);
-                }
+                let seg_deleted = storage
+                    .delete_asset_segments_for_path(&asset.path)
+                    .unwrap_or(0);
+                rep.segments_cleaned += seg_deleted;
                 let pruned = crate::fact::KnowledgeGraphBuilder::invalidate_source_path(
                     storage.provider().as_ref(),
                     &asset.path,
                 )
                 .unwrap_or(0);
                 rep.ghost_fact_nodes_pruned += pruned;
+                if let Err(e) = mark_asset_missing_and_clean(storage.provider().as_ref(), &asset.path) {
+                    eprintln!("[Reconcile][WARN] 标记失活资产失败 ({}): {}", asset.path, e);
+                }
 
                 let marker = format!("产出文件 `{}` 摘要:", asset.path);
                 for m in &active_memories {
@@ -134,61 +138,82 @@ impl FreshnessReconciler {
                     continue;
                 };
                 let disk_size = meta.len() as i64;
-                let disk_mtime = meta
+                let disk_mtime_pair = meta
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs());
-                let db_mtime = asset.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
+                    .map(|d| (d.as_secs(), d.subsec_nanos()));
+                let db_mtime_secs = asset.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
+                let db_mtime_nanos = asset
+                    .desc_kv
+                    .get("mtime_nanos")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u32::try_from(n).ok());
                 let size_drifted = asset.size_bytes.map(|s| s != disk_size).unwrap_or(false);
-                let mtime_drifted = match (db_mtime, disk_mtime) {
-                    (Some(old_m), Some(new_m)) => new_m > old_m,
+                let mtime_drifted = match (db_mtime_secs, disk_mtime_pair) {
+                    (Some(old_s), Some((new_s, new_ns))) => {
+                        new_s != old_s
+                            || db_mtime_nanos.is_some_and(|old_ns| old_ns != new_ns)
+                    }
+                    _ => false,
+                };
+                let db_sha256 = asset
+                    .desc_kv
+                    .get("content_sha256")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty());
+                let disk_sha256 =
+                    compute_bounded_file_sha256(path, DEFAULT_STAT_REFRESH_MAX_BYTES);
+                let sha_drifted = match (db_sha256, disk_sha256.as_deref()) {
+                    (Some(old_sha), Some(new_sha)) => old_sha != new_sha,
                     _ => false,
                 };
 
-                if size_drifted || mtime_drifted {
-                    let extracted = HeuristicMetadataExtractor::extract(
-                        path,
-                        &asset.asset_type,
-                        &asset.scan_tier,
+                if size_drifted || mtime_drifted || sha_drifted {
+                    match refresh_asset_from_disk(
+                        storage.provider().as_ref(),
+                        &asset.path,
+                        &default_owner,
                         None,
-                        Some(disk_size),
-                    );
-                    let fresh_rec = AssetRecord {
-                        id: asset.id.clone(),
-                        path: asset.path.clone(),
-                        asset_type: asset.asset_type.clone(),
-                        owner: asset.owner.clone(),
-                        security_level: asset.security_level.clone(),
-                        scan_tier: asset.scan_tier.clone(),
-                        description: Some(extracted.description),
-                        desc_kv: extracted.desc_kv,
-                        usage: extracted.usage,
-                        size_bytes: Some(disk_size),
-                        file_count: asset.file_count,
-                        tags: asset.tags.clone(),
-                        status: "active".to_string(),
-                    };
-                    let merged = merge_with_existing_asset(fresh_rec, Some(&asset));
-                    let became_stale = merged
-                        .desc_kv
-                        .get("embedding_status")
-                        .and_then(|v| v.as_str())
-                        == Some("stale");
-                    if let Err(e) = storage.upsert_asset(&merged) {
-                        eprintln!("[Reconcile][WARN] 回写漂移资产失败 ({}): {}", asset.path, e);
+                        DEFAULT_STAT_REFRESH_MAX_BYTES,
+                    ) {
+                        Ok(Some((merged, _))) => {
+                            let became_stale = merged
+                                .desc_kv
+                                .get("embedding_status")
+                                .and_then(|v| v.as_str())
+                                == Some("stale");
+                            if size_drifted || sha_drifted || became_stale {
+                                if let Err(e) = links_engine.refresh_links_for_asset(path) {
+                                    eprintln!("[Reconcile][WARN] 刷新漂移资产链接失败 ({}): {}", asset.path, e);
+                                }
+                                if let Err(e) = crate::fact::KnowledgeGraphBuilder::invalidate_source_path(
+                                    storage.provider().as_ref(),
+                                    &asset.path,
+                                ) {
+                                    eprintln!("[Reconcile][WARN] 清理漂移资产衍生知识图节点失败 ({}): {}", asset.path, e);
+                                }
+                                rep.segments_refreshed += storage
+                                    .list_asset_segments(&asset.path, 500)
+                                    .map(|v| v.len())
+                                    .unwrap_or(0);
+                                rep.drifted_assets_refreshed += 1;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            eprintln!("[Reconcile][WARN] 回写漂移资产失败 ({}): {}", asset.path, e);
+                        }
                     }
-                    if size_drifted || became_stale {
-                        if let Err(e) = links_engine.refresh_links_for_asset(path) {
-                            eprintln!("[Reconcile][WARN] 刷新漂移资产链接失败 ({}): {}", asset.path, e);
+                } else if db_sha256.is_none() {
+                    if let Some(sha) = disk_sha256 {
+                        let mut updated = asset.clone();
+                        if let Some(obj) = updated.desc_kv.as_object_mut() {
+                            obj.insert("content_sha256".to_string(), serde_json::json!(sha));
                         }
-                        if let Err(e) = crate::fact::KnowledgeGraphBuilder::invalidate_source_path(
-                            storage.provider().as_ref(),
-                            &asset.path,
-                        ) {
-                            eprintln!("[Reconcile][WARN] 清理漂移资产衍生知识图节点失败 ({}): {}", asset.path, e);
+                        if let Err(e) = storage.upsert_asset(&updated) {
+                            eprintln!("[Reconcile][WARN] 回填资产 SHA-256 失败 ({}): {}", asset.path, e);
                         }
-                        rep.drifted_assets_refreshed += 1;
                     }
                 }
             }
@@ -283,6 +308,8 @@ impl FreshnessReconciler {
                 "checked_assets": rep.checked_assets,
                 "missing_assets_marked": rep.missing_assets_marked,
                 "drifted_assets_refreshed": rep.drifted_assets_refreshed,
+                "segments_refreshed": rep.segments_refreshed,
+                "segments_cleaned": rep.segments_cleaned,
                 "ghost_fact_nodes_pruned": rep.ghost_fact_nodes_pruned,
                 "duplicate_memories_archived": rep.duplicate_memories_archived,
                 "multimodal_assets_backfilled": rep.multimodal_assets_backfilled,
@@ -682,7 +709,7 @@ fn is_codegraph_stale(repo_root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::models::{FactNodeRecord, MemoryRecord};
+    use crate::storage::models::{AssetRecord, AssetSegmentRecord, FactNodeRecord, MemoryRecord};
 
     #[test]
     fn test_freshness_reconciler_heals_drifted_missing_ghost_and_duplicate_memories() {
@@ -820,5 +847,140 @@ mod tests {
 
         let probe_rep = SelfEvolutionProbeEngine::run_probes(&storage, &fb, true, false).expect("probes");
         assert_eq!(probe_rep.probes.len(), 5);
+    }
+
+    #[test]
+    fn test_freshness_reconciler_detects_same_size_same_mtime_sha_drift_and_cleans_segments() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. 先通过 refresh_asset_from_disk 写入内容、content_sha256 与 asset_segments
+        let file = dir.path().join("same_len.md");
+        std::fs::write(&file, "hello").expect("write hello");
+        let file_str = file.to_string_lossy().to_string();
+        let (initial, _) = refresh_asset_from_disk(
+            storage.provider().as_ref(),
+            &file_str,
+            "user:tester",
+            Some("test"),
+            DEFAULT_STAT_REFRESH_MAX_BYTES,
+        )
+        .expect("refresh initial")
+        .expect("initial record");
+        let old_sha = initial.desc_kv["content_sha256"]
+            .as_str()
+            .expect("initial sha256")
+            .to_string();
+        let old_content = storage
+            .get_asset_content(&file_str)
+            .expect("get old content")
+            .unwrap_or_default();
+        assert_eq!(old_content.trim(), "hello");
+
+        // 记录当前 mtime，模拟同字节数 (5B)、同秒级 mtime 的原地篡改
+        let orig_mtime = std::fs::metadata(&file)
+            .expect("meta")
+            .modified()
+            .expect("mtime");
+        std::fs::write(&file, "world").expect("write world");
+        let f_handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .expect("open for set_modified");
+        f_handle.set_modified(orig_mtime).expect("preserve exact mtime");
+        drop(f_handle);
+
+        // 同时构造一条已删资产及其孤儿切片
+        let dead_file = dir.path().join("gone.md");
+        let dead_str = dead_file.to_string_lossy().to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "a-gone".into(),
+                path: dead_str.clone(),
+                asset_type: "document".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("gone".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(5),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert gone");
+        storage
+            .replace_asset_segments(
+                &dead_str,
+                &[AssetSegmentRecord {
+                    id: "seg-gone-0".into(),
+                    asset_path: dead_str.clone(),
+                    segment_index: 0,
+                    segment_kind: "paragraph".into(),
+                    locator: "L1-L1".into(),
+                    title: Some("gone".into()),
+                    content_text: "orphan gone text".into(),
+                    semantic_summary: "gone".into(),
+                    entities_json: "[]".into(),
+                    modality: "text".into(),
+                    extraction_tier: "L1".into(),
+                    content_sha256: "deadbeef".into(),
+                    embedding: Vec::new(),
+                    updated_at: None,
+                }],
+            )
+            .expect("seed gone segment");
+
+        let rep = FreshnessReconciler::reconcile(&storage).expect("reconcile");
+        assert_eq!(rep.drifted_assets_refreshed, 1, "同字节数同 mtime 篡改必须被 SHA-256 捕获");
+        assert_eq!(rep.missing_assets_marked, 1);
+        assert_eq!(rep.segments_cleaned, 1);
+
+        let updated = storage
+            .get_asset_by_path(&file_str)
+            .expect("get updated")
+            .expect("updated exists");
+        let new_sha = updated.desc_kv["content_sha256"]
+            .as_str()
+            .expect("new sha256")
+            .to_string();
+        assert_ne!(old_sha, new_sha, "content_sha256 应刷新");
+        assert_eq!(
+            storage
+                .get_asset_content(&file_str)
+                .expect("get new content")
+                .unwrap_or_default()
+                .trim(),
+            "world",
+            "assets.content_text 应刷新为最新内容"
+        );
+        let refreshed_segs = storage
+            .list_asset_segments(&file_str, 20)
+            .expect("list refreshed segs");
+        assert!(
+            refreshed_segs
+                .iter()
+                .all(|s| !s.content_text.contains("hello")),
+            "旧切片内容应被替换或清空"
+        );
+        assert!(
+            refreshed_segs.is_empty()
+                || refreshed_segs.iter().any(|s| s.content_text.contains("world")),
+            "新切片应反映 world 或在重切为空时清空"
+        );
+
+        let dead_after = storage
+            .get_asset_by_path(&dead_str)
+            .expect("get dead")
+            .expect("dead exists");
+        assert_eq!(dead_after.status, "missing");
+        assert!(
+            storage
+                .list_asset_segments(&dead_str, 10)
+                .expect("list dead segs")
+                .is_empty(),
+            "失活资产旧切片应被级联清理"
+        );
     }
 }

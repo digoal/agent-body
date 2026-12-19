@@ -723,6 +723,16 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
 
     let old_hash = old.desc_kv.get("content_hash").and_then(|v| v.as_str());
     let new_hash = new_rec.desc_kv.get("content_hash").and_then(|v| v.as_str());
+    let old_sha = old
+        .desc_kv
+        .get("content_sha256")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let new_sha = new_rec
+        .desc_kv
+        .get("content_sha256")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
     let old_status = old
         .desc_kv
         .get("annotation_status")
@@ -734,11 +744,13 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
         && new_rec.size_bytes.is_some()
         && old.size_bytes != new_rec.size_bytes;
     let hash_changed = old_hash.is_some() && old_hash != new_hash;
-    let content_changed = hash_changed || size_changed;
+    let sha_changed = old_sha.is_some() && new_sha.is_some() && old_sha != new_sha;
+    let content_changed = hash_changed || size_changed || sha_changed;
 
     if !content_changed && old_hash.is_some() && old_hash == new_hash {
         let fresh_mtime = new_rec.desc_kv.get("mtime_secs").cloned();
         let fresh_mtime_nanos = new_rec.desc_kv.get("mtime_nanos").cloned();
+        let fresh_sha = new_rec.desc_kv.get("content_sha256").cloned();
         if is_rich_old {
             // 文件实质内容未变，完整保留已有的 Ollama 语义标注、用法与向量状态
             new_rec.description = old.description.clone();
@@ -750,6 +762,9 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
                 }
                 if let Some(ns) = fresh_mtime_nanos {
                     obj.insert("mtime_nanos".to_string(), ns);
+                }
+                if let Some(sha) = fresh_sha {
+                    obj.insert("content_sha256".to_string(), sha);
                 }
             }
         } else if old

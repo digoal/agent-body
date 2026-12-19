@@ -79,6 +79,8 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "session_resources",
     "session_register_resource",
     "session_reclaim",
+    "anti_entropy_report",
+    "anti_entropy_repair",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -129,6 +131,8 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "session_resources",
     "session_register_resource",
     "session_reclaim",
+    "anti_entropy_report",
+    "anti_entropy_repair",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -901,7 +905,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 40);
+        assert_eq!(full_actions.len(), 42);
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
@@ -956,6 +960,6 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 25);
+        assert_eq!(dev_actions.len(), 27);
     }
 }

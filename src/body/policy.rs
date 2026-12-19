@@ -434,7 +434,7 @@ pub fn classify_mcp_action(
                 "perf_report" => Some(("perf_report".to_string(), default_target(), false)),
                 "perf_awr" => Some(("perf_awr".to_string(), default_target(), false)),
                 "ab_compare" => Some(("ab_compare".to_string(), default_target(), false)),
-                other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args).or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args)).or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args)),
+                other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args).or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args)).or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args)).or_else(|| crate::feedback::anti_entropy_ops::classify_body_state_anti_entropy_action(other, args)),
             }
         }
         "body_env_gc" if args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) => Some((

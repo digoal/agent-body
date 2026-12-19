@@ -31,6 +31,8 @@ pub struct SchedulerCycleReport {
     pub audit_outbox_flushed: usize,
     #[serde(default)]
     pub stale_session_ledgers: usize,
+    #[serde(default)]
+    pub anti_entropy_health_score: f64,
 }
 
 /// 后台巡查与增量调度引擎
@@ -127,6 +129,24 @@ impl BackgroundScheduler {
                 eprintln!("[Scheduler][Reconcile][WARN] 新鲜度对账失败: {}", e);
             }
         }
+
+        // 7.5 抗熵增 6 维只读健康审计（绝不自动删除磁盘文件）
+        let anti_entropy_health_score =
+            match crate::feedback::anti_entropy::AntiEntropyEngine::audit(&self.storage) {
+                Ok(ae) => {
+                    if ae.health_score < 80.0 {
+                        eprintln!(
+                            "[Scheduler][AntiEntropy][WARN] 健康分偏低: {:.1}/100 [{}] (缺陷={})",
+                            ae.health_score, ae.status, ae.total_defects
+                        );
+                    }
+                    ae.health_score
+                }
+                Err(e) => {
+                    eprintln!("[Scheduler][AntiEntropy][WARN] 抗熵增只读审计失败: {}", e);
+                    100.0
+                }
+            };
 
         // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型)
         let cfg = crate::config::Config::load_effective_or_default();
@@ -243,6 +263,7 @@ impl BackgroundScheduler {
             events_archived_pruned,
             audit_outbox_flushed,
             stale_session_ledgers,
+            anti_entropy_health_score,
         };
 
         crate::audit::AuditLogger::record_best_effort(

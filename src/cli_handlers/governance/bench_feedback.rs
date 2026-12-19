@@ -221,6 +221,40 @@ pub(super) fn handle_feedback(action: FeedbackCommands, cfg: &Config, storage: S
                     t0.elapsed().as_micros() as i64,
                 );
             }
+            FeedbackCommands::AntiEntropy { repair, dry_run, json } => {
+                if repair || dry_run {
+                    let effective_dry_run = dry_run || !repair;
+                    let rep = agent_body::feedback::anti_entropy::AntiEntropyEngine::repair(
+                        &storage,
+                        effective_dry_run,
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!(
+                            "{}",
+                            agent_body::feedback::anti_entropy_ops::format_anti_entropy_repair_report(&rep)
+                        );
+                    }
+                } else {
+                    let rep = agent_body::feedback::anti_entropy::AntiEntropyEngine::audit(&storage)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!(
+                            "{}",
+                            agent_body::feedback::anti_entropy_ops::format_anti_entropy_report(&rep)
+                        );
+                    }
+                }
+                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                    storage.provider().as_ref(),
+                    "cli",
+                    "body_state",
+                    &format!("anti-entropy repair={} dry_run={}", repair, dry_run),
+                    t0.elapsed().as_micros() as i64,
+                );
+            }
         }
 
     Ok(())

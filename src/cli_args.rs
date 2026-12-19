@@ -679,6 +679,15 @@ pub(crate) enum FeedbackCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(name = "anti-entropy", about = "抗熵增 6 维元数据健康评估与确定性自纠错闭环（绝不删除磁盘文件）")]
+    AntiEntropy {
+        #[arg(long, default_value_t = false, help = "执行确定性修复（配合 --dry-run 仅预览）")]
+        repair: bool,
+        #[arg(long, default_value_t = false, help = "仅预览预计修复动作，零写入")]
+        dry_run: bool,
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

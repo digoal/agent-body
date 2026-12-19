@@ -8,12 +8,13 @@
 //! - 对虚拟/非本地路径（如 URI scheme、相对路径）及权限错误安全降级不 panic。
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::AssetSearchHit;
 use crate::config::Config;
@@ -29,8 +30,39 @@ use crate::storage::spi::StorageProvider;
 /// 单文件读时/写穿同步字节阈值默认值（4 MiB）
 pub const DEFAULT_STAT_REFRESH_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+/// 流式计算本地有界大小文件的 SHA-256（十六进制小写）。
+/// 若路径不是普通文件、超过 `max_bytes`（含读取期间文件增长）或读取失败，安全返回 `None`。
+pub fn compute_bounded_file_sha256(path: &Path, max_bytes: u64) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > max_bytes {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > max_bytes {
+            return None;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect(),
+    )
+}
+
 /// 判定是否为虚拟或非本地路径（URI scheme、相对路径或空路径）
-pub(crate) fn is_virtual_or_non_local_path(raw: &str) -> bool {
+pub fn is_virtual_or_non_local_path(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return true;
@@ -181,6 +213,11 @@ pub fn refresh_asset_from_disk(
         }
     }
     let mut desc_kv = extracted.desc_kv;
+    if let Some(sha) = compute_bounded_file_sha256(path, max_bytes) {
+        if let Some(obj) = desc_kv.as_object_mut() {
+            obj.insert("content_sha256".to_string(), json!(sha));
+        }
+    }
     if let Some(tool) = tool_tag {
         if let Some(obj) = desc_kv.as_object_mut() {
             obj.insert("created_by_tool".to_string(), json!(tool));

@@ -947,6 +947,13 @@ impl McpToolRegistry {
                             args,
                         )
                     }
+                    "anti_entropy_report" | "anti_entropy_repair" => {
+                        crate::feedback::anti_entropy_ops::dispatch_body_state_anti_entropy_action(
+                            &self.storage,
+                            action,
+                            args,
+                        )
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

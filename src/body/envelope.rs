@@ -172,6 +172,7 @@ impl AutonomyEnvelope {
                 | "artifacts_collisions"
                 | "artifact_check_create"
                 | "session_resources"
+                | "anti_entropy_report"
                 | "service_contact"
                 | "demo_scenario"
                 | "benchmark"
@@ -269,6 +270,7 @@ impl AutonomyEnvelope {
                 | "skill_wake"
                 | "skill_unstage"
                 | "session_register_resource"
+                | "anti_entropy_repair"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
