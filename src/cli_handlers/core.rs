@@ -862,7 +862,17 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             }
         }
 
-        Commands::Fact { query, fact_type } => {
+        Commands::Fact {
+            action: Some(act), ..
+        } => {
+            crate::cli_handlers::fact_manual::handle_fact_command(act, &storage)?;
+        }
+
+        Commands::Fact {
+            action: None,
+            query,
+            fact_type,
+        } => {
             let t0 = std::time::Instant::now();
             let q = query.unwrap_or_else(|| "all".to_string());
             let report = agent_body::fact::FactFacade::query_facts(&fact_type, &q)?;

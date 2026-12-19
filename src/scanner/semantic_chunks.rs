@@ -817,6 +817,38 @@ impl SemanticSegmentExtractor {
     }
 }
 
+/// 在重扫或 write-through 刷新切片时无损保留 `extraction_tier == "MANUAL"` 的手工语义片段，
+/// 并自动避开 `segment_index` 冲突。
+pub fn preserve_manual_segments(
+    fresh: Vec<AssetSegmentRecord>,
+    existing: &[AssetSegmentRecord],
+) -> Vec<AssetSegmentRecord> {
+    let manual: Vec<AssetSegmentRecord> = existing
+        .iter()
+        .filter(|s| s.extraction_tier.eq_ignore_ascii_case("MANUAL"))
+        .cloned()
+        .collect();
+    if manual.is_empty() {
+        return fresh;
+    }
+    let mut used_indices: HashSet<i64> = manual.iter().map(|s| s.segment_index).collect();
+    let mut next_free = used_indices.iter().copied().max().map(|m| m + 1).unwrap_or(0);
+    let mut out = manual;
+    for mut seg in fresh {
+        if used_indices.contains(&seg.segment_index) {
+            while used_indices.contains(&next_free) {
+                next_free += 1;
+            }
+            seg.segment_index = next_free;
+            next_free += 1;
+        }
+        used_indices.insert(seg.segment_index);
+        out.push(seg);
+    }
+    out.sort_by_key(|s| s.segment_index);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

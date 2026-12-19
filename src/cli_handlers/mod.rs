@@ -1,5 +1,6 @@
 pub mod asset_links;
 pub mod core;
+pub mod fact_manual;
 pub mod governance;
 pub mod init;
 pub mod ops;

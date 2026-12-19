@@ -460,6 +460,85 @@ impl SqliteStorageProvider {
         Ok(affected)
     }
 
+    /// 精确删除单条事实图谱边（不扩大 StorageProvider 66 方法契约）
+    pub fn delete_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM fact_edges WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3",
+            params![source_id, target_id, relation],
+        )?;
+        Ok(affected)
+    }
+
+    /// 按可选端点与关系过滤查询事实图谱边（不扩大 StorageProvider 66 方法契约）
+    pub fn list_fact_edges(
+        &self,
+        relation: Option<&str>,
+        source_id: Option<&str>,
+        target_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<FactEdgeRecord>> {
+        let conn = self.lock_conn()?;
+        let mut clauses: Vec<String> = Vec::new();
+        let mut param_vals: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        if let Some(rel) = relation.map(str::trim).filter(|s| !s.is_empty()) {
+            param_vals.push(Box::new(rel.to_string()));
+            clauses.push(format!("relation = ?{}", param_vals.len()));
+        }
+        if let Some(src) = source_id.map(str::trim).filter(|s| !s.is_empty()) {
+            param_vals.push(Box::new(src.to_string()));
+            clauses.push(format!("source_id = ?{}", param_vals.len()));
+        }
+        if let Some(dst) = target_id.map(str::trim).filter(|s| !s.is_empty()) {
+            param_vals.push(Box::new(dst.to_string()));
+            clauses.push(format!("target_id = ?{}", param_vals.len()));
+        }
+
+        let clamped_limit = limit.clamp(1, 500) as i64;
+        param_vals.push(Box::new(clamped_limit));
+        let limit_idx = param_vals.len();
+
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT id, source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at
+             FROM fact_edges {} ORDER BY updated_at DESC, id DESC LIMIT ?{}",
+            where_sql, limit_idx
+        );
+
+        let mut stmt = conn.prepare(&sql)?;
+        let refs: Vec<&dyn rusqlite::ToSql> = param_vals.iter().map(|b| b.as_ref()).collect();
+        let edges = stmt
+            .query_map(refs.as_slice(), |row| {
+                let props_str: String = row.get(4)?;
+                let properties: serde_json::Value =
+                    serde_json::from_str(&props_str).unwrap_or_else(|_| serde_json::json!({}));
+                Ok(FactEdgeRecord {
+                    id: Some(row.get(0)?),
+                    source_id: row.get(1)?,
+                    target_id: row.get(2)?,
+                    relation: row.get(3)?,
+                    properties,
+                    confidence: row.get(5)?,
+                    evidence_tier: row.get(6)?,
+                    weight: row.get(7)?,
+                    direction_kind: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(edges)
+    }
+
 
     pub(super) fn impl_update_fact_node_embedding(&self, id: &str, embedding: &[f32]) -> Result<()> {
         let conn = self.lock_conn()?;

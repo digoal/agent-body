@@ -36,6 +36,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
 pub mod core_endpoints;
+pub mod fact_manual_endpoints;
 pub mod gov_body_endpoints;
 pub mod memory_endpoints;
 pub mod ops_endpoints;
@@ -46,6 +47,7 @@ pub mod skill_vault_endpoints;
 pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
 pub use core_endpoints::*;
+pub use fact_manual_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use memory_endpoints::*;
 pub use ops_endpoints::*;
@@ -74,6 +76,17 @@ pub fn try_route_prefixed(
     }
     if path.starts_with("/api/v1/feedback/anti-entropy") {
         return try_route_anti_entropy(req, storage, auth_token);
+    }
+    if (path == "/api/v1/assets/segments"
+        && matches!(
+            req.method,
+            crate::web::http::Method::Post | crate::web::http::Method::Delete
+        ))
+        || path.starts_with("/api/v1/facts/nodes")
+        || path.starts_with("/api/v1/facts/edges")
+        || path.starts_with("/api/v1/facts/manual/")
+    {
+        return try_route_fact_manual(req, storage, auth_token);
     }
     None
 }

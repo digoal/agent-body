@@ -81,6 +81,15 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "session_reclaim",
     "anti_entropy_report",
     "anti_entropy_repair",
+    "fact_asset_upsert",
+    "fact_segment_upsert",
+    "fact_segment_delete",
+    "fact_node_upsert",
+    "fact_node_delete",
+    "fact_nodes_list",
+    "fact_edge_upsert",
+    "fact_edge_delete",
+    "fact_edges_list",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -133,6 +142,15 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "session_reclaim",
     "anti_entropy_report",
     "anti_entropy_repair",
+    "fact_asset_upsert",
+    "fact_segment_upsert",
+    "fact_segment_delete",
+    "fact_node_upsert",
+    "fact_node_delete",
+    "fact_nodes_list",
+    "fact_edge_upsert",
+    "fact_edge_delete",
+    "fact_edges_list",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -519,6 +537,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "default": "internal"
                         },
                         "description": { "type": "string", "description": "文字描述" },
+                        "usage": { "type": "string", "description": "用途/使用方式说明" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签列表（支持与既有标签合并去重）" },
+                        "scan_tier": { "type": "string", "enum": ["deep", "shallow", "restricted"], "description": "扫描分层级别" },
+                        "status": { "type": "string", "enum": ["active", "archived", "missing"], "description": "资产状态" },
+                        "merge": { "type": "boolean", "default": true, "description": "若资产已存在，是否合并保留既有字段" },
                         "desc_kv": { "type": "object", "description": "结构化键值 (如 {'purpose': '抓取', 'status': 'ready'})" },
                         "fencing_token": {
                             "type": "integer",
@@ -905,7 +928,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 42);
+        assert_eq!(full_actions.len(), 51);
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
@@ -960,6 +983,6 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 27);
+        assert_eq!(dev_actions.len(), 36);
     }
 }

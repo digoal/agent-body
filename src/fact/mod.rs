@@ -9,6 +9,8 @@ pub mod dictionary;
 pub mod knowledge_graph;
 pub mod knowledge_terms;
 pub mod knowhow_extractor;
+pub mod manual_entry;
+pub mod manual_entry_graph;
 
 pub use capability::{CapabilityEngine, ToolCapability, CapabilityQueryResult};
 pub use process_net::{ProcessNetTopology, ListeningPortFact, PortQueryFactResult};
@@ -22,6 +24,13 @@ pub use knowledge_graph::{
 };
 pub use knowhow_extractor::{
     verify_grounding_quote, KnowHowExtractionReport, KnowHowExtractor, KnowHowTriple,
+};
+pub use manual_entry::{
+    dispatch_body_state_fact_manual_action, FactManualEntryService, ManualAssetUpsertReport,
+    ManualAssetUpsertRequest, ManualEntryError, ManualFactEdgeDeleteReport,
+    ManualFactEdgeUpsertReport, ManualFactEdgeUpsertRequest, ManualFactNodeDeleteReport,
+    ManualFactNodeUpsertReport, ManualFactNodeUpsertRequest, ManualSegmentDeleteReport,
+    ManualSegmentDeleteRequest, ManualSegmentUpsertReport, ManualSegmentUpsertRequest,
 };
 
 use anyhow::Result;

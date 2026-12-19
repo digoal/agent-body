@@ -176,62 +176,50 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     security_level,
                     description,
                     desc_kv,
+                    usage,
+                    tags,
+                    scan_tier,
+                    status,
+                    no_merge,
+                    json,
                     fencing_token,
                     holder_agent,
                 } => {
-                    const VALID_ASSET_TYPES: &[&str] = &[
-                        "directory",
-                        "project",
-                        "script",
-                        "document",
-                        "dataset",
-                        "config",
-                        "media",
-                        "other",
-                    ];
-                    if !VALID_ASSET_TYPES.contains(&r#type.as_str()) {
-                        anyhow::bail!(
-                            "无效资产类型 '{}'；合法值: {}",
-                            r#type,
-                            VALID_ASSET_TYPES.join(", ")
-                        );
-                    }
-                    let ambient_agent = agent_body::body::agent_identity::current().map(|i| i.agent_id);
-                    let effective_holder = holder_agent
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .or(ambient_agent.as_deref());
-                    let lock_res_type = if r#type == "directory" { "directory" } else { "file" };
-                    agent_body::coordination::CoordinationEngine::guard_resource_write_store(
-                        storage.provider().as_ref(),
-                        lock_res_type,
-                        &path,
-                        effective_holder,
-                        fencing_token,
-                    )?;
                     let parsed_kv: serde_json::Value = serde_json::from_str(&desc_kv)
-                        .unwrap_or_else(|_| serde_json::json!({}));
-                    let owner = owner.unwrap_or_else(|| cfg.effective_default_owner());
-                    let record = agent_body::storage::models::AssetRecord {
-                        id: uuid::Uuid::new_v4().to_string(),
-                        path: path.clone(),
-                        asset_type: r#type.clone(),
-                        owner,
-                        security_level,
-                        scan_tier: "deep".to_string(),
-                        description,
-                        desc_kv: parsed_kv,
-                        usage: None,
-                        size_bytes: None,
-                        file_count: None,
-                        tags: vec![],
-                        status: "active".to_string(),
-                    };
-                    storage.upsert_asset(&record)?;
-                    println!("✅ 资产登记成功: {} [{}]", path, r#type);
-                    if !std::path::Path::new(&path).exists() {
-                        println!("  - ⚠️ 提示: 目标路径当前在磁盘上尚不存在（已作为逻辑资产预登记）");
+                        .map_err(|e| anyhow::anyhow!("--desc-kv 不是合法 JSON: {}", e))?;
+                    let parsed_tags = tags.map(|s| {
+                        s.split(',')
+                            .map(str::trim)
+                            .filter(|x| !x.is_empty())
+                            .map(str::to_string)
+                            .collect()
+                    });
+                    let rep = agent_body::fact::FactManualEntryService::upsert_asset(
+                        storage.provider().as_ref(),
+                        agent_body::fact::ManualAssetUpsertRequest {
+                            path: path.clone(),
+                            asset_type: Some(r#type.clone()),
+                            owner,
+                            security_level: Some(security_level),
+                            scan_tier,
+                            status,
+                            description,
+                            usage,
+                            tags: parsed_tags,
+                            desc_kv: Some(parsed_kv),
+                            merge: Some(!no_merge),
+                            fencing_token,
+                            holder_agent,
+                            channel: Some("cli".to_string()),
+                        },
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        println!("✅ 资产登记成功: {} [{}] (id={})", rep.record.path, rep.record.asset_type, rep.record.id);
+                        if !rep.disk_exists {
+                            println!("  - ⚠️ 提示: 目标路径当前在磁盘上尚不存在（已作为逻辑资产预登记）");
+                        }
                     }
                 }
                 AssetCommands::List { limit } => {

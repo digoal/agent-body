@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim", "anti_entropy_report", "anti_entropy_repair"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim", "anti_entropy_report", "anti_entropy_repair", "fact_asset_upsert", "fact_segment_upsert", "fact_segment_delete", "fact_node_upsert", "fact_node_delete", "fact_nodes_list", "fact_edge_upsert", "fact_edge_delete", "fact_edges_list"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -541,6 +541,41 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
         props.insert("purpose".to_string(), serde_json::json!({ "type": "string", "description": "资源用途说明" }));
         props.insert("apply".to_string(), serde_json::json!({ "type": "boolean", "default": false, "description": "session_reclaim 是否实际执行清理（默认 false 仅预览，true 走 L2 审批）" }));
         props.insert("note_dir".to_string(), serde_json::json!({ "type": "string", "description": "可复用环境备忘笔记目录（可选覆盖）" }));
+        // 事实层面手工录入参数（fact_* actions）
+        for (k, v) in [
+            ("asset_path", serde_json::json!({ "type": "string", "description": "目标资产绝对或逻辑路径" })),
+            ("asset_type", serde_json::json!({ "type": "string", "enum": ["directory", "project", "script", "document", "dataset", "config", "media", "other"] })),
+            ("owner", serde_json::json!({ "type": "string", "description": "资产归属主体" })),
+            ("security_level", serde_json::json!({ "type": "string", "enum": ["public", "internal", "confidential", "secret"] })),
+            ("scan_tier", serde_json::json!({ "type": "string", "enum": ["deep", "shallow", "restricted"] })),
+            ("status", serde_json::json!({ "type": "string", "enum": ["active", "archived", "missing"] })),
+            ("usage", serde_json::json!({ "type": "string", "description": "资产用途与使用方式说明" })),
+            ("tags", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "标签/关键实体列表" })),
+            ("desc_kv", serde_json::json!({ "type": "object", "description": "结构化描述键值" })),
+            ("merge", serde_json::json!({ "type": "boolean", "default": true, "description": "是否合并既有字段" })),
+            ("segment_id", serde_json::json!({ "type": "string", "description": "语义切片 ID" })),
+            ("segment_index", serde_json::json!({ "type": "integer", "description": "语义切片序号（>=0）" })),
+            ("segment_kind", serde_json::json!({ "type": "string", "description": "切片类型（如 image_text/media_tag/paragraph/symbol）" })),
+            ("modality", serde_json::json!({ "type": "string", "enum": ["text", "code", "document", "image", "audio", "video", "table", "other"] })),
+            ("title", serde_json::json!({ "type": "string", "description": "切片标题" })),
+            ("locator", serde_json::json!({ "type": "string", "description": "切片定位（如 page:2 / 00:01:10-00:01:45）" })),
+            ("summary", serde_json::json!({ "type": "string", "description": "语义摘要" })),
+            ("content_text", serde_json::json!({ "type": "string", "description": "切片正文摘录" })),
+            ("ensure_asset", serde_json::json!({ "type": "boolean", "default": true, "description": "父资产不存在时自动补建宿主记录避免孤儿切片" })),
+            ("delete_all", serde_json::json!({ "type": "boolean", "default": false, "description": "删除该路径下全部切片" })),
+            ("manual_only", serde_json::json!({ "type": "boolean", "default": false, "description": "仅筛选或删除手工录入条目" })),
+            ("node_id", serde_json::json!({ "type": "string", "description": "事实图谱节点 ID" })),
+            ("node_type", serde_json::json!({ "type": "string", "enum": ["project", "tool", "port", "service", "cron", "file", "authoritative_site", "section", "domain_term", "knowhow"] })),
+            ("properties", serde_json::json!({ "type": "object", "description": "事实节点/边附加 JSON 属性" })),
+            ("source_id", serde_json::json!({ "type": "string", "description": "事实边源节点 ID" })),
+            ("target_id", serde_json::json!({ "type": "string", "description": "事实边目标节点 ID" })),
+            ("relation", serde_json::json!({ "type": "string", "enum": ["depends_on", "listens_on", "scheduled_by", "reads", "writes", "part_of", "calls", "contains", "uses_tool", "runs_as", "documented_by", "semantically_related", "mentions", "co_occurs_with", "causes", "mitigates", "contrasts_with", "applies_when", "supersedes"] })),
+            ("weight", serde_json::json!({ "type": "number", "description": "边权重 (0.0, 1.0]" })),
+            ("confidence", serde_json::json!({ "type": "number", "description": "置信度 (0.0, 1.0]" })),
+            ("evidence_tier", serde_json::json!({ "type": "string", "enum": ["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC", "L1_KNOWLEDGE", "L2_KNOWLEDGE_PMI", "L2_KNOWHOW"], "default": "L1_EXPLICIT" })),
+        ] {
+            props.entry(k.to_string()).or_insert(v);
+        }
     }
     schemas
 }

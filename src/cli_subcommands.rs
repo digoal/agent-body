@@ -90,31 +90,6 @@ pub(crate) enum MeshCommands {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum PlatformCommands {
-    #[command(about = "显示当前平台探针名称与 OS")]
-    Info,
-    #[command(about = "用当前平台探针枚举监听端口")]
-    Ports,
-    #[command(about = "用当前平台探针枚举自动化服务/计划任务")]
-    Services,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum McpCatalogCommands {
-    #[command(about = "扫描宿主机客户端 (Hermes/AGY/Claude/Cursor) MCP 配置并脱敏入库")]
-    Scan,
-    #[command(about = "列出已入库的 MCP Server 目录")]
-    List,
-    #[command(about = "按任务意图检索匹配 MCP")]
-    Route {
-        #[arg(help = "查询关键词或意图")]
-        query: String,
-        #[arg(short, long, default_value_t = 5)]
-        limit: usize,
-    },
-}
-
-#[derive(Subcommand)]
 pub(crate) enum SkillCommands {
     #[command(about = "扫描宿主机全局与本地 SKILL.md 摘要目录（含冷库停泊项）")]
     Scan,
@@ -780,6 +755,24 @@ pub(crate) enum AssetCommands {
 
         #[arg(long, default_value = "{}", help = "结构化键值 JSON 字符串")]
         desc_kv: String,
+
+        #[arg(long, help = "用途/使用方式说明")]
+        usage: Option<String>,
+
+        #[arg(long, help = "逗号分隔标签")]
+        tags: Option<String>,
+
+        #[arg(long, help = "扫描层级 (deep/shallow/restricted)")]
+        scan_tier: Option<String>,
+
+        #[arg(long, help = "资产状态 (active/archived/missing)")]
+        status: Option<String>,
+
+        #[arg(long, default_value_t = false, help = "关闭合并模式，覆盖既有字段")]
+        no_merge: bool,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
 
         #[arg(long, help = "协作锁防脑裂递增令牌 (目标路径被排他锁定时强校验)")]
         fencing_token: Option<u64>,

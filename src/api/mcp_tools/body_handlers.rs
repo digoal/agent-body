@@ -954,6 +954,21 @@ impl McpToolRegistry {
                             args,
                         )
                     }
+                    "fact_asset_upsert"
+                    | "fact_segment_upsert"
+                    | "fact_segment_delete"
+                    | "fact_node_upsert"
+                    | "fact_node_delete"
+                    | "fact_nodes_list"
+                    | "fact_edge_upsert"
+                    | "fact_edge_delete"
+                    | "fact_edges_list" => {
+                        crate::fact::manual_entry::dispatch_body_state_fact_manual_action(
+                            &self.storage,
+                            action,
+                            args,
+                        )
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

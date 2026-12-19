@@ -1212,3 +1212,277 @@ async fn test_web_anti_entropy_full_6d_sqlite_parity() {
     assert_eq!(seg_dim2["skipped"].as_bool(), Some(false));
     assert_eq!(seg_dim2["defect_count"].as_u64(), Some(0));
 }
+
+#[tokio::test]
+async fn test_web_manual_fact_entry_rest_and_ui_e2e() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("web_manual.db");
+    let storage = agent_body::storage::Storage::open(&db_path).expect("open storage");
+
+    let doc_path = dir.path().join("manual_doc.md");
+    std::fs::write(&doc_path, "# Manual Doc\ncontent").expect("write doc");
+    let doc_str = doc_path.to_str().expect("utf8").to_string();
+
+    // Seed an exclusive coordination lock to verify 409 Conflict fencing check
+    let locked_path = dir.path().join("locked.md");
+    std::fs::write(&locked_path, "locked").expect("write locked");
+    let locked_str = locked_path.to_str().expect("utf8").to_string();
+    let coord = agent_body::coordination::CoordinationEngine::new(storage.provider().clone());
+    let lock_res = coord
+        .try_acquire(&agent_body::coordination::LockRequest {
+            resource_type: agent_body::coordination::ResourceType::File,
+            resource_id: locked_str.clone(),
+            scope: agent_body::coordination::LockScope::Exclusive,
+            holder_agent: "owner-agent".to_string(),
+            holder_pid: None,
+            ttl_seconds: 60,
+            metadata: None,
+        })
+        .expect("acquire lock");
+    let token = match lock_res {
+        agent_body::coordination::LockResult::Granted { fencing_token, .. } => fencing_token,
+        other => panic!("expected Granted lock, got {:?}", other),
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let port = listener.local_addr().expect("local addr").port();
+    let auth = "manual-secret";
+    let server = WebServer::from_storage(
+        WebConfig {
+            host: "127.0.0.1".to_string(),
+            port,
+            auth_token: Some(auth.to_string()),
+        },
+        storage.clone(),
+    );
+    tokio::spawn(async move {
+        let _ = server.run_with_listener(listener).await;
+    });
+    tokio::task::yield_now().await;
+
+    // 1. Static UI checks: manual-entry subtab + renderFactManualPanel + fixed "document" option
+    let (s_html, _, html) = http_call(port, "GET", "/", None, None).await;
+    assert_eq!(s_html, 200);
+    assert!(
+        html.contains("data-sub=\"manual-entry\""),
+        "index.html missing manual-entry subtab"
+    );
+    let (s_js, _, js) = http_call(port, "GET", "/app.js", None, None).await;
+    assert_eq!(s_js, 200);
+    assert!(
+        js.contains("renderFactManualPanel"),
+        "app.js missing renderFactManualPanel"
+    );
+    assert!(
+        js.contains("value=\"document\""),
+        "app.js missing fixed value=\"document\" asset type option"
+    );
+
+    // 2. Upgraded POST /api/v1/assets/register + POST /api/v1/facts/manual/asset
+    let reg_body = json!({
+        "path": doc_str,
+        "type": "document",
+        "owner": "digoal",
+        "usage": "Web E2E guide",
+        "tags": ["web", "manual"],
+        "desc_kv": {"k1": "v1"}
+    })
+    .to_string();
+    let (s_reg, _, b_reg) = http_call(
+        port,
+        "POST",
+        "/api/v1/assets/register",
+        Some(auth),
+        Some(&reg_body),
+    )
+    .await;
+    assert_eq!(s_reg, 200, "assets/register failed: {}", b_reg);
+    assert!(b_reg.contains("Web E2E guide"), "b_reg={}", b_reg);
+
+    let man_body = json!({
+        "path": doc_str,
+        "description": "Updated via manual endpoint",
+        "tags": ["e2e"],
+        "merge": true
+    })
+    .to_string();
+    let (s_man, _, b_man) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/manual/asset",
+        Some(auth),
+        Some(&man_body),
+    )
+    .await;
+    assert_eq!(s_man, 200, "facts/manual/asset failed: {}", b_man);
+
+    // 3. Error mapping: 400 invalid enum, 409 lock conflict
+    let (s_bad_asset, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/manual/asset",
+        Some(auth),
+        Some(r#"{"path":"/tmp/x","asset_type":"invalid_kind"}"#),
+    )
+    .await;
+    assert_eq!(s_bad_asset, 400);
+
+    let conflict_body = json!({
+        "path": locked_str,
+        "holder_agent": "intruder",
+        "fencing_token": token + 10
+    })
+    .to_string();
+    let (s_conflict, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/manual/asset",
+        Some(auth),
+        Some(&conflict_body),
+    )
+    .await;
+    assert_eq!(s_conflict, 409);
+
+    // 4. Segments POST / GET / DELETE
+    let seg_body = json!({
+        "asset_path": doc_str,
+        "segment_index": 0,
+        "modality": "document",
+        "title": "Intro",
+        "summary": "Manual web segment summary"
+    })
+    .to_string();
+    let (s_seg_p, _, b_seg_p) = http_call(
+        port,
+        "POST",
+        "/api/v1/assets/segments",
+        Some(auth),
+        Some(&seg_body),
+    )
+    .await;
+    assert_eq!(s_seg_p, 200, "POST segments failed: {}", b_seg_p);
+
+    let seg_get_url = format!("/api/v1/assets/segments?path={}", doc_str);
+    let (s_seg_g, _, b_seg_g) = http_call(port, "GET", &seg_get_url, None, None).await;
+    assert_eq!(s_seg_g, 200, "GET segments failed: {}", b_seg_g);
+    assert!(b_seg_g.contains("MANUAL"), "b_seg_g={}", b_seg_g);
+
+    let seg_del_url = format!("/api/v1/assets/segments?path={}&segment_index=0", doc_str);
+    let (s_seg_d, _, b_seg_d) = http_call(port, "DELETE", &seg_del_url, Some(auth), None).await;
+    assert_eq!(s_seg_d, 200, "DELETE segments failed: {}", b_seg_d);
+
+    // 5. Fact Nodes & Edges CRUD + 400/404 checks
+    let (s_bad_node, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/nodes",
+        Some(auth),
+        Some(r#"{"node_type":"bogus","label":"x"}"#),
+    )
+    .await;
+    assert_eq!(s_bad_node, 400);
+
+    let (s_n1, _, b_n1) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/nodes",
+        Some(auth),
+        Some(r#"{"id":"manual:service:web-pg","node_type":"service","label":"Web PG"}"#),
+    )
+    .await;
+    assert_eq!(s_n1, 200, "POST node 1 failed: {}", b_n1);
+
+    let (s_n2, _, b_n2) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/nodes",
+        Some(auth),
+        Some(r#"{"id":"manual:port:web-5432","node_type":"port","label":"5432"}"#),
+    )
+    .await;
+    assert_eq!(s_n2, 200, "POST node 2 failed: {}", b_n2);
+
+    let (s_nl, _, b_nl) =
+        http_call(port, "GET", "/api/v1/facts/nodes?manual_only=true", None, None).await;
+    assert_eq!(s_nl, 200, "GET nodes failed: {}", b_nl);
+    let nl_val: Value = serde_json::from_str(&b_nl).expect("parse nodes");
+    assert_eq!(nl_val["data"]["count"].as_u64(), Some(2));
+
+    // Missing FK endpoint -> 404
+    let (s_fk, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/edges",
+        Some(auth),
+        Some(r#"{"source_id":"manual:service:web-pg","target_id":"manual:port:missing","relation":"listens_on"}"#),
+    )
+    .await;
+    assert_eq!(s_fk, 404);
+
+    // Invalid relation -> 400
+    let (s_bad_rel, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/edges",
+        Some(auth),
+        Some(r#"{"source_id":"manual:service:web-pg","target_id":"manual:port:web-5432","relation":"bad_rel"}"#),
+    )
+    .await;
+    assert_eq!(s_bad_rel, 400);
+
+    // Valid edge POST / GET / DELETE
+    let (s_ep, _, b_ep) = http_call(
+        port,
+        "POST",
+        "/api/v1/facts/edges",
+        Some(auth),
+        Some(r#"{"source_id":"manual:service:web-pg","target_id":"manual:port:web-5432","relation":"listens_on","weight":0.8}"#),
+    )
+    .await;
+    assert_eq!(s_ep, 200, "POST edge failed: {}", b_ep);
+
+    let (s_el, _, b_el) = http_call(
+        port,
+        "GET",
+        "/api/v1/facts/edges?source_id=manual:service:web-pg",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s_el, 200, "GET edges failed: {}", b_el);
+    let el_val: Value = serde_json::from_str(&b_el).expect("parse edges");
+    assert_eq!(el_val["data"]["count"].as_u64(), Some(1));
+
+    let (s_ed, _, b_ed) = http_call(
+        port,
+        "DELETE",
+        "/api/v1/facts/edges?source_id=manual:service:web-pg&target_id=manual:port:web-5432&relation=listens_on",
+        Some(auth),
+        None,
+    )
+    .await;
+    assert_eq!(s_ed, 200, "DELETE edge failed: {}", b_ed);
+
+    // Deleting non-existent node -> 404
+    let (s_nd404, _, _) = http_call(
+        port,
+        "DELETE",
+        "/api/v1/facts/nodes?id=manual:service:does-not-exist",
+        Some(auth),
+        None,
+    )
+    .await;
+    assert_eq!(s_nd404, 404);
+
+    let (s_nd, _, b_nd) = http_call(
+        port,
+        "DELETE",
+        "/api/v1/facts/nodes?id=manual:port:web-5432",
+        Some(auth),
+        None,
+    )
+    .await;
+    assert_eq!(s_nd, 200, "DELETE node failed: {}", b_nd);
+}

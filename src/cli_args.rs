@@ -166,8 +166,11 @@ pub(crate) enum Commands {
         apply: bool,
     },
 
-    #[command(about = "宿主机客观事实图谱查询 (工具能力/端口/Systemd/Cron/源码资料)")]
+    #[command(about = "宿主机客观事实图谱查询与手工录入 (query / fact manual ...)")]
     Fact {
+        #[command(subcommand)]
+        action: Option<FactCommands>,
+
         #[arg(help = "查询意图或关键词 (如 '处理 PDF 提取文字', '8080', 'all')")]
         query: Option<String>,
 
@@ -758,4 +761,30 @@ pub(crate) enum DemoCommands {
 }
 
 
+#[derive(Subcommand)]
+pub(crate) enum PlatformCommands {
+    #[command(about = "显示当前平台探针名称与 OS")]
+    Info,
+    #[command(about = "用当前平台探针枚举监听端口")]
+    Ports,
+    #[command(about = "用当前平台探针枚举自动化服务/计划任务")]
+    Services,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum McpCatalogCommands {
+    #[command(about = "扫描宿主机客户端 (Hermes/AGY/Claude/Cursor) MCP 配置并脱敏入库")]
+    Scan,
+    #[command(about = "列出已入库的 MCP Server 目录")]
+    List,
+    #[command(about = "按任务意图检索匹配 MCP")]
+    Route {
+        #[arg(help = "查询关键词或意图")]
+        query: String,
+        #[arg(short, long, default_value_t = 5)]
+        limit: usize,
+    },
+}
+
+pub(crate) use crate::cli_fact_subcommands::*;
 pub(crate) use crate::cli_subcommands::*;

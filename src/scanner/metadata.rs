@@ -739,6 +739,7 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
+    let is_manual_old = old_status == "manual";
     let is_rich_old = matches!(old_status, "ollama_enriched" | "manual");
     let size_changed = old.size_bytes.is_some()
         && new_rec.size_bytes.is_some()
@@ -747,7 +748,57 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
     let sha_changed = old_sha.is_some() && new_sha.is_some() && old_sha != new_sha;
     let content_changed = hash_changed || size_changed || sha_changed;
 
-    if !content_changed && old_hash.is_some() && old_hash == new_hash {
+    // 辅助闭包：合并标签（去重并保持顺序）
+    let merge_asset_tags = |base: &[String], extra: &[String]| -> Vec<String> {
+        let mut out = Vec::new();
+        for t in base.iter().chain(extra.iter()) {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() && !out.iter().any(|x: &String| x == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        out
+    };
+
+    if is_manual_old && (old_hash.is_none() || (!content_changed && old_hash == new_hash)) {
+        // 手工录入资产首次被扫描（old_hash=None）或内容未变：完整保护手工元数据并融合最新磁盘遥测
+        if old.description.is_some() {
+            new_rec.description = old.description.clone();
+        }
+        if old.usage.is_some() {
+            new_rec.usage = old.usage.clone();
+        }
+        if !old.owner.trim().is_empty() {
+            new_rec.owner = old.owner.clone();
+        }
+        if !old.security_level.trim().is_empty() {
+            new_rec.security_level = old.security_level.clone();
+        }
+        if !old.scan_tier.trim().is_empty() {
+            new_rec.scan_tier = old.scan_tier.clone();
+        }
+        if !old.asset_type.trim().is_empty() && old.asset_type != "other" {
+            new_rec.asset_type = old.asset_type.clone();
+        }
+        new_rec.tags = merge_asset_tags(&old.tags, &new_rec.tags);
+        let mut merged_kv = new_rec.desc_kv.clone();
+        if let (Some(dst), Some(src)) = (merged_kv.as_object_mut(), old.desc_kv.as_object()) {
+            for (k, v) in src {
+                if !matches!(
+                    k.as_str(),
+                    "content_hash"
+                        | "content_sha256"
+                        | "mtime_secs"
+                        | "mtime_nanos"
+                        | "modality"
+                        | "file_ext"
+                ) {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        new_rec.desc_kv = merged_kv;
+    } else if !content_changed && old_hash.is_some() && old_hash == new_hash {
         let fresh_mtime = new_rec.desc_kv.get("mtime_secs").cloned();
         let fresh_mtime_nanos = new_rec.desc_kv.get("mtime_nanos").cloned();
         let fresh_sha = new_rec.desc_kv.get("content_sha256").cloned();
@@ -784,12 +835,32 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
         }
     } else if content_changed {
         // 文件内容或尺寸发生实质变更：写穿失效旧向量，并通知 L2 重新精炼
+        if is_manual_old {
+            // 手工录入资产文件内容变化时：保留手工用法与标签，打标过期告警避免静默擦除
+            if old.usage.is_some() {
+                new_rec.usage = old.usage.clone();
+            }
+            new_rec.tags = merge_asset_tags(&old.tags, &new_rec.tags);
+            if new_rec
+                .description
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+            {
+                new_rec.description = old.description.clone();
+            }
+        }
         if let Some(obj) = new_rec.desc_kv.as_object_mut() {
             obj.insert("embedding_status".to_string(), json!("stale"));
             if let Some(oh) = old_hash {
                 obj.insert("prev_content_hash".to_string(), json!(oh));
             }
-            if is_rich_old {
+            if is_manual_old {
+                obj.insert("annotation_status".to_string(), json!("manual"));
+                obj.insert("source".to_string(), json!("manual"));
+                obj.insert("manual_stale_on_content_change".to_string(), json!(true));
+            } else if is_rich_old {
                 obj.insert("annotation_status".to_string(), json!("needs_re_enrich"));
             }
         }

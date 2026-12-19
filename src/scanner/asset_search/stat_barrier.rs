@@ -268,8 +268,13 @@ pub fn refresh_asset_from_disk(
     } else {
         (Vec::new(), String::new())
     };
-    if !segs.is_empty() {
-        if let Err(e) = storage.replace_asset_segments(path_str, &segs) {
+    let existing_segs = storage
+        .list_asset_segments(path_str, 512)
+        .unwrap_or_default();
+    let merged_segs =
+        crate::scanner::semantic_chunks::preserve_manual_segments(segs, &existing_segs);
+    if !merged_segs.is_empty() {
+        if let Err(e) = storage.replace_asset_segments(path_str, &merged_segs) {
             eprintln!("[StatBarrier][WARN] 刷新语义切片失败 ({}): {}", path_str, e);
         }
     } else if merged.scan_tier != "shallow" && merged.asset_type != "directory" {

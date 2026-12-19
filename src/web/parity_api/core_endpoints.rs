@@ -15,7 +15,7 @@ use crate::links::LinksEngine;
 use crate::placement::learner::PlacementLearner;
 use crate::placement::{PlacementEngine, PlacementRequest};
 use crate::scanner::Scanner;
-use crate::storage::{AssetRecord, Storage, StorageProvider};
+use crate::storage::{Storage, StorageProvider};
 use crate::web::api::WebResponse;
 use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
 
@@ -244,10 +244,17 @@ pub fn handle_assets_segments(req: &HttpRequest, storage: &dyn StorageProvider) 
 #[derive(Debug, Deserialize)]
 pub struct AssetRegisterBody {
     pub path: String,
+    #[serde(alias = "type")]
     pub asset_type: Option<String>,
     pub owner: Option<String>,
     pub security_level: Option<String>,
+    pub scan_tier: Option<String>,
+    pub status: Option<String>,
     pub description: Option<String>,
+    pub usage: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub desc_kv: Option<serde_json::Value>,
+    pub merge: Option<bool>,
     #[serde(default)]
     pub fencing_token: Option<u64>,
     #[serde(default)]
@@ -259,55 +266,36 @@ pub fn handle_assets_register(req: &HttpRequest, storage: &dyn StorageProvider) 
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)),
     };
-    if body.path.trim().is_empty() {
-        return WebResponse::error(StatusCode::BAD_REQUEST, "path must not be empty");
-    }
-    let trimmed_path = body.path.trim().to_string();
-    let lock_res_type = if body.asset_type.as_deref() == Some("directory") {
-        "directory"
-    } else {
-        "file"
-    };
-    let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
-    let holder = body
-        .holder_agent
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(ambient_agent.as_deref());
-    if let Err(err) = crate::coordination::CoordinationEngine::guard_resource_write_store(
-        storage,
-        lock_res_type,
-        &trimmed_path,
-        holder,
-        body.fencing_token,
-    ) {
-        return WebResponse::error(
-            StatusCode::CONFLICT,
-            &format!("Coordination fencing guard rejected asset register: {}", err),
-        );
-    }
-    let default_owner = Config::load_effective_or_default().effective_default_owner();
-    let rec = AssetRecord {
-        id: uuid::Uuid::new_v4().to_string(),
-        path: trimmed_path,
-        asset_type: body.asset_type.unwrap_or_else(|| "other".to_string()),
-        owner: body.owner.unwrap_or(default_owner),
-        security_level: body.security_level.unwrap_or_else(|| "internal".to_string()),
-        scan_tier: "deep".to_string(),
+    let req_model = crate::fact::ManualAssetUpsertRequest {
+        path: body.path,
+        asset_type: body.asset_type,
+        owner: body.owner,
+        security_level: body.security_level,
+        scan_tier: body.scan_tier,
+        status: body.status,
         description: body.description,
-        desc_kv: serde_json::json!({"source": "web_console"}),
-        usage: None,
-        size_bytes: None,
-        file_count: None,
-        tags: vec![],
-        status: "active".to_string(),
+        usage: body.usage,
+        tags: body.tags,
+        desc_kv: body.desc_kv,
+        merge: body.merge,
+        fencing_token: body.fencing_token,
+        holder_agent: body.holder_agent,
+        channel: Some("web".to_string()),
     };
-    match storage.upsert_asset(&rec) {
-        Ok(_) => WebResponse::success(rec),
-        Err(e) => WebResponse::error(
+    match crate::fact::FactManualEntryService::upsert_asset(storage, req_model) {
+        Ok(rep) => WebResponse::success(rep),
+        Err(crate::fact::ManualEntryError::Validation(msg)) => {
+            WebResponse::error(StatusCode::BAD_REQUEST, &msg)
+        }
+        Err(crate::fact::ManualEntryError::Conflict(msg)) => {
+            WebResponse::error(StatusCode::CONFLICT, &msg)
+        }
+        Err(crate::fact::ManualEntryError::NotFound(msg)) => {
+            WebResponse::error(StatusCode::NOT_FOUND, &msg)
+        }
+        Err(crate::fact::ManualEntryError::Internal(err)) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Asset register failed: {}", e),
+            &format!("Asset register failed: {}", err),
         ),
     }
 }

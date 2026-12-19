@@ -938,3 +938,223 @@ fn test_cli_asset_remove_path_normalization_and_nonzero_on_miss() {
     assert!(stdout.contains("已从资产索引注销"), "stdout={}", stdout);
 }
 
+#[test]
+fn test_cli_fact_manual_entry_and_backcompat_e2e() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_dir = tmp.path().join("data");
+    let db_path = data_dir.join("body.db");
+    let ws_root = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws_root).expect("mkdir ws");
+    let doc_path = ws_root.join("runbook.md");
+    std::fs::write(&doc_path, "# Runbook\nsteps").expect("write runbook");
+    let doc_str = doc_path.to_str().expect("utf8");
+
+    let cfg_path = tmp.path().join("config.toml");
+    let cfg_content = format!(
+        r#"
+data_dir = {:?}
+db_path = {:?}
+
+[workspace]
+base_dir = {:?}
+roots = [{:?}]
+
+[web]
+enabled = false
+
+[annotation]
+enabled = false
+"#,
+        data_dir.to_string_lossy(),
+        db_path.to_string_lossy(),
+        ws_root.to_string_lossy(),
+        ws_root.to_string_lossy(),
+    );
+    std::fs::write(&cfg_path, cfg_content).expect("write config.toml");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let cfg = cfg_path.to_str().expect("utf8");
+    bootstrap_isolated_db(bin, &cfg_path);
+
+    let run = |args: &[&str]| -> std::process::Output {
+        let mut cmd = Command::new(bin);
+        cmd.arg("--config").arg(cfg).args(args);
+        cmd.output().expect("run agent-body")
+    };
+
+    // 1. Backward compatibility: `agent-body fact "8080"` still parses & runs cleanly
+    let compat = run(&["fact", "8080"]);
+    assert!(
+        compat.status.success(),
+        "fact 8080 backcompat failed: stderr={}",
+        String::from_utf8_lossy(&compat.stderr)
+    );
+
+    // 2. Enhanced `agent-body asset register`
+    let reg = run(&[
+        "asset",
+        "register",
+        "--path",
+        doc_str,
+        "--type",
+        "document",
+        "--usage",
+        "Ops runbook",
+        "--tags",
+        "ops,cli",
+        "--json",
+    ]);
+    assert!(
+        reg.status.success(),
+        "asset register failed: {}",
+        String::from_utf8_lossy(&reg.stderr)
+    );
+    let reg_json: serde_json::Value = serde_json::from_slice(&reg.stdout).expect("reg json");
+    assert_eq!(reg_json["usage"].as_str(), Some("Ops runbook"));
+
+    // 3. `agent-body fact manual asset`
+    let fa = run(&[
+        "fact",
+        "manual",
+        "asset",
+        "--path",
+        doc_str,
+        "--desc",
+        "CLI manual runbook",
+        "--tags",
+        "manual",
+        "--json",
+    ]);
+    assert!(
+        fa.status.success(),
+        "fact manual asset failed: {}",
+        String::from_utf8_lossy(&fa.stderr)
+    );
+
+    // 4. `agent-body fact manual segment` + `segment-delete`
+    let seg = run(&[
+        "fact",
+        "manual",
+        "segment",
+        "--path",
+        doc_str,
+        "--modality",
+        "document",
+        "--title",
+        "Step 1",
+        "--summary",
+        "Verify backups before migration",
+        "--json",
+    ]);
+    assert!(
+        seg.status.success(),
+        "fact manual segment failed: {}",
+        String::from_utf8_lossy(&seg.stderr)
+    );
+    let seg_json: serde_json::Value = serde_json::from_slice(&seg.stdout).expect("seg json");
+    assert_eq!(seg_json["segment"]["extraction_tier"].as_str(), Some("MANUAL"));
+    let seg_id = seg_json["segment"]["id"].as_str().expect("seg id");
+
+    let seg_del = run(&[
+        "fact",
+        "manual",
+        "segment-delete",
+        "--path",
+        doc_str,
+        "--segment-id",
+        seg_id,
+        "--json",
+    ]);
+    assert!(
+        seg_del.status.success(),
+        "fact manual segment-delete failed: {}",
+        String::from_utf8_lossy(&seg_del.stderr)
+    );
+
+    // 5. `node`, `nodes`, `edge`, `edges`, `edge-delete`, `node-delete`
+    let n1 = run(&[
+        "fact",
+        "manual",
+        "node",
+        "--id",
+        "manual:service:cli-pg",
+        "--node-type",
+        "service",
+        "--label",
+        "CLI PG",
+        "--summary",
+        "CLI E2E node",
+        "--json",
+    ]);
+    assert!(n1.status.success(), "node 1 failed: {}", String::from_utf8_lossy(&n1.stderr));
+
+    let n2 = run(&[
+        "fact",
+        "manual",
+        "node",
+        "--id",
+        "manual:port:cli-5432",
+        "--node-type",
+        "port",
+        "--label",
+        "5432",
+        "--json",
+    ]);
+    assert!(n2.status.success(), "node 2 failed: {}", String::from_utf8_lossy(&n2.stderr));
+
+    let nl = run(&["fact", "manual", "nodes", "--manual-only", "--json"]);
+    assert!(nl.status.success(), "nodes failed: {}", String::from_utf8_lossy(&nl.stderr));
+    let nl_json: serde_json::Value = serde_json::from_slice(&nl.stdout).expect("nodes json");
+    assert_eq!(nl_json["count"].as_u64(), Some(2));
+
+    let edge = run(&[
+        "fact",
+        "manual",
+        "edge",
+        "--source-id",
+        "manual:service:cli-pg",
+        "--target-id",
+        "manual:port:cli-5432",
+        "--relation",
+        "listens_on",
+        "--json",
+    ]);
+    assert!(edge.status.success(), "edge failed: {}", String::from_utf8_lossy(&edge.stderr));
+
+    let el = run(&[
+        "fact",
+        "manual",
+        "edges",
+        "--source-id",
+        "manual:service:cli-pg",
+        "--json",
+    ]);
+    assert!(el.status.success(), "edges failed: {}", String::from_utf8_lossy(&el.stderr));
+    let el_json: serde_json::Value = serde_json::from_slice(&el.stdout).expect("edges json");
+    assert_eq!(el_json["count"].as_u64(), Some(1));
+
+    let ed = run(&[
+        "fact",
+        "manual",
+        "edge-delete",
+        "--source-id",
+        "manual:service:cli-pg",
+        "--target-id",
+        "manual:port:cli-5432",
+        "--relation",
+        "listens_on",
+        "--json",
+    ]);
+    assert!(ed.status.success(), "edge-delete failed: {}", String::from_utf8_lossy(&ed.stderr));
+
+    let nd = run(&[
+        "fact",
+        "manual",
+        "node-delete",
+        "--id",
+        "manual:port:cli-5432",
+        "--json",
+    ]);
+    assert!(nd.status.success(), "node-delete failed: {}", String::from_utf8_lossy(&nd.stderr));
+}
+

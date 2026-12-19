@@ -642,3 +642,232 @@ fn test_mcp_p0_security_bypass_and_dev_profile_alias_regression() {
     );
     assert!(!err_stmt, "dev profile statements alias should succeed, got: {}", out_stmt);
 }
+
+#[test]
+fn test_mcp_manual_fact_entry_parity() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let server = McpServer::new(storage.clone());
+
+    // 1. Tool count remains strictly 43
+    let list_resp = call_rpc(
+        &server,
+        json!({"jsonrpc": "2.0", "id": 1001, "method": "tools/list", "params": {}}),
+    );
+    let tools = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert_eq!(tools.len(), 43, "MCP tool count must remain 43");
+
+    // 2. Upgraded body_asset_register with usage/tags/desc_kv/scan_tier & merge
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let doc_path = tmp.path().join("arch.md");
+    std::fs::write(&doc_path, "# Arch\nnotes").expect("write doc");
+    let doc_str = doc_path.to_str().expect("utf8").to_string();
+
+    let (err1, out1) = call_tool(
+        &server,
+        1002,
+        "body_asset_register",
+        json!({
+            "path": doc_str,
+            "type": "document",
+            "owner": "digoal",
+            "security_level": "internal",
+            "scan_tier": "deep",
+            "description": "Architecture overview",
+            "usage": "Read before editing core modules",
+            "tags": ["arch", "core"],
+            "desc_kv": {"domain": "platform"}
+        }),
+    );
+    assert!(!err1, "body_asset_register failed: {}", out1);
+    assert!(
+        out1.contains("mode=created") && out1.contains("annotation_status=manual"),
+        "out1={}",
+        out1
+    );
+    let saved1 = storage
+        .provider()
+        .get_asset_by_path(&doc_str)
+        .expect("get asset")
+        .expect("asset saved");
+    assert_eq!(saved1.usage.as_deref(), Some("Read before editing core modules"));
+
+    let (err2, out2) = call_tool(
+        &server,
+        1003,
+        "body_asset_register",
+        json!({
+            "path": doc_str,
+            "tags": ["manual-e2e"],
+            "desc_kv": {"stage": "verified"},
+            "merge": true
+        }),
+    );
+    assert!(!err2, "body_asset_register merge failed: {}", out2);
+    assert!(out2.contains("mode=merged"), "out2={}", out2);
+    let saved2 = storage
+        .provider()
+        .get_asset_by_path(&doc_str)
+        .expect("get asset")
+        .expect("asset saved");
+    assert_eq!(saved2.desc_kv["domain"], "platform");
+    assert_eq!(saved2.desc_kv["stage"], "verified");
+    assert!(saved2.tags.contains(&"arch".to_string()));
+    assert!(saved2.tags.contains(&"manual-e2e".to_string()));
+
+    // 3. All 9 body_state fact_* actions (full profile)
+    let (err_a, out_a) = call_tool(
+        &server,
+        1004,
+        "body_state",
+        json!({
+            "action": "fact_asset_upsert",
+            "path": doc_str,
+            "usage": "Updated via body_state",
+            "tags": ["mcp-fact"]
+        }),
+    );
+    assert!(!err_a, "fact_asset_upsert failed: {}", out_a);
+    assert!(out_a.contains("Updated via body_state"));
+
+    let (err_s, out_s) = call_tool(
+        &server,
+        1005,
+        "body_state",
+        json!({
+            "action": "fact_segment_upsert",
+            "asset_path": doc_str,
+            "modality": "document",
+            "title": "Section 1",
+            "locator": "page:1",
+            "summary": "Core architecture design note",
+            "tags": ["arch", "design"]
+        }),
+    );
+    assert!(!err_s, "fact_segment_upsert failed: {}", out_s);
+    let seg_val: Value = serde_json::from_str(&out_s).expect("parse seg json");
+    assert_eq!(seg_val["segment"]["extraction_tier"], "MANUAL");
+    let seg_id = seg_val["segment"]["id"].as_str().expect("seg id").to_string();
+
+    let (err_n1, out_n1) = call_tool(
+        &server,
+        1006,
+        "body_state",
+        json!({
+            "action": "fact_node_upsert",
+            "id": "manual:service:mcp-e2e-pg",
+            "node_type": "service",
+            "label": "PG Cluster",
+            "summary": "E2E test cluster"
+        }),
+    );
+    assert!(!err_n1, "fact_node_upsert n1 failed: {}", out_n1);
+
+    let (err_n2, out_n2) = call_tool(
+        &server,
+        1007,
+        "body_state",
+        json!({
+            "action": "fact_node_upsert",
+            "id": "manual:port:mcp-e2e-5432",
+            "node_type": "port",
+            "label": "5432"
+        }),
+    );
+    assert!(!err_n2, "fact_node_upsert n2 failed: {}", out_n2);
+
+    let (err_nl, out_nl) = call_tool(
+        &server,
+        1008,
+        "body_state",
+        json!({
+            "action": "fact_nodes_list",
+            "node_type": "service",
+            "query": "E2E test",
+            "manual_only": true
+        }),
+    );
+    assert!(!err_nl, "fact_nodes_list failed: {}", out_nl);
+    let nl_val: Value = serde_json::from_str(&out_nl).expect("parse nodes");
+    assert_eq!(nl_val["count"].as_u64(), Some(1));
+
+    let (err_e, out_e) = call_tool(
+        &server,
+        1009,
+        "body_state",
+        json!({
+            "action": "fact_edge_upsert",
+            "source_id": "manual:service:mcp-e2e-pg",
+            "target_id": "manual:port:mcp-e2e-5432",
+            "relation": "listens_on",
+            "weight": 0.9,
+            "confidence": 0.95
+        }),
+    );
+    assert!(!err_e, "fact_edge_upsert failed: {}", out_e);
+    let e_val: Value = serde_json::from_str(&out_e).expect("parse edge");
+    assert_eq!(e_val["evidence_tier"], "L1_EXPLICIT");
+
+    let (err_el, out_el) = call_tool(
+        &server,
+        1010,
+        "body_state",
+        json!({
+            "action": "fact_edges_list",
+            "source_id": "manual:service:mcp-e2e-pg",
+            "manual_only": true
+        }),
+    );
+    assert!(!err_el, "fact_edges_list failed: {}", out_el);
+    let el_val: Value = serde_json::from_str(&out_el).expect("parse edges");
+    assert_eq!(el_val["count"].as_u64(), Some(1));
+
+    let (err_ed, out_ed) = call_tool(
+        &server,
+        1011,
+        "body_state",
+        json!({
+            "action": "fact_edge_delete",
+            "source_id": "manual:service:mcp-e2e-pg",
+            "target_id": "manual:port:mcp-e2e-5432",
+            "relation": "listens_on"
+        }),
+    );
+    assert!(!err_ed, "fact_edge_delete failed: {}", out_ed);
+
+    let (err_nd, out_nd) = call_tool(
+        &server,
+        1012,
+        "body_state",
+        json!({
+            "action": "fact_node_delete",
+            "id": "manual:port:mcp-e2e-5432"
+        }),
+    );
+    assert!(!err_nd, "fact_node_delete failed: {}", out_nd);
+
+    let (err_sd, out_sd) = call_tool(
+        &server,
+        1013,
+        "body_state",
+        json!({
+            "action": "fact_segment_delete",
+            "asset_path": doc_str,
+            "segment_id": seg_id
+        }),
+    );
+    assert!(!err_sd, "fact_segment_delete failed: {}", out_sd);
+    let sd_val: Value = serde_json::from_str(&out_sd).expect("parse seg delete");
+    assert_eq!(sd_val["deleted_count"].as_u64(), Some(1));
+
+    // 4. Dev profile also exposes fact_* actions
+    let dev_server = McpServer::with_profile(storage, McpToolProfile::Dev);
+    let (err_dev, out_dev) = call_tool(
+        &dev_server,
+        1014,
+        "body_state",
+        json!({"action": "fact_nodes_list", "manual_only": true}),
+    );
+    assert!(!err_dev, "dev profile fact_nodes_list failed: {}", out_dev);
+}

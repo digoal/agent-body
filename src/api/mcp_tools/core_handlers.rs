@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use serde_json::Value;
 use anyhow::{bail, Result};
-use crate::storage::models::AssetRecord;
 use crate::placement::{PlacementEngine, PlacementRequest};
 use crate::scanner::Scanner;
 use crate::env::EnvCollector;
@@ -293,55 +292,71 @@ impl McpToolRegistry {
                 if path.is_empty() {
                     bail!("缺少必填参数 path（资产绝对路径不能为空）");
                 }
-                let asset_type = args.get("type").and_then(|v| v.as_str()).unwrap_or("other");
-                let fencing_token = args.get("fencing_token").and_then(|v| v.as_u64());
-                let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
-                let holder_agent = args
-                    .get("holder_agent")
-                    .or_else(|| args.get("agent_id"))
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .or(ambient_agent.as_deref());
-                let lock_res_type = if asset_type == "directory" {
-                    "directory"
-                } else {
-                    "file"
-                };
-                crate::coordination::CoordinationEngine::guard_resource_write_store(
-                    self.storage.provider().as_ref(),
-                    lock_res_type,
-                    path,
-                    holder_agent,
-                    fencing_token,
-                )?;
-                let default_owner = crate::config::Config::load_effective_or_default().effective_default_owner();
-                let owner = args.get("owner").and_then(|v| v.as_str()).unwrap_or(&default_owner);
-                let security_level = args.get("security_level").and_then(|v| v.as_str()).unwrap_or("internal");
-                let description = args
-                    .get("description")
-                    .or_else(|| args.get("desc"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let desc_kv = args.get("desc_kv").cloned().unwrap_or(serde_json::json!({}));
-
-                let record = AssetRecord {
-                    id: uuid::Uuid::new_v4().to_string(),
+                let tags = args.get("tags").map(|v| match v {
+                    serde_json::Value::Array(arr) => arr
+                        .iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect(),
+                    serde_json::Value::String(s) => s
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    _ => Vec::new(),
+                });
+                let req = crate::fact::ManualAssetUpsertRequest {
                     path: path.to_string(),
-                    asset_type: asset_type.to_string(),
-                    owner: owner.to_string(),
-                    security_level: security_level.to_string(),
-                    scan_tier: "deep".to_string(),
-                    description,
-                    desc_kv,
-                    usage: None,
-                    size_bytes: None,
-                    file_count: None,
-                    tags: vec![],
-                    status: "active".to_string(),
+                    asset_type: args
+                        .get("type")
+                        .or_else(|| args.get("asset_type"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    owner: args.get("owner").and_then(|v| v.as_str()).map(str::to_string),
+                    security_level: args
+                        .get("security_level")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    scan_tier: args
+                        .get("scan_tier")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    status: args.get("status").and_then(|v| v.as_str()).map(str::to_string),
+                    description: args
+                        .get("description")
+                        .or_else(|| args.get("desc"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    usage: args.get("usage").and_then(|v| v.as_str()).map(str::to_string),
+                    tags,
+                    desc_kv: args.get("desc_kv").cloned(),
+                    merge: args.get("merge").and_then(|v| v.as_bool()),
+                    fencing_token: args.get("fencing_token").and_then(|v| v.as_u64()),
+                    holder_agent: args
+                        .get("holder_agent")
+                        .or_else(|| args.get("agent_id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    channel: Some("mcp".to_string()),
                 };
-                self.storage.upsert_asset(&record)?;
-                Ok(format!("✅ 资产登记成功: {} [{}]", path, asset_type))
+                let rep = crate::fact::FactManualEntryService::upsert_asset(
+                    self.storage.provider().as_ref(),
+                    req,
+                )?;
+                Ok(format!(
+                    "✅ 资产登记成功: {} [{}] (id={}, mode={}, annotation_status=manual, disk_exists={})",
+                    rep.record.path,
+                    rep.record.asset_type,
+                    rep.record.id,
+                    if rep.created {
+                        "created"
+                    } else if rep.merged {
+                        "merged"
+                    } else {
+                        "replaced"
+                    },
+                    rep.disk_exists
+                ))
             }
 
             "body_asset_scan" => {
@@ -874,6 +889,7 @@ impl McpToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::models::AssetRecord;
     use crate::storage::Storage;
 
     #[test]

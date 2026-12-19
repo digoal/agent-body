@@ -141,7 +141,7 @@ impl AssetSegmentStore for SqliteStorageProvider {
                  FROM asset_segments_fts f
                  JOIN asset_segments s ON f.rowid = s.rowid
                  WHERE asset_segments_fts MATCH ?1 AND s.asset_path LIKE ?2 ESCAPE '\\'
-                 ORDER BY score ASC
+                 ORDER BY CASE WHEN s.extraction_tier = 'MANUAL' THEN 0 ELSE 1 END, score ASC
                  LIMIT ?3"
             } else {
                 "SELECT s.id, s.asset_path, s.segment_index, s.segment_kind, s.locator, s.title,
@@ -151,7 +151,7 @@ impl AssetSegmentStore for SqliteStorageProvider {
                  FROM asset_segments_fts f
                  JOIN asset_segments s ON f.rowid = s.rowid
                  WHERE asset_segments_fts MATCH ?1
-                 ORDER BY score ASC
+                 ORDER BY CASE WHEN s.extraction_tier = 'MANUAL' THEN 0 ELSE 1 END, score ASC
                  LIMIT ?2"
             };
             if let Ok(mut stmt) = conn.prepare(sql) {
@@ -206,7 +206,7 @@ impl AssetSegmentStore for SqliteStorageProvider {
                        OR entities_json LIKE ?2 ESCAPE '\\'
                        OR locator LIKE ?2 ESCAPE '\\'
                    )
-                 ORDER BY CASE WHEN extraction_tier = 'L2' THEN 0 ELSE 1 END, segment_index ASC
+                 ORDER BY CASE WHEN extraction_tier = 'MANUAL' THEN 0 WHEN extraction_tier = 'L2' THEN 1 ELSE 2 END, segment_index ASC
                  LIMIT ?3",
                 vec![Box::new(sp), Box::new(like_pat), Box::new(limit as i64)],
             )
@@ -223,7 +223,7 @@ impl AssetSegmentStore for SqliteStorageProvider {
                      OR entities_json LIKE ?1 ESCAPE '\\'
                      OR locator LIKE ?1 ESCAPE '\\'
                  )
-                 ORDER BY CASE WHEN extraction_tier = 'L2' THEN 0 ELSE 1 END, segment_index ASC
+                 ORDER BY CASE WHEN extraction_tier = 'MANUAL' THEN 0 WHEN extraction_tier = 'L2' THEN 1 ELSE 2 END, segment_index ASC
                  LIMIT ?2",
                 vec![Box::new(like_pat), Box::new(limit as i64)],
             )

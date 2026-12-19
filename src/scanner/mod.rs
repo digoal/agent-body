@@ -321,8 +321,16 @@ impl Scanner {
                 } else {
                     (Vec::new(), String::new())
                 };
-                if !segs.is_empty() {
-                    if let Err(e) = self.storage.replace_asset_segments(&merged.path, &segs) {
+                let existing_segs = self
+                    .storage
+                    .list_asset_segments(&merged.path, 512)
+                    .unwrap_or_default();
+                let merged_segs = crate::scanner::semantic_chunks::preserve_manual_segments(
+                    segs,
+                    &existing_segs,
+                );
+                if !merged_segs.is_empty() {
+                    if let Err(e) = self.storage.replace_asset_segments(&merged.path, &merged_segs) {
                         eprintln!("[Scanner][WARN] 更新语义切片失败 ({}): {}", merged.path, e);
                     }
                 }

@@ -1233,6 +1233,10 @@ function renderFactsTab() {
         <td>${esc(c.description)}</td>
         <td class="mono">${esc(c.best_practice_args || "-")}</td>
       </tr>`).join("") + `</tbody></table>`;
+  } else if (state.factsTab === "manual-entry") {
+    if (typeof renderFactManualPanel === "function") {
+      renderFactManualPanel(el);
+    }
   } else if (state.factsTab === "scan-policies") {
     renderScanPoliciesPanel(el);
   } else {
@@ -1305,8 +1309,8 @@ function renderFactsTab() {
       </div>
       <div class="inline-bar">
         <input id="asset-reg-path" class="input flex-1" type="text" placeholder="新资产绝对路径 (如 <workspace>/shared_proj/my_script.py)" />
-        <select id="asset-reg-type" class="input input-sm" style="width:95px;">
-          <option value="script">script</option><option value="project">project</option><option value="doc">doc</option><option value="other">other</option>
+        <select id="asset-reg-type" class="input input-sm" style="width:110px;">
+          <option value="script">script</option><option value="project">project</option><option value="document">document</option><option value="dataset">dataset</option><option value="config">config</option><option value="media">media</option><option value="directory">directory</option><option value="other">other</option>
         </select>
         <input id="asset-reg-desc" class="input" style="width:200px;" type="text" placeholder="描述..." />
         <button id="btn-asset-reg" class="btn btn-primary btn-xs">➕ 登记资产</button>
