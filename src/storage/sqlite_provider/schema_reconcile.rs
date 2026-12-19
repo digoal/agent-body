@@ -416,6 +416,62 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
     if has_trigram_now {
         fts_pairs.push(("assets", "assets_trigram_fts"));
     }
+
+    // 3.6. 需求 2：补齐老库缺失的 asset_segments 表与 asset_segments_fts 虚表及触发器
+    let seg_cols = list_table_columns(conn, "asset_segments")?;
+    let seg_fts_cols = list_table_columns(conn, "asset_segments_fts")?;
+    if seg_cols.is_empty() || seg_fts_cols.is_empty() {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS asset_segments (
+                 id               TEXT PRIMARY KEY,
+                 asset_path       TEXT NOT NULL,
+                 segment_index    INTEGER NOT NULL,
+                 segment_kind     TEXT NOT NULL,
+                 locator          TEXT NOT NULL,
+                 title            TEXT,
+                 content_text     TEXT NOT NULL DEFAULT '',
+                 semantic_summary TEXT NOT NULL DEFAULT '',
+                 entities_json    TEXT NOT NULL DEFAULT '[]',
+                 modality         TEXT NOT NULL DEFAULT 'text',
+                 extraction_tier  TEXT NOT NULL DEFAULT 'L1',
+                 content_sha256   TEXT NOT NULL DEFAULT '',
+                 embedding        TEXT NOT NULL DEFAULT '[]',
+                 updated_at       TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+                 UNIQUE(asset_path, segment_index)
+             );
+             CREATE INDEX IF NOT EXISTS idx_asset_segments_path ON asset_segments(asset_path, segment_index);
+             CREATE VIRTUAL TABLE IF NOT EXISTS asset_segments_fts USING fts5(
+                 title,
+                 content_text,
+                 semantic_summary,
+                 entities_json,
+                 locator,
+                 content=asset_segments,
+                 content_rowid=rowid,
+                 tokenize='unicode61 remove_diacritics 2'
+             );
+             CREATE TRIGGER IF NOT EXISTS asset_segments_fts_insert AFTER INSERT ON asset_segments BEGIN
+                 INSERT INTO asset_segments_fts(rowid, title, content_text, semantic_summary, entities_json, locator)
+                 VALUES (NEW.rowid, NEW.title, NEW.content_text, NEW.semantic_summary, NEW.entities_json, NEW.locator);
+             END;
+             CREATE TRIGGER IF NOT EXISTS asset_segments_fts_delete AFTER DELETE ON asset_segments BEGIN
+                 INSERT INTO asset_segments_fts(asset_segments_fts, rowid, title, content_text, semantic_summary, entities_json, locator)
+                 VALUES ('delete', OLD.rowid, OLD.title, OLD.content_text, OLD.semantic_summary, OLD.entities_json, OLD.locator);
+             END;
+             CREATE TRIGGER IF NOT EXISTS asset_segments_fts_update AFTER UPDATE ON asset_segments BEGIN
+                 INSERT INTO asset_segments_fts(asset_segments_fts, rowid, title, content_text, semantic_summary, entities_json, locator)
+                 VALUES ('delete', OLD.rowid, OLD.title, OLD.content_text, OLD.semantic_summary, OLD.entities_json, OLD.locator);
+                 INSERT INTO asset_segments_fts(rowid, title, content_text, semantic_summary, entities_json, locator)
+                 VALUES (NEW.rowid, NEW.title, NEW.content_text, NEW.semantic_summary, NEW.entities_json, NEW.locator);
+             END;",
+        )
+        .context("补齐历史库缺失的 asset_segments 与 asset_segments_fts 失败")?;
+        if !is_fresh_db {
+            eprintln!("[SQLite][MIGRATE] 已自动补齐历史库缺失的 asset_segments 与 asset_segments_fts");
+            migrated_any = true;
+        }
+    }
+    fts_pairs.push(("asset_segments", "asset_segments_fts"));
     for (base_table, fts_table) in fts_pairs {
         let base_cnt: i64 = conn
             .query_row(&format!("SELECT COUNT(*) FROM {}", base_table), [], |r| r.get(0))
@@ -605,6 +661,14 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![
             7i64,
             "schema reconciler v7: bitemporal N-ary fact_frames, roles, merge lineage & neg cache"
+        ],
+    )?;
+
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            8i64,
+            "schema reconciler v8: asset_segments + asset_segments_fts content-level semantic slices"
         ],
     )?;
 

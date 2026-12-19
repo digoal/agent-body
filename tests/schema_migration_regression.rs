@@ -1392,3 +1392,64 @@ fn test_legacy_memories_migrates_demote_columns() {
 
     let _clean = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn test_legacy_sqlite_migration_adds_asset_segments_and_fts() {
+    let tmp_dir = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp_dir.path().join("legacy_no_segments.db");
+    build_realistic_legacy_sqlite_db(&db_path);
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open raw");
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('asset_segments', 'asset_segments_fts')",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count before");
+        assert_eq!(cnt, 0);
+    }
+
+    let storage = Storage::open(&db_path).expect("migrate legacy db");
+
+    let legacy_asset = storage
+        .get_asset_by_path("/tmp/legacy_script.py")
+        .expect("query legacy asset");
+    assert!(legacy_asset.is_some());
+
+    let seg = agent_body::storage::models::AssetSegmentRecord {
+        id: "seg-mig-0".to_string(),
+        asset_path: "/tmp/legacy_script.py".to_string(),
+        segment_index: 0,
+        segment_kind: "symbol".to_string(),
+        locator: "L10-L42".to_string(),
+        title: Some("fn migrate_runner".to_string()),
+        content_text: "Runs lossless SQLite schema migration check".to_string(),
+        semantic_summary: "fn migrate_runner — lossless migration".to_string(),
+        entities_json: r#"["SQLite","migrate_runner"]"#.to_string(),
+        modality: "code".to_string(),
+        extraction_tier: "L1".to_string(),
+        content_sha256: "deadbeef".to_string(),
+        embedding: Vec::new(),
+        updated_at: None,
+    };
+    assert_eq!(
+        storage
+            .replace_asset_segments("/tmp/legacy_script.py", &[seg])
+            .expect("insert segment"),
+        1
+    );
+    let listed = storage
+        .list_asset_segments("/tmp/legacy_script.py", 10)
+        .expect("list segments");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].locator, "L10-L42");
+
+    let hits = storage
+        .search_asset_segments_fts("migrate_runner", 5, None)
+        .expect("fts search segment");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].segment.locator, "L10-L42");
+    assert_eq!(hits[0].match_mode, "fts5");
+}

@@ -289,6 +289,7 @@ mod facts;
 mod locks;
 mod memory;
 mod schema_reconcile;
+mod segments;
 
 impl StorageProvider for SqliteStorageProvider {
     fn init(&self) -> Result<()> {

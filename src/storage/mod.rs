@@ -16,9 +16,9 @@ use std::sync::Arc;
 use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
-    AssetVitalsStats, AuditStore, BenchmarkStore, ContinuityStore, CoordinationStore, EventLogStore,
-    FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore,
-    VitalsStatsStore,
+    AssetSegmentStore, AssetVitalsStats, AuditStore, BenchmarkStore, ContinuityStore,
+    CoordinationStore, EventLogStore, FactGraphCounts, MemoryGovernanceStore, MemoryTouchStore,
+    MeshStore, SessionChangesStore, VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -604,6 +604,38 @@ impl Storage {
 
     pub fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
         self.provider.prune_old_changes(before_iso)
+    }
+
+    // ─── Asset Segments (需求 2: 内容级切片与多模态语义元数据) ────────
+
+    pub fn replace_asset_segments(
+        &self,
+        asset_path: &str,
+        segments: &[AssetSegmentRecord],
+    ) -> Result<usize> {
+        self.provider.replace_asset_segments(asset_path, segments)
+    }
+
+    pub fn list_asset_segments(
+        &self,
+        asset_path: &str,
+        limit: usize,
+    ) -> Result<Vec<AssetSegmentRecord>> {
+        self.provider.list_asset_segments(asset_path, limit)
+    }
+
+    pub fn search_asset_segments_fts(
+        &self,
+        query: &str,
+        limit: usize,
+        scope_path: Option<&str>,
+    ) -> Result<Vec<AssetSegmentHit>> {
+        self.provider
+            .search_asset_segments_fts(query, limit, scope_path)
+    }
+
+    pub fn delete_asset_segments_for_path(&self, asset_path: &str) -> Result<usize> {
+        self.provider.delete_asset_segments_for_path(asset_path)
     }
 
     // ─── Links & Dependencies ────────────────────────────────────────

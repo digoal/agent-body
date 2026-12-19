@@ -90,6 +90,7 @@ mod events;
 mod facts;
 mod locks;
 mod memory;
+mod segments;
 
 impl StorageProvider for DuckDbStorageProvider {
     fn init(&self) -> Result<()> {

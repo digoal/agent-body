@@ -63,6 +63,34 @@ pub struct DbFuzzyAssetHit {
     pub matched_snippet: Option<String>,
 }
 
+/// 需求 2：内容级切片与多模态语义元数据记录 (`asset_segments`)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetSegmentRecord {
+    pub id: String,
+    pub asset_path: String,
+    pub segment_index: i64,
+    pub segment_kind: String, // paragraph, slide, sheet, page, heading, symbol, subtitle, image_text, media_tag, l2_semantic
+    pub locator: String,      // slide:2, sheet:1, page:3, L15-L48, 00:01:10-00:01:45, svg:text, png:tEXt, l2:summary
+    pub title: Option<String>,
+    pub content_text: String,
+    pub semantic_summary: String,
+    pub entities_json: String,
+    pub modality: String,
+    pub extraction_tier: String, // "L1" | "L2"
+    pub content_sha256: String,
+    #[serde(default)]
+    pub embedding: Vec<f32>,
+    pub updated_at: Option<String>,
+}
+
+/// 需求 2：切片级全文/模糊检索命中项
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssetSegmentHit {
+    pub segment: AssetSegmentRecord,
+    pub rank_score: f64,
+    pub match_mode: String, // "fts5" | "like" | "tsvector" | "ilike"
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveProcessRecord {
     pub id: String,

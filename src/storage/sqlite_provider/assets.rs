@@ -23,14 +23,14 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
     let max_migration: i64 = conn
         .query_row("SELECT COALESCE(MAX(version), 0) FROM migrations", [], |row| row.get(0))
         .unwrap_or(0);
-    if max_migration < 7 {
+    if max_migration < 8 {
         return false;
     }
     let critical_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'table' AND name IN (
-                 'memories', 'assets', 'coordination_locks', 'body_checkpoints',
+                 'memories', 'assets', 'asset_segments', 'coordination_locks', 'body_checkpoints',
                  'fact_nodes', 'fact_edges', 'scan_jobs', 'placement_rules',
                  'scan_policies', 'kernel_event_log', 'audit_events', 'semantic_dictionary'
              )",
@@ -38,7 +38,7 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
             |row| row.get(0),
         )
         .unwrap_or(0);
-    if critical_count != 12 {
+    if critical_count != 13 {
         return false;
     }
     let has_workspace_root: i64 = conn

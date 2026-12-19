@@ -66,6 +66,7 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "sessions",
     "tool_stats",
     "dashboard",
+    "asset_segments",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -103,6 +104,7 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "tool_stats",
     "statements",
     "dashboard",
+    "asset_segments",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -455,6 +457,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "type": "boolean",
                             "default": true,
                             "description": "是否包含 links 文档互链扩展通道"
+                        },
+                        "include_segments": {
+                            "type": "boolean",
+                            "default": true,
+                            "description": "是否融合内容级语义切片 FTS 召回并透出 locator 定位"
                         },
                         "budget_tokens": {
                             "type": "integer",

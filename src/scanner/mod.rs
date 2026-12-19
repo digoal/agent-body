@@ -9,8 +9,12 @@ pub mod multimodal_docs;
 pub mod multimodal_ext;
 pub mod asset_search;
 pub mod ollama_annotator;
+pub mod office_extract;
+pub mod semantic_chunks;
 
 pub use state_machine::ScanStateMachine;
+pub use office_extract::{extract_office_slices, OfficeSlice};
+pub use semantic_chunks::SemanticSegmentExtractor;
 pub use importance::{ImportanceScorer, NoiseFilter, ImportanceScore};
 pub use metadata::{
     extract_indexable_content_text, format_asset_line, merge_with_existing_asset,
@@ -292,11 +296,42 @@ impl Scanner {
             let merged = merge_with_existing_asset(r.clone(), existing.as_ref());
             self.storage.upsert_asset(&merged)?;
             if merged.status == "active" && merged.asset_type != "directory" {
-                if let Some(txt) = extract_indexable_content_text(
-                    Path::new(&merged.path),
+                let p = Path::new(&merged.path);
+                let base_txt = extract_indexable_content_text(
+                    p,
                     &merged.scan_tier,
                     self.max_index_content_bytes,
-                ) {
+                );
+                let modality = merged
+                    .desc_kv
+                    .get("modality")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+                        infer_modality(&merged.asset_type, ext).to_string()
+                    });
+                let (segs, seg_agg) = if merged.scan_tier != "shallow" {
+                    SemanticSegmentExtractor::extract_segments_for_file(
+                        p,
+                        &merged.asset_type,
+                        &modality,
+                        base_txt.as_deref(),
+                    )
+                } else {
+                    (Vec::new(), String::new())
+                };
+                if !segs.is_empty() {
+                    if let Err(e) = self.storage.replace_asset_segments(&merged.path, &segs) {
+                        eprintln!("[Scanner][WARN] 更新语义切片失败 ({}): {}", merged.path, e);
+                    }
+                }
+                let final_txt = match base_txt {
+                    Some(t) if !t.trim().is_empty() => Some(t),
+                    _ if !seg_agg.trim().is_empty() => Some(seg_agg),
+                    _ => None,
+                };
+                if let Some(txt) = final_txt {
                     if let Err(e) = self.storage.update_asset_content(&merged.path, &txt) {
                         eprintln!("[Scanner][WARN] 更新正文索引失败 ({}): {}", merged.path, e);
                     }

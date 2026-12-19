@@ -815,6 +815,25 @@ impl McpToolRegistry {
                         );
                         Ok(serde_json::to_string_pretty(&report)?)
                     }
+                    "asset_segments" => {
+                        let path = args
+                            .get("path")
+                            .or_else(|| args.get("target"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| anyhow::anyhow!("asset_segments 需要非空 path 参数"))?;
+                        let limit = args
+                            .get("limit")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(50) as usize;
+                        let segments = self.storage.list_asset_segments(path, limit)?;
+                        Ok(serde_json::to_string_pretty(&serde_json::json!({
+                            "path": path,
+                            "count": segments.len(),
+                            "segments": segments,
+                        }))?)
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

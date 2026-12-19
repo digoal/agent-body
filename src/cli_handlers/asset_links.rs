@@ -241,6 +241,27 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                         println!("  - [{:8}] {:6} | {}", a.asset_type, a.scan_tier, a.path);
                     }
                 }
+                AssetCommands::Segments { path, limit } => {
+                    let raw = path.to_string_lossy().to_string();
+                    let segs = storage.list_asset_segments(&raw, limit)?;
+                    if segs.is_empty() {
+                        println!("未找到资产切片: {}", raw);
+                    } else {
+                        println!("资产内容切片清单 (共 {} 条): {}", segs.len(), raw);
+                        for s in segs {
+                            let title = s.title.as_deref().unwrap_or("-");
+                            println!(
+                                "  - [#{} | {} | {} | {}] {} — {}",
+                                s.segment_index,
+                                s.extraction_tier,
+                                s.segment_kind,
+                                s.locator,
+                                title,
+                                s.semantic_summary
+                            );
+                        }
+                    }
+                }
                 AssetCommands::Remove { path, prefix } => {
                     if storage.provider_name() != "sqlite" {
                         anyhow::bail!("当前仅 SQLite 后端支持资产注销");

@@ -158,6 +158,9 @@ impl McpToolRegistry {
                 if let Some(lk) = args.get("include_links").and_then(|v| v.as_bool()) {
                     search_opts.include_links = lk;
                 }
+                if let Some(seg) = args.get("include_segments").and_then(|v| v.as_bool()) {
+                    search_opts.include_segments = seg;
+                }
                 let cfg = crate::config::Config::load_effective_or_default();
                 match cfg.effective_runtime_mode() {
                     crate::config::RuntimeMode::Bypass => {

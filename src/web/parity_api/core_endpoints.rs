@@ -218,6 +218,29 @@ pub fn handle_assets_search(req: &HttpRequest, storage: &dyn StorageProvider) ->
     }
 }
 
+pub fn handle_assets_segments(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
+    let path = query_str(req, "path", "");
+    let path_trim = path.trim();
+    if path_trim.is_empty() {
+        return WebResponse::error(StatusCode::BAD_REQUEST, "Query param `path` is required");
+    }
+    let limit = query_str(req, "limit", "50")
+        .parse::<usize>()
+        .unwrap_or(50)
+        .clamp(1, 500);
+    match storage.list_asset_segments(path_trim, limit) {
+        Ok(segments) => WebResponse::success(serde_json::json!({
+            "path": path_trim,
+            "count": segments.len(),
+            "segments": segments,
+        })),
+        Err(e) => WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Asset segments query failed: {}", e),
+        ),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AssetRegisterBody {
     pub path: String,

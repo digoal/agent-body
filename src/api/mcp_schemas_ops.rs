@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -455,6 +455,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "shadow_primary": { "type": "string", "enum": ["live", "body"] },
                         "mcp_profile": { "type": "string", "enum": ["core", "dev", "ops", "full"] },
                         "query": { "type": "string" },
+                        "path": { "type": "string", "description": "资产文件路径（如 asset_segments）" },
                         "scope_path": { "type": "string" },
                         "hybrid": { "type": "boolean", "default": true },
                         "use_fuzzy_index": { "type": "boolean", "default": true },

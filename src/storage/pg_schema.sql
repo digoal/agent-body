@@ -520,6 +520,36 @@ CREATE TABLE IF NOT EXISTS semantic_dictionary (
 CREATE INDEX IF NOT EXISTS idx_pg_semantic_dict_kind_term ON semantic_dictionary(kind, term);
 CREATE INDEX IF NOT EXISTS idx_pg_semantic_dict_canonical ON semantic_dictionary(canonical);
 
+-- ─── 内容级切片与多模态语义元数据 (Requirement 2) ────────────────────────
+CREATE TABLE IF NOT EXISTS asset_segments (
+    id               TEXT PRIMARY KEY,
+    asset_path       TEXT NOT NULL,
+    segment_index    INTEGER NOT NULL,
+    segment_kind     TEXT NOT NULL,
+    locator          TEXT NOT NULL,
+    title            TEXT,
+    content_text     TEXT NOT NULL DEFAULT '',
+    semantic_summary TEXT NOT NULL DEFAULT '',
+    entities_json    TEXT NOT NULL DEFAULT '[]',
+    modality         TEXT NOT NULL DEFAULT 'text',
+    extraction_tier  TEXT NOT NULL DEFAULT 'L1',
+    content_sha256   TEXT NOT NULL DEFAULT '',
+    embedding        TEXT NOT NULL DEFAULT '[]',
+    updated_at       TEXT DEFAULT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"+00:00"'),
+    fts_doc          TSVECTOR GENERATED ALWAYS AS (
+        to_tsvector(
+            'simple',
+            coalesce(title, '') || ' ' || coalesce(content_text, '') || ' ' ||
+            coalesce(semantic_summary, '') || ' ' || coalesce(entities_json, '') || ' ' ||
+            coalesce(locator, '')
+        )
+    ) STORED,
+    UNIQUE(asset_path, segment_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pg_asset_segments_path ON asset_segments(asset_path, segment_index);
+CREATE INDEX IF NOT EXISTS idx_pg_asset_segments_fts ON asset_segments USING GIN(fts_doc);
+
 CREATE TABLE IF NOT EXISTS migrations (
     version INTEGER PRIMARY KEY,
     description TEXT NOT NULL,

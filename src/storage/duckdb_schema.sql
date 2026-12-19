@@ -456,6 +456,27 @@ CREATE TABLE IF NOT EXISTS semantic_dictionary (
 CREATE INDEX IF NOT EXISTS idx_duck_semantic_dict_kind_term ON semantic_dictionary(kind, term);
 CREATE INDEX IF NOT EXISTS idx_duck_semantic_dict_canonical ON semantic_dictionary(canonical);
 
+-- ─── 内容级切片与多模态语义元数据 (Requirement 2) ────────────────────────
+CREATE TABLE IF NOT EXISTS asset_segments (
+    id               VARCHAR PRIMARY KEY,
+    asset_path       VARCHAR NOT NULL,
+    segment_index    INTEGER NOT NULL,
+    segment_kind     VARCHAR NOT NULL,
+    locator          VARCHAR NOT NULL,
+    title            VARCHAR,
+    content_text     VARCHAR NOT NULL DEFAULT '',
+    semantic_summary VARCHAR NOT NULL DEFAULT '',
+    entities_json    VARCHAR NOT NULL DEFAULT '[]',
+    modality         VARCHAR NOT NULL DEFAULT 'text',
+    extraction_tier  VARCHAR NOT NULL DEFAULT 'L1',
+    content_sha256   VARCHAR NOT NULL DEFAULT '',
+    embedding        VARCHAR NOT NULL DEFAULT '[]',
+    updated_at       VARCHAR,
+    UNIQUE(asset_path, segment_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_duck_asset_segments_path ON asset_segments(asset_path, segment_index);
+
 CREATE TABLE IF NOT EXISTS migrations (
     version INTEGER PRIMARY KEY,
     description VARCHAR NOT NULL,

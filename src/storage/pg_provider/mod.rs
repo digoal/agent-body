@@ -53,6 +53,7 @@ mod events;
 mod facts;
 mod locks;
 mod memory;
+mod segments;
 
 impl StorageProvider for PgStorageProvider {
     fn init(&self) -> Result<()> {

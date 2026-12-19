@@ -365,6 +365,26 @@ impl OllamaAnnotator {
                     updated.desc_kv = Value::Object(kv_map);
                     self.storage.upsert_asset(&updated)?;
 
+                    let existing_segs = self
+                        .storage
+                        .list_asset_segments(&updated.path, 64)
+                        .unwrap_or_default();
+                    let l2_summary = format!("{} | {}", visual_summary, purpose);
+                    let mut l2_entities = ocr_keywords.clone();
+                    l2_entities.extend(capabilities.iter().cloned());
+                    let merged_segs = crate::scanner::SemanticSegmentExtractor::merge_l2_semantic_segment(
+                        &updated.path,
+                        modality,
+                        Some(&domain),
+                        &l2_summary,
+                        &l2_entities,
+                        &self.config.vision_model,
+                        existing_segs,
+                    );
+                    if let Err(e) = self.storage.replace_asset_segments(&updated.path, &merged_segs) {
+                        eprintln!("[OllamaAnnotator][WARN] 写入 Vision L2 语义切片失败 ({}): {}", updated.path, e);
+                    }
+
                     return Ok(Some(EnrichedSample {
                         path: asset.path.clone(),
                         purpose,
@@ -480,6 +500,28 @@ impl OllamaAnnotator {
         }
         updated.desc_kv = Value::Object(kv_map);
         self.storage.upsert_asset(&updated)?;
+
+        let existing_segs = self
+            .storage
+            .list_asset_segments(&updated.path, 64)
+            .unwrap_or_default();
+        let l2_summary = if capabilities.is_empty() {
+            purpose.clone()
+        } else {
+            format!("{} | {}", purpose, capabilities.join(", "))
+        };
+        let merged_segs = crate::scanner::SemanticSegmentExtractor::merge_l2_semantic_segment(
+            &updated.path,
+            modality,
+            Some(&domain),
+            &l2_summary,
+            &capabilities,
+            &self.config.model,
+            existing_segs,
+        );
+        if let Err(e) = self.storage.replace_asset_segments(&updated.path, &merged_segs) {
+            eprintln!("[OllamaAnnotator][WARN] 写入文本 L2 语义切片失败 ({}): {}", updated.path, e);
+        }
 
         Ok(Some(EnrichedSample {
             path: updated.path,

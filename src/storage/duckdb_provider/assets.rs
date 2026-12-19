@@ -27,7 +27,25 @@ impl DuckDbStorageProvider {
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS action_json VARCHAR;
              ALTER TABLE kernel_event_log ADD COLUMN IF NOT EXISTS schema_version INTEGER DEFAULT 1;
              UPDATE kernel_event_log SET schema_version = 1 WHERE schema_version IS NULL;
-             CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_action ON kernel_event_log(action_id);",
+             CREATE INDEX IF NOT EXISTS idx_duck_kernel_event_log_action ON kernel_event_log(action_id);
+             CREATE TABLE IF NOT EXISTS asset_segments (
+                 id               VARCHAR PRIMARY KEY,
+                 asset_path       VARCHAR NOT NULL,
+                 segment_index    INTEGER NOT NULL,
+                 segment_kind     VARCHAR NOT NULL,
+                 locator          VARCHAR NOT NULL,
+                 title            VARCHAR,
+                 content_text     VARCHAR NOT NULL DEFAULT '',
+                 semantic_summary VARCHAR NOT NULL DEFAULT '',
+                 entities_json    VARCHAR NOT NULL DEFAULT '[]',
+                 modality         VARCHAR NOT NULL DEFAULT 'text',
+                 extraction_tier  VARCHAR NOT NULL DEFAULT 'L1',
+                 content_sha256   VARCHAR NOT NULL DEFAULT '',
+                 embedding        VARCHAR NOT NULL DEFAULT '[]',
+                 updated_at       VARCHAR,
+                 UNIQUE(asset_path, segment_index)
+             );
+             CREATE INDEX IF NOT EXISTS idx_duck_asset_segments_path ON asset_segments(asset_path, segment_index);",
         )
         .context("执行 DuckDB 增量列迁移失败")?;
 

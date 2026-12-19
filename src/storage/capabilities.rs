@@ -339,3 +339,35 @@ pub trait SessionChangesStore: Send + Sync {
         unsupported("SessionChangesStore", "prune_old_changes")
     }
 }
+
+/// 需求 2：资产内容级切片与多模态语义元数据存储窄能力（不扩大 StorageProvider 核心 66 方法契约）
+pub trait AssetSegmentStore: Send + Sync {
+    fn replace_asset_segments(
+        &self,
+        _asset_path: &str,
+        _segments: &[AssetSegmentRecord],
+    ) -> Result<usize> {
+        unsupported("AssetSegmentStore", "replace_asset_segments")
+    }
+
+    fn list_asset_segments(
+        &self,
+        _asset_path: &str,
+        _limit: usize,
+    ) -> Result<Vec<AssetSegmentRecord>> {
+        unsupported("AssetSegmentStore", "list_asset_segments")
+    }
+
+    fn search_asset_segments_fts(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _scope_path: Option<&str>,
+    ) -> Result<Vec<AssetSegmentHit>> {
+        unsupported("AssetSegmentStore", "search_asset_segments_fts")
+    }
+
+    fn delete_asset_segments_for_path(&self, _asset_path: &str) -> Result<usize> {
+        unsupported("AssetSegmentStore", "delete_asset_segments_for_path")
+    }
+}

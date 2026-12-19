@@ -39,6 +39,7 @@ pub struct AssetSearchOptions {
     pub graph_hops: usize,
     pub include_links: bool,
     pub include_hierarchy: bool,
+    pub include_segments: bool,
     pub context_dir: Option<String>,
 }
 
@@ -62,6 +63,7 @@ impl AssetSearchOptions {
             graph_hops: 1,
             include_links: true,
             include_hierarchy: true,
+            include_segments: true,
             context_dir: None,
         }
     }
@@ -99,6 +101,8 @@ pub struct AssetSearchHit {
     pub reasoning_paths: Vec<String>,
     pub matched_line: Option<usize>,
     pub matched_snippet: Option<String>,
+    pub matched_segment_locator: Option<String>,
+    pub matched_segment_summary: Option<String>,
     pub match_tier: String, // "deterministic" | "expansion"
 }
 
@@ -292,6 +296,8 @@ impl AssetSearchEngine {
                         reasoning_paths: Vec::new(),
                         matched_line: None,
                         matched_snippet: None,
+                        matched_segment_locator: None,
+                        matched_segment_summary: None,
                         match_tier: "deterministic".to_string(),
                     });
                     if hits.len() >= limit {
@@ -382,8 +388,33 @@ impl AssetSearchEngine {
             candidate_assets.entry(p).or_insert(a);
         }
 
-        let has_det_so_far =
-            !exact_ranks.is_empty() || !bm25_ranks.is_empty() || !fuzzy_db_ranks.is_empty();
+        let mut segment_ranks: HashMap<String, usize> = HashMap::new();
+        let mut segment_meta: HashMap<String, (String, String)> = HashMap::new();
+        if opts.include_segments {
+            if let Ok(seg_hits) = storage.search_asset_segments_fts(q, candidate_limit, scope_ref) {
+                for sh in seg_hits {
+                    let p = sh.segment.asset_path.clone();
+                    if resolve_active_asset(storage, &mut candidate_assets, &p, opts).is_none() {
+                        continue;
+                    }
+                    let r = segment_ranks.len();
+                    segment_ranks.entry(p.clone()).or_insert(r);
+                    let sum_text = if !sh.segment.semantic_summary.trim().is_empty() {
+                        sh.segment.semantic_summary.clone()
+                    } else {
+                        sh.segment.content_text.chars().take(160).collect()
+                    };
+                    segment_meta
+                        .entry(p)
+                        .or_insert_with(|| (sh.segment.locator.clone(), sum_text));
+                }
+            }
+        }
+
+        let has_det_so_far = !exact_ranks.is_empty()
+            || !bm25_ranks.is_empty()
+            || !fuzzy_db_ranks.is_empty()
+            || !segment_ranks.is_empty();
 
         // 3. 路 3: 校准语义向量通道（全库直扫 active embeddings + 严格相似度与标识符防噪门禁）
         let mut vec_ranks: HashMap<String, usize> = HashMap::new();
@@ -532,6 +563,7 @@ impl AssetSearchEngine {
         let mut active_w = 0.0f64;
         if !exact_ranks.is_empty() { active_w += 2.20; }
         if !bm25_ranks.is_empty() { active_w += 1.25; }
+        if !segment_ranks.is_empty() { active_w += 1.20; }
         if !fuzzy_db_ranks.is_empty() { active_w += fuzzy_w; }
         if !vec_ranks.is_empty() { active_w += 1.00; }
         if !graph_ranks.is_empty() { active_w += 1.10; }
@@ -544,6 +576,7 @@ impl AssetSearchEngine {
         for p in exact_ranks
             .keys()
             .chain(bm25_ranks.keys())
+            .chain(segment_ranks.keys())
             .chain(fuzzy_db_ranks.keys())
             .chain(vec_ranks.keys())
             .chain(graph_ranks.keys())
@@ -582,6 +615,11 @@ impl AssetSearchEngine {
                 channels.push("bm25_fts".to_string());
                 is_deterministic = true;
             }
+            if let Some(&r) = segment_ranks.get(&p) {
+                rrf_sum += (1.20 / norm_div) / (k + r as f64);
+                channels.push("segment_fts".to_string());
+                is_deterministic = true;
+            }
             if opts.has_filters() {
                 rrf_sum += (0.35 / norm_div) / k;
                 channels.push("scalar".to_string());
@@ -605,15 +643,30 @@ impl AssetSearchEngine {
 
             let phi_scalar = compute_scalar_modulation(asset);
             let final_score = rrf_sum * phi_scalar;
-            let (matched_line, matched_snippet) = line_meta.get(&p).cloned().unwrap_or((None, None));
+            let (matched_line, mut matched_snippet) = line_meta.get(&p).cloned().unwrap_or((None, None));
+            let (matched_segment_locator, matched_segment_summary) = segment_meta
+                .get(&p)
+                .map(|(loc, sum)| (Some(loc.clone()), Some(sum.clone())))
+                .unwrap_or((None, None));
+            if matched_snippet.is_none() {
+                matched_snippet = matched_segment_summary.clone();
+            }
+            let mut matched_sections = matched_sections_map.get(&p).cloned().unwrap_or_default();
+            if let Some(ref loc) = matched_segment_locator {
+                if !matched_sections.iter().any(|s| s == loc) {
+                    matched_sections.insert(0, loc.clone());
+                }
+            }
             ranked.push(AssetSearchHit {
                 asset: asset.clone(),
                 score: final_score,
                 matched_channels: channels,
-                matched_sections: matched_sections_map.get(&p).cloned().unwrap_or_default(),
+                matched_sections,
                 reasoning_paths: reasoning_paths_map.get(&p).cloned().unwrap_or_default(),
                 matched_line,
                 matched_snippet,
+                matched_segment_locator,
+                matched_segment_summary,
                 match_tier: if is_deterministic { "deterministic" } else { "expansion" }.to_string(),
             });
         }
@@ -642,7 +695,14 @@ impl AssetSearchEngine {
                 if !h.matched_channels.is_empty() {
                     out.push_str(&format!("\n    召回通道: [{}]", h.matched_channels.join("+")));
                 }
-                if let Some(ref snip) = h.matched_snippet {
+                if let Some(ref loc) = h.matched_segment_locator {
+                    let sum = h
+                        .matched_segment_summary
+                        .as_deref()
+                        .or(h.matched_snippet.as_deref())
+                        .unwrap_or("");
+                    out.push_str(&format!("\n    命中切片({}): {}", loc, sum));
+                } else if let Some(ref snip) = h.matched_snippet {
                     if let Some(ln) = h.matched_line {
                         out.push_str(&format!("\n    命中行(L{}): {}", ln, snip));
                     } else {

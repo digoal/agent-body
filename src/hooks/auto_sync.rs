@@ -138,11 +138,38 @@ impl AutoSyncEngine {
         let existing = self.storage.get_asset_by_path(path_str).ok().flatten();
         let merged = crate::scanner::metadata::merge_with_existing_asset(asset_rec, existing.as_ref());
         self.storage.upsert_asset(&merged)?;
-        if let Some(txt) = crate::scanner::metadata::extract_indexable_content_text(
+        let base_txt = crate::scanner::metadata::extract_indexable_content_text(
             path,
             &merged.scan_tier,
             131_072,
-        ) {
+        );
+        let modality = merged
+            .desc_kv
+            .get("modality")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::scanner::infer_modality(&merged.asset_type, ext).to_string());
+        let (segs, seg_agg) = if merged.scan_tier != "shallow" && merged.asset_type != "directory" {
+            crate::scanner::SemanticSegmentExtractor::extract_segments_for_file(
+                path,
+                &merged.asset_type,
+                &modality,
+                base_txt.as_deref(),
+            )
+        } else {
+            (Vec::new(), String::new())
+        };
+        if !segs.is_empty() {
+            if let Err(e) = self.storage.replace_asset_segments(path_str, &segs) {
+                eprintln!("[AutoSync][WARN] 更新语义切片失败 ({}): {}", path_str, e);
+            }
+        }
+        let final_txt = match base_txt {
+            Some(t) if !t.trim().is_empty() => Some(t),
+            _ if !seg_agg.trim().is_empty() => Some(seg_agg),
+            _ => None,
+        };
+        if let Some(txt) = final_txt {
             if let Err(e) = self.storage.update_asset_content(path_str, &txt) {
                 eprintln!("[AutoSync][WARN] 更新正文索引失败 ({}): {}", path_str, e);
             }

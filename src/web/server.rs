@@ -705,6 +705,7 @@ impl WebServer {
             (Method::Post, "/api/v1/placement/suggest") => parity_api::handle_placement_suggest(req, storage),
             (Method::Get, "/api/v1/placement/learn") => parity_api::handle_placement_learn(req, storage),
             (Method::Get, "/api/v1/assets/search") => parity_api::handle_assets_search(req, storage.as_ref()),
+            (Method::Get, "/api/v1/assets/segments") => parity_api::handle_assets_segments(req, storage.as_ref()),
             (Method::Post, "/api/v1/assets/register") => parity_api::handle_assets_register(req, storage.as_ref()),
             (Method::Post, "/api/v1/assets/scan") => parity_api::handle_assets_scan(req, storage),
             (Method::Get, "/api/v1/facts/port-check") => parity_api::handle_facts_port_check(req),
