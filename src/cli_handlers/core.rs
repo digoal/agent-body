@@ -636,7 +636,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                                 println!("  [条目 B ({})]: {}", c.memory_id_b, c.content_b);
                                 println!("  仲裁建议: {}", c.suggested_resolution);
                             }
-                            println!("\n💡 提示: 可通过 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
+                            println!("\n💡 提示: 可通过 'agent-body memory override --keep <ID>' 或 '--supersede <ID> --content \"...\"' 权威覆盖，或 'agent-body memory audit --archive-id <ID>' 归档旧记录。");
                         }
                     }
                 }
@@ -735,6 +735,12 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                             "items": items,
                         }))?
                     );
+                }
+                MemoryCommands::Conflicts(args) => {
+                    crate::cli_handlers::memory_override::handle_memory_conflicts(args, &storage)?;
+                }
+                MemoryCommands::Override(args) => {
+                    crate::cli_handlers::memory_override::handle_memory_override(args, &storage)?;
                 }
             }
         }

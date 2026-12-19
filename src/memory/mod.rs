@@ -18,6 +18,7 @@ pub mod receipt;
 pub mod admission;
 pub mod revision;
 pub mod digest;
+pub mod override_engine;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -47,6 +48,10 @@ pub use revision::{
     MemoryRetireOutcome, MemoryRevisionEntry,
 };
 pub use demote::{MemoryDemoteEngine, MemoryDemoteResult, RECALL_DEMOTED_TAG};
+pub use override_engine::{
+    MemoryConflictPairDetail, MemoryConflictReport, MemoryOverrideEngine, MemoryOverrideMode,
+    MemoryOverrideRequest, MemoryOverrideResult, QuarantinedMemoryBrief,
+};
 
 pub struct MemoryManager {
     storage: Storage,
@@ -250,7 +255,7 @@ impl MemoryManager {
         Ok((Some(outcome.id), eval))
     }
 
-    fn reject_if_prompt_injection(&self, canonical_type: &str, sanitized_content: &str) -> Result<()> {
+    pub(crate) fn reject_if_prompt_injection(&self, canonical_type: &str, sanitized_content: &str) -> Result<()> {
         let injection_scan =
             crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(sanitized_content);
         if injection_scan.suspected {
@@ -377,6 +382,19 @@ impl MemoryManager {
         content: &str,
         exclude_id: Option<&str>,
     ) -> (Vec<MemoryRecord>, Vec<String>, Vec<String>) {
+        let mut exclude_ids = std::collections::HashSet::new();
+        if let Some(id) = exclude_id {
+            exclude_ids.insert(id.to_string());
+        }
+        self.find_write_contradictions_excluding(new_id, content, &exclude_ids)
+    }
+
+    pub(crate) fn find_write_contradictions_excluding(
+        &self,
+        new_id: &str,
+        content: &str,
+        exclude_ids: &std::collections::HashSet<String>,
+    ) -> (Vec<MemoryRecord>, Vec<String>, Vec<String>) {
         const MAX_WRITE_CANDIDATES: usize = 32;
         let anchors = contradiction::extract_search_anchors(content);
         let mut seen_ids = std::collections::HashSet::new();
@@ -389,7 +407,7 @@ impl MemoryManager {
             if let Ok(rows) = self.storage.search_memories_fts(anchor, 8) {
                 for r in rows {
                     if r.id != new_id
-                        && exclude_id != Some(r.id.as_str())
+                        && !exclude_ids.contains(&r.id)
                         && r.is_recallable()
                         && seen_ids.insert(r.id.clone())
                     {
@@ -406,7 +424,7 @@ impl MemoryManager {
             if let Ok(rows) = self.storage.search_memories_fuzzy_db(anchor, 8) {
                 for r in rows {
                     if r.id != new_id
-                        && exclude_id != Some(r.id.as_str())
+                        && !exclude_ids.contains(&r.id)
                         && r.is_recallable()
                         && seen_ids.insert(r.id.clone())
                     {
@@ -423,7 +441,7 @@ impl MemoryManager {
             if let Ok(recent) = self.storage.list_all_active_memories(16) {
                 for r in recent {
                     if r.id != new_id
-                        && exclude_id != Some(r.id.as_str())
+                        && !exclude_ids.contains(&r.id)
                         && r.is_recallable()
                         && seen_ids.insert(r.id.clone())
                     {
@@ -490,7 +508,7 @@ impl MemoryManager {
         self.storage.list_quarantined_memories(limit, query)
     }
 
-    fn try_embed_memory(content: &str, summary: Option<&str>) -> Vec<f32> {
+    pub(crate) fn try_embed_memory(content: &str, summary: Option<&str>) -> Vec<f32> {
         if cfg!(test) {
             return Vec::new();
         }

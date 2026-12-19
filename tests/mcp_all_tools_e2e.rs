@@ -871,3 +871,114 @@ fn test_mcp_manual_fact_entry_parity() {
     );
     assert!(!err_dev, "dev profile fact_nodes_list failed: {}", out_dev);
 }
+
+#[test]
+fn test_mcp_memory_override_conflicts_keep_and_replace_e2e() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let server = McpServer::with_profile(storage.clone(), McpToolProfile::Full);
+
+    // 1. Create two conflicting memories via MemoryManager
+    let mm = agent_body::memory::MemoryManager::new(storage.clone());
+    let m_a = mm
+        .add_with_options(
+            "decision",
+            "生产环境禁止使用 8000 端口对外暴露",
+            Some("禁止 8000"),
+            Some("agent_a"),
+            vec!["port".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m_a");
+    let m_b = mm
+        .add_with_options(
+            "decision",
+            "生产环境允许使用 8000 端口对外暴露",
+            Some("允许 8000"),
+            Some("agent_b"),
+            vec!["port".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m_b");
+    assert!(!m_b.contradiction_ids.is_empty(), "m_a/m_b should conflict");
+
+    // 2. Query conflicts via body_state(memory_conflicts)
+    let (err_c, out_c) = call_tool(
+        &server,
+        2001,
+        "body_state",
+        json!({"action": "memory_conflicts", "limit": 20}),
+    );
+    assert!(!err_c, "memory_conflicts failed: {}", out_c);
+    let c_val: Value = serde_json::from_str(&out_c).expect("parse conflicts json");
+    assert!(c_val["quarantined_count"].as_u64().unwrap_or(0) >= 2);
+    assert!(!out_c.contains("embedding"), "conflicts payload must omit embeddings");
+
+    // 3. keep_existing override via body_state(memory_override)
+    let (err_k, out_k) = call_tool(
+        &server,
+        2002,
+        "body_state",
+        json!({
+            "action": "memory_override",
+            "override_mode": "keep_existing",
+            "winner_id": m_a.id,
+            "reason": "OPS verified prod forbids 8000",
+            "evidence_refs": ["file:config/prod.toml"]
+        }),
+    );
+    assert!(!err_k, "memory_override keep_existing failed: {}", out_k);
+    let k_val: Value = serde_json::from_str(&out_k).expect("parse keep result");
+    assert_eq!(k_val["action_taken"].as_str(), Some("promoted_winner"));
+    assert_eq!(k_val["canonical_memory_id"].as_str(), Some(m_a.id.as_str()));
+
+    let hits_after_keep = mm.search("8000", 10).expect("search after keep");
+    assert_eq!(hits_after_keep.len(), 1);
+    assert_eq!(hits_after_keep[0].id, m_a.id);
+
+    // 4. replace_with_new multi-supersede (N -> 1)
+    let m_c = mm
+        .add_with_options(
+            "decision",
+            "生产环境网关必须绑定 8443 端口",
+            Some("绑定 8443"),
+            Some("agent_c"),
+            vec!["port".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m_c");
+    let (err_r, out_r) = call_tool(
+        &server,
+        2003,
+        "body_state",
+        json!({
+            "action": "memory_override",
+            "override_mode": "replace_with_new",
+            "supersedes_ids": [m_a.id, m_c.id],
+            "memory_type": "decision",
+            "content": "生产环境统一走 9443 mTLS 网关，禁止 8000 与 8443 直连",
+            "evidence_refs": ["file:config/gateway.toml"],
+            "reason": "架构升级统一收敛"
+        }),
+    );
+    assert!(!err_r, "memory_override replace_with_new failed: {}", out_r);
+    let r_val: Value = serde_json::from_str(&out_r).expect("parse replace result");
+    let canonical_id = r_val["canonical_memory_id"].as_str().expect("canonical id");
+    assert_eq!(r_val["action_taken"].as_str(), Some("replaced_with_new"));
+    assert_eq!(r_val["retired_ids"].as_array().map(|a| a.len()), Some(2));
+
+    let (err_s, out_s) = call_tool(
+        &server,
+        2004,
+        "body_memory_search",
+        json!({"query": "9443 mTLS", "limit": 5}),
+    );
+    assert!(!err_s, "body_memory_search failed: {}", out_s);
+    assert!(out_s.contains("9443 mTLS"), "search should recall new canonical truth");
+
+    let old_a = storage.get_memory_by_id(&m_a.id).expect("get m_a").expect("m_a exists");
+    let old_c = storage.get_memory_by_id(&m_c.id).expect("get m_c").expect("m_c exists");
+    assert_eq!(old_a.status, "outdated");
+    assert_eq!(old_c.status, "outdated");
+    assert_ne!(canonical_id, m_a.id);
+    assert_ne!(canonical_id, m_c.id);
+}

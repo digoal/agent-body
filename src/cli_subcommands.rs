@@ -981,4 +981,10 @@ pub(crate) enum MemoryCommands {
         #[arg(short, long, default_value_t = 20, help = "返回条数上限")]
         limit: usize,
     },
+
+    #[command(about = "列出当前语义矛盾对与隔离区记忆")]
+    Conflicts(crate::cli_memory_args::MemoryConflictsArgs),
+
+    #[command(about = "用正确记忆权威覆盖矛盾或修订记忆 (--keep 或 --supersede --content)")]
+    Override(crate::cli_memory_args::MemoryOverrideArgs),
 }

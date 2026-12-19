@@ -3,6 +3,7 @@ pub mod core;
 pub mod fact_manual;
 pub mod governance;
 pub mod init;
+pub mod memory_override;
 pub mod ops;
 pub mod projections;
 

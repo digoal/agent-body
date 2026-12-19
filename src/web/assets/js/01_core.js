@@ -519,6 +519,8 @@ function bindOtherControls() {
   document.getElementById("btn-mem-history")?.addEventListener("click", runMemoryHistory);
   document.getElementById("btn-mem-retire")?.addEventListener("click", runMemoryRetire);
   document.getElementById("btn-mem-search")?.addEventListener("click", runMemorySearch);
+  document.getElementById("btn-mem-conflicts")?.addEventListener("click", runMemoryConflicts);
+  document.getElementById("btn-mem-override-submit")?.addEventListener("click", runMemoryOverrideSubmit);
   document.getElementById("btn-mem-audit")?.addEventListener("click", runMemoryAudit);
   document.getElementById("btn-ana-refresh")?.addEventListener("click", loadAnalytics);
   document.getElementById("btn-ana-export")?.addEventListener("click", runAnalyticsExport);

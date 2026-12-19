@@ -969,6 +969,9 @@ impl McpToolRegistry {
                             args,
                         )
                     }
+                    "memory_conflicts" | "memory_override" => {
+                        crate::memory::override_engine::dispatch_body_state_memory_override_action(&self.storage, action, args)
+                    }
                     _ => bail!("未知 body_state action: {}", action),
                 }
             }

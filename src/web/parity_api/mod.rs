@@ -39,6 +39,7 @@ pub mod core_endpoints;
 pub mod fact_manual_endpoints;
 pub mod gov_body_endpoints;
 pub mod memory_endpoints;
+pub mod memory_override_endpoints;
 pub mod ops_endpoints;
 pub mod scan_policy_endpoints;
 pub mod session_resource_endpoints;
@@ -50,6 +51,7 @@ pub use core_endpoints::*;
 pub use fact_manual_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use memory_endpoints::*;
+pub use memory_override_endpoints::*;
 pub use ops_endpoints::*;
 pub use scan_policy_endpoints::*;
 pub use session_resource_endpoints::*;
@@ -62,6 +64,12 @@ pub fn try_route_prefixed(
     auth_token: &Option<String>,
 ) -> Option<HttpResponse> {
     let path = req.path.as_str();
+    if req.method == crate::web::http::Method::Get && path == "/api/v1/memories/conflicts" {
+        return Some(handle_memories_conflicts(req, storage));
+    }
+    if req.method == crate::web::http::Method::Post && path == "/api/v1/memories/override" {
+        return Some(handle_memories_override(req, storage));
+    }
     if req.method == crate::web::http::Method::Post && path.starts_with("/api/v1/memories/") {
         return try_route_memory_action(req, storage.provider().clone());
     }

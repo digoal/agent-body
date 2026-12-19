@@ -63,6 +63,8 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "locks",
     "memory_quarantine",
     "memory_demoted",
+    "memory_conflicts",
+    "memory_override",
     "sessions",
     "tool_stats",
     "dashboard",
@@ -107,6 +109,8 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "memory_demote",
     "memory_restore",
     "memory_demoted",
+    "memory_conflicts",
+    "memory_override",
     "audit_pending_intents",
     "runtime_mode",
     "runtime_status",
@@ -928,7 +932,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 51);
+        assert_eq!(full_actions.len(), 53);
         assert!(full_body_state["inputSchema"]["properties"].is_object());
         let full_asset = full.iter().find(|s| s["name"] == "body_asset_search").expect("full asset");
         assert!(full_asset["inputSchema"]["properties"]["kv_filter"].is_object());
@@ -983,6 +987,6 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 36);
+        assert_eq!(dev_actions.len(), 38);
     }
 }

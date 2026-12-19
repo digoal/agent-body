@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 
 static REVISION_CAS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-fn revision_cas_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn revision_cas_guard() -> std::sync::MutexGuard<'static, ()> {
     REVISION_CAS_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
@@ -59,6 +59,8 @@ pub struct MemoryRevisionEntry {
     pub last_verified_at: Option<String>,
     pub evidence_refs: Vec<String>,
     pub supersedes_id: Option<String>,
+    #[serde(default)]
+    pub supersedes_ids: Vec<String>,
     pub superseded_by_ids: Vec<String>,
     pub is_requested: bool,
 }
@@ -297,6 +299,48 @@ pub fn validate_revision_precondition(
     }
 }
 
+/// 从活跃隔离区记忆中清扫指向已淘汰 (`retired_ids`) 记忆的过期 `contradiction_refs`，
+/// 防止幸存活跃记忆因对端已淘汰而永久卡死在隔离区。返回本次彻底解除隔离的记忆 ID 列表。
+pub(crate) fn scrub_retired_contradiction_refs(
+    storage: &Storage,
+    retired_ids: &[String],
+) -> Result<Vec<String>> {
+    if retired_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let retired_set: HashSet<&str> = retired_ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if retired_set.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let mut unblocked = Vec::new();
+    let quarantined = storage.list_quarantined_memories(1000, None)?;
+    for mut rec in quarantined {
+        if retired_set.contains(rec.id.as_str()) || rec.contradiction_refs.is_empty() {
+            continue;
+        }
+        let orig_len = rec.contradiction_refs.len();
+        rec.contradiction_refs
+            .retain(|r| !retired_set.contains(r.trim()));
+        if rec.contradiction_refs.len() != orig_len {
+            rec.last_verified_at = Some(now_iso.clone());
+            storage.insert_memory(&rec)?;
+            if rec.contradiction_refs.is_empty()
+                && !rec.is_quarantined()
+                && !rec.is_demoted()
+            {
+                unblocked.push(rec.id);
+            }
+        }
+    }
+    unblocked.sort();
+    Ok(unblocked)
+}
+
 /// 在同一 CAS 临界区内原子校验前任、写入新修订记录并淘汰前任；若淘汰前任失败则回滚新记录为 outdated，杜绝孤儿 active 记录。
 pub fn commit_revision_record(
     storage: &Storage,
@@ -338,6 +382,8 @@ pub fn commit_revision_record(
             anyhow::bail!("MEMORY_VERSION_CONFLICT: 记忆 '{}' 状态更新失败", old_id);
         }
         storage.add_link(&build_supersedes_link(&record.id, old_id))?;
+        let retired = vec![old_id.to_string()];
+        let unblocked = scrub_retired_contradiction_refs(storage, &retired)?;
         let event = AuditEventInput::in_agent("memory_revision", "memory", "memory.revision.supersede")
             .with_target("memory_id", &record.id)
             .with_outcome("success")
@@ -345,6 +391,7 @@ pub fn commit_revision_record(
                 "new_memory_id": record.id,
                 "supersedes_id": old_id,
                 "new_version": new_version,
+                "unblocked_ids": unblocked,
             }));
         AuditLogger::record_best_effort(storage, event);
     }
@@ -438,6 +485,14 @@ pub fn retire_memory(
     if updated == 0 {
         anyhow::bail!("MEMORY_NOT_FOUND: 未更新任何记忆 '{}'", target_id);
     }
+    if !rec.contradiction_refs.is_empty() {
+        let mut cleared = rec.clone();
+        cleared.status = "outdated".to_string();
+        cleared.contradiction_refs.clear();
+        cleared.last_verified_at = Some(chrono::Utc::now().to_rfc3339());
+        storage.insert_memory(&cleared)?;
+    }
+    let unblocked = scrub_retired_contradiction_refs(storage, &[target_id.to_string()])?;
 
     let sanitized_reason = reason
         .map(str::trim)
@@ -456,6 +511,7 @@ pub fn retire_memory(
         "new_status": "outdated",
         "version": current_ver,
         "reason": sanitized_reason,
+        "unblocked_ids": unblocked,
     }));
     AuditLogger::record_best_effort(storage, event);
 
@@ -482,7 +538,7 @@ pub fn get_memory_history(storage: &Storage, memory_id: &str) -> Result<MemoryHi
         std::collections::HashMap::new();
     records_by_id.insert(anchor.id.clone(), anchor);
 
-    let mut supersedes_map: std::collections::HashMap<String, String> =
+    let mut supersedes_map: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     let mut superseded_by_map: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
@@ -505,9 +561,10 @@ pub fn get_memory_history(storage: &Storage, memory_id: &str) -> Result<MemoryHi
                 continue;
             }
             if link.source_id == cur_id {
-                supersedes_map
-                    .entry(cur_id.clone())
-                    .or_insert_with(|| link.target_id.clone());
+                let list = supersedes_map.entry(cur_id.clone()).or_default();
+                if !list.contains(&link.target_id) {
+                    list.push(link.target_id.clone());
+                }
                 let next = link.target_id.clone();
                 if visited.insert(next.clone()) {
                     if let Ok(Some(rec)) = storage.get_memory_by_id(&next) {
@@ -536,7 +593,9 @@ pub fn get_memory_history(storage: &Storage, memory_id: &str) -> Result<MemoryHi
         .map(|rec| {
             let version = memory_version(&rec.tags);
             let evidence_refs = memory_evidence_refs(&rec.tags);
-            let supersedes_id = supersedes_map.get(&rec.id).cloned();
+            let mut supersedes_ids = supersedes_map.remove(&rec.id).unwrap_or_default();
+            supersedes_ids.sort();
+            let supersedes_id = supersedes_ids.first().cloned();
             let mut superseded_by_ids = superseded_by_map.remove(&rec.id).unwrap_or_default();
             superseded_by_ids.sort();
             let preview: String = rec.content.chars().take(120).collect();
@@ -551,6 +610,7 @@ pub fn get_memory_history(storage: &Storage, memory_id: &str) -> Result<MemoryHi
                 last_verified_at: rec.last_verified_at,
                 evidence_refs,
                 supersedes_id,
+                supersedes_ids,
                 superseded_by_ids,
                 is_requested,
             }

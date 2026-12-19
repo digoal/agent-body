@@ -446,7 +446,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim", "anti_entropy_report", "anti_entropy_repair", "fact_asset_upsert", "fact_segment_upsert", "fact_segment_delete", "fact_node_upsert", "fact_node_delete", "fact_nodes_list", "fact_edge_upsert", "fact_edge_delete", "fact_edges_list"],
+                            "enum": ["manifest", "vitals", "envelope", "handoff_save", "handoff_resume", "heal", "locks", "peers", "runtime_mode", "ab_report", "ab_compare", "metrics", "memory_quarantine", "memory_trust_update", "memory_demote", "memory_restore", "memory_demoted", "memory_conflicts", "memory_override", "audit_pending_intents", "perf_snapshot", "perf_report", "perf_snapshots", "perf_reports", "perf_delete", "perf_tune", "sessions", "tool_stats", "dashboard", "asset_segments", "skill_audit", "skill_vault_park", "skill_vault_restore", "skill_wake", "skill_unstage", "artifacts_sync", "artifacts_collisions", "artifact_check_create", "artifact_promote_canonical", "session_resources", "session_register_resource", "session_reclaim", "anti_entropy_report", "anti_entropy_repair", "fact_asset_upsert", "fact_segment_upsert", "fact_segment_delete", "fact_node_upsert", "fact_node_delete", "fact_nodes_list", "fact_edge_upsert", "fact_edge_delete", "fact_edges_list"],
                             "default": "manifest",
                             "description": "操作类型"
                         },
@@ -573,6 +573,15 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("weight", serde_json::json!({ "type": "number", "description": "边权重 (0.0, 1.0]" })),
             ("confidence", serde_json::json!({ "type": "number", "description": "置信度 (0.0, 1.0]" })),
             ("evidence_tier", serde_json::json!({ "type": "string", "enum": ["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC", "L1_KNOWLEDGE", "L2_KNOWLEDGE_PMI", "L2_KNOWHOW"], "default": "L1_EXPLICIT" })),
+            ("override_mode", serde_json::json!({ "type": "string", "enum": ["keep_existing", "replace_with_new"], "description": "记忆权威覆盖模式" })),
+            ("winner_id", serde_json::json!({ "type": "string", "description": "keep_existing 模式下胜出的权威记忆 ID" })),
+            ("retire_ids", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "待覆盖淘汰的记忆 ID 列表" })),
+            ("supersedes_ids", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "replace_with_new 模式下被新记忆覆盖替代的记忆 ID 列表（retire_ids 同义）" })),
+            ("content", serde_json::json!({ "type": "string", "description": "replace_with_new 模式下的新权威记忆正文" })),
+            ("memory_type", serde_json::json!({ "type": "string", "enum": ["decision", "task", "experience", "preference", "fact", "note"], "description": "新权威记忆类型" })),
+            ("evidence_refs", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "覆盖仲裁依据的证据引用列表" })),
+            ("expected_version", serde_json::json!({ "type": "integer", "minimum": 1, "description": "可选 CAS 期望版本号" })),
+            ("expires_at", serde_json::json!({ "type": "string", "description": "可选过期时间（RFC3339）" })),
         ] {
             props.entry(k.to_string()).or_insert(v);
         }

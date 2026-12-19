@@ -1486,3 +1486,137 @@ async fn test_web_manual_fact_entry_rest_and_ui_e2e() {
     .await;
     assert_eq!(s_nd, 200, "DELETE node failed: {}", b_nd);
 }
+
+#[tokio::test]
+async fn test_web_memory_override_and_conflicts_e2e() {
+    let storage = agent_body::storage::Storage::open_in_memory().expect("open storage");
+    let mm = agent_body::memory::MemoryManager::new(storage.clone());
+    let m1 = mm
+        .add_with_options(
+            "decision",
+            "核心服务禁止使用 7000 端口监听",
+            Some("禁止 7000"),
+            Some("web_a"),
+            vec!["port".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m1");
+    let m2 = mm
+        .add_with_options(
+            "decision",
+            "核心服务允许使用 7000 端口监听",
+            Some("允许 7000"),
+            Some("web_b"),
+            vec!["port".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m2");
+    assert!(!m2.contradiction_ids.is_empty());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind port");
+    let port = listener.local_addr().expect("local addr").port();
+    let auth = "override-secret";
+    let server = WebServer::from_storage(
+        WebConfig {
+            host: "127.0.0.1".to_string(),
+            port,
+            auth_token: Some(auth.to_string()),
+        },
+        storage.clone(),
+    );
+    tokio::spawn(async move {
+        let _ = server.run_with_listener(listener).await;
+    });
+    tokio::task::yield_now().await;
+
+    // 1. Static UI sanity
+    let (s_html, _, html) = http_call(port, "GET", "/", None, None).await;
+    assert_eq!(s_html, 200);
+    assert!(html.contains("btn-mem-conflicts"), "missing btn-mem-conflicts");
+    let (s_js, _, js) = http_call(port, "GET", "/app.js", None, None).await;
+    assert_eq!(s_js, 200);
+    assert!(
+        js.contains("runMemoryOverrideSubmit"),
+        "missing runMemoryOverrideSubmit"
+    );
+
+    // 2. GET /api/v1/memories/conflicts
+    let (s_c, _, b_c) =
+        http_call(port, "GET", "/api/v1/memories/conflicts?limit=50", None, None).await;
+    assert_eq!(s_c, 200, "GET conflicts failed: {}", b_c);
+    let c_val: Value = serde_json::from_str(&b_c).expect("parse conflicts");
+    assert!(c_val["data"]["quarantined_count"].as_u64().unwrap_or(0) >= 2);
+
+    // 3. Error mapping: 404 unknown winner, 409 CAS mismatch
+    let (s_404, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/override",
+        Some(auth),
+        Some(r#"{"mode":"keep_existing","winner_id":"mem-does-not-exist"}"#),
+    )
+    .await;
+    assert_eq!(s_404, 404);
+
+    let cas_body = json!({
+        "mode": "keep_existing",
+        "winner_id": m1.id,
+        "expected_version": 99
+    })
+    .to_string();
+    let (s_409, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/override",
+        Some(auth),
+        Some(&cas_body),
+    )
+    .await;
+    assert_eq!(s_409, 409);
+
+    // 4. keep_existing override succeeds
+    let keep_body = json!({
+        "mode": "keep_existing",
+        "winner_id": m1.id,
+        "reason": "verified via web"
+    })
+    .to_string();
+    let (s_k, _, b_k) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/override",
+        Some(auth),
+        Some(&keep_body),
+    )
+    .await;
+    assert_eq!(s_k, 200, "keep override failed: {}", b_k);
+    let k_val: Value = serde_json::from_str(&b_k).expect("parse keep");
+    assert_eq!(k_val["data"]["canonical_memory_id"].as_str(), Some(m1.id.as_str()));
+
+    // 5. replace_with_new override succeeds
+    let rep_body = json!({
+        "mode": "replace_with_new",
+        "supersedes_ids": [m1.id],
+        "memory_type": "decision",
+        "content": "核心服务统一改用 7443 TLS 端口监听",
+        "evidence_refs": ["file:config/tls.toml"]
+    })
+    .to_string();
+    let (s_r, _, b_r) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/override",
+        Some(auth),
+        Some(&rep_body),
+    )
+    .await;
+    assert_eq!(s_r, 200, "replace override failed: {}", b_r);
+    let r_val: Value = serde_json::from_str(&b_r).expect("parse replace");
+    assert_eq!(r_val["data"]["action_taken"].as_str(), Some("replaced_with_new"));
+
+    let hits = mm.search("7443", 5).expect("search 7443");
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].content.contains("7443 TLS"));
+}

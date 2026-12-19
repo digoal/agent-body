@@ -1158,3 +1158,140 @@ enabled = false
     assert!(nd.status.success(), "node-delete failed: {}", String::from_utf8_lossy(&nd.stderr));
 }
 
+#[test]
+fn test_cli_memory_conflicts_and_override_e2e() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_dir = tmp.path().join("data");
+    let db_path = data_dir.join("body.db");
+    let ws_root = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws_root).expect("mkdir ws");
+
+    let cfg_path = tmp.path().join("config.toml");
+    let cfg_content = format!(
+        r#"
+data_dir = {:?}
+db_path = {:?}
+
+[workspace]
+base_dir = {:?}
+roots = [{:?}]
+
+[web]
+enabled = false
+
+[annotation]
+enabled = false
+"#,
+        data_dir.to_string_lossy(),
+        db_path.to_string_lossy(),
+        ws_root.to_string_lossy(),
+        ws_root.to_string_lossy(),
+    );
+    std::fs::write(&cfg_path, cfg_content).expect("write config.toml");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let cfg = cfg_path.to_str().expect("utf8");
+    bootstrap_isolated_db(bin, &cfg_path);
+
+    let run = |args: &[&str]| -> std::process::Output {
+        let mut cmd = Command::new(bin);
+        cmd.arg("--config").arg(cfg).args(args);
+        cmd.output().expect("run agent-body")
+    };
+
+    // 1. Add two conflicting memories
+    let add_a = run(&[
+        "memory",
+        "add",
+        "--type",
+        "decision",
+        "--content",
+        "备份任务禁止在工作时间 09:00 执行",
+    ]);
+    assert!(
+        add_a.status.success(),
+        "add_a failed: {}",
+        String::from_utf8_lossy(&add_a.stderr)
+    );
+    let add_b = run(&[
+        "memory",
+        "add",
+        "--type",
+        "decision",
+        "--content",
+        "备份任务允许在工作时间 09:00 执行",
+    ]);
+    assert!(
+        add_b.status.success(),
+        "add_b failed: {}",
+        String::from_utf8_lossy(&add_b.stderr)
+    );
+
+    // 2. Inspect conflicts via CLI --json
+    let conf = run(&["memory", "conflicts", "--json"]);
+    assert!(
+        conf.status.success(),
+        "memory conflicts failed: {}",
+        String::from_utf8_lossy(&conf.stderr)
+    );
+    let conf_json: serde_json::Value =
+        serde_json::from_slice(&conf.stdout).expect("conflicts json");
+    let q_arr = conf_json["quarantined"]
+        .as_array()
+        .expect("quarantined array");
+    assert!(q_arr.len() >= 2, "expected >=2 quarantined items: {}", conf_json);
+    let id_a = q_arr[0]["id"].as_str().expect("id_a").to_string();
+    let id_b = q_arr[1]["id"].as_str().expect("id_b").to_string();
+
+    // 3. keep_existing override
+    let ov_keep = run(&[
+        "memory",
+        "override",
+        "--keep",
+        &id_a,
+        "--retire",
+        &id_b,
+        "--reason",
+        "CLI verified canonical truth",
+        "--json",
+    ]);
+    assert!(
+        ov_keep.status.success(),
+        "memory override --keep failed: {}",
+        String::from_utf8_lossy(&ov_keep.stderr)
+    );
+    let keep_json: serde_json::Value = serde_json::from_slice(&ov_keep.stdout).expect("keep json");
+    assert_eq!(keep_json["action_taken"].as_str(), Some("promoted_winner"));
+
+    // 4. replace_with_new override
+    let ov_rep = run(&[
+        "memory",
+        "override",
+        "--supersede",
+        &id_a,
+        "--type",
+        "decision",
+        "--content",
+        "备份任务统一调整至每日 02:30 错峰执行",
+        "--reason",
+        "Cron 错峰治理",
+        "--json",
+    ]);
+    assert!(
+        ov_rep.status.success(),
+        "memory override --supersede failed: {}",
+        String::from_utf8_lossy(&ov_rep.stderr)
+    );
+    let rep_json: serde_json::Value = serde_json::from_slice(&ov_rep.stdout).expect("rep json");
+    assert_eq!(rep_json["action_taken"].as_str(), Some("replaced_with_new"));
+
+    let search = run(&["memory", "search", "02:30", "--hybrid=false"]);
+    assert!(search.status.success());
+    let search_out = String::from_utf8_lossy(&search.stdout);
+    assert!(
+        search_out.contains("02:30"),
+        "search should return replaced canonical memory: {}",
+        search_out
+    );
+}
+

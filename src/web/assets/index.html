@@ -394,7 +394,10 @@
               <div class="card">
                 <div class="card-header">
                   <h3>✍️ 写入记忆 &amp; 混合检索</h3>
-                  <button id="btn-mem-audit" class="btn btn-ghost btn-xs">🩺 衰减/矛盾审计</button>
+                  <div class="header-actions" style="display:flex;gap:6px;">
+                    <button id="btn-mem-conflicts" class="btn btn-ghost btn-xs">⚡ 冲突/覆盖治理</button>
+                    <button id="btn-mem-audit" class="btn btn-ghost btn-xs">🩺 衰减/矛盾审计</button>
+                  </div>
                 </div>
                 <div class="sandbox-controls">
                   <select id="mem-add-type" class="input input-sm" style="width:130px;">
@@ -429,8 +432,34 @@
                 <div id="gov-memories" class="card-body scroll-sm"></div>
               </div>
               <div class="card">
-                <div class="card-header"><h3>🩺 记忆健康审计结果 (Half-Life &amp; Conflicts)</h3></div>
-                <div id="mem-audit-result" class="card-body scroll-sm"><div class="empty">点击「衰减/矛盾审计」执行体检</div></div>
+                <div class="card-header"><h3>🩺 记忆健康审计与冲突覆盖治理</h3></div>
+                <div id="mem-audit-result" class="card-body scroll-sm"><div class="empty">点击「冲突/覆盖治理」或「衰减/矛盾审计」执行体检</div></div>
+                <div id="mem-override-form" style="border-top:1px solid var(--border);padding:10px 12px;">
+                  <div class="muted-text" style="margin-bottom:6px;font-weight:600;">✍️ 用正确记忆覆盖 (Replace With New Override)</div>
+                  <div class="sandbox-controls" style="padding:0 0 6px 0;">
+                    <input id="mem-ov-targets" class="input flex-1 input-sm" type="text" placeholder="被覆盖 ID (逗号分隔，支持 N→1 多条淘汰)" />
+                    <select id="mem-ov-type" class="input input-sm" style="width:115px;">
+                      <option value="decision">decision</option>
+                      <option value="experience">experience</option>
+                      <option value="fact">fact</option>
+                      <option value="preference">preference</option>
+                      <option value="task">task</option>
+                      <option value="note">note</option>
+                    </select>
+                    <select id="mem-ov-trust" class="input input-sm" style="width:88px;">
+                      <option value="high">high</option>
+                      <option value="medium">medium</option>
+                    </select>
+                  </div>
+                  <div class="sandbox-controls" style="padding:0 0 6px 0;">
+                    <input id="mem-ov-content" class="input flex-1 input-sm" type="text" placeholder="新的权威正确记忆内容 (原子淘汰旧版并写 supersedes 血缘边)" />
+                  </div>
+                  <div class="sandbox-controls" style="padding:0;">
+                    <input id="mem-ov-reason" class="input flex-1 input-sm" type="text" placeholder="覆盖原因 (可选)" />
+                    <input id="mem-ov-evidence" class="input flex-1 input-sm" type="text" placeholder="evidence_refs (逗号分隔，如 file:config/prod.toml)" />
+                    <button id="btn-mem-override-submit" class="btn btn-primary btn-xs">执行覆盖</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

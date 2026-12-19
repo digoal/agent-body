@@ -470,6 +470,9 @@ async function runMemoryAudit() {
     const rep = await apiGet("/api/v1/memories/audit");
     mirrorBlackScreen("agent-body memory audit", "body_memory_audit", {});
     if (out) {
+      const conflictHtml = typeof renderMemoryConflictCards === "function" && (rep.conflicts || []).length
+        ? renderMemoryConflictCards(rep)
+        : "";
       out.innerHTML = `
         <div class="summary-kpi-row">
           <div class="summary-kpi"><span class="sk-label">总记忆数</span><span class="sk-val">${rep.total_memories ?? 0}</span></div>
@@ -477,6 +480,7 @@ async function runMemoryAudit() {
           <div class="summary-kpi"><span class="sk-label">半衰期衰减</span><span class="sk-val c-orange">${rep.decayed_count ?? 0}</span></div>
           <div class="summary-kpi"><span class="sk-label">语义矛盾</span><span class="sk-val">${rep.conflict_count ?? 0}</span></div>
         </div>
+        ${conflictHtml}
         ${rawJsonDrawer(rep, "查看记忆审计明细 JSON")}
       `;
     }
