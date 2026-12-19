@@ -1082,3 +1082,133 @@ async fn test_web_non_loopback_browser_protocol_matrix() {
         assert_eq!(st_evil, 403);
     }
 }
+
+#[tokio::test]
+async fn test_web_anti_entropy_full_6d_sqlite_parity() {
+    use agent_body::storage::models::AssetSegmentRecord;
+    use agent_body::storage::Storage;
+
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    assert!(
+        storage.sqlite_provider().is_some(),
+        "Storage::open_in_memory must retain sqlite_provider"
+    );
+
+    // Seed an orphan segment pointing to a non-existent asset path.
+    let orphan_path = "/tmp/nonexistent-anti-entropy-orphan-doc.md";
+    storage
+        .replace_asset_segments(
+            orphan_path,
+            &[AssetSegmentRecord {
+                id: "seg-orphan-web-e2e-1".to_string(),
+                asset_path: orphan_path.to_string(),
+                segment_index: 0,
+                segment_kind: "paragraph".to_string(),
+                locator: "L1-L3".to_string(),
+                title: Some("Orphan".to_string()),
+                content_text: "orphan segment content for anti-entropy web parity test".to_string(),
+                semantic_summary: "orphan summary".to_string(),
+                entities_json: "[]".to_string(),
+                modality: "text".to_string(),
+                extraction_tier: "L1".to_string(),
+                content_sha256: "deadbeef".to_string(),
+                embedding: Vec::new(),
+                updated_at: None,
+            }],
+        )
+        .expect("seed orphan segment");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral port");
+    let port = listener.local_addr().expect("local addr").port();
+    let server = WebServer::from_storage(
+        WebConfig {
+            host: "127.0.0.1".to_string(),
+            port,
+            auth_token: Some("ae-secret".to_string()),
+        },
+        storage.clone(),
+    );
+    tokio::spawn(async move {
+        let _ = server.run_with_listener(listener).await;
+    });
+    tokio::task::yield_now().await;
+
+    // 1. Audit via Web REST: all 6 dimensions active (neither SQLite dimension skipped).
+    let (status, _, body) =
+        http_call(port, "GET", "/api/v1/feedback/anti-entropy", None, None).await;
+    assert_eq!(status, 200, "GET anti-entropy failed: {}", body);
+    let audit: Value = serde_json::from_str(&body).expect("parse audit json");
+    let data = &audit["data"];
+    let dims = data["dimensions"].as_array().expect("dimensions array");
+    assert_eq!(dims.len(), 6, "expected 6 anti-entropy dimensions");
+
+    let seg_dim = dims
+        .iter()
+        .find(|d| d["key"] == "segment_integrity")
+        .expect("segment_integrity dimension");
+    assert_eq!(
+        seg_dim["skipped"].as_bool(),
+        Some(false),
+        "segment_integrity must not be skipped on WebServer::from_storage"
+    );
+    assert!(
+        seg_dim["defect_count"].as_u64().unwrap_or(0) >= 1,
+        "segment_integrity must detect seeded orphan segment: {}",
+        seg_dim
+    );
+
+    let fts_dim = dims
+        .iter()
+        .find(|d| d["key"] == "fts_consistency")
+        .expect("fts_consistency dimension");
+    assert_eq!(
+        fts_dim["skipped"].as_bool(),
+        Some(false),
+        "fts_consistency must not be skipped on WebServer::from_storage"
+    );
+
+    let before_score = data["health_score"].as_f64().expect("health_score");
+
+    // 2. Repair via Web REST with auth token and dry_run=false.
+    let (r_status, _, r_body) = http_call(
+        port,
+        "POST",
+        "/api/v1/feedback/anti-entropy/repair",
+        Some("ae-secret"),
+        Some(r#"{"dry_run":false}"#),
+    )
+    .await;
+    assert_eq!(r_status, 200, "POST repair failed: {}", r_body);
+    let repair: Value = serde_json::from_str(&r_body).expect("parse repair json");
+    let r_data = &repair["data"];
+    let after_score = r_data["after_health_score"]
+        .as_f64()
+        .expect("after_health_score");
+    assert!(
+        after_score > before_score,
+        "repair should improve score: before={} after={}",
+        before_score,
+        after_score
+    );
+    assert!(
+        r_data["orphan_segments_deleted"].as_u64().unwrap_or(0) >= 1,
+        "repair should delete orphan segment: {}",
+        r_data
+    );
+
+    // 3. Re-audit via Web REST confirms orphan segment defect is resolved.
+    let (status2, _, body2) =
+        http_call(port, "GET", "/api/v1/feedback/anti-entropy", None, None).await;
+    assert_eq!(status2, 200, "follow-up GET anti-entropy failed: {}", body2);
+    let audit2: Value = serde_json::from_str(&body2).expect("parse follow-up audit json");
+    let seg_dim2 = audit2["data"]["dimensions"]
+        .as_array()
+        .expect("dimensions array")
+        .iter()
+        .find(|d| d["key"] == "segment_integrity")
+        .expect("segment_integrity dimension");
+    assert_eq!(seg_dim2["skipped"].as_bool(), Some(false));
+    assert_eq!(seg_dim2["defect_count"].as_u64(), Some(0));
+}

@@ -372,7 +372,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async {
-                let web_server = agent_body::web::WebServer::new(web_config, storage.provider().clone());
+                let web_server = agent_body::web::WebServer::from_storage(web_config, storage.clone());
                 web_server.run().await
             })?;
         }

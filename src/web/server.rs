@@ -5,7 +5,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 
 use crate::body::obs_log::{emit_obs_log, is_json_log_mode, resolve_trace_context};
-use crate::storage::StorageProvider;
+use crate::storage::{Storage, StorageProvider};
 use crate::web::http::{HttpRequest, HttpResponse, Method, StatusCode};
 use crate::web::api;
 use crate::web::assets;
@@ -264,13 +264,18 @@ fn check_write_or_sensitive_auth(
 /// Web 服务器实例
 pub struct WebServer {
     config: WebConfig,
-    storage: Arc<dyn StorageProvider>,
+    storage: Storage,
     start_time: Instant,
     event_tx: broadcast::Sender<String>,
 }
 
 impl WebServer {
     pub fn new(config: WebConfig, storage: Arc<dyn StorageProvider>) -> Self {
+        Self::from_storage(config, Storage::new(storage))
+    }
+
+    /// 持有完整 `Storage` 门面的构造函数（保留 SQLite 专有能力如 6 维抗熵增巡检）
+    pub fn from_storage(config: WebConfig, storage: Storage) -> Self {
         let (event_tx, _) = broadcast::channel(128);
         Self {
             config,
@@ -369,7 +374,7 @@ impl WebServer {
     /// 处理单次 TCP 连接
     async fn handle_connection(
         mut stream: TcpStream,
-        storage: Arc<dyn StorageProvider>,
+        storage: Storage,
         start_time: Instant,
         event_tx: broadcast::Sender<String>,
         auth_token: Option<String>,
@@ -512,7 +517,7 @@ impl WebServer {
         }
         // Phase 87: 活跃会话 SSE 实时流
         if req.method == Method::Get && req.path == "/api/v1/sessions/stream" {
-            let st = storage.clone();
+            let st = storage.provider().clone();
             return crate::web::session_api::handle_sessions_stream(
                 stream,
                 &req,
@@ -528,7 +533,7 @@ impl WebServer {
         let demo_path = req.path.clone();
         let require_auth = enforce_token_for_writes || is_state_changing_request(&req);
         let mut resp = tokio::task::spawn_blocking(move || {
-            Self::route_request_arc_with_policy(
+            Self::route_request_storage_with_policy(
                 &req,
                 storage,
                 &start_time,
@@ -572,19 +577,26 @@ impl WebServer {
         auth_token: &Option<String>,
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
+        Self::route_request_storage_with_policy(req, Storage::new(storage), start_time, auth_token, enforce_token_for_writes)
+    }
+
+    /// 持有完整 `Storage` 门面的路由分发（支持 SQLite 专有 6 维抗熵增与非回环强制鉴权）
+    pub fn route_request_storage_with_policy(
+        req: &HttpRequest,
+        storage: Storage,
+        start_time: &Instant,
+        auth_token: &Option<String>,
+        enforce_token_for_writes: bool,
+    ) -> HttpResponse {
         if req.method == Method::Head {
             let mut get_req = req.clone();
             get_req.method = Method::Get;
-            let mut resp = Self::route_request_arc_with_policy(
-                &get_req,
-                storage,
-                start_time,
-                auth_token,
-                enforce_token_for_writes,
-            );
+            let mut resp = Self::route_request_storage_with_policy(&get_req, storage, start_time, auth_token, enforce_token_for_writes);
             resp.body.clear();
             return resp;
         }
+        let storage_facade = storage;
+        let storage = storage_facade.provider().clone();
         if let Some(origin) = req.headers.get("origin") {
             let host = req.headers.get("host").map(String::as_str);
             if !crate::web::http::is_trusted_origin(origin, host) {
@@ -609,7 +621,6 @@ impl WebServer {
             || req.path == "/api/v1/links/repair"
             || req.path.starts_with("/api/v1/mesh/");
         let is_mesh = req.path.starts_with("/api/v1/mesh/");
-        let audit_storage = if should_audit { Some(storage.clone()) } else { None };
 
         // /api/v1/mesh/dialogue 与 /api/v1/mesh/transfer 内置 MeshEnvelope v1.0 HMAC-SHA256 零信任签名校验
         let uses_envelope_auth = matches!(
@@ -621,9 +632,8 @@ impl WebServer {
                 check_write_or_sensitive_auth(req, auth_token, enforce_token_for_writes)
             {
                 if should_audit {
-                    let st = crate::storage::Storage::new(storage.clone());
                     crate::audit::AuditLogger::record_best_effort(
-                        &st,
+                        &storage_facade,
                         crate::audit::AuditEventInput::in_agent(
                             if is_mesh { "mesh" } else { "web" },
                             if is_mesh { "mesh_collab" } else { "web_api" },
@@ -676,10 +686,9 @@ impl WebServer {
             }
         }
         if let Some(mut response) = enforce_http_policy(req, storage.as_ref()) {
-            if let Some(st_arc) = audit_storage.clone() {
-                let st = crate::storage::Storage::new(st_arc);
+            if should_audit {
                 crate::audit::AuditLogger::record_best_effort(
-                    &st,
+                    &storage_facade,
                     crate::audit::AuditEventInput::in_agent(
                         if is_mesh { "mesh" } else { "web" },
                         if is_mesh { "mesh_collab" } else { "web_api" },
@@ -793,11 +802,11 @@ impl WebServer {
                 );
                 HttpResponse::prometheus(&text)
             }
-            _ => parity_api::try_route_prefixed(req, storage.clone(), auth_token)
+            _ => parity_api::try_route_prefixed(req, &storage_facade, auth_token)
                 .unwrap_or_else(|| Self::route_request(req, storage.as_ref(), start_time, auth_token)),
         };
         let elapsed_us = t0.elapsed().as_micros() as u64;
-        if let Some(st_arc) = audit_storage {
+        if should_audit {
             let status_code = resp.status.0;
             let outcome = if status_code == 401 || status_code == 403 {
                 "blocked"
@@ -808,9 +817,8 @@ impl WebServer {
             } else {
                 "success"
             };
-            let st = crate::storage::Storage::new(st_arc);
             crate::audit::AuditLogger::record_best_effort(
-                &st,
+                &storage_facade,
                 crate::audit::AuditEventInput::in_agent(
                     if is_mesh { "mesh" } else { "web" },
                     if is_mesh { "mesh_collab" } else { "web_api" },

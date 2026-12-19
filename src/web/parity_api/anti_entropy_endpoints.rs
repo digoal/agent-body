@@ -1,12 +1,10 @@
 //! Web REST endpoints for anti-entropy audit & deterministic repair (1:1:1 parity).
 
-use std::sync::Arc;
-
 use serde::Deserialize;
 
 use super::{check_auth, parse_optional_json_or};
 use crate::feedback::anti_entropy::AntiEntropyEngine;
-use crate::storage::{Storage, StorageProvider};
+use crate::storage::Storage;
 use crate::web::api::WebResponse;
 use crate::web::http::{HttpRequest, HttpResponse, Method, StatusCode};
 
@@ -29,7 +27,7 @@ fn default_true() -> bool {
 /// 分发 `/api/v1/feedback/anti-entropy` 与 `/api/v1/feedback/anti-entropy/repair`
 pub fn try_route_anti_entropy(
     req: &HttpRequest,
-    storage: Arc<dyn StorageProvider>,
+    storage: &Storage,
     auth_token: &Option<String>,
 ) -> Option<HttpResponse> {
     match (&req.method, req.path.as_str()) {
@@ -46,24 +44,19 @@ pub fn try_route_anti_entropy(
     }
 }
 
-pub fn handle_anti_entropy_report(storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let st = Storage::new(storage);
-    match AntiEntropyEngine::audit(&st) {
+pub fn handle_anti_entropy_report(storage: &Storage) -> HttpResponse {
+    match AntiEntropyEngine::audit(storage) {
         Ok(rep) => WebResponse::success(rep),
         Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
 
-pub fn handle_anti_entropy_repair(
-    req: &HttpRequest,
-    storage: Arc<dyn StorageProvider>,
-) -> HttpResponse {
+pub fn handle_anti_entropy_repair(req: &HttpRequest, storage: &Storage) -> HttpResponse {
     let body: RepairRequest = match parse_optional_json_or(req, RepairRequest::default) {
         Ok(b) => b,
         Err(resp) => return resp,
     };
-    let st = Storage::new(storage);
-    match AntiEntropyEngine::repair(&st, body.dry_run) {
+    match AntiEntropyEngine::repair(storage, body.dry_run) {
         Ok(rep) => WebResponse::success(rep),
         Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }

@@ -56,18 +56,18 @@ pub use skill_vault_endpoints::*;
 /// 统一分发带前缀的 parity API 路由组（使 `web/server.rs` 严守 `< 1000L`）。
 pub fn try_route_prefixed(
     req: &HttpRequest,
-    storage: std::sync::Arc<dyn crate::storage::StorageProvider>,
+    storage: &crate::storage::Storage,
     auth_token: &Option<String>,
 ) -> Option<HttpResponse> {
     let path = req.path.as_str();
     if req.method == crate::web::http::Method::Post && path.starts_with("/api/v1/memories/") {
-        return try_route_memory_action(req, storage);
+        return try_route_memory_action(req, storage.provider().clone());
     }
     if path.starts_with("/api/v1/skills/") {
         return try_route_skill_vault(req, auth_token);
     }
     if path.starts_with("/api/v1/ecosystem/") {
-        return try_route_ecosystem_artifacts(req, storage, auth_token);
+        return try_route_ecosystem_artifacts(req, storage.provider().clone(), auth_token);
     }
     if path.starts_with("/api/v1/sessions/") {
         return try_route_session_resources(req, auth_token);

@@ -156,8 +156,7 @@ impl BodyDaemon {
                 port: self.config.web.port,
                 auth_token: self.config.web.auth_token.clone(),
             };
-            let storage_provider = self.storage.provider().clone();
-            let server = crate::web::WebServer::new(web_config, storage_provider);
+            let server = crate::web::WebServer::from_storage(web_config, self.storage.clone());
             let broadcaster = server.event_broadcaster();
             crate::hooks::bridge_event_bus_to_sse(event_bus.subscribe(), broadcaster.clone());
 
