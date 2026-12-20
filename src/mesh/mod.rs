@@ -10,6 +10,7 @@
 
 pub mod auth;
 pub mod dialogue;
+pub mod federation;
 pub mod protocol;
 pub mod security;
 pub mod transfer;

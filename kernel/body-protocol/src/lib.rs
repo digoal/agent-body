@@ -6,8 +6,13 @@ use agent_body_sdk::{AutonomyLevel, ExtensionKind, ExtensionMeta, SDK_API_VERSIO
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
+pub mod federation;
 pub mod supply_chain;
 
+pub use federation::{
+    FederatedToken, FederatedTokenClaims, FederationError, NonceReplayCache, PrincipalId,
+    ScopePolicy, DEFAULT_REPLAY_CACHE_CAPACITY, MAX_SCOPE_LIST_LEN,
+};
 pub use supply_chain::{
     compute_capability_digest, scan_tool_metadata_for_poisoning, verify_plugin_admission,
     CapabilityPin, PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding,

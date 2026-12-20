@@ -10,6 +10,7 @@ pub mod duckdb_analytics;
 pub mod sync_pipeline;
 pub mod migration;
 pub mod event_archive;
+pub mod state_branch;
 mod seed_defaults;
 pub(crate) use seed_defaults::{default_seed_placement_rules, default_seed_scan_policies};
 

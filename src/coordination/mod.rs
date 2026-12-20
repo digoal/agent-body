@@ -1,6 +1,8 @@
 pub mod lock_registry;
 pub mod deadlock;
 pub mod subagent;
+pub mod task_claim;
+pub mod vqueue;
 mod events;
 mod lease;
 
