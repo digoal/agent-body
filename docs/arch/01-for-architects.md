@@ -83,7 +83,7 @@ graph TD
         end
 
         subgraph StorageSPI["存储中枢与多后端 SPI (Storage Layer)"]
-            S_SPI["StorageProvider Trait (88 核心语义接口)"]
+            S_SPI["StorageProvider Trait (66 核心 + 13 窄能力 SPI)"]
             S_SQLITE["SQLite (内嵌 Bundled + FTS5)"]
             S_PG["PostgreSQL (pgvector + Advisory Lock)"]
             S_DUCK["DuckDB (列存 OLAP + Parquet 增量同步)"]
@@ -236,7 +236,7 @@ sequenceDiagram
 
 ## 六、活体治理与自愈免疫架构（六大器官映射）
 
-面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 60 actions / WebUI）语义 1:1:1 对等”：
+面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 66 actions / WebUI）语义 1:1:1 对等”：
 
 | 归属生理器官 | 活体治理能力 | 关键机制与数据契约 |
 |:---|:---|:---|
@@ -249,3 +249,13 @@ sequenceDiagram
 | **代谢与免疫** | 多 Agent 沉淀资产 4D 碰撞防重 | 新增 `agent_artifacts` 表；围绕名称/语义/路径/入口四维查重，新建前 `check-create`，支持 `promote-canonical` 晋升唯一正版 |
 | **代谢与免疫** | 任务后临时实证环境回收账本 | `~/.agent-body/session_resources/<session_id>.jsonl` 账本；默认 `dry-run`，`reusable_env` 先自动写 `~/new/note/` 再停服防空转 |
 | **代谢与免疫** | 活元数据 6D 反熵增巡检与自纠错 | `AntiEntropyEngine` 提供 6 维健康度评估与确定性自修复，WebServer 直连 `Storage` 实现三端对等 |
+
+---
+
+## 七、`v1.3.0` 终局架构闭环：M0–M4 控制面与记忆品质治理
+
+- **M0 核心收敛**：`ColdExportReport` 离线一致性快照导出、`tool_schemas_with_defer_loading`（非核心工具延迟加载、`core10 < 12KB`）、`kernel/body-kernel/src/fault_injection.rs` 与 `skills/agent-body-evolution-radar/SKILL.md`（C15）。
+- **M1 中央安全控制面**：中央 PDP（`src/body/pdp_engine.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`src/body/ifc_vault.rs`，`secret_ref` 零明文）、`src/body/trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**。
+- **M2 `MemoryRecord v2` 与血缘治理**：`taxonomy.rs` 只读守卫、`memory recompile` 显式重编译屏障、`surprise.rs` 惊喜门禁、纯 Rust 稀疏 `ppr.rs`、UTF-8 字符边界安全预算信封（`src/api/response.rs`，`tests/m2_memory_v2_eval.rs` **P95=2.408ms < 15ms SLA**），以及记忆血缘/品质治理（`memory detail|quality|boost|downweight|govern` + `09_memory_governance.js`）。
+- **M3 供应链安全与合规套件**：`kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` 递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）与 `kernel/body-kernel/src/conformance.rs`。
+- **M4 双轨控制面与联邦**：双轨 `src/coordination/vqueue.rs`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `src/coordination/task_claim.rs`（双宿主 12 Agent **0 脑裂**、200/200 唯一 `ab-<8-hex>`）、Ed25519 联邦（`federation.rs`）与 TTL CoW `src/storage/state_branch.rs`。

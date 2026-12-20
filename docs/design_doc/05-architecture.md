@@ -1,7 +1,7 @@
 # 05 — 架构设计（Architecture）· 三位一体架构体系
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期重构期（2026-11-15）。当前 **`v1.2.9`** 全量 **27** 顶层模块、**66** 核心方法存储 SPI（+ 10 窄能力 SPI）、**34** 张 SQLite 表、**3** 微内核 Crate + **11** `contrib/` 标准五件套、**3** 大精简发行版（及旗舰版）与全栈可观测体系，请以 [docs/arch/01-for-architects.md](../arch/01-for-architects.md)、[docs/arch/02-for-developers.md](../arch/02-for-developers.md)、[20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 与 [22-pg-tx-memory-spi-a-to-b-spec.md](22-pg-tx-memory-spi-a-to-b-spec.md) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期重构期（2026-11-15）。当前 **`v1.3.0`** 全量 **27** 顶层模块、**66** 核心方法存储 SPI（+ 13 窄能力 SPI）、**37** 张 SQLite 表、**3** 微内核 Crate + **11** `contrib/` 标准五件套、**3** 大精简发行版（及旗舰版）、全栈可观测体系与 **M0–M4 终局控制面**（中央 PDP、IFC Taint Vault、`MemoryRecord v2`、供应链钉扎、双轨 `VQueue`/原子 `task_claim`/Ed25519 联邦/CoW 状态分支），请以 [docs/arch/01-for-architects.md](../arch/01-for-architects.md)、[docs/arch/02-for-developers.md](../arch/02-for-developers.md)、[20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 与 [22-pg-tx-memory-spi-a-to-b-spec.md](22-pg-tx-memory-spi-a-to-b-spec.md) 为准。
 
 > Agent Body 产品设计 · 交付件 5/7  
 > 版本: v2.0 (三模块重构版) · 更新: 2026-11-15  

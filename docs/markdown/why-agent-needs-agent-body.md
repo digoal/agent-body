@@ -2,7 +2,7 @@
 
 > **作者**: digoal德哥  
 > **项目开源地址**: `https://github.com/digoal/agent-body`  
-> **当前版本**: `v1.1.0` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
+> **当前版本**: `v1.3.0` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
 
 ---
 
@@ -35,7 +35,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `dev` 18 工具减税 `-51.6%` Schema 字节与 `core` 10 工具）、**33 组顶层 CLI 命令**（含 `body metrics`）、自动化 Hook 引擎（Antigravity / Claude / Cursor / Codex / Hermes + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` 噪音目录/压缩文件拦截与大文件首屏切片）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
-3. **三后端存储 SPI（66 核心方法 + 10 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 34 张逻辑表（29 基础 + 5 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
+3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 37 张 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
 ---
 
@@ -92,7 +92,17 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 - **Benchmark `v4.1` 帕累托双门禁战报**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：
   - 覆盖 22 大真实工程负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹** 与有效信息密度提升；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1029 项全工作区自动化测试**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 工作台与 16 份演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1029 项全工作区自动化测试**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 14 工作台与 17 份演说无头全检。
+
+---
+
+## `v1.3.0` M0–M4 终局闭环与记忆品质治理
+
+- **M1 中央安全控制面**：中央 PDP（P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）+ 双标签 IFC `secret_ref` Vault + `trajectory_guard`（联合 P99=59.83µs），`m1_security_adversarial` **42/42 拦截（0.00% ASR）**；
+- **M2 `MemoryRecord v2` 与血缘/品质治理**：`memory detail/quality/boost/downweight/govern/recompile` + `09_memory_governance.js` 独立面板、`surprise` 门禁、稀疏 PPR 与 UTF-8 边界安全预算信封（**P95=2.408ms < 15ms SLA**）；
+- **M3 供应链安全与合规套件**：递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）与 `ConformanceKit`；
+- **M4 双轨控制面与联邦**：双轨 `VQueue`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `task_claim`（双宿主 12 Agent **0 脑裂**）、Ed25519 联邦与 TTL CoW 状态分支；
+- **M0 核心收敛**：`ColdExportReport` 离线一致性快照导出、`defer_loading`（`core10 < 12KB`）与 `agent-body-evolution-radar`（C15）自进化雷达。
 
 ---
 
@@ -112,7 +122,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
-底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。最新迭代围绕日常痛点补齐了九项活体治理能力（CLI / MCP `body_state` 61 actions / WebUI 1:1:1 对等）：
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.3.0` 围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 66 actions / WebUI 1:1:1 对等）：
 
 1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
 2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；

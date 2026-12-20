@@ -1,7 +1,7 @@
 # 06 — 接口规范（API Spec）
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.2.9`** 全部 **43 个原生 MCP 工具**（含 `body_state` `action="metrics"`）、**33** 组 CLI 命令、Web REST API（含 `GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.3.0`** 全部 **43 个原生 MCP 工具**（含 `defer_loading` / `input_examples` ≤5 与 `body_state` **66 个 action**）、**33** 组 CLI 命令、Web REST API（含 `/api/v1/memories/{detail,quality,boost,downweight,govern}`、`GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
 
 > Agent Body 产品设计 · 交付件 6/7
 > 版本: v2.0 · 更新: 2026-11-15 (新增端口防撞、混合检索、爆炸半径推演、会话完工结清工具)
@@ -904,7 +904,7 @@ url = "http://localhost:8080/notify"
 
 ---
 
-### 7.5 全部 43 个原生 MCP 工具完整索引（v1.2.9 对齐）
+### 7.5 全部 43 个原生 MCP 工具完整索引（v1.3.0 对齐）
 
 以下列出当前 `src/api/mcp_schemas.rs` 与 `src/api/mcp_schemas_ops.rs` 注册的全部 **43 个原生 MCP 工具**（完整参数 Schema 见 [04-mcp-integration.md](../manual/04-mcp-integration.md)）：
 

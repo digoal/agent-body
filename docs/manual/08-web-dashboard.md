@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.2.9 (Web UI 2.0 · Phase 64 · Agent 本体中枢版)  
+> 版本: v1.3.0 (Web UI 2.0 · Phase 64~100 + M0–M4 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图 / 14 大工作台 · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -316,16 +316,17 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `limit` | integer | 50 | 纳入统计的会话上限 |
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
-> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.2.9` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.3.0` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
 
 ---
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **61 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **66 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|
+| **记忆血缘与品质治理 (`v1.3.0`)** | **WebUI + REST** (`09_memory_governance.js`) | `GET /api/v1/memories/{detail,quality}` · `POST /api/v1/memories/{boost,downweight,govern}` | `agent-body memory {detail,quality,boost,downweight,govern}` | `memory_detail` / `memory_quality` / `memory_boost` / `memory_downweight` / `memory_govern` |
 | **错误记忆分级降级与熔断** | REST-only | `GET /api/v1/memories/demoted` · `POST /api/v1/memories/:id/demote` · `restore` | `agent-body memory demote/restore/demoted` | `memory_demote` / `memory_restore` / `memory_demoted` |
 | **冲突记忆原子权威覆盖** | **WebUI + REST** (`08_memory_override.js`) | `GET /api/v1/memories/conflicts` · `POST /api/v1/memories/override` | `agent-body memory conflicts/override` | `memory_conflicts` / `memory_override` |
 | **内容级切片与多模态语义元数据** | **WebUI + REST** (`07_fact_manual.js`) | `GET/POST/DELETE /api/v1/assets/segments` | `agent-body asset segments` · `fact manual segment` | `asset_segments` / `fact_segment_upsert` / `fact_segment_delete` |

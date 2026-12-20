@@ -61,7 +61,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║      Agent Body (Rust 版) — 系统状态          ║
   ╚═══════════════════════════════════════════════════════╝
-  版本:           v1.2.9 (<git-commit>, linux/x86_64)
+  版本:           v1.3.0 (<git-commit>, linux/x86_64)
   数据目录:       "<user_home>/.agent-body"
   数据库文件:     "<user_home>/.agent-body/body.db"
   已纳管资产数:   26091
@@ -629,7 +629,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.2.9`
+  - **版本 / Commit**: `v1.3.0`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS
@@ -820,6 +820,14 @@ agent-body body session reclaim <SID> --apply    # 白名单安全回收
 agent-body feedback anti-entropy --json
 agent-body feedback anti-entropy --repair --dry-run
 agent-body feedback anti-entropy --repair
+
+# 9) v1.3.0 记忆血缘/品质治理与 M2 显式重编译屏障
+agent-body memory detail <ID> --json          # 原文/品质剖析/父子血缘下钻
+agent-body memory quality --json              # 活跃记忆品质分层 (golden/healthy/cooling/low)
+agent-body memory boost <ID>                  # 正向加权高价值记忆
+agent-body memory downweight <ID>             # 软降权（保留召回但下沉排序）
+agent-body memory govern                      # 品质衰减、冷归档与淘汰治理（默认 dry-run，加 --apply 执行）
+agent-body memory recompile --json            # M2 显式重编译屏障（重建 FTS5、推进 epoch、SHA-256 收据）
 ```
 
 

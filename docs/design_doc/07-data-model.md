@@ -1,13 +1,14 @@
 # 07 — 数据模型（Data Model · 演进总览与设计基线）
 
-> **生产实时 DDL 真相源（v1.1.0）**：
-> - SQLite 嵌入式主库（**29 张实体与 FTS5 虚表**）：[src/storage/schema.sql](../../src/storage/schema.sql)（含 `body_checkpoints` Phase 76~78 `tx_epoch` / `fast_weight_snapshot_id` / `fast_weight_base_model` 无损演化列）
+> **生产实时 DDL 真相源（v1.3.0 · 37 SQLite 逻辑表 / 66 核心 + 13 窄 SPI）**：
+> - SQLite 嵌入式主库（**37 张实体与 FTS5 虚表 = 31 实表 + 6 FTS5 虚表**）：[src/storage/schema.sql](../../src/storage/schema.sql)（含 `body_checkpoints` `tx_epoch` / `fast_weight_snapshot_id` / `fast_weight_base_model`、`asset_segments`/`asset_segments_fts`、`agent_artifacts` 及 `memories` 血缘/降级治理列）
 > - PostgreSQL 协同集群版（**22 张核心表**）：[src/storage/pg_schema.sql](../../src/storage/pg_schema.sql)
 > - PostgreSQL 事务级海马体周边扩展（**4 张独立 `ext_mem_pg_tx__*` 表**）：[contrib/mem_pg_tx/src/schema.rs](../../contrib/mem_pg_tx/src/schema.rs)（`events` / `segments` / `fast_weight_snapshots` / `compaction_jobs`）
 > - DuckDB OLAP 分析与增量副本（**23 张列存表**）：[src/storage/duckdb_schema.sql](../../src/storage/duckdb_schema.sql)
-> - SPI 接口定义（**81 个核心存储方法 + 3 个窄能力 SPI**）：[src/storage/spi.rs](../../src/storage/spi.rs) · [src/storage/capabilities.rs](../../src/storage/capabilities.rs)
+> - SPI 接口定义（**66 个核心存储方法 + 13 个窄能力 SPI**）：[src/storage/spi.rs](../../src/storage/spi.rs) · [src/storage/capabilities.rs](../../src/storage/capabilities.rs)
+> - `v1.3.0` 新增模块：`src/storage/state_branch.rs`（TTL CoW 状态分支）与 `src/storage/sqlite_provider/cold_export.rs`（`ColdExportReport` 离线一致性快照冷导出）
 >
-> *说明：下文“二、DDL 定义”起保留了 Phase 1 初版 12 表设计原稿供架构溯源；`v1.1.0` 已扩充至覆盖事实图谱、协作锁/等待队列、MCP/SKILL/外部服务生态目录、Benchmark v4.1 存证、Mesh 信封、双域审计、本体检查点 (`ContinuityCapsule v2`) 及 PG 事务级海马体表群。*
+> *说明：下文“二、DDL 定义”起保留了 Phase 1 初版 12 表设计原稿供架构溯源；`v1.3.0` 已扩充至覆盖事实图谱、协作锁/等待队列、MCP/SKILL/外部服务生态目录、Benchmark v4.1 存证、Mesh 信封、双域审计、本体检查点 (`ContinuityCapsule v2`) 及 PG 事务级海马体表群。*
 
 ---
 

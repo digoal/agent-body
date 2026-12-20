@@ -1,8 +1,8 @@
 # Agent Body (Rust 版) — 本地编译、开发与测试指南
 
-> **版本**: v1.2.9 (Rust Edition)
+> **版本**: v1.3.0 (Rust Edition)
 > **更新时间**: 2026-12-21
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 33 CLI · 66 核心 SPI + 10 窄能力 SPI · 37 SQLite 逻辑表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **1029 项全工作区测试（1023 passed / 0 failed / 6 ignored）**
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 33 CLI · 66 核心 SPI + 13 窄能力 SPI · 37 SQLite 逻辑表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **1029 项全工作区测试（1023 passed / 0 failed / 6 ignored）**
 
 ---
 
@@ -44,7 +44,7 @@ agent-body/
 ├── config.example.toml      # 完整注释的配置模板（含 [workspace]、[memory].pg_tx 与三态/Token Guard [runtime]）
 ├── EVOLUTION_GUIDE.md       # Tier-0 零重扫演进活地图与 10 大场景变更触点矩阵
 ├── INSTALL.md               # 生产部署与依赖全景排障手册
-├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.2.9)
+├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.3.0)
 ├── docs/src_doc/            # 研发指南、边界治理、进度总表、活跃路线图与 archive/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
@@ -80,7 +80,7 @@ agent-body/
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
     ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_subcommands/ / cli_handlers/
     ├── lib.rs / config/ / preflight/
-    ├── storage/             # 66 核心 SPI + 10 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
+    ├── storage/             # 66 核心 SPI + 13 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
     ├── audit/ / body/ / brief/ / changes/ / coordination/ / daemon/ / demo/
     ├── ecosystem/ / env/ / fact/ / feedback/ / hooks/ / links/ / memory/
     ├── mesh/ / placement/ / platform/ / scanner/ / session/ / tui/ / watcher/ / web/ / api/

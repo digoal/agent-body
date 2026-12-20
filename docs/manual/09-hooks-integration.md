@@ -1,6 +1,6 @@
 # docs/manual/09-hooks-integration.md — Agent Body HOOK 机制与自动化接入指南
 
-> **版本**: v1.2.9 (Phase 14 ~ 64 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge`)  
+> **版本**: v1.3.0 (Phase 14 ~ 100 + M0–M4 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge`)  
 > **适用对象**: 所有接入 Agent Body 的智能体框架、定时脚本与宿主运维体系
 
 ---

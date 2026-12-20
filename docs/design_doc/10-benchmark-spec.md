@@ -211,7 +211,7 @@ CREATE INDEX IF NOT EXISTS idx_ledger_rule ON effectiveness_ledger(provenance_ru
 
 ## 七、40/40 黑白屏双向同步接口设计（对齐规约 #16）
 
-### 7.1 黑屏侧：第 40 个原生 MCP 工具 & CLI `bench` 命令族（注：截至 v1.2.9 已演进至 43 个原生 MCP 工具）
+### 7.1 黑屏侧：第 40 个原生 MCP 工具 & CLI `bench` 命令族（注：截至 v1.3.0 已演进至 43 个原生 MCP 工具、27 套 / 1029 项工作区测试）
 
 - **MCP 工具名**：`body_benchmark`（加入 `src/api/mcp_tools.rs`，原生工具数 `39 → 40`）
   - `action`: `"run" | "report" | "ledger" | "compare" | "workloads" | "export" | "reset"`

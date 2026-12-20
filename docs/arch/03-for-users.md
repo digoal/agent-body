@@ -96,7 +96,7 @@ agent-body close session-20261118-01 --clean-temp
 ### 方式 1：CLI 命令行终端操作（人类最爱）
 适合日常快速巡检、排障与脚本编写：
 ```bash
-agent-body status       # 查看Agent 本体健康状态
+agent-body status       # 查看Agent 本体健康状态（v1.3.0，含记忆品质治理 memory detail/quality/govern/recompile）
 agent-body tui          # 启动全屏终端 ANSI 实时看板
 agent-body body metrics --format prometheus   # 导出 OpenMetrics 0.0.4 指标
 agent-body memory search "数据库连接池排障" --hybrid # 混合检索记忆

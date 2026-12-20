@@ -3,7 +3,7 @@
 > **脑体分离架构**：大语言模型与客户端是可随时切换的**瞬态大脑**，本项目是永驻物理宿主机的 **Agent 本体（Agent Embodiment Substrate）**。  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态代谢与自进化 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.2.9-245A6B.svg)](docs/releases/v1.2.9.md)
+[![Version](https://img.shields.io/badge/Version-v1.3.0-245A6B.svg)](docs/releases/v1.3.0.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B_%7C_1.99-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-1029_Passed-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
@@ -82,14 +82,14 @@ flowchart LR
 
 ## 核心实证与真机实跑示例 (Execution-Verified)
 
-### 1. 工程与实证关键指标（`v1.2.9` 基线参考）
+### 1. 工程与实证关键指标（`v1.3.0` 基线参考）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `10` 窄能力 SPI / `37` 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
+| **架构规模与纯度** | 旗舰 `27` 顶层模块 · `43` MCP（`body_state` `66` actions） / `33` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄能力 SPI / `37` SQLite 表 · 微内核 `3` crates + `11` `contrib/` 五件套 + `3` 精简发行版 | `make evolution-check` / `make arch-check` |
 | **帕累托实证基准 (`v4.1`)** | `W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` 质量门禁 + `COMP-C1~C4` 竞品对标 + `PR-01~16` 账本；放置 `~30 μs`、3 跳图遍历 `~120 μs`、FTS5 `~250 μs`、Token 节省 `99%+` 且质量净升 | `agent-body bench run --suite full` |
 | **代码质量与自愈硬化** | **1029 项全工作区测试**（`cargo test --workspace -- --list` 基线，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `2/15` 静默 `let _ =` · `18/18` `WaitEventId` · 事务式老库无损 Schema 自愈与 FTS5 重建 | `make quality-gate && make test` |
-| **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 16 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
+| **端到端无头视觉验真** | Playwright 14 大 WebUI 工作台 + 7 幕真引擎路演 + 老库热迁移 E2E 回归（`verify-webui`）+ 17 份演说 HTML 零溢出/零重叠验真（`verify-decks`） | `make verify-webui` / `make verify-decks` |
 
 ### 2. 真实 CLI 执行输出（实跑输出示例）
 
@@ -261,7 +261,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
 RUST_TEST_THREADS=1 make test     # 全工作区 1029 项单元/集成/契约/迁移/MCP/Web E2E 测试
 make verify-webui                 # Playwright 14 大 WebUI 工作台 + 7 幕路演 + 老库无损迁移 E2E 验真
-make verify-decks                 # Playwright 16 份演说 HTML 视觉与快捷键全检
+make verify-decks                 # Playwright 17 份演说 HTML 视觉与快捷键全检
 ```
 
 ---
@@ -329,15 +329,16 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 
 ---
 
-## 当前活跃路线：M0–M4 终局演进
+## `v1.3.0` 里程碑：M0–M4 终局闭环与记忆品质治理
 
-首轮复盘后，项目从“持续扩面”转向“核心冻结、可信发布、真实任务验证”。当前唯一活跃路线图是 [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md)，kernel 战略见 [ADR](docs/design_doc/adr-kernel-runtime.md)。
+在维持 `43` 个原生 MCP 工具、`33` 组顶层 CLI 与零新增外部 Cargo 依赖的前提下，`v1.3.0` 完成 M0–M4 五阶段工程化收口、记忆血缘/品质治理工作台及 CLI 分层瘦身。详见 [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md) 与 [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md)，kernel 战略见 [ADR](docs/design_doc/adr-kernel-runtime.md)。
 
-- **M0（0–8 周）**：core10 默认、零假绿 CI、可复现构建、非 root 安装、签名发布链、20 任务基线、`v1.2.0-rc1` canary。
-- **M1（2–4 月）**：中央 PDP、审计 outbox、事件 schema v1、Web/RLS/锁修复、kernel 首个垂直切片。
-- **M2（4–8 月）**：MemoryRecord v2、记忆屏障、Token Budget、渐进披露与真实任务 A/B。
-- **M3（8–12 月）**：完整 Phase100.4、一致性 kit、仓库外插件与参考集成。
-- **M4（12–24 月）**：配额调度、联邦身份、跨机租约与多 Agent 控制面。
+- **记忆血缘与品质治理（`dc0aaa6`）**：CLI `memory detail|quality|boost|downweight|govern`、MCP `body_state` 5 项动作（共 **66** actions）、Web REST `GET/POST /api/v1/memories/{detail,quality,boost,downweight,govern}` 与 `09_memory_governance.js` 独立面板。
+- **M0 核心收敛（`d34f35f`）**：`ColdExportReport` 离线一致性快照导出（`src/storage/sqlite_provider/cold_export.rs`）、非核心工具 `"defer_loading": true`（`core10 < 12KB`）、`kernel/body-kernel/src/fault_injection.rs`、`scripts/real_task_eval.py` 与 `skills/agent-body-evolution-radar/SKILL.md`（C15）。
+- **M1 中央安全控制面（`c164dab`）**：中央 PDP（`src/body/pdp_engine.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`secret_ref` 零明文）、`trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**。
+- **M2 `MemoryRecord v2` 与预算信封（`cee6f42`）**：`taxonomy.rs` 只读守卫、`memory recompile` 显式重编译屏障、`surprise.rs` 惊喜门禁、纯 Rust 稀疏 `ppr.rs` 与 UTF-8 字符边界安全预算信封，`tests/m2_memory_v2_eval.rs` **P95=2.408ms (<15ms SLA)**。
+- **M3 供应链安全与合规套件（`f547f2d`）**：`supply_chain.rs` + `plugin_security.rs` 递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）、`kernel/body-kernel/src/conformance.rs` 与 `tests/m3_conformance_kit.rs`。
+- **M4 双轨控制面与联邦（`2e198b8`）**：双轨 `vqueue.rs`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `task_claim.rs`（租约 + Fencing Token，双宿主 12 Agent **0 脑裂**、200/200 唯一 `ab-<8-hex>`）、Ed25519 联邦（`federation.rs`）、TTL CoW `state_branch.rs` 与 `tests/m4_control_plane_stress.rs`。
 
 ---
 
@@ -361,7 +362,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 |---|---|---|
 | **思想哲学 (`docs/idea_doc/`)** | [00-comparative-advantage-origin.md](docs/idea_doc/00-comparative-advantage-origin.md) · [03-modular-body-architecture.md](docs/idea_doc/03-modular-body-architecture.md) · [04-agent-body-philosophy.md](docs/idea_doc/04-agent-body-philosophy.md) | 比较优势缘起 → 三位一体内核 → 「脑体分离 · Agent 本体」第一性原理 |
 | **角色指南 (`docs/arch/`)** | [01-for-architects.md](docs/arch/01-for-architects.md)（架构师） · [02-for-developers.md](docs/arch/02-for-developers.md)（开发者） · [03-for-users.md](docs/arch/03-for-users.md)（用户与 Agent） | 存储 SPI/锁算法/NFR、27 模块与 4 大 How-To、作业六部曲与 FAQ |
-| **演进与交付 (`docs/src_doc/`)** | [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) · [roadmap-phase98.md](docs/src_doc/roadmap-phase98.md) · [roadmap-phase86.md](docs/src_doc/roadmap-phase86.md) · [roadmap-phase85.md](docs/src_doc/roadmap-phase85.md) · [roadmap-phase84.md](docs/src_doc/roadmap-phase84.md) · [development.md](docs/src_doc/development.md) · [progress.md](docs/src_doc/progress.md) · [product-boundaries-and-governance.md](docs/src_doc/product-boundaries-and-governance.md) | 零重扫活地图、Phase 84~98 路线图、26 套件测试（23 Rust + 3 Python）、全阶段里程碑与治理边界 |
+| **演进与交付 (`docs/src_doc/`)** | [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) · [roadmap-phase98.md](docs/src_doc/roadmap-phase98.md) · [roadmap-phase86.md](docs/src_doc/roadmap-phase86.md) · [roadmap-phase85.md](docs/src_doc/roadmap-phase85.md) · [roadmap-phase84.md](docs/src_doc/roadmap-phase84.md) · [development.md](docs/src_doc/development.md) · [progress.md](docs/src_doc/progress.md) · [product-boundaries-and-governance.md](docs/src_doc/product-boundaries-and-governance.md) | 零重扫活地图、Phase 84~98 路线图、27 套 Rust + 3 套 Python 测试、全阶段里程碑与治理边界 |
 
 ### 2. 官方使用手册（[`docs/manual/`](docs/manual/README.md) · 10 卷）
 
@@ -372,7 +373,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 
 | 领域 | 规格文档 |
 |---|---|
-| **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) 功能规格 · [05-architecture.md](docs/design_doc/05-architecture.md) 分层架构 · [06-api-spec.md](docs/design_doc/06-api-spec.md) API/MCP 契约 · [07-data-model.md](docs/design_doc/07-data-model.md) 34 逻辑表（29 基础 + 5 FTS5 虚拟）模型 · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) 模块化路线 |
+| **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) 功能规格 · [05-architecture.md](docs/design_doc/05-architecture.md) 分层架构 · [06-api-spec.md](docs/design_doc/06-api-spec.md) API/MCP 契约 · [07-data-model.md](docs/design_doc/07-data-model.md) 37 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟）模型 · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) 模块化路线 |
 | **安全、并发与图谱联邦** | [11-security-spec.md](docs/design_doc/11-security-spec.md) 五层纵深安全与抗投毒 · [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md) `L1~L3` 图谱与 `MeshEnvelope v1.0` · [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md) AOPCC 乐观-悲观自适应并发 · [19-knowledge-network-and-graph-recall-spec.md](docs/design_doc/19-knowledge-network-and-graph-recall-spec.md) 行业 Know-How 知识网络与 Omni-RRF |
 | **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) 新鲜度对账、Schema 自愈与 `P1~P5` 探针 · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) 双域全链路审计与数据驱动自进化 · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) 本体身份证、跨脑接力与 `L0~L3` 包络 · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) 18 等待事件与内生性能体检 |
 | **实证评测、微内核、可观测与事务记忆** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) 实证基准 v4.1 与效能账本 · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) 四赛道竞品同机对标 · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) 纯微内核 `kernel/` 与 `contrib/` 插件体系 · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) 全栈可观测闭环（`/metrics` + W3C Trace + `OBS-01~05`） · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) PostgreSQL SPI 事务级海马体（方案 A → 方案 B） · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) 超集检索 × DB 模糊索引 × 真基线 A/B |
@@ -387,7 +388,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
 - `distributions/` : 零 C++/DuckDB 精简发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`）
 - `tests/` : 27 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、PG 18 百万事件/并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，1029 项 Rust 测试）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py` 16 类一等公民增量路由与交叉审计、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、4 套演说生成器与向量回填）
-- `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective`）
+- `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
@@ -395,7 +396,7 @@ Agent Body 将“运行时自我保鲜纠偏”与“工程迭代零重扫演进
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.2.9`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.3.0`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）

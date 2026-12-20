@@ -121,14 +121,14 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `filter_action`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢（**61 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 61 action 分类字典 |
+| `body_state` | Agent 本体中枢（**66 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**记忆血缘/品质治理 (`memory_detail/quality/boost/downweight/govern`)、跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 66 action 分类字典 |
 
-> [!IMPORTANT] **`body_state` 全量 61 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
+> [!IMPORTANT] **`body_state` 全量 66 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
 >
 > | 领域 | 数量 | Action 清单 |
 > |---|---:|---|
 > | **本体与稳态 / 接力** | 8 | `manifest`, `vitals`, `envelope`, `handoff_save`, `handoff_resume`, `heal`, `locks`, `peers` |
-> | **记忆信任、降级与权威覆盖** | 7 | `memory_trust_update`, `memory_quarantine`, `memory_demote`, `memory_restore`, `memory_demoted`, `memory_conflicts`, `memory_override` |
+> | **记忆信任、降级、权威覆盖与品质治理** | 12 | `memory_trust_update`, `memory_quarantine`, `memory_demote`, `memory_restore`, `memory_demoted`, `memory_conflicts`, `memory_override`, `memory_detail`, `memory_quality`, `memory_boost`, `memory_downweight`, `memory_govern` |
 > | **审计意图 / 三态模式 / A-B** | 5 | `audit_pending_intents`, `runtime_mode`, `runtime_status`, `ab_report`, `ab_compare` |
 > | **性能体检与黄金基线** | 11 | `perf_snapshot`, `perf_report`, `perf_awr`, `perf_snapshots`, `perf_reports`, `perf_delete`, `delete_snapshot`, `delete_perf_report`, `delete_awr_report`, `perf_tune`, `metrics` |
 > | **实时会话观测** | 4 | `sessions`, `tool_stats`, `statements`, `dashboard` |
@@ -155,7 +155,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 **响应**:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.2.9"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.3.0"}}}
 ```
 
 ### (2) 工具调用 (`tools/call`) — 放置建议
@@ -265,7 +265,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税与 PreToolUse Token 守卫（Phase 58 / Phase 80）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` 使用 18 个高频研发工具（实测较 `full` 43 工具立减 **58.1%** 工具数、省 **`41.2%`** Schema 上下文税，`27,449 B`），`"ops"` 使用 20 个运维工具（`29,329 B`，省 **`37.2%`**），或显式设 `"full"` 恢复 43 工具。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税、按需延迟加载与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 
 ### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
 

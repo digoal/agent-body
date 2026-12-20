@@ -155,7 +155,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | `body_hook_pre` | 高危操作/写共享/端口绑定的悲观防撞门禁 |
 | `body_state` | 本体中枢（`core` 档开放 `manifest`/`vitals`/`envelope`/`handoff_save`/`handoff_resume`/`heal`/`locks`） |
 
-> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **61 个 action** 明细，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。
+> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **66 个 action** 明细，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。`v1.3.0` 新增 `memory detail|quality|boost|downweight|govern|recompile`（及 `body_state` 对应 5 项动作）、`ColdExportReport` 离线快照导出、非核心工具 `defer_loading`、M1~M4 控制面与演进雷达技能 [agent-body-evolution-radar](../agent-body-evolution-radar/SKILL.md)。
 
 ---
 

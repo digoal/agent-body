@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.2.9`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分与可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）。
+> **章节目标**: 详细介绍 Agent Body (`v1.3.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）以及 **M0–M4 终局控制面与记忆品质治理**。
 
 ---
 
@@ -297,3 +297,13 @@ flowchart LR
 | `AGENT_BODY_TEST_PG_URL` | PostgreSQL URL | `postgresql://postgres@127.0.0.1:5432/agent_body_test` | 单测连接的 PostgreSQL 测试库（`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
 | `AGENT_BODY_TMP_DIR` | 字符串路径 | `{workspace_base}/tmp`（若存在）否则 `OS temp_dir/agent-body` | 受管安全临时验证与导出目录（`src/config/mod.rs`、`src/hooks/distill.rs`） |
 | `AGENT_BODY_WRITE_THROUGH_MAX_BYTES` | 正整数 `u64`（`> 0`） | `4194304`（4 MiB） | 单文件同步 Write-Through 最大字节阈值，超限标记 `stale_pending` 并异步补齐（`src/hooks/write_through.rs`） |
+
+---
+
+## 20. v1.3.0 进阶能力：M0–M4 终局控制面与记忆治理
+
+- **M0 核心收敛与冷导出**：`ColdExportReport`（`src/storage/sqlite_provider/cold_export.rs`）支持离线一致性快照导出并阻断 `L3_FORBIDDEN` 与源库覆盖；`kernel/body-kernel/src/fault_injection.rs` 提供故障注入原语。
+- **M1 中央安全控制面**：中央 PDP（`src/body/pdp_engine.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`src/body/ifc_vault.rs`，`secret_ref` 零明文）与 `src/body/trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**。
+- **M2 `MemoryRecord v2` 与预算信封**：`src/memory/taxonomy.rs` 只读守卫、`memory recompile` 显式重编译屏障（`src/memory/recompile.rs`）、`src/memory/surprise.rs` 惊喜门禁、纯 Rust 稀疏 `src/memory/ppr.rs` 与 UTF-8 字符边界安全预算信封（`src/api/response.rs`），`tests/m2_memory_v2_eval.rs` **P95=2.408ms (<15ms SLA)**。
+- **M3 供应链安全与合规套件**：`kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` 递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`kernel/body-kernel/src/conformance.rs` 与 `tests/m3_conformance_kit.rs`。
+- **M4 双轨控制面与联邦**：双轨 `src/coordination/vqueue.rs`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `src/coordination/task_claim.rs`（租约 + Fencing Token，双宿主 12 Agent **0 脑裂**、200/200 唯一 `ab-<8-hex>`）、Ed25519 联邦（`kernel/body-protocol/src/federation.rs` / `src/mesh/federation.rs`）与 TTL CoW `src/storage/state_branch.rs`。
