@@ -62,7 +62,7 @@ def build_talk_04() -> None:
                     ("现实对账器 · FreshnessReconciler", "定期抽检资产/图谱/记忆三端一致性 · DQ5 99.9%", C_TEAL_3, C_PAPER),
                     ("跨大脑接力 · body_checkpoints (#27)", "脱敏+防注入净化 <=300 tok 胶囊 · 换模型 1ms 无缝续跑", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 4 讲 · 30 分钟单点说透 · 15 页",
+                right_tag="第 4 讲 · 30 分钟单点说透 · 16 页",
             ),
             "script": (
                 "欢迎来到第 4 讲。今天我们专攻 Agent 本体的第三大器官——海马体。\n"
@@ -521,9 +521,59 @@ def build_talk_04() -> None:
                 ],
                 ("海马体只有扎根在宿主机物理现实上，才不会变成一座充满陈年谣言的图书馆。", f"Bench v{BENCH_VER} W9/W12/W17/W20~22 全绿"),
             ),
-            "next": "收束第 4 讲，进入下一讲关于安全、双域审计与探针自进化的硬核拆解。",
+            "next": f"看一眼 v{APP_VER} 新增的记忆品质治理与 MemoryRecord v2 重编译屏障。",
             "script": (
                 "把这张对比表留给大家做选型参考。记忆系统如果没有物理感知做现实对账，用得越久噪音越大；扎根在宿主机本体之上，它才真正具备了跨月、跨模型持续复利的能力。"
+            ),
+        },
+        {
+            "eyebrow": f"11.5 · v{APP_VER} 记忆品质治理与 MemoryRecord v2",
+            "title": "显式血缘治理 × 语义重编译 × 离线稀疏 PPR",
+            "lead": f"v{APP_VER} 把海马体升级为<b>可解释、可干预、离线 P95=2.408ms</b> 的生产级记忆子系统。",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "MEMORY GOVERNANCE · 血缘品质",
+                        "title": "五维可控治理面",
+                        "accent": C_TEAL_D,
+                        "icon": "capsule",
+                        "lines": [
+                            "detail/quality/boost/downweight/govern",
+                            "body_state 66 actions · /api/v1/memories/*",
+                            "09_memory_governance.js WebUI 面板",
+                        ],
+                    },
+                    {
+                        "tag": "MEMORYRECORD V2 · 重编译屏障",
+                        "title": "分类溯源与防污染",
+                        "accent": C_GREEN,
+                        "icon": "brain",
+                        "lines": [
+                            "taxonomy 语义分类与血缘溯源",
+                            "agent-body memory recompile 显式重编译",
+                            "Surprise Gate 新奇度门控防重复污染",
+                        ],
+                    },
+                    {
+                        "tag": "SPARSE PPR · 离线低延迟实证",
+                        "title": "P95=2.408ms (<15ms)",
+                        "accent": C_CLAY,
+                        "icon": "bolt",
+                        "lines": [
+                            "本地稀疏图 PPR 多跳重排零云端依赖",
+                            "实测 P95=2.408ms (<15ms SLA)",
+                            "m2_memory_v2_eval 自动化门禁护航",
+                        ],
+                    },
+                ],
+                (f"v{APP_VER} 三端 1:1:1 同源开放记忆品质治理，CLI / MCP / WebUI 共用同一套 Storage SPI。", "M2 闭环 · 13 窄能力 SPI", "teal"),
+            ),
+            "next": "收束第 4 讲，进入下一讲关于安全、双域审计与探针自进化的硬核拆解。",
+            "script": (
+                f"在 v{APP_VER} 中，海马体不只是存和搜，而是长出了显式品质治理与 `MemoryRecord v2`。\n"
+                "第一，CLI、MCP `body_state`（扩展至 66 个 action）和 WebUI `09_memory_governance.js` 同步开放 `detail / quality / boost / downweight / govern`；\n"
+                "第二，`taxonomy` 语义分类、`Surprise Gate` 新奇度门控与显式 `agent-body memory recompile` 屏障防止重复低质记忆污染上下文；\n"
+                "第三，本地稀疏图 PPR 多跳重排完全离线运行，实测 P95 仅 2.408ms（远低于 15ms SLA），由 `m2_memory_v2_eval` 持续守卫。"
             ),
         },
         {
@@ -578,7 +628,7 @@ def build_talk_05() -> None:
                     ("审计驱动自进化 · AuditEvolution", "AOPCC 租约滑窗升降级 · Placement 聚类 · L1 稳态自愈", C_TEAL_3, C_PAPER),
                     ("多体联邦 · MeshEnvelope v1.0", "HMAC-SHA256 签名 · ±300s 防重放 · <=10MB 沙盒投递", "#A4C4C6", C_INK),
                 ],
-                right_tag="第 5 讲 · 30 分钟单点说透 · 15 页",
+                right_tag="第 5 讲 · 30 分钟单点说透 · 17 页",
             ),
             "script": (
                 "欢迎来到第 5 讲。今天我们拆解 Agent 本体最硬核、也最决定生产可用性的两大器官——「稳态与免疫系统」和「多体联邦躯干」。\n"
@@ -999,9 +1049,106 @@ def build_talk_05() -> None:
                 ],
                 "六大安全与免疫硬指标全部 100% 满格通过，拒绝「安全靠口头承诺」。",
             ),
-            "next": "进入第 5 讲收束，引出压轴第 6 讲——如何用三轨实证 Benchmark 与工程纪律守住每一次版本迭代。",
+            "next": f"接着拆解 v{APP_VER} 的 M1 中央 PDP/IFC 安全内核与 M3 供应链钉扎。",
             "script": (
                 "整页六条全部 100% 满格。把安全、审计和自进化全部指标化、自动化，才配叫生产级底座。"
+            ),
+        },
+        {
+            "eyebrow": f"11.2 · v{APP_VER} M1 中央 PDP/IFC 与 M3 供应链",
+            "title": "微秒级中央裁决 × 42/42 拦截 × 供应链 Fail-Closed",
+            "lead": f"v{APP_VER} 把安全规则收敛为<b>不可绕过的中央 PDP、污点保险库与供应链钉扎</b>。",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "M1 CENTRAL PDP · 内核不变量",
+                        "title": "唯一裁决与红线",
+                        "accent": C_TEAL_D,
+                        "icon": "shield",
+                        "lines": [
+                            "唯一裁决点 + 不可绕过内核红线",
+                            "PDP P50=7µs / P99=28µs / MAX=54µs",
+                            "叠加总延迟 P99=59.83µs",
+                        ],
+                    },
+                    {
+                        "tag": "M1 IFC VAULT · 轨迹守卫",
+                        "title": "42/42 拦截 (0% ASR)",
+                        "accent": C_GREEN,
+                        "icon": "shield",
+                        "lines": [
+                            "污点保险库阻断外泄 + TrajectoryGuard 防环",
+                            "42 项对抗用例 42/42 拦截 (0.00% ASR)",
+                            "m1_security_adversarial 强门禁",
+                        ],
+                    },
+                    {
+                        "tag": "M3 SUPPLY CHAIN · 协议生态",
+                        "title": "SHA-256 钉扎验真",
+                        "accent": C_CLAY,
+                        "icon": "cube",
+                        "lines": [
+                            "插件静态扫描 + SHA-256 钉扎 Fail-Closed",
+                            "MCP defer_loading + input_examples (≤5)",
+                            "ConformanceKit 一致性验真",
+                        ],
+                    },
+                ],
+                ("M1 零旁路裁决 + M3 供应链与协议一致性，全部由自动化对抗套件逐次验真。", "M1 · M3 闭环", "teal"),
+            ),
+            "next": f"继续看 v{APP_VER} 的 M4 双轨联邦调度、CoW 分支与 M0 收敛底座。",
+            "script": (
+                f"v{APP_VER} 把安全从散落拦截升级为内核级闭环。\n"
+                "M1 中央 PDP 成为唯一裁决点，配合不可绕过的内核不变量，实测 PDP P50=7µs、P99=28µs、MAX=54µs，叠加链路总延迟 P99=59.83µs；IFC 污点保险库与 `TrajectoryGuard` 在 42 项对抗测试中实现 42/42 拦截（0.00% ASR）。\n"
+                "M3 补齐插件静态扫描与 SHA-256 钉扎 Fail-Closed，并为 MCP 工具加入 `defer_loading` 与不超过 5 条的 `input_examples`，配合 `ConformanceKit` 确保生态一致性。"
+            ),
+        },
+        {
+            "eyebrow": f"11.6 · v{APP_VER} M4 联邦调度、CoW 分支与 M0 收敛",
+            "title": "双轨队列防饿死 × 原子零脑裂 × 写时复制分支",
+            "lead": "零新增外部 Cargo 依赖，在单机与双机联邦下跑通生产级控制面硬指标。",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "VQUEUE · 双轨调度防饿死",
+                        "title": "P99 抖动 -8.87%",
+                        "accent": C_TEAL_D,
+                        "icon": "bolt",
+                        "lines": [
+                            "前台交互 / 后台维护双轨队列隔离",
+                            "高压实测 P99 抖动 -8.87% (<15% SLA)",
+                            "零新增外部 Cargo 依赖",
+                        ],
+                    },
+                    {
+                        "tag": "TASK_CLAIM · Ed25519 零脑裂",
+                        "title": "12 Agent 0 脑裂",
+                        "accent": C_GREEN,
+                        "icon": "network",
+                        "lines": [
+                            "SQLite 原子 CAS 认领 + 双机 12 Agent 0 脑裂",
+                            "200/200 唯一 ID (ab-<8-hex>)",
+                            "Ed25519 签名联邦防伪造",
+                        ],
+                    },
+                    {
+                        "tag": "COW BRANCH & M0 · 离线快照",
+                        "title": "可回滚与可观测",
+                        "accent": C_CLAY,
+                        "icon": "capsule",
+                        "lines": [
+                            "state_branch.rs TTL 写时复制沙盒分支",
+                            "ColdExportReport Rust API 离线一致性快照",
+                            "agent-body-evolution-radar 演进雷达",
+                        ],
+                    },
+                ],
+                ("M4 压测套件 m4_control_plane_stress 守护双轨调度、原子认领与 Ed25519 联邦一致性。", "M4 · M0 闭环", "teal"),
+            ),
+            "next": "进入第 5 讲收束，引出压轴第 6 讲——如何用三轨实证 Benchmark 与工程纪律守住每一次版本迭代。",
+            "script": (
+                "再看 M4 控制面与 M0 收敛：双轨 `VQueue` 把前台交互与后台维护彻底隔离，高压下 P99 抖动压到 -8.87%（优于 15% SLA）；`task_claim` 通过 SQLite 原子 CAS 实现双机 12 Agent 零脑裂，200/200 唯一任务 ID（`ab-<8-hex>`），联邦消息采用 Ed25519 签名防伪造。\n"
+                "同时 `state_branch.rs` 提供 TTL 写时复制沙盒分支，`ColdExportReport` Rust API 负责离线一致性快照导出（库级模块而非 CLI 子命令），再配上 `agent-body-evolution-radar` 演进雷达，全程零新增外部依赖。"
             ),
         },
         {
@@ -1318,24 +1465,24 @@ def build_talk_06() -> None:
             "lead": "小体量单二进制家族，同时具备数据库级存储抽象与微内核模块化扩展密度。",
             "svg": svg_metrics_table(
                 [
-                    (f"{MOD_CNT} 模块", "旗舰内核模块数", f"{TOOL_CNT} MCP · {SPI_CNT} SPI · {TABLE_CNT} 表"),
+                    (f"{MOD_CNT} 模块", "旗舰内核模块数", f"{TOOL_CNT} MCP · {SPI_CNT}+13 窄 SPI · {TABLE_CNT} 表"),
                     (f"{KERNEL_CNT} / {CONTRIB_CNT} / {DIST_CNT}+1", "微内核·扩展·发行版", "probe 6.7M · 0 C++"),
                     (f"{TOOL_CNT} / {TOOL_CNT}", "黑白屏 1:1:1 同步率", "MCP / CLI / Web + /metrics"),
                     (f"{TEST_CNT} / 0", "全工作区测试全绿", "0 failed · 0 unwrap"),
                 ],
                 ["架构切面", "精确规模与实测状态", "对应硬门禁", "状态"],
                 [
-                    ["存储与基准", f"{TABLE_CNT} 表 · {SPI_CNT} SPI · Bench v{BENCH_VER} (W1~{WL_CNT} / M1~{MICRO_CNT} / DQ1~{DQ_CNT})", "duckdb + spi + bench 测试", "PASS"],
-                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 9 工作台 · /metrics", "test_web_parity + body metrics", "PASS"],
+                    ["存储与基准", f"{TABLE_CNT} 表 · {SPI_CNT}+13 窄 SPI · Bench v{BENCH_VER} (W1~{WL_CNT}/M1~{MICRO_CNT}/DQ1~{DQ_CNT}) · ColdExportReport API", "M0–M4 压测套件 + bench", "PASS"],
+                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 14 工作台 · 66 actions · /metrics", "test_web_parity + body metrics", "PASS"],
                     ["微内核/扩展", f"{KERNEL_CNT} kernel · {CONTRIB_CNT} contrib 五件套 · {DIST_CNT} 精简版 3.9~6.7M", "make arch-check + self-check", "PASS"],
-                    ["文档与演说", "EVOLUTION_GUIDE + 手册 + 3 SKILL + 9 份 HTML 演讲", "evolution-check A~G + Playwright", "PASS"],
+                    ["文档与演说", "EVOLUTION_GUIDE + 手册 + 4 SKILL + 17 份 HTML 演说 (9 旗舰/专题生成)", "evolution-check + Playwright", "PASS"],
                 ],
                 [18, 220, 820, 1290],
-                footnote=f"基线版本：agent-body v{APP_VER} (Phase 1 ~ Phase 75) · Apache-2.0",
+                footnote=f"基线版本：agent-body v{APP_VER} (M0–M4 终局闭环) · Apache-2.0",
             ),
             "next": "回顾从「#27 本体升维 → #52 微内核 → #54 全一等公民大一统」的零返工演进脉络。",
             "script": (
-                f"这是 Phase 75 收官时的完整工程体检表：{MOD_CNT} 个旗舰模块、{TOOL_CNT} 个原生工具、{SPI_CNT} 个存储 SPI、加上 {KERNEL_CNT} 个纯机制微内核 crate、{CONTRIB_CNT} 个标准五件套 `contrib` 扩展、{DIST_CNT} 款零 C++ 精简发行版，以及全工作区 {TEST_CNT} 项测试零失败。"
+                f"这是 v{APP_VER} M0–M4 终局闭环收官时的完整工程体检表：{MOD_CNT} 个旗舰模块、{TOOL_CNT} 个原生工具、{SPI_CNT} 个核心存储 SPI 加 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 逻辑表、66 个 `body_state` action、加上 {KERNEL_CNT} 个纯机制微内核 crate、{CONTRIB_CNT} 个标准五件套 `contrib` 扩展、{DIST_CNT} 款零 C++ 精简发行版，以及全工作区 {TEST_CNT} 项测试零失败。"
             ),
         },
         {
@@ -1437,10 +1584,10 @@ def build_index_hub() -> None:
          ["0.2ms /proc 探针", "多模态切片", "用户态三屏障", "事实手工录入"]),
         ("03", "小脑反射与自适应并发控制 AOPCC", "03-cerebellum-and-aopcc.html", "30 min · 15 页", "bolt", C_CLAY,
          ["ETC 乐观立交", "冷库真唤醒", "4D 资产防重", "WFG 死锁破环"]),
-        ("04", "海马体保鲜与跨大脑 10ms 接力", "04-hippocampus-freshness-continuity.html", "30 min · 15 页", "capsule", C_GREEN,
-         ["降级与原子覆盖", "非 eBPF 三屏障", "150t 发光胶囊"]),
-        ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 15 页", "shield", C_TEAL_2,
-         ["四道安全铁闸", "实证环境回收", "6D 反熵增 / Mesh"]),
+        ("04", "海马体保鲜与跨大脑 10ms 接力", "04-hippocampus-freshness-continuity.html", "30 min · 16 页", "capsule", C_GREEN,
+         ["MemoryRecord v2", "品质治理/重编译", "150t 发光胶囊"]),
+        ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
+         ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 13 页", "trophy", C_GOLD,
          ["帕累托 -99.2%", "四赛道 VS 擂台", f"{TEST_CNT} 测 · 微内核"]),
     ]
@@ -1598,24 +1745,24 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">22 页 · 20~28 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">24 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
         <span class="chip">比较优势天平</span><span class="chip">蒙眼翻车现场</span><span class="chip">脑体解剖图</span>
-        <span class="chip">冷库真唤醒</span><span class="chip">用户态写穿三屏障</span><span class="chip">记忆降级/覆盖</span><span class="chip">多模态事实录入</span><span class="chip">4D 防重/6D 反熵增</span>
+        <span class="chip">冷库真唤醒</span><span class="chip">用户态写穿三屏障</span><span class="chip">记忆降级/覆盖</span><span class="chip">多模态事实录入</span><span class="chip">4D 防重/6D 反熵增</span><span class="chip">M1 PDP/IFC 0% ASR</span><span class="chip">M2–M4 闭环</span>
       </div>
       <span class="dc-go">打开路演版 →</span>
     </a>
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">31 页 · 55~70 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">33 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">61 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
+        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">66 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>

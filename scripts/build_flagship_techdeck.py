@@ -97,11 +97,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (31 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (33 页)",
             ),
             "script": (
-                "各位技术同行好，这份 31 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 50 到 65 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、61 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
+                "各位技术同行好，这份 33 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、66 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v{APP_VER} 落地的 M0–M4 终局控制面与微内核 (`kernel/`) 大一统实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -819,12 +819,112 @@ def build_tech_deck() -> None:
                 "Step 3/4：象限 C——精确 SELECT COUNT(*) 消除 5000/10000 截断，严格区分同源恢复与异构跨大脑接力闭环",
                 "Step 4/4：CLI + MCP body_state(sovereign_ledger) + WebUI 治理面板 1:1:1 同源交付",
             ],
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": f"最后两页深潜 v{APP_VER} M0–M4 终局控制面的源码模块与实证 SLA。",
             "script": (
                 "作为总设计师，我们不只画三象限战略图，而是零新增表、零新增 SPI、零新增 MCP 工具直接把它做成诚实可验证的 `SovereignLedgerEngine`。\n"
                 "第一，把 API 按量计费与固定订阅席位的商业激励分开：单端省 Token 是过渡杠杆，跨大脑加权成本路由、零锁定主权、第三方问责与离线脱敏才是永久护城河。\n"
                 "第二，工程上堵死四个失真口子：独立剥离 Claude `cache_creation_input_tokens` 并按 `1.0x / 1.25x / 0.1x` 输出 `EFF_UNITS`；如实区分 `os_pretool_hook` 与 `soft_rules_only`、`active_enforced` 与 `read_only_log`；事实节点/边/资产直接走数据库精确 `COUNT(*)`；接力胶囊严格统计异构跨大脑闭环次数。\n"
                 "第三，CLI、MCP `body_state(action=\"sovereign_ledger\")` 与 WebUI 治理面板三端 1:1:1 同源落地。"
+            ),
+        },
+        # 25.8 v1.3.0 · M1 PDP/IFC · M2 MEMORY V2 · M3 CONFORMANCE
+        {
+            "eyebrow": f"25.8 · v{APP_VER} · M1 PDP/IFC · M2 MEMORY V2 · M3 CONFORMANCE",
+            "title": "M1–M3 内核落地：源码拓扑、66 Actions 与 13 窄能力 SPI",
+            "lead": f"v{APP_VER} 零新增外部 Cargo 依赖 · <b>全部路径与指标直连源码与独立测试套件</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "M1 · src/body/{pdp,ifc,guard}",
+                        "title": "42/42 拦截 · P99=28µs",
+                        "accent": C_TEAL_D,
+                        "icon": "shield",
+                        "lines": [
+                            "pdp_engine / pdp_invariants.rs",
+                            "ifc_vault / trajectory_guard.rs",
+                            "P50=7µs · 叠加 P99=59.83µs · 0% ASR",
+                        ],
+                    },
+                    {
+                        "tag": "M2 · src/memory/* v2",
+                        "title": "P95=2.408ms · 66 Actions",
+                        "accent": C_GREEN,
+                        "icon": "brain",
+                        "lines": [
+                            "taxonomy / recompile / surprise / ppr.rs",
+                            "66 body_state actions · 13 窄能力 SPI",
+                            "09_memory_governance.js 治理面板",
+                        ],
+                    },
+                    {
+                        "tag": "M3 · kernel/body-protocol",
+                        "title": "供应链钉扎 & 一致性套件",
+                        "accent": C_CLAY,
+                        "icon": "cube",
+                        "lines": [
+                            "supply_chain.rs SHA-256 Fail-Closed",
+                            "conformance.rs ConformanceKit 验真",
+                            "MCP defer_loading + input_examples (≤5)",
+                        ],
+                    },
+                ],
+                ("关键验证套件：tests/m1_security_adversarial.rs · m2_memory_v2_eval.rs · m3_conformance_kit.rs", "源码直连 · M1–M3", "teal"),
+            ),
+            "next": f"下一页直穿 v{APP_VER} 的 M4 多机控制面与 M0 收敛源码模块。",
+            "script": (
+                "把 M1–M3 映射回具体 Rust 模块：\n"
+                "M1 落在 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`，中央 PDP P50=7µs、P99=28µs、MAX=54µs，叠加总延迟 P99=59.83µs，42 项对抗用例 42/42 拦截；\n"
+                "M2 落在 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`，`body_state` 扩展至 66 个 action，存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
+                "M3 落在 `kernel/body-protocol/src/supply_chain.rs` 与 `kernel/body-kernel/src/conformance.rs`，确保供应链钉扎与 MCP `input_examples` (≤5) 严格受检。"
+            ),
+        },
+        # 25.9 v1.3.0 · M4 MULTI-HOST CONTROL PLANE & M0 CONVERGENCE
+        {
+            "eyebrow": f"25.9 · v{APP_VER} · M4 MULTI-HOST CONTROL PLANE & M0 CONVERGENCE",
+            "title": "M4 联邦控制面与 M0 收敛：双轨队列、CAS 认领与 CoW 分支",
+            "lead": "零新增外部依赖，以原生 Rust + SQLite 原子事务实现可回滚的多机协调底座。",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "M4 · src/coordination/*",
+                        "title": "VQueue 抖动 -8.87%",
+                        "accent": C_TEAL_D,
+                        "icon": "bolt",
+                        "lines": [
+                            "vqueue.rs 前后台双轨队列隔离",
+                            "task_claim.rs SQLite 原子 CAS 认领",
+                            "200/200 唯一 ab-<8-hex> · 0 脑裂",
+                        ],
+                    },
+                    {
+                        "tag": "M4 · src/mesh & kernel",
+                        "title": "Ed25519 联邦与 CoW",
+                        "accent": C_GREEN,
+                        "icon": "network",
+                        "lines": [
+                            "src/mesh/federation.rs 签名验证",
+                            "kernel/body-protocol/src/federation.rs",
+                            "src/storage/state_branch.rs TTL CoW",
+                        ],
+                    },
+                    {
+                        "tag": "M0 · 收敛快照与演进雷达",
+                        "title": "ColdExportReport API",
+                        "accent": C_CLAY,
+                        "icon": "capsule",
+                        "lines": [
+                            "sqlite_provider/cold_export.rs 库级 API",
+                            "kernel/body-kernel/src/fault_injection.rs",
+                            "skills/agent-body-evolution-radar",
+                        ],
+                    },
+                ],
+                ("注：ColdExportReport 为 Rust 库级离线一致性快照 API（非 CLI 子命令），压测见 m4_control_plane_stress.rs。", "源码直连 · M4 & M0", "teal"),
+            ),
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "再看 M4 与 M0 的源码落点：`src/coordination/{vqueue,task_claim}.rs` 完成双轨防饿死（P99 抖动 -8.87% < 15% SLA）和原子 CAS 认领（双机 12 Agent 0 脑裂，200/200 唯一 `ab-<8-hex>`）；`src/mesh/federation.rs` 与 `kernel/body-protocol/src/federation.rs` 承担 Ed25519 联邦验签；`src/storage/state_branch.rs` 实现 TTL CoW 状态分支。\n"
+                "M0 的 `src/storage/sqlite_provider/cold_export.rs` 提供 `ColdExportReport` Rust API 离线一致性快照（特别提醒：这是库级 API，不是 CLI 子命令），配合 `fault_injection.rs` 与 `skills/agent-body-evolution-radar/SKILL.md` 形成持续收敛闭环。"
             ),
         },
         # 25 终局与专题系列入口
@@ -844,7 +944,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 31 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 33 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

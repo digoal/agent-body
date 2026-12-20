@@ -26,6 +26,7 @@ from deck_engine import (
     render_deck,
     svg_bars,
     svg_closing,
+    svg_columns,
     svg_compare_rows,
     svg_matrix_2x2,
     vis_agent_usage_mcp_hook_skill,
@@ -90,7 +91,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (22 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (24 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -434,7 +435,7 @@ def build_roadshow_deck() -> None:
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 61 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆降级/冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增与跨大脑主权账本 `sovereign_ledger`）。\n"
+                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 66 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增与跨大脑主权账本 `sovereign_ledger`）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -500,12 +501,108 @@ def build_roadshow_deck() -> None:
                 "Step 3/4：象限 C——概率 LLM 非分离性要求环外能力代理（区分 os_pretool_hook 与 soft_rules_only）与超 Git 宿主控制面",
                 "Step 4/4：最大不可替代价值 = 跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面",
             ],
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": f"接下来两页总览 v{APP_VER} 落地的 M0–M4 终局闭环硬指标。",
             "script": (
                 "做底层基建最怕和模型厂商正面内卷，更怕误判商业激励。这张三象限图先做一次清醒的二分：\n"
                 "左边象限 A，别忘了固定订阅席位（比如 Claude Max / ChatGPT Pro）的厂商有极强动力压缩单端 Token 成本——18~24 个月内单端自动折叠、惰性加载大概率被原生内化（>80% 概率），所以我们把它们当过渡杠杆，随时可退。\n"
                 "中间象限 B 才是真正持久的反商业利益护城河：跨大脑零锁定热切换、1.0x/1.25x/0.1x 加权成本横向路由、独立第三方记忆问责熔断，以及本地零上传脱敏。\n"
                 "右边象限 C 是物理硬限：概率 LLM 天然分不开指令与数据，必须靠环外确定性能力代理（并且诚实区分 os_pretool_hook 与 Codex 这类 soft_rules_only 客户端），以及跨进程锁与超 Git 的宿主因果时间线。"
+            ),
+        },
+        # 17.8 v1.3.0 · M1 安全内核 / M2 记忆 v2 / M3 供应链
+        {
+            "eyebrow": f"17.8 · v{APP_VER} · M1 安全内核 / M2 记忆 v2 / M3 供应链",
+            "title": f"v{APP_VER} 核心升级：微秒级裁决、记忆治理与供应链钉扎",
+            "lead": "零新增外部 Cargo 依赖 · <b>全部关键 SLA 由独立对抗与压测套件实证</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "M1 SECURITY · 中央 PDP / IFC",
+                        "title": "42/42 拦截 (0% ASR)",
+                        "accent": C_TEAL_D,
+                        "icon": "shield",
+                        "lines": [
+                            "PDP P50=7µs / P99=28µs / MAX=54µs",
+                            "叠加总延迟 P99=59.83µs",
+                            "IFC 污点保险库 + TrajectoryGuard 防环",
+                        ],
+                    },
+                    {
+                        "tag": "M2 MEMORY V2 · 品质治理",
+                        "title": "P95=2.408ms (<15ms)",
+                        "accent": C_GREEN,
+                        "icon": "brain",
+                        "lines": [
+                            "66 body_state action + WebUI 治理面板",
+                            "memory recompile 显式重编译屏障",
+                            "Surprise Gate + 本地稀疏 PPR 重排",
+                        ],
+                    },
+                    {
+                        "tag": "M3 ECOSYSTEM · 供应链验真",
+                        "title": "SHA-256 Fail-Closed",
+                        "accent": C_CLAY,
+                        "icon": "cube",
+                        "lines": [
+                            "插件静态扫描 + SHA-256 钉扎拦截",
+                            "MCP defer_loading + input_examples (≤5)",
+                            "ConformanceKit 跨发行版一致性验真",
+                        ],
+                    },
+                ],
+                (f"v{APP_VER} 在不增加任何外部 Cargo 依赖前提下，把安全、记忆与生态一致性全部做成可量化硬门禁。", "M1 · M2 · M3 实证", "teal"),
+            ),
+            "next": f"下一页展示 v{APP_VER} 的 M4 多机控制面与 M0 收敛底座。",
+            "script": (
+                f"v{APP_VER} 是一次扎扎实实的终局闭环发版。M1 用中央 PDP 和 IFC 污点保险库实现 42/42 对抗拦截、0.00% ASR，裁决 P99 仅 28µs；M2 落地 `MemoryRecord v2`、显式 `memory recompile`、66 个 `body_state` action 品质治理与本地稀疏 PPR（P95=2.408ms）；M3 完成供应链 SHA-256 钉扎 Fail-Closed 与 `ConformanceKit` 验真。"
+            ),
+        },
+        # 17.9 v1.3.0 · M4 多机控制面与 M0 收敛底座
+        {
+            "eyebrow": f"17.9 · v{APP_VER} · M4 多机控制面与 M0 收敛底座",
+            "title": "双轨调度防饿死 × 原子零脑裂 × 离线一致性快照",
+            "lead": "从单机好用迈向多机可信 · <b>{0} 项全工作区测试与 13 窄能力 SPI 守护</b>".format(TEST_CNT),
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "M4 VQUEUE · 双轨调度",
+                        "title": "P99 抖动 -8.87%",
+                        "accent": C_TEAL_D,
+                        "icon": "bolt",
+                        "lines": [
+                            "前台交互 / 后台维护双轨隔离",
+                            "高压实测抖动 -8.87% (<15% SLA)",
+                            "杜绝后台巡检拖垮前台响应",
+                        ],
+                    },
+                    {
+                        "tag": "M4 FEDERATION · 零脑裂联邦",
+                        "title": "12 Agent 0 脑裂",
+                        "accent": C_GREEN,
+                        "icon": "network",
+                        "lines": [
+                            "SQLite 原子 CAS task_claim 认领",
+                            "200/200 唯一 ID (ab-<8-hex>)",
+                            "Ed25519 签名联邦防伪造防重放",
+                        ],
+                    },
+                    {
+                        "tag": "M4 COW & M0 · 沙盒与收敛",
+                        "title": "ColdExportReport API",
+                        "accent": C_CLAY,
+                        "icon": "capsule",
+                        "lines": [
+                            "state_branch.rs TTL 写时复制分支",
+                            "ColdExportReport Rust API 离线快照",
+                            "agent-body-evolution-radar 演进雷达",
+                        ],
+                    },
+                ],
+                ("M0–M4 全部能力已并入主线并同步 37 张 SQLite 表与 13 个窄能力 SPI，随时可真机复现。", "M4 · M0 实证", "teal"),
+            ),
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "多机协作下，M4 的双轨 `VQueue` 把高压 P99 抖动控制在 -8.87%（远优于 15% SLA）；原子 `task_claim` 在双机 12 Agent 压测下做到零脑裂与 200/200 唯一 ID；Ed25519 签名保证联邦可信。同时 M0 收敛了 `state_branch.rs` TTL CoW 分支、`ColdExportReport` Rust 库级离线一致性快照与演进雷达 SKILL。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -521,7 +618,7 @@ def build_roadshow_deck() -> None:
                     ("2. 接入大脑 (2 分钟)", "挂载 MCP + 自动生成 7 大 Hook", "Antigravity / Claude / Cursor"),
                     ("3. 真机验真 (2 分钟)", "agent-body bench run --suite full", "Web :8765 体验 7 幕剧场"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (31 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (33 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (
