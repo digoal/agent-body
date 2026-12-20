@@ -37,6 +37,16 @@ pub(crate) fn enforce_http_policy(
     req: &HttpRequest,
     storage: &dyn crate::storage::spi::StorageProvider,
 ) -> Option<HttpResponse> {
+    let policy = crate::config::Config::load_effective_or_default().policy;
+    enforce_http_policy_with_policy(req, storage, &policy)
+}
+
+/// 使用显式策略配置执行 HTTP 路由级 PDP 评估（便于单测与注入）。
+pub(crate) fn enforce_http_policy_with_policy(
+    req: &HttpRequest,
+    storage: &dyn crate::storage::spi::StorageProvider,
+    policy: &crate::body::PolicyConfig,
+) -> Option<HttpResponse> {
     if req.method == Method::Get
         && req.path == "/api/v1/env/gc"
         && is_truthy_query(req, "apply")
@@ -218,8 +228,24 @@ pub(crate) fn enforce_http_policy(
                 }
             }
         }
+        (Method::Post, "/api/v1/ecosystem/artifacts/sync") => {
+            actions.push(("artifacts_sync", None));
+        }
         (Method::Get, "/api/v1/ecosystem/artifacts") if is_truthy_query(req, "sync") => {
             actions.push(("artifacts_sync", None));
+        }
+        (Method::Post, "/api/v1/links/mermaid")
+            if is_truthy_query(req, "discover_semantic")
+                || body_json
+                    .as_ref()
+                    .and_then(|v| v.get("discover_semantic"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false) =>
+        {
+            actions.push(("fact_edge_upsert", None));
+        }
+        (Method::Get, "/api/v1/links/mermaid") if is_truthy_query(req, "discover_semantic") => {
+            actions.push(("fact_edge_upsert", None));
         }
         (Method::Post, "/api/v1/ecosystem/promote") => {
             actions.push((
@@ -307,6 +333,59 @@ pub(crate) fn enforce_http_policy(
                 pick_str(&["skill_name", "skill", "name", "vault_root", "target_dir", "target"]),
             ));
         }
+        (Method::Post, "/api/v1/memories/add") => {
+            actions.push((
+                "memory_add",
+                pick_str(&["source_file", "path", "file_path", "fact_key", "target"]),
+            ));
+        }
+        (Method::Post, "/api/v1/locks/acquire") => {
+            actions.push(("lock_acquire", pick_str(&["resource_id", "path", "target"])));
+        }
+        (Method::Post, "/api/v1/locks/wait") => {
+            actions.push(("lock_acquire", pick_str(&["resource_id", "path", "target"])));
+        }
+        (Method::Post, "/api/v1/locks/release") => {
+            let force = body_json
+                .as_ref()
+                .and_then(|v| v.get("force"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            // force=true 留给 locks_api::handle_lock_release_with_policy 独占校验，避免双次消耗一次性 approval_token
+            if !force {
+                actions.push((
+                    "lock_release",
+                    pick_str(&["resource_id", "lock_id", "path", "target"]),
+                ));
+            }
+        }
+        (Method::Post, "/api/v1/mesh/locks/acquire") => {
+            actions.push((
+                "lock_acquire",
+                pick_str(&["resource_id", "path", "target", "peer"]),
+            ));
+        }
+        (Method::Post, "/api/v1/demo/reset") => {
+            actions.push(("demo_reset", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/benchmark/reset") => {
+            actions.push(("benchmark_reset", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/audit/evolve") => {
+            actions.push(("audit_evolve", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/scan-policies") => {
+            actions.push((
+                "scan_policy_upsert",
+                pick_str(&["path_pattern", "id", "path", "target"]),
+            ));
+        }
+        (Method::Delete, "/api/v1/scan-policies") => {
+            actions.push((
+                "scan_policy_delete",
+                pick_str(&["path_pattern", "id", "path", "target"]),
+            ));
+        }
         (Method::Post, path) => {
             if let Some(session_id) = extract_single_segment(path, "/api/v1/sessions/", "/reclaim")
             {
@@ -355,8 +434,7 @@ pub(crate) fn enforce_http_policy(
                 .filter(|s| !s.trim().is_empty())
         });
 
-    let policy = crate::config::Config::load_effective_or_default().policy;
-    let pdp = match crate::body::PolicyDecisionPoint::from_config(&policy) {
+    let pdp = match crate::body::PolicyDecisionPoint::from_config(policy) {
         Ok(pdp) => pdp,
         Err(err) => {
             return Some(HttpResponse::json(
@@ -393,4 +471,115 @@ pub(crate) fn enforce_http_policy(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::PolicyConfig;
+    use crate::storage::Storage;
+    use std::collections::HashMap;
+
+    fn make_req(method: Method, path: &str, body: serde_json::Value) -> HttpRequest {
+        HttpRequest {
+            method,
+            path: path.to_string(),
+            raw_query: String::new(),
+            query_params: HashMap::new(),
+            headers: HashMap::new(),
+            body: serde_json::to_vec(&body).expect("serialize body"),
+        }
+    }
+
+    #[test]
+    fn nine_write_routes_fail_closed_under_restricted_policies() {
+        let storage = Storage::open_in_memory().expect("in memory storage");
+        let provider = storage.provider().as_ref();
+        let routes = vec![
+            (Method::Post, "/api/v1/memories/add", serde_json::json!({"content": "hi", "source_file": "/tmp/a.md"})),
+            (Method::Post, "/api/v1/locks/acquire", serde_json::json!({"resource_id": "port:8080"})),
+            (Method::Post, "/api/v1/locks/wait", serde_json::json!({"resource_id": "port:8080"})),
+            (Method::Post, "/api/v1/locks/release", serde_json::json!({"resource_id": "port:8080", "force": false})),
+            (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "port:9090"})),
+            (Method::Post, "/api/v1/demo/reset", serde_json::json!({})),
+            (Method::Post, "/api/v1/benchmark/reset", serde_json::json!({})),
+            (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
+            (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+            (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+        ];
+
+        let allow_only_brief = PolicyConfig {
+            allowed_actions: vec!["brief".to_string()],
+            ..Default::default()
+        };
+        for (method, path, body) in &routes {
+            let req = make_req(method.clone(), path, body.clone());
+            let resp = enforce_http_policy_with_policy(&req, provider, &allow_only_brief)
+                .expect("restricted allowed_actions must block");
+            assert_eq!(resp.status, StatusCode::FORBIDDEN, "{method:?} {path} should be 403");
+        }
+
+        let observe_only = PolicyConfig {
+            max_autonomy: "L0_OBSERVE".to_string(),
+            ..Default::default()
+        };
+        for (method, path, body) in &routes {
+            let req = make_req(method.clone(), path, body.clone());
+            let resp = enforce_http_policy_with_policy(&req, provider, &observe_only)
+                .expect("L0_OBSERVE must block");
+            assert_eq!(resp.status, StatusCode::FORBIDDEN, "{method:?} {path} should be 403");
+        }
+    }
+
+    #[test]
+    fn default_policy_allows_safe_payloads_blocks_l3_and_delegates_force_release() {
+        let storage = Storage::open_in_memory().expect("in memory storage");
+        let provider = storage.provider().as_ref();
+        let default_policy = PolicyConfig::default();
+
+        let safe_routes = vec![
+            (Method::Post, "/api/v1/memories/add", serde_json::json!({"source_file": "/tmp/note.md"})),
+            (Method::Post, "/api/v1/locks/acquire", serde_json::json!({"resource_id": "port:8080"})),
+            (Method::Post, "/api/v1/locks/wait", serde_json::json!({"resource_id": "port:8080"})),
+            (Method::Post, "/api/v1/locks/release", serde_json::json!({"resource_id": "port:8080", "force": false})),
+            (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "port:9090"})),
+            (Method::Post, "/api/v1/demo/reset", serde_json::json!({})),
+            (Method::Post, "/api/v1/benchmark/reset", serde_json::json!({})),
+            (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
+            (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+            (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
+        ];
+        for (method, path, body) in &safe_routes {
+            let req = make_req(method.clone(), path, body.clone());
+            assert!(
+                enforce_http_policy_with_policy(&req, provider, &default_policy).is_none(),
+                "{method:?} {path} should be allowed by default policy"
+            );
+        }
+
+        // L3 禁区目标拦截
+        let l3_routes = vec![
+            (Method::Post, "/api/v1/memories/add", serde_json::json!({"source_file": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/locks/acquire", serde_json::json!({"resource_id": "/etc/shadow"})),
+            (Method::Post, "/api/v1/locks/wait", serde_json::json!({"path": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/locks/release", serde_json::json!({"path": "/etc/shadow", "force": false})),
+            (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/etc/shadow"})),
+            (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "~/.ssh/id_rsa"})),
+        ];
+        for (method, path, body) in &l3_routes {
+            let req = make_req(method.clone(), path, body.clone());
+            let resp = enforce_http_policy_with_policy(&req, provider, &default_policy)
+                .expect("L3 forbidden target must be blocked");
+            assert_eq!(resp.status, StatusCode::FORBIDDEN, "{method:?} {path} L3 target should be 403");
+        }
+
+        // force=true 的 lock_release 必须交给 locks_api 处理，避免双次消耗 approval_token
+        let force_req = make_req(
+            Method::Post,
+            "/api/v1/locks/release",
+            serde_json::json!({"resource_id": "port:8080", "force": true}),
+        );
+        assert!(enforce_http_policy_with_policy(&force_req, provider, &default_policy).is_none());
+    }
 }

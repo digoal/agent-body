@@ -232,13 +232,24 @@ pub(crate) fn handle_policy_approve(
                     "expires_at": issued.ticket.expires_at,
                 })),
             );
-            if let Err(err) = crate::storage::canonical::record_audit_event(storage, &rec, None) {
-                eprintln!("[AuditApi][WARN] 审批签发规范审计写入失败: {}", err);
+            let action =
+                agent_body_sdk::ActionEnvelope::new(&rec.trace_id, "audit.in_agent.policy");
+            if let Err(err) = crate::storage::canonical::record_audit_completion_with_outbox(
+                storage,
+                &rec,
+                &action,
+                &crate::storage::canonical::default_audit_outbox_path(),
+            ) {
+                eprintln!(
+                    "[AuditApi][WARN] 审批签发规范审计写入与 outbox 溢流均失败: {}",
+                    err
+                );
             }
             if let Err(err) = storage.insert_audit_event(&rec) {
                 eprintln!("[AuditApi][WARN] 审批签发审计事件写入失败: {}", err);
             }
             crate::audit::chain::append_best_effort(&rec);
+            crate::audit::siem::append_best_effort(storage, &rec, Some(&action));
             api::WebResponse::success(serde_json::json!({
                 "approval_token": issued.token,
                 "ticket": issued.ticket,
@@ -447,6 +458,26 @@ mod tests {
             &policy,
         );
         assert_eq!(resp_replay.status, StatusCode::FORBIDDEN);
+
+        let canonical_events =
+            crate::storage::canonical::load_canonical_audit_events(storage.as_ref())
+                .expect("canonical audit events");
+        let policy_ev = canonical_events
+            .iter()
+            .find(|e| e.audit_record.category == "policy")
+            .expect("canonical policy approval event");
+        assert_eq!(
+            policy_ev.action_envelope.as_ref().map(|a| a.capability.as_str()),
+            Some("audit.in_agent.policy")
+        );
+        assert!(
+            !policy_ev
+                .audit_record
+                .before_after_delta
+                .to_string()
+                .contains(issued_tok),
+            "plaintext approval_token must not appear in canonical audit delta"
+        );
     }
 
     #[test]

@@ -747,6 +747,7 @@ pub struct BodyAbCompareBody {
     pub modality: Option<String>,
     pub asset_type: Option<String>,
     pub kv_filter: Option<String>,
+    pub auto_heal: Option<bool>,
 }
 
 pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
@@ -778,6 +779,7 @@ pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvide
         asset_type: body.asset_type.filter(|s| !s.trim().is_empty()),
         domain: None,
         kv_filter: body.kv_filter.filter(|s| !s.trim().is_empty()),
+        auto_heal: body.auto_heal.unwrap_or(false),
     };
     let st = Storage::new(storage.clone());
     match crate::body::ShadowAbEngine::compare_asset_search_detailed(&st, &cfg, &q, limit, &opts, "web-ab") {

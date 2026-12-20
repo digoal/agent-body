@@ -551,6 +551,7 @@ impl WebServer {
             (Method::Get, "/api/v1/links/audit") => parity_api::handle_links_audit(storage),
             (Method::Post, "/api/v1/links/repair") => parity_api::handle_links_repair(storage),
             (Method::Get, "/api/v1/links/mermaid") => parity_api::handle_links_mermaid(req, storage),
+            (Method::Post, "/api/v1/links/mermaid") => parity_api::handle_links_mermaid(req, storage),
             (Method::Get, "/api/v1/links/codegraph") => parity_api::handle_links_codegraph(req),
             (Method::Post, "/api/v1/hooks/pre") => parity_api::handle_hooks_pre(req, storage),
             (Method::Post, "/api/v1/hooks/post") => parity_api::handle_hooks_post(req, storage),

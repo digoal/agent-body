@@ -169,6 +169,34 @@ impl PgStorageProvider {
 
     pub(super) fn impl_upsert_fact_edge(&self, edge: &FactEdgeRecord) -> Result<()> {
         let mut client = self.lock_client()?;
+        let effective = if edge.has_explicit_epistemic_metadata() {
+            edge.clone()
+        } else {
+            let rows = client.query(
+                "SELECT properties, confidence, evidence_tier, weight, direction_kind
+                 FROM fact_edges
+                 WHERE source_id = $1 AND target_id = $2 AND relation = $3
+                 LIMIT 1",
+                &[&edge.source_id, &edge.target_id, &edge.relation],
+            )?;
+            if let Some(row) = rows.first() {
+                let existing = FactEdgeRecord {
+                    id: None,
+                    source_id: edge.source_id.clone(),
+                    target_id: edge.target_id.clone(),
+                    relation: edge.relation.clone(),
+                    properties: row.get(0),
+                    confidence: row.get(1),
+                    evidence_tier: row.get(2),
+                    weight: row.get(3),
+                    direction_kind: row.get(4),
+                    updated_at: None,
+                };
+                FactEdgeRecord::merge_with_existing_epistemic(&existing, edge)
+            } else {
+                edge.clone()
+            }
+        };
         client.execute(
             "INSERT INTO fact_edges (source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
@@ -180,14 +208,14 @@ impl PgStorageProvider {
                 direction_kind = EXCLUDED.direction_kind,
                 updated_at = NOW()",
             &[
-                &edge.source_id,
-                &edge.target_id,
-                &edge.relation,
-                &edge.properties,
-                &edge.confidence,
-                &edge.evidence_tier,
-                &edge.weight,
-                &edge.direction_kind,
+                &effective.source_id,
+                &effective.target_id,
+                &effective.relation,
+                &effective.properties,
+                &effective.confidence,
+                &effective.evidence_tier,
+                &effective.weight,
+                &effective.direction_kind,
             ],
         )?;
         Ok(())
@@ -512,5 +540,41 @@ impl crate::storage::SessionChangesStore for PgStorageProvider {
 
     fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
         self.impl_prune_old_changes(before_iso)
+    }
+}
+
+impl crate::storage::FactEdgeLookupStore for PgStorageProvider {
+    fn get_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<Option<FactEdgeRecord>> {
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at
+             FROM fact_edges
+             WHERE source_id = $1 AND target_id = $2 AND relation = $3
+             LIMIT 1",
+            &[&source_id, &target_id, &relation],
+        )?;
+        if let Some(row) = rows.first() {
+            let id_i64: i64 = row.get(0);
+            let updated: Option<chrono::DateTime<chrono::Utc>> = row.get(9);
+            Ok(Some(FactEdgeRecord {
+                id: Some(id_i64),
+                source_id: row.get(1),
+                target_id: row.get(2),
+                relation: row.get(3),
+                properties: row.get(4),
+                confidence: row.get(5),
+                evidence_tier: row.get(6),
+                weight: row.get(7),
+                direction_kind: row.get(8),
+                updated_at: updated.map(|u| u.to_rfc3339()),
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }

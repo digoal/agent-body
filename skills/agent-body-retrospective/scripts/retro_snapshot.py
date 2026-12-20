@@ -474,7 +474,19 @@ def collect_mcp_surface() -> dict[str, Any]:
             act_block = extract_balanced_block(
                 arm_block, arm_block.find("{", m_act.start()), "{", "}"
             )
-            for arm_line in re.findall(r'^\s*("[a-z0-9_]+"(?:\s*\|\s*"[a-z0-9_]+")*)\s*=>', act_block, re.M):
+            depth = 0
+            top_level_lines: list[str] = []
+            for line in act_block.splitlines():
+                if depth == 1:
+                    top_level_lines.append(line)
+                code = _code_only(line)
+                depth += code.count("{") - code.count("}")
+            top_level_text = "\n".join(top_level_lines)
+            for arm_line in re.findall(
+                r'^\s*("[a-z0-9_]+"(?:\s*\|\s*"[a-z0-9_]+")*)\s*=>',
+                top_level_text,
+                re.M,
+            ):
                 body_state_handler_arms += len(re.findall(r'"([a-z0-9_]+)"', arm_line))
 
     audit_intent_fails_without_feature = (
@@ -888,6 +900,10 @@ def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
 
     ghosts: list[dict[str, Any]] = []
     cmd_pat = re.compile(r"(?:^|[\s$`(])agent-body\s+([a-z][a-z0-9-]*)\b")
+    neg_ctx_pat = re.compile(
+        r"(?:不存在|does\s+not\s+exist|not\s+exist|已废弃|deprecated|误写|不存在的)",
+        re.I,
+    )
     for doc in targets:
         if not doc.exists():
             continue
@@ -897,6 +913,8 @@ def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
             stripped = line.strip()
             if stripped.startswith("```"):
                 in_fence = not in_fence
+                continue
+            if not in_fence and neg_ctx_pat.search(line):
                 continue
             scan_segments = [line] if in_fence else re.findall(r"`([^`]+)`", line)
             for seg in scan_segments:

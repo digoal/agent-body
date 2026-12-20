@@ -1,7 +1,7 @@
 use serde_json::Value;
 use crate::config::McpToolProfile;
 
-/// Core 档位（10 个高频核心工具）：将 tools/list Schema 体积压减 ~78%，大幅降低每轮上下文工具税
+/// Core 档位（10 个高频核心工具）：将 tools/list Schema 体积压减 ~92%（tools 数组 ~3.6 KB vs full ~46.6+ KB），大幅降低每轮上下文工具税
 pub const CORE_TOOL_NAMES: &[&str] = &[
     "body_brief",
     "body_fact_query",
@@ -1043,6 +1043,41 @@ mod tests {
                 .expect("core properties")
                 .len(),
             23
+        );
+    }
+
+    #[test]
+    fn core_profile_saves_over_90_percent_vs_full() {
+        let core_bytes = serde_json::to_string(&tool_schemas_for_profile(McpToolProfile::Core))
+            .expect("serialize core")
+            .len();
+        let dev_bytes = serde_json::to_string(&tool_schemas_for_profile(McpToolProfile::Dev))
+            .expect("serialize dev")
+            .len();
+        let ops_bytes = serde_json::to_string(&tool_schemas_for_profile(McpToolProfile::Ops))
+            .expect("serialize ops")
+            .len();
+        let full_bytes = serde_json::to_string(&tool_schemas_for_profile(McpToolProfile::Full))
+            .expect("serialize full")
+            .len();
+
+        let core_saving = 1.0 - (core_bytes as f64 / full_bytes as f64);
+        let dev_saving = 1.0 - (dev_bytes as f64 / full_bytes as f64);
+        let ops_saving = 1.0 - (ops_bytes as f64 / full_bytes as f64);
+        eprintln!(
+            "SCHEMA_BYTES core={core_bytes} dev={dev_bytes} ops={ops_bytes} full={full_bytes} core_saving={:.2}% dev_saving={:.2}% ops_saving={:.2}%",
+            core_saving * 100.0,
+            dev_saving * 100.0,
+            ops_saving * 100.0
+        );
+        assert!(
+            core_bytes < 3_600,
+            "core tools array must stay < 3600 B, got {core_bytes} B"
+        );
+        assert!(
+            core_saving >= 0.90,
+            "core profile should save >= 90% vs full, got {:.2}% (core={core_bytes}, full={full_bytes})",
+            core_saving * 100.0
         );
     }
 }

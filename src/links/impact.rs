@@ -94,8 +94,9 @@ impl ImpactAnalyzer {
             Self::node_matches_target(&l.source_id, target_id)
                 || Self::node_matches_target(&l.target_id, target_id)
         }) || all_fact_edges.iter().any(|fe| {
-            Self::node_matches_target(&fe.source_id, target_id)
-                || Self::node_matches_target(&fe.target_id, target_id)
+            !fe.is_quarantined()
+                && (Self::node_matches_target(&fe.source_id, target_id)
+                    || Self::node_matches_target(&fe.target_id, target_id))
         });
 
         // 统一候选边模型: (source_id, source_type, target_id, relation, weight, tier, line_number, snippet, provenance)
@@ -128,7 +129,7 @@ impl ImpactAnalyzer {
             }
         }
         for fe in all_fact_edges {
-            if fe.weight < min_weight {
+            if fe.is_quarantined() || fe.weight < min_weight {
                 continue;
             }
             if !include_semantic && fe.evidence_tier == "L3_SEMANTIC" {

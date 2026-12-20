@@ -604,22 +604,16 @@ fn extract_flag_port(args: &[&ShellToken], flags: &[&str]) -> Option<u16> {
     for (i, a) in args.iter().enumerate() {
         let t = a.text.as_str();
         for flag in flags {
-            if t == *flag {
-                if let Some(next_tok) = args.get(i + 1) {
-                    if let Some(p) = parse_host_or_port(&next_tok.text) {
-                        return Some(p);
-                    }
-                }
+            let val = if t == *flag {
+                args.get(i + 1).map(|tok| tok.text.as_str())
             } else if let Some(rest) = t.strip_prefix(flag) {
-                if let Some(val) = rest.strip_prefix('=') {
-                    if let Some(p) = parse_host_or_port(val) {
-                        return Some(p);
-                    }
-                } else if !flag.starts_with("--") && !rest.is_empty() {
-                    if let Some(p) = parse_host_or_port(rest) {
-                        return Some(p);
-                    }
-                }
+                rest.strip_prefix('=')
+                    .or_else(|| (!flag.starts_with("--") && !rest.is_empty()).then_some(rest))
+            } else {
+                None
+            };
+            if let Some(p) = val.and_then(parse_host_or_port) {
+                return Some(p);
             }
         }
     }
@@ -628,42 +622,25 @@ fn extract_flag_port(args: &[&ShellToken], flags: &[&str]) -> Option<u16> {
 
 fn parse_valid_port(s: &str) -> Option<u16> {
     let trimmed = s.trim().trim_end_matches("/tcp").trim_end_matches("/udp");
-    let port = trimmed.parse::<u16>().ok()?;
-    if port >= 1 {
-        Some(port)
-    } else {
-        None
-    }
+    trimmed.parse::<u16>().ok().filter(|&port| port >= 1)
 }
 
 fn parse_host_or_port(s: &str) -> Option<u16> {
-    let tail = s.rsplit(':').next().unwrap_or(s);
-    parse_valid_port(tail)
+    parse_valid_port(s.rsplit(':').next().unwrap_or(s))
 }
 
 fn parse_url_or_host_port(s: &str) -> Option<u16> {
-    let no_scheme = s
-        .trim()
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or_else(|| s.trim());
+    let trimmed = s.trim();
+    let no_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
     let authority = no_scheme.split('/').next().unwrap_or(no_scheme);
-    if !authority.contains(':') {
-        return None;
-    }
-    parse_host_or_port(authority)
+    authority.contains(':').then(|| parse_host_or_port(authority)).flatten()
 }
 
 fn parse_docker_publish_host_port(spec: &str) -> Option<u16> {
-    let clean = spec
-        .trim()
-        .trim_end_matches("/tcp")
-        .trim_end_matches("/udp");
+    let clean = spec.trim().trim_end_matches("/tcp").trim_end_matches("/udp");
     let parts: Vec<&str> = clean.split(':').collect();
-    match parts.len() {
-        1 => parse_valid_port(parts[0]),
-        2 => parse_valid_port(parts[0]),
-        3 => parse_valid_port(parts[1]),
+    match parts.as_slice() {
+        [p] | [p, _] | [_, p, _] => parse_valid_port(p),
         _ => None,
     }
 }

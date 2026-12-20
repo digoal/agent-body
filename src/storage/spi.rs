@@ -4,8 +4,8 @@ use crate::storage::capabilities::unsupported;
 use crate::storage::models::*;
 use crate::storage::{
     ArtifactRegistryStore, AssetSegmentStore, AuditStore, BenchmarkStore, ContinuityStore,
-    CoordinationStore, EventLogStore, MemoryGovernanceStore, MemoryTouchStore, MeshStore,
-    SessionChangesStore, VitalsStatsStore,
+    CoordinationStore, EventLogStore, FactEdgeLookupStore, MemoryGovernanceStore, MemoryTouchStore,
+    MeshStore, SessionChangesStore, VitalsStatsStore,
 };
 
 /// 存储提供者核心 SPI 契约 (Storage Provider Service Provider Interface)
@@ -24,6 +24,7 @@ pub trait StorageProvider:
     + SessionChangesStore
     + AssetSegmentStore
     + ArtifactRegistryStore
+    + FactEdgeLookupStore
     + std::any::Any
     + Send
     + Sync
@@ -182,7 +183,8 @@ pub trait StorageProvider:
     ) -> Result<SubGraph> {
         let mut sub = self.traverse_fact_graph(root_id, max_hops)?;
         sub.edges.retain(|e| {
-            e.weight >= min_weight
+            !e.is_quarantined()
+                && e.weight >= min_weight
                 && tiers
                     .map(|ts| ts.iter().any(|t| *t == e.evidence_tier))
                     .unwrap_or(true)

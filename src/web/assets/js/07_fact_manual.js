@@ -52,6 +52,43 @@ function setFmStatus(id, msg, isErr) {
   el.style.color = isErr ? "var(--danger, #b91c1c)" : "var(--ok, #15803d)";
 }
 
+function fmParseProps(raw) {
+  if (!raw) return {};
+  if (typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return {};
+}
+
+function fmEpistemicBadge(props) {
+  const status = typeof props.epistemic_status === "string" ? props.epistemic_status.trim() : "";
+  const alpha = typeof props.evidence_alpha === "number" ? props.evidence_alpha.toFixed(2) : null;
+  const beta = typeof props.evidence_beta === "number" ? props.evidence_beta.toFixed(2) : null;
+  const hit = typeof props.hit_count === "number" ? props.hit_count : null;
+  const miss = typeof props.miss_count === "number" ? props.miss_count : null;
+  let badge = "";
+  if (status === "verified") {
+    badge = '<span class="badge badge-ok">✅ verified</span>';
+  } else if (status === "quarantined") {
+    badge = '<span class="badge badge-err">🚫 quarantined</span>';
+  } else if (status === "corroborated") {
+    badge = '<span class="badge badge-ok">✓ corroborated</span>';
+  } else if (status) {
+    badge = `<span class="badge">${esc(status)}</span>`;
+  }
+  const stats = [];
+  if (alpha !== null && beta !== null) stats.push(`α=${alpha} β=${beta}`);
+  if (hit !== null || miss !== null) stats.push(`hit=${hit ?? 0} miss=${miss ?? 0}`);
+  if (!badge && !stats.length) return '<span class="muted-text" style="font-size:11px;">—</span>';
+  return `${badge}${stats.length ? `<div class="mono muted-text" style="font-size:10px;margin-top:2px;">${esc(stats.join(" · "))}</div>` : ""}`;
+}
+
 function renderFactManualPanel(el) {
   el.innerHTML = `
     <div class="card mb-12">
@@ -168,6 +205,30 @@ function renderFactManualPanel(el) {
           </div>
           <div id="fm-edge-msg" class="muted-text" style="margin-top:4px;"></div>
           <div id="fm-edges-list" class="mt-12"><div class="muted-text">正在加载关系边...</div></div>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line, #cbd5e1);">
+            <div style="font-weight:600;font-size:12.5px;margin-bottom:6px;">🧪 边认识论反馈（确认 / 反证 / 受控干预）</div>
+            <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+              <input id="fm-fb-src" class="input input-sm flex-1 mono" style="min-width:120px;" type="text" placeholder="source_id" />
+              <input id="fm-fb-rel" class="input input-sm mono" style="width:125px;" type="text" placeholder="relation" value="depends_on" />
+              <input id="fm-fb-dst" class="input input-sm flex-1 mono" style="min-width:120px;" type="text" placeholder="target_id" />
+            </div>
+            <div class="inline-bar" style="flex-wrap:wrap;gap:6px;margin-top:6px;">
+              <select id="fm-fb-outcome" class="input input-sm" style="width:170px;">
+                <option value="confirmed">confirmed（观察确认）</option>
+                <option value="refuted">refuted（非对称证伪 2x）</option>
+                <option value="interventional_verified">interventional_verified（受控干预晋升）</option>
+              </select>
+              <input id="fm-fb-weight" class="input input-sm" style="width:74px;" type="number" step="0.1" min="0.1" max="5" value="1.0" title="证据权重 (0.1~5.0)" />
+              <input id="fm-fb-note" class="input input-sm flex-1" style="min-width:150px;" type="text" placeholder="备注说明 / 混杂排查（自动脱敏）" />
+            </div>
+            <div class="inline-bar" style="flex-wrap:wrap;gap:6px;margin-top:6px;">
+              <input id="fm-fb-pre" class="input input-sm flex-1" style="min-width:120px;" type="text" placeholder="pre_state (干预前，interventional 必填)" />
+              <input id="fm-fb-intervention" class="input input-sm flex-1" style="min-width:120px;" type="text" placeholder="intervention (动作，interventional 必填)" />
+              <input id="fm-fb-post" class="input input-sm flex-1" style="min-width:120px;" type="text" placeholder="post_state (干预后，interventional 必填)" />
+              <button id="btn-fm-fb-submit" class="btn btn-primary btn-xs">🧪 提交反馈</button>
+            </div>
+            <div id="fm-fb-msg" class="muted-text" style="margin-top:4px;"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -182,6 +243,7 @@ function renderFactManualPanel(el) {
   document.getElementById("btn-fm-edge-save")?.addEventListener("click", fmSaveEdge);
   document.getElementById("btn-fm-edges-refresh")?.addEventListener("click", fmLoadEdges);
   document.getElementById("fm-edges-manual-only")?.addEventListener("change", fmLoadEdges);
+  document.getElementById("btn-fm-fb-submit")?.addEventListener("click", fmSubmitEdgeFeedback);
 
   fmLoadNodes();
   fmLoadEdges();
@@ -420,19 +482,103 @@ async function fmLoadEdges() {
       box.innerHTML = '<div class="empty">暂无符合条件的关系边</div>';
       return;
     }
-    box.innerHTML = `<table class="data-table"><thead><tr><th>关系</th><th>等级</th><th>操作</th></tr></thead><tbody>` +
-      edges.map((e) => {
+    box.innerHTML = `<table class="data-table"><thead><tr><th>关系</th><th>等级</th><th>认识论状态</th><th>操作</th></tr></thead><tbody>` +
+      edges.map((e, idx) => {
         const s = JSON.stringify(e.source_id).replace(/"/g, "&quot;");
         const t = JSON.stringify(e.target_id).replace(/"/g, "&quot;");
         const r = JSON.stringify(e.relation).replace(/"/g, "&quot;");
+        const props = fmParseProps(e.properties);
+        const hist = Array.isArray(props.evidence_history) ? props.evidence_history : [];
+        const histBtn = hist.length
+          ? `<button class="btn btn-ghost btn-xs" onclick="fmToggleEdgeHistory(${idx})" title="查看最近证据历史">📜 历史 (${hist.length})</button>`
+          : "";
+        const histRows = hist.length
+          ? `<tr id="fm-edge-hist-${idx}" class="hidden"><td colspan="4" style="background:var(--bg-soft, rgba(148,163,184,0.08));padding:8px;">` +
+            hist.map((h) => {
+              const parts = [
+                h.ts ? `<span class="mono muted-text">${esc(h.ts)}</span>` : "",
+                h.outcome ? `<span class="badge">${esc(h.outcome)}</span>` : "",
+                h.evidence_weight != null ? `w=${esc(h.evidence_weight)}` : "",
+                h.status ? `status=${esc(h.status)}` : "",
+                h.note ? `note=${esc(h.note)}` : "",
+              ].filter(Boolean).join(" · ");
+              const tri = (h.pre_state || h.intervention || h.post_state)
+                ? `<div class="mono muted-text" style="font-size:10.5px;margin-top:2px;">pre: ${esc(h.pre_state || "-")} | act: ${esc(h.intervention || "-")} | post: ${esc(h.post_state || "-")}</div>`
+                : "";
+              return `<div style="font-size:11px;padding:3px 0;border-bottom:1px dotted var(--line, #cbd5e1);">${parts}${tri}</div>`;
+            }).join("") +
+            `</td></tr>`
+          : "";
         return `<tr>
           <td class="mono" style="font-size:11px;">${esc(e.source_id)} <strong>-[${esc(e.relation)}]-></strong> ${esc(e.target_id)}</td>
           <td><span class="badge">${esc(e.evidence_tier)}</span></td>
-          <td><button class="btn btn-ghost btn-xs" onclick="fmDeleteEdge(${s}, ${t}, ${r})">🗑️</button></td>
-        </tr>`;
+          <td>${fmEpistemicBadge(props)}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn-ghost btn-xs" onclick="fmSelectEdgeForFeedback(${s}, ${t}, ${r})" title="选中此边提交反馈">🧪 反馈</button>
+            ${histBtn}
+            <button class="btn btn-ghost btn-xs" onclick="fmDeleteEdge(${s}, ${t}, ${r})">🗑️</button>
+          </td>
+        </tr>${histRows}`;
       }).join("") + `</tbody></table>`;
   } catch (e) {
     box.innerHTML = `<div class="empty">加载关系边失败: ${esc(e.message)}</div>`;
+  }
+}
+
+function fmSelectEdgeForFeedback(src, dst, rel) {
+  const sEl = document.getElementById("fm-fb-src");
+  const dEl = document.getElementById("fm-fb-dst");
+  const rEl = document.getElementById("fm-fb-rel");
+  const oEl = document.getElementById("fm-fb-outcome");
+  if (sEl) sEl.value = src || "";
+  if (dEl) dEl.value = dst || "";
+  if (rEl) rEl.value = rel || "depends_on";
+  if (oEl) {
+    oEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    oEl.focus();
+  }
+}
+
+function fmToggleEdgeHistory(idx) {
+  document.getElementById(`fm-edge-hist-${idx}`)?.classList.toggle("hidden");
+}
+
+async function fmSubmitEdgeFeedback() {
+  const source_id = document.getElementById("fm-fb-src")?.value?.trim() || "";
+  const target_id = document.getElementById("fm-fb-dst")?.value?.trim() || "";
+  const relation = document.getElementById("fm-fb-rel")?.value?.trim() || "";
+  const outcome = document.getElementById("fm-fb-outcome")?.value || "confirmed";
+  const weightRaw = Number(document.getElementById("fm-fb-weight")?.value || "1.0");
+  const evidence_weight = Number.isFinite(weightRaw) && weightRaw > 0 ? weightRaw : 1.0;
+  const note = document.getElementById("fm-fb-note")?.value?.trim() || undefined;
+  const pre_state = document.getElementById("fm-fb-pre")?.value?.trim() || undefined;
+  const intervention = document.getElementById("fm-fb-intervention")?.value?.trim() || undefined;
+  const post_state = document.getElementById("fm-fb-post")?.value?.trim() || undefined;
+
+  if (!source_id || !target_id || !relation) {
+    return setFmStatus("fm-fb-msg", "请填写 source_id、target_id 与 relation", true);
+  }
+  if (outcome === "interventional_verified" && (!pre_state || !intervention || !post_state)) {
+    return setFmStatus("fm-fb-msg", "interventional_verified 必须同时填写 pre_state、intervention 与 post_state", true);
+  }
+
+  const payload = { source_id, target_id, relation, outcome, evidence_weight, note, pre_state, intervention, post_state };
+  mirrorBlackScreen(
+    `agent-body fact manual edge-feedback --source-id "${source_id}" --target-id "${target_id}" --relation ${relation} --outcome ${outcome} --json`,
+    "body_state",
+    { action: "fact_edge_feedback", ...payload }
+  );
+  try {
+    const rep = await apiPost("/api/v1/facts/edges/feedback", payload);
+    const qTag = rep.quarantined ? " [已隔离]" : "";
+    setFmStatus(
+      "fm-fb-msg",
+      `✅ 反馈已记录: status=${rep.epistemic_status} tier=${rep.evidence_tier} conf=${Number(rep.confidence).toFixed(2)}${qTag}`,
+      false
+    );
+    fmLoadEdges();
+  } catch (e) {
+    setFmStatus("fm-fb-msg", `❌ ${e.message}`, true);
   }
 }
 

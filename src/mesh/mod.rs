@@ -276,7 +276,12 @@ pub fn handle_mesh_graph(
 
     if q.is_empty() {
         let nodes = storage.list_all_fact_nodes(50).unwrap_or_default();
-        let edges = storage.list_all_fact_edges(100).unwrap_or_default();
+        let edges: Vec<_> = storage
+            .list_all_fact_edges(100)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| !e.is_quarantined())
+            .collect();
         return WebResponse::success(serde_json::json!({
             "node_id": System::host_name().unwrap_or_else(|| "unknown-node".to_string()),
             "nodes_count": nodes.len(),
@@ -893,5 +898,55 @@ mod tests {
             .send_transfer("http://127.0.0.1:18765", &outside_file, "agent-a")
             .unwrap_err();
         assert!(transfer_err.to_string().contains("transfer_allowed_roots"));
+    }
+
+    #[test]
+    fn test_mesh_graph_filters_quarantined_edges() {
+        use crate::storage::Storage;
+        let storage = Storage::open_in_memory().expect("open storage");
+        for id in ["service:a", "service:b", "service:c"] {
+            storage
+                .upsert_fact_node(&crate::storage::models::FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "service".to_string(),
+                    name: id.to_string(),
+                    label: id.to_string(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("node");
+        }
+        storage
+            .upsert_fact_edge(&crate::storage::models::FactEdgeRecord::new_explicit(
+                "service:a",
+                "service:b",
+                "depends_on",
+                serde_json::json!({}),
+                0.9,
+            ))
+            .expect("ok edge");
+        storage
+            .upsert_fact_edge(&crate::storage::models::FactEdgeRecord::new_explicit(
+                "service:a",
+                "service:c",
+                "causes",
+                serde_json::json!({"epistemic_status": "quarantined"}),
+                0.9,
+            ))
+            .expect("q edge");
+
+        let req = make_req(Method::Get, "/api/v1/mesh/graph", None, vec![]);
+        let resp = handle_mesh_graph(&req, storage.provider().as_ref(), &None);
+        assert_eq!(resp.status, StatusCode::OK);
+        let val: serde_json::Value = serde_json::from_slice(&resp.body).expect("json body");
+        let edges = val
+            .get("data")
+            .and_then(|d| d.get("edges"))
+            .or_else(|| val.get("edges"))
+            .and_then(|v| v.as_array())
+            .expect("edges array");
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0]["target_id"], "service:b");
+        assert!(edges.iter().all(|e| e["target_id"] != "service:c"));
     }
 }

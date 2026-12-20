@@ -203,6 +203,7 @@ impl McpToolRegistry {
                             asset_type: search_opts.asset_type.clone(),
                             domain: search_opts.domain.clone(),
                             kv_filter: search_opts.kv_filter.clone(),
+                            auto_heal: cfg.runtime.auto_heal_on_hindering,
                         };
                         let rep = crate::body::ShadowAbEngine::compare_asset_search_detailed(
                             &self.storage,

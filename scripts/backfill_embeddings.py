@@ -19,6 +19,7 @@ import json
 import sqlite3
 import struct
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -61,6 +62,65 @@ def _build_opener(ollama_url: str) -> urllib.request.OpenerDirector:
     if host in ("127.0.0.1", "localhost", "::1"):
         return urllib.request.build_opener(urllib.request.ProxyHandler({}))
     return urllib.request.build_opener()
+
+
+def preflight_ollama(ollama_url: str, model: str, timeout: int = 5) -> tuple[bool, str]:
+    """探测 Ollama 服务可用性与目标模型是否存在，避免离线时刷屏报错。"""
+    base = ollama_url.rstrip("/")
+    tags_url = f"{base}/api/tags"
+    req = urllib.request.Request(tags_url, method="GET")
+    opener = _build_opener(ollama_url)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return (
+            False,
+            f"❌ Ollama 服务返回异常 HTTP {exc.code} ({tags_url})\n"
+            f"💡 请检查 --ollama-url 参数或 Ollama 服务状态后重试。",
+        )
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return (
+            False,
+            f"❌ 无法连接本地 Ollama 服务 ({ollama_url}): {reason}\n"
+            f"💡 请先启动 Ollama：\n"
+            f"   - macOS: open -a Ollama 或 ollama serve\n"
+            f"   - Linux: systemctl start ollama\n"
+            f"   也可以通过 --ollama-url <URL> 指定其他地址，或加 --dry-run 仅统计缺失条数。",
+        )
+    except Exception as exc:
+        return (
+            False,
+            f"❌ 解析 Ollama 服务响应失败 ({tags_url}): {exc}\n"
+            f"💡 请确认 {ollama_url} 是可用的 Ollama 服务地址。",
+        )
+
+    raw_models = data.get("models", []) if isinstance(data, dict) else []
+    installed: list[str] = []
+    for entry in raw_models:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name") or entry.get("model")
+        if isinstance(name, str) and name.strip():
+            installed.append(name.strip())
+
+    target = model.strip()
+    candidates = {target}
+    if ":" not in target:
+        candidates.add(f"{target}:latest")
+
+    if not any(name in candidates for name in installed):
+        preview = ", ".join(installed[:8]) if installed else "(无已安装模型)"
+        if len(installed) > 8:
+            preview += f" ... 等 {len(installed)} 个"
+        return (
+            False,
+            f"❌ Ollama 服务在线 ({ollama_url})，但未找到模型 {model}\n"
+            f"   当前已安装模型: {preview}\n"
+            f"💡 请先拉取模型：ollama pull {model}，或通过 --model <NAME> 指定已安装的 Embedding 模型。",
+        )
+    return (True, "")
 
 
 def fetch_ollama_embedding(ollama_url: str, model: str, text: str, timeout: int = 30) -> list[float]:
@@ -143,6 +203,7 @@ def backfill_table(
     batch_size: int = 25,
     fact_types: str = "core",
     include_domain_terms: bool = False,
+    max_consecutive_conn_errors: int = 3,
 ) -> tuple[int, int]:
     cur = conn.cursor()
     where_sql, where_params, order_sql = build_table_query_spec(
@@ -160,7 +221,9 @@ def backfill_table(
     updated = 0
     failed = 0
     pending_in_batch = 0
+    consecutive_conn_errors = 0
     commit_every = max(1, batch_size)
+    conn_limit = max(1, max_consecutive_conn_errors)
     for key, text in rows:
         prompt = (text or str(key)).strip() or str(key)
         if dry_run:
@@ -185,11 +248,24 @@ def backfill_table(
                 )
             updated += 1
             pending_in_batch += 1
+            consecutive_conn_errors = 0
             if pending_in_batch >= commit_every:
                 conn.commit()
                 pending_in_batch = 0
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
+            failed += 1
+            consecutive_conn_errors += 1
+            print(f"  ⚠️ {table}[{key}] 补齐失败: {exc}", file=sys.stderr)
+            if consecutive_conn_errors >= conn_limit:
+                print(
+                    f"  ⛔ 连续 {consecutive_conn_errors} 次连接 Ollama 失败，"
+                    f"已提前中止 {table} 表补齐以避免刷屏，请检查 Ollama 服务状态后重试。",
+                    file=sys.stderr,
+                )
+                break
         except Exception as exc:
             failed += 1
+            consecutive_conn_errors = 0
             print(f"  ⚠️ {table}[{key}] 补齐失败: {exc}", file=sys.stderr)
     if not dry_run and pending_in_batch > 0:
         conn.commit()
@@ -237,6 +313,23 @@ def main() -> int:
     conn = sqlite3.connect(args.db, timeout=30.0)
     conn.execute("PRAGMA busy_timeout = 30000;")
 
+    pre_missing = count_remaining_missing(
+        conn,
+        fact_types=args.fact_types,
+        include_domain_terms=args.include_domain_terms,
+    )
+    if not args.dry_run and sum(pre_missing) == 0:
+        conn.close()
+        print("✅ 无需补齐: 当前缺失记录为 0 (assets=0, fact_nodes=0, memories=0)")
+        return 0
+
+    if not args.dry_run:
+        ok, err_msg = preflight_ollama(args.ollama_url, args.model)
+        if not ok:
+            conn.close()
+            print(err_msg, file=sys.stderr)
+            return 2
+
     targets = [
         ("fact_nodes", "id", "COALESCE(node_type, '') || ' ' || COALESCE(name, '') || ' ' || COALESCE(properties, '')"),
         ("assets", "path", "COALESCE(type, '') || ' ' || COALESCE(path, '') || ' ' || COALESCE(description, '')"),
@@ -270,10 +363,26 @@ def main() -> int:
     )
     conn.close()
 
-    print(
-        f"✅ 补齐完成 (dry_run={args.dry_run}): 本次更新 {total_updated} 条, 失败 {total_failed} 条 | "
-        f"剩余缺失: assets={rem_assets}, fact_nodes={rem_facts}, memories={rem_mems}"
-    )
+    if args.dry_run:
+        print(
+            f"ℹ️ 演练模式 (dry_run=True): 待补齐 {total_updated} 条 | "
+            f"当前缺失: assets={rem_assets}, fact_nodes={rem_facts}, memories={rem_mems}"
+        )
+    elif total_failed == 0:
+        print(
+            f"✅ 补齐完成: 本次更新 {total_updated} 条, 失败 0 条 | "
+            f"剩余缺失: assets={rem_assets}, fact_nodes={rem_facts}, memories={rem_mems}"
+        )
+    elif total_updated > 0:
+        print(
+            f"⚠️ 部分补齐完成: 本次更新 {total_updated} 条, 失败 {total_failed} 条 | "
+            f"剩余缺失: assets={rem_assets}, fact_nodes={rem_facts}, memories={rem_mems}"
+        )
+    else:
+        print(
+            f"❌ 补齐失败: 本次更新 0 条, 失败 {total_failed} 条 | "
+            f"剩余缺失: assets={rem_assets}, fact_nodes={rem_facts}, memories={rem_mems}"
+        )
     return 1 if total_failed > 0 else 0
 
 

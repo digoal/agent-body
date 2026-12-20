@@ -7,6 +7,34 @@ use super::shell_guard::{
     push_target, ShellAnalysis, ShellToken,
 };
 
+/// 统一解析 `-X val`、`--long val`、`--long=val`、`-Xval` 四种常见 CLI 选项值并推进索引。
+fn take_flag_val<'a>(
+    args: &[&'a ShellToken],
+    i: &mut usize,
+    short: Option<&str>,
+    long: Option<&str>,
+) -> Option<&'a str> {
+    let t = args[*i].text.as_str();
+    if short == Some(t) || long == Some(t) {
+        let val = args.get(*i + 1).map(|tok| tok.text.as_str());
+        *i += 2;
+        return val;
+    }
+    if let Some(l) = long {
+        if let Some(rest) = t.strip_prefix(l).and_then(|s| s.strip_prefix('=')) {
+            *i += 1;
+            return Some(rest);
+        }
+    }
+    if let Some(s) = short {
+        if t.len() > s.len() && t.starts_with(s) {
+            *i += 1;
+            return Some(&t[s.len()..]);
+        }
+    }
+    None
+}
+
 pub(super) fn extract_segment_write_targets(
     cmd_bin: &str,
     args: &[&ShellToken],
@@ -120,17 +148,12 @@ pub(super) fn extract_segment_write_targets(
             let mut positional = Vec::new();
             let mut i = 0;
             while i < args.len() {
-                let t = args[i].text.as_str();
-                if matches!(t, "-t" | "--target-directory") {
-                    if let Some(d) = args.get(i + 1) {
-                        target_dir = Some(&d.text);
-                    }
-                    i += 2;
+                if let Some(d) = take_flag_val(args, &mut i, Some("-t"), Some("--target-directory")) {
+                    target_dir = Some(d);
                     continue;
                 }
-                if let Some(d) = t.strip_prefix("--target-directory=") {
-                    target_dir = Some(d);
-                } else if !t.starts_with('-') {
+                let t = args[i].text.as_str();
+                if !t.starts_with('-') {
                     positional.push(t);
                 }
                 i += 1;
@@ -253,16 +276,8 @@ fn extract_download_write_targets(
                 i += 1;
                 continue;
             }
-            if t == "--output-dir" {
-                if let Some(dir) = args.get(i + 1) {
-                    dir_prefix = Some(normalize_shell_path(&dir.text, cwd));
-                }
-                i += 2;
-                continue;
-            }
-            if let Some(dir) = t.strip_prefix("--output-dir=") {
+            if let Some(dir) = take_flag_val(args, &mut i, None, Some("--output-dir")) {
                 dir_prefix = Some(normalize_shell_path(dir, cwd));
-                i += 1;
                 continue;
             }
             if !t.starts_with('-') && (first_url.is_none() || (t.contains("://") && !first_url.is_some_and(|u| u.contains("://")))) {
@@ -288,19 +303,8 @@ fn extract_download_write_targets(
             }
         }
         if cmd_bin == "wget" {
-            if matches!(t, "-P" | "--directory-prefix") {
-                if let Some(dir) = args.get(i + 1) {
-                    dir_prefix = Some(normalize_shell_path(&dir.text, cwd));
-                }
-                i += 2;
-                continue;
-            }
-            if let Some(dir) = t
-                .strip_prefix("--directory-prefix=")
-                .or_else(|| (t.len() > 2 && t.starts_with("-P")).then(|| &t[2..]))
-            {
+            if let Some(dir) = take_flag_val(args, &mut i, Some("-P"), Some("--directory-prefix")) {
                 dir_prefix = Some(normalize_shell_path(dir, cwd));
-                i += 1;
                 continue;
             }
             if t == "--spider" {
@@ -337,31 +341,15 @@ fn extract_rsync_write_targets(
     let mut i = 0;
     while i < args.len() {
         let t = args[i].text.as_str();
+        const RSYNC_VAL_FLAGS: &[&str] = &[
+            "-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from",
+            "--files-from", "--bwlimit", "--chmod", "--chown", "--compare-dest", "--copy-dest",
+            "--link-dest", "--log-file", "--out-format", "--port", "--timeout", "--temp-dir",
+            "--backup-dir", "--suffix", "--iconv",
+        ];
         if t == "--dry-run" || (t.starts_with('-') && !t.starts_with("--") && t.contains('n')) {
             dry_run = true;
-        } else if matches!(
-            t,
-            "-e" | "--rsh"
-                | "--exclude"
-                | "--include"
-                | "--exclude-from"
-                | "--include-from"
-                | "--files-from"
-                | "--bwlimit"
-                | "--chmod"
-                | "--chown"
-                | "--compare-dest"
-                | "--copy-dest"
-                | "--link-dest"
-                | "--log-file"
-                | "--out-format"
-                | "--port"
-                | "--timeout"
-                | "--temp-dir"
-                | "--backup-dir"
-                | "--suffix"
-                | "--iconv"
-        ) {
+        } else if RSYNC_VAL_FLAGS.contains(&t) {
             i += 2;
             continue;
         } else if !t.starts_with('-') {
@@ -444,6 +432,14 @@ fn extract_tar_write_targets(
     let mut archive: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
+        if let Some(d) = take_flag_val(args, &mut i, Some("-C"), Some("--directory")) {
+            extract_dir = Some(normalize_shell_path(d, cwd));
+            continue;
+        }
+        if let Some(a) = take_flag_val(args, &mut i, Some("-f"), Some("--file")) {
+            archive = Some(a);
+            continue;
+        }
         let t = args[i].text.as_str();
         if t == "-t" || t == "--list" {
             is_list = true;
@@ -451,25 +447,6 @@ fn extract_tar_write_targets(
             is_extract = true;
         } else if matches!(t, "--create" | "--append" | "--update") {
             is_create = true;
-        } else if matches!(t, "-C" | "--directory") {
-            if let Some(d) = args.get(i + 1) {
-                extract_dir = Some(normalize_shell_path(&d.text, cwd));
-            }
-            i += 2;
-            continue;
-        } else if let Some(d) = t
-            .strip_prefix("--directory=")
-            .or_else(|| (t.len() > 2 && t.starts_with("-C")).then(|| &t[2..]))
-        {
-            extract_dir = Some(normalize_shell_path(d, cwd));
-        } else if matches!(t, "-f" | "--file") {
-            if let Some(a) = args.get(i + 1) {
-                archive = Some(&a.text);
-            }
-            i += 2;
-            continue;
-        } else if let Some(a) = t.strip_prefix("--file=") {
-            archive = Some(a);
         } else if (t.starts_with('-') && !t.starts_with("--"))
             || (i == 0 && !t.starts_with('-') && t.bytes().all(|b| b.is_ascii_alphabetic()))
         {
@@ -528,15 +505,9 @@ fn extract_unzip_write_targets(
         if matches!(t, "-l" | "-t" | "-Z" | "-p") {
             return;
         }
-        if t == "-d" {
-            if let Some(d) = args.get(i + 1) {
-                dest_dir = Some(normalize_shell_path(&d.text, cwd));
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(d) = t.strip_prefix("-d").filter(|s| !s.is_empty()) {
+        if let Some(d) = take_flag_val(args, &mut i, Some("-d"), None) {
             dest_dir = Some(normalize_shell_path(d, cwd));
+            continue;
         }
         i += 1;
     }
@@ -665,16 +636,8 @@ fn extract_git_write_targets(
     while i < args.len() {
         let t = args[i].text.as_str();
         if subcmd.is_none() {
-            if t == "-C" {
-                if let Some(dir) = args.get(i + 1) {
-                    git_dir = Some(normalize_shell_path(&dir.text, cwd));
-                }
-                i += 2;
-                continue;
-            }
-            if let Some(dir) = t.strip_prefix("-C") {
+            if let Some(dir) = take_flag_val(args, &mut i, Some("-C"), None) {
                 git_dir = Some(normalize_shell_path(dir, cwd));
-                i += 1;
                 continue;
             }
             if matches!(
@@ -701,26 +664,15 @@ fn extract_git_write_targets(
     let repo_cwd = git_dir.as_deref().or(cwd);
 
     if sub == "clone" {
+        const CLONE_VAL_FLAGS: &[&str] = &[
+            "-b", "--branch", "-o", "--origin", "--depth", "-c", "--config",
+            "--reference", "--separate-git-dir", "-j", "--jobs", "-u", "--upload-pack", "--template",
+        ];
         let mut pos = Vec::new();
         let mut j = 0;
         while j < after_subcmd.len() {
             let a = after_subcmd[j];
-            if matches!(
-                a,
-                "-b" | "--branch"
-                    | "-o"
-                    | "--origin"
-                    | "--depth"
-                    | "-c"
-                    | "--config"
-                    | "--reference"
-                    | "--separate-git-dir"
-                    | "-j"
-                    | "--jobs"
-                    | "-u"
-                    | "--upload-pack"
-                    | "--template"
-            ) {
+            if CLONE_VAL_FLAGS.contains(&a) {
                 j += 2;
                 continue;
             }
@@ -745,26 +697,11 @@ fn extract_git_write_targets(
         return;
     }
 
-    let is_mutating = matches!(
-        sub,
-        "checkout"
-            | "restore"
-            | "reset"
-            | "clean"
-            | "rm"
-            | "mv"
-            | "apply"
-            | "am"
-            | "merge"
-            | "rebase"
-            | "cherry-pick"
-            | "stash"
-            | "commit"
-            | "pull"
-            | "switch"
-            | "revert"
-    );
-    if !is_mutating {
+    const MUTATING_SUBCMDS: &[&str] = &[
+        "checkout", "restore", "reset", "clean", "rm", "mv", "apply", "am",
+        "merge", "rebase", "cherry-pick", "stash", "commit", "pull", "switch", "revert",
+    ];
+    if !MUTATING_SUBCMDS.contains(&sub) {
         return;
     }
 

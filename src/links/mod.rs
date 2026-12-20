@@ -405,9 +405,9 @@ impl LinksEngine {
         }
 
         let tiers: Vec<&str> = if include_semantic {
-            vec!["L1_EXPLICIT", "L2_STRUCTURAL", "L3_SEMANTIC"]
+            vec!["L1_EXPLICIT", "L1_INTERVENTIONAL", "L2_STRUCTURAL", "L3_SEMANTIC"]
         } else {
-            vec!["L1_EXPLICIT", "L2_STRUCTURAL"]
+            vec!["L1_EXPLICIT", "L1_INTERVENTIONAL", "L2_STRUCTURAL"]
         };
 
         for cand in Self::resolve_fact_graph_candidates(node_type, node_id) {

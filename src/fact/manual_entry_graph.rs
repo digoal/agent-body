@@ -253,6 +253,9 @@ impl FactManualEntryService {
             let safe_props = SecretRedactor::redact_json_value(&raw_props);
             if let Some(obj) = safe_props.as_object() {
                 for (k, v) in obj {
+                    if FactEdgeRecord::RESERVED_EPISTEMIC_PROP_KEYS.contains(&k.as_str()) {
+                        continue;
+                    }
                     props.insert(k.clone(), v.clone());
                 }
             } else if !safe_props.is_null() {

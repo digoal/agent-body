@@ -120,6 +120,12 @@ pub(crate) fn record_bypass_event(
     );
 }
 
+/// 仅真实检索对照（`asset_search`）参与胜率/均值/裁决与 Simpson 分层统计；
+/// `hook_pre` / `lease_mislead` 等异构事件单独保留在 `by_kind` 与告警建议中，避免混杂污染。
+fn is_retrieval_ab_kind(kind: &str) -> bool {
+    kind == "asset_search"
+}
+
 /// 记录 `shadow_ab` 下 Pre-Hook 的影子干预判定（用于统计拦截收益与潜在误伤）
 pub(crate) fn record_hook_shadow(
     storage: &Storage,
@@ -168,9 +174,9 @@ pub(crate) fn record_hook_shadow(
         },
         hindering_flags: vec![],
         auto_healed_count: 0,
-        query_shape: classify_query_shape(target),
-        scope_scale: classify_scope_scale(0, if has_warnings { 1 } else { 0 }),
-        latency_regime: classify_latency_regime(0),
+        query_shape: "non_retrieval".to_string(),
+        scope_scale: "non_retrieval".to_string(),
+        latency_regime: "non_retrieval".to_string(),
     };
     let delta_json = serde_json::to_value(&cmp).unwrap_or_else(|_| serde_json::json!({}));
     AuditLogger::record_best_effort(
@@ -210,9 +216,9 @@ pub(crate) fn record_lease_mislead_h5(storage: &Storage, target: &str, reason: &
         body_sample_paths: vec![SecretRedactor::redact_single_line(target)],
         hindering_flags: vec!["H5_LEASE_MISLEAD".to_string()],
         auto_healed_count: 0,
-        query_shape: classify_query_shape(target),
-        scope_scale: classify_scope_scale(0, 1),
-        latency_regime: classify_latency_regime(0),
+        query_shape: "non_retrieval".to_string(),
+        scope_scale: "non_retrieval".to_string(),
+        latency_regime: "non_retrieval".to_string(),
     };
     let delta_json = serde_json::to_value(&cmp).unwrap_or_else(|_| serde_json::json!({}));
     AuditLogger::record_best_effort(
@@ -253,14 +259,17 @@ pub(crate) fn build_ab_report(
             if let Ok(mut cmp) =
                 serde_json::from_value::<ShadowAbComparison>(ev.before_after_delta.clone())
             {
-                if cmp.query_shape.trim().is_empty() {
-                    cmp.query_shape = classify_query_shape(&cmp.query);
-                }
-                if cmp.scope_scale.trim().is_empty() {
-                    cmp.scope_scale = classify_scope_scale(cmp.live_hit_count, cmp.body_hit_count);
-                }
-                if cmp.latency_regime.trim().is_empty() {
-                    cmp.latency_regime = classify_latency_regime(cmp.live_elapsed_us);
+                if is_retrieval_ab_kind(&cmp.kind) {
+                    if cmp.query_shape.trim().is_empty() {
+                        cmp.query_shape = classify_query_shape(&cmp.query);
+                    }
+                    if cmp.scope_scale.trim().is_empty() {
+                        cmp.scope_scale =
+                            classify_scope_scale(cmp.live_hit_count, cmp.body_hit_count);
+                    }
+                    if cmp.latency_regime.trim().is_empty() {
+                        cmp.latency_regime = classify_latency_regime(cmp.live_elapsed_us);
+                    }
                 }
                 comparisons.push(cmp);
             }
@@ -268,6 +277,8 @@ pub(crate) fn build_ab_report(
     }
 
     let shadow_comparisons = comparisons.len();
+    let mut retrieval_comparisons = 0usize;
+    let mut lease_mislead_incidents = 0usize;
     let mut body_wins = 0usize;
     let mut ties = 0usize;
     let mut body_regressions = 0usize;
@@ -282,6 +293,17 @@ pub(crate) fn build_ab_report(
     let mut worst_regressions: Vec<ShadowAbComparison> = Vec::new();
 
     for cmp in &comparisons {
+        groups.entry(cmp.kind.clone()).or_default().push(cmp);
+        if !is_retrieval_ab_kind(&cmp.kind) {
+            if cmp.kind == "lease_mislead" {
+                lease_mislead_incidents += 1;
+            }
+            if cmp.verdict == "body_stale" || cmp.verdict == "body_regression" {
+                worst_regressions.push(cmp.clone());
+            }
+            continue;
+        }
+        retrieval_comparisons += 1;
         match cmp.verdict.as_str() {
             "body_win" => body_wins += 1,
             "body_stale" => {
@@ -298,11 +320,6 @@ pub(crate) fn build_ab_report(
         sum_body_us += cmp.body_elapsed_us as f64;
         sum_tok_save += cmp.token_savings_pct;
         sum_recall += cmp.recall_vs_live_pct;
-        groups.entry(cmp.kind.clone()).or_default().push(cmp);
-        strata_groups
-            .entry(("kind".to_string(), cmp.kind.clone()))
-            .or_default()
-            .push(cmp);
         strata_groups
             .entry(("query_shape".to_string(), cmp.query_shape.clone()))
             .or_default()
@@ -317,14 +334,14 @@ pub(crate) fn build_ab_report(
             .push(cmp);
     }
 
-    let denom = shadow_comparisons.max(1) as f64;
-    let win_rate_pct = if shadow_comparisons > 0 {
+    let denom = retrieval_comparisons.max(1) as f64;
+    let win_rate_pct = if retrieval_comparisons > 0 {
         (body_wins as f64 / denom) * 100.0
     } else {
         0.0
     };
     let negative_cnt = body_regressions + body_stale_incidents;
-    let regression_rate_pct = if shadow_comparisons > 0 {
+    let regression_rate_pct = if retrieval_comparisons > 0 {
         (negative_cnt as f64 / denom) * 100.0
     } else {
         0.0
@@ -377,19 +394,20 @@ pub(crate) fn build_ab_report(
     }
 
     let simpson_alerts = detect_simpson_reversals(
-        shadow_comparisons,
+        retrieval_comparisons,
         win_rate_pct,
         regression_rate_pct,
         &by_stratum,
     );
     let simpson_reversal_detected = !simpson_alerts.is_empty();
 
-    let (mut verdict, mut verdict_summary) = if shadow_comparisons < 3 {
+    let (mut verdict, mut verdict_summary) = if retrieval_comparisons < 3 {
         (
             "INSUFFICIENT_DATA".to_string(),
             format!(
-                "当前仅采集到 {} 次对照样本（至少建议 >= 3 次真实检索/任务后评估）",
-                shadow_comparisons
+                "当前仅采集到 {} 次真实检索对照样本（含 {} 条异构事件，至少建议 >= 3 次 asset_search 对照后评估）",
+                retrieval_comparisons,
+                shadow_comparisons.saturating_sub(retrieval_comparisons)
             ),
         )
     } else if regression_rate_pct >= 25.0 || body_stale_incidents > 0 && regression_rate_pct >= 15.0
@@ -470,9 +488,15 @@ pub(crate) fn build_ab_report(
                 .to_string(),
         );
     }
+    if lease_mislead_incidents > 0 {
+        recommendations.push(format!(
+            "检测到 {} 次 H5 乐观租约误导事件（已隔离于检索胜率之外），建议排查 Watcher/写通失效链路并执行 `agent-body feedback reconcile`。",
+            lease_mislead_incidents
+        ));
+    }
     if cfg.effective_mcp_profile() == McpToolProfile::Full {
         recommendations.push(
-            "当前 MCP Profile 为 `full`（43 工具全量 Schema）；建议切换 `mcp_profile = \"core\"` 削减 ~78% 工具定义上下文税。"
+            "当前 MCP Profile 为 `full`（43 工具全量 Schema）；建议切换 `mcp_profile = \"core\"` 削减 ~92% 工具定义上下文税。"
                 .to_string(),
         );
     }
@@ -495,22 +519,22 @@ pub(crate) fn build_ab_report(
         body_stale_incidents,
         win_rate_pct: (win_rate_pct * 10.0).round() / 10.0,
         regression_rate_pct: (regression_rate_pct * 10.0).round() / 10.0,
-        avg_live_us: if shadow_comparisons > 0 {
+        avg_live_us: if retrieval_comparisons > 0 {
             sum_live_us / denom
         } else {
             0.0
         },
-        avg_body_us: if shadow_comparisons > 0 {
+        avg_body_us: if retrieval_comparisons > 0 {
             sum_body_us / denom
         } else {
             0.0
         },
-        avg_token_savings_pct: if shadow_comparisons > 0 {
+        avg_token_savings_pct: if retrieval_comparisons > 0 {
             sum_tok_save / denom
         } else {
             0.0
         },
-        avg_recall_vs_live_pct: if shadow_comparisons > 0 {
+        avg_recall_vs_live_pct: if retrieval_comparisons > 0 {
             sum_recall / denom
         } else {
             0.0
@@ -542,7 +566,7 @@ fn detect_simpson_reversals(
     let rounded_global_win = (global_win_rate_pct * 10.0).round() / 10.0;
     let mut alerts = Vec::new();
 
-    for dim in ["kind", "query_shape", "scope_scale", "latency_regime"] {
+    for dim in ["query_shape", "scope_scale", "latency_regime"] {
         let dim_items: Vec<&AbStratumStats> =
             by_stratum.iter().filter(|s| s.dimension == dim).collect();
         let best_opposing = dim_items
@@ -730,5 +754,90 @@ mod tests {
             .by_stratum
             .iter()
             .any(|s| s.dimension == "query_shape" && s.stratum == "natural_phrase" && s.comparisons == 4));
+    }
+
+    #[test]
+    fn hook_pre_warnings_do_not_pollute_retrieval_win_rate_or_means() {
+        let storage = Storage::open_in_memory().expect("open storage");
+        let cfg = Config::default();
+
+        for i in 0..4 {
+            record_cmp(
+                &storage,
+                &format!("query_{}", i),
+                "body_regression",
+                3,
+                1,
+                4_000,
+                false,
+            );
+        }
+        for i in 0..10 {
+            record_hook_shadow(&storage, "edit_file", &format!("/tmp/f{}.rs", i), false, true, 50);
+        }
+        record_lease_mislead_h5(&storage, "/tmp/stale.rs", "mtime changed", "sess-1");
+
+        let rep = build_ab_report(&storage, &cfg, "7d", 100).expect("build report");
+        assert_eq!(rep.shadow_comparisons, 15);
+        assert_eq!(rep.body_wins, 0);
+        assert_eq!(rep.body_regressions, 4);
+        assert_eq!(rep.body_stale_incidents, 0);
+        assert_eq!(rep.win_rate_pct, 0.0);
+        assert_eq!(rep.regression_rate_pct, 100.0);
+        assert!((rep.avg_live_us - 4_000.0).abs() < 1e-6);
+        assert!((rep.avg_body_us - 500.0).abs() < 1e-6);
+        assert!((rep.avg_recall_vs_live_pct - 0.0).abs() < 1e-6);
+        assert_eq!(rep.verdict, "HURTING_INVESTIGATE");
+        assert!(rep.by_kind.iter().any(|k| k.kind == "hook_pre" && k.comparisons == 10));
+        assert!(rep.by_kind.iter().any(|k| k.kind == "lease_mislead" && k.comparisons == 1));
+        assert!(rep.by_stratum.iter().all(|s| s.dimension != "kind"));
+        assert!(rep.recommendations.iter().any(|r| r.contains("H5")));
+    }
+
+    #[test]
+    fn only_hook_pre_events_report_insufficient_data() {
+        let storage = Storage::open_in_memory().expect("open storage");
+        let cfg = Config::default();
+
+        for i in 0..5 {
+            record_hook_shadow(&storage, "run_command", &format!("cmd_{}", i), true, true, 20);
+        }
+
+        let rep = build_ab_report(&storage, &cfg, "7d", 100).expect("build report");
+        assert_eq!(rep.shadow_comparisons, 5);
+        assert_eq!(rep.body_wins, 0);
+        assert_eq!(rep.win_rate_pct, 0.0);
+        assert_eq!(rep.verdict, "INSUFFICIENT_DATA");
+    }
+
+    #[test]
+    fn hook_pre_does_not_mask_asset_search_simpson_reversal() {
+        let storage = Storage::open_in_memory().expect("open storage");
+        let cfg = Config::default();
+
+        for i in 0..14 {
+            record_cmp(
+                &storage,
+                &format!("FactEdgeRecord_{}", i),
+                "body_win",
+                3,
+                3,
+                2_000,
+                false,
+            );
+        }
+        record_cmp(&storage, "如何 优化 慢查询", "body_regression", 3, 1, 2_000, false);
+        record_cmp(&storage, "怎么 排查 死锁", "body_regression", 3, 1, 2_000, false);
+        for i in 0..8 {
+            record_hook_shadow(&storage, "write_file", &format!("/tmp/w{}.rs", i), false, true, 15);
+        }
+
+        let rep = build_ab_report(&storage, &cfg, "7d", 100).expect("build report");
+        assert_eq!(rep.shadow_comparisons, 24);
+        assert_eq!(rep.win_rate_pct, 87.5);
+        assert_eq!(rep.regression_rate_pct, 12.5);
+        assert!(rep.simpson_reversal_detected);
+        assert_eq!(rep.verdict, "MIXED_NEEDS_TUNING");
+        assert!(rep.simpson_alerts.iter().all(|a| a.dimension != "kind"));
     }
 }

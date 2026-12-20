@@ -495,7 +495,40 @@ def run_browser_checks(
             "() => (document.getElementById('fm-asset-msg')?.innerText || '').includes('✅')",
             timeout=10000,
         )
-        print("  ✅ [11/12] 事实层手工录入工作台 (07_fact_manual.js) 资产写入正常")
+        page.fill("#fm-node-id", "svc:e2e-api")
+        page.select_option("#fm-node-type", "service")
+        page.fill("#fm-node-label", "E2E API Service")
+        page.click("#btn-fm-node-save")
+        page.wait_for_function(
+            "() => (document.getElementById('fm-node-msg')?.innerText || '').includes('svc:e2e-api')",
+            timeout=10000,
+        )
+        page.fill("#fm-node-id", "port:e2e-8080")
+        page.select_option("#fm-node-type", "port")
+        page.fill("#fm-node-label", "E2E Port 8080")
+        page.click("#btn-fm-node-save")
+        page.wait_for_function(
+            "() => (document.getElementById('fm-node-msg')?.innerText || '').includes('port:e2e-8080')",
+            timeout=10000,
+        )
+        page.fill("#fm-edge-src", "svc:e2e-api")
+        page.fill("#fm-edge-dst", "port:e2e-8080")
+        page.click("#btn-fm-edge-save")
+        page.wait_for_function(
+            "() => (document.getElementById('fm-edge-msg')?.innerText || '').includes('✅') && (document.getElementById('fm-edges-list')?.innerText || '').includes('svc:e2e-api')",
+            timeout=10000,
+        )
+        page.fill("#fm-fb-src", "svc:e2e-api")
+        page.fill("#fm-fb-dst", "port:e2e-8080")
+        page.fill("#fm-fb-rel", "depends_on")
+        page.select_option("#fm-fb-outcome", "confirmed")
+        page.fill("#fm-fb-note", "Playwright E2E epistemic confirm")
+        page.click("#btn-fm-fb-submit")
+        page.wait_for_function(
+            "() => (document.getElementById('fm-fb-msg')?.innerText || '').includes('✅') && (document.getElementById('fm-edges-list')?.innerText || '').includes('corroborated')",
+            timeout=10000,
+        )
+        print("  ✅ [11/12] 事实层手工录入与认识论反馈工作台 (07_fact_manual.js) 正常")
 
         # 12. 记忆冲突检出与原子权威覆盖工作台 (08_memory_override.js)
         page.click("button.nav-btn[data-view='governance']")

@@ -17,7 +17,7 @@ use crate::placement::{PlacementEngine, PlacementRequest};
 use crate::scanner::Scanner;
 use crate::storage::{Storage, StorageProvider};
 use crate::web::api::WebResponse;
-use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
+use crate::web::http::{HttpRequest, HttpResponse, Method, StatusCode};
 
 /* ─── 21.1.1 领域 A/B/C: Brief / Placement / Assets / Facts / Links ─── */
 
@@ -452,11 +452,31 @@ pub fn handle_links_repair(storage: Arc<dyn StorageProvider>) -> HttpResponse {
 }
 
 pub fn handle_links_mermaid(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
-    let limit = query_str(req, "limit", "25")
-        .parse::<usize>()
-        .unwrap_or(25)
+    let body_json: Option<serde_json::Value> = if req.body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(&req.body).ok()
+    };
+    let limit = body_json
+        .as_ref()
+        .and_then(|v| v.get("limit"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .unwrap_or_else(|| query_str(req, "limit", "25").parse::<usize>().unwrap_or(25))
         .clamp(5, 100);
-    let discover_semantic = query_str(req, "discover_semantic", "false") == "true";
+    let discover_semantic = body_json
+        .as_ref()
+        .and_then(|v| v.get("discover_semantic"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| {
+            matches!(
+                query_str(req, "discover_semantic", "false")
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "true" | "1" | "yes"
+            )
+        });
     let st = Storage::new(storage);
     let mut mining_summary = None;
     if discover_semantic {
@@ -466,12 +486,27 @@ pub fn handle_links_mermaid(req: &HttpRequest, storage: Arc<dyn StorageProvider>
     }
     let engine = LinksEngine::new(Arc::new(st));
     match engine.export_mermaid(limit) {
-        Ok(mermaid) => WebResponse::success(serde_json::json!({
-            "limit": limit,
-            "discover_semantic": discover_semantic,
-            "mining_report": mining_summary,
-            "mermaid": mermaid,
-        })),
+        Ok(mermaid) => {
+            let mut resp = WebResponse::success(serde_json::json!({
+                "limit": limit,
+                "discover_semantic": discover_semantic,
+                "mining_report": mining_summary,
+                "mermaid": mermaid,
+            }));
+            if req.method == Method::Get && discover_semantic {
+                resp.headers
+                    .insert("Deprecation".to_string(), "true".to_string());
+                resp.headers.insert(
+                    "Warning".to_string(),
+                    "299 - \"GET /api/v1/links/mermaid?discover_semantic=true is deprecated; use POST /api/v1/links/mermaid\"".to_string(),
+                );
+                resp.headers.insert(
+                    "Link".to_string(),
+                    "</api/v1/links/mermaid>; rel=\"successor-version\"".to_string(),
+                );
+            }
+            resp
+        }
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Mermaid export failed: {}", e),

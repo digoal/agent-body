@@ -163,7 +163,7 @@ impl Default for RuntimeConfig {
             shadow_primary: default_shadow_primary(),
             shadow_max_live_ms: default_shadow_max_live_ms(),
             ab_sample_rate: default_ab_sample_rate(),
-            auto_heal_on_hindering: default_true_flag(),
+            auto_heal_on_hindering: false,
             token_guard_enabled: default_true_flag(),
             token_guard_max_full_read_bytes: default_token_guard_max_full_read_bytes(),
             token_guard_max_full_read_lines: default_token_guard_max_full_read_lines(),

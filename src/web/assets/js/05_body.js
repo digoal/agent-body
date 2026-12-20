@@ -534,7 +534,7 @@ async function loadBodyRuntimeAndAb() {
         <div class="summary-kpi"><span class="sk-label">生效运行模式</span><span class="sk-val c-cyan">${esc(rt.effective_mode || "-")}</span></div>
         <div class="summary-kpi"><span class="sk-label">MCP 暴露档位</span><span class="sk-val c-green">${esc(rt.effective_mcp_profile || "-")} (${rt.exposed_mcp_tools ?? "-"} / 43 工具)</span></div>
         <div class="summary-kpi"><span class="sk-label">主响应侧</span><span class="sk-val">${esc(rt.shadow_primary || "live")}</span></div>
-        <div class="summary-kpi"><span class="sk-label">H1/H2 自动自愈</span><span class="sk-val">${rt.auto_heal_on_hindering === false ? "关闭" : "开启"}</span></div>
+        <div class="summary-kpi"><span class="sk-label">H1/H2 自动自愈</span><span class="sk-val">${rt.auto_heal_on_hindering === true ? "开启" : "关闭"}</span></div>
       </div>`;
     }
 

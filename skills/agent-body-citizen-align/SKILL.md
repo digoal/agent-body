@@ -2,7 +2,7 @@
 name: agent-body-citizen-align
 description: >
   agent-body 项目的一等公民对齐 Skill。以代码（`make evolution-check` / `make citizen-audit`）为
-  唯一真相源，系统核查 README.md 所声明的全部 16 类一等公民（C01~C16）是否与代码实现完全吻合；
+  唯一真相源，系统核查 README.md 所声明的全部 16 类一等公民（C01~C16，含 C06b 扩展节，共 17 个检查节）是否与代码实现完全吻合；
   对已实现但文档错误的项做原地修正；对代码未实现但 README/EVOLUTION_GUIDE 已规划的项，
   依照 agent-body-developer Skill 的断点续传状态机在当前活跃 roadmap 末尾追加标准 Roadmap 条目。
   触发场景：用户说"对齐 README 一等公民"、"citizen align"、"文档与代码对齐"、"README 对齐"、
@@ -42,7 +42,7 @@ codegraph explore "<SymbolName>"
 
 ## 一、一等公民 16 维全景对齐清单
 
-EVOLUTION_GUIDE.md 定义了 16 类一等公民（四圈层），本 Skill 对每类给出：
+EVOLUTION_GUIDE.md 定义了 16 类一等公民（C01~C16，四圈层，含 C06b 扩展节，共 17 个检查节），本 Skill 对每类给出：
 ① 核查命令或方法、② 常见文档-代码差异模式、③ 对应的修复或 Roadmap 追加规则。
 
 ### Ring 1 · 内核与契约源头
@@ -107,7 +107,7 @@ python3 scripts/evolution_manifest.py --json | python3 -c "import sys,json; prin
 
 | 核查方法 | 常见差异 | 处理规则 |
 |---|---|---|
-| 对照 `src/web/policy_guard.rs`、`src/web/assets/js/*.js`、`docs/manual/08-web-dashboard.md` 与 `docs/releases/v1.2.9.md` | 误将 REST-only 治理能力（`feedback/anti-entropy*`、`skills/*`、`ecosystem/{artifacts,collisions,check-create,promote}`、`sessions/:id/{resources,reclaim}`）宣传为已有前端页面入口；或新增写路由 / `GET /api/v1/ecosystem/artifacts?sync=true\|1\|yes` 漏过 PDP `L1/L2` 与 Bearer 鉴权；或发版说明漏记 9 大活体治理特性 | 明确区分 WebUI+REST（`07_fact_manual.js` 事实层手工录入、`08_memory_override.js` 冲突记忆原子覆盖）与 REST-only；确认 `asset_segments` / `asset_segments_fts` 已纳入 `37` 表统计且 `verify_webui_e2e.py --mode both`（`12/12`）通过 |
+| 对照 `src/web/policy_guard.rs`、`src/web/assets/js/*.js`、`docs/manual/08-web-dashboard.md` 与 `docs/releases/v1.2.9.md` | 误将 REST-only 治理能力（`feedback/anti-entropy*`、`skills/*`、`ecosystem/{artifacts,collisions,check-create,promote}`、`sessions/:id/{resources,reclaim}`）宣传为已有前端页面入口；或新增写路由 / `GET /api/v1/ecosystem/artifacts?sync=true\|1\|yes` 漏过 PDP `L1/L2` 与 Bearer 鉴权；或发版说明漏记 9 大活体治理特性 | 明确区分 WebUI+REST（`07_fact_manual.js` 事实层手工录入与认识论反馈、`08_memory_override.js` 冲突记忆原子覆盖）与 REST-only；确认 `asset_segments` / `asset_segments_fts` 已纳入 `37` 表统计；核对 `fact_edge_feedback`/`L1_INTERVENTIONAL`/`07_fact_manual.js` 反馈 UI 与 `quarantined` 徽标、`is_edge_quarantined` 5 条图消费链路过滤、`ab-report` 同质 `asset_search` Simpson 分层、`ab-compare` 默认只读，且 `verify_webui_e2e.py --mode both`（`12/12`）通过 |
 
 ```bash
 rg "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql | wc -l
@@ -310,7 +310,7 @@ make evolution-check && make citizen-audit
 | 编号 | 一等公民类别 | README/文档声明值 | 代码实际值（命令来源） | 差异类型 | 处理结果 |
 |:---:|---|---|---|:---:|---|
 | C01 | Rustdoc/注释 | — | `make citizen-audit CC-4` | — | — |
-| C02 | 测试套件数 | `900 Passed` | `cargo test --workspace` | — | — |
+| C02 | 测试套件数 | `929 Passed` | `cargo test --workspace` | — | — |
 | C03 | CLI 子命令数 | `33 CLI` | `agent-body --help` | — | — |
 | C04 | MCP 工具数 | `43 MCP` | `make evolution-check` | — | — |
 | C05 | 配置模板 | `config.example.toml` | `make citizen-audit CC-2` | — | — |

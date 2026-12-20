@@ -13,6 +13,8 @@ pub struct MigrationReport {
     pub assets_migrated: usize,
     #[serde(default)]
     pub asset_embeddings_migrated: usize,
+    #[serde(default)]
+    pub asset_segments_migrated: usize,
     pub active_processes_migrated: usize,
     pub memories_migrated: usize,
     pub changes_migrated: usize,
@@ -46,11 +48,17 @@ pub struct MigrationReport {
     pub mesh_dialogues_migrated: usize,
     #[serde(default)]
     pub mesh_transfers_migrated: usize,
+    #[serde(default)]
+    pub agent_artifacts_migrated: usize,
     pub duration_ms: u128,
 }
 
 /// 跨存储引擎热迁移器 (Storage Migrator)
-/// 支撑在 SQLite、PostgreSQL 及 DuckDB 间无损双向迁移全量实体、向量、图谱与规范事件数据
+/// 支撑在 SQLite、PostgreSQL 及 DuckDB 间无损双向迁移全量实体、向量、切片、图谱、注册表与规范事件数据。
+///
+/// 刻意跳过的表及策略说明：
+/// - 4 张历史只读兼容图谱表（`fact_frames`、`fact_frame_roles`、`graph_merge_lineage`、`semantic_dictionary`）：无现役写入路径，刻意不迁移；
+/// - `graph_neg_cache`（瞬态负缓存）、`config`（本机配置表）及 `*_fts`（派生全文虚表）：按目标库本地重建或运行态生成，刻意不迁移。
 pub struct StorageMigrator;
 
 impl StorageMigrator {
@@ -77,10 +85,11 @@ impl StorageMigrator {
             policies_count += 1;
         }
 
-        // 3. 迁移 Assets (全量资产与元数据 + 非空向量)
+        // 3. 迁移 Assets (全量资产与元数据 + 非空向量 + 内容级切片 asset_segments)
         let assets = source.list_assets(1_000_000)?;
         let mut assets_count = 0;
         let mut asset_embeddings_count = 0;
+        let mut asset_segments_count = 0;
         for asset in &assets {
             target.upsert_asset(asset)?;
             assets_count += 1;
@@ -93,6 +102,10 @@ impl StorageMigrator {
             if !emb.is_empty() {
                 target.update_asset_embedding(&asset.path, &emb)?;
                 asset_embeddings_count += 1;
+            }
+            let segs = source.list_asset_segments(&asset.path, 100_000)?;
+            if !segs.is_empty() {
+                asset_segments_count += target.replace_asset_segments(&asset.path, &segs)?;
             }
         }
 
@@ -294,6 +307,14 @@ impl StorageMigrator {
             transfers_count += 1;
         }
 
+        // 16. 迁移多 Agent 沉淀资产统一注册表 (agent_artifacts)
+        let artifacts = source.list_agent_artifacts(None, None, 1_000_000)?;
+        let mut artifacts_count = 0usize;
+        for art in &artifacts {
+            target.upsert_agent_artifact(art)?;
+            artifacts_count += 1;
+        }
+
         let duration_ms = start.elapsed().as_millis();
 
         Ok(MigrationReport {
@@ -303,6 +324,7 @@ impl StorageMigrator {
             scan_policies_migrated: policies_count,
             assets_migrated: assets_count,
             asset_embeddings_migrated: asset_embeddings_count,
+            asset_segments_migrated: asset_segments_count,
             active_processes_migrated: procs_count,
             memories_migrated: memories_count,
             changes_migrated: changes_count,
@@ -323,6 +345,7 @@ impl StorageMigrator {
             effectiveness_ledger_migrated: ledger_count,
             mesh_dialogues_migrated: dialogues_count,
             mesh_transfers_migrated: transfers_count,
+            agent_artifacts_migrated: artifacts_count,
             duration_ms,
         })
     }
@@ -387,6 +410,61 @@ mod tests {
     }
 
     #[test]
+    fn test_storage_migration_preserves_target_quarantined_edge() {
+        let src = Storage::open_in_memory().expect("src in memory");
+        let dst = Storage::open_in_memory().expect("dst in memory");
+
+        for db in [&src, &dst] {
+            for id in ["service:a", "service:b"] {
+                db.upsert_fact_node(&FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "service".to_string(),
+                    name: id.to_string(),
+                    label: id.to_string(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("upsert node");
+            }
+        }
+        src.upsert_fact_edge(&FactEdgeRecord::new_explicit(
+            "service:a",
+            "service:b",
+            "causes",
+            serde_json::json!({"summary": "plain_src"}),
+            0.9,
+        ))
+        .expect("src plain edge");
+        dst.upsert_fact_edge(&FactEdgeRecord {
+            id: None,
+            source_id: "service:a".to_string(),
+            target_id: "service:b".to_string(),
+            relation: "causes".to_string(),
+            properties: serde_json::json!({
+                "epistemic_status": "quarantined",
+                "evidence_alpha": 1.0,
+                "evidence_beta": 4.0,
+                "miss_count": 2,
+                "evidence_history": [{"outcome": "refuted"}, {"outcome": "refuted"}]
+            }),
+            confidence: 0.2,
+            evidence_tier: "L2_STRUCTURAL".to_string(),
+            weight: 0.2,
+            direction_kind: "claimed_causal_mechanism".to_string(),
+            updated_at: None,
+        })
+        .expect("dst quarantined edge");
+
+        StorageMigrator::migrate(&src, &dst).expect("migrate");
+        let edges = dst.list_all_fact_edges(10).expect("list dst edges");
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].is_quarantined());
+        assert_eq!(edges[0].properties.get("summary").and_then(|v| v.as_str()), Some("plain_src"));
+        assert_eq!(edges[0].properties.get("miss_count").and_then(|v| v.as_u64()), Some(2));
+        assert!((edges[0].confidence - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
     fn test_storage_migration_sqlite_to_real_postgres() {
         let pg_url = std::env::var("AGENT_BODY_TEST_PG_URL")
             .unwrap_or_else(|_| "postgresql://postgres@127.0.0.1:5432/agent_body_test".to_string());
@@ -436,5 +514,111 @@ mod tests {
             .expect("must exist in pg");
         assert_eq!(fetched_pg.id, format!("asset-{}", uid));
         assert_eq!(fetched_pg.owner, "user:digoal");
+    }
+
+    #[test]
+    fn test_storage_migration_migrates_asset_segments_and_agent_artifacts() {
+        let src = Storage::open_in_memory().expect("src sqlite");
+        let asset_path = "/tmp/migration_seg_test/doc.md";
+        src.upsert_asset(&AssetRecord {
+            id: "mig-seg-asset".to_string(),
+            path: asset_path.to_string(),
+            asset_type: "document".to_string(),
+            owner: "user:digoal".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("segment migration doc".to_string()),
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(128),
+            file_count: Some(1),
+            tags: vec!["seg".to_string()],
+            status: "active".to_string(),
+        })
+        .expect("upsert asset");
+
+        let seg = AssetSegmentRecord {
+            id: "seg-mig-1".to_string(),
+            asset_path: asset_path.to_string(),
+            segment_index: 0,
+            segment_kind: "heading".to_string(),
+            locator: "L1-L5".to_string(),
+            title: Some("Intro".to_string()),
+            content_text: "hello segment migration".to_string(),
+            semantic_summary: "intro section".to_string(),
+            entities_json: "[]".to_string(),
+            modality: "text".to_string(),
+            extraction_tier: "L1".to_string(),
+            content_sha256: "abc123".to_string(),
+            embedding: vec![0.1, 0.2, 0.3],
+            updated_at: Some("2026-12-20T00:00:00Z".to_string()),
+        };
+        src.replace_asset_segments(asset_path, std::slice::from_ref(&seg))
+            .expect("insert segment");
+
+        let art = AgentArtifactRecord {
+            id: "art-mig-1".to_string(),
+            artifact_kind: "script".to_string(),
+            canonical_name: "demo-migrator".to_string(),
+            source_agent: "codex".to_string(),
+            location: "/tmp/migration_seg_test/demo.sh".to_string(),
+            description: "migration artifact".to_string(),
+            content_sha256: "deadbeef".to_string(),
+            listen_port: Some(8099),
+            is_canonical: true,
+            status: "active".to_string(),
+            discovered_at: "2026-12-20T00:00:00Z".to_string(),
+            updated_at: "2026-12-20T00:00:00Z".to_string(),
+            metadata_json: serde_json::json!({"tier": "test"}),
+        };
+        src.upsert_agent_artifact(&art).expect("upsert artifact");
+
+        // SQLite -> SQLite + idempotency
+        let dst_sqlite = Storage::open_in_memory().expect("dst sqlite");
+        let rep1 = StorageMigrator::migrate(&src, &dst_sqlite).expect("migrate sqlite->sqlite");
+        assert!(rep1.asset_segments_migrated >= 1);
+        assert!(rep1.agent_artifacts_migrated >= 1);
+        let segs1 = dst_sqlite
+            .list_asset_segments(asset_path, 10)
+            .expect("list segs sqlite");
+        assert_eq!(segs1.len(), 1);
+        assert_eq!(segs1[0].id, seg.id);
+        assert_eq!(segs1[0].content_text, seg.content_text);
+        let arts1 = dst_sqlite
+            .list_agent_artifacts(None, None, 10)
+            .expect("list arts sqlite");
+        assert_eq!(arts1.len(), 1);
+        assert_eq!(arts1[0].id, art.id);
+        assert_eq!(arts1[0].listen_port, Some(8099));
+
+        let rep2 = StorageMigrator::migrate(&src, &dst_sqlite).expect("migrate idempotent");
+        assert!(rep2.asset_segments_migrated >= 1);
+        assert!(rep2.agent_artifacts_migrated >= 1);
+        assert_eq!(
+            dst_sqlite.list_asset_segments(asset_path, 10).expect("segs2").len(),
+            1
+        );
+        assert_eq!(
+            dst_sqlite.list_agent_artifacts(None, None, 10).expect("arts2").len(),
+            1
+        );
+
+        // SQLite -> DuckDB
+        let duck = crate::storage::duckdb_provider::DuckDbStorageProvider::open_in_memory()
+            .expect("dst duckdb");
+        let dst_duck = Storage::new(Arc::new(duck));
+        let rep_duck = StorageMigrator::migrate(&src, &dst_duck).expect("migrate sqlite->duckdb");
+        assert!(rep_duck.asset_segments_migrated >= 1);
+        assert!(rep_duck.agent_artifacts_migrated >= 1);
+        let segs_duck = dst_duck
+            .list_asset_segments(asset_path, 10)
+            .expect("list segs duck");
+        assert_eq!(segs_duck.len(), 1);
+        assert_eq!(segs_duck[0].content_text, seg.content_text);
+        let arts_duck = dst_duck
+            .list_agent_artifacts(None, None, 10)
+            .expect("list arts duck");
+        assert_eq!(arts_duck.len(), 1);
+        assert_eq!(arts_duck[0].canonical_name, art.canonical_name);
     }
 }

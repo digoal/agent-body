@@ -212,24 +212,56 @@ impl DuckDbStorageProvider {
 
     pub(super) fn impl_upsert_fact_edge(&self, edge: &FactEdgeRecord) -> Result<()> {
         let conn = self.lock_conn()?;
-        let props_str = serde_json::to_string(&edge.properties)?;
+        let effective = if edge.has_explicit_epistemic_metadata() {
+            edge.clone()
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT properties, confidence, evidence_tier, weight, direction_kind
+                 FROM fact_edges
+                 WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3
+                 LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![edge.source_id, edge.target_id, edge.relation])?;
+            if let Some(row) = rows.next()? {
+                let props_str: String = row.get(0)?;
+                let confidence: f64 = row.get(1)?;
+                let weight: f64 = row.get(3)?;
+                let existing = FactEdgeRecord {
+                    id: None,
+                    source_id: edge.source_id.clone(),
+                    target_id: edge.target_id.clone(),
+                    relation: edge.relation.clone(),
+                    properties: serde_json::from_str(&props_str)
+                        .unwrap_or_else(|_| serde_json::json!({})),
+                    confidence: confidence as f32,
+                    evidence_tier: row.get(2)?,
+                    weight: weight as f32,
+                    direction_kind: row.get(4)?,
+                    updated_at: None,
+                };
+                FactEdgeRecord::merge_with_existing_epistemic(&existing, edge)
+            } else {
+                edge.clone()
+            }
+        };
+        let props_str = serde_json::to_string(&effective.properties)?;
 
         conn.execute(
             "DELETE FROM fact_edges WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3",
-            params![edge.source_id, edge.target_id, edge.relation],
+            params![effective.source_id, effective.target_id, effective.relation],
         )?;
         conn.execute(
             "INSERT INTO fact_edges (source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime(now(), '%Y-%m-%dT%H:%M:%SZ'))",
             params![
-                edge.source_id,
-                edge.target_id,
-                edge.relation,
+                effective.source_id,
+                effective.target_id,
+                effective.relation,
                 props_str,
-                edge.confidence as f64,
-                edge.evidence_tier,
-                edge.weight as f64,
-                edge.direction_kind,
+                effective.confidence as f64,
+                effective.evidence_tier,
+                effective.weight as f64,
+                effective.direction_kind,
             ],
         )?;
         Ok(())
@@ -576,5 +608,46 @@ impl crate::storage::SessionChangesStore for DuckDbStorageProvider {
 
     fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
         self.impl_prune_old_changes(before_iso)
+    }
+}
+
+impl crate::storage::FactEdgeLookupStore for DuckDbStorageProvider {
+    fn get_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<Option<FactEdgeRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at
+             FROM fact_edges
+             WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![source_id, target_id, relation])?;
+        if let Some(row) = rows.next()? {
+            let props_str: String = row.get(4)?;
+            let properties: serde_json::Value =
+                serde_json::from_str(&props_str).unwrap_or_else(|_| serde_json::json!({}));
+            let conf_f: f64 = row.get(5)?;
+            let tier: Option<String> = row.get(6)?;
+            let weight_f: Option<f64> = row.get(7)?;
+            let dir: Option<String> = row.get(8)?;
+            Ok(Some(FactEdgeRecord {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                target_id: row.get(2)?,
+                relation: row.get(3)?,
+                properties,
+                confidence: conf_f as f32,
+                evidence_tier: tier.unwrap_or_else(|| "L1_EXPLICIT".to_string()),
+                weight: weight_f.unwrap_or(conf_f) as f32,
+                direction_kind: dir.unwrap_or_else(|| "forward_dependency".to_string()),
+                updated_at: row.get(9)?,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }

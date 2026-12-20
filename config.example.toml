@@ -398,8 +398,8 @@ shadow_max_live_ms = 800
 # shadow_ab 采样率 (0.0..=1.0)
 ab_sample_rate = 1.0
 
-# shadow_ab 检测到 H1 漏召回 / H2 幽灵陈旧命中时是否写穿自愈索引 (默认 true)
-auto_heal_on_hindering = true
+# shadow_ab 检测到 H1 漏召回 / H2 幽灵陈旧命中时是否写穿自愈索引 (默认 false，查询默认只读；显式开启后才写穿自愈)
+auto_heal_on_hindering = false
 
 # Phase 80: PreToolUse 原生 Token 守卫（无需第三方 MCP，拦截噪音目录/锁文件/单行压缩文本整读，
 # 大文件自动注入 StartLine/EndLine 首屏切片，rg/grep/find 自动补过滤与输出上限）

@@ -2,7 +2,7 @@
 """Build presentation/agent-body-deck.html (25-slide Visual-First Deep Technical Deck).
 
 Decks-as-Code generator using bespoke architectural SVG diagrams & visual code maps.
-Grounded 100% in Agent Body v1.1.0 source code, live Benchmark v4.1, and built-in performance telemetry.
+Grounded 100% in Agent Body source code (via evolution_manifest SSoT), live Benchmark v4.1, and built-in performance telemetry.
 """
 
 from __future__ import annotations

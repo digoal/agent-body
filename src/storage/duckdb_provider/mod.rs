@@ -579,6 +579,66 @@ pub mod tests {
     }
 
     #[test]
+    fn test_duckdb_upsert_fact_edge_preserves_quarantined_epistemic_state() {
+        let provider = DuckDbStorageProvider::open_in_memory().expect("open duckdb in memory");
+        let n1 = FactNodeRecord {
+            id: "node:src".to_string(),
+            node_type: "service".to_string(),
+            name: "src".to_string(),
+            label: "src".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        };
+        let n2 = FactNodeRecord {
+            id: "node:dst".to_string(),
+            node_type: "service".to_string(),
+            name: "dst".to_string(),
+            label: "dst".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        };
+        provider.upsert_fact_node(&n1).expect("n1");
+        provider.upsert_fact_node(&n2).expect("n2");
+
+        let quarantined = FactEdgeRecord {
+            id: None,
+            source_id: n1.id.clone(),
+            target_id: n2.id.clone(),
+            relation: "causes".to_string(),
+            properties: serde_json::json!({
+                "epistemic_status": "quarantined",
+                "evidence_alpha": 1.0,
+                "evidence_beta": 4.0,
+                "miss_count": 2,
+                "evidence_history": [{"outcome": "refuted"}, {"outcome": "refuted"}]
+            }),
+            confidence: 0.2,
+            evidence_tier: "L2_STRUCTURAL".to_string(),
+            weight: 0.2,
+            direction_kind: "claimed_causal_mechanism".to_string(),
+            updated_at: None,
+        };
+        provider.upsert_fact_edge(&quarantined).expect("insert quarantined");
+
+        let plain = FactEdgeRecord::new_explicit(
+            n1.id.clone(),
+            n2.id.clone(),
+            "causes",
+            serde_json::json!({"summary": "duckdb_rescan"}),
+            0.95,
+        );
+        provider.upsert_fact_edge(&plain).expect("plain overwrite attempt");
+
+        let edges = provider.list_all_fact_edges(10).expect("list edges");
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].is_quarantined());
+        assert_eq!(edges[0].properties.get("summary").and_then(|v| v.as_str()), Some("duckdb_rescan"));
+        assert_eq!(edges[0].properties.get("miss_count").and_then(|v| v.as_u64()), Some(2));
+        assert!((edges[0].confidence - 0.2).abs() < 1e-6);
+        assert!((edges[0].weight - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
     fn test_duckdb_audit_events_crud_and_summary() {
         let provider = DuckDbStorageProvider::open_in_memory().expect("open duckdb in memory");
         let rec1 = AuditEventRecord {
@@ -649,5 +709,46 @@ pub mod tests {
         let dir_mode = std::fs::metadata(dir.path()).expect("dir metadata").permissions().mode() & 0o777;
         assert_eq!(file_mode, 0o600, "body.duckdb 权限应收紧为 0600，实际 {:o}", file_mode);
         assert_eq!(dir_mode, 0o700, "body.duckdb 父目录权限应收紧为 0700，实际 {:o}", dir_mode);
+    }
+
+    #[test]
+    fn test_duckdb_get_fact_edge_direct_lookup() {
+        use crate::storage::FactEdgeLookupStore;
+        let provider = DuckDbStorageProvider::open_in_memory().expect("open duckdb in memory");
+        for id in ["node:lookup_src", "node:lookup_dst"] {
+            provider
+                .upsert_fact_node(&FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "service".to_string(),
+                    name: id.to_string(),
+                    label: id.to_string(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("upsert node");
+        }
+        let edge = FactEdgeRecord::new_explicit(
+            "node:lookup_src",
+            "node:lookup_dst",
+            "depends_on",
+            serde_json::json!({"scope": "direct_lookup"}),
+            0.88,
+        );
+        provider.upsert_fact_edge(&edge).expect("upsert edge");
+
+        let hit = provider
+            .get_fact_edge("node:lookup_src", "node:lookup_dst", "depends_on")
+            .expect("lookup hit")
+            .expect("edge must exist");
+        assert_eq!(hit.source_id, "node:lookup_src");
+        assert_eq!(hit.target_id, "node:lookup_dst");
+        assert_eq!(hit.relation, "depends_on");
+        assert_eq!(hit.properties["scope"], "direct_lookup");
+        assert!((hit.confidence - 0.88).abs() < 1e-4);
+
+        let miss = provider
+            .get_fact_edge("node:lookup_src", "node:lookup_dst", "missing_rel")
+            .expect("lookup miss");
+        assert!(miss.is_none());
     }
 }

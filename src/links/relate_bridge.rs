@@ -69,6 +69,9 @@ impl RelateGraphBridge {
         }
 
         for fe in storage.list_all_fact_edges(50_000).unwrap_or_default() {
+            if fe.is_quarantined() {
+                continue;
+            }
             let src_type = fe
                 .source_id
                 .split(':')

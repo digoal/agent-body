@@ -541,6 +541,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
         props.insert("purpose".to_string(), serde_json::json!({ "type": "string", "description": "资源用途说明" }));
         props.insert("apply".to_string(), serde_json::json!({ "type": "boolean", "default": false, "description": "session_reclaim 是否实际执行清理（默认 false 仅预览，true 走 L2 审批）" }));
         props.insert("note_dir".to_string(), serde_json::json!({ "type": "string", "description": "可复用环境备忘笔记目录（可选覆盖）" }));
+        props.insert("auto_heal".to_string(), serde_json::json!({ "type": "boolean", "default": false, "description": "ab_compare 检测到 H1/H2 时是否写穿自愈索引（默认 false 只读）" }));
         // 事实层面手工录入参数（fact_* actions）
         for (k, v) in [
             ("asset_path", serde_json::json!({ "type": "string", "description": "目标资产绝对或逻辑路径" })),

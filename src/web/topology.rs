@@ -287,6 +287,9 @@ pub fn build_full_topology(storage: &dyn StorageProvider) -> TopologyGraph {
 
     // 1a. 先加入所有参与了边的 fact_nodes，并建立边
     for fe in fact_edges {
+        if fe.is_quarantined() {
+            continue;
+        }
         let src_id = if let Some(src) = fact_node_map.get(&fe.source_id).cloned() {
             let tnode = fact_record_to_topology_node(src);
             let id = tnode.id.clone();
@@ -624,7 +627,7 @@ pub fn build_impact_topology(target: &str, storage: &dyn StorageProvider) -> Top
     }
 
     if let Some(root_id) = fact_root_id {
-        if let Ok(sub) = storage.traverse_fact_graph(&root_id, 3) {
+        if let Ok(sub) = storage.traverse_fact_graph_filtered(&root_id, 3, 0.0, None) {
             let norm_root = canonicalize_node_id(&root_id, "file");
             for gn in sub.nodes {
                 let mut tnode = fact_record_to_topology_node(gn);
@@ -1003,5 +1006,49 @@ mod tests {
         assert_eq!(rich.metadata["domain"], "shared_tools");
         assert_eq!(rich.metadata["embedding_status"], "ready");
         assert_eq!(rich.metadata["usage"], "python3 rich_tool.py");
+    }
+
+    #[test]
+    fn topology_filters_quarantined_fact_edges() {
+        use crate::storage::{FactEdgeRecord, Storage};
+        let storage = Storage::open_in_memory().expect("open storage");
+        for id in ["service:a", "service:b", "service:c"] {
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "service".to_string(),
+                    name: id.to_string(),
+                    label: id.to_string(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("node");
+        }
+        storage
+            .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                "service:a",
+                "service:b",
+                "depends_on",
+                serde_json::json!({}),
+                0.9,
+            ))
+            .expect("active edge");
+        storage
+            .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                "service:a",
+                "service:c",
+                "causes",
+                serde_json::json!({"epistemic_status": "quarantined"}),
+                0.2,
+            ))
+            .expect("quarantined edge");
+
+        let full = build_full_topology(storage.provider().as_ref());
+        assert!(full.edges.iter().any(|e| e.target == "service:b"));
+        assert!(full.edges.iter().all(|e| e.target != "service:c"));
+
+        let impact = build_impact_topology("service:a", storage.provider().as_ref());
+        assert!(impact.edges.iter().any(|e| e.target == "service:b"));
+        assert!(impact.edges.iter().all(|e| e.target != "service:c"));
     }
 }

@@ -19,8 +19,8 @@ use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
     ArtifactRegistryStore, AssetSegmentStore, AssetVitalsStats, AuditStore, BenchmarkStore,
-    ContinuityStore, CoordinationStore, EventLogStore, FactGraphCounts, MemoryGovernanceStore,
-    MemoryTouchStore, MeshStore, SessionChangesStore, VitalsStatsStore,
+    ContinuityStore, CoordinationStore, EventLogStore, FactEdgeLookupStore, FactGraphCounts,
+    MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore, VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -554,6 +554,15 @@ impl Storage {
 
     pub fn upsert_fact_edge(&self, edge: &FactEdgeRecord) -> Result<()> {
         self.provider.upsert_fact_edge(edge)
+    }
+
+    pub fn get_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<Option<FactEdgeRecord>> {
+        self.provider.get_fact_edge(source_id, target_id, relation)
     }
 
     pub fn get_fact_node(&self, id: &str) -> Result<Option<FactNodeRecord>> {

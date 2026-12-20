@@ -47,6 +47,8 @@ pub struct AbCompareOptions {
     #[serde(default)]
     pub domain: Option<String>,
     pub kv_filter: Option<String>,
+    #[serde(default)]
+    pub auto_heal: bool,
 }
 
 impl Default for AbCompareOptions {
@@ -62,6 +64,7 @@ impl Default for AbCompareOptions {
             asset_type: None,
             domain: None,
             kv_filter: None,
+            auto_heal: false,
         }
     }
 }
@@ -290,7 +293,10 @@ impl ShadowAbEngine {
             cfg,
             query,
             limit,
-            &AbCompareOptions::default(),
+            &AbCompareOptions {
+                auto_heal: cfg.runtime.auto_heal_on_hindering,
+                ..Default::default()
+            },
             session_id,
         )?;
         let live_hits = rep
@@ -453,7 +459,7 @@ impl ShadowAbEngine {
         } else {
             body_hits.clone()
         };
-        if cfg.runtime.auto_heal_on_hindering && (body_stale_count > 0 || body_missed_count > 0) {
+        if opts.auto_heal && (body_stale_count > 0 || body_missed_count > 0) {
             for a in body_hits.iter().filter(|a| stale_paths.contains(&a.path)).take(8) {
                 let mut missing_rec = a.clone();
                 missing_rec.status = "missing".to_string();
@@ -797,7 +803,8 @@ mod tests {
             .expect("write missed");
 
         let storage = Storage::open_in_memory().expect("open_in_memory");
-        let cfg = test_config_with_root(&work_dir);
+        let mut cfg = test_config_with_root(&work_dir);
+        cfg.runtime.auto_heal_on_hindering = true;
 
         // 1. 首次查询触发 H1 漏召回 + 写穿自愈 + 返回并集结果
         let (cmp1, _, healed_hits1) =
@@ -891,5 +898,66 @@ mod tests {
         );
         assert!(!cmp.hindering_flags.contains(&"H1_RECALL_MISS".to_string()));
         // H3 延迟标签在 debug 构建 + 全功能混合通道下不稳定，延迟由 release 基准与 live 验证覆盖
+    }
+
+    #[test]
+    fn test_shadow_ab_compare_is_read_only_by_default() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let work_dir = tmp.path().join("work");
+        std::fs::create_dir_all(&work_dir).expect("mkdir");
+
+        // H1: 文件存在于磁盘但未入库
+        let missed_live = work_dir.join("readonly_missed.md");
+        std::fs::write(&missed_live, "# Unique ReadOnlyAB Token\n").expect("write missed");
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let cfg = test_config_with_root(&work_dir);
+        assert!(!cfg.runtime.auto_heal_on_hindering, "default must be false");
+
+        // H2: 索引中存在幽灵文件
+        let ghost_path = work_dir.join("readonly_ghost.md");
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "ghost-ro-1".to_string(),
+                path: ghost_path.to_string_lossy().to_string(),
+                asset_type: "document".to_string(),
+                owner: "user:test".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "deep".to_string(),
+                description: Some("Unique ReadOnlyAB Token ghost".to_string()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: Some(1),
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .expect("upsert ghost");
+
+        let rep = ShadowAbEngine::compare_asset_search_detailed(
+            &storage,
+            &cfg,
+            "ReadOnlyAB",
+            5,
+            &AbCompareOptions::default(),
+            "sess-ro",
+        )
+        .expect("readonly compare");
+        assert_eq!(rep.comparison.auto_healed_count, 0);
+        assert!(
+            storage
+                .get_asset_by_path(&missed_live.to_string_lossy())
+                .expect("get missed")
+                .is_none(),
+            "default read-only ab compare must not insert missed file"
+        );
+        let ghost_after = storage
+            .get_asset_by_path(&ghost_path.to_string_lossy())
+            .expect("get ghost")
+            .expect("ghost record");
+        assert_eq!(
+            ghost_after.status, "active",
+            "default read-only ab compare must not mutate ghost asset status"
+        );
     }
 }

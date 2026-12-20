@@ -138,7 +138,7 @@ multimodal_tool_timeout_ms = 500
 [runtime]
 # 运行模式: body_only | bypass | shadow_ab (支持 ~/.agent-body/runtime_mode.override 热切换)
 mode = "shadow_ab"
-# core (默认10工具，-78%) | dev (18工具) | ops (20工具) | full (43工具)
+# core (默认10工具，-92% Schema) | dev (18工具) | ops (20工具) | full (43工具)
 mcp_profile = "core"
 shadow_primary = "live"
 auto_heal_on_hindering = true
@@ -308,10 +308,15 @@ agent-body memory override --supersede <id1> --supersede <id2> --content "权威
 # 3) 内容级切片与多模态语义元数据查看
 agent-body asset segments <asset_id_or_path>
 
-# 4) 事实层统一手工收工录入（默认合并，--no-merge 覆盖；CLI / 9 个 MCP fact_* / WebUI 1:1:1 对等）
+# 4) 事实层统一手工收工录入与认识论反馈（默认合并，--no-merge 覆盖；CLI / 10 个 MCP fact_* / WebUI 1:1:1 对等）
 agent-body fact manual asset --path /abs/path/to/file --desc "说明"
 agent-body fact manual node --id svc:demo --node-type service --label demo
 agent-body fact manual edge --source-id svc:demo --target-id port:8080 --relation binds
+# 认识论反馈：观察确认 / 非对称证伪 (2x 惩罚，达阈值自动 quarantine) / 受控干预晋升 L1_INTERVENTIONAL
+agent-body fact manual edge-feedback --source-id svc:demo --target-id port:8080 --relation binds --outcome confirmed --note "实测连通"
+agent-body fact manual edge-feedback --source-id svc:demo --target-id port:8080 --relation binds --outcome refuted --note "排查后无因果"
+agent-body fact manual edge-feedback --source-id svc:demo --target-id port:8080 --relation binds --outcome interventional_verified \
+  --pre-state "端口停服" --intervention "启动 svc:demo" --post-state "8080 监听正常"
 
 # 5) SKILL 冷库托管与真实按需唤醒（消除热目录 desc 常驻上下文税）
 agent-body skill audit
@@ -335,6 +340,8 @@ agent-body feedback anti-entropy
 agent-body feedback anti-entropy --repair --dry-run
 ```
 > ℹ️ **用户态三道同步写穿屏障**：写穿失效为纯用户态同步机制（非 eBPF、零特权、无异步竞态）：① Hook 内联写穿 → ② Shell 写重定向追踪 → ③ 读时 `stat` 兜底。
+>
+> ℹ️ **认识论隔离与 Simpson 混杂解读**：`interventional_verified` 必须同时提供非空 `pre_state`/`intervention`/`post_state` 方可晋升为 `L1_INTERVENTIONAL` / `verified`；`refuted` 达隔离阈值后标记为 `quarantined`，并在图召回、拓扑、Mesh、子图与 DQ6 全链路自动过滤。`body ab-report` 仅在同质 `asset_search` 分层内计算 Simpson 反转告警（不混入 `hook_pre` / `lease_mislead`）；`body ab-compare` 默认只读，需显式 `--auto-heal` / `auto_heal=true` 才触发自愈写入。
 
 #### 场景 10: 会话结束完工结算与环境自洁
 ```bash
@@ -523,5 +530,5 @@ sequenceDiagram
 5. **遇码穿宏微（links_query & codegraph_bridge）**：宏观分层拓扑（`L1/L2/L3`）看 `agent-body`，微观代码符号穿透调用 CodeGraph；
 6. **收工录入、冲突裁决与环境自洁（收工必做清单）**：
    - 攻克棘手 bug 或做出架构决策立刻 `memory add`；发现召回失真及时 `memory demote`，遇到相互矛盾或已修订记忆用 `memory override` 原子权威覆盖；
-   - 新沉淀或变更的脚本/服务/文档/多模态结论通过 `fact manual`（或 `body_state(action="fact_*")`）做事实层收工录入；
+   - 新沉淀或变更的脚本/服务/文档/多模态结论通过 `fact manual`（或 `body_state(action="fact_*")`）做事实层收工录入；发现关系边被实证确认/推翻或完成受控干预后，使用 `fact manual edge-feedback`（或 `fact_edge_feedback`）闭环更新认识论状态；
    - 任务结束执行 `body session reclaim <session_id>`（先预览再 `--apply`）回收临时实证环境与代码；若环境未来可能复用，标记为 `reusable_env`，系统会先落盘 `~/new/note/` 笔记说明物料与用法，再停服防空转；最后调用 `body_session_close` 归档工单。

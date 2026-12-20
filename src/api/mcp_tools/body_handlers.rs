@@ -624,6 +624,7 @@ impl McpToolRegistry {
                                 .get("use_fuzzy_index")
                                 .and_then(|v| v.as_bool())
                                 .unwrap_or(cur.knowledge_graph.db_fuzzy_index),
+                            auto_heal: args.get("auto_heal").and_then(|v| v.as_bool()).unwrap_or(false),
                             ..Default::default()
                         };
                         let rep = crate::body::ShadowAbEngine::compare_asset_search_detailed(

@@ -105,7 +105,7 @@ pub(crate) enum Commands {
 
     #[command(about = "启动 MCP (Model Context Protocol) stdio 服务端供 Agent 接入")]
     Mcp {
-        #[arg(long, help = "MCP 工具暴露档位: core (10工具省78% Token) | dev | ops | full")]
+        #[arg(long, help = "MCP 工具暴露档位: core (10工具省~92% Schema Token) | dev | ops | full")]
         profile: Option<String>,
     },
 
@@ -443,7 +443,7 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "立即执行一次原生实时搜索 (rg/grep) vs agent-body 索引超集 A/B 对照并入库")]
+    #[command(about = "立即执行一次原生实时搜索 (rg/grep) vs agent-body 索引超集 A/B 对照并入库（默认只读，--auto-heal 开启写穿自愈）")]
     AbCompare {
         #[arg(help = "检索查询词")]
         query: String,
@@ -459,6 +459,8 @@ pub(crate) enum BodyCommands {
         no_fuzzy_index: bool,
         #[arg(long, default_value_t = 1)]
         graph_hops: usize,
+        #[arg(long, default_value_t = false, help = "检测到 H1/H2 时显式写穿自愈索引（默认只读）")]
+        auto_heal: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

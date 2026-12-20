@@ -2,7 +2,7 @@
 """Build presentation/presentation.html (17-slide Visual-First Executive Roadshow Deck).
 
 Decks-as-Code generator using bespoke vector diagrams & iconic blueprints.
-Grounded 100% in Agent Body v1.1.0 source code, live Benchmark v4.1,
+Grounded 100% in Agent Body source code (via evolution_manifest SSoT), live Benchmark v4.1,
 and live performance telemetry.
 """
 

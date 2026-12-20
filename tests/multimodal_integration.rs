@@ -114,6 +114,7 @@ fn test_multimodal_3_channel_parity_kv_filter_and_backfill() {
     let mut cfg = Config::default();
     cfg.workspace.workspace_roots = vec![work.clone()];
     cfg.runtime.mode = "shadow_ab".to_string();
+    cfg.runtime.auto_heal_on_hindering = true;
     let (cmp, _, merged) =
         ShadowAbEngine::compare_asset_search(&storage, &cfg, "LivePhase63HealMarker", 5, "s1")
             .expect("ab compare");

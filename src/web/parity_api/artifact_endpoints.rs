@@ -51,7 +51,25 @@ pub fn try_route_ecosystem_artifacts(
                     return Some(resp);
                 }
             }
-            Some(handle_artifacts_list(req, storage))
+            let mut resp = handle_artifacts_list(req, storage);
+            if do_sync {
+                resp.headers.insert("Deprecation".to_string(), "true".to_string());
+                resp.headers.insert(
+                    "Warning".to_string(),
+                    "299 - \"GET /api/v1/ecosystem/artifacts?sync=true is deprecated; use POST /api/v1/ecosystem/artifacts/sync\"".to_string(),
+                );
+                resp.headers.insert(
+                    "Link".to_string(),
+                    "</api/v1/ecosystem/artifacts/sync>; rel=\"successor-version\"".to_string(),
+                );
+            }
+            Some(resp)
+        }
+        (Method::Post, "/api/v1/ecosystem/artifacts/sync") => {
+            if let Some(resp) = check_auth(req, auth_token) {
+                return Some(resp);
+            }
+            Some(handle_artifacts_sync(req, storage))
         }
         (Method::Get, "/api/v1/ecosystem/collisions") => {
             Some(handle_artifacts_collisions(req, storage))
@@ -105,6 +123,60 @@ pub fn handle_artifacts_list(req: &HttpRequest, storage: Arc<dyn StorageProvider
         .parse::<usize>()
         .unwrap_or(200)
         .clamp(1, 5000);
+    match st.list_agent_artifacts(kind_norm.as_deref(), status_opt.as_deref(), limit) {
+        Ok(items) => WebResponse::success(serde_json::json!({
+            "count": items.len(),
+            "sync_report": sync_report,
+            "artifacts": items,
+        })),
+        Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+pub fn handle_artifacts_sync(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let body_json: Option<serde_json::Value> = if req.body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(&req.body).ok()
+    };
+    let kind_raw = body_json
+        .as_ref()
+        .and_then(|v| v.get("kind"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| query_str(req, "kind", ""));
+    let kind_norm = if kind_raw.trim().is_empty() {
+        None
+    } else {
+        match normalize_artifact_kind(&kind_raw) {
+            Ok(k) => Some(k),
+            Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+        }
+    };
+    let status_raw = body_json
+        .as_ref()
+        .and_then(|v| v.get("status"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| query_str(req, "status", ""));
+    let status_opt = if status_raw.trim().is_empty() {
+        None
+    } else {
+        Some(status_raw.trim().to_string())
+    };
+    let limit = body_json
+        .as_ref()
+        .and_then(|v| v.get("limit"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .unwrap_or_else(|| query_str(req, "limit", "200").parse::<usize>().unwrap_or(200))
+        .clamp(1, 5000);
+
+    let st = Storage::new(storage);
+    let sync_report = match sync_all_artifacts(&st) {
+        Ok(rep) => rep,
+        Err(e) => return WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    };
     match st.list_agent_artifacts(kind_norm.as_deref(), status_opt.as_deref(), limit) {
         Ok(items) => WebResponse::success(serde_json::json!({
             "count": items.len(),

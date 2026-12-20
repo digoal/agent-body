@@ -415,3 +415,15 @@ pub trait ArtifactRegistryStore: Send + Sync {
         )
     }
 }
+
+/// 事实边按唯一复合键 `(source_id, target_id, relation)` 精确直查窄能力（O(1)，不扩大 StorageProvider 核心 66 方法契约）
+pub trait FactEdgeLookupStore: Send + Sync {
+    fn get_fact_edge(
+        &self,
+        _source_id: &str,
+        _target_id: &str,
+        _relation: &str,
+    ) -> Result<Option<FactEdgeRecord>> {
+        unsupported("FactEdgeLookupStore", "get_fact_edge")
+    }
+}

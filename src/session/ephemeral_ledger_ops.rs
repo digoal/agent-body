@@ -38,7 +38,20 @@ fn write_reusable_env_note(note_dir: &Path, entry: &EphemeralResourceEntry) -> R
         .with_context(|| format!("创建备忘笔记目录失败: {:?}", note_dir))?;
     let date = Utc::now().format("%Y%m%d").to_string();
     let slug = slugify(&entry.purpose);
-    let note_path = note_dir.join(format!("env-{}-{}.md", slug, date));
+    let cleaned_id: String = entry
+        .id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let short_id = if cleaned_id.is_empty() {
+        "00000000".to_string()
+    } else if cleaned_id.len() > 8 {
+        cleaned_id[cleaned_id.len() - 8..].to_string()
+    } else {
+        cleaned_id
+    };
+    let stem = format!("env-{}-{}-{}", slug, date, short_id);
     let purpose = SecretRedactor::redact(&entry.purpose);
     let cmd = entry
         .command
@@ -86,8 +99,33 @@ fn write_reusable_env_note(note_dir: &Path, entry: &EphemeralResourceEntry) -> R
         container = container_str,
         cmd = cmd,
     );
-    fs::write(&note_path, body).with_context(|| format!("写入备忘笔记失败: {:?}", note_path))?;
-    Ok(note_path)
+    let mut written_path: Option<PathBuf> = None;
+    for seq in 1..=1000usize {
+        let filename = if seq == 1 {
+            format!("{}.md", stem)
+        } else {
+            format!("{}-{}.md", stem, seq)
+        };
+        let candidate = note_dir.join(filename);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(body.as_bytes())
+                    .with_context(|| format!("写入备忘笔记失败: {:?}", candidate))?;
+                written_path = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("创建备忘笔记失败: {:?}", candidate));
+            }
+        }
+    }
+    written_path.ok_or_else(|| anyhow::anyhow!("备忘笔记同名碰撞超过 1000 次: {}", stem))
 }
 
 fn mark_status(
@@ -815,5 +853,49 @@ mod tests {
         assert_eq!(env_apply.level, crate::body::AutonomyLevel::L2Supervised);
         assert!(!env_apply.allowed);
         assert!(env_apply.requires_confirmation);
+    }
+
+    #[test]
+    fn test_same_day_same_slug_notes_do_not_overwrite() -> Result<()> {
+        let dir = tempdir()?;
+        let ledger_dir = dir.path().join("ledgers");
+        let note_dir = dir.path().join("notes");
+        let allowed_tmp = dir.path().join("allowed_tmp");
+        fs::create_dir_all(&allowed_tmp)?;
+
+        for (id, port) in [("res-env-aaaa1111", 54401), ("res-env-bbbb2222", 54402)] {
+            register_resource_in_dir(
+                &ledger_dir,
+                RegisterResourceInput {
+                    session_id: "sess-dup-note".to_string(),
+                    kind: ResourceKind::ReusableEnv,
+                    disposition: Some(ResourceDisposition::ReusableEnv),
+                    id: Some(id.to_string()),
+                    path: Some(allowed_tmp.to_string_lossy().to_string()),
+                    pid: None,
+                    port: Some(port),
+                    command: Some(format!("pg_demo --port {}", port)),
+                    container_id: None,
+                    purpose: "同日同 slug 实证环境".to_string(),
+                },
+            )?;
+        }
+
+        let rep = reclaim_session_with_options(
+            &ledger_dir,
+            "sess-dup-note",
+            false,
+            Some(&note_dir),
+            &[allowed_tmp],
+        )?;
+        assert_eq!(rep.parked_count, 2);
+        let p1 = rep.items[0].note_path.as_deref().expect("note path 1");
+        let p2 = rep.items[1].note_path.as_deref().expect("note path 2");
+        assert_ne!(p1, p2, "同日同 slug 不应覆盖前一份笔记");
+        let c1 = fs::read_to_string(p1)?;
+        let c2 = fs::read_to_string(p2)?;
+        assert!(c1.contains("54401") && !c1.contains("54402"));
+        assert!(c2.contains("54402") && !c2.contains("54401"));
+        Ok(())
     }
 }

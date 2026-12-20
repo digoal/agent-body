@@ -333,8 +333,8 @@ pub struct RuntimeConfig {
     #[serde(default = "default_ab_sample_rate")]
     pub ab_sample_rate: f64,
 
-    /// shadow_ab 检测到 H1 漏召回 / H2 幽灵陈旧命中时是否写穿自愈索引 (Phase 63)
-    #[serde(default = "default_true_flag")]
+    /// shadow_ab 检测到 H1 漏召回 / H2 幽灵陈旧命中时是否写穿自愈索引 (默认 false，查询路径默认只读；需显式开启才写穿自愈)
+    #[serde(default)]
     pub auto_heal_on_hindering: bool,
 
     /// Phase 80: 是否启用 PreToolUse 原生 Token 守卫（拦截噪音目录/锁文件/压缩文件整读，大文件自动切片与搜索输出限流）

@@ -281,6 +281,11 @@ impl AutonomyEnvelope {
                 | "skill_unstage"
                 | "session_register_resource"
                 | "anti_entropy_repair"
+                | "demo_reset"
+                | "benchmark_reset"
+                | "audit_evolve"
+                | "scan_policy_upsert"
+                | "scan_policy_delete"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

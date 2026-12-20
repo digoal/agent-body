@@ -561,6 +561,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 no_fuzzy,
                 no_fuzzy_index,
                 graph_hops,
+                auto_heal,
                 json,
             } => {
                 let opts = agent_body::body::AbCompareOptions {
@@ -574,6 +575,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     },
                     graph_hops: graph_hops.min(2),
                     include_links: true,
+                    auto_heal,
                     ..Default::default()
                 };
                 let rep = agent_body::body::ShadowAbEngine::compare_asset_search_detailed(

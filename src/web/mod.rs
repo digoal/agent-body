@@ -1439,4 +1439,118 @@ mod tests {
         );
         assert_eq!(r_gc.status, StatusCode::METHOD_NOT_ALLOWED);
     }
+
+    #[test]
+    fn test_side_effect_post_routes_and_legacy_get_deprecation_headers() {
+        let storage = std::sync::Arc::new(
+            SqliteStorageProvider::open_in_memory().expect("sqlite memory init"),
+        );
+        storage.init().expect("sqlite init");
+        let start_time = Instant::now();
+        let token = Some("dep-token".to_string());
+
+        let make_req = |method: Method, path: &str, raw_query: &str, body: &[u8], auth: Option<&str>| {
+            let query_params = raw_query
+                .split('&')
+                .filter(|s| !s.is_empty())
+                .filter_map(|kv| {
+                    let (k, v) = kv.split_once('=')?;
+                    Some((k.to_string(), v.to_string()))
+                })
+                .collect();
+            let mut headers = std::collections::HashMap::new();
+            if let Some(t) = auth {
+                headers.insert("authorization".to_string(), format!("Bearer {}", t));
+            }
+            if !body.is_empty() {
+                headers.insert("content-type".to_string(), "application/json".to_string());
+            }
+            HttpRequest {
+                method,
+                path: path.to_string(),
+                raw_query: raw_query.to_string(),
+                query_params,
+                headers,
+                body: body.to_vec(),
+            }
+        };
+
+        // 1. POST /api/v1/ecosystem/artifacts/sync: unauth -> 401, auth -> 200 with sync_report
+        let r_sync_unauth = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/ecosystem/artifacts/sync", "", b"{}", None),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_sync_unauth.status, StatusCode::UNAUTHORIZED);
+
+        let r_sync_auth = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/ecosystem/artifacts/sync", "", b"{}", Some("dep-token")),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_sync_auth.status, StatusCode::OK);
+        let sync_body = String::from_utf8_lossy(&r_sync_auth.body);
+        assert!(sync_body.contains("\"sync_report\""));
+        assert!(!r_sync_auth.headers.contains_key("Deprecation"));
+
+        // 2. POST /api/v1/links/mermaid: unauth -> 401, auth -> 200
+        let r_m_unauth = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/links/mermaid", "", br#"{"discover_semantic":true}"#, None),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_m_unauth.status, StatusCode::UNAUTHORIZED);
+
+        let r_m_auth = server::WebServer::route_request_arc(
+            &make_req(Method::Post, "/api/v1/links/mermaid", "", br#"{"discover_semantic":true}"#, Some("dep-token")),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_m_auth.status, StatusCode::OK);
+        assert!(!r_m_auth.headers.contains_key("Deprecation"));
+
+        // 3. Legacy side-effect GETs return 200 + RFC 8594 Deprecation/Link headers
+        let r_legacy_sync = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/ecosystem/artifacts", "sync=true", b"", Some("dep-token")),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_legacy_sync.status, StatusCode::OK);
+        assert_eq!(r_legacy_sync.headers.get("Deprecation").map(String::as_str), Some("true"));
+        assert!(r_legacy_sync.headers.contains_key("Link"));
+
+        let r_legacy_mermaid = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/links/mermaid", "discover_semantic=true", b"", Some("dep-token")),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_legacy_mermaid.status, StatusCode::OK);
+        assert_eq!(r_legacy_mermaid.headers.get("Deprecation").map(String::as_str), Some("true"));
+        assert!(r_legacy_mermaid.headers.contains_key("Link"));
+
+        // 4. Read-only GETs must not carry Deprecation headers
+        let r_ro_artifacts = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/ecosystem/artifacts", "", b"", Some("dep-token")),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_ro_artifacts.status, StatusCode::OK);
+        assert!(!r_ro_artifacts.headers.contains_key("Deprecation"));
+
+        let r_ro_mermaid = server::WebServer::route_request_arc(
+            &make_req(Method::Get, "/api/v1/links/mermaid", "", b"", Some("dep-token")),
+            storage,
+            &start_time,
+            &token,
+        );
+        assert_eq!(r_ro_mermaid.status, StatusCode::OK);
+        assert!(!r_ro_mermaid.headers.contains_key("Deprecation"));
+    }
 }

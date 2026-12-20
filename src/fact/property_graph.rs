@@ -636,13 +636,16 @@ impl PropertyGraphOrganizer {
         let trimmed = query.trim();
         // 尝试精确匹配 ID
         if let Some(node) = self.storage.get_fact_node(trimmed)? {
-            return self.storage.traverse_fact_graph(&node.id, max_hops);
+            return self
+                .storage
+                .traverse_fact_graph_filtered(&node.id, max_hops, 0.0, None);
         }
 
         // 模糊搜索候选节点
         let candidates = self.storage.find_fact_nodes_by_name(trimmed)?;
         if let Some(first) = candidates.first() {
-            self.storage.traverse_fact_graph(&first.id, max_hops)
+            self.storage
+                .traverse_fact_graph_filtered(&first.id, max_hops, 0.0, None)
         } else {
             Ok(SubGraph::default())
         }
@@ -717,5 +720,29 @@ mod tests {
         assert!(report.contains("port_8000"));
         assert!(report.contains("监听"));
         assert!(report.contains("依赖"));
+
+        // 隔离边不得出现在 query_subgraph 中
+        storage
+            .upsert_fact_node(&FactNodeRecord {
+                id: "service:ghost".to_string(),
+                node_type: "service".to_string(),
+                name: "ghost".to_string(),
+                label: "ghost".to_string(),
+                properties: serde_json::json!({}),
+                updated_at: None,
+            })
+            .unwrap();
+        storage
+            .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                "service:agent-body",
+                "service:ghost",
+                "causes",
+                serde_json::json!({"epistemic_status": "quarantined"}),
+                0.2,
+            ))
+            .unwrap();
+        let sub_filtered = organizer.query_subgraph("agent-body", 2).expect("filtered");
+        assert!(sub_filtered.edges.iter().all(|e| e.target_id != "service:ghost"));
+        assert!(sub_filtered.nodes.iter().all(|n| n.id != "service:ghost"));
     }
 }

@@ -129,10 +129,7 @@ pub struct FactEdgeFeedbackReport {
 
 /// 判断事实边是否已被认识论机制隔离（召回路径应跳过）。
 pub fn is_edge_quarantined(edge: &FactEdgeRecord) -> bool {
-    edge.properties
-        .get("epistemic_status")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.eq_ignore_ascii_case("quarantined"))
+    edge.is_quarantined()
 }
 
 /// 读取边当前的 Beta 先验参数；若尚未记录，则按 `evidence_tier` 构造弱先验。
@@ -210,25 +207,38 @@ fn find_edge(
     target_id: &str,
     relation: &str,
 ) -> Result<FactEdgeRecord, ManualEntryError> {
-    if let Ok(sub) = storage.traverse_fact_graph(source_id, 1) {
-        if let Some(found) = sub
-            .edges
-            .into_iter()
-            .find(|e| e.source_id == source_id && e.target_id == target_id && e.relation == relation)
-        {
-            return Ok(found);
-        }
-    }
-
-    let all = storage.list_all_fact_edges(5000)?;
-    all.into_iter()
-        .find(|e| e.source_id == source_id && e.target_id == target_id && e.relation == relation)
+    storage
+        .get_fact_edge(source_id, target_id, relation)?
         .ok_or_else(|| {
             ManualEntryError::NotFound(format!(
                 "fact edge not found: {} -> {} ({})",
                 source_id, target_id, relation
             ))
         })
+}
+
+fn persist_epistemic_audit_at(
+    storage: &dyn StorageProvider,
+    rec: &crate::storage::models::AuditEventRecord,
+    outbox_path: &std::path::Path,
+) {
+    let action = agent_body_sdk::ActionEnvelope::new(&rec.trace_id, "audit.in_agent.epistemic");
+    if let Err(err) = crate::storage::canonical::record_audit_completion_with_outbox(
+        storage,
+        rec,
+        &action,
+        outbox_path,
+    ) {
+        eprintln!(
+            "[epistemic] 规范审计写入与 outbox 溢流均失败(已降级忽略): {}",
+            err
+        );
+    }
+    if let Err(err) = storage.insert_audit_event(rec) {
+        eprintln!("[epistemic] 审计投影写入失败(已降级忽略): {}", err);
+    }
+    crate::audit::chain::append_best_effort(rec);
+    crate::audit::siem::append_best_effort(storage, rec, Some(&action));
 }
 
 struct FeedbackEvidenceText<'a> {
@@ -291,6 +301,15 @@ pub fn apply_fact_edge_feedback(
     let post_state = sanitize_optional_text(req.post_state.as_deref());
     let note = sanitize_optional_text(req.note.as_deref());
 
+    if req.outcome == EpistemicOutcome::InterventionalVerified
+        && (pre_state.is_none() || intervention.is_none() || post_state.is_none())
+    {
+        return Err(ManualEntryError::Validation(
+            "interventional_verified requires non-empty pre_state, intervention, and post_state"
+                .to_string(),
+        ));
+    }
+
     let mut edge = find_edge(storage, &source_id, &target_id, &relation)?;
     let previous_status = edge
         .properties
@@ -349,7 +368,11 @@ pub fn apply_fact_edge_feedback(
         }
         edge.weight = (mean as f32).clamp(0.5, 1.0);
     } else if mean >= 0.70 && hit_count >= 1 {
-        epistemic_status = "corroborated";
+        epistemic_status = if previous_status.eq_ignore_ascii_case("verified") {
+            "verified"
+        } else {
+            "corroborated"
+        };
         edge.weight = (mean as f32).clamp(0.2, 1.0);
     } else {
         epistemic_status = if previous_status.eq_ignore_ascii_case("verified") {
@@ -432,9 +455,11 @@ pub fn apply_fact_edge_feedback(
         "note": note,
     });
     let rec = AuditLogger::build_sanitized_record(audit);
-    if let Err(err) = storage.insert_audit_event(&rec) {
-        eprintln!("[epistemic] 审计写入失败(已降级忽略): {}", err);
-    }
+    persist_epistemic_audit_at(
+        storage,
+        &rec,
+        &crate::storage::canonical::default_audit_outbox_path(),
+    );
 
     Ok(FactEdgeFeedbackReport {
         source_id,
@@ -628,6 +653,24 @@ mod tests {
         let delta_str = events[0].before_after_delta.to_string();
         assert!(!delta_str.contains("sk-1234567890abcdefghijklmnop"));
         assert!(delta_str.contains("L1_INTERVENTIONAL"));
+
+        let canonical_events =
+            crate::storage::canonical::load_canonical_audit_events(&storage).expect("canonical");
+        let ep_event = canonical_events
+            .iter()
+            .find(|e| e.audit_record.action == "edge_feedback")
+            .expect("canonical edge_feedback event");
+        assert_eq!(
+            ep_event.action_envelope.as_ref().map(|a| a.capability.as_str()),
+            Some("audit.in_agent.epistemic")
+        );
+        assert!(
+            !ep_event
+                .audit_record
+                .before_after_delta
+                .to_string()
+                .contains("sk-1234567890abcdefghijklmnop")
+        );
     }
 
     #[test]
@@ -691,5 +734,307 @@ mod tests {
             ),
             Err(ManualEntryError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn plain_and_manual_upserts_preserve_quarantined_and_interventional_epistemic_state() {
+        use crate::fact::manual_entry::{FactManualEntryService, ManualFactEdgeUpsertRequest};
+        let storage = setup_storage();
+        seed_causal_edge(&storage, "service:a", "service:b");
+        // 连续两次反证使其进入 quarantined
+        for i in 0..2 {
+            apply_fact_edge_feedback(
+                &storage,
+                FactEdgeFeedbackRequest {
+                    source_id: "service:a".to_string(),
+                    target_id: "service:b".to_string(),
+                    relation: "causes".to_string(),
+                    outcome: EpistemicOutcome::Refuted,
+                    evidence_weight: Some(1.0),
+                    pre_state: Some("up".to_string()),
+                    intervention: Some("restart".to_string()),
+                    post_state: Some(format!("unchanged_{}", i)),
+                    note: Some("refuted".to_string()),
+                    channel: Some("test".to_string()),
+                },
+            )
+            .expect("refute edge");
+        }
+        let before = find_edge(&storage, "service:a", "service:b", "causes").expect("find edge");
+        assert!(before.is_quarantined());
+        let hist_len_before = before
+            .properties
+            .get("evidence_history")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        assert_eq!(hist_len_before, 2);
+
+        // 1) 普通 upsert_fact_edge 尝试覆盖
+        let plain = FactEdgeRecord::new_explicit(
+            "service:a",
+            "service:b",
+            "causes",
+            json!({"summary": "rescanned"}),
+            0.95,
+        );
+        storage.upsert_fact_edge(&plain).expect("plain upsert");
+        let after_plain = find_edge(&storage, "service:a", "service:b", "causes").expect("find");
+        assert!(after_plain.is_quarantined());
+        assert_eq!(after_plain.properties.get("summary").and_then(Value::as_str), Some("rescanned"));
+        assert_eq!(after_plain.properties.get("miss_count").and_then(Value::as_u64), Some(2));
+        assert_eq!(
+            after_plain.properties.get("evidence_history").and_then(Value::as_array).map(Vec::len),
+            Some(2)
+        );
+        assert!((after_plain.confidence - before.confidence).abs() < 1e-6);
+        assert!((after_plain.weight - before.weight).abs() < 1e-6);
+
+        // 2) 手工 upsert 试图伪造 epistemic_status = "claimed"
+        FactManualEntryService::upsert_fact_edge(
+            &storage,
+            ManualFactEdgeUpsertRequest {
+                source_id: "service:a".to_string(),
+                target_id: "service:b".to_string(),
+                relation: "causes".to_string(),
+                weight: Some(0.99),
+                confidence: Some(0.99),
+                evidence_tier: Some("L1_EXPLICIT".to_string()),
+                direction_kind: Some("forward_dependency".to_string()),
+                properties: Some(json!({
+                    "epistemic_status": "claimed",
+                    "summary": "manual_attempt"
+                })),
+                channel: Some("mcp".to_string()),
+            },
+        )
+        .expect("manual upsert");
+        let after_manual = find_edge(&storage, "service:a", "service:b", "causes").expect("find");
+        assert!(after_manual.is_quarantined());
+        assert_eq!(after_manual.properties.get("summary").and_then(Value::as_str), Some("manual_attempt"));
+        assert_eq!(after_manual.properties.get("miss_count").and_then(Value::as_u64), Some(2));
+        assert!((after_manual.confidence - before.confidence).abs() < 1e-6);
+        assert!((after_manual.weight - before.weight).abs() < 1e-6);
+
+        // 3) 干预实证边不被普通 upsert 降级
+        let storage2 = setup_storage();
+        seed_causal_edge(&storage2, "service:a", "service:b");
+        apply_fact_edge_feedback(
+            &storage2,
+            FactEdgeFeedbackRequest {
+                source_id: "service:a".to_string(),
+                target_id: "service:b".to_string(),
+                relation: "causes".to_string(),
+                outcome: EpistemicOutcome::InterventionalVerified,
+                evidence_weight: Some(1.0),
+                pre_state: Some("timeout".to_string()),
+                intervention: Some("restart".to_string()),
+                post_state: Some("ok".to_string()),
+                note: Some("verified".to_string()),
+                channel: Some("test".to_string()),
+            },
+        )
+        .expect("interventional");
+        let iv_plain = FactEdgeRecord::new_explicit(
+            "service:a",
+            "service:b",
+            "causes",
+            json!({"summary": "refresh"}),
+            0.5,
+        );
+        storage2.upsert_fact_edge(&iv_plain).expect("plain refresh");
+        let after_iv = find_edge(&storage2, "service:a", "service:b", "causes").expect("find");
+        assert_eq!(after_iv.evidence_tier, "L1_INTERVENTIONAL");
+        assert_eq!(after_iv.direction_kind, "interventional_causal");
+        assert_eq!(
+            after_iv.properties.get("evidence_history").and_then(Value::as_array).map(Vec::len),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn interventional_verified_requires_non_empty_triple() {
+        let storage = setup_storage();
+        seed_causal_edge(&storage, "service:x", "service:y");
+        for (pre, intv, post) in [
+            (None, Some("restart"), Some("ok")),
+            (Some("slow"), Some("   "), Some("ok")),
+            (Some("slow"), Some("restart"), None),
+        ] {
+            let err = apply_fact_edge_feedback(
+                &storage,
+                FactEdgeFeedbackRequest {
+                    source_id: "service:x".to_string(),
+                    target_id: "service:y".to_string(),
+                    relation: "causes".to_string(),
+                    outcome: EpistemicOutcome::InterventionalVerified,
+                    evidence_weight: Some(1.0),
+                    pre_state: pre.map(str::to_string),
+                    intervention: intv.map(str::to_string),
+                    post_state: post.map(str::to_string),
+                    note: None,
+                    channel: Some("test".to_string()),
+                },
+            );
+            assert!(
+                matches!(err, Err(ManualEntryError::Validation(_))),
+                "expected validation error for ({pre:?}, {intv:?}, {post:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn verified_edge_confirmed_preserves_verified_status() {
+        let storage = setup_storage();
+        seed_causal_edge(&storage, "service:iv_src", "service:iv_dst");
+        let promoted = apply_fact_edge_feedback(
+            &storage,
+            FactEdgeFeedbackRequest {
+                source_id: "service:iv_src".to_string(),
+                target_id: "service:iv_dst".to_string(),
+                relation: "causes".to_string(),
+                outcome: EpistemicOutcome::InterventionalVerified,
+                evidence_weight: Some(1.0),
+                pre_state: Some("latency=200ms".to_string()),
+                intervention: Some("add index".to_string()),
+                post_state: Some("latency=15ms".to_string()),
+                note: None,
+                channel: Some("test".to_string()),
+            },
+        )
+        .expect("promote");
+        assert_eq!(promoted.epistemic_status, "verified");
+
+        let confirmed = apply_fact_edge_feedback(
+            &storage,
+            FactEdgeFeedbackRequest {
+                source_id: "service:iv_src".to_string(),
+                target_id: "service:iv_dst".to_string(),
+                relation: "causes".to_string(),
+                outcome: EpistemicOutcome::Confirmed,
+                evidence_weight: Some(1.0),
+                pre_state: None,
+                intervention: None,
+                post_state: None,
+                note: Some("still fast".to_string()),
+                channel: Some("test".to_string()),
+            },
+        )
+        .expect("confirm");
+        assert_eq!(confirmed.epistemic_status, "verified");
+        assert_eq!(confirmed.evidence_tier, "L1_INTERVENTIONAL");
+        assert_eq!(confirmed.direction_kind, "interventional_causal");
+        assert_eq!(confirmed.hit_count, 2);
+    }
+
+    #[test]
+    fn find_edge_direct_lookup_exceeds_128_neighbors_and_5000_edges() {
+        let storage = setup_storage();
+        let hub = "term:hub";
+        let target = "term:target";
+        for id in [hub, target, "term:beyond_5000"] {
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: id.to_string(),
+                    node_type: "domain_term".to_string(),
+                    name: id.to_string(),
+                    label: id.to_string(),
+                    properties: json!({}),
+                    updated_at: None,
+                })
+                .expect("upsert node");
+        }
+        // Hub with >= 150 outgoing edges
+        for i in 0..150 {
+            let dst = format!("term:hub_dst_{}", i);
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: dst.clone(),
+                    node_type: "domain_term".to_string(),
+                    name: dst.clone(),
+                    label: dst.clone(),
+                    properties: json!({}),
+                    updated_at: None,
+                })
+                .expect("hub dst node");
+            storage
+                .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                    hub,
+                    &dst,
+                    "causes",
+                    json!({}),
+                    0.8,
+                ))
+                .expect("hub edge");
+        }
+        // Total > 5,010 edges across unrelated nodes
+        for i in 0..4865 {
+            let s = format!("term:bulk_s_{}", i);
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: s.clone(),
+                    node_type: "domain_term".to_string(),
+                    name: s.clone(),
+                    label: s.clone(),
+                    properties: json!({}),
+                    updated_at: None,
+                })
+                .expect("bulk node");
+            storage
+                .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                    &s,
+                    target,
+                    "causes",
+                    json!({}),
+                    0.7,
+                ))
+                .expect("bulk edge");
+        }
+        // Edge beyond #5,000
+        storage
+            .upsert_fact_edge(&FactEdgeRecord::new_explicit(
+                "term:beyond_5000",
+                target,
+                "causes",
+                json!({}),
+                0.85,
+            ))
+            .expect("beyond 5000 edge");
+
+        let hub_rep = apply_fact_edge_feedback(
+            &storage,
+            FactEdgeFeedbackRequest {
+                source_id: hub.to_string(),
+                target_id: "term:hub_dst_149".to_string(),
+                relation: "causes".to_string(),
+                outcome: EpistemicOutcome::Confirmed,
+                evidence_weight: Some(1.0),
+                pre_state: None,
+                intervention: None,
+                post_state: None,
+                note: None,
+                channel: Some("test".to_string()),
+            },
+        )
+        .expect("hub edge >128 neighbors lookup");
+        assert_eq!(hub_rep.hit_count, 1);
+
+        let beyond_rep = apply_fact_edge_feedback(
+            &storage,
+            FactEdgeFeedbackRequest {
+                source_id: "term:beyond_5000".to_string(),
+                target_id: target.to_string(),
+                relation: "causes".to_string(),
+                outcome: EpistemicOutcome::Confirmed,
+                evidence_weight: Some(1.0),
+                pre_state: None,
+                intervention: None,
+                post_state: None,
+                note: None,
+                channel: Some("test".to_string()),
+            },
+        )
+        .expect("edge >5000 lookup");
+        assert_eq!(beyond_rep.hit_count, 1);
     }
 }

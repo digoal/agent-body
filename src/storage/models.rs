@@ -321,6 +321,75 @@ pub struct FactEdgeRecord {
 }
 
 impl FactEdgeRecord {
+    /// 认识论闭环独占的保留属性键；普通/手工 upsert 不得覆盖或清空既有状态。
+    pub const RESERVED_EPISTEMIC_PROP_KEYS: &[&str] = &[
+        "epistemic_status",
+        "evidence_alpha",
+        "evidence_beta",
+        "posterior_lower_95",
+        "hit_count",
+        "miss_count",
+        "last_feedback_at",
+        "evidence_history",
+    ];
+
+    /// 判断事实边是否已被认识论机制隔离。
+    pub fn is_quarantined(&self) -> bool {
+        self.properties
+            .get("epistemic_status")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("quarantined"))
+    }
+
+    /// 判断边是否携带显式认识论状态/证据元数据。
+    pub fn has_explicit_epistemic_metadata(&self) -> bool {
+        matches!(self.properties.as_object(), Some(obj) if obj.keys().any(|k| {
+            matches!(
+                k.as_str(),
+                "epistemic_status"
+                    | "evidence_alpha"
+                    | "evidence_beta"
+                    | "last_feedback_at"
+                    | "evidence_history"
+            )
+        }))
+    }
+
+    /// 普通/扫描/手工写入遇到已具备认识论状态的边时，保留其隔离态、后验参数、
+    /// 证据链与干预等级，同时允许更新非保留业务属性。
+    pub fn merge_with_existing_epistemic(
+        existing: &FactEdgeRecord,
+        incoming: &FactEdgeRecord,
+    ) -> FactEdgeRecord {
+        if incoming.has_explicit_epistemic_metadata()
+            || !existing.has_explicit_epistemic_metadata()
+        {
+            return incoming.clone();
+        }
+        let mut merged = incoming.clone();
+        let mut props = match merged.properties {
+            serde_json::Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        if let Some(existing_obj) = existing.properties.as_object() {
+            for key in Self::RESERVED_EPISTEMIC_PROP_KEYS {
+                if let Some(val) = existing_obj.get(*key) {
+                    props.insert((*key).to_string(), val.clone());
+                }
+            }
+        }
+        merged.properties = serde_json::Value::Object(props);
+        merged.confidence = existing.confidence;
+        merged.weight = existing.weight;
+        if existing.evidence_tier == "L1_INTERVENTIONAL" || existing.is_quarantined() {
+            merged.evidence_tier = existing.evidence_tier.clone();
+        }
+        if existing.direction_kind == "interventional_causal" || existing.is_quarantined() {
+            merged.direction_kind = existing.direction_kind.clone();
+        }
+        merged
+    }
+
     /// 根据关系名推导默认方向语义
     pub fn infer_direction_kind(relation: &str) -> &'static str {
         match relation {

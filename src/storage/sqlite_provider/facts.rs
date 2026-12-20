@@ -174,7 +174,37 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_upsert_fact_edge(&self, edge: &FactEdgeRecord) -> Result<()> {
         let conn = self.lock_conn()?;
-        let props_str = serde_json::to_string(&edge.properties)?;
+        let effective = if edge.has_explicit_epistemic_metadata() {
+            edge.clone()
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT properties, confidence, evidence_tier, weight, direction_kind
+                 FROM fact_edges
+                 WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3
+                 LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![edge.source_id, edge.target_id, edge.relation])?;
+            if let Some(row) = rows.next()? {
+                let props_str: String = row.get(0)?;
+                let existing = FactEdgeRecord {
+                    id: None,
+                    source_id: edge.source_id.clone(),
+                    target_id: edge.target_id.clone(),
+                    relation: edge.relation.clone(),
+                    properties: serde_json::from_str(&props_str)
+                        .unwrap_or_else(|_| serde_json::json!({})),
+                    confidence: row.get(1)?,
+                    evidence_tier: row.get(2)?,
+                    weight: row.get(3)?,
+                    direction_kind: row.get(4)?,
+                    updated_at: None,
+                };
+                FactEdgeRecord::merge_with_existing_epistemic(&existing, edge)
+            } else {
+                edge.clone()
+            }
+        };
+        let props_str = serde_json::to_string(&effective.properties)?;
         conn.execute(
             "INSERT INTO fact_edges (source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
@@ -186,14 +216,14 @@ impl SqliteStorageProvider {
                 direction_kind = excluded.direction_kind,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')",
             params![
-                edge.source_id,
-                edge.target_id,
-                edge.relation,
+                effective.source_id,
+                effective.target_id,
+                effective.relation,
                 props_str,
-                edge.confidence,
-                edge.evidence_tier,
-                edge.weight,
-                edge.direction_kind,
+                effective.confidence,
+                effective.evidence_tier,
+                effective.weight,
+                effective.direction_kind,
             ],
         )?;
         Ok(())
@@ -611,5 +641,42 @@ impl crate::storage::SessionChangesStore for SqliteStorageProvider {
 
     fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
         self.impl_prune_old_changes(before_iso)
+    }
+}
+
+impl crate::storage::FactEdgeLookupStore for SqliteStorageProvider {
+    fn get_fact_edge(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        relation: &str,
+    ) -> Result<Option<FactEdgeRecord>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at
+             FROM fact_edges
+             WHERE source_id = ?1 AND target_id = ?2 AND relation = ?3
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![source_id, target_id, relation])?;
+        if let Some(row) = rows.next()? {
+            let props_str: String = row.get(4)?;
+            let properties: serde_json::Value =
+                serde_json::from_str(&props_str).unwrap_or_else(|_| serde_json::json!({}));
+            Ok(Some(FactEdgeRecord {
+                id: Some(row.get(0)?),
+                source_id: row.get(1)?,
+                target_id: row.get(2)?,
+                relation: row.get(3)?,
+                properties,
+                confidence: row.get(5)?,
+                evidence_tier: row.get(6)?,
+                weight: row.get(7)?,
+                direction_kind: row.get(8)?,
+                updated_at: row.get(9)?,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }

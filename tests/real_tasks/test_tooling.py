@@ -707,6 +707,122 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         self.assertEqual(rem, (0, 0, 0))
         conn.close()
 
+    def test_backfill_preflight_and_friendly_error_reporting(self) -> None:
+        import urllib.error
+
+        script_path = ROOT / "scripts/backfill_embeddings.py"
+        spec = importlib.util.spec_from_file_location("backfill_embeddings_preflight", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # 1) Unreachable Ollama returns friendly Chinese guidance
+        unreachable_opener = mock.MagicMock()
+        unreachable_opener.open.side_effect = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+        with mock.patch.object(mod, "_build_opener", return_value=unreachable_opener):
+            ok, msg = mod.preflight_ollama("http://127.0.0.1:11434", "nomic-embed-text")
+        self.assertFalse(ok)
+        self.assertIn("无法连接", msg)
+        self.assertIn("ollama serve", msg)
+        self.assertIn("--dry-run", msg)
+
+        # 2) Missing model returns pull hint & installed list
+        class _FakeResp:
+            def __init__(self, payload: dict) -> None:
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        missing_model_opener = mock.MagicMock()
+        missing_model_opener.open.return_value = _FakeResp({"models": [{"name": "qwen3.5:0.8b"}]})
+        with mock.patch.object(mod, "_build_opener", return_value=missing_model_opener):
+            ok, msg = mod.preflight_ollama("http://127.0.0.1:11434", "nomic-embed-text")
+        self.assertFalse(ok)
+        self.assertIn("ollama pull nomic-embed-text", msg)
+        self.assertIn("qwen3.5:0.8b", msg)
+
+        # 3) `<model>:latest` matches requested bare model name
+        latest_model_opener = mock.MagicMock()
+        latest_model_opener.open.return_value = _FakeResp({"models": [{"name": "nomic-embed-text:latest"}]})
+        with mock.patch.object(mod, "_build_opener", return_value=latest_model_opener):
+            ok, msg = mod.preflight_ollama("http://127.0.0.1:11434", "nomic-embed-text")
+        self.assertTrue(ok)
+        self.assertEqual(msg, "")
+
+        # 4) Circuit-breaker stops after 3 consecutive connection failures instead of spamming all 6 rows
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "body.db"
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE assets (id TEXT PRIMARY KEY, path TEXT UNIQUE, type TEXT, "
+                "description TEXT, status TEXT, desc_kv TEXT, embedding BLOB, updated_at TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE fact_nodes (id TEXT PRIMARY KEY, node_type TEXT, name TEXT, "
+                "properties TEXT, embedding BLOB)"
+            )
+            conn.execute(
+                "CREATE TABLE memories (id TEXT PRIMARY KEY, type TEXT, summary TEXT, "
+                "content TEXT, status TEXT, embedding BLOB, updated_at TEXT)"
+            )
+            for i in range(6):
+                conn.execute(
+                    "INSERT INTO assets VALUES (?, ?, 'file', 'desc', 'active', '{}', NULL, '2026-12-20T00:00:00Z')",
+                    (f"a{i}", f"/tmp/f{i}.rs"),
+                )
+            conn.commit()
+
+            with mock.patch.object(
+                mod,
+                "fetch_ollama_embedding",
+                side_effect=urllib.error.URLError(ConnectionRefusedError(61, "Connection refused")),
+            ) as mocked_fetch:
+                upd, fail = mod.backfill_table(
+                    conn,
+                    "http://127.0.0.1:11434",
+                    "nomic-embed-text",
+                    "assets",
+                    "path",
+                    "COALESCE(type, '') || ' ' || COALESCE(path, '')",
+                    50,
+                    False,
+                    max_consecutive_conn_errors=3,
+                )
+            self.assertEqual((upd, fail), (0, 3))
+            self.assertEqual(mocked_fetch.call_count, 3)
+            conn.close()
+
+            # 5) CLI fail-fast (exit 2) without misleading checkmark, and --dry-run exits 0
+            fail_proc = run_script(
+                "backfill_embeddings.py",
+                "--db",
+                str(db_path),
+                "--ollama-url",
+                "http://127.0.0.1:1",
+            )
+            self.assertEqual(fail_proc.returncode, 2, fail_proc.stdout + fail_proc.stderr)
+            self.assertIn("无法连接", fail_proc.stderr)
+            self.assertIn("ollama serve", fail_proc.stderr)
+            self.assertNotIn("✅ 补齐完成", fail_proc.stdout)
+
+            dry_proc = run_script(
+                "backfill_embeddings.py",
+                "--db",
+                str(db_path),
+                "--ollama-url",
+                "http://127.0.0.1:1",
+                "--dry-run",
+            )
+            self.assertEqual(dry_proc.returncode, 0, dry_proc.stdout + dry_proc.stderr)
+            self.assertIn("ℹ️ 演练模式", dry_proc.stdout)
+
     @staticmethod
     def _parse_cli_commands() -> tuple[dict[str, dict[str, str | None]], dict[str, str | None]]:
         cli_sources = "\n".join(
@@ -909,6 +1025,21 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         self.assertEqual(health["unreleased_tags"], ["v1.2.6"])
         self.assertTrue(health["latest_tag_missing_release"])
         self.assertTrue(health["latest_release_workflow_failed"])
+
+    def test_retro_snapshot_handler_arms_and_ghost_cli_no_false_positives(self) -> None:
+        script_path = ROOT / "skills/agent-body-retrospective/scripts/retro_snapshot.py"
+        spec = importlib.util.spec_from_file_location("retro_snapshot_parity", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        mcp_surface = mod.collect_mcp_surface()
+        self.assertEqual(
+            mcp_surface["body_state_handler_arms"],
+            mcp_surface["body_state_action_count"],
+        )
+        self.assertEqual(mcp_surface["body_state_handler_arms"], 60)
+        self.assertEqual(mod._scan_onboarding_cli_ghost_commands(), [])
 
 
 class ToolingAntiDriftGateTests(unittest.TestCase):

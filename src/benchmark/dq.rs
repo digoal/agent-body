@@ -389,7 +389,12 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
         "L2_KNOWLEDGE_PMI",
         "L2_KNOWHOW",
     ];
-    let dq_edges = storage.list_all_fact_edges(5000).unwrap_or_default();
+    let raw_dq_edges = storage.list_all_fact_edges(5000).unwrap_or_default();
+    let quarantined_edges = raw_dq_edges.iter().filter(|e| e.is_quarantined()).count();
+    let dq_edges: Vec<_> = raw_dq_edges
+        .into_iter()
+        .filter(|e| !e.is_quarantined())
+        .collect();
     let dq_projects: Vec<_> = all_nodes
         .iter()
         .filter(|n| n.node_type == "project")
@@ -412,7 +417,7 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
     for p in &dq_projects {
         if !connected_projects.contains(&p.id) {
             if let Ok(sg) = storage.traverse_fact_graph(&p.id, 1) {
-                if !sg.edges.is_empty() {
+                if sg.edges.iter().any(|e| !e.is_quarantined()) {
                     connected_projects.insert(p.id.clone());
                 }
             }
@@ -441,6 +446,11 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
         };
         // 分层合法率占 70% + 项目连通率占 30%（目标 >= 70%，彻底告别 99.5% 孤岛）
         let score = ((tier_pct * 0.70 + conn_pct * 0.30) * 100.0).round() / 100.0;
+        let q_suffix = if quarantined_edges > 0 {
+            format!(" | 已隔离 {}", quarantined_edges)
+        } else {
+            String::new()
+        };
         DataQualityResult {
             id: "DQ6".into(),
             name: "graph_connectivity_and_tier_hygiene".into(),
@@ -449,13 +459,14 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
             target_pct: 70.0,
             passed: tier_pct >= 99.0 && score >= 70.0,
             detail: format!(
-                "fact_edges={}/{} 分层合法 ({:.1}%) | 工程节点连通 {}/{} ({:.1}%)",
+                "fact_edges={}/{} 分层合法 ({:.1}%) | 工程节点连通 {}/{} ({:.1}%){}",
                 valid_tier_edges,
                 dq_edges.len(),
                 tier_pct,
                 connected_projects.len(),
                 dq_projects.len(),
-                conn_pct
+                conn_pct,
+                q_suffix
             ),
         }
     };
@@ -1102,5 +1113,37 @@ mod tests {
         assert!(!dq2_2.passed);
         assert!(dq2_2.detail.contains("活跃资产 1/2"), "detail={}", dq2_2.detail);
         assert!(dq2_2.detail.contains("backfill_embeddings.py"), "detail={}", dq2_2.detail);
+    }
+
+    #[test]
+    fn dq6_excludes_quarantined_edges_from_connectivity_and_reports_count() {
+        let storage = SqliteStorageProvider::open_in_memory().expect("sqlite");
+        for (id, ty) in [("project:p1", "project"), ("service:s1", "service")] {
+            storage
+                .upsert_fact_node(&crate::storage::models::FactNodeRecord {
+                    id: id.into(),
+                    node_type: ty.into(),
+                    name: id.into(),
+                    label: id.into(),
+                    properties: serde_json::json!({}),
+                    updated_at: None,
+                })
+                .expect("node");
+        }
+        storage
+            .upsert_fact_edge(&crate::storage::models::FactEdgeRecord::new_explicit(
+                "project:p1",
+                "service:s1",
+                "causes",
+                serde_json::json!({"epistemic_status": "quarantined"}),
+                0.2,
+            ))
+            .expect("quarantined edge");
+
+        let results = run_data_quality_checks(&storage);
+        let dq6 = results.iter().find(|r| r.id == "DQ6").expect("DQ6");
+        assert!(dq6.detail.contains("工程节点连通 0/1"), "detail={}", dq6.detail);
+        assert!(dq6.detail.contains("已隔离 1"), "detail={}", dq6.detail);
+        assert!(dq6.detail.contains("fact_edges=0/0"), "detail={}", dq6.detail);
     }
 }
