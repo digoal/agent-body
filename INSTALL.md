@@ -1,7 +1,7 @@
 # Agent Body — 生产安装与可移植部署指南 (INSTALL.md)
 
-> **适用版本**: v1.2.9（最新稳定版）  
-> **更新时间**: 2026-12-12  
+> **适用版本**: v1.3.0（最新稳定版）  
+> **更新时间**: 2026-12-21  
 > **文档目标**: 本文档全面说明 Agent Body 在不同操作系统与容器环境下的**编译依赖**、**运行时依赖**、**可选增强服务**与**一键部署流程**，防止因环境差异导致部署或运行失败。
 
 ---
@@ -18,7 +18,7 @@ Agent 本体采用 Rust 开发，核心设计理念是**“除旗舰版系统 C+
 | **Rust 工具链** | *编译期* | >= 1.89.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
-| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.2.9` 内置 `AGENT_BODY_CONFIG`、可逆 `uninstall`、`memory digest` 与完整 Canary-30D 体验修复） | 仅信息提示 |
+| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.3.0` 内置 M0–M4 终局护栏/控制面、记忆谱系钻取与质量治理、`AGENT_BODY_CONFIG`、可逆 `uninstall` 与 `memory digest`） | 仅信息提示 |
 | **多模态外部探针 (`poppler`/`ffmpeg`)** | OPTIONAL | `pdfinfo`, `pdftotext`, `ffprobe` | PDF 页数/正文深层提取与音视频精确流探测（`<= 500ms` 有界超时） | **自动降级**为纯 Rust L1A 内置头/Thrift Footer 解析，0 阻断 |
 | **Ollama 向量服务** | OPTIONAL | >= 0.1.20 (`nomic-embed-text` / `bge-m3`) | 长期记忆双路向量混合检索 (RRF) | **自动降级**为内置 SQLite FTS5 纯全文检索（或 `[embedding].fallback_fts_only=false` 显式报错） |
 | **Ollama 元数据标注模型** | OPTIONAL | >= 0.1.20 (`qwen3.5:0.8b`) | 资产 L2 本地异步脱敏语义标注精炼 | **自动降级**为纯 L1 Rust 确定性语法提取，零云端 Token |
@@ -110,7 +110,7 @@ agent-body uninstall --out-dir . --purge-data
 #### 可选：验证 Cosign 签名与 SLSA 构建溯源
 > 说明：`.sha256` 仅校验下载完整性，不防同源篡改；如对供应链安全有强校验需求，可使用 Cosign Keyless OIDC 或 GitHub Attestation 对下载的 Release 压缩包验签：
 ```bash
-VERSION="v1.2.9"
+VERSION="v1.3.0"
 ASSET="agent-body-linux-x86_64.tar.gz"
 BASE="https://github.com/digoal/agent-body/releases/download/${VERSION}"
 curl -fsSLO "${BASE}/${ASSET}" -fsSLO "${BASE}/${ASSET}.sig" -fsSLO "${BASE}/${ASSET}.pem"
@@ -209,7 +209,7 @@ agent-body preflight
 ✅ PASS   OPTIONAL     Ollama 向量服务与模型           服务正常且已拉取嵌入模型 `nomic-embed-text`
 ✅ PASS   OPTIONAL     Ollama 元数据标注模型           服务正常且已拉取小模型 `qwen3.5:0.8b` (L2 自动语义标注就绪)
 ✅ PASS   INFO         系统内核 inotify watch 限制    max_user_watches = 123055 (建议大项目 >= 65536)
-✅ PASS   INFO         Agent Body 软件包版本      v1.2.9 (example, x86_64/arm64, release profile)
+✅ PASS   INFO         Agent Body 软件包版本      v1.3.0 (example, x86_64/arm64, release profile)
 --------------------------------------------------------------------------------------------
 🚀 结论: 所有 REQUIRED 基础环境依赖全部满足，Agent 本体可稳定上线运行。
 ```

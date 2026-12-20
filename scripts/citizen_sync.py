@@ -172,7 +172,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C14",
         "ring": "Ring 4 · 对外阵地与智能体认知",
         "name": "项目总门面 (`README.md`) 与版本发版说明 (`docs/releases/`)",
-        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.2.9.md"],
+        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.3.0.md"],
         "verify": "make evolution-check && make citizen-audit",
     },
     {
@@ -359,7 +359,7 @@ IMPACT_RULES: list[dict] = [
         "tier": "L3",
         "targets": [
             ("docs/releases/README.md", "C14 · 更新发版汇总表当前版本行"),
-            ("docs/releases/v1.2.9.md", "C14 · 补充当前版本增量交付章节"),
+            ("docs/releases/v1.3.0.md", "C14 · 补充当前版本增量交付章节"),
             ("docs/src_doc/progress.md", "C11 · 更新交付台账状态"),
             ("README.md", "C14 · 刷新演进路线表与规约"),
             ("docs/src_doc/product-manual.md", "C13 · 同步指向当前 Benchmark 版本"),
