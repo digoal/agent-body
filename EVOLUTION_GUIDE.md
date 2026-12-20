@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=66 tables=37 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=946 -->
+<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=66 tables=37 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=1029 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 946 tests + verify-webui/decks)"]
+        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1029 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -65,7 +65,7 @@ flowchart LR
 | 圈层 | 编号 | 一等公民类别 | 真相源与关键落点 |
 |:---:|:---:|---|---|
 | **Ring 1 · 内核与契约源头** | **C01** | 源码内联注释、Rustdoc 与错误消息 | `src/lib.rs` (`//!`) · 各引擎 Rustdoc (`ledger.rs`/`probes.rs`/`types.rs`) |
-| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`23` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
+| | **C02** | 四类多层次测试套件 | `tests/*.rs` (`27` 集成/契约/PG18压测/E2E) · `tests/real_tasks/` · `contrib/*/tests/regress.rs` · Playwright E2E |
 | | **C03** | CLI 命令树与 `--help` 文本 | `src/main.rs` · `src/cli_args.rs` · `src/cli_subcommands.rs` · `src/cli_handlers/*` |
 | | **C04** | MCP Schema、Web API、Parity 与 UI | `src/api/mcp_schemas*.rs` · `src/web/{server.rs,parity_api/*,assets/*}` |
 | | **C05** | 配置模板、环境变量与部署清单 | `config.example.toml`（与 `src/config/types.rs` 逐字段对齐）· `Dockerfile` · `docker-compose.yml` · `Makefile` |
@@ -162,7 +162,7 @@ flowchart LR
 | **周边 `contrib/` (11 五件套)** | 主仓活跃：`mem_pg_tx` · `graph_relate`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
 
-### 4.3 23 套 Rust 自动化集成与回归测试矩阵（全工作区 `946` 项测试）
+### 4.3 27 套 Rust 自动化集成与回归测试矩阵（全工作区 `1029` 项测试）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
@@ -181,7 +181,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 946 项测试
+# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1029 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E
