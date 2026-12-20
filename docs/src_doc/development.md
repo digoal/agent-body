@@ -1,8 +1,8 @@
 # Agent Body (Rust 版) — 本地编译、开发与测试指南
 
-> **版本**: v1.1.0 (Rust Edition)
-> **更新时间**: 2026-12-01
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 33 CLI · 66 核心 SPI + 10 窄能力 SPI · 34 逻辑表（29 基础 + 5 FTS5 虚拟）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **744 项全工作区测试全绿**
+> **版本**: v1.2.9 (Rust Edition)
+> **更新时间**: 2026-12-21
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 33 CLI · 66 核心 SPI + 10 窄能力 SPI · 37 SQLite 逻辑表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **1029 项全工作区测试（1023 passed / 0 failed / 6 ignored）**
 
 ---
 
@@ -38,18 +38,18 @@ agent-body/
 ├── Cargo.toml               # Rust Workspace 与旗舰依赖配置
 ├── Cargo.lock               # 依赖版本精确锁定
 ├── build.rs                 # 编译期 Git Hash / 构建时间 / 目标平台注入
-├── Makefile                 # 构建、7 项门禁、744 测试、Playwright 双门禁、热重启与镜像同步
+├── Makefile                 # 构建、7 项门禁、1029 测试、Playwright 双门禁、热重启与镜像同步
 ├── Dockerfile               # 多阶段镜像（旗舰版 + 零 C++ --target probe 精简镜像）
 ├── docker-compose.yml       # 容器化编排参考配置
 ├── config.example.toml      # 完整注释的配置模板（含 [workspace]、[memory].pg_tx 与三态/Token Guard [runtime]）
 ├── EVOLUTION_GUIDE.md       # Tier-0 零重扫演进活地图与 10 大场景变更触点矩阵
 ├── INSTALL.md               # 生产部署与依赖全景排障手册
-├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.1.0)
+├── docs/releases/           # 历史各版本 Release Notes (v0.1.0 ~ v1.2.9)
 ├── docs/src_doc/            # 研发指南、边界治理、进度总表、活跃路线图与 archive/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 30 个集成、契约、PG 18 压测/睡眠整理/M2记忆评估/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 744 项测试)
+├── tests/                   # 27 个集成、契约、M1安全对抗、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1029 项测试)
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
@@ -78,7 +78,7 @@ agent-body/
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
-    ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_handlers/
+    ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_subcommands/ / cli_handlers/
     ├── lib.rs / config/ / preflight/
     ├── storage/             # 66 核心 SPI + 10 窄能力 SPI + 三端规范事件日志 + SQLite/PG/DuckDB 分域实现 + schema_reconcile.rs 无损自愈 + 热迁移
     ├── audit/ / body/ / brief/ / changes/ / coordination/ / daemon/ / demo/
@@ -90,7 +90,7 @@ agent-body/
 
 ## 三、常用构建、测试与质量门禁命令
 
-> 当前全工作区基线：744 项测试通过（根包 674 + kernel/protocol/sdk/dba 46 + contrib 20 + distributions 4）。
+> 当前全工作区基线：1029 项测试（1023 passed / 0 failed / 6 ignored；根包 960 + doctest 1 + kernel/protocol/sdk 59 + ext-graph-relate/ext-mem-pg-tx 9）。
 
 ### 1. 7 项确定性质量门禁（零警告 / 零漂移 / 零 Panic）
 
@@ -100,7 +100,7 @@ make quality-gate
 # 串联执行: evolution-check + citizen-audit + arch-check + lint-panic + lint-hygiene + lint-strict + verify-tooling
 ```
 
-### 2. 全工作区 744 项测试（根包 `674` + `kernel`/`protocol`/`sdk`/`dba` `46` + `contrib` `20` + `distributions` `4`）
+### 2. 全工作区 1029 项测试（根包 `960` + doctest `1` + `kernel`/`protocol`/`sdk` `59` + `ext-graph-relate`/`ext-mem-pg-tx` `9`）
 
 ```bash
 # 推荐设置 RUST_TEST_THREADS=1 避免微基准 SLA 断言受多核 CPU 争抢抖动
@@ -116,13 +116,13 @@ cargo test --locked --test canonical_projection_integration
 cargo test --locked --test pg_tx_memory_integration
 ```
 
-### 3. Playwright 双端无头验真（WebUI 14 工作台 + 16 份演说 HTML）
+### 3. Playwright 双端无头验真（WebUI 14 工作台 + 17 份演说 HTML）
 
 ```bash
 # 验证真实老库无损迁移 + WebUI 14 大工作台交互零报错（scripts/verify_webui_e2e.py）
 make verify-webui
 
-# 验证全套 16 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）
+# 验证全套 17 份单文件演说 HTML 零溢出/零重叠/快捷键全通（scripts/verify_presentations.py）
 make verify-decks
 ```
 
