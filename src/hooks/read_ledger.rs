@@ -22,7 +22,7 @@ use crate::hooks::read_ledger_helpers::{
     base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
     format_intervals, has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled,
     merge_intervals, meta_version, normalize_path, prune_old_ledgers, resolve_effective_range,
-    sanitize_conv_id, scan_transcript_for_checkpoint,
+    sanitize_conv_id, scan_transcript_delta,
 };
 use crate::hooks::token_guard::TokenGuardPolicy;
 
@@ -56,6 +56,10 @@ pub enum LedgerEvent {
     },
     Invalidate {
         path: String,
+        step: u64,
+        epoch: u64,
+    },
+    RollbackStep {
         step: u64,
         epoch: u64,
     },
@@ -687,26 +691,55 @@ impl ReadLedgerStore {
             return;
         }
 
-        let (found_checkpoint, new_offset) = scan_transcript_for_checkpoint(tp, state.transcript_offset, len);
-        if found_checkpoint {
+        let delta = scan_transcript_delta(tp, state.transcript_offset, len);
+        if delta.found_checkpoint {
             state.epoch += 1;
-            state.transcript_offset = new_offset;
+            state.transcript_offset = delta.new_offset;
             clear_epoch_state(state);
             self.append_event(
                 ledger_path,
                 &LedgerEvent::Compact {
                     epoch: state.epoch,
-                    transcript_offset: new_offset,
+                    transcript_offset: delta.new_offset,
                     step: step_idx,
                 },
             );
-        } else if new_offset.saturating_sub(state.transcript_offset) >= TRANSCRIPT_CURSOR_STEP_BYTES {
-            state.transcript_offset = new_offset;
+            return;
+        }
+        let mut rolled_back = false;
+        if !delta.failed_steps.is_empty() {
+            let failed_set: HashSet<u64> = delta.failed_steps.into_iter().collect();
+            let mut matched_steps = Vec::new();
+            for step in failed_set {
+                let has_hit = state.reads.iter().any(|r| r.epoch == state.epoch && r.step == step)
+                    || state.denies.iter().any(|d| d.epoch == state.epoch && d.step == step);
+                if has_hit {
+                    matched_steps.push(step);
+                }
+            }
+            matched_steps.sort_unstable();
+            for step in matched_steps {
+                state.reads.retain(|r| !(r.epoch == state.epoch && r.step == step));
+                state.denies.retain(|d| !(d.epoch == state.epoch && d.step == step));
+                self.append_event(
+                    ledger_path,
+                    &LedgerEvent::RollbackStep {
+                        step,
+                        epoch: state.epoch,
+                    },
+                );
+                rolled_back = true;
+            }
+        }
+        if rolled_back
+            || delta.new_offset.saturating_sub(state.transcript_offset) >= TRANSCRIPT_CURSOR_STEP_BYTES
+        {
+            state.transcript_offset = delta.new_offset;
             self.append_event(
                 ledger_path,
                 &LedgerEvent::Cursor {
                     epoch: state.epoch,
-                    transcript_offset: new_offset,
+                    transcript_offset: delta.new_offset,
                 },
             );
         }
@@ -811,6 +844,12 @@ fn load_state(ledger_path: &Path) -> LedgerState {
                     state.reads.retain(|r| r.path != path);
                     state.denies.retain(|d| d.path != path);
                     state.outlines_sent.retain(|(p, _, _, _)| p != &path);
+                }
+            }
+            LedgerEvent::RollbackStep { step, epoch } => {
+                if epoch == state.epoch {
+                    state.reads.retain(|r| r.step != step);
+                    state.denies.retain(|d| d.step != step);
                 }
             }
             LedgerEvent::Deny {
@@ -1284,5 +1323,87 @@ mod tests {
         let empty = store.inspect_session(conv);
         assert!(empty.files.is_empty());
         assert!(empty.subagents.is_empty());
+    }
+
+    #[test]
+    fn test_transcript_error_step_rolls_back_phantom_read_and_keeps_valid_read() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ledger_dir = tmp.path().join("ledger");
+        let store = ReadLedgerStore::with_dir(&ledger_dir);
+        let target = tmp.path().join("Makefile");
+        let content: String = (1..=250).map(|i| format!("line-{}\n", i)).collect();
+        fs::write(&target, content).expect("write target");
+        let transcript = tmp.path().join("transcript.jsonl");
+        fs::write(&transcript, "").expect("init transcript");
+
+        let policy = TokenGuardPolicy::default();
+        let conv = "phantom-read-conv";
+        let args_a = json!({"Path": target.to_string_lossy(), "StartLine": 1, "EndLine": 50});
+        let args_b = json!({"Path": target.to_string_lossy(), "StartLine": 140, "EndLine": 200});
+
+        // 1. Valid read at step 950 (L1~50)
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: Some(&transcript.to_string_lossy()),
+                cwd: None,
+                step_idx: 950,
+                args: &args_a,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+
+        // 2. Phantom read recorded at step 959 (L140~200), then denied by external hook
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: Some(&transcript.to_string_lossy()),
+                cwd: None,
+                step_idx: 959,
+                args: &args_b,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+        fs::write(
+            &transcript,
+            "{\"step_index\":959,\"status\":\"ERROR\",\"error\":\"tool call denied by pre-tool hook: A plan review is due\"}\n",
+        )
+        .expect("append error step");
+
+        // 3. Retry of step 959 range at step 964 MUST be allowed (rolled back)
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: Some(&transcript.to_string_lossy()),
+                cwd: None,
+                step_idx: 964,
+                args: &args_b,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::AllowRecord { .. }
+        ));
+
+        // 4. Earlier valid read at step 950 MUST remain recorded and block duplicate read
+        assert!(matches!(
+            store.evaluate_pre_read(&ReadLedgerRequest {
+                conversation_id: conv,
+                agent_id: None,
+                transcript_path: Some(&transcript.to_string_lossy()),
+                cwd: None,
+                step_idx: 965,
+                args: &args_a,
+                upstream_overwrite: None,
+                policy: &policy,
+            }),
+            ReadLedgerDecision::DenyDuplicate { .. }
+        ));
     }
 }

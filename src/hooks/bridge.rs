@@ -22,8 +22,8 @@ use crate::hooks::bridge_clients::{
 };
 pub(super) use crate::hooks::bridge_helpers::is_pre_tool_noise_path;
 use crate::hooks::bridge_helpers::{
-    append_rx_cache, check_resolved_path_policy, extract_failure_text, extract_tool_file_path,
-    inject_cli_cwd_if_missing,
+    append_rx_cache, check_resolved_path_policy, detect_missing_curated_cli_in_command,
+    extract_failure_text, extract_tool_file_path, inject_cli_cwd_if_missing,
 };
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
@@ -537,6 +537,15 @@ fn try_pre_tool_fast(
             if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
                 return None;
             }
+            if let Some((bin, alt)) = detect_missing_curated_cli_in_command(cmd) {
+                return Some(json!({
+                    "decision": "deny",
+                    "reason": format!(
+                        "[agent-body 工具预检] 宿主机 PATH 未安装 `{}`，已拦截避免 exit=127 失败；请改用 `{}`。",
+                        bin, alt
+                    )
+                }));
+            }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
             match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
@@ -725,7 +734,29 @@ fn handle_post_tool_with_storage_and_ledger(
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("run_command");
     let raw_args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
 
+    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
+    let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let step_idx = extract_step_idx(payload);
+
     if let Some(err_text) = extract_failure_text(payload) {
+        let mapped_lower = crate::hooks::bridge_clients::map_tool_name(tname)
+            .trim()
+            .to_ascii_lowercase();
+        let file_path = extract_tool_file_path(&raw_args);
+        if !file_path.is_empty()
+            && matches!(
+                mapped_lower.as_str(),
+                "read_file"
+                    | "view_file"
+                    | "read"
+                    | "edit_file"
+                    | "write_file"
+                    | "replace_file_content"
+                    | "multi_replace_file_content"
+            )
+        {
+            ledger_store.invalidate_path(conv_id, file_path, cwd, step_idx);
+        }
         let mut body_args = serde_json::Map::new();
         if let Some(cmd) = raw_args
             .get("CommandLine")
@@ -736,14 +767,8 @@ fn handle_post_tool_with_storage_and_ledger(
                 body_args.insert("command".to_string(), json!(cmd));
             }
         }
-        if let Some(path) = raw_args
-            .get("Path")
-            .or_else(|| raw_args.get("path"))
-            .and_then(|v| v.as_str())
-        {
-            if !path.is_empty() {
-                body_args.insert("path".to_string(), json!(path));
-            }
+        if !file_path.is_empty() {
+            body_args.insert("path".to_string(), json!(file_path));
         }
         let engine = AgentHookEngine::new(storage.clone());
         let res = engine.post_tool_call_with_error(
@@ -767,14 +792,12 @@ fn handle_post_tool_with_storage_and_ledger(
         return json!({});
     }
 
-    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
     let _reports = crate::hooks::write_through::handle_post_tool_write_through(
         tname,
         &raw_args,
         conv_id,
         cwd,
-        extract_step_idx(payload),
+        step_idx,
         storage,
         ledger_store,
     );
@@ -2492,5 +2515,104 @@ mod tests {
         let injected = inject_cli_cwd_if_missing(r#"{"toolCall":{"name":"read_file"}}"#);
         let parsed: Value = serde_json::from_str(injected.as_ref()).expect("valid json");
         assert!(parsed.get("cwd").and_then(|v| v.as_str()).is_some());
+    }
+
+    #[test]
+    fn test_edit_file_failure_invalidates_read_ledger_and_caches_rx() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: dir.path().join("body.db"),
+            ..Config::default()
+        };
+        let ledger_store = ReadLedgerStore::with_dir(dir.path().join("ledger"));
+        let wm_store = WatermarkStore::with_dir(dir.path().join("wm"));
+        let target = dir.path().join("sample.rs");
+        let body: String = (1..=40).map(|i| format!("let x_{} = {};\n", i, i)).collect();
+        std::fs::write(&target, body).expect("write sample");
+        let conv = format!("edit-fail-inv-{}", std::process::id());
+
+        // 1. Read file once (recorded in ReadLedger)
+        let read_payload = json!({
+            "conversationId": conv,
+            "stepIndex": 10,
+            "toolCall": {
+                "name": "read_file",
+                "args": { "Path": target.to_string_lossy(), "StartLine": 1, "EndLine": 40 }
+            }
+        })
+        .to_string();
+        let r1 = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Agy,
+            &read_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            Storage::open_in_memory,
+        )
+        .expect("read1");
+        assert_eq!(r1["decision"], "allow");
+
+        // 2. edit_file fails with target content not found
+        let post_err = json!({
+            "conversationId": conv,
+            "stepIndex": 11,
+            "toolCall": {
+                "name": "edit_file",
+                "args": { "Path": target.to_string_lossy() }
+            },
+            "error": "target content not found in file"
+        })
+        .to_string();
+        let post_res = evaluate_cli_bridge_for_client_with_stores(
+            "post_tool",
+            BridgeClient::Agy,
+            &post_err,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            Storage::open_in_memory,
+        )
+        .expect("post_err");
+        assert_eq!(post_res, json!({}));
+
+        // 3. Immediate re-read MUST be allowed (ReadLedger invalidated)
+        let reread_payload = json!({
+            "conversationId": conv,
+            "stepIndex": 12,
+            "toolCall": {
+                "name": "read_file",
+                "args": { "Path": target.to_string_lossy(), "StartLine": 1, "EndLine": 40 }
+            }
+        })
+        .to_string();
+        let r2 = evaluate_cli_bridge_for_client_with_stores(
+            "pre_tool",
+            BridgeClient::Agy,
+            &reread_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            Storage::open_in_memory,
+        )
+        .expect("read2");
+        assert_eq!(r2["decision"], "allow", "re-read after edit failure must be allowed: {:?}", r2);
+
+        // 4. pre_invocation injects EDIT_TARGET_MISMATCH prescription
+        let pre_inv = evaluate_cli_bridge_for_client_with_stores(
+            "pre_invocation",
+            BridgeClient::Agy,
+            &json!({ "conversationId": conv }).to_string(),
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            || panic!("pre_invocation must not open SQLite"),
+        )
+        .expect("pre_invocation");
+        let msg = pre_inv["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap_or("");
+        assert!(msg.contains("EDIT_TARGET_MISMATCH"), "expected EDIT_TARGET_MISMATCH: {}", msg);
     }
 }

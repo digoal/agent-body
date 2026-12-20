@@ -40,6 +40,17 @@ pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
     } else {
         safe_id
     };
+    if let Ok(dir) = std::env::var("AGENT_BODY_RX_CACHE_DIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join(format!("agy_rx_{}.txt", final_id));
+        }
+    }
+    if is_test_binary() {
+        return std::env::temp_dir()
+            .join("agent-body-test-rx")
+            .join(format!("agy_rx_{}.txt", final_id));
+    }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| "/tmp".to_string());
@@ -151,11 +162,15 @@ pub fn injections_path() -> PathBuf {
         .join("prescription_injections.jsonl")
 }
 
-/// 是否运行在测试二进制中（`cargo test` 的可执行文件位于 `target/*/deps/` 下）
+/// 是否运行在测试二进制中（编译期 `cfg!(test)` 或可执行文件位于 `target/*/deps/` 下）
 pub(crate) fn is_test_binary() -> bool {
-    std::env::current_exe()
-        .map(|p| p.to_string_lossy().contains("/deps/"))
-        .unwrap_or(false)
+    cfg!(test)
+        || std::env::current_exe()
+            .map(|p| {
+                let s = p.to_string_lossy();
+                s.contains("/deps/") || s.contains("\\deps\\")
+            })
+            .unwrap_or(false)
 }
 
 /// 按注入文本判定来源（Phase 98：四类提示此前混在同一账本、无法区分）
@@ -277,4 +292,32 @@ pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
         }
     }
     slice.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_test_binary_isolates_rx_cache_and_skips_live_injection_ledger() {
+        assert!(is_test_binary());
+        let p = rx_cache_path_for_conv("test-iso-conv");
+        let tmp_prefix = std::env::temp_dir().join("agent-body-test-rx");
+        if std::env::var_os("AGENT_BODY_RX_CACHE_DIR").is_none() {
+            assert!(
+                p.starts_with(&tmp_prefix),
+                "expected temp rx cache path, got {:?}",
+                p
+            );
+            assert!(!p.to_string_lossy().contains("/.agent-body/tmp/"));
+        }
+
+        if std::env::var_os("AGENT_BODY_PRESCRIPTION_INJECTIONS").is_none() {
+            let live_path = injections_path();
+            let before = fs::metadata(&live_path).map(|m| m.len()).unwrap_or(0);
+            record_injection("test-iso-should-not-write", "[agent-body 效能处方] noop");
+            let after = fs::metadata(&live_path).map(|m| m.len()).unwrap_or(0);
+            assert_eq!(before, after, "cargo test must not mutate live injection ledger");
+        }
+    }
 }

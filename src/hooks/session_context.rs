@@ -466,7 +466,7 @@ pub(crate) fn build_session_start_injection_with_config(
         capsule_text.as_deref().unwrap_or(""),
     );
 
-    let combined = match (capsule_text, memories_text) {
+    let mut combined = match (capsule_text, memories_text) {
         (Some(capsule), Some(memories)) => format!(
             "[Agent Body 接力胶囊]\n{}\n\n{}",
             capsule.trim_end(),
@@ -476,6 +476,18 @@ pub(crate) fn build_session_start_injection_with_config(
         (None, Some(memories)) => format!("[Agent Body 宿主机记忆]\n{}", memories.trim_end()),
         (None, None) => return None,
     };
+
+    if let Some(missing_hint) = crate::hooks::bridge_helpers::format_missing_common_tools_hint() {
+        let budget_cap = if active_cp.as_ref().is_some_and(|c| c.token_budget <= 120) {
+            580
+        } else {
+            MAX_TOTAL_INJECTION_CHARS
+        };
+        if combined.chars().count() + missing_hint.chars().count() < budget_cap {
+            combined.push('\n');
+            combined.push_str(&missing_hint);
+        }
+    }
 
     Some(truncate_chars(&combined, MAX_TOTAL_INJECTION_CHARS))
 }

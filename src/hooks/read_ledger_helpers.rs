@@ -25,13 +25,23 @@ const BINARY_OR_MEDIA_EXTS: &[&str] = &[
     "webm", "mov", "avi", "zip", "tar", "gz", "xz", "7z", "db", "sqlite", "duckdb",
 ];
 
-pub(crate) fn scan_transcript_for_checkpoint(
+pub(crate) struct TranscriptScanDelta {
+    pub found_checkpoint: bool,
+    pub failed_steps: Vec<u64>,
+    pub new_offset: u64,
+}
+
+pub(crate) fn scan_transcript_delta(
     tp: &Path,
     old_offset: u64,
     len: u64,
-) -> (bool, u64) {
+) -> TranscriptScanDelta {
     let Ok(mut f) = File::open(tp) else {
-        return (false, old_offset);
+        return TranscriptScanDelta {
+            found_checkpoint: false,
+            failed_steps: Vec::new(),
+            new_offset: old_offset,
+        };
     };
     let delta = len.saturating_sub(old_offset);
     let (scan_start, skip_first_partial) = if delta > TRANSCRIPT_SCAN_TAIL_BYTES {
@@ -40,10 +50,15 @@ pub(crate) fn scan_transcript_for_checkpoint(
         (old_offset, false)
     };
     if f.seek(SeekFrom::Start(scan_start)).is_err() {
-        return (false, old_offset);
+        return TranscriptScanDelta {
+            found_checkpoint: false,
+            failed_steps: Vec::new(),
+            new_offset: old_offset,
+        };
     }
     let mut reader = BufReader::new(f);
     let mut found = false;
+    let mut failed_steps = Vec::new();
     let mut consumed = scan_start;
     let mut first = true;
     let mut buf = String::new();
@@ -61,10 +76,11 @@ pub(crate) fn scan_transcript_for_checkpoint(
             continue;
         }
         first = false;
-        if !buf.contains("\"CHECKPOINT\"")
-            && !buf.contains("compact_boundary")
-            && !buf.contains("isCompactSummary")
-        {
+        let maybe_compact = buf.contains("\"CHECKPOINT\"")
+            || buf.contains("compact_boundary")
+            || buf.contains("isCompactSummary");
+        let maybe_error = buf.contains("\"ERROR\"") || buf.contains("\"error\"");
+        if !maybe_compact && !maybe_error {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(buf.trim()) {
@@ -75,9 +91,26 @@ pub(crate) fn scan_transcript_for_checkpoint(
             if is_ag_checkpoint || is_claude_compact {
                 found = true;
             }
+            let is_status_error = v
+                .get("status")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("error"));
+            if is_status_error {
+                if let Some(step) = v
+                    .get("step_index")
+                    .or_else(|| v.get("step"))
+                    .and_then(|n| n.as_u64())
+                {
+                    failed_steps.push(step);
+                }
+            }
         }
     }
-    (found, consumed.min(len))
+    TranscriptScanDelta {
+        found_checkpoint: found,
+        failed_steps,
+        new_offset: consumed.min(len),
+    }
 }
 
 pub(crate) const ACTIVE_SESSION_PROTECT_SECS: u64 = 24 * 3600;

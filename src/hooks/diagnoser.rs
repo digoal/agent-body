@@ -460,59 +460,144 @@ impl OptimisticFailureDiagnoser {
             });
         }
 
-        // 模式 3：命令/工具未找到 (command not found / exit 127 / No such file or directory)
+        // 模式 3：命令/工具未找到 (command not found / exit 127 / shell exec No such file or directory)
+        let is_shell_exec_missing = [
+            "bash:",
+            "sh:",
+            "zsh:",
+            "exec:",
+            "env:",
+        ]
+        .iter()
+        .any(|prefix| {
+            err_lower.lines().any(|line| {
+                let lt = line.trim_start();
+                lt.starts_with(prefix) && lt.contains("no such file or directory")
+            })
+        });
+        let has_exit_127 = err_lower.contains("exit code 127") || err_lower.contains("exit status 127");
         if err_lower.contains("command not found")
-            || err_lower.contains("exit code 127")
-            || err_lower.contains("exit status 127")
+            || has_exit_127
             || (err_lower.contains(": not found") && !cmd_str.is_empty())
-            || (err_lower.contains("no such file or directory") && !cmd_str.is_empty())
+            || (is_shell_exec_missing && !cmd_str.is_empty())
         {
-            let missing_bin = extract_missing_binary(&combined_err, cmd_str)
-                .unwrap_or_else(|| tool_name.to_string());
-            let target = format!("tool:{}", missing_bin);
-            let lease_downgraded = record_optimistic_miss(
-                storage,
-                &target,
-                "COMMAND_NOT_FOUND",
-                &combined_err,
-            );
+            if let Some(missing_bin) = extract_missing_binary(&combined_err, cmd_str) {
+                let target = format!("tool:{}", missing_bin);
+                let lease_downgraded = record_optimistic_miss(
+                    storage,
+                    &target,
+                    "COMMAND_NOT_FOUND",
+                    &combined_err,
+                );
 
-            let mut cap = CapabilityEngine::new();
-            cap.scan_host_paths_only();
-            let search_intent = infer_capability_intent(&missing_bin, &err_lower);
-            let qres = cap.query(&search_intent);
+                let mut cap = CapabilityEngine::new();
+                cap.scan_host_paths_only();
+                let search_intent = infer_capability_intent(&missing_bin, &err_lower);
+                let qres = cap.query(&search_intent);
 
-            let mut actions = Vec::new();
-            for alt in qres
-                .all_matching_tools
-                .into_iter()
-                .filter(|t| t.installed && t.tool_name != missing_bin)
-                .take(3)
-            {
-                actions.push(format!(
-                    "已安装的替代工具 `{}` (路径: {}): `{}` — {}",
-                    alt.tool_name,
-                    alt.path.as_deref().unwrap_or("PATH"),
-                    alt.best_practice_args,
-                    alt.description
-                ));
+                let mut actions = Vec::new();
+                for alt in qres
+                    .all_matching_tools
+                    .into_iter()
+                    .filter(|t| t.installed && t.tool_name != missing_bin)
+                    .take(3)
+                {
+                    actions.push(format!(
+                        "已安装的替代工具 `{}` (路径: {}): `{}` — {}",
+                        alt.tool_name,
+                        alt.path.as_deref().unwrap_or("PATH"),
+                        alt.best_practice_args,
+                        alt.description
+                    ));
+                }
+                if actions.is_empty() {
+                    actions.push(format!(
+                        "可运行 `agent-body fact --fact-type capability {}` 检索宿主已安装同能力工具",
+                        search_intent
+                    ));
+                }
+
+                return Some(FailureRecoveryPrescription {
+                    failure_kind: "COMMAND_NOT_FOUND".to_string(),
+                    target,
+                    root_cause: format!(
+                        "乐观调用的命令/二进制 `{}` 在当前 PATH 中未找到，已推荐宿主可用替代工具",
+                        missing_bin
+                    ),
+                    recovery_actions: actions,
+                    lease_downgraded,
+                    elapsed_us: t0.elapsed().as_micros(),
+                });
             }
-            if actions.is_empty() {
-                actions.push(format!(
-                    "可运行 `agent-body fact --fact-type capability {}` 检索宿主已安装同能力工具",
-                    search_intent
-                ));
-            }
+        }
 
+        // 模式 4：edit_file 目标文本失配或区间重叠
+        let tool_lower = tool_name.trim().to_ascii_lowercase();
+        let is_edit_tool = matches!(
+            tool_lower.as_str(),
+            "edit_file" | "replace_file_content" | "multi_replace_file_content"
+        );
+        let is_edit_mismatch = err_lower.contains("target content not found")
+            || err_lower.contains("target not found")
+            || err_lower.contains("overlapping")
+            || err_lower.contains("is inside edit")
+            || err_lower.contains("no edits were applied");
+        if is_edit_tool && is_edit_mismatch {
+            let path = args
+                .get("Path")
+                .or_else(|| args.get("path"))
+                .or_else(|| args.get("TargetFile"))
+                .or_else(|| args.get("file_path"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("");
+            let is_overlap = err_lower.contains("overlapping") || err_lower.contains("is inside edit");
+            let file_hint = if !path.is_empty() {
+                let p = std::path::Path::new(path);
+                if let Ok(meta) = std::fs::metadata(p) {
+                    let lines = std::fs::read_to_string(p)
+                        .map(|s| s.lines().count())
+                        .unwrap_or(0);
+                    let mtime_note = meta
+                        .modified()
+                        .ok()
+                        .map(|t| {
+                            let dt: chrono::DateTime<chrono::Utc> = t.into();
+                            format!(", mtime={}", dt.format("%H:%M:%S"))
+                        })
+                        .unwrap_or_default();
+                    format!("文件当前存在（{} 行{}）", lines, mtime_note)
+                } else {
+                    "目标文件当前不存在或路径已变更".to_string()
+                }
+            } else {
+                "未提供目标文件路径".to_string()
+            };
+            let root_cause = if is_overlap {
+                format!("提交的编辑区间存在重叠导致整批未应用（{}）", file_hint)
+            } else {
+                format!("目标文本与文件当前内容不一致导致替换未命中（{}）", file_hint)
+            };
+            let mut actions = vec![
+                "已自动失效 ReadLedger 该文件读缓存，请立即 read_file 读取目标行区间后再精确编辑"
+                    .to_string(),
+            ];
+            if is_overlap {
+                actions.push(
+                    "检测到重叠的 Edits 区间：请合并相邻编辑为单条 edit 或分两次调用".to_string(),
+                );
+            }
             return Some(FailureRecoveryPrescription {
-                failure_kind: "COMMAND_NOT_FOUND".to_string(),
-                target,
-                root_cause: format!(
-                    "乐观调用的命令/二进制 `{}` 在当前 PATH 中未找到，已推荐宿主可用替代工具",
-                    missing_bin
-                ),
+                failure_kind: "EDIT_TARGET_MISMATCH".to_string(),
+                target: if path.is_empty() {
+                    "edit_file".to_string()
+                } else {
+                    format!("file:{}", path)
+                },
+                root_cause,
                 recovery_actions: actions,
-                lease_downgraded,
+                lease_downgraded: false,
                 elapsed_us: t0.elapsed().as_micros(),
             });
         }
@@ -689,7 +774,8 @@ fn extract_port_hint(args: &Value, err_text: &str, cmd_str: &str) -> Option<u16>
         r"(?i)port\s+[:=]?\s*(\d{2,5})",
         r"(?i)(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::\]|::1?):(\d{2,5})",
         r"(?i)(?:--port|-p)\s*[=\s]?\s*(\d{2,5})",
-        r":(\d{2,5})\b",
+        r"\b\d{1,3}(?:\.\d{1,3}){3}:(\d{2,5})\b",
+        r"(?i)(?:addr(?:ess)?|host|bind|listen|tcp|udp|http|https|ws|wss|socket|server)[^:\n]{0,24}:(\d{2,5})\b",
     ];
     for pat in patterns {
         if let Ok(re) = regex::Regex::new(pat) {
@@ -726,7 +812,7 @@ fn extract_missing_binary(err_text: &str, cmd_str: &str) -> Option<String> {
     let patterns = [
         r"(?i)(?:bash|sh|zsh):[^\n]*?(?:command )?not found:\s*([a-zA-Z0-9_.\-/]+)",
         r"(?i)(?:bash|sh|zsh):\s*(?:(?:line\s+)?\d+:\s*)?([a-zA-Z0-9_.\-/]+):\s*(?:command )?not found",
-        r"(?i)([a-zA-Z0-9_.\-/]+):\s*command not found",
+        r"(?im)^\s*([a-zA-Z0-9_.\-/]+):\s*command not found\b",
     ];
     for pat in patterns {
         if let Ok(re) = regex::Regex::new(pat) {
@@ -739,8 +825,26 @@ fn extract_missing_binary(err_text: &str, cmd_str: &str) -> Option<String> {
             }
         }
     }
+    let err_lower = err_text.to_ascii_lowercase();
+    let has_exit_127 = err_lower.contains("exit code 127") || err_lower.contains("exit status 127");
+    let has_shell_exec_missing = ["bash:", "sh:", "zsh:", "exec:", "env:"].iter().any(|prefix| {
+        err_lower.lines().any(|line| {
+            let lt = line.trim_start();
+            lt.starts_with(prefix) && lt.contains("no such file or directory")
+        })
+    });
+    if !has_exit_127 && !has_shell_exec_missing {
+        return None;
+    }
     let first = cmd_str.split_whitespace().next()?;
-    sanitize_missing_binary(first)
+    let bin = sanitize_missing_binary(first)?;
+    if matches!(
+        bin.to_ascii_lowercase().as_str(),
+        "python" | "python3" | "bash" | "sh" | "zsh" | "env" | "node"
+    ) {
+        return None;
+    }
+    Some(bin)
 }
 
 fn sanitize_missing_binary(raw: &str) -> Option<String> {
@@ -919,5 +1023,80 @@ mod tests {
             ),
             None
         );
+        assert_eq!(
+            extract_port_hint(
+                &serde_json::json!({"command": "python3 test.py"}),
+                "offset:6144 time 12:34:56 Connection refused",
+                "python3 test.py"
+            ),
+            None
+        );
+        assert_eq!(
+            extract_port_hint(
+                &serde_json::json!({"command": "curl http://127.0.0.1:11434/api/tags"}),
+                "Connection refused",
+                "curl http://127.0.0.1:11434/api/tags"
+            ),
+            Some(11434)
+        );
+        assert_eq!(
+            extract_port_hint(
+                &serde_json::json!({"command": "psql -h 10.0.0.5"}),
+                "connect to 10.0.0.5:5432 failed: Connection refused",
+                "psql -h 10.0.0.5"
+            ),
+            Some(5432)
+        );
+    }
+
+    #[test]
+    fn test_diagnoser_avoids_false_python3_missing_and_handles_edit_mismatch() {
+        let storage = Storage::open_in_memory().expect("in-memory");
+
+        let py_file_err = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 -c \"open('foo.txt')\""}),
+            "FileNotFoundError: [Errno 2] No such file or directory: 'foo.txt'",
+        );
+        assert!(py_file_err.is_none(), "expected None, got {:?}", py_file_err);
+
+        let py_stdout_kw = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 scripts/query.py"}),
+            "result row: command not found",
+        );
+        assert!(py_stdout_kw.is_none(), "expected None, got {:?}", py_stdout_kw);
+
+        let tmp = tempfile::NamedTempFile::new().expect("tempfile");
+        std::fs::write(tmp.path(), "line1\nline2\nline3\n").expect("write");
+        let rx_miss = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "edit_file",
+            &serde_json::json!({"Path": tmp.path().to_string_lossy()}),
+            "target content not found in file",
+        )
+        .expect("should return EDIT_TARGET_MISMATCH");
+        assert_eq!(rx_miss.failure_kind, "EDIT_TARGET_MISMATCH");
+        assert!(!rx_miss.lease_downgraded);
+        assert!(rx_miss.root_cause.contains("3 行"), "{}", rx_miss.root_cause);
+        assert!(rx_miss
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("ReadLedger")));
+
+        let rx_overlap = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "edit_file",
+            &serde_json::json!({"Path": tmp.path().to_string_lossy()}),
+            "edit 2 is inside edit 1 (overlapping targets)",
+        )
+        .expect("should return EDIT_TARGET_MISMATCH for overlap");
+        assert_eq!(rx_overlap.failure_kind, "EDIT_TARGET_MISMATCH");
+        assert!(rx_overlap
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("重叠")));
     }
 }
