@@ -982,3 +982,165 @@ fn test_mcp_memory_override_conflicts_keep_and_replace_e2e() {
     assert_ne!(canonical_id, m_a.id);
     assert_ne!(canonical_id, m_c.id);
 }
+
+#[test]
+fn test_mcp_memory_governance_detail_quality_boost_downweight_govern_e2e() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let server = McpServer::new(storage.clone());
+
+    let list_resp = call_rpc(
+        &server,
+        json!({"jsonrpc": "2.0", "id": 3000, "method": "tools/list", "params": {}}),
+    );
+    let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 43, "43 native MCP tools strict zero bloat");
+
+    let mm = agent_body::memory::MemoryManager::new(storage.clone());
+    let good = mm
+        .add_with_options(
+            "experience",
+            "生产集群连接池参数 max_connections=250 调优复盘",
+            Some("连接池调优复盘"),
+            Some("mcp_e2e"),
+            vec!["pg".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add good");
+
+    let old_ts = (chrono::Utc::now() - chrono::Duration::days(90)).to_rfc3339();
+    storage
+        .insert_memory(&agent_body::storage::MemoryRecord {
+            id: "auto_sync:mcp-noise-1".to_string(),
+            memory_type: "note".to_string(),
+            content: "ok".to_string(),
+            summary: Some("noise".to_string()),
+            source_agent: Some("hook".to_string()),
+            source_session: None,
+            tags: vec!["auto_sync".to_string()],
+            weight: 0.2,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "hook".to_string(),
+            confidence: 0.2,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: Some(old_ts),
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        })
+        .expect("insert noise");
+
+    // 1. memory_quality
+    let (err_q, out_q) = call_tool(
+        &server,
+        3001,
+        "body_state",
+        json!({"action": "memory_quality", "limit": 20}),
+    );
+    assert!(!err_q, "memory_quality failed: {out_q}");
+    assert!(!out_q.contains("\"embedding\""), "must not leak embedding");
+    let q_val: Value = serde_json::from_str(&out_q).expect("quality json");
+    assert_eq!(q_val["total_active"].as_u64(), Some(2));
+
+    // 2. memory_boost
+    let (err_b, out_b) = call_tool(
+        &server,
+        3002,
+        "body_state",
+        json!({
+            "action": "memory_boost",
+            "memory_id": good.id,
+            "delta": 0.2,
+            "pin": true,
+            "trust_level": "high",
+            "reason": "e2e verified"
+        }),
+    );
+    assert!(!err_b, "memory_boost failed: {out_b}");
+    let b_val: Value = serde_json::from_str(&out_b).expect("boost json");
+    assert_eq!(b_val["boost_count"].as_u64(), Some(1));
+    assert_eq!(b_val["pinned"].as_bool(), Some(true));
+
+    // 3. memory_downweight
+    let (err_d, out_d) = call_tool(
+        &server,
+        3003,
+        "body_state",
+        json!({
+            "action": "memory_downweight",
+            "memory_id": "auto_sync:mcp-noise-1",
+            "factor": 0.5,
+            "reason": "low signal"
+        }),
+    );
+    assert!(!err_d, "memory_downweight failed: {out_d}");
+    let d_val: Value = serde_json::from_str(&out_d).expect("down json");
+    assert_eq!(d_val["penalize_count"].as_u64(), Some(1));
+    assert_eq!(d_val["status"].as_str(), Some("active"));
+
+    // 4. memory_detail
+    let (err_det, out_det) = call_tool(
+        &server,
+        3004,
+        "body_state",
+        json!({"action": "memory_detail", "memory_id": good.id, "include_revisions": true}),
+    );
+    assert!(!err_det, "memory_detail failed: {out_det}");
+    assert!(!out_det.contains("\"embedding\""), "must not leak embedding");
+    let det_val: Value = serde_json::from_str(&out_det).expect("detail json");
+    assert_eq!(det_val["memory"]["id"].as_str(), Some(good.id.as_str()));
+    assert_eq!(det_val["quality"]["boost_count"].as_u64(), Some(1));
+
+    // 5. memory_govern dry-run then apply
+    let (err_gd, out_gd) = call_tool(
+        &server,
+        3005,
+        "body_state",
+        json!({"action": "memory_govern", "apply": false, "evict_threshold": 0.45}),
+    );
+    assert!(!err_gd, "memory_govern dry-run failed: {out_gd}");
+    let gd_val: Value = serde_json::from_str(&out_gd).expect("gov dry json");
+    assert_eq!(gd_val["apply"].as_bool(), Some(false));
+    assert!(gd_val["evicted_count"].as_u64().unwrap_or(0) >= 1);
+    assert_eq!(
+        storage
+            .get_memory_by_id("auto_sync:mcp-noise-1")
+            .expect("get")
+            .expect("exists")
+            .status,
+        "active"
+    );
+
+    let (err_ga, out_ga) = call_tool(
+        &server,
+        3006,
+        "body_state",
+        json!({"action": "memory_govern", "apply": true, "evict_threshold": 0.45}),
+    );
+    assert!(!err_ga, "memory_govern apply failed: {out_ga}");
+    let ga_val: Value = serde_json::from_str(&out_ga).expect("gov apply json");
+    assert_eq!(ga_val["apply"].as_bool(), Some(true));
+    assert_eq!(
+        storage
+            .get_memory_by_id("auto_sync:mcp-noise-1")
+            .expect("get")
+            .expect("exists")
+            .status,
+        "outdated"
+    );
+
+    // 6. body_memory_search with include_details=true
+    let (err_s, out_s) = call_tool(
+        &server,
+        3007,
+        "body_memory_search",
+        json!({"query": "连接池调优", "limit": 5, "include_details": true}),
+    );
+    assert!(!err_s, "body_memory_search include_details failed: {out_s}");
+    assert!(out_s.contains("max_connections=250") || out_s.contains("连接池调优"));
+}

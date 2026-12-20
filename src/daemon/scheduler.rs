@@ -171,6 +171,25 @@ impl BackgroundScheduler {
                 .map(|r| r.events_compacted)
                 .unwrap_or(0);
 
+        // 8.55 记忆品质只读诊断巡检（dry-run，绝不自动破坏性淘汰）
+        if let Ok(gov_preview) = crate::memory::govern_memories(
+            &self.storage,
+            &crate::memory::MemoryGovernOptions {
+                apply: false,
+                ..Default::default()
+            },
+        ) {
+            if gov_preview.evicted_count > 0 || gov_preview.archived_count > 0 {
+                eprintln!(
+                    "[Scheduler][MemoryQuality] 只读巡检: 待衰减={} 待归档={} 待淘汰={} 受保护={} (运行 `agent-body memory govern --apply` 可执行治理)",
+                    gov_preview.decayed_count,
+                    gov_preview.archived_count,
+                    gov_preview.evicted_count,
+                    gov_preview.protected_count,
+                );
+            }
+        }
+
         // 8.6 内核事件流无损归档（.jsonl.gz + .sha256 + manifest）与安全裁剪 (R6-3 M2)
         let events_archived_pruned =
             match crate::storage::archive_and_prune_events(self.storage.provider().as_ref(), &cfg) {

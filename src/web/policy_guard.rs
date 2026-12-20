@@ -262,6 +262,23 @@ pub(crate) fn enforce_http_policy_with_policy(
                 pick_str(&["winner_id", "memory_id", "existing_id", "new_id", "target"]),
             ));
         }
+        (Method::Post, "/api/v1/memories/boost") => {
+            actions.push(("memory_boost", pick_str(&["memory_id", "id", "target"])));
+        }
+        (Method::Post, "/api/v1/memories/downweight") => {
+            actions.push(("memory_downweight", pick_str(&["memory_id", "id", "target"])));
+        }
+        (Method::Post, "/api/v1/memories/govern") => {
+            let apply_requested = body_json
+                .as_ref()
+                .and_then(|v| v.get("apply"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || is_truthy_query(req, "apply");
+            if apply_requested {
+                actions.push(("memory_govern", pick_str(&["target", "memory_id", "id"])));
+            }
+        }
         (Method::Post, "/api/v1/facts/manual/asset") => {
             actions.push(("fact_asset_upsert", pick_str(&["path", "file_path", "target"])));
         }

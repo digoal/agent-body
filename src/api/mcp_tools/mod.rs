@@ -6,6 +6,7 @@ use crate::storage::Storage;
 mod body_handlers;
 mod core_handlers;
 mod infra_handlers;
+mod memory_gov_handlers;
 #[derive(Clone)]
 pub struct McpToolRegistry {
     storage: Storage,

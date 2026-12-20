@@ -843,40 +843,7 @@ pub(crate) enum EnvCommands {
 #[derive(Subcommand)]
 pub(crate) enum MemoryCommands {
     #[command(about = "写入一条新记忆（支持 pg_tx 双时态 fact_key 与 expected_epoch）")]
-    Add {
-        #[arg(short, long, visible_alias = "category", help = "记忆类型 (decision/task/experience/preference/fact/note)", default_value = "decision")]
-        r#type: String,
-
-        #[arg(short, long, help = "记忆正文内容")]
-        content: String,
-
-        #[arg(short, long, help = "一句话摘要")]
-        summary: Option<String>,
-
-        #[arg(long, help = "可选逻辑主键（用于双时态版本链与写穿更新）")]
-        fact_key: Option<String>,
-
-        #[arg(long, default_value = "L3_SEMANTIC", help = "证据分级 (L1_EXPLICIT/L2_STRUCTURAL/L3_SEMANTIC)")]
-        evidence_tier: String,
-
-        #[arg(long, help = "可选 CAS 期望逻辑纪元 (tx_epoch)")]
-        expected_epoch: Option<i64>,
-
-        #[arg(long, help = "可选项目/租户隔离域")]
-        tenant_scope: Option<String>,
-
-        #[arg(long, help = "可选：声明修订并替代既有活跃记忆 ID（旧记录转为 outdated，新记录版本 +1）")]
-        supersedes: Option<String>,
-
-        #[arg(long, help = "可选 CAS 期望版本号（配合 --supersedes 校验当前版本）")]
-        expected_version: Option<u32>,
-
-        #[arg(long, help = "可选：证据引用（可重复传入，如 memory:<id> / asset:<id> / file:<path> / URL）")]
-        evidence: Vec<String>,
-
-        #[arg(long, help = "可选：记忆过期时间（RFC3339 或 YYYY-MM-DD HH:MM:SS，到期后自动失效）")]
-        expires_at: Option<String>,
-    },
+    Add(crate::cli_memory_args::MemoryAddArgs),
 
     #[command(about = "搜索记忆 (支持 FTS5/向量 RRF 与 pg_tx 双时态快照回溯)")]
     Search {
@@ -903,49 +870,7 @@ pub(crate) enum MemoryCommands {
     },
 
     #[command(about = "全面体检长期记忆健康度 (含冲突/衰减检测、PG 事务健康态、墓碑擦除与睡眠整理控制)")]
-    Audit {
-        #[arg(long, help = "若存在冲突，指定归档淘汰的旧记忆 ID")]
-        archive_id: Option<String>,
-
-        #[arg(long, default_value_t = false, help = "查看 PostgreSQL 事务级记忆健康状态与当前 tx_epoch")]
-        tx_status: bool,
-
-        #[arg(long, alias = "tombstone-fact-key", help = "将指定 fact_key 墓碑化（0% 僵尸召回）")]
-        tombstone_fact: Option<String>,
-
-        #[arg(long, help = "L1_AUTONOMIC 空闲睡眠整理控制: status | run | dry_run | pause | resume")]
-        sleep_action: Option<String>,
-
-        #[arg(long, default_value_t = false, help = "配合 --sleep-action run 忽略空闲窗口门禁强制执行一轮整理")]
-        force: bool,
-
-        #[arg(long, help = "Phase 78 方案 B 旁路快权重控制: status | lineage | compact | unlearn | rollback")]
-        fast_weight_action: Option<String>,
-
-        #[arg(long, help = "配合 --fast-weight-action rollback 指定目标 tx_epoch")]
-        target_epoch: Option<i64>,
-
-        #[arg(long, help = "配合 --fast-weight-action lineage 指定快照 UUID")]
-        snapshot_id: Option<String>,
-
-        #[arg(long, help = "配合 --fast-weight-action compact/unlearn 指定基座模型 ID")]
-        base_model_id: Option<String>,
-
-        #[arg(long, help = "可选快权重适配器形态 (inplace_ttt/atlas_state/larimar_mem/scol_lora)")]
-        adapter_kind: Option<String>,
-
-        #[arg(long, help = "可选：主动淘汰指定记忆 ID（status=outdated，区别于冷存储 archived）")]
-        retire_id: Option<String>,
-
-        #[arg(long, help = "可选：配合 --retire-id 校验 CAS 期望版本号")]
-        expected_version: Option<u32>,
-
-        #[arg(long, visible_alias = "reason", help = "可选：配合 --retire-id 记录淘汰原因")]
-        retire_reason: Option<String>,
-
-        #[arg(long, help = "可选：沿 supersedes 边双向追溯指定记忆 ID 的版本演进历史")]
-        history_id: Option<String>,
-    },
+    Audit(crate::cli_memory_args::MemoryAuditArgs),
 
     #[command(about = "生成人类可读只读记忆摘要投影 (.agent-body/memory-digest.md，0 新表 / 0 新 SPI)")]
     Digest {
@@ -991,4 +916,19 @@ pub(crate) enum MemoryCommands {
 
     #[command(about = "用正确记忆权威覆盖矛盾或修订记忆 (--keep 或 --supersede --content)")]
     Override(crate::cli_memory_args::MemoryOverrideArgs),
+
+    #[command(about = "查看记忆无损原文、品质剖析，或从摘要下钻原始明细 / 反查父摘要")]
+    Detail(crate::cli_memory_args::MemoryDetailArgs),
+
+    #[command(about = "评估活跃记忆品质分布与治理建议 (golden/healthy/cooling/low)")]
+    Quality(crate::cli_memory_args::MemoryQualityArgs),
+
+    #[command(about = "正向加权高价值记忆（提升权重/置信度/半衰期，可选置顶与提信）")]
+    Boost(crate::cli_memory_args::MemoryBoostArgs),
+
+    #[command(about = "软降权低价值记忆（保持 active 可召回但下沉排序，区别于 demote 硬归零）")]
+    Downweight(crate::cli_memory_args::MemoryDownweightArgs),
+
+    #[command(about = "记忆品质衰减、冷归档与淘汰治理（默认 Dry-Run 预览，加 --apply 执行）")]
+    Govern(crate::cli_memory_args::MemoryGovernArgs),
 }

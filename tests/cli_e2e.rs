@@ -1295,3 +1295,159 @@ enabled = false
     );
 }
 
+#[test]
+fn test_cli_memory_governance_detail_quality_boost_downweight_govern_e2e() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let data_dir = tmp.path().join("data");
+    let ws_root = tmp.path().join("ws");
+    std::fs::create_dir_all(&data_dir).expect("mkdir data");
+    std::fs::create_dir_all(&ws_root).expect("mkdir ws");
+    let db_path = data_dir.join("body.db");
+    let cfg_path = tmp.path().join("config.toml");
+    let cfg_content = format!(
+        r#"
+data_dir = "{}"
+[storage]
+backend = "sqlite"
+sqlite_path = "{}"
+[paths]
+workspace_roots = ["{}"]
+allowed_roots = ["{}"]
+[embedding]
+mode = "none"
+"#,
+        data_dir.to_string_lossy(),
+        db_path.to_string_lossy(),
+        ws_root.to_string_lossy(),
+        ws_root.to_string_lossy(),
+    );
+    std::fs::write(&cfg_path, cfg_content).expect("write config.toml");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let cfg = cfg_path.to_str().expect("utf8");
+    bootstrap_isolated_db(bin, &cfg_path);
+
+    let run = |args: &[&str]| -> std::process::Output {
+        let mut cmd = Command::new(bin);
+        cmd.arg("--config").arg(cfg).args(args);
+        cmd.output().expect("run agent-body")
+    };
+
+    let add = run(&[
+        "memory",
+        "add",
+        "--type",
+        "experience",
+        "--content",
+        "CLI 治理测试：生产网关 TLS 证书轮转周期 90 天 port=8443",
+    ]);
+    assert!(
+        add.status.success(),
+        "memory add failed: {}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let q_init = run(&["memory", "quality", "--json"]);
+    assert!(
+        q_init.status.success(),
+        "memory quality failed: {}",
+        String::from_utf8_lossy(&q_init.stderr)
+    );
+    let q_json: serde_json::Value = serde_json::from_slice(&q_init.stdout).expect("quality json");
+    let mem_id = q_json["items"][0]["memory_id"]
+        .as_str()
+        .expect("memory_id")
+        .to_string();
+
+    let boost = run(&[
+        "memory",
+        "boost",
+        &mem_id,
+        "--delta",
+        "0.2",
+        "--pin",
+        "--reason",
+        "cli boost verified",
+        "--json",
+    ]);
+    assert!(
+        boost.status.success(),
+        "memory boost failed: {}",
+        String::from_utf8_lossy(&boost.stderr)
+    );
+    let boost_json: serde_json::Value = serde_json::from_slice(&boost.stdout).expect("boost json");
+    assert_eq!(boost_json["boost_count"].as_u64(), Some(1));
+    assert_eq!(boost_json["pinned"].as_bool(), Some(true));
+
+    // Unpin via a second memory or directly add a noise candidate for downweight
+    let add2 = run(&[
+        "memory",
+        "add",
+        "--type",
+        "note",
+        "--content",
+        "临时调试记录 debug note",
+    ]);
+    assert!(add2.status.success());
+    let q2 = run(&["memory", "quality", "--json"]);
+    let q2_json: serde_json::Value = serde_json::from_slice(&q2.stdout).expect("q2 json");
+    let id2 = q2_json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find_map(|it| {
+            let mid = it["memory_id"].as_str()?;
+            if mid != mem_id {
+                Some(mid.to_string())
+            } else {
+                None
+            }
+        })
+        .expect("second memory id");
+
+    let down = run(&[
+        "memory",
+        "downweight",
+        &id2,
+        "--factor",
+        "0.6",
+        "--reason",
+        "low priority",
+        "--json",
+    ]);
+    assert!(
+        down.status.success(),
+        "memory downweight failed: {}",
+        String::from_utf8_lossy(&down.stderr)
+    );
+    let down_json: serde_json::Value = serde_json::from_slice(&down.stdout).expect("down json");
+    assert_eq!(down_json["penalize_count"].as_u64(), Some(1));
+    assert_eq!(down_json["status"].as_str(), Some("active"));
+
+    let detail = run(&["memory", "detail", &mem_id, "--revisions", "--json"]);
+    assert!(
+        detail.status.success(),
+        "memory detail failed: {}",
+        String::from_utf8_lossy(&detail.stderr)
+    );
+    let det_json: serde_json::Value = serde_json::from_slice(&detail.stdout).expect("detail json");
+    assert_eq!(det_json["memory"]["id"].as_str(), Some(mem_id.as_str()));
+
+    let gov_dry = run(&["memory", "govern", "--json"]);
+    assert!(
+        gov_dry.status.success(),
+        "memory govern dry failed: {}",
+        String::from_utf8_lossy(&gov_dry.stderr)
+    );
+    let gd_json: serde_json::Value = serde_json::from_slice(&gov_dry.stdout).expect("gov dry");
+    assert_eq!(gd_json["apply"].as_bool(), Some(false));
+
+    let gov_apply = run(&["memory", "govern", "--apply", "--json"]);
+    assert!(
+        gov_apply.status.success(),
+        "memory govern apply failed: {}",
+        String::from_utf8_lossy(&gov_apply.stderr)
+    );
+    let ga_json: serde_json::Value = serde_json::from_slice(&gov_apply.stdout).expect("gov apply");
+    assert_eq!(ga_json["apply"].as_bool(), Some(true));
+}
+

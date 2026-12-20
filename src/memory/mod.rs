@@ -18,7 +18,10 @@ pub mod receipt;
 pub mod admission;
 pub mod revision;
 pub mod digest;
+pub mod lineage;
 pub mod override_engine;
+pub mod quality;
+pub mod quality_ops;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -51,6 +54,22 @@ pub use demote::{MemoryDemoteEngine, MemoryDemoteResult, RECALL_DEMOTED_TAG};
 pub use override_engine::{
     MemoryConflictPairDetail, MemoryConflictReport, MemoryOverrideEngine, MemoryOverrideMode,
     MemoryOverrideRequest, MemoryOverrideResult, QuarantinedMemoryBrief,
+};
+pub use lineage::{
+    extract_lineage_source_count, extract_search_terms, generate_deterministic_summary,
+    get_parent_summary_ids, get_summary_source_ids, inspect_memory_detail,
+    is_compacted_summary_record, link_summary_rotation, link_summary_to_sources,
+    upsert_lineage_source_count_tag, MemoryDetailItem, MemoryDetailReport, MemorySummaryRef,
+    LINEAGE_SOURCES_TAG_PREFIX, PROVENANCE_SLEEP_LINEAGE, PROVENANCE_SLEEP_ROTATION,
+    SLEEP_SNAPSHOT_TAG,
+};
+pub use quality::{
+    assess_memory_quality, boost_memory, downweight_memory, evaluate_memory_quality,
+    get_boost_count, get_penalize_count, govern_memories, recall_ranking_multiplier, GovernAction,
+    MemoryBoostRequest, MemoryDownweightRequest, MemoryGovernEntry, MemoryGovernOptions,
+    MemoryGovernReport, MemoryQualityAssessment, MemoryQualityReport, MemoryWeightMutationResult,
+    QualityBreakdown, QualityTier, QualityTierCounts, BOOST_TAG_PREFIX, GOVERN_DECAYED_PREFIX,
+    GOVERN_EVICTED_TAG, PENALIZE_TAG_PREFIX,
 };
 
 pub struct MemoryManager {
@@ -290,9 +309,24 @@ impl MemoryManager {
             clean_supersedes.as_deref(),
             draft.expected_version,
         )?;
-        let final_tags = revision::with_revision_tags(&draft.tags, version, &parsed_evidence);
+        let filtered_tags: Vec<String> = draft
+            .tags
+            .iter()
+            .filter(|t| {
+                !lineage::is_reserved_lineage_tag(t) && !quality::is_reserved_quality_tag(t)
+            })
+            .cloned()
+            .collect();
+        let final_tags = revision::with_revision_tags(&filtered_tags, version, &parsed_evidence);
         let canonical_evidence: Vec<String> =
             parsed_evidence.iter().map(|e| e.canonical.clone()).collect();
+        let final_summary = match draft.summary {
+            Some(s) if !s.trim().is_empty() => Some(s),
+            _ => {
+                let auto = lineage::generate_deterministic_summary(draft.memory_type, &draft.content);
+                if auto.is_empty() { None } else { Some(auto) }
+            }
+        };
 
         // Phase 85: 未显式指定来源时，以环境身份 agent_id 作为记忆写入者
         let ambient_agent = crate::body::agent_identity::current().map(|i| i.agent_id);
@@ -314,7 +348,7 @@ impl MemoryManager {
             id: id.clone(),
             memory_type: draft.memory_type.to_string(),
             content: draft.content,
-            summary: draft.summary,
+            summary: final_summary,
             source_agent: source_agent.map(|s| s.to_string()),
             source_session: None,
             tags: final_tags,

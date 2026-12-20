@@ -217,15 +217,18 @@ impl<'a> MemoryLifecycleManager<'a> {
         } else {
             "L3_SEMANTIC"
         };
+        let real_age_hours = crate::memory::quality::elapsed_days_since_fresh(rec, chrono::Utc::now())
+            .map(|d| d * 24.0)
+            .unwrap_or(if is_auto { 48.0 } else { 4.0 });
         SalienceScorer::score(&SalienceInput {
             content: rec.content.clone(),
             memory_type: rec.memory_type.clone(),
             evidence_tier: tier.to_string(),
             cross_session_reuses: (if rec.pinned { 2u32 } else { 0u32 })
                 .max(rec.access_count.clamp(0, 100) as u32),
-            conflict_corrections: 0,
+            conflict_corrections: rec.contradiction_refs.len() as u32,
             novelty_ratio: novelty,
-            age_hours: if is_auto { 48.0 } else { 4.0 },
+            age_hours: real_age_hours,
             is_auto_sync: is_auto,
             pinned: rec.pinned,
         })

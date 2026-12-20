@@ -1664,3 +1664,130 @@ async fn test_web_memory_override_and_conflicts_e2e() {
     assert_eq!(hits.len(), 1);
     assert!(hits[0].content.contains("7443 TLS"));
 }
+
+#[tokio::test]
+async fn test_web_memory_governance_e2e() {
+    let storage = agent_body::storage::Storage::open_in_memory().expect("open mem");
+    let mm = agent_body::memory::MemoryManager::new(storage.clone());
+    let m1 = mm
+        .add_with_options(
+            "experience",
+            "Web 治理测试：数据库归档策略与保留周期 port=5432",
+            Some("归档策略"),
+            Some("web_gov"),
+            vec!["pg".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m1");
+    let m2 = mm
+        .add_with_options(
+            "note",
+            "临时日志噪音条目",
+            Some("噪音"),
+            Some("web_gov"),
+            vec!["tmp".to_string()],
+            agent_body::memory::MemoryAddOptions::default(),
+        )
+        .expect("add m2");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind port");
+    let port = listener.local_addr().expect("local addr").port();
+    let auth = "gov-secret";
+    let server = WebServer::from_storage(
+        WebConfig {
+            host: "127.0.0.1".to_string(),
+            port,
+            auth_token: Some(auth.to_string()),
+        },
+        storage.clone(),
+    );
+    tokio::spawn(async move {
+        let _ = server.run_with_listener(listener).await;
+    });
+    tokio::task::yield_now().await;
+
+    // 1. UI sanity
+    let (s_html, _, html) = http_call(port, "GET", "/", None, None).await;
+    assert_eq!(s_html, 200);
+    for id in ["btn-mem-quality", "btn-mem-govern-dry", "btn-mem-detail"] {
+        assert!(html.contains(id), "missing html element {id}");
+    }
+
+    // 2. GET quality & detail
+    let (s_q, _, b_q) = http_call(port, "GET", "/api/v1/memories/quality", None, None).await;
+    assert_eq!(s_q, 200, "quality failed: {b_q}");
+    let q_val: Value = serde_json::from_str(&b_q).expect("quality json");
+    assert_eq!(q_val["data"]["total_active"].as_u64(), Some(2));
+
+    let det_path = format!("/api/v1/memories/detail?id={}", m1.id);
+    let (s_det, _, b_det) = http_call(port, "GET", &det_path, None, None).await;
+    assert_eq!(s_det, 200, "detail failed: {b_det}");
+    let det_val: Value = serde_json::from_str(&b_det).expect("detail json");
+    assert_eq!(det_val["data"]["memory"]["id"].as_str(), Some(m1.id.as_str()));
+
+    // 3. Unauthenticated POST must return 401
+    let boost_body = json!({"memory_id": m1.id, "delta": 0.2, "pin": true}).to_string();
+    let (s_401, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/boost",
+        None,
+        Some(&boost_body),
+    )
+    .await;
+    assert_eq!(s_401, 401);
+
+    // 4. Authenticated boost / downweight / govern dry-run & apply
+    let (s_b, _, b_b) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/boost",
+        Some(auth),
+        Some(&boost_body),
+    )
+    .await;
+    assert_eq!(s_b, 200, "boost failed: {b_b}");
+    let b_val: Value = serde_json::from_str(&b_b).expect("boost json");
+    assert_eq!(b_val["data"]["boost_count"].as_u64(), Some(1));
+
+    let down_body = json!({"memory_id": m2.id, "factor": 0.6, "reason": "web test"}).to_string();
+    let (s_d, _, b_d) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/downweight",
+        Some(auth),
+        Some(&down_body),
+    )
+    .await;
+    assert_eq!(s_d, 200, "downweight failed: {b_d}");
+    let d_val: Value = serde_json::from_str(&b_d).expect("down json");
+    assert_eq!(d_val["data"]["penalize_count"].as_u64(), Some(1));
+
+    let gov_dry_body = json!({"apply": false}).to_string();
+    let (s_gd, _, b_gd) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/govern",
+        Some(auth),
+        Some(&gov_dry_body),
+    )
+    .await;
+    assert_eq!(s_gd, 200, "govern dry failed: {b_gd}");
+    let gd_val: Value = serde_json::from_str(&b_gd).expect("gov dry json");
+    assert_eq!(gd_val["data"]["apply"].as_bool(), Some(false));
+
+    let gov_apply_body = json!({"apply": true}).to_string();
+    let (s_ga, _, b_ga) = http_call(
+        port,
+        "POST",
+        "/api/v1/memories/govern",
+        Some(auth),
+        Some(&gov_apply_body),
+    )
+    .await;
+    assert_eq!(s_ga, 200, "govern apply failed: {b_ga}");
+    let ga_val: Value = serde_json::from_str(&b_ga).expect("gov apply json");
+    assert_eq!(ga_val["data"]["apply"].as_bool(), Some(true));
+}

@@ -65,6 +65,11 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "memory_demoted",
     "memory_conflicts",
     "memory_override",
+    "memory_detail",
+    "memory_quality",
+    "memory_boost",
+    "memory_downweight",
+    "memory_govern",
     "sessions",
     "tool_stats",
     "dashboard",
@@ -113,6 +118,11 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "memory_demoted",
     "memory_conflicts",
     "memory_override",
+    "memory_detail",
+    "memory_quality",
+    "memory_boost",
+    "memory_downweight",
+    "memory_govern",
     "audit_pending_intents",
     "runtime_mode",
     "runtime_status",
@@ -669,6 +679,11 @@ pub fn all_tool_schemas() -> Vec<Value> {
                             "type": "boolean",
                             "default": false,
                             "description": "是否附加脱敏召回因果收据 (RecallReceipt)"
+                        },
+                        "include_details": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "命中压缩摘要时是否自动下钻附加关联原始明细"
                         }
                     },
                     "required": ["query"]
@@ -936,7 +951,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 61);
+        assert_eq!(full_actions.len(), 66);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -999,7 +1014,7 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 40);
+        assert_eq!(dev_actions.len(), 45);
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         let full_body_state = full

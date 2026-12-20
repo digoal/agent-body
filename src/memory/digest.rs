@@ -32,6 +32,16 @@ pub struct MemoryDigestReport {
     pub audit_blocked_7d: usize,
     pub audit_recovered_7d: usize,
     pub db_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub compacted_summary_count: usize,
+    #[serde(default)]
+    pub quality_golden_count: usize,
+    #[serde(default)]
+    pub quality_healthy_count: usize,
+    #[serde(default)]
+    pub quality_cooling_count: usize,
+    #[serde(default)]
+    pub quality_low_count: usize,
     pub top_memories: Vec<DigestMemoryItem>,
 }
 
@@ -134,6 +144,19 @@ pub fn build_memory_digest(
         .and_then(|p| std::fs::metadata(p).ok())
         .map(|meta| meta.len());
 
+    let quality_rep = crate::memory::quality::evaluate_memory_quality(storage, None, None, 10).ok();
+    let (compacted_summary_count, quality_golden_count, quality_healthy_count, quality_cooling_count, quality_low_count) =
+        match quality_rep {
+            Some(q) => (
+                q.compacted_summary_count,
+                q.tier_counts.golden,
+                q.tier_counts.healthy,
+                q.tier_counts.cooling,
+                q.tier_counts.low,
+            ),
+            None => (0, 0, 0, 0, 0),
+        };
+
     Ok(MemoryDigestReport {
         generated_at: chrono::Local::now().to_rfc3339(),
         total_memories: all_memories.len(),
@@ -146,6 +169,11 @@ pub fn build_memory_digest(
         audit_blocked_7d: audit_summary.failed_or_blocked_count,
         audit_recovered_7d: audit_summary.recovered_count,
         db_size_bytes,
+        compacted_summary_count,
+        quality_golden_count,
+        quality_healthy_count,
+        quality_cooling_count,
+        quality_low_count,
         top_memories,
     })
 }
@@ -168,6 +196,17 @@ pub fn render_memory_digest_markdown(report: &MemoryDigestReport) -> String {
     out.push_str(&format!(
         "| 隔离 / 低信任待复核 | {} |\n",
         report.quarantined_count
+    ));
+    out.push_str(&format!(
+        "| 压缩摘要节点 (`sleep-sum-*`) | {} |\n",
+        report.compacted_summary_count
+    ));
+    out.push_str(&format!(
+        "| 品质分布 (黄金 / 健康 / 降温 / 低质) | {} / {} / {} / {} |\n",
+        report.quality_golden_count,
+        report.quality_healthy_count,
+        report.quality_cooling_count,
+        report.quality_low_count
     ));
     out.push_str(&format!("| 累计召回命中次数 | {} |\n", report.total_access_hits));
     out.push_str(&format!(

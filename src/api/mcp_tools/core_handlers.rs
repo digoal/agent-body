@@ -564,6 +564,7 @@ impl McpToolRegistry {
                 let include_history = args.get("include_history").and_then(|v| v.as_bool()).unwrap_or(false);
                 let tenant_scope = args.get("tenant_scope").and_then(|v| v.as_str()).unwrap_or("");
                 let include_receipt = args.get("include_receipt").and_then(|v| v.as_bool()).unwrap_or(false);
+                let include_details = args.get("include_details").and_then(|v| v.as_bool()).unwrap_or(false);
 
                 let cfg = crate::config::Config::load_effective_or_default();
                 if as_of_epoch.is_some()
@@ -645,7 +646,11 @@ impl McpToolRegistry {
                         Ok(rt) => {
                             if rt.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
                                 tokio::task::block_in_place(|| {
-                                    rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))
+                                    rt.block_on(engine.search_hybrid_with_gate_traced_opts(
+                                        query,
+                                        limit,
+                                        include_details,
+                                    ))
                                 })?
                             } else {
                                 std::thread::scope(|s| {
@@ -653,7 +658,11 @@ impl McpToolRegistry {
                                         let local_rt = tokio::runtime::Builder::new_current_thread()
                                             .enable_all()
                                             .build()?;
-                                        local_rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))
+                                        local_rt.block_on(engine.search_hybrid_with_gate_traced_opts(
+                                            query,
+                                            limit,
+                                            include_details,
+                                        ))
                                     })
                                     .join()
                                     .map_err(|_| anyhow::anyhow!("hybrid gate worker thread panicked"))?
@@ -664,7 +673,11 @@ impl McpToolRegistry {
                             let rt = tokio::runtime::Builder::new_current_thread()
                                 .enable_all()
                                 .build()?;
-                            rt.block_on(engine.search_hybrid_with_gate_traced(query, limit))?
+                            rt.block_on(engine.search_hybrid_with_gate_traced_opts(
+                                query,
+                                limit,
+                                include_details,
+                            ))?
                         }
                     };
 
@@ -688,6 +701,16 @@ impl McpToolRegistry {
                                 .cosine_similarity
                                 .map(|s| format!(" (语义相似度: {:.2})", s))
                                 .unwrap_or_default();
+                            let lineage_note = crate::memory::lineage::extract_lineage_source_count(
+                                &r.memory.tags,
+                            )
+                            .map(|n| format!(" [明细:{n}条, 可用memory_detail展开]"))
+                            .unwrap_or_default();
+                            let detail_note = if r.memory.status == "archived" {
+                                " [原始明细]"
+                            } else {
+                                ""
+                            };
                             crate::memory::JitMemoryEntry {
                                 id: &r.memory.id,
                                 memory_type: &r.memory.memory_type,
@@ -696,7 +719,10 @@ impl McpToolRegistry {
                                 pinned: r.memory.pinned,
                                 trust_level: &r.memory.trust_level,
                                 provenance: Some(&r.memory.provenance),
-                                meta_suffix: format!(" [RRF: {:.4}]{}", r.rrf_score, sim_str),
+                                meta_suffix: format!(
+                                    " [RRF: {:.4}]{}{}{}",
+                                    r.rrf_score, sim_str, lineage_note, detail_note
+                                ),
                             }
                         })
                         .collect();

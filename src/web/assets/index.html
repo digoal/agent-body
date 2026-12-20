@@ -432,7 +432,19 @@
                 <div id="gov-memories" class="card-body scroll-sm"></div>
               </div>
               <div class="card">
-                <div class="card-header"><h3>🩺 记忆健康审计与冲突覆盖治理</h3></div>
+                <div class="card-header">
+                  <h3>🩺 记忆健康审计与冲突覆盖治理</h3>
+                  <div class="header-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button id="btn-mem-quality" class="btn btn-ghost btn-xs">⭐ 品质评估</button>
+                    <button id="btn-mem-govern-dry" class="btn btn-ghost btn-xs">🔍 治理预览</button>
+                    <button id="btn-mem-govern-apply" class="btn btn-ghost btn-xs">🧹 执行治理</button>
+                  </div>
+                </div>
+                <div class="sandbox-controls" style="border-bottom:1px solid var(--border);">
+                  <input id="mem-detail-id" class="input input-sm" style="width:170px;" type="text" placeholder="memory_id (摘要/明细下钻)" />
+                  <input id="mem-detail-q" class="input flex-1 input-sm" type="text" placeholder="可选：原始明细关键词过滤" />
+                  <button id="btn-mem-detail" class="btn btn-ghost btn-xs">🔎 明细/下钻</button>
+                </div>
                 <div id="mem-audit-result" class="card-body scroll-sm"><div class="empty">点击「冲突/覆盖治理」或「衰减/矛盾审计」执行体检</div></div>
                 <div id="mem-override-form" style="border-top:1px solid var(--border);padding:10px 12px;">
                   <div class="muted-text" style="margin-bottom:6px;font-weight:600;">✍️ 用正确记忆覆盖 (Replace With New Override)</div>

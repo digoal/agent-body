@@ -208,7 +208,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
 
         Commands::Memory { action } => {
             match action {
-                MemoryCommands::Add {
+                MemoryCommands::Add(crate::cli_memory_args::MemoryAddArgs {
                     r#type,
                     content,
                     summary,
@@ -220,7 +220,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     expected_version,
                     evidence,
                     expires_at,
-                } => {
+                }) => {
                     if content.trim().is_empty() {
                         anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白 (--content)");
                     }
@@ -481,7 +481,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                         t0.elapsed().as_micros() as i64,
                     );
                 }
-                MemoryCommands::Audit {
+                MemoryCommands::Audit(crate::cli_memory_args::MemoryAuditArgs {
                     archive_id,
                     tx_status,
                     tombstone_fact,
@@ -496,7 +496,7 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                     expected_version,
                     retire_reason,
                     history_id,
-                } => {
+                }) => {
                     if let Some(fw_act) = fast_weight_action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         let out = agent_body::memory::FastWeightOrchestrator::execute_action(
                             &storage,
@@ -741,6 +741,21 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 }
                 MemoryCommands::Override(args) => {
                     crate::cli_handlers::memory_override::handle_memory_override(args, &storage)?;
+                }
+                MemoryCommands::Detail(args) => {
+                    crate::cli_handlers::memory_governance::handle_memory_detail(args, &storage)?;
+                }
+                MemoryCommands::Quality(args) => {
+                    crate::cli_handlers::memory_governance::handle_memory_quality(args, &storage)?;
+                }
+                MemoryCommands::Boost(args) => {
+                    crate::cli_handlers::memory_governance::handle_memory_boost(args, &storage)?;
+                }
+                MemoryCommands::Downweight(args) => {
+                    crate::cli_handlers::memory_governance::handle_memory_downweight(args, &storage)?;
+                }
+                MemoryCommands::Govern(args) => {
+                    crate::cli_handlers::memory_governance::handle_memory_govern(args, &storage)?;
                 }
             }
         }

@@ -366,6 +366,31 @@ fn sleep_compaction_sqlite_fallback_pause_resume_and_audit() {
     let all = storage.list_all_memories(20).expect("all memories");
     assert_eq!(all.iter().filter(|m| m.status == "archived").count(), 5);
 
+    let detail = agent_body::memory::inspect_memory_detail(
+        &storage,
+        "sleep-sum-webui",
+        None,
+        20,
+        false,
+    )
+    .expect("inspect summary detail");
+    assert!(detail.is_compacted_summary);
+    assert_eq!(detail.total_source_details, 5);
+    assert_eq!(detail.source_details.len(), 5);
+
+    let rev = agent_body::memory::inspect_memory_detail(
+        &storage,
+        "auto_sync:local-1",
+        None,
+        20,
+        false,
+    )
+    .expect("reverse inspect source");
+    assert!(rev
+        .parent_summaries
+        .iter()
+        .any(|p| p.id == "sleep-sum-webui"));
+
     let ledger = storage
         .query_effectiveness_ledger("7d", Some("sleep_compaction"), 10)
         .expect("query PR-15 ledger");

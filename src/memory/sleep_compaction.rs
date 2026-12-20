@@ -468,21 +468,60 @@ impl SleepCompactionOrchestrator {
                 }
                 let mut merged_trust = summary_trust.to_string();
                 let mut merged_contradictions = Vec::new();
+                let mut rotated_snapshot_id: Option<String> = None;
+                let mut merged_tags = tag_vec;
                 let merged_content = match prev_opt {
                     Some(prev) => {
                         if prev.trust_level == "low" {
                             merged_trust = "low".to_string();
                         }
-                        merged_contradictions = prev.contradiction_refs;
+                        merged_contradictions = prev.contradiction_refs.clone();
+                        for pt in &prev.tags {
+                            if !merged_tags.contains(pt)
+                                && !pt.starts_with(crate::memory::lineage::LINEAGE_SOURCES_TAG_PREFIX)
+                                && !pt.starts_with("evidence_count:")
+                            {
+                                merged_tags.push(pt.clone());
+                            }
+                        }
                         if prev.status == "active" && !prev.content.trim().is_empty() && prev.content != clean_sum {
                             let combined = format!("{}\n---\n{}", prev.content.trim(), clean_sum);
-                            const MAX_SUMMARY_BYTES: usize = 16 * 1024;
+                            const MAX_SUMMARY_BYTES: usize = 12 * 1024;
                             if combined.len() > MAX_SUMMARY_BYTES {
-                                let mut start = combined.len() - MAX_SUMMARY_BYTES;
-                                while start < combined.len() && !combined.is_char_boundary(start) {
-                                    start += 1;
+                                // 无损滚动快照：不再截断丢弃历史摘要，而是将旧摘要归档为可下钻快照节点并建立血缘链
+                                let snap_ms = chrono::Utc::now().timestamp_millis();
+                                let snap_id = format!("{summary_id}-snap-{snap_ms}");
+                                let mut snap_tags = prev.tags.clone();
+                                if !snap_tags.iter().any(|t| t == crate::memory::lineage::SLEEP_SNAPSHOT_TAG) {
+                                    snap_tags.push(crate::memory::lineage::SLEEP_SNAPSHOT_TAG.to_string());
                                 }
-                                format!("...(older sleep summaries truncated)\n{}", &combined[start..])
+                                let snap_rec = MemoryRecord {
+                                    provenance: "sleep_compaction_snapshot".to_string(),
+                                    confidence: prev.confidence,
+                                    trust_level: prev.trust_level.clone(),
+                                    expires_at: None,
+                                    last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                                    contradiction_refs: prev.contradiction_refs.clone(),
+                                    access_count: prev.access_count,
+                                    last_accessed_at: prev.last_accessed_at.clone(),
+                                    demote_count: 0,
+                                    demote_reason: None,
+                                    demoted_at: None,
+                                    id: snap_id.clone(),
+                                    memory_type: prev.memory_type.clone(),
+                                    content: prev.content.clone(),
+                                    summary: Some(format!("Sleep summary snapshot ({topic})")),
+                                    source_agent: Some("sleep_time_compactor".to_string()),
+                                    source_session: Some(sc_cfg.audit_trace_id.clone()),
+                                    tags: snap_tags,
+                                    weight: prev.weight,
+                                    pinned: false,
+                                    status: "archived".to_string(),
+                                    embedding: vec![],
+                                };
+                                storage.insert_memory(&snap_rec)?;
+                                rotated_snapshot_id = Some(snap_id.clone());
+                                format!("{clean_sum}\n[历史摘要已无损归档至快照 {snap_id}，可通过 memory_detail 下钻查看]")
                             } else {
                                 combined
                             }
@@ -492,6 +531,20 @@ impl SleepCompactionOrchestrator {
                     }
                     None => clean_sum,
                 };
+                // 先写入血缘边并计算真实累计源明细数，再写入摘要与归档源记忆
+                let source_ids: Vec<String> = group.iter().map(|m| m.id.clone()).collect();
+                let total_linked = crate::memory::lineage::link_summary_to_sources(
+                    storage,
+                    &summary_id,
+                    &source_ids,
+                )?;
+                if let Some(ref snap_id) = rotated_snapshot_id {
+                    crate::memory::lineage::link_summary_rotation(storage, &summary_id, snap_id)?;
+                }
+                crate::memory::lineage::upsert_lineage_source_count_tag(
+                    &mut merged_tags,
+                    total_linked,
+                );
                 let rec = MemoryRecord {
                     provenance: "sleep_compaction".to_string(),
                     confidence: min_conf,
@@ -504,13 +557,13 @@ impl SleepCompactionOrchestrator {
                     demote_count: 0,
                     demote_reason: None,
                     demoted_at: None,
-                    id: summary_id,
+                    id: summary_id.clone(),
                     memory_type: "experience".to_string(),
                     content: merged_content,
                     summary: Some(format!("Sleep compacted summary ({})", topic)),
                     source_agent: Some("sleep_time_compactor".to_string()),
                     source_session: Some(sc_cfg.audit_trace_id.clone()),
-                    tags: tag_vec,
+                    tags: merged_tags,
                     weight: min_conf.max(0.5),
                     pinned: false,
                     status: "active".to_string(),
@@ -521,6 +574,27 @@ impl SleepCompactionOrchestrator {
                 for src in &group {
                     storage.update_memory_status(&src.id, "archived")?;
                 }
+                let sample_ids: Vec<&str> = source_ids.iter().take(5).map(|s| s.as_str()).collect();
+                AuditLogger::record_best_effort(
+                    storage,
+                    AuditEventInput::out_of_agent(
+                        "daemon_scheduler",
+                        "sleep_compactor",
+                        "memory_op",
+                        "sleep_compaction_lineage_linked",
+                    )
+                    .with_trace(sc_cfg.audit_trace_id.clone())
+                    .with_target("memory_id", &summary_id)
+                    .with_concurrency_mode("L1_AUTONOMIC")
+                    .with_outcome("success")
+                    .with_delta(serde_json::json!({
+                        "topic": topic,
+                        "source_count": source_ids.len(),
+                        "total_linked_sources": total_linked,
+                        "source_sample_ids": sample_ids,
+                        "rotated_snapshot_id": rotated_snapshot_id,
+                    })),
+                );
             }
         }
 

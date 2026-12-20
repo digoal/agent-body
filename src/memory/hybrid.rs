@@ -149,6 +149,22 @@ impl HybridSearchEngine {
 
     /// 混合检索核心方法：Omni-RRF (BM25/FTS5 + Fuzzy + 向量余弦 + Know-How 图谱扩散 + 标量调制)
     pub async fn search_hybrid(&self, query: &str, limit: usize) -> Result<Vec<HybridSearchResult>> {
+        self.search_hybrid_with_options(query, limit, false).await
+    }
+
+    /// 带明细下钻选项的混合检索（`include_details=true` 时对命中摘要自动展开关联的归档原始明细）
+    pub async fn search_hybrid_with_options(
+        &self,
+        query: &str,
+        limit: usize,
+        include_details: bool,
+    ) -> Result<Vec<HybridSearchResult>> {
+        if include_details {
+            let (results, _, _) = self
+                .search_hybrid_with_gate_traced_opts(query, limit, true)
+                .await?;
+            return Ok(results);
+        }
         let (final_results, _) = self.search_hybrid_inner_traced(query, limit).await?;
         self.touch_final_results(&final_results);
         Ok(final_results)
@@ -437,9 +453,7 @@ impl HybridSearchEngine {
                 let scalar_mod = all_memories_map
                     .get(&id)
                     .map(|m| {
-                        let pin = if m.pinned { 0.15 } else { 0.0 };
-                        let heat = ((m.access_count.max(0) as f32).ln_1p() * 0.04).min(0.15);
-                        let base = (0.85 + 0.15 * m.weight.clamp(0.0, 2.0) + pin + heat).clamp(0.6, 1.45);
+                        let base = crate::memory::quality::recall_ranking_multiplier(m);
                         if !m.pinned && is_auto_session_memory(m) {
                             base * 0.75
                         } else {
@@ -519,12 +533,27 @@ impl HybridSearchEngine {
         ext_mem_pg_tx::PredictabilityDecision,
         HybridGateTrace,
     )> {
+        self.search_hybrid_with_gate_traced_opts(query, limit, false)
+            .await
+    }
+
+    /// 带可预测性旁路门禁 + 血缘明细下钻选项 + 检索轨迹的混合检索
+    pub async fn search_hybrid_with_gate_traced_opts(
+        &self,
+        query: &str,
+        limit: usize,
+        include_details: bool,
+    ) -> Result<(
+        Vec<HybridSearchResult>,
+        ext_mem_pg_tx::PredictabilityDecision,
+        HybridGateTrace,
+    )> {
         let dec = self.evaluate_predictability(query, None, false);
         let (mut results, mut trace) = self
             .search_hybrid_inner_traced(query, limit.saturating_mul(2).max(6))
             .await?;
 
-        if !dec.bypass_compacted {
+        if !dec.bypass_compacted && !include_details {
             for r in &mut results {
                 let is_sum = r
                     .memory
@@ -542,15 +571,12 @@ impl HybridSearchEngine {
             return Ok((results, dec, trace));
         }
 
-        // 探索型旁路：若活跃摘要未覆盖细节关键词，从 archived（睡眠整理折叠保留的原件，非 outdated/tombstoned）回补召回
-        // 注意：回补属于“兜底候选”，分值严格低于活跃通道 Rank-1 常规下限，且需达到最小词覆盖率并排除自动收尾流水噪音
+        // 探索型旁路或显式 include_details=true：
+        // 1) 从命中摘要沿 `sleep_compaction_lineage` 血缘边下钻关联的归档原始明细；
+        // 2) 从 archived（睡眠整理折叠保留的原件，非 outdated/tombstoned）用 CJK+ASCII 词项回补召回。
+        // 注意：回补属于“兜底候选”，分值严格低于活跃通道 Rank-1 常规下限，且需达到最小词覆盖率并排除自动收尾流水噪音。
         let real_hybrid_count = results.len();
-        let q_lower = query.trim().to_ascii_lowercase();
-        let q_terms: Vec<String> = q_lower
-            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c <= '\u{7f}')
-            .map(|s| s.trim().to_string())
-            .filter(|s| s.len() >= 3)
-            .collect();
+        let q_terms = crate::memory::lineage::extract_search_terms(query);
         let min_hits = if q_terms.len() >= 2 {
             q_terms.len().div_ceil(2).max(2).min(q_terms.len())
         } else {
@@ -558,38 +584,107 @@ impl HybridSearchEngine {
         };
         let mut seen: std::collections::HashSet<String> =
             results.iter().map(|r| r.memory.id.clone()).collect();
-        let all_archived =
-            run_sync_storage(|| self.storage.list_all_memories(1000).unwrap_or_default());
         let mut archived_hits: Vec<(usize, HybridSearchResult)> = Vec::new();
-        for m in all_archived {
-            if m.status != "archived"
-                || !m.is_trusted()
-                || m.is_expired()
-                || m.is_demoted()
-                || seen.contains(&m.id)
-            {
-                continue;
+
+        // 1) 血缘下钻：针对当前命中的压缩摘要展开原始明细
+        let summary_ids: Vec<String> = results
+            .iter()
+            .filter(|r| crate::memory::lineage::is_compacted_summary_record(&r.memory))
+            .map(|r| r.memory.id.clone())
+            .collect();
+        if !summary_ids.is_empty() {
+            let lineage_details: Vec<MemoryRecord> = run_sync_storage(|| {
+                let mut rows = Vec::new();
+                for sid in &summary_ids {
+                    if let Ok(src_ids) =
+                        crate::memory::lineage::get_summary_source_ids(&self.storage, sid)
+                    {
+                        for src_id in src_ids {
+                            if let Ok(Some(m)) = self.storage.get_memory_by_id(&src_id) {
+                                rows.push(m);
+                            }
+                        }
+                    }
+                }
+                rows
+            });
+            for m in lineage_details {
+                if m.status != "archived"
+                    || !m.is_trusted()
+                    || m.is_expired()
+                    || m.is_demoted()
+                    || seen.contains(&m.id)
+                {
+                    continue;
+                }
+                let hay = format!(
+                    "{} {} {}",
+                    m.id,
+                    m.content,
+                    m.summary.as_deref().unwrap_or("")
+                )
+                .to_ascii_lowercase();
+                let hit_cnt = if q_terms.is_empty() {
+                    0
+                } else {
+                    q_terms.iter().filter(|t| hay.contains(t.as_str())).count()
+                };
+                if include_details || hit_cnt > 0 {
+                    let hit_ratio = if q_terms.is_empty() {
+                        0.5
+                    } else {
+                        (hit_cnt as f32 / q_terms.len().max(1) as f32).clamp(0.0, 1.0)
+                    };
+                    let boost = 0.0020 + 0.0025 * hit_ratio + 0.0005 * m.weight.clamp(0.0, 1.0);
+                    seen.insert(m.id.clone());
+                    archived_hits.push((
+                        hit_cnt,
+                        HybridSearchResult {
+                            memory: m,
+                            rrf_score: boost,
+                            fts_rank: None,
+                            vec_rank: None,
+                            cosine_similarity: None,
+                        },
+                    ));
+                }
             }
-            if !m.pinned && is_auto_session_memory(&m) {
-                continue;
-            }
-            let hay = format!("{} {} {}", m.id, m.content, m.summary.as_deref().unwrap_or("")).to_ascii_lowercase();
-            let hit_cnt = q_terms.iter().filter(|t| hay.contains(t.as_str())).count();
-            if hit_cnt >= min_hits {
-                let hit_ratio = (hit_cnt as f32 / q_terms.len().max(1) as f32).clamp(0.0, 1.0);
-                // 维度对齐至 [0.0015, 0.0045]，确保不高于活跃多路/单路 RRF 命中（~0.015+）
-                let boost = 0.0015 + 0.0030 * hit_ratio;
-                seen.insert(m.id.clone());
-                archived_hits.push((
-                    hit_cnt,
-                    HybridSearchResult {
-                        memory: m,
-                        rrf_score: boost,
-                        fts_rank: None,
-                        vec_rank: None,
-                        cosine_similarity: None,
-                    },
-                ));
+        }
+
+        // 2) 全库归档明细词项回补（仅在 bypass 或显式 include_details 时按 CJK+ASCII 词项匹配）
+        if dec.bypass_compacted || (include_details && !q_terms.is_empty()) {
+            let all_archived =
+                run_sync_storage(|| self.storage.list_all_memories(1000).unwrap_or_default());
+            for m in all_archived {
+                if m.status != "archived"
+                    || !m.is_trusted()
+                    || m.is_expired()
+                    || m.is_demoted()
+                    || seen.contains(&m.id)
+                {
+                    continue;
+                }
+                if !m.pinned && is_auto_session_memory(&m) {
+                    continue;
+                }
+                let hay = format!("{} {} {}", m.id, m.content, m.summary.as_deref().unwrap_or("")).to_ascii_lowercase();
+                let hit_cnt = q_terms.iter().filter(|t| hay.contains(t.as_str())).count();
+                if !q_terms.is_empty() && hit_cnt >= min_hits {
+                    let hit_ratio = (hit_cnt as f32 / q_terms.len().max(1) as f32).clamp(0.0, 1.0);
+                    // 维度对齐至 [0.0015, 0.0045]，确保不高于活跃多路/单路 RRF 命中（~0.015+）
+                    let boost = 0.0015 + 0.0030 * hit_ratio;
+                    seen.insert(m.id.clone());
+                    archived_hits.push((
+                        hit_cnt,
+                        HybridSearchResult {
+                            memory: m,
+                            rrf_score: boost,
+                            fts_rank: None,
+                            vec_rank: None,
+                            cosine_similarity: None,
+                        },
+                    ));
+                }
             }
         }
         archived_hits.sort_by(|a, b| {
@@ -599,16 +694,23 @@ impl HybridSearchEngine {
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         });
-        let backfill_cap = if real_hybrid_count == 0 {
+        let detail_cap = if include_details {
+            archived_hits.len().min(limit.max(5))
+        } else if real_hybrid_count == 0 {
             limit
         } else {
             real_hybrid_count.min(limit / 2)
         };
-        for (_, hit) in archived_hits.into_iter().take(backfill_cap) {
+        for (_, hit) in archived_hits.into_iter().take(detail_cap) {
             results.push(hit);
         }
         results.sort_by(|a, b| b.rrf_score.partial_cmp(&a.rrf_score).unwrap_or(std::cmp::Ordering::Equal));
-        results.truncate(limit);
+        let final_cap = if include_details {
+            limit.saturating_add(detail_cap)
+        } else {
+            limit
+        };
+        results.truncate(final_cap);
         self.touch_final_results(&results);
         trace.candidate_count = trace.candidate_count.max(results.len());
         Ok((results, dec, trace))
@@ -1378,5 +1480,194 @@ mod tests {
                 "expected lexical query for {q:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn hybrid_search_include_details_drills_into_summary_sources() {
+        let storage = Storage::open_in_memory().expect("open mem");
+        let summary = MemoryRecord {
+            id: "sleep-sum-alpha".to_string(),
+            memory_type: "experience".to_string(),
+            content: "summarytopic 常规汇总报告 port=5432".to_string(),
+            summary: Some("Sleep compacted summary (alpha)".to_string()),
+            source_agent: Some("sleep_time_compactor".to_string()),
+            source_session: None,
+            tags: vec!["sleep_compacted".to_string(), "sleep_summary".to_string()],
+            weight: 0.75,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "sleep_compaction".to_string(),
+            confidence: 0.75,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        let detail = MemoryRecord {
+            id: "src-alpha-1".to_string(),
+            memory_type: "note".to_string(),
+            content: "raw event containing DETAIL_UNIQUE_TOKEN_7788".to_string(),
+            summary: Some("raw alpha".to_string()),
+            source_agent: Some("hook".to_string()),
+            source_session: None,
+            tags: vec!["alpha".to_string()],
+            weight: 0.4,
+            pinned: false,
+            status: "archived".to_string(),
+            embedding: vec![],
+            provenance: "hook".to_string(),
+            confidence: 0.7,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage.insert_memory(&summary).expect("insert sum");
+        storage.insert_memory(&detail).expect("insert detail");
+        crate::memory::lineage::link_summary_to_sources(
+            &storage,
+            "sleep-sum-alpha",
+            &["src-alpha-1".to_string()],
+        )
+        .expect("link");
+
+        let engine = HybridSearchEngine::with_endpoint(Arc::new(storage), "http://127.0.0.1:1", "none");
+        let compact_hits = engine
+            .search_hybrid_with_options("summarytopic", 5, false)
+            .await
+            .expect("compact search");
+        assert!(compact_hits.iter().any(|h| h.memory.id == "sleep-sum-alpha"));
+        assert!(!compact_hits.iter().any(|h| h.memory.id == "src-alpha-1"));
+
+        let expanded_hits = engine
+            .search_hybrid_with_options("summarytopic", 5, true)
+            .await
+            .expect("expanded search");
+        assert!(expanded_hits.iter().any(|h| h.memory.id == "sleep-sum-alpha"));
+        assert!(
+            expanded_hits.iter().any(|h| h.memory.id == "src-alpha-1"),
+            "include_details=true must drill down linked archived detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn hybrid_search_boost_outranks_soft_downweight_and_cjk_archived_backfill() {
+        let storage = Storage::open_in_memory().expect("open mem");
+        let now = chrono::Utc::now().to_rfc3339();
+        for id in ["mem-rank-boost", "mem-rank-down"] {
+            storage
+                .insert_memory(&MemoryRecord {
+                    id: id.to_string(),
+                    memory_type: "experience".to_string(),
+                    content: "数据库主从切换演练关键检查项 ranktoken99".to_string(),
+                    summary: Some("切换演练".to_string()),
+                    source_agent: Some("test".to_string()),
+                    source_session: None,
+                    tags: vec!["db".to_string()],
+                    weight: 0.6,
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                    provenance: "test".to_string(),
+                    confidence: 0.6,
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: Some(now.clone()),
+                    contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
+                })
+                .expect("insert rank mem");
+        }
+        crate::memory::boost_memory(
+            &storage,
+            &crate::memory::MemoryBoostRequest {
+                memory_id: "mem-rank-boost".to_string(),
+                delta: Some(0.25),
+                reason: Some("高频验证有效".to_string()),
+                pin: Some(false),
+                trust_level: Some("high".to_string()),
+                actor: Some("unit".to_string()),
+            },
+        )
+        .expect("boost");
+        crate::memory::downweight_memory(
+            &storage,
+            &crate::memory::MemoryDownweightRequest {
+                memory_id: "mem-rank-down".to_string(),
+                factor: Some(0.5),
+                delta: None,
+                reason: Some("旧方案权重下调".to_string()),
+                actor: Some("unit".to_string()),
+            },
+        )
+        .expect("downweight");
+
+        storage
+            .insert_memory(&MemoryRecord {
+                id: "arch-cjk-1".to_string(),
+                memory_type: "note".to_string(),
+                content: "故障排查手册：核心支付网关超时熔断参数配置".to_string(),
+                summary: Some("熔断参数".to_string()),
+                source_agent: Some("hook".to_string()),
+                source_session: None,
+                tags: vec!["ops".to_string()],
+                weight: 0.5,
+                pinned: false,
+                status: "archived".to_string(),
+                embedding: vec![],
+                provenance: "hook".to_string(),
+                confidence: 0.7,
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: Some(now),
+                contradiction_refs: Vec::new(),
+                access_count: 0,
+                last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
+            })
+            .expect("insert cjk archived");
+
+        let engine = HybridSearchEngine::with_endpoint(Arc::new(storage.clone()), "http://127.0.0.1:1", "none");
+        let hits = engine
+            .search_hybrid_with_options("ranktoken99", 5, false)
+            .await
+            .expect("rank search");
+        assert!(hits.len() >= 2);
+        assert_eq!(hits[0].memory.id, "mem-rank-boost");
+        assert!(hits.iter().any(|h| h.memory.id == "mem-rank-down"));
+        assert_eq!(
+            storage
+                .get_memory_by_id("mem-rank-down")
+                .expect("get down")
+                .expect("exists")
+                .status,
+            "active"
+        );
+
+        let cjk_hits = engine
+            .search_hybrid_with_options("支付网关熔断参数", 5, true)
+            .await
+            .expect("cjk archived search");
+        assert!(
+            cjk_hits.iter().any(|h| h.memory.id == "arch-cjk-1"),
+            "CJK archived backfill should recall arch-cjk-1"
+        );
     }
 }

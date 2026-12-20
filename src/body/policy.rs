@@ -432,6 +432,31 @@ pub fn classify_mcp_action(
                     ),
                     false,
                 )),
+                "memory_boost" => Some((
+                    "memory_boost".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
+                "memory_downweight" => Some((
+                    "memory_downweight".to_string(),
+                    pick_non_empty_str(args, &["memory_id", "id", "target"]),
+                    false,
+                )),
+                "memory_govern" => {
+                    let apply = args
+                        .get("apply")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if apply {
+                        Some((
+                            "memory_govern".to_string(),
+                            pick_non_empty_str(args, &["target", "memory_id", "id"]),
+                            false,
+                        ))
+                    } else {
+                        None
+                    }
+                }
                 "perf_delete" | "delete_snapshot" | "delete_perf_report" | "delete_awr_report" => {
                     Some((
                         "perf_delete".to_string(),

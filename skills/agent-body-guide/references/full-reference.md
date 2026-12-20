@@ -1,6 +1,6 @@
 # Agent Body 全量参考手册 (agent-body-guide Reference)
 
-> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、43 个原生 MCP 工具全表、`body_state` 61 个 action 明细、33 个顶层 CLI 子命令分组与活体治理速查。
+> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、43 个原生 MCP 工具全表、`body_state` 66 个 action 明细、33 个顶层 CLI 子命令分组与活体治理速查。
 > 详细部署与参数口径另见 [INSTALL.md](../../../INSTALL.md)、[config.example.toml](../../../config.example.toml) 与 [04-mcp-integration.md](../../../docs/manual/04-mcp-integration.md)。
 
 ---
@@ -143,12 +143,12 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 | **实证基准与账本** | `body_benchmark` | `v4.1` 基准评测：`W1~W22` A/B 负载 + `M1~M6` 微基准 + `DQ1~DQ12` + `COMP-C1~C4` 竞品对标与 `PR-01~16` 账本 |
 | **反馈与自进化** | `body_feedback` | `user_feedback.md` 双向总账读写、已验证反馈沉淀记忆、`reconcile` 新鲜度对账（含多模态回填）与 `P1~P5` 探针 |
 | **双域行为审计** | `body_audit_query` | `IN_AGENT` + `OUT_OF_AGENT` 双域审计查询、因果回溯、DuckDB OLAP 导出与租约自进化 |
-| **Agent 本体中枢** | `body_state` | 共 **61** 个 action（完整分组见下节） |
+| **Agent 本体中枢** | `body_state` | 共 **66** 个 action（完整分组见下节） |
 
-### 3.1 `body_state` 全量 61 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
+### 3.1 `body_state` 全量 66 个 action 分组（对齐 `src/api/mcp_schemas.rs`）
 
 - **核心 / 稳态 / 接力 (8)**：`manifest`、`vitals`、`envelope`、`handoff_save`、`handoff_resume`、`heal`、`locks`、`peers`（`core` 档仅开放前 7 个）
-- **记忆治理 (7)**：`memory_trust_update`、`memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`
+- **记忆治理 (12)**：`memory_trust_update`、`memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`
 - **审计 / 模式 / A/B (5)**：`audit_pending_intents`、`runtime_mode`、`runtime_status`、`ab_report`、`ab_compare`
 - **性能与 AWR (10)**：`perf_snapshot`、`perf_report`、`perf_awr`、`perf_snapshots`、`perf_reports`、`perf_delete`、`delete_snapshot`、`delete_perf_report`、`delete_awr_report`、`perf_tune`
 - **指标 (1)**：`metrics`
@@ -161,7 +161,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 - **事实手工录入与认识论反馈 (10)**：`fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`
 - **主权总账 (1)**：`sovereign_ledger`
 
-> **PDP 安全闭环**：8 个 `fact_*` 写动作（含 `fact_edge_feedback`）、`memory_override`、`body_asset_scan` 与 `session_close_clean` 均接入统一 PDP / L3 禁区多字段全量扫描；L2 写动作须提供带外一次性 `approval_token`。
+> **PDP 安全闭环**：8 个 `fact_*` 写动作（含 `fact_edge_feedback`）、`memory_override`、`memory_boost`、`memory_downweight`、`memory_govern`（`apply=true`）、`body_asset_scan` 与 `session_close_clean` 均接入统一 PDP / L3 禁区多字段全量扫描；L2 写动作须提供带外一次性 `approval_token`。
 >
 > **可观测与追踪**：旗舰 Web 端暴露 Prometheus `GET /metrics` 与 W3C `traceparent` / `X-Trace-Id` 响应头，支持 `AGENT_BODY_LOG_FORMAT=json`；精简发行版按需挂载 `contrib/obs_telemetry` 提供 `body_obs_metrics` 与 `body_obs_diagnose` (`OBS-01~05`)。
 
