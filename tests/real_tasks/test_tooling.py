@@ -827,7 +827,12 @@ class BackfillEmbeddingsTests(unittest.TestCase):
     def _parse_cli_commands() -> tuple[dict[str, dict[str, str | None]], dict[str, str | None]]:
         cli_sources = "\n".join(
             (ROOT / rel).read_text(encoding="utf-8")
-            for rel in ("src/cli_args.rs", "src/cli_subcommands.rs")
+            for rel in (
+                "src/cli_args.rs",
+                "src/cli_subcommands.rs",
+                "src/cli_subcommands/ops.rs",
+                "src/cli_subcommands/data.rs",
+            )
         )
 
         def to_kebab(name: str) -> str:
