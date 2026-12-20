@@ -71,6 +71,7 @@ agent-body/
 │   ├── body_perf_integration.rs       # 本体身份证、性能体检快照、黄金基线与 L0~L3 包络测试
 │   ├── hooks_integration.rs           # Hook 自动同步、Token Guard deny/overwrite 与 <2ms 碰壁处方自愈测试
 │   ├── shell_guard_regression.rs      # Shell Guard 高危路径(.ssh/.gnupg/.agent-body)与 rm -rf 逃逸回归测试
+│   ├── m1_security_adversarial.rs     # M1 对抗安全套件（42 用例 IFC 双标签/secret_ref Vault/PDP/轨迹守卫/PID 校验/P99 <500μs）
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)

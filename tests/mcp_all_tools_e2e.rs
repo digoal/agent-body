@@ -517,6 +517,7 @@ fn test_mcp_security_boundaries_redaction_and_error_handling() {
     let learn_policy = agent_body::body::PolicyConfig {
         max_autonomy: "l2_supervised".to_string(),
         allowed_actions: vec!["placement_rule_apply".to_string()],
+        ..Default::default()
     };
     let l2_reg = agent_body::api::mcp_tools::McpToolRegistry::with_policy(
         storage.clone(),

@@ -16,9 +16,60 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{DispatchError, DispatchSuccess};
+use crate::execution_invariants::{
+    validate_namespace, CompactReplayLog, DurabilityReceipt, IdempotencyLedger,
+    IdempotencyReserve, TurnExecutionGuard, WriteBarrierConfig, WriteBarrierGuard,
+};
 use crate::hook_chain::HookChain;
 use crate::observability::KernelObservability;
 use crate::wait_events::{KernelWaitEventId, KernelWaitRegistry};
+
+/// `execute_proc_pipeline_with_invariants` 可选执行不变量上下文
+#[derive(Default)]
+pub struct PipelineInvariantContext<'a> {
+    pub namespace: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub turn_id: Option<&'a str>,
+    pub idempotency_key: Option<&'a str>,
+    pub durability_receipt: Option<&'a DurabilityReceipt>,
+    pub write_barrier: WriteBarrierConfig,
+    pub enforce_write_barrier: bool,
+    pub turn_guard: Option<&'a TurnExecutionGuard>,
+    pub idempotency_ledger: Option<&'a IdempotencyLedger>,
+    pub replay_log: Option<&'a CompactReplayLog>,
+}
+
+impl<'a> PipelineInvariantContext<'a> {
+    /// 启用严格写屏障校验 (`allow_unconfirmed = false`) 的默认上下文
+    pub fn strict() -> Self {
+        Self {
+            enforce_write_barrier: true,
+            write_barrier: WriteBarrierConfig::default(),
+            ..Self::default()
+        }
+    }
+}
+
+fn resolve_pipeline_namespace(
+    invariants: &PipelineInvariantContext<'_>,
+    args: &serde_json::Value,
+) -> Result<String, DispatchError> {
+    let raw_ns = match invariants.namespace {
+        Some(ns) => Some(ns),
+        None => match args.get("namespace") {
+            Some(serde_json::Value::String(s)) => Some(s.as_str()),
+            Some(serde_json::Value::Null) | None => None,
+            Some(_) => {
+                return Err(DispatchError::InvalidRequest {
+                    message: "namespace must be a string".to_string(),
+                });
+            }
+        },
+    };
+    validate_namespace(raw_ns).map_err(|err| DispatchError::InvalidRequest {
+        message: err.to_string(),
+    })
+}
 
 fn record_proc_outcome(
     obs: Option<&Arc<KernelObservability>>,
@@ -51,6 +102,29 @@ pub(crate) fn execute_proc_pipeline(
     waits: &KernelWaitRegistry,
     obs: Option<&Arc<KernelObservability>>,
 ) -> Result<DispatchSuccess, DispatchError> {
+    execute_proc_pipeline_with_invariants(
+        routine,
+        args,
+        auth_ctx,
+        hooks,
+        table_am,
+        waits,
+        obs,
+        &PipelineInvariantContext::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_proc_pipeline_with_invariants(
+    routine: &dyn ProcRoutine,
+    args: serde_json::Value,
+    auth_ctx: &ClientAuthContext,
+    hooks: &HookChain,
+    table_am: &Arc<dyn TableAmRoutine>,
+    waits: &KernelWaitRegistry,
+    obs: Option<&Arc<KernelObservability>>,
+    invariants: &PipelineInvariantContext<'_>,
+) -> Result<DispatchSuccess, DispatchError> {
     let spec = routine.spec();
     let trace_id = Uuid::new_v4().to_string();
     let aopcc_mode = derive_aopcc_mode(spec.volatility, spec.autonomy_level);
@@ -58,6 +132,36 @@ pub(crate) fn execute_proc_pipeline(
         .with_autonomy(spec.autonomy_level, aopcc_mode);
     let op_start = Instant::now();
     let _in_flight = obs.map(|o| o.enter_op(&trace_id, "proc", spec.proc_name, "pending"));
+
+    let _namespace = resolve_pipeline_namespace(invariants, &args)?;
+    let idem_key = invariants
+        .idempotency_key
+        .or_else(|| args.get("idempotency_key").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref key) = idem_key {
+        action = action.with_idempotency_key(key.clone());
+    }
+
+    let _turn_permit = if let Some(guard) = invariants.turn_guard {
+        let session_id = invariants
+            .session_id
+            .or_else(|| args.get("session_id").and_then(|v| v.as_str()));
+        let turn_id = invariants
+            .turn_id
+            .or_else(|| args.get("turn_id").and_then(|v| v.as_str()));
+        match (session_id, turn_id) {
+            (Some(sid), Some(tid)) => {
+                Some(guard.enter_turn(sid, tid).map_err(|err| DispatchError::Forbidden {
+                    reason: err.to_string(),
+                })?)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
 
     let caller = match run_auth_gate(auth_ctx, hooks, waits) {
         Ok(c) => c,
@@ -277,6 +381,80 @@ pub(crate) fn execute_proc_pipeline(
     }
 
     action = action.with_policy(PolicyDecision::Allow);
+    let mut reserved_idem_key: Option<String> = None;
+    if let Some(ref key) = idem_key {
+        if let Some(ledger) = invariants.idempotency_ledger {
+            match ledger.check_or_insert_pending(key) {
+                IdempotencyReserve::Acquired => {
+                    reserved_idem_key = Some(key.clone());
+                }
+                IdempotencyReserve::Pending => {
+                    return Err(DispatchError::InvalidRequest {
+                        message: format!("idempotency_key '{key}' is already pending"),
+                    });
+                }
+                IdempotencyReserve::Duplicate(cached) => {
+                    record_proc_outcome(
+                        obs,
+                        &trace_id,
+                        spec.proc_name,
+                        &caller.caller_id,
+                        "idempotent_replay",
+                        op_start,
+                        None,
+                    );
+                    return Ok(DispatchSuccess {
+                        proc_name: spec.proc_name.to_string(),
+                        trace_id,
+                        aopcc_mode,
+                        data: cached.result_json,
+                    });
+                }
+            }
+        } else if let Some(replay_log) = invariants.replay_log {
+            if let Some(frame) = replay_log.should_skip_on_replay(None, Some(key.as_str())) {
+                record_proc_outcome(
+                    obs,
+                    &trace_id,
+                    spec.proc_name,
+                    &caller.caller_id,
+                    "replay_skipped",
+                    op_start,
+                    None,
+                );
+                return Ok(DispatchSuccess {
+                    proc_name: spec.proc_name.to_string(),
+                    trace_id,
+                    aopcc_mode,
+                    data: serde_json::json!({
+                        "replayed": true,
+                        "skipped": true,
+                        "ack": frame,
+                    }),
+                });
+            }
+        }
+    }
+
+    if invariants.enforce_write_barrier {
+        let is_read_only = op == AccessOp::Read;
+        if let Err(err) = WriteBarrierGuard::assert_confirmed_for_op(
+            &action,
+            is_read_only,
+            invariants.durability_receipt,
+            &invariants.write_barrier,
+        ) {
+            if let (Some(ledger), Some(key)) = (invariants.idempotency_ledger, reserved_idem_key.as_deref()) {
+                ledger.release_pending(key);
+            }
+            return Err(DispatchError::ExecutionFailed {
+                message: err.to_string(),
+                recovery: None,
+                hook_errors: vec![],
+            });
+        }
+    }
+
     let args_digest = sha256_json(&args);
     let fcinfo = FunctionCallInfo {
         proc_name: spec.proc_name.to_string(),
@@ -296,7 +474,7 @@ pub(crate) fn execute_proc_pipeline(
     }
 
     if audit_required {
-        try_emit_kernel_audit(
+        if let Err(reason) = try_emit_kernel_audit(
             hooks,
             waits,
             KernelAuditInput {
@@ -309,12 +487,18 @@ pub(crate) fn execute_proc_pipeline(
                 sha256: "",
                 action: Some(&action),
             },
-        )
-        .map_err(|reason| DispatchError::ExecutionFailed {
-            message: format!("durable audit intent failed: {reason}"),
-            recovery: None,
-            hook_errors: vec![reason],
-        })?;
+        ) {
+            if let (Some(ledger), Some(key)) =
+                (invariants.idempotency_ledger, reserved_idem_key.as_deref())
+            {
+                ledger.release_pending(key);
+            }
+            return Err(DispatchError::ExecutionFailed {
+                message: format!("durable audit intent failed: {reason}"),
+                recovery: None,
+                hook_errors: vec![reason],
+            });
+        }
     }
 
     match routine.invoke(fcinfo, &services) {
@@ -329,6 +513,11 @@ pub(crate) fn execute_proc_pipeline(
                 hooks.run_tuple_redact(&mut output, &path_ctx, &caller)
             };
             if let RedactVerdict::Blocked { reason } = redact_verdict {
+                if let (Some(ledger), Some(key)) =
+                    (invariants.idempotency_ledger, reserved_idem_key.as_deref())
+                {
+                    ledger.release_pending(key);
+                }
                 emit_kernel_audit(
                     hooks,
                     waits,
@@ -370,6 +559,11 @@ pub(crate) fn execute_proc_pipeline(
                 },
             ) {
                 if audit_required {
+                    if let (Some(ledger), Some(key)) =
+                        (invariants.idempotency_ledger, reserved_idem_key.as_deref())
+                    {
+                        ledger.release_pending(key);
+                    }
                     return Err(DispatchError::ExecutionFailed {
                         message: format!("durable audit completion failed: {reason}"),
                         recovery: None,
@@ -377,6 +571,14 @@ pub(crate) fn execute_proc_pipeline(
                     });
                 }
                 eprintln!("[Audit][WARN] {reason}");
+            }
+            if let (Some(ledger), Some(key)) =
+                (invariants.idempotency_ledger, reserved_idem_key.as_deref())
+            {
+                let _cached = ledger.record_result(key, output.clone());
+            }
+            if let (Some(replay_log), Some(key)) = (invariants.replay_log, idem_key.as_deref()) {
+                let _frame = replay_log.record_ack(&action.action_id, key, &output);
             }
             record_proc_outcome(obs, &trace_id, spec.proc_name, &caller.caller_id, "ok", op_start, None);
             Ok(DispatchSuccess {
@@ -387,6 +589,11 @@ pub(crate) fn execute_proc_pipeline(
             })
         }
         Err(err) => {
+            if let (Some(ledger), Some(key)) =
+                (invariants.idempotency_ledger, reserved_idem_key.as_deref())
+            {
+                ledger.release_pending(key);
+            }
             let err_msg = err.to_string();
             let (recovery, hook_errors) = {
                 let _guard = waits.enter(KernelWaitEventId::HookDispatch);

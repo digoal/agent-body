@@ -1422,6 +1422,7 @@ mod tests {
         let policy = crate::body::PolicyConfig {
             allowed_actions: vec!["memory_trust_update".to_string()],
             max_autonomy: "L2_SUPERVISED".to_string(),
+            ..Default::default()
         };
         let reg = crate::api::mcp_tools::McpToolRegistry::with_policy(
             storage.clone(),
@@ -1560,6 +1561,7 @@ mod tests {
         let policy = crate::body::PolicyConfig {
             allowed_actions: vec!["memory_trust_update".to_string()],
             max_autonomy: "L2_SUPERVISED".to_string(),
+            ..Default::default()
         };
         let reg = crate::api::mcp_tools::McpToolRegistry::with_policy(
             storage.clone(),

@@ -23,10 +23,24 @@ pub struct PolicyConfig {
     pub allowed_actions: Vec<String>,
     #[serde(default = "default_policy_max_autonomy")]
     pub max_autonomy: String,
+    #[serde(default = "default_policy_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub admin_frozen: bool,
+    #[serde(default = "default_trajectory_window")]
+    pub trajectory_window: usize,
 }
 
 fn default_policy_max_autonomy() -> String {
     "L2_SUPERVISED".to_string()
+}
+
+fn default_policy_mode() -> String {
+    super::pdp_engine::PolicyMode::Enforce.as_str().to_string()
+}
+
+fn default_trajectory_window() -> usize {
+    super::trajectory_guard::DEFAULT_TRAJECTORY_WINDOW
 }
 
 impl Default for PolicyConfig {
@@ -34,6 +48,9 @@ impl Default for PolicyConfig {
         Self {
             allowed_actions: Vec::new(),
             max_autonomy: default_policy_max_autonomy(),
+            mode: default_policy_mode(),
+            admin_frozen: false,
+            trajectory_window: default_trajectory_window(),
         }
     }
 }
@@ -58,8 +75,21 @@ impl PolicyConfig {
         })
     }
 
+    pub fn policy_mode(&self) -> Result<super::pdp_engine::PolicyMode> {
+        super::pdp_engine::PolicyMode::parse_str(&self.mode)
+            .ok_or_else(|| anyhow::anyhow!("unknown policy.mode: '{}' (expected ENFORCE or LOG_ONLY)", self.mode))
+    }
+
     pub fn validate(&self) -> Result<()> {
-        self.to_scope().map(|_| ())
+        self.to_scope()?;
+        self.policy_mode()?;
+        if !(1..=500).contains(&self.trajectory_window) {
+            anyhow::bail!(
+                "policy.trajectory_window must be within 1..=500, got {}",
+                self.trajectory_window
+            );
+        }
+        Ok(())
     }
 }
 
@@ -761,6 +791,7 @@ mod tests {
         let config = PolicyConfig {
             allowed_actions: vec![" env_gc ".to_string(), "env_gc".to_string()],
             max_autonomy: "l1_autonomic".to_string(),
+            ..Default::default()
         };
         let scope = config.to_scope().expect("valid policy config");
         assert_eq!(scope.allowed_actions, vec!["env_gc".to_string()]);
@@ -776,6 +807,26 @@ mod tests {
             ..Default::default()
         };
         assert!(empty_action.validate().is_err());
+        let invalid_mode = PolicyConfig {
+            mode: "SHADOW".to_string(),
+            ..Default::default()
+        };
+        assert!(invalid_mode.validate().is_err());
+        let log_only_mode = PolicyConfig {
+            mode: "LOG_ONLY".to_string(),
+            ..Default::default()
+        };
+        assert!(log_only_mode.validate().is_ok());
+        let bad_window_zero = PolicyConfig {
+            trajectory_window: 0,
+            ..Default::default()
+        };
+        assert!(bad_window_zero.validate().is_err());
+        let bad_window_high = PolicyConfig {
+            trajectory_window: 501,
+            ..Default::default()
+        };
+        assert!(bad_window_high.validate().is_err());
     }
 
     #[test]

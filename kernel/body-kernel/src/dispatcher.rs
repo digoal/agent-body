@@ -20,9 +20,11 @@ use uuid::Uuid;
 use crate::hook_chain::HookChain;
 use crate::observability::KernelObservability;
 use crate::wait_events::KernelWaitRegistry;
+pub use pipeline::PipelineInvariantContext;
 use pipeline::{
-    emit_kernel_audit, execute_proc_pipeline, parse_cli_tail_args, query_catalog_extensions,
-    run_auth_gate, run_object_access_gate, KernelAuditInput,
+    emit_kernel_audit, execute_proc_pipeline, execute_proc_pipeline_with_invariants,
+    parse_cli_tail_args, query_catalog_extensions, run_auth_gate, run_object_access_gate,
+    KernelAuditInput,
 };
 
 /// HTTP REST 请求入参抽象（与具体 HTTP 传输框架解耦）
@@ -358,6 +360,36 @@ impl KernelDispatcher {
                 RpcError::new(-(i64::from(err.status_code())), err.message()),
             ),
         }
+    }
+
+    /// 在执行硬不变量上下文保护下派发指定算子
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_proc_with_invariants(
+        &self,
+        proc_name: &str,
+        args: serde_json::Value,
+        auth_ctx: &ClientAuthContext,
+        hooks: &HookChain,
+        table_am: &Arc<dyn TableAmRoutine>,
+        waits: &KernelWaitRegistry,
+        obs: Option<&Arc<KernelObservability>>,
+        invariants: &PipelineInvariantContext<'_>,
+    ) -> Result<DispatchSuccess, DispatchError> {
+        let Some(routine) = self.procs.get(proc_name) else {
+            return Err(DispatchError::NotFound {
+                message: format!("unknown proc '{proc_name}'"),
+            });
+        };
+        execute_proc_pipeline_with_invariants(
+            routine.as_ref(),
+            args,
+            auth_ctx,
+            hooks,
+            table_am,
+            waits,
+            obs,
+            invariants,
+        )
     }
 
     /// 端 2：CLI 参数路由匹配派发

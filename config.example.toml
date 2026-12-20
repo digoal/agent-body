@@ -369,6 +369,12 @@ multimodal_tool_timeout_ms = 500
 allowed_actions = []
 # 可选: "L0_OBSERVE" | "L1_AUTONOMIC" | "L2_SUPERVISED" | "L3_FORBIDDEN"
 max_autonomy = "L2_SUPERVISED"
+# 中央 PDP 执行模式: "ENFORCE" (阻断) | "LOG_ONLY" (影子模式：仅评估与记录 shadow_would_deny)
+mode = "ENFORCE"
+# 管理员治理级冻结开关（true 时无条件覆盖 OwnerConfigState::Enabled 与全部 Permit 规则）
+admin_frozen = false
+# TrajectoryGuard 前缀轨迹滑动窗口大小 K (有效范围 1..=500)
+trajectory_window = 20
 
 # ==============================================================================
 # 12. 三态运行模式、真实世界 A/B 对照与 MCP 工具档位配置 (Phase 58 - ISSUE #43)

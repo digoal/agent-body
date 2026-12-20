@@ -12,23 +12,38 @@ pub mod approval;
 pub mod continuity;
 mod continuity_scope;
 pub mod envelope;
+pub mod ifc_vault;
 #[cfg(feature = "kernel-runtime")]
 pub mod kernel_runtime;
 pub mod live_search;
 pub mod manifest;
 pub mod obs_log;
+pub mod pdp_engine;
+mod pdp_invariants;
 pub mod perf;
 pub mod policy;
 pub mod runtime_ab;
 pub mod runtime_ab_report;
+pub mod trajectory_guard;
 pub mod vitals;
 
 pub use agent_identity::{derive_agent_id, enter as enter_identity_scope, IdentityScope, AgentIdentity, IdentityConfig, ANONYMOUS_AGENT_ID};
 pub use approval::{consume_approval_token, issue_approval_token, ApprovalTicket, IssuedApproval, APPROVAL_STREAM, DEFAULT_APPROVAL_TTL_SECS};
 pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};
+pub use ifc_vault::{
+    evaluate_information_flow, verify_pid_identity, BoundarySecretVault, Confidentiality,
+    FlowDecision, Integrity, PidIdentity, ResolvedHeaderSecret, SecretBinding, SecretValueSource,
+    SinkPolicy, TaintLabel, VaultError, REDACTED_SECRET_PLACEHOLDER, SECRET_REF_PREFIX,
+};
 pub use live_search::{LiveSearchHit, LiveSearchRun};
 pub use manifest::{compute_body_id, BodyManifest, BodyManifestEngine, OrganStatus};
+pub use pdp_engine::{
+    builtin_baseline_policy_rules, verify_policy_set_invariants, AdminGovernanceState,
+    DeclarativePdpEngine, InvariantProofReport, InvariantViolation, OwnerConfigState,
+    PolicyCondition, PolicyContext, PolicyEffect, PolicyEngine, PolicyEvalResult, PolicyFallback,
+    PolicyMode, PolicyRule,
+};
 pub use perf::{
     flagship_metrics_json_value, render_flagship_prometheus_metrics, BodyPerfEngine,
     BodyTimeModel, KernelSelfTelemetry, OperationStatRow, PerfDiffReport, PerfFinding,
@@ -36,6 +51,10 @@ pub use perf::{
     WaitEventRegistry, WaitEventSnapshotRow,
 };
 pub use policy::{classify_mcp_action, CapabilityScope, PolicyConfig, PolicyDecisionPoint, PolicyRequest};
+pub use trajectory_guard::{
+    builtin_trajectory_rules, is_destructive_action, TrajectoryEvalResult, TrajectoryGuard,
+    TrajectoryRule, DEFAULT_TRAJECTORY_WINDOW,
+};
 pub use runtime_ab::{
     AbAnalysisReport, AbBodyHitView, AbCompareOptions, AbDetailedCompareReport, AbKindStats,
     LiveAssetHit, ShadowAbComparison, ShadowAbEngine,

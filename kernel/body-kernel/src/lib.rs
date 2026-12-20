@@ -11,6 +11,7 @@
 //! - `dispatcher`: 单点四端自动派发外壳（MCP / CLI / HTTP / Parity）
 //! - `engine`: 统一微内核运行时 (`KernelRuntime`)
 //! - `audit_journal`: ActionEnvelope 规范审计事件日志与投影扇出
+//! - `execution_invariants`: 持久化写屏障、结果分层与紧凑回执、非嵌套回合守卫、幂等账本与命名空间隔离
 //! - `oop_sandbox`: 轨 B 进程外沙盒适配器 (`OutOfProcessFdwAdapter`)
 
 #![forbid(unsafe_code)]
@@ -20,6 +21,7 @@ pub mod catalog;
 pub mod dispatcher;
 pub mod engine;
 mod engine_fdw;
+pub mod execution_invariants;
 pub mod fault_injection;
 pub mod hook_chain;
 pub mod mem_am;
@@ -35,8 +37,15 @@ pub use catalog::{
 };
 pub use dispatcher::{
     DispatchError, DispatchSuccess, HttpRequest, HttpResponse, KernelDispatcher, ParityEntry,
+    PipelineInvariantContext,
 };
 pub use engine::KernelRuntime;
+pub use execution_invariants::{
+    validate_namespace, ActionOutcomeClass, ActiveTurnPermit, CachedActionResult, CompactAckFrame,
+    CompactReplayLog, DurabilityReceipt, IdempotencyLedger, IdempotencyReserve, NamespaceError,
+    SideChannelInbox, SideChannelMessage, TurnExecutionGuard, TurnInvariantError,
+    WriteBarrierConfig, WriteBarrierError, WriteBarrierGuard,
+};
 pub use hook_chain::{HookChain, LoopbackOrTokenAuthHook};
 pub use mem_am::MemoryTableAm;
 pub use observability::{
