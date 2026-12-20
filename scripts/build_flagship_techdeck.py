@@ -100,7 +100,7 @@ def build_tech_deck() -> None:
             ),
             "script": (
                 "各位技术同行好，这份 30 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 50 到 65 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、59 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、60 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -290,7 +290,7 @@ def build_tech_deck() -> None:
             "script": (
                 "过去事实层只停在文件级（assets 表），遇到 50 页 PDF、Word、PPT、音视频字幕或带元数据的 PNG，只靠文件名根本搜不到核心段落。\n"
                 "现在我们新增 `asset_segments` 与 `asset_segments_fts` 双表，纯 Rust 零外部工具提取 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` 切片并支持可选本地 Ollama L2 语义增强，`body_asset_search` 自动融合分段召回。\n"
-                "同时补齐了收工手工录入接口：Asset、Segment、`fact_nodes`、`fact_edges` 四类事实全部开放 1:1:1 同源的 CLI（`fact manual`）、MCP（9 个 `fact_*` action）与 WebUI 工作台，默认 `merge` 增量合并并支持 `fencing_token` 防并发脑裂。"
+                "同时补齐了收工手工录入与认识论反馈接口：Asset、Segment、`fact_nodes`、`fact_edges` 四类事实全部开放 1:1:1 同源的 CLI（`fact manual`）、MCP（10 个 `fact_*` action，含 `fact_edge_feedback`）与 WebUI 工作台，默认 `merge` 增量合并并支持 `fencing_token` 防并发脑裂。"
             ),
         },
         # 08 图谱智能 · L1/L2/L3 有向图与宏微联邦

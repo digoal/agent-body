@@ -269,6 +269,20 @@ pub(crate) fn enforce_http_policy(
                 pick_str(&["source_id", "target_id", "target"]),
             ));
         }
+        (Method::Post, "/api/v1/facts/edges/feedback") => {
+            actions.push((
+                "fact_edge_feedback",
+                pick_str(&[
+                    "source_id",
+                    "target_id",
+                    "relation",
+                    "pre_state",
+                    "intervention",
+                    "post_state",
+                    "target",
+                ]),
+            ));
+        }
         (Method::Post, "/api/v1/skills/vault/park") => {
             actions.push((
                 "skill_vault_park",

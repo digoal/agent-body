@@ -300,6 +300,52 @@ fn handle_fact_manual(action: FactManualCommands, storage: &Storage) -> Result<(
                 );
             }
         }
+        FactManualCommands::EdgeFeedback {
+            source_id,
+            target_id,
+            relation,
+            outcome,
+            evidence_weight,
+            pre_state,
+            intervention,
+            post_state,
+            note,
+            json,
+        } => {
+            let parsed_outcome = agent_body::fact::epistemic::EpistemicOutcome::parse(&outcome)?;
+            let rep = agent_body::fact::epistemic::apply_fact_edge_feedback(
+                provider,
+                agent_body::fact::epistemic::FactEdgeFeedbackRequest {
+                    source_id,
+                    target_id,
+                    relation,
+                    outcome: parsed_outcome,
+                    evidence_weight,
+                    pre_state,
+                    intervention,
+                    post_state,
+                    note,
+                    channel: Some("cli".to_string()),
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "✅ 事实边认识论反馈已更新: {} -[{}]-> {} | status={} (tier={}, dir={}, mean={:.4}, lower95={:.4}, hits={}, misses={})",
+                    rep.source_id,
+                    rep.relation,
+                    rep.target_id,
+                    rep.epistemic_status,
+                    rep.evidence_tier,
+                    rep.direction_kind,
+                    rep.posterior.mean,
+                    rep.posterior.lower_bound_95,
+                    rep.hit_count,
+                    rep.miss_count
+                );
+            }
+        }
         FactManualCommands::Edges {
             node_id,
             source_id,

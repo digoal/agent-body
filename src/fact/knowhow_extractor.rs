@@ -84,7 +84,7 @@ pub fn verify_grounding_quote(chunk_text: &str, evidence_quote: &str) -> bool {
 
 fn normalize_knowhow_relation(raw: &str) -> Option<(&'static str, f32, &'static str)> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "causes" | "leads_to" | "triggers" => Some(("causes", 0.85, "causal_mechanism")),
+        "causes" | "leads_to" | "triggers" => Some(("causes", 0.85, "claimed_causal_mechanism")),
         "mitigates" | "solves" | "reduces" => Some(("mitigates", 0.88, "remediation_action")),
         "depends_on" | "requires" => Some(("depends_on", 0.80, "prerequisite_rule")),
         "contrasts_with" | "tradeoff" | "vs" => {
@@ -210,6 +210,11 @@ impl KnowHowExtractor {
                     "evidence_quote": clean_quote,
                     "source_path": source_path,
                     "extractor": extractor_model,
+                    "epistemic_status": "claimed",
+                    "evidence_alpha": (((weight as f64).clamp(0.05, 0.95) * 3.0).max(0.5) * 100.0).round() / 100.0,
+                    "evidence_beta": (((1.0 - (weight as f64).clamp(0.05, 0.95)) * 3.0).max(0.5) * 100.0).round() / 100.0,
+                    "hit_count": 0,
+                    "miss_count": 0,
                 }),
                 confidence: weight.max(0.75),
                 evidence_tier: "L2_KNOWHOW".to_string(),

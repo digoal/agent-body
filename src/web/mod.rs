@@ -1417,6 +1417,7 @@ mod tests {
             (Method::Post, "/api/v1/assets/scan", br#"{"path":"/Users/dev/.ssh"}"#.as_slice()),
             (Method::Post, "/api/v1/memories/override", br#"{"winner_id":"/etc/shadow"}"#.as_slice()),
             (Method::Delete, "/api/v1/facts/nodes", br#"{"node_id":"/Users/dev/.ssh/id_rsa"}"#.as_slice()),
+            (Method::Post, "/api/v1/facts/edges/feedback", br#"{"source_id":"term:a","target_id":"term:b","relation":"causes","outcome":"confirmed","pre_state":"/etc/shadow"}"#.as_slice()),
             (Method::Post, "/api/v1/skills/vault/park", br#"{"skill":"ok","path":"/etc/sudoers","dry_run":true}"#.as_slice()),
             (Method::Post, "/api/v1/memories/%2Fetc%2Fshadow/demote", br#"{}"#.as_slice()),
         ] {

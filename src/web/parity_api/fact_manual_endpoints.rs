@@ -269,6 +269,24 @@ pub fn try_route_fact_manual(
                 },
             )
         }
+        (Method::Post, "/api/v1/facts/edges/feedback") => {
+            let mut body: crate::fact::epistemic::FactEdgeFeedbackRequest = match req.json() {
+                Ok(b) => b,
+                Err(e) => {
+                    return Some(WebResponse::error(
+                        StatusCode::BAD_REQUEST,
+                        &format!("Invalid JSON: {}", e),
+                    ))
+                }
+            };
+            body.channel = Some("web".to_string());
+            Some(
+                match crate::fact::epistemic::apply_fact_edge_feedback(provider, body) {
+                    Ok(rep) => WebResponse::success(rep),
+                    Err(e) => map_manual_err(e),
+                },
+            )
+        }
         _ => None,
     }
 }

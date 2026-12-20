@@ -429,6 +429,19 @@ pub fn classify_body_state_fact_manual_action(
             pick(&["source_id", "target_id", "target"]),
             false,
         )),
+        "fact_edge_feedback" => Some((
+            state_action.to_string(),
+            pick(&[
+                "source_id",
+                "target_id",
+                "relation",
+                "pre_state",
+                "intervention",
+                "post_state",
+                "target",
+            ]),
+            false,
+        )),
         _ => None,
     }
 }
@@ -574,6 +587,25 @@ pub fn dispatch_body_state_fact_manual_action(
                 &target_id,
                 &relation,
                 Some("mcp"),
+            )?)?
+        }
+        "fact_edge_feedback" => {
+            let outcome_raw = get_str(&["outcome"]).unwrap_or_default();
+            let outcome = crate::fact::epistemic::EpistemicOutcome::parse(&outcome_raw)?;
+            let req = crate::fact::epistemic::FactEdgeFeedbackRequest {
+                source_id: get_str(&["source_id"]).unwrap_or_default(),
+                target_id: get_str(&["target_id"]).unwrap_or_default(),
+                relation: get_str(&["relation"]).unwrap_or_default(),
+                outcome,
+                evidence_weight: args.get("evidence_weight").and_then(|v| v.as_f64()),
+                pre_state: get_str(&["pre_state"]),
+                intervention: get_str(&["intervention"]),
+                post_state: get_str(&["post_state"]),
+                note: get_str(&["note"]),
+                channel: Some("mcp".to_string()),
+            };
+            serde_json::to_value(crate::fact::epistemic::apply_fact_edge_feedback(
+                provider, req,
             )?)?
         }
         "fact_edges_list" => {

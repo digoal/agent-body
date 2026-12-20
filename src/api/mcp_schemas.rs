@@ -91,6 +91,7 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "fact_nodes_list",
     "fact_edge_upsert",
     "fact_edge_delete",
+    "fact_edge_feedback",
     "fact_edges_list",
 ];
 
@@ -154,6 +155,7 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "fact_nodes_list",
     "fact_edge_upsert",
     "fact_edge_delete",
+    "fact_edge_feedback",
     "fact_edges_list",
 ];
 
@@ -932,6 +934,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
+        assert_eq!(full_actions.len(), 60);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -994,7 +997,7 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 38);
+        assert_eq!(dev_actions.len(), 39);
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         let full_body_state = full
@@ -1004,6 +1007,22 @@ mod tests {
         assert!(full_body_state["inputSchema"]["properties"]
             .get("direction_kind")
             .is_some());
+        for param in [
+            "outcome",
+            "evidence_weight",
+            "pre_state",
+            "intervention",
+            "post_state",
+            "note",
+        ] {
+            assert!(
+                full_body_state["inputSchema"]["properties"]
+                    .get(param)
+                    .is_some(),
+                "full body_state missing param {}",
+                param
+            );
+        }
 
         let core = tool_schemas_for_profile(McpToolProfile::Core);
         assert_eq!(core.len(), 10);

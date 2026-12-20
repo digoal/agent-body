@@ -84,6 +84,7 @@ pub const VALID_EDGE_RELATIONS: &[&str] = &[
 /// DQ6 门禁合法的 evidence_tier 枚举（手工边默认 L1_EXPLICIT，溯源写入 properties.source="manual"）
 pub const VALID_EVIDENCE_TIERS: &[&str] = &[
     "L1_EXPLICIT",
+    "L1_INTERVENTIONAL",
     "L2_STRUCTURAL",
     "L3_SEMANTIC",
     "L1_KNOWLEDGE",

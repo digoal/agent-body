@@ -382,6 +382,7 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
     // DQ6: 图谱多维连通度与证据分层合规度 (Phase 40 / ISSUE #23 + Phase 61~62 Know-How 扩展)
     let valid_tiers = [
         "L1_EXPLICIT",
+        "L1_INTERVENTIONAL",
         "L2_STRUCTURAL",
         "L3_SEMANTIC",
         "L1_KNOWLEDGE",

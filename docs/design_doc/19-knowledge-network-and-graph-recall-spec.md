@@ -93,7 +93,7 @@ flowchart LR
 | `contains` (已有扩展) | `L1_EXPLICIT` | `0.90` | `structural_containment` | 文档 `file` → 一级 `section`，及父 `section` → 子 `section`（层级树） |
 | `mentions` | `L1_EXPLICIT` | `0.75` | `concept_reference` | 章节 `section` / SVG / `memory` → 术语 `domain_term` |
 | `co_occurs_with` | `L2_STRUCTURAL` | `0.45 ~ 0.70` | `statistical_association` | 基于跨章节 **PMI** 的强相关术语共现边（严格 `Top-K=5` 剪枝） |
-| `causes` | `L2_KNOWHOW` | `0.85` | `causal_mechanism` | 诱因/机制传导（例：`高频Checkpoint → WAL写放大`） |
+| `causes` | `L2_KNOWHOW`（干预验证后可晋升为 `L1_INTERVENTIONAL`） | `0.85` | `claimed_causal_mechanism`（干预验证后晋升为 `interventional_causal`） | 诱因/机制传导（例：`高频Checkpoint → WAL写放大`）；支持 Beta-Binomial 后验更新与波普尔非对称证伪隔离 |
 | `mitigates` | `L2_KNOWHOW` | `0.88` | `remediation_action` | 症状/瓶颈的对策解法（例：`调大max_wal_size → WAL写放大`） |
 | `depends_on` (已有扩展) | `L2_KNOWHOW` | `0.80` | `prerequisite_rule` | 前提条件依赖 |
 | `contrasts_with` | `L2_KNOWHOW` | `0.72` | `tradeoff_comparison` | 方案权衡/选型对立（例：`OptimisticLease ↔ PessimisticLock`） |

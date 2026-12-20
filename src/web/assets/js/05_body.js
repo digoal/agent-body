@@ -554,6 +554,8 @@ async function loadBodyRuntimeAndAb() {
           <div class="summary-kpi"><span class="sk-label">平均相对召回</span><span class="sk-val">${Number(rep.avg_recall_vs_live_pct || 0).toFixed(1)}%</span></div>
         </div>
         <div class="muted-text mt-8">${esc(rep.verdict_summary || "")}</div>
+        ${rep.simpson_reversal_detected ? `<div class="mt-8" style="padding:8px 10px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);"><strong>⚠️ 检测到 Simpson 混杂反转 (${(rep.simpson_alerts || []).length} 处)</strong>${(rep.simpson_alerts || []).map((a) => `<div style="font-size:12px;margin-top:4px;"><span class="badge ${a.severity === "high" ? "badge-err" : "badge-warn"}" style="margin-right:6px;">${esc(a.severity)}</span>${esc(a.message || "")}</div>`).join("")}</div>` : ""}
+        ${(rep.by_stratum || []).length ? `<div class="mt-8"><strong>分层协变量切片 (by_stratum)</strong><table class="data-table mt-4" style="font-size:12px;"><thead><tr><th>维度</th><th>切片</th><th>样本</th><th>胜</th><th>平</th><th>退</th><th>陈旧</th><th>胜率</th><th>回退率</th></tr></thead><tbody>${rep.by_stratum.map((s) => `<tr><td>${esc(s.dimension)}</td><td class="mono">${esc(s.stratum)}</td><td>${s.comparisons ?? 0}</td><td>${s.body_wins ?? 0}</td><td>${s.ties ?? 0}</td><td>${s.regressions ?? 0}</td><td>${s.stale_hits ?? 0}</td><td>${Number(s.win_rate_pct || 0).toFixed(1)}%</td><td>${Number(s.regression_rate_pct || 0).toFixed(1)}%</td></tr>`).join("")}</tbody></table></div>` : ""}
         ${recs ? `<ul class="mt-8" style="margin-left:18px;font-size:12px;">${recs}</ul>` : ""}
         ${worst ? `<div class="mt-8"><strong>最近负向/自愈明细 (H1~H5)</strong>${worst}</div>` : ""}
       </div>`;

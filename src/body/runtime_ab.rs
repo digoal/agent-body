@@ -131,6 +131,60 @@ pub struct ShadowAbComparison {
     /// shadow_ab 自动写穿自愈的条数 (H1 补采入库 + H2 陈旧幽灵失活清理)
     #[serde(default)]
     pub auto_healed_count: usize,
+    /// 协变量分层：查询形态 (`exact_symbol` | `natural_phrase` | `short_token` | `unknown`)
+    #[serde(default)]
+    pub query_shape: String,
+    /// 协变量分层：命中规模 (`zero` | `small` | `medium` | `large`)
+    #[serde(default)]
+    pub scope_scale: String,
+    /// 协变量分层：实时侧延迟区间 (`instant` | `fast_lt_5ms` | `medium_5_50ms` | `slow_gt_50ms`)
+    #[serde(default)]
+    pub latency_regime: String,
+}
+
+/// 确定性查询形态分层器（用于识别跨形态混杂与 Simpson 反转）
+pub(crate) fn classify_query_shape(query: &str) -> String {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return "unknown".to_string();
+    }
+    let has_ws = trimmed.chars().any(char::is_whitespace);
+    let has_sym = trimmed.contains("::")
+        || trimmed.contains('/')
+        || trimmed.contains('.')
+        || trimmed.contains('_')
+        || trimmed.contains('-');
+    if !has_ws && has_sym {
+        "exact_symbol".to_string()
+    } else if has_ws || !trimmed.is_ascii() {
+        "natural_phrase".to_string()
+    } else if trimmed.chars().count() <= 3 {
+        "short_token".to_string()
+    } else {
+        "exact_symbol".to_string()
+    }
+}
+
+/// 确定性命中规模分层器
+pub(crate) fn classify_scope_scale(live_hit_count: usize, body_hit_count: usize) -> String {
+    match live_hit_count.max(body_hit_count) {
+        0 => "zero",
+        1..=5 => "small",
+        6..=20 => "medium",
+        _ => "large",
+    }
+    .to_string()
+}
+
+/// 确定性实时延迟区间分层器
+pub(crate) fn classify_latency_regime(live_elapsed_us: i64) -> String {
+    match live_elapsed_us {
+        ..=0 => "instant",
+        1..=5_000 => "fast_lt_5ms",
+        5_001..=50_000 => "medium_5_50ms",
+        _ => "slow_gt_50ms",
+    }
+    .to_string()
 }
 
 pub struct ShadowAbEngine;
@@ -526,6 +580,9 @@ impl ShadowAbEngine {
             )
         };
 
+        let query_shape = classify_query_shape(query);
+        let scope_scale = classify_scope_scale(live_hits.len(), body_hits.len());
+        let latency_regime = classify_latency_regime(live_us);
         let cmp = ShadowAbComparison {
             query: SecretRedactor::redact_single_line(query),
             kind: "asset_search".to_string(),
@@ -549,6 +606,9 @@ impl ShadowAbEngine {
             body_sample_paths: body_hits.iter().take(5).map(|a| a.path.clone()).collect(),
             hindering_flags,
             auto_healed_count,
+            query_shape,
+            scope_scale,
+            latency_regime,
         };
 
         let delta_json = serde_json::to_value(&cmp).unwrap_or_else(|_| serde_json::json!({}));

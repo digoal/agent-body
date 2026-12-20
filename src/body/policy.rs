@@ -1043,6 +1043,7 @@ mod tests {
             "fact_node_delete",
             "fact_edge_upsert",
             "fact_edge_delete",
+            "fact_edge_feedback",
         ] {
             let res = classify_mcp_action(
                 "body_state",
@@ -1113,6 +1114,17 @@ mod tests {
                     "path": "/etc/shadow"
                 }),
                 "artifact_promote_canonical",
+                "/etc/shadow",
+            ),
+            (
+                serde_json::json!({
+                    "action": "fact_edge_feedback",
+                    "source_id": "term:a",
+                    "target_id": "term:b",
+                    "relation": "causes",
+                    "pre_state": "/etc/shadow"
+                }),
+                "fact_edge_feedback",
                 "/etc/shadow",
             ),
         ] {

@@ -11,6 +11,7 @@ pub mod knowledge_terms;
 pub mod knowhow_extractor;
 pub mod manual_entry;
 pub mod manual_entry_graph;
+pub mod epistemic;
 
 pub use capability::{CapabilityEngine, ToolCapability, CapabilityQueryResult};
 pub use process_net::{ProcessNetTopology, ListeningPortFact, PortQueryFactResult};
@@ -31,6 +32,10 @@ pub use manual_entry::{
     ManualFactEdgeUpsertReport, ManualFactEdgeUpsertRequest, ManualFactNodeDeleteReport,
     ManualFactNodeUpsertReport, ManualFactNodeUpsertRequest, ManualSegmentDeleteReport,
     ManualSegmentDeleteRequest, ManualSegmentUpsertReport, ManualSegmentUpsertRequest,
+};
+pub use epistemic::{
+    apply_fact_edge_feedback, is_edge_quarantined, BetaPosterior, EpistemicOutcome,
+    FactEdgeFeedbackReport, FactEdgeFeedbackRequest,
 };
 
 use anyhow::Result;

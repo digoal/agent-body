@@ -260,11 +260,11 @@ pub fn check_custom_feature() -> CheckItem {
 
 ## 五、活体治理新增 Schema 与三端对等布局
 
-在不新增顶层 MCP 工具数（维持 **43** 个）的前提下，活体治理九大特色通过 `body_state` **59 个 action**、`src/web/parity_api/*` 模块化路由与 SQLite 37 表增量演进完成落地：
+在不新增顶层 MCP 工具数（维持 **43** 个）的前提下，活体治理九大特色与认识论实证更新通过 `body_state` **60 个 action**、`src/web/parity_api/*` 模块化路由与 SQLite 37 表增量演进完成落地：
 
 - **SQLite Schema 增量（34 → 37 表）**：
   - `asset_segments` 与全文虚拟表 `asset_segments_fts`：内容级切片与多模态语义元数据（支持纯 Rust `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` + 可选 Ollama L2）；
   - `agent_artifacts`：多 Agent 沉淀资产（`skill`/`mcp`/`script`/`verify_env`）统一注册表与 4D 碰撞防重状态；
   - `memories` 增量列：`demote_count`、`demote_reason`、`demoted_at`（通过 `schema_reconcile.rs` 对历史库无损补齐）。
 - **Web REST 模块化路由 (`src/web/parity_api/`)**：通过 `try_route_prefixed` 按域拆分为 `memory_endpoints.rs`（`demote`/`restore`/`conflicts`/`override`）、`fact_manual_endpoints.rs`（`facts/manual/asset`、`assets/segments`、`facts/nodes`、`facts/edges`）、`skill_vault_endpoints.rs`（`audit`/`vault/park`/`vault/restore`/`wake`/`unstage`）、`artifact_endpoints.rs`（`artifacts`/`collisions`/`check-create`/`promote`）、`session_resource_endpoints.rs`（`sessions/:id/{resources,reclaim}`）与 `anti_entropy_endpoints.rs`（直连 `Storage` 执行 6D 巡检与修复）。
-- **MCP `body_state` 59 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。
+- **MCP `body_state` 60 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。

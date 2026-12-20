@@ -542,6 +542,12 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         rep.body_stale_incidents,
                         rep.bypass_events
                     );
+                    if rep.simpson_reversal_detected {
+                        println!("  ⚠️ Simpson 混杂反转告警 (共 {} 处):", rep.simpson_alerts.len());
+                        for a in &rep.simpson_alerts {
+                            println!("     - [{}] {}", a.severity, a.message);
+                        }
+                    }
                     for r in &rep.recommendations {
                         println!("  💡 {}", r);
                     }

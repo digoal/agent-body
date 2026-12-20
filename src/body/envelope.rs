@@ -275,6 +275,7 @@ impl AutonomyEnvelope {
                 | "fact_node_delete"
                 | "fact_edge_upsert"
                 | "fact_edge_delete"
+                | "fact_edge_feedback"
                 | "links_audit_fix"
                 | "skill_wake"
                 | "skill_unstage"

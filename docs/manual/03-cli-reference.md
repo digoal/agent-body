@@ -710,7 +710,7 @@ agent-body [OPTIONS] <COMMAND>
   - `perf-delete --kind snapshot|report --id <ID>`: 从 `system_meta` 安全删除指定性能快照或诊断报告（对齐 `body_state` 的 `delete_snapshot`/`delete_perf_report`）。
   - `runtime-mode [--set <body_only|bypass|shadow_ab>] [--mcp-profile <core|dev|ops|full>] [--shadow-primary <live|body>] [--json]`: 查看或切换三态运行模式与 MCP 减税档位（不带 `--set` 时展示当前生效状态）。
   - `ab-compare <QUERY> [--limit 10] [--window 7d]`: 在当前工作区执行一次实时 Live 文件扫描 vs Body 索引的 Shadow A/B 对照，统计遗漏/陈旧条目与 `H1~H5` 自动自愈数。
-  - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率与自愈统计。
+  - `ab-report [--window 24h|7d|30d|all] [--json]`: 汇总历史 `category="ab_shadow"` 真实使用数据，计算帮倒忙率、漏召回率、自愈统计，并按 `kind` / `query_shape` / `scope_scale` / `latency_regime` 分层执行 Simpson 混杂反转检测（阻断误判 `NET_POSITIVE`）。
   - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
   - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
   - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
@@ -793,6 +793,7 @@ agent-body fact manual asset -p /path/to/doc.pdf -t document -d "Q4 压测报告
 agent-body fact manual segment -p /path/to/doc.pdf --modality document --locator "page:3" -s "P99 延迟 4.2ms"
 agent-body fact manual node --node-type project --label "agent-body" --summary "宿主机具身底座"
 agent-body fact manual edge --source-id <SRC> --target-id <DST> --relation depends_on
+agent-body fact manual edge-feedback --source-id <SRC> --target-id <DST> --relation causes --outcome interventional_verified --pre-state "p99=120ms" --intervention "add index" --post-state "p99=18ms"
 
 # 5) SKILL 冷库托管与真实按需唤醒
 agent-body skill audit --json

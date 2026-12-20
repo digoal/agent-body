@@ -962,6 +962,7 @@ impl McpToolRegistry {
                     | "fact_nodes_list"
                     | "fact_edge_upsert"
                     | "fact_edge_delete"
+                    | "fact_edge_feedback"
                     | "fact_edges_list" => {
                         crate::fact::manual_entry::dispatch_body_state_fact_manual_action(
                             &self.storage,

@@ -161,6 +161,35 @@ pub(crate) enum FactManualCommands {
         #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
         json: bool,
     },
+    #[command(
+        name = "edge-feedback",
+        about = "提交事实图谱关系边的认识论反馈（Beta 后验更新、非对称证伪与干预验证晋升）"
+    )]
+    EdgeFeedback {
+        #[arg(long, help = "源节点 ID")]
+        source_id: String,
+        #[arg(long, help = "目标节点 ID")]
+        target_id: String,
+        #[arg(long, help = "关系类型")]
+        relation: String,
+        #[arg(
+            long,
+            help = "证据结果: confirmed | refuted | interventional_verified"
+        )]
+        outcome: String,
+        #[arg(long, help = "可选证据权重 (0.0, 5.0]，默认 1.0")]
+        evidence_weight: Option<f64>,
+        #[arg(long, help = "可选干预前状态快照（自动脱敏）")]
+        pre_state: Option<String>,
+        #[arg(long, help = "可选干预动作描述（自动脱敏）")]
+        intervention: Option<String>,
+        #[arg(long, help = "可选干预后状态快照（自动脱敏）")]
+        post_state: Option<String>,
+        #[arg(long, help = "可选备注说明（自动脱敏）")]
+        note: Option<String>,
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
     #[command(about = "列出/过滤事实图谱关系边")]
     Edges {
         #[arg(long, help = "按关联节点 ID 过滤（源或目标）")]

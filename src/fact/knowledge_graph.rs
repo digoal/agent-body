@@ -569,11 +569,24 @@ pub fn expand_graph_for_query(
     let mut suppressed_targets: HashSet<String> = HashSet::new();
 
     for e in all_edges_map.values() {
+        if crate::fact::epistemic::is_edge_quarantined(e) {
+            continue;
+        }
         if e.relation == "supersedes" {
             suppressed_targets.insert(e.target_id.clone());
             continue;
         }
-        let eff_w = (e.weight as f64).clamp(0.2, 1.0) * (0.5 + 0.5 * (e.confidence as f64).clamp(0.1, 1.0));
+        let epistemic_mult = if e.evidence_tier == "L1_INTERVENTIONAL" {
+            1.15
+        } else if e.direction_kind == "claimed_causal_mechanism" {
+            0.90
+        } else {
+            1.0
+        };
+        let eff_w = ((e.weight as f64).clamp(0.2, 1.0)
+            * (0.5 + 0.5 * (e.confidence as f64).clamp(0.1, 1.0))
+            * epistemic_mult)
+            .min(1.0);
         adj.entry(e.source_id.clone()).or_default().push((
             e.target_id.clone(),
             e.relation.clone(),

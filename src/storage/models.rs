@@ -327,6 +327,7 @@ impl FactEdgeRecord {
             "scheduled_by" => "reverse_schedule",
             "documented_by" | "runs_as" | "part_of" | "contains" => "derivation_flow",
             "semantically_related" => "symmetric_affinity",
+            "causes" => "claimed_causal_mechanism",
             _ => "forward_dependency",
         }
     }

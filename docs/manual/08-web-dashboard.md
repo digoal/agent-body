@@ -321,14 +321,14 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 通过 **REST API** 全面暴露 **活体治理九大核心特色**，与 CLI、`body_state` **59 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）与**冲突记忆覆盖/巡检**（`08_memory_override.js`）提供独立 WebUI 交互面板，其余 4 组治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 通过 **REST API** 全面暴露 **活体治理九大核心特色**，与 CLI、`body_state` **60 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）与**冲突记忆覆盖/巡检**（`08_memory_override.js`）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余 4 组治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|
 | **错误记忆分级降级与熔断** | REST-only | `GET /api/v1/memories/demoted` · `POST /api/v1/memories/:id/demote` · `restore` | `agent-body memory demote/restore/demoted` | `memory_demote` / `memory_restore` / `memory_demoted` |
 | **冲突记忆原子权威覆盖** | **WebUI + REST** (`08_memory_override.js`) | `GET /api/v1/memories/conflicts` · `POST /api/v1/memories/override` | `agent-body memory conflicts/override` | `memory_conflicts` / `memory_override` |
 | **内容级切片与多模态语义元数据** | **WebUI + REST** (`07_fact_manual.js`) | `GET/POST/DELETE /api/v1/assets/segments` | `agent-body asset segments` · `fact manual segment` | `asset_segments` / `fact_segment_upsert` / `fact_segment_delete` |
-| **事实层手工收工录入工作台** | **WebUI + REST** (`07_fact_manual.js`) | `POST /api/v1/facts/manual/asset` · `GET/POST/DELETE /api/v1/facts/{nodes,edges}` | `agent-body fact manual {asset,segment,node,edge,...}` | `fact_asset_upsert` / `fact_node_*` / `fact_edge_*` (共 9 个) |
+| **事实层手工收工录入与认识论反馈** | **WebUI + REST** (`07_fact_manual.js`) | `POST /api/v1/facts/manual/asset` · `GET/POST/DELETE /api/v1/facts/{nodes,edges}` · `POST /api/v1/facts/edges/feedback` | `agent-body fact manual {asset,segment,node,edge,edge-feedback,...}` | `fact_asset_upsert` / `fact_node_*` / `fact_edge_*` (共 10 个，含 `fact_edge_feedback`) |
 | **SKILL 冷库托管与真实按需唤醒** | REST-only | `GET /api/v1/skills/audit` · `POST /api/v1/skills/{vault/park,vault/restore,wake,unstage}` | `agent-body skill {audit,vault-park,vault-restore,wake,unstage}` | `skill_audit` / `skill_vault_park` / `skill_vault_restore` / `skill_wake` / `skill_unstage` |
 | **多 Agent 沉淀资产 4D 碰撞防重** | REST-only | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
 | **任务后临时实证环境回收账本** | REST-only | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |

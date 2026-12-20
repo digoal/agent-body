@@ -6,7 +6,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::{AuditEventInput, AuditLogger};
-use crate::body::runtime_ab::ShadowAbComparison;
+use crate::body::runtime_ab::{
+    classify_latency_regime, classify_query_shape, classify_scope_scale, ShadowAbComparison,
+};
 use crate::config::{Config, McpToolProfile};
 use crate::scanner::metadata::SecretRedactor;
 use crate::storage::models::AuditQueryFilter;
@@ -25,6 +27,40 @@ pub struct AbKindStats {
     pub avg_body_us: f64,
     pub avg_token_savings_pct: f64,
     pub avg_recall_vs_live_pct: f64,
+}
+
+/// 按多维协变量分层统计（防止 Simpson 混杂反转掩盖局部回退）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbStratumStats {
+    pub dimension: String,
+    pub stratum: String,
+    pub comparisons: usize,
+    pub body_wins: usize,
+    pub ties: usize,
+    pub regressions: usize,
+    pub stale_hits: usize,
+    pub win_rate_pct: f64,
+    pub regression_rate_pct: f64,
+    pub avg_token_savings_pct: f64,
+    pub avg_recall_vs_live_pct: f64,
+}
+
+/// Simpson 混杂反转告警
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimpsonReversalAlert {
+    pub dimension: String,
+    pub stratum: String,
+    pub comparisons: usize,
+    pub body_wins: usize,
+    pub regressions: usize,
+    pub stale_hits: usize,
+    pub stratum_regression_rate_pct: f64,
+    pub global_win_rate_pct: f64,
+    pub opposing_stratum: String,
+    pub opposing_win_rate_pct: f64,
+    /// `"high"` | `"medium"`
+    pub severity: String,
+    pub message: String,
 }
 
 /// 真实世界 A/B 对照汇总报告（诚实披露正收益与帮倒忙场景）
@@ -51,6 +87,12 @@ pub struct AbAnalysisReport {
     pub verdict_summary: String,
     pub recommendations: Vec<String>,
     pub by_kind: Vec<AbKindStats>,
+    #[serde(default)]
+    pub by_stratum: Vec<AbStratumStats>,
+    #[serde(default)]
+    pub simpson_reversal_detected: bool,
+    #[serde(default)]
+    pub simpson_alerts: Vec<SimpsonReversalAlert>,
     pub worst_regressions: Vec<ShadowAbComparison>,
 }
 
@@ -126,6 +168,9 @@ pub(crate) fn record_hook_shadow(
         },
         hindering_flags: vec![],
         auto_healed_count: 0,
+        query_shape: classify_query_shape(target),
+        scope_scale: classify_scope_scale(0, if has_warnings { 1 } else { 0 }),
+        latency_regime: classify_latency_regime(0),
     };
     let delta_json = serde_json::to_value(&cmp).unwrap_or_else(|_| serde_json::json!({}));
     AuditLogger::record_best_effort(
@@ -165,6 +210,9 @@ pub(crate) fn record_lease_mislead_h5(storage: &Storage, target: &str, reason: &
         body_sample_paths: vec![SecretRedactor::redact_single_line(target)],
         hindering_flags: vec!["H5_LEASE_MISLEAD".to_string()],
         auto_healed_count: 0,
+        query_shape: classify_query_shape(target),
+        scope_scale: classify_scope_scale(0, 1),
+        latency_regime: classify_latency_regime(0),
     };
     let delta_json = serde_json::to_value(&cmp).unwrap_or_else(|_| serde_json::json!({}));
     AuditLogger::record_best_effort(
@@ -202,9 +250,18 @@ pub(crate) fn build_ab_report(
             continue;
         }
         if ev.action == "shadow_compare" {
-            if let Ok(cmp) =
+            if let Ok(mut cmp) =
                 serde_json::from_value::<ShadowAbComparison>(ev.before_after_delta.clone())
             {
+                if cmp.query_shape.trim().is_empty() {
+                    cmp.query_shape = classify_query_shape(&cmp.query);
+                }
+                if cmp.scope_scale.trim().is_empty() {
+                    cmp.scope_scale = classify_scope_scale(cmp.live_hit_count, cmp.body_hit_count);
+                }
+                if cmp.latency_regime.trim().is_empty() {
+                    cmp.latency_regime = classify_latency_regime(cmp.live_elapsed_us);
+                }
                 comparisons.push(cmp);
             }
         }
@@ -221,6 +278,7 @@ pub(crate) fn build_ab_report(
     let mut sum_recall = 0.0f64;
 
     let mut groups: BTreeMap<String, Vec<&ShadowAbComparison>> = BTreeMap::new();
+    let mut strata_groups: BTreeMap<(String, String), Vec<&ShadowAbComparison>> = BTreeMap::new();
     let mut worst_regressions: Vec<ShadowAbComparison> = Vec::new();
 
     for cmp in &comparisons {
@@ -241,6 +299,22 @@ pub(crate) fn build_ab_report(
         sum_tok_save += cmp.token_savings_pct;
         sum_recall += cmp.recall_vs_live_pct;
         groups.entry(cmp.kind.clone()).or_default().push(cmp);
+        strata_groups
+            .entry(("kind".to_string(), cmp.kind.clone()))
+            .or_default()
+            .push(cmp);
+        strata_groups
+            .entry(("query_shape".to_string(), cmp.query_shape.clone()))
+            .or_default()
+            .push(cmp);
+        strata_groups
+            .entry(("scope_scale".to_string(), cmp.scope_scale.clone()))
+            .or_default()
+            .push(cmp);
+        strata_groups
+            .entry(("latency_regime".to_string(), cmp.latency_regime.clone()))
+            .or_default()
+            .push(cmp);
     }
 
     let denom = shadow_comparisons.max(1) as f64;
@@ -277,7 +351,40 @@ pub(crate) fn build_ab_report(
         });
     }
 
-    let (verdict, verdict_summary) = if shadow_comparisons < 3 {
+    let mut by_stratum = Vec::new();
+    for ((dimension, stratum), items) in strata_groups {
+        let count = items.len();
+        let n = count.max(1) as f64;
+        let wins = items.iter().filter(|c| c.verdict == "body_win").count();
+        let s_ties = items.iter().filter(|c| c.verdict == "tie").count();
+        let s_reg = items.iter().filter(|c| c.verdict == "body_regression").count();
+        let s_stale = items.iter().filter(|c| c.verdict == "body_stale").count();
+        let s_win_pct = ((wins as f64 / n) * 1000.0).round() / 10.0;
+        let s_reg_pct = (((s_reg + s_stale) as f64 / n) * 1000.0).round() / 10.0;
+        by_stratum.push(AbStratumStats {
+            dimension,
+            stratum,
+            comparisons: count,
+            body_wins: wins,
+            ties: s_ties,
+            regressions: s_reg,
+            stale_hits: s_stale,
+            win_rate_pct: s_win_pct,
+            regression_rate_pct: s_reg_pct,
+            avg_token_savings_pct: items.iter().map(|c| c.token_savings_pct).sum::<f64>() / n,
+            avg_recall_vs_live_pct: items.iter().map(|c| c.recall_vs_live_pct).sum::<f64>() / n,
+        });
+    }
+
+    let simpson_alerts = detect_simpson_reversals(
+        shadow_comparisons,
+        win_rate_pct,
+        regression_rate_pct,
+        &by_stratum,
+    );
+    let simpson_reversal_detected = !simpson_alerts.is_empty();
+
+    let (mut verdict, mut verdict_summary) = if shadow_comparisons < 3 {
         (
             "INSUFFICIENT_DATA".to_string(),
             format!(
@@ -314,7 +421,43 @@ pub(crate) fn build_ab_report(
         )
     };
 
+    if simpson_reversal_detected && verdict == "NET_POSITIVE" {
+        let has_high_stale = simpson_alerts
+            .iter()
+            .any(|a| a.severity == "high" && a.stale_hits > 0);
+        verdict = if has_high_stale {
+            "HURTING_INVESTIGATE".to_string()
+        } else {
+            "MIXED_NEEDS_TUNING".to_string()
+        };
+        if let Some(first) = simpson_alerts.first() {
+            verdict_summary = format!(
+                "检测到 Simpson 混杂反转（共 {} 处）：全局胜率 {:.1}% 掩盖了切片 `{}={}` 的 {:.1}% 回退/陈旧率，已阻断净正收益误判。",
+                simpson_alerts.len(),
+                win_rate_pct,
+                first.dimension,
+                first.stratum,
+                first.stratum_regression_rate_pct
+            );
+        }
+    }
+
     let mut recommendations = Vec::new();
+    for alert in &simpson_alerts {
+        recommendations.push(format!(
+            "Simpson 反转告警 [{}]：切片 `{}={}` 回退率 {:.1}%（样本={}，胜={}，退={}，陈旧={}），与同维优势切片 `{}`（胜率 {:.1}%）相反，建议按该维度定向分流或调优。",
+            alert.severity,
+            alert.dimension,
+            alert.stratum,
+            alert.stratum_regression_rate_pct,
+            alert.comparisons,
+            alert.body_wins,
+            alert.regressions,
+            alert.stale_hits,
+            alert.opposing_stratum,
+            alert.opposing_win_rate_pct
+        ));
+    }
     if body_stale_incidents > 0 {
         recommendations.push(
             "存在磁盘已删除但索引仍在召回的陈旧命中：建议立即执行 `agent-body feedback reconcile` 清理并核对 Watcher 监听目录。"
@@ -376,6 +519,216 @@ pub(crate) fn build_ab_report(
         verdict_summary,
         recommendations,
         by_kind,
+        by_stratum,
+        simpson_reversal_detected,
+        simpson_alerts,
         worst_regressions,
     })
+}
+
+fn detect_simpson_reversals(
+    shadow_comparisons: usize,
+    global_win_rate_pct: f64,
+    global_regression_rate_pct: f64,
+    by_stratum: &[AbStratumStats],
+) -> Vec<SimpsonReversalAlert> {
+    if shadow_comparisons < 4
+        || global_win_rate_pct < 50.0
+        || global_win_rate_pct <= global_regression_rate_pct
+    {
+        return Vec::new();
+    }
+
+    let rounded_global_win = (global_win_rate_pct * 10.0).round() / 10.0;
+    let mut alerts = Vec::new();
+
+    for dim in ["kind", "query_shape", "scope_scale", "latency_regime"] {
+        let dim_items: Vec<&AbStratumStats> =
+            by_stratum.iter().filter(|s| s.dimension == dim).collect();
+        let best_opposing = dim_items
+            .iter()
+            .filter(|s| s.comparisons >= 2 && s.body_wins > (s.regressions + s.stale_hits))
+            .max_by(|a, b| {
+                a.win_rate_pct
+                    .total_cmp(&b.win_rate_pct)
+                    .then_with(|| a.comparisons.cmp(&b.comparisons))
+            })
+            .copied();
+
+        let Some(opposing) = best_opposing else {
+            continue;
+        };
+
+        for s in dim_items {
+            let neg = s.regressions + s.stale_hits;
+            if s.comparisons >= 2 && s.regression_rate_pct >= 50.0 && neg > s.body_wins {
+                let severity = if s.regression_rate_pct >= 75.0 || s.stale_hits > 0 {
+                    "high"
+                } else {
+                    "medium"
+                };
+                let message = format!(
+                    "聚合胜率 {:.1}% 被切片 `{}={}`（回归率 {:.1}%，样本={}）反转，与 `{}`（胜率 {:.1}%）相反",
+                    rounded_global_win,
+                    dim,
+                    s.stratum,
+                    s.regression_rate_pct,
+                    s.comparisons,
+                    opposing.stratum,
+                    opposing.win_rate_pct
+                );
+                alerts.push(SimpsonReversalAlert {
+                    dimension: dim.to_string(),
+                    stratum: s.stratum.clone(),
+                    comparisons: s.comparisons,
+                    body_wins: s.body_wins,
+                    regressions: s.regressions,
+                    stale_hits: s.stale_hits,
+                    stratum_regression_rate_pct: s.regression_rate_pct,
+                    global_win_rate_pct: rounded_global_win,
+                    opposing_stratum: opposing.stratum.clone(),
+                    opposing_win_rate_pct: opposing.win_rate_pct,
+                    severity: severity.to_string(),
+                    message,
+                });
+            }
+        }
+    }
+
+    alerts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+
+    fn record_cmp(
+        storage: &Storage,
+        query: &str,
+        verdict: &str,
+        live_hits: usize,
+        body_hits: usize,
+        live_us: i64,
+        omit_strata: bool,
+    ) {
+        let mut delta = serde_json::json!({
+            "query": query,
+            "kind": "asset_search",
+            "mode": "shadow_ab",
+            "primary_served": "live",
+            "live_elapsed_us": live_us,
+            "body_elapsed_us": 500,
+            "live_tokens": 100,
+            "body_tokens": 60,
+            "live_hit_count": live_hits,
+            "body_hit_count": body_hits,
+            "overlap_count": body_hits.min(live_hits),
+            "body_missed_count": if verdict == "body_regression" { 1 } else { 0 },
+            "body_extra_count": if verdict == "body_win" { 1 } else { 0 },
+            "body_stale_count": if verdict == "body_stale" { 1 } else { 0 },
+            "recall_vs_live_pct": if verdict == "body_regression" { 0.0 } else { 100.0 },
+            "token_savings_pct": 40.0,
+            "verdict": verdict,
+            "reason": "test fixture",
+            "live_sample_paths": [],
+            "body_sample_paths": [],
+            "hindering_flags": [],
+            "auto_healed_count": 0
+        });
+        if !omit_strata {
+            delta["query_shape"] = serde_json::json!(classify_query_shape(query));
+            delta["scope_scale"] = serde_json::json!(classify_scope_scale(live_hits, body_hits));
+            delta["latency_regime"] = serde_json::json!(classify_latency_regime(live_us));
+        }
+        AuditLogger::record_best_effort(
+            storage,
+            AuditEventInput::in_agent("ab_shadow", "ab_shadow", "shadow_compare")
+                .with_actor("test")
+                .with_target("ab_query", query)
+                .with_concurrency_mode("shadow_ab")
+                .with_outcome("success")
+                .with_delta(delta),
+        );
+    }
+
+    #[test]
+    fn anti_simpson_blocks_false_net_positive_verdict() {
+        let storage = Storage::open_in_memory().expect("open storage");
+        let cfg = Config::default();
+
+        // 14 exact_symbol wins + 2 natural_phrase regressions
+        // Global: win_rate=87.5%, regression_rate=12.5% (< 15%) -> would be NET_POSITIVE without Simpson detection
+        for i in 0..14 {
+            record_cmp(
+                &storage,
+                &format!("FactEdgeRecord_{}", i),
+                "body_win",
+                3,
+                3,
+                2_000,
+                false,
+            );
+        }
+        record_cmp(&storage, "如何 优化 慢查询", "body_regression", 3, 1, 2_000, false);
+        record_cmp(&storage, "怎么 排查 死锁", "body_regression", 3, 1, 2_000, false);
+
+        let rep = build_ab_report(&storage, &cfg, "7d", 100).expect("build report");
+        assert_eq!(rep.shadow_comparisons, 16);
+        assert_eq!(rep.win_rate_pct, 87.5);
+        assert_eq!(rep.regression_rate_pct, 12.5);
+        assert!(rep.simpson_reversal_detected);
+        assert_eq!(rep.verdict, "MIXED_NEEDS_TUNING");
+        let q_alert = rep
+            .simpson_alerts
+            .iter()
+            .find(|a| a.dimension == "query_shape" && a.stratum == "natural_phrase")
+            .expect("must detect query_shape=natural_phrase reversal");
+        assert_eq!(q_alert.stratum_regression_rate_pct, 100.0);
+        assert_eq!(q_alert.opposing_stratum, "exact_symbol");
+        assert_eq!(q_alert.severity, "high");
+        assert!(rep.recommendations.iter().any(|r| r.contains("Simpson")));
+    }
+
+    #[test]
+    fn consistent_strata_remain_net_positive_and_legacy_rows_classify() {
+        let storage = Storage::open_in_memory().expect("open storage");
+        let cfg = Config::default();
+
+        // 4 exact_symbol wins + 4 natural_phrase wins (omitting strata fields to test legacy fallback)
+        for i in 0..4 {
+            record_cmp(
+                &storage,
+                &format!("symbol_name_{}", i),
+                "body_win",
+                2,
+                2,
+                3_000,
+                true,
+            );
+            record_cmp(
+                &storage,
+                &format!("数据库 索引 优化 {}", i),
+                "body_win",
+                2,
+                2,
+                3_000,
+                true,
+            );
+        }
+
+        let rep = build_ab_report(&storage, &cfg, "7d", 100).expect("build report");
+        assert_eq!(rep.shadow_comparisons, 8);
+        assert!(!rep.simpson_reversal_detected);
+        assert!(rep.simpson_alerts.is_empty());
+        assert_eq!(rep.verdict, "NET_POSITIVE");
+        assert!(rep
+            .by_stratum
+            .iter()
+            .any(|s| s.dimension == "query_shape" && s.stratum == "exact_symbol" && s.comparisons == 4));
+        assert!(rep
+            .by_stratum
+            .iter()
+            .any(|s| s.dimension == "query_shape" && s.stratum == "natural_phrase" && s.comparisons == 4));
+    }
 }
