@@ -940,4 +940,13 @@ pub(crate) enum MemoryCommands {
 
     #[command(about = "记忆品质衰减、冷归档与淘汰治理（默认 Dry-Run 预览，加 --apply 执行）")]
     Govern(crate::cli_memory_args::MemoryGovernArgs),
+
+    #[command(about = "显式记忆重编译屏障（重建 FTS5 投影、推进 epoch、输出 SHA-256 摘要收据，零过期回声）")]
+    Recompile {
+        #[arg(long, help = "可选工作区标识（写入胶囊摘要域分隔符）")]
+        workspace: Option<String>,
+
+        #[arg(long, default_value_t = false, help = "以 JSON 格式输出重编译收据")]
+        json: bool,
+    },
 }

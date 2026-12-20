@@ -757,6 +757,23 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                 MemoryCommands::Govern(args) => {
                     crate::cli_handlers::memory_governance::handle_memory_govern(args, &storage)?;
                 }
+                MemoryCommands::Recompile { workspace, json } => {
+                    let receipt = agent_body::memory::MemoryRecompiler::recompile(
+                        &storage,
+                        workspace.as_deref(),
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&receipt)?);
+                    } else {
+                        println!(
+                            "🔁 记忆重编译完成: epoch={} | active={} | fts_rebuilt={} | sha256={}",
+                            receipt.recompile_epoch,
+                            receipt.active_memories,
+                            receipt.fts_rebuilt,
+                            receipt.capsule_digest_sha256,
+                        );
+                    }
+                }
             }
         }
 

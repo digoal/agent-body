@@ -77,6 +77,102 @@ impl<T: Serialize> BodyResponse<T> {
     }
 }
 
+/// Unified truncation output envelope for M2 tool responses.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ToolOutputEnvelope<T> {
+    pub ok: bool,
+    pub data: Option<T>,
+    pub error: Option<String>,
+    pub truncated: bool,
+    pub original_bytes: usize,
+    pub hint: Option<String>,
+}
+
+impl<T> ToolOutputEnvelope<T> {
+    pub fn ok(data: T) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            error: None,
+            truncated: false,
+            original_bytes: 0,
+            hint: None,
+        }
+    }
+
+    pub fn ok_with_bytes(data: T, original_bytes: usize) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            error: None,
+            truncated: false,
+            original_bytes,
+            hint: None,
+        }
+    }
+
+    pub fn ok_truncated(data: T, original_bytes: usize, hint: impl Into<String>) -> Self {
+        Self {
+            ok: true,
+            data: Some(data),
+            error: None,
+            truncated: true,
+            original_bytes,
+            hint: Some(hint.into()),
+        }
+    }
+
+    pub fn err(error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            data: None,
+            error: Some(error.into()),
+            truncated: false,
+            original_bytes: 0,
+            hint: None,
+        }
+    }
+}
+
+/// UTF-8 char-boundary safe truncation returning `(output, truncated, original_bytes, hint)`.
+pub fn truncate_utf8_with_hint(raw: &str, max_bytes: usize) -> (String, bool, usize, Option<String>) {
+    let original_bytes = raw.len();
+    if original_bytes <= max_bytes {
+        return (raw.to_string(), false, original_bytes, None);
+    }
+    let mut end = max_bytes.min(original_bytes);
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    let hint = format!(
+        "output truncated from {} to {} bytes (UTF-8 safe); narrow query or paginate for full content",
+        original_bytes, end
+    );
+    (raw[..end].to_string(), true, original_bytes, Some(hint))
+}
+
+/// Token budget split separating always-on preload recall from on-demand load recall.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemoryBudgetSplit {
+    pub preload_max_tokens: usize,
+    pub load_max_tokens: usize,
+}
+
+impl Default for MemoryBudgetSplit {
+    fn default() -> Self {
+        Self {
+            preload_max_tokens: 300,
+            load_max_tokens: 1500,
+        }
+    }
+}
+
+impl MemoryBudgetSplit {
+    pub fn total_max_tokens(&self) -> usize {
+        self.preload_max_tokens.saturating_add(self.load_max_tokens)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +219,33 @@ mod tests {
         assert!(!err_resp.success);
         assert_eq!(err_resp.code, "PORT_CONFLICT");
         assert!(err_resp.data.is_none());
+    }
+
+    #[test]
+    fn test_tool_output_envelope_and_utf8_truncation() {
+        let text = "你好世界Agent本体记忆测试";
+        let (out, truncated, orig, hint) = truncate_utf8_with_hint(text, 7);
+        assert!(truncated);
+        assert_eq!(orig, text.len());
+        assert_eq!(out, "你好");
+        assert!(hint.is_some());
+
+        let env = ToolOutputEnvelope::ok_truncated(out.clone(), orig, hint.unwrap_or_default());
+        assert!(env.ok);
+        assert!(env.truncated);
+        assert_eq!(env.data.as_deref(), Some("你好"));
+
+        let err_env: ToolOutputEnvelope<()> = ToolOutputEnvelope::err("quota exceeded");
+        assert!(!err_env.ok);
+        assert_eq!(err_env.error.as_deref(), Some("quota exceeded"));
+
+        let (edge_out, edge_trunc, _, _) = truncate_utf8_with_hint("你好", 1);
+        assert!(edge_trunc);
+        assert_eq!(edge_out, "");
+
+        let split = MemoryBudgetSplit::default();
+        assert_eq!(split.preload_max_tokens, 300);
+        assert_eq!(split.load_max_tokens, 1500);
+        assert_eq!(split.total_max_tokens(), 1800);
     }
 }

@@ -20,8 +20,12 @@ pub mod revision;
 pub mod digest;
 pub mod lineage;
 pub mod override_engine;
+pub mod ppr;
 pub mod quality;
 pub mod quality_ops;
+pub mod recompile;
+pub mod surprise;
+pub mod taxonomy;
 
 pub use spi::{
     EvictCriteria, FastWeightCheckpointSpi, FastWeightSnapshotMeta, MemoryFilter, MemoryItem,
@@ -70,6 +74,17 @@ pub use quality::{
     MemoryGovernReport, MemoryQualityAssessment, MemoryQualityReport, MemoryWeightMutationResult,
     QualityBreakdown, QualityTier, QualityTierCounts, BOOST_TAG_PREFIX, GOVERN_DECAYED_PREFIX,
     GOVERN_EVICTED_TAG, PENALIZE_TAG_PREFIX,
+};
+pub use ppr::{compute_ppr_scores, expand_undirected_edges, PprConfig, PprEdge, RetrievalProfile};
+pub use recompile::{compute_active_digest, MemoryRecompiler, RecompileReceipt};
+pub use surprise::{
+    compute_surprise_score, IngestByteBudget, SurpriseAssessment, DEFAULT_SLEEP_SURPRISE_THRESHOLD,
+    DEFAULT_SLEEP_WINDOW_BYTES,
+};
+pub use taxonomy::{
+    append_supersedes_tag, bank_tag, layer_tag, parse_memory_envelope_tags, supersedes_tag,
+    timestamp_tags, topic_tag, traced_from_tag, validate_append_only_update, FourTimestamps,
+    MemoryBankKind, MemoryEnvelopeTags, MemoryLayer, MemoryTopic,
 };
 
 pub struct MemoryManager {

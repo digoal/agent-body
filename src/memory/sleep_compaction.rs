@@ -26,6 +26,10 @@ use crate::body::manifest::compute_body_id;
 use crate::config::Config;
 use crate::memory::admission::evaluate_sleep_summary_admission;
 use crate::memory::lifecycle::MemoryLifecycleManager;
+use crate::memory::surprise::{
+    compute_surprise_score, IngestByteBudget, DEFAULT_SLEEP_SURPRISE_THRESHOLD,
+    DEFAULT_SLEEP_WINDOW_BYTES,
+};
 use crate::memory::SalienceTier;
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::models::MemoryRecord;
@@ -328,10 +332,31 @@ impl SleepCompactionOrchestrator {
         storage: &Storage,
         sc_cfg: &SleepCompactionConfig,
     ) -> Result<SleepCompactionReport> {
+        Self::compact_sqlite_memories_with_budget(
+            storage,
+            sc_cfg,
+            DEFAULT_SLEEP_WINDOW_BYTES,
+            DEFAULT_SLEEP_SURPRISE_THRESHOLD,
+        )
+    }
+
+    /// 带惊喜度门禁与窗口字节预算的 SQLite 本地睡眠整理入口
+    pub fn compact_sqlite_memories_with_budget(
+        storage: &Storage,
+        sc_cfg: &SleepCompactionConfig,
+        max_window_bytes: usize,
+        surprise_threshold: f32,
+    ) -> Result<SleepCompactionReport> {
         let t0 = Instant::now();
         let active = storage.list_all_active_memories(sc_cfg.max_batch.max(32))?;
         let events_scanned = active.len();
         let all_texts: Vec<&str> = active.iter().map(|m| m.content.as_str()).collect();
+        let existing_summary_texts: Vec<&str> = active
+            .iter()
+            .filter(|m| m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary"))
+            .map(|m| m.content.as_str())
+            .collect();
+        let mut byte_budget = IngestByteBudget::new(max_window_bytes);
 
         let mut by_topic: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
         for (idx, m) in active.iter().enumerate() {
@@ -404,6 +429,61 @@ impl SleepCompactionOrchestrator {
                         "topic": topic,
                         "reasons": verdict.reasons,
                         "source_count": group.len(),
+                    })),
+                );
+                continue;
+            }
+
+            let has_conflict = group.iter().any(|m| !m.contradiction_refs.is_empty());
+            let surprise = compute_surprise_score(
+                &clean_sum,
+                &existing_summary_texts,
+                has_conflict,
+                surprise_threshold,
+            );
+            if !surprise.promote {
+                rejected_clusters += 1;
+                AuditLogger::record_best_effort(
+                    storage,
+                    AuditEventInput::out_of_agent(
+                        "daemon_scheduler",
+                        "sleep_compactor",
+                        "memory_op",
+                        "sleep_compaction_surprise_reject",
+                    )
+                    .with_trace(sc_cfg.audit_trace_id.clone())
+                    .with_target("memory_cluster", &topic)
+                    .with_concurrency_mode("L1_AUTONOMIC")
+                    .with_outcome("blocked")
+                    .with_delta(serde_json::json!({
+                        "topic": topic,
+                        "surprise_score": surprise.score,
+                        "novelty": surprise.novelty,
+                        "reason": surprise.reason,
+                    })),
+                );
+                continue;
+            }
+
+            if let Err(budget_err) = byte_budget.try_consume(clean_sum.len()) {
+                rejected_clusters += 1;
+                AuditLogger::record_best_effort(
+                    storage,
+                    AuditEventInput::out_of_agent(
+                        "daemon_scheduler",
+                        "sleep_compactor",
+                        "memory_op",
+                        "sleep_compaction_budget_reject",
+                    )
+                    .with_trace(sc_cfg.audit_trace_id.clone())
+                    .with_target("memory_cluster", &topic)
+                    .with_concurrency_mode("L1_AUTONOMIC")
+                    .with_outcome("blocked")
+                    .with_delta(serde_json::json!({
+                        "topic": topic,
+                        "candidate_bytes": clean_sum.len(),
+                        "remaining_bytes": byte_budget.remaining(),
+                        "reason": budget_err,
                     })),
                 );
                 continue;
