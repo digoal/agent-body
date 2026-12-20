@@ -611,6 +611,7 @@ impl WebServer {
             (Method::Post, "/api/v1/body/runtime-mode") => parity_api::handle_body_runtime_mode_post(req, storage.clone()),
             (Method::Get, "/api/v1/body/ab-report") => parity_api::handle_body_ab_report(req, storage.clone()),
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
+            (Method::Get, "/api/v1/body/sovereign-ledger") => audit_api::handle_body_sovereign_ledger(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => audit_api::handle_audit_agent_trace(req),
             (Method::Get, "/api/v1/audit/chain/verify") => audit_api::handle_audit_chain_verify(),
             (Method::Post, "/api/v1/policy/approve") => {

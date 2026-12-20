@@ -485,6 +485,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     compact_only,
                     no_cache,
                     json,
+                    client,
+                    sovereign,
                 } => {
                     let opts = agent_body::hooks::TokenAuditOptions {
                         path,
@@ -493,6 +495,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         compact_only,
                         no_cache,
                         json,
+                        client,
+                        sovereign,
                     };
                     agent_body::hooks::bridge::handle_cli_token_audit(&opts, cfg)?;
                 }

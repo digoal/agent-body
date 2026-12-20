@@ -210,3 +210,24 @@ flowchart LR
 5. `ExecutorEndHook` (`FailOpen`)：算子失败捕获并注入诊断与自愈处方；
 6. `TupleRedactHook` (`FailClosed`)：入站防注入清洗 + 出站凭据/PII 脱敏；
 7. `EmitAuditHook` (`FailOpen`)：复用同一 `trace_id` 将双域 `AuditEnvelope` 送入 SIEM / 审计存储（`trace_id` 与微内核 `SlowOpRing`、RFC 5424 100% 贯通）。
+
+---
+
+## 跨大脑 Token 归因与主权护城河账本 (`token-audit --sovereign`)
+
+`TokenAuditAnalyzer` 原生发现并按字节游标增量解析三大异构大脑客户端日志：
+
+- **Antigravity**：`~/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript[_full].jsonl`
+- **Claude Code**：`~/.claude/projects/<slug>/<session_id>.jsonl`（解析 `message.model`、`cache_creation_input_tokens`、`tool_use`/`tool_result`）
+- **Codex**：`~/.codex/sessions/**/*.jsonl`（按 `total_token_usage` 累计差分防重计，并扣减已含的 `cached_input_tokens`）
+
+```bash
+# 单大脑或全大脑同口径审计
+agent-body hooks token-audit --client all --latest 12 --sovereign
+agent-body hooks token-audit --client codex --latest 5 --json
+```
+
+对应三端同源入口：
+- **MCP**：`body_state(action="sovereign_ledger", client="all", latest=12)`（开放于 `dev`/`ops`/`full`，不膨胀 `core` 档位）
+- **Web REST**：`GET /api/v1/body/sovereign-ledger?client=&latest=` 与 `GET /api/v1/hooks/token-audit?client=&sovereign=1`（HTTP 端点禁用任意 `path` 参数并强制 `no_cache=true`）
+

@@ -31,11 +31,30 @@ pub fn handle_cli_outline(
 }
 
 /// CLI 零 DB Transcript Token 归因审计 (`agent-body hooks token-audit`)
+/// 当传入 `--sovereign` 时升级为跨大脑主权效能与护城河账本（若存在 DB 则只读附着象限 C 稳态）
 pub fn handle_cli_token_audit(
     opts: &crate::hooks::TokenAuditOptions,
     cfg: &Config,
 ) -> Result<()> {
     let policy = TokenGuardPolicy::from_config(cfg);
+    if opts.sovereign {
+        let storage = if cfg.db_path.is_file() {
+            crate::storage::Storage::open(&cfg.db_path).ok()
+        } else {
+            None
+        };
+        let report = crate::hooks::SovereignLedgerEngine::build_default_host(
+            opts,
+            &policy,
+            storage.as_ref(),
+        )?;
+        if opts.json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!("{}", crate::hooks::format_sovereign_ledger_table(&report));
+        }
+        return Ok(());
+    }
     crate::hooks::run_token_audit_cli(opts, &policy)
 }
 

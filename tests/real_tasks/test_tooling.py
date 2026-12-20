@@ -1038,7 +1038,7 @@ class BackfillEmbeddingsTests(unittest.TestCase):
             mcp_surface["body_state_handler_arms"],
             mcp_surface["body_state_action_count"],
         )
-        self.assertEqual(mcp_surface["body_state_handler_arms"], 60)
+        self.assertEqual(mcp_surface["body_state_handler_arms"], 61)
         self.assertEqual(mod._scan_onboarding_cli_ghost_commands(), [])
 
 

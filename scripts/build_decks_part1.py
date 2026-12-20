@@ -13,7 +13,7 @@ from deck_engine import (
     vis_agent_usage_mcp_hook_skill, vis_aopcc_highway, vis_blind_agent_scene, vis_brain_body_anatomy,
     vis_comparative_scale, vis_competitor_arena, vis_do_dont_wall, vis_env_change_to_db_pipeline,
     vis_host_graph_federation, vis_lock_and_wfg, vis_parity_console,
-    vis_roadmap_journey, vis_three_tier_pyramid, vis_tiered_scan_doors,
+    vis_roadmap_journey, vis_strategic_moat_triad, vis_three_tier_pyramid, vis_tiered_scan_doors,
     vis_vitals_radar_autonomy,
 )
 
@@ -400,6 +400,24 @@ def build_talk_01() -> None:
             "script": (
                 "这套系列一共六讲，每讲 30 分钟，绝不贪多求全、走马观花。\n"
                 "今天第 1 讲把脑体分离的世界观立住了；第 2 讲专攻宿主机物理感官图谱；第 3 讲专攻数据库启发的 AOPCC 并发控制；第 4 讲拆解信息新鲜度与跨大脑接力；第 5 讲讲透纵深安全、双域审计与 Mesh；第 6 讲压轴展示三轨实证 Benchmark 与可复现工程体系。"
+            ),
+        },
+        {
+            "eyebrow": "05.5 · 三象限护城河",
+            "title": "哪些会被大脑内化？哪些是厂商不愿做、做不了的？",
+            "lead": "借势象限 A · <b>深挖象限 B（反商业利益）与象限 C（物理硬限）</b>。",
+            "svg": vis_strategic_moat_triad(animated=True),
+            "anim_caps": [
+                "象限 A：压缩、检索、基础记忆与只读权限终将由大脑厂商内化",
+                "象限 B：跨大脑零锁定、独立防浪费账本与 SKILL 泄漏审计伤厂商 ARPU",
+                "象限 C：跨进程锁、24h 双域审计与宿主机事实底座受 OS 边界硬限",
+                "最大价值公式：零锁定主权 × 独立防浪费账本 × 跨进程物理控制面",
+            ],
+            "next": "最后，用三个锚点和一个留给在座架构师的开放问题，收束今天的第 1 讲。",
+            "script": (
+                "在收束第 1 讲之前，用一张三象限图回答最尖锐的灵魂拷问：大模型这么强，未来会不会把 Agent Body 吃掉？\n"
+                "答案很诚实：象限 A 里那些单客户端体验优化，厂商未来一到三年一定会内化，我们顺势借力；但象限 B 的跨大脑零锁定、第三方防浪费账本和 SKILL 泄漏税审计，直接损害按 Token 计费厂商的商业利益；象限 C 的跨进程仲裁、24 小时双域审计和宿主机常驻事实底座，受操作系统进程边界限制，单一 Agent 软件永远解不了。\n"
+                "真正的护城河就在 B 和 C 的交集里，并且已经在项目里用 `agent-body hooks token-audit --sovereign` 跑成了实时账本。"
             ),
         },
         {

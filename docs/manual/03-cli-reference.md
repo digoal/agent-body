@@ -515,8 +515,9 @@ agent-body [OPTIONS] <COMMAND>
     - 零 DB 提取多语言文件结构骨架与精确符号行号。
   - `read-ledger <CONV_ID> [--clear] [--json]` (Phase 82):
     - 零 DB 查看或清空指定会话的 `Session Read Ledger` 读账本统计。
-  - `token-audit [--session <ID>] [--path <FILE|DIR>] [--latest 1] [--compact-only] [--no-cache] [--json]` (Phase 83):
-    - 基于 `transcriptPath`（自动优先读取未截断 `transcript_full.jsonl`）按字节游标增量归因各工具输出字节、估算 Token、`distill` 精确实测省流、`ReadLedger` 拦截与当前动态水位档位（同步提供 Web 只读端点 `GET /api/v1/hooks/token-audit`）。
+  - `token-audit [--session <ID>] [--path <FILE|DIR>] [--latest 1] [--client <antigravity|claude|codex|all>] [--sovereign] [--compact-only] [--no-cache] [--json]` (Phase 83 + SovereignLedger):
+    - 原生支持 **Antigravity / Claude Code / Codex** 三大脑 transcript 发现与增量游标解析（Codex 自动按 `total_token_usage` 累计差分并扣减已包含的 `cached_input_tokens` 防双计）；
+    - 追加 `--sovereign` 时升级输出 **跨大脑主权效能与护城河账本**（聚合象限 B 防浪费实测/SKILL 泄漏税与象限 C 接力胶囊/协作锁/`OUT_OF_AGENT` 审计/事实底座/熔断与隔离记忆；同步提供 MCP `body_state(action="sovereign_ledger")` 与 Web 只读端点 `GET /api/v1/body/sovereign-ledger`）。
   - `replay-bench [--session <ID>] [--path <FILE|DIR>] [--latest 3] [--compact-only] [--context-window <TOK>] [--json]` (Phase 84):
     - 基于历史 `transcriptPath` 做零 SQLite、零宿主写盘副作用的离线三组消融回放（Baseline 裸跑 vs Static Normal vs Dynamic Watermark），量化 `distill`/Token Guard/大文件切片/`ReadLedger` 省流、Outline/水位提示注入开销、Prefix Cache 100% 保持状态与失败堆栈保真率（同步提供 Web 只读端点 `GET /api/v1/hooks/replay-bench`）。
 - **示例**:

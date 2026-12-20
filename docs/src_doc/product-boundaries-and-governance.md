@@ -25,6 +25,7 @@
 | **Agent 本体与跨大脑连续性** | 提供本体身份证与六器官自省 (`BodyManifest`)、`<300 tok` 脱敏抗投毒跨大脑接力胶囊 (`ContinuityCapsule v2`，显式声明历史指针非授权契约并对 `open_blockers`/`active_locks` 整段防截断)、五维稳态体检与 `L1` 反射自愈 (`HomeostasisVitals`)、四级自治权限包络 (`L0~L3`) 及多本体只读名片发现 | **不替代** 全栈 Agent Runtime、主战 LLM ReAct 规划循环、模型路由代理或面向人类的个人私人助理。 |
 | **事务级海马体与旁路快权重 (`contrib/mem_pg_tx`)** | 管理多 Agent 双时态 MVCC（`tx_epoch`）、LSM 向量解耦、空闲窗口 `SleepTimeCompactor`、`selective_unlearn` 定向遗忘与旁路模型运行时血缘/三门禁控制面 (`ArtifactURI`/回滚) | **绝不内置** LLM 推理、LoRA 微调或快权重训练循环进 Rust 本体；**绝不将 GB 级模型权重作为裸 BLOB 存入 PG 堆表**；**绝不跨大模型推理持 2PL 长锁**。 |
 | **原生 Token 守卫 (`TokenGuardEngine`)** | 在已有 `body_hook_pre`、`hooks bridge`、`hooks generate` 与 `[runtime].mcp_profile` 中原生提供噪音目录/锁文件/单行压缩文本拦截、大文件首屏切片 `overwrite`、命令行过滤限流与 `.ripgreprc` 模板 | **不引入** 额外第三方 MCP Server 及其常驻 Schema 声明税，**不新增** 第 44 个 MCP 工具，**不替代** 客户端或 OS 的真实文件系统读取。 |
+| **跨大脑主权效能账本 (`SovereignLedgerEngine`)** | 以纯只读方式跨 Antigravity / Claude Code / Codex 同口径聚合象限 B（防浪费实测、SKILL 常驻泄漏税）与象限 C（接力胶囊、协作锁、`OUT_OF_AGENT` 审计、事实底座、熔断/隔离记忆） | **0 新表、0 新 SPI、0 新顶层 MCP 工具**；不伪造估算为实测（`ReadLedger` 明确标注 `48B/行` 估算口径），不向 `core` 档位塞入非核心审计动作。 |
 
 ---
 
@@ -56,8 +57,9 @@ Host Agent Body 是每位 Agent 高频调用的基石底座，核心 API（端�
 
 ### 原则七：脑体分离、四级自治包络与三层命名兼容 (Brain-Body Separation, Autonomy Envelope & Naming Compatibility)
 1. **脑体分离与防膨胀边界**：任意 LLM/客户端均视为瞬态大脑，本体严禁内置主战规划循环或抢夺思考主权，只做亚毫秒级感官、小脑反射、海马体接力与五维稳态代谢。
-2. **四级自治权限包络 (`L0~L3`)**：显式区分 `L0_OBSERVE`（只读）、`L1_AUTONOMIC`（可逆稳态反射）、`L2_SUPERVISED`（宿主写操作默认 `dry-run` 或需授权；其中 `body_placement_learn` 当 `accept=true` 时归类为 `L2_SUPERVISED` 动作 `placement_rule_apply`，需经过 OOB 授权并配合 `expected_rule_count` CAS 与重复路径防撞检查）与 `L3_FORBIDDEN`（痛觉红线禁区），严禁越权自治。
-3. **三层命名兼容纪律**：对外品牌与文档/注释全面升维为「Agent 本体」，工程标识（`agent-body` / `body_*` / `~/.agent-body/`）严格保持 100% 向后兼容（详见 [17-agent-embodiment-and-continuity-spec.md](../design_doc/17-agent-embodiment-and-continuity-spec.md)）。
+2. **三象限反内卷演进纪律**：主动克制象限 A（未来单客户端厂商会原生解决的通用能力），重兵沉淀象限 B（损害厂商商业利益的零锁定主权与独立防浪费账本）与象限 C（单一 Agent 软件物理硬限的跨进程控制面）；详见 [05-strategic-moat-and-vendor-incentives.md](../idea_doc/05-strategic-moat-and-vendor-incentives.md)。
+3. **四级自治权限包络 (`L0~L3`)**：显式区分 `L0_OBSERVE`（只读）、`L1_AUTONOMIC`（可逆稳态反射）、`L2_SUPERVISED`（宿主写操作默认 `dry-run` 或需授权；其中 `body_placement_learn` 当 `accept=true` 时归类为 `L2_SUPERVISED` 动作 `placement_rule_apply`，需经过 OOB 授权并配合 `expected_rule_count` CAS 与重复路径防撞检查）与 `L3_FORBIDDEN`（痛觉红线禁区），严禁越权自治。
+4. **三层命名兼容纪律**：对外品牌与文档/注释全面升维为「Agent 本体」，工程标识（`agent-body` / `body_*` / `~/.agent-body/`）严格保持 100% 向后兼容（详见 [17-agent-embodiment-and-continuity-spec.md](../design_doc/17-agent-embodiment-and-continuity-spec.md)）。
 
 ---
 

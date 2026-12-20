@@ -590,6 +590,8 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("evidence_refs", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "覆盖仲裁依据的证据引用列表" })),
             ("expected_version", serde_json::json!({ "type": "integer", "minimum": 1, "description": "可选 CAS 期望版本号" })),
             ("expires_at", serde_json::json!({ "type": "string", "description": "可选过期时间（RFC3339）" })),
+            ("client", serde_json::json!({ "type": "string", "description": "sovereign_ledger 可选大脑客户端过滤（antigravity/claude/codex/all）" })),
+            ("latest", serde_json::json!({ "type": "integer", "description": "sovereign_ledger 采样会话上限（默认 9）" })),
         ] {
             props.entry(k.to_string()).or_insert(v);
         }

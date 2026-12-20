@@ -322,7 +322,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 通过 **REST API** 全面暴露 **活体治理九大核心特色**，与 CLI、`body_state` **60 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）与**冲突记忆覆盖/巡检**（`08_memory_override.js`）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余 4 组治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 通过 **REST API** 全面暴露 **活体治理九大核心特色** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **61 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）与**冲突记忆覆盖/巡检**（`08_memory_override.js`）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|
@@ -334,5 +334,6 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | **多 Agent 沉淀资产 4D 碰撞防重** | REST-only | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{artifacts/sync,check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
 | **任务后临时实证环境回收账本** | REST-only | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |
 | **6D 反熵增巡检与自纠错** | REST-only | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
+| **跨大脑主权效能与护城河账本** | REST-only | `GET /api/v1/body/sovereign-ledger?client=&latest=` · `GET /api/v1/hooks/token-audit?client=&sovereign=1` | `agent-body hooks token-audit --client all --latest 12 --sovereign` | `sovereign_ledger` |
 
 > [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均强制执行统一 `[web].auth_token` Bearer 鉴权、`policy_guard` PDP `L1/L2/L3` 策略门禁、`X-Trace-Id` 审计留痕与 `application/json` 契约。写副作用接口推荐使用幂等清晰的 `POST /api/v1/ecosystem/artifacts/sync` 与 `POST /api/v1/links/mermaid`（`{"discover_semantic":true}`）；遗留 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes` 与 `GET /api/v1/links/mermaid?discover_semantic=true|1|yes` 暂保留向后兼容（同样强制 Bearer 鉴权与 PDP 门禁）并附加 `Deprecation: true` / `Warning` / `Link` 响应头。此外 `POST /api/v1/sessions/:id/reclaim` 会拒绝相互矛盾的 `{"apply":true,"dry_run":true}`（返回 `400 Bad Request`），`POST /api/v1/benchmark/run` 在 SLA/质量门禁未通过时返回 `422 Unprocessable Entity`。

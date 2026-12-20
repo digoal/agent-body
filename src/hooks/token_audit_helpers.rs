@@ -15,6 +15,10 @@ use crate::hooks::token_audit::{
     AuditCacheState, EpochAccumulator, EpochSummary, HeavyToolCall, TokenAuditBatchReport,
     TokenAuditReport, ToolAttributionItem,
 };
+use crate::hooks::token_audit_clients::{
+    apply_codex_event_msg, apply_codex_response_item, extract_text_or_blocks,
+    infer_brain_client_from_path,
+};
 use crate::hooks::watermark::{extract_context_tokens, ContextWatermarkTier};
 
 const MAX_AUDIT_CACHE_FILES: usize = 100;
@@ -49,8 +53,14 @@ fn format_single_report_table(rep: &TokenAuditReport) -> String {
     } else {
         "transcript.jsonl (truncated)"
     };
+    let brain_label = if rep.brain_client.is_empty() {
+        "unknown"
+    } else {
+        rep.brain_client.as_str()
+    };
     out.push_str(&format!(
-        "[agent-body TokenAudit] 会话: {} | 数据源: {} ({:.1} KB) | Cache命中: {}\n",
+        "[agent-body TokenAudit] 大脑: {} | 会话: {} | 数据源: {} ({:.1} KB) | Cache命中: {}\n",
+        brain_label,
         rep.conversation_id,
         src_tag,
         rep.file_size_bytes as f64 / 1024.0,
@@ -212,6 +222,16 @@ pub(crate) fn infer_conv_id_from_path(path: &Path) -> String {
             return comps[i - 1].clone();
         }
     }
+    let client = infer_brain_client_from_path(path);
+    if client == "claude" || client == "codex" {
+        if let Some(stem) = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+        {
+            return stem.to_string();
+        }
+    }
     path.parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
@@ -345,15 +365,29 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
             state.user_input_bytes = state.user_input_bytes.saturating_add(content.len() as u64);
         }
         "assistant" => {
+            if let Some(m) = v
+                .get("message")
+                .and_then(|m| m.get("model"))
+                .and_then(|x| x.as_str())
+            {
+                if !m.trim().is_empty() {
+                    state.latest_model = m.to_string();
+                }
+            }
             if let Some(ctx_tok) = extract_context_tokens(v) {
                 let u = v
                     .get("message")
                     .and_then(|m| m.get("usage"))
                     .or_else(|| v.get("usage"));
-                let inp = u
+                let base_inp = u
                     .and_then(|x| x.get("input_tokens"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(ctx_tok);
+                let cache_create = u
+                    .and_then(|x| x.get("cache_creation_input_tokens"))
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0);
+                let inp = base_inp.saturating_add(cache_create);
                 let cache = u
                     .and_then(|x| x.get("cache_read_input_tokens"))
                     .and_then(|x| x.as_u64())
@@ -370,17 +404,31 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
                 .and_then(|c| c.as_array())
             {
                 for item in arr {
-                    if item.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                        let name = item
-                            .get("name")
-                            .and_then(|n| n.as_str())
-                            .unwrap_or("unknown_tool")
-                            .to_string();
-                        let target = item
-                            .get("input")
-                            .map(|a| extract_target_hint(&name, a))
-                            .unwrap_or_default();
-                        state.pending_tool_queue.push_back((name, target));
+                    match item.get("type").and_then(|t| t.as_str()) {
+                        Some("tool_use") => {
+                            let name = item
+                                .get("name")
+                                .and_then(|n| n.as_str())
+                                .unwrap_or("unknown_tool")
+                                .to_string();
+                            let target = item
+                                .get("input")
+                                .map(|a| extract_target_hint(&name, a))
+                                .unwrap_or_default();
+                            state.pending_tool_queue.push_back((name, target));
+                            state.all_epochs.tool_calls_dispatched =
+                                state.all_epochs.tool_calls_dispatched.saturating_add(1);
+                            state.active_epoch.tool_calls_dispatched =
+                                state.active_epoch.tool_calls_dispatched.saturating_add(1);
+                        }
+                        Some("thinking") => {
+                            if let Some(t) = item.get("thinking").and_then(|x| x.as_str()) {
+                                state.total_thinking_bytes = state
+                                    .total_thinking_bytes
+                                    .saturating_add(t.len() as u64);
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -391,30 +439,69 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
                     .pending_tool_queue
                     .pop_front()
                     .unwrap_or_else(|| ("unknown_tool".to_string(), String::new()));
-                let content = v.get("content").and_then(|x| x.as_str()).unwrap_or("");
-                record_tool_output(state, step_idx, &tool_name, &target, content, false);
-            } else if let Some(arr) = v
-                .get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(|c| c.as_array())
-            {
-                for item in arr {
-                    if item.get("type").and_then(|t| t.as_str()) == Some("tool_result") {
-                        let (tool_name, target) = state
-                            .pending_tool_queue
-                            .pop_front()
-                            .unwrap_or_else(|| ("unknown_tool".to_string(), String::new()));
-                        let content = item.get("content").and_then(|x| x.as_str()).unwrap_or("");
-                        record_tool_output(state, step_idx, &tool_name, &target, content, false);
+                let content = extract_text_or_blocks(v.get("content"));
+                record_tool_output(state, step_idx, &tool_name, &target, &content, false);
+            } else if let Some(msg_content) = v.get("message").and_then(|m| m.get("content")) {
+                if let Some(s) = msg_content.as_str() {
+                    if !s.is_empty() {
+                        state.user_turns = state.user_turns.saturating_add(1);
+                        state.user_input_bytes =
+                            state.user_input_bytes.saturating_add(s.len() as u64);
+                    }
+                } else if let Some(arr) = msg_content.as_array() {
+                    let mut saw_tool_result = false;
+                    let mut user_text_bytes = 0u64;
+                    for item in arr {
+                        match item.get("type").and_then(|t| t.as_str()) {
+                            Some("tool_result") => {
+                                saw_tool_result = true;
+                                let (tool_name, target) = state
+                                    .pending_tool_queue
+                                    .pop_front()
+                                    .unwrap_or_else(|| ("unknown_tool".to_string(), String::new()));
+                                let content = extract_text_or_blocks(item.get("content"));
+                                record_tool_output(
+                                    state, step_idx, &tool_name, &target, &content, false,
+                                );
+                            }
+                            Some("text") => {
+                                if let Some(t) = item.get("text").and_then(|x| x.as_str()) {
+                                    user_text_bytes = user_text_bytes.saturating_add(t.len() as u64);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !saw_tool_result && user_text_bytes > 0 {
+                        state.user_turns = state.user_turns.saturating_add(1);
+                        state.user_input_bytes =
+                            state.user_input_bytes.saturating_add(user_text_bytes);
                     }
                 }
             }
+        }
+        "turn_context" => {
+            if let Some(m) = v
+                .get("payload")
+                .and_then(|p| p.get("model"))
+                .and_then(|x| x.as_str())
+            {
+                if !m.trim().is_empty() {
+                    state.latest_model = m.to_string();
+                }
+            }
+        }
+        "event_msg" => {
+            apply_codex_event_msg(state, v.get("payload"));
+        }
+        "response_item" => {
+            apply_codex_response_item(state, step_idx, v.get("payload"));
         }
         _ => {}
     }
 }
 
-fn record_planner_tokens(state: &mut AuditCacheState, inp: u64, cache: u64, out_tok: u64) {
+pub(crate) fn record_planner_tokens(state: &mut AuditCacheState, inp: u64, cache: u64, out_tok: u64) {
     let ctx = inp.saturating_add(cache);
     if ctx > 0 {
         state.latest_context_tokens = ctx;
@@ -428,7 +515,7 @@ fn record_planner_tokens(state: &mut AuditCacheState, inp: u64, cache: u64, out_
     }
 }
 
-fn record_tool_output(
+pub(crate) fn record_tool_output(
     state: &mut AuditCacheState,
     step_idx: u64,
     tool_name: &str,
@@ -581,7 +668,7 @@ fn short_path_tail(raw: &str) -> String {
     }
 }
 
-fn truncate_str(s: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_str(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         return s.to_string();
     }

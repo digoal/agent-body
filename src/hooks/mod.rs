@@ -29,7 +29,9 @@ pub(crate) mod shell_guard_script;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub(crate) mod session_context;
+pub mod sovereign_ledger;
 pub mod token_audit;
+pub(crate) mod token_audit_clients;
 pub(crate) mod token_audit_helpers;
 pub mod token_guard;
 pub(crate) mod token_guard_templates;
@@ -61,6 +63,10 @@ pub use read_ledger::{
 pub use replay_bench::{
     format_replay_batch_table, run_replay_bench_cli, ReplayBenchBatchReport, ReplayBenchEngine,
     ReplayBenchOptions, ReplayPolicyStats, ReplaySavingHighlight, ReplaySessionReport,
+};
+pub use sovereign_ledger::{
+    dispatch_body_state_sovereign_ledger, format_sovereign_ledger_table, BrainComparisonRow,
+    HardLimitMoatSummary, SovereignLedgerEngine, SovereignLedgerReport, VendorConflictMoatSummary,
 };
 pub use token_audit::{
     format_batch_report_table, run_token_audit_cli, TokenAuditAnalyzer, TokenAuditBatchReport,

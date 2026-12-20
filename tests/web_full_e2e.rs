@@ -506,6 +506,22 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
         http_call(port, "GET", "/api/v1/hooks/generate?client=invalid_client", None, None).await;
     assert_eq!(st_hg_bad, 400);
 
+    // 4b. Sovereign Ledger 只读 REST 端点 & arbitrary path 防护
+    let (st_sl, _, b_sl) =
+        http_call(port, "GET", "/api/v1/body/sovereign-ledger?latest=3", None, None).await;
+    assert_eq!(st_sl, 200, "sovereign-ledger failed: {}", b_sl);
+    assert!(b_sl.contains("agent-body.sovereign_ledger.v1"));
+
+    let (st_ta_bad, _, _) = http_call(
+        port,
+        "GET",
+        "/api/v1/hooks/token-audit?sovereign=1&path=/etc/passwd",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_ta_bad, 400, "token-audit must reject arbitrary path query");
+
     // 5. Mesh query dialogue_inbox / transfer_inbox 必须命中注入 storage（Bug #4 回归锁死）
     let (st_md, _, b_md) =
         http_call(port, "GET", "/api/v1/mesh/query?action=dialogue_inbox", None, None).await;

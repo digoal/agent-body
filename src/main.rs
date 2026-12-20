@@ -260,6 +260,8 @@ fn main() -> Result<()> {
                     compact_only,
                     no_cache,
                     json,
+                    client,
+                    sovereign,
                 },
         } => {
             let opts = agent_body::hooks::TokenAuditOptions {
@@ -269,6 +271,8 @@ fn main() -> Result<()> {
                 compact_only: *compact_only,
                 no_cache: *no_cache,
                 json: *json,
+                client: client.clone(),
+                sovereign: *sovereign,
             };
             return agent_body::hooks::bridge::handle_cli_token_audit(&opts, &cfg);
         }

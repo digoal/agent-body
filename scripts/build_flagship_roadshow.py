@@ -45,6 +45,7 @@ from deck_engine import (
     vis_parity_console,
     vis_quality_gates,
     vis_security_dual_audit,
+    vis_strategic_moat_triad,
 )
 
 from evolution_manifest import extract_manifest
@@ -89,7 +90,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (21 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (22 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -433,7 +434,7 @@ def build_roadshow_deck() -> None:
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 60 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆降级/冲突覆盖、冷库唤醒、资产防重、实证回收与 6D 反熵增）。\n"
+                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 61 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆降级/冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增与跨大脑主权账本 `sovereign_ledger`）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -487,6 +488,25 @@ def build_roadshow_deck() -> None:
                 "正因为边界极其纯粹，它才能零冲突地装进任何 AI 开发与运维体系。"
             ),
         },
+        # 16.5 三象限护城河 · 反商业利益与物理硬限
+        {
+            "eyebrow": "17.5 · STRATEGIC MOAT · THREE-QUADRANT BOUNDARY",
+            "title": "终局护城河：什么厂商会内化，什么永远不会做",
+            "lead": "借势象限 A · <b>死磕象限 B（反商业利益）与象限 C（物理硬限）</b>",
+            "svg": vis_strategic_moat_triad(animated=True),
+            "anim_caps": [
+                "Step 1/4：象限 A——输出压缩、代码索引、基础记忆与审批框终将由客户端商品化，只做薄适配",
+                "Step 2/4：象限 B——跨大脑零锁定、独立防浪费账本与 SKILL 泄漏税审计直接冲突厂商 ARPU/留存",
+                "Step 3/4：象限 C——跨进程锁、24h 双域审计与宿主机事实底座受 OS 边界限制，单一 Agent 解不了",
+                "Step 4/4：最大不可替代价值 = 跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面",
+            ],
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "做底层基建最怕和模型厂商正面内卷。这张三象限图把未来三年的演化摊在桌面上：\n"
+                "左边象限 A 是厂商终将内化的商品能力，我们只借势不内卷；中间象限 B 是做了会伤厂商 ARPU 和用户留存的能力——跨大脑零锁定主权、第三方防浪费账本和 SKILL 泄漏税审计，厂商没有商业动力做透；右边象限 C 是单一 Agent 受 OS 进程边界约束解不了的物理硬限。\n"
+                "所以 Agent Body 的最大不可替代价值就是一个乘法公式：跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面。"
+            ),
+        },
         # 17 终局与 5 分钟三步上手
         {
             "eyebrow": "18 · VISION & 5-MIN QUICK START",
@@ -500,7 +520,7 @@ def build_roadshow_deck() -> None:
                     ("2. 接入大脑 (2 分钟)", "挂载 MCP + 自动生成 7 大 Hook", "Antigravity / Claude / Cursor"),
                     ("3. 真机验真 (2 分钟)", "agent-body bench run --suite full", "Web :8765 体验 7 幕剧场"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (30 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (31 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

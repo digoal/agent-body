@@ -2472,3 +2472,93 @@ def vis_env_change_to_db_pipeline(animated: bool = True) -> str:
 
     parts.append("</svg>")
     return "".join(parts)
+
+
+def vis_strategic_moat_triad(animated: bool = False) -> str:
+    """Three-quadrant strategic moat diagram:
+    A (Vendors will internalize), B (Vendor incentive conflict moat), C (Hard physical limits),
+    plus the bottom irreducible-value formula banner."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("sm"),
+    ]
+
+    cols = [
+        (
+            1, 16, C_GOLD, C_GOLD_L, "clock",
+            "象限 A · 厂商终将内化",
+            "12~36 个月商品化 · 借势不内卷",
+            [
+                ("工具输出压缩 / 摘要", "各家 IDE 逐步内置截断与折叠"),
+                ("代码检索与符号索引", "AST / LSP / RepoMap 走向标配"),
+                ("基础会话记忆与规则", "AGENTS.md / 自动 Memory 普及"),
+                ("只读权限与基础沙箱", "客户端原生审批框持续补齐"),
+                ("命令与报错自愈建议", "模型推理增强后边际收益收敛"),
+            ],
+            "设计师策略：薄适配 · 随时可退",
+        ),
+        (
+            2, 506, C_TEAL, C_TEAL_L, "shield",
+            "象限 B · 反商业利益护城河",
+            "做了伤 ARPU / 留存 · 厂商不愿做",
+            [
+                ("跨大脑零锁定主权", "Antigravity / Claude / Codex 自由切换"),
+                ("独立第三方防浪费账本", "按 Token 计费厂商缺乏真省流激励"),
+                ("同口径多脑成本对比", "暴露各家缓存命中与膨胀差异"),
+                ("SKILL 常驻泄漏税审计", "把闲置技能移入冷库零轮税"),
+                ("主权本地记忆可导出", "拒绝资产锁死在单一云端聊天框"),
+            ],
+            "核心抓手：token-audit --sovereign",
+        ),
+        (
+            3, 996, C_GREEN, C_GREEN_L, "server",
+            "象限 C · 单一 Agent 物理硬限",
+            "受 OS 进程边界限制 · 软件解不了",
+            [
+                ("跨进程并发协作锁", "多大脑同改一仓需宿主机仲裁"),
+                ("24h 双域物理审计", "IN_AGENT vs OUT_OF_AGENT 留痕"),
+                ("宿主机常驻事实底座", "端口 / 进程 / 资产 / 依赖跨会话存续"),
+                ("跨大脑 10ms 接力胶囊", "会话终结后仍保持精确现场"),
+                ("熔断与隔离免疫记忆", "跨客户端阻断错误经验反复召回"),
+            ],
+            "核心抓手：宿主机常驻物理控制面",
+        ),
+    ]
+
+    for step_idx, cx, col, bg, ic, title, subtitle, rows, footer in cols:
+        parts.append(s(step_idx))
+        parts.append(f'<rect x="{cx}" y="18" width="460" height="516" rx="16" fill="{C_WHITE}" stroke="{col}" stroke-width="2" filter="url(#sm_sh)"/>')
+        parts.append(f'<rect x="{cx}" y="18" width="460" height="86" rx="16" fill="{bg}"/>')
+        parts.append(f'<rect x="{cx}" y="82" width="460" height="22" fill="{bg}"/>')
+        parts.append(f'<line x1="{cx}" y1="104" x2="{cx + 460}" y2="104" stroke="{col}" stroke-width="1.4" opacity="0.45"/>')
+        parts.append(icon_badge(ic, cx + 44, 61, 20, col))
+        parts.append(f'<text x="{cx + 76}" y="56" font-family="var(--f-r)" font-size="20" fill="{C_INK}" font-weight="700">{esc(title)}</text>')
+        parts.append(f'<text x="{cx + 76}" y="84" font-family="var(--f-s)" font-size="13" fill="{col}" font-weight="700">{esc(subtitle)}</text>')
+
+        for ri, (head, desc) in enumerate(rows):
+            ry = 124 + ri * 70
+            parts.append(f'<rect x="{cx + 20}" y="{ry}" width="420" height="58" rx="10" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+            parts.append(f'<rect x="{cx + 20}" y="{ry}" width="6" height="58" rx="3" fill="{col}"/>')
+            parts.append(f'<text x="{cx + 40}" y="{ry + 25}" font-family="var(--f-r)" font-size="14.5" fill="{C_INK}" font-weight="700">{esc(head)}</text>')
+            parts.append(f'<text x="{cx + 40}" y="{ry + 46}" font-family="var(--f-s)" font-size="12.5" fill="{C_INK2}">{esc(desc)}</text>')
+
+        parts.append(f'<rect x="{cx + 20}" y="478" width="420" height="38" rx="10" fill="{bg}" stroke="{col}" stroke-width="1.2"/>')
+        parts.append(f'<text x="{cx + 230}" y="502" font-family="var(--f-m)" font-size="13" fill="{col}" font-weight="700" text-anchor="middle">{esc(footer)}</text>')
+        parts.append("</g>")
+
+    # Connector markers between pillars
+    parts.append(f'<line x1="478" y1="276" x2="502" y2="276" stroke="{C_TEAL}" stroke-width="2.4" marker-end="url(#sm_t)"/>')
+    parts.append(f'<line x1="968" y1="276" x2="992" y2="276" stroke="{C_GREEN}" stroke-width="2.4" marker-end="url(#sm_g)"/>')
+
+    # Step 4: Bottom irreducible value formula banner
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="556" width="1440" height="68" rx="14" fill="{C_TEAL_D}" filter="url(#sm_sh)"/>')
+    parts.append(f'<text x="736" y="586" font-family="var(--f-m)" font-size="12" fill="{C_TEAL_M}" font-weight="700" letter-spacing="1.4" text-anchor="middle">SOVEREIGN LEDGER · IRREDUCIBLE VALUE FORMULA</text>')
+    parts.append(f'<text x="736" y="612" font-family="var(--f-r)" font-size="19" fill="{C_PAPER}" font-weight="700" text-anchor="middle">不可替代价值 = 跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面</text>')
+    parts.append("</g>")
+
+    parts.append("</svg>")
+    return "".join(parts)
+

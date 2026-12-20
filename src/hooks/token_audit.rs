@@ -19,6 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::hooks::read_ledger::ReadLedgerStore;
 use crate::hooks::read_ledger_helpers::{meta_version, sanitize_conv_id};
 pub use crate::hooks::token_audit_helpers::format_batch_report_table;
+use crate::hooks::token_audit_clients::{
+    collect_claude_targets, collect_codex_targets, infer_brain_client_from_path,
+    normalize_brain_client,
+};
 use crate::hooks::token_audit_helpers::{
     build_recommendations, estimate_tokens, infer_conv_id_from_path, load_audit_cache,
     process_transcript_from_offset, round1, save_audit_cache, select_file_from_path,
@@ -40,6 +44,8 @@ pub struct TokenAuditOptions {
     pub compact_only: bool,
     pub no_cache: bool,
     pub json: bool,
+    pub client: Option<String>,
+    pub sovereign: bool,
 }
 
 impl Default for TokenAuditOptions {
@@ -51,6 +57,8 @@ impl Default for TokenAuditOptions {
             compact_only: false,
             no_cache: false,
             json: false,
+            client: None,
+            sovereign: false,
         }
     }
 }
@@ -117,6 +125,8 @@ pub struct HeavyToolCall {
 /// 单会话 Token 归因审计报告
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenAuditReport {
+    #[serde(default)]
+    pub brain_client: String,
     pub conversation_id: String,
     pub transcript_path: String,
     pub used_full_transcript: bool,
@@ -205,6 +215,16 @@ pub(crate) struct AuditCacheState {
     pub(crate) outline_bytes: u64,
     pub(crate) watermark_switches: usize,
     pub(crate) heaviest_calls: Vec<HeavyToolCall>,
+    #[serde(default)]
+    pub(crate) brain_client: String,
+    #[serde(default)]
+    pub(crate) last_codex_total_input: u64,
+    #[serde(default)]
+    pub(crate) last_codex_total_cached: u64,
+    #[serde(default)]
+    pub(crate) last_codex_total_output: u64,
+    #[serde(default)]
+    pub(crate) codex_context_window: u64,
 }
 
 /// 增量 Token 归因分析器（支持自定义目录以便测试隔离）
@@ -213,10 +233,12 @@ pub struct TokenAuditAnalyzer {
     cache_dir: PathBuf,
     ledger_dir: PathBuf,
     brain_dirs: Vec<PathBuf>,
+    claude_dirs: Vec<PathBuf>,
+    codex_dirs: Vec<PathBuf>,
 }
 
 impl TokenAuditAnalyzer {
-    /// 使用宿主机默认路径构造分析器
+    /// 使用宿主机默认路径构造分析器（原生发现 Antigravity / Claude Code / Codex 三大脑）
     pub fn default_host() -> Self {
         let home = env::var("HOME")
             .or_else(|_| env::var("USERPROFILE"))
@@ -226,10 +248,12 @@ impl TokenAuditAnalyzer {
             cache_dir: home_p.join(".agent-body").join("tmp").join("token_audit"),
             ledger_dir: home_p.join(".agent-body").join("tmp").join("read_ledger"),
             brain_dirs: vec![home_p.join(".gemini").join("antigravity-cli").join("brain")],
+            claude_dirs: vec![home_p.join(".claude").join("projects")],
+            codex_dirs: vec![home_p.join(".codex").join("sessions")],
         }
     }
 
-    /// 使用隔离目录构造分析器（单测与集成测试用）
+    /// 使用隔离目录构造分析器（单测与集成测试用，默认仅 Antigravity 目录）
     pub fn with_dirs<P1: Into<PathBuf>, P2: Into<PathBuf>, P3: Into<PathBuf>>(
         cache_dir: P1,
         ledger_dir: P2,
@@ -239,6 +263,31 @@ impl TokenAuditAnalyzer {
             cache_dir: cache_dir.into(),
             ledger_dir: ledger_dir.into(),
             brain_dirs: vec![brain_dir.into()],
+            claude_dirs: Vec::new(),
+            codex_dirs: Vec::new(),
+        }
+    }
+
+    /// 使用隔离三大脑目录构造分析器（跨大脑单测与回归验证用）
+    pub fn with_multi_brain_dirs<
+        P1: Into<PathBuf>,
+        P2: Into<PathBuf>,
+        P3: Into<PathBuf>,
+        P4: Into<PathBuf>,
+        P5: Into<PathBuf>,
+    >(
+        cache_dir: P1,
+        ledger_dir: P2,
+        brain_dir: P3,
+        claude_dir: P4,
+        codex_dir: P5,
+    ) -> Self {
+        Self {
+            cache_dir: cache_dir.into(),
+            ledger_dir: ledger_dir.into(),
+            brain_dirs: vec![brain_dir.into()],
+            claude_dirs: vec![claude_dir.into()],
+            codex_dirs: vec![codex_dir.into()],
         }
     }
 
@@ -258,8 +307,9 @@ impl TokenAuditAnalyzer {
         let mut total_distill_saved_bytes = 0u64;
         let mut total_read_ledger_est_saved_bytes = 0u64;
 
-        for (conv_id, path, used_full) in targets {
-            let report = self.audit_single(&conv_id, &path, used_full, opts.no_cache, policy)?;
+        for (conv_id, path, used_full, client) in targets {
+            let report =
+                self.audit_single(&conv_id, &path, used_full, opts.no_cache, policy, &client)?;
             total_tool_output_bytes = total_tool_output_bytes
                 .saturating_add(report.all_epochs.total_tool_output_bytes);
             total_distill_saved_bytes =
@@ -286,6 +336,7 @@ impl TokenAuditAnalyzer {
         used_full_transcript: bool,
         no_cache: bool,
         policy: &TokenGuardPolicy,
+        brain_client: &str,
     ) -> Result<TokenAuditReport> {
         let meta = fs::metadata(transcript_path)?;
         let (mtime_secs, mtime_nanos, file_len) = meta_version(&meta);
@@ -311,8 +362,12 @@ impl TokenAuditAnalyzer {
             if !same_source {
                 state = AuditCacheState {
                     source_path: tp_str.clone(),
+                    brain_client: brain_client.to_string(),
                     ..AuditCacheState::default()
                 };
+            }
+            if state.brain_client.is_empty() {
+                state.brain_client = brain_client.to_string();
             }
             process_transcript_from_offset(transcript_path, &mut state, file_len)?;
             state.source_path = tp_str.clone();
@@ -325,7 +380,11 @@ impl TokenAuditAnalyzer {
         let ledger_store = ReadLedgerStore::with_dir(&self.ledger_dir);
         let ledger_summary = ledger_store.inspect_session(conversation_id);
 
-        let window_tokens = resolve_effective_window(policy) as u64;
+        let window_tokens = if state.codex_context_window > 0 {
+            state.codex_context_window
+        } else {
+            resolve_effective_window(policy) as u64
+        };
         let effective_tokens = if state.latest_context_tokens > 0 {
             state.latest_context_tokens
         } else {
@@ -403,7 +462,16 @@ impl TokenAuditAnalyzer {
             &heaviest_calls,
         );
 
+        let resolved_client = if !brain_client.is_empty() {
+            brain_client.to_string()
+        } else if !state.brain_client.is_empty() {
+            state.brain_client.clone()
+        } else {
+            infer_brain_client_from_path(transcript_path)
+        };
+
         Ok(TokenAuditReport {
+            brain_client: resolved_client,
             conversation_id: conversation_id.to_string(),
             transcript_path: tp_str,
             used_full_transcript,
@@ -437,65 +505,148 @@ impl TokenAuditAnalyzer {
         })
     }
 
-    pub(crate) fn resolve_targets(&self, opts: &TokenAuditOptions) -> Result<Vec<(String, PathBuf, bool)>> {
+    pub(crate) fn resolve_targets(
+        &self,
+        opts: &TokenAuditOptions,
+    ) -> Result<Vec<(String, PathBuf, bool, String)>> {
         if let Some(ref raw_path) = opts.path {
             let (chosen, used_full) = select_file_from_path(raw_path, opts.compact_only)?;
             let conv_id = infer_conv_id_from_path(&chosen);
-            return Ok(vec![(conv_id, chosen, used_full)]);
+            let client = opts
+                .client
+                .as_deref()
+                .and_then(normalize_brain_client)
+                .unwrap_or_else(|| infer_brain_client_from_path(&chosen));
+            return Ok(vec![(conv_id, chosen, used_full, client)]);
         }
+
+        let client_filter = opts.client.as_deref().and_then(normalize_brain_client);
 
         if let Some(ref sid) = opts.session {
             let trimmed = sid.trim();
             if trimmed.is_empty() {
                 bail!("--session 不能为空");
             }
-            for root in &self.brain_dirs {
-                let logs = root.join(trimmed).join(".system_generated").join("logs");
-                if logs.is_dir() {
-                    if let Ok((chosen, used_full)) = select_file_from_path(&logs, opts.compact_only)
-                    {
-                        return Ok(vec![(trimmed.to_string(), chosen, used_full)]);
+            if client_filter.as_deref().is_none_or(|c| c == "antigravity") {
+                for root in &self.brain_dirs {
+                    let logs = root.join(trimmed).join(".system_generated").join("logs");
+                    if logs.is_dir() {
+                        if let Ok((chosen, used_full)) =
+                            select_file_from_path(&logs, opts.compact_only)
+                        {
+                            return Ok(vec![(
+                                trimmed.to_string(),
+                                chosen,
+                                used_full,
+                                "antigravity".to_string(),
+                            )]);
+                        }
                     }
                 }
             }
-            bail!("未在 brain 目录找到会话 `{}` 的 transcript 日志", trimmed);
+            if client_filter.as_deref().is_none_or(|c| c == "claude") {
+                for (_, id, p, full) in collect_claude_targets(&self.claude_dirs) {
+                    if id == trimmed || id.contains(trimmed) {
+                        return Ok(vec![(id, p, full, "claude".to_string())]);
+                    }
+                }
+            }
+            if client_filter.as_deref().is_none_or(|c| c == "codex") {
+                for (_, id, p, full) in collect_codex_targets(&self.codex_dirs) {
+                    if id == trimmed || id.contains(trimmed) {
+                        return Ok(vec![(id, p, full, "codex".to_string())]);
+                    }
+                }
+            }
+            bail!("未在宿主机三大脑目录找到会话 `{}` 的 transcript 日志", trimmed);
         }
 
         let want = opts.latest.max(1);
-        let mut found: Vec<(SystemTime, String, PathBuf, bool)> = Vec::new();
-        for root in &self.brain_dirs {
-            let Ok(entries) = fs::read_dir(root) else {
-                continue;
-            };
-            for ent in entries.filter_map(|r| r.ok()) {
-                let dir = ent.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                let conv_id = dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-                let logs = dir.join(".system_generated").join("logs");
-                if !logs.is_dir() {
-                    continue;
-                }
-                if let Ok((chosen, used_full)) = select_file_from_path(&logs, opts.compact_only) {
-                    let mtime = chosen
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(UNIX_EPOCH);
-                    found.push((mtime, conv_id, chosen, used_full));
-                }
-            }
-        }
+        let mut found = self.scan_all_client_targets(opts.compact_only, client_filter.as_deref());
         found.sort_by_key(|a| std::cmp::Reverse(a.0));
         Ok(found
             .into_iter()
             .take(want)
-            .map(|(_, id, p, full)| (id, p, full))
+            .map(|(_, id, p, full, client)| (id, p, full, client))
             .collect())
+    }
+
+    /// 跨三大脑均衡采样目标（防止单一高频客户端挤占全部名额）
+    pub(crate) fn resolve_targets_balanced(
+        &self,
+        opts: &TokenAuditOptions,
+        max_per_client: usize,
+    ) -> Result<Vec<(String, PathBuf, bool, String)>> {
+        if opts.path.is_some() || opts.session.is_some() {
+            return self.resolve_targets(opts);
+        }
+        let client_filter = opts.client.as_deref().and_then(normalize_brain_client);
+        let cap = max_per_client.max(1);
+        let mut out: Vec<(SystemTime, String, PathBuf, bool, String)> = Vec::new();
+        for target_client in ["antigravity", "claude", "codex"] {
+            if client_filter
+                .as_deref()
+                .is_some_and(|c| c != target_client)
+            {
+                continue;
+            }
+            let mut bucket = self.scan_all_client_targets(opts.compact_only, Some(target_client));
+            bucket.sort_by_key(|a| std::cmp::Reverse(a.0));
+            out.extend(bucket.into_iter().take(cap));
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a.0));
+        Ok(out
+            .into_iter()
+            .map(|(_, id, p, full, client)| (id, p, full, client))
+            .collect())
+    }
+
+    fn scan_all_client_targets(
+        &self,
+        compact_only: bool,
+        client_filter: Option<&str>,
+    ) -> Vec<(SystemTime, String, PathBuf, bool, String)> {
+        let mut found: Vec<(SystemTime, String, PathBuf, bool, String)> = Vec::new();
+        if client_filter.is_none_or(|c| c == "antigravity") {
+            for root in &self.brain_dirs {
+                let Ok(entries) = fs::read_dir(root) else {
+                    continue;
+                };
+                for ent in entries.filter_map(|r| r.ok()) {
+                    let dir = ent.path();
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    let conv_id = dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    let logs = dir.join(".system_generated").join("logs");
+                    if !logs.is_dir() {
+                        continue;
+                    }
+                    if let Ok((chosen, used_full)) = select_file_from_path(&logs, compact_only) {
+                        let mtime = chosen
+                            .metadata()
+                            .and_then(|m| m.modified())
+                            .unwrap_or(UNIX_EPOCH);
+                        found.push((mtime, conv_id, chosen, used_full, "antigravity".to_string()));
+                    }
+                }
+            }
+        }
+        if client_filter.is_none_or(|c| c == "claude") {
+            for (mtime, id, p, full) in collect_claude_targets(&self.claude_dirs) {
+                found.push((mtime, id, p, full, "claude".to_string()));
+            }
+        }
+        if client_filter.is_none_or(|c| c == "codex") {
+            for (mtime, id, p, full) in collect_codex_targets(&self.codex_dirs) {
+                found.push((mtime, id, p, full, "codex".to_string()));
+            }
+        }
+        found
     }
 }
 

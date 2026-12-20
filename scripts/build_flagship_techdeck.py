@@ -49,6 +49,7 @@ from deck_engine import (
     vis_quality_gates,
     vis_security_dual_audit,
     vis_storage_tri_engine,
+    vis_strategic_moat_triad,
     vis_tiered_scan_doors,
     vis_vitals_radar_autonomy,
 )
@@ -96,11 +97,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (30 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (31 页)",
             ),
             "script": (
-                "各位技术同行好，这份 30 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 50 到 65 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、60 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
+                "各位技术同行好，这份 31 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 50 到 65 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个存储 SPI、{TABLE_CNT} 张数据表、61 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 Phase 70~75 借鉴 PostgreSQL 插件体系完成的微内核 (`kernel/`) 与周边 (`contrib/`) 大一统实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -806,6 +807,24 @@ def build_tech_deck() -> None:
                 f"全工作区已实现 100% 位置无关交付，搬到任意目录或容器 {TEST_CNT} 项测试全绿。我们同时把「绝不做什么」刻成边界红线，把创造力留给大脑，把确定性留给身体。"
             ),
         },
+        # 24.5 三象限战略护城河与跨大脑主权账本
+        {
+            "eyebrow": "25.5 · STRATEGIC MOAT & SOVEREIGN LEDGER",
+            "title": "三象限护城河与 SovereignLedgerEngine 工程落地",
+            "lead": "零新增表 / 零新增 SPI / 零新增 MCP 工具 · <b>三大脑同口径实测账本</b>",
+            "svg": vis_strategic_moat_triad(animated=True),
+            "anim_caps": [
+                "Step 1/4：象限 A——12~36 个月由厂商商品化，保持薄适配随时退场",
+                "Step 2/4：象限 B——Multi-Brain TokenAuditAnalyzer 同口径对比 Antigravity / Claude / Codex",
+                "Step 3/4：象限 C——只读聚合接力胶囊、协作锁、24h 双域审计、事实底座与熔断/隔离记忆",
+                "Step 4/4：CLI `token-audit --sovereign` + MCP `body_state(sovereign_ledger)` + REST 全端同源",
+            ],
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "作为总设计师，我们不只画三象限战略图，而是零新增表、零新增 SPI、零新增 MCP 工具直接把它工程化成 `SovereignLedgerEngine`。\n"
+                "底层升级 `TokenAuditAnalyzer` 原生解析 Antigravity、Claude Code（含 `cache_creation_input_tokens` 与 `tool_result` 数组块）和 Codex（累计 `total_token_usage` 差分扣减 `cached_input_tokens` 防重复计费）。上层通过 CLI `agent-body hooks token-audit --sovereign`、MCP `body_state(action=\"sovereign_ledger\")`（Dev/Full 开放，Core 严控零膨胀）和 REST `GET /api/v1/body/sovereign-ledger` 三端输出同一份实证护城河账本。"
+            ),
+        },
         # 25 终局与专题系列入口
         {
             "eyebrow": "26 · EPILOGUE · OS EMBODIED SUBSTRATE",
@@ -823,7 +842,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 30 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 31 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

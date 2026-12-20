@@ -1431,7 +1431,7 @@ def build_talk_06() -> None:
 def build_index_hub() -> None:
     """Build visual-first presentation/index.html gallery hub with bespoke architecture banner & icons."""
     cards = [
-        ("01", "脑体分离与 Agent 本体哲学", "01-brain-body-separation.html", "30 min · 14 页", "brain", C_TEAL_D,
+        ("01", "脑体分离与 Agent 本体哲学", "01-brain-body-separation.html", "30 min · 15 页", "brain", C_TEAL_D,
          ["比较优势天平", "六大器官解剖", "递弱代偿红线"]),
         ("02", "宿主机物理感官图谱与零污染扫盘", "02-host-reality-graph.html", "30 min · 16 页", "radar", C_TEAL,
          ["0.2ms /proc 探针", "多模态切片", "用户态三屏障", "事实手工录入"]),
@@ -1598,7 +1598,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">21 页 · 20~28 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">22 页 · 20~28 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -1610,11 +1610,11 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">30 页 · 55~70 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">31 页 · 55~70 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">59 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">61 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
         <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>

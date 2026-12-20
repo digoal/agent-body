@@ -350,6 +350,10 @@ pub(crate) enum HooksCommands {
         no_cache: bool,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
+        #[arg(long, help = "过滤大脑客户端：antigravity / claude / codex / all")]
+        client: Option<String>,
+        #[arg(long, default_value_t = false, help = "输出跨大脑主权效能与护城河账本（象限 B/C 聚合）")]
+        sovereign: bool,
     },
     #[command(about = "基于历史 transcriptPath 的离线回放 A/B Benchmark（对比裸跑 / 静态 Normal / 动态水位）")]
     ReplayBench {

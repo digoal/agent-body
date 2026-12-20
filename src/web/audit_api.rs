@@ -69,6 +69,16 @@ pub(crate) fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
         .get("compact_only")
         .map(|s| matches!(s.as_str(), "1" | "true"))
         .unwrap_or(false);
+    let client = req
+        .query_params
+        .get("client")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let sovereign = req
+        .query_params
+        .get("sovereign")
+        .map(|s| matches!(s.as_str(), "1" | "true"))
+        .unwrap_or(false);
     // GET 端点保持只读无副作用：默认禁用磁盘缓存写入
     let no_cache = true;
 
@@ -79,9 +89,52 @@ pub(crate) fn handle_hooks_token_audit(req: &HttpRequest) -> HttpResponse {
         compact_only,
         no_cache,
         json: true,
+        client,
+        sovereign,
     };
+    if sovereign {
+        return match crate::hooks::SovereignLedgerEngine::build_default_host(&opts, &policy, None) {
+            Ok(rep) => HttpResponse::json(StatusCode::OK, &rep),
+            Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+        };
+    }
     match crate::hooks::TokenAuditAnalyzer::default_host().audit(&opts, &policy) {
         Ok(batch) => HttpResponse::json(StatusCode::OK, &batch),
+        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    }
+}
+
+/// 只读跨大脑主权效能与护城河账本端点 (`GET /api/v1/body/sovereign-ledger?client=&latest=`)
+pub(crate) fn handle_body_sovereign_ledger(
+    req: &HttpRequest,
+    storage: std::sync::Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let cfg = crate::config::Config::load_effective_or_default();
+    let policy = crate::hooks::TokenGuardPolicy::from_config(&cfg);
+    let client = req
+        .query_params
+        .get("client")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let latest = req
+        .query_params
+        .get("latest")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(9)
+        .clamp(1, 30);
+    let opts = crate::hooks::TokenAuditOptions {
+        path: None,
+        session: None,
+        latest,
+        compact_only: false,
+        no_cache: true,
+        json: true,
+        client,
+        sovereign: true,
+    };
+    let store = crate::storage::Storage::new(storage);
+    match crate::hooks::SovereignLedgerEngine::build_default_host(&opts, &policy, Some(&store)) {
+        Ok(rep) => HttpResponse::json(StatusCode::OK, &rep),
         Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

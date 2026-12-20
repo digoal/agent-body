@@ -727,6 +727,8 @@ impl ReplayBenchEngine {
             compact_only: opts.compact_only,
             no_cache: true,
             json: opts.json,
+            client: None,
+            sovereign: false,
         };
         let targets = analyzer.resolve_targets(&audit_opts)?;
         if targets.is_empty() {
@@ -740,7 +742,7 @@ impl ReplayBenchEngine {
         let mut fail_total = 0usize;
         let mut fail_preserved = 0usize;
 
-        for (conv_id, tp, used_full) in targets {
+        for (conv_id, tp, used_full, _client) in targets {
             let rep = Self::replay_single(&conv_id, &tp, used_full, &eff_policy, window_tokens)?;
             total_baseline = total_baseline.saturating_add(rep.baseline_bytes);
             total_static =

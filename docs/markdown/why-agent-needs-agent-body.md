@@ -92,13 +92,27 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 - **Benchmark `v4.1` 帕累托双门禁战报**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：
   - 覆盖 22 大真实工程负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹** 与有效信息密度提升；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**929 项全工作区自动化测试**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 工作台与 16 份演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**945 项全工作区自动化测试**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 工作台与 16 份演说无头全检。
+
+---
+
+## 三象限护城河：什么厂商会自己做，什么厂商不愿做或做不到？
+
+从第一性原理与商业激励切开 `agent-body` 的全部能力（详见 [05-strategic-moat-and-vendor-incentives.md](../idea_doc/05-strategic-moat-and-vendor-incentives.md)）：
+
+| 象限 | 典型能力 | 战略姿态 |
+|---|---|---|
+| **象限 A · 厂商未来会自己解决** | 单客户端读缓存与自动 Compact、云端专属锁定记忆、单仓库静态搜索、静态规则文件 | **主动克制 / 做减法**（如 Track 1 冷启动 `uncached +1.11%`，不盲目叠加冷前缀税） |
+| **象限 B · 损害厂商商业利益（不愿解决）** | 真·跨厂商大脑热切换与零锁定记忆主权、激进省 Token 与跨厂商废料审计（`distill`/ReadLedger/SKILL 泄漏税）、本地 0-Token 确定性执行、第三方问责与记忆熔断 | **护城河 #1**：独立于卖 Token/席位厂商的 **主权与防浪费账本** |
+| **象限 C · 单一 Agent 软件物理硬限（解决不了）** | 跨异构 Agent/跨进程并发控制（锁/WFG/端口/4D防撞）、`OUT_OF_AGENT` 宿主机常驻漂移感知、概率 LLM 环外 Fail-Closed 门禁（`L0~L3`/OOB 令牌）、跨仓库×OS 单元爆炸半径 & Mesh | **护城河 #2**：驻留宿主机的 **跨进程物理控制面** |
+
+> **最大不可替代价值公式**：`不可替代价值 = 跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面`。配套落地的 **`sovereign_ledger`**（`agent-body hooks token-audit --latest 12 --sovereign` / `body_state(action="sovereign_ledger")` / `GET /api/v1/body/sovereign-ledger`）以 **0 新建表、0 新 SPI、0 新顶层 MCP 工具** 原生同口径对比 Antigravity / Claude Code / Codex。
 
 ---
 
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
-底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。最新迭代围绕日常痛点补齐了九项活体治理能力（CLI / MCP `body_state` 59 actions / WebUI 1:1:1 对等）：
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。最新迭代围绕日常痛点补齐了九项活体治理能力（CLI / MCP `body_state` 61 actions / WebUI 1:1:1 对等）：
 
 1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
 2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；
