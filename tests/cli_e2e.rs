@@ -229,6 +229,30 @@ fn test_cli_projection_rebuild_and_check() {
     assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
     let checked_json: serde_json::Value = serde_json::from_slice(&checked.stdout).expect("check json");
     assert_eq!(checked_json["ok"], true);
+
+    let cold_snap = tmp.path().join("cold-backup.sqlite");
+    let exported = run(&[
+        "storage",
+        "export",
+        "--cold",
+        cold_snap.to_str().expect("utf8"),
+        "--json",
+    ]);
+    assert!(exported.status.success(), "{}", String::from_utf8_lossy(&exported.stderr));
+    let export_json: serde_json::Value = serde_json::from_slice(&exported.stdout).expect("export json");
+    assert_eq!(export_json["mode"], "cold_backup");
+    assert!(export_json["bytes"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(export_json["sha256"].as_str().unwrap_or("").len(), 64);
+    assert!(cold_snap.exists());
+    let snap_conn = rusqlite::Connection::open(&cold_snap).expect("open cold snapshot");
+    let snap_tables: i64 = snap_conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count snapshot tables");
+    assert!(snap_tables >= 30);
 }
 
 fn write_isolated_cli_config(tmp: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {

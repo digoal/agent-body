@@ -67,6 +67,20 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                 StorageCommands::Projections { action } => {
                     crate::cli_handlers::projections::handle_projections(action, cfg, storage)?;
                 }
+                StorageCommands::Export { cold, output, json } => {
+                    if !cold {
+                        anyhow::bail!("目前仅支持 --cold 零停机冷快照导出模式");
+                    }
+                    let sqlite = storage.sqlite_provider().ok_or_else(|| {
+                        anyhow::anyhow!("当前存储后端为 {}，仅 SQLite 后端支持冷快照导出", storage.provider_name())
+                    })?;
+                    let report = sqlite.export_cold_snapshot(&output, Some(&cfg.db_path))?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&report)?);
+                    } else {
+                        println!("🧊 SQLite 冷快照导出完成: {} ({} B, tables={}, sha256={})", report.output_path.display(), report.bytes, report.table_count, report.sha256);
+                    }
+                }
                 StorageCommands::Migrate { from, from_url, to, to_url } => {
                     println!("🚀 正在准备执行跨引擎数据迁移: {} -> {} ...", from, to);
                     let src_storage = match from.to_lowercase().as_str() {

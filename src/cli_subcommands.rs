@@ -487,6 +487,15 @@ pub(crate) enum StorageCommands {
     Info,
     #[command(about = "压缩历史 SQLite TEXT 向量为二进制 BLOB、清理归档记忆向量并执行 VACUUM")]
     Compact,
+    #[command(about = "零停机导出一致的独立 SQLite 冷快照（VACUUM INTO + 原子 rename）")]
+    Export {
+        #[arg(long, default_value_t = true, help = "启用零停机冷快照导出模式")]
+        cold: bool,
+        #[arg(value_name = "FILE", help = "目标快照文件路径 (*.sqlite)")]
+        output: PathBuf,
+        #[arg(long, help = "输出 JSON 格式报告")]
+        json: bool,
+    },
     #[command(about = "从规范事件日志重建或检查审计投影")]
     Projections {
         #[command(subcommand)]

@@ -1258,6 +1258,103 @@ class ToolingAntiDriftGateTests(unittest.TestCase):
             self.assertTrue(first_report.exists())
             self.assertTrue(second_report.exists())
 
+    def test_compare_progressive_disclosure_arms_and_anti_pattern_rule(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "real_task_eval_disclosure", ROOT / "scripts/real_task_eval.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Case 1: < 20 tools with forced 2-tool meta-search triggers anti-pattern rule
+        small_arms = {
+            "core10": [
+                {"schema_input_tokens": 900, "turns": 3, "success": True},
+                {"schema_input_tokens": 900, "turns": 4, "success": True},
+            ],
+            "full43": [
+                {"schema_input_tokens": 11500, "turns": 3, "success": True},
+                {"schema_input_tokens": 11500, "turns": 4, "success": True},
+            ],
+            "defer_loading": [
+                {"schema_input_tokens": 1400, "turns": 6, "success": True},
+                {"schema_input_tokens": 1400, "turns": 7, "success": False},
+            ],
+        }
+        small_res = mod.compare_progressive_disclosure_arms(
+            small_arms, active_tool_count=10, meta_search_forced=True
+        )
+        self.assertTrue(small_res["anti_pattern_triggered"])
+        self.assertEqual(small_res["recommended_mode"], "core10")
+        self.assertAlmostEqual(
+            small_res["deltas"]["defer_loading_turn_overhead_vs_core10"], 3.0, places=4
+        )
+        self.assertAlmostEqual(
+            small_res["deltas"]["defer_loading_pass_rate_delta_vs_core10"], -0.5, places=4
+        )
+
+        # Case 2: >= 20 tools recommends defer_loading when schema savings hold & pass rate is non-inferior
+        large_arms = {
+            "core10": [
+                {"schema_input_tokens": 900, "turns": 4, "success": True},
+                {"schema_input_tokens": 900, "turns": 4, "success": False},
+            ],
+            "full43": [
+                {"schema_input_tokens": 12000, "turns": 4, "success": True},
+                {"schema_input_tokens": 12000, "turns": 4, "success": True},
+            ],
+            "defer_loading": [
+                {"schema_input_tokens": 2400, "turns": 5, "success": True},
+                {"schema_input_tokens": 2400, "turns": 5, "success": True},
+            ],
+        }
+        large_res = mod.compare_progressive_disclosure_arms(
+            large_arms, active_tool_count=43, meta_search_forced=False
+        )
+        self.assertFalse(large_res["anti_pattern_triggered"])
+        self.assertEqual(large_res["recommended_mode"], "defer_loading")
+        self.assertAlmostEqual(
+            large_res["deltas"]["defer_loading_schema_token_reduction_vs_full43"], 0.80, places=4
+        )
+        self.assertAlmostEqual(
+            large_res["deltas"]["defer_loading_turn_overhead_vs_core10"], 1.0, places=4
+        )
+        self.assertAlmostEqual(
+            large_res["deltas"]["defer_loading_pass_rate_delta_vs_full43"], 0.0, places=4
+        )
+
+        # Case 3: CLI subcommand enforces exit code 1 when anti-pattern is triggered, 0 otherwise
+        with tempfile.TemporaryDirectory() as tmp:
+            small_file = Path(tmp) / "small.json"
+            large_file = Path(tmp) / "large.json"
+            small_file.write_text(json.dumps(small_arms), encoding="utf-8")
+            large_file.write_text(json.dumps(large_arms), encoding="utf-8")
+
+            bad = run_script(
+                "real_task_eval.py",
+                "compare-disclosure",
+                "--input", str(small_file),
+                "--active-tool-count", "10",
+                "--meta-search-forced",
+            )
+            self.assertEqual(bad.returncode, 1, bad.stderr)
+            self.assertTrue(json.loads(bad.stdout)["anti_pattern_triggered"])
+
+            good = run_script(
+                "real_task_eval.py",
+                "compare-disclosure",
+                "--input", str(large_file),
+                "--active-tool-count", "43",
+            )
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertEqual(json.loads(good.stdout)["recommended_mode"], "defer_loading")
+
+        # Case 4: Missing arm raises ValueError
+        with self.assertRaises(ValueError):
+            mod.compare_progressive_disclosure_arms(
+                {"core10": small_arms["core10"]}, active_tool_count=10
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,15 @@ impl McpToolRegistry {
         crate::api::mcp_schemas::tool_schemas_for_profile(self.profile)
     }
 
+    /// 列出按当前 Profile 暴露的 MCP 工具；`defer_loading` 缺省时对 `dev`/`full` 自动标记非 core10 工具。
+    pub fn list_tools_with_options(&self, defer_loading: Option<bool>) -> Vec<Value> {
+        let should_defer = defer_loading.unwrap_or(matches!(
+            self.profile,
+            crate::config::McpToolProfile::Dev | crate::config::McpToolProfile::Full
+        ));
+        crate::api::mcp_schemas::tool_schemas_with_defer_loading(self.profile, should_defer)
+    }
+
     /// 执行具体工具调用（带策略裁决、L2/L3 规范预写审计与双域自动记账）
     pub fn call_tool(&self, name: &str, args: Value) -> Result<String> {
         if !crate::api::mcp_schemas::tool_allowed_in_profile(self.profile, name) {

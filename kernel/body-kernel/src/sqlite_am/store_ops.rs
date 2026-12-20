@@ -115,7 +115,8 @@ pub(crate) fn event_append(
     } else {
         event.stream.as_str()
     };
-    let inserted = conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let inserted = tx.execute(
         "INSERT INTO kernel_event_log (
             event_id, stream, event_type, source_ext, entity_id, occurred_at, payload_json, evidence_sha256,
             action_id, action_json, schema_version
@@ -136,7 +137,7 @@ pub(crate) fn event_append(
         ],
     )?;
     if inserted == 0 {
-        let existing = event_get(conn, &event.event_id)?
+        let existing = event_get(&tx, &event.event_id)?
             .ok_or_else(|| anyhow::anyhow!("event insert conflicted without existing row"))?;
         let mut expected = event.clone();
         if expected.stream.is_empty() {
@@ -146,6 +147,10 @@ pub(crate) fn event_append(
             bail!("conflicting audit event_id: {}", event.event_id);
         }
     }
+    crate::fault_injection::maybe_inject_fault(
+        crate::fault_injection::FAULT_TX_WRITE_BEFORE_COMMIT,
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -310,6 +315,10 @@ pub(crate) fn lease_try_acquire(
         }
     }
 
+    crate::fault_injection::maybe_inject_fault(
+        crate::fault_injection::FAULT_LOCK_ACQUIRE_AFTER_CHECK,
+    )?;
+
     let max_fence: Option<i64> = tx.query_row(
         "SELECT MAX(fence_token) FROM kernel_leases WHERE resource_type = ?1 AND resource_id = ?2",
         params![req.resource_type, req.resource_id],
@@ -353,6 +362,9 @@ pub(crate) fn lease_try_acquire(
             expires_iso,
             next_fence as i64
         ],
+    )?;
+    crate::fault_injection::maybe_inject_fault(
+        crate::fault_injection::FAULT_TX_WRITE_BEFORE_COMMIT,
     )?;
     tx.commit()?;
     Ok(LeaseOutcome::Acquired(KernelLease {
@@ -494,6 +506,9 @@ pub(crate) fn exec_scoped_migration(
     sql: &str,
 ) -> anyhow::Result<()> {
     ScopedSqlExecutor::execute_on_sqlite(conn, ext_id, table_prefix, sql)?;
+    crate::fault_injection::maybe_inject_fault(
+        crate::fault_injection::FAULT_PROJECTION_UPDATE_MIDWAY,
+    )?;
     let key = format!("{ext_id}:{version}");
     let marker = serde_json::json!({
         "ext_id": ext_id,

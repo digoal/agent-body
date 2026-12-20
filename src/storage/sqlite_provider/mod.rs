@@ -284,6 +284,7 @@ mod assets;
 pub(crate) mod assets_search;
 mod audit;
 mod audit_projection;
+pub mod cold_export;
 mod dictionary;
 mod events;
 mod facts;

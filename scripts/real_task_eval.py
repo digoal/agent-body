@@ -307,6 +307,120 @@ def _ratio_reduction(treatment_val: float | None, baseline_val: float | None) ->
     return 1.0 - treatment_val / baseline_val
 
 
+DISCLOSURE_ARMS = ("core10", "full43", "defer_loading")
+
+
+def compare_progressive_disclosure_arms(
+    arm_records: dict[str, list[dict]],
+    *,
+    active_tool_count: int,
+    meta_search_forced: bool = False,
+) -> dict:
+    """Compare core10 vs full43 vs defer_loading (2-tool meta-search) arms.
+
+    Enforces the anti-pattern rule: when active_tool_count < 20, direct core10
+    exposure MUST be preferred over forced 2-tool meta-search.
+    """
+    if active_tool_count < 1:
+        raise ValueError("active_tool_count must be >= 1")
+    missing = [arm for arm in DISCLOSURE_ARMS if not arm_records.get(arm)]
+    if missing:
+        raise ValueError(f"missing progressive-disclosure arms: {missing}")
+
+    summaries: dict[str, dict] = {}
+    for arm in DISCLOSURE_ARMS:
+        rows = arm_records[arm]
+        schema_tokens: list[float] = []
+        turns: list[float] = []
+        passed_count = 0
+        for row in rows:
+            st = row.get("schema_input_tokens")
+            tv = row.get("turns")
+            ok = row.get("success")
+            if (
+                isinstance(st, bool)
+                or not isinstance(st, (int, float))
+                or not math.isfinite(st)
+                or st < 0
+            ):
+                raise ValueError(f"arm '{arm}' schema_input_tokens must be non-negative finite number")
+            if (
+                isinstance(tv, bool)
+                or not isinstance(tv, (int, float))
+                or not math.isfinite(tv)
+                or tv < 0
+            ):
+                raise ValueError(f"arm '{arm}' turns must be non-negative finite number")
+            if not isinstance(ok, bool):
+                raise ValueError(f"arm '{arm}' success must be boolean")
+            schema_tokens.append(float(st))
+            turns.append(float(tv))
+            if ok:
+                passed_count += 1
+        summaries[arm] = {
+            "runs": len(rows),
+            "schema_input_tokens_median": statistics.median(schema_tokens),
+            "turns_median": statistics.median(turns),
+            "pass_rate": passed_count / len(rows),
+        }
+
+    core = summaries["core10"]
+    full = summaries["full43"]
+    defer = summaries["defer_loading"]
+
+    defer_schema_reduction_vs_full = _ratio_reduction(
+        defer["schema_input_tokens_median"], full["schema_input_tokens_median"]
+    )
+    core_schema_reduction_vs_full = _ratio_reduction(
+        core["schema_input_tokens_median"], full["schema_input_tokens_median"]
+    )
+    defer_turn_overhead_vs_core = defer["turns_median"] - core["turns_median"]
+    defer_pass_rate_delta_vs_core = defer["pass_rate"] - core["pass_rate"]
+    defer_pass_rate_delta_vs_full = defer["pass_rate"] - full["pass_rate"]
+    core_pass_rate_delta_vs_full = core["pass_rate"] - full["pass_rate"]
+
+    anti_pattern_triggered = active_tool_count < 20 and meta_search_forced
+    if active_tool_count < 20:
+        recommended_mode = "core10"
+        recommendation_reason = (
+            "active_tool_count < 20: prefer direct core10 exposure over forced 2-tool meta-search"
+        )
+    elif (
+        defer["pass_rate"] >= full["pass_rate"]
+        and (defer_schema_reduction_vs_full or 0.0) > 0.0
+        and defer_turn_overhead_vs_core <= 2.0
+    ):
+        recommended_mode = "defer_loading"
+        recommendation_reason = (
+            "active_tool_count >= 20: defer_loading reduces schema input tokens with non-inferior pass rate"
+        )
+    else:
+        recommended_mode = "core10" if core["pass_rate"] >= full["pass_rate"] else "full43"
+        recommendation_reason = (
+            "defer_loading did not satisfy non-inferiority, token-saving, and turn-overhead criteria"
+        )
+
+    return {
+        "active_tool_count": active_tool_count,
+        "meta_search_forced": meta_search_forced,
+        "anti_pattern_triggered": anti_pattern_triggered,
+        "recommended_mode": recommended_mode,
+        "recommendation_reason": recommendation_reason,
+        "arms": summaries,
+        "deltas": {
+            "core10_schema_token_reduction_vs_full43": core_schema_reduction_vs_full,
+            "defer_loading_schema_token_reduction_vs_full43": defer_schema_reduction_vs_full,
+            "defer_loading_schema_token_delta_vs_full43": (
+                defer["schema_input_tokens_median"] - full["schema_input_tokens_median"]
+            ),
+            "defer_loading_turn_overhead_vs_core10": defer_turn_overhead_vs_core,
+            "defer_loading_pass_rate_delta_vs_core10": defer_pass_rate_delta_vs_core,
+            "defer_loading_pass_rate_delta_vs_full43": defer_pass_rate_delta_vs_full,
+            "core10_pass_rate_delta_vs_full43": core_pass_rate_delta_vs_full,
+        },
+    }
+
+
 def report(args: argparse.Namespace) -> int:
     validate_report_args(args)
     tasks = load_tasks(Path(args.task_manifest))
@@ -677,6 +791,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="still compute 'passed' in JSON, but exit 0 even if success/token gate thresholds are not met",
     )
+
+    disclosure_parser = subparsers.add_parser(
+        "compare-disclosure",
+        help="compare core10 vs full43 vs defer_loading progressive-disclosure arms from a JSON file",
+    )
+    disclosure_parser.add_argument("--input", required=True, help="JSON file with keys core10, full43, defer_loading")
+    disclosure_parser.add_argument("--active-tool-count", type=int, required=True)
+    disclosure_parser.add_argument("--meta-search-forced", action="store_true")
     return parser
 
 
@@ -688,6 +810,17 @@ def main() -> int:
     try:
         if args.command == "record":
             return record_run(args)
+        if args.command == "compare-disclosure":
+            payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("disclosure comparison input must be a JSON object")
+            result = compare_progressive_disclosure_arms(
+                payload,
+                active_tool_count=args.active_tool_count,
+                meta_search_forced=args.meta_search_forced,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 1 if result["anti_pattern_triggered"] else 0
         if args.command == "report":
             task_total = len(load_tasks(Path(args.task_manifest)))
             if args.tasks < 1 or args.tasks > task_total:

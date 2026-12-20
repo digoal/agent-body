@@ -20,6 +20,7 @@ pub mod catalog;
 pub mod dispatcher;
 pub mod engine;
 mod engine_fdw;
+pub mod fault_injection;
 pub mod hook_chain;
 pub mod mem_am;
 pub mod observability;

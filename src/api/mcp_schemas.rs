@@ -380,6 +380,27 @@ pub fn tool_schemas_for_profile(profile: McpToolProfile) -> Vec<Value> {
     }
 }
 
+/// 按 MCP Profile 生成工具 Schema，并按需为非 `core10` 工具附加 `"defer_loading": true` 渐进披露标记。
+pub fn tool_schemas_with_defer_loading(profile: McpToolProfile, defer_loading: bool) -> Vec<Value> {
+    let mut schemas = tool_schemas_for_profile(profile);
+    if !defer_loading {
+        return schemas;
+    }
+    for schema in &mut schemas {
+        let is_core = schema
+            .get("name")
+            .and_then(|n| n.as_str())
+            .map(|name| CORE_TOOL_NAMES.contains(&name))
+            .unwrap_or(false);
+        if !is_core {
+            if let Some(obj) = schema.as_object_mut() {
+                obj.insert("defer_loading".to_string(), Value::Bool(true));
+            }
+        }
+    }
+    schemas
+}
+
 /// 返回 43 个原生 MCP 工具的完整 JSON Schema 定义（从 mcp_tools.rs 拆分以遵守规约 #28 复杂度红线）
 pub fn all_tool_schemas() -> Vec<Value> {
     let mut schemas = vec![
@@ -1095,6 +1116,40 @@ mod tests {
             core_saving >= 0.90,
             "core profile should save >= 90% vs full, got {:.2}% (core={core_bytes}, full={full_bytes})",
             core_saving * 100.0
+        );
+    }
+
+    #[test]
+    fn defer_loading_marks_only_non_core_tools_and_keeps_core_unchanged() {
+        let core_plain = tool_schemas_for_profile(McpToolProfile::Core);
+        let core_defer = tool_schemas_with_defer_loading(McpToolProfile::Core, true);
+        assert_eq!(core_plain, core_defer);
+        assert!(core_defer.iter().all(|s| s.get("defer_loading").is_none()));
+        assert!(
+            serde_json::to_string(&core_defer).expect("serialize core").len() < 12_000,
+            "core10 schema must stay < 12KB"
+        );
+
+        let full = tool_schemas_with_defer_loading(McpToolProfile::Full, true);
+        assert_eq!(full.len(), 43);
+        let core_count = full
+            .iter()
+            .filter(|s| s.get("defer_loading").is_none())
+            .count();
+        let deferred_count = full
+            .iter()
+            .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
+            .count();
+        assert_eq!(core_count, CORE_TOOL_NAMES.len());
+        assert_eq!(deferred_count, 43 - CORE_TOOL_NAMES.len());
+
+        let dev = tool_schemas_with_defer_loading(McpToolProfile::Dev, true);
+        assert_eq!(dev.len(), CORE_TOOL_NAMES.len() + DEV_EXTRA_TOOL_NAMES.len());
+        assert_eq!(
+            dev.iter()
+                .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
+                .count(),
+            DEV_EXTRA_TOOL_NAMES.len()
         );
     }
 }

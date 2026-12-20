@@ -166,7 +166,12 @@ impl McpServer {
             }
 
             "tools/list" => {
-                let list = self.tools.list_tools();
+                let defer_loading = req
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("defer_loading"))
+                    .and_then(|v| v.as_bool());
+                let list = self.tools.list_tools_with_options(defer_loading);
                 JsonRpcResponse {
                     jsonrpc: "2.0".to_string(),
                     id: Some(id),
@@ -2145,5 +2150,60 @@ mod tests {
         let resp: Value = serde_json::from_str(&resp_str).expect("valid json");
         assert_eq!(resp["id"], 42);
         assert_eq!(resp["result"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn test_mcp_tools_list_defer_loading_param() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let core_server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Core);
+        let ops_server = McpServer::with_profile(storage.clone(), crate::config::McpToolProfile::Ops);
+        let full_server = McpServer::with_profile(storage, crate::config::McpToolProfile::Full);
+
+        let core_raw = core_server
+            .handle_message(r#"{"jsonrpc":"2.0","id":100,"method":"tools/list"}"#)
+            .expect("core tools/list");
+        let core_val: Value = serde_json::from_str(&core_raw).expect("parse core");
+        let core_tools = core_val["result"]["tools"].as_array().expect("core tools");
+        assert_eq!(core_tools.len(), 10);
+        assert!(core_tools.iter().all(|t| t.get("defer_loading").is_none()));
+
+        let full_raw = full_server
+            .handle_message(r#"{"jsonrpc":"2.0","id":101,"method":"tools/list"}"#)
+            .expect("full tools/list");
+        let full_val: Value = serde_json::from_str(&full_raw).expect("parse full");
+        let full_tools = full_val["result"]["tools"].as_array().expect("full tools");
+        assert_eq!(full_tools.len(), 43);
+        assert_eq!(
+            full_tools
+                .iter()
+                .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
+                .count(),
+            33
+        );
+
+        let full_plain_raw = full_server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":102,"method":"tools/list","params":{"defer_loading":false}}"#,
+            )
+            .expect("full plain tools/list");
+        let full_plain_val: Value = serde_json::from_str(&full_plain_raw).expect("parse full plain");
+        let full_plain_tools = full_plain_val["result"]["tools"].as_array().expect("tools");
+        assert_eq!(full_plain_tools.len(), 43);
+        assert!(full_plain_tools.iter().all(|t| t.get("defer_loading").is_none()));
+
+        let ops_defer_raw = ops_server
+            .handle_message(
+                r#"{"jsonrpc":"2.0","id":103,"method":"tools/list","params":{"defer_loading":true}}"#,
+            )
+            .expect("ops defer tools/list");
+        let ops_defer_val: Value = serde_json::from_str(&ops_defer_raw).expect("parse ops");
+        let ops_tools = ops_defer_val["result"]["tools"].as_array().expect("ops tools");
+        assert_eq!(
+            ops_tools
+                .iter()
+                .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
+                .count(),
+            10
+        );
     }
 }

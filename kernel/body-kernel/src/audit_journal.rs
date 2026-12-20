@@ -80,6 +80,9 @@ impl EmitAuditHook for CanonicalAuditJournal {
         match self.append_event(&event) {
             Ok(()) => {
                 if use_outbox {
+                    crate::fault_injection::maybe_inject_fault(
+                        crate::fault_injection::FAULT_PROJECTION_UPDATE_MIDWAY,
+                    )?;
                     Self::delete_outbox_record(&self.table_am, &event.event_id);
                 }
                 Ok(())
@@ -100,6 +103,15 @@ impl CanonicalAuditJournal {
     fn append_event(&self, event: &KernelEventRecord) -> anyhow::Result<()> {
         let mut last_error = None;
         for attempt in 0..3 {
+            if let Err(err) = crate::fault_injection::maybe_inject_fault(
+                crate::fault_injection::FAULT_AUDIT_JOURNAL_BEFORE_FSYNC,
+            ) {
+                last_error = Some(err);
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                continue;
+            }
             match self.table_am.event_append("audit", event) {
                 Ok(()) => return Ok(()),
                 Err(err) => {

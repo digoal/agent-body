@@ -6,6 +6,9 @@ authors = ["digoal 德哥"]
 description = "Agent Body Microkernel Core — System Catalog, Hook Dispatch Chain & Lock-Free Wait Events"
 license = "Apache-2.0"
 
+[features]
+fault-injection = []
+
 [dependencies]
 agent-body-sdk = { path = "../body-sdk" }
 agent-body-protocol = { path = "../body-protocol" }

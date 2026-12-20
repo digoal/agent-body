@@ -24,6 +24,7 @@ pub use capabilities::{
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
+pub use sqlite_provider::cold_export::ColdExportReport;
 pub use sqlite_provider::{SqliteStorageProvider, SCHEMA_SQL};
 pub use pg_provider::{PgStorageProvider, PG_SCHEMA_SQL};
 pub use duckdb_provider::{DuckDbStorageProvider, DUCKDB_SCHEMA_SQL};
