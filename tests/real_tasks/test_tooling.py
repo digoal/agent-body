@@ -1041,6 +1041,23 @@ class BackfillEmbeddingsTests(unittest.TestCase):
         self.assertEqual(mcp_surface["body_state_handler_arms"], 61)
         self.assertEqual(mod._scan_onboarding_cli_ghost_commands(), [])
 
+    def test_retro_snapshot_scans_skills_and_cc8_skills_guard_clean(self) -> None:
+        script_path = ROOT / "skills/agent-body-retrospective/scripts/retro_snapshot.py"
+        spec = importlib.util.spec_from_file_location("retro_snapshot_skills", script_path)
+        assert spec and spec.loader
+        retro_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(retro_mod)
+        self.assertIn("skills/*/SKILL.md", retro_mod.DOC_CLI_SCAN_GLOBS)
+        self.assertIn("skills/*/references/*.md", retro_mod.DOC_CLI_SCAN_GLOBS)
+
+        cs_path = ROOT / "scripts/citizen_sync.py"
+        cs_spec = importlib.util.spec_from_file_location("citizen_sync_cc8", cs_path)
+        assert cs_spec and cs_spec.loader
+        cs_mod = importlib.util.module_from_spec(cs_spec)
+        cs_spec.loader.exec_module(cs_mod)
+        audit = cs_mod.run_cross_citizen_audit()
+        self.assertEqual(audit["checks"]["CC-8_cross_platform_and_skills_guard"], [])
+
 
 class ToolingAntiDriftGateTests(unittest.TestCase):
     def test_canary_30d_ab_eval_pipeline_executes(self) -> None:

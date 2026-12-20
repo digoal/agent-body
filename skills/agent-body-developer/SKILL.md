@@ -1,6 +1,6 @@
 ---
 name: agent-body-developer
-description: 专门用于指导和规范 Agent 持续迭代、维护、演化本项目（Agent Body）的闭环工作流技能。包含断点续传状态机、三方隔离实施（设计→实现→验证）、架构规范约束（严格执行黑白名单颗粒度、放置建议、proc 过滤底噪、FTS5 同步、图拓扑审计、CodeGraph 宏微联邦、MCP 协议一致性）与验收交付准则。适用于：对 agent-body 进行特性扩展、bug 修复、协议升级、性能优化或架构重构。
+description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工作流，包含零重扫开工协议、架构红线、断点续传、测试与门禁验收及交付规范。适用于特性扩展、缺陷修复、协议升级与架构重构。
 ---
 
 # Agent Body 持续迭代技能 (agent-body-developer)
@@ -11,7 +11,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 
 ## 零、零重扫三步开工协议（Zero-Rescan Protocol，必先执行）
 
-任何新会话接手迭代任务时，**严禁全仓 `grep` 或扫描历史 `docs/src_doc/archive/roadmap-phase*.md` / `docs/src_doc/archive/progress-phase*.md`**，必须先执行以下 3 步（2 轮内精准锁定改点）：
+任何新会话接手迭代任务时，**严禁全仓 `grep` 或扫描历史 `docs/src_doc/roadmap-phase*.md` 与 `docs/src_doc/archive/` 归档**，必须先执行以下 3 步（2 轮内精准锁定改点）：
 1. **读 `Tier-0` 入口（仅 2 文件）**：[EVOLUTION_GUIDE.md](../../EVOLUTION_GUIDE.md)（双引擎自进化架构 + 16 类一等公民全景图 + 10 大场景 O(1) 变更触点矩阵）+ 当前活跃 `docs/src_doc/roadmap-endgame-m0-m4.md`；
 2. **跑确定性架构快照与影响路由**：`make evolution-check`（`<200ms` 获取最新计数与零漂移校验）；编码后立即运行 `make citizen-impact`（基于 `git diff` O(1) 列出受影响的毛细血管清单，**严禁靠盲目全仓扫描发现变更面**）；
 3. **查符号用 CodeGraph**：`codegraph explore "<SymbolName>"` 穿透源码定义与调用链。
@@ -74,7 +74,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 | `src/` | Rust 旗舰版源码目录（27 个顶层模块） | 旗舰业务实现与单元测试所在（`<1000L` / 模块） |
 | ├── `src/config/` | 配置文件结构体与 `~/.agent-body/config.toml` 引导、参数校验 | 保持向后兼容 |
 | ├── `src/preflight/` | 运行时环境与依赖完整性预检引擎 | 严格保障可移植部署与优雅降级 |
-| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 12 窄能力 SPI（另含 `AnalyticsProvider`）、37 张表（31 实表 + 6 FTS5 虚表）与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
+| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 13 窄能力 SPI（另含 `AnalyticsProvider`）、37 张表（31 实表 + 6 FTS5 虚表）与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 与 `canonical.rs` | 任何表变更必须同步 schema |
 | ├── `src/audit/` | 双域行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、脱敏防洪与 AOPCC 自进化 | 写入严禁 Panic，强制脱敏 |
 | ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
 | ├── `src/coordination/` | 多 Agent 协作锁中枢 (Port/Dir/File 互斥、TTL、WFG 死锁、Advisory Lock) | 跨 Agent 资源互斥保证 |
@@ -120,7 +120,7 @@ description: 专门用于指导和规范 Agent 持续迭代、维护、演化本
 flowchart TD
     A["步骤 1: 需求对齐与设计查验<br/>(核对 design_doc 与 README)"] --> B["步骤 2: 任务拆解与断点登记<br/>(更新 docs/src_doc/roadmap-endgame-m0-m4.md)"]
     B --> C["步骤 3: 串行编码与单元测试驱动<br/>(TDD + cargo test 局部验证)"]
-    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 945 tests 全绿 + release 构建)"]
+    C --> D["步骤 4: 编译检查与全量回归<br/>(workspace 测试全绿 + release 构建)"]
     D --> E["步骤 5: 文档同步与交付三段式小结<br/>(更新手册/README + 状态标记)"]
 ```
 
@@ -145,11 +145,11 @@ flowchart TD
    - 运行针对性测试：`cargo test <module_name>::tests` 或 `cargo test -p <crate_name>`。
 
 ### 步骤 4: 编译检查与全量回归
-1. 运行全工作区单元与集成测试（推荐设置 `RUST_TEST_THREADS=1` 避免微基准 CPU 争抢）：
+1. 运行主工作区单元与集成测试（推荐设置 `RUST_TEST_THREADS=1` 避免微基准 CPU 争抢）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && RUST_TEST_THREADS=1 cargo test --workspace
    ```
-   **门禁要求**: 全工作区 **945 项测试全部 `ok`**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`），0 failed；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 14 工作台 + 老库无损迁移 E2E）。
+   **门禁要求**: 主工作区测试**全部 `ok`**（含根包、`kernel/*` 及 `contrib/{mem_pg_tx,graph_relate}`，最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为准），0 failed；`Cargo.toml` 中 `workspace.exclude` 解耦的其余 9 项周边扩展与 3 个 `distributions/*`（`kernel-minimal` / `aiops-probe` / `dba-sentinel`）通过 `make check-extensions` 按需校验；改动 Web/Schema/API 时追加通过 `make verify-webui`（Playwright 工作台 + 老库无损迁移 E2E）。
 2. 运行 release 生产构建（旗舰版与精简发行版按需编译）：
    ```bash
    export PATH="$HOME/.cargo/bin:$PATH" && cargo build --release
@@ -215,11 +215,11 @@ flowchart TD
 - [ ] **本体边界与命名兼容自检（规约 #2 & #27）**：是否严守脑体分离不内置业务 LLM 规划循环？自治行为是否遵守 `L0~L3` 权限包络（不越权执行 `L2/L3`）？对外叙事升级为「Agent 本体」的同时，是否保证 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容？
 - [ ] 新增的字段和表结构是否已在 `schema.sql`/`pg_schema.sql`/`duckdb_schema.sql`、`models.rs`、`spi.rs` 保持同步，并在 `src/storage/sqlite_provider/schema_reconcile.rs` 与 `tests/schema_migration_regression.rs` 覆盖老库无损迁移？
 - [ ] **新增外部依赖或环境假设时，是否已同步在 `INSTALL.md` 说明并在 `src/preflight/mod.rs` 中增加预检探针？**
-- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（`evolution-check` + `citizen-audit` 8 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译）与 `RUST_TEST_THREADS=1 cargo test --workspace`（**945 项全绿**）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
+- [ ] 是否运行 `make citizen-impact` 按 16 类一等公民图谱完成了毛细血管传导，并通过 `make quality-gate`（7 项：`evolution-check` + `citizen-audit` 8 项动态交叉审计 + `arch-check` 防腐边界 + `lint-panic` + `lint-hygiene` 位置无关/`>1000L` 清零/`let _ = <= 15`/`18/18 WaitEventId` + `lint-strict` 零警告编译 + `verify-tooling` 工具链单测）与 `RUST_TEST_THREADS=1 cargo test --workspace`（全绿，计数以 `make evolution-check` / `EVOLUTION_GUIDE.md` 为准）？改动 Web/Schema/API/演说时是否已通过 `make verify-webui` 与 `make verify-decks`？
 - [ ] **活体治理与 PDP 门禁自检**：新增或修改 9 大活体治理能力/路由时，是否已接入 `src/web/policy_guard.rs`（含副作用 GET 鉴权与 L1/L2/L3 PDP 评估），并通过 `python3 scripts/verify_webui_e2e.py --mode both`（`12/12`，含 `07_fact_manual.js` 与 `08_memory_override.js`）？
 - [ ] **二进制位置无关与发版一致性自检（规约 #11 & #28）**：生产路径是否 0 处 `env!("CARGO_MANIFEST_DIR")`？改名/核心修复提交后是否已重编安装 `make restart` 并核验 `agent-body --version` hash 与 `HEAD` 一致且 `DQ5 >= 98%`？
 - [ ] 是否执行了 `agent-body preflight` 验证环境诊断通过？
 - [ ] 是否执行了 `cargo build --release` 并且生成了可执行文件？
-- [ ] 相关的文档（`product-manual.md` / `INSTALL.md` / `roadmap-endgame-m0-m4.md`）是否已同步刷新？
+- [ ] 相关的文档（`docs/src_doc/product-manual.md` / `INSTALL.md` / `docs/src_doc/roadmap-endgame-m0-m4.md`）是否已同步刷新？
 - [ ] 工作区改动是否已通过 `make sync-mirror`（`rsync -a --delete --exclude 'target/'`）镜像同步至 `~/new/shared_git/agent-body`？
 - [ ] 是否给出了清晰规范的 Git Commit 建议？

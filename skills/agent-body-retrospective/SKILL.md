@@ -1,6 +1,6 @@
 ---
 name: agent-body-retrospective
-description: Agent Body 持续治理与多轮复盘技能（v7）：覆盖 Post-GA 发布后治理、确定性事实快照采集（双基线反弹、有效 SPI 破防、热点膨胀、止损红线审计、外推/发版文档陈旧、文档 CLI 用法对照工作区与最新 Release、被排除 crate 可构建性、本机运行态与审计表对账漂移、防假绿 CI 探针）、承诺兑现审计、四角色+资深 Canary 用户联合对抗推演、竞品借鉴纪律与 19 大反模式排查。
+description: Agent Body 持续治理与多轮复盘技能：基于确定性快照脚本（retro_snapshot.py）执行承诺兑现审计、四视角联合对抗推演、止损红线核查、冷启动校验与反模式排查，校准唯一活跃路线图。
 ---
 
 # Agent Body 复盘技能（v7）
@@ -114,7 +114,7 @@ python3 skills/agent-body-retrospective/scripts/retro_snapshot.py --markdown --g
 
 ### Step 4: 实证核查与实时状态确认
 
-- 针对高风险发现精读精确的 `file:line`，并用 `rg` 验证全仓生产非测试调用者数。
+- 针对高风险发现精读精确的 `file:line`，并用 `grep -rn`（或已安装时用 `rg`）验证全仓生产非测试调用者数。
 - 运行低成本确定性校验（`make quality-gate`、`make citizen-audit`、`make evolution-check`、`make verify-tooling`）；若本地缺少 `cargo-audit`/`clippy` 等工具必须如实披露工具链差异。
 - 条件允许时检查本机活体数据库只读聚合健康度（库体积、归档清理比例、`contradiction_refs` 实绩、事件对账），但必须屏蔽敏感内容。
 - 需要验证“回收 / 摘要 / 压缩”类结论时，用 `file:…?mode=ro` 或 sqlite3 backup API 把活体库复制到隔离目录再跑写操作；绝不在宿主机状态目录上执行 `storage compact`、`uninstall` 等写操作。
@@ -145,7 +145,7 @@ git status --short
 git diff --stat
 ```
 
-确认 `roadmap_split_brain_warnings` 归零、无任何产品 Rust 代码与历史复盘/HTML 被误改，最终向用户输出精炼中文三段式总结（文件路径 / 做了什么 / 验证结果、核心决策与下一步建议），全部文件引用使用可点击 `file://` 链接。
+确认 `eval_and_governance.roadmap_consistency.warnings` 归零、无任何产品 Rust 代码与历史复盘/HTML 被误改，最终向用户输出精炼中文三段式总结（文件路径 / 做了什么 / 验证结果、核心决策与下一步建议），全部文件引用使用可点击 `file://` 链接。
 
 ## Deliverable Outline (灵性组织，禁止机械套壳)
 

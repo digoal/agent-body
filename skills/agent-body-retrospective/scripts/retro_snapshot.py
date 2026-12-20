@@ -931,7 +931,14 @@ CLI_SOURCE_FILES = (
     "src/cli_fact_subcommands.rs",
     "src/cli_memory_args.rs",
 )
-DOC_CLI_SCAN_GLOBS = ("README.md", "INSTALL.md", "docs/eval/*.md", "docs/manual/*.md")
+DOC_CLI_SCAN_GLOBS = (
+    "README.md",
+    "INSTALL.md",
+    "docs/eval/*.md",
+    "docs/manual/*.md",
+    "skills/*/SKILL.md",
+    "skills/*/references/*.md",
+)
 BUILTIN_CLI_FLAGS = {"help", "version"}
 
 

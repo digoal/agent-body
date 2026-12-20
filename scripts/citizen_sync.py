@@ -748,6 +748,57 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
             checks["CC-8_cross_platform_and_skills_guard"].append(
                 f"skills 目录存在未登记到 C15 的技能包: {rel_sk}"
             )
+    # Skills 专项动态防漂移校验（仅作用于 skills/**/*.md，防止测试数 / action 数 / 窄能力 SPI 假绿）
+    mcp_schemas_p = ROOT / "src/api/mcp_schemas.rs"
+    body_state_action_cnt: int | None = None
+    if mcp_schemas_p.exists():
+        ms_txt = mcp_schemas_p.read_text(encoding="utf-8")
+        m_act = re.search(r"ALL_BODY_STATE_ACTIONS[^=]*=\s*&\[(.*?)\];", ms_txt, re.S)
+        if m_act:
+            body_state_action_cnt = len(re.findall(r'"([^"]+)"', m_act.group(1)))
+    caps_p = ROOT / "src/storage/capabilities.rs"
+    cap_trait_cnt: int | None = None
+    if caps_p.exists():
+        cap_trait_cnt = len(
+            re.findall(r"(?m)^pub trait \w+", caps_p.read_text(encoding="utf-8"))
+        )
+    re_skill_tests = re.compile(
+        r"\b(\d{3,4})\s*(?:项(?:全工作区|工作区)?(?:自动(?:化)?)?测试|项全绿|tests?\s*全绿|Passed|workspace\s*tests)",
+        re.I,
+    )
+    re_skill_actions = re.compile(
+        r"body_state`?\s*(?:共|含|全量)?\s*\*{0,2}(\d+)\*{0,2}\s*个?\s*action"
+    )
+    re_skill_caps = re.compile(r"\b(\d+)\s*(?:个)?窄能力\s*SPI")
+    for sk_md in sorted((ROOT / "skills").rglob("*.md")):
+        rel_md = sk_md.relative_to(ROOT).as_posix()
+        sk_txt = sk_md.read_text(encoding="utf-8")
+        for m in re_skill_tests.finditer(sk_txt):
+            if _is_hist(sk_txt, m.start(), m.end()):
+                continue
+            if int(m.group(1)) != verified_tests:
+                ln = sk_txt[: m.start()].count("\n") + 1
+                checks["CC-8_cross_platform_and_skills_guard"].append(
+                    f"{rel_md}:{ln} 发现过期测试数量 {m.group(1)} (Manifest 为 {verified_tests})"
+                )
+        if body_state_action_cnt is not None:
+            for m in re_skill_actions.finditer(sk_txt):
+                if _is_hist(sk_txt, m.start(), m.end()):
+                    continue
+                if int(m.group(1)) != body_state_action_cnt:
+                    ln = sk_txt[: m.start()].count("\n") + 1
+                    checks["CC-8_cross_platform_and_skills_guard"].append(
+                        f"{rel_md}:{ln} body_state action 数漂移: 声明 {m.group(1)}，源码为 {body_state_action_cnt}"
+                    )
+        if cap_trait_cnt is not None:
+            for m in re_skill_caps.finditer(sk_txt):
+                if _is_hist(sk_txt, m.start(), m.end()):
+                    continue
+                if int(m.group(1)) != cap_trait_cnt:
+                    ln = sk_txt[: m.start()].count("\n") + 1
+                    checks["CC-8_cross_platform_and_skills_guard"].append(
+                        f"{rel_md}:{ln} 窄能力 SPI trait 数漂移: 声明 {m.group(1)}，源码为 {cap_trait_cnt}"
+                    )
 
     total_errors = sum(len(v) for v in checks.values())
     return {
