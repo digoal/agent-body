@@ -6,6 +6,14 @@ use agent_body_sdk::{AutonomyLevel, ExtensionKind, ExtensionMeta, SDK_API_VERSIO
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
+pub mod supply_chain;
+
+pub use supply_chain::{
+    compute_capability_digest, scan_tool_metadata_for_poisoning, verify_plugin_admission,
+    CapabilityPin, PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding,
+    PoisonScanReport,
+};
+
 /// JSON-RPC 2.0 协议版本常量
 pub const JSONRPC_VERSION: &str = "2.0";
 
@@ -16,8 +24,19 @@ pub const METHOD_FDW_SCAN: &str = "fdw.scan";
 pub const METHOD_FDW_POLL_DRIFT: &str = "fdw.poll_drift";
 pub const METHOD_AUDIT_EMIT: &str = "audit.emit";
 
+/// 扩展工具调用示例声明（Anthropic `input_examples` 模式，单工具上限 5 条）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolExampleSpec {
+    pub tool_name: String,
+    #[serde(default)]
+    pub input_examples: Vec<serde_json::Value>,
+}
+
+/// 单个工具允许声明的最大 `input_examples` 数量
+pub const MAX_TOOL_INPUT_EXAMPLES: usize = 5;
+
 /// `<ext>.control.toml` 顶层结构
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExtensionControlManifest {
     pub extension: ExtensionSection,
     pub schema: SchemaSection,
@@ -48,7 +67,7 @@ pub struct SchemaSection {
     pub default_autonomy: AutonomyLevel,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CapabilitiesSection {
     #[serde(default)]
     pub provides_types: Vec<String>,
@@ -60,6 +79,8 @@ pub struct CapabilitiesSection {
     pub provides_hooks: Vec<String>,
     #[serde(default)]
     pub provides_procs: Vec<String>,
+    #[serde(default)]
+    pub input_examples: Vec<ToolExampleSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +154,24 @@ impl ExtensionControlManifest {
                 "schema.table_prefix '{}' 必须严格等于 '{expected_prefix}'",
                 self.schema.table_prefix
             );
+        }
+
+        for spec in &self.capabilities.input_examples {
+            if spec.tool_name.trim().is_empty() {
+                bail!(
+                    "扩展 '{}' 的 capabilities.input_examples 存在空 tool_name",
+                    self.extension.id
+                );
+            }
+            if spec.input_examples.len() > MAX_TOOL_INPUT_EXAMPLES {
+                bail!(
+                    "扩展 '{}' 的工具 '{}' input_examples 数量 {} 超过上限 {}",
+                    self.extension.id,
+                    spec.tool_name,
+                    spec.input_examples.len(),
+                    MAX_TOOL_INPUT_EXAMPLES
+                );
+            }
         }
 
         if self.extension.kind == ExtensionKind::OutOfProcess {
@@ -467,5 +506,59 @@ max_output_bytes = 131072
         assert_eq!(METHOD_FDW_EXPLAIN_SOURCE, "fdw.explain_source");
         assert_eq!(METHOD_FDW_POLL_DRIFT, "fdw.poll_drift");
         assert_eq!(METHOD_AUDIT_EMIT, "audit.emit");
+    }
+
+    #[test]
+    fn input_examples_validation_accepts_up_to_five_and_rejects_excess() {
+        let valid = r#"
+[extension]
+id = "demo_ext"
+version = "0.1.0"
+kind = "compiled_crate"
+
+[schema]
+table_prefix = "ext_demo_ext__"
+
+[capabilities]
+provides_procs = ["demo_proc"]
+
+[[capabilities.input_examples]]
+tool_name = "demo_proc"
+input_examples = [{ target = "node-1" }, { target = "node-2" }]
+"#;
+        let parsed = ExtensionControlManifest::from_toml_str(valid);
+        assert!(parsed.is_ok(), "expected valid input_examples manifest: {parsed:?}");
+
+        let too_many = r#"
+[extension]
+id = "demo_ext"
+version = "0.1.0"
+kind = "compiled_crate"
+
+[schema]
+table_prefix = "ext_demo_ext__"
+
+[[capabilities.input_examples]]
+tool_name = "demo_proc"
+input_examples = [{ i = 1 }, { i = 2 }, { i = 3 }, { i = 4 }, { i = 5 }, { i = 6 }]
+"#;
+        let err = ExtensionControlManifest::from_toml_str(too_many).unwrap_err();
+        assert!(err.to_string().contains("input_examples"));
+
+        let empty_name = r#"
+[extension]
+id = "demo_ext"
+version = "0.1.0"
+kind = "compiled_crate"
+
+[schema]
+table_prefix = "ext_demo_ext__"
+
+[[capabilities.input_examples]]
+tool_name = "   "
+input_examples = [{ i = 1 }]
+"#;
+        let err2 = ExtensionControlManifest::from_toml_str(empty_name).unwrap_err();
+        assert!(err2.to_string().contains("tool_name"));
     }
 }

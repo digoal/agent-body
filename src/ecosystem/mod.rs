@@ -3,6 +3,7 @@ pub mod contacts;
 pub mod router;
 pub mod skill_vault;
 pub mod governance;
+pub mod plugin_security;
 mod governance_scan;
 mod governance_collision;
 mod skill_vault_fs;

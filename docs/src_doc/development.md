@@ -51,6 +51,7 @@ agent-body/
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
 ├── tests/                   # 30 个集成、契约、PG 18 压测/睡眠整理/M2记忆评估/M3百万流、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 744 项测试)
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
+│   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── superset_search_regression.rs  # Phase 79 超集检索、DB Trigram 模糊、5000+ 无截断与防噪门禁回归
 │   ├── relate_graph_integration.rs    # Relate openCypher 图谱扩展与多跳影响分析集成测试
 │   ├── schema_migration_regression.rs # 老库列改名/补列无损自愈、FTS5 重建、WAL 上限与 CJK 回退回归

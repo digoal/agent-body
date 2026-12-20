@@ -606,3 +606,66 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
     }
     schemas
 }
+
+/// 按需返回复杂 L1/L2 工具的 Anthropic 风格 `input_examples`（1~3 条典型入参示例）。
+/// 不直接内联进 L0 `core10` 默认 schema，避免膨胀工具列表上下文税（保持 `< 12KB`）。
+pub fn tool_input_examples(tool_name: &str) -> Option<Vec<Value>> {
+    match tool_name {
+        "body_state" => Some(vec![
+            serde_json::json!({ "action": "vitals" }),
+            serde_json::json!({ "action": "locks", "lock_action": "list" }),
+            serde_json::json!({
+                "action": "handoff_save",
+                "from_brain": "agy",
+                "session_id": "sess-demo-01",
+                "goal_summary": "Complete M3 conformance verification",
+                "active_files": ["tests/m3_conformance_kit.rs"]
+            }),
+        ]),
+        "body_memory_add" => Some(vec![
+            serde_json::json!({
+                "type": "decision",
+                "content": "Pin external plugin capabilities with SHA-256 digests and fail closed on mismatch.",
+                "summary": "Fail-closed capability pinning policy"
+            }),
+            serde_json::json!({
+                "type": "experience",
+                "content": "On macOS, unset CPLUS_INCLUDE_PATH and pass SDK c++/v1 via CXXFLAGS when running cargo test.",
+                "summary": "macOS cargo test CXXFLAGS fix"
+            }),
+        ]),
+        "body_links_impact" => Some(vec![
+            serde_json::json!({ "target": "config.example.toml", "max_depth": 2 }),
+            serde_json::json!({ "target": "8080", "max_depth": 1 }),
+        ]),
+        "body_asset_register" => Some(vec![
+            serde_json::json!({
+                "name": "agent-body-cli",
+                "asset_type": "project",
+                "path": "/Users/digoal/new/src/agent-body",
+                "description": "Host embodiment runtime workspace"
+            }),
+            serde_json::json!({
+                "name": "evolution-guide",
+                "asset_type": "doc",
+                "path": "/Users/digoal/new/src/agent-body/EVOLUTION_GUIDE.md",
+                "description": "Architecture living map"
+            }),
+        ]),
+        "body_lock_acquire" => Some(vec![
+            serde_json::json!({
+                "resource_type": "port",
+                "resource_id": "8080",
+                "scope": "exclusive",
+                "ttl_seconds": 300
+            }),
+            serde_json::json!({
+                "resource_type": "directory",
+                "resource_id": "/opt/app/config",
+                "scope": "shared",
+                "ttl_seconds": 120
+            }),
+        ]),
+        _ => None,
+    }
+}

@@ -18,6 +18,7 @@
 
 mod audit_journal;
 pub mod catalog;
+pub mod conformance;
 pub mod dispatcher;
 pub mod engine;
 mod engine_fdw;
@@ -34,6 +35,11 @@ pub mod wait_events;
 
 pub use catalog::{
     init_catalog_schema, topo_sort_extensions, CatalogStore, ExtensionRecord, ExtensionState,
+};
+pub use conformance::{
+    check_evidence_tuple_sha256, check_mcp_jsonrpc_and_examples, check_pdp_and_l3_hard_floor,
+    check_storage_am_contract, check_storage_am_parity, check_supply_chain_admission,
+    run_plugin_conformance_suite, ConformanceCheck, ConformanceSuiteReport,
 };
 pub use dispatcher::{
     DispatchError, DispatchSuccess, HttpRequest, HttpResponse, KernelDispatcher, ParityEntry,

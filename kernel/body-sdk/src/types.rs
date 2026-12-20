@@ -64,13 +64,7 @@ impl EvidenceTuple {
         feed_str(&mut hasher, "payload", &payload_canon);
 
         let digest = hasher.finalize();
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut out = String::with_capacity(64);
-        for byte in digest {
-            out.push(HEX[(byte >> 4) as usize] as char);
-            out.push(HEX[(byte & 0x0f) as usize] as char);
-        }
-        out
+        bytes_to_hex(&digest)
     }
 
     /// 计算并回填 `evidence_sha256`
@@ -85,7 +79,25 @@ impl EvidenceTuple {
     }
 }
 
-fn canonical_json_string(val: &serde_json::Value) -> String {
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// 计算字节切片的确定性小写 SHA-256 十六进制摘要
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    bytes_to_hex(&hasher.finalize())
+}
+
+/// 生成按对象键字典序排列的规范 JSON 字符串（确保摘要与键序无关）
+pub fn canonical_json_string(val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::Object(map) => {
             let mut sorted: BTreeMap<&str, &serde_json::Value> = BTreeMap::new();
