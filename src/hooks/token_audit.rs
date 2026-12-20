@@ -81,6 +81,8 @@ pub struct ToolAttributionItem {
 pub struct EpochSummary {
     pub planner_turns: usize,
     pub total_input_tokens: u64,
+    #[serde(default)]
+    pub total_cache_creation_tokens: u64,
     pub total_cache_read_tokens: u64,
     pub total_output_tokens: u64,
     pub tool_calls_dispatched: usize,
@@ -178,6 +180,8 @@ pub(crate) struct ToolAccumulator {
 pub(crate) struct EpochAccumulator {
     pub(crate) planner_turns: usize,
     pub(crate) total_input_tokens: u64,
+    #[serde(default)]
+    pub(crate) total_cache_creation_tokens: u64,
     pub(crate) total_cache_read_tokens: u64,
     pub(crate) total_output_tokens: u64,
     pub(crate) tool_calls_dispatched: usize,
@@ -415,6 +419,7 @@ impl TokenAuditAnalyzer {
         let all_denom = state
             .all_epochs
             .total_input_tokens
+            .saturating_add(state.all_epochs.total_cache_creation_tokens)
             .saturating_add(state.all_epochs.total_cache_read_tokens);
         let cache_hit_pct = if all_denom > 0 {
             round1((state.all_epochs.total_cache_read_tokens as f64 / all_denom as f64) * 100.0)

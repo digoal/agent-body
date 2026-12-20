@@ -506,11 +506,39 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
         http_call(port, "GET", "/api/v1/hooks/generate?client=invalid_client", None, None).await;
     assert_eq!(st_hg_bad, 400);
 
-    // 4b. Sovereign Ledger 只读 REST 端点 & arbitrary path 防护
+    // 4b. Sovereign Ledger 只读 REST 端点、WebUI 面板与 arbitrary path 防护
     let (st_sl, _, b_sl) =
         http_call(port, "GET", "/api/v1/body/sovereign-ledger?latest=3", None, None).await;
     assert_eq!(st_sl, 200, "sovereign-ledger failed: {}", b_sl);
-    assert!(b_sl.contains("agent-body.sovereign_ledger.v1"));
+    let sl_json: Value = serde_json::from_str(&b_sl).expect("valid sovereign ledger json");
+    assert_eq!(
+        sl_json.get("schema_version").and_then(|v| v.as_str()),
+        Some("agent-body.sovereign_ledger.v1")
+    );
+    let qb = sl_json
+        .get("quadrant_b_vendor_conflict")
+        .expect("quadrant_b_vendor_conflict");
+    assert!(qb.get("brains_enforced").and_then(|v| v.as_array()).is_some());
+    assert!(qb.get("brains_read_only").and_then(|v| v.as_array()).is_some());
+    let qc = sl_json
+        .get("quadrant_c_hard_limits")
+        .expect("quadrant_c_hard_limits");
+    assert!(qc.get("cross_brain_handoff_count").and_then(|v| v.as_u64()).is_some());
+    if let Some(rows) = sl_json.get("per_brain").and_then(|v| v.as_array()) {
+        for row in rows {
+            assert!(
+                row.get("effective_input_cost_units").is_some(),
+                "missing effective_input_cost_units in row: {}",
+                row
+            );
+        }
+    }
+    let (st_idx, _, b_idx) = http_call(port, "GET", "/", None, None).await;
+    assert_eq!(st_idx, 200);
+    assert!(b_idx.contains("btn-hooks-sovereign-ledger"));
+    let (st_js, _, b_js) = http_call(port, "GET", "/app.js", None, None).await;
+    assert_eq!(st_js, 200);
+    assert!(b_js.contains("runSovereignLedger"));
 
     let (st_ta_bad, _, _) = http_call(
         port,

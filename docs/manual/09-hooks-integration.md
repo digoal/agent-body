@@ -218,7 +218,7 @@ flowchart LR
 `TokenAuditAnalyzer` 原生发现并按字节游标增量解析三大异构大脑客户端日志：
 
 - **Antigravity**：`~/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript[_full].jsonl`
-- **Claude Code**：`~/.claude/projects/<slug>/<session_id>.jsonl`（解析 `message.model`、`cache_creation_input_tokens`、`tool_use`/`tool_result`）
+- **Claude Code**：`~/.claude/projects/<slug>/<session_id>.jsonl`（解析 `message.model`、独立剥离 `cache_creation_input_tokens` 不折入基础输入、`tool_use`/`tool_result`）
 - **Codex**：`~/.codex/sessions/**/*.jsonl`（按 `total_token_usage` 累计差分防重计，并扣减已含的 `cached_input_tokens`）
 
 ```bash
@@ -227,7 +227,13 @@ agent-body hooks token-audit --client all --latest 12 --sovereign
 agent-body hooks token-audit --client codex --latest 5 --json
 ```
 
+**关键诚实口径字段（`sovereign_ledger` v1）**：
+- `total_cache_creation_tokens` / `cache_write_pct`：独立核算 Claude Code 等客户端的缓存写入惩罚，不再混入 `total_input_tokens`；
+- `effective_input_cost_units`（`EFF_UNITS`）：统一加权输入成本单位 = `1.0 × IN_TOK + 1.25 × CACHE_WR + 0.1 × CACHE_RD`（用于跨大脑归一化对比，不等同厂商实际美元账单）；
+- `enforcement_tier` & `control_plane_status`（`CTRL`）：区分具备 OS 级拦截能力的 `os_pretool_hook`（`antigravity`/`claude`）与仅软规则引导的 `soft_rules_only`（`codex`），并按真实拦截/蒸馏/胶囊信号标注 `active_enforced` vs `read_only_log`（绝不虚报“已接入”）；
+- `cross_brain_handoff_count` / `resumed_checkpoint_count`：严格区分同源恢复与真正的异构大脑接力闭环，宿主机资产与事实图节点/边计数直接走数据库精确 `SELECT COUNT(*)`（消除旧版 5,000/10,000 截断）。
+
 对应三端同源入口：
 - **MCP**：`body_state(action="sovereign_ledger", client="all", latest=12)`（开放于 `dev`/`ops`/`full`，不膨胀 `core` 档位）
-- **Web REST**：`GET /api/v1/body/sovereign-ledger?client=&latest=` 与 `GET /api/v1/hooks/token-audit?client=&sovereign=1`（HTTP 端点禁用任意 `path` 参数并强制 `no_cache=true`）
+- **Web REST & UI**：WebUI 治理 → Hooks 运维独立卡片（`#btn-hooks-sovereign-ledger`）调用 `GET /api/v1/body/sovereign-ledger?client=&latest=`；同时支持 `GET /api/v1/hooks/token-audit?client=&sovereign=1`（HTTP 端点禁用任意 `path` 参数并强制 `no_cache=true`）
 

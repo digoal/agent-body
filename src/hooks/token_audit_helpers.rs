@@ -290,7 +290,7 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
                 .and_then(|x| x.as_u64())
                 .unwrap_or(0);
             let out_tok = v.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
-            record_planner_tokens(state, inp, cache, out_tok);
+            record_planner_tokens(state, inp, 0, cache, out_tok);
 
             if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
                 if !m.trim().is_empty() {
@@ -379,24 +379,27 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
                     .get("message")
                     .and_then(|m| m.get("usage"))
                     .or_else(|| v.get("usage"));
-                let base_inp = u
-                    .and_then(|x| x.get("input_tokens"))
-                    .and_then(|x| x.as_u64())
-                    .unwrap_or(ctx_tok);
                 let cache_create = u
                     .and_then(|x| x.get("cache_creation_input_tokens"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0);
-                let inp = base_inp.saturating_add(cache_create);
-                let cache = u
+                let cache_read = u
                     .and_then(|x| x.get("cache_read_input_tokens"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0);
+                let base_inp = u
+                    .and_then(|x| x.get("input_tokens"))
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(if cache_create == 0 && cache_read == 0 {
+                        ctx_tok
+                    } else {
+                        0
+                    });
                 let out_tok = u
                     .and_then(|x| x.get("output_tokens"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0);
-                record_planner_tokens(state, inp, cache, out_tok);
+                record_planner_tokens(state, base_inp, cache_create, cache_read, out_tok);
             }
             if let Some(arr) = v
                 .get("message")
@@ -501,8 +504,14 @@ fn apply_transcript_record(state: &mut AuditCacheState, v: &Value) {
     }
 }
 
-pub(crate) fn record_planner_tokens(state: &mut AuditCacheState, inp: u64, cache: u64, out_tok: u64) {
-    let ctx = inp.saturating_add(cache);
+pub(crate) fn record_planner_tokens(
+    state: &mut AuditCacheState,
+    inp: u64,
+    cache_creation: u64,
+    cache_read: u64,
+    out_tok: u64,
+) {
+    let ctx = inp.saturating_add(cache_creation).saturating_add(cache_read);
     if ctx > 0 {
         state.latest_context_tokens = ctx;
         state.peak_context_tokens = state.peak_context_tokens.max(ctx);
@@ -510,7 +519,9 @@ pub(crate) fn record_planner_tokens(state: &mut AuditCacheState, inp: u64, cache
     for ep in [&mut state.all_epochs, &mut state.active_epoch] {
         ep.planner_turns = ep.planner_turns.saturating_add(1);
         ep.total_input_tokens = ep.total_input_tokens.saturating_add(inp);
-        ep.total_cache_read_tokens = ep.total_cache_read_tokens.saturating_add(cache);
+        ep.total_cache_creation_tokens =
+            ep.total_cache_creation_tokens.saturating_add(cache_creation);
+        ep.total_cache_read_tokens = ep.total_cache_read_tokens.saturating_add(cache_read);
         ep.total_output_tokens = ep.total_output_tokens.saturating_add(out_tok);
     }
 }
@@ -710,6 +721,7 @@ pub(crate) fn summarize_epoch(acc: &EpochAccumulator) -> EpochSummary {
     EpochSummary {
         planner_turns: acc.planner_turns,
         total_input_tokens: acc.total_input_tokens,
+        total_cache_creation_tokens: acc.total_cache_creation_tokens,
         total_cache_read_tokens: acc.total_cache_read_tokens,
         total_output_tokens: acc.total_output_tokens,
         tool_calls_dispatched: acc.tool_calls_dispatched,

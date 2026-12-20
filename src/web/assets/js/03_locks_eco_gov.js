@@ -743,3 +743,89 @@ async function runHooksReplayBench() {
   }
 }
 
+/* ─── Sovereign Ledger (象限 B × C 跨大脑主权效能与护城河账本) ────── */
+async function runSovereignLedger() {
+  const box = document.getElementById("hooks-sovereign-ledger-box");
+  if (!box) return;
+  const client = document.getElementById("hooks-sl-client")?.value || "all";
+  const latestRaw = Number(document.getElementById("hooks-sl-latest")?.value || "12");
+  const latest = Number.isFinite(latestRaw) ? Math.max(1, Math.min(30, latestRaw)) : 12;
+  const qs = new URLSearchParams({ latest: String(latest) });
+  if (client && client !== "all") qs.set("client", client);
+  box.innerHTML = '<div class="muted-text">正在聚合跨大脑主权效能与护城河账本...</div>';
+  mirrorBlackScreen(
+    `agent-body hooks token-audit --sovereign --client ${client} --latest ${latest}`,
+    "body_state",
+    { action: "sovereign_ledger", client, latest }
+  );
+  try {
+    const res = await apiGet(`/api/v1/body/sovereign-ledger?${qs.toString()}`);
+    const qb = res.quadrant_b_vendor_conflict || {};
+    const qc = res.quadrant_c_hard_limits || {};
+    const rows = Array.isArray(res.per_brain) ? res.per_brain : [];
+    const insights = Array.isArray(res.insights) ? res.insights : [];
+    const detectedCnt = Array.isArray(qb.brains_detected) ? qb.brains_detected.length : 0;
+    const enforcedCnt = Array.isArray(qb.brains_enforced) ? qb.brains_enforced.length : 0;
+    const graphLabel = qc.storage_attached
+      ? `${qc.fact_nodes_count ?? 0} / ${qc.fact_edges_count ?? 0}`
+      : "-";
+    const handoffLabel = qc.storage_attached
+      ? `${qc.cross_brain_handoff_count ?? 0} / ${qc.checkpoint_count ?? 0}`
+      : "-";
+    const tableRows = rows.length
+      ? rows.map((r) => {
+          const deny = (Number(r.read_ledger_hook_denies) || 0) + (Number(r.token_guard_denies) || 0);
+          const isEnforced = r.control_plane_status === "active_enforced";
+          const ctrlBadge = isEnforced
+            ? '<span class="badge badge-ok">enforced</span>'
+            : '<span class="badge">log_only</span>';
+          return `<tr>
+            <td><strong>${esc(String(r.brain_client || "-"))}</strong></td>
+            <td>${esc(String(r.sessions ?? 0))}</td>
+            <td>${esc(String(r.planner_turns ?? 0))}</td>
+            <td>${esc(String(r.total_input_tokens ?? 0))}</td>
+            <td>${esc(String(r.total_cache_creation_tokens ?? 0))}</td>
+            <td>${esc(String(r.total_cache_read_tokens ?? 0))}</td>
+            <td>${esc(Number(r.avg_cache_hit_pct ?? 0).toFixed(1))}%</td>
+            <td>${esc(Number(r.effective_input_cost_units ?? 0).toFixed(1))}</td>
+            <td>${esc(String(r.total_distill_saved_bytes ?? 0))} B</td>
+            <td>${esc(String(deny))}</td>
+            <td>${ctrlBadge}</td>
+          </tr>`;
+        }).join("")
+      : '<tr><td colspan="11" class="empty">暂未扫描到三大脑 transcript 日志</td></tr>';
+    const insightItems = insights.length
+      ? `<ul class="mt-8" style="padding-left:18px;font-size:12.5px;line-height:1.55;">${insights.map((s) => `<li>${esc(String(s))}</li>`).join("")}</ul>`
+      : "";
+    box.innerHTML = `
+      <div style="font-size:12.5px;padding:6px 10px;border-radius:6px;background:var(--bg-elev,rgba(125,140,145,0.08));margin-bottom:8px;">
+        <strong>价值公式：</strong>${esc(String(res.value_formula || "-"))}
+      </div>
+      <div class="summary-kpi-row">
+        <div class="summary-kpi"><span class="sk-label">采样会话数</span><span class="sk-val">${esc(String(res.scanned_sessions ?? 0))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">已观测 / 已实装大脑</span><span class="sk-val">${esc(`${detectedCnt} / ${enforcedCnt}`)}</span></div>
+        <div class="summary-kpi"><span class="sk-label">精确事实节点 / 边</span><span class="sk-val">${esc(graphLabel)}</span></div>
+        <div class="summary-kpi"><span class="sk-label">24h OUT_OF_AGENT</span><span class="sk-val">${esc(String(qc.storage_attached ? (qc.audit_24h_out_of_agent ?? 0) : "-"))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">跨大脑接力闭环 / 胶囊</span><span class="sk-val">${esc(handoffLabel)}</span></div>
+        <div class="summary-kpi"><span class="sk-label">SKILL 常驻泄漏税</span><span class="sk-val c-warn">~${esc(String(qb.skill_leaked_description_tokens ?? 0))} tok/轮</span></div>
+      </div>
+      <div class="mt-8" style="overflow-x:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>BRAIN</th><th>SESS</th><th>TURNS</th><th>IN_TOK</th><th>CACHE_WR</th><th>CACHE_RD</th>
+              <th>HIT%</th><th>EFF_UNITS</th><th>DISTILL_SV</th><th>DENY</th><th>CTRL</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+      ${insightItems}
+      <div class="muted-text mt-8" style="font-size:11.5px;">${esc(String(res.honest_notice || ""))}</div>
+      ${rawJsonDrawer(res, "查看 Sovereign Ledger 明细 JSON")}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">Sovereign Ledger 查询失败: ${esc(e.message)}</div>`;
+  }
+}
+

@@ -814,15 +814,17 @@ def build_tech_deck() -> None:
             "lead": "零新增表 / 零新增 SPI / 零新增 MCP 工具 · <b>三大脑同口径实测账本</b>",
             "svg": vis_strategic_moat_triad(animated=True),
             "anim_caps": [
-                "Step 1/4：象限 A——12~36 个月由厂商商品化，保持薄适配随时退场",
-                "Step 2/4：象限 B——Multi-Brain TokenAuditAnalyzer 同口径对比 Antigravity / Claude / Codex",
-                "Step 3/4：象限 C——只读聚合接力胶囊、协作锁、24h 双域审计、事实底座与熔断/隔离记忆",
-                "Step 4/4：CLI `token-audit --sovereign` + MCP `body_state(sovereign_ledger)` + REST 全端同源",
+                "Step 1/4：象限 A——订阅制 COGS 驱动单端省 Token 内化，保持薄适配与可卸载设计",
+                "Step 2/4：象限 B——独立剥离 cache_creation_tokens，按 1.0x/1.25x/0.1x 核算 EFF_UNITS 并诚实标注 enforced vs log_only",
+                "Step 3/4：象限 C——精确 SELECT COUNT(*) 消除 5000/10000 截断，严格区分同源恢复与异构跨大脑接力闭环",
+                "Step 4/4：CLI + MCP body_state(sovereign_ledger) + WebUI 治理面板 1:1:1 同源交付",
             ],
             "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
             "script": (
-                "作为总设计师，我们不只画三象限战略图，而是零新增表、零新增 SPI、零新增 MCP 工具直接把它工程化成 `SovereignLedgerEngine`。\n"
-                "底层升级 `TokenAuditAnalyzer` 原生解析 Antigravity、Claude Code（含 `cache_creation_input_tokens` 与 `tool_result` 数组块）和 Codex（累计 `total_token_usage` 差分扣减 `cached_input_tokens` 防重复计费）。上层通过 CLI `agent-body hooks token-audit --sovereign`、MCP `body_state(action=\"sovereign_ledger\")`（Dev/Full 开放，Core 严控零膨胀）和 REST `GET /api/v1/body/sovereign-ledger` 三端输出同一份实证护城河账本。"
+                "作为总设计师，我们不只画三象限战略图，而是零新增表、零新增 SPI、零新增 MCP 工具直接把它做成诚实可验证的 `SovereignLedgerEngine`。\n"
+                "第一，把 API 按量计费与固定订阅席位的商业激励分开：单端省 Token 是过渡杠杆，跨大脑加权成本路由、零锁定主权、第三方问责与离线脱敏才是永久护城河。\n"
+                "第二，工程上堵死四个失真口子：独立剥离 Claude `cache_creation_input_tokens` 并按 `1.0x / 1.25x / 0.1x` 输出 `EFF_UNITS`；如实区分 `os_pretool_hook` 与 `soft_rules_only`、`active_enforced` 与 `read_only_log`；事实节点/边/资产直接走数据库精确 `COUNT(*)`；接力胶囊严格统计异构跨大脑闭环次数。\n"
+                "第三，CLI、MCP `body_state(action=\"sovereign_ledger\")` 与 WebUI 治理面板三端 1:1:1 同源落地。"
             ),
         },
         # 25 终局与专题系列入口

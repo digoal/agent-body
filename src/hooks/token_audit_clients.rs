@@ -167,7 +167,7 @@ pub(crate) fn apply_codex_event_msg(state: &mut AuditCacheState, payload: Option
                 if d_in > 0 || d_cached > 0 || d_out > 0 {
                     // Codex input_tokens 已包含 cached_input_tokens，需扣减防止重复计费
                     let uncached = d_in.saturating_sub(d_cached);
-                    record_planner_tokens(state, uncached, d_cached, d_out);
+                    record_planner_tokens(state, uncached, 0, d_cached, d_out);
                 }
             } else if let Some(last) = info.get("last_token_usage") {
                 let last_in = last.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -178,7 +178,7 @@ pub(crate) fn apply_codex_event_msg(state: &mut AuditCacheState, payload: Option
                 let last_out = last.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
                 if last_in > 0 || last_cached > 0 || last_out > 0 {
                     let uncached = last_in.saturating_sub(last_cached);
-                    record_planner_tokens(state, uncached, last_cached, last_out);
+                    record_planner_tokens(state, uncached, 0, last_cached, last_out);
                 }
             }
             if let Some(last_in) = info
@@ -443,7 +443,8 @@ mod tests {
         let rep = &batch.sessions[0];
         assert_eq!(rep.brain_client, "claude");
         assert_eq!(rep.latest_model, "claude-sonnet-4-5");
-        assert_eq!(rep.all_epochs.total_input_tokens, 3_500);
+        assert_eq!(rep.all_epochs.total_input_tokens, 1_000);
+        assert_eq!(rep.all_epochs.total_cache_creation_tokens, 2_500);
         assert_eq!(rep.all_epochs.total_cache_read_tokens, 4_000);
         assert_eq!(rep.all_epochs.tool_calls_dispatched, 1);
         assert_eq!(rep.user_turns, 1);

@@ -37,21 +37,37 @@ pub struct BrainComparisonRow {
     pub sessions: usize,
     pub planner_turns: usize,
     pub total_input_tokens: u64,
+    #[serde(default)]
+    pub total_cache_creation_tokens: u64,
     pub total_cache_read_tokens: u64,
     pub total_output_tokens: u64,
     pub avg_cache_hit_pct: f64,
+    #[serde(default)]
+    pub cache_write_pct: f64,
+    #[serde(default)]
+    pub effective_input_cost_units: f64,
     pub total_tool_output_bytes: u64,
     pub total_distill_saved_bytes: u64,
     pub read_ledger_hook_denies: usize,
     pub token_guard_denies: usize,
     pub outline_injections: usize,
+    #[serde(default)]
+    pub enforcement_tier: String,
+    #[serde(default)]
+    pub control_plane_status: String,
 }
 
 /// 象限 B：损害厂商商业利益的独立防浪费/零锁定护城河摘要
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VendorConflictMoatSummary {
     pub brains_detected: Vec<String>,
+    #[serde(default)]
+    pub brains_enforced: Vec<String>,
+    #[serde(default)]
+    pub brains_read_only: Vec<String>,
     pub cross_brain_sessions: usize,
+    #[serde(default)]
+    pub total_cache_creation_tokens: u64,
     pub total_tool_output_bytes: u64,
     pub distill_hits: usize,
     pub distill_saved_bytes: u64,
@@ -71,6 +87,12 @@ pub struct VendorConflictMoatSummary {
 pub struct HardLimitMoatSummary {
     pub storage_attached: bool,
     pub checkpoint_count: usize,
+    #[serde(default)]
+    pub checkpoints_truncated: bool,
+    #[serde(default)]
+    pub resumed_checkpoint_count: usize,
+    #[serde(default)]
+    pub cross_brain_handoff_count: usize,
     pub distinct_checkpoint_brains: Vec<String>,
     pub active_coordination_locks: usize,
     pub expired_coordination_locks: usize,
@@ -104,9 +126,11 @@ struct BrainAgg {
     sessions: usize,
     planner_turns: usize,
     total_input_tokens: u64,
+    total_cache_creation_tokens: u64,
     total_cache_read_tokens: u64,
     total_output_tokens: u64,
     total_tool_output_bytes: u64,
+    distill_hits: usize,
     total_distill_saved_bytes: u64,
     read_ledger_hook_denies: usize,
     token_guard_denies: usize,
@@ -171,6 +195,9 @@ impl SovereignLedgerEngine {
             agg.total_input_tokens = agg
                 .total_input_tokens
                 .saturating_add(report.all_epochs.total_input_tokens);
+            agg.total_cache_creation_tokens = agg
+                .total_cache_creation_tokens
+                .saturating_add(report.all_epochs.total_cache_creation_tokens);
             agg.total_cache_read_tokens = agg
                 .total_cache_read_tokens
                 .saturating_add(report.all_epochs.total_cache_read_tokens);
@@ -180,6 +207,7 @@ impl SovereignLedgerEngine {
             agg.total_tool_output_bytes = agg
                 .total_tool_output_bytes
                 .saturating_add(report.all_epochs.total_tool_output_bytes);
+            agg.distill_hits = agg.distill_hits.saturating_add(report.savings.distill_hits);
             agg.total_distill_saved_bytes = agg
                 .total_distill_saved_bytes
                 .saturating_add(report.savings.distill_saved_bytes);
@@ -193,6 +221,9 @@ impl SovereignLedgerEngine {
                 .outline_injections
                 .saturating_add(report.savings.outline_injections);
 
+            q_b.total_cache_creation_tokens = q_b
+                .total_cache_creation_tokens
+                .saturating_add(report.all_epochs.total_cache_creation_tokens);
             q_b.total_tool_output_bytes = q_b
                 .total_tool_output_bytes
                 .saturating_add(report.all_epochs.total_tool_output_bytes);
@@ -214,33 +245,75 @@ impl SovereignLedgerEngine {
                 .saturating_add(report.savings.outline_injections);
         }
 
+        let (q_c, checkpoint_from_families) = collect_hard_limits(storage);
+
         let per_brain: Vec<BrainComparisonRow> = brain_map
             .into_iter()
             .map(|(client, a)| {
-                let denom = a.total_input_tokens.saturating_add(a.total_cache_read_tokens);
+                let denom = a
+                    .total_input_tokens
+                    .saturating_add(a.total_cache_creation_tokens)
+                    .saturating_add(a.total_cache_read_tokens);
                 let avg_cache_hit_pct = if denom > 0 {
                     round1((a.total_cache_read_tokens as f64 / denom as f64) * 100.0)
                 } else {
                     0.0
+                };
+                let cache_write_pct = if denom > 0 {
+                    round1((a.total_cache_creation_tokens as f64 / denom as f64) * 100.0)
+                } else {
+                    0.0
+                };
+                let effective_input_cost_units = round1(
+                    a.total_input_tokens as f64
+                        + a.total_cache_creation_tokens as f64 * 1.25
+                        + a.total_cache_read_tokens as f64 * 0.1,
+                );
+                let enforcement_tier = brain_enforcement_tier(&client).to_string();
+                let family = normalize_checkpoint_brain_family(&client);
+                let enforced = a.distill_hits > 0
+                    || a.read_ledger_hook_denies > 0
+                    || a.token_guard_denies > 0
+                    || a.outline_injections > 0
+                    || checkpoint_from_families.contains(&family);
+                let control_plane_status = if enforced {
+                    "active_enforced".to_string()
+                } else {
+                    "read_only_log".to_string()
                 };
                 BrainComparisonRow {
                     brain_client: client,
                     sessions: a.sessions,
                     planner_turns: a.planner_turns,
                     total_input_tokens: a.total_input_tokens,
+                    total_cache_creation_tokens: a.total_cache_creation_tokens,
                     total_cache_read_tokens: a.total_cache_read_tokens,
                     total_output_tokens: a.total_output_tokens,
                     avg_cache_hit_pct,
+                    cache_write_pct,
+                    effective_input_cost_units,
                     total_tool_output_bytes: a.total_tool_output_bytes,
                     total_distill_saved_bytes: a.total_distill_saved_bytes,
                     read_ledger_hook_denies: a.read_ledger_hook_denies,
                     token_guard_denies: a.token_guard_denies,
                     outline_injections: a.outline_injections,
+                    enforcement_tier,
+                    control_plane_status,
                 }
             })
             .collect();
 
         q_b.brains_detected = per_brain.iter().map(|r| r.brain_client.clone()).collect();
+        q_b.brains_enforced = per_brain
+            .iter()
+            .filter(|r| r.control_plane_status == "active_enforced")
+            .map(|r| r.brain_client.clone())
+            .collect();
+        q_b.brains_read_only = per_brain
+            .iter()
+            .filter(|r| r.control_plane_status == "read_only_log")
+            .map(|r| r.brain_client.clone())
+            .collect();
         q_b.cross_brain_sessions = scanned_sessions;
 
         if !native_skill_dirs.is_empty() {
@@ -260,7 +333,6 @@ impl SovereignLedgerEngine {
             q_b.skill_audit_note = Some("未配置原生 SKILL 扫描目录".to_string());
         }
 
-        let q_c = collect_hard_limits(storage);
         let insights = build_insights(&per_brain, &q_b, &q_c);
 
         Ok(SovereignLedgerReport {
@@ -272,7 +344,7 @@ impl SovereignLedgerEngine {
             quadrant_b_vendor_conflict: q_b,
             quadrant_c_hard_limits: q_c,
             insights,
-            honest_notice: "本账本仅聚合宿主机真实 transcript、SKILL 目录与只读存储投影；ReadLedger 省流字节为 48B/行估算口径，其余为实测计数，零捏造数据。".to_string(),
+            honest_notice: "本账本仅聚合宿主机真实 transcript、SKILL 目录与只读精确 COUNT(*) 存储投影；EFF_UNITS 为相对输入权重 (普通输入 1.0x + cache_creation 1.25x + cache_read 0.1x) 非账单美元；ReadLedger 省流字节为 48B/行估算口径，其余为实测计数，零捏造数据。".to_string(),
         })
     }
 
@@ -289,21 +361,84 @@ impl SovereignLedgerEngine {
     }
 }
 
-fn collect_hard_limits(storage: Option<&Storage>) -> HardLimitMoatSummary {
+fn normalize_checkpoint_brain_family(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.starts_with("hook:agy:")
+        || lower == "antigravity"
+        || lower == "agy"
+        || lower.starts_with("gemini")
+        || lower.contains("antigravity")
+    {
+        "antigravity".to_string()
+    } else if lower.contains("claude") {
+        "claude".to_string()
+    } else if lower.contains("codex") || lower.contains("openai") {
+        "codex".to_string()
+    } else if lower.contains("cursor") {
+        "cursor".to_string()
+    } else {
+        lower
+    }
+}
+
+fn brain_enforcement_tier(client: &str) -> &'static str {
+    match client.trim().to_ascii_lowercase().as_str() {
+        "antigravity" | "agy" | "claude" | "claude-code" => "os_pretool_hook",
+        "codex" | "openai-codex" => "soft_rules_only",
+        _ => "unknown",
+    }
+}
+
+fn is_non_brain_resume_sentinel(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "" | "superseded" | "expired" | "cancelled" | "canceled"
+    )
+}
+
+fn collect_hard_limits(storage: Option<&Storage>) -> (HardLimitMoatSummary, BTreeSet<String>) {
+    let mut from_families = BTreeSet::new();
     let Some(store) = storage else {
-        return HardLimitMoatSummary::default();
+        return (HardLimitMoatSummary::default(), from_families);
     };
     let mut s = HardLimitMoatSummary {
         storage_attached: true,
         ..HardLimitMoatSummary::default()
     };
-    if let Ok(cps) = store.list_body_checkpoints(None, 200) {
+    if let Ok(cps) = store.list_body_checkpoints(None, 10_000) {
         s.checkpoint_count = cps.len();
-        let brains: BTreeSet<String> = cps
-            .into_iter()
-            .map(|c| c.from_brain.trim().to_string())
-            .filter(|b| !b.is_empty())
-            .collect();
+        s.checkpoints_truncated = cps.len() >= 10_000;
+        let mut brains = BTreeSet::new();
+        for c in cps {
+            let raw_from = c.from_brain.trim();
+            if !raw_from.is_empty() {
+                brains.insert(raw_from.to_string());
+            }
+            let from_family = normalize_checkpoint_brain_family(raw_from);
+            if !from_family.is_empty() {
+                from_families.insert(from_family.clone());
+            }
+            let real_resume_to = c
+                .resumed_by_brain
+                .as_deref()
+                .map(str::trim)
+                .filter(|to| !is_non_brain_resume_sentinel(to));
+            let is_resumed = real_resume_to.is_some()
+                || (c.status == "resumed"
+                    && c.resumed_by_brain
+                        .as_deref()
+                        .map(|to| !is_non_brain_resume_sentinel(to))
+                        .unwrap_or(true));
+            if is_resumed {
+                s.resumed_checkpoint_count = s.resumed_checkpoint_count.saturating_add(1);
+            }
+            if let Some(to_brain) = real_resume_to {
+                let to_family = normalize_checkpoint_brain_family(to_brain);
+                if !from_family.is_empty() && !to_family.is_empty() && to_family != from_family {
+                    s.cross_brain_handoff_count = s.cross_brain_handoff_count.saturating_add(1);
+                }
+            }
+        }
         s.distinct_checkpoint_brains = brains.into_iter().collect();
     }
     if let Ok(locks) = store.list_coordination_locks(None) {
@@ -318,14 +453,12 @@ fn collect_hard_limits(storage: Option<&Storage>) -> HardLimitMoatSummary {
         s.audit_24h_out_of_agent = audit.out_of_agent_count;
         s.audit_24h_failed_or_blocked = audit.failed_or_blocked_count;
     }
-    if let Ok(nodes) = store.list_all_fact_nodes(5000) {
-        s.fact_nodes_count = nodes.len();
+    if let Ok(graph) = store.fact_graph_counts() {
+        s.fact_nodes_count = graph.total_nodes;
+        s.fact_edges_count = graph.total_edges;
     }
-    if let Ok(edges) = store.list_all_fact_edges(10000) {
-        s.fact_edges_count = edges.len();
-    }
-    if let Ok(assets) = store.list_assets(5000) {
-        s.assets_count = assets.len();
+    if let Ok(assets) = store.asset_vitals_stats() {
+        s.assets_count = assets.total_assets;
     }
     if let Ok(demoted) = MemoryDemoteEngine::list_demoted(store, 500) {
         s.demoted_memories_count = demoted.len();
@@ -333,7 +466,7 @@ fn collect_hard_limits(storage: Option<&Storage>) -> HardLimitMoatSummary {
     if let Ok(quarantined) = store.list_quarantined_memories(500, None) {
         s.quarantined_memories_count = quarantined.len();
     }
-    s
+    (s, from_families)
 }
 
 fn build_insights(
@@ -342,19 +475,62 @@ fn build_insights(
     q_c: &HardLimitMoatSummary,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    if q_b.brains_detected.len() >= 2 {
+    if !q_b.brains_detected.is_empty() {
         out.push(format!(
-            "已实现 {} 大异构大脑统一纳管与同口径审计（{}），打破单一厂商云端记忆锁定。",
+            "控制面覆盖实况：已观测日志大脑 {} 个 ({})，其中已实装拦截/接力 {} 个 ({})，仅只读日志 {} 个 ({})。",
             q_b.brains_detected.len(),
-            q_b.brains_detected.join(" / ")
-        ));
-    } else if q_b.brains_detected.len() == 1 {
-        out.push(format!(
-            "当前仅采样到单一活跃大脑（{}）；接入更多客户端后本账本将自动呈现跨厂商成本对照。",
-            q_b.brains_detected[0]
+            q_b.brains_detected.join(" / "),
+            q_b.brains_enforced.len(),
+            if q_b.brains_enforced.is_empty() {
+                "-".to_string()
+            } else {
+                q_b.brains_enforced.join(" / ")
+            },
+            q_b.brains_read_only.len(),
+            if q_b.brains_read_only.is_empty() {
+                "-".to_string()
+            } else {
+                q_b.brains_read_only.join(" / ")
+            }
         ));
     } else {
         out.push("当前未发现可读会话 transcript，请检查 --client 或宿主机三大脑日志目录。".to_string());
+    }
+    if !q_b.brains_read_only.is_empty() {
+        let mut hints = Vec::new();
+        if q_b.brains_read_only.iter().any(|b| b == "claude") {
+            hints.push("claude 可执行 `agent-body hooks generate --client claude --write` 启用 OS PreToolUse 硬拦截".to_string());
+        }
+        if q_b.brains_read_only.iter().any(|b| b == "codex") {
+            hints.push("codex 当前缺乏原生 PreToolUse OS 阻断钩子，属软规则引导 (`soft_rules_only`)".to_string());
+        }
+        let suffix = if hints.is_empty() {
+            String::new()
+        } else {
+            format!("；建议：{}", hints.join("；"))
+        };
+        out.push(format!(
+            "接入缺口诊断：{} 仅观测到只读日志，尚未捕获 Hook 拦截或接力胶囊信号{}",
+            q_b.brains_read_only.join(" / "),
+            suffix
+        ));
+    }
+    if q_c.storage_attached && q_c.checkpoint_count > 0 {
+        if q_c.cross_brain_handoff_count == 0 {
+            out.push(format!(
+                "跨大脑接力实况：当前 {} 条胶囊全部源于单一来源族 ({})，真实跨大脑接力闭环为 0 次（已恢复 {} 次）。",
+                q_c.checkpoint_count,
+                q_c.distinct_checkpoint_brains.join(", "),
+                q_c.resumed_checkpoint_count
+            ));
+        } else {
+            out.push(format!(
+                "跨大脑接力闭环：共 {} 条胶囊，其中 {} 次完成异构大脑接力恢复（累计恢复 {} 次）。",
+                q_c.checkpoint_count,
+                q_c.cross_brain_handoff_count,
+                q_c.resumed_checkpoint_count
+            ));
+        }
     }
     if let (Some(best), Some(worst)) = (
         per_brain
@@ -370,6 +546,14 @@ fn build_insights(
             out.push(format!(
                 "PrefixCache 命中率对比：{} ({:.1}%) 高于 {} ({:.1}%)，可据此动态路由长上下文任务。",
                 best.brain_client, best.avg_cache_hit_pct, worst.brain_client, worst.avg_cache_hit_pct
+            ));
+        }
+    }
+    for r in per_brain {
+        if r.total_cache_creation_tokens > 0 {
+            out.push(format!(
+                "缓存写惩罚观测：{} 产生 {} cache_creation tok（占输入分母 {:.1}%，按 1.25x 计入 EFF_UNITS）。",
+                r.brain_client, r.total_cache_creation_tokens, r.cache_write_pct
             ));
         }
     }
@@ -416,21 +600,28 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
         out.push_str("  (暂未扫描到三大脑 transcript 日志)\n");
     } else {
         out.push_str(&format!(
-            "  {:<13} {:>4} {:>6} {:>10} {:>10} {:>7} {:>11} {:>10} {:>4}\n",
-            "BRAIN", "SESS", "TURNS", "IN_TOK", "CACHE_TOK", "HIT%", "TOOL_BYTES", "DISTILL_SV", "DENY"
+            "  {:<12} {:>4} {:>5} {:>10} {:>9} {:>10} {:>6} {:>11} {:>10} {:>4} {:<8}\n",
+            "BRAIN", "SESS", "TURNS", "IN_TOK", "CACHE_WR", "CACHE_RD", "HIT%", "EFF_UNITS", "DISTILL_SV", "DENY", "CTRL"
         ));
         for r in &rep.per_brain {
+            let ctrl = if r.control_plane_status == "active_enforced" {
+                "enforced"
+            } else {
+                "log_only"
+            };
             out.push_str(&format!(
-                "  {:<13} {:>4} {:>6} {:>10} {:>10} {:>6.1}% {:>11} {:>10} {:>4}\n",
+                "  {:<12} {:>4} {:>5} {:>10} {:>9} {:>10} {:>5.1}% {:>11.1} {:>10} {:>4} {:<8}\n",
                 r.brain_client,
                 r.sessions,
                 r.planner_turns,
                 r.total_input_tokens,
+                r.total_cache_creation_tokens,
                 r.total_cache_read_tokens,
                 r.avg_cache_hit_pct,
-                r.total_tool_output_bytes,
+                r.effective_input_cost_units,
                 r.total_distill_saved_bytes,
-                r.read_ledger_hook_denies + r.token_guard_denies
+                r.read_ledger_hook_denies + r.token_guard_denies,
+                ctrl
             ));
         }
     }
@@ -438,14 +629,26 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
     let b = &rep.quadrant_b_vendor_conflict;
     out.push_str("\n[象限 B · 反厂商商业利益护城河（零锁定 × 独立防浪费）]\n");
     out.push_str(&format!(
-        "  - 已检测大脑: {} | 跨大脑采样会话: {} | 总工具输出: {} B\n",
+        "  - 已观测大脑: {} | 已实装控制面: {} | 仅只读日志: {}\n",
         if b.brains_detected.is_empty() {
             "-".to_string()
         } else {
             b.brains_detected.join(", ")
         },
-        b.cross_brain_sessions,
-        b.total_tool_output_bytes
+        if b.brains_enforced.is_empty() {
+            "-".to_string()
+        } else {
+            b.brains_enforced.join(", ")
+        },
+        if b.brains_read_only.is_empty() {
+            "-".to_string()
+        } else {
+            b.brains_read_only.join(", ")
+        }
+    ));
+    out.push_str(&format!(
+        "  - 跨大脑采样会话: {} | 缓存写 tok: {} | 总工具输出: {} B\n",
+        b.cross_brain_sessions, b.total_cache_creation_tokens, b.total_tool_output_bytes
     ));
     out.push_str(&format!(
         "  - distill 实测省流: {} B ({} 次) | ReadLedger 拦截: {} 次 (~{} B, 48B/行估算) | TokenGuard 阻断: {} | Outline: {}\n",
@@ -473,13 +676,16 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
         out.push_str("  - 存储引擎未挂载（纯零 DB 模式仅输出象限 B 账本）\n");
     } else {
         out.push_str(&format!(
-            "  - 跨大脑接力胶囊: {} 条 (来源大脑: {})\n",
+            "  - 接力胶囊: {} 条{} (来源: {} | 已恢复: {} | 跨大脑闭环: {})\n",
             c.checkpoint_count,
+            if c.checkpoints_truncated { " [TRUNC>=10000]" } else { "" },
             if c.distinct_checkpoint_brains.is_empty() {
                 "-".to_string()
             } else {
                 c.distinct_checkpoint_brains.join(", ")
-            }
+            },
+            c.resumed_checkpoint_count,
+            c.cross_brain_handoff_count
         ));
         out.push_str(&format!(
             "  - 跨进程协作锁: 活跃 {} / 过期 {} | 24h 物理审计: 总 {} (IN_AGENT {} / OUT_OF_AGENT {} / 阻断失败 {})\n",
@@ -491,7 +697,7 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
             c.audit_24h_failed_or_blocked
         ));
         out.push_str(&format!(
-            "  - 宿主机事实底座: 资产 {} | 事实节点 {} / 边 {} | 熔断记忆 {} | 隔离记忆 {}\n",
+            "  - 宿主机事实底座 (精确 COUNT): 资产 {} | 事实节点 {} / 边 {} | 熔断记忆 {} | 隔离记忆 {}\n",
             c.assets_count,
             c.fact_nodes_count,
             c.fact_edges_count,
@@ -678,12 +884,180 @@ mod tests {
         assert!(names.contains(&"antigravity"), "missing antigravity: {:?}", names);
         assert!(names.contains(&"claude"), "missing claude: {:?}", names);
         assert!(names.contains(&"codex"), "missing codex: {:?}", names);
+        let claude = report
+            .per_brain
+            .iter()
+            .find(|r| r.brain_client == "claude")
+            .expect("claude row");
+        assert_eq!(claude.total_input_tokens, 2_000);
+        assert_eq!(claude.total_cache_creation_tokens, 1_000);
+        assert_eq!(claude.total_cache_read_tokens, 7_000);
+        assert!((claude.cache_write_pct - 10.0).abs() < 0.01);
+        assert!((claude.effective_input_cost_units - 3_950.0).abs() < 0.01);
+        assert_eq!(claude.enforcement_tier, "os_pretool_hook");
+        assert_eq!(claude.control_plane_status, "read_only_log");
+        let agy = report
+            .per_brain
+            .iter()
+            .find(|r| r.brain_client == "antigravity")
+            .expect("antigravity row");
+        assert_eq!(agy.control_plane_status, "active_enforced");
+        let codex = report
+            .per_brain
+            .iter()
+            .find(|r| r.brain_client == "codex")
+            .expect("codex row");
+        assert_eq!(codex.enforcement_tier, "soft_rules_only");
+        assert_eq!(codex.control_plane_status, "read_only_log");
+        assert_eq!(
+            report.quadrant_b_vendor_conflict.brains_enforced,
+            vec!["antigravity".to_string()]
+        );
+        assert_eq!(
+            report.quadrant_b_vendor_conflict.brains_read_only,
+            vec!["claude".to_string(), "codex".to_string()]
+        );
+        assert_eq!(
+            report.quadrant_b_vendor_conflict.total_cache_creation_tokens,
+            1_000
+        );
         assert_eq!(report.quadrant_b_vendor_conflict.distill_saved_bytes, 9_500);
         assert!(report.quadrant_c_hard_limits.storage_attached);
 
         let rendered = format_sovereign_ledger_table(&report);
         assert!(rendered.contains("SovereignLedger"));
+        assert!(rendered.contains("CACHE_WR"));
+        assert!(rendered.contains("EFF_UNITS"));
+        assert!(rendered.contains("enforced"));
+        assert!(rendered.contains("log_only"));
         assert!(rendered.contains(SOVEREIGN_VALUE_FORMULA));
+    }
+
+    #[test]
+    fn test_sovereign_ledger_exact_counts_and_cross_brain_handoff() {
+        use crate::storage::models::{BodyCheckpointRecord, FactEdgeRecord, FactNodeRecord};
+
+        let storage = Storage::open_in_memory().expect("in-memory storage");
+        storage
+            .upsert_fact_node(&FactNodeRecord {
+                id: "n1".to_string(),
+                node_type: "project".to_string(),
+                name: "proj-a".to_string(),
+                label: "Project A".to_string(),
+                properties: serde_json::json!({}),
+                updated_at: Some("2026-12-20T00:00:00Z".to_string()),
+            })
+            .expect("upsert n1");
+        storage
+            .upsert_fact_node(&FactNodeRecord {
+                id: "n2".to_string(),
+                node_type: "service".to_string(),
+                name: "svc-b".to_string(),
+                label: "Service B".to_string(),
+                properties: serde_json::json!({}),
+                updated_at: Some("2026-12-20T00:00:00Z".to_string()),
+            })
+            .expect("upsert n2");
+        storage
+            .upsert_fact_edge(&FactEdgeRecord {
+                id: None,
+                source_id: "n1".to_string(),
+                target_id: "n2".to_string(),
+                relation: "depends_on".to_string(),
+                properties: serde_json::json!({}),
+                confidence: 1.0,
+                evidence_tier: "L1".to_string(),
+                weight: 1.0,
+                direction_kind: "outbound".to_string(),
+                updated_at: Some("2026-12-20T00:00:00Z".to_string()),
+            })
+            .expect("upsert edge");
+
+        // Save 1 single-brain checkpoint (resumed by same family) and 1 cross-brain checkpoint
+        storage
+            .insert_body_checkpoint(&BodyCheckpointRecord {
+                checkpoint_id: "cp-1".to_string(),
+                body_id: "body-test".to_string(),
+                from_brain: "hook:agy:stop".to_string(),
+                session_id: "s1".to_string(),
+                goal_summary: "g1".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: 200,
+                status: "resumed".to_string(),
+                evidence_sha256: "abc".to_string(),
+                created_at: "2026-12-20T00:00:00Z".to_string(),
+                resumed_by_brain: Some("antigravity".to_string()),
+                resumed_at: Some("2026-12-20T01:00:00Z".to_string()),
+                tx_epoch: 0,
+                fast_weight_snapshot_id: None,
+                fast_weight_base_model: None,
+                workspace_root: None,
+            })
+            .expect("insert cp-1");
+        storage
+            .insert_body_checkpoint(&BodyCheckpointRecord {
+                checkpoint_id: "cp-2".to_string(),
+                body_id: "body-test".to_string(),
+                from_brain: "hook:agy:stop".to_string(),
+                session_id: "s2".to_string(),
+                goal_summary: "g2".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: 200,
+                status: "resumed".to_string(),
+                evidence_sha256: "def".to_string(),
+                created_at: "2026-12-20T02:00:00Z".to_string(),
+                resumed_by_brain: Some("claude-code".to_string()),
+                resumed_at: Some("2026-12-20T03:00:00Z".to_string()),
+                tx_epoch: 0,
+                fast_weight_snapshot_id: None,
+                fast_weight_base_model: None,
+                workspace_root: None,
+            })
+            .expect("insert cp-2");
+
+        storage
+            .insert_body_checkpoint(&BodyCheckpointRecord {
+                checkpoint_id: "cp-3-superseded".to_string(),
+                body_id: "body-test".to_string(),
+                from_brain: "hook:agy:stop".to_string(),
+                session_id: "s3".to_string(),
+                goal_summary: "g3".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: 200,
+                status: "resumed".to_string(),
+                evidence_sha256: "ghi".to_string(),
+                created_at: "2026-12-20T04:00:00Z".to_string(),
+                resumed_by_brain: Some("superseded".to_string()),
+                resumed_at: Some("2026-12-20T05:00:00Z".to_string()),
+                tx_epoch: 0,
+                fast_weight_snapshot_id: None,
+                fast_weight_base_model: None,
+                workspace_root: None,
+            })
+            .expect("insert cp-3-superseded");
+
+        let (q_c, families) = collect_hard_limits(Some(&storage));
+        assert!(q_c.storage_attached);
+        assert_eq!(q_c.fact_nodes_count, 2);
+        assert_eq!(q_c.fact_edges_count, 1);
+        assert_eq!(q_c.assets_count, 0);
+        assert_eq!(q_c.checkpoint_count, 3);
+        assert!(!q_c.checkpoints_truncated);
+        assert_eq!(q_c.resumed_checkpoint_count, 2);
+        assert_eq!(q_c.cross_brain_handoff_count, 1);
+        assert!(families.contains("antigravity"));
     }
 
     #[test]
