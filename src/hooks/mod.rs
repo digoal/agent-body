@@ -7,15 +7,18 @@ pub(crate) mod bridge_cli;
 pub mod bridge_clients;
 pub(crate) mod bridge_helpers;
 pub(crate) mod bridge_lifecycle;
+pub mod bus;
 pub mod client_gen;
 pub(crate) mod client_merge;
 pub(crate) mod client_templates;
 pub(crate) mod client_templates_ext;
 pub mod client_uninstall;
+pub mod connectors;
 pub mod diagnoser;
 pub mod dispatcher;
 pub mod distill;
 pub mod event_bus;
+pub mod middleware;
 pub mod outline;
 pub mod pipeline;
 pub mod prescription;
@@ -41,9 +44,16 @@ pub(crate) mod write_through_shell;
 
 pub use auto_sync::{AutoSyncEngine, AutoSyncResult};
 pub use bridge_clients::BridgeClient;
+pub use bus::{
+    BrainConnector, BusContext, BusInvocation, BusPrimitive, BusVerdict, CapabilityNegotiator,
+    ClientCapabilityProfile, EnforcementTier, MiddlewareOutcome, MiddlewarePhase,
+    NegotiatedSurface, PipelineResult, ReflexMiddleware, ReflexPipeline,
+};
 pub use client_gen::{
     ClientHookGenerator, ClientType, GeneratedCompanionFile, GeneratedHookConfig,
 };
+pub use connectors::NativeHookConnector;
+pub use middleware::{AuditObservation, CapabilityAuditMiddleware, PdpGuardMiddleware};
 pub use diagnoser::{
     ActionConcurrencyMode, ConcurrencyClassification, ConcurrencyPolicyClassifier,
     FailureRecoveryPrescription, OptimisticFailureDiagnoser,
