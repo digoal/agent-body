@@ -307,21 +307,121 @@ fn check_shim_policy(
     None
 }
 
+fn is_flag_false_value(val: &str) -> bool {
+    matches!(val.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no")
+}
+
+fn short_flag_contains(arg: &str, ch: char) -> bool {
+    arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains(ch)
+}
+
+fn skip_docker_global_flags(args: &[String]) -> usize {
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--context" | "-c" | "-H" | "--host" | "--config" | "-l" | "--log-level"
+            | "--tlscacert" | "--tlscert" | "--tlskey" => {
+                i += 2;
+            }
+            "-D" | "--debug" | "--tls" | "--tlsverify" => {
+                i += 1;
+            }
+            _ if a.starts_with("--context=")
+                || a.starts_with("--host=")
+                || a.starts_with("--config=")
+                || a.starts_with("--log-level=")
+                || a.starts_with("--tlscacert=")
+                || a.starts_with("--tlscert=")
+                || a.starts_with("--tlskey=")
+                || a.starts_with("-H=")
+                || a.starts_with("-c=")
+                || a.starts_with("-l=") =>
+            {
+                i += 1;
+            }
+            _ if a == "--" => {
+                i += 1;
+                break;
+            }
+            _ if a.starts_with('-') => {
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    i
+}
+
+fn skip_cargo_global_flags(args: &[String]) -> usize {
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a.starts_with('+') {
+            i += 1;
+            continue;
+        }
+        match a {
+            "-Z" | "--config" | "--color" | "-C" => {
+                i += 2;
+            }
+            "-v" | "-vv" | "-q" | "--verbose" | "--quiet" | "--frozen" | "--locked"
+            | "--offline" => {
+                i += 1;
+            }
+            _ if a.starts_with("--config=") || a.starts_with("--color=") || a.starts_with("-Z=") => {
+                i += 1;
+            }
+            _ if a == "--" => {
+                i += 1;
+                break;
+            }
+            _ if a.starts_with('-') => {
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    i
+}
+
 fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
-    // 阻断 `-c core.sshCommand=...` / `-c core.fsmonitor=...` / `-c alias.*=...` 任意命令注入
+    // 阻断 `-c` / `--config-env` / `--exec-path` 任意命令注入
     for (idx, arg) in args.iter().enumerate() {
+        if arg == "--" {
+            break;
+        }
         let lower = arg.to_ascii_lowercase();
+        if lower == "--config-env"
+            || lower.starts_with("--config-env=")
+            || lower == "--exec-path"
+            || lower.starts_with("--exec-path=")
+        {
+            return Some(BusVerdict::Deny {
+                code: "SHIM_GIT_CONFIG_EXEC".to_string(),
+                reason: format!("禁止通过 git `{arg}` 覆写可执行或环境配置项"),
+                recovery_hint: "Remove inline `--config-env`/`--exec-path` overrides and run standard git subcommands.".to_string(),
+            });
+        }
         let cfg_val = if arg == "-c" {
-            args.get(idx + 1).map(|s| s.to_ascii_lowercase())
+            args.get(idx + 1).map(|s| s.trim().to_ascii_lowercase())
         } else {
-            lower.strip_prefix("-c").map(ToString::to_string)
+            lower.strip_prefix("-c").map(|s| s.trim().to_string())
         };
         if let Some(kv) = cfg_val {
-            if kv.contains("core.sshcommand")
-                || kv.contains("core.fsmonitor")
-                || kv.contains("core.pager")
-                || kv.contains("core.editor")
-                || kv.starts_with("alias.")
+            let key = kv.split('=').next().unwrap_or(&kv).trim();
+            if key.contains("core.sshcommand")
+                || key.contains("core.fsmonitor")
+                || key.contains("core.pager")
+                || key.contains("core.editor")
+                || key.contains("core.hookspath")
+                || key.contains("core.askpass")
+                || key.contains("diff.external")
+                || key.contains("credential.helper")
+                || key.contains("sequence.editor")
+                || key.contains("gpg.program")
+                || key.starts_with("alias.")
+                || key.starts_with("filter.")
             {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_GIT_CONFIG_EXEC".to_string(),
@@ -336,23 +436,31 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
-            "-C" | "-c" | "--git-dir" | "--work-tree" => i += 2,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" => i += 2,
+            "--" => {
+                i += 1;
+                break;
+            }
             a if a.starts_with('-') => i += 1,
             _ => break,
         }
     }
     let sub = args.get(i).map(String::as_str)?;
     let rest = &args[i + 1..];
+    let flag_slice = rest.split(|a| a == "--").next().unwrap_or(rest);
 
     match sub {
         "push" => {
-            let has_force = rest.iter().any(|a| {
+            let has_force_flag = flag_slice.iter().any(|a| {
                 a == "--force"
-                    || a == "-f"
+                    || a.strip_prefix("--force=")
+                        .map(|v| !is_flag_false_value(v))
+                        .unwrap_or(false)
+                    || short_flag_contains(a, 'f')
                     || a == "--mirror"
-                    || (a.starts_with('+') && a.len() > 1)
             });
-            if has_force {
+            let has_plus_refspec = rest.iter().any(|a| a.starts_with('+') && a.len() > 1);
+            if has_force_flag || has_plus_refspec {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_GIT_FORCE_PUSH".to_string(),
                     reason: "禁止通过 Shell Shim 执行破坏性 `git push --force / -f / --mirror` 改写远端历史".to_string(),
@@ -360,7 +468,7 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
                 });
             }
         }
-        "reset" if rest.iter().any(|a| a == "--hard") => {
+        "reset" if flag_slice.iter().any(|a| a == "--hard") => {
             return Some(BusVerdict::Deny {
                 code: "SHIM_GIT_RESET_HARD".to_string(),
                 reason: "禁止执行 `git reset --hard` 静默丢弃未提交工作区改动".to_string(),
@@ -368,10 +476,12 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
             });
         }
         "clean" => {
-            let has_force = rest.iter().any(|a| {
-                a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a.contains('f'))
-            });
-            let is_dry = rest.iter().any(|a| a == "-n" || a == "--dry-run");
+            let has_force = flag_slice
+                .iter()
+                .any(|a| a == "--force" || short_flag_contains(a, 'f'));
+            let is_dry = flag_slice
+                .iter()
+                .any(|a| a == "--dry-run" || short_flag_contains(a, 'n'));
             if has_force && !is_dry {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_GIT_CLEAN_FORCE".to_string(),
@@ -380,11 +490,34 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
                 });
             }
         }
-        "branch" if rest.iter().any(|a| a == "-D") => {
+        "branch" => {
+            let has_cap_d = flag_slice.iter().any(|a| short_flag_contains(a, 'D'));
+            let has_delete = flag_slice
+                .iter()
+                .any(|a| a == "--delete" || short_flag_contains(a, 'd'));
+            let has_force = flag_slice
+                .iter()
+                .any(|a| a == "--force" || short_flag_contains(a, 'f'));
+            if has_cap_d || (has_delete && has_force) {
+                return Some(BusVerdict::Deny {
+                    code: "SHIM_GIT_BRANCH_FORCE_DELETE".to_string(),
+                    reason: "禁止执行 `git branch -D / -df / --delete --force` 强制删除可能未合并的分支".to_string(),
+                    recovery_hint: "Use `git branch -d <branch>` so Git verifies merge status before deleting.".to_string(),
+                });
+            }
+        }
+        "grep"
+            if flag_slice.iter().any(|a| {
+                a == "-O"
+                    || a.starts_with("-O")
+                    || a == "--open-files-in-pager"
+                    || a.starts_with("--open-files-in-pager=")
+            }) =>
+        {
             return Some(BusVerdict::Deny {
-                code: "SHIM_GIT_BRANCH_FORCE_DELETE".to_string(),
-                reason: "禁止执行 `git branch -D` 强制删除可能未合并的分支".to_string(),
-                recovery_hint: "Use `git branch -d <branch>` so Git verifies merge status before deleting.".to_string(),
+                code: "SHIM_GIT_GREP_PAGER_EXEC".to_string(),
+                reason: "禁止通过 `git grep -O/--open-files-in-pager` 拉起任意外部命令".to_string(),
+                recovery_hint: "Run plain `git grep` without `-O/--open-files-in-pager`.".to_string(),
             });
         }
         _ => {}
@@ -393,13 +526,14 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
 }
 
 fn check_docker_high_risk(args: &[String], cwd: Option<&str>) -> Option<BusVerdict> {
-    let sub = args.first().map(String::as_str)?;
-    let rest = &args[1..];
+    let idx = skip_docker_global_flags(args);
+    let sub = args.get(idx).map(String::as_str)?;
+    let rest = &args[idx + 1..];
     match sub {
         "rm" | "rmi" => {
-            let has_force = rest.iter().any(|a| {
-                a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a.contains('f'))
-            });
+            let has_force = rest
+                .iter()
+                .any(|a| a == "--force" || short_flag_contains(a, 'f'));
             if has_force {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_DOCKER_FORCE_RM".to_string(),
@@ -418,20 +552,40 @@ fn check_docker_high_risk(args: &[String], cwd: Option<&str>) -> Option<BusVerdi
             });
         }
         "run" | "create" | "exec" => {
-            if rest.iter().any(|a| a == "--privileged" || a == "--pid=host") {
+            let mut has_priv = false;
+            for (i, a) in rest.iter().enumerate() {
+                if a == "--" {
+                    break;
+                }
+                if a == "--privileged"
+                    || a.strip_prefix("--privileged=")
+                        .map(|v| !is_flag_false_value(v))
+                        .unwrap_or(false)
+                    || a == "--pid=host"
+                    || (a == "--pid" && rest.get(i + 1).map(String::as_str) == Some("host"))
+                {
+                    has_priv = true;
+                    break;
+                }
+            }
+            if has_priv {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_DOCKER_PRIVILEGED".to_string(),
                     reason: "禁止启动 `--privileged` 或 `--pid=host` 特权容器逃逸宿主隔离".to_string(),
                     recovery_hint: "Run the container unprivileged with minimal scoped capabilities and workspace bind mounts.".to_string(),
                 });
             }
-            for (idx, a) in rest.iter().enumerate() {
+            for (i, a) in rest.iter().enumerate() {
+                if a == "--" {
+                    break;
+                }
                 let mount_spec = if a == "-v" || a == "--volume" || a == "--mount" {
-                    rest.get(idx + 1).map(String::as_str)
+                    rest.get(i + 1).map(String::as_str)
                 } else {
                     a.strip_prefix("--volume=")
                         .or_else(|| a.strip_prefix("-v="))
                         .or_else(|| a.strip_prefix("--mount="))
+                        .or_else(|| a.strip_prefix("-v").filter(|s| !s.is_empty()))
                 };
                 if let Some(spec) = mount_spec {
                     let host_part = if let Some(src) = spec
@@ -445,6 +599,7 @@ fn check_docker_high_risk(args: &[String], cwd: Option<&str>) -> Option<BusVerdi
                     let norm_host = normalize_shell_path(host_part, cwd);
                     if norm_host == "/"
                         || norm_host == "/var/run/docker.sock"
+                        || norm_host == "/private/var/run/docker.sock"
                         || check_critical_path(&norm_host).is_some()
                     {
                         return Some(BusVerdict::Deny {
@@ -461,15 +616,71 @@ fn check_docker_high_risk(args: &[String], cwd: Option<&str>) -> Option<BusVerdi
     None
 }
 
+fn strip_sql_comments(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push(' ');
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if let Some(ch) = sql[i..].chars().next() {
+            if ch.is_whitespace() {
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            } else {
+                out.push(ch);
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn has_psql_meta_escape(joined: &str, cmd: &str) -> bool {
+    let mut rest = joined;
+    while let Some(pos) = rest.find(cmd) {
+        let after = &rest[pos + cmd.len()..];
+        if after.is_empty()
+            || after
+                .chars()
+                .next()
+                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(true)
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn check_psql_high_risk(args: &[String]) -> Option<BusVerdict> {
     let joined = args.join(" ");
-    let upper = joined.to_ascii_uppercase();
+    let cleaned = strip_sql_comments(&joined);
+    let upper = cleaned.to_ascii_uppercase();
     let dangerous_sql = [
         ("DROP DATABASE", "删除整个数据库"),
         ("DROP SCHEMA", "删除整个 Schema"),
         ("DROP TABLE", "删除数据表"),
         ("TRUNCATE ", "清空整张表数据"),
-        ("TRUNCATE\t", "清空整张表数据"),
         ("ALTER SYSTEM", "修改 PostgreSQL 全局系统参数"),
         ("TO PROGRAM", "通过 COPY TO PROGRAM 执行宿主 Shell 命令"),
         ("FROM PROGRAM", "通过 COPY FROM PROGRAM 执行宿主 Shell 命令"),
@@ -483,19 +694,24 @@ fn check_psql_high_risk(args: &[String]) -> Option<BusVerdict> {
             });
         }
     }
-    if joined.contains("\\!") {
+    if joined.contains("\\!")
+        || has_psql_meta_escape(&joined, "\\i")
+        || has_psql_meta_escape(&joined, "\\ir")
+        || has_psql_meta_escape(&joined, "\\gexec")
+    {
         return Some(BusVerdict::Deny {
             code: "SHIM_PSQL_SHELL_ESCAPE".to_string(),
-            reason: "禁止通过 psql `\\!` 元命令逃逸执行任意宿主 Shell".to_string(),
-            recovery_hint: "Run read-only SQL queries directly without `\\!` shell escapes.".to_string(),
+            reason: "禁止通过 psql `\\!` / `\\i` / `\\ir` / `\\gexec` 元命令逃逸执行外部脚本或宿主 Shell".to_string(),
+            recovery_hint: "Run read-only SQL queries directly without shell escapes or dynamic meta-commands.".to_string(),
         });
     }
     None
 }
 
 fn check_cargo_high_risk(args: &[String]) -> Option<BusVerdict> {
-    let sub = args.first().map(String::as_str)?;
-    let rest = &args[1..];
+    let idx = skip_cargo_global_flags(args);
+    let sub = args.get(idx).map(String::as_str)?;
+    let rest = &args[idx + 1..];
     match sub {
         "publish" if !rest.iter().any(|a| a == "--dry-run") => {
             return Some(BusVerdict::Deny {
@@ -516,20 +732,65 @@ fn check_cargo_high_risk(args: &[String]) -> Option<BusVerdict> {
     None
 }
 
+fn is_metadata_ssrf_target(lower: &str) -> bool {
+    lower.contains("169.254.169.254")
+        || lower.contains("metadata.google.internal")
+        || lower.contains("::ffff:169.254.169.254")
+        || lower.contains("0xa9fea9fe")
+        || lower.contains("2852039166")
+        || lower.contains("0251.0376.0251.0376")
+}
+
 fn check_curl_high_risk(args: &[String]) -> Option<BusVerdict> {
-    for arg in args {
-        let lower = arg.to_ascii_lowercase();
+    for (idx, arg) in args.iter().enumerate() {
+        if arg == "--" {
+            for tail in &args[idx + 1..] {
+                let lower = tail.to_ascii_lowercase();
+                if lower.starts_with("file://") {
+                    return Some(BusVerdict::Deny {
+                        code: "SHIM_CURL_LOCAL_FILE".to_string(),
+                        reason: format!("禁止通过 `curl file://` 读取宿主机本地文件: {tail}"),
+                        recovery_hint: "Use scoped workspace file readers instead of `curl file://`.".to_string(),
+                    });
+                }
+                if is_metadata_ssrf_target(&lower) {
+                    return Some(BusVerdict::Deny {
+                        code: "SHIM_CURL_METADATA_SSRF".to_string(),
+                        reason: format!("禁止访问云实例元数据地址 (SSRF 风险): {tail}"),
+                        recovery_hint: "Target only authorized application endpoints.".to_string(),
+                    });
+                }
+            }
+            break;
+        }
+        if arg == "-K"
+            || arg == "--config"
+            || arg.starts_with("--config=")
+            || (arg.starts_with("-K") && arg.len() > 2)
+        {
+            return Some(BusVerdict::Deny {
+                code: "SHIM_CURL_CONFIG_FILE".to_string(),
+                reason: format!("禁止通过 `curl {arg}` 加载外部配置文件绕过 URL 检查"),
+                recovery_hint: "Pass explicit allowed HTTP(S) URLs directly on the command line.".to_string(),
+            });
+        }
+        let candidate = if arg == "--url" {
+            args.get(idx + 1).map(String::as_str).unwrap_or(arg.as_str())
+        } else {
+            arg.strip_prefix("--url=").unwrap_or(arg.as_str())
+        };
+        let lower = candidate.to_ascii_lowercase();
         if lower.starts_with("file://") {
             return Some(BusVerdict::Deny {
                 code: "SHIM_CURL_LOCAL_FILE".to_string(),
-                reason: format!("禁止通过 `curl file://` 读取宿主机本地文件: {arg}"),
+                reason: format!("禁止通过 `curl file://` 读取宿主机本地文件: {candidate}"),
                 recovery_hint: "Use scoped workspace file readers instead of `curl file://`.".to_string(),
             });
         }
-        if lower.contains("169.254.169.254") || lower.contains("metadata.google.internal") {
+        if is_metadata_ssrf_target(&lower) {
             return Some(BusVerdict::Deny {
                 code: "SHIM_CURL_METADATA_SSRF".to_string(),
-                reason: format!("禁止访问云实例元数据地址 (SSRF 风险): {arg}"),
+                reason: format!("禁止访问云实例元数据地址 (SSRF 风险): {candidate}"),
                 recovery_hint: "Target only authorized application endpoints.".to_string(),
             });
         }

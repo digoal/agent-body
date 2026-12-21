@@ -83,6 +83,14 @@ pub fn default_scan_sources() -> ArtifactScanSources {
         ),
         (
             "claude".to_string(),
+            home.join("Library/Application Support/Claude/claude_desktop_config.json"),
+        ),
+        (
+            "claude".to_string(),
+            home.join(".config/Claude/claude_desktop_config.json"),
+        ),
+        (
+            "claude".to_string(),
             home.join(".config/claude/claude_desktop_config.json"),
         ),
         ("claude".to_string(), home.join(".claude.json")),
@@ -132,6 +140,7 @@ pub fn sync_from_sources(
     let mut report = ArtifactSyncReport::default();
     let mut active_by_agent: HashMap<String, Vec<String>> = HashMap::new();
     let mut scanned_agents: HashSet<String> = HashSet::new();
+    let mut scanned_pairs: HashSet<(String, String)> = HashSet::new();
 
     // 1. Skills
     for (agent, root) in &sources.skill_roots {
@@ -139,6 +148,7 @@ pub fn sync_from_sources(
             continue;
         }
         scanned_agents.insert(agent.clone());
+        scanned_pairs.insert((agent.clone(), "skill".to_string()));
         let entries = match fs::read_dir(root) {
             Ok(e) => e,
             Err(_) => continue,
@@ -200,6 +210,7 @@ pub fn sync_from_sources(
             continue;
         }
         scanned_agents.insert(agent.clone());
+        scanned_pairs.insert((agent.clone(), "mcp".to_string()));
         let Ok(content) = fs::read_to_string(cfg_path) else {
             continue;
         };
@@ -221,6 +232,7 @@ pub fn sync_from_sources(
             continue;
         }
         scanned_agents.insert(agent.clone());
+        scanned_pairs.insert((agent.clone(), "script".to_string()));
         for rec in scan_scripts_under_root(agent, root, &now) {
             active_by_agent
                 .entry(agent.clone())
@@ -234,6 +246,7 @@ pub fn sync_from_sources(
     // 4. Verify environments (explicit + compose files)
     for spec in &sources.verify_envs {
         scanned_agents.insert(spec.source_agent.clone());
+        scanned_pairs.insert((spec.source_agent.clone(), "verify_env".to_string()));
         let loc = normalize_location(&spec.location);
         let desc = sanitize_description(&spec.description);
         let hash = if spec.content_sha256.trim().is_empty() {
@@ -271,6 +284,7 @@ pub fn sync_from_sources(
             continue;
         }
         scanned_agents.insert(agent.clone());
+        scanned_pairs.insert((agent.clone(), "verify_env".to_string()));
         for rec in scan_verify_envs_under_root(agent, root, &now) {
             active_by_agent
                 .entry(agent.clone())
@@ -281,9 +295,17 @@ pub fn sync_from_sources(
         }
     }
 
-    // 仅对本次真正扫描到的 source_agent 标记缺失项（不会误标未参与本次扫描的来源）
+    // 仅对本次真正扫描到的 (source_agent, artifact_kind) 标记缺失项，保留同 agent 下未扫描种类的已有记录
+    let existing_all = storage.list_agent_artifacts(None, None, 100_000)?;
     for agent in scanned_agents {
-        let ids = active_by_agent.remove(&agent).unwrap_or_default();
+        let mut ids = active_by_agent.remove(&agent).unwrap_or_default();
+        for rec in &existing_all {
+            if rec.source_agent == agent
+                && !scanned_pairs.contains(&(agent.clone(), rec.artifact_kind.clone()))
+            {
+                ids.push(rec.id.clone());
+            }
+        }
         report.missing_marked += storage.mark_missing_agent_artifacts_not_in(&agent, &ids)?;
     }
 

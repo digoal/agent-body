@@ -21,10 +21,82 @@ pub struct KvPredicate {
     pub value: String,
 }
 
+/// 按引号感知切分多谓词子句（忽略 `'...'` / `"..."` 内部的 `,` 与 `;`）
+fn split_clauses_quote_aware(expr: &str) -> Vec<&str> {
+    let mut clauses = Vec::new();
+    let mut start = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in expr.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            ',' | ';' => {
+                clauses.push(&expr[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    clauses.push(&expr[start..]);
+    clauses
+}
+
+/// 查找引号外最左侧算子（同位置优先匹配更长算子，使 `>=` 优先于 `>`、`!=` 优先于 `=`）
+fn find_leftmost_op(clause: &str) -> Option<(usize, &'static str, KvOp)> {
+    const OPS: &[(&str, KvOp)] = &[
+        (">=", KvOp::Ge),
+        ("<=", KvOp::Le),
+        ("!=", KvOp::Ne),
+        ("~", KvOp::Contains),
+        (">", KvOp::Gt),
+        ("<", KvOp::Lt),
+        ("=", KvOp::Eq),
+    ];
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in clause.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        let tail = &clause[idx..];
+        for &(sep, op) in OPS {
+            if tail.starts_with(sep) {
+                return Some((idx, sep, op));
+            }
+        }
+    }
+    None
+}
+
 /// 解析多谓词标量过滤表达式（逗号或分号分隔：`key=v`, `!=`, `>=`, `>`, `<=`, `<`, `~`, `has:key` 或裸键 `key`）
 pub fn parse_kv_filters(expr: &str) -> Vec<KvPredicate> {
     let mut out = Vec::new();
-    for raw_clause in expr.split([',', ';']) {
+    for raw_clause in split_clauses_quote_aware(expr) {
         let clause = raw_clause.trim();
         if clause.is_empty() {
             continue;
@@ -40,31 +112,24 @@ pub fn parse_kv_filters(expr: &str) -> Vec<KvPredicate> {
             }
             continue;
         }
-        let mut matched_op = false;
-        for (sep, op) in [
-            (">=", KvOp::Ge),
-            ("<=", KvOp::Le),
-            ("!=", KvOp::Ne),
-            ("~", KvOp::Contains),
-            (">", KvOp::Gt),
-            ("<", KvOp::Lt),
-            ("=", KvOp::Eq),
-        ] {
-            if let Some((k, v)) = clause.split_once(sep) {
-                let key = k.trim();
-                let val = v.trim().trim_matches('"').trim_matches('\'');
-                if !key.is_empty() {
-                    out.push(KvPredicate {
-                        key: key.to_string(),
-                        op,
-                        value: val.to_string(),
-                    });
-                }
-                matched_op = true;
-                break;
+        if let Some((idx, sep, op)) = find_leftmost_op(clause) {
+            let key = clause[..idx].trim();
+            let raw_val = clause[idx + sep.len()..].trim();
+            let val = if (raw_val.starts_with('"') && raw_val.ends_with('"') && raw_val.len() >= 2)
+                || (raw_val.starts_with('\'') && raw_val.ends_with('\'') && raw_val.len() >= 2)
+            {
+                &raw_val[1..raw_val.len() - 1]
+            } else {
+                raw_val
+            };
+            if !key.is_empty() {
+                out.push(KvPredicate {
+                    key: key.to_string(),
+                    op,
+                    value: val.to_string(),
+                });
             }
-        }
-        if !matched_op {
+        } else {
             out.push(KvPredicate {
                 key: clause.to_string(),
                 op: KvOp::Exists,
@@ -146,4 +211,20 @@ fn eval_single_predicate(asset: &AssetRecord, pred: &KvPredicate) -> bool {
 /// 对单条资产执行多谓词 AND 求值
 pub fn matches_kv_filters(asset: &AssetRecord, predicates: &[KvPredicate]) -> bool {
     predicates.iter().all(|p| eval_single_predicate(asset, p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_kv_filters_respects_quotes_and_leftmost_op_precedence() {
+        let preds = parse_kv_filters(r#"note="a,b;c=d", count>=10, tag!=foo, expr="x>=1", k=v>=2"#);
+        assert_eq!(preds.len(), 5);
+        assert_eq!(preds[0], KvPredicate { key: "note".into(), op: KvOp::Eq, value: "a,b;c=d".into() });
+        assert_eq!(preds[1], KvPredicate { key: "count".into(), op: KvOp::Ge, value: "10".into() });
+        assert_eq!(preds[2], KvPredicate { key: "tag".into(), op: KvOp::Ne, value: "foo".into() });
+        assert_eq!(preds[3], KvPredicate { key: "expr".into(), op: KvOp::Eq, value: "x>=1".into() });
+        assert_eq!(preds[4], KvPredicate { key: "k".into(), op: KvOp::Eq, value: "v>=2".into() });
+    }
 }

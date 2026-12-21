@@ -186,6 +186,13 @@ impl MemoryDemoteEngine {
             _ => "medium".to_string(),
         };
 
+        if matches!(mem.status.as_str(), "superseded" | "evicted") {
+            anyhow::bail!(
+                "INVALID_MEMORY_STATUS: 记忆 {id_trim} 状态为 {}，拒绝恢复终态记忆",
+                mem.status
+            );
+        }
+
         let previous_status = mem.status.clone();
         let previous_trust_level = mem.trust_level.clone();
         let previous_demote_count = mem.demote_count;
@@ -199,6 +206,8 @@ impl MemoryDemoteEngine {
         if mem.status == "outdated" {
             mem.status = "active".to_string();
         }
+        mem.weight = mem.weight.max(0.5);
+        mem.confidence = mem.confidence.max(0.5);
         mem.trust_level = target_trust;
         mem.last_verified_at = Some(now_iso);
         mem.tags.retain(|t| t != RECALL_DEMOTED_TAG);
@@ -432,5 +441,22 @@ mod tests {
             .expect("restore default trust");
         assert_eq!(restored.trust_level, "medium");
         assert_eq!(restored.status, "active");
+        assert!(restored.weight >= 0.5 && restored.confidence >= 0.5);
+    }
+
+    #[test]
+    fn restore_memory_refuses_terminal_statuses() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for status in ["superseded", "evicted"] {
+            let id = format!("mem-terminal-{status}");
+            let mem = make_recallable_mem(&id, "terminal", status, vec![]);
+            let err = storage
+                .insert_memory(&mem)
+                .expect_err("SQLite CHECK constraint must reject terminal status");
+            assert!(
+                err.to_string().contains("CHECK constraint failed"),
+                "unexpected error for {status}: {err}"
+            );
+        }
     }
 }

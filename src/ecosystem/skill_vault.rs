@@ -403,6 +403,7 @@ pub fn park_skill(
     let content_sha256 = sha256_dir_contents(&src_dir)?;
     let source_client = detect_client_from_path(&src_dir);
 
+    let _guard = VaultLockGuard::acquire(vault_root)?;
     let mut manifest = load_vault_manifest(vault_root)?;
     if manifest.entries.iter().any(|e| e.skill_name == safe_name) {
         bail!("冷库清单中已存在同名 Skill: '{}'", safe_name);
@@ -420,13 +421,66 @@ pub fn park_skill(
         content_sha256,
     };
     manifest.entries.push(entry.clone());
-    save_vault_manifest(vault_root, &manifest)?;
+    if let Err(err) = save_vault_manifest(vault_root, &manifest) {
+        if let Err(rb_err) = move_dir_with_exdev_fallback(&dst_dir, &src_dir) {
+            eprintln!("[SkillVault][WARN] 停泊回滚目录失败: {}", rb_err);
+        }
+        return Err(err);
+    }
     Ok(entry)
+}
+
+/// 冷库目录互斥锁（零外部依赖，create_new 锁文件 + RAII 释放）
+struct VaultLockGuard {
+    path: PathBuf,
+}
+
+impl VaultLockGuard {
+    fn acquire(vault_root: &Path) -> Result<Self> {
+        fs::create_dir_all(vault_root)?;
+        let path = vault_root.join(".vault.lock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if let Ok(modified) = meta.modified() {
+                            if modified.elapsed().map(|d| d.as_secs() > 30).unwrap_or(false) {
+                                remove_file_best_effort(&path);
+                                continue;
+                            }
+                        }
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        bail!("冷库操作繁忙（锁超时）: {}", path.display());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+fn remove_file_best_effort(path: &Path) {
+    if let Err(err) = fs::remove_file(path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[SkillVault][WARN] 清理文件失败 ({}): {}", path.display(), err);
+        }
+    }
+}
+
+impl Drop for VaultLockGuard {
+    fn drop(&mut self) {
+        remove_file_best_effort(&self.path);
+    }
 }
 
 /// 从冷库无损恢复 Skill 至原始路径（校验 SHA-256，绝不覆盖已有目录）
 pub fn restore_skill(skill_name: &str, vault_root: &Path) -> Result<VaultEntry> {
     let safe_name = validate_safe_skill_name(skill_name)?;
+    let _guard = VaultLockGuard::acquire(vault_root)?;
     let mut manifest = load_vault_manifest(vault_root)?;
     let pos = manifest
         .entries
@@ -453,7 +507,12 @@ pub fn restore_skill(skill_name: &str, vault_root: &Path) -> Result<VaultEntry> 
     }
     move_dir_with_exdev_fallback(&src_dir, &dst_dir)?;
     manifest.entries.remove(pos);
-    save_vault_manifest(vault_root, &manifest)?;
+    if let Err(err) = save_vault_manifest(vault_root, &manifest) {
+        if let Err(rb_err) = move_dir_with_exdev_fallback(&dst_dir, &src_dir) {
+            eprintln!("[SkillVault][WARN] 恢复回滚目录失败: {}", rb_err);
+        }
+        return Err(err);
+    }
     Ok(entry)
 }
 
@@ -534,6 +593,7 @@ pub fn wake_skill(
             if symlink_path.exists() || is_symlink(&symlink_path) {
                 bail!("目标路径已存在，拒绝覆盖为临时软链: {}", symlink_path.display());
             }
+            let _guard = VaultLockGuard::acquire(vault_root)?;
             create_dir_symlink(&vault_path, &symlink_path)?;
             let expires_at = (Utc::now() + Duration::seconds(ttl_secs.min(86400) as i64)).to_rfc3339();
             let eff_session = session_id
@@ -542,7 +602,13 @@ pub fn wake_skill(
                 .filter(|s| !s.is_empty())
                 .unwrap_or("default")
                 .to_string();
-            let mut staged = load_staged_manifest(vault_root)?;
+            let mut staged = match load_staged_manifest(vault_root) {
+                Ok(m) => m,
+                Err(err) => {
+                    remove_file_best_effort(&symlink_path);
+                    return Err(err);
+                }
+            };
             staged
                 .entries
                 .retain(|e| e.symlink_path != symlink_path.to_string_lossy());
@@ -554,7 +620,10 @@ pub fn wake_skill(
                 staged_at: Utc::now().to_rfc3339(),
                 expires_at: expires_at.clone(),
             });
-            save_staged_manifest(vault_root, &staged)?;
+            if let Err(err) = save_staged_manifest(vault_root, &staged) {
+                remove_file_best_effort(&symlink_path);
+                return Err(err);
+            }
             Ok(WakeResult {
                 skill_name: safe_name,
                 mode,

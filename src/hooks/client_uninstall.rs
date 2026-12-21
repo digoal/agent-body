@@ -455,7 +455,25 @@ fn entry_is_agent_body(entry: &Value) -> bool {
     entry
         .get("command")
         .and_then(|v| v.as_str())
-        .map(|cmd| cmd.contains("agent-body"))
+        .map(|cmd| {
+            let trimmed = cmd.trim();
+            let mut tokens = trimmed.split_whitespace();
+            let Some(first) = tokens.next() else {
+                return false;
+            };
+            let exe = first
+                .trim_matches('"')
+                .trim_matches('\'')
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
+            if matches!(exe, "agent-body" | "agent-body.exe") {
+                return true;
+            }
+            trimmed.contains("agent-body hooks ")
+                || trimmed.contains("agent-body-bridge")
+                || trimmed.contains("body_bridge.py")
+        })
         .unwrap_or(false)
 }
 

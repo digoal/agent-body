@@ -479,6 +479,26 @@ pub(super) fn normalize_config_paths(cfg: &mut Config) {
     for p in &mut cfg.assets.auto_scan_dirs {
         *p = expand_tilde_path(p);
     }
+    if let Some(p) = cfg.storage.duckdb_path.as_mut() {
+        *p = expand_tilde_path(p);
+    }
+    if let Some(p) = cfg.knowledge_graph.dictionary_path.as_mut() {
+        *p = expand_tilde_path(p);
+    }
+    if let Some(p) = cfg.knowledge_graph.relate_db_path.as_mut() {
+        *p = expand_tilde_path(p);
+    }
+    if let Some(p) = cfg.knowledge_graph.relate_lib_path.as_mut() {
+        *p = expand_tilde_path(p);
+    }
+    if let Some(s) = cfg.mesh.inbox_dir.as_mut() {
+        let expanded = expand_tilde_path(Path::new(s.trim()));
+        *s = expanded.to_string_lossy().to_string();
+    }
+    for s in &mut cfg.mesh.transfer_allowed_roots {
+        let expanded = expand_tilde_path(Path::new(s.trim()));
+        *s = expanded.to_string_lossy().to_string();
+    }
     if cfg.data_dir != default_data_dir() && cfg.db_path == default_db_path() {
         cfg.db_path = cfg.data_dir.join("body.db");
     }

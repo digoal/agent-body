@@ -25,12 +25,13 @@ impl McpConfigScanner {
 
     /// 扫描默认客户端 MCP 配置文件路径
     pub fn scan_default_clients(&self) -> Result<(usize, usize)> {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-        let home_path = PathBuf::from(home);
+        let home_path = crate::config::home_dir();
         let candidates = vec![
             ("hermes", home_path.join(".hermes/config.yaml")),
             ("antigravity", home_path.join(".gemini/config/mcp_config.json")),
             ("antigravity", home_path.join(".gemini/antigravity-cli/mcp_config.json")),
+            ("claude", home_path.join("Library/Application Support/Claude/claude_desktop_config.json")),
+            ("claude", home_path.join(".config/Claude/claude_desktop_config.json")),
             ("claude", home_path.join(".config/claude/claude_desktop_config.json")),
             ("cursor", home_path.join(".cursor/mcp.json")),
         ];

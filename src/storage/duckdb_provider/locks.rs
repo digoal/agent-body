@@ -188,6 +188,30 @@ impl DuckDbStorageProvider {
         Ok(affected > 0)
     }
 
+    pub(super) fn impl_renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata);
+        };
+        let conn = self.lock_conn()?;
+        let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+             WHERE lock_id = ?3 AND holder_agent = ?4
+               AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
+               AND (COALESCE(json_extract_string(metadata, '$.session_id'), '') = '' OR json_extract_string(metadata, '$.session_id') = ?6)",
+            params![expires_at, meta_str, lock_id, holder_agent, now, sid],
+        )?;
+        Ok(affected > 0)
+    }
+
     pub(super) fn impl_delete_coordination_lock_if_holder(
         &self,
         lock_id: &str,
@@ -197,6 +221,25 @@ impl DuckDbStorageProvider {
         let affected = conn.execute(
             "DELETE FROM coordination_locks WHERE lock_id = ?1 AND holder_agent = ?2",
             params![lock_id, holder_agent],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub(super) fn impl_delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent);
+        };
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM coordination_locks
+             WHERE lock_id = ?1 AND holder_agent = ?2
+               AND (COALESCE(json_extract_string(metadata, '$.session_id'), '') = '' OR json_extract_string(metadata, '$.session_id') = ?3)",
+            params![lock_id, holder_agent, sid],
         )?;
         Ok(affected > 0)
     }
@@ -433,47 +476,94 @@ impl DuckDbStorageProvider {
 
     pub(super) fn impl_next_fencing_token(&self) -> Result<u64> {
         let conn = self.lock_conn()?;
-        conn.execute_batch("CREATE SEQUENCE IF NOT EXISTS coordination_fencing_token_seq START 1;")?;
-        let val: i64 = conn.query_row(
-            "SELECT nextval('coordination_fencing_token_seq')",
-            [],
-            |r| r.get(0),
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS coordination_fencing_counter (
+                id INTEGER PRIMARY KEY,
+                last_token BIGINT NOT NULL
+            );",
         )?;
-        if val <= 1 {
-            // 首次创建序列时扫描现存锁 metadata 中的最大 fencing_token，防止历史库令牌倒退
-            let mut stmt = conn.prepare(
-                "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
-            )?;
-            let mut rows = stmt.query([])?;
-            let mut max_seen = 0u64;
-            while let Some(row) = rows.next()? {
-                let meta_opt: Option<String> = row.get(0)?;
-                if let Some(val_json) = meta_opt
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        conn.execute_batch("BEGIN TRANSACTION;")?;
+        let res = (|| -> Result<u64> {
+            let existing: Option<i64> = {
+                let mut stmt = conn.prepare(
+                    "SELECT last_token FROM coordination_fencing_counter WHERE id = 1",
+                )?;
+                let mut rows = stmt.query([])?;
+                match rows.next()? {
+                    Some(r) => Some(r.get(0)?),
+                    None => None,
+                }
+            };
+            let next_val = if let Some(prev) = existing {
+                let next = u64::try_from(prev.max(0)).unwrap_or(0).saturating_add(1).max(1);
+                conn.execute(
+                    "UPDATE coordination_fencing_counter SET last_token = ?1 WHERE id = 1",
+                    params![i64::try_from(next).unwrap_or(i64::MAX)],
+                )?;
+                next
+            } else {
+                // 首次建表时同时扫描现存锁 metadata 与 kernel_event_log.payload_json 中的最大 fencing_token，
+                // 避免锁 GC 之后计数器回退。
+                let mut max_seen = 0u64;
                 {
-                    if let Some(tok) = val_json.get("fencing_token").and_then(|v| v.as_u64()) {
-                        max_seen = max_seen.max(tok);
+                    let mut stmt = conn.prepare(
+                        "SELECT metadata FROM coordination_locks WHERE metadata IS NOT NULL",
+                    )?;
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let meta_opt: Option<String> = row.get(0)?;
+                        if let Some(tok) = meta_opt
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                            .and_then(|v| v.get("fencing_token").and_then(|x| x.as_u64()))
+                        {
+                            max_seen = max_seen.max(tok);
+                        }
                     }
                 }
-            }
-            drop(rows);
-            drop(stmt);
-            if max_seen >= 1 {
-                let next_start = max_seen.saturating_add(1);
-                conn.execute_batch(&format!(
-                    "DROP SEQUENCE IF EXISTS coordination_fencing_token_seq; CREATE SEQUENCE coordination_fencing_token_seq START {};",
-                    next_start
-                ))?;
-                let bumped: i64 = conn.query_row(
-                    "SELECT nextval('coordination_fencing_token_seq')",
-                    [],
-                    |r| r.get(0),
+                let has_event_log: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'kernel_event_log'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                if has_event_log > 0 {
+                    let mut stmt = conn.prepare(
+                        "SELECT payload_json FROM kernel_event_log
+                         WHERE payload_json IS NOT NULL AND payload_json LIKE '%fencing_token%'",
+                    )?;
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let payload_opt: Option<String> = row.get(0)?;
+                        if let Some(tok) = payload_opt
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                            .and_then(|v| v.get("fencing_token").and_then(|x| x.as_u64()))
+                        {
+                            max_seen = max_seen.max(tok);
+                        }
+                    }
+                }
+                let next = max_seen.saturating_add(1).max(1);
+                conn.execute(
+                    "INSERT INTO coordination_fencing_counter (id, last_token) VALUES (1, ?1)",
+                    params![i64::try_from(next).unwrap_or(i64::MAX)],
                 )?;
-                return Ok(u64::try_from(bumped).unwrap_or(next_start).max(1));
+                next
+            };
+            Ok(next_val)
+        })();
+        match res {
+            Ok(v) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(v)
+            }
+            Err(e) => {
+                let _rb = conn.execute_batch("ROLLBACK;");
+                Err(e)
             }
         }
-        Ok(u64::try_from(val).unwrap_or(1).max(1))
     }
 
 }
@@ -493,6 +583,19 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
         holder_agent: &str,
     ) -> Result<bool> {
         self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent)
+    }
+
+    fn delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        self.impl_delete_coordination_lock_if_holder_and_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+        )
     }
 
     fn get_coordination_lock(
@@ -531,6 +634,23 @@ impl crate::storage::CoordinationStore for DuckDbStorageProvider {
         metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
         self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
+    }
+
+    fn renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.impl_renew_coordination_lock_for_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+            expires_at,
+            metadata,
+        )
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

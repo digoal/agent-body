@@ -354,12 +354,21 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         migrated_any = true;
     }
 
+    let fuzzy_disabled = conn
+        .query_row(
+            "SELECT value FROM config WHERE key = 'fuzzy_index_enabled'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .map(|v| v.trim().eq_ignore_ascii_case("false"))
+        .unwrap_or(false);
     let trigram_cols = list_table_columns(conn, "assets_trigram_fts")?;
     let trigram_has_bloat_cols = !trigram_cols.is_empty()
         && trigram_cols
             .iter()
             .any(|c| c == "content_text" || c == "desc_kv");
-    if trigram_cols.is_empty() || trigram_has_bloat_cols {
+    if (!fuzzy_disabled && trigram_cols.is_empty()) || trigram_has_bloat_cols {
         conn.execute_batch(
             "DROP TRIGGER IF EXISTS assets_trigram_fts_insert;
              DROP TRIGGER IF EXISTS assets_trigram_fts_delete;

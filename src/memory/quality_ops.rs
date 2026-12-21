@@ -111,7 +111,15 @@ pub fn boost_memory(
     let old_weight = rec.weight;
     let old_confidence = rec.confidence;
 
-    let delta = req.delta.unwrap_or(DEFAULT_BOOST_DELTA).clamp(0.01, 0.50);
+    let delta = match req.delta {
+        Some(d) => {
+            if !d.is_finite() {
+                bail!("delta 必须为有限数值");
+            }
+            d.clamp(0.01, 0.50)
+        }
+        None => DEFAULT_BOOST_DELTA,
+    };
     rec.weight = (rec.weight + delta).clamp(MIN_MEMORY_WEIGHT, 1.0);
     rec.confidence = (rec.confidence + delta * 0.5).clamp(MIN_MEMORY_WEIGHT, 1.0);
     let new_boost = get_boost_count(&rec.tags).saturating_add(1);
@@ -198,10 +206,21 @@ pub fn downweight_memory(
     let old_confidence = rec.confidence;
 
     rec.weight = if let Some(delta) = req.delta {
+        if !delta.is_finite() {
+            bail!("delta 必须为有限数值");
+        }
         let d = delta.clamp(0.01, 0.80);
         (rec.weight - d).max(MIN_MEMORY_WEIGHT)
     } else {
-        let factor = req.factor.unwrap_or(DEFAULT_DOWNWEIGHT_FACTOR).clamp(0.10, 0.95);
+        let factor = match req.factor {
+            Some(f) => {
+                if !f.is_finite() {
+                    bail!("factor 必须为有限数值");
+                }
+                f.clamp(0.10, 0.95)
+            }
+            None => DEFAULT_DOWNWEIGHT_FACTOR,
+        };
         (rec.weight * factor).max(MIN_MEMORY_WEIGHT)
     };
     rec.confidence = (rec.confidence * 0.90).max(0.10);
@@ -338,6 +357,12 @@ pub fn govern_memories(
     storage: &Storage,
     opts: &MemoryGovernOptions,
 ) -> Result<MemoryGovernReport> {
+    if !opts.evict_threshold.is_finite() {
+        bail!("evict_threshold 必须为有限数值");
+    }
+    if !opts.decay_days.is_finite() {
+        bail!("decay_days 必须为有限数值");
+    }
     let evict_threshold = opts.evict_threshold.clamp(0.10, 0.70);
     let decay_days = opts.decay_days.clamp(1.0, 365.0);
     let max_evict = opts.max_evict.clamp(1, 200);
@@ -671,6 +696,37 @@ mod tests {
         assert!(!saved.tags.iter().any(|t| t == GOVERN_EVICTED_TAG));
         assert!(saved.tags.iter().any(|t| t == "normal_tag"));
         assert!(saved.summary.as_deref().is_some_and(|s| !s.is_empty()));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_non_finite_delta_factor_and_govern_thresholds() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage.clone());
+        let id = mm.add("fact", "finite check", None, Some("test"), vec![])?;
+        assert!(boost_memory(&storage, &MemoryBoostRequest {
+            memory_id: id.clone(),
+            delta: Some(f32::NAN),
+            pin: None,
+            trust_level: None,
+            reason: None,
+            actor: None,
+        }).is_err());
+        assert!(downweight_memory(&storage, &MemoryDownweightRequest {
+            memory_id: id.clone(),
+            factor: Some(f32::INFINITY),
+            delta: None,
+            reason: None,
+            actor: None,
+        }).is_err());
+        assert!(govern_memories(&storage, &MemoryGovernOptions {
+            evict_threshold: f32::NAN,
+            ..Default::default()
+        }).is_err());
+        assert!(govern_memories(&storage, &MemoryGovernOptions {
+            decay_days: f32::NEG_INFINITY,
+            ..Default::default()
+        }).is_err());
         Ok(())
     }
 }

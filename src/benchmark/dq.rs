@@ -135,8 +135,9 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
         let clean_count = links
             .iter()
             .filter(|l| {
-                let both_in_sys_tmp =
-                    l.source_id.starts_with("/tmp/") && l.target_id.starts_with("/tmp/");
+                let is_sys_tmp =
+                    |p: &str| p.starts_with("/tmp/") || p.starts_with("/private/tmp/");
+                let both_in_sys_tmp = is_sys_tmp(&l.source_id) && is_sys_tmp(&l.target_id);
                 if l.target_type == "asset" {
                     let is_fp = !both_in_sys_tmp
                         && (crate::links::is_non_static_link_target(&l.target_id, None)
@@ -145,7 +146,7 @@ pub fn run_data_quality_checks(storage: &dyn StorageProvider) -> Vec<DataQuality
                                 &l.target_id,
                                 l.snippet.as_deref(),
                             ))
-                        || (!l.source_id.starts_with("/tmp/")
+                        || (!is_sys_tmp(&l.source_id)
                             && l.source_id.ends_with(".md")
                             && !std::path::Path::new(&l.target_id).exists()
                             && !crate::links::is_explicit_markdown_link(l.snippet.as_deref()));

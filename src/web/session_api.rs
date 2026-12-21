@@ -33,17 +33,20 @@ pub fn handle_sessions_dashboard(req: &HttpRequest, storage: &dyn StorageProvide
         .query_params
         .get("ttl_secs")
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
+        .unwrap_or(60)
+        .clamp(5, 86_400);
     let limit = req
         .query_params
         .get("limit")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(50);
+        .unwrap_or(50)
+        .clamp(1, 500);
     let top_n = req
         .query_params
         .get("top_n")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DASHBOARD_TOP_N);
+        .unwrap_or(DASHBOARD_TOP_N)
+        .clamp(1, 100);
 
     let report = build_session_dashboard(storage, window_secs, limit, top_n);
     HttpResponse::json(StatusCode::OK, &report)
@@ -55,12 +58,14 @@ pub fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) 
         .query_params
         .get("ttl_secs")
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
+        .unwrap_or(60)
+        .clamp(5, 86_400);
     let limit = req
         .query_params
         .get("limit")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(50);
+        .unwrap_or(50)
+        .clamp(1, 500);
     let rows = super::sessions::build_active_sessions(storage, ttl_secs, limit);
     let count = rows.len();
     let body = serde_json::json!({
@@ -77,17 +82,20 @@ pub fn handle_sessions_tool_stats(req: &HttpRequest, storage: &dyn StorageProvid
         .query_params
         .get("window_secs")
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(3600);
+        .unwrap_or(3600)
+        .clamp(60, 604_800);
     let top_n = req
         .query_params
         .get("top_n")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(10);
+        .unwrap_or(10)
+        .clamp(1, 100);
     let buckets = req
         .query_params
         .get("buckets")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(8);
+        .unwrap_or(8)
+        .clamp(1, 48);
     let sort_by = req
         .query_params
         .get("sort_by")
@@ -117,17 +125,20 @@ pub async fn handle_sessions_stream(
         .query_params
         .get("ttl_secs")
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
+        .unwrap_or(60)
+        .clamp(5, 86_400);
     let limit = req
         .query_params
         .get("limit")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(50);
+        .unwrap_or(50)
+        .clamp(1, 500);
     let top_n = req
         .query_params
         .get("top_n")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DASHBOARD_TOP_N);
+        .unwrap_or(DASHBOARD_TOP_N)
+        .clamp(1, 100);
 
     let cors_line = match origin.map(str::trim).filter(|s| crate::web::http::is_loopback_origin(s)) {
         Some(orig) => format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig),

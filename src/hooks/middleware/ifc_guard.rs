@@ -35,25 +35,69 @@ impl IfcGuardMiddleware {
         payload
     }
 
-    fn extract_domain(args: &Value) -> Option<String> {
-        for key in ["domain", "host", "target_domain"] {
-            if let Some(s) = args.get(key).and_then(|v| v.as_str()) {
-                let t = s.trim();
-                if !t.is_empty() {
-                    return Some(t.to_string());
+    fn collect_domains(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let lk = k.to_ascii_lowercase();
+                    if matches!(lk.as_str(), "domain" | "host" | "target_domain") {
+                        if let Some(s) = v.as_str() {
+                            let t = s.trim();
+                            if !t.is_empty() && !out.iter().any(|existing| existing == t) {
+                                out.push(t.to_string());
+                            }
+                        }
+                    } else if matches!(lk.as_str(), "url" | "endpoint" | "target_url" | "uri") {
+                        if let Some(raw) = v.as_str() {
+                            let t = raw.trim();
+                            if let Ok(parsed) = reqwest::Url::parse(t) {
+                                if let Some(host) = parsed.host_str() {
+                                    let host_with_port = match parsed.port() {
+                                        Some(port) => format!("{host}:{port}"),
+                                        None => host.to_string(),
+                                    };
+                                    if !out.iter().any(|existing| existing == &host_with_port) {
+                                        out.push(host_with_port);
+                                    }
+                                }
+                            } else if !t.is_empty() && !out.iter().any(|existing| existing == t) {
+                                out.push(t.to_string());
+                            }
+                        }
+                    }
+                    Self::collect_domains(v, out);
                 }
             }
-        }
-        for key in ["url", "endpoint", "target_url"] {
-            if let Some(raw) = args.get(key).and_then(|v| v.as_str()) {
-                if let Ok(parsed) = reqwest::Url::parse(raw.trim()) {
-                    if let Some(host) = parsed.host_str() {
-                        return Some(host.to_string());
+            Value::Array(items) => {
+                for item in items {
+                    Self::collect_domains(item, out);
+                }
+            }
+            Value::String(s) => {
+                for token in s.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ')' | ']')) {
+                    if token.starts_with("http://") || token.starts_with("https://") {
+                        if let Ok(parsed) = reqwest::Url::parse(token) {
+                            if let Some(host) = parsed.host_str() {
+                                let host_with_port = match parsed.port() {
+                                    Some(port) => format!("{host}:{port}"),
+                                    None => host.to_string(),
+                                };
+                                if !out.iter().any(|existing| existing == &host_with_port) {
+                                    out.push(host_with_port);
+                                }
+                            }
+                        }
                     }
                 }
             }
+            _ => {}
         }
-        None
+    }
+
+    fn extract_all_domains(payload: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        Self::collect_domains(payload, &mut out);
+        out
     }
 
     fn extract_header(args: &Value) -> Option<String> {
@@ -71,15 +115,25 @@ impl IfcGuardMiddleware {
     fn find_secret_refs(value: &Value, out: &mut Vec<String>) {
         match value {
             Value::String(s) => {
-                if let Some(idx) = s.find(SECRET_REF_PREFIX) {
-                    let tail = &s[idx..];
-                    let handle: String = tail
-                        .chars()
-                        .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | ')' | ']'))
-                        .collect();
+                let mut rest = s.as_str();
+                while let Some(idx) = rest.find(SECRET_REF_PREFIX) {
+                    let tail = &rest[idx..];
+                    let handle_len = tail
+                        .bytes()
+                        .take_while(|b| {
+                            !b.is_ascii_whitespace()
+                                && !matches!(b, b'"' | b'\'' | b',' | b')' | b']' | b';')
+                        })
+                        .count();
+                    let handle = &tail[..handle_len];
                     if handle != "secret_ref://REDACTED" && handle.len() > SECRET_REF_PREFIX.len() {
-                        out.push(handle);
+                        out.push(handle.to_string());
                     }
+                    let advance = handle_len.max(SECRET_REF_PREFIX.len());
+                    if advance >= tail.len() {
+                        break;
+                    }
+                    rest = &tail[advance..];
                 }
             }
             Value::Array(items) => {
@@ -96,8 +150,9 @@ impl IfcGuardMiddleware {
         }
     }
 
-    fn infer_sink_policy(target: &str, args: &Value) -> SinkPolicy {
-        if let Some(explicit) = args.get("_ifc_sink").and_then(|v| v.as_str()) {
+    fn infer_sink_policy(target: &str, args: &Value, ctx: &BusContext) -> SinkPolicy {
+        // 仅信任内部总线 ctx.metadata 注入的 _ifc_sink；绝不采信调用方 args 中的 _ifc_sink
+        if let Some(explicit) = ctx.metadata.get("ifc_sink").and_then(|v| v.as_str()) {
             return match explicit.trim().to_ascii_lowercase().as_str() {
                 "public_egress" => SinkPolicy::public_egress(),
                 "l3_execution" => SinkPolicy::l3_execution(),
@@ -183,30 +238,38 @@ impl ReflexMiddleware for IfcGuardMiddleware {
             });
         }
 
-        // 2. 若参数引用 `secret_ref://<key>`，强制核验域名与请求头白名单（零 DNS）
+        // 2. 若参数或完整 payload 引用 `secret_ref://<key>`，强制核验全部域名与请求头白名单（零 DNS）
         let mut refs = Vec::new();
-        Self::find_secret_refs(args, &mut refs);
+        Self::find_secret_refs(&inv.payload, &mut refs);
         if !refs.is_empty() {
-            let domain = Self::extract_domain(args).unwrap_or_default();
+            let domains = Self::extract_all_domains(&inv.payload);
+            let domains_to_check = if domains.is_empty() {
+                vec![String::new()]
+            } else {
+                domains
+            };
             let header = Self::extract_header(args).unwrap_or_else(|| "authorization".to_string());
             for secret_ref in refs {
-                if let Err(err) = self.vault.resolve_for_egress(&secret_ref, &domain, &header) {
-                    ctx.metadata
-                        .insert("ifc_blocked".to_string(), json!("vault_egress_denied"));
-                    return MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
-                        code: "IFC_VAULT_EGRESS_DENIED".to_string(),
-                        reason: format!("Vault egress check failed for `{}`: {}", inv.target, err),
-                        recovery_hint: "Ensure the `secret_ref://<key>` handle exists and both target `domain`/`url` and `header` match its strict allowlist.".to_string(),
-                    });
+                for domain in &domains_to_check {
+                    if let Err(err) = self.vault.resolve_for_egress(&secret_ref, domain, &header) {
+                        ctx.metadata
+                            .insert("ifc_blocked".to_string(), json!("vault_egress_denied"));
+                        return MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
+                            code: "IFC_VAULT_EGRESS_DENIED".to_string(),
+                            reason: format!("Vault egress check failed for `{}`: {}", inv.target, err),
+                            recovery_hint: "Ensure the `secret_ref://<key>` handle exists and every target `domain`/`url` and `header` matches its strict allowlist.".to_string(),
+                        });
+                    }
                 }
             }
         }
 
-        // 3. 双标签 IFC 格裁决（秘密性违反不可被 confirmed 覆盖）
+        // 3. 双标签 IFC 格裁决（秘密性违反不可被 confirmed 覆盖；仅信任内部总线 ctx.metadata 中的确认标志）
         if let Some(source_label) = Self::extract_taint_label(args) {
-            let sink = Self::infer_sink_policy(&inv.target, args);
-            let confirmed = args
-                .get("_ifc_confirmed")
+            let sink = Self::infer_sink_policy(&inv.target, args, ctx);
+            let confirmed = ctx
+                .metadata
+                .get("ifc_confirmed")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             match evaluate_information_flow(&source_label, &sink, confirmed) {
@@ -220,7 +283,7 @@ impl ReflexMiddleware for IfcGuardMiddleware {
                     return MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
                         code: "IFC_CONFIRM_REQUIRED".to_string(),
                         reason,
-                        recovery_hint: "Sanitize untrusted input or re-invoke with explicit human confirmation (`_ifc_confirmed: true`).".to_string(),
+                        recovery_hint: "Sanitize untrusted input or obtain out-of-band human confirmation before retrying.".to_string(),
                     });
                 }
                 FlowDecision::Deny { code, reason } => {

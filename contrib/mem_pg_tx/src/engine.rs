@@ -194,7 +194,7 @@ impl PgTxEngine {
         hasher.finalize().to_vec()
     }
 
-    /// 单事务 `REPEATABLE READ` 写穿提交 + OCC 自动重试（防多 Agent 并发丢写，严禁跨推理持 2PL 长锁）
+    /// 单事务 `READ COMMITTED` + advisory xact lock + OCC 自动重试写穿提交（防多 Agent 并发丢写，严禁跨推理持 2PL 长锁）
     pub fn append_event(&self, input: &PgTxWriteInput) -> Result<PgTxWriteResult> {
         if input.fact_key.trim().is_empty() {
             anyhow::bail!("fact_key 不能为空");

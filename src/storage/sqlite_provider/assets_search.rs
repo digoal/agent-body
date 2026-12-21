@@ -263,6 +263,10 @@ impl SqliteStorageProvider {
                  END;
                  INSERT INTO assets_trigram_fts(assets_trigram_fts) VALUES ('rebuild');",
             )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO config(key, value) VALUES ('fuzzy_index_enabled', 'true')",
+                [],
+            )?;
             Ok(true)
         } else {
             conn.execute_batch(
@@ -270,6 +274,10 @@ impl SqliteStorageProvider {
                  DROP TRIGGER IF EXISTS assets_trigram_fts_delete;
                  DROP TRIGGER IF EXISTS assets_trigram_fts_update;
                  DROP TABLE IF EXISTS assets_trigram_fts;",
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO config(key, value) VALUES ('fuzzy_index_enabled', 'false')",
+                [],
             )?;
             Ok(false)
         }

@@ -100,9 +100,10 @@ impl CoordinationEngine {
             let (fencing_token, meta_val) = self.allocate_fencing_token(meta_with_ttl)?;
             updated.expires_at = new_exp;
             updated.metadata = Some(meta_val);
-            let renewed = self.storage.renew_coordination_lock(
+            let renewed = self.storage.renew_coordination_lock_for_session(
                 &updated.lock_id,
                 &updated.holder_agent,
+                caller_sid,
                 &updated.expires_at,
                 updated.metadata.as_ref(),
             )?;
@@ -214,14 +215,19 @@ impl CoordinationEngine {
         if remaining <= renew_threshold {
             let outcome = self.renew_for_session(&lock.lock_id, caller_agent, caller_session, orig_ttl)?;
             if outcome.renewed {
+                let token_note = outcome
+                    .fencing_token
+                    .map(|t| format!("，fencing_token={}", t))
+                    .unwrap_or_default();
                 return Ok(Some(format!(
-                    "🔄 [协作锁自动续期] 锁 `{}` ({}:{}) 原剩余 {}s，已按 {}s 自动续期至 {}",
+                    "🔄 [协作锁自动续期] 锁 `{}` ({}:{}) 原剩余 {}s，已按 {}s 自动续期至 {}{}",
                     lock.lock_id,
                     lock.resource_type,
                     lock.resource_id,
                     remaining,
                     orig_ttl,
-                    outcome.expires_at.unwrap_or_default()
+                    outcome.expires_at.unwrap_or_default(),
+                    token_note
                 )));
             }
             if remaining <= 60 {

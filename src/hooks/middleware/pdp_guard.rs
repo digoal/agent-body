@@ -3,14 +3,15 @@
 //! 传输无关地封装 [`crate::body::pdp_engine::PolicyEngine`]，按 `Fail-Closed`
 //! 原则在 `Pre` 阶段拦截越权或高危调用，并返回带 `recovery_hint` 的结构化拒止。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::body::envelope::AutonomyLevel;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::body::pdp_engine::{
-    DeclarativePdpEngine, PolicyContext, PolicyEngine, PolicyFallback, PolicyMode,
+    AdminGovernanceState, DeclarativePdpEngine, PolicyContext, PolicyEngine, PolicyFallback,
+    PolicyMode,
 };
 use crate::hooks::bus::{
     BusContext, BusInvocation, BusVerdict, MiddlewareOutcome, MiddlewarePhase, ReflexMiddleware,
@@ -21,6 +22,7 @@ pub struct PdpGuardMiddleware {
     engine: Arc<dyn PolicyEngine>,
     namespace: String,
     default_autonomy: AutonomyLevel,
+    admin_frozen: bool,
 }
 
 impl PdpGuardMiddleware {
@@ -29,6 +31,7 @@ impl PdpGuardMiddleware {
             engine,
             namespace: "agent-body".to_string(),
             default_autonomy: AutonomyLevel::L1Autonomic,
+            admin_frozen: false,
         }
     }
 
@@ -46,29 +49,49 @@ impl PdpGuardMiddleware {
         self
     }
 
-    fn extract_resource(inv: &BusInvocation) -> String {
-        let args = inv
+    pub fn with_admin_frozen(mut self, frozen: bool) -> Self {
+        self.admin_frozen = frozen;
+        self
+    }
+
+    fn collect_string_values(value: &Value, seen: &mut BTreeSet<String>, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) => {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                    out.push(trimmed.to_string());
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    Self::collect_string_values(item, seen, out);
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values() {
+                    Self::collect_string_values(v, seen, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn extract_all_resources(inv: &BusInvocation) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        if let Some(args) = inv
             .payload
             .get("toolCall")
             .and_then(|tc| tc.get("args"))
-            .or_else(|| inv.payload.get("arguments"));
-        for key in ["path", "file_path", "target", "command", "CommandLine", "cmd", "url"] {
-            if let Some(s) = args.and_then(|a| a.get(key)).and_then(|v| v.as_str()) {
-                let trimmed = s.trim();
-                if !trimmed.is_empty() {
-                    return trimmed.to_string();
-                }
-            }
+            .or_else(|| inv.payload.get("arguments"))
+        {
+            Self::collect_string_values(args, &mut seen, &mut out);
         }
-        for key in ["path", "command"] {
-            if let Some(s) = inv.payload.get(key).and_then(|v| v.as_str()) {
-                let trimmed = s.trim();
-                if !trimmed.is_empty() {
-                    return trimmed.to_string();
-                }
-            }
+        Self::collect_string_values(&inv.payload, &mut seen, &mut out);
+        if out.is_empty() {
+            out.push(inv.target.clone());
         }
-        inv.target.clone()
+        out
     }
 }
 
@@ -105,75 +128,114 @@ impl ReflexMiddleware for PdpGuardMiddleware {
             inv.envelope.action_id.clone(),
         );
 
-        let pctx = PolicyContext {
-            principal,
-            action: inv.target.clone(),
-            resource: Self::extract_resource(inv),
-            namespace: self.namespace.clone(),
-            autonomy: inv
-                .envelope
-                .autonomy_level
-                .map(map_sdk_autonomy)
-                .unwrap_or(self.default_autonomy),
-            dry_run: false,
-            confirmed: false,
-            admin_state: Default::default(),
-            owner_state: Default::default(),
-            attributes,
+        let admin_state = if self.admin_frozen {
+            AdminGovernanceState::Frozen {
+                reason: "config policy.admin_frozen=true".to_string(),
+                actor: "config".to_string(),
+                since: "runtime".to_string(),
+            }
+        } else {
+            AdminGovernanceState::Active
         };
+        let autonomy = inv
+            .envelope
+            .autonomy_level
+            .map(map_sdk_autonomy)
+            .unwrap_or(self.default_autonomy);
 
-        let eval = self.engine.evaluate(&pctx);
-        ctx.metadata
-            .insert("pdp_allowed".to_string(), json!(eval.allowed));
-        ctx.metadata
-            .insert("pdp_latency_us".to_string(), json!(eval.latency_us));
-        ctx.metadata
-            .insert("pdp_matched_rules".to_string(), json!(eval.matched_rules));
+        let resources = Self::extract_all_resources(inv);
+        let mut total_latency_us: u64 = 0;
+        let mut matched_rules: Vec<String> = Vec::new();
+        let mut shadow_rules: Vec<String> = Vec::new();
 
-        if !eval.allowed {
-            let (code, reason, recovery_hint) = match eval.fallback {
-                Some(PolicyFallback::DenyTerminate { code, reason }) => (
-                    code,
-                    reason,
-                    "This action is strictly forbidden by central PDP policy.".to_string(),
-                ),
-                Some(PolicyFallback::EscalateConfirm {
-                    code,
-                    reason,
-                    approval_scope,
-                }) => (
-                    code,
-                    reason,
-                    format!("Requires explicit confirmation for scope `{approval_scope}`."),
-                ),
-                Some(PolicyFallback::DenyWithPrescription {
-                    code,
-                    reason,
-                    prescription,
-                    safe_alternative,
-                }) => (
-                    code,
-                    reason,
-                    format!("{prescription} Safe alternative: {safe_alternative}"),
-                ),
-                None => (
-                    "PDP_DENY".to_string(),
-                    format!("Central PDP denied action `{}`", inv.target),
-                    "Review policy rules or request a narrower action.".to_string(),
-                ),
+        for resource in resources {
+            let pctx = PolicyContext {
+                principal: principal.clone(),
+                action: inv.target.clone(),
+                resource,
+                namespace: self.namespace.clone(),
+                autonomy,
+                dry_run: false,
+                confirmed: false,
+                admin_state: admin_state.clone(),
+                owner_state: Default::default(),
+                attributes: attributes.clone(),
             };
-            return MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
-                code,
-                reason,
-                recovery_hint,
-            });
+
+            let eval = self.engine.evaluate(&pctx);
+            total_latency_us = total_latency_us.saturating_add(eval.latency_us);
+            for rule in &eval.matched_rules {
+                if !matched_rules.contains(rule) {
+                    matched_rules.push(rule.clone());
+                }
+            }
+
+            if !eval.allowed {
+                ctx.metadata
+                    .insert("pdp_allowed".to_string(), json!(false));
+                ctx.metadata
+                    .insert("pdp_latency_us".to_string(), json!(total_latency_us));
+                ctx.metadata
+                    .insert("pdp_matched_rules".to_string(), json!(matched_rules));
+                let (code, reason, recovery_hint) = match eval.fallback {
+                    Some(PolicyFallback::DenyTerminate { code, reason }) => (
+                        code,
+                        reason,
+                        "This action is strictly forbidden by central PDP policy.".to_string(),
+                    ),
+                    Some(PolicyFallback::EscalateConfirm {
+                        code,
+                        reason,
+                        approval_scope,
+                    }) => (
+                        code,
+                        reason,
+                        format!("Requires explicit confirmation for scope `{approval_scope}`."),
+                    ),
+                    Some(PolicyFallback::DenyWithPrescription {
+                        code,
+                        reason,
+                        prescription,
+                        safe_alternative,
+                    }) => (
+                        code,
+                        reason,
+                        format!("{prescription} Safe alternative: {safe_alternative}"),
+                    ),
+                    None => (
+                        "PDP_DENY".to_string(),
+                        format!("Central PDP denied action `{}`", inv.target),
+                        "Review policy rules or request a narrower action.".to_string(),
+                    ),
+                };
+                return MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
+                    code,
+                    reason,
+                    recovery_hint,
+                });
+            }
+
+            if eval.shadow_would_deny {
+                for rule in eval.matched_rules {
+                    if !shadow_rules.contains(&rule) {
+                        shadow_rules.push(rule);
+                    }
+                }
+            }
         }
 
-        if eval.shadow_would_deny {
+        ctx.metadata
+            .insert("pdp_allowed".to_string(), json!(true));
+        ctx.metadata
+            .insert("pdp_latency_us".to_string(), json!(total_latency_us));
+        ctx.metadata
+            .insert("pdp_matched_rules".to_string(), json!(matched_rules));
+
+        if !shadow_rules.is_empty() {
             return MiddlewareOutcome::Annotate(format!(
                 "[PDP shadow] would deny `{}` (rules: {})",
                 inv.target,
-                eval.matched_rules.join(", ")
+                shadow_rules.join(", ")
             ));
         }
 

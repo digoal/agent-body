@@ -704,6 +704,36 @@ impl Storage {
         self.provider.delete_coordination_lock_if_holder(lock_id, holder_agent)
     }
 
+    pub fn delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        self.provider.delete_coordination_lock_if_holder_and_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+        )
+    }
+
+    pub fn renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.provider.renew_coordination_lock_for_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+            expires_at,
+            metadata,
+        )
+    }
+
     pub fn get_coordination_lock(&self, resource_type: &str, resource_id: &str) -> Result<Option<CoordinationLock>> {
         self.provider.get_coordination_lock(resource_type, resource_id)
     }

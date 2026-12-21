@@ -546,7 +546,11 @@ impl CoordinationEngine {
             .as_ref()
             .map(|l| l.holder_agent.as_str())
             .unwrap_or(holder_agent);
-        let res = self.storage.delete_coordination_lock_if_holder(lock_id, db_holder)?;
+        let res = self.storage.delete_coordination_lock_if_holder_and_session(
+            lock_id,
+            db_holder,
+            caller_session,
+        )?;
         if res {
             if let Some(l) = target_lock {
                 events::append_best_effort(
@@ -862,10 +866,10 @@ impl CoordinationEngine {
         // 2. 死锁环路预检测
         let active_locks = self.storage.list_coordination_locks(None)?;
         let waits = self.storage.list_lock_wait_queue(None, None)?;
-        let dl_rep = DeadlockDetector::detect(
+        let dl_rep = DeadlockDetector::detect_with_request(
             &active_locks,
             &waits,
-            Some((&req.holder_agent, rt_str, &norm_id)),
+            Some((&req.holder_agent, rt_str, &norm_id, req.scope.as_str())),
         );
         if dl_rep.has_deadlock {
             if let Some(first) = dl_rep.cycles.into_iter().next() {

@@ -53,6 +53,7 @@ pub fn build_track_b_sandbox_manifest(
             provides_workers: vec![],
             provides_hooks: vec![],
             provides_procs: vec![],
+            input_examples: vec![],
         },
         sandbox: Some(SandboxSection {
             transport: "stdio_jsonrpc".to_string(),

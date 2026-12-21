@@ -79,6 +79,8 @@ pub(crate) fn is_non_static_link_target(target: &str, trailing_char: Option<char
 pub(crate) fn is_ephemeral_or_log_path(target: &str) -> bool {
     if target.starts_with("/tmp/")
         || target.starts_with("/var/tmp/")
+        || target.starts_with("/private/tmp/")
+        || target.starts_with("/private/var/tmp/")
         || target.contains("/tmp/")
         || target.contains("/_scratch/")
         || target.ends_with(".log")
@@ -86,11 +88,31 @@ pub(crate) fn is_ephemeral_or_log_path(target: &str) -> bool {
     {
         return true;
     }
+    let norm = crate::hooks::bridge_helpers::canonicalize_with_existing_ancestor(target);
+    if norm.starts_with("/tmp/")
+        || norm.starts_with("/var/tmp/")
+        || norm.starts_with("/private/tmp/")
+        || norm.starts_with("/private/var/tmp/")
+    {
+        return true;
+    }
     let allowed = crate::config::Config::load_effective_or_default().allowed_temp_roots();
     allowed.iter().any(|root| {
         let r = root.to_string_lossy().replace('\\', "/");
         let rt = r.trim_end_matches('/');
-        !rt.is_empty() && target.starts_with(&format!("{}/", rt))
+        if rt.is_empty() {
+            return false;
+        }
+        let prefix = format!("{}/", rt);
+        if target.starts_with(&prefix) || norm.starts_with(&prefix) {
+            return true;
+        }
+        if let Ok(canon_root) = std::fs::canonicalize(root) {
+            let cr = canon_root.to_string_lossy().replace('\\', "/");
+            let crt = cr.trim_end_matches('/');
+            return !crt.is_empty() && norm.starts_with(&format!("{}/", crt));
+        }
+        false
     })
 }
 
@@ -116,7 +138,7 @@ pub(crate) fn is_test_or_example_link(
     target_path: &str,
     snippet: Option<&str>,
 ) -> bool {
-    let in_sys_tmp = source_path.starts_with("/tmp/");
+    let in_sys_tmp = source_path.starts_with("/tmp/") || source_path.starts_with("/private/tmp/");
     if !in_sys_tmp
         && (source_path.contains("/tests/")
             || source_path.ends_with("_test.rs")

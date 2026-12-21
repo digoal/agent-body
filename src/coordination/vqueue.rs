@@ -217,6 +217,9 @@ impl VirtualQueueScheduler {
         let mut guard = pools
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.len() > 1024 && !guard.contains_key(scope) {
+            guard.retain(|_, s| !(s.in_flight == 0 && s.limit == default_limit));
+        }
         let slot = guard
             .entry(scope.clone())
             .or_insert_with(|| TrackSlot::new(default_limit));

@@ -33,8 +33,8 @@ pub fn resolve_inbox_dir(mesh_cfg: &MeshConfig) -> PathBuf {
             return PathBuf::from(custom);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    PathBuf::from(home).join(".agent-body").join("mesh_inbox")
+    let home_path = crate::config::home_dir();
+    home_path.join(".agent-body").join("mesh_inbox")
 }
 
 /// 校验并净化投递文件名，阻断路径穿越与敏感文件类型
@@ -180,7 +180,26 @@ pub fn handle_mesh_transfer(
     crate::config::restrict_private_permissions(&node_dir, true);
 
     let dest_file = node_dir.join(format!("{}_{}", transfer_id, safe_name));
-    if let Err(e) = fs::write(&dest_file, &bytes) {
+    let write_res: std::io::Result<()> = (|| {
+        use std::io::Write;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&dest_file)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        if let Err(rm_err) = fs::remove_file(&dest_file) {
+            if rm_err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("[Mesh][WARN] 清理失败文件出错 ({}): {}", dest_file.display(), rm_err);
+            }
+        }
         return WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Failed to write quarantined file: {}", e),
@@ -259,11 +278,14 @@ pub fn accept_transfer_to_dir(
     }
     let safe_name = validate_safe_file_name(&rec.file_name).map_err(|e| anyhow::anyhow!(e))?;
     let dest_raw = dest_dir.to_string_lossy();
-    if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(&dest_raw) {
-        anyhow::bail!("禁止将沙盒文件放行至 L3 受保护目录 ({}): {}", dest_dir.display(), reason);
-    }
-    if let Some(reason) = crate::hooks::shell_guard::check_critical_path(&dest_raw) {
-        anyhow::bail!("禁止将沙盒文件放行至关键系统目录 ({}): {}", dest_dir.display(), reason);
+    let dest_norm = crate::hooks::shell_guard::normalize_shell_path(&dest_raw, None);
+    for check_str in [dest_raw.as_ref(), dest_norm.as_str()] {
+        if let Some(reason) = crate::body::AutonomyEnvelope::is_forbidden_target(check_str) {
+            anyhow::bail!("禁止将沙盒文件放行至 L3 受保护目录 ({}): {}", dest_dir.display(), reason);
+        }
+        if let Some(reason) = crate::hooks::shell_guard::check_critical_path(check_str) {
+            anyhow::bail!("禁止将沙盒文件放行至关键系统目录 ({}): {}", dest_dir.display(), reason);
+        }
     }
     // 沿最深已存在祖先解析符号链接并校验规范路径，防 symlink / .. 绕过
     let mut cur = dest_dir;
@@ -317,12 +339,22 @@ pub fn accept_transfer_to_dir(
     }
     // 原子临时文件写入后替换，避免竞争条件下跟随符号链接覆盖敏感目标
     let stage_path = canon_dest.join(format!(".{}.mesh-stage-{}", safe_name, uuid::Uuid::new_v4()));
-    let mut stage_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stage_path)?;
+    let mut stage_opts = fs::OpenOptions::new();
+    stage_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        stage_opts.mode(0o600);
+    }
+    let mut stage_file = stage_opts.open(&stage_path)?;
     let mut src_file = fs::File::open(src_path)?;
     if let Err(e) = std::io::copy(&mut src_file, &mut stage_file) {
+        if let Err(rem_err) = fs::remove_file(&stage_path) {
+            eprintln!("[Mesh][WARN] 清理暂存文件失败 ({}): {}", stage_path.display(), rem_err);
+        }
+        return Err(e.into());
+    }
+    if let Err(e) = stage_file.sync_all() {
         if let Err(rem_err) = fs::remove_file(&stage_path) {
             eprintln!("[Mesh][WARN] 清理暂存文件失败 ({}): {}", stage_path.display(), rem_err);
         }

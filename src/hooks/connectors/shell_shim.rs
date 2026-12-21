@@ -269,7 +269,13 @@ fn is_git_readonly_fast_path(args: &[String]) -> bool {
     }
     match sub {
         "status" | "log" | "diff" | "show" | "rev-parse" | "describe" | "shortlog"
-        | "ls-files" | "ls-tree" | "cat-file" | "blame" | "grep" | "version" | "help" => true,
+        | "ls-files" | "ls-tree" | "cat-file" | "blame" | "version" | "help" => true,
+        "grep" => !rest.iter().any(|a| {
+            a == "-O"
+                || a.starts_with("-O")
+                || a == "--open-files-in-pager"
+                || a.starts_with("--open-files-in-pager=")
+        }),
         "branch" => {
             rest.is_empty()
                 || rest.iter().all(|a| {
@@ -300,7 +306,12 @@ fn is_git_readonly_fast_path(args: &[String]) -> bool {
         }
         "remote" => {
             rest.is_empty()
-                || matches!(rest[0].as_str(), "-v" | "--verbose" | "show" | "get-url")
+                || (rest.len() == 1 && matches!(rest[0].as_str(), "-v" | "--verbose"))
+                || (rest.len() >= 2
+                    && matches!(rest[0].as_str(), "show" | "get-url")
+                    && rest[1..]
+                        .iter()
+                        .all(|a| !a.starts_with('-') || matches!(a.as_str(), "-n" | "--all")))
         }
         _ => false,
     }

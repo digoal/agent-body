@@ -13,7 +13,7 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",
@@ -29,14 +29,15 @@ pub(crate) const CLAUDE_SETTINGS_JSON_TEMPLATE: &str = r#"{
           {
             "type": "command",
             "command": "agent-body hooks bridge pre_tool --client claude",
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",

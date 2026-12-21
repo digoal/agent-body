@@ -209,17 +209,28 @@ impl SecretRedactor {
 
     fn redact_private_keys(input: &str) -> String {
         let mut result = input.to_string();
-        while let Some(begin_idx) = result.find("-----BEGIN ") {
+        let mut search_from = 0usize;
+        while let Some(begin_rel) = result[search_from..].find("-----BEGIN ") {
+            let begin_idx = search_from + begin_rel;
             let rest = &result[begin_idx..];
-            let Some(header_end_rel) = rest.find("PRIVATE KEY-----") else {
-                break;
+            let header_line_end = rest.find('\n').unwrap_or(rest.len());
+            let header_line = &rest[..header_line_end];
+            let Some(header_end_rel) = header_line.find("PRIVATE KEY-----") else {
+                // 非私钥 PEM 头（如 CERTIFICATE），跳过当前行以免吞掉后续私钥之前的合法内容
+                search_from = begin_idx + header_line_end.max("-----BEGIN ".len());
+                continue;
             };
             let after_header = begin_idx + header_end_rel + "PRIVATE KEY-----".len();
             if let Some(end_begin_rel) = result[after_header..].find("-----END ") {
                 let end_pos = after_header + end_begin_rel;
-                if let Some(end_finish_rel) = result[end_pos..].find("PRIVATE KEY-----") {
+                let end_line_end = result[end_pos..]
+                    .find('\n')
+                    .map(|o| end_pos + o)
+                    .unwrap_or(result.len());
+                if let Some(end_finish_rel) = result[end_pos..end_line_end].find("PRIVATE KEY-----") {
                     let replace_end = end_pos + end_finish_rel + "PRIVATE KEY-----".len();
                     result.replace_range(begin_idx..replace_end, "<REDACTED_PRIVATE_KEY>");
+                    search_from = begin_idx + "<REDACTED_PRIVATE_KEY>".len();
                     continue;
                 }
             }
@@ -229,6 +240,7 @@ impl SecretRedactor {
                 .map(|o| after_header + o)
                 .unwrap_or(result.len());
             result.replace_range(begin_idx..line_end, "<REDACTED_PRIVATE_KEY>");
+            search_from = begin_idx + "<REDACTED_PRIVATE_KEY>".len();
         }
         result
     }
@@ -514,5 +526,17 @@ mod tests {
 
         let standalone_secret = SecretRedactor::redact_single_line("token=tok12345");
         assert_eq!(standalone_secret, "token= \"<REDACTED>\"");
+    }
+
+    #[test]
+    fn test_redact_private_key_preserves_preceding_certificate() {
+        let pem = "-----BEGIN CERTIFICATE-----\nMIIBCg==\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nSECRETKEYBYTES\n-----END PRIVATE KEY-----\ntail";
+        let redacted = SecretRedactor::redact_private_keys(pem);
+        assert!(redacted.contains("-----BEGIN CERTIFICATE-----"));
+        assert!(redacted.contains("MIIBCg=="));
+        assert!(redacted.contains("-----END CERTIFICATE-----"));
+        assert!(redacted.contains("<REDACTED_PRIVATE_KEY>"));
+        assert!(!redacted.contains("SECRETKEYBYTES"));
+        assert!(redacted.ends_with("\ntail"));
     }
 }

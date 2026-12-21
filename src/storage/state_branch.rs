@@ -217,6 +217,22 @@ impl StateBranchManager {
         src_provider
             .export_cold_snapshot(&backup_path, Some(&meta.source_db))
             .with_context(|| format!("生成合并前备份 {:?} 失败", backup_path))?;
+        drop(src_provider);
+
+        let sidecar = |base: &Path, suffix: &str| -> PathBuf {
+            let mut os = base.as_os_str().to_os_string();
+            os.push(suffix);
+            PathBuf::from(os)
+        };
+
+        // 合并前先对分支库执行 WAL truncate checkpoint，避免仅复制主文件丢失 WAL 内已提交写入
+        {
+            let br_conn = rusqlite::Connection::open(&meta.branch_db)
+                .with_context(|| format!("打开分支数据库 {:?} 执行 WAL checkpoint 失败", meta.branch_db))?;
+            br_conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .with_context(|| format!("分支数据库 {:?} WAL checkpoint 失败", meta.branch_db))?;
+        }
 
         let source_parent = match meta.source_db.parent().filter(|p| !p.as_os_str().is_empty()) {
             Some(p) => p.to_path_buf(),
@@ -251,6 +267,15 @@ impl StateBranchManager {
         }
         restrict_private_permissions(&tmp_target, false);
 
+        // 原子替换前对源库执行 WAL truncate checkpoint，防止残留旧 WAL 在重启时覆盖新合并主库
+        if meta.source_db.exists() {
+            let src_conn = rusqlite::Connection::open(&meta.source_db)
+                .with_context(|| format!("打开源数据库 {:?} 执行 WAL checkpoint 失败", meta.source_db))?;
+            if let Err(err) = src_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                eprintln!("[StateBranch][WARN] 源数据库 {:?} WAL checkpoint 失败: {}", meta.source_db, err);
+            }
+        }
+
         if let Err(err) = fs::rename(&tmp_target, &meta.source_db) {
             if tmp_target.exists() {
                 if let Err(rm_err) = fs::remove_file(&tmp_target) {
@@ -260,6 +285,14 @@ impl StateBranchManager {
             return Err(err).with_context(|| {
                 format!("原子替换源数据库 {:?} 失败", meta.source_db)
             });
+        }
+        for suffix in ["-wal", "-shm"] {
+            let sc = sidecar(&meta.source_db, suffix);
+            if let Err(err) = fs::remove_file(&sc) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("[StateBranch][WARN] 清理旧源库 sidecar {:?} 失败: {}", sc, err);
+                }
+            }
         }
         restrict_private_permissions(&meta.source_db, false);
         Ok(backup_path)
@@ -284,16 +317,42 @@ impl StateBranchManager {
             if !name.ends_with(".meta.json") {
                 continue;
             }
-            let raw = fs::read_to_string(&path)
-                .with_context(|| format!("读取分支元数据 {:?} 失败", path))?;
-            let meta: BranchMetadata = serde_json::from_str(&raw)
-                .with_context(|| format!("解析分支元数据 {:?} 失败", path))?;
+            let raw = match fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("[StateBranch][WARN] 读取分支元数据 {:?} 失败，跳过: {}", path, err);
+                    continue;
+                }
+            };
+            let meta: BranchMetadata = match serde_json::from_str(&raw) {
+                Ok(m) => m,
+                Err(err) => {
+                    eprintln!("[StateBranch][WARN] 解析分支元数据 {:?} 失败，跳过: {}", path, err);
+                    continue;
+                }
+            };
             if now_epoch_secs < meta.expires_at {
                 continue;
             }
             if meta.branch_db.exists() {
                 fs::remove_file(&meta.branch_db)
                     .with_context(|| format!("删除过期分支库 {:?} 失败", meta.branch_db))?;
+            }
+            for suffix in ["-wal", "-shm"] {
+                let mut os = meta.branch_db.as_os_str().to_os_string();
+                os.push(suffix);
+                let sc = PathBuf::from(os);
+                if let Err(err) = fs::remove_file(&sc) {
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        eprintln!("[StateBranch][WARN] 删除过期分支 sidecar {:?} 失败: {}", sc, err);
+                    }
+                }
+            }
+            let pre_merge = branch_dir.join(format!("pre-merge-{}.sqlite", meta.branch_id));
+            if pre_merge.exists() {
+                if let Err(err) = fs::remove_file(&pre_merge) {
+                    eprintln!("[StateBranch][WARN] 删除过期分支合并前备份 {:?} 失败: {}", pre_merge, err);
+                }
             }
             fs::remove_file(&path)
                 .with_context(|| format!("删除过期分支元数据 {:?} 失败", path))?;
@@ -378,5 +437,48 @@ mod tests {
         assert_eq!(deleted, vec![expired.branch_id]);
         assert!(!expired.branch_db.exists());
         assert!(active.branch_db.exists());
+    }
+
+    #[test]
+    fn merge_branch_checkpoints_wal_and_gc_skips_corrupt_meta() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src_db = tmp.path().join("wal_main.sqlite");
+        let branch_dir = tmp.path().join("wal_branches");
+
+        let src = SqliteStorageProvider::open(&src_db).expect("open source");
+        src.insert_memory(&sample_memory("base-1", "base wal")).expect("insert base");
+        drop(src);
+
+        let mut br_meta = StateBranchManager::create_branch(&src_db, &branch_dir, "wal-exp", 300, 1000)
+            .expect("create branch");
+
+        // Keep WAL active on branch DB while writing a new row, leaving commits in -wal sidecar
+        let br_conn = rusqlite::Connection::open(&br_meta.branch_db).expect("open branch raw");
+        br_conn
+            .execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+            .expect("enable wal");
+        {
+            let br_provider = SqliteStorageProvider::open(&br_meta.branch_db).expect("open branch provider");
+            br_provider
+                .insert_memory(&sample_memory("wal-2", "committed in wal"))
+                .expect("insert wal row");
+        }
+        StateBranchManager::seal_branch_digest(&mut br_meta).expect("seal");
+        let _backup = StateBranchManager::merge_branch(&br_meta, 1050).expect("merge wal branch");
+        drop(br_conn);
+
+        let merged_conn = rusqlite::Connection::open(&src_db).expect("open merged");
+        let count: i64 = merged_conn
+            .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+            .expect("count merged");
+        assert_eq!(count, 2, "WAL-committed branch rows must survive merge");
+
+        // Corrupt .meta.json must warn and skip instead of aborting GC
+        let corrupt_meta = branch_dir.join("000-corrupt.meta.json");
+        fs::write(&corrupt_meta, "{not valid json").expect("write corrupt meta");
+        let deleted = StateBranchManager::gc_expired_branches(&branch_dir, 2000)
+            .expect("gc must skip corrupt meta");
+        assert_eq!(deleted, vec![br_meta.branch_id]);
+        assert!(corrupt_meta.exists());
     }
 }

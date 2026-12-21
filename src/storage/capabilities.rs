@@ -126,6 +126,14 @@ pub trait CoordinationStore: Send + Sync {
     ) -> Result<bool> {
         unsupported("CoordinationStore", "delete_coordination_lock_if_holder")
     }
+    fn delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        _expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        self.delete_coordination_lock_if_holder(lock_id, holder_agent)
+    }
     fn get_coordination_lock(
         &self,
         resource_type: &str,
@@ -152,6 +160,17 @@ pub trait CoordinationStore: Send + Sync {
         _metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
         unsupported("CoordinationStore", "renew_coordination_lock")
+    }
+    /// 原子按 holder_agent + 可选 session_id 续期已存在锁（防跨会话 TOCTOU）
+    fn renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        _expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()>;

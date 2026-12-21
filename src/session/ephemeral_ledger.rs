@@ -442,20 +442,31 @@ pub(super) fn is_strictly_inside_allowlist(raw_path: &Path, allowlist_roots: &[P
     let candidate_canon = match fs::canonicalize(raw_path) {
         Ok(c) => c,
         Err(_) => {
-            // 文件尚不存在时校验最近已存在父目录，避免误放行越界路径
-            let Some(parent) = raw_path.parent() else {
-                return Ok(None);
-            };
-            if parent.as_os_str().is_empty() {
-                return Ok(None);
+            // 文件尚不存在时逐级向上查找最近已存在祖先目录并规范化，避免多级新建路径或 symlink 绕过
+            let mut missing = Vec::new();
+            let mut cur = raw_path;
+            let mut resolved = None;
+            while !cur.as_os_str().is_empty() {
+                if let Ok(canon) = fs::canonicalize(cur) {
+                    let mut full = canon;
+                    for seg in missing.into_iter().rev() {
+                        full.push(seg);
+                    }
+                    resolved = Some(full);
+                    break;
+                }
+                if let Some(name) = cur.file_name() {
+                    missing.push(name.to_os_string());
+                }
+                match cur.parent() {
+                    Some(parent) if parent != cur => cur = parent,
+                    _ => break,
+                }
             }
-            let Ok(parent_canon) = fs::canonicalize(parent) else {
-                return Ok(None);
-            };
-            let Some(name) = raw_path.file_name() else {
-                return Ok(None);
-            };
-            parent_canon.join(name)
+            match resolved {
+                Some(full) => full,
+                None => return Ok(None),
+            }
         }
     };
     if candidate_canon.starts_with(&ledger_canon) {

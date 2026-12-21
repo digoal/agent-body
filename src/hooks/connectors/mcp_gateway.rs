@@ -48,12 +48,18 @@ pub fn split_namespaced_tool(raw: &str) -> Option<(&str, &str)> {
     Some((upstream, tool))
 }
 
-/// 计算上游配置的规范 Manifest 字节流（键序无关，用于 M3 `CapabilityPin` 摘要）
+/// 计算上游配置的规范 Manifest 字节流（键序无关，含 `env` 以防环境变量注入绕过 pin）
 pub fn upstream_manifest_bytes(cfg: &GatewayUpstreamConfig) -> Vec<u8> {
+    let sorted_env: std::collections::BTreeMap<&str, &str> = cfg
+        .env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     let manifest_val = json!({
         "upstream": cfg.name,
         "command": cfg.command,
         "args": cfg.args,
+        "env": sorted_env,
     });
     canonical_json_string(&manifest_val).into_bytes()
 }

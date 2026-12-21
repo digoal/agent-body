@@ -87,9 +87,12 @@ LISTEN_PORT_PATTERNS = [
 NOISE_PATH_PREFIXES = (
     "/tmp/",
     "/var/tmp/",
-    "/root/.gemini/",
-    "/root/.agent-body/",
+    "/private/tmp/",
+    "/private/var/tmp/",
 )
+
+BODY_EPHEMERAL_SUBPREFIXES = ("rx_cache", "tmp/", "cache/", "logs/")
+GEMINI_EPHEMERAL_SUBPREFIXES = ("antigravity/brain/", "antigravity-cli/brain/", "tmp/")
 
 DESTRUCTIVE_CMD_PATTERNS = (
     "rm -rf / ",
@@ -149,9 +152,10 @@ def read_stdin_json() -> Dict[str, Any]:
         raw = sys.stdin.read()
         if not raw.strip():
             return {}
-        return json.loads(raw)
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {"__parse_error__": True}
     except Exception:
-        return {}
+        return {"__parse_error__": True}
 
 
 def emit(obj: Dict[str, Any]) -> None:
@@ -161,11 +165,17 @@ def emit(obj: Dict[str, Any]) -> None:
 
 def is_noise_path(path: str) -> bool:
     if not path:
+        return False
+    norm = os.path.realpath(os.path.expanduser(path))
+    if any(path.startswith(p) or norm.startswith(p) for p in NOISE_PATH_PREFIXES):
         return True
-    home_gemini = os.path.expanduser("~/.gemini/")
-    home_body = os.path.expanduser("~/.agent-body/")
-    prefixes = NOISE_PATH_PREFIXES + (home_gemini, home_body)
-    return any(path.startswith(prefix) for prefix in prefixes)
+    for base in ("/root/.agent-body/", os.path.expanduser("~/.agent-body/")):
+        if norm.startswith(base) and any(norm[len(base):].startswith(s) for s in BODY_EPHEMERAL_SUBPREFIXES):
+            return True
+    for base in ("/root/.gemini/", os.path.expanduser("~/.gemini/")):
+        if norm.startswith(base) and any(norm[len(base):].startswith(s) for s in GEMINI_EPHEMERAL_SUBPREFIXES):
+            return True
+    return False
 
 
 def extract_listen_port(cmd: str) -> Optional[int]:
@@ -226,6 +236,9 @@ def extract_tool_call(payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
 
 def handle_pre_tool() -> None:
     payload = read_stdin_json()
+    if payload.get("__parse_error__"):
+        emit({"decision": "deny", "reason": "[agent-body 阻断] Hook stdin JSON 解析失败，fail-closed"})
+        return
     tool_name, raw_args = extract_tool_call(payload)
     if not tool_name:
         emit({"decision": "allow"})
@@ -233,7 +246,7 @@ def handle_pre_tool() -> None:
 
     body_args: Dict[str, Any] = {}
     high_risk = False
-    if tool_name in ("write_file", "edit_file", "Write", "Edit", "MultiEdit"):
+    if tool_name in ("write_file", "edit_file", "Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(
             raw_args.get("Path")
             or raw_args.get("path")

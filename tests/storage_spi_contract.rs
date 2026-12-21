@@ -3,9 +3,9 @@ use std::sync::Mutex;
 use agent_body::storage::{
     ActiveProcessRecord, AssetRecord, AuditEventRecord, AuditQueryFilter, AuditStore,
     BenchmarkRunRecord, BenchmarkStore, BodyCheckpointRecord, ChangeRecord, ContinuityStore,
-    CoordinationLock, DuckDbStorageProvider, EffectivenessLedgerRecord, EventLogStore,
-    EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord, KernelEventRecord,
-    LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord,
+    CoordinationLock, CoordinationStore, DuckDbStorageProvider, EffectivenessLedgerRecord,
+    EventLogStore, EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord,
+    KernelEventRecord, LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord,
     MeshDialogueRecord, MeshStore, MeshTransferRecord, PgStorageProvider, PlacementRule,
     ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
 };
@@ -1337,4 +1337,135 @@ fn test_pg_memory_trust_contract() {
         .find(|item| item.id == pg_emb.id)
         .expect("pg archived exists");
     assert!(pg_archived.embedding.is_empty(), "PG 归档必须清空向量");
+}
+
+#[test]
+fn test_batch1_lock_timezone_session_and_duckdb_fencing() {
+    let now = chrono::Utc::now();
+    let now_iso = now.to_rfc3339();
+    // Use +08:00 timezone offset so naive lexical comparison against UTC RFC3339 fails if not normalized
+    let tz_plus8 = chrono::FixedOffset::east_opt(8 * 3600).expect("offset");
+    let exp_plus8 = (now + chrono::Duration::seconds(30))
+        .with_timezone(&tz_plus8)
+        .to_rfc3339();
+    let future_iso = (now + chrono::Duration::hours(2)).to_rfc3339();
+
+    // 1. SQLite mixed-timezone renewal & cross-session fencing
+    let sqlite = SqliteStorageProvider::open_in_memory().expect("sqlite");
+    let lock = CoordinationLock {
+        lock_id: "lock-sess-sqlite-1".into(),
+        resource_type: "file".into(),
+        resource_id: "/tmp/sess_guard_sqlite.rs".into(),
+        scope: "exclusive".into(),
+        holder_agent: "agent-a".into(),
+        holder_pid: Some(1234),
+        acquired_at: now_iso.clone(),
+        expires_at: exp_plus8.clone(),
+        metadata: Some(serde_json::json!({"session_id": "sess-A"})),
+    };
+    assert!(sqlite.insert_coordination_lock(&lock).expect("insert sqlite lock"));
+    assert!(
+        !sqlite
+            .renew_coordination_lock_for_session(&lock.lock_id, "agent-a", Some("sess-B"), &future_iso, None)
+            .expect("sqlite cross-session renew"),
+        "cross-session renew must be rejected by SQLite"
+    );
+    assert!(
+        sqlite
+            .renew_coordination_lock_for_session(&lock.lock_id, "agent-a", Some("sess-A"), &future_iso, None)
+            .expect("sqlite same-session mixed-tz renew"),
+        "same-session +08:00 lock must renew in SQLite"
+    );
+    assert!(
+        !sqlite
+            .delete_coordination_lock_if_holder_and_session(&lock.lock_id, "agent-a", Some("sess-B"))
+            .expect("sqlite cross-session delete"),
+        "cross-session delete must be rejected by SQLite"
+    );
+    assert!(
+        sqlite
+            .delete_coordination_lock_if_holder_and_session(&lock.lock_id, "agent-a", Some("sess-A"))
+            .expect("sqlite same-session delete"),
+        "same-session delete must succeed in SQLite"
+    );
+
+    // 2. DuckDB cross-session fencing & monotonic fencing token seeded from kernel_event_log after GC
+    let duck = DuckDbStorageProvider::open_in_memory().expect("duckdb");
+    let dlock = CoordinationLock {
+        lock_id: "lock-sess-duck-1".into(),
+        resource_type: "file".into(),
+        resource_id: "/tmp/sess_guard_duck.rs".into(),
+        scope: "exclusive".into(),
+        holder_agent: "agent-a".into(),
+        holder_pid: Some(1234),
+        acquired_at: now_iso.clone(),
+        expires_at: exp_plus8,
+        metadata: Some(serde_json::json!({"session_id": "sess-A"})),
+    };
+    assert!(duck.insert_coordination_lock(&dlock).expect("insert duck lock"));
+    assert!(
+        !duck
+            .renew_coordination_lock_for_session(&dlock.lock_id, "agent-a", Some("sess-B"), &future_iso, None)
+            .expect("duck cross-session renew"),
+        "cross-session renew must be rejected by DuckDB"
+    );
+    assert!(
+        !duck
+            .delete_coordination_lock_if_holder_and_session(&dlock.lock_id, "agent-a", Some("sess-B"))
+            .expect("duck cross-session delete"),
+        "cross-session delete must be rejected by DuckDB"
+    );
+    assert!(
+        duck
+            .delete_coordination_lock_if_holder_and_session(&dlock.lock_id, "agent-a", Some("sess-A"))
+            .expect("duck same-session delete"),
+        "same-session delete must succeed in DuckDB"
+    );
+    // Insert a fencing_token event into kernel_event_log with NO remaining locks (simulating lock GC)
+    let mut ev = sample_event("ev-lock-old-gc");
+    ev.stream = "coordination".to_string();
+    ev.event_type = "coordination.lock.acquired".to_string();
+    ev.source_ext = "core".to_string();
+    ev.entity_id = Some("lock-old-gc".to_string());
+    ev.payload = serde_json::json!({"fencing_token": 42});
+    duck.event_append("coordination", &ev).expect("append duck event");
+    let t1 = duck.next_fencing_token().expect("duck next fencing 1");
+    let t2 = duck.next_fencing_token().expect("duck next fencing 2");
+    assert!(t1 > 42, "DuckDB fencing token must advance past kernel_event_log max (got {t1})");
+    assert_eq!(t2, t1 + 1, "DuckDB fencing token must stay strictly monotonic");
+
+    // 3. PG cross-session negative check when local PG test instance is available
+    if let Some(temp_db) = pg::TempPgDatabase::try_create() {
+        let pg_provider = PgStorageProvider::connect(&temp_db.pg_url).expect("connect pg");
+        let plock = CoordinationLock {
+            lock_id: "lock-sess-pg-1".into(),
+            resource_type: "file".into(),
+            resource_id: "/tmp/sess_guard_pg.rs".into(),
+            scope: "exclusive".into(),
+            holder_agent: "agent-a".into(),
+            holder_pid: Some(1234),
+            acquired_at: now_iso,
+            expires_at: future_iso.clone(),
+            metadata: Some(serde_json::json!({"session_id": "sess-A"})),
+        };
+        assert!(pg_provider.insert_coordination_lock(&plock).expect("insert pg lock"));
+        assert!(
+            !pg_provider
+                .renew_coordination_lock_for_session(&plock.lock_id, "agent-a", Some("sess-B"), &future_iso, None)
+                .expect("pg cross-session renew"),
+            "cross-session renew must be rejected by PG"
+        );
+        assert!(
+            !pg_provider
+                .delete_coordination_lock_if_holder_and_session(&plock.lock_id, "agent-a", Some("sess-B"))
+                .expect("pg cross-session delete"),
+            "cross-session delete must be rejected by PG"
+        );
+        assert!(
+            pg_provider
+                .delete_coordination_lock_if_holder_and_session(&plock.lock_id, "agent-a", Some("sess-A"))
+                .expect("pg same-session delete"),
+            "same-session delete must succeed in PG"
+        );
+    }
 }

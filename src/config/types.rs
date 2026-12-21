@@ -721,6 +721,13 @@ impl GatewayConfig {
                     name
                 );
             }
+            let pin = upstream.trusted_sha256.trim();
+            if !pin.is_empty() && (pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit())) {
+                anyhow::bail!(
+                    "gateway.upstreams['{}'].trusted_sha256 必须为空或 64 位十六进制 SHA-256 摘要",
+                    name
+                );
+            }
         }
         Ok(())
     }

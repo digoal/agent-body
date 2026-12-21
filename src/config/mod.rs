@@ -545,8 +545,16 @@ impl Config {
                 other
             ),
         }
-        if self.storage.provider == "postgres" && self.storage.pg_url.is_none() {
-            anyhow::bail!("当 storage.provider 设置为 'postgres' 时，必须配置 storage.pg_url 连接串");
+        if self.storage.provider == "postgres"
+            && self
+                .storage
+                .pg_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_none()
+        {
+            anyhow::bail!("当 storage.provider 设置为 'postgres' 时，必须配置非空 storage.pg_url 连接串");
         }
         self.memory.validate(self.storage.pg_url.as_deref())?;
         self.policy.validate()?;
@@ -631,7 +639,10 @@ impl Config {
                 self.runtime.mcp_profile
             );
         }
-        if !matches!(self.runtime.shadow_primary.trim(), "live" | "body") {
+        if !matches!(
+            self.runtime.shadow_primary.trim().to_ascii_lowercase().as_str(),
+            "live" | "body"
+        ) {
             anyhow::bail!(
                 "未知 runtime.shadow_primary: '{}'，仅支持 'live' / 'body'",
                 self.runtime.shadow_primary
@@ -736,9 +747,11 @@ impl Config {
                 self.knowledge_graph.default_search_hops
             );
         }
-        if self.knowledge_graph.pmi_threshold < 0.0 || self.knowledge_graph.pmi_threshold.is_nan() {
+        if !self.knowledge_graph.pmi_threshold.is_finite()
+            || self.knowledge_graph.pmi_threshold < 0.0
+        {
             anyhow::bail!(
-                "knowledge_graph.pmi_threshold ({}) 不能为负数",
+                "knowledge_graph.pmi_threshold ({}) 必须为非负有限数值",
                 self.knowledge_graph.pmi_threshold
             );
         }
@@ -1212,5 +1225,47 @@ timeout_ms = 1000
         set_process_config_path(Some(&cfg_path));
         let loaded = Config::load_effective_or_default();
         assert_eq!(loaded.effective_workspace_base(), custom_ws);
+    }
+
+    #[test]
+    fn test_tilde_expansion_and_new_validations() {
+        let mut cfg = Config::default();
+        cfg.storage.duckdb_path = Some(PathBuf::from("~/data/body.duckdb"));
+        cfg.knowledge_graph.dictionary_path = Some(PathBuf::from("~/dict.txt"));
+        cfg.knowledge_graph.relate_db_path = Some(PathBuf::from("~/relate.db"));
+        cfg.knowledge_graph.relate_lib_path = Some(PathBuf::from("~/librelate.dylib"));
+        cfg.mesh.inbox_dir = Some("~/inbox".to_string());
+        cfg.mesh.transfer_allowed_roots = vec!["~/allowed".to_string()];
+        defaults::normalize_config_paths(&mut cfg);
+        let h = home_dir();
+        assert_eq!(cfg.storage.duckdb_path, Some(h.join("data/body.duckdb")));
+        assert_eq!(cfg.knowledge_graph.dictionary_path, Some(h.join("dict.txt")));
+        assert_eq!(cfg.knowledge_graph.relate_db_path, Some(h.join("relate.db")));
+        assert_eq!(cfg.knowledge_graph.relate_lib_path, Some(h.join("librelate.dylib")));
+        assert_eq!(cfg.mesh.inbox_dir, Some(h.join("inbox").to_string_lossy().to_string()));
+        assert_eq!(cfg.mesh.transfer_allowed_roots, vec![h.join("allowed").to_string_lossy().to_string()]);
+
+        let mut bad_pg = Config::default();
+        bad_pg.storage.provider = "postgres".to_string();
+        bad_pg.storage.pg_url = Some("   ".to_string());
+        assert!(bad_pg.validate().is_err());
+
+        let mut upper_shadow = Config::default();
+        upper_shadow.runtime.shadow_primary = "BODY".to_string();
+        assert!(upper_shadow.validate().is_ok());
+
+        let mut bad_pmi = Config::default();
+        bad_pmi.knowledge_graph.pmi_threshold = f64::INFINITY;
+        assert!(bad_pmi.validate().is_err());
+
+        let mut bad_pin = Config::default();
+        bad_pin.gateway.upstreams.push(GatewayUpstreamConfig {
+            name: "u1".to_string(),
+            command: "echo".to_string(),
+            args: vec![],
+            trusted_sha256: "not-a-sha256".to_string(),
+            env: Default::default(),
+        });
+        assert!(bad_pin.validate().is_err());
     }
 }

@@ -120,7 +120,7 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
 
         let mut eligible: Vec<_> = fetched
             .into_iter()
-            .filter(|ev| ev.occurred_at.as_str() < effective_cutoff_iso)
+            .filter(|ev| compare_rfc3339_or_str(ev.occurred_at.as_str(), effective_cutoff_iso).is_lt())
             .collect();
         if eligible.is_empty() {
             if stream == "audit" {
@@ -130,8 +130,7 @@ pub fn archive_and_prune_events_with_now<P: StorageProvider + ?Sized>(
             continue;
         }
         eligible.sort_by(|a, b| {
-            a.occurred_at
-                .cmp(&b.occurred_at)
+            compare_rfc3339_or_str(&a.occurred_at, &b.occurred_at)
                 .then_with(|| a.event_id.cmp(&b.event_id))
         });
 
@@ -300,11 +299,11 @@ fn clamp_cutoff_strictly_before(cutoff: &str, guard_ts: &str) -> String {
         .map(|dt| (dt.with_timezone(&Utc) - Duration::seconds(1)).to_rfc3339());
 
     let mut best = cutoff.to_string();
-    if trimmed < best.as_str() {
+    if compare_rfc3339_or_str(trimmed, best.as_str()).is_lt() {
         best = trimmed.to_string();
     }
     if let Some(minus_one) = earlier_by_one_sec {
-        if minus_one.as_str() < best.as_str() {
+        if compare_rfc3339_or_str(minus_one.as_str(), best.as_str()).is_lt() {
             best = minus_one;
         }
     }

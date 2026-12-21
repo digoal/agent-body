@@ -190,7 +190,7 @@ impl AtomicTaskClaimRegistry {
         Ok(claim)
     }
 
-    /// 续租：仅当前持有者可用 `>= current` 的 fencing token 续租（支持单调递增升级）
+    /// 续租：仅当前持有者可用 `== current` 的 fencing token 续租（不匹配则返回 StaleFencingToken）
     pub fn renew(
         &self,
         task_id: &str,

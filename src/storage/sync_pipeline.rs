@@ -205,8 +205,8 @@ impl SyncPipeline {
                         emb,
                         created_ts,
                         now_str,
-                        now_str,
-                        0i32,
+                        m.last_accessed_at.as_deref(),
+                        m.access_count.clamp(0, i32::MAX as i64) as i32,
                         false,
                         m.provenance,
                         m.confidence as f64,
@@ -252,9 +252,13 @@ impl SyncPipeline {
             let mut edges_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(edges.len());
+                let mut seen_tuples = HashSet::with_capacity(edges.len());
                 let mut next_id: i64 = 1;
                 let mut app = conn.appender("fact_edges")?;
                 for e in &edges {
+                    if !seen_tuples.insert((e.source_id.as_str(), e.target_id.as_str(), e.relation.as_str())) {
+                        continue;
+                    }
                     let eid = match e.id {
                         Some(id) if seen_ids.insert(id) => {
                             if id >= next_id {
@@ -294,9 +298,19 @@ impl SyncPipeline {
             let mut links_synced = 0usize;
             {
                 let mut seen_ids = HashSet::with_capacity(links.len());
+                let mut seen_tuples = HashSet::with_capacity(links.len());
                 let mut next_id: i64 = 1;
                 let mut app = conn.appender("links")?;
                 for l in &links {
+                    if !seen_tuples.insert((
+                        l.source_type.as_str(),
+                        l.source_id.as_str(),
+                        l.target_type.as_str(),
+                        l.target_id.as_str(),
+                        l.relation.as_str(),
+                    )) {
+                        continue;
+                    }
                     let lid = match l.id {
                         Some(id) if seen_ids.insert(id) => {
                             if id >= next_id {

@@ -141,7 +141,8 @@ CREATE TABLE IF NOT EXISTS links (
     line_number     INTEGER,
     snippet         VARCHAR,
     provenance      VARCHAR DEFAULT 'static_scan',
-    created_at      VARCHAR
+    created_at      VARCHAR,
+    UNIQUE(source_type, source_id, target_type, target_id, relation)
 );
 
 CREATE TABLE IF NOT EXISTS scan_jobs (
@@ -181,7 +182,8 @@ CREATE TABLE IF NOT EXISTS fact_edges (
     evidence_tier  VARCHAR DEFAULT 'L1_EXPLICIT',
     weight         FLOAT DEFAULT 1.0,
     direction_kind VARCHAR DEFAULT 'forward_dependency',
-    updated_at     VARCHAR
+    updated_at     VARCHAR,
+    UNIQUE(source_id, target_id, relation)
 );
 
 -- 水位线追踪表（用于主库 → DuckDB 增量同步）

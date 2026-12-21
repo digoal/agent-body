@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS assets (
     created_at      TIMESTAMPTZ DEFAULT NOW(),
     updated_at      TIMESTAMPTZ DEFAULT NOW(),
     fts_doc         TSVECTOR GENERATED ALWAYS AS (
-        to_tsvector('simple', coalesce(path, '') || ' ' || coalesce(description, '') || ' ' || coalesce(usage, '') || ' ' || coalesce(content_text, ''))
+        to_tsvector('simple', coalesce(path, '') || ' ' || coalesce(description, '') || ' ' || coalesce(usage, '') || ' ' || coalesce(tags::text, '') || ' ' || coalesce(desc_kv::text, '') || ' ' || coalesce(content_text, ''))
     ) STORED
 );
 

@@ -404,25 +404,67 @@ pub(crate) fn append_rx_cache(payload: &Value, hint: &str) {
     crate::hooks::prescription::push_rx_hint(conv_id, hint);
 }
 
+pub(crate) fn canonicalize_with_existing_ancestor(path: &str) -> String {
+    let norm = crate::hooks::shell_guard::normalize_shell_path(path, None);
+    let p = std::path::Path::new(&norm);
+    if let Ok(canon) = std::fs::canonicalize(p) {
+        return canon.to_string_lossy().to_string();
+    }
+    let mut missing = Vec::new();
+    let mut cur = p;
+    while !cur.as_os_str().is_empty() {
+        if let Ok(canon) = std::fs::canonicalize(cur) {
+            let mut full = canon;
+            for seg in missing.into_iter().rev() {
+                full.push(seg);
+            }
+            return full.to_string_lossy().to_string();
+        }
+        if let Some(name) = cur.file_name() {
+            missing.push(name.to_os_string());
+        }
+        match cur.parent() {
+            Some(parent) if parent != cur => cur = parent,
+            _ => break,
+        }
+    }
+    norm
+}
+
+fn is_ephemeral_under_root(candidate: &str, prefix: &str, allowed_subprefixes: &[&str]) -> bool {
+    if let Some(rel) = candidate.strip_prefix(prefix) {
+        return allowed_subprefixes.iter().any(|sub| rel.starts_with(sub));
+    }
+    false
+}
+
 pub(crate) fn is_pre_tool_noise_path(path: &str) -> bool {
     if path.trim().is_empty() {
         return false;
     }
     let home = std::env::var("HOME").unwrap_or_default();
-    let home_gemini = if home.is_empty() {
-        String::new()
-    } else {
-        format!("{}/.gemini/", home.trim_end_matches('/'))
-    };
-    let home_body = if home.is_empty() {
-        String::new()
-    } else {
-        format!("{}/.agent-body/", home.trim_end_matches('/'))
-    };
-    path.starts_with("/root/.gemini/")
-        || path.starts_with("/root/.agent-body/")
-        || (!home_gemini.is_empty() && path.starts_with(&home_gemini))
-        || (!home_body.is_empty() && path.starts_with(&home_body))
+    let home_trimmed = home.trim_end_matches('/');
+    let mut gemini_prefixes = vec!["/root/.gemini/".to_string()];
+    let mut body_prefixes = vec!["/root/.agent-body/".to_string()];
+    if !home_trimmed.is_empty() {
+        gemini_prefixes.push(format!("{home_trimmed}/.gemini/"));
+        body_prefixes.push(format!("{home_trimmed}/.agent-body/"));
+    }
+    let norm = canonicalize_with_existing_ancestor(path);
+    const BODY_EPHEMERAL: &[&str] = &["rx_cache", "tmp/", "cache/", "logs/"];
+    const GEMINI_EPHEMERAL: &[&str] = &["antigravity/brain/", "antigravity-cli/brain/", "tmp/"];
+
+    for p in &body_prefixes {
+        if is_ephemeral_under_root(&norm, p, BODY_EPHEMERAL) {
+            return true;
+        }
+    }
+    for p in &gemini_prefixes {
+        if is_ephemeral_under_root(&norm, p, GEMINI_EPHEMERAL) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn extract_tool_file_path(args: &Value) -> &str {
@@ -475,8 +517,15 @@ pub(crate) fn check_resolved_path_policy(
 }
 
 pub(crate) fn is_noise_path(path: &str) -> bool {
+    let norm = canonicalize_with_existing_ancestor(path);
     path.starts_with("/tmp/")
         || path.starts_with("/var/tmp/")
+        || path.starts_with("/private/tmp/")
+        || path.starts_with("/private/var/tmp/")
+        || norm.starts_with("/tmp/")
+        || norm.starts_with("/var/tmp/")
+        || norm.starts_with("/private/tmp/")
+        || norm.starts_with("/private/var/tmp/")
         || is_pre_tool_noise_path(path)
 }
 

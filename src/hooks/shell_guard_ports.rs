@@ -120,7 +120,13 @@ fn check_path_policy(path: &str, read_only: bool) -> Option<&'static str> {
         }
     }
     if !read_only {
-        let is_sys_root = |d: &str| matches!(d, "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root");
+        let is_sys_root = |d: &str| {
+            matches!(
+                d,
+                "/etc" | "/usr" | "/var/lib" | "/boot" | "/home" | "/root"
+                    | "/private/etc" | "/private/var" | "/System" | "/Users"
+            )
+        };
         if is_sys_root(norm_dir) || is_sys_root(orig_dir) {
             return Some("高危系统或宿主根目录本身，禁止直接批量写入或删除");
         }

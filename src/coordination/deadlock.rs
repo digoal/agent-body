@@ -28,6 +28,19 @@ impl DeadlockDetector {
         wait_queue: &[LockWaitEntry],
         pending_request: Option<(&str, &str, &str)>,
     ) -> DeadlockReport {
+        Self::detect_with_request(
+            active_locks,
+            wait_queue,
+            pending_request.map(|(applicant, rt, rid)| (applicant, rt, rid, "exclusive")),
+        )
+    }
+
+    /// 带显式请求锁粒度（`exclusive` / `shared`）的死锁环路预检测
+    pub fn detect_with_request(
+        active_locks: &[CoordinationLock],
+        wait_queue: &[LockWaitEntry],
+        pending_request: Option<(&str, &str, &str, &str)>,
+    ) -> DeadlockReport {
         // 邻接表: waiter -> Vec<(holder, resource_desc)>
         let mut adj: HashMap<String, Vec<(String, String)>> = HashMap::new();
         let mut edge_count = 0usize;
@@ -58,8 +71,8 @@ impl DeadlockDetector {
             }
         }
 
-        if let Some((applicant, rt, rid)) = pending_request {
-            add_wait_edges(applicant, rt, rid, "exclusive");
+        if let Some((applicant, rt, rid, scope)) = pending_request {
+            add_wait_edges(applicant, rt, rid, scope);
         }
 
         // DFS 环路检测

@@ -33,7 +33,15 @@ pub(crate) fn handle_pre_tool_storage_unavailable(payload: &Value, err: &anyhow:
     if !args.is_object() {
         if matches!(
             lower.as_str(),
-            "write_file" | "edit_file" | "write" | "edit" | "multiedit" | "run_command" | "bash" | "exec"
+            "write_file"
+                | "edit_file"
+                | "write"
+                | "edit"
+                | "multiedit"
+                | "notebookedit"
+                | "run_command"
+                | "bash"
+                | "exec"
         ) {
             return json!({
                 "decision": "deny",
@@ -45,27 +53,10 @@ pub(crate) fn handle_pre_tool_storage_unavailable(payload: &Value, err: &anyhow:
 
     if matches!(
         lower.as_str(),
-        "write_file" | "edit_file" | "write" | "edit" | "multiedit"
+        "write_file" | "edit_file" | "write" | "edit" | "multiedit" | "notebookedit"
     ) {
-        let path = args
-            .get("Path")
-            .or_else(|| args.get("path"))
-            .or_else(|| args.get("file_path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let resolved_opt = cwd.and_then(|base| {
-            let p = std::path::Path::new(path);
-            if path.is_empty() || p.is_absolute() {
-                None
-            } else {
-                Some(std::path::Path::new(base).join(p).to_string_lossy().to_string())
-            }
-        });
-        if let Some(desc) = crate::hooks::shell_guard::check_critical_path(path).or_else(|| {
-            resolved_opt
-                .as_deref()
-                .and_then(crate::hooks::shell_guard::check_critical_path)
-        }) {
+        let path = super::bridge_helpers::extract_tool_file_path(&args);
+        if let Some(desc) = super::bridge_helpers::check_resolved_path_policy(path, cwd, false) {
             return json!({
                 "decision": "deny",
                 "reason": format!(
@@ -85,6 +76,24 @@ pub(crate) fn handle_pre_tool_storage_unavailable(payload: &Value, err: &anyhow:
                 err_note, target_label
             )
         });
+    }
+
+    if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
+        let read_path = super::bridge_helpers::extract_tool_file_path(&args);
+        if !read_path.is_empty() {
+            if let Some(desc) =
+                super::bridge_helpers::check_resolved_path_policy(read_path, cwd, true)
+            {
+                return json!({
+                    "decision": "deny",
+                    "reason": format!(
+                        "[agent-body 阻断] 检测到敏感凭据读取目标 `{}`（{}；存储降级模式下仍执行强安全守卫）",
+                        read_path, desc
+                    )
+                });
+            }
+        }
+        return json!({"decision": "allow"});
     }
 
     if matches!(lower.as_str(), "run_command" | "bash" | "exec") {

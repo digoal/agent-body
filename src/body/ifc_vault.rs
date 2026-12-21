@@ -385,27 +385,61 @@ fn resolve_source_value(key: &str, source: &SecretValueSource) -> Result<String,
     if val.is_empty() { Err(VaultError::EmptySecret(key.to_string())) } else { Ok(val) }
 }
 
-fn normalize_domain(raw: &str) -> Option<String> {
+fn parse_domain_and_port(raw: &str) -> Option<(String, Option<u16>)> {
     let trimmed = raw.trim().to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.chars().any(|c| matches!(c, '*' | '@' | '/' | '\\' | '?' | '#') || c.is_whitespace())
     {
         return None;
     }
-    let host = match trimmed.split_once(':') {
-        Some((h, port)) if !h.is_empty() && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+    let (host_raw, port) = match trimmed.split_once(':') {
+        Some((h, port_str))
+            if !h.is_empty() && !port_str.is_empty() && port_str.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            let p = port_str.parse::<u16>().ok()?;
+            if p == 0 {
+                return None;
+            }
+            (h, Some(p))
+        }
         Some(_) => return None,
-        None => trimmed.as_str(),
+        None => (trimmed.as_str(), None),
     };
-    let host = host.trim_end_matches('.');
-    if host.is_empty() || host.starts_with('.') || host.contains("..") { None } else { Some(host.to_string()) }
+    let host = host_raw.trim_end_matches('.');
+    if host.is_empty() || host.starts_with('.') || host.contains("..") {
+        None
+    } else {
+        Some((host.to_string(), port))
+    }
+}
+
+fn normalize_domain(raw: &str) -> Option<String> {
+    let (host, port) = parse_domain_and_port(raw)?;
+    match port {
+        Some(p) => Some(format!("{}:{}", host, p)),
+        None => Some(host),
+    }
 }
 
 fn domain_matches_allowlist(target: &str, allowed: &str) -> bool {
-    if target == allowed {
-        return true;
+    let (Some((th, tp)), Some((ah, ap))) =
+        (parse_domain_and_port(target), parse_domain_and_port(allowed))
+    else {
+        return false;
+    };
+    let host_ok = th == ah
+        || th
+            .strip_suffix(ah.as_str())
+            .is_some_and(|prefix| prefix.ends_with('.') && prefix.len() > 1);
+    if !host_ok {
+        return false;
     }
-    target.strip_suffix(allowed).is_some_and(|prefix| prefix.ends_with('.') && prefix.len() > 1)
+    match (tp, ap) {
+        (Some(tport), Some(aport)) => tport == aport,
+        (None, Some(443)) => true,
+        (None, Some(_)) => false,
+        (_, None) => true,
+    }
 }
 
 /// Process identity tuple guarding against PID recycling (Microsandbox `#2291`).
@@ -494,6 +528,35 @@ mod tests {
 
         let scrubbed = vault.scrub_context_payload(&format!("hdr: Bearer {raw_secret}"));
         assert!(!scrubbed.contains(raw_secret) && scrubbed.contains(REDACTED_SECRET_PLACEHOLDER));
+    }
+
+    #[test]
+    fn ifc_vault_enforces_port_downgrade_rules() {
+        let mut vault = BoundarySecretVault::new();
+        vault.register(SecretBinding::inline(
+            "tls_only",
+            vec!["api.example.com:443".to_string()],
+            vec!["Authorization".to_string()],
+            "secret-tls-1234",
+        )).unwrap();
+        vault.register(SecretBinding::inline(
+            "custom_port",
+            vec!["svc.internal:8443".to_string()],
+            vec!["Authorization".to_string()],
+            "secret-8443-1234",
+        )).unwrap();
+        vault.register(SecretBinding::inline(
+            "any_port",
+            vec!["any.example.com".to_string()],
+            vec!["Authorization".to_string()],
+            "secret-any-1234",
+        )).unwrap();
+
+        assert!(vault.resolve_for_egress("secret_ref://tls_only", "api.example.com", "Authorization").is_ok());
+        assert!(vault.resolve_for_egress("secret_ref://tls_only", "api.example.com:80", "Authorization").is_err());
+        assert!(vault.resolve_for_egress("secret_ref://custom_port", "svc.internal", "Authorization").is_err());
+        assert!(vault.resolve_for_egress("secret_ref://custom_port", "svc.internal:8443", "Authorization").is_ok());
+        assert!(vault.resolve_for_egress("secret_ref://any_port", "any.example.com:9000", "Authorization").is_ok());
     }
 
     #[test]

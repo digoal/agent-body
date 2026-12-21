@@ -321,10 +321,15 @@ impl PolicyEngine for DeclarativePdpEngine {
         let mut needs_confirm_rule: Option<String> = None;
 
         for rule in &self.rules {
+            let res_matched = if cfg!(target_os = "macos") {
+                pattern_matches_ci(&rule.resource_pattern, &ctx.resource)
+            } else {
+                pattern_matches(&rule.resource_pattern, &ctx.resource)
+            };
             if !pattern_matches(&rule.namespace, &ctx.namespace)
                 || !pattern_matches(&rule.principal_pattern, &ctx.principal)
                 || !pattern_matches(&rule.action_pattern, &ctx.action)
-                || !pattern_matches(&rule.resource_pattern, &ctx.resource)
+                || !res_matched
             {
                 continue;
             }
@@ -461,6 +466,11 @@ fn check_conditions(conditions: &[PolicyCondition], ctx: &PolicyContext) -> Cond
 
 fn lookup_attr<'a>(ctx: &'a PolicyContext, key: &str) -> Option<&'a str> {
     ctx.attributes.get(key).map(String::as_str)
+}
+
+/// Case-insensitive glob matcher (used for macOS case-insensitive filesystem resource rules).
+fn pattern_matches_ci(pattern: &str, value: &str) -> bool {
+    pattern_matches(&pattern.to_lowercase(), &value.to_lowercase())
 }
 
 /// Glob matcher supporting `*` and `?` with linear-memory iterative backtracking.

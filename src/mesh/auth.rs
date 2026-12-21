@@ -90,9 +90,19 @@ impl NonceCache {
         let Ok(mut map) = self.seen.lock() else {
             return false;
         };
-        // 清理过期条目，防止无界增长
+        // 清理过期条目，防止无界增长（硬上限 8192）
+        const MAX_NONCE_CACHE: usize = 8192;
         if map.len() > 2048 {
             map.retain(|_, exp| *exp > now_ms);
+        }
+        if map.len() >= MAX_NONCE_CACHE {
+            let mut entries: Vec<((String, String), i64)> =
+                map.iter().map(|(k, v)| (k.clone(), *v)).collect();
+            entries.sort_by_key(|(_, exp)| *exp);
+            let drop_cnt = map.len() - (MAX_NONCE_CACHE - 1);
+            for (k, _) in entries.into_iter().take(drop_cnt) {
+                map.remove(&k);
+            }
         }
         let key = (from_node.to_string(), nonce.to_string());
         if let Some(&exp) = map.get(&key) {

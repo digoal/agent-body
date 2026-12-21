@@ -1,7 +1,7 @@
 pub mod handler;
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::Duration;
 use anyhow::{Context, Result};
 use notify::{Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -25,6 +25,9 @@ pub struct FileWatcher {
     ignore_patterns: Vec<String>,
 }
 
+const MAX_WATCHED_DIRS: usize = 4096;
+const WATCH_EVENT_QUEUE_CAP: usize = 4096;
+
 impl FileWatcher {
     /// 创建文件监听器并绑定待监听目录（使用配置中的 `assets.ignore_patterns` 剪枝黑名单目录）
     pub fn new(watch_paths: &[PathBuf]) -> Result<Self> {
@@ -34,14 +37,20 @@ impl FileWatcher {
 
     /// 创建带显式忽略模式列表的文件监听器
     pub fn with_ignore_patterns(watch_paths: &[PathBuf], ignore_patterns: &[String]) -> Result<Self> {
-        let (tx, rx) = channel();
+        let (tx, rx) = sync_channel(WATCH_EVENT_QUEUE_CAP);
+        let event_handler = move |res: notify::Result<Event>| {
+            if let Err(std::sync::mpsc::TrySendError::Full(_)) = tx.try_send(res) {
+                eprintln!("[Watcher][WARN] 事件队列已满，丢弃文件系统事件");
+            }
+        };
 
-        let mut watcher = RecommendedWatcher::new(tx, NotifyConfig::default().with_poll_interval(Duration::from_millis(500)))
+        let mut watcher = RecommendedWatcher::new(event_handler, NotifyConfig::default().with_poll_interval(Duration::from_millis(500)))
             .context("创建 inotify Watcher 失败")?;
 
+        let mut watched_count = 0usize;
         for p in watch_paths {
-            if p.exists() {
-                watch_dir_pruned(&mut watcher, p, ignore_patterns)?;
+            if p.exists() && watched_count < MAX_WATCHED_DIRS {
+                watched_count += watch_dir_pruned(&mut watcher, p, ignore_patterns, MAX_WATCHED_DIRS - watched_count)?;
             }
         }
 
@@ -71,11 +80,19 @@ impl FileWatcher {
                     if should_ignore_path_with(&path, &self.ignore_patterns) {
                         continue;
                     }
-                    // 若新创建了非黑名单子目录，动态补挂非递归监听
+                    // 若新创建了非黑名单子目录，动态补挂非递归监听；目录删除时卸载监听句柄
                     if kind == FileChangeKind::Created && path.is_dir() {
                         if let Ok(mut w) = self.watcher.lock() {
-                            if let Err(e) = watch_dir_pruned(&mut w, &path, &self.ignore_patterns) {
+                            if let Err(e) = watch_dir_pruned(&mut w, &path, &self.ignore_patterns, 256) {
                                 eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
+                            }
+                        }
+                    } else if kind == FileChangeKind::Deleted {
+                        if let Ok(mut w) = self.watcher.lock() {
+                            if let Err(e) = w.unwatch(&path) {
+                                if !matches!(e.kind, notify::ErrorKind::WatchNotFound) {
+                                    eprintln!("[Watcher][WARN] 取消目录监听失败 ({:?}): {}", path, e);
+                                }
                             }
                         }
                     }
@@ -98,9 +115,19 @@ fn is_ignored_dir_with(path: &Path, name: &str, ignore_patterns: &[String]) -> b
         .any(|pat| crate::scanner::importance::path_matches_ignore_pattern(path, pat))
 }
 
-fn watch_dir_pruned(watcher: &mut RecommendedWatcher, root: &Path, ignore_patterns: &[String]) -> Result<()> {
+fn watch_dir_pruned(
+    watcher: &mut RecommendedWatcher,
+    root: &Path,
+    ignore_patterns: &[String],
+    budget: usize,
+) -> Result<usize> {
+    let mut watched = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if watched >= budget {
+            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已截断后续子目录", MAX_WATCHED_DIRS);
+            break;
+        }
         if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
             if is_ignored_dir_with(&dir, name, ignore_patterns) {
                 continue;
@@ -108,6 +135,8 @@ fn watch_dir_pruned(watcher: &mut RecommendedWatcher, root: &Path, ignore_patter
         }
         if let Err(e) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
             eprintln!("[Watcher][WARN] 监听目录失败 ({:?}): {}", dir, e);
+        } else {
+            watched += 1;
         }
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {
@@ -122,7 +151,7 @@ fn watch_dir_pruned(watcher: &mut RecommendedWatcher, root: &Path, ignore_patter
             }
         }
     }
-    Ok(())
+    Ok(watched)
 }
 
 fn should_ignore_path_with(path: &Path, ignore_patterns: &[String]) -> bool {

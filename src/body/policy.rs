@@ -103,11 +103,20 @@ pub struct PolicyRequest {
 
 pub struct PolicyDecisionPoint {
     scope: CapabilityScope,
+    admin_frozen: bool,
 }
 
 impl PolicyDecisionPoint {
     pub fn new(scope: CapabilityScope) -> Self {
-        Self { scope }
+        Self {
+            scope,
+            admin_frozen: false,
+        }
+    }
+
+    pub fn with_admin_frozen(mut self, frozen: bool) -> Self {
+        self.admin_frozen = frozen;
+        self
     }
 
     pub fn evaluate_action(
@@ -128,10 +137,24 @@ impl PolicyDecisionPoint {
     }
 
     pub fn from_config(config: &PolicyConfig) -> Result<Self> {
-        Ok(Self::new(config.to_scope()?))
+        Ok(Self::new(config.to_scope()?).with_admin_frozen(config.admin_frozen))
     }
 
     pub fn evaluate(&self, request: &PolicyRequest) -> EnvelopeDecision {
+        if self.admin_frozen {
+            return EnvelopeDecision {
+                action: request.action.clone(),
+                target: request.target.clone().unwrap_or_default(),
+                level: AutonomyLevel::L3Forbidden,
+                level_code: AutonomyLevel::L3Forbidden.as_str().to_string(),
+                allowed: false,
+                requires_confirmation: false,
+                reason: format!(
+                    "action '{}' denied: policy.admin_frozen=true unconditionally overrides Enabled and all Permit rules",
+                    request.action
+                ),
+            };
+        }
         let mut decision = Self::evaluate_action_with_confirmation(
             &request.action,
             request.target.as_deref(),

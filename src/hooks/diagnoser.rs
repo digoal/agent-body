@@ -672,14 +672,38 @@ fn is_critical_system_path(path_str: &str) -> bool {
 
 fn is_sandbox_tmp_path(path_str: &str) -> bool {
     let norm = path_str.replace('\\', "/");
-    if norm.starts_with("/tmp/") || norm == "/tmp" || norm.starts_with("/var/tmp/") {
+    let canon = crate::hooks::bridge_helpers::canonicalize_with_existing_ancestor(&norm);
+    let is_sys_tmp = |p: &str| {
+        p.starts_with("/tmp/")
+            || p == "/tmp"
+            || p.starts_with("/var/tmp/")
+            || p == "/var/tmp"
+            || p.starts_with("/private/tmp/")
+            || p == "/private/tmp"
+            || p.starts_with("/private/var/tmp/")
+            || p == "/private/var/tmp"
+    };
+    if is_sys_tmp(&norm) || is_sys_tmp(&canon) {
         return true;
     }
     let allowed = crate::config::Config::load_effective_or_default().allowed_temp_roots();
     allowed.iter().any(|root| {
         let r = root.to_string_lossy().replace('\\', "/");
         let r_trimmed = r.trim_end_matches('/');
-        !r_trimmed.is_empty() && (norm == r_trimmed || norm.starts_with(&format!("{}/", r_trimmed)))
+        if !r_trimmed.is_empty()
+            && (norm == r_trimmed
+                || norm.starts_with(&format!("{}/", r_trimmed))
+                || canon == r_trimmed
+                || canon.starts_with(&format!("{}/", r_trimmed)))
+        {
+            return true;
+        }
+        if let Ok(rc) = std::fs::canonicalize(root) {
+            let rs = rc.to_string_lossy().replace('\\', "/");
+            let rt = rs.trim_end_matches('/');
+            return !rt.is_empty() && (canon == rt || canon.starts_with(&format!("{}/", rt)));
+        }
+        false
     })
 }
 

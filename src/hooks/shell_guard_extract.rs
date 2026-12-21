@@ -743,10 +743,11 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
                         "/", "/*", "~", "~/*", "$HOME", "${HOME}", "$HOME/*", "${HOME}/*", ".",
                         "./*", "..", "../*", "/usr", "/var/lib", "/home", "/home/*", "/root",
                         "/root/*", "/etc", "/boot", "/bin", "/sbin", "/lib", "/lib64",
+                        "/private/etc", "/private/var", "/System", "/Users", "/Users/*",
                     ];
                     const DANGER_PREFIXES: &[&str] = &[
                         "/etc/", "/boot/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/usr/",
-                        "/var/lib/",
+                        "/var/lib/", "/private/etc/", "/private/var/db/", "/System/",
                     ];
                     fn clean_path(s: &str) -> &str {
                         if s.len() > 1 { s.trim_end_matches('/') } else { s }

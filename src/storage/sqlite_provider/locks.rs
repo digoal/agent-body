@@ -173,8 +173,33 @@ impl SqliteStorageProvider {
         let now = chrono::Utc::now().to_rfc3339();
         let affected = conn.execute(
             "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-             WHERE lock_id = ?3 AND holder_agent = ?4 AND expires_at > ?5",
+             WHERE lock_id = ?3 AND holder_agent = ?4
+               AND COALESCE(julianday(expires_at) > julianday(?5), expires_at > ?5)",
             params![expires_at, meta_str, lock_id, holder_agent, now],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub(super) fn impl_renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata);
+        };
+        let conn = self.lock_conn()?;
+        let meta_str = metadata.map(serde_json::to_string).transpose()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+             WHERE lock_id = ?3 AND holder_agent = ?4
+               AND COALESCE(julianday(expires_at) > julianday(?5), expires_at > ?5)
+               AND (COALESCE(json_extract(metadata, '$.session_id'), '') = '' OR json_extract(metadata, '$.session_id') = ?6)",
+            params![expires_at, meta_str, lock_id, holder_agent, now, sid],
         )?;
         Ok(affected > 0)
     }
@@ -188,6 +213,25 @@ impl SqliteStorageProvider {
         let affected = conn.execute(
             "DELETE FROM coordination_locks WHERE lock_id = ?1 AND holder_agent = ?2",
             params![lock_id, holder_agent],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub(super) fn impl_delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent);
+        };
+        let conn = self.lock_conn()?;
+        let affected = conn.execute(
+            "DELETE FROM coordination_locks
+             WHERE lock_id = ?1 AND holder_agent = ?2
+               AND (COALESCE(json_extract(metadata, '$.session_id'), '') = '' OR json_extract(metadata, '$.session_id') = ?3)",
+            params![lock_id, holder_agent, sid],
         )?;
         Ok(affected > 0)
     }
@@ -510,6 +554,19 @@ impl crate::storage::CoordinationStore for SqliteStorageProvider {
         self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent)
     }
 
+    fn delete_coordination_lock_if_holder_and_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+    ) -> Result<bool> {
+        self.impl_delete_coordination_lock_if_holder_and_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+        )
+    }
+
     fn get_coordination_lock(
         &self,
         resource_type: &str,
@@ -546,6 +603,23 @@ impl crate::storage::CoordinationStore for SqliteStorageProvider {
         metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
         self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
+    }
+
+    fn renew_coordination_lock_for_session(
+        &self,
+        lock_id: &str,
+        holder_agent: &str,
+        expected_session_id: Option<&str>,
+        expires_at: &str,
+        metadata: Option<&serde_json::Value>,
+    ) -> Result<bool> {
+        self.impl_renew_coordination_lock_for_session(
+            lock_id,
+            holder_agent,
+            expected_session_id,
+            expires_at,
+            metadata,
+        )
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()> {

@@ -52,6 +52,7 @@ impl ChangeHandler {
     /// 处理一组防抖后的文件变更事件
     pub fn process_events(&self, events: &[FileChangeEvent]) -> Result<usize> {
         let mut processed = 0;
+        let mut cached_active_memories: Option<Vec<crate::storage::models::MemoryRecord>> = None;
 
         for event in events {
             let path_str = event.path.to_string_lossy().to_string();
@@ -220,9 +221,12 @@ impl ChangeHandler {
                     }
 
                     let marker = format!("产出文件 `{}` 摘要:", path_str);
-                    if let Ok(mems) = self.storage.list_all_active_memories(500) {
+                    if cached_active_memories.is_none() {
+                        cached_active_memories = self.storage.list_all_active_memories(500).ok();
+                    }
+                    if let Some(mems) = cached_active_memories.as_deref() {
                         for m in mems {
-                            if m.content.contains(&marker) {
+                            if m.status == "active" && m.content.contains(&marker) {
                                 if let Err(e) = self.storage.update_memory_status(&m.id, "archived") {
                                     eprintln!("[Watcher][WARN] 归档已删文件关联记忆失败 ({}): {}", m.id, e);
                                 }

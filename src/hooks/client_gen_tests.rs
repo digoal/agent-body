@@ -217,7 +217,10 @@ fn test_generate_codex_hermes_and_claude_settings() {
         settings_json["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"],
         "block"
     );
-    assert!(settings_json["hooks"]["PreToolUse"][1]["hooks"][0].get("onFailure").is_none());
+    assert_eq!(
+        settings_json["hooks"]["PreToolUse"][1]["hooks"][0]["onFailure"],
+        "block"
+    );
 
     let abs_rendered = ClientHookGenerator::render_claude_settings_json("/usr/local/bin/agent-body");
     let abs_json: serde_json::Value = serde_json::from_str(&abs_rendered).unwrap();
@@ -229,7 +232,10 @@ fn test_generate_codex_hermes_and_claude_settings() {
         abs_json["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"],
         "block"
     );
-    assert!(abs_json["hooks"]["PreToolUse"][1]["hooks"][0].get("onFailure").is_none());
+    assert_eq!(
+        abs_json["hooks"]["PreToolUse"][1]["hooks"][0]["onFailure"],
+        "block"
+    );
 
     let cursor = ClientHookGenerator::generate(ClientType::Cursor, Some(dir.path()), false).unwrap();
     assert_eq!(cursor.relative_path, ".cursorrules");
