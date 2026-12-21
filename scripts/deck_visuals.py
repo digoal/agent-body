@@ -1962,9 +1962,9 @@ def vis_parity_console(animated: bool = True) -> str:
     # Terminal visual pills
     term_items = [
         ("43 原生 MCP 工具", "JSON-RPC 2.0 stdio · body_*", 112, "#357B92"),
-        ("33 顶层 CLI 命令", "$ agent-body brief / links / body perf-report", 222, "#2E7B64"),
+        ("34 顶层 CLI 命令", "$ agent-body brief / links / body perf-report / shim", 222, "#2E7B64"),
         ("7 大确定性 Hook", "SessionStart · PreToolUse · PostToolUse", 332, "#B86B43"),
-        ("3 套内置 SKILL", "guide / developer / doc-writer", 442, "#9B7B32"),
+        ("6 套内置 SKILL", "guide / developer / doc-writer 等 6 套", 442, "#9B7B32"),
     ]
     for tt, ts, ty, bg in term_items:
         parts.append(f'<rect x="44" y="{ty - 24}" width="478" height="86" rx="14" fill="#1B2E36" stroke="{bg}" stroke-width="1.6"/>')

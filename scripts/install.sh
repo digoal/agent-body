@@ -25,7 +25,7 @@ Usage:
 Options:
   --version <tag>       Release tag to install (default: latest, e.g. v1.4.0)
   --bin-dir <dir>       Destination directory for binary (default: ~/.local/bin)
-  --profile <profile>   MCP tool profile passed to `init`: core | dev | ops | full (default: core)
+  --profile <profile>   MCP tool profile passed to `init`: core | minimal | dev | ops | full (default: core)
   --client <client>     Optional client for `init`: claude | cursor | codex | agy | hermes | git
   --mirror <prefix>     Optional GitHub download mirror prefix for tarball (SHA-256 stays direct)
   --no-init             Install binary only; skip running `agent-body init`
@@ -94,8 +94,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$PROFILE" in
-  core|dev|ops|full) ;;
-  *) die "Unsupported --profile '$PROFILE' (expected: core | dev | ops | full)" ;;
+  core|minimal|dev|ops|full) ;;
+  *) die "Unsupported --profile '$PROFILE' (expected: core | minimal | dev | ops | full)" ;;
 esac
 
 detect_asset() {

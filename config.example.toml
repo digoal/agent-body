@@ -30,7 +30,7 @@
 # base_dir = "~/agent-body-workspace"
 # workspace_roots = ["~/agent-body-workspace/work", "~/agent-body-workspace/shared_proj", "~/agent-body-workspace/src", "~/agent-body-workspace/shared_git"]
 # temp_dir = "/tmp/agent-body"
-# skills_dirs = ["~/.agent-body/skills", "~/.gemini/antigravity-cli/skills"]
+# skills_dirs = ["~/.agent-body/skills", "~/.gemini/config/skills", "~/.gemini/antigravity-cli/skills", "~/.agents/skills"]
 # notes_dirs = ["~/agent-body-workspace/note"]
 # shared_git_dirs = ["~/agent-body-workspace/shared_git"]
 
@@ -268,10 +268,12 @@ port = 8765
 # 9. 生态目录 (MCP / SKILL / 外部服务通讯录) 与 Context 防爆路由 (Phase 16)
 # ==============================================================================
 # 默认扫描路径 (可在 [workspace].skills_dirs 中覆盖):
-#   - MCP 配置: ~/.hermes/config.yaml, ~/.gemini/antigravity-cli/mcp_config.json,
-#               ~/.config/claude/claude_desktop_config.json, ~/.cursor/mcp.json
-#   - SKILL 目录: {workspace.base_dir}/skills, ~/.agent-body/skills,
-#                 ~/.gemini/antigravity-cli/skills, ~/.gemini/antigravity-cli/builtin/skills
+#   - MCP 配置: ~/.hermes/config.yaml, ~/.gemini/config/mcp_config.json,
+#               ~/.gemini/antigravity-cli/mcp_config.json,
+#               ~/Library/Application Support/Claude/claude_desktop_config.json (macOS),
+#               ~/.config/Claude/claude_desktop_config.json (Linux), ~/.cursor/mcp.json
+#   - SKILL 目录: {workspace.base_dir}/skills, ~/.agent-body/skills, ~/.gemini/config/skills,
+#                 ~/.gemini/antigravity-cli/skills, ~/.gemini/antigravity-cli/builtin/skills, ~/.agents/skills
 # 安全约束:
 #   - 扫描 MCP 配置时强制剥离 env 明文密钥，仅保留变量名；
 #   - external_services 严禁存储任何明文 API Key/Token/Password。
@@ -388,7 +390,7 @@ trajectory_window = 20
 mode = "body_only"
 
 # MCP 工具暴露与调用档位 (亦可通过环境变量 AGENT_BODY_MCP_PROFILE 覆盖):
-#   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~78%）
+#   - "core": 默认，仅暴露并允许调用 10 个高频核心工具（Schema 体积压降 ~92.6%，兼容别名 "minimal"）
 #   - "dev":  研发常用 18 个工具
 #   - "ops":  运维/治理常用 20 个工具
 #   - "full": 显式暴露并允许调用全部 43 个原生 MCP 工具

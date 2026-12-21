@@ -1360,6 +1360,58 @@ class ToolingAntiDriftGateTests(unittest.TestCase):
                 {"core10": small_arms["core10"]}, active_tool_count=10
             )
 
+    def test_batch3_alignment_gates_and_install_minimal_profile(self):
+        # 1. install.sh accepts --profile minimal (alias for core) in --dry-run mode
+        inst = subprocess.run(
+            ["sh", str(ROOT / "scripts/install.sh"), "--profile", "minimal", "--dry-run"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(inst.returncode, 0, inst.stderr)
+        self.assertIn("minimal", inst.stdout)
+
+        # 2. Hardened evolution_manifest.py & citizen_sync.py pass with --include-decks
+        ev = run_script("evolution_manifest.py", "--check", "--include-decks")
+        self.assertEqual(ev.returncode, 0, ev.stdout + "\n" + ev.stderr)
+        cs = run_script("citizen_sync.py", "--audit", "--include-decks")
+        self.assertEqual(cs.returncode, 0, cs.stdout + "\n" + cs.stderr)
+
+        # 3. Verify hardened regex logic catches stale CLI (33) and stale test counts (1051)
+        ev_src = (ROOT / "scripts/evolution_manifest.py").read_text(encoding="utf-8")
+        cs_src = (ROOT / "scripts/citizen_sync.py").read_text(encoding="utf-8")
+        self.assertIn("range(27, cli_cnt)", ev_src)
+        self.assertIn("range(16, suite_cnt)", cs_src)
+        self.assertIn("1051", cs_src)
+
+        import re as _re
+        import sys as _sys
+
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in _sys.path:
+            _sys.path.insert(0, scripts_dir)
+        import evolution_manifest as _ev_mod
+
+        cli_cnt = len(_ev_mod.extract_manifest()["cli_commands"])
+        obsolete_cli_pat = "|".join(str(n) for n in range(27, cli_cnt))
+        cli_re = _re.compile(
+            r"\b("
+            + obsolete_cli_pat
+            + r")\s*(?:个|组|大)?\s*(?:(?:CLI\s*)(?:顶层|顶级)?|(?:顶层|顶级)\s*(?:CLI\s*)?)(?:子)?(?:命令|Commands?)"
+        )
+        self.assertIsNotNone(cli_re.search("当前支持的所有 33 个顶级子命令"))
+        self.assertIsNone(cli_re.search(f"当前支持的所有 {cli_cnt} 个顶级子命令"))
+
+        verified_tests = _ev_mod.extract_manifest()["counts"]["verified_tests"]
+        obsolete_tests = [
+            str(n) for n in (387, 396, 414, 428, 945, 1051) if n != verified_tests
+        ]
+        tests_re = _re.compile(
+            r"\b(" + "|".join(obsolete_tests) + r")\s*(?:项|个|测|tests|Passed|测试|workspace\s*tests)"
+        )
+        self.assertIsNotNone(tests_re.search("全工作区 1051 项测试全绿"))
+        self.assertIsNone(tests_re.search(f"全工作区 {verified_tests} 项测试全绿"))
+
 
 if __name__ == "__main__":
     unittest.main()

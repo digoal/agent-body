@@ -147,6 +147,20 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/feedback` | 列出 `user_feedback.md` 实际使用反馈总账条目 | 开放 |
 | `POST` | `/api/v1/feedback` | 触发反馈追加 (`add`)、同步入记忆 (`sync`)、对账 (`reconcile`) 与 `P1~P5` 探针 (`probes`) | Bearer Token |
 | `GET` | `/deck` / `/presentation` | 内嵌离线版路演与架构演示 PPT | 开放 |
+| `GET` | `/api/v1/analytics/heatmap` / `/api/v1/analytics/trend` | DuckDB 变更热力图与记忆/资产时序趋势统计 | 开放 |
+| `POST` | `/api/v1/analytics/export` | 导出 DuckDB 分析结果至白名单目录 Parquet/CSV | Bearer Token |
+| `POST` | `/api/v1/assets/register` | 手动注册或合并纳管资产（支持 `merge` 与 `fencing_token`） | Bearer Token |
+| `GET` | `/api/v1/audit/agent-trace` / `/api/v1/audit/chain/verify` | Agent 调用链追踪快照与审计哈希链完整性核验 | 开放 |
+| `POST` | `/api/v1/audit/outbox/flush` | 立即排空待投递的规范审计 Outbox 队列 | Bearer Token |
+| `GET` / `POST` | `/api/v1/env/gc` | `GET` 预览宿主垃圾回收候选（`dry-run`）；`POST` 按策略执行清理 | `GET` 开放 / `POST` Bearer Token |
+| `POST` | `/api/v1/hooks/pre` / `/api/v1/hooks/post` | 触发 Pre/Post Hook 门禁与 `<2ms` 碰壁自愈处方 | Bearer Token |
+| `GET` | `/api/v1/hooks/generate` / `/api/v1/hooks/replay-bench` | 预览客户端 Hook 生成配置与离线 Transcript 回放 A/B Benchmark | 开放 |
+| `GET` | `/api/v1/links/audit` / `/api/v1/links/codegraph` | 拓扑断链体检报告与 CodeGraph 函数级符号桥接查询 | 开放 |
+| `POST` | `/api/v1/mesh/locks/acquire` | 对等节点跨机协作锁申请（含 HMAC/Bearer 鉴权） | Token / HMAC |
+| `POST` / `GET` | `/api/v1/placement/suggest` / `/api/v1/placement/learn` | `POST` 获取对象规范放置建议；`GET` 查询聚类挖掘的规则候选 | `POST` Bearer Token / `GET` 开放 |
+| `POST` | `/api/v1/policy/approve` | 签发带外 `approval_token` 供 `L2_SUPERVISED` 高危动作显式审批 | Bearer Token |
+| `GET` / `POST` / `DELETE` | `/api/v1/scan-policies` | 查询、新增/更新或删除分级扫描策略规则 | `GET` 开放 / 写 Bearer Token |
+| `POST` | `/api/v1/session/close` | 会话完工结清与临时资产清理 | Bearer Token |
 | `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁与 24h 审计） | 开放 |
 | `GET` | `/api/v1/stream` | Server-Sent Events (SSE) 实时事件推流 | 开放 |
 

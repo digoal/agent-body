@@ -201,32 +201,45 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
     spi_cnt = counts["spi_methods"]
     mod_cnt = counts["modules"]
     cli_cnt = counts["cli_commands"]
-    active_docs = [
-        ROOT / "README.md",
-        ROOT / "EVOLUTION_GUIDE.md",
-        ROOT / "skills/agent-body-developer/SKILL.md",
-        ROOT / "skills/agent-body-doc-writer/SKILL.md",
-        ROOT / "skills/agent-body-guide/SKILL.md",
-        ROOT / "docs/arch/01-for-architects.md",
-        ROOT / "docs/arch/02-for-developers.md",
-        ROOT / "docs/arch/03-for-users.md",
-        ROOT / "docs/src_doc/development.md",
-        ROOT / "docs/manual/README.md",
-        ROOT / "docs/manual/03-cli-reference.md",
-        ROOT / "docs/manual/04-mcp-integration.md",
-        ROOT / "docs/manual/06-advanced-features.md",
-        ROOT / "docs/manual/08-web-dashboard.md",
-        ROOT / "docs/manual/10-benchmark-and-roi.md",
-        ROOT / "docs/design_doc/05-architecture.md",
-        ROOT / "docs/design_doc/06-api-spec.md",
-        ROOT / "INSTALL.md",
-        ROOT / "docs/markdown/why-agent-needs-agent-body.md",
-    ] + sorted((ROOT / "scripts").glob("build_*.py"))
-    if include_decks:
-        active_docs += sorted((ROOT / "presentation").glob("*.html"))
+    active_docs = list(
+        dict.fromkeys(
+            [
+                ROOT / "README.md",
+                ROOT / "EVOLUTION_GUIDE.md",
+                ROOT / "docs/arch/01-for-architects.md",
+                ROOT / "docs/arch/02-for-developers.md",
+                ROOT / "docs/arch/03-for-users.md",
+                ROOT / "docs/src_doc/development.md",
+                ROOT / "docs/manual/README.md",
+                ROOT / "docs/manual/03-cli-reference.md",
+                ROOT / "docs/manual/04-mcp-integration.md",
+                ROOT / "docs/manual/06-advanced-features.md",
+                ROOT / "docs/manual/08-web-dashboard.md",
+                ROOT / "docs/manual/10-benchmark-and-roi.md",
+                ROOT / "docs/design_doc/05-architecture.md",
+                ROOT / "docs/design_doc/06-api-spec.md",
+                ROOT / "docs/design_doc/07-data-model.md",
+                ROOT / "docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md",
+                ROOT / "docs/design_doc/20-plugin-microkernel-architecture-spec.md",
+                ROOT / "docs/design_doc/24-brain-body-bus-and-connectors-spec.md",
+                ROOT / "skills/agent-body-guide/references/full-reference.md",
+                ROOT / "INSTALL.md",
+                ROOT / "docs/markdown/why-agent-needs-agent-body.md",
+            ]
+            + sorted((ROOT / "skills").glob("*/SKILL.md"))
+            + sorted((ROOT / "scripts").glob("build_*.py"))
+            + (
+                [p for p in sorted((ROOT / "presentation").glob("*.html")) if not p.name.startswith("why-")]
+                if include_decks
+                else []
+            )
+        )
+    )
     obsolete_spi_counts = [
         str(count) for count in (55, 61, 65, 74, 78, 81, 82, 87) if count != spi_cnt
-    ];
+    ]
+    obsolete_cli_counts = [str(n) for n in range(27, cli_cnt)]
+    obsolete_cli_pat = "|".join(obsolete_cli_counts) if obsolete_cli_counts else "27|28|29"
     stale_checks = [
         (
             re.compile(r"(?<!第\s)(?<!第)\b(39|40|41|42)\s*(?:个)?\s*(?:原生)?\s*(?:MCP\s*)?(?:工具|Tools?)"),
@@ -243,7 +256,11 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             f"顶层模块数 (源码实测 {mod_cnt})",
         ),
         (
-            re.compile(r"\b(27|28|29)\s*(?:个)?\s*(?:CLI\s*)?(?:顶层)?(?:子)?(?:命令|Commands)"),
+            re.compile(
+                r"\b("
+                + obsolete_cli_pat
+                + r")\s*(?:个|组|大)?\s*(?:(?:CLI\s*)(?:顶层|顶级)?|(?:顶层|顶级)\s*(?:CLI\s*)?)(?:子)?(?:命令|Commands?)"
+            ),
             f"CLI 顶级命令数 (源码实测 {cli_cnt})",
         ),
     ]
@@ -255,7 +272,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
             for m in pat.finditer(text):
                 # 允许历史变更或早期基线描述
                 ctx = text[max(0, m.start() - 24) : min(len(text), m.end() + 24)]
-                if any(tok in ctx for tok in ("→", "Phase ", "早期", "历史", "v0.3", "v2.0", "第 ")):
+                if any(tok in ctx for tok in ("→", "Phase ", "早期", "历史", "v0.3", "v1.1.0", "v2.0", "第 ")):
                     continue
                 errors.append(
                     f"{doc.relative_to(ROOT)} 存在过期{desc}: '{m.group(0)}'"
@@ -485,7 +502,9 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
         r"(?:contrib\s*(?:9|10|九|十)\s*(?:个)?(?:扩展|插件)?|(?:9|10|九|十)\s*(?:个|套)?\s*(?:`?contrib`?|周边|标准五件套|磁吸)\s*(?:扩展|模块|插件)?)",
         re.IGNORECASE,
     )
-    stale_cli_re = re.compile(r"\b30\s*(?:组)?(?:顶层\s*)?CLI(?:\s*(?:命令|Commands))?\b")
+    stale_cli_re = re.compile(
+        r"\b(" + obsolete_cli_pat + r")\s*(?:组|个|大)?\s*(?:顶层\s*)?CLI(?:\s*(?:命令|Commands))?\b"
+    )
     stale_spi_re = re.compile(r"(?:64\s*核心方法|8\s*窄能力\s*SPI)")
     stale_five_gate_re = re.compile(r"(?:五重|5\s*重)\s*(?:确定性)?(?:工程|质量)?门禁")
     stale_port_re = re.compile(r"(?:localhost|127\.0\.0\.1|:|--port\s+)8756\b")
@@ -497,7 +516,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
         if contrib_cnt >= 11:
             for m in stale_contrib_re.finditer(txt_doc):
                 ctx = txt_doc[max(0, m.start() - 32) : min(len(txt_doc), m.end() + 32)]
-                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期", "第 10 个扩展")):
+                if any(tok in ctx for tok in ("Phase 70", "历史", "→", "前 9", "早期", "第 10 个")):
                     continue
                 errors.append(f"[Check D] {rel_doc} 残留过时 contrib 扩展计数 '{m.group(0)}' (实测 {contrib_cnt})")
         if cli_cnt >= 33:

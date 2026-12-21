@@ -76,7 +76,7 @@ flowchart TD
 在动笔前，Agent 必须快速查阅：
 - `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 66 核心 SPI + 13 窄能力 SPI（另含 `AnalyticsProvider`）/ 37 表（31 实表 + 6 FTS5 虚表）+ 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源）；
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划与四大发行版装配规格；
-- `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 33 个顶级子命令与 flags 参数；
+- `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 34 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；
 - `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf/*`）；
 - `src/config/mod.rs`：当前的 `config.toml` 配置项结构体（含 `AGENT_BODY_CONFIG`、`[workspace]` 与三态 `[runtime]`）；
@@ -131,7 +131,7 @@ flowchart TD
 
 ## 五、自检 Checklist（发布文档前必对）
 
-- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/cli_subcommands.rs`（33 个顶级子命令）中的定义 100% 吻合？
+- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/cli_subcommands.rs`（34 个顶级子命令）中的定义 100% 吻合？
 - [ ] 文档中的 MCP 工具名是否与 `src/api/mcp_schemas.rs` / `src/api/mcp_tools/mod.rs`（共 43 个）100% 吻合？
 - [ ] 文档中贴出的 JSON 输出是否经过实际命令运行捕获，而非凭空假想？
 - [ ] Mermaid 节点文字中的括号是否全部加了双引号（防渲染崩溃）？

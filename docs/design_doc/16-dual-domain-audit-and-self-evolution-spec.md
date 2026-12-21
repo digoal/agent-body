@@ -19,7 +19,7 @@
 
 ### 1.2 审计体系需根治的三大核心盲区 (`CON-19` · 已在 Phase 43~74 全量闭环)
 
-1. **`IN_AGENT` 接入域全口径留痕**：完整捕获 `Brief` 租约签发、`pre_tool_call` 裁决、`post_tool_call` 执行与碰壁自愈、全量 **43 个原生 MCP 工具**、30 组 CLI 子命令、Web 写端点及 Mesh 跨机协同请求；
+1. **`IN_AGENT` 接入域全口径留痕**：完整捕获 `Brief` 租约签发、`pre_tool_call` 裁决、`post_tool_call` 执行与碰壁自愈、全量 **43 个原生 MCP 工具**、34 组 CLI 子命令、Web 写端点及 Mesh 跨机协同请求；
 2. **`OUT_OF_AGENT` 自治与被动维护域零黑盒**：强制纳管 7 条宿主变更链路——`BackgroundScheduler::run_inspection_cycle`（30min 巡检）、`FreshnessReconciler::reconcile`（写穿失效与幽灵剪枝）、`HostGarbageCollector::run_gc`（物理清理清单）、`LinkRepairer::repair_links(apply=true)`（源码替换 Diff）、`PlacementLearner::apply_candidate`（规则演化）、`MemoryLifecycleManager` / `CoordinationEngine`（记忆归档与过期锁 GC）以及 `SessionManager::close_session`（结项清理清单）；
 3. **审计流、OLAP 分析与运行时自进化深度打通**：打通 `audit_events` → DuckDB 列存聚合/安全导出 → AOPCC 租约滑窗校准 / `PlacementLearner` 目录聚类 / `ShadowAbEngine` `ab_shadow` 帮倒忙率追踪 / `user_feedback.md` 自动闭环。
 
@@ -35,7 +35,7 @@ flowchart TB
         I1["SessionStart<br/>Brief + AOPCC 乐观租约签发"]
         I2["PreToolUse<br/>三态裁决 / 安全红线 / 协作锁拦截"]
         I3["PostToolUse<br/>执行结果 / <2ms 碰壁自愈处方"]
-        I4["43 MCP / 30 CLI / Web / Mesh<br/>全渠道与 Shadow A/B 对照留痕"]
+        I4["43 MCP / 34 CLI / Web / Mesh<br/>全渠道与 Shadow A/B 对照留痕"]
     end
 
     subgraph OUT["域 2: OUT_OF_AGENT (Agent 之外主动/被动宿主机维护)"]
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
 | **多维 OLAP 汇总分析** | `agent-body audit summary --days 7` | `{"action": "summary", "days": 7}` | `GET /api/v1/audit/summary?days=7` |
 | **按 `trace_id` 因果钻取** | `agent-body audit trace <TRACE_ID>` | `{"action": "trace", "trace_id": "..."}` | `GET /api/v1/audit/events?trace_id=...` |
 | **触发滑窗自进化评估** | `agent-body audit evolve [--apply]` | `{"action": "evolve", "apply": false}` | `POST /api/v1/audit/evolve` |
-| **导出离线分析集** | `agent-body audit export --format parquet` | `{"action": "export", "format": "parquet"}` | `POST /api/v1/audit/export` |
+| **导出离线分析集** | `agent-body audit export --output-path /tmp/audit_events.parquet` | `{"action": "export", "format": "parquet"}` | `POST /api/v1/audit/export` |
 
 ### 4.2 现网 7 日双域审计实测样本（`v1.1.0` 真机实跑捕获）
 

@@ -1,32 +1,32 @@
 # 07 — 数据模型（Data Model · 演进总览与设计基线）
 
-> **生产实时 DDL 真相源（v1.3.0 · 37 SQLite 逻辑表 / 66 核心 + 13 窄 SPI）**：
+> **生产实时 DDL 真相源（v1.4.0 · 37 SQLite 逻辑表 / 66 核心 + 13 窄 SPI）**：
 > - SQLite 嵌入式主库（**37 张实体与 FTS5 虚表 = 31 实表 + 6 FTS5 虚表**）：[src/storage/schema.sql](../../src/storage/schema.sql)（含 `body_checkpoints` `tx_epoch` / `fast_weight_snapshot_id` / `fast_weight_base_model`、`asset_segments`/`asset_segments_fts`、`agent_artifacts` 及 `memories` 血缘/降级治理列）
-> - PostgreSQL 协同集群版（**22 张核心表**）：[src/storage/pg_schema.sql](../../src/storage/pg_schema.sql)
+> - PostgreSQL 协同集群版（**30 张核心表**）：[src/storage/pg_schema.sql](../../src/storage/pg_schema.sql)
 > - PostgreSQL 事务级海马体周边扩展（**4 张独立 `ext_mem_pg_tx__*` 表**）：[contrib/mem_pg_tx/src/schema.rs](../../contrib/mem_pg_tx/src/schema.rs)（`events` / `segments` / `fast_weight_snapshots` / `compaction_jobs`）
-> - DuckDB OLAP 分析与增量副本（**23 张列存表**）：[src/storage/duckdb_schema.sql](../../src/storage/duckdb_schema.sql)
+> - DuckDB OLAP 分析与增量副本（**31 张列存表**）：[src/storage/duckdb_schema.sql](../../src/storage/duckdb_schema.sql)
 > - SPI 接口定义（**66 个核心存储方法 + 13 个窄能力 SPI**）：[src/storage/spi.rs](../../src/storage/spi.rs) · [src/storage/capabilities.rs](../../src/storage/capabilities.rs)
 > - `v1.3.0` 新增模块：`src/storage/state_branch.rs`（TTL CoW 状态分支）与 `src/storage/sqlite_provider/cold_export.rs`（`ColdExportReport` 离线一致性快照冷导出）
 >
-> *说明：下文“二、DDL 定义”起保留了 Phase 1 初版 12 表设计原稿供架构溯源；`v1.3.0` 已扩充至覆盖事实图谱、协作锁/等待队列、MCP/SKILL/外部服务生态目录、Benchmark v4.1 存证、Mesh 信封、双域审计、本体检查点 (`ContinuityCapsule v2`) 及 PG 事务级海马体表群。*
+> *说明：下文“二、DDL 定义”起保留了 Phase 1 初版 12 表设计原稿供架构溯源；`v1.4.0` 已扩充至覆盖事实图谱、协作锁/等待队列、MCP/SKILL/外部服务生态目录、Benchmark v4.1 存证、Mesh 信封、双域审计、本体检查点 (`ContinuityCapsule v2`) 及 PG 事务级海马体表群。*
 
 ---
 
-## 一、v1.0.0 生产总览
+## 一、v1.4.0 生产总览
 
-Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-body/body.db`），同时通过 81 个核心方法 + `EventLogStore` / `AuditStore` / `CoordinationStore` 三个窄能力 SPI 支持热迁移与同步至 PostgreSQL 和 DuckDB；`kernel_event_log` 是审计、会话、协作与 SIEM 投影的规范事实源：
+Agent Body 的默认持久化数据存放在单机 SQLite 数据库（`~/.agent-body/body.db`），同时通过 66 个核心方法 + 13 个窄能力 SPI（含 `EventLogStore` / `AuditStore` / `CoordinationStore` 等）支持热迁移与同步至 PostgreSQL 和 DuckDB；`kernel_event_log` 是审计、会话、协作与 SIEM 投影的规范事实源：
 
-- **SQLite (`schema.sql`, 29 张表/虚表)**：
+- **SQLite (`schema.sql`, 37 张表/虚表 = 31 实表 + 6 FTS5 虚表)**：
   - 系统配置与状态：`config`, `migrations`, `kernel_event_log`（规范审计/会话/协作事件事实源，外层 `schema_version=1`，老行启动时补为 v1；注：性能快照/体检报告与优化状态以 `perf:*`（兼容历史 `awr:*`）键存入 `system_meta`/KV 迁移表，与用户记忆严格隔离）
-  - 资产与扫描：`assets`, `assets_fts` (FTS5), `placement_rules`, `scan_policies`, `scan_jobs`, `links`, `changes`
-  - 记忆与检索：`memories`, `memories_fts` (FTS5)；当前 `MemoryRecord v2` 附加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`，老行默认 `unknown/low`。召回仅允许 `active` 且信任为 `medium/high`、无矛盾引用的记录；过期记录同样不召回。`body_memory_add(expires_at)` 可写入 RFC3339 硬过期时间，三端存储写入时规范化时间戳（含小写 `t/z`），并通过 `archive_expired_memories` 原子归档到期记录，后台巡检记录数量并写入审计。低信任与矛盾记录保留在维护/迁移读取路径，并可通过 `body_state(action="memory_quarantine")` 列表与关键词复核；经 `[policy]` 授权且 `confirm=true` 的 `memory_trust_update` 可提升信任或解除矛盾，并写入审计。
-  - 宿主环境与事实图谱：`active_processes`, `fact_nodes`, `fact_edges`
+  - 资产与扫描：`assets`, `assets_fts` (FTS5), `asset_segments`, `asset_segments_fts` (FTS5), `agent_artifacts`, `placement_rules`, `scan_policies`, `scan_jobs`, `links`, `changes`
+  - 记忆与检索：`memories`, `memories_fts` (FTS5)；当前 `MemoryRecord v2` 附加 `provenance/confidence/trust_level/expires_at/last_verified_at/contradiction_refs`，老行默认 `unknown/low`。召回仅允许 `active` 且信任为 `medium/high`、无矛盾引用的记录；过期记录同样不召回。`body_memory_add(expires_at)` 可写入 RFC3339 硬过期时间，三端存储写入时规范化时间戳（含小写 `t/z`），并通过 `archive_expired_memories` 原子归档到期记录，后台巡检记录数量并写入审计。低信任与矛盾记录保留在维护/迁移读取路径，并可通过 `body_state(action="memory_quarantine")` 列表与关键词复核；经 `[policy]` 授权并携带带外签发的一次性 `approval_token` 的 `memory_trust_update`（已废除 `confirm=true` 自确认）可提升信任或解除矛盾，并写入审计。
+  - 宿主环境与事实图谱：`active_processes`, `fact_nodes`, `fact_edges`, `fact_frames`, `fact_frame_roles`, `graph_merge_lineage`, `graph_neg_cache`, `semantic_dictionary`（含对应 FTS5 虚表）
   - 多 Agent 协作：`coordination_locks`, `lock_wait_queue`
   - 生态目录：`mcp_catalog`, `skills_catalog`, `skills_catalog_fts`, `external_services`, `external_services_fts`
   - 实证基准与反馈：`benchmark_runs`, `effectiveness_ledger`
   - 多机联邦、审计与本体：`mesh_dialogues`, `mesh_transfers`, `audit_events`, `body_checkpoints`
-- **PostgreSQL (`pg_schema.sql`, 22 张表)**：去除非必要系统元数据表，支持 `tsvector` + 多连接 `Advisory Lock`（`pgvector` 为可选加速扩展）。
-- **DuckDB (`duckdb_schema.sql`, 23 张表)**：在 22 张核心实体表基础上新增 `sync_watermarks`，驱动亚毫秒变更热力图、记忆衰退趋势与 Parquet/CSV 原生导出。
+- **PostgreSQL (`pg_schema.sql`, 30 张核心表)**：去除非必要系统元数据表，支持 `tsvector` + 多连接 `Advisory Lock`（`pgvector` 为可选加速扩展）。
+- **DuckDB (`duckdb_schema.sql`, 31 张列存表)**：在 30 张核心实体表基础上新增 `sync_watermarks`，驱动亚毫秒变更热力图、记忆衰退趋势与 Parquet/CSV 原生导出。
 
 ---
 

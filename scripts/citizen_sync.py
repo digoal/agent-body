@@ -492,7 +492,12 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
             + list((ROOT / "skills").rglob("*.md"))
             + list((ROOT / "scripts").glob("build_*.py"))
             + list((ROOT / "scripts").glob("deck_*.py"))
-            + (list((ROOT / "presentation").glob("*.html")) if include_decks else [])
+            + (
+                [p for p in (ROOT / "presentation").glob("*.html") if not p.name.startswith("why-")]
+                if include_decks
+                else []
+            )
+            + list((ROOT / "docs/releases").glob("*.md"))
         )
     )
     hist_tokens = (
@@ -506,8 +511,16 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     re_dq = re.compile(r"\bDQ1~DQ(\d+)\b")
     re_pr = re.compile(r"\bPR-01~(?:PR-)?(\d+)\b")
     re_contrib = re.compile(r"\b([1-9]\d*)\s*(?:个|套)?\s*(?:`?contrib/?`?\s*(?:扩展|周边|标准五件套)|周边\s*\(`?contrib/?`?\)|五件套扩展)")
-    re_tests = re.compile(r"\b(387|396|414|428)\s*(?:项|个|测|tests|Passed|测试|workspace\s*tests)")
-    re_suites = re.compile(r"\b(1[678])\s*(?:套|个)\s*(?:自动化)?(?:集成|测试)")
+    obsolete_tests = [
+        str(n) for n in (387, 396, 414, 428, 945, 1051) if n != verified_tests
+    ]
+    re_tests = re.compile(
+        r"\b(" + "|".join(obsolete_tests) + r")\s*(?:项|个|测|tests|Passed|测试|workspace\s*tests)"
+    )
+    obsolete_suites = [str(n) for n in range(16, suite_cnt)]
+    re_suites = re.compile(
+        r"\b(" + "|".join(obsolete_suites) + r")\s*(?:套|个)\s*(?:自动化)?(?:集成|测试)"
+    )
 
     def _is_hist(txt: str, start: int, end: int) -> bool:
         ctx = txt[max(0, start - 48) : min(len(txt), end + 48)]
@@ -522,6 +535,12 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         if not p.exists():
             continue
         rel = p.relative_to(ROOT).as_posix()
+        is_frozen_old_release = (
+            rel.startswith("docs/releases/v")
+            and rel != f"docs/releases/v{app_ver}.md"
+        )
+        if is_frozen_old_release:
+            continue
         txt = p.read_text(encoding="utf-8", errors="ignore")
         is_html = rel.endswith(".html")
 

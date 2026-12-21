@@ -345,8 +345,7 @@ docker run -d \
 1. **一键生成 Antigravity Hook 与全局 `.ripgreprc`**：
    ```bash
    agent-body hooks generate --client agy --out-dir ~
-   # 将同步写入 ~/.gemini/config/hooks.json (含 agent-body + token-optimizer)、
-   # ~/.gemini/config/hooks/body_bridge.py、~/.gemini/config/hooks/token_optimizer.py 与 ~/.ripgreprc
+   # 将同步写入 ~/.gemini/config/hooks.json（经 Rust 单二进制 `agent-body hooks bridge` 统一驱动）与 ~/.ripgreprc
    ```
 2. **导出 `RIPGREP_CONFIG_PATH` 与按需开启 MCP 减税档位**：
    - 在 `~/.bashrc` / `~/.profile` 持久化 `export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"`；

@@ -210,7 +210,7 @@ pub trait ReflexMiddleware: Send + Sync {
 
 ## 四、`src/hooks/` 渐进瘦身与零破坏兼容策略
 
-1. **三层向后兼容承诺**：对外 `agent-body` CLI（`33` 命令）、MCP（`43` 工具 / `body_state` `66` actions）、Web Parity API 与 `~/.agent-body/` 目录布局保持 **100% 兼容**；`src/hooks/mod.rs` 保留全部现有 `pub use` re-export，外部调用零感知。
+1. **三层向后兼容承诺**：对外 `agent-body` CLI（`34` 命令）、MCP（`43` 工具 / `body_state` `66` actions）、Web Parity API 与 `~/.agent-body/` 目录布局保持 **100% 兼容**；`src/hooks/mod.rs` 保留全部现有 `pub use` re-export，外部调用零感知。
 2. **内部目录重构目标**：
    - `src/hooks/connectors/`：各客户端协议翻译、`ClientCapabilityProfile` 声明与配置生成/卸载（将现有 `bridge_clients.rs` 与 `client_gen.rs` 按职责拆分，单文件严格 `< 800L`）；
    - `src/hooks/middleware/`：传输无关的 `ReflexMiddleware` 实现（逐步迁入 `pdp_guard`、`ifc_guard`、`read_ledger`、`shell_guard`、`distill`、`write_through`）；

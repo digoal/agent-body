@@ -103,7 +103,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 1. 快速语法与类型检查 (耗时约 2~4 秒)
 cargo check
 
-# 2. 运行全工作区 1051 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
+# 2. 运行全工作区 1062 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
 RUST_TEST_THREADS=1 cargo test --workspace
 
 # 2b. 单独校验微内核防腐边界、Playwright WebUI 10 视图 / 14 大工作台 + 老库迁移 E2E 与精简发行版（Maintenance-Only 冻结参考构建）

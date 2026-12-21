@@ -56,7 +56,7 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 | **C07** | Benchmark 与 PR 账本（R2） | `make evolution-check`（`W/M/DQ/COMP/PR`） | README 与手册中的 Benchmark 版本与负载范围是否一致 | 计数漂移→改文档与 MANIFEST |
 | **C08** | 质量门禁与 CI（R2） | `grep -E "^(quality-gate\|evolution-check\|citizen-audit\|arch-check\|lint-\|verify-tooling)" Makefile` | README 声称门禁项数与 `Makefile` 依赖是否一致 | 文档超前→追加 roadmap；文档缺失→补说明 |
 | **C09** | MANIFEST 活地图（R2） | `EVOLUTION_GUIDE.md` `<!-- MANIFEST: -->` vs `make evolution-check` | 全字段与源码零漂移 | 漂移→修 MANIFEST；脚本漏检→追加 roadmap |
-| **C10** | 架构规格书（R3） | `ls docs/design_doc/`（覆盖 `01~23`）+ `grep -oE 'docs/design_doc/[^)]+' README.md \| sort -u` | README 引用链接是否 100% 存在且编号连续 | 断链→修 README；内容缺口→低优 roadmap |
+| **C10** | 架构规格书（R3） | `ls docs/design_doc/`（覆盖 `01~24`）+ `grep -oE 'docs/design_doc/[^)]+' README.md \| sort -u` | README 引用链接是否 100% 存在且编号连续 | 断链→修 README；内容缺口→低优 roadmap |
 | **C11** | 活跃路线图（R3） | `test -f docs/src_doc/roadmap-endgame-m0-m4.md && grep -n "roadmap-endgame-m0-m4.md" README.md EVOLUTION_GUIDE.md docs/README.md` | 避免指向旧 `roadmap-phase*.md` | 指针过时→统一指向唯一活跃路线图 |
 | **C12** | 安装 / 开发指南（R3） | `make citizen-audit`（CC-7） | `INSTALL.md`、`docs/arch/`、`docs/src_doc/development.md` 命令与路径有效性 | 命令过期→修文档；缺失→按需追加 roadmap |
 | **C13** | 官方使用手册（R3） | `ls docs/manual/[0-9]*.md \| wc -l` | 卷数与 README 声明是否一致 | 计数漂移→改 README；缺卷→追加 roadmap |

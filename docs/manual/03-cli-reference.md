@@ -14,7 +14,7 @@ agent-body [OPTIONS] <COMMAND>
 |---|---|---|
 | `init` | 一键冷启动初始化：持久化 MCP 档位（默认 `core`）、建库、预检与可选客户端 Hook | 首次安装冷启动与快速接入 |
 | `uninstall` | 可逆卸载：无损剥离托管区块与客户端 Hook，可选 `--purge-data` 清理状态目录 | 安全退回原样与清理残留 |
-| `status` | 查看Agent 本体自身版本、数据库位置、资产/依赖边/进程统计 | 状态巡检与探活 |
+| `status` | 查看 Agent 本体自身版本、数据库位置、资产/依赖边/进程统计 | 状态巡检与探活 |
 | `tui` | 启动终端 ANSI 实时全景看板 | 终端实时运维观测 |
 | `brief` | 一键获取宿主系统硬件、活跃任务、最近资产与记忆简报 | Agent 开工首调 |
 | `place` | 咨询对象放置规范建议、列出规则或纠偏自演化学习 | 新建文件/工程防乱放 |
@@ -33,6 +33,7 @@ agent-body [OPTIONS] <COMMAND>
 | `preflight` | 运行时环境与系统依赖完整性预检（支持 `--json`） | 部署前与 CI/CD 校验 |
 | `web` | 启动内嵌 Web UI 2.0 昼夜蓝图可视化大屏与 REST/SSE 服务 | 浏览器监控与路演 |
 | `hooks` | 触发 AOPCC Pre/Post Hook 门禁（含 `<2ms` 碰壁自愈）与生成客户端钩子 | 客户端工作流集成 |
+| `shim` | opt-in 零残留 Shell Shim 边界垫片管理（`install`/`status`/`uninstall`，托管 `git`/`docker`/`psql`/`cargo`/`curl`） | 无原生 Hook 客户端的命令级硬拦截 |
 | `distill` | 零 DB 确定性命令输出蒸馏器（保留退出码与失败栈，压缩长日志） | 节省大命令输出 Token |
 | `analytics` | 基于 DuckDB 列存统计变更热力图、趋势与 Parquet/CSV 导出 | 宿主时序聚合分析 |
 | `mcp-catalog` | 扫描与路由宿主机客户端已纳管 MCP Server（密钥脱敏） | 生态目录管理 |
@@ -51,7 +52,7 @@ agent-body [OPTIONS] <COMMAND>
 ## 2. 详细子命令与实操指南
 
 ### 2.1 `status` — 系统状态与统计
-- **说明**: 显示当前Agent 本体的基础运行信息与数据库统计。
+- **说明**: 显示当前 Agent 本体的基础运行信息与数据库统计。
 - **示例**:
   ```bash
   agent-body status
@@ -119,7 +120,7 @@ agent-body [OPTIONS] <COMMAND>
   ```
 
 #### (2) `place rules`
-- **说明**: 查看Agent 本体内置的 8 大宿主机目录放置规范字典。
+- **说明**: 查看 Agent 本体内置的 8 大宿主机目录放置规范字典。
 - **示例**:
   ```bash
   agent-body place rules

@@ -97,7 +97,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ## 三、43 个原生 MCP 工具全景矩阵
 
-默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，Schema 体积压减 `92.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (18) / `ops` (20) / `full` (43)。`v1.4.0` 支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
+默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，Schema 体积压减 `92.6%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (18) / `ops` (20) / `full` (43)。`v1.4.0` 支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
