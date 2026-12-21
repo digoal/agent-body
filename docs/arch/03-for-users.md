@@ -44,11 +44,11 @@ agent-body brief
 ```
 
 ### 2. 问询放置：`agent-body place suggest`
-准备写一个美股财报抓取脚本？绝不随手乱丢在当前工作区：
+准备写一个 PostgreSQL 慢查询日志分析脚本？绝不随手乱丢在当前工作区：
 ```bash
-agent-body place suggest --type script --name sec_crawler --intent "抓取美股财报"
+agent-body place suggest --type script --name pg_slowlog_analyzer --intent "分析数据库慢查询日志"
 ```
-> **本体返回**：建议放置在 `<workspace_base>/shared_proj/sec_crawler/`，临时数据丢 `<temp_dir>`。
+> **本体返回**：建议放置在 `<workspace_base>/shared_proj/pg_slowlog_analyzer/`，临时数据丢 `<temp_dir>`。
 
 ### 3. 端口防撞：`agent-body env port`
 准备启动一个测试 API 服务？先看 8080 是否被已有生产进程占用：
@@ -84,14 +84,14 @@ agent-body close session-20261118-01 --clean-temp
 
 ## 三、三大接入方式与四大发行版选择
 
-### 0. 按场景选择发行版（Phase 70~73）
+### 0. 按场景选择发行版（`distributions/` 为 Maintenance-Only 冻结参考构建）
 
-| 发行版 | Release 二进制 | 运行依赖 | 适用场景与快速自检 |
+| 发行版 | Release 二进制 | 运行依赖 | 定位与快速自检 |
 |---|---|---|---|
-| **个人旗舰版** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 个人开发者 / 本机全功能伴侣（43 MCP 支持 `dev`/`core` 减税 + PreToolUse Token Guard + Web 大屏 + `/metrics` + Benchmark v4.1） |
-| **政务云 AIOps 探针** | `agent-body-probe` (`6.7 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | 服务器与政务云只读采集、mTLS/RLS、脱敏、SIEM 与可观测自诊断（`self-check` / `metrics` / `diagnose`） |
-| **DBA 专项哨兵** | `agent-body-dba` (`6.4 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | PostgreSQL / 达梦 / 人大金仓配置诊断、脱敏与指标导出（`self-check` / `metrics` / `diagnose`） |
-| **纯微内核验证版** | `agent-body-kernel-minimal` (`3.9 MB`) | **纯 Rust（0 `contrib`）** | 验证微内核目录表、Hooks 与轨 B 沙盒最小基座（`agent-body-kernel-minimal self-check`） |
+| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（43 MCP 默认 `core`［别名 `minimal`］10 工具 `3.6 KB`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
+| **政务云 AIOps 探针（冻结参考）** | `agent-body-probe` (`6.7 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | 服务器与政务云只读采集参考构建（`--manifest-path distributions/aiops-probe/Cargo.toml`） |
+| **DBA 专项哨兵（冻结参考）** | `agent-body-dba` (`6.4 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | PG / 达梦 / 金仓配置诊断参考构建（`--manifest-path distributions/dba-sentinel/Cargo.toml`） |
+| **纯微内核验证版（冻结参考）** | `agent-body-kernel-minimal` (`3.9 MB`) | **纯 Rust（0 `contrib`）** | 微内核目录表与 Hooks 最小验证参考构建（`--manifest-path distributions/kernel-minimal/Cargo.toml`） |
 
 ### 方式 1：CLI 命令行终端操作（人类最爱）
 适合日常快速巡检、排障与脚本编写：
@@ -103,7 +103,7 @@ agent-body memory search "数据库连接池排障" --hybrid # 混合检索记�
 ```
 
 ### 方式 2：AI Agent MCP 原生挂载（智能体首选）
-在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位暴露 10 个核心工具，支持切换至 `full` 43 个全量工具，详见 `docs/manual/04-mcp-integration.md`）：
+在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位［别名 `minimal`］暴露 10 个核心工具 `3.6 KB`，支持切换至 `full` 43 个全量工具；如需聚合外部 MCP Server 可使用 `agent-body mcp --gateway --gateway-profile minimal|full` 并在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，详见 `docs/manual/04-mcp-integration.md`）：
 ```json
 {
   "mcpServers": {
@@ -177,7 +177,7 @@ agent-body skill collisions
 agent-body skill check-create --kind skill --name my-tool --description "意图描述"
 agent-body skill promote-canonical <artifact_id>
 
-# 7. 任务后临时实证环境回收（默认预览，确认加 --apply；reusable_env 自动写 ~/new/note/ 后停服）
+# 7. 任务后临时实证环境回收（默认预览，确认加 --apply；reusable_env 自动写 <workspace>/note/ 后停服）
 agent-body body session resources <session_id>
 agent-body body session reclaim <session_id>
 agent-body body session reclaim <session_id> --apply
@@ -185,6 +185,11 @@ agent-body body session reclaim <session_id> --apply
 # 8. 6D 反熵增巡检与自纠错
 agent-body feedback anti-entropy
 agent-body feedback anti-entropy --repair --dry-run
+
+# 9. 日常高价值护栏与记忆品质治理（v1.3 / v1.4）
+agent-body shim install --commands git,docker,psql,cargo,curl   # 可选单会话安全垫片，不改 ~/.zshrc
+agent-body memory quality                                       # 查看记忆品质分层 (golden/healthy/cooling/low)
+agent-body memory govern                                        # 默认 dry-run 衰减与归档预览，确认加 --apply
 ```
 
 > [!TIP] 写穿失效由纯用户态三道同步屏障保障（Hook 内联写穿 + Shell 写重定向追踪 + 读时 `stat` 兜底），无需 eBPF 或 root 权限。

@@ -98,7 +98,7 @@ def build_talk_01() -> None:
             "svg": vis_comparative_scale(animated=True),
             "anim_caps": [
                 "Step 1/4：云端 LLM 大脑擅长架构推理，但冷启动失忆、看不见宿主机物理态",
-                "Step 2/4：物理探索延迟 3,000ms vs 0.2ms（快 15,000x），探索 Token 省 99.23%",
+                "Step 2/4：物理探索延迟 3,000ms vs 0.2ms（快 15,000x），检索微基准 Token 省 99.23%",
                 "Step 3/4：Rust 单二进制永驻本地，零云端 Token 守候感官、防撞与连续状态",
                 "Step 4/4：硅谷物业 → 决策幕僚 → 脑体分离，实现有效信息密度 94.5x 跃升",
             ],
@@ -117,7 +117,7 @@ def build_talk_01() -> None:
             "svg": vis_brain_body_anatomy(animated=True),
             "anim_caps": [
                 "Step 1/3：顶部 Claude / Antigravity / Cursor / Cron 均是可随时热插拔的无状态大脑",
-                "Step 2/3：统一神经总线将 43 MCP、33 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
+                "Step 2/3：统一神经总线将 43 MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
                 "Step 3/3：永驻宿主机的六大生理器官：感官、小脑、海马体、脊柱、免疫与联邦",
             ],
             "next": "这具身体内部不是一锅大杂烩，而是严格分工的六大生理器官。",
@@ -334,9 +334,9 @@ def build_talk_01() -> None:
             "lead": "MCP / CLI / Web 共享同一 Rust 内核 · <b>Parity 门禁锁死 100% 对齐</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧黑屏神经接口——43 MCP 工具、33 CLI 命令、7 大 Hook 与 3 套 SKILL",
+                "Step 1/3：左侧黑屏神经接口——43 MCP 工具、34 CLI 命令、7 大 Hook 与 3 套 SKILL",
                 "Step 2/3：中央 43/43 Parity 自动化校验锁死三端 100% 零漂移同步",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大工作台与 7 幕真引擎剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
             ],
             "next": f"光说架构好没用，我们拉出实机 Benchmark v{BENCH_VER} 账单，看「脑体分离」到底带来了什么量化收益。",
             "script": (
@@ -383,7 +383,7 @@ def build_talk_01() -> None:
                     ("TALK 03 · 小脑", "AOPCC 并发控制", "ETC 乐观直通 · <2ms 自愈 · WFG", "bolt", C_CLAY),
                     ("TALK 04 · 海马", "保鲜与跨脑接力", "七大漏斗写穿 · 150t 发光胶囊", "capsule", C_GREEN),
                     ("TALK 05 · 免疫", "安全审计与联邦", "四道铁闸 · 双域折叠 · Mesh v1.0", "shield", C_TEAL_2),
-                    ("TALK 06 · 实证", "Bench 与微内核", f"帕累托 99.2% · {TEST_CNT} 测 · 2 分钟复现", "trophy", C_GOLD),
+                    ("TALK 06 · 实证", "Bench 与微内核", f"长任务 -47.3% · 微基准 -99.2% · {TEST_CNT} 测", "trophy", C_GOLD),
                 ],
                 footer="建议按 01 → 06 顺序推进，或在 presentation/index.html 按需直达任一专题。",
                 animated=True,
@@ -685,7 +685,7 @@ def build_talk_02() -> None:
                         "lines": [
                             "agent-body 自身已建 .codegraph/ 索引，增量同步 52 文件仅耗时 1.5s（1,707 nodes）",
                             "Systemd 守护进程自动探测 NVM/Cargo 路径下的 codegraph 二进制",
-                            ("body_codegraph_bridge(repo_path=\"/root/new/work/agent-body\")", True),
+                            ("body_codegraph_bridge(repo_path=\"<workspace>/work/agent-body\")", True),
                         ],
                     },
                 ],
@@ -785,7 +785,7 @@ def build_talk_02() -> None:
             "svg": svg_columns(
                 [
                     {
-                        "tag": "CONTENT SEGMENTS · 441e2b3",
+                        "tag": "CONTENT SEGMENTS",
                         "title": "多模态语义切片",
                         "icon": "microscope",
                         "metric": "双表",
@@ -798,7 +798,7 @@ def build_talk_02() -> None:
                         "foot_val": "agent-body asset segments",
                     },
                     {
-                        "tag": "WRITE-THROUGH · 0e3a282",
+                        "tag": "WRITE-THROUGH",
                         "title": "用户态三道同步屏障",
                         "icon": "shield",
                         "metric": "0 特权",
@@ -811,14 +811,14 @@ def build_talk_02() -> None:
                         "foot_val": "非 eBPF · 无异步竞态",
                     },
                     {
-                        "tag": "MANUAL ENTRY · 3081178",
+                        "tag": "MANUAL ENTRY",
                         "title": "事实层手工收工录入",
                         "icon": "terminal",
                         "metric": "1:1:1",
                         "accent": C_GREEN,
                         "lines": [
                             "Assets/Segments/Nodes/Edges",
-                            "9 个 fact_* MCP · CLI · WebUI",
+                            "10 个 fact_* MCP · CLI · WebUI",
                             ("merge + fencing_token 防脑裂", True),
                         ],
                         "foot_val": "agent-body fact manual",
@@ -834,7 +834,7 @@ def build_talk_02() -> None:
             "script": (
                 "这一页把第 2 讲的事实层能力推到生产深水区：第一根柱子，新增 `asset_segments` 和 `asset_segments_fts`，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt` 元数据，并可选接本地 Ollama 做 L2 语义提炼；\n"
                 "第二根柱子，明确回答 write-through 失效机制：我们不靠需要内核权限的 eBPF，而是用用户态三道同步屏障（Hook 内联同步写穿、Shell 写重定向追踪、读时 `stat` 兜底），零特权且没有后台异步竞态窗口；\n"
-                "第三根柱子，开放事实层统一手工收工录入，Assets/Segments/Nodes/Edges 四类事实全量对齐 CLI `fact manual`、MCP 9 个 `fact_*` action 与 WebUI 工作台，并带协作锁 `fencing_token` 防脑裂。"
+                "第三根柱子，开放事实层统一手工收工录入，Assets/Segments/Nodes/Edges 四类事实全量对齐 CLI `fact manual`、MCP 10 个 `fact_*` action 与 WebUI 工作台，并带协作锁 `fencing_token` 防脑裂。"
             ),
         },
         {
@@ -899,7 +899,7 @@ def build_talk_02() -> None:
                     "agent-body env port 8765",
                     "",
                     "# 3. 分级颗粒度扫盘 + 本地 Ollama L2 语义精炼",
-                    "agent-body asset scan /root/new/work/agent-body --enrich",
+                    "agent-body asset scan <workspace>/work/agent-body --enrich",
                     "",
                     "# 4. 3 跳逆向爆炸半径分析 & 断链健康审计",
                     "agent-body links impact src/storage/spi.rs --max-depth 3",
@@ -1200,21 +1200,20 @@ def build_talk_03() -> None:
         },
         {
             "eyebrow": "06 · 端到端实战 · MCP × Hook × Skill",
-            "title": "端到端实战：MCP × 硬 Hook 协同与删掉客户端 Skills 目录后精准路由",
-            "lead": "删掉 `~/.agents/skills/` 切断静态灌入后，<b>技能实体托管宿主机 `~/new/skills/`</b>，由 `body_skill_route` 按需精准返回。",
+            "title": "端到端实战：MCP × 硬 Hook 协同与 SKILL 冷库按需路由",
+            "lead": "用 <b>skill audit → vault-park → wake</b> 瘦身常驻描述税，<b>技能托管于 `skill_vault` / `<workspace>/skills/`</b>。",
             "svg": vis_agent_usage_mcp_hook_skill(animated=True),
             "anim_caps": [
                 "Step 1/4：SessionStart(brief) → Active MCP(body_skill_route/fact/lock) → PreToolUse(门禁) → PostToolUse(AutoSync+处方)",
-                "Step 2/4：删客户端自带 skills/ 后，SkillCatalogScanner 扫描 ~/new/skills/ Frontmatter 入库 skills_catalog_fts",
+                "Step 2/4：skill audit 量化描述税后 vault-park 迁入冷库（不删用户源技能），仅扫 Frontmatter 入库",
                 "Step 3/4：运行任务调 body_skill_route(intent) → FTS5 BM25 粗召回 → rank_skills 4 因子打分 → 预算裁剪",
-                "Step 4/4：返回 Top-3 摘要与绝对路径，大脑按需 read_file 加载命中那 1 份 SKILL.md，省 99.9% Token",
+                "Step 4/4：返回 Top-3 摘要与绝对路径，按需 Inject 或 Stage 唤醒命中技能，SessionEnd 自动 unstage",
             ],
             "next": "除了把 SKILL 路由跑通，如何防止固定目录悄悄泄漏 Token 以及多 Agent 重复造轮子？看冷库与 4D 防重。",
             "script": (
                 "这一页用一个真实端到端场景把 MCP、硬 Hook 和 SKILL 路由彻底串起来。\n"
-                "假设你把客户端自带的 `~/.agents/skills/` 或 `.claude/skills/` 删掉了，再也不让客户端开机把 100 多个技能全塞进系统提示词里烧几十万 Token。那运行任务时，Agent Body 怎么保证正确的 SKILL 被返回？\n"
-                "前提是技能实体统一托管在宿主机中立路径（例如 `~/new/skills/`，配置在 `[workspace].skills_dirs`）。`SkillCatalogScanner` 扫描时只抽每个 `SKILL.md` 的 YAML Frontmatter，做完防投毒和脱敏后写入 `skills_catalog` 与 `skills_catalog_fts`。\n"
-                "任务开始时，`SessionStart` 硬 Hook 注入简报与租约；任务中大脑调用 MCP `body_skill_route(intent, budget_tokens=600, max_skills=3)`（或在 `body_brief(query=...)` 自动触发）。`ContextBudgetRouter` 先用 `skills_catalog_fts MATCH` 粗召回（未命中自动降级 `LIKE` 与全库兜底），再用 `rank_skills` 按「全名 +60、词命中 +25、触发词 +20、描述 +15」排序并硬预算裁剪，精准返回 `~/new/skills/pgfaq/SKILL.md` 的绝对路径。大脑 `read_file` 读取那一份即可，动手前再由 `PreToolUse` 和 `PostToolUse` 兜住安全与落盘。"
+                "当客户端把上百个技能描述全量塞进系统提示词烧 Token 时，正确做法不是粗暴删除用户目录，而是运行 `agent-body skill audit` 先量化泄漏，再用 `vault-park` 把低频技能搬进 `~/.agent-body/skill_vault/` 冷库（也可统一托管在 `<workspace>/skills/`，配置在 `[workspace].skills_dirs`）。`SkillCatalogScanner` 扫描时只抽每个 `SKILL.md` 的 YAML Frontmatter，做完防投毒和脱敏后写入 `skills_catalog` 与 `skills_catalog_fts`。\n"
+                "任务开始时，`SessionStart` 硬 Hook 注入简报与租约；任务中大脑调用 MCP `body_skill_route(intent, budget_tokens=600, max_skills=3)`（或在 `body_brief(query=...)` 自动触发）。`ContextBudgetRouter` 先用 `skills_catalog_fts MATCH` 粗召回（未命中自动降级 `LIKE` 与全库兜底），再用 `rank_skills` 按「全名 +60、词命中 +25、触发词 +20、描述 +15」排序并硬预算裁剪，返回绝对路径后用 `skill wake --mode inject|stage` 按需唤醒，随时可 `vault-restore` 还原。"
             ),
         },
         {
@@ -1304,10 +1303,10 @@ def build_talk_03() -> None:
                         "title": "PlacementEngine v2",
                         "accent": C_TEAL_D,
                         "lines": [
-                            "脚本 → /root/new/shared_proj/",
-                            "技能 → /root/new/skills/",
-                            "临时 → /root/new/tmp/",
-                            "开源克隆 → /root/new/src/",
+                            "脚本 → <workspace>/shared_proj/",
+                            "技能 → <workspace>/skills/",
+                            "临时 → <workspace>/tmp/",
+                            "开源克隆 → <workspace>/src/",
                             ("M3 微基准均值仅 83 μs (SLA 400)", True),
                         ],
                     },
@@ -1385,7 +1384,7 @@ def build_talk_03() -> None:
                     "agent-body body envelope --action write_file --target /etc/shadow",
                     "",
                     "# 3. 申请排他目录锁、查看锁表与死锁环路检测",
-                    "agent-body coordination acquire -t directory -i /root/new/work/demo -s exclusive",
+                    "agent-body coordination acquire -t directory -i <workspace>/work/demo -s exclusive",
                     "agent-body coordination list",
                     "agent-body coordination deadlock",
                     "",

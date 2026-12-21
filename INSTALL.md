@@ -18,7 +18,7 @@ Agent 本体采用 Rust 开发，核心设计理念是**“除旗舰版系统 C+
 | **Rust 工具链** | *编译期* | >= 1.89.0 | 从源码编译 Rust 二进制 | 若使用预编译发布二进制包，则**无需安装** |
 | **C/C++ 编译器** | *编译期* | gcc / g++ >= 9 或 clang | 编译 `rusqlite` 与 `duckdb` 内置 C/C++ 引擎 | 源码编译失败 |
 | **CMake & Make** | *编译期* | CMake >= 3.15, GNU Make | DuckDB Bundled 静态构建支持 | 源码编译构建阶段报错退出 |
-| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.4.0` 内置 Brain-Body Bus、MCP Gateway 聚合代理、opt-in Shell Shim、M0–M4 终局护栏/控制面、记忆谱系钻取与质量治理、`AGENT_BODY_CONFIG`、可逆 `uninstall` 与 `memory digest`） | 仅信息提示 |
+| **Agent Body 软件包版本** | **INFO** | — | 以 `agent-body --version` 实测为准（`v1.4.0` 内置 Brain-Body Bus、MCP Gateway 聚合代理［上游与 Pinning 配置于 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`］、4 档 `mcp_profile`［`core`（别名 `minimal`）/`dev`/`ops`/`full`］、opt-in Shell Shim、M0–M4 终局护栏/控制面、记忆谱系钻取与质量治理、`AGENT_BODY_CONFIG`、可逆 `uninstall` 与 `memory digest`） | 仅信息提示 |
 | **多模态外部探针 (`poppler`/`ffmpeg`)** | OPTIONAL | `pdfinfo`, `pdftotext`, `ffprobe` | PDF 页数/正文深层提取与音视频精确流探测（`<= 500ms` 有界超时） | **自动降级**为纯 Rust L1A 内置头/Thrift Footer 解析，0 阻断 |
 | **Ollama 向量服务** | OPTIONAL | >= 0.1.20 (`nomic-embed-text` / `bge-m3`) | 长期记忆双路向量混合检索 (RRF) | **自动降级**为内置 SQLite FTS5 纯全文检索（或 `[embedding].fallback_fts_only=false` 显式报错） |
 | **Ollama 元数据标注模型** | OPTIONAL | >= 0.1.20 (`qwen3.5:0.8b`) | 资产 L2 本地异步脱敏语义标注精炼 | **自动降级**为纯 L1 Rust 确定性语法提取，零云端 Token |
@@ -155,8 +155,8 @@ export PATH="$HOME/.local/bin:$PATH"
 make preflight   # 预检依赖
 ```
 
-### 方案 C：按需编译零 C++ 依赖精简发行版（政务云探针 / DBA 哨兵 / 纯微内核）
-无需 CMake 与 `libstdc++6` / DuckDB 运行时，单二进制仅 `3.9~6.7 MB`（各精简发行版独立于根 workspace，需传 `--manifest-path`）：
+### 方案 C：按需编译零 C++ 依赖精简发行版（Maintenance-Only 冻结参考发行版）
+无需 CMake 与 `libstdc++6` / DuckDB 运行时，单二进制仅 `3.9~6.7 MB`（各精简发行版目前为 **Maintenance-Only 冻结参考构建**，独立于根 workspace，需传 `--manifest-path`；日常使用推荐旗舰版 `agent-body`）：
 ```bash
 cargo build --locked --release --manifest-path distributions/kernel-minimal/Cargo.toml
 cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml
@@ -350,7 +350,7 @@ docker run -d \
    ```
 2. **导出 `RIPGREP_CONFIG_PATH` 与按需开启 MCP 减税档位**：
    - 在 `~/.bashrc` / `~/.profile` 持久化 `export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"`；
-   - 默认 `mcp_profile = "core"`（10 个核心工具，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；记忆退役/历史追溯可在任意档位使用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或在需要 MCP `body_memory_audit` 等全量能力时显式设 `"full"`（43 个工具，全档位矩阵见 `docs/manual/04-mcp-integration.md`）；
+   - 默认 `mcp_profile = "core"`（别名 `"minimal"`，10 个核心工具 / `3.6 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；如需聚合外部 MCP Server，可在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]` 并运行 `agent-body mcp --gateway --gateway-profile minimal|full`；记忆退役/历史追溯可在任意档位使用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或在需要 MCP `body_memory_audit` 等全量能力时显式设 `"full"`（43 个工具，全档位矩阵见 `docs/manual/04-mcp-integration.md`）；
    - 如需临时旁路 Token 守卫，可设置环境变量 `AGENT_BODY_TOKEN_GUARD=0` 或 `AGY_TOKEN_OPTIMIZER=0`。
 
 ---

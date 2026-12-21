@@ -1,13 +1,13 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
 > 版本: v1.4.0 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24 · Agent 本体中枢版)  
-> 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图 / 14 大工作台 · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
+> 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图（14 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
 
-## 1. 概述与核心工作台（10 大顶层视图 · 14 大工作台）
+## 1. 概述与核心工作台（10 大顶层视图 · 14 大功能工作台）
 
-**Web UI 2.0** 是 **Agent Body（Agent 本体）** 提供的轻量级浏览器全景指挥舱，所有 HTML/CSS/JS/Canvas 渲染引擎均编译内嵌于单二进制中，零外部 CDN/Node.js 依赖：
+**Web UI 2.0** 是 **Agent Body（Agent 本体）** 提供的轻量级浏览器全景指挥舱，所有 HTML/CSS/JS/Canvas 渲染引擎均编译内嵌于单二进制中，零外部 CDN/Node.js 依赖（10 个顶层视图内置 4 个子工作台，合计 **14 大功能工作台**）：
 
 1. **🕸️ 宿主机事实拓扑图谱 (Host Reality Topology)**：
    - 100% 源自 `/proc` 进程、监听端口、Systemd 服务、Cron 任务、`fact_nodes`/`fact_edges` 属性图与 `links` 依赖边；
@@ -35,6 +35,8 @@
 9. **🧬 本体中枢与稳态工作台 (Agent Embodiment Center · Phase 44~64)**：
    - 展示确定性 `body_id`、六大生理器官实时自省、五维生命体征雷达与一键 `L1_AUTONOMIC` 稳态自愈、`L0~L3` 四级自治权限包络表、跨大脑 `ContinuityCapsule (<=300 tok)` 接力保存/恢复表单（附非授权历史指针防注入契约提示与 `open_blockers`/`active_locks` 整段防截断保护）、内生 Wait Events (18/18) + `/proc/self` + 性能快照黄金基线差分/报告库（含 `delete_snapshot` / `delete_perf_report`）、`DIAG` `L1` 自调优、多本体 `/api/v1/mesh/body_manifest` 联邦名片视图，以及 **Phase 58/63 三态运行模式（`bypass`/`shadow_ab`/`body_only`）、MCP Schema 减税档位（`core`/`dev`/`ops`/`full`）与 Shadow A/B 证伪自愈（`H1~H5`）交互控制台**；
    - 拓扑/资产雷达同步支持按 `modality`、`asset_type`、`kv_filter`（如 `schema_version=2.0`）、`fuzzy`、`include_links` 过滤 Omni-RRF 召回，并支持一键触发 `--extract-knowhow` / `--backfill-multimodal` 扫描。
+10. **⚡ 实时会话活动 (Active Session Live View · `sessions`)**：
+   - 基于 SSE（`GET /api/v1/sessions/stream?ttl_secs=60&limit=50`）500ms 增量推送在线主会话与 SubAgent 父子树，以绿色/灰色/红色实时着色活跃、空闲与最近 10s 失败/拦截事件（详见下文「实时会话活动」小节）。
 
 ### 1.1 ☀️ 白天工程蓝图（默认） / 🌙 夜间深空双色调切换 (Phase 25+)
 - 顶栏右侧提供 `#btn-theme-toggle` 一键昼夜主题切换（非输入焦点时可按快捷键 **`T`** 瞬间切换，状态自动持久化至 `localStorage`）；
@@ -117,7 +119,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/ecosystem/promote` | 将重复资产中的优胜版本晋升为 Canonical 唯一正版 | Bearer Token |
 | `GET` | `/api/v1/sessions/:id/resources` | 查看指定会话的临时实证环境资源账本（`session_resources/<id>.jsonl`） | 开放 |
 | `POST` | `/api/v1/sessions/:id/resources` | 向会话资源账本登记临时文件、服务或 `reusable_env` | Bearer Token |
-| `POST` | `/api/v1/sessions/:id/reclaim` | 执行任务后资源回收（默认 `dry_run`；`reusable_env` 自动写 `~/new/note/` 后停服） | Bearer Token |
+| `POST` | `/api/v1/sessions/:id/reclaim` | 执行任务后资源回收（默认 `dry_run`；`reusable_env` 自动写 `<workspace>/note/` 后停服） | Bearer Token |
 | `GET` | `/api/v1/feedback/anti-entropy` | 执行活元数据 6D 反熵增巡检并输出健康报告（直连 `Storage`） | 开放 |
 | `POST` | `/api/v1/feedback/anti-entropy/repair` | 执行 6D 反熵增自纠错修复（支持预览 / 实修，与 CLI/MCP 三端对等） | Bearer Token |
 | `GET` | `/api/v1/mesh/status` / `/api/v1/mesh/query` | 本机跨平台探针、Peer Mesh 状态与联邦动作查询 | 开放 |

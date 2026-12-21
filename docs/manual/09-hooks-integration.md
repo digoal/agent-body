@@ -241,9 +241,9 @@ agent-body hooks token-audit --client codex --latest 5 --json
 
 ## RFC 24 脑体神经总线与 Opt-In Shell Shim (`v1.4.0`)
 
-- **B1 · Brain-Body Bus & 连接器矩阵（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 将回调统一收敛为 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
-- **B2 · MCP Gateway（`1a68207`）**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，实施 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏与双域审计（回环 P99 `< 2ms`），并支持 `minimal` 4 工具 profile（`< 6KB`）。
-- **B3 · Opt-In Shell Shim（`b38d99a`）**：为缺乏原生 `PreToolUse` Hook 的 `soft_rules_only` 客户端提供边界兜底，零 DB 启停、绝不修改 `~/.zshrc` / `~/.bashrc` / 全局 `PATH`，卸载 100% 无残留：
+- **B1 · Brain-Body Bus & 连接器矩阵**：`src/hooks/bus/{mod,pipeline,types}.rs` 将回调统一收敛为 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
+- **B2 · MCP Gateway**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，实施 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏与双域审计（回环 P99 `< 2ms`）；`--gateway-profile minimal` 仅暴露 10 个 `core` 前置工具（`3,589 B`）并将上游标为 `defer_loading: true`。
+- **B3 · Opt-In Shell Shim**：为缺乏原生 `PreToolUse` Hook 的 `soft_rules_only` 客户端提供边界兜底，零 DB 启停、绝不修改 `~/.zshrc` / `~/.bashrc` / 全局 `PATH`，卸载 100% 无残留：
 
 ```bash
 agent-body shim install [--commands git,docker,psql,cargo,curl] [--dir <DIR>] [--dry-run] [--json]

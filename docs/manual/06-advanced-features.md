@@ -211,8 +211,8 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 - **双表多模态切片**：新增 `asset_segments` 与 `asset_segments_fts`，使用纯 Rust 零外部工具提取 `.docx` / `.xlsx` / `.pptx` / PDF / 字幕时间码 / PNG `tEXt` 元数据，并支持可选本地 Ollama L2 语义增强；
 - **查询切片**：`agent-body asset segments <PATH> --limit 50`（MCP `body_state(action="asset_segments")` / `body_asset_search` 自动融合分段召回）；
 - **事实层统一手工收工录入（1:1:1 同源）**：支持 Assets / Segments / `fact_nodes` / `fact_edges` 四类事实，默认 `merge` 增量合并并支持协作锁 `fencing_token` 防脑裂：
-  - CLI：`agent-body fact manual asset|segment|segment-delete|node|node-delete|nodes|edge|edge-delete|edges`；
-  - MCP：`body_state` 的 9 个 `fact_*` action 及增强版 `body_asset_register`；
+  - CLI：`agent-body fact manual asset|segment|segment-delete|node|node-delete|nodes|edge|edge-delete|edge-feedback|edges`；
+  - MCP：`body_state` 的 10 个 `fact_*` action 及增强版 `body_asset_register`；
   - Web API：`POST /api/v1/facts/manual/asset`、`GET/POST/DELETE /api/v1/assets/segments`、`GET/POST/DELETE /api/v1/facts/nodes`、`GET/POST/DELETE /api/v1/facts/edges`。
 
 ---
@@ -249,7 +249,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
   1. 登记：`agent-body body session register-resource <SID> --kind verify_process --port 18080 --purpose "临时压测"`；
   2. 查看：`agent-body body session resources <SID>`；
   3. 预览：`agent-body body session reclaim <SID>`（默认 `dry-run` 零破坏）；
-  4. 执行：`agent-body body session reclaim <SID> --apply`（仅回收账本白名单内资源）；若资源标记为 `reusable_env`，系统先自动在 `~/new/note/`（或 `--note-dir`）沉淀物料/路径/用法备忘笔记，再安全停服防止空转占资源。
+  4. 执行：`agent-body body session reclaim <SID> --apply`（仅回收账本白名单内资源）；若资源标记为 `reusable_env`，系统先自动在 `<workspace>/note/`（或 `--note-dir`）沉淀物料/路径/用法备忘笔记，再安全停服防止空转占资源。
 
 ---
 
@@ -312,6 +312,6 @@ flowchart LR
 
 ## 21. v1.4.0 进阶能力：RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）
 
-- **B1 · 脑体神经总线（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 统一 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
-- **B2 · MCP Gateway（`1a68207`）**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；支持 `minimal` 4 工具认知档位（`< 6KB`）。
-- **B3 · Opt-In Shell Shim（`b38d99a`）**：第 34 组 CLI `agent-body shim {install,status,uninstall}` 在 `~/.agent-body/shims/` 安装单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 返回 exit `126` 与 `[SHIM_DENY]` + `Recovery:`。
+- **B1 · 脑体神经总线**：`src/hooks/bus/{mod,pipeline,types}.rs` 统一 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
+- **B2 · MCP Gateway**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；支持 `--gateway-profile minimal|full`（`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`，`core` / 别名 `minimal` 的 `tools` 数组 `3,589 B`）。
+- **B3 · Opt-In Shell Shim**：第 34 组 CLI `agent-body shim {install,status,uninstall}` 在 `~/.agent-body/shims/` 安装单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 返回 exit `126` 与 `[SHIM_DENY]` + `Recovery:`。

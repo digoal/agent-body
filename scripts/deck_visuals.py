@@ -362,7 +362,7 @@ def _cover_illustration(theme: str) -> str:
             parts.append(f'<rect x="{bx - 12}" y="176" width="24" height="16" rx="4" fill="{col}"/>')
         # Unified Neural Bus
         parts.append(f'<rect x="52" y="196" width="656" height="46" rx="12" fill="{C_TEAL_D}"/>')
-        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · 43 MCP · 33 CLI · Hooks · Web</text>')
+        parts.append(f'<text x="380" y="224" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="600" text-anchor="middle">统一神经总线 · 43 MCP · 34 CLI · Hooks · Web</text>')
         # Host Body chassis with 6 organs orbiting central core
         parts.append(f'<rect x="52" y="274" width="656" height="366" rx="22" fill="{C_TEAL_L}" fill-opacity="0.45" stroke="{C_TEAL}" stroke-width="2"/>')
         parts.append(f'<line x1="380" y1="242" x2="380" y2="274" stroke="{C_TEAL_D}" stroke-width="3.5"/>')
@@ -394,7 +394,7 @@ def _cover_illustration(theme: str) -> str:
         # Microkernel + Layered Architecture Blueprint
         parts.append(f'<text x="380" y="42" font-family="var(--f-m)" font-size="12" fill="{C_MUTE}" text-anchor="middle" letter-spacing="2.2">MICROKERNEL &amp; LAYERED BLUEPRINT</text>')
         # Top interface pills
-        for lbl, x, col in [("43 MCP", 130, C_TEAL), ("33 CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
+        for lbl, x, col in [("43 MCP", 130, C_TEAL), ("34 CLI", 296, C_TEAL_2), ("7 Hooks", 464, C_CLAY), ("Web UI", 630, C_GREEN)]:
             parts.append(f'<rect x="{x - 66}" y="64" width="132" height="44" rx="22" fill="{col}"/>')
             parts.append(f'<text x="{x}" y="91" font-family="var(--f-m)" font-size="14" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
             parts.append(f'<line x1="{x}" y1="108" x2="{x}" y2="148" stroke="{col}" stroke-width="2" stroke-dasharray="5 4" class="flow-line"/>')
@@ -643,7 +643,7 @@ def vis_brain_body_anatomy(animated: bool = True) -> str:
     parts.append(f'<rect x="16" y="192" width="1440" height="60" rx="14" fill="{C_TEAL_D}"/>')
     parts.append(icon("plug", 62, 222, 28, C_PAPER))
     parts.append(f'<text x="92" y="228" font-family="var(--f-r)" font-size="20" fill="{C_PAPER}" font-weight="700">统一神经接口总线</text>')
-    bus_pills = [("43 MCP 工具", 470), ("33 CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 9 工作台", 1130), ("10ms 接力", 1340)]
+    bus_pills = [("43 MCP 工具", 470), ("34 CLI 命令", 690), ("7 大硬 Hook", 910), ("Web 10 视图", 1130), ("10ms 接力", 1340)]
     for lbl, px in bus_pills:
         parts.append(f'<rect x="{px - 88}" y="205" width="176" height="34" rx="17" fill="#27697D"/>')
         parts.append(f'<text x="{px}" y="227" font-family="var(--f-m)" font-size="13" fill="{C_PAPER}" font-weight="600" text-anchor="middle">{lbl}</text>')
@@ -1892,7 +1892,7 @@ def vis_storage_tri_engine(animated: bool = True) -> str:
     parts.append(s(1))
     parts.append(f'<rect x="16" y="14" width="1440" height="92" rx="16" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="1.8"/>')
     parts.append(f'<text x="44" y="46" font-family="var(--f-m)" font-size="12" fill="{C_TEAL}" font-weight="700">LAYER 1 · 零业务逻辑接入层</text>')
-    for lbl, lx, col in [("43 MCP Tools", 220, C_TEAL_D), ("33 CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
+    for lbl, lx, col in [("43 MCP Tools", 220, C_TEAL_D), ("34 CLI Commands", 540, C_TEAL), ("7 Hard Hooks", 860, C_CLAY), ("Web HTTP/SSE", 1180, C_GREEN)]:
         parts.append(f'<rect x="{lx - 110}" y="54" width="220" height="38" rx="19" fill="{col}"/>')
         parts.append(f'<text x="{lx}" y="78" font-family="var(--f-m)" font-size="13.5" fill="{C_PAPER}" font-weight="700" text-anchor="middle">{lbl}</text>')
     parts.append(f'<line x1="736" y1="106" x2="736" y2="142" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#st_t)"/>')
@@ -2281,7 +2281,7 @@ def vis_agent_usage_mcp_hook_skill(animated: bool = True) -> str:
     parts.append(f'<rect x="32" y="436" width="414" height="172" rx="12" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.6"/>')
     parts.append(icon_badge("database", 66, 474, 18, C_TEAL))
     parts.append(f'<text x="96" y="468" font-family="var(--f-r)" font-size="16" fill="{C_INK}" font-weight="700">宿主机中立技能库 + FTS5 索引</text>')
-    parts.append(f'<text x="96" y="492" font-family="var(--f-m)" font-size="11.5" fill="{C_TEAL_D}" font-weight="700">实体统一托管: ~/new/skills/</text>')
+    parts.append(f'<text x="96" y="492" font-family="var(--f-m)" font-size="11.5" fill="{C_TEAL_D}" font-weight="700">冷库托管: skill_vault / &lt;ws&gt;/skills/</text>')
     parts.append(f'<text x="48" y="524" font-family="var(--f-s)" font-size="12" fill="{C_INK2}">SkillCatalogScanner 只抽 Frontmatter 元数据</text>')
     parts.append(f'<text x="48" y="548" font-family="var(--f-s)" font-size="12" fill="{C_INK2}">PromptInjectionScanner 防投毒 + SecretRedactor</text>')
     parts.append(f'<text x="48" y="574" font-family="var(--f-m)" font-size="11.5" fill="{C_TEAL_D}" font-weight="700">入库: skills_catalog + skills_catalog_fts</text>')
@@ -2310,7 +2310,7 @@ def vis_agent_usage_mcp_hook_skill(animated: bool = True) -> str:
         parts.append(f'<text x="524" y="{ry + 41}" font-family="var(--f-s)" font-size="11.5" fill="{C_INK2}">{esc(rsub)}</text>')
 
     parts.append(f'<rect x="508" y="556" width="498" height="52" rx="10" fill="#21353E"/>')
-    parts.append(f'<text x="524" y="578" font-family="var(--f-m)" font-size="11.5" fill="#7DE0B8" font-weight="700">命中 #1: pgfaq (4200 tok) → ~/new/skills/pgfaq/SKILL.md</text>')
+    parts.append(f'<text x="524" y="578" font-family="var(--f-m)" font-size="11.5" fill="#7DE0B8" font-weight="700">命中 #1: pgfaq (4200 tok) → &lt;ws&gt;/skills/pgfaq/SKILL.md</text>')
     parts.append(f'<text x="524" y="598" font-family="var(--f-m)" font-size="11" fill="#B5CDD2">route_tokens_used: 358 tok · saved: 99.9% (609k → 358)</text>')
     parts.append("</g>")
 
@@ -2448,7 +2448,7 @@ def vis_env_change_to_db_pipeline(animated: bool = True) -> str:
         (316, C_GREEN, "③ 生态目录与海马体记忆", [
             ("skills_catalog ─[Trigger]─▶ skills_catalog_fts", C_INK, "600"),
             ("mcp_catalog · memories (FTS5 + 768d 向量)", C_INK2, "400"),
-            ("1800s 自动重扫客户端 MCP 配置与 ~/new/skills/", C_MUTE, "400"),
+            ("1800s 自动重扫客户端 MCP 配置与 skill_vault", C_MUTE, "400"),
         ]),
         (426, C_GOLD, "④ 变更流水、双域审计与协作锁", [
             ("changes (watcher / agent_hook 变更流水历史)", C_INK, "600"),

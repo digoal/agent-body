@@ -1,6 +1,10 @@
 # Agent Body 文档中心 (`docs/`)
 
-本目录统一收拢项目全部文档资产（Phase 47 / ISSUE #29 规整），保持根目录精简聚焦于代码、脚本、技能与演讲入口。
+本目录统一收拢项目全部文档资产，保持根目录精简聚焦于代码、脚本、技能与演讲入口。按你的当前目标快速选路：
+
+- **3 分钟装好就用**：[INSTALL.md](../INSTALL.md) → [manual/01-getting-started.md](manual/01-getting-started.md)
+- **接入 MCP / Gateway / Shell Shim**：[manual/04-mcp-integration.md](manual/04-mcp-integration.md) → [manual/09-hooks-integration.md](manual/09-hooks-integration.md)
+- **先看架构与实证数据**：[arch/01-for-architects.md](arch/01-for-architects.md) · [markdown/why-agent-needs-agent-body.md](markdown/why-agent-needs-agent-body.md) · [manual/10-benchmark-and-roi.md](manual/10-benchmark-and-roi.md)
 
 | 子目录 | 定位与内容 | 推荐入口 |
 |---|---|---|

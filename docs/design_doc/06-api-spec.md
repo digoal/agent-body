@@ -1,7 +1,7 @@
 # 06 — 接口规范（API Spec）
 
 > [!NOTE]
-> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.4.0`** 全部 **43 个原生 MCP 工具**（含 `minimal` 4 / `core` 10 / `dev` 18 / `ops` 20 / `full` 43 档位、`agent-body mcp --gateway` 聚合适配、`defer_loading` / `input_examples` ≤5 与 `body_state` **66 个 action**）、**34** 组 CLI 命令（含 `shim install|status|uninstall`）、Web REST API（含 `/api/v1/memories/{detail,quality,boost,downweight,govern}`、`GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md)、[24-brain-body-bus-and-connectors-spec.md](24-brain-body-bus-and-connectors-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
+> **历史设计基线与当前演进对照**：本文档初稿沉淀自早期接口设计期。当前 **`v1.4.0`** 全部 **43 个原生 MCP 工具**（含 `core`［别名 `minimal`］10 / `dev` 18 / `ops` 20 / `full` 43 档位、`agent-body mcp --gateway [--gateway-profile <minimal|full>]` 聚合适配［上游配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`］、`defer_loading` / `input_examples` ≤5 与 `body_state` **66 个 action**）、**34** 组 CLI 命令（含 `shim install|status|uninstall`）、Web REST API（含 `/api/v1/memories/{detail,quality,boost,downweight,govern}`、`GET /metrics` 与 `X-Trace-Id`/`traceparent`）及精简发行版 CLI/MCP 契约，请以 [04-mcp-integration.md](../manual/04-mcp-integration.md)、[08-web-dashboard.md](../manual/08-web-dashboard.md)、[21-observability-and-telemetry-spec.md](21-observability-and-telemetry-spec.md)、[24-brain-body-bus-and-connectors-spec.md](24-brain-body-bus-and-connectors-spec.md) 及源码 [src/api/mcp_tools/mod.rs](../../src/api/mcp_tools/mod.rs) 为准。
 
 > Agent Body 产品设计 · 交付件 6/7
 > 版本: v2.0 · 更新: 2026-11-15 (新增端口防撞、混合检索、爆炸半径推演、会话完工结清工具)
@@ -82,7 +82,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
   "assets": {
     "total": 12456,
     "active_projects": [
-      {"path": "/root/new/work/agent-body/", "desc": "Agent Body 产品设计", "last_modified": "10min ago"}
+      {"path": "<workspace>/work/agent-body/", "desc": "Agent Body 产品设计", "last_modified": "10min ago"}
     ]
   },
   "changes": {
@@ -113,17 +113,17 @@ agent-body 对外提供三套等价接口，功能完全一致：
   "name": {
     "type": "string",
     "required": true,
-    "description": "对象名称或建议文件名 (例如 'sec_scanner', 'pg_tuning_notes')"
+    "description": "对象名称或建议文件名 (例如 'pg_slowlog_analyzer', 'pg_tuning_notes')"
   },
   "intent": {
     "type": "string",
     "required": true,
-    "description": "对象的用途与生命周期预期 (例如 '长期复用的美股数据抓取工具', '临时调试运行日志')"
+    "description": "对象的用途与生命周期预期 (例如 '长期复用的 PG 慢查询分析工具', '临时调试运行日志')"
   },
   "tags": {
     "type": "array",
     "items": {"type": "string"},
-    "description": "技术栈或业务标签 (如 ['python', 'sec', 'finance'])"
+    "description": "技术栈或业务标签 (如 ['python', 'postgres', 'dba'])"
   },
   "security_level": {
     "type": "string",
@@ -138,9 +138,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ```json
 {
-  "suggested_path": "/root/new/shared_proj/sec_scanner/",
+  "suggested_path": "<workspace>/shared_proj/pg_slowlog_analyzer/",
   "rule_matched": "shared_tools",
-  "reason": "长期复用的程序与脚本库统一存放在 /root/new/shared_proj/",
+  "reason": "长期复用的程序与脚本库统一存放在 <workspace>/shared_proj/",
   "naming_convention": "snake_case 目录命名，子目录下配备入口脚本与 README.md",
   "recommended_permissions": "0755",
   "conflict_detected": false,
@@ -171,11 +171,11 @@ agent-body 对外提供三套等价接口，功能完全一致：
 ```json
 {
   "rules": [
-    {"rule_name": "shared_proj", "type": "script", "target_base_dir": "/root/new/shared_proj/", "desc": "长期沉淀的程序与脚本"},
-    {"rule_name": "work_projects", "type": "project", "target_base_dir": "/root/new/work/", "desc": "常规立项的工作工程目录"},
-    {"rule_name": "tmp_files", "type": "tmp", "target_base_dir": "/root/new/tmp/", "desc": "可随时清理的临时文件与日志"},
-    {"rule_name": "skills", "type": "skill", "target_base_dir": "/root/new/skills/", "desc": "沉淀的 AI 技能目录"},
-    {"rule_name": "notes", "type": "note", "target_base_dir": "/root/new/note/", "desc": "重要笔记与清单"}
+    {"rule_name": "shared_proj", "type": "script", "target_base_dir": "<workspace>/shared_proj/", "desc": "长期沉淀的程序与脚本"},
+    {"rule_name": "work_projects", "type": "project", "target_base_dir": "<workspace>/work/", "desc": "常规立项的工作工程目录"},
+    {"rule_name": "tmp_files", "type": "tmp", "target_base_dir": "<workspace>/tmp/", "desc": "可随时清理的临时文件与日志"},
+    {"rule_name": "skills", "type": "skill", "target_base_dir": "<workspace>/skills/", "desc": "沉淀的 AI 技能目录"},
+    {"rule_name": "notes", "type": "note", "target_base_dir": "<workspace>/note/", "desc": "重要笔记与清单"}
   ]
 }
 ```
@@ -402,7 +402,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
 ```json
 {
   "id": "uuid",
-  "path": "/root/new/work/agent-body/",
+  "path": "<workspace>/work/agent-body/",
   "type": "project",
   "owner": "user:digoal",
   "security_level": "internal",
@@ -461,7 +461,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
   "deep_scanned_files": 342,
   "shallow_blocked_dirs": [
     {
-      "path": "/root/new/work/project-x/node_modules",
+      "path": "<workspace>/work/project-x/node_modules",
       "size": "340MB",
       "items_count": 14208,
       "tier": "shallow",
@@ -469,8 +469,8 @@ agent-body 对外提供三套等价接口，功能完全一致：
     }
   ],
   "discovered": [
-    {"path": "/root/new/work/project-x/", "type": "project", "tier": "deep"},
-    {"path": "/root/new/shared_proj/tool.py", "type": "script", "tier": "deep"}
+    {"path": "<workspace>/work/project-x/", "type": "project", "tier": "deep"},
+    {"path": "<workspace>/shared_proj/tool.py", "type": "script", "tier": "deep"}
   ],
   "embeddings_queued": 48,
   "elapsed_ms": 860
@@ -507,9 +507,9 @@ agent-body 对外提供三套等价接口，功能完全一致：
     {
       "pid": 14208,
       "name": "python3",
-      "command": "python /root/new/shared_proj/earnings_scan/scan_sec.py",
+      "command": "python <workspace>/shared_proj/pg_monitor/check_slowlog.py",
       "owner": "agent:hermes_cron",
-      "associated_path": "/root/new/shared_proj/earnings_scan/scan_sec.py",
+      "associated_path": "<workspace>/shared_proj/pg_monitor/check_slowlog.py",
       "cpu_pct": 98.2,
       "mem_bytes": 440401920,
       "gpu_allocated_mb": 0,
@@ -590,7 +590,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
   "conflict": {
     "pid": 29841,
     "name": "python3",
-    "command": "python /root/new/shared_proj/dashboard/app.py",
+    "command": "python <workspace>/shared_proj/dashboard/app.py",
     "owner": "user:digoal"
   },
   "recommended_free_ports": [8081, 8082, 8083],
@@ -615,13 +615,13 @@ agent-body 对外提供三套等价接口，功能完全一致：
 **返回:**
 ```json
 {
-  "target": "/root/new/shared_proj/sec_fetcher/utils.py",
+  "target": "<workspace>/shared_proj/pg_slowlog/utils.py",
   "risk_level": "HIGH",
   "direct_dependents": [
-    { "type": "asset", "id": "/root/new/work/earnings_cron/run.py", "relation": "references" }
+    { "type": "asset", "id": "<workspace>/work/pg_monitor_cron/run.py", "relation": "references" }
   ],
   "indirect_dependents": [
-    { "type": "cron", "id": "sec-daily-scan", "depth": 2 }
+    { "type": "cron", "id": "pg-daily-scan", "depth": 2 }
   ],
   "summary": "发现 1 个直接脚本与 1 个定时任务依赖该资产，改动需确保接口向后兼容。"
 }
@@ -637,7 +637,7 @@ agent-body 对外提供三套等价接口，功能完全一致：
 ```json
 {
   "session_id": { "type": "string", "description": "当前会话的唯一标识" },
-  "clean_temp": { "type": "boolean", "default": true, "description": "是否自动回收 /root/new/tmp 下本会话创建的临时文件" }
+  "clean_temp": { "type": "boolean", "default": true, "description": "是否自动回收 <workspace>/tmp 下本会话创建的临时文件" }
 }
 ```
 
@@ -836,8 +836,8 @@ url = "http://localhost:8080/notify"
     "dangling_count": 2,
     "issues": [
       {
-        "source": "/root/new/cron/old_backup.sh",
-        "target": "/root/new/shared_proj/obsolete_util.py",
+        "source": "<workspace>/cron/old_backup.sh",
+        "target": "<workspace>/shared_proj/obsolete_util.py",
         "issue_type": "MISSING_FILE",
         "detail": "目标文件在磁盘上不存在",
         "line_number": 15
@@ -852,7 +852,7 @@ url = "http://localhost:8080/notify"
 - **输入**:
   ```json
   {
-    "path": "/root/new/src/hk2",
+    "path": "<workspace>/src/my_service",
     "symbol": "fetch_data"
   }
   ```
@@ -860,12 +860,12 @@ url = "http://localhost:8080/notify"
   ```json
   {
     "has_codegraph": true,
-    "codegraph_db": "/root/new/src/hk2/.codegraph/codegraph.db",
+    "codegraph_db": "<workspace>/src/my_service/.codegraph/codegraph.db",
     "symbol": "fetch_data",
     "callers": [
       {
         "caller_name": "process_pipeline",
-        "qualified_name": "hk2::pipeline::process_pipeline",
+        "qualified_name": "my_service::pipeline::process_pipeline",
         "file_path": "src/pipeline.rs",
         "line": 88,
         "kind": "calls"

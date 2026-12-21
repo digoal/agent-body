@@ -64,12 +64,35 @@ sequenceDiagram
 
 | 档位 (`mcp_profile`) | 工具数 | `body_state` 可用 `action` | `include_receipt` (`body_brief` / `body_memory_search`) | 记忆退役 / 历史追溯 (`retire_id` / `history_id`) |
 |---|---|---|---|---|
-| **`core`（默认）** | **10**（`tools` 数组 `3,589 B` / `tools/list` `3,633 B`，较 `full` 省 **`92.3%`**） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`（必填 `goal_summary`，兼容别名 `goal`）, `handoff_resume`, `heal`, `locks`（配合 `lock_action`: `list`/`check`/`acquire`/`renew`/`release`；`core` 精简保留 `23` 个常用参数，含 `scope`, `holder_agent`, `fencing_token`, `approval_token`） | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id <ID>`（追溯用 `--history-id <ID>`） |
-| **`dev`** | **18**（`tools` 数组 `27,449 B`，较 `full` 省 **`41.2%`**） | `40` 个（`DEV_BODY_STATE_ACTIONS`）：在 `core` 基础上开放 `sovereign_ledger`、`fact_*`、`memory_{quarantine,demote,restore,demoted,conflicts,override}`、`skill_*`、`artifacts_*`/`artifact_*`、`session_*`、`anti_entropy_*`、`asset_segments`、`sessions`、`tool_stats`、`dashboard` 等（屏蔽 `runtime_mode`, `peers`, `perf_*`, `audit_pending_intents`, `memory_trust_update` 等运维动作） | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`ops`** | **20**（`tools` 数组 `29,329 B`，较 `full` 省 **`37.2%`**） | `61` 个（与 `full` 共享 `ALL_BODY_STATE_ACTIONS`）：含 `sovereign_ledger`, `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `memory_trust_update`, `audit_pending_intents` 及全部 `fact_*`/`skill_*`/`session_*`/`anti_entropy_*` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`full`** | **43**（`tools` 数组 `46,711 B`） | `61` 个（`ALL_BODY_STATE_ACTIONS`，同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
+| **`core`（默认，别名 `minimal`）** | **10**（`tools` 数组 `3,589 B` / `tools/list` `3,633 B`，较 `full` 省 **`92.3%`**） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`（必填 `goal_summary`，兼容别名 `goal`）, `handoff_resume`, `heal`, `locks`（配合 `lock_action`: `list`/`check`/`acquire`/`renew`/`release`；`core` 精简保留 `23` 个常用参数，含 `scope`, `holder_agent`, `fencing_token`, `approval_token`） | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id <ID>`（追溯用 `--history-id <ID>`） |
+| **`dev`** | **18**（`tools` 数组 `27,449 B`，较 `full` 省 **`41.2%`**） | `45` 个（`DEV_BODY_STATE_ACTIONS`）：在 `core` 基础上开放 `sovereign_ledger`、`fact_*`、`memory_{quarantine,demote,restore,demoted,conflicts,override,detail,quality,boost,downweight,govern}`、`skill_*`、`artifacts_*`/`artifact_*`、`session_*`、`anti_entropy_*`、`asset_segments`、`sessions`、`tool_stats`、`dashboard` 等（屏蔽 `runtime_mode`, `peers`, `perf_*`, `audit_pending_intents`, `memory_trust_update` 等运维动作） | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`ops`** | **20**（`tools` 数组 `29,329 B`，较 `full` 省 **`37.2%`**） | `66` 个（与 `full` 共享 `ALL_BODY_STATE_ACTIONS`）：含 `sovereign_ledger`, `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `memory_trust_update`, `audit_pending_intents` 及全部 `fact_*`/`skill_*`/`session_*`/`anti_entropy_*`/`memory_*` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`full`** | **43**（`tools` 数组 `46,711 B`） | `66` 个（`ALL_BODY_STATE_ACTIONS`，同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
 
-> **`core` 档位 10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
+> **`core` 档位（别名 `minimal`）10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
+
+### 2.4 MCP Gateway 聚合代理模式（`agent-body mcp --gateway`）
+
+当你同时挂载多个外部 MCP Server（如数据库、代码图谱、云厂商工具）时，可把它们收敛到单入口 **`agent-body mcp --gateway`**：
+
+- **真实 CLI 参数**：`agent-body mcp --gateway [--gateway-profile <minimal|full>]`（也可叠加 `--profile <core|dev|ops|full>` 控制原生工具档位）；
+- **Gateway `minimal` vs `full`**：`minimal` 暴露 **10 个 `core` 核心前门工具**（`3.6 KB`），并对上游扩展工具标记 `defer_loading: true`；直接越权调用未加载工具时返回确定性导航报错（`[GATEWAY_DENY] code=MINIMAL_PROFILE_DEFERRED`），引导模型按需路由，而非在启动时把几十 KB Schema 全部塞进上下文；
+- **上游、Pinning 与蒸馏均在 `~/.agent-body/config.toml` 配置**（不存在 `--upstream` / `--upstream-config` / `--pin-file` 等 CLI 参数）：
+
+```toml
+[gateway]
+pin_policy = "fail_closed"   # "fail_closed" | "warn"
+timeout_ms = 30000
+distill_max_lines = 120
+distill_max_bytes = 16384
+
+[[gateway.upstreams]]
+name = "codegraph"
+command = "codegraph"
+args = ["mcp"]
+trusted_sha256 = "<optional-sha256>"
+env = {}
+```
 
 ---
 
@@ -169,8 +192,8 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
     "name": "body_placement_suggest",
     "arguments": {
       "object_type": "script",
-      "name": "sec_fetcher",
-      "intent": "抓取上市公司财报"
+      "name": "pg_slowlog_analyzer",
+      "intent": "分析数据库慢查询日志"
     }
   }
 }
@@ -184,7 +207,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
     "content": [
       {
         "type": "text",
-        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"<user_home>/agent-body-workspace/shared_proj/sec_fetcher/\"\n命中规范规则:   shared_tools\n..."
+        "text": "╔═══════════════════════════════════════════════════════╗\n║             Agent Body 对象放置与路径建议                ║\n╚═══════════════════════════════════════════════════════╝\n推荐目标路径:   \"<user_home>/agent-body-workspace/shared_proj/pg_slowlog_analyzer/\"\n命中规范规则:   shared_tools\n..."
       }
     ]
   }
@@ -265,7 +288,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3 / v1.4.0 B2）**：`v1.4.0` 新增 `mcp_profile = "minimal"` **4 核心工具**认知档位（`body_brief`、`body_memory_search`、`body_memory_add`、`body_asset_search`，`< 6KB`）；默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。`v1.4.0` 新增 **`agent-body mcp --gateway`**（`--upstream`、`--upstream-config`、`--pin-file`、`--pdp-mode`、`--profile minimal|core|dev|ops|full`），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **P99 `< 2ms`**）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3 / v1.4.0 B2）**：默认 `mcp_profile = "core"`（`"minimal"` 为其向后兼容别名）仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。`v1.4.0` 新增 **`agent-body mcp --gateway`**（支持 `--gateway-profile minimal|full` 与 `--profile core|dev|ops|full`；上游列表、SHA-256 钉扎与脱敏蒸馏通过 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]` 配置），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **P99 `< 2ms`**；`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 
 ### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
 

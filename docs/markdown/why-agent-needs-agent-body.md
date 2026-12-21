@@ -33,7 +33,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ![Agent Body 分层架构与微内核全景图](svg/architecture.svg)
 
-1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `minimal` 4 工具 `< 6KB` / `core` 10 工具 / `dev` 18 工具 / `ops` 20 工具 / `full` 43 工具与 `mcp --gateway` 聚合适配）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体总线引擎（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
+1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，分为 `core`［别名 `minimal`，10 工具 / `3.6 KB`］/`dev` 18/`ops` 20/`full` 43 四档，叠加 `agent-body mcp --gateway --gateway-profile minimal|full` 聚合代理——Gateway `minimal` 暴露 10 个核心前门工具并对上游启用 `defer_loading: true` 与确定性错误导航）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体神经总线（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语 + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**10 大顶层视图 / 14 大功能工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
 3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 37 张 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
@@ -83,36 +83,27 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 借鉴 PostgreSQL 插件体系，同一套微内核底座已衍生出 **四大发行版** 并进一步演进出 **PostgreSQL SPI 事务级海马体（方案 A → 方案 B 全闭环）**、嵌入式 openCypher 图谱与原生 PreToolUse Token 守卫：
 - **纯机制微内核 (`kernel/`)**：`body-sdk` + `body-protocol` + `body-kernel`（8 张 `body_cat_*` 目录表 + 6 大 Routine + 7 大 Lifecycle Hook + `FastWeightCheckpointSpi` 旁路契约 + 轨 B `OutOfProcessFdwAdapter` 超时强杀沙盒 + 只读 `ObservabilityProvider`），`arch_boundary_check.py` 强制守卫零业务与零观测协议词污染；
 - **11 个独立周边扩展 (`contrib/`)**：按标准五件套与 `ext_<id>__*` 前缀隔离实现——包含 `idx_fts_fuzzy`、`probe_db_engines`、Linux/JVM/Nginx 深度探针、mTLS/RBAC+租户 RLS、合规脱敏、SIEM 外发、轨 B CMDB 工单沙盒、`obs_telemetry`、`mem_pg_tx`（双时态 MVCC + LSM 向量解耦 + 空闲睡眠整理 + 旁路快权重三门禁/定向遗忘/`tx_epoch` 秒级回滚，PG 18.6 100 万事件流实测 `search_tx P99 = 4.42 ms`、回滚 `24 ms`，PG 不可达零崩溃透明降级 SQLite）与第 11 扩展 **`graph_relate`**（嵌入式 openCypher 多跳图谱引擎）；
-- **三大零 C++/零 DuckDB 精简发行版**：`agent-body-kernel-minimal`（**3.9M**）、政务云探针 `agent-body-probe`（**6.7M**，`otool -L` 零 `libc++`/`libstdc++`/DuckDB）与 `agent-body-dba`（**6.4M**），均内置 OpenMetrics `metrics` 与 `diagnose`（`OBS-01~05` 异常规则），全链路单一 `trace_id` 贯穿请求、审计 `AuditEnvelope`、慢环与 RFC 5424 SIEM 日志。
+- **三大零 C++/零 DuckDB 精简发行版（Maintenance-Only 冻结参考构建）**：`agent-body-kernel-minimal`（**3.9M**）、政务云探针 `agent-body-probe`（**6.7M**，`otool -L` 零 `libc++`/`libstdc++`/DuckDB）与 `agent-body-dba`（**6.4M**），均内置 OpenMetrics `metrics` 与 `diagnose`（`OBS-01~05` 异常规则），全链路单一 `trace_id` 贯穿请求、审计 `AuditEnvelope`、慢环与 RFC 5424 SIEM 日志。
+
+---
+
+## 核心特性六：脑体神经总线与安全控制面——“管住自己，也管住邻居”
+
+当开发者在本地同时跑多个 Agent 客户端、十几个第三方 MCP Server 和一串终端命令时，真正棘手的问题变成了**安全边界、供应链投毒与记忆退化**。围绕这三件事，Agent 本体在零新增外部 Cargo 依赖的前提下把三套机制融进了同一个底座：
+
+- **统一神经总线与诚实分级**：所有接入通道（原生 Hook / MCP Gateway / Shell Shim）收敛到 `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四条原语与 `ReflexPipeline`，覆盖 6 家主流客户端，并在 `SovereignLedger` 里如实区分 `os_pretool_hook`（硬拦截）、`enforced_via_shim`（单会话命令垫片守卫）和 `soft_rules_only`（仅软规约）——绝不把提示词规约吹成内核硬阻断。
+- **中央 PDP、IFC 污点保险库与 MCP Gateway**：运行 `agent-body mcp --gateway`（上游、Pinning 与蒸馏规则写在 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`），即可让第三方 stdio MCP 统一经过 SHA-256 能力钉扎 **Fail-Closed**、递归提示词注入与不可见 Unicode 扫描、中央 PDP（debug P50=7µs / P99=28µs）、双标签 IFC `secret_ref` 零明文防泄密与 `TrajectoryGuard` 轨迹防环（联合 P99=59.83µs，对抗测试 `42/42` 拦截 / `0.00% ASR`），回环代理额外延迟 **P99 `< 2ms`**；`--gateway-profile minimal` 仅展开 10 个核心前门工具（`3.6 KB`），避免启动时把几十 KB 上游 Schema 塞爆上下文。
+- **Opt-In Shell Shim 与双轨稳定控制面**：对于缺乏原生 `PreToolUse` 的客户端，第 **34** 组 CLI `agent-body shim {install,status,uninstall}` 提供按需启用的薄垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、只读快路径 **`p50=1µs / p99=21µs`**；后台则配合双轨 `VQueue`（在线 P99 抖动 `-8.87%`）、原子认领 `task_claim`（12 Agent 零脑裂）、Ed25519 联邦令牌、TTL CoW 状态分支与 `MemoryRecord v2` 品质治理（`detail`/`quality`/`boost`/`downweight`/`govern`/`recompile`，UTF-8 边界预算 P95=`2.408ms`）及 `ColdExportReport` 离线一致性导出，让多智能体协作真正经得起长期运转。
 
 ---
 
 ## 内生性能工程 & Benchmark `v4.1` 三轨实证
 
-- **Benchmark `v4.1` 帕累托双门禁战报**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：
-  - 覆盖 22 大真实工程负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹** 与有效信息密度提升；
+- **双口径诚实披露（不拿微基准冒充端到端省费）**：
+  - 真实编码任务 A/B 基线：`Track 3`（跨会话/长任务）**`cache_inclusive -47.28%` / `uncached -19.29%`**；单次冷启动轻量探索 `Track 1` 为 **`+1.11%`**（明确存在冷前缀开销，因此我们克制盲目注入）；
+  - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1051 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 14 工作台与 17 份演说无头全检。
-
----
-
-## `v1.3.0` M0–M4 终局闭环与记忆品质治理
-
-- **M1 中央安全控制面**：中央 PDP（P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）+ 双标签 IFC `secret_ref` Vault + `trajectory_guard`（联合 P99=59.83µs），`m1_security_adversarial` **42/42 拦截（0.00% ASR）**；
-- **M2 `MemoryRecord v2` 与血缘/品质治理**：`memory detail/quality/boost/downweight/govern/recompile` + `09_memory_governance.js` 独立面板、`surprise` 门禁、稀疏 PPR 与 UTF-8 边界安全预算信封（**P95=2.408ms < 15ms SLA**）；
-- **M3 供应链安全与合规套件**：递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）与 `ConformanceKit`；
-- **M4 双轨控制面与联邦**：双轨 `VQueue`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `task_claim`（双宿主 12 Agent **0 脑裂**）、Ed25519 联邦与 TTL CoW 状态分支；
-- **M0 核心收敛**：`ColdExportReport` 离线一致性快照导出、`defer_loading`（`core10 < 12KB`）与 `agent-body-evolution-radar`（C15）自进化雷达。
-
----
-
-## `v1.4.0` 脑体神经总线：MCP Gateway × Opt-In Shell Shim
-
-在零新增外部 Cargo 依赖、维持 `43` 个原生 MCP 工具的前提下，`v1.4.0` 落地 **RFC 24 脑体神经总线（Brain-Body Bus）** 三阶段闭环：
-
-- **B1 · 脑体神经总线与声明式能力矩阵**：收敛 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`，覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）与 3 级执行力分层；
-- **B2 · MCP Gateway 与认知面收敛**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，实施 SHA-256 供应链钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏与双域审计（本地回环额外延迟 **P99 `< 2ms`**），新增 `minimal` **4 工具**认知档位（`< 6KB`）；
-- **B3 · Opt-In Shell Shim 与诚实分级**：第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}` 提供 `~/.agent-body/shims/` 薄垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1051 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 
@@ -139,7 +130,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 3. **SKILL 冷库托管与真实按需唤醒**：低频 SKILL 移入 `~/.agent-body/skill_vault/`，根治热目录描述常驻上下文税，按 TTL `inject`/`stage` 并在 `SessionEnd` 自动卸载；
 4. **用户态三道同步写穿屏障**：零 eBPF、零特权、无异步竞态——Hook 内联写穿 + Shell 写重定向追踪 + 读时 `stat` 兜底；
 5. **多 Agent 沉淀资产 4D 碰撞防重**：统一注册表 `agent_artifacts` 管控 SKILL/MCP/脚本/实证环境，新建前预检并支持晋升 Canonical 唯一正版；
-6. **任务后临时实证环境回收账本**：`dry-run`/`--apply` 分级回收；若环境未来可复用，标记 `reusable_env` 后自动先落盘 `~/new/note/` 笔记再停服防空转；
+6. **任务后临时实证环境回收账本**：`dry-run`/`--apply` 分级回收；若环境未来可复用，标记 `reusable_env` 后自动先落盘 `<workspace>/note/`（或 `--note-dir`）笔记再停服防空转；
 7. **活元数据 6D 反熵增巡检与自纠错**：`AntiEntropyEngine` 定期体检与确定性自修，WebServer 直连 `Storage` 三端对等；
 8. **事实层统一手工收工录入工作台**：Assets / Segments / `fact_nodes` / `fact_edges` 收工直录，支持默认合并与 `fencing_token` 防脑裂；
 9. **相互矛盾/修订记忆原子权威覆盖**：Append-Only 不可变血缘 DAG，`keep_existing` 前向克隆防成环、`replace_with_new` N→1 覆盖并自动清扫孤儿 `contradiction_refs`。
@@ -161,8 +152,8 @@ agent-body body perf-snapshot --label baseline --set-baseline
 agent-body body perf-report --vs-baseline true
 agent-body body metrics --format prometheus | head -n 25
 
-# 4. 打开单二进制内嵌 Web 指挥舱（9 大工作台 · 昼夜双主题 · 7 幕沙盒路演）
+# 4. 打开单二进制内嵌 Web 指挥舱（10 大顶层视图 / 14 大功能工作台 · 昼夜双主题 · 7 幕沙盒路演）
 agent-body web --port 8765
-# 或使用零 C++ 政务云探针：
-agent-body-probe self-check && agent-body-probe diagnose
+# 或使用冻结参考版零 C++ 政务云探针（需 --manifest-path 独立编译）：
+./distributions/aiops-probe/target/release/agent-body-probe self-check && ./distributions/aiops-probe/target/release/agent-body-probe diagnose
 ```

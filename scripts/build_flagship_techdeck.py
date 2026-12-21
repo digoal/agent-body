@@ -148,7 +148,7 @@ def build_tech_deck() -> None:
             "svg": vis_agent_usage_mcp_hook_skill(animated=True),
             "anim_caps": [
                 "Step 1/4：SessionStart(brief) / Active MCP(43工具) / PreToolUse(门禁) / PostToolUse(AutoSync+<2ms处方)",
-                "Step 2/4：删客户端 ~/.agents/skills/ 后，SkillCatalogScanner 仅扫 ~/new/skills/ Frontmatter 入库",
+                "Step 2/4：先 skill audit 量化常驻税，再 vault-park 迁入 skill_vault 冷库（不删源技能）",
                 "Step 3/4：body_skill_route 先跑 skills_catalog_fts MATCH，再 rank_skills(+60/+25/+20/+15) + 预算裁剪",
                 "Step 4/4：返回 Top-3 摘要与绝对路径，大脑按需 read_file 加载，609k → 358 tok (-99.9%)",
             ],
@@ -156,7 +156,7 @@ def build_tech_deck() -> None:
             "script": (
                 "先看源码级的接入调用链路：`src/hooks/client_templates.rs` 为 Antigravity、Claude、Cursor、Codex、Hermes 一键生成 `hooks.json` 与 `body_bridge.py`。\n"
                 "每次任务：开工 `SessionStart` 跑 `agent-body brief` 注入事实、租约与胶囊；任务中大脑通过 stdio JSON-RPC 按需调 `body_skill_route`、`body_fact_query`、`body_codegraph_bridge`、`body_lock_acquire` 等 MCP；动手前 `PreToolUse` 经 `src/api/hooks.rs` 做端口/目录锁/红线校验；完成后 `PostToolUse` 异步拉起 `AutoSyncEngine` 或在 2ms 内回注碰壁处方。\n"
-                "当删掉客户端自带 `skills/` 目录后，技能实体托管在 `[workspace].skills_dirs`（如 `~/new/skills/`），同时支持 `~/.agent-body/skill_vault/` 冷库物理搬离（`skill audit` 量化固定目录泄漏 Token，`skill wake` 提供 `Inject` 注入或 `Stage` TTL 临时链接 + `SessionEnd` 自动 `unstage`）。`src/ecosystem/scanner.rs` 抽 Frontmatter 脱敏入库，`src/ecosystem/router.rs` 经 FTS5 BM25 粗召回和 `rank_skills`（全名 +60、词命中 +25、触发词 +20、描述 +15）返回 Top-K 路径，大脑按需 `read_file` 加载。"
+                "建议不要硬删用户技能目录，而是用 `skill audit` 量化固定目录泄漏 Token，再将低频技能 `vault-park` 迁入 `~/.agent-body/skill_vault/` 冷库（也可托管在 `[workspace].skills_dirs`，如 `<workspace>/skills/`），按需经 `skill wake` 走 `Inject` 注入或 `Stage` TTL 临时软链（`SessionEnd` 自动 `unstage`）。`src/ecosystem/scanner.rs` 抽 Frontmatter 脱敏入库，`src/ecosystem/router.rs` 经 FTS5 BM25 粗召回和 `rank_skills`（全名 +60、词命中 +25、触发词 +20、描述 +15）返回 Top-K 路径，大脑按需 `read_file` 加载。"
             ),
         },
         # 05 感官层① · 零幻觉物理事实采集
@@ -257,7 +257,7 @@ def build_tech_deck() -> None:
         {
             "eyebrow": "06.5 · MULTIMODAL SEGMENTS & MANUAL FACT WORKBENCH",
             "title": "内容级多模态语义切片 × 事实层三端手工收工录入",
-            "lead": "asset_segments + FTS5 · <b>MCP(9 fact_*) / CLI / WebUI 1:1:1 同源 + Fencing Token</b>",
+            "lead": "asset_segments + FTS5 · <b>MCP(10 fact_*) / CLI / WebUI 1:1:1 同源 + Fencing Token</b>",
             "svg": svg_pipeline(
                 steps=[
                     {"tag": "EXTRACT · 纯 RUST", "title": "多模态内容解析", "icon": "microscope", "accent": C_TEAL_D, "lines": [".docx/.xlsx/.pptx/PDF", "字幕 / PNG tEXt 元数据"]},
@@ -272,7 +272,7 @@ def build_tech_deck() -> None:
                         "accent": C_TEAL,
                         "lines": [
                             "CLI: agent-body fact manual asset|segment|node|edge",
-                            ("MCP: body_state 9 个 fact_* action · body_asset_register 增强", True),
+                            ("MCP: body_state 10 个 fact_* action · body_asset_register 增强", True),
                         ],
                     },
                     {
@@ -429,7 +429,7 @@ def build_tech_deck() -> None:
             "svg": svg_columns(
                 [
                     {
-                        "tag": "DEMOTE · aaebe86",
+                        "tag": "DEMOTE · 记忆免疫",
                         "title": "召回分级降级与熔断",
                         "icon": "filter",
                         "metric": "3 列",
@@ -442,7 +442,7 @@ def build_tech_deck() -> None:
                         "foot_val": "memory demote|restore|demoted",
                     },
                     {
-                        "tag": "KEEP_EXISTING · f71c829",
+                        "tag": "KEEP_EXISTING · DAG",
                         "title": "防成环前向克隆回滚",
                         "icon": "graph",
                         "metric": "DAG",
@@ -455,7 +455,7 @@ def build_tech_deck() -> None:
                         "foot_val": "memory override --keep",
                     },
                     {
-                        "tag": "REPLACE_WITH_NEW · f71c829",
+                        "tag": "REPLACE_WITH_NEW · N→1",
                         "title": "N→1 原子覆盖与清扫",
                         "icon": "audit",
                         "metric": "N→1",
@@ -644,12 +644,12 @@ def build_tech_deck() -> None:
                         "lines": [
                             "session_resources/<id>.jsonl 记账",
                             "dry-run 预览 + --apply 安全清理",
-                            ("reusable_env 自动写 ~/new/note/ 停服", True),
+                            ("reusable_env 写 <ws>/note/ 停服", True),
                         ],
                         "foot_val": "body session reclaim",
                     },
                     {
-                        "tag": "ANTI-ENTROPY · 2769a78",
+                        "tag": "ANTI-ENTROPY · 6D",
                         "title": "6D 反熵增巡检与自纠错",
                         "icon": "radar",
                         "metric": "6 维",
@@ -671,7 +671,7 @@ def build_tech_deck() -> None:
             "next": "业务与生态有了反熵增引擎，再看本体自身内核性能如何观测：数据库级 Wait Events。",
             "script": (
                 "多 Agent 并行工作一段时间后，三个工程隐患必然爆发：重复造脚本、临时测试环境忘了关、元数据慢慢漂移发霉。\n"
-                "左边是 `agent_artifacts` 统一注册表，按同名异源、内容哈希、描述 Jaccard 相似度、端口路径四维检测碰撞；中间是 `session_resources/<session_id>.jsonl` 会话资源账本，支持 `dry-run` 与 `--apply` 白名单回收，如果标记为 `reusable_env`，系统先自动生成 `~/new/note/` 备忘笔记交代物料和用法，再安全停服；右边是 `AntiEntropyEngine` 六维扫描与一键修复，且修复了 `FreshnessReconciler` 同步刷新正文与分段，达成 CLI/MCP/Web 三端 6D 全对等。"
+                "左边是 `agent_artifacts` 统一注册表，按同名异源、内容哈希、描述 Jaccard 相似度、端口路径四维检测碰撞；中间是 `session_resources/<session_id>.jsonl` 会话资源账本，支持 `dry-run` 与 `--apply` 白名单回收，如果标记为 `reusable_env`，系统先自动生成 `<workspace>/note/`（可通过 `--note-dir` 指定）备忘笔记交代物料和用法，再安全停服；右边是 `AntiEntropyEngine` 六维扫描与一键修复，且修复了 `FreshnessReconciler` 同步刷新正文与分段，达成 CLI/MCP/Web 三端 6D 全对等。"
             ),
         },
         # 18 内生性能工程① · 无锁 Wait Events 代码-机制联动图
@@ -734,7 +734,7 @@ def build_tech_deck() -> None:
             "svg": vis_benchmark_pareto(animated=True),
             "anim_caps": [
                 "Step 1/3：二维帕累托坐标——从裸奔 35.6 分跃迁至本体 98.0 分，拒绝伪省 Token 失真区",
-                f"Step 2/3：三大实证圆环——Token 省 99.23%、质量 +64.2 分、W1~W{WL_CNT} + DQ1~{DQ_CNT} PASS",
+                f"Step 2/3：微基准检索压缩 -99.23%（质量 +64.2）；真实 Track 3 长任务 -47.28%",
                 "Step 3/3：内核微秒级 SLA——M6 7μs / M3 33μs / M1 139μs / M2 259μs 全远低红线",
             ],
             "next": "看完自对照与生产存证，再看四大赛道开源竞品的同机真跑擂台。",
@@ -951,8 +951,8 @@ def build_tech_deck() -> None:
                         "accent": C_GREEN,
                         "icon": "shield",
                         "lines": [
-                            "agent-body mcp --gateway + minimal(4 工具)",
-                            "SHA-256 钉扎 Fail-Closed + 注入扫描",
+                            "mcp --gateway + --gateway-profile minimal",
+                            "10 核心前门 3.6KB + 上游 defer_loading",
                             "PDP/IFC + 蒸馏 + TrajectoryGuard + 审计",
                         ],
                     },
@@ -973,9 +973,9 @@ def build_tech_deck() -> None:
             "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
             "script": (
                 f"这一页把 v{APP_VER} RFC 24 三阶段映射到源码与实证数据：\n"
-                "B1 (`941e0a4`) 落在 `src/hooks/bus/{mod,pipeline,types}.rs`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/*`，将 6 家客户端抽象为声明式 `ClientCapabilityProfile` 和 3 级 `EnforcementTier`；\n"
-                "B2 (`1a68207`) 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway` 与 `minimal` 4 工具 profile（`< 6KB`），回环额外延迟 P99 `< 2ms`；\n"
-                "B3 (`b38d99a`) 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。"
+                "B1 落在 `src/hooks/bus/{mod,pipeline,types}.rs`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/*`，将 6 家客户端抽象为声明式 `ClientCapabilityProfile` 和 3 级 `EnforcementTier`；\n"
+                "B2 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），Gateway `minimal` 暴露 10 个 `core` 前门工具（`3.6KB`）+ 上游 `defer_loading: true`，回环额外延迟 P99 `< 2ms`；\n"
+                "B3 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。"
             ),
         },
         # 25 终局与专题系列入口

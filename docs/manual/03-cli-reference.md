@@ -101,14 +101,14 @@ agent-body [OPTIONS] <COMMAND>
   - `-s, --security <LEVEL>`: 保密级别（默认 `internal`，可选 `public`, `confidential`, `secret`）
 - **示例**:
   ```bash
-  agent-body place suggest --type script --name sec_scanner --intent "抓取美股财报"
+  agent-body place suggest --type script --name pg_slowlog_analyzer --intent "分析 PG 慢查询日志"
   ```
 - **真实输出**:
   ```text
   ╔═══════════════════════════════════════════════════════╗
   ║             Agent Body 对象放置与路径建议                ║
   ╚═══════════════════════════════════════════════════════╝
-  推荐目标路径:   "<user_home>/agent-body-workspace/shared_proj/sec_scanner/"
+  推荐目标路径:   "<user_home>/agent-body-workspace/shared_proj/pg_slowlog_analyzer/"
   命中规范规则:   shared_tools
   规则理由:       长期沉淀的可复用脚本与程序库
   命名建议:       推荐命名格式: {name}/
@@ -232,7 +232,7 @@ agent-body [OPTIONS] <COMMAND>
 - **真实输出**:
   ```text
   记忆搜索结果 (混合模式 RRF, 共 1 条):
-    - [decision] 决定选用 Rust 1.99 与 SQLite 编写 Agent Body 核心进程 [RRF: 0.0164] (ID: mem-82ecbb7b-6e9d-4ab2-bf6a-d596561299a6)
+    - [decision] 决定选用 Rust 1.89+ 与 SQLite 编写 Agent Body 核心进程 [RRF: 0.0164] (ID: mem-82ecbb7b-6e9d-4ab2-bf6a-d596561299a6)
   ```
 
 #### (3) `memory digest`
@@ -295,8 +295,8 @@ agent-body [OPTIONS] <COMMAND>
 - **说明**: 跨层联动局部工程内的 CodeGraph 代码图。在不传递 SYMBOL 时输出项目代码图概览；传递 SYMBOL 时输出函数/符号级代码调用方列表（包含文件路径与行号）。
 - **示例**:
   ```bash
-  agent-body links codegraph ~/workspace/src/hk2
-  agent-body links codegraph ~/workspace/src/hk2 interactive
+  agent-body links codegraph <workspace>/src/my-repo
+  agent-body links codegraph <workspace>/src/my-repo StorageProvider
   ```
 
 #### (6) `links repair`（断链智能修复与重定向推演）
@@ -807,10 +807,10 @@ agent-body skill vault-restore <SKILL>
 # 6) 多 Agent 沉淀资产统一注册表与 4D 碰撞防重
 agent-body skill artifacts --sync --json
 agent-body skill collisions --json
-agent-body skill check-create --kind script --name sec_fetch --description "抓取财报数据"
+agent-body skill check-create --kind script --name pg_slowlog_check --description "数据库慢查询巡检"
 agent-body skill promote-canonical <ARTIFACT_ID>
 
-# 7) 任务后临时实证环境与残留资源账本回收（reusable_env 自动写 ~/new/note/ 后停服）
+# 7) 任务后临时实证环境与残留资源账本回收（reusable_env 自动写 <workspace>/note/ 后停服，可通过 --note-dir 指定）
 agent-body body session register-resource <SID> --kind verify_process --port 18080 --purpose "压测验证"
 agent-body body session resources <SID>
 agent-body body session reclaim <SID>            # 默认 dry-run 预览
@@ -833,6 +833,9 @@ agent-body memory recompile --json            # M2 显式重编译屏障（重�
 agent-body shim install [--commands git,docker,psql,cargo,curl] [--dir <DIR>] [--dry-run] [--json]
 agent-body shim status [--dir <DIR>] [--json]
 agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
+
+# 11) v1.4 B2 MCP Gateway 聚合代理（上游与钉扎见 config.toml [gateway]）
+agent-body mcp --gateway --gateway-profile minimal
 ```
 
 

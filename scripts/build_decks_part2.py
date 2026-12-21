@@ -187,7 +187,7 @@ def build_talk_04() -> None:
             "svg": svg_columns(
                 [
                     {
-                        "tag": "DEMOTION · aaebe86",
+                        "tag": "DEMOTION · 记忆免疫",
                         "title": "分级降级与自动熔断",
                         "icon": "filter",
                         "metric": "3 列",
@@ -200,7 +200,7 @@ def build_talk_04() -> None:
                         "foot_val": "memory demote|restore|demoted",
                     },
                     {
-                        "tag": "KEEP_EXISTING · f71c829",
+                        "tag": "KEEP_EXISTING · DAG",
                         "title": "防成环前向克隆回滚",
                         "icon": "graph",
                         "metric": "DAG",
@@ -213,7 +213,7 @@ def build_talk_04() -> None:
                         "foot_val": "memory override --keep",
                     },
                     {
-                        "tag": "REPLACE_WITH_NEW · f71c829",
+                        "tag": "REPLACE_WITH_NEW · N→1",
                         "title": "N→1 原子覆盖与清扫",
                         "icon": "audit",
                         "metric": "N→1",
@@ -751,7 +751,7 @@ def build_talk_05() -> None:
                 steps=[
                     {"tag": "REGISTER · 登记", "title": "写入会话资源账本", "icon": "terminal", "accent": C_TEAL_D, "lines": ["临时服务/端口/克隆代码", "落盘 session_resources/*.jsonl"]},
                     {"tag": "PREVIEW · dry-run", "title": "收工前安全预检", "icon": "microscope", "accent": C_TEAL, "lines": ["列出待清理项与复用项", "默认 dry-run 绝不误删"]},
-                    {"tag": "REUSABLE · 留痕", "title": "自动写 ~/new/note/", "icon": "database", "accent": C_GOLD, "lines": ["记录物料/路径/用法说明", "再安全停服防空转占资源"]},
+                    {"tag": "REUSABLE · 留痕", "title": "自动写 <ws>/note/", "icon": "database", "accent": C_GOLD, "lines": ["记录物料/路径/用法说明", "再安全停服防空转占资源"]},
                     {"tag": "RECLAIM · --apply", "title": "白名单幂等回收", "icon": "shield", "accent": C_GREEN, "lines": ["仅删登记在册的临时资源", "WebUI / MCP / CLI 全同源"]},
                 ],
                 bottom_panels=[
@@ -779,7 +779,7 @@ def build_talk_05() -> None:
             "next": "临时残留能回收了，那库里沉淀的元数据如何长期抵抗熵增、保持鲜活？看 6D 反熵增引擎。",
             "script": (
                 "Agent 跑完实证测试后经常忘记停服务、删临时克隆的代码，时间一长开发机满地垃圾。\n"
-                "我们用会话级资源账本 `~/.agent-body/session_resources/<session_id>.jsonl` 彻底管住生命周期：创建时 `register-resource` 登记；收工时默认 `dry-run` 预览，确认无误再 `--apply` 按白名单安全回收；如果是以后还可能用到的 `reusable_env`，系统会先自动把环境内容、物料位置和用法写进 `~/new/note/` 备忘笔记，然后再停掉服务，既不丢成果又不白占资源。"
+                "我们用会话级资源账本 `~/.agent-body/session_resources/<session_id>.jsonl` 彻底管住生命周期：创建时 `register-resource` 登记；收工时默认 `dry-run` 预览，确认无误再 `--apply` 按白名单安全回收；如果是以后还可能用到的 `reusable_env`，系统会先自动把环境内容、物料位置和用法写进 `<workspace>/note/`（可通过 `--note-dir` 指定）备忘笔记，然后再停掉服务，既不丢成果又不白占资源。"
             ),
         },
         {
@@ -1211,12 +1211,12 @@ def build_talk_06() -> None:
         },
         {
             "eyebrow": "01 · 帕累托双门禁",
-            "title": "帕累托二维象限：省 99.23% Token 的同时，质量跃升 98.0",
-            "lead": "严禁靠截断信息骗压缩率 · <b>落入右下角红区直接门禁熔断</b>",
+            "title": "帕累托二维象限：微基准检索压缩 99.2% · 质量跃升 98.0",
+            "lead": "双口径诚实披露：<b>微基准 -99.23% vs 真实长任务 Track 3 -47.28%</b> · <b>严禁截断事实</b>",
             "svg": vis_benchmark_pareto(animated=True),
             "anim_caps": [
                 "Step 1/3：二维帕累托象限——裸奔大脑落左下 35.6 分，本体跃迁右上黄金区 98.0 分",
-                "Step 2/3：三大实证圆环——Token 省 99.23%、质量飙升 +64.2 分、39/39 门禁全绿",
+                "Step 2/3：微基准检索压缩 -99.23%（质量 +64.2 分）；真实 Track 3 长任务省 -47.28%",
                 "Step 3/3：内核微秒级 SLA——无锁探针 7μs、放置 33μs、3 跳图 139μs、FTS5 259μs",
             ],
             "next": "基于这套防作弊标尺，我们搭建了「A/B 对照 + 生产账本 + 竞品同跑」三轨实证体系。",
@@ -1437,8 +1437,9 @@ def build_talk_06() -> None:
                     f"# 2. 全工作区 {TEST_CNT} 项单元与集成测试",
                     "RUST_TEST_THREADS=1 make test",
                     "",
-                    "# 3. 按需构建零 C++ 精简探针并执行离线自检",
-                    "cargo build --release -p agent-body-probe && ./target/release/agent-body-probe self-check",
+                    "# 3. 按需构建零 C++ 冻结参考探针并执行离线自检",
+                    "cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml",
+                    "./distributions/aiops-probe/target/release/agent-body-probe self-check",
                     "",
                     f"# 4. 独立运行 Benchmark v{BENCH_VER} 全量三轨评测（~6 秒）",
                     "./target/release/agent-body bench run --suite full --save false",
@@ -1552,7 +1553,7 @@ def build_talk_06() -> None:
                 kicker="SERIES FINALE · 第 06 讲收束（全系列完）",
                 headline="Agent Body：用数据库级工程纪律，锻造 AI 时代的宿主机具身底座",
                 pillars=[
-                    ("帕累托实证", "Token -99.22% × 质量 35.8→99.8 × 密度 92.1x", f"W1~W{WL_CNT} · M1~M{MICRO_CNT} · DQ1~DQ{DQ_CNT} 全面对齐"),
+                    ("双口径实证", "Track 3 -47.3% · 检索微基准 -99.2% · 质量 99.8", f"W1~W{WL_CNT} · M1~M{MICRO_CNT} · DQ1~DQ{DQ_CNT} 全面对齐"),
                     ("零漂移纪律", f"evolution-check + arch-check + {TEST_CNT} 测试 + Playwright", "可独立 2 分钟完整复现"),
                     ("长期主义", "脑体分离、递弱代偿、三层兼容、Apache-2.0 开源", "github.com/digoal/agent-body"),
                 ],
@@ -1589,7 +1590,7 @@ def build_index_hub() -> None:
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
         ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 13 页", "trophy", C_GOLD,
-         ["帕累托 -99.2%", "四赛道 VS 擂台", f"{TEST_CNT} 测 · 微内核"]),
+         ["长任务 -47.3% · 微基准 -99.2%", "四赛道 VS 擂台", f"{TEST_CNT} 测 · 微内核"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:
@@ -1664,12 +1665,12 @@ def build_index_hub() -> None:
       <line x1="906" y1="125" x2="960" y2="125" stroke="#257A60" stroke-width="3" stroke-dasharray="6 4"/>
       <!-- Right: Benchmark Outcome -->
       <rect x="964" y="54" width="248" height="142" rx="14" fill="#154454"/>
-      <text x="1088" y="84" font-family="var(--f-m)" font-size="11" fill="#A6CFD5" font-weight="700" text-anchor="middle" letter-spacing="1.6">BENCHMARK v{BENCH_VER} 实测</text>
-      <text x="1028" y="138" font-family="var(--f-m)" font-size="28" fill="#FAF8F4" font-weight="700" text-anchor="middle">-99.2%</text>
-      <text x="1028" y="164" font-family="var(--f-s)" font-size="12" fill="#B8DBE0" text-anchor="middle">Token 节省</text>
+      <text x="1088" y="84" font-family="var(--f-m)" font-size="11" fill="#A6CFD5" font-weight="700" text-anchor="middle" letter-spacing="1.4">BENCH v{BENCH_VER} · TRACK 3</text>
+      <text x="1028" y="138" font-family="var(--f-m)" font-size="26" fill="#FAF8F4" font-weight="700" text-anchor="middle">-47.3%</text>
+      <text x="1028" y="164" font-family="var(--f-s)" font-size="11.5" fill="#B8DBE0" text-anchor="middle">跨会话省费</text>
       <line x1="1096" y1="100" x2="1096" y2="174" stroke="#326C7F" stroke-width="1.4"/>
-      <text x="1154" y="138" font-family="var(--f-m)" font-size="28" fill="#7DE0B8" font-weight="700" text-anchor="middle">98.0</text>
-      <text x="1154" y="164" font-family="var(--f-s)" font-size="12" fill="#B8DBE0" text-anchor="middle">上下文质量</text>
+      <text x="1154" y="138" font-family="var(--f-m)" font-size="26" fill="#7DE0B8" font-weight="700" text-anchor="middle">-99.2%</text>
+      <text x="1154" y="164" font-family="var(--f-s)" font-size="11.5" fill="#B8DBE0" text-anchor="middle">检索压缩</text>
     </svg>
     """
 

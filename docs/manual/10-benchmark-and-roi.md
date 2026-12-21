@@ -92,3 +92,23 @@ agent-body bench reset
 - **`v3.9` 多模态纯 Rust 元数据/Know-How 回填与 Shadow A/B 证伪自愈门禁（Phase 63 · `v1.1.0`）**：新增 **`W19` (`multimodal_metadata_and_knowhow_backfill`)**（验证纯 Rust 多模态 L1A `schema_version=2.0` 与 `Omni-RRF` 在弱向量下的跨文档 Know-How 召回，要求帕累托净胜）及 **`DQ10` (`shadow_ab_falsification_and_zero_panic_probe`)**（验证多模态扫描/回填零 Panic、`Shadow A/B` 帮倒忙率监控与 `H1~H5` 自主自愈健康度）。
 - **`v4.0` PG 事务海马体 MVCC + 空闲期睡眠整理与自动旁路（Phase 76~77）**：新增 **`W20` (`pg_tx_mvcc_concurrency_and_write_through`)**、**`W21` (`sleep_time_compaction_and_bypass_pareto`)**（实测压缩 `3.73×`、`Fact Recall = 100%`、探索型高熵查询自动旁路 0 退化）、**`DQ11` (`bitemporal_sleep_compaction_purity`)** 与 **`PR-15` (`SleepCompactedTokens`)** 睡眠省 Token 存证规则。
 - **`v4.1` 方案 B 旁路快权重血缘控制面、三门禁与定向遗忘（Phase 78）**：新增 **`W22` (`fast_weight_lineage_gates_and_unlearn_rollback`)**（实测三门禁原子切换、3 类故障注入 100% 拦截回退、`selective_unlearn` 与 `tx_epoch` 回滚及 `ContinuityCapsule v2` 热挂，Token `320→48`）、**`DQ12` (`fast_weight_lineage_integrity`)** 血缘锚定质量检查与 **`PR-16` (`FastWeightCompactedAndUnlearned`)** 存证规则（PG 18.6 1,000,003 事件实测 `search_tx P99 = 4.42 ms`、`lineage P99 = 1.94 ms`、回滚 `24 ms`）。
+
+---
+
+## 六、真实客户端端到端双指标对照与 v1.3 / v1.4 运行时 SLA
+
+为避免把实验室微基准误读为全场景收益，本节将真实客户端端到端 A/B 与 `Bench v4.1` 微负载的适用边界分开呈现：
+
+| 评测口径 | 场景特征 | 实测结果 | 适用边界说明 |
+|---|---|---|---|
+| **Track 3（真实客户端）** | 跨会话重复任务、需复用历史上下文与宿主事实 | **`-47.28%`** (`cache_inclusive`) / **`-19.29%`** (`uncached`) | 体现长期记忆、放置/拓扑复用与 Schema 减税的真实端到端净收益 |
+| **Track 1（真实客户端）** | 单轮冷任务、无跨会话记忆复用需求 | **`+1.11%`** | 冷启动少量固定上下文税属正常现象，不应宣称“所有单轮任务都省 Token” |
+| **Bench `v4.1`（实验室微负载）** | `W1~W22` 等价裸奔 vs Agent 本体定向查询/护栏 | **`-99.23%`** | 衡量单点原语与防撞机制的理论上限，**不等同于**整段多轮对话总账单降幅 |
+
+### `v1.3.0 / v1.4.0` 运行时关键 SLA 汇总
+
+- **M1 中央安全控制面（PDP / IFC / TrajectoryGuard）**：debug `P50=7µs / P99=28µs / MAX=54µs`（`< 500µs` SLA）；联合 `P99=59.83µs`；对抗套件 `tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**。
+- **M2 `MemoryRecord v2` 检索与重编译屏障**：`tests/m2_memory_v2_eval.rs` **`P95=2.408ms`**（`< 15ms` SLA）。
+- **M4 双轨控制面与多机联邦**：`vqueue` 在线 **`P99 jitter -8.87%`**（`< 15%` SLA）；双宿主 12 Agent **0 脑裂**（200/200 唯一 `ab-<8-hex>`）。
+- **B2 MCP Gateway（RFC 24）**：SHA-256 供应链钉扎 Fail-Closed + 递归注入扫描 + PDP/IFC + 蒸馏 + 双域审计，本地回环额外延迟 **`P99 < 2ms`**。
+- **B3 Opt-In Shell Shim（RFC 24）**：保守只读白名单快路径零 DB、实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA）。

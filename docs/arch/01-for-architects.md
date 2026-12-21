@@ -164,9 +164,9 @@ classDiagram
 
 ```mermaid
 flowchart TD
-    A["Agent-1 申请获取 /root/new/work/ 排他锁"] --> B{"路径碰撞检测"}
+    A["Agent-1 申请获取 <workspace>/work/ 排他锁"] --> B{"路径碰撞检测"}
     B -->|检查祖先路径| C["父目录是否存在锁？"]
-    B -->|检查后代路径| D["子目录 /root/new/work/sub/ 是否存在排他锁？"]
+    B -->|检查后代路径| D["子目录 <workspace>/work/sub/ 是否存在排他锁？"]
     C -->|存在冲突| E["拒绝加锁: 返回 CONFLICT 错误及当前持锁 Agent"]
     D -->|存在冲突| E
     C -->|无冲突| F
@@ -243,11 +243,11 @@ sequenceDiagram
 | **海马体（记忆）** | 错误记忆分级降级与熔断 | 扩展 `memories.demote_count/demote_reason/demoted_at`；支持软降级、硬熔断与平反恢复，下次起全通道 0 召回 |
 | **海马体（记忆）** | 冲突/修订记忆原子权威覆盖 | Append-Only 不可变血缘 DAG；`keep_existing` 前向克隆防成环，`replace_with_new` N→1 覆盖，自动清扫孤儿 `contradiction_refs` |
 | **感官（事实）** | 内容级切片与多模态语义元数据 | 新增 `asset_segments` + `asset_segments_fts`；纯 Rust 零依赖提取 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 语义增强 |
-| **感官（事实）** | 事实层统一手工收工录入工作台 | 覆盖 Assets / Segments / `fact_nodes` / `fact_edges`，支持默认 `merge` 与 `fencing_token` 防脑裂，CLI / 9 个 MCP `fact_*` / WebUI 1:1:1 |
+| **感官（事实）** | 事实层统一手工收工录入工作台 | 覆盖 Assets / Segments / `fact_nodes` / `fact_edges`，支持默认 `merge` 与 `fencing_token` 防脑裂，CLI / 10 个 MCP `fact_*` / WebUI 1:1:1 |
 | **感官（实时性）** | 用户态三道同步写穿屏障 | 非 eBPF / 零特权 / 无异步竞态：① Hook 内联写穿 → ② Shell 写重定向追踪 → ③ 读时 `stat` 兜底 |
 | **小脑（反射）** | SKILL 冷库托管与真实按需唤醒 | 将低频 SKILL 物理迁入 `~/.agent-body/skill_vault/`，根治热目录 desc 常驻税；`wake` 支持 `inject`/`stage` TTL + `SessionEnd` 自动 `unstage` |
 | **代谢与免疫** | 多 Agent 沉淀资产 4D 碰撞防重 | 新增 `agent_artifacts` 表；围绕名称/语义/路径/入口四维查重，新建前 `check-create`，支持 `promote-canonical` 晋升唯一正版 |
-| **代谢与免疫** | 任务后临时实证环境回收账本 | `~/.agent-body/session_resources/<session_id>.jsonl` 账本；默认 `dry-run`，`reusable_env` 先自动写 `~/new/note/` 再停服防空转 |
+| **代谢与免疫** | 任务后临时实证环境回收账本 | `~/.agent-body/session_resources/<session_id>.jsonl` 账本；默认 `dry-run`，`reusable_env` 先自动写 `<workspace>/note/`（或 `--note-dir`）再停服防空转 |
 | **代谢与免疫** | 活元数据 6D 反熵增巡检与自纠错 | `AntiEntropyEngine` 提供 6 维健康度评估与确定性自修复，WebServer 直连 `Storage` 实现三端对等 |
 
 ---
@@ -264,6 +264,6 @@ sequenceDiagram
 
 ## 八、`v1.4.0` 脑体神经总线（RFC 24 B1/B2/B3）
 
-- **B1 · 总线与连接器注册表（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 收敛 4 原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`），落地 `src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs` 并拆瘦 `bridge_clients.rs` / `client_gen.rs`。
-- **B2 · MCP Gateway（`1a68207`）**：`src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs` 提供 `agent-body mcp --gateway`，统一落实 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`），并开放 `minimal` 4 工具 profile（`< 6KB`）。
-- **B3 · Opt-In Shell Shim（`b38d99a`）**：`src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs` 提供第 34 组 CLI `agent-body shim {install,status,uninstall}`，单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`）零 DB 启停、零改写 shell rc、100% 无残留卸载；保守只读快路径实测 **`p50=1µs / p99=21µs`**，`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`。
+- **B1 · 总线与连接器注册表**：`src/hooks/bus/{mod,pipeline,types}.rs` 收敛 4 原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`），落地 `src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs` 并拆瘦 `bridge_clients.rs` / `client_gen.rs`。
+- **B2 · MCP Gateway**：`src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs` 提供 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、Pinning 与蒸馏在 `config.toml` `[gateway]` / `[[gateway.upstreams]]` 配置），统一落实 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；Gateway `minimal` 暴露 10 个 `core` 前门工具（`3.6 KB`）+ 上游 `defer_loading: true` 与确定性错误导航。
+- **B3 · Opt-In Shell Shim**：`src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs` 提供第 34 组 CLI `agent-body shim {install,status,uninstall}`，单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`）零 DB 启停、零改写 shell rc、100% 无残留卸载；保守只读快路径实测 **`p50=1µs / p99=21µs`**，`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`。

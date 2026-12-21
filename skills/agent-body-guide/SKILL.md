@@ -5,7 +5,7 @@ description: 帮助新接入 Agent 快速理解「脑体分离 · Agent 本体�
 
 # Agent Body (Agent 本体) 入门与部署使用向导 (`agent-body-guide`)
 
-> **定位**: 本技能内置于 `agent-body` 仓库（`skills/agent-body-guide/SKILL.md`）。完整依赖矩阵、Systemd/LaunchAgent 模板、全量 MCP 工具与 `body_state` action 明细、33 个顶层 CLI 子命令及活体治理速查见 [references/full-reference.md](references/full-reference.md)。
+> **定位**: 本技能内置于 `agent-body` 仓库（`skills/agent-body-guide/SKILL.md`）。完整依赖矩阵、Systemd/LaunchAgent 模板、全量 MCP 工具与 `body_state` action 明细、34 个顶层 CLI 子命令及活体治理速查见 [references/full-reference.md](references/full-reference.md)。
 
 ---
 
@@ -14,7 +14,7 @@ description: 帮助新接入 Agent 快速理解「脑体分离 · Agent 本体�
 **Agent Body（Agent 本体 · 宿主机具身底座）** 是脑体分离架构下常驻在宿主机中的数字躯干与轻量级认知底座：**管物理感官（软件/进程/端口/图谱）、管规约脊柱与 `L0~L3` 权限红线、管海马体记忆与跨大脑接力、管静态与动态对象的位置规范**。
 
 - **它不是**：单次对话编排框架（不替代 LangChain/CrewAI）、全盘盲爬爬虫、单纯 KV 缓存，也不是重复造轮子的 AST 解析器（微观符号穿透直接桥接 CodeGraph）。
-- **核心价值**：① `body_brief` 解决跨会话失忆；② Placement Advice 规范目录（工具进 `~/new/shared_proj/`、项目进 `~/new/work/`、临时进 `~/new/tmp/`、技能进 `~/new/skills/`）；③ 分级扫描白名单深挖、黑名单（`node_modules`/`.cache`/`.git`/`.ssh`）浅层阻断；④ 动态任务进程去噪纳管；⑤ `body_port_check` 防端口踩踏、`body_links_impact` 推演爆炸半径；⑥ 宏微双层联邦（宏观拓扑 vs CodeGraph 微观符号）；⑦ `body_session_close` 收工自洁。
+- **核心价值**：① `body_brief` 解决跨会话失忆；② Placement Advice 规范目录（工具进 `<workspace>/shared_proj/`、项目进 `<workspace>/work/`、临时进 `<workspace>/tmp/`、技能进 `<workspace>/skills/`）；③ 分级扫描白名单深挖、黑名单（`node_modules`/`.cache`/`.git`/`.ssh`）浅层阻断；④ 动态任务进程去噪纳管；⑤ `body_port_check` 防端口踩踏、`body_links_impact` 推演爆炸半径；⑥ 宏微双层联邦（宏观拓扑 vs CodeGraph 微观符号）；⑦ `body_session_close` 收工自洁。
 
 ---
 
@@ -66,7 +66,7 @@ agent-body preflight
 # db_path = "~/.agent-body/body.db"
 
 [workspace]
-# base_dir = "~/new"
+# base_dir = "~/agent-body-workspace"
 
 [storage]
 provider = "sqlite"
@@ -155,7 +155,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | `body_hook_pre` | 高危操作/写共享/端口绑定的悲观防撞门禁 |
 | `body_state` | 本体中枢（`core` 档开放 `manifest`/`vitals`/`envelope`/`handoff_save`/`handoff_resume`/`heal`/`locks`） |
 
-> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **66 个 action** 明细，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。`v1.4.0`（承接 `v1.3.0`）新增 `minimal` **4 工具**认知档位（`< 6KB`）、`agent-body mcp --gateway` 聚合代理（SHA-256 钉扎 Fail-Closed + 注入扫描 + PDP/IFC + 蒸馏 + 审计）、第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}`（opt-in Shell Shim，零 DB 启停、只读快路径 `p50=1µs / p99=21µs`）与 `SovereignLedger` 3 级诚实分级；`v1.3.0` 新增 `memory detail|quality|boost|downweight|govern|recompile`（及 `body_state` 对应 5 项动作）、`ColdExportReport` 离线快照导出、非核心工具 `defer_loading`、M1~M4 控制面与演进雷达技能 [agent-body-evolution-radar](../agent-body-evolution-radar/SKILL.md)。
+> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **66 个 action** 明细，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。`v1.4.0`（承接 `v1.3.0`）支持 `core`（`minimal` 为其向后兼容别名，10 工具、`3,589 B`）认知档位、`agent-body mcp --gateway [--gateway-profile minimal|full]` 聚合代理（`minimal` 仅暴露 10 个前置工具并将上游标为 `defer_loading: true`；上游与 SHA-256 钉扎在 `config.toml` `[gateway]` 配置，落实 Fail-Closed + 注入扫描 + PDP/IFC + 蒸馏 + 审计）、第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}`（opt-in Shell Shim，零 DB 启停、只读快路径 `p50=1µs / p99=21µs`）与 `SovereignLedger` 3 级诚实分级；`v1.3.0` 新增 `memory detail|quality|boost|downweight|govern|recompile`（及 `body_state` 对应 5 项动作）、`ColdExportReport` 离线快照导出、非核心工具 `defer_loading`、M1~M4 控制面与演进雷达技能 [agent-body-evolution-radar](../agent-body-evolution-radar/SKILL.md)。
 
 ---
 
@@ -163,9 +163,9 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 
 ```bash
 agent-body brief                                                           # 1. 开工全局态势简报
-agent-body place suggest --type script --name sec_fetcher --intent "抓财报" # 2. 规范放置建议
-agent-body env port 8080                                                   # 3. 端口防撞与空闲推荐
-agent-body links impact ~/new/shared_proj/sec_fetcher/utils.py             # 4. 变更爆炸半径推演
+agent-body place suggest --type script --name pg_slowlog_analyzer --intent "分析 PG 慢查询日志" # 2. 规范放置建议
+agent-body env port 8080                                                                    # 3. 端口防撞与空闲推荐
+agent-body links impact <workspace>/shared_proj/pg_slowlog_analyzer/utils.py                # 4. 变更爆炸半径推演
 agent-body links audit                                                     # 5. 图拓扑断链体检
 agent-body links codegraph <repo-root> StorageProvider                     # 6. 宏微联邦穿透 CodeGraph
 agent-body memory search "数据库连接池应急"                                   # 7. 混合检索长期记忆
@@ -173,7 +173,7 @@ agent-body memory add --type decision --content "PG 连接池溢出优先调 pgb
 agent-body close session-20261115-01 --clean-temp                          # 8. 会话完工结算与清理
 ```
 
-> 全部 **33 个顶层 CLI 子命令**分组、多模态 `kv_filter`、Benchmark v4.1 / Shadow A/B 以及活体治理九大特色速查，见 [references/full-reference.md](references/full-reference.md#四33-个顶层-cli-子命令全览)。
+> 全部 **34 个顶层 CLI 子命令**分组、多模态 `kv_filter`、Benchmark v4.1 / Shadow A/B 以及活体治理九大特色速查，见 [references/full-reference.md](references/full-reference.md#四34-个顶层-cli-子命令全览)。
 
 ---
 
@@ -189,8 +189,8 @@ sequenceDiagram
 
     Agent->>S: body_brief()
     S-->>Agent: 硬件、活跃任务、记忆与 AOPCC 乐观租约
-    Agent->>S: body_placement_suggest(object_type="script", name="spider", intent="爬取数据")
-    S-->>Agent: 建议目录 ~/new/shared_proj/spider/
+    Agent->>S: body_placement_suggest(object_type="script", name="pg_slowlog_analyzer", intent="分析 PG 慢查询日志")
+    S-->>Agent: 建议目录 <workspace>/shared_proj/pg_slowlog_analyzer/
     Agent->>S: body_port_check(port=8080) & body_links_audit()
     S-->>Agent: 端口空闲，拓扑健康无断链
     Agent->>S: body_codegraph_bridge(path="<repo-root>", symbol="StorageProvider")
@@ -198,7 +198,7 @@ sequenceDiagram
     CG-->>S: 返回定义与调用树
     Agent->>S: body_memory_add(type="experience", content="排障经验")
     Agent->>S: body_session_close(session_id="task-01")
-    S->>Host: 清理 ~/new/tmp/ 临时文件并归档纪要
+    S->>Host: 清理 <workspace>/tmp/ 临时文件并归档纪要
 ```
 
 1. **进门领租约（`body_brief`）**：先看宿主机状态、历史经验与 AOPCC 乐观直通契约；

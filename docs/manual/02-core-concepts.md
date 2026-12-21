@@ -92,7 +92,7 @@ Agent 本体直接深入 Linux 内核 `/proc` 文件系统与 `sysinfo`：
 
 - **`kernel/` 纯机制微内核**：仅包含 `body-sdk` / `body-protocol` / `body-kernel` 3 个核心 crate（8 张 `body_cat_*` 目录表 + 6 大开放 Routine + 7 大 Lifecycle Hook + 只读 `ObservabilityProvider` + `OutOfProcessFdwAdapter` 轨 B 沙盒），严格 0 业务/行业/观测协议词污染；
 - **`contrib/` 独立周边扩展**：11 个遵循标准五件套与 `ext_<id>__*` 前缀隔离的插件模块按需挂载（含 `obs_telemetry` 可观测导出、`mem_pg_tx` PG 事务海马体与 `graph_relate` 嵌入式 openCypher 图谱）；
-- **四大发行版谱系 (`distributions/`)**：在保留个人旗舰全功能版 `agent-body` 100% 向后兼容的同时，独立交付零 C++/DuckDB 依赖的 `agent-body-kernel-minimal`（`3.9M`）、`agent-body-probe`（`6.7M` 政务云 AIOps 探针）与 `agent-body-dba`（`6.4M` 数据库专项哨兵）。
+- **四大发行版谱系 (`distributions/`)**：在保留个人旗舰全功能版 `agent-body` 作为主线活跃版的同时，`distributions/` 下保留了 3 款零 C++/DuckDB 依赖的 **Maintenance-Only 冻结参考发行版**：`agent-body-kernel-minimal`（`3.9M`）、`agent-body-probe`（`6.7M` 政务云 AIOps 探针）与 `agent-body-dba`（`6.4M` 数据库专项哨兵）。
 
 ---
 
@@ -119,5 +119,19 @@ Agent 本体直接深入 Linux 内核 `/proc` 文件系统与 `sysinfo`：
    文件级元数据在面对 50 页 PDF、Word、PPT、表格、字幕或带元数据图片时严重失焦。新增 `asset_segments` + `asset_segments_fts` 双表（纯 Rust 提取 + 可选本地 Ollama L2 增强），并开放 Assets / Segments / `fact_nodes` / `fact_edges` 四类事实的 **1:1:1 三端手工收工录入**（`merge` 增量合并 + 协作锁 `fencing_token` 防脑裂）。
 5. **如何根治多 Agent 并行越用越乱与临时环境空转？**
    - **`agent_artifacts` 统一注册表**：按同名异源、SHA-256 内容哈希、描述 Jaccard 相似度、端口路径做 **4D 碰撞检测**，新建前 `check-create`，冲突后 `promote-canonical` 归正唯一权威；
-   - **`session_resources/<session_id>.jsonl` 会话账本**：临时实证服务与下载代码收工前默认 `dry-run` 预览、`--apply` 白名单回收；标记为 `reusable_env` 的环境自动在 `~/new/note/` 沉淀备忘笔记（含物料/位置/用法）后再安全停服；
+   - **`session_resources/<session_id>.jsonl` 会话账本**：临时实证服务与下载代码收工前默认 `dry-run` 预览、`--apply` 白名单回收；标记为 `reusable_env` 的环境自动在 `<workspace>/note/`（可通过 `--note-dir` 指定）沉淀备忘笔记（含物料/位置/用法）后再安全停服；
    - **`AntiEntropyEngine` 6D 反熵增巡检**：持续扫描路径/哈希漂移、孤儿切片、悬空边、过期锁、陈旧记忆与技能目录漂移，提供幂等修复并保持 CLI / MCP / Web 三端 6D 全对等。
+
+---
+
+## 9. 脑体神经总线与三层执行诚实边界（v1.3 ~ v1.4 心智模型）
+
+进入 `v1.3 ~ v1.4`，Agent 本体进一步把“感知、护栏、沉淀、治理”收敛为一套跨客户端统一心智模型：
+
+1. **Brain-Body Bus 四原语**：所有接入层（CLI / MCP / Hooks / Web / Shell Shim）围绕 **`SENSE`（感知） / `GUARD`（门禁） / `COMMIT`（写穿沉淀） / `GOVERN`（反熵治理）** 四个语义原语收敛，避免每加一个功能就膨胀出一套孤立接口。
+2. **Central PDP 与 IFC 信息流控制**：高危命令拦截、路径边界与敏感数据流转统一经过中心策略判定点（PDP），`mcp --gateway` 则在代理层叠加工具 Pinning（`fail_closed`/`warn`）与大输出有界蒸馏，减少盲目把巨型日志或不可信定义塞进上下文。
+3. **三层执行强度诚实分级**（绝不把“提示词规范”包装成“内核硬阻断”）：
+   - `os_pretool_hook`：宿主原生支持 PreTool Hook（如 Claude Code / Antigravity），可在工具执行前真实拦截；
+   - `enforced_via_shim`：通过 opt-in Shell Shim（`agent-body shim install`）对单会话 `PATH` 中的 `git`/`docker`/`psql`/`cargo`/`curl` 等做命令级边界守卫，绝不污染全局 `~/.zshrc`；
+   - `soft_rules_only`：宿主不支持硬 Hook 时，仅依赖软规约与事后审计，如实披露边界。
+4. **记忆品质闭环治理**：在 Append-Only 血缘之上补充活跃品质分层（`golden`/`healthy`/`cooling`/`low`），支持 `memory boost` / `downweight` / `govern`（默认 `dry-run`）与显式重编译屏障 `memory recompile`。

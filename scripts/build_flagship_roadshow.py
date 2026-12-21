@@ -86,8 +86,8 @@ def build_roadshow_deck() -> None:
                 en_sub="Brain-Body Separation · Embodied Host Substrate",
                 tagline="瞬态大模型是可热切换的大脑 · 本系统是永驻宿主机的身体",
                 badges=[
-                    ("-99.23%", "Token 节省", C_TEAL),
-                    ("98.0 分", "上下文质量", C_GREEN),
+                    ("-47.3%", "长任务 A/B 省费", C_TEAL),
+                    ("-99.2%", "微基准检索压缩", C_GREEN),
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
@@ -96,7 +96,7 @@ def build_roadshow_deck() -> None:
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
                 "先看封面右边这幅脑体分离解剖图：最上面是随时可热插拔的大模型大脑（Claude Code、Antigravity、Cursor、Cron）；中间是统一神经总线；下面永驻宿主机的六大生理器官，共同构成 Agent 贴地的「物理身体」。\n"
-                f"在 Phase 70~75 我们完成了借鉴 PostgreSQL 插件体系的微内核重构并打通全栈可观测性：{KERNEL_CNT} 个纯机制微内核 crate、{CONTRIB_CNT} 个标准五件套周边扩展、外加 {DIST_CNT} 款零 C++/零 DuckDB 精简发行版，全工作区 {TEST_CNT} 项测试与门禁全绿，Benchmark v{BENCH_VER} 实现 Token 节省 99.23%，上下文质量升至 98.0 (+64.2)。"
+                f"在微内核与可观测体系之外，v{APP_VER} 补齐了脑体神经总线（MCP Gateway + Opt-In Shell Shim）与安全控制面：全工作区 {TEST_CNT} 项测试与门禁全绿。我们也坚持双口径诚实汇报——真实长任务 Track 3 实测 cache_inclusive -47.28% / uncached -19.29%（冷启动 Track 1 为 +1.11%），微基准 Bench v{BENCH_VER} 检索探索压缩 -99.23%、质量升至 98.0 (+64.2)。"
             ),
         },
         # 02 比较优势 · 算力分工天平
@@ -107,7 +107,7 @@ def build_roadshow_deck() -> None:
             "svg": vis_comparative_scale(animated=True),
             "anim_caps": [
                 "Step 1/4：云端 LLM 大脑擅长高阶推理，但冷启动失忆、看不见宿主机物理态",
-                "Step 2/4：物理探索延迟 3,000ms vs 0.2ms（快 15,000 倍），探索 Token 省 99.23%",
+                "Step 2/4：物理探索延迟 3,000ms vs 0.2ms（快 15,000 倍），检索探索 Token 省 99.23%",
                 "Step 3/4：Rust 单二进制永驻本机，零云端 Token 守候感官、防撞与连续状态",
                 "Step 4/4：硅谷物业 → 决策幕僚 → 脑体分离，实现信息密度 94.5 倍跃升",
             ],
@@ -145,7 +145,7 @@ def build_roadshow_deck() -> None:
             "svg": vis_brain_body_anatomy(animated=True),
             "anim_caps": [
                 "Step 1/3：顶部 Claude / Antigravity / Cursor / Cron 均是可随时热插拔的无状态大脑",
-                "Step 2/3：统一神经总线将 43 MCP、33 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
+                "Step 2/3：统一神经总线将 43 MCP、34 CLI、7 大 Hook 与 Web 指挥舱无缝桥接",
                 "Step 3/3：永驻宿主机的六大生理器官：感官、小脑、海马体、脊柱、免疫与联邦",
             ],
             "next": "接上身体后，一次真实任务里 Agent 怎么经 MCP 和硬 Hook 使用它？删掉自带 skills 目录还能找对技能吗？",
@@ -158,14 +158,14 @@ def build_roadshow_deck() -> None:
         # 05 调用实战 · MCP × 硬 Hook 协同与清空客户端 Skills 目录后的精准路由
         {
             "eyebrow": "04 · USAGE IN ACTION · MCP × HOOK × SKILL ROUTE",
-            "title": "调用实战：Agent 如何经 MCP × 硬 Hook 使用本体（含清空 Skills 目录路由）",
-            "lead": "删掉客户端自带 <b>skills/</b> 后，实体托管宿主机 · <b>FTS5 + 4 因子打分精准返回 Top-K</b>",
+            "title": "调用实战：Agent 如何经 MCP × 硬 Hook 与冷库按需唤醒 SKILL",
+            "lead": "用 <b>skill audit → vault-park → wake</b> 瘦身常驻描述税 · <b>FTS5 + 4 因子打分返回 Top-K</b>",
             "svg": vis_agent_usage_mcp_hook_skill(animated=True),
             "anim_caps": [
                 "Step 1/4：硬 Hook（开工 brief / 写前防撞 / 写后建档与自愈）× 43 个 MCP 按需调用双轨协同",
-                "Step 2/4：删掉 ~/.agents/skills/ 等客户端自动全量加载目录，技能实体统一托管至 ~/new/skills/",
+                "Step 2/4：先 skill audit 量化常驻税，再 vault-park 迁入 skill_vault 冷库（不删源技能）",
                 "Step 3/4：运行任务时调 body_skill_route，经 FTS5 BM25 粗召回 + rank_skills 打分 + 预算裁剪",
-                "Step 4/4：仅返回 Top-3 摘要与绝对路径，大脑按需 read_file 加载命中那 1 份，省 99.9% Token",
+                "Step 4/4：按需 Inject 或带 TTL 临时 Stage 唤醒 Top-K，SessionEnd 自动 unstage 省税",
             ],
             "next": "看清一次完整调用后，深入第一器官：宿主机三层证据感官图谱与环境变化实时同步。",
             "script": (
@@ -173,8 +173,8 @@ def build_roadshow_deck() -> None:
                 "第一步是 `SessionStart` 硬 Hook：你在 Claude 或 Antigravity 里刚一开会话，`hooks.json` 自动拉起 `body_bridge.py` 执行 `agent-body brief`，零轮次把宿主机工具、活跃端口、≤120 Token 的 AOPCC 乐观租约和上一棒 150 Token 接力胶囊注入上下文。\n"
                 "第二步是任务中主动调 MCP：比如要排查 PostgreSQL 慢 SQL，大脑调用 `body_skill_route` 查技能、调 `body_fact_query` 查端口、调 `body_codegraph_bridge` 看函数调用、用 `body_lock_acquire` 锁目录。\n"
                 "第三步和第四步是动手前后的确定性硬 Hook：准备 `write_file` 或 `run_command` 时，`PreToolUse` 自动放行安全读或直连，拦截端口撞车、目录锁冲突与 `~/.ssh` 等红线；执行完成后 `PostToolUse` 异步写穿建档，万一碰壁则在 2 毫秒内塞回替代端口自愈处方。\n"
-                "再回答一个高频实战问题：如果我把客户端自带的 `~/.agents/skills/` 目录删掉了，运行任务时 Agent Body 怎么确保返回正确的 SKILL？\n"
-                "注意这里有一个清晰的前提：删掉的是客户端会全量塞进 Prompt 的本地技能目录，技能实体仍统一托管在宿主机的中立目录（如 `~/new/skills/`）。同时新增强的冷库托管 (`~/.agent-body/skill_vault/`) 支持 `skill audit` 量化固定目录泄漏 Token，`skill wake` 提供 `Inject`（仅注入当前上下文）与 `Stage`（带 TTL 临时链接 + `SessionEnd` 自动 `unstage`）。`SkillCatalogScanner` 离线只提取 Frontmatter 摘要并做防投毒脱敏，写入 `skills_catalog` 和 `skills_catalog_fts`。运行任务时，大脑调用 `body_skill_route(intent, budget=600)` 确定性返回 Top-K 路径，省 99.9% Token。"
+                "再回答一个高频实战问题：客户端把上百个 SKILL 的描述全塞进 System Prompt 怎么瘦身？\n"
+                "正确姿势不是硬删用户目录，而是走无损冷库：`agent-body skill audit` 先诚实量化常驻描述税，`vault-park` 把低频技能搬进 `~/.agent-body/skill_vault/`，也可托管在 `<workspace>/skills/`。运行任务时，大脑调用 `body_skill_route(intent, budget=600)` 确定性返回 Top-K 路径，再经 `skill wake` 走 `Inject`（一次性注入）或 `Stage`（TTL 软链 + `SessionEnd` 自动 `unstage`），随时可 `vault-restore` 还原。"
             ),
         },
         # 06 器官 1 · 宿主机三层证据图谱与 CodeGraph 显微镜
@@ -260,7 +260,7 @@ def build_roadshow_deck() -> None:
             "svg": svg_matrix_2x2(
                 [
                     {
-                        "tag": "MEMORY DEMOTION · aaebe86",
+                        "tag": "MEMORY DEMOTION",
                         "title": "错误召回分级降级与熔断",
                         "accent": C_CLAY,
                         "bg": C_CLAY_L,
@@ -271,7 +271,7 @@ def build_roadshow_deck() -> None:
                         ],
                     },
                     {
-                        "tag": "ATOMIC OVERRIDE · f71c829",
+                        "tag": "ATOMIC OVERRIDE",
                         "title": "矛盾/修订记忆原子权威覆盖",
                         "accent": C_TEAL,
                         "bg": C_TEAL_L,
@@ -282,7 +282,7 @@ def build_roadshow_deck() -> None:
                         ],
                     },
                     {
-                        "tag": "MULTIMODAL SEGMENTS · 441e2b3",
+                        "tag": "MULTIMODAL SEGMENTS",
                         "title": "内容级与多模态语义切片",
                         "accent": C_GREEN,
                         "bg": C_GREEN_L,
@@ -293,13 +293,13 @@ def build_roadshow_deck() -> None:
                         ],
                     },
                     {
-                        "tag": "MANUAL FACT ENTRY · 3081178",
+                        "tag": "MANUAL FACT ENTRY",
                         "title": "事实层三端手工收工录入",
                         "accent": C_GOLD,
                         "bg": C_GOLD_L,
                         "lines": [
                             "Assets / Segments / Nodes / Edges 统一维护",
-                            "MCP(9 fact_*) · CLI · WebUI 1:1:1 同源",
+                            "MCP(10 fact_*) · CLI · WebUI 1:1:1 同源",
                             "merge 增量合并 + fencing_token 防脑裂",
                         ],
                     },
@@ -384,18 +384,18 @@ def build_roadshow_deck() -> None:
             "next": f"架构图讲得再透，最终要拿真机实测说话。看 Benchmark v{BENCH_VER} 帕累托成绩单。",
             "script": (
                 "很多人用多 Agent 半个月后就会放弃，原因很真实：系统越用越乱——技能目录越塞越胖、不同 Agent 反复造轮子、测试完的临时服务忘关、索引越久越脏。\n"
-                "这张对比图展示了我们的四重反熵增治理闭环：第一行，诚实把 SKILL 搬进 `~/.agent-body/skill_vault/` 冷库，用 `skill audit` 量化泄漏，按需 `Inject` 或带 TTL 临时 `Stage`；第二行，用 `agent_artifacts` 表做四维碰撞检测，造新工具前先 `check-create` 防重；第三行，每个会话记下 `session_resources` 账本，收工预览后白名单回收，可复用环境先自动写笔记到 `~/new/note/` 再停服；第四行，`AntiEntropyEngine` 六维扫描漂移、孤儿切片、悬空边、过期锁、陈旧记忆和技能漂移，一键自愈。"
+                "这张对比图展示了我们的四重反熵增治理闭环：第一行，诚实把 SKILL 搬进 `~/.agent-body/skill_vault/` 冷库，用 `skill audit` 量化泄漏，按需 `Inject` 或带 TTL 临时 `Stage`；第二行，用 `agent_artifacts` 表做四维碰撞检测，造新工具前先 `check-create` 防重；第三行，每个会话记下 `session_resources` 账本，收工预览后白名单回收，可复用环境先自动写笔记到 `<workspace>/note/`（可通过 `--note-dir` 指定）再停服；第四行，`AntiEntropyEngine` 六维扫描漂移、孤儿切片、悬空边、过期锁、陈旧记忆和技能漂移，一键自愈。"
             ),
         },
         # 11 实证一 · Benchmark v4.1 帕累托二维象限跃迁图
         {
             "eyebrow": f"12 · EMPIRICAL PROOF · BENCHMARK v{BENCH_VER}",
-            "title": "实证成绩单：省 99.23% Token，上下文质量反升 +64.2 分",
-            "lead": "帕累托双门禁：<b>严禁靠丢事实骗压缩率 · 全维门禁 PASS</b>",
+            "title": "实证成绩单：长任务省 47.3% · 检索压缩 99.2% · 质量 +64.2 分",
+            "lead": "双口径诚实披露：<b>端到端 A/B 与微基准分开汇报 · 严禁靠丢事实骗压缩率</b>",
             "svg": vis_benchmark_pareto(animated=True),
             "anim_caps": [
                 "Step 1/3：二维帕累托象限——裸奔大脑落左下红区 (35.6 分)，本体跃迁右上黄金区 (98.0 分)",
-                f"Step 2/3：三大核心仪表：Token 省 99.23%、质量飙升 +64.2 分、{WL_CNT}+{MICRO_CNT}+{DQ_CNT} 全维通过",
+                f"Step 2/3：微基准检索压缩 -99.23%（质量 +64.2 分）；真实 Track 3 长任务省 -47.28%",
                 "Step 3/3：内核微秒 SLA——无锁探针 7μs、放置 33μs、3 跳图 139μs、FTS5 259μs",
             ],
             "next": "跟裸奔的自己比完，再拉上四大开源热门赛道同机真跑对决！",
@@ -429,9 +429,9 @@ def build_roadshow_deck() -> None:
             "lead": "黑屏给大脑极速调用 · <b>白屏 Web 指挥舱实时治理与一键路演</b>",
             "svg": vis_parity_console(animated=True),
             "anim_caps": [
-                "Step 1/3：左侧黑屏接口——43 MCP 工具、33 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
+                "Step 1/3：左侧黑屏接口——43 MCP 工具、34 CLI 命令、7 大硬 Hook 与 3 套内置 SKILL",
                 "Step 2/3：中央 /api/v1/parity/matrix 自动化门禁锁死 43/43 1:1:1 零漂移同源",
-                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大工作台与 7 幕沙盒真引擎剧场",
+                "Step 3/3：右侧 Web 指挥舱 (:8765) 含 10 大顶层视图（14 工作台）与 7 幕剧场",
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
@@ -442,18 +442,18 @@ def build_roadshow_deck() -> None:
         # 14 微内核与四大发行版 · 星型插件与积木塔
         {
             "eyebrow": "15 · POSTGRESQL-STYLE MICROKERNEL",
-            "title": f"微内核与周边分离：{KERNEL_CNT} 核 × {CONTRIB_CNT} 磁吸扩展 → {DIST_CNT} 大发行版积木",
-            "lead": f"Phase 70~75 · <b>Probe 6.7MB / DBA 6.4MB / Minimal 3.9MB (零 C++)</b>",
+            "title": f"微内核与周边分离：{KERNEL_CNT} 核 × {CONTRIB_CNT} 磁吸扩展 → {DIST_CNT} 款发行版（3 款冻结参考）",
+            "lead": f"主线旗舰版 `agent-body` · <b>Probe 6.7M / DBA 6.4M / Minimal 3.9M（Maintenance-Only 冻结参考）</b>",
             "svg": vis_microkernel_hub(animated=True),
             "anim_caps": [
                 f"Step 1/3：中心六边形纯机制微内核（{KERNEL_CNT} Crates · 8 Catalog · 6 Routine · 7 Hook）",
                 f"Step 2/3：{CONTRIB_CNT} 个独立 Contrib 扩展（Linux/PG/JVM/mTLS/SIEM/OTel）磁吸插入 Hook 槽",
-                "Step 3/3：右侧四座积木塔按需装配——服务器与政务云直接上 6.7MB 零 C++ 探针",
+                "Step 3/3：右侧积木塔按需装配——日常主用旗舰版，3 款精简发行版为冻结参考构建",
             ],
             "next": "微内核拆干净之后，看这套大仓如何靠确定性流水线门禁守住零腐烂。",
             "script": (
-                f"Phase 70 到 75 我们借鉴 PostgreSQL 做了一场彻底的微内核手术：左边中心六边形只留最纯粹的机制，{CONTRIB_CNT} 个行业与运维能力全部做成外围磁吸 Contrib 扩展，受 arch-check 严防跨层污染。\n"
-                "看右边四座积木高度对比：开发机继续用全功能旗舰版，上服务器和政务云直接用 6.7MB 的 probe 或 6.4MB 的 dba，零 libc++、零 DuckDB 运行时依赖。"
+                f"我们借鉴 PostgreSQL 做了清晰的微内核分层：左边中心六边形只留最纯粹的机制，{CONTRIB_CNT} 个行业与运维能力做成外围 Contrib 扩展，受 arch-check 严防跨层污染。\n"
+                "看右边四座积木对比：日常开发主力推荐使用全功能旗舰版 `agent-body`；`distributions/` 下的 `probe`（6.7MB）、`dba`（6.4MB）和 `kernel-minimal`（3.9MB）定位为 **Maintenance-Only 冻结参考构建**（需传 `--manifest-path` 独立编译），零 libc++、零 DuckDB 运行时依赖。"
             ),
         },
         # 15 工程账单 · 七重确定性安检流水线
@@ -625,13 +625,13 @@ def build_roadshow_deck() -> None:
                     },
                     {
                         "tag": "B2 GATEWAY · 聚合代理",
-                        "title": "P99 < 2ms · minimal 4 工具",
+                        "title": "P99 < 2ms · Gateway minimal",
                         "accent": C_GREEN,
                         "icon": "shield",
                         "lines": [
-                            "agent-body mcp --gateway 纳管三方 MCP",
+                            "agent-body mcp --gateway (config.toml 配置上游)",
                             "SHA-256 钉扎 Fail-Closed + 注入扫描",
-                            "minimal 档位 < 6KB · PDP/IFC/蒸馏/审计",
+                            "10 核心前门 3.6KB + 上游 defer_loading",
                         ],
                     },
                     {
@@ -652,7 +652,7 @@ def build_roadshow_deck() -> None:
             "script": (
                 f"v{APP_VER} 在零新增外部依赖的前提下，按 RFC 24 完成了脑体神经总线三阶段闭环。\n"
                 "B1 把 6 家客户端收敛到声明式能力矩阵与四条正交原语；\n"
-                "B2 的 `agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms），并新增仅 4 个核心工具、< 6KB 的 `minimal` 认知档位；\n"
+                "B2 的 `agent-body mcp --gateway [--gateway-profile minimal|full]` 接管第三方 MCP 工具流量（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms）；Gateway `minimal` 暴露 10 个 `core` 前门工具（3.6KB）+ 上游 `defer_loading: true` 与确定性错误导航；\n"
                 "B3 交付第 34 组 CLI `agent-body shim {install,status,uninstall}`，为软规则客户端提供 opt-in 边界垫片，零 DB 启停、零改写 shell rc、100% 无残留卸载，只读快路径实测 p50=1µs / p99=21µs，让主权账本诚实区分三种执行力等级。"
             ),
         },
@@ -665,16 +665,16 @@ def build_roadshow_deck() -> None:
                 kicker="NEXT-GEN OS EMBODIED SUBSTRATE FOR AI AGENTS",
                 headline="让每个瞬态大脑，一着陆就拥有耳聪目明的物理身体",
                 pillars=[
-                    ("1. 编译自检 (1 分钟)", "cargo build --release -p agent-body-probe", "旗舰 / probe 6.7M / dba 6.4M"),
-                    ("2. 接入大脑 (2 分钟)", "挂载 MCP + 自动生成 7 大 Hook", "Antigravity / Claude / Cursor"),
-                    ("3. 真机验真 (2 分钟)", "agent-body bench run --suite full", "Web :8765 体验 7 幕剧场"),
+                    ("1. 一键安装 (1 分钟)", "bash scripts/install.sh && agent-body init --client claude --profile core", "默认 core/minimal 10 工具 (3.6KB)"),
+                    ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
+                    ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],
                 open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (34 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (
                 "过去五十年的操作系统是为人类设计的；在智能体时代，操作系统需要一层原生面向 AI 大脑的具身底座，管好感官、反射、连续性和代谢稳态。\n"
-                "只需三步五分钟：编出旗舰版或 6.7MB 零依赖探针、挂载 MCP 与 Hooks、跑一遍 Benchmark 和 Web 指挥舱，就能亲眼看到省下 99% 探索 Token 且质量飙升的实测效果。感谢聆听！"
+                "只需三步五分钟：先跑 `scripts/install.sh` 与 `agent-body init --client claude --profile core` 挂载 10 个核心前门工具；按需开启 `mcp --gateway` 聚合第三方 MCP、opt-in `shim install` 守卫高危命令或用 `skill audit`/`vault-park` 瘦身常驻税；最后打开 `agent-body web`（`:8765`）与 `bench run`，亲自验证真实长任务省费（Track 3 -47.3%）与微基准检索压缩（-99.2%）效果。感谢聆听！"
             ),
         },
     ]

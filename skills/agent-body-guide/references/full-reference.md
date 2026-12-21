@@ -1,6 +1,6 @@
 # Agent Body 全量参考手册 (agent-body-guide Reference)
 
-> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、43 个原生 MCP 工具全表、`body_state` 66 个 action 明细、33 个顶层 CLI 子命令分组与活体治理速查。
+> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、43 个原生 MCP 工具全表、`body_state` 66 个 action 明细、34 个顶层 CLI 子命令分组与活体治理速查。
 > 详细部署与参数口径另见 [INSTALL.md](../../../INSTALL.md)、[config.example.toml](../../../config.example.toml) 与 [04-mcp-integration.md](../../../docs/manual/04-mcp-integration.md)。
 
 ---
@@ -97,7 +97,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ## 三、43 个原生 MCP 工具全景矩阵
 
-默认 `core` 档仅暴露 10 个高频工具（Schema 体积压减约 92%，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (18) / `ops` (20) / `full` (43)。
+默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，Schema 体积压减 `92.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (18) / `ops` (20) / `full` (43)。`v1.4.0` 支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
@@ -167,7 +167,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ---
 
-## 四、33 个顶层 CLI 子命令全览
+## 四、34 个顶层 CLI 子命令全览
 
 可通过 `agent-body <cmd> --help` 查看完整子命令与参数。
 
@@ -175,7 +175,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 |---|---|---:|
 | **初始化 / 生命周期 / 服务** | `init`、`uninstall`、`status`、`preflight`、`daemon`、`mcp`、`web`、`tui`、`close`、`gc`、`platform` | 11 |
 | **感知 / 检索 / 放置 / 拓扑** | `brief`、`place`、`asset`、`env`、`memory`、`links`、`changes`、`fact`、`storage`、`analytics` | 10 |
-| **协作 / 生态 / 联邦** | `coordination`、`hooks`、`distill`、`mcp-catalog`、`skill`、`service`、`mesh` | 7 |
+| **协作 / 生态 / 联邦** | `coordination`、`hooks`、`shim`、`distill`、`mcp-catalog`、`skill`、`service`、`mesh` | 8 |
 | **本体 / 基准 / 审计 / 演示** | `body`、`demo`、`bench`、`feedback`、`audit` | 5 |
 
 ---
@@ -255,7 +255,7 @@ agent-body skill collisions
 agent-body skill check-create --kind skill --name my-tool --description "意图描述"
 agent-body skill promote-canonical <artifact_id>
 
-# 7) 任务后临时实证环境回收账本（默认 dry-run；reusable_env 自动记 ~/new/note/ 后停服）
+# 7) 任务后临时实证环境回收账本（默认 dry-run；reusable_env 自动记 <workspace>/note/ 后停服）
 agent-body body session resources <session_id>
 agent-body body session reclaim <session_id>           # 先预览
 agent-body body session reclaim <session_id> --apply   # 确认后回收
@@ -263,6 +263,17 @@ agent-body body session reclaim <session_id> --apply   # 确认后回收
 # 8) 活元数据 6D 反熵增巡检与自纠错（CLI / MCP / WebUI 三端直连对等）
 agent-body feedback anti-entropy
 agent-body feedback anti-entropy --repair --dry-run
+
+# 9) v1.3/v1.4 记忆品质治理、MCP Gateway 与 Opt-In Shell Shim
+agent-body memory quality --json
+agent-body memory boost <mem_id>
+agent-body memory downweight <mem_id>
+agent-body memory govern                               # 默认 dry-run，加 --apply 执行
+agent-body memory recompile --json
+agent-body mcp --gateway --gateway-profile minimal     # 上游与钉扎见 config.toml [gateway]
+agent-body shim install [--commands git,docker,psql,cargo,curl] [--dry-run]
+agent-body shim status
+agent-body shim uninstall [--dry-run]
 ```
 
 > **用户态三道同步写穿屏障**：写穿失效为纯用户态同步机制（非 eBPF、零特权、无异步竞态）：① Hook 内联写穿 → ② Shell 写重定向追踪 → ③ 读时 `stat` 兜底。

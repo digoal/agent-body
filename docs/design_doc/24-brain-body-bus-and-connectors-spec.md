@@ -2,7 +2,7 @@
 
 > **状态**：`Implemented · v1.4.0`（B1 `941e0a4` / B2 `1a68207` / B3 `b38d99a` 全部合入并验证）
 > **基线版本**：`agent-body v1.4.0`（`27` 顶层模块 · `43` 原生 MCP 工具 / `body_state` `66` actions · `34` CLI 命令 · `66` 核心方法 + `13` 窄能力 SPI · `37` 张 SQLite 逻辑表 · `3` 微内核 Crate + `11` `contrib/` 标准五件套 + `3` 精简发行版 · `29` 套 / `1051` 全工作区测试）
-> **实证指标**：`minimal` 4 工具 `< 6KB` · MCP Gateway 回环额外延迟 **P99 `< 2ms`** · Shell Shim 只读快路径 **`p50=1µs / p99=21µs`** (`< 5ms` SLA) · 零新增外部 Cargo 依赖 · 全工作区 `1045 passed / 0 failed / 6 ignored`
+> **实证指标**：Gateway `minimal` 10 核心前门工具 `3.6KB`（+ 上游 `defer_loading: true`） · MCP Gateway 回环额外延迟 **P99 `< 2ms`** · Shell Shim 只读快路径 **`p50=1µs / p99=21µs`** (`< 5ms` SLA) · 零新增外部 Cargo 依赖 · 全工作区 `1045 passed / 0 failed / 6 ignored`
 > **前置规格**：[05-architecture.md](05-architecture.md) · [06-api-spec.md](06-api-spec.md) · [11-security-spec.md](11-security-spec.md) · [20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)
 
 ---
@@ -29,7 +29,7 @@
 
 1. **N 客户端 × M 接入面点对点耦合**：[src/hooks/](../../src/hooks/) 已膨胀至 `38` 个文件（~2.2MB）；[src/hooks/bridge_clients.rs](../../src/hooks/bridge_clients.rs)（总计 `1100` 行，含测试）与 [src/hooks/client_gen.rs](../../src/hooks/client_gen.rs)（总计 `1007` 行，含测试）把 `Agy / Claude / Cursor / Codex / Hermes / Git` 硬编码枚举并逐家适配。同时 `ReadLedger`、`ShellGuard`、`Distill`、`SovereignLedger`、`TokenAudit` 等与 Hook 无关的通用反射中间件全部混居在 `src/hooks/` 下。
 2. **管得住自己，管不住邻居（旁路盲区）**：当前 [src/api/mcp.rs](../../src/api/mcp.rs) 的 `McpServer` 只是众多平级 MCP 中的一个。大脑调用其他第三方 MCP 工具，或运行在缺乏原生 `PreToolUse` 的 `soft_rules_only` 客户端时，[src/body/pdp_engine.rs](../../src/body/pdp_engine.rs) 中央 PDP 与 IFC 污点保险库存在旁路风险。
-3. **模型认知面与机器控制面混同**：对外 `1:1:1` 同源暴露 `43` MCP 工具（含 `body_state` `66` actions）、`33` CLI 与 Web Parity API，对程序治理与人类运维极为清晰，但对瞬态大模型而言，菜单越庞大、决策熵越高；应通过 Gateway 聚合与 `minimal` profile 将“主动调用”进一步下沉为“被动拦截 + 错即导引”。
+3. **模型认知面与机器控制面混同**：对外 `1:1:1` 同源暴露 `43` MCP 工具（含 `body_state` `66` actions）、`34` CLI 与 Web Parity API，对程序治理与人类运维极为清晰，但对瞬态大模型而言，菜单越庞大、决策熵越高；应通过 Gateway 聚合与 `minimal` profile（10 个 `core` 前门 + 上游 `defer_loading`）将“主动调用”进一步下沉为“被动拦截 + 错即导引”。
 
 ---
 
@@ -230,7 +230,7 @@ pub trait ReflexMiddleware: Send + Sync {
 | 阶段 | 核心交付 | 量化验收标准 |
 | :--- | :--- | :--- |
 | **B1 · 总线抽象与 `hooks/` 解耦** | ✅ `941e0a4`：落地 `src/hooks/bus/{mod,pipeline,types}.rs`（4 原语 + `ReflexPipeline`）、`ClientCapabilityProfile`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；拆瘦 `bridge_clients.rs` / `client_gen.rs` | 既有测试全绿；新增能力矩阵协商单测；`make quality-gate` 全部 PASS（0 drift、0 `unwrap`/`expect`、`>1000L` = 0） |
-| **B2 · MCP Gateway 与认知面收敛** | ✅ `1a68207`：落地 `agent-body mcp --gateway`、`src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs`、`src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`、SHA-256 钉扎 Fail-Closed + PDP/IFC + 蒸馏 + 审计、`minimal` 4 工具 profile（`< 6KB`） | `tests/mcp_gateway_integration.rs` 全绿：100% 覆盖 PDP/IFC/钉扎 Fail-Closed 与双域审计；本地回环额外延迟 **P99 `< 2ms`** |
+| **B2 · MCP Gateway 与认知面收敛** | ✅ `1a68207`：落地 `agent-body mcp --gateway [--gateway-profile <minimal\|full>]`（上游配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`）、`src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs`、`src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`、SHA-256 钉扎 Fail-Closed + PDP/IFC + 蒸馏 + 审计、Gateway `minimal`（10 个 `core` 前门 `3.6KB` + 上游 `defer_loading: true`） | `tests/mcp_gateway_integration.rs` 全绿：100% 覆盖 PDP/IFC/钉扎 Fail-Closed 与双域审计；本地回环额外延迟 **P99 `< 2ms`** |
 | **B3 · Shell Shim 与 `soft_rules_only` 闭环** | ✅ `b38d99a`：落地 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`、第 34 组 CLI `agent-body shim {install,status,uninstall}`、`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only` | `tests/shell_shim_integration.rs` 全绿：零 DB 启停、无残留卸载、只读快路径 **`p50=1µs / p99=21µs`** (`< 5ms` SLA) |
 
 ---

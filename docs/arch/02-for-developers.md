@@ -72,7 +72,7 @@ graph TD
 | `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | `McpConfigScanner`, `SkillCatalogScanner`, `ExternalContactsManager`, `ContextBudgetRouter` |
 | `src/hooks/` | HOOK 事件总线、自动同步、客户端生成（含 `token_optimizer.py`/`.ripgreprc`）、PreToolUse Token Guard 与碰壁秒级自愈 | `EventBus`, `AutoSyncEngine`, `ClientHookGenerator`, `TokenGuardEngine`, `OptimisticFailureDiagnoser` |
 | `src/session/` | 会话生命周期自动绑定与安全归档 | `SessionManager`, `SessionLifecycleManager` |
-| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 14 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
+| `src/web/` | 内嵌轻量 HTTP 引擎与昼夜蓝图 10 视图 / 14 大工作台 | `WebServer`, `HttpRequest`, `TopologyGraph`, `LockViewItem` |
 | `src/preflight/` | 运行时依赖预检与降级保护 | `PreflightChecker`, `PreflightReport`, `CheckItem` |
 | `src/brief/` | 自适应情境上下文组装器与 AOPCC 乐观租约 | `BriefAssembler`, `BriefQuality`, `OptimisticLeaseEngine` |
 | `src/changes/` | 宿主变更历史与开工回溯摘要 | `ChangesEngine` |
@@ -87,7 +87,7 @@ graph TD
 ## 二、本地开发环境与日常命令流
 
 ### 1. 环境准备与依赖
-本项目基于 Rust 1.99.0+ 构建。编译 DuckDB bundled 与 SQLite bundled 需要基础 C/C++ 工具链：
+本项目基于 Rust 1.89+ 构建。编译 DuckDB bundled 与 SQLite bundled 需要基础 C/C++ 工具链：
 
 ```bash
 # Ubuntu / Debian
@@ -103,13 +103,15 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 1. 快速语法与类型检查 (耗时约 2~4 秒)
 cargo check
 
-# 2. 运行全工作区 807 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
+# 2. 运行全工作区 1051 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
 RUST_TEST_THREADS=1 cargo test --workspace
 
-# 2b. 单独校验微内核防腐边界、Playwright WebUI 14 大工作台 + 老库迁移 E2E 与精简发行版自检
-make arch-check && make verify-webui
-cargo build --release -p agent-body-kernel-minimal -p agent-body-probe -p agent-body-dba
-./target/release/agent-body-probe self-check && ./target/release/agent-body-dba self-check
+# 2b. 单独校验微内核防腐边界、Playwright WebUI 10 视图 / 14 大工作台 + 老库迁移 E2E 与精简发行版（Maintenance-Only 冻结参考构建）
+make arch-check && make verify-webui && make check-extensions
+cargo build --locked --release --manifest-path distributions/kernel-minimal/Cargo.toml
+cargo build --locked --release --manifest-path distributions/aiops-probe/Cargo.toml
+cargo build --locked --release --manifest-path distributions/dba-sentinel/Cargo.toml
+./distributions/aiops-probe/target/release/agent-body-probe self-check && ./distributions/dba-sentinel/target/release/agent-body-dba self-check
 
 # 3. 运行特定模块的单元测试 (如测试 web 模块)
 cargo test web::tests
@@ -269,4 +271,4 @@ pub fn check_custom_feature() -> CheckItem {
 - **Web REST 模块化路由 (`src/web/parity_api/`)**：通过 `try_route_prefixed` 按域拆分为 `memory_endpoints.rs`（`demote`/`restore`/`conflicts`/`override`）、`fact_manual_endpoints.rs`（`facts/manual/asset`、`assets/segments`、`facts/nodes`、`facts/edges`）、`skill_vault_endpoints.rs`（`audit`/`vault/park`/`vault/restore`/`wake`/`unstage`）、`artifact_endpoints.rs`（`artifacts`/`collisions`/`check-create`/`promote`）、`session_resource_endpoints.rs`（`sessions/:id/{resources,reclaim}`）与 `anti_entropy_endpoints.rs`（直连 `Storage` 执行 6D 巡检与修复）。
 - **MCP `body_state` 66 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。
 - **`v1.3.0` M0–M4 新增核心模块与 CLI 瘦身**：`src/cli_subcommands/`（`ops.rs`/`data.rs`）与 `src/cli_handlers/`（`core.rs`/`ops.rs`）模块化拆分；M0 `src/storage/sqlite_provider/cold_export.rs` + `kernel/body-kernel/src/fault_injection.rs`；M1 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`；M2 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`；M3 `kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` + `kernel/body-kernel/src/conformance.rs`；M4 `src/coordination/{vqueue,task_claim}.rs` + `src/mesh/federation.rs` + `kernel/body-protocol/src/federation.rs` + `src/storage/state_branch.rs`。
-- **`v1.4.0` RFC 24 脑体神经总线新增模块**：B1 `src/hooks/bus/{mod,pipeline,types}.rs` + `src/hooks/connectors/{mod,native,native_render}.rs` + `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；B2 `src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`（`agent-body mcp --gateway` 与 `minimal` 4 工具 profile）；B3 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`（`agent-body shim install|status|uninstall` 与 `SovereignLedger` 3 级执行力分层）。
+- **`v1.4.0` RFC 24 脑体神经总线新增模块**：B1 `src/hooks/bus/{mod,pipeline,types}.rs` + `src/hooks/connectors/{mod,native,native_render}.rs` + `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；B2 `src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`（`agent-body mcp --gateway`，`--gateway-profile minimal|full`；`minimal` 别名映射到 `core` 10 工具前置档位并将上游标为 `defer_loading`）；B3 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`（`agent-body shim install|status|uninstall` 与 `SovereignLedger` 3 级执行力分层）。

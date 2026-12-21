@@ -17,9 +17,9 @@ Agent Body 是脑体分离架构下驻留宿主机的 **Agent 本体（宿主机
 在编译前，请确保环境中已具备 Rust 与 Cargo 工具链：
 
 ```bash
-# 检查 Rust 编译器版本 (要求 >= 1.89，推荐 1.99+)
+# 检查 Rust 编译器版本 (要求 >= 1.89)
 rustc --version
-# 输出示例: rustc 1.99.0 (...)
+# 输出示例: rustc 1.89.0 (...)
 
 # 若提示命令未找到，请加载环境变量
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -30,7 +30,14 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ---
 
-## 2. 源码获取与编译
+## 2. 安装与源码编译
+
+### 2.0 一键安装（推荐，免手动配环境）
+```bash
+bash scripts/install.sh
+agent-body init --client claude --profile core
+```
+> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3.6 KB`）。如需从源码构建，请继续看下面 2.1。
 
 ### 2.1 编译 Release 生产二进制
 进入项目根目录，直接使用 Cargo 执行生产编译优化：
@@ -59,8 +66,8 @@ make install
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-### 2.3 精简发行版编译与自检（零 C++/DuckDB 依赖）
-针对仅需服务端/数据库只读采集而无需 DuckDB 与 Web UI 的场景，可按需编译纯 Rust 精简发行版（`3.9~6.7 MB`，各发行版独立于根 workspace，需传 `--manifest-path`）：
+### 2.3 精简发行版编译与自检（Maintenance-Only 冻结参考发行版）
+针对仅需服务端/数据库只读采集而无需 DuckDB 与 Web UI 的场景，可按需编译纯 Rust 精简发行版（`3.9~6.7 MB`，目前定位为 **Maintenance-Only 冻结参考构建**，各发行版独立于根 workspace，需传 `--manifest-path`）：
 
 ```bash
 cargo build --release --manifest-path distributions/kernel-minimal/Cargo.toml
@@ -137,14 +144,16 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 最近更新资产:
   *(暂无已纳管资产，可通过 agent-body asset scan 扫描录入)*
 最近长期记忆:
-  - [decision] 决定选用 Rust 1.99 与 SQLite 编写 Agent Body 核心进程 (ID: mem-82ecbb7b...)
+  - [decision] 决定选用 Rust 1.89+ 与 SQLite 编写 Agent Body 核心进程 (ID: mem-82ecbb7b...)
 ```
 
 至此，Agent Body 已在您的宿主环境中顺利就绪！
 
 ---
 
-## 5. 下一步阅读
-- 想要理解Agent 本体的白名单深度递归与黑名单阻断原则？请阅读 [02-core-concepts.md](02-core-concepts.md)。
+## 5. 下一步做什么
+- **聚合多 MCP Server 省 Schema Token**：在 `~/.agent-body/config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，运行 `agent-body mcp --gateway --gateway-profile minimal`（详见 [04-mcp-integration.md](04-mcp-integration.md)）。
+- **给高危 CLI 加可选安全垫片（不改 `~/.zshrc`）**：运行 `agent-body shim install --commands git,docker,psql,cargo,curl` 并按需前置 `~/.agent-body/shim/bin` 到单个会话 `PATH`。
+- **瘦身常驻 SKILL 描述税**：运行 `agent-body skill audit` → `agent-body skill vault-park <SKILL>`，按需用 `skill wake` 唤醒（详见 [06-advanced-features.md](06-advanced-features.md)）。
+- 想要理解 Agent 本体的白名单深度递归与黑名单阻断原则？请阅读 [02-core-concepts.md](02-core-concepts.md)。
 - 想要查看完整的命令行参数与实操大全？请阅读 [03-cli-reference.md](03-cli-reference.md)。
-- 想要让 Claude Desktop / Cursor / Antigravity Agent 直接调用Agent 本体？请阅读 [04-mcp-integration.md](04-mcp-integration.md)。

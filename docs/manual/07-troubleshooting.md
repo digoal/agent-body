@@ -157,3 +157,45 @@
 | `OBS-03` | `critical` | 算子/探针整体错误率超过 10% | 查看 `recent_slow_or_failed` 中的 `trace_id` 与 `detail` 定位源因 |
 | `OBS-04` | `warn` | 内核等待事件 P95 延迟 `>= 250ms` | 检查锁争用、外部探针阻塞或后台协程频率 |
 | `OBS-05` | `warn` | SIEM 环形缓冲丢弃审计事件 | 调高 `SiemSinkConfig.ring_capacity` 或缩短 flush 间隔 |
+
+---
+
+## 7. v1.3 / v1.4 排障：MCP Gateway、Opt-In Shell Shim、记忆治理与扩展构建
+
+### Q15: MCP Gateway 触发 `[GATEWAY_DENY] code=MINIMAL_PROFILE_DEFERRED` 或 SHA-256 钉扎 Fail-Closed 阻断怎么办？
+- **原因**:
+  1. 在 `--gateway-profile minimal` 模式下，Gateway 仅暴露 10 个 `core` 前置工具并将上游第三方工具标为 `defer_loading: true`，直接调用被延迟加载的上游工具会返回 `[GATEWAY_DENY] code=MINIMAL_PROFILE_DEFERRED`；
+  2. 若上游工具描述或二进制哈希与 `config.toml` 中 `[gateway]` / `[[gateway.upstreams]]` 钉扎值不一致（或包含递归注入/不可见 Unicode），Fail-Closed 策略会立即阻断转发。
+- **解决方法**:
+  - 核查 `~/.agent-body/config.toml` 的 `[gateway]` 与 `[[gateway.upstreams]]` 配置（上游列表、SHA-256 钉扎与脱敏蒸馏均在配置文件维护，不存在 `--upstream` / `--pin-file` CLI 参数）；
+  - 确认上游工具安全且可信后，按需切换为 `agent-body mcp --gateway --gateway-profile full`，或更新对应 SHA-256 钉扎指纹。
+
+### Q16: Opt-In Shell Shim 触发 exit `126`（`[SHIM_DENY]` + `Recovery:`）或需要核查/无残留卸载怎么办？
+- **说明**: Shell Shim 仅在 `~/.agent-body/shims/` 安装单二进制 `argv[0]` 垫片，零 DB 启停、绝不改写 `~/.zshrc` / `~/.bashrc` / 全局 `PATH`；保守只读快路径实测 `p50=1µs / p99=21µs`，慢路径命中高危规则时返回 exit `126`、`[SHIM_DENY]` 与 `Recovery:` 结构化修复提示。
+- **排查与卸载命令**:
+  ```bash
+  agent-body shim status --json
+  # 预览或执行 100% 无残留卸载
+  agent-body shim uninstall --dry-run
+  agent-body shim uninstall
+  ```
+
+### Q17: 在仓库根目录执行 `cargo build -p agent-body-probe` 报错找不到 package 怎么办？
+- **原因**: `distributions/` 下的 `aiops-probe`、`dba-sentinel`、`kernel-minimal` 属于 **Maintenance-Only 冻结参考构建**，独立于根 workspace，直接传 `-p agent-body-probe` 会找不到成员包。
+- **解决方法**: 改用根 `Makefile` 目标或显式指定 `--manifest-path`：
+  ```bash
+  make check-extensions
+  cargo build --release --manifest-path distributions/aiops-probe/Cargo.toml --target-dir target
+  ```
+
+### Q18: 长期记忆失真、相互冲突或召回排序偏低时如何治理？
+- **解决方法**: 使用 `v1.3.0` 记忆品质治理与血缘命令逐级处理（均默认安全预览或保留 Append-Only 血缘）：
+  ```bash
+  agent-body memory quality --json              # 查看品质分层 (golden/healthy/cooling/low)
+  agent-body memory demote <mem_id> --reason "版本过时"
+  agent-body memory override --supersede <old_id> --content "最新权威结论"
+  agent-body memory boost <mem_id>              # 正向加权高价值记忆
+  agent-body memory downweight <mem_id>         # 软降权（保留召回但下沉排序）
+  agent-body memory govern                      # 默认 dry-run 预览衰减与归档，确认后加 --apply
+  agent-body memory recompile --json            # 重建 FTS5、推进 epoch 并生成 SHA-256 收据
+  ```
