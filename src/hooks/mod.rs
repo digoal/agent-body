@@ -53,9 +53,15 @@ pub use client_gen::{
     ClientHookGenerator, ClientType, GeneratedCompanionFile, GeneratedHookConfig,
 };
 pub use connectors::{
-    compute_upstream_digest, evaluate_upstream_supply_chain, gateway_default_pdp_engine,
-    namespace_tool_name, split_namespaced_tool, McpGatewayConnector, NativeHookConnector,
-    UpstreamSupplyChainOutcome,
+    compute_upstream_digest, default_shim_dir, evaluate_shim_command,
+    evaluate_upstream_supply_chain, format_install_report, format_shim_deny_stderr,
+    format_status_report, format_uninstall_report, gateway_default_pdp_engine, has_active_shims,
+    install_shims, is_readonly_fast_path, is_shim_dir_on_path, is_supported_shim_command,
+    namespace_tool_name, resolve_real_binary, shell_shim_default_pdp_engine, shim_status,
+    split_namespaced_tool, try_dispatch_argv0_shim, uninstall_shims, McpGatewayConnector,
+    NativeHookConnector, ShellShimConnector, ShimCommandStatus, ShimEvalOutcome,
+    ShimInstallOptions, ShimInstallReport, ShimManifest, ShimStatusReport, ShimUninstallReport,
+    UpstreamSupplyChainOutcome, SHIM_COMMANDS, SHIM_DENY_EXIT_CODE,
 };
 pub use middleware::{
     AuditObservation, CapabilityAuditMiddleware, DistillPostMiddleware, DualAuditMiddleware,

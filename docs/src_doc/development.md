@@ -2,7 +2,7 @@
 
 > **版本**: v1.3.0 (Rust Edition)
 > **更新时间**: 2026-12-21
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 33 CLI · 66 核心 SPI + 13 窄能力 SPI · 37 SQLite 逻辑表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **1029 项全工作区测试（1023 passed / 0 failed / 6 ignored）**
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 37 SQLite 逻辑表 · 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **1051 项全工作区测试（1045 passed / 0 failed / 6 ignored）**
 
 ---
 
@@ -38,7 +38,7 @@ agent-body/
 ├── Cargo.toml               # Rust Workspace 与旗舰依赖配置
 ├── Cargo.lock               # 依赖版本精确锁定
 ├── build.rs                 # 编译期 Git Hash / 构建时间 / 目标平台注入
-├── Makefile                 # 构建、7 项门禁、1029 测试、Playwright 双门禁、热重启与镜像同步
+├── Makefile                 # 构建、7 项门禁、1051 测试、Playwright 双门禁、热重启与镜像同步
 ├── Dockerfile               # 多阶段镜像（旗舰版 + 零 C++ --target probe 精简镜像）
 ├── docker-compose.yml       # 容器化编排参考配置
 ├── config.example.toml      # 完整注释的配置模板（含 [workspace]、[memory].pg_tx 与三态/Token Guard [runtime]）
@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 28 个集成、契约、M1安全对抗、MCP Gateway、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1038 项测试)
+├── tests/                   # 29 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1051 项测试：1045 passed / 0 failed / 6 ignored)
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
@@ -76,6 +76,7 @@ agent-body/
 │   ├── shell_guard_regression.rs      # Shell Guard 高危路径(.ssh/.gnupg/.agent-body)与 rm -rf 逃逸回归测试
 │   ├── m1_security_adversarial.rs     # M1 对抗安全套件（42 用例 IFC 双标签/secret_ref Vault/PDP/轨迹守卫/PID 校验/P99 <500μs）
 │   ├── mcp_gateway_integration.rs     # B2 MCP Gateway 聚合代理（stdio 上游、供应链钉扎 Fail-Closed、PDP/IFC/Distill/轨迹守卫、双域审计、minimal/full 与 P99 <2ms）
+│   ├── shell_shim_integration.rs      # B3 Shell Shim 边界垫片（opt-in install/status/uninstall 零残留、无 Hook 硬阻断/Recovery/端口锁/双域审计、只读快路径 <5ms 与 SovereignLedger 诚实分级）
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
@@ -91,7 +92,7 @@ agent-body/
 
 ## 三、常用构建、测试与质量门禁命令
 
-> 当前全工作区基线：1029 项测试（1023 passed / 0 failed / 6 ignored；根包 960 + doctest 1 + kernel/protocol/sdk 59 + ext-graph-relate/ext-mem-pg-tx 9）。
+> 当前全工作区基线：1051 项测试（1045 passed / 0 failed / 6 ignored；根包 982 + doctest 1 + kernel/protocol/sdk 59 + ext-graph-relate/ext-mem-pg-tx 9）。
 
 ### 1. 7 项确定性质量门禁（零警告 / 零漂移 / 零 Panic）
 
@@ -101,7 +102,7 @@ make quality-gate
 # 串联执行: evolution-check + citizen-audit + arch-check + lint-panic + lint-hygiene + lint-strict + verify-tooling
 ```
 
-### 2. 全工作区 1029 项测试（根包 `960` + doctest `1` + `kernel`/`protocol`/`sdk` `59` + `ext-graph-relate`/`ext-mem-pg-tx` `9`）
+### 2. 全工作区 1051 项测试（根包 `982` + doctest `1` + `kernel`/`protocol`/`sdk` `59` + `ext-graph-relate`/`ext-mem-pg-tx` `9`）
 
 ```bash
 # 推荐设置 RUST_TEST_THREADS=1 避免微基准 SLA 断言受多核 CPU 争抢抖动

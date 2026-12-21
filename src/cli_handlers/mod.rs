@@ -76,6 +76,7 @@ pub fn dispatch(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
         Commands::Storage { .. }
         | Commands::Init { .. }
         | Commands::Uninstall { .. }
+        | Commands::Shim { .. }
         | Commands::Coordination { .. }
         | Commands::Preflight { .. }
         | Commands::Web { .. }

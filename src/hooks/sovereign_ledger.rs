@@ -20,6 +20,8 @@ use crate::config::Config;
 use crate::ecosystem::skill_vault::{
     audit_context_leak, default_native_skill_dirs, default_vault_root,
 };
+use crate::hooks::bus::ClientCapabilityProfile;
+use crate::hooks::connectors::shim_lifecycle::{default_shim_dir, has_active_shims};
 use crate::hooks::token_audit::{TokenAuditAnalyzer, TokenAuditOptions};
 use crate::hooks::token_audit_helpers::round1;
 use crate::hooks::token_guard::TokenGuardPolicy;
@@ -63,6 +65,8 @@ pub struct VendorConflictMoatSummary {
     pub brains_detected: Vec<String>,
     #[serde(default)]
     pub brains_enforced: Vec<String>,
+    #[serde(default)]
+    pub brains_enforced_via_shim: Vec<String>,
     #[serde(default)]
     pub brains_read_only: Vec<String>,
     pub cross_brain_sessions: usize,
@@ -141,7 +145,7 @@ struct BrainAgg {
 pub struct SovereignLedgerEngine;
 
 impl SovereignLedgerEngine {
-    /// 使用显式隔离目录与可选存储构造账本（单测与自定义编排用）
+    /// 使用显式隔离目录与可选存储构造账本（单测与自定义编排用，默认不探测宿主机 shim 目录）
     pub fn build(
         analyzer: &TokenAuditAnalyzer,
         opts: &TokenAuditOptions,
@@ -150,6 +154,28 @@ impl SovereignLedgerEngine {
         native_skill_dirs: &[PathBuf],
         vault_root: &Path,
     ) -> Result<SovereignLedgerReport> {
+        Self::build_with_shim_dir(
+            analyzer,
+            opts,
+            policy,
+            storage,
+            native_skill_dirs,
+            vault_root,
+            None,
+        )
+    }
+
+    /// 使用显式隔离目录、可选存储与显式 Shell Shim 目录构造账本（诚实区分 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`）
+    pub fn build_with_shim_dir(
+        analyzer: &TokenAuditAnalyzer,
+        opts: &TokenAuditOptions,
+        policy: &TokenGuardPolicy,
+        storage: Option<&Storage>,
+        native_skill_dirs: &[PathBuf],
+        vault_root: &Path,
+        shim_dir: Option<&Path>,
+    ) -> Result<SovereignLedgerReport> {
+        let shim_active = shim_dir.map(has_active_shims).unwrap_or(false);
         let max_per_client = if opts.client.is_some() {
             opts.latest.clamp(1, 20)
         } else if opts.latest <= 1 {
@@ -269,7 +295,8 @@ impl SovereignLedgerEngine {
                         + a.total_cache_creation_tokens as f64 * 1.25
                         + a.total_cache_read_tokens as f64 * 0.1,
                 );
-                let enforcement_tier = brain_enforcement_tier(&client).to_string();
+                let enforcement_tier =
+                    brain_enforcement_tier_with_shim(&client, shim_active).to_string();
                 let family = normalize_checkpoint_brain_family(&client);
                 let enforced = a.distill_hits > 0
                     || a.read_ledger_hook_denies > 0
@@ -278,6 +305,8 @@ impl SovereignLedgerEngine {
                     || checkpoint_from_families.contains(&family);
                 let control_plane_status = if enforced {
                     "active_enforced".to_string()
+                } else if enforcement_tier == "enforced_via_shim" {
+                    "enforced_via_shim".to_string()
                 } else {
                     "read_only_log".to_string()
                 };
@@ -307,6 +336,11 @@ impl SovereignLedgerEngine {
         q_b.brains_enforced = per_brain
             .iter()
             .filter(|r| r.control_plane_status == "active_enforced")
+            .map(|r| r.brain_client.clone())
+            .collect();
+        q_b.brains_enforced_via_shim = per_brain
+            .iter()
+            .filter(|r| r.control_plane_status == "enforced_via_shim")
             .map(|r| r.brain_client.clone())
             .collect();
         q_b.brains_read_only = per_brain
@@ -357,7 +391,16 @@ impl SovereignLedgerEngine {
         let analyzer = TokenAuditAnalyzer::default_host();
         let native_dirs = default_native_skill_dirs();
         let vault_root = default_vault_root();
-        Self::build(&analyzer, opts, policy, storage, &native_dirs, &vault_root)
+        let shim_dir = default_shim_dir(None);
+        Self::build_with_shim_dir(
+            &analyzer,
+            opts,
+            policy,
+            storage,
+            &native_dirs,
+            &vault_root,
+            Some(shim_dir.as_path()),
+        )
     }
 }
 
@@ -381,12 +424,19 @@ fn normalize_checkpoint_brain_family(raw: &str) -> String {
     }
 }
 
-fn brain_enforcement_tier(client: &str) -> &'static str {
-    match client.trim().to_ascii_lowercase().as_str() {
-        "antigravity" | "agy" | "claude" | "claude-code" => "os_pretool_hook",
-        "codex" | "openai-codex" => "soft_rules_only",
-        _ => "unknown",
+fn brain_enforcement_tier_with_shim(client: &str, shim_active: bool) -> &'static str {
+    let lower = client.trim().to_ascii_lowercase();
+    let known = matches!(
+        lower.as_str(),
+        "antigravity" | "agy" | "claude" | "claude-code" | "claudecode" | "cursor" | "hermes" | "hermes-agent" | "codex" | "openai-codex"
+    );
+    if !known && !shim_active {
+        return "unknown";
     }
+    ClientCapabilityProfile::for_client_id(&lower)
+        .with_shell_shim(shim_active)
+        .enforcement_tier()
+        .as_ledger_str()
 }
 
 fn is_non_brain_resume_sentinel(raw: &str) -> bool {
@@ -502,7 +552,7 @@ fn build_insights(
             hints.push("claude 可执行 `agent-body hooks generate --client claude --write` 启用 OS PreToolUse 硬拦截".to_string());
         }
         if q_b.brains_read_only.iter().any(|b| b == "codex") {
-            hints.push("codex 当前缺乏原生 PreToolUse OS 阻断钩子，属软规则引导 (`soft_rules_only`)".to_string());
+            hints.push("codex 当前缺乏原生 PreToolUse OS 阻断钩子，属软规则引导 (`soft_rules_only`)，可执行 `agent-body shim install` 升级为边界垫片拦截 (`enforced_via_shim`)".to_string());
         }
         let suffix = if hints.is_empty() {
             String::new()
@@ -513,6 +563,12 @@ fn build_insights(
             "接入缺口诊断：{} 仅观测到只读日志，尚未捕获 Hook 拦截或接力胶囊信号{}",
             q_b.brains_read_only.join(" / "),
             suffix
+        ));
+    }
+    if !q_b.brains_enforced_via_shim.is_empty() {
+        out.push(format!(
+            "边界垫片保护 (enforced_via_shim)：{} 已由 opt-in Shell Shim 覆盖高危命令拦截（独立计账，不虚报为原生 OS PreToolUse `active_enforced`）。",
+            q_b.brains_enforced_via_shim.join(" / ")
         ));
     }
     if q_c.storage_attached && q_c.checkpoint_count > 0 {
@@ -604,10 +660,10 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
             "BRAIN", "SESS", "TURNS", "IN_TOK", "CACHE_WR", "CACHE_RD", "HIT%", "EFF_UNITS", "DISTILL_SV", "DENY", "CTRL"
         ));
         for r in &rep.per_brain {
-            let ctrl = if r.control_plane_status == "active_enforced" {
-                "enforced"
-            } else {
-                "log_only"
+            let ctrl = match r.control_plane_status.as_str() {
+                "active_enforced" => "enforced",
+                "enforced_via_shim" => "shim",
+                _ => "log_only",
             };
             out.push_str(&format!(
                 "  {:<12} {:>4} {:>5} {:>10} {:>9} {:>10} {:>5.1}% {:>11.1} {:>10} {:>4} {:<8}\n",
@@ -629,7 +685,7 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
     let b = &rep.quadrant_b_vendor_conflict;
     out.push_str("\n[象限 B · 反厂商商业利益护城河（零锁定 × 独立防浪费）]\n");
     out.push_str(&format!(
-        "  - 已观测大脑: {} | 已实装控制面: {} | 仅只读日志: {}\n",
+        "  - 已观测大脑: {} | 已实装控制面: {} | 边界垫片(shim): {} | 仅只读日志: {}\n",
         if b.brains_detected.is_empty() {
             "-".to_string()
         } else {
@@ -639,6 +695,11 @@ pub fn format_sovereign_ledger_table(rep: &SovereignLedgerReport) -> String {
             "-".to_string()
         } else {
             b.brains_enforced.join(", ")
+        },
+        if b.brains_enforced_via_shim.is_empty() {
+            "-".to_string()
+        } else {
+            b.brains_enforced_via_shim.join(", ")
         },
         if b.brains_read_only.is_empty() {
             "-".to_string()

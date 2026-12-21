@@ -22,6 +22,11 @@ fn main() -> Result<()> {
         signal(13, 0);
     }
 
+    // 单二进制多调用 Shell Shim 极速入口（argv[0] 为 git/docker/psql/cargo/curl 时接管，正常 agent-body 零开销跳过）
+    if let Some(exit_code) = agent_body::hooks::try_dispatch_argv0_shim() {
+        std::process::exit(exit_code);
+    }
+
     let cli = Cli::parse();
     if let Some(cfg_path) = cli.config.as_deref() {
         agent_body::config::set_process_config_path(Some(cfg_path));
@@ -86,6 +91,59 @@ fn main() -> Result<()> {
                 "{}",
                 agent_body::hooks::client_uninstall::format_uninstall_report(&report)
             );
+        }
+        return Ok(());
+    }
+    if let Commands::Shim { action } = &cli.command {
+        match action {
+            ShimCommands::Install {
+                dir,
+                commands,
+                dry_run,
+                force,
+                json,
+            } => {
+                let shim_dir = dir
+                    .clone()
+                    .unwrap_or_else(|| agent_body::hooks::default_shim_dir(cli.config.as_deref()));
+                let report = agent_body::hooks::install_shims(
+                    &agent_body::hooks::ShimInstallOptions {
+                        shim_dir: Some(shim_dir),
+                        commands: commands.clone(),
+                        binary_path: None,
+                        dry_run: *dry_run,
+                        force: *force,
+                    },
+                )?;
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print!("{}", agent_body::hooks::format_install_report(&report));
+                }
+            }
+            ShimCommands::Status { dir, json } => {
+                let shim_dir = dir
+                    .clone()
+                    .unwrap_or_else(|| agent_body::hooks::default_shim_dir(cli.config.as_deref()));
+                let path_env = std::env::var("PATH").unwrap_or_default();
+                let report = agent_body::hooks::shim_status(&shim_dir, &path_env);
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print!("{}", agent_body::hooks::format_status_report(&report));
+                }
+            }
+            ShimCommands::Uninstall { dir, dry_run, json } => {
+                let shim_dir = dir
+                    .clone()
+                    .unwrap_or_else(|| agent_body::hooks::default_shim_dir(cli.config.as_deref()));
+                let report = agent_body::hooks::uninstall_shims(&shim_dir, *dry_run)?;
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print!("{}", agent_body::hooks::format_uninstall_report(&report));
+                }
+            }
         }
         return Ok(());
     }
@@ -378,6 +436,7 @@ fn cli_command_label(cmd: &Commands) -> &'static str {
         Commands::Feedback { .. } => "feedback",
         Commands::Audit { .. } => "audit",
         Commands::Body { .. } => "body",
+        Commands::Shim { .. } => "shim",
     }
 }
 
@@ -458,5 +517,8 @@ mod tests {
         assert!(matches!(c4.command, Commands::Close { clean_temp: false, .. }));
         assert!(Cli::try_parse_from(["agent-body", "memory", "digest", "--limit", "10", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "uninstall", "--client", "all", "--out-dir", ".", "--purge-data", "--dry-run", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "shim", "install", "--commands", "git,docker", "--dry-run", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "shim", "status", "--json"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "shim", "uninstall", "--dry-run", "--json"]).is_ok());
     }
 }

@@ -828,6 +828,11 @@ agent-body memory boost <ID>                  # 正向加权高价值记忆
 agent-body memory downweight <ID>             # 软降权（保留召回但下沉排序）
 agent-body memory govern                      # 品质衰减、冷归档与淘汰治理（默认 dry-run，加 --apply 执行）
 agent-body memory recompile --json            # M2 显式重编译屏障（重建 FTS5、推进 epoch、SHA-256 收据）
+
+# 10) v1.4 B3 Opt-In Shell Shim 边界垫片（零 DB 启停，绝不改写 ~/.zshrc 或全局 PATH）
+agent-body shim install [--commands git,docker,psql,cargo,curl] [--dir <DIR>] [--dry-run] [--json]
+agent-body shim status [--dir <DIR>] [--json]
+agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
 ```
 
 

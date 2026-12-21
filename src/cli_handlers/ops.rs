@@ -17,6 +17,10 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
             anyhow::bail!("uninstall 应由 main 入口在初始化配置前直接执行");
         }
 
+        Commands::Shim { .. } => {
+            anyhow::bail!("shim 应由 main 入口在初始化配置前零 DB 直接执行");
+        }
+
         Commands::Init {
             profile,
             client,

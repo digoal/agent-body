@@ -303,6 +303,12 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: BodyCommands,
     },
+
+    #[command(about = "Opt-in 轻量 Shell Shim 边界守卫生命周期管理 (install / status / uninstall，消灭 soft_rules_only 盲区)")]
+    Shim {
+        #[command(subcommand)]
+        action: ShimCommands,
+    },
 }
 
 #[derive(Subcommand)]

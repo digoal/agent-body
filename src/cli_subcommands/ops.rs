@@ -459,3 +459,43 @@ pub(crate) enum CoordinationCommands {
     Deadlock,
 }
 
+#[derive(Subcommand)]
+pub(crate) enum ShimCommands {
+    #[command(about = "安装 opt-in 薄 Shell 垫片 (git/docker/psql/cargo/curl) 至 ~/.agent-body/shims，绝不改写全局 PATH")]
+    Install {
+        #[arg(long, help = "自定义 shim 安装目录（默认 ~/.agent-body/shims 或 AGENT_BODY_SHIM_DIR）")]
+        dir: Option<PathBuf>,
+
+        #[arg(long, value_delimiter = ',', help = "仅安装指定命令（默认全部: git,docker,psql,cargo,curl）")]
+        commands: Vec<String>,
+
+        #[arg(long, default_value_t = false, help = "仅预览安装计划，不写入磁盘")]
+        dry_run: bool,
+
+        #[arg(long, default_value_t = false, help = "强制替换目标目录内已存在的非托管同名文件")]
+        force: bool,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
+    #[command(about = "体检 opt-in Shell 垫片安装状态、PATH 激活状态与真实二进制解析结果")]
+    Status {
+        #[arg(long, help = "自定义 shim 目录（默认 ~/.agent-body/shims 或 AGENT_BODY_SHIM_DIR）")]
+        dir: Option<PathBuf>,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
+    #[command(about = "100% 无残留卸载受管 Shell 垫片与清单（保留目录内用户非托管文件）")]
+    Uninstall {
+        #[arg(long, help = "自定义 shim 目录（默认 ~/.agent-body/shims 或 AGENT_BODY_SHIM_DIR）")]
+        dir: Option<PathBuf>,
+
+        #[arg(long, default_value_t = false, help = "仅预览将清理的受管垫片，不实际删除")]
+        dry_run: bool,
+
+        #[arg(long, default_value_t = false, help = "输出结构化 JSON")]
+        json: bool,
+    },
+}
+
