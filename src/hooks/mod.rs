@@ -52,8 +52,15 @@ pub use bus::{
 pub use client_gen::{
     ClientHookGenerator, ClientType, GeneratedCompanionFile, GeneratedHookConfig,
 };
-pub use connectors::NativeHookConnector;
-pub use middleware::{AuditObservation, CapabilityAuditMiddleware, PdpGuardMiddleware};
+pub use connectors::{
+    compute_upstream_digest, evaluate_upstream_supply_chain, gateway_default_pdp_engine,
+    namespace_tool_name, split_namespaced_tool, McpGatewayConnector, NativeHookConnector,
+    UpstreamSupplyChainOutcome,
+};
+pub use middleware::{
+    AuditObservation, CapabilityAuditMiddleware, DistillPostMiddleware, DualAuditMiddleware,
+    IfcGuardMiddleware, IfcOutputScrubMiddleware, PdpGuardMiddleware, TrajectoryGuardMiddleware,
+};
 pub use diagnoser::{
     ActionConcurrencyMode, ConcurrencyClassification, ConcurrencyPolicyClassifier,
     FailureRecoveryPrescription, OptimisticFailureDiagnoser,

@@ -107,6 +107,12 @@ pub(crate) enum Commands {
     Mcp {
         #[arg(long, help = "MCP 工具暴露档位: core (10工具省~92% Schema Token) | dev | ops | full")]
         profile: Option<String>,
+
+        #[arg(long, default_value_t = false, help = "启用 MCP Gateway 聚合代理模式（纳管 [gateway.upstreams] 第三方 MCP 并强制经由脑体总线裁决）")]
+        gateway: bool,
+
+        #[arg(long, help = "MCP Gateway 认知面档位: minimal | full（缺省读取 [gateway].profile）")]
+        gateway_profile: Option<String>,
     },
 
     #[command(about = "启动 Agent 本体常驻后台守护进程 (含 inotify 监听、定时进程巡检与稳态自愈)")]

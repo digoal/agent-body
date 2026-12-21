@@ -1,0 +1,334 @@
+//! 前缀轨迹守卫、响应蒸馏与双域审计中间件（RFC 24 / v1.4 B2）
+//!
+//! - `TrajectoryGuardMiddleware` (`Pre`): 按滑动窗口 `K` 执行 AgentSpec 风格 `Trigger -> Predicate -> Enforcement` 阻断。
+//! - `DistillPostMiddleware` (`Post`): Fail-Open 确定性输出蒸馏，降低上游超长工具输出对上下文窗口的污染。
+//! - `DualAuditMiddleware` (`Observe`): 零阻断写入 `IN_AGENT`（及阻断态 `OUT_OF_AGENT`）规范审计流。
+
+use std::sync::{Arc, Mutex};
+
+use agent_body_sdk::{sha256_hex, KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+use serde_json::{json, Value};
+
+use crate::audit::{AuditEventInput, AuditLogger};
+use crate::body::pdp_engine::PolicyFallback;
+use crate::body::trajectory_guard::TrajectoryGuard;
+use crate::hooks::bus::{
+    BusContext, BusInvocation, BusVerdict, MiddlewareOutcome, MiddlewarePhase, ReflexMiddleware,
+};
+use crate::hooks::distill::{distill_output, DistillKind};
+use crate::storage::Storage;
+
+/// `Pre` 阶段：前缀轨迹守卫中间件
+pub struct TrajectoryGuardMiddleware {
+    guard: TrajectoryGuard,
+    history: Arc<Mutex<Vec<KernelEventRecord>>>,
+    max_history: usize,
+}
+
+impl TrajectoryGuardMiddleware {
+    pub fn new(guard: TrajectoryGuard) -> Self {
+        let max_history = guard.window().saturating_mul(2).max(64);
+        Self {
+            guard,
+            history: Arc::new(Mutex::new(Vec::new())),
+            max_history,
+        }
+    }
+
+    /// 显式压入一条内核轨迹事件（供上游成功/预览或测试注入）
+    pub fn record_event(&self, event: KernelEventRecord) {
+        let mut buf = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        buf.push(event);
+        if buf.len() > self.max_history {
+            let drain = buf.len() - self.max_history;
+            buf.drain(0..drain);
+        }
+    }
+
+    /// 将一次总线调用结局记入轨迹窗口（供 `dry_run` 放行与 `deny_burst` 防探测计数）
+    pub fn record_outcome(&self, inv: &BusInvocation, denied: bool) {
+        let args = inv
+            .payload
+            .get("arguments")
+            .unwrap_or(&inv.payload);
+        let dry_run = args
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            || inv.target.to_ascii_lowercase().contains("dry_run");
+        let event_type = if denied {
+            "gateway.tool_denied"
+        } else if dry_run {
+            "gateway.tool_dry_run"
+        } else {
+            "gateway.tool_allowed"
+        };
+        let mut action = inv.envelope.clone();
+        if denied {
+            action.policy = agent_body_sdk::PolicyDecision::Deny {
+                reason: "blocked by gateway guard".to_string(),
+            };
+        }
+        let payload = json!({
+            "target": inv.target,
+            "dry_run": dry_run,
+            "denied": denied,
+        });
+        let digest = sha256_hex(payload.to_string().as_bytes());
+        let event = KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!("gw-evt-{}", uuid::Uuid::new_v4().simple()),
+            stream: "gateway".to_string(),
+            event_type: event_type.to_string(),
+            source_ext: "body.mcp_gateway".to_string(),
+            entity_id: Some(inv.target.clone()),
+            occurred_at: chrono::Utc::now().to_rfc3339(),
+            payload,
+            evidence_sha256: digest,
+            action: Some(action),
+        };
+        self.record_event(event);
+    }
+
+    fn extract_action_name(inv: &BusInvocation) -> String {
+        if let Some(act) = inv
+            .payload
+            .get("arguments")
+            .and_then(|a| a.get("action"))
+            .and_then(|v| v.as_str())
+        {
+            let t = act.trim();
+            if !t.is_empty() {
+                return t.to_string();
+            }
+        }
+        if let Some((_, tool)) = inv.target.split_once("__") {
+            return tool.to_string();
+        }
+        inv.target.clone()
+    }
+}
+
+impl ReflexMiddleware for TrajectoryGuardMiddleware {
+    fn name(&self) -> &'static str {
+        "trajectory_guard"
+    }
+
+    fn phase(&self) -> MiddlewarePhase {
+        MiddlewarePhase::Pre
+    }
+
+    fn handle(&self, ctx: &mut BusContext, inv: &BusInvocation) -> MiddlewareOutcome {
+        let action_name = Self::extract_action_name(inv);
+        let events = self
+            .history
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let eval = self.guard.evaluate(&action_name, &inv.target, &events);
+        ctx.metadata
+            .insert("trajectory_allowed".to_string(), json!(eval.allowed));
+        ctx.metadata.insert(
+            "trajectory_events_inspected".to_string(),
+            json!(eval.events_inspected),
+        );
+        if eval.allowed {
+            return MiddlewareOutcome::Continue;
+        }
+        let (code, reason, recovery_hint) = match eval.fallback {
+            Some(PolicyFallback::DenyWithPrescription {
+                code,
+                reason,
+                prescription,
+                safe_alternative,
+            }) => (
+                code,
+                reason,
+                format!("{prescription} Safe alternative: {safe_alternative}"),
+            ),
+            Some(PolicyFallback::EscalateConfirm {
+                code,
+                reason,
+                approval_scope,
+            }) => (
+                code,
+                reason,
+                format!("Requires explicit human confirmation for scope `{approval_scope}`."),
+            ),
+            Some(PolicyFallback::DenyTerminate { code, reason }) => (
+                code,
+                reason,
+                "Repeated denials triggered anti-probing lockout; inspect recent policy violations before retrying.".to_string(),
+            ),
+            None => (
+                "TRAJECTORY_DENY".to_string(),
+                format!("Trajectory guard blocked `{}`", inv.target),
+                "Run a dry_run or backup checkpoint before retrying.".to_string(),
+            ),
+        };
+        MiddlewareOutcome::ShortCircuit(BusVerdict::Deny {
+            code,
+            reason,
+            recovery_hint,
+        })
+    }
+}
+
+/// `Post` 阶段：Fail-Open 确定性输出蒸馏中间件
+pub struct DistillPostMiddleware {
+    max_lines: usize,
+    max_bytes: usize,
+}
+
+impl DistillPostMiddleware {
+    pub fn new(max_lines: usize, max_bytes: usize) -> Self {
+        Self {
+            max_lines: max_lines.max(12),
+            max_bytes: max_bytes.max(512),
+        }
+    }
+}
+
+impl ReflexMiddleware for DistillPostMiddleware {
+    fn name(&self) -> &'static str {
+        "distill_post"
+    }
+
+    fn phase(&self) -> MiddlewarePhase {
+        MiddlewarePhase::Post
+    }
+
+    fn handle(&self, ctx: &mut BusContext, _inv: &BusInvocation) -> MiddlewareOutcome {
+        let Some(raw_text) = ctx
+            .metadata
+            .get("response_text")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+        else {
+            return MiddlewareOutcome::Continue;
+        };
+        let exit_code = ctx
+            .metadata
+            .get("exit_code")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0) as i32;
+        let out = distill_output(
+            &raw_text,
+            DistillKind::Auto,
+            exit_code,
+            self.max_lines,
+            self.max_bytes,
+        );
+        if out.distilled {
+            ctx.metadata
+                .insert("response_text".to_string(), Value::String(out.text));
+            ctx.metadata.insert("distilled".to_string(), json!(true));
+            ctx.metadata
+                .insert("distill_raw_bytes".to_string(), json!(out.raw_bytes));
+            ctx.metadata
+                .insert("distill_out_bytes".to_string(), json!(out.out_bytes));
+        }
+        MiddlewareOutcome::Continue
+    }
+}
+
+/// `Observe` 阶段：双域规范审计中间件（放行写 `IN_AGENT`；安全阻断同步写 `OUT_OF_AGENT`）
+pub struct DualAuditMiddleware {
+    storage: Storage,
+}
+
+impl DualAuditMiddleware {
+    pub fn new(storage: Storage) -> Self {
+        Self { storage }
+    }
+}
+
+impl ReflexMiddleware for DualAuditMiddleware {
+    fn name(&self) -> &'static str {
+        "dual_audit"
+    }
+
+    fn phase(&self) -> MiddlewarePhase {
+        MiddlewarePhase::Observe
+    }
+
+    fn handle(&self, ctx: &mut BusContext, inv: &BusInvocation) -> MiddlewareOutcome {
+        let denied = ctx
+            .metadata
+            .get("verdict_denied")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let deny_code = ctx
+            .metadata
+            .get("deny_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GATEWAY_DENY");
+        let deny_reason = ctx
+            .metadata
+            .get("deny_reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let elapsed_us = ctx
+            .metadata
+            .get("elapsed_us")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let upstream = ctx
+            .metadata
+            .get("upstream")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let outcome = if denied { "blocked" } else { "success" };
+
+        let delta = json!({
+            "upstream": upstream,
+            "target": inv.target,
+            "enforcement_tier": inv.capabilities.enforcement_tier().as_str(),
+            "denied": denied,
+            "deny_code": if denied { Some(deny_code) } else { None },
+            "deny_reason": if denied { Some(deny_reason) } else { None },
+            "ifc_scrubbed": ctx.metadata.get("ifc_scrubbed").and_then(|v| v.as_bool()).unwrap_or(false),
+            "distilled": ctx.metadata.get("distilled").and_then(|v| v.as_bool()).unwrap_or(false),
+            "distill_raw_bytes": ctx.metadata.get("distill_raw_bytes"),
+            "distill_out_bytes": ctx.metadata.get("distill_out_bytes"),
+            "short_circuited_by": ctx.metadata.get("short_circuited_by"),
+        });
+
+        let mut in_env = inv.envelope.clone();
+        if denied {
+            in_env.policy = agent_body_sdk::PolicyDecision::Deny {
+                reason: format!("{deny_code}: {deny_reason}"),
+            };
+        }
+        AuditLogger::record_best_effort(
+            &self.storage,
+            AuditEventInput::in_agent("mcp_gateway", "tool_call", &inv.target)
+                .with_trace(&inv.envelope.trace_id)
+                .with_target("mcp_gateway_tool", &inv.target)
+                .with_outcome(outcome)
+                .with_elapsed_us(elapsed_us)
+                .with_action(in_env.clone())
+                .with_delta(delta.clone()),
+        );
+
+        if denied {
+            AuditLogger::record_best_effort(
+                &self.storage,
+                AuditEventInput::out_of_agent(
+                    "mcp_gateway_guard",
+                    "security",
+                    "gateway",
+                    deny_code,
+                )
+                .with_trace(&inv.envelope.trace_id)
+                .with_target("mcp_gateway_tool", &inv.target)
+                .with_outcome("blocked")
+                .with_elapsed_us(elapsed_us)
+                .with_action(in_env)
+                .with_delta(delta),
+            );
+        }
+
+        MiddlewareOutcome::Continue
+    }
+}

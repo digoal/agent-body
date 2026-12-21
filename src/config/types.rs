@@ -603,3 +603,125 @@ pub struct PlacementConfig {
     #[serde(default = "default_security_level")]
     pub default_security_level: String,
 }
+
+/// MCP Gateway 单个上游第三方 MCP 服务配置 (`[[gateway.upstreams]]`, RFC 24 / v1.4 B2)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayUpstreamConfig {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub trusted_sha256: String,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// MCP Gateway 聚合代理配置 (`[gateway]`, RFC 24 / v1.4 B2)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GatewayConfig {
+    #[serde(default)]
+    pub enabled: bool,
+
+    #[serde(default = "default_gateway_profile")]
+    pub profile: String,
+
+    #[serde(default = "default_gateway_pin_policy")]
+    pub pin_policy: String,
+
+    #[serde(default = "default_gateway_timeout_ms")]
+    pub timeout_ms: u64,
+
+    #[serde(default = "default_gateway_distill_max_lines")]
+    pub distill_max_lines: usize,
+
+    #[serde(default = "default_gateway_distill_max_bytes")]
+    pub distill_max_bytes: usize,
+
+    #[serde(default)]
+    pub upstreams: Vec<GatewayUpstreamConfig>,
+}
+
+impl Default for GatewayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            profile: default_gateway_profile(),
+            pin_policy: default_gateway_pin_policy(),
+            timeout_ms: default_gateway_timeout_ms(),
+            distill_max_lines: default_gateway_distill_max_lines(),
+            distill_max_bytes: default_gateway_distill_max_bytes(),
+            upstreams: Vec::new(),
+        }
+    }
+}
+
+impl GatewayConfig {
+    /// 校验 MCP Gateway 档位、钉扎策略、超时与上游命名空间配置
+    pub fn validate(&self) -> anyhow::Result<()> {
+        match self.profile.trim().to_ascii_lowercase().as_str() {
+            "minimal" | "full" => {}
+            other => anyhow::bail!(
+                "未知 gateway.profile: '{}'，仅支持 'minimal' / 'full'",
+                other
+            ),
+        }
+        match self.pin_policy.trim().to_ascii_lowercase().as_str() {
+            "fail_closed" | "warn" => {}
+            other => anyhow::bail!(
+                "未知 gateway.pin_policy: '{}'，仅支持 'fail_closed' / 'warn'",
+                other
+            ),
+        }
+        if self.timeout_ms < 100 || self.timeout_ms > 120_000 {
+            anyhow::bail!(
+                "gateway.timeout_ms ({}) 必须位于 100..=120000 之间",
+                self.timeout_ms
+            );
+        }
+        if self.distill_max_lines < 12 || self.distill_max_lines > 5000 {
+            anyhow::bail!(
+                "gateway.distill_max_lines ({}) 必须位于 12..=5000 之间",
+                self.distill_max_lines
+            );
+        }
+        if self.distill_max_bytes < 512 || self.distill_max_bytes > 1_048_576 {
+            anyhow::bail!(
+                "gateway.distill_max_bytes ({}) 必须位于 512..=1048576 之间",
+                self.distill_max_bytes
+            );
+        }
+        let mut seen_names = std::collections::BTreeSet::new();
+        for upstream in &self.upstreams {
+            let name = upstream.name.trim();
+            if name.is_empty() {
+                anyhow::bail!("gateway.upstreams[].name 不能为空");
+            }
+            if name.contains("__") {
+                anyhow::bail!(
+                    "gateway.upstreams[].name '{}' 不能包含命名空间分隔符 '__'",
+                    name
+                );
+            }
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                anyhow::bail!(
+                    "gateway.upstreams[].name '{}' 仅允许 ASCII 字母、数字、'_' 与 '-'",
+                    name
+                );
+            }
+            if !seen_names.insert(name.to_string()) {
+                anyhow::bail!("gateway.upstreams[].name '{}' 存在重复定义", name);
+            }
+            if upstream.command.trim().is_empty() {
+                anyhow::bail!(
+                    "gateway.upstreams['{}'].command 不能为空",
+                    name
+                );
+            }
+        }
+        Ok(())
+    }
+}

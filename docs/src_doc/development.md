@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 27 个集成、契约、M1安全对抗、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1029 项测试)
+├── tests/                   # 28 个集成、契约、M1安全对抗、MCP Gateway、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1038 项测试)
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
@@ -75,6 +75,7 @@ agent-body/
 │   ├── hooks_integration.rs           # Hook 自动同步、Token Guard deny/overwrite 与 <2ms 碰壁处方自愈测试
 │   ├── shell_guard_regression.rs      # Shell Guard 高危路径(.ssh/.gnupg/.agent-body)与 rm -rf 逃逸回归测试
 │   ├── m1_security_adversarial.rs     # M1 对抗安全套件（42 用例 IFC 双标签/secret_ref Vault/PDP/轨迹守卫/PID 校验/P99 <500μs）
+│   ├── mcp_gateway_integration.rs     # B2 MCP Gateway 聚合代理（stdio 上游、供应链钉扎 Fail-Closed、PDP/IFC/Distill/轨迹守卫、双域审计、minimal/full 与 P99 <2ms）
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)

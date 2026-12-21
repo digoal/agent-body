@@ -50,8 +50,9 @@ impl PdpGuardMiddleware {
         let args = inv
             .payload
             .get("toolCall")
-            .and_then(|tc| tc.get("args"));
-        for key in ["path", "file_path", "command", "CommandLine", "cmd"] {
+            .and_then(|tc| tc.get("args"))
+            .or_else(|| inv.payload.get("arguments"));
+        for key in ["path", "file_path", "target", "command", "CommandLine", "cmd", "url"] {
             if let Some(s) = args.and_then(|a| a.get(key)).and_then(|v| v.as_str()) {
                 let trimmed = s.trim();
                 if !trimmed.is_empty() {

@@ -522,6 +522,33 @@ relate_fallback_to_sqlite = true
 # profile = ""
 # sign = false
 
+# ==============================================================================
+# 15. MCP Gateway 聚合代理配置 (RFC 24 / v1.4 B2)
+# ==============================================================================
+[gateway]
+# 是否默认以聚合代理模式启动 `agent-body mcp`（等价于 `--gateway`）
+enabled = false
+# 认知面暴露档位: "minimal" (核心前门 + 上游工具 defer_loading) | "full" (43 原生全量)
+profile = "minimal"
+# 供应链 SHA-256 钉扎策略: "fail_closed" (默认隔离未钉扎/不匹配/投毒上游) | "warn" (仅缺失钉扎时告警放行，投毒与篡改仍硬隔离)
+pin_policy = "fail_closed"
+# 单次上游 MCP stdio 请求超时毫秒数 (100..=120000)
+timeout_ms = 15000
+# 上游工具返回文本自动蒸馏行数上限 (12..=5000)
+distill_max_lines = 120
+# 上游工具返回文本自动蒸馏字节上限 (512..=1048576)
+distill_max_bytes = 16384
+# upstreams = []
+
+# 第三方上游 MCP 服务示例（按 <name>__<tool> 命名空间聚合暴露，强制经由脑体总线裁决）
+# [[gateway.upstreams]]
+# name = "codegraph"
+# command = "codegraph"
+# args = ["serve", "--mcp"]
+# trusted_sha256 = ""
+# env = {}
+
+
 
 
 

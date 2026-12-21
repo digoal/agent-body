@@ -209,17 +209,45 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
             super::memory_core::handle_memory(action, cfg, storage)?;
         }
 
-        Commands::Mcp { profile } => {
+        Commands::Mcp {
+            profile,
+            gateway,
+            gateway_profile,
+        } => {
             let resolved_profile = match profile.as_deref() {
                 Some(p) => agent_body::config::McpToolProfile::parse_str(p)
                     .ok_or_else(|| anyhow::anyhow!("未知 --profile '{}'，支持: core | dev | ops | full", p))?,
                 None => cfg.effective_mcp_profile(),
             };
             let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async {
-                let server = agent_body::api::mcp::McpServer::with_profile(storage, resolved_profile);
-                server.run_stdio().await
-            })?;
+            if gateway || cfg.gateway.enabled {
+                let raw_gw_profile = gateway_profile
+                    .as_deref()
+                    .unwrap_or(cfg.gateway.profile.as_str());
+                let resolved_gw_profile =
+                    agent_body::api::mcp_gateway::GatewayProfile::parse_str(raw_gw_profile)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "未知 --gateway-profile '{}'，支持: minimal | full",
+                                raw_gw_profile
+                            )
+                        })?;
+                rt.block_on(async {
+                    let gw = agent_body::api::mcp_gateway::McpGatewayServer::from_config(
+                        storage,
+                        cfg.clone(),
+                        resolved_profile,
+                        resolved_gw_profile,
+                    )?;
+                    gw.run_stdio().await
+                })?;
+            } else {
+                rt.block_on(async {
+                    let server =
+                        agent_body::api::mcp::McpServer::with_profile(storage, resolved_profile);
+                    server.run_stdio().await
+                })?;
+            }
         }
 
         Commands::Daemon => {

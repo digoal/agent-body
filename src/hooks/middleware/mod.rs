@@ -1,10 +1,16 @@
 //! 传输无关反射中间件层（Middleware · RFC 24 / v1.4 B1）
 
 pub mod capability_audit;
+pub mod ifc_guard;
 pub mod pdp_guard;
+pub mod trajectory_distill;
 
 pub use capability_audit::{AuditObservation, CapabilityAuditMiddleware};
+pub use ifc_guard::{IfcGuardMiddleware, IfcOutputScrubMiddleware};
 pub use pdp_guard::PdpGuardMiddleware;
+pub use trajectory_distill::{
+    DistillPostMiddleware, DualAuditMiddleware, TrajectoryGuardMiddleware,
+};
 
 use crate::body::pdp_engine::PolicyMode;
 use crate::hooks::bus::ReflexPipeline;

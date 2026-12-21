@@ -51,6 +51,9 @@ pub struct Config {
     pub policy: crate::body::PolicyConfig,
 
     #[serde(default)]
+    pub gateway: GatewayConfig,
+
+    #[serde(default)]
     pub hooks: Vec<crate::hooks::HookRule>,
 
     #[serde(default)]
@@ -58,7 +61,12 @@ pub struct Config {
 }
 
 mod defaults;
-pub use defaults::{process_config_path, set_process_config_path};
+pub use defaults::{
+    build_async_http_client, build_blocking_http_client, default_data_dir, default_db_path,
+    default_notes_dirs, default_owner, default_shared_git_dirs, default_skills_dirs,
+    default_temp_dir, default_workspace_base, default_workspace_roots, home_dir, is_loopback_url,
+    process_config_path, set_process_config_path,
+};
 mod types;
 pub use types::*;
 
@@ -66,143 +74,6 @@ pub use types::*;
 thread_local! {
     static TEST_RUNTIME_MODE_OVERRIDE: std::cell::RefCell<Option<RuntimeMode>> =
         const { std::cell::RefCell::new(None) };
-}
-/// 跨平台读取当前用户 Home 目录
-pub fn home_dir() -> PathBuf {
-    if let Ok(h) = std::env::var("HOME") {
-        if !h.trim().is_empty() {
-            return PathBuf::from(h);
-        }
-    }
-    if let Ok(h) = std::env::var("USERPROFILE") {
-        if !h.trim().is_empty() {
-            return PathBuf::from(h);
-        }
-    }
-    std::env::temp_dir()
-}
-
-/// 判断 URL 是否指向本机回环地址（127.x / localhost / ::1 / 0.0.0.0），
-/// 用于在宿主机启用了 HTTP_PROXY / ALL_PROXY 时显式绕过代理直连本机服务。
-pub fn is_loopback_url(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
-        return false;
-    };
-    match parsed.host_str() {
-        Some(host) => {
-            let h = host.trim_start_matches('[').trim_end_matches(']');
-            h.eq_ignore_ascii_case("localhost")
-                || h == "127.0.0.1"
-                || h == "::1"
-                || h == "0.0.0.0"
-                || h.starts_with("127.")
-        }
-        None => false,
-    }
-}
-
-/// 构造尊重回环直连的 blocking reqwest Client：目标为本机回环 URL 时自动禁用代理。
-pub fn build_blocking_http_client(
-    url: &str,
-    timeout: std::time::Duration,
-) -> std::result::Result<reqwest::blocking::Client, reqwest::Error> {
-    let mut builder = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none());
-    if is_loopback_url(url) {
-        builder = builder.no_proxy();
-    }
-    builder.build()
-}
-
-/// 构造尊重回环直连的 async reqwest Client：目标为本机回环 URL 时自动禁用代理。
-pub fn build_async_http_client(
-    url: &str,
-    timeout: std::time::Duration,
-) -> std::result::Result<reqwest::Client, reqwest::Error> {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
-    if is_loopback_url(url) {
-        builder = builder.no_proxy();
-    }
-    builder.build()
-}
-
-pub fn default_data_dir() -> PathBuf {
-    home_dir().join(".agent-body")
-}
-
-pub fn default_db_path() -> PathBuf {
-    default_data_dir().join("body.db")
-}
-
-/// 宿主机默认工作区基准目录：优先 `$AGENT_BODY_WORKSPACE_BASE` -> `$HOME/new` (若存在) -> `$HOME/agent-body-workspace`
-pub fn default_workspace_base() -> PathBuf {
-    if let Ok(v) = std::env::var("AGENT_BODY_WORKSPACE_BASE") {
-        let t = v.trim();
-        if !t.is_empty() {
-            return PathBuf::from(t);
-        }
-    }
-    let home = home_dir();
-    let legacy_new = home.join("new");
-    if legacy_new.is_dir() {
-        legacy_new
-    } else {
-        home.join("agent-body-workspace")
-    }
-}
-
-/// 宿主机默认安全临时目录：优先 `$AGENT_BODY_TMP_DIR` -> `{base}/tmp` (若存在) -> OS temp_dir/agent-body
-pub fn default_temp_dir() -> PathBuf {
-    if let Ok(v) = std::env::var("AGENT_BODY_TMP_DIR") {
-        let t = v.trim();
-        if !t.is_empty() {
-            return PathBuf::from(t);
-        }
-    }
-    let base_tmp = default_workspace_base().join("tmp");
-    if base_tmp.is_dir() {
-        base_tmp
-    } else {
-        std::env::temp_dir().join("agent-body")
-    }
-}
-
-pub fn default_workspace_roots() -> Vec<PathBuf> {
-    let base = default_workspace_base();
-    vec![
-        base.join("work"),
-        base.join("shared_proj"),
-        base.join("src"),
-        base.join("shared_git"),
-    ]
-}
-
-pub fn default_skills_dirs() -> Vec<PathBuf> {
-    let home = home_dir();
-    let candidates = [
-        default_workspace_base().join("skills"),
-        home.join(".agent-body").join("skills"),
-        home.join(".gemini/config/skills"),
-        home.join(".agents/skills"),
-        home.join(".gemini/antigravity-cli/skills"),
-        home.join(".gemini/antigravity-cli/builtin/skills"),
-    ];
-    let mut out = Vec::new();
-    for c in candidates {
-        if !out.contains(&c) {
-            out.push(c);
-        }
-    }
-    out
-}
-
-pub fn default_notes_dirs() -> Vec<PathBuf> {
-    vec![default_workspace_base().join("note")]
-}
-
-pub fn default_shared_git_dirs() -> Vec<PathBuf> {
-    vec![default_workspace_base().join("shared_git")]
 }
 
 pub(super) fn default_ollama_url() -> String {
@@ -219,23 +90,6 @@ pub(super) fn default_dimensions() -> usize {
 
 pub(super) fn default_fallback_fts_only() -> bool {
     true
-}
-
-/// 从当前环境变量推导可移植默认归属主体 (`user:<username>`，缺省 `user:local`)
-pub fn default_owner() -> String {
-    if let Ok(u) = std::env::var("USER") {
-        let t = u.trim();
-        if !t.is_empty() {
-            return format!("user:{}", t);
-        }
-    }
-    if let Ok(u) = std::env::var("USERNAME") {
-        let t = u.trim();
-        if !t.is_empty() {
-            return format!("user:{}", t);
-        }
-    }
-    "user:local".to_string()
 }
 
 pub(super) fn default_security_level() -> String {
@@ -282,6 +136,7 @@ impl Default for Config {
             knowledge_graph: KnowledgeGraphConfig::default(),
             identity: crate::body::IdentityConfig::default(),
             policy: crate::body::PolicyConfig::default(),
+            gateway: GatewayConfig::default(),
             hooks: vec![],
             pipelines: vec![],
         }
@@ -695,6 +550,7 @@ impl Config {
         }
         self.memory.validate(self.storage.pg_url.as_deref())?;
         self.policy.validate()?;
+        self.gateway.validate()?;
         for peer in &self.mesh.peers {
             if !(peer.starts_with("http://") || peer.starts_with("https://")) {
                 anyhow::bail!("mesh.peers 中的 '{}' 必须以 http:// 或 https:// 开头", peer);
