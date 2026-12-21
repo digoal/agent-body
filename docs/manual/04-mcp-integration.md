@@ -155,7 +155,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 **响应**:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.3.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"agent-body","version":"1.4.0"}}}
 ```
 
 ### (2) 工具调用 (`tools/call`) — 放置建议
@@ -265,7 +265,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税、按需延迟加载与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3）**：默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3 / v1.4.0 B2）**：`v1.4.0` 新增 `mcp_profile = "minimal"` **4 核心工具**认知档位（`body_brief`、`body_memory_search`、`body_memory_add`、`body_asset_search`，`< 6KB`）；默认 `mcp_profile = "core"` 仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `46,711 B` 立省 **`92.3%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。`v1.4.0` 新增 **`agent-body mcp --gateway`**（`--upstream`、`--upstream-config`、`--pin-file`、`--pdp-mode`、`--profile minimal|core|dev|ops|full`），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **P99 `< 2ms`**）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 
 ### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
 

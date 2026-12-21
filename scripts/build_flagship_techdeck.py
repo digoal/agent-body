@@ -97,11 +97,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (33 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (34 页)",
             ),
             "script": (
-                "各位技术同行好，这份 33 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、66 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v{APP_VER} 落地的 M0–M4 终局控制面与微内核 (`kernel/`) 大一统实践。"
+                "各位技术同行好，这份 34 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、66 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -880,7 +880,7 @@ def build_tech_deck() -> None:
         },
         # 25.9 v1.3.0 · M4 MULTI-HOST CONTROL PLANE & M0 CONVERGENCE
         {
-            "eyebrow": f"25.9 · v{APP_VER} · M4 MULTI-HOST CONTROL PLANE & M0 CONVERGENCE",
+            "eyebrow": "25.9 · v1.3.0 · M4 MULTI-HOST CONTROL PLANE & M0 CONVERGENCE",
             "title": "M4 联邦控制面与 M0 收敛：双轨队列、CAS 认领与 CoW 分支",
             "lead": "零新增外部依赖，以原生 Rust + SQLite 原子事务实现可回滚的多机协调底座。",
             "svg": svg_columns(
@@ -921,10 +921,61 @@ def build_tech_deck() -> None:
                 ],
                 ("注：ColdExportReport 为 Rust 库级离线一致性快照 API（非 CLI 子命令），压测见 m4_control_plane_stress.rs。", "源码直连 · M4 & M0", "teal"),
             ),
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": f"下一页深入 v{APP_VER} RFC 24 脑体神经总线、MCP Gateway 与 Shell Shim 的源码落点。",
             "script": (
                 "再看 M4 与 M0 的源码落点：`src/coordination/{vqueue,task_claim}.rs` 完成双轨防饿死（P99 抖动 -8.87% < 15% SLA）和原子 CAS 认领（双机 12 Agent 0 脑裂，200/200 唯一 `ab-<8-hex>`）；`src/mesh/federation.rs` 与 `kernel/body-protocol/src/federation.rs` 承担 Ed25519 联邦验签；`src/storage/state_branch.rs` 实现 TTL CoW 状态分支。\n"
                 "M0 的 `src/storage/sqlite_provider/cold_export.rs` 提供 `ColdExportReport` Rust API 离线一致性快照（特别提醒：这是库级 API，不是 CLI 子命令），配合 `fault_injection.rs` 与 `skills/agent-body-evolution-radar/SKILL.md` 形成持续收敛闭环。"
+            ),
+        },
+        # 25.10 v1.4.0 · BRAIN-BODY BUS × MCP GATEWAY × SHELL SHIM
+        {
+            "eyebrow": f"25.10 · v{APP_VER} · BRAIN-BODY BUS × MCP GATEWAY × SHELL SHIM",
+            "title": "RFC 24 脑体神经总线：四原语总线、L1 聚合网关与 L0 边界垫片",
+            "lead": "零新增外部依赖，维持 43 MCP / 37 表，CLI 升至 34 组，29 套 / {0} 项全工作区测试全绿。".format(TEST_CNT),
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "B1 · src/hooks/bus/",
+                        "title": "四原语与能力注册表",
+                        "accent": C_TEAL_D,
+                        "icon": "network",
+                        "lines": [
+                            "SENSE / GUARD / COMMIT / GOVERN",
+                            "connectors/{native,native_render}.rs",
+                            "middleware/* · 瘦身 bridge_clients",
+                        ],
+                    },
+                    {
+                        "tag": "B2 · src/api/mcp_gateway.rs",
+                        "title": "MCP Gateway P99 < 2ms",
+                        "accent": C_GREEN,
+                        "icon": "shield",
+                        "lines": [
+                            "agent-body mcp --gateway + minimal(4 工具)",
+                            "SHA-256 钉扎 Fail-Closed + 注入扫描",
+                            "PDP/IFC + 蒸馏 + TrajectoryGuard + 审计",
+                        ],
+                    },
+                    {
+                        "tag": "B3 · connectors/shell_shim*.rs",
+                        "title": "Opt-In Shim p99=21µs",
+                        "accent": C_CLAY,
+                        "icon": "bolt",
+                        "lines": [
+                            "shim install/status/uninstall (argv[0])",
+                            "零 DB 启停 · 零改 shell rc · 无残留卸载",
+                            "慢路径 exit 126 + [SHIM_DENY] + Recovery:",
+                        ],
+                    },
+                ],
+                ("实测：B3 只读快路径 n=200 p50=1µs / p99=21µs (<5ms SLA)；SovereignLedger 诚实区分 os_pretool_hook / enforced_via_shim / soft_rules_only。", "源码直连 · RFC 24", "teal"),
+            ),
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                f"这一页把 v{APP_VER} RFC 24 三阶段映射到源码与实证数据：\n"
+                "B1 (`941e0a4`) 落在 `src/hooks/bus/{mod,pipeline,types}.rs`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/*`，将 6 家客户端抽象为声明式 `ClientCapabilityProfile` 和 3 级 `EnforcementTier`；\n"
+                "B2 (`1a68207`) 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway` 与 `minimal` 4 工具 profile（`< 6KB`），回环额外延迟 P99 `< 2ms`；\n"
+                "B3 (`b38d99a`) 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。"
             ),
         },
         # 25 终局与专题系列入口
@@ -944,7 +995,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 33 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 34 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

@@ -1,7 +1,7 @@
 # 11 — 安全架构、威胁建模与纵深防御规格说明书 (Security & Defense-in-Depth Spec)
 
 > **Agent Body 产品设计 · 交付件 11**  
-> **版本**: v0.4.0 → `v1.3.0` 安全设计基线（含 M1 中央 PDP/IFC/轨迹守卫 与 M3 供应链安全） · **日期**: 2026-12-21  
+> **版本**: v0.4.0 → `v1.4.0` 安全设计基线（含 M1 中央 PDP/IFC/轨迹守卫、M3 供应链安全与 RFC 24 MCP Gateway L1 / Shell Shim L0） · **日期**: 2026-12-21  
 > **对齐约束**: [README.md 规约 #2、#5、#6、#8、#12、#18、#19](../../README.md) · [product-boundaries-and-governance.md](../src_doc/product-boundaries-and-governance.md) · [roadmap-phase32.md](../src_doc/archive/roadmap-phase32.md)
 
 ---
@@ -31,7 +31,7 @@
 4. **中央 PDP 垂直切片**：`src/body/policy.rs` 提供 `PolicyDecisionPoint` / `CapabilityScope` 与 `[policy]` 配置，MCP/CLI/HTTP 的文件外发、force 解锁、运行时配置修改、GC/修复 apply、记忆可信度修改等高风险调用共享 allowlist、自治上限与 L2 `confirm` 显式确认语义，并在分发前 fail-closed；HTTP 策略拒绝写入带 AgentId 的 `IN_AGENT` 审计。CLI `coordination release` 默认改为 `--force=false`。kernel 侧由 `HookChain` 集中执行认证、对象访问、RLS、ExecutorStart 与审计裁决，`ActionEnvelope.caller` 承载调用方身份。
 5. **记忆可信度召回屏障**：`MemoryRecord v2` 强制来源、置信度、信任等级与时间戳合法；SQLite/PG/DuckDB 与 Builtin/Hybrid/Web 召回仅放行未过期、`medium/high` 且无矛盾引用的活跃记录，低信任与矛盾记录保留在维护/迁移路径供审计。
 6. **canonical 审计 outbox**：L2 intent 失败阻断执行；completion/error 采用 write-ahead outbox，先把原 `KernelEventRecord` 写入 `kernel_checkpoints` 再 append。append 失败时按 audit-pending 返回业务成功，避免客户端因 500 重执副作用；watchdog 每 60 秒按原 `event_id` 直接查询并重放，已存在且一致的事件只清理 outbox，失败或毒记录刷新时间避免饥饿。重放不调用业务算子，因此不会重复执行业务副作用。
-7. **`v1.3.0` M1/M3 安全闭环**：中央 PDP（`src/body/pdp_engine.rs`、`src/body/pdp_invariants.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`src/body/ifc_vault.rs`，`secret_ref` 零明文）、`src/body/trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**；M3 新增递归提示词注入与不可见 Unicode 扫描（`kernel/body-protocol/src/supply_chain.rs`、`src/ecosystem/plugin_security.rs`）、SHA-256 能力钉扎 **Fail-Closed** 与 Ed25519 联邦令牌校验（`kernel/body-protocol/src/federation.rs`、`src/mesh/federation.rs`）。
+7. **`v1.3.0` ~ `v1.4.0` M1/M3/RFC 24 安全闭环**：中央 PDP（`src/body/pdp_engine.rs`、`src/body/pdp_invariants.rs`，debug P50=7µs / P99=28µs / MAX=54µs < 500µs SLA）、双标签 IFC Taint Vault（`src/body/ifc_vault.rs`，`secret_ref` 零明文）、`src/body/trajectory_guard.rs`（联合 P99=59.83µs），`tests/m1_security_adversarial.rs` **42/42 拦截（0.00% ASR）**；M3 新增递归提示词注入与不可见 Unicode 扫描（`kernel/body-protocol/src/supply_chain.rs`、`src/ecosystem/plugin_security.rs`）、SHA-256 能力钉扎 **Fail-Closed** 与 Ed25519 联邦令牌校验（`kernel/body-protocol/src/federation.rs`、`src/mesh/federation.rs`）；`v1.4.0` RFC 24 将 PDP/IFC/钉扎/蒸馏/审计统一扩展至 **L1 MCP Gateway**（`agent-body mcp --gateway`，回环 P99 `< 2ms`）与 **L0 opt-in Shell Shim**（`agent-body shim install|status|uninstall`，只读快路径 `p50=1µs / p99=21µs`，高危命令走 `ReflexPipeline` 返回 exit `126` 与 `[SHIM_DENY]` + `Recovery:`）。
 
 ### 2.2 待治理的 5 大安全缺口清单 (`SEC-GAP-01` ~ `SEC-GAP-05`)
 

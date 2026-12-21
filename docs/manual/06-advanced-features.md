@@ -1,6 +1,6 @@
 # 06 — 进阶特性指南（Advanced Features）
 
-> **章节目标**: 详细介绍 Agent Body (`v1.3.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）以及 **M0–M4 终局控制面与记忆品质治理**。
+> **章节目标**: 详细介绍 Agent Body (`v1.4.0`) 的核心进阶能力：端口防撞预警、变更爆炸半径推演、全信号 Omni-RRF 与知识网络检索、三态运行模式与 Shadow A/B 证伪自愈、纯 Rust 多模态 L1A (`schema_version=2.0`)、会话自洁、CodeGraph 联邦、WFG 死锁检测、跨机联邦 Mesh、内生 Wait Events/性能体检差分、可移植配置（`AGENT_BODY_CONFIG` / `[workspace]`）、**M0–M4 终局控制面与记忆品质治理**，以及 **RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）**。
 
 ---
 
@@ -307,3 +307,11 @@ flowchart LR
 - **M2 `MemoryRecord v2` 与预算信封**：`src/memory/taxonomy.rs` 只读守卫、`memory recompile` 显式重编译屏障（`src/memory/recompile.rs`）、`src/memory/surprise.rs` 惊喜门禁、纯 Rust 稀疏 `src/memory/ppr.rs` 与 UTF-8 字符边界安全预算信封（`src/api/response.rs`），`tests/m2_memory_v2_eval.rs` **P95=2.408ms (<15ms SLA)**。
 - **M3 供应链安全与合规套件**：`kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` 递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`kernel/body-kernel/src/conformance.rs` 与 `tests/m3_conformance_kit.rs`。
 - **M4 双轨控制面与联邦**：双轨 `src/coordination/vqueue.rs`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `src/coordination/task_claim.rs`（租约 + Fencing Token，双宿主 12 Agent **0 脑裂**、200/200 唯一 `ab-<8-hex>`）、Ed25519 联邦（`kernel/body-protocol/src/federation.rs` / `src/mesh/federation.rs`）与 TTL CoW `src/storage/state_branch.rs`。
+
+---
+
+## 21. v1.4.0 进阶能力：RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）
+
+- **B1 · 脑体神经总线（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 统一 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
+- **B2 · MCP Gateway（`1a68207`）**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；支持 `minimal` 4 工具认知档位（`< 6KB`）。
+- **B3 · Opt-In Shell Shim（`b38d99a`）**：第 34 组 CLI `agent-body shim {install,status,uninstall}` 在 `~/.agent-body/shims/` 安装单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 返回 exit `126` 与 `[SHIM_DENY]` + `Recovery:`。

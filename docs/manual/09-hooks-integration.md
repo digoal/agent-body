@@ -1,6 +1,6 @@
 # docs/manual/09-hooks-integration.md — Agent Body HOOK 机制与自动化接入指南
 
-> **版本**: v1.3.0 (Phase 14 ~ 100 + M0–M4 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge`)  
+> **版本**: v1.4.0 (Phase 14 ~ 100 + M0–M4 + RFC 24 脑体神经总线 · 支持 Antigravity / Claude Code `.claude/settings.local.json` / Cursor / Codex / Hermes / Git + `hooks bridge` + `mcp --gateway` + opt-in `shim`)  
 > **适用对象**: 所有接入 Agent Body 的智能体框架、定时脚本与宿主运维体系
 
 ---
@@ -230,10 +230,26 @@ agent-body hooks token-audit --client codex --latest 5 --json
 **关键诚实口径字段（`sovereign_ledger` v1）**：
 - `total_cache_creation_tokens` / `cache_write_pct`：独立核算 Claude Code 等客户端的缓存写入惩罚，不再混入 `total_input_tokens`；
 - `effective_input_cost_units`（`EFF_UNITS`）：统一加权输入成本单位 = `1.0 × IN_TOK + 1.25 × CACHE_WR + 0.1 × CACHE_RD`（用于跨大脑归一化对比，不等同厂商实际美元账单）；
-- `enforcement_tier` & `control_plane_status`（`CTRL`）：区分具备 OS 级拦截能力的 `os_pretool_hook`（`antigravity`/`claude`）与仅软规则引导的 `soft_rules_only`（`codex`），并按真实拦截/蒸馏/胶囊信号标注 `active_enforced` vs `read_only_log`（绝不虚报“已接入”）；
+- `enforcement_tier` & `control_plane_status`（`CTRL`）：区分具备原生 OS 级 Hook 的 `os_pretool_hook`（`antigravity`/`claude`）、通过 opt-in Shell Shim 纳管的 `enforced_via_shim`（`brains_enforced_via_shim`）与仅软规则引导的 `soft_rules_only`（如未启用 Shim 的 `codex`），并按真实拦截/蒸馏/胶囊信号标注 `active_enforced` vs `read_only_log`（绝不虚报“已接入”）；
 - `cross_brain_handoff_count` / `resumed_checkpoint_count`：严格区分同源恢复与真正的异构大脑接力闭环，宿主机资产与事实图节点/边计数直接走数据库精确 `SELECT COUNT(*)`（消除旧版 5,000/10,000 截断）。
 
 对应三端同源入口：
 - **MCP**：`body_state(action="sovereign_ledger", client="all", latest=12)`（开放于 `dev`/`ops`/`full`，不膨胀 `core` 档位）
 - **Web REST & UI**：WebUI 治理 → Hooks 运维独立卡片（`#btn-hooks-sovereign-ledger`）调用 `GET /api/v1/body/sovereign-ledger?client=&latest=`；同时支持 `GET /api/v1/hooks/token-audit?client=&sovereign=1`（HTTP 端点禁用任意 `path` 参数并强制 `no_cache=true`）
+
+---
+
+## RFC 24 脑体神经总线与 Opt-In Shell Shim (`v1.4.0`)
+
+- **B1 · Brain-Body Bus & 连接器矩阵（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 将回调统一收敛为 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
+- **B2 · MCP Gateway（`1a68207`）**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，实施 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏与双域审计（回环 P99 `< 2ms`），并支持 `minimal` 4 工具 profile（`< 6KB`）。
+- **B3 · Opt-In Shell Shim（`b38d99a`）**：为缺乏原生 `PreToolUse` Hook 的 `soft_rules_only` 客户端提供边界兜底，零 DB 启停、绝不修改 `~/.zshrc` / `~/.bashrc` / 全局 `PATH`，卸载 100% 无残留：
+
+```bash
+agent-body shim install [--commands git,docker,psql,cargo,curl] [--dir <DIR>] [--dry-run] [--json]
+agent-body shim status [--dir <DIR>] [--json]
+agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
+```
+
+默认目录为 `~/.agent-body/shims/`（按 `argv[0]` 硬/软链分发至单二进制 `agent-body`）；保守只读白名单快路径零 DB、实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 裁决（拦截返回 exit `126`、`[SHIM_DENY]` + `Recovery:` 结构化提示、协调锁防撞与双域审计）。
 

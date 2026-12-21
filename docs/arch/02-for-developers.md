@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体开发者全景开发指南 (面向开发者)
 
 > **目标受众**：Rust 研发工程师、开源贡献者、智能体插件与 MCP 工具生态开发者  
-> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，`v1.3.0` · 27 模块 / 43 MCP / 66 核心 SPI + 13 窄能力 SPI / 37 SQLite 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
+> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，`v1.4.0` · 27 模块 / 43 MCP / 34 CLI / 66 核心 SPI + 13 窄能力 SPI / 37 SQLite 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
 > **工程要求**：严格类型安全 · 零内存泄漏 · 100% 测试全绿门禁 · 工业级可调试性
 
 ---
@@ -269,3 +269,4 @@ pub fn check_custom_feature() -> CheckItem {
 - **Web REST 模块化路由 (`src/web/parity_api/`)**：通过 `try_route_prefixed` 按域拆分为 `memory_endpoints.rs`（`demote`/`restore`/`conflicts`/`override`）、`fact_manual_endpoints.rs`（`facts/manual/asset`、`assets/segments`、`facts/nodes`、`facts/edges`）、`skill_vault_endpoints.rs`（`audit`/`vault/park`/`vault/restore`/`wake`/`unstage`）、`artifact_endpoints.rs`（`artifacts`/`collisions`/`check-create`/`promote`）、`session_resource_endpoints.rs`（`sessions/:id/{resources,reclaim}`）与 `anti_entropy_endpoints.rs`（直连 `Storage` 执行 6D 巡检与修复）。
 - **MCP `body_state` 66 actions**：详见 [04-mcp-integration.md](../manual/04-mcp-integration.md) 分类总表，与 CLI 子命令及 Web 端点 1:1:1 映射。
 - **`v1.3.0` M0–M4 新增核心模块与 CLI 瘦身**：`src/cli_subcommands/`（`ops.rs`/`data.rs`）与 `src/cli_handlers/`（`core.rs`/`ops.rs`）模块化拆分；M0 `src/storage/sqlite_provider/cold_export.rs` + `kernel/body-kernel/src/fault_injection.rs`；M1 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`；M2 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`；M3 `kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` + `kernel/body-kernel/src/conformance.rs`；M4 `src/coordination/{vqueue,task_claim}.rs` + `src/mesh/federation.rs` + `kernel/body-protocol/src/federation.rs` + `src/storage/state_branch.rs`。
+- **`v1.4.0` RFC 24 脑体神经总线新增模块**：B1 `src/hooks/bus/{mod,pipeline,types}.rs` + `src/hooks/connectors/{mod,native,native_render}.rs` + `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；B2 `src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`（`agent-body mcp --gateway` 与 `minimal` 4 工具 profile）；B3 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`（`agent-body shim install|status|uninstall` 与 `SovereignLedger` 3 级执行力分层）。

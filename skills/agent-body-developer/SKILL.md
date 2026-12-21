@@ -89,7 +89,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/links/` | 分层加权关联拓扑图、Mermaid 导出、断链审计与 CodeGraph 桥接 | AST 引用提取与宏微联邦 |
 | ├── `src/changes/` | 变更历史回溯与 Agent 会话简报 | 生成开工 markdown |
 | ├── `src/session/` | 会话绑定、完工结清与临时垃圾回收 | 会话生命周期自洁 |
-| ├── `src/hooks/` | 事件总线、`AutoSyncEngine`、客户端生成器（含 `token_optimizer.py` + `.ripgreprc`）、`TokenGuardEngine` 与 `OptimisticFailureDiagnoser` | POSIX 转义防注入、Token 守卫与碰壁自愈 |
+| ├── `src/hooks/` | 脑体神经总线 (`bus/{mod,pipeline,types}.rs`)、多面连接器 (`connectors/{native,native_render,mcp_gateway,shim_lifecycle,shell_shim,shell_shim_rules}.rs`)、中间件 (`middleware/*`)、事件总线、`AutoSyncEngine`、客户端生成器、`TokenGuardEngine` 与 `OptimisticFailureDiagnoser` | POSIX 转义防注入、Fail-Closed 门禁与零残留 Shim |
 | ├── `src/api/` | 43 个原生 MCP (JSON-RPC 2.0 stdio) 工具注册与 Hook 门禁 | 必须与 CLI/Web 1:1:1 映射 |
 | ├── `src/benchmark/` | 双轨/三轨实证 Benchmark `v4.1` 引擎（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` 账本） | 必须真机实测与 SHA-256 存证 |
 | ├── `src/demo/` | 路演沙盒引擎（7 大黄金剧目、ROI 核算、`demo:*` 隔离） | 严禁假数据，必须真引擎实跑 |
@@ -105,7 +105,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | `user_feedback.md` | 主理人与 Agent 实际使用体验与探针自上报总账 | `body_feedback` 双向读写目标 |
 | `docs/manual/` | 面向使用者与架构师的分卷深度技术手册 (01~10) | 保持与代码演进实时同步 |
 | `docs/src_doc/` | 开发者指南、产品边界治理、活跃演进路线图与历史 `archive/` | 任务流转枢纽，统一 kebab-case |
-| `docs/design_doc/` | 架构设计文档闭环交付件 (01~23) | 顶层架构事实依据，统一 kebab-case |
+| `docs/design_doc/` | 架构设计文档闭环交付件 (01~24) | 顶层架构事实依据，统一 kebab-case |
 | `docs/idea_doc/` | 初始思考、方案推导与设计全过程长文 | 原始产品哲学思考沉淀 |
 | `docs/markdown/` | 面向公众传播的技术长文与高保真 SVG 架构图 | 宣传与技术分享沉淀 |
 | `skills/` | 本项目内置技能库 (`developer`, `doc-writer`, `guide`, `citizen-align`, `retrospective`, `evolution-radar`) | 指导 Agent 认知、迭代、文档对齐、复盘沉淀与月度演进雷达 |

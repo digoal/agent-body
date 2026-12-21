@@ -2,7 +2,7 @@
 
 > **作者**: digoal德哥  
 > **项目开源地址**: `https://github.com/digoal/agent-body`  
-> **当前版本**: `v1.3.0` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
+> **当前版本**: `v1.4.0` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
 
 ---
 
@@ -33,7 +33,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ![Agent Body 分层架构与微内核全景图](svg/architecture.svg)
 
-1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `dev` 18 工具减税 `-51.6%` Schema 字节与 `core` 10 工具）、**33 组顶层 CLI 命令**（含 `body metrics`）、自动化 Hook 引擎（Antigravity / Claude / Cursor / Codex / Hermes + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` 噪音目录/压缩文件拦截与大文件首屏切片）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
+1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，支持 `minimal` 4 工具 `< 6KB` / `core` 10 工具 / `dev` 18 工具 / `ops` 20 工具 / `full` 43 工具与 `mcp --gateway` 聚合适配）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体总线引擎（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `hooks bridge` + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**9 大工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
 3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 37 张 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
@@ -92,7 +92,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 - **Benchmark `v4.1` 帕累托双门禁战报**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：
   - 覆盖 22 大真实工程负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹** 与有效信息密度提升；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1029 项全工作区自动化测试**（含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 14 工作台与 17 份演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1051 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 14 工作台与 17 份演说无头全检。
 
 ---
 
@@ -103,6 +103,16 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 - **M3 供应链安全与合规套件**：递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）与 `ConformanceKit`；
 - **M4 双轨控制面与联邦**：双轨 `VQueue`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `task_claim`（双宿主 12 Agent **0 脑裂**）、Ed25519 联邦与 TTL CoW 状态分支；
 - **M0 核心收敛**：`ColdExportReport` 离线一致性快照导出、`defer_loading`（`core10 < 12KB`）与 `agent-body-evolution-radar`（C15）自进化雷达。
+
+---
+
+## `v1.4.0` 脑体神经总线：MCP Gateway × Opt-In Shell Shim
+
+在零新增外部 Cargo 依赖、维持 `43` 个原生 MCP 工具的前提下，`v1.4.0` 落地 **RFC 24 脑体神经总线（Brain-Body Bus）** 三阶段闭环：
+
+- **B1 · 脑体神经总线与声明式能力矩阵**：收敛 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`，覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）与 3 级执行力分层；
+- **B2 · MCP Gateway 与认知面收敛**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，实施 SHA-256 供应链钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏与双域审计（本地回环额外延迟 **P99 `< 2ms`**），新增 `minimal` **4 工具**认知档位（`< 6KB`）；
+- **B3 · Opt-In Shell Shim 与诚实分级**：第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}` 提供 `~/.agent-body/shims/` 薄垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`。
 
 ---
 
@@ -122,7 +132,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
-底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.3.0` 围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 66 actions / WebUI 1:1:1 对等）：
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.0`（承接 `v1.3.0`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 66 actions / WebUI 1:1:1 对等）：
 
 1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
 2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；

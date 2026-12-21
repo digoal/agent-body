@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.3.0 (Web UI 2.0 · Phase 64~100 + M0–M4 · Agent 本体中枢版)  
+> 版本: v1.4.0 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图 / 14 大工作台 · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -316,7 +316,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `limit` | integer | 50 | 纳入统计的会话上限 |
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
-> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.3.0` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.4.0` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
 
 ---
 

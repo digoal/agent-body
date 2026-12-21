@@ -1,7 +1,7 @@
 # Agent Body 终局路线图（M0–M4）
 
-> 状态：**已发布 [`v1.3.0`](../releases/v1.3.0.md)（基准 `Bench v4.1` · 全工作区 `27` 套件 / `1029` 项测试全绿）；已完成 M0–M4 五阶段终局工程化闭环（`d34f35f..2e198b8`）、记忆血缘与品质治理（`dc0aaa6`）、CLI 模块瘦身（`f5087b8`），以及活体治理 9 大能力与认识论边反馈。后续按需推进外部真实 Canary 留存验证、第三方外部安全审计与宿主机 `make install`。**
-> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-21（v1.3.0 M0–M4 闭环发版同步）
+> 状态：**已发布 [`v1.4.0`](../releases/v1.4.0.md)（基准 `Bench v4.1` · `34` 组 CLI · 全工作区 `29` 套件 / `1051` 项测试全绿：`1045 passed / 0 failed / 6 ignored`）；在 `v1.3.0` M0–M4 五阶段闭环基础上，已完成 RFC 24 脑体神经总线 B1/B2/B3（`941e0a4`、`1a68207`、`b38d99a`：4 原语总线 + MCP Gateway + `minimal` 4 工具 + opt-in Shell Shim）。后续按需推进外部真实 Canary 留存验证、第三方外部安全审计与宿主机 `make install`。**
+> 立项日期：2026-12-01（Asia/Shanghai）· 最近校准：2026-12-21（v1.4.0 RFC 24 脑体神经总线发版同步）
 > 对应 ISSUE：#65
 > 承接：[第 11 轮复盘](../retrospective/2026-12-12-agent-body-r11-release-parity-asset-forgetting-and-claim-review.md) · [第 10 轮复盘](../retrospective/2026-12-11-agent-body-r10-canary-audit-and-freeze-discipline-review.md) · [第 9 轮复盘](../retrospective/2026-12-10-agent-body-r9-freeze-breach-hypergraph-rebound-and-shell-guard-review.md) · [第 8 轮复盘](../retrospective/2026-12-09-agent-body-r8-post-subtraction-rebound-and-canary-onboarding-review.md) · [第 7 轮复盘](../retrospective/2026-12-08-agent-body-r7-post-ga-half-wired-m1-and-market-reality-review.md) · [第 6 轮复盘](../retrospective/2026-12-06-agent-body-r6-r50-ci-recovery-and-pre-release-discipline-review.md) · [第 5 轮复盘](../retrospective/2026-12-04-agent-body-r5-post-r4a-ci-regression-and-subtraction-debt-review.md) · [第 4 轮复盘](../retrospective/2026-12-03-agent-body-r4-dogfooding-and-architecture-subtraction-review.md) · [第 3 轮复盘](../retrospective/2026-12-03-agent-body-r3-ci-unblock-and-release-readiness-review.md) · [第 2 轮复盘](../retrospective/2026-12-02-agent-body-r2-canary-and-gap-review.md) · [首轮终局复盘](../retrospective/2026-12-01-agent-body-endgame-review.md)
 > 定位：Host Control Plane / Agent 本体

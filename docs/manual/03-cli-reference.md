@@ -61,7 +61,7 @@ agent-body [OPTIONS] <COMMAND>
   ╔═══════════════════════════════════════════════════════╗
   ║      Agent Body (Rust 版) — 系统状态          ║
   ╚═══════════════════════════════════════════════════════╝
-  版本:           v1.3.0 (<git-commit>, linux/x86_64)
+  版本:           v1.4.0 (<git-commit>, linux/x86_64)
   数据目录:       "<user_home>/.agent-body"
   数据库文件:     "<user_home>/.agent-body/body.db"
   已纳管资产数:   26091
@@ -629,7 +629,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.3.0`
+  - **版本 / Commit**: `v1.4.0`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS

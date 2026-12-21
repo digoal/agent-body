@@ -96,7 +96,7 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 ╔═══════════════════════════════════════════════════════╗
 ║      Agent Body (Rust 版) — 系统状态          ║
 ╚═══════════════════════════════════════════════════════╝
-版本:           v1.3.0 (<git-commit>, linux/x86_64)
+版本:           v1.4.0 (<git-commit>, linux/x86_64)
 数据目录:       "<user_home>/.agent-body"
 数据库文件:     "<user_home>/.agent-body/body.db"
 已纳管资产数:   26091

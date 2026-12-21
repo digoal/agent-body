@@ -91,7 +91,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (24 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (25 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -559,7 +559,7 @@ def build_roadshow_deck() -> None:
         },
         # 17.9 v1.3.0 · M4 多机控制面与 M0 收敛底座
         {
-            "eyebrow": f"17.9 · v{APP_VER} · M4 多机控制面与 M0 收敛底座",
+            "eyebrow": "17.9 · v1.3.0 · M4 多机控制面与 M0 收敛底座",
             "title": "双轨调度防饿死 × 原子零脑裂 × 离线一致性快照",
             "lead": "从单机好用迈向多机可信 · <b>{0} 项全工作区测试与 13 窄能力 SPI 守护</b>".format(TEST_CNT),
             "svg": svg_columns(
@@ -600,9 +600,60 @@ def build_roadshow_deck() -> None:
                 ],
                 ("M0–M4 全部能力已并入主线并同步 37 张 SQLite 表与 13 个窄能力 SPI，随时可真机复现。", "M4 · M0 实证", "teal"),
             ),
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": f"下一页展示 v{APP_VER} 的 RFC 24 脑体神经总线：MCP Gateway × Opt-In Shell Shim。",
             "script": (
                 "多机协作下，M4 的双轨 `VQueue` 把高压 P99 抖动控制在 -8.87%（远优于 15% SLA）；原子 `task_claim` 在双机 12 Agent 压测下做到零脑裂与 200/200 唯一 ID；Ed25519 签名保证联邦可信。同时 M0 收敛了 `state_branch.rs` TTL CoW 分支、`ColdExportReport` Rust 库级离线一致性快照与演进雷达 SKILL。"
+            ),
+        },
+        # 17.10 v1.4.0 · RFC 24 脑体神经总线：MCP Gateway × Opt-In Shell Shim
+        {
+            "eyebrow": f"17.10 · v{APP_VER} · 脑体神经总线：MCP Gateway × Shell Shim",
+            "title": "四原语总线 × 聚合代理 × 零残留边界垫片",
+            "lead": "零新增外部依赖 · <b>43 MCP / 34 CLI / {0} 项全工作区测试全绿</b>".format(TEST_CNT),
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "B1 BUS · 四原语神经总线",
+                        "title": "6 客户端声明式矩阵",
+                        "accent": C_TEAL_D,
+                        "icon": "network",
+                        "lines": [
+                            "SENSE / GUARD / COMMIT / GOVERN",
+                            "ReflexPipeline 统一拦截流水线",
+                            "3 级执行力分层无损迁入 connectors/",
+                        ],
+                    },
+                    {
+                        "tag": "B2 GATEWAY · 聚合代理",
+                        "title": "P99 < 2ms · minimal 4 工具",
+                        "accent": C_GREEN,
+                        "icon": "shield",
+                        "lines": [
+                            "agent-body mcp --gateway 纳管三方 MCP",
+                            "SHA-256 钉扎 Fail-Closed + 注入扫描",
+                            "minimal 档位 < 6KB · PDP/IFC/蒸馏/审计",
+                        ],
+                    },
+                    {
+                        "tag": "B3 SHIM · Opt-In 边界垫片",
+                        "title": "快路径 p50=1µs / p99=21µs",
+                        "accent": C_CLAY,
+                        "icon": "bolt",
+                        "lines": [
+                            "第 34 组 CLI：shim install/status/uninstall",
+                            "零 DB 启停 · 零改 shell rc · 无残留卸载",
+                            "SovereignLedger 诚实分级 3 档控制力",
+                        ],
+                    },
+                ],
+                (f"v{APP_VER} 补齐跨客户端最后一公里：能走原生 Hook 走 Hook，能聚合走 Gateway，软规则客户端可选装 Shell Shim。", "RFC 24 · B1/B2/B3 实证", "teal"),
+            ),
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                f"v{APP_VER} 在零新增外部依赖的前提下，按 RFC 24 完成了脑体神经总线三阶段闭环。\n"
+                "B1 把 6 家客户端收敛到声明式能力矩阵与四条正交原语；\n"
+                "B2 的 `agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms），并新增仅 4 个核心工具、< 6KB 的 `minimal` 认知档位；\n"
+                "B3 交付第 34 组 CLI `agent-body shim {install,status,uninstall}`，为软规则客户端提供 opt-in 边界垫片，零 DB 启停、零改写 shell rc、100% 无残留卸载，只读快路径实测 p50=1µs / p99=21µs，让主权账本诚实区分三种执行力等级。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -618,7 +669,7 @@ def build_roadshow_deck() -> None:
                     ("2. 接入大脑 (2 分钟)", "挂载 MCP + 自动生成 7 大 Hook", "Antigravity / Claude / Cursor"),
                     ("3. 真机验真 (2 分钟)", "agent-body bench run --suite full", "Web :8765 体验 7 幕剧场"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (33 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (34 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

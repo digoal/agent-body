@@ -1,6 +1,6 @@
 # Agent Body 演进进度总表 (Progress Tracker)
 
-> **当前版本**：`v1.3.0` | **演进策略**：Phase 1~51 历史规划与进度明细已归档至 [docs/src_doc/archive/](archive/)，本表聚焦主线里程碑、Phase 52~100、M0–M4 终局闭环与记忆品质治理交付台账与断点恢复入口。
+> **当前版本**：`v1.4.0` | **演进策略**：Phase 1~51 历史规划与进度明细已归档至 [docs/src_doc/archive/](archive/)，本表聚焦主线里程碑、Phase 52~100、M0–M4 终局闭环与 RFC 24 脑体神经总线交付台账与断点恢复入口。
 
 ---
 
@@ -56,6 +56,7 @@
 | **M0 / W1–W6** | **核心冻结、P0 止血与可信发布底座** | 唯一活跃路线图；kernel ADR；core10 默认与调用侧 allowlist；HTML 门禁清零；Web/MCP/锁 P0 止血；CI 零静默 skip；release benchmark/SLA；可复现 locked 构建；确定性 tar 打包；CI 四平台制品晋升并绑定同 SHA run ID；非 root systemd；SBOM/签名/provenance 发布链 | `#65` | [roadmap-endgame-m0-m4.md](roadmap-endgame-m0-m4.md) | 🚧 **四平台 CI/双 clean build 与 W7–W8 真实任务、rc1 验收待完成** |
 | **M1 / 契约批 1** | **事件版本、RLS、审计 intent/outbox、PDP 与 kernel 切片** | `schema_version=1` 四端事件表与兼容校验；RLS 传播/拒绝；L2 intent 与 completion FailClosed；空哈希补算；canonical audit write-ahead outbox、audit-pending 业务成功返回与原事件 ID 重放去重；pending intent 恢复查询、告警 worker 与 dead-letter；`[policy]` Capability Scope 接入 MCP/CLI/HTTP；AgentId 作用域与 HTTP 拒绝审计；`kernel-runtime` feature 审计读切片 | `#65` | [roadmap-endgame-m0-m4.md](roadmap-endgame-m0-m4.md) | 🚧 **外部安全审计待完成** |
 | **M0–M4 终局闭环 + 记忆治理 (`v1.3.0`)** | **核心收敛 / PDP+IFC 安全 / MemoryRecord v2 / 供应链合规 / 双轨控制面联邦** | 落地记忆血缘与品质治理（`memory detail/quality/boost/downweight/govern` + `09_memory_governance.js`，`body_state` 升至 `66` actions）；M0 `ColdExportReport`/`defer_loading`/`fault_injection`/`agent-body-evolution-radar` (C15)；M1 中央 PDP（P99=28µs）、IFC `secret_ref` Vault、`trajectory_guard`、42 用例对抗 `0.00% ASR`；M2 `taxonomy`/`memory recompile`/`surprise`/稀疏 `ppr`/UTF-8 安全预算信封（P95=2.408ms）；M3 投毒扫描、SHA-256 Fail-Closed、`input_examples` (≤5)、`ConformanceKit`；M4 双轨 `VQueue`（P99 抖动 -8.87%）、原子 `task_claim`（12 Agent 0 脑裂）、Ed25519 联邦、TTL CoW `state_branch`；CLI 瘦身（`cli_subcommands/` + `cli_handlers/`）；全工作区 **27 套 / 1029 项测试全绿** | `#65` | [v1.3.0.md](../releases/v1.3.0.md) | ✅ **已完成** |
+| **RFC 24 脑体神经总线 (`v1.4.0`)** | **B1 总线抽象 / B2 MCP Gateway / B3 Opt-In Shell Shim** | B1 (`941e0a4`) 收敛 4 原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）、`ReflexPipeline`、6 客户端 `ClientCapabilityProfile` 与 3 级 `EnforcementTier`；B2 (`1a68207`) 新增 `agent-body mcp --gateway`（SHA-256 钉扎 Fail-Closed + 注入扫描 + PDP/IFC + 蒸馏 + 审计，回环 P99 `< 2ms`）与 `minimal` 4 工具 profile（`< 6KB`）；B3 (`b38d99a`) 新增第 **34** 组 CLI `agent-body shim {install,status,uninstall}`（零 DB、零改 shell rc、无残留卸载，只读快路径 `p50=1µs / p99=21µs`）与 `SovereignLedger` 三级诚实分级；全工作区 **29 套 / 1051 项测试全绿**（`1045 passed / 0 failed / 6 ignored`） | RFC 24 | [v1.4.0.md](../releases/v1.4.0.md) | ✅ **已完成** |
 
 ---
 

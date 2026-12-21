@@ -1745,24 +1745,24 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">24 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">25 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
         <span class="chip">比较优势天平</span><span class="chip">蒙眼翻车现场</span><span class="chip">脑体解剖图</span>
-        <span class="chip">冷库真唤醒</span><span class="chip">用户态写穿三屏障</span><span class="chip">记忆降级/覆盖</span><span class="chip">多模态事实录入</span><span class="chip">4D 防重/6D 反熵增</span><span class="chip">M1 PDP/IFC 0% ASR</span><span class="chip">M2–M4 闭环</span>
+        <span class="chip">冷库真唤醒</span><span class="chip">用户态写穿三屏障</span><span class="chip">记忆降级/覆盖</span><span class="chip">多模态事实录入</span><span class="chip">4D 防重/6D 反熵增</span><span class="chip">M1 PDP/IFC 0% ASR</span><span class="chip">M2–M4 闭环</span><span class="chip">v1.4 Bus/Gateway/Shim</span>
       </div>
       <span class="dc-go">打开路演版 →</span>
     </a>
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">33 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">34 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
         <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">66 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>

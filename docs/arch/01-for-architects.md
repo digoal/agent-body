@@ -259,3 +259,11 @@ sequenceDiagram
 - **M2 `MemoryRecord v2` 与血缘治理**：`taxonomy.rs` 只读守卫、`memory recompile` 显式重编译屏障、`surprise.rs` 惊喜门禁、纯 Rust 稀疏 `ppr.rs`、UTF-8 字符边界安全预算信封（`src/api/response.rs`，`tests/m2_memory_v2_eval.rs` **P95=2.408ms < 15ms SLA**），以及记忆血缘/品质治理（`memory detail|quality|boost|downweight|govern` + `09_memory_governance.js`）。
 - **M3 供应链安全与合规套件**：`kernel/body-protocol/src/supply_chain.rs` + `src/ecosystem/plugin_security.rs` 递归投毒与不可见 Unicode 扫描、SHA-256 能力钉扎 **Fail-Closed**、`input_examples`（≤5）与 `kernel/body-kernel/src/conformance.rs`。
 - **M4 双轨控制面与联邦**：双轨 `src/coordination/vqueue.rs`（在线 **P99 jitter -8.87% < 15% SLA**）、原子 `src/coordination/task_claim.rs`（双宿主 12 Agent **0 脑裂**、200/200 唯一 `ab-<8-hex>`）、Ed25519 联邦（`federation.rs`）与 TTL CoW `src/storage/state_branch.rs`。
+
+---
+
+## 八、`v1.4.0` 脑体神经总线（RFC 24 B1/B2/B3）
+
+- **B1 · 总线与连接器注册表（`941e0a4`）**：`src/hooks/bus/{mod,pipeline,types}.rs` 收敛 4 原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`），落地 `src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs` 并拆瘦 `bridge_clients.rs` / `client_gen.rs`。
+- **B2 · MCP Gateway（`1a68207`）**：`src/hooks/connectors/mcp_gateway.rs` + `src/api/mcp_gateway.rs` + `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs` 提供 `agent-body mcp --gateway`，统一落实 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`），并开放 `minimal` 4 工具 profile（`< 6KB`）。
+- **B3 · Opt-In Shell Shim（`b38d99a`）**：`src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs` 提供第 34 组 CLI `agent-body shim {install,status,uninstall}`，单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`）零 DB 启停、零改写 shell rc、100% 无残留卸载；保守只读快路径实测 **`p50=1µs / p99=21µs`**，`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only`。

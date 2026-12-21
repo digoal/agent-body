@@ -1,8 +1,8 @@
-# 24 · 脑体神经总线与多面连接器架构规格（Brain-Body Bus & Connectors RFC · 方案 B / v1.4.0 规划）
+# 24 · 脑体神经总线与多面连接器架构规格（Brain-Body Bus & Connectors RFC · 方案 B / v1.4.0）
 
-> **状态**：`Draft / RFC`（方案 B 渐进总线化立项设计稿，待拍板分期实施）
-> **基线版本**：`agent-body v1.3.0`（`27` 顶层模块 · `43` 原生 MCP 工具 / `body_state` `66` actions · `33` CLI 命令 · `66` 核心方法 + `13` 窄能力 SPI · `37` 张 SQLite 逻辑表 · `3` 微内核 Crate + `11` `contrib/` 标准五件套 + `3` 精简发行版 · `1029` 全工作区测试）
-> **目标版本**：`v1.4.0`（分 B1 / B2 / B3 三阶段串行交付）
+> **状态**：`Implemented · v1.4.0`（B1 `941e0a4` / B2 `1a68207` / B3 `b38d99a` 全部合入并验证）
+> **基线版本**：`agent-body v1.4.0`（`27` 顶层模块 · `43` 原生 MCP 工具 / `body_state` `66` actions · `34` CLI 命令 · `66` 核心方法 + `13` 窄能力 SPI · `37` 张 SQLite 逻辑表 · `3` 微内核 Crate + `11` `contrib/` 标准五件套 + `3` 精简发行版 · `29` 套 / `1051` 全工作区测试）
+> **实证指标**：`minimal` 4 工具 `< 6KB` · MCP Gateway 回环额外延迟 **P99 `< 2ms`** · Shell Shim 只读快路径 **`p50=1µs / p99=21µs`** (`< 5ms` SLA) · 零新增外部 Cargo 依赖 · 全工作区 `1045 passed / 0 failed / 6 ignored`
 > **前置规格**：[05-architecture.md](05-architecture.md) · [06-api-spec.md](06-api-spec.md) · [11-security-spec.md](11-security-spec.md) · [20-plugin-microkernel-architecture-spec.md](20-plugin-microkernel-architecture-spec.md)
 
 ---
@@ -229,9 +229,9 @@ pub trait ReflexMiddleware: Send + Sync {
 
 | 阶段 | 核心交付 | 量化验收标准 |
 | :--- | :--- | :--- |
-| **B1 · 总线抽象与 `hooks/` 解耦** | 落地 `ClientCapabilityProfile`、`BrainConnector`、`ReflexMiddleware` 与 `BusInvocation`/`BusVerdict`；现有 5 家客户端（`Agy`/`Claude`/`Cursor`/`Codex`/`Hermes`）无损迁入 `connectors/`；拆分 `bridge_clients.rs` 与 `client_gen.rs` 至 `< 800L` | 既有 `1029+` 测试全绿；新增能力矩阵协商单测；`make quality-gate` 全部 PASS（0 drift、0 `unwrap`/`expect`、`>1000L` = 0） |
-| **B2 · MCP Gateway 与认知面收敛** | 落地 `agent-body mcp --gateway`、`[gateway.upstreams]` 配置、`<upstream>__<tool>` 命名空间、接入 M1 PDP/IFC + M3 `supply_chain.rs` 钉扎 + `Distill`；支持 `minimal` / `full` 认知面 profile 与“错误即导航” | 新增 `tests/mcp_gateway_integration.rs`（基于 mock 上游 MCP）：100% 覆盖 PDP 拦截、IFC 污点阻断、SHA-256 钉扎 Fail-Closed 与双域审计落账；本地回环代理额外延迟 **P99 `< 2ms`** |
-| **B3 · Shell Shim 与 `soft_rules_only` 闭环** | 落地 `~/.agent-body/shims/` opt-in 薄垫片（`git`/`docker`/`psql`/`cargo`/`curl`）与 `agent-body shim {install,status,uninstall}`；`SovereignLedgerEngine` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only` | 新增 `tests/shell_shim_integration.rs`：验证无 Hook 环境下高危命令被拦截、输出结构化 `recovery_hint`、审计落账且卸载后无残留；只读白名单路径零 DB、`< 5ms` |
+| **B1 · 总线抽象与 `hooks/` 解耦** | ✅ `941e0a4`：落地 `src/hooks/bus/{mod,pipeline,types}.rs`（4 原语 + `ReflexPipeline`）、`ClientCapabilityProfile`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/{mod,capability_audit,pdp_guard}.rs`；拆瘦 `bridge_clients.rs` / `client_gen.rs` | 既有测试全绿；新增能力矩阵协商单测；`make quality-gate` 全部 PASS（0 drift、0 `unwrap`/`expect`、`>1000L` = 0） |
+| **B2 · MCP Gateway 与认知面收敛** | ✅ `1a68207`：落地 `agent-body mcp --gateway`、`src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs`、`src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`、SHA-256 钉扎 Fail-Closed + PDP/IFC + 蒸馏 + 审计、`minimal` 4 工具 profile（`< 6KB`） | `tests/mcp_gateway_integration.rs` 全绿：100% 覆盖 PDP/IFC/钉扎 Fail-Closed 与双域审计；本地回环额外延迟 **P99 `< 2ms`** |
+| **B3 · Shell Shim 与 `soft_rules_only` 闭环** | ✅ `b38d99a`：落地 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`、第 34 组 CLI `agent-body shim {install,status,uninstall}`、`SovereignLedger` 诚实分级 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only` | `tests/shell_shim_integration.rs` 全绿：零 DB 启停、无残留卸载、只读快路径 **`p50=1µs / p99=21µs`** (`< 5ms` SLA) |
 
 ---
 

@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: Agent Body Version / Commit
-      placeholder: "e.g. v1.3.0 or main@0339c23"
+      placeholder: "e.g. v1.4.0 or main@b38d99a"
     validations:
       required: true
   - type: dropdown
