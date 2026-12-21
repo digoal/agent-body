@@ -47,6 +47,43 @@ pub struct HostGcReport {
     pub dry_run: bool,
 }
 
+fn canonicalize_gc_target(path: &Path) -> Result<std::path::PathBuf> {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return Ok(canon);
+    }
+    let mut cur = path;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !cur.exists() {
+        if std::fs::symlink_metadata(cur)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            bail!(
+                "安全红线阻断: GC 目标路径包含失效符号链接祖先: {}",
+                path.display()
+            );
+        }
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+    }
+    if cur.as_os_str().is_empty() {
+        return Ok(path.to_path_buf());
+    }
+    let Ok(mut canon) = std::fs::canonicalize(cur) else {
+        return Ok(path.to_path_buf());
+    };
+    for comp in tail.into_iter().rev() {
+        canon.push(comp);
+    }
+    Ok(canon)
+}
+
 pub struct HostGarbageCollector;
 
 impl HostGarbageCollector {
@@ -97,8 +134,8 @@ impl HostGarbageCollector {
         };
         let is_valid_tmp_component = path_has_tmp_component(tmp_dir);
         let os_tmp = std::env::temp_dir();
-        let os_tmp_canon = std::fs::canonicalize(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
-        let tmp_canon = std::fs::canonicalize(tmp_dir).unwrap_or_else(|_| tmp_dir.to_path_buf());
+        let os_tmp_canon = canonicalize_gc_target(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
+        let tmp_canon = canonicalize_gc_target(tmp_dir)?;
         let is_system_temp_root = tmp_dir == os_tmp
             || tmp_canon == os_tmp_canon
             || matches!(
@@ -398,6 +435,48 @@ pub mod tests {
         assert!(!old_file.exists());
         assert!(!fresh_file.exists());
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_gc_allows_nonexistent_managed_subdir_under_os_temp_dir() -> Result<()> {
+        let subdir = std::env::temp_dir().join(format!(
+            "agent-body-gc-nonexistent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        assert!(!subdir.exists());
+
+        let rep = HostGarbageCollector::run_gc(&subdir, 72, true)?;
+        assert_eq!(rep.candidate_files_count, 0);
+
+        let nested = subdir.join("nested");
+        let rep_nested = HostGarbageCollector::run_gc(&nested, 72, true)?;
+        assert_eq!(rep_nested.candidate_files_count, 0);
+
+        let root_res = HostGarbageCollector::run_gc(&std::env::temp_dir(), 72, true);
+        assert!(root_res.is_err(), "系统全局临时根目录必须继续被安全红线拦截");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_gc_blocks_nonexistent_subdir_under_symlink_escape() -> Result<()> {
+        let dir = tempdir()?;
+        let esc_etc = dir.path().join("esc_etc");
+        std::os::unix::fs::symlink("/etc", &esc_etc)?;
+        let res_etc = HostGarbageCollector::run_gc(&esc_etc.join("nonexistent_sub"), 24, true);
+        assert!(
+            res_etc.is_err(),
+            "指向 /etc 的符号链接下不存在子目录必须被安全红线拦截"
+        );
+
+        let dangling_esc = dir.path().join("dangling_esc");
+        std::os::unix::fs::symlink("/etc/definitely_nonexistent_gc_target_xyz", &dangling_esc)?;
+        let res_dangling = HostGarbageCollector::run_gc(&dangling_esc.join("child"), 24, true);
+        assert!(
+            res_dangling.is_err(),
+            "失效符号链接祖先下的子目录必须被安全红线拦截"
+        );
         Ok(())
     }
 }
