@@ -99,7 +99,40 @@ impl PgStorageProvider {
             }
         }
 
-        // 3. 无冲突，插入新锁
+        // 3. 防止复用他人活跃 lock_id 覆盖不同资源/持有者；过期同 lock_id 则先删再插。
+        let existing_by_id = tx.query_opt(
+            "SELECT resource_type, resource_id, holder_agent, metadata,
+                    (expires_at::timestamptz > $2)
+             FROM coordination_locks WHERE lock_id = $1",
+            &[&lock.lock_id, &now],
+        )?;
+        if let Some(row) = existing_by_id {
+            let ex_rt: String = row.get(0);
+            let ex_rid: String = row.get(1);
+            let ex_holder: String = row.get(2);
+            let ex_meta: Option<serde_json::Value> = row.get(3);
+            let is_active: bool = row.get(4);
+            if is_active {
+                if ex_rt != lock.resource_type
+                    || ex_rid != lock.resource_id
+                    || !crate::storage::capabilities::lock_same_owner(
+                        &ex_holder,
+                        ex_meta.as_ref(),
+                        &lock.holder_agent,
+                        lock.metadata.as_ref(),
+                    )
+                {
+                    return Ok(false);
+                }
+            } else {
+                tx.execute(
+                    "DELETE FROM coordination_locks WHERE lock_id = $1",
+                    &[&lock.lock_id],
+                )?;
+            }
+        }
+
+        // 4. 无冲突，插入新锁
         let metadata_val = lock.metadata.clone().unwrap_or(serde_json::json!({}));
         let pid_i32 = lock.holder_pid.map(|p| p as i32);
 
@@ -171,16 +204,21 @@ impl PgStorageProvider {
         expires_at: &str,
         metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
-        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata);
-        };
         let mut client = self.lock_client()?;
-        let affected = client.execute(
-            "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
-             WHERE lock_id = $3 AND holder_agent = $4 AND expires_at::timestamptz > NOW()
-               AND (COALESCE(metadata->>'session_id', '') = '' OR metadata->>'session_id' = $5)",
-            &[&expires_at, &metadata, &lock_id, &holder_agent, &sid],
-        )?;
+        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => client.execute(
+                "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
+                 WHERE lock_id = $3 AND holder_agent = $4 AND expires_at::timestamptz > NOW()
+                   AND metadata->>'session_id' = $5",
+                &[&expires_at, &metadata, &lock_id, &holder_agent, &sid],
+            )?,
+            None => client.execute(
+                "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
+                 WHERE lock_id = $3 AND holder_agent = $4 AND expires_at::timestamptz > NOW()
+                   AND COALESCE(metadata->>'session_id', '') = ''",
+                &[&expires_at, &metadata, &lock_id, &holder_agent],
+            )?,
+        };
         Ok(affected > 0)
     }
 
@@ -203,16 +241,21 @@ impl PgStorageProvider {
         holder_agent: &str,
         expected_session_id: Option<&str>,
     ) -> Result<bool> {
-        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent);
-        };
         let mut client = self.lock_client()?;
-        let affected = client.execute(
-            "DELETE FROM coordination_locks
-             WHERE lock_id = $1 AND holder_agent = $2
-               AND (COALESCE(metadata->>'session_id', '') = '' OR metadata->>'session_id' = $3)",
-            &[&lock_id, &holder_agent, &sid],
-        )?;
+        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => client.execute(
+                "DELETE FROM coordination_locks
+                 WHERE lock_id = $1 AND holder_agent = $2
+                   AND metadata->>'session_id' = $3",
+                &[&lock_id, &holder_agent, &sid],
+            )?,
+            None => client.execute(
+                "DELETE FROM coordination_locks
+                 WHERE lock_id = $1 AND holder_agent = $2
+                   AND COALESCE(metadata->>'session_id', '') = ''",
+                &[&lock_id, &holder_agent],
+            )?,
+        };
         Ok(affected > 0)
     }
 

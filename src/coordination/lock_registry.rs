@@ -206,9 +206,18 @@ impl LockRegistry {
                     norm_id
                 );
             };
-            if clean_holder.is_some() && matched.scope == "exclusive" && !is_same_caller(matched) {
+            if matched.scope != "exclusive" {
                 anyhow::bail!(
-                    "fencing_token {} belongs to holder '{}' (different owner/session)",
+                    "fencing_token {} refers to {} lock on {}:{} (exclusive lock required for write)",
+                    tok,
+                    matched.scope,
+                    norm_rt,
+                    norm_id
+                );
+            }
+            if !is_same_caller(matched) {
+                anyhow::bail!(
+                    "fencing_token {} belongs to holder '{}' (caller/session mismatch or missing holder_agent)",
                     tok,
                     matched.holder_agent
                 );

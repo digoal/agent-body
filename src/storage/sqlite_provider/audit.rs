@@ -652,7 +652,7 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let delta_str = serde_json::to_string(&rec.before_after_delta)?;
         conn.execute(
-            "INSERT OR REPLACE INTO audit_events (
+            "INSERT OR IGNORE INTO audit_events (
                 event_id, trace_id, session_id, domain, actor_kind, actor_id,
                 source_channel, category, action, target_type, target_id,
                 concurrency_mode, outcome, before_after_delta, elapsed_us,

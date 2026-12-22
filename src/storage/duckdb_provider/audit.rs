@@ -613,14 +613,14 @@ impl DuckDbStorageProvider {
     pub(super) fn impl_insert_audit_event(&self, rec: &AuditEventRecord) -> Result<()> {
         let conn = self.lock_conn()?;
         let delta_str = serde_json::to_string(&rec.before_after_delta)?;
-        conn.execute("DELETE FROM audit_events WHERE event_id = ?1", params![rec.event_id])?;
         conn.execute(
             "INSERT INTO audit_events (
                 event_id, trace_id, session_id, domain, actor_kind, actor_id,
                 source_channel, category, action, target_type, target_id,
                 concurrency_mode, outcome, before_after_delta, elapsed_us,
                 evidence_sha256, created_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+             ON CONFLICT (event_id) DO NOTHING",
             params![
                 rec.event_id,
                 rec.trace_id,

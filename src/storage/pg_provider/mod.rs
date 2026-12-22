@@ -773,4 +773,67 @@ mod tests {
         crate::preflight::PreflightChecker::check_storage_backend(&mut rep, &cfg);
         assert!(rep.passed_required);
     }
+
+    #[test]
+    fn test_pg_provider_search_memories_escapes_ilike_wildcards() {
+        let provider = match get_test_provider() {
+            Some(p) => p,
+            None => return,
+        };
+        let uid = uuid::Uuid::new_v4();
+        let make_mem = |suffix: &str, content: String| MemoryRecord {
+            id: format!("pg-like-{uid}-{suffix}"),
+            memory_type: "experience".to_string(),
+            content,
+            summary: Some(format!("summary-{suffix}")),
+            source_agent: Some("agent-pg".to_string()),
+            source_session: Some("sess-pg".to_string()),
+            tags: vec![],
+            weight: 0.5,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "test".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        let literal = make_mem("lit", format!("discount 50%_token_{uid} ok"));
+        let decoy = make_mem("decoy", format!("unrelated alphazbetaz{uid} record"));
+        provider.insert_memory(&literal).expect("insert literal");
+        provider.insert_memory(&decoy).expect("insert decoy");
+
+        let hits_pct = provider
+            .search_memories_fts("%", 50)
+            .expect("search literal pct");
+        assert!(
+            hits_pct.iter().any(|m| m.id == literal.id),
+            "literal '%' should match memory containing '%'"
+        );
+        assert!(
+            hits_pct.iter().all(|m| m.id != decoy.id),
+            "literal '%' must NOT wildcard-match unrelated rows"
+        );
+
+        let hits_us = provider
+            .search_memories_fts(&format!("50%_token_{uid}"), 50)
+            .expect("search literal pct+underscore");
+        assert_eq!(hits_us.len(), 1);
+        assert_eq!(hits_us[0].id, literal.id);
+
+        let decoy_us = provider
+            .search_memories_fts(&format!("alpha_beta_{uid}"), 50)
+            .expect("search underscore must not act as wildcard");
+        assert!(
+            decoy_us.iter().all(|m| m.id != decoy.id),
+            "literal '_' must NOT wildcard-match 'z' in unrelated row"
+        );
+    }
 }

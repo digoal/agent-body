@@ -60,14 +60,12 @@ impl CoordinationEngine {
         let locks = self.storage.list_coordination_locks(None)?;
         if let Some(l) = locks.into_iter().find(|x| x.lock_id == lock_id) {
             let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
-            let authorized = match (Self::extract_session_id(l.metadata.as_ref()), caller_sid) {
-                (Some(_), Some(_)) => {
-                    Self::same_lock_holder(&l.holder_agent, l.metadata.as_ref(), holder_agent, caller_sid)
-                }
-                // 无会话上下文的显式 CLI/内部续期保持对 holder_agent 校验兼容
-                (_, None) => l.holder_agent == holder_agent,
-                (None, Some(_)) => l.holder_agent == holder_agent,
-            };
+            let authorized = Self::same_lock_holder(
+                &l.holder_agent,
+                l.metadata.as_ref(),
+                holder_agent,
+                caller_sid,
+            );
             if !authorized {
                 return Ok(LockRenewOutcome {
                     lock_id: Some(l.lock_id),
@@ -406,22 +404,12 @@ impl CoordinationEngine {
     ) -> bool {
         let lock_sid = Self::extract_session_id(lock_meta);
         let caller_sid = caller_session.map(str::trim).filter(|s| !s.is_empty());
-        // 显式双端会话均存在时，严格要求会话一致，禁止任何 synthetic 标志跨会话劫持
+        // 显式双端会话均存在时，严格要求会话一致；同会话 subagent 竞争由 subagent.rs 仲裁
         if let (Some(ls), Some(cs)) = (lock_sid, caller_sid) {
             return ls == cs;
         }
         match (lock_sid, caller_sid) {
-            (None, None) => {
-                if holder == caller_agent {
-                    return true;
-                }
-                lock_meta
-                    .and_then(|m| m.get("mcp_synthetic"))
-                    .and_then(|v| v.as_bool())
-                    == Some(true)
-                    && holder.starts_with("agt-")
-                    && caller_agent.starts_with("agt-")
-            }
+            (None, None) => holder == caller_agent,
             _ => false,
         }
     }

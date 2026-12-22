@@ -84,16 +84,46 @@ fn parse_pg_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     None
 }
 
+fn parse_optional_pg_timestamp(
+    field: &str,
+    raw: Option<&str>,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) => parse_pg_timestamp(s)
+            .ok_or_else(|| anyhow::anyhow!("invalid PG timestamp for {}: '{}'", field, s))
+            .map(Some),
+    }
+}
+
+pub(crate) fn escape_pg_like_pattern(query: &str) -> String {
+    let mut escaped = String::with_capacity(query.len() + 2);
+    escaped.push('%');
+    for ch in query.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped.push('%');
+    escaped
+}
+
 impl PgStorageProvider {
     pub(super) fn impl_insert_memory(&self, mem: &MemoryRecord) -> Result<()> {
         mem.validate_trust()?;
         let mut client = self.lock_client()?;
-        let expires_at = mem.expires_at.as_deref().and_then(parse_pg_timestamp);
-        let last_verified_at = mem.last_verified_at.as_deref().and_then(parse_pg_timestamp);
-        let last_accessed_at = mem.last_accessed_at.as_deref().and_then(parse_pg_timestamp);
+        let expires_at = parse_optional_pg_timestamp("expires_at", mem.expires_at.as_deref())?;
+        let last_verified_at =
+            parse_optional_pg_timestamp("last_verified_at", mem.last_verified_at.as_deref())?;
+        let last_accessed_at =
+            parse_optional_pg_timestamp("last_accessed_at", mem.last_accessed_at.as_deref())?;
         let access_count_i32 = mem.access_count.clamp(0, i32::MAX as i64) as i32;
         let demote_count_i32 = mem.demote_count.clamp(0, i32::MAX as i64) as i32;
-        let demoted_at = mem.demoted_at.as_deref().and_then(parse_pg_timestamp);
+        let demoted_at = parse_optional_pg_timestamp("demoted_at", mem.demoted_at.as_deref())?;
         let emb_str = if mem.status == "archived" {
             "[]".to_string()
         } else {
@@ -160,13 +190,14 @@ impl PgStorageProvider {
 
     pub(super) fn impl_search_memories_fts(&self, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let mut client = self.lock_client()?;
+        let like_pattern = escape_pg_like_pattern(query);
         let rows = client.query(
             "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0)::BIGINT, last_accessed_at, COALESCE(demote_count, 0)::BIGINT, demote_reason, demoted_at
              FROM memories
              WHERE (fts_doc @@ plainto_tsquery('simple', $1)
-                OR content ILIKE '%' || $1 || '%'
-                OR summary ILIKE '%' || $1 || '%'
-                OR tags::text ILIKE '%' || $1 || '%')
+                OR content ILIKE $3 ESCAPE '\\'
+                OR summary ILIKE $3 ESCAPE '\\'
+                OR tags::text ILIKE $3 ESCAPE '\\')
                AND status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')
@@ -179,7 +210,7 @@ impl PgStorageProvider {
                 END DESC,
                 weight DESC
              LIMIT $2",
-            &[&query, &(limit as i64)],
+            &[&query, &(limit as i64), &like_pattern],
         )?;
 
         let mut results = Vec::new();
@@ -558,5 +589,31 @@ mod tests {
         let naive = parse_pg_timestamp("2026-12-22 09:00:00").expect("naive");
         assert!(naive.timestamp() > 0);
         assert!(parse_pg_timestamp("   ").is_none());
+    }
+
+    #[test]
+    fn test_parse_optional_pg_timestamp_rejects_malformed() {
+        assert!(parse_optional_pg_timestamp("expires_at", None)
+            .expect("none ok")
+            .is_none());
+        assert!(parse_optional_pg_timestamp("expires_at", Some("   "))
+            .expect("blank ok")
+            .is_none());
+        assert!(
+            parse_optional_pg_timestamp("expires_at", Some("2026-12-22T09:00:00+08:00"))
+                .expect("valid rfc3339")
+                .is_some()
+        );
+        let err = parse_optional_pg_timestamp("expires_at", Some("not-a-timestamp"))
+            .expect_err("malformed must error");
+        assert!(err.to_string().contains("expires_at"));
+    }
+
+    #[test]
+    fn test_escape_pg_like_pattern_escapes_wildcards() {
+        assert_eq!(escape_pg_like_pattern("hello"), "%hello%");
+        assert_eq!(escape_pg_like_pattern("100%_a\\b"), "%100\\%\\_a\\\\b%");
+        assert_eq!(escape_pg_like_pattern("%"), "%\\%%");
+        assert_eq!(escape_pg_like_pattern("_"), "%\\_%");
     }
 }

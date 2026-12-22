@@ -131,10 +131,10 @@ impl SqliteStorageProvider {
             )
             .unwrap_or_default();
         if !existing_node_ddl.is_empty() && !existing_node_ddl.contains("domain_term") {
-            if let Err(e) = conn.execute_batch(
-                "PRAGMA foreign_keys = OFF;
-                 BEGIN IMMEDIATE;
-                 CREATE TABLE fact_nodes_v61 (
+            run_fk_off_table_migration(
+                &conn,
+                "fact_nodes",
+                "CREATE TABLE fact_nodes_v61 (
                      id          TEXT PRIMARY KEY,
                      node_type   TEXT NOT NULL CHECK (node_type IN ('project','tool','port','service','cron','file','authoritative_site','section','domain_term','knowhow')),
                      name        TEXT NOT NULL,
@@ -148,12 +148,8 @@ impl SqliteStorageProvider {
                  DROP TABLE fact_nodes;
                  ALTER TABLE fact_nodes_v61 RENAME TO fact_nodes;
                  CREATE INDEX IF NOT EXISTS idx_fact_nodes_type ON fact_nodes(node_type);
-                 CREATE INDEX IF NOT EXISTS idx_fact_nodes_name ON fact_nodes(name);
-                 COMMIT;
-                 PRAGMA foreign_keys = ON;",
-            ) {
-                eprintln!("[SQLite][WARN] fact_nodes 表结构升级跳过: {}", e);
-            }
+                 CREATE INDEX IF NOT EXISTS idx_fact_nodes_name ON fact_nodes(name);",
+            );
         }
 
         conn.execute("CREATE TABLE IF NOT EXISTS fact_edges (
@@ -195,9 +191,7 @@ impl SqliteStorageProvider {
                  FROM fact_edges"
             };
             let migration_sql = format!(
-                "PRAGMA foreign_keys = OFF;
-                 BEGIN IMMEDIATE;
-                 CREATE TABLE fact_edges_v61 (
+                "CREATE TABLE fact_edges_v61 (
                      id             INTEGER PRIMARY KEY AUTOINCREMENT,
                      source_id      TEXT NOT NULL,
                      target_id      TEXT NOT NULL,
@@ -215,14 +209,10 @@ impl SqliteStorageProvider {
                  INSERT OR IGNORE INTO fact_edges_v61 (id, source_id, target_id, relation, properties, confidence, evidence_tier, weight, direction_kind, updated_at)
                  {};
                  DROP TABLE fact_edges;
-                 ALTER TABLE fact_edges_v61 RENAME TO fact_edges;
-                 COMMIT;
-                 PRAGMA foreign_keys = ON;",
+                 ALTER TABLE fact_edges_v61 RENAME TO fact_edges;",
                 copy_sql
             );
-            if let Err(e) = conn.execute_batch(&migration_sql) {
-                eprintln!("[SQLite][WARN] fact_edges 表结构升级跳过: {}", e);
-            }
+            run_fk_off_table_migration(&conn, "fact_edges", &migration_sql);
         }
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fact_edges_source ON fact_edges(source_id)", [])?;
@@ -920,6 +910,38 @@ impl SqliteStorageProvider {
     }
 }
 
+pub(crate) fn run_fk_off_table_migration(
+    conn: &rusqlite::Connection,
+    label: &str,
+    body_sql: &str,
+) -> bool {
+    if let Err(e) = conn.execute_batch("PRAGMA foreign_keys = OFF;") {
+        eprintln!("[SQLite][WARN] {} 关闭 PRAGMA foreign_keys 失败: {}", label, e);
+        return false;
+    }
+    let res: rusqlite::Result<()> = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+        conn.execute_batch(body_sql)?;
+        conn.execute_batch("COMMIT;")?;
+        Ok(())
+    })();
+    if let Err(e) = &res {
+        if !conn.is_autocommit() {
+            if let Err(rb) = conn.execute_batch("ROLLBACK;") {
+                eprintln!("[SQLite][WARN] {} ROLLBACK 失败: {}", label, rb);
+            }
+        }
+        eprintln!("[SQLite][WARN] {} 表结构升级跳过: {}", label, e);
+    }
+    if let Err(fk_err) = conn.execute_batch("PRAGMA foreign_keys = ON;") {
+        eprintln!(
+            "[SQLite][WARN] {} 恢复 PRAGMA foreign_keys = ON 失败: {}",
+            label, fk_err
+        );
+    }
+    res.is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::SqliteStorageProvider;
@@ -1034,5 +1056,24 @@ mod tests {
             custom_str,
             rules.iter().map(|r| &r.target_base_dir).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn test_run_fk_off_table_migration_rolls_back_and_restores_fk() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("mig.db");
+        let provider = SqliteStorageProvider::open(&db_path).unwrap();
+        let conn = provider.lock_conn().unwrap();
+        let ok = super::run_fk_off_table_migration(
+            &conn,
+            "broken_mig",
+            "CREATE TABLE mig_tmp(id INTEGER PRIMARY KEY); INSERT INTO nonexistent_table VALUES (1);",
+        );
+        assert!(!ok, "failing migration must return false");
+        assert!(conn.is_autocommit(), "failed migration must roll back open transaction");
+        let fk_on: i64 = conn
+            .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+            .expect("query pragma foreign_keys");
+        assert_eq!(fk_on, 1, "PRAGMA foreign_keys must be restored to ON after failure");
     }
 }

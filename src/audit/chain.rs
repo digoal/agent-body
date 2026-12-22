@@ -4,7 +4,7 @@
 //! 每行：`hash = sha256(prev | seq | event_id | agent_id | session_id | principal | action | target | outcome | evidence_sha256)`，
 //! 首行 `prev = "GENESIS"`。任何一行被改动、删除或重排，`verify` 都会指出首个断点。
 //!
-//! 跨进程（Hook 每次调用都是独立进程）用 `create_new` 锁文件串行化追加，锁超时 2s 视为陈旧并抢占。
+//! 跨进程（Hook 每次调用都是独立进程）用 OS 建议锁 (`File::try_lock`) 串行化追加。
 
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -19,7 +19,6 @@ use crate::benchmark::provenance::sha256_hex;
 use crate::storage::models::AuditEventRecord;
 
 pub const GENESIS: &str = "GENESIS";
-const LOCK_STALE: Duration = Duration::from_secs(2);
 const DEFAULT_MAX_CHAIN_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_CHAIN_ARCHIVES: usize = 5;
 
@@ -77,16 +76,9 @@ fn prune_old_chain_archives(dir: &Path, stem: &str, ext: &str, max_archives: usi
     }
 }
 
-fn rotate_chain_if_needed(path: &Path) -> Result<()> {
-    let max_bytes = max_chain_bytes();
-    let Ok(meta) = fs::metadata(path) else {
-        return Ok(());
-    };
-    if meta.len() < max_bytes {
-        return Ok(());
-    }
+fn list_chain_archives(path: &Path) -> Vec<(String, PathBuf)> {
     let Some(parent) = path.parent() else {
-        return Ok(());
+        return Vec::new();
     };
     let stem = path
         .file_stem()
@@ -96,16 +88,71 @@ fn rotate_chain_if_needed(path: &Path) -> Result<()> {
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("jsonl");
+    let prefix = format!("{}.", stem);
+    let suffix = format!(".{}", ext);
+    let active_name = format!("{}.{}", stem, ext);
+    let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut archives: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|ent| {
+            let p = ent.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name != active_name && name.starts_with(&prefix) && name.ends_with(&suffix) {
+                Some((name, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    archives.sort_by(|a, b| a.0.cmp(&b.0));
+    archives
+}
+
+fn read_latest_archive_anchor(path: &Path) -> Result<Option<(u64, String, String)>> {
+    for (name, arc_path) in list_chain_archives(path).into_iter().rev() {
+        if let Some(tail) = read_last_chain_entry(&arc_path)? {
+            return Ok(Some((tail.seq, tail.hash, name)));
+        }
+    }
+    Ok(None)
+}
+
+fn rotate_chain_if_needed(path: &Path) -> Result<Option<(u64, String, String)>> {
+    let max_bytes = max_chain_bytes();
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(None);
+    };
+    if meta.len() < max_bytes {
+        return Ok(None);
+    }
+    let Some(parent) = path.parent() else {
+        return Ok(None);
+    };
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audit_chain");
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("jsonl");
+    let tail = read_last_chain_entry(path)?;
     let ts_ms = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     for idx in 0u32..1000 {
-        let candidate = parent.join(format!("{}.{:015}.{}.{}", stem, ts_ms, idx, ext));
+        let archive_name = format!("{}.{:015}.{}.{}", stem, ts_ms, idx, ext);
+        let candidate = parent.join(&archive_name);
         if !candidate.exists() {
             fs::rename(path, &candidate)?;
             prune_old_chain_archives(parent, stem, ext, MAX_CHAIN_ARCHIVES);
-            return Ok(());
+            return Ok(tail.map(|e| (e.seq, e.hash, archive_name)));
         }
     }
     anyhow::bail!("审计链归档命名冲突: {}", path.display())
@@ -148,6 +195,9 @@ pub struct ChainEntry {
     /// 签名公钥（hex，32 字节）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pubkey: Option<String>,
+    /// 若本条目为轮转后新文件的首条，记录被轮转归档的前序文件名（参与 hash 计算，防截断伪造）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotated_from: Option<String>,
 }
 
 impl ChainEntry {
@@ -167,6 +217,9 @@ impl ChainEntry {
         let mut canonical = format!("seq={};", self.seq);
         for f in fields {
             canonical.push_str(&format!("{}:{};", f.len(), f));
+        }
+        if let Some(ref prev_file) = self.rotated_from {
+            canonical.push_str(&format!("rotated_from={}:{};", prev_file.len(), prev_file));
         }
         sha256_hex(&canonical)
     }
@@ -323,38 +376,33 @@ pub fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".agent-body").join("audit_chain.jsonl"))
 }
 
-struct LockGuard(PathBuf);
+struct LockGuard(fs::File);
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        if let Err(err) = fs::remove_file(&self.0) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("[AuditChain] 释放锁文件失败 ({}): {}", self.0.display(), err);
-            }
+        if let Err(err) = self.0.unlock() {
+            eprintln!("[AuditChain] 释放文件锁失败: {}", err);
         }
     }
 }
 
 fn acquire_lock(path: &Path) -> Result<LockGuard> {
     let lock = path.with_extension("lock");
-    for _ in 0..200 {
-        match OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(_) => return Ok(LockGuard(lock)),
-            Err(_) => {
-                let stale = fs::metadata(&lock)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| SystemTime::now().duration_since(t).ok())
-                    .map(|d| d > LOCK_STALE)
-                    .unwrap_or(false);
-                if stale {
-                    if let Err(err) = fs::remove_file(&lock) {
-                        eprintln!("[AuditChain] 清理陈旧锁文件失败 ({}): {}", lock.display(), err);
-                    }
-                } else {
-                    thread::sleep(Duration::from_millis(10));
-                }
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&lock)?;
+    for _ in 0..500 {
+        match file.try_lock() {
+            Ok(()) => return Ok(LockGuard(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                thread::sleep(Duration::from_millis(10));
             }
+            Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
         }
     }
     anyhow::bail!("审计链锁获取超时: {}", lock.display())
@@ -493,7 +541,7 @@ fn append_record_signed_inner(
         fs::create_dir_all(parent)?;
     }
     let _guard = acquire_lock(path)?;
-    rotate_chain_if_needed(path)?;
+    let rotated_anchor = rotate_chain_if_needed(path)?;
     let last = if check_duplicate {
         let (existing, last) = scan_append_state(path, &rec.event_id)?;
         if let Some(existing) = existing {
@@ -506,9 +554,15 @@ fn append_record_signed_inner(
     } else {
         read_last_chain_entry(path)?
     };
-    let (seq, prev) = match last {
-        Some(e) => (e.seq + 1, e.hash),
-        None => (1, GENESIS.to_string()),
+    let (seq, prev, rotated_from) = match last {
+        Some(e) => (e.seq + 1, e.hash, None),
+        None => match rotated_anchor {
+            Some((prev_seq, prev_hash, arc_name)) => (prev_seq + 1, prev_hash, Some(arc_name)),
+            None => match read_latest_archive_anchor(path)? {
+                Some((prev_seq, prev_hash, arc_name)) => (prev_seq + 1, prev_hash, Some(arc_name)),
+                None => (1, GENESIS.to_string(), None),
+            },
+        },
     };
     let mut entry = ChainEntry {
         seq,
@@ -525,6 +579,7 @@ fn append_record_signed_inner(
         hash: String::new(),
         sig: None,
         pubkey: None,
+        rotated_from,
     };
     entry.hash = entry.compute_hash();
     if let Some(k) = key {
@@ -561,6 +616,30 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
     verify_with(path, &VerifyOpts::default())
 }
 
+fn is_safe_archive_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && Path::new(name).file_name().and_then(|s| s.to_str()) == Some(name)
+}
+
+fn read_first_chain_entry(path: &Path) -> Result<Option<ChainEntry>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let f = fs::File::open(path)?;
+    for line in BufReader::new(f).lines() {
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        return Ok(serde_json::from_str::<ChainEntry>(trimmed).ok());
+    }
+    Ok(None)
+}
+
 /// 带选项的链校验（签名要求 / 公钥钉扎）
 pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
     let display = path.display().to_string();
@@ -577,6 +656,7 @@ pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
     let f = fs::File::open(path)?;
     let mut prev = GENESIS.to_string();
     let mut expect_seq = 1u64;
+    let mut first_entry = true;
     let mut total = 0u64;
     let mut signed = 0u64;
     for (idx, line) in BufReader::new(f).lines().enumerate() {
@@ -597,6 +677,38 @@ pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
             Ok(e) => e,
             Err(_) => return Ok(broken("行无法解析为链条目")),
         };
+        if first_entry {
+            first_entry = false;
+            if e.seq == 1 {
+                if e.prev != GENESIS || e.rotated_from.is_some() {
+                    return Ok(broken("首条记录 GENESIS 或 rotated_from 不合法"));
+                }
+            } else {
+                let Some(ref prev_name) = e.rotated_from else {
+                    return Ok(broken("seq 不连续（疑似删除或重排）"));
+                };
+                if e.prev == GENESIS
+                    || e.prev.len() != 64
+                    || !e.prev.bytes().all(|b| b.is_ascii_hexdigit())
+                    || !is_safe_archive_filename(prev_name)
+                {
+                    return Ok(broken("跨文件轮转锚点不合法"));
+                }
+                if let Some(prev_path) = path.parent().map(|d| d.join(prev_name)) {
+                    if prev_path.exists() {
+                        match read_last_chain_entry(&prev_path)? {
+                            Some(prev_tail)
+                                if prev_tail.seq + 1 == e.seq
+                                    && prev_tail.hash == e.prev
+                                    && prev_tail.hash == prev_tail.compute_hash() => {}
+                            _ => return Ok(broken("跨文件轮转衔接断裂（prev/seq 与前序归档尾节点不匹配或前序尾节点被篡改）")),
+                        }
+                    }
+                }
+                expect_seq = e.seq;
+                prev = e.prev.clone();
+            }
+        }
         if e.seq != expect_seq {
             return Ok(broken("seq 不连续（疑似删除或重排）"));
         }
@@ -639,6 +751,64 @@ pub fn verify_with(path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
             format!("链完整，{}/{} 条带有效签名", signed, total)
         } else {
             "链完整（无签名）".to_string()
+        },
+        signed,
+    })
+}
+
+/// 端到端校验所有同目录历史轮转归档及当前活跃链文件，并核验段间 `seq`/`prev` 哈希连续性。
+pub fn verify_with_archives(active_path: &Path, opts: &VerifyOpts) -> Result<VerifyReport> {
+    let mut segments: Vec<PathBuf> = list_chain_archives(active_path)
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect();
+    if active_path.exists() {
+        segments.push(active_path.to_path_buf());
+    }
+    if segments.is_empty() {
+        return verify_with(active_path, opts);
+    }
+    let mut total = 0u64;
+    let mut signed = 0u64;
+    let mut prev_tail: Option<ChainEntry> = None;
+    for seg in &segments {
+        let rep = verify_with(seg, opts)?;
+        if !rep.ok {
+            return Ok(rep);
+        }
+        if rep.total == 0 {
+            continue;
+        }
+        if let Some(ref pt) = prev_tail {
+            match read_first_chain_entry(seg)? {
+                Some(first) if first.seq == pt.seq + 1 && first.prev == pt.hash => {}
+                _ => {
+                    return Ok(VerifyReport {
+                        path: seg.display().to_string(),
+                        total: total + 1,
+                        ok: false,
+                        broken_at: Some(1),
+                        reason: "归档段间衔接断裂（prev/seq 与上一归档尾节点不匹配）".to_string(),
+                        signed,
+                    });
+                }
+            }
+        }
+        total += rep.total;
+        signed += rep.signed;
+        prev_tail = read_last_chain_entry(seg)?;
+    }
+    Ok(VerifyReport {
+        path: active_path.display().to_string(),
+        total,
+        ok: true,
+        broken_at: None,
+        reason: if signed == total && total > 0 {
+            format!("{} 段账本链完整，全部条目签名有效", segments.len())
+        } else if signed > 0 {
+            format!("{} 段账本链完整，{}/{} 条带有效签名", segments.len(), signed, total)
+        } else {
+            format!("{} 段账本链完整（无签名）", segments.len())
         },
         signed,
     })

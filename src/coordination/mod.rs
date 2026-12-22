@@ -1502,9 +1502,15 @@ mod tests {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let engine = CoordinationEngine::new(storage.provider().clone());
 
-        // 1. mcp_synthetic lock held by MCP server must be compatible with agt-* hook caller
+        // 1. mcp_synthetic lock must NOT permit cross-agent takeover without matching session
         let meta = serde_json::json!({ "mcp_synthetic": true });
         assert!(CoordinationEngine::same_lock_holder(
+            "agt-mcp-1",
+            Some(&meta),
+            "agt-mcp-1",
+            None,
+        ));
+        assert!(!CoordinationEngine::same_lock_holder(
             "agt-mcp-1",
             Some(&meta),
             "agt-hook-2",

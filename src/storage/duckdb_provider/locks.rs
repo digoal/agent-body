@@ -97,7 +97,41 @@ impl DuckDbStorageProvider {
                 }
             }
 
-            // 3. 插入新锁
+            // 3. 防止复用他人活跃 lock_id 覆盖不同资源/持有者；过期同 lock_id 则先删再插。
+            let existing_by_id: Option<(String, String, String, Option<String>, bool)> = conn
+                .query_row(
+                    "SELECT resource_type, resource_id, holder_agent, metadata,
+                            COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?2 AS TIMESTAMPTZ), expires_at > ?2)
+                     FROM coordination_locks WHERE lock_id = ?1",
+                    params![lock.lock_id, now],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .ok();
+            if let Some((ex_rt, ex_rid, ex_holder, ex_meta_raw, is_active)) = existing_by_id {
+                if is_active {
+                    let ex_meta = ex_meta_raw
+                        .as_deref()
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+                    if ex_rt != lock.resource_type
+                        || ex_rid != lock.resource_id
+                        || !crate::storage::capabilities::lock_same_owner(
+                            &ex_holder,
+                            ex_meta.as_ref(),
+                            &lock.holder_agent,
+                            lock.metadata.as_ref(),
+                        )
+                    {
+                        return Ok(false);
+                    }
+                } else {
+                    conn.execute(
+                        "DELETE FROM coordination_locks WHERE lock_id = ?1",
+                        params![lock.lock_id],
+                    )?;
+                }
+            }
+
+            // 4. 插入新锁
             let metadata_str = lock
                 .metadata
                 .as_ref()
@@ -196,19 +230,25 @@ impl DuckDbStorageProvider {
         expires_at: &str,
         metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
-        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata);
-        };
         let conn = self.lock_conn()?;
         let meta_str = metadata.map(serde_json::to_string).transpose()?;
         let now = chrono::Utc::now().to_rfc3339();
-        let affected = conn.execute(
-            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-             WHERE lock_id = ?3 AND holder_agent = ?4
-               AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
-               AND (COALESCE(json_extract_string(metadata, '$.session_id'), '') = '' OR json_extract_string(metadata, '$.session_id') = ?6)",
-            params![expires_at, meta_str, lock_id, holder_agent, now, sid],
-        )?;
+        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => conn.execute(
+                "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+                 WHERE lock_id = ?3 AND holder_agent = ?4
+                   AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
+                   AND json_extract_string(metadata, '$.session_id') = ?6",
+                params![expires_at, meta_str, lock_id, holder_agent, now, sid],
+            )?,
+            None => conn.execute(
+                "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+                 WHERE lock_id = ?3 AND holder_agent = ?4
+                   AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
+                   AND COALESCE(json_extract_string(metadata, '$.session_id'), '') = ''",
+                params![expires_at, meta_str, lock_id, holder_agent, now],
+            )?,
+        };
         Ok(affected > 0)
     }
 
@@ -231,16 +271,21 @@ impl DuckDbStorageProvider {
         holder_agent: &str,
         expected_session_id: Option<&str>,
     ) -> Result<bool> {
-        let Some(sid) = expected_session_id.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent);
-        };
         let conn = self.lock_conn()?;
-        let affected = conn.execute(
-            "DELETE FROM coordination_locks
-             WHERE lock_id = ?1 AND holder_agent = ?2
-               AND (COALESCE(json_extract_string(metadata, '$.session_id'), '') = '' OR json_extract_string(metadata, '$.session_id') = ?3)",
-            params![lock_id, holder_agent, sid],
-        )?;
+        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => conn.execute(
+                "DELETE FROM coordination_locks
+                 WHERE lock_id = ?1 AND holder_agent = ?2
+                   AND json_extract_string(metadata, '$.session_id') = ?3",
+                params![lock_id, holder_agent, sid],
+            )?,
+            None => conn.execute(
+                "DELETE FROM coordination_locks
+                 WHERE lock_id = ?1 AND holder_agent = ?2
+                   AND COALESCE(json_extract_string(metadata, '$.session_id'), '') = ''",
+                params![lock_id, holder_agent],
+            )?,
+        };
         Ok(affected > 0)
     }
 

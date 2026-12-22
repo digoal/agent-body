@@ -23,6 +23,30 @@ use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
 use crate::storage::models::MemoryRecord;
 use crate::storage::Storage;
 
+/// 为 PG 事务记忆的本地 SQLite 镜像生成确定性且无碰撞的 ID（避免 `a:b_c` 与 `a_b:c` 冲突）。
+pub fn pgtx_mirror_memory_id(fact_key: &str) -> String {
+    let prefix: String = fact_key
+        .chars()
+        .take(24)
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    let digest = crate::benchmark::provenance::sha256_hex(fact_key);
+    format!("pgtx-{}-{}", prefix, &digest[..24])
+}
+
+/// 防复活判定：本地已被隔离/归档/过时/删除/低可信/降级或存在冲突引用的记忆不得被同步静默覆写为 active。
+fn should_block_sync_resurrection(rec: &MemoryRecord) -> bool {
+    rec.is_quarantined()
+        || matches!(
+            rec.status.as_str(),
+            "quarantined" | "archived" | "outdated" | "deleted"
+        )
+        || rec.trust_level == "low"
+        || !rec.contradiction_refs.is_empty()
+        || rec.is_demoted()
+        || rec.tags.iter().any(|t| t == "quarantined")
+}
+
 /// `PgTxMemoryAdapter` 连接与降级配置
 #[derive(Clone)]
 pub struct PgTxAdapterConfig {
@@ -196,17 +220,10 @@ impl PgTxMemoryAdapter {
         let snap = engine.search("", &self.config.tenant_scope, limit.clamp(1, 5000), None, false)?;
         let mut synced = 0usize;
         for row in snap.hits {
-            let mem_id = format!("pgtx-{}", row.fact_key.replace(':', "_"));
+            let mem_id = pgtx_mirror_memory_id(&row.fact_key);
             let prev = self.storage.get_memory_by_id(&mem_id)?;
-            // 防复活：已被隔离/低可信/降级或存在冲突引用的本地记忆不得被同步静默覆写为 active medium
-            if prev.as_ref().is_some_and(|p| {
-                p.is_quarantined()
-                    || p.status == "quarantined"
-                    || p.trust_level == "low"
-                    || !p.contradiction_refs.is_empty()
-                    || p.is_demoted()
-                    || p.tags.iter().any(|t| t == "quarantined")
-            }) {
+            // 防复活：已被隔离/归档/过时/删除/低可信/降级或存在冲突引用的本地记忆不得被同步静默覆写为 active medium
+            if prev.as_ref().is_some_and(should_block_sync_resurrection) {
                 continue;
             }
             let rec = MemoryRecord {
@@ -287,16 +304,9 @@ impl PgTxMemoryAdapter {
         let res = engine.append_event(&sanitized)?;
 
         if self.config.mirror_writes_to_sqlite {
-            let mem_id = format!("pgtx-{}", sanitized.fact_key.replace(':', "_"));
+            let mem_id = pgtx_mirror_memory_id(&sanitized.fact_key);
             let prev = self.storage.get_memory_by_id(&mem_id).ok().flatten();
-            let preserve_quarantine = prev.as_ref().is_some_and(|p| {
-                p.is_quarantined()
-                    || p.status == "quarantined"
-                    || p.trust_level == "low"
-                    || !p.contradiction_refs.is_empty()
-                    || p.is_demoted()
-                    || p.tags.iter().any(|t| t == "quarantined")
-            });
+            let preserve_quarantine = prev.as_ref().is_some_and(should_block_sync_resurrection);
             let mirror_rec = if let Some(p) = prev.filter(|_| preserve_quarantine) {
                 let mut kept = p;
                 kept.content = sanitized.content.clone();
@@ -588,9 +598,10 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
         } else {
             0
         };
-        // 同步归档本地 SQLite 镜像与降级记录
+        // 同步归档本地 SQLite 镜像与历史命名/降级记录
         let sanitized_key = fact_key.replace(':', "_");
         for local_id in [
+            pgtx_mirror_memory_id(fact_key),
             format!("pgtx-{}", sanitized_key),
             format!("fallback-{}", sanitized_key),
         ] {
