@@ -83,6 +83,7 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
             }
         }
         let iters = 50usize;
+        let _ = storage.traverse_fact_graph("node:10", 3)?;
         let mut samples = Vec::with_capacity(iters);
         for _ in 0..iters {
             let t = Instant::now();
@@ -129,6 +130,7 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
             })?;
         }
         let iters = 50usize;
+        let _ = storage.search_assets_fts("PostgreSQL", 10)?;
         let mut samples = Vec::with_capacity(iters);
         for _ in 0..iters {
             let t = Instant::now();
@@ -159,6 +161,14 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
         let storage = Storage::open_in_memory()?;
         let engine = PlacementEngineV2::new(storage);
         let iters = 200usize;
+        let _ = engine.suggest(&PlacementRequestV2 {
+            object_type: "script".to_string(),
+            name: "pg_vacuum_analyzer_warmup.py".to_string(),
+            intent: "PostgreSQL 垃圾回收与死元组诊断工具".to_string(),
+            tags: vec!["postgres".to_string()],
+            security_level: "internal".to_string(),
+            current_workspace: None,
+        })?;
         let mut samples = Vec::with_capacity(iters);
         for i in 0..iters {
             let req = PlacementRequestV2 {
@@ -211,6 +221,8 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
         }
         let engine = DuckDbAnalyticsEngine::new(provider.conn());
         let iters = 20usize;
+        let _ = engine.changes_heatmap(30)?;
+        let _ = engine.most_changed_assets(30, 10)?;
         let mut samples = Vec::with_capacity(iters);
         for _ in 0..iters {
             let t = Instant::now();
@@ -291,6 +303,9 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
         use crate::body::{WaitEventGuard, WaitEventId};
         let iters = 100usize;
         let ops_per_batch = 100usize;
+        for _ in 0..ops_per_batch {
+            let _g = WaitEventGuard::enter(WaitEventId::CpuSecretRedact);
+        }
         let mut samples = Vec::with_capacity(iters);
         for _ in 0..iters {
             let t = Instant::now();

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sysinfo::Disks;
 
 const BUILD_CACHE_SCAN_TTL: Duration = Duration::from_secs(60);
+const DISK_USAGE_SCAN_TTL: Duration = Duration::from_secs(15);
 
 type BuildCacheEntry = (Instant, Vec<crate::env::gc::BuildCacheCandidate>);
 type BuildCacheMap = HashMap<Vec<PathBuf>, BuildCacheEntry>;
@@ -53,6 +54,62 @@ fn scan_build_caches_with_ttl(
     }
 
     fresh
+}
+
+/// Read max mounted non-virtual disk usage percentage with a short process-local
+/// TTL cache to avoid repeated macOS `diskarbitrationd` IPC stalls under IO load.
+fn max_disk_used_pct_with_ttl(ttl: Duration) -> f64 {
+    static CACHE: OnceLock<Mutex<Option<(Instant, f64)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+
+    if !ttl.is_zero() {
+        if let Ok(guard) = cache.lock() {
+            if let Some((captured_at, cached_pct)) = *guard {
+                if captured_at.elapsed() < ttl {
+                    return cached_pct;
+                }
+            }
+        }
+    }
+
+    let disks = Disks::new_with_refreshed_list();
+    let max_used_pct = disks
+        .list()
+        .iter()
+        .filter(|d| {
+            if d.total_space() == 0 {
+                return false;
+            }
+            let fs = d.file_system().to_string_lossy().to_ascii_lowercase();
+            let mp = d.mount_point().to_string_lossy();
+            if mp.starts_with("/snap/") || mp.starts_with("/System/Volumes/VM") {
+                return false;
+            }
+            !matches!(
+                fs.as_str(),
+                "squashfs"
+                    | "overlay"
+                    | "tmpfs"
+                    | "devtmpfs"
+                    | "devfs"
+                    | "autofs"
+                    | "iso9660"
+                    | "cramfs"
+                    | "erofs"
+                    | "fuse.squashfuse"
+            )
+        })
+        .map(|d| {
+            let used = d.total_space().saturating_sub(d.available_space());
+            (used as f64 / d.total_space() as f64) * 100.0
+        })
+        .fold(0.0_f64, f64::max);
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), max_used_pct));
+    }
+
+    max_used_pct
 }
 
 use crate::audit::{AuditEventInput, AuditEvolutionAnalyzer, AuditLogger};
@@ -288,38 +345,7 @@ impl HomeostasisVitalsEngine {
         }
 
         // 4. 代谢健康度 (20%): 磁盘余量（忽略只读/虚拟挂载点如 squashfs/overlay/tmpfs）+ 过期协作锁清理健康度
-        let disks = Disks::new_with_refreshed_list();
-        let max_used_pct = disks
-            .list()
-            .iter()
-            .filter(|d| {
-                if d.total_space() == 0 {
-                    return false;
-                }
-                let fs = d.file_system().to_string_lossy().to_ascii_lowercase();
-                let mp = d.mount_point().to_string_lossy();
-                if mp.starts_with("/snap/") || mp.starts_with("/System/Volumes/VM") {
-                    return false;
-                }
-                !matches!(
-                    fs.as_str(),
-                    "squashfs"
-                        | "overlay"
-                        | "tmpfs"
-                        | "devtmpfs"
-                        | "devfs"
-                        | "autofs"
-                        | "iso9660"
-                        | "cramfs"
-                        | "erofs"
-                        | "fuse.squashfuse"
-                )
-            })
-            .map(|d| {
-                let used = d.total_space().saturating_sub(d.available_space());
-                (used as f64 / d.total_space() as f64) * 100.0
-            })
-            .fold(0.0_f64, f64::max);
+        let max_used_pct = max_disk_used_pct_with_ttl(DISK_USAGE_SCAN_TTL);
         let disk_score = if max_used_pct >= 95.0 {
             50.0
         } else if max_used_pct >= 90.0 {
@@ -755,5 +781,13 @@ mod tests {
             .expect("reflex_accuracy");
         assert_eq!(reflex.score, 100.0);
         assert!(reflex.detail.contains("24h 反射样本 0 条"));
+    }
+
+    #[test]
+    fn test_disk_usage_ttl_cache_returns_valid_percentage() {
+        let fresh = max_disk_used_pct_with_ttl(Duration::ZERO);
+        assert!(fresh.is_finite() && (0.0..=100.0).contains(&fresh));
+        let cached = max_disk_used_pct_with_ttl(Duration::from_secs(15));
+        assert!(cached.is_finite() && (0.0..=100.0).contains(&cached));
     }
 }

@@ -501,7 +501,7 @@ impl SqliteStorageProvider {
             return Ok(Vec::new());
         }
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT a.id, a.path, a.type, a.owner, a.security_level, a.scan_tier, a.description, a.desc_kv, a.usage, a.size_bytes, a.file_count, a.tags, a.status
              FROM assets_fts f
              JOIN assets a ON f.rowid = a.rowid

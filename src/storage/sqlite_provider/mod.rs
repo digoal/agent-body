@@ -60,6 +60,11 @@ impl SqliteStorageProvider {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()
             .context("打开 SQLite 内存数据库失败")?;
+        conn.execute_batch(
+            "PRAGMA temp_store = MEMORY;
+             PRAGMA synchronous = OFF;",
+        )
+        .context("配置 SQLite 内存库 PRAGMA 失败")?;
         let provider = Self {
             conn: Arc::new(Mutex::new(conn)),
         };

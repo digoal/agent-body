@@ -442,7 +442,12 @@ impl KernelSelfTelemetry {
         };
         if let Ok(pid) = sysinfo::get_current_pid() {
             let mut sys = sysinfo::System::new();
-            sys.refresh_process(pid);
+            sys.refresh_process_specifics(
+                pid,
+                sysinfo::ProcessRefreshKind::new()
+                    .with_memory()
+                    .with_disk_usage(),
+            );
             if let Some(proc_info) = sys.process(pid) {
                 t.rss_kb = proc_info.memory() / 1024;
                 t.hwm_kb = t.rss_kb;
