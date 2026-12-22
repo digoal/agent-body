@@ -221,7 +221,14 @@ pub(super) fn check_psql_high_risk(args: &[String]) -> Option<BusVerdict> {
         }
     }
     let joined_lower = joined.to_ascii_lowercase();
-    if joined.contains("\\!")
+    let has_file_flag = args.iter().any(|a| {
+        a == "-f"
+            || a == "--file"
+            || a.starts_with("--file=")
+            || (a.starts_with("-f") && a.len() > 2 && !a.starts_with("--"))
+    });
+    if has_file_flag
+        || joined.contains("\\!")
         || has_psql_meta_escape(&joined_lower, "\\i")
         || has_psql_meta_escape(&joined_lower, "\\ir")
         || has_psql_meta_escape(&joined_lower, "\\include")
@@ -234,14 +241,18 @@ pub(super) fn check_psql_high_risk(args: &[String]) -> Option<BusVerdict> {
     {
         return Some(BusVerdict::Deny {
             code: "SHIM_PSQL_SHELL_ESCAPE".to_string(),
-            reason: "禁止通过 psql `\\!` / `\\i` / `\\include` / `\\w` / `\\gexec` / 管道输出元命令或 `-o |cmd` 逃逸执行外部脚本或宿主 Shell".to_string(),
-            recovery_hint: "Run read-only SQL queries directly without shell escapes or dynamic meta-commands.".to_string(),
+            reason: "禁止通过 psql `-f`/`--file` 或 `\\!` / `\\i` / `\\include` / `\\w` / `\\gexec` / 管道输出元命令 / `-o |cmd` 逃逸执行外部脚本或宿主 Shell".to_string(),
+            recovery_hint: "Run read-only SQL queries directly without shell escapes, external SQL files, or dynamic meta-commands.".to_string(),
         });
     }
     None
 }
 
 fn parse_ipv4_numeric(host: &str) -> Option<std::net::Ipv4Addr> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.is_empty() {
+        return None;
+    }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.is_empty() || parts.len() > 4 {
         return None;

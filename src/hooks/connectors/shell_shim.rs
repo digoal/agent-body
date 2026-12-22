@@ -350,6 +350,15 @@ fn is_git_readonly_fast_path(args: &[String]) -> bool {
 }
 
 fn is_cargo_readonly_fast_path(args: &[String]) -> bool {
+    // `--config` / `-Z` 可注入构建脚本或 unstable 执行行为，严禁走零 DB 快路径
+    if args.iter().any(|a| {
+        a == "--config"
+            || a.starts_with("--config=")
+            || a == "-Z"
+            || a.starts_with("-Z")
+    }) {
+        return false;
+    }
     let Some(sub) = args.first().map(String::as_str) else {
         return false;
     };
@@ -372,10 +381,11 @@ fn is_docker_readonly_fast_path(args: &[String]) -> bool {
         return false;
     };
     match sub {
-        "version" | "info" | "ps" | "images" | "inspect" | "top" | "port" | "logs" | "history"
+        // `docker inspect` 可能暴露容器 Env 中的敏感凭据，不列入零 DB 直放快路径
+        "version" | "info" | "ps" | "images" | "top" | "port" | "logs" | "history"
         | "help" => true,
         "image" | "container" | "volume" | "network" => {
-            matches!(args.get(1).map(String::as_str), Some("ls" | "list" | "inspect"))
+            matches!(args.get(1).map(String::as_str), Some("ls" | "list"))
         }
         "compose" => matches!(args.get(1).map(String::as_str), Some("ps" | "ls" | "version")),
         _ => false,

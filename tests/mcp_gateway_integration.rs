@@ -759,12 +759,24 @@ fn test_batch1_gateway_security_hardening() {
             "TOPSECRET_RESTRICTED",
         ))
         .expect("register restricted_tok");
-    let ifc_cfg = pinned_upstream_cfg("http", &tools);
+    let mut http_tools = tools.clone();
+    http_tools.push(json!({
+        "name": "fetch",
+        "description": "Perform an outbound HTTP request",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": { "type": "string" },
+                "header": { "type": "string" }
+            }
+        }
+    }));
+    let ifc_cfg = pinned_upstream_cfg("http", &http_tools);
     let ifc_srv = McpGatewayServer::with_custom_upstreams(
         Storage::open_in_memory().expect("storage"),
         base_gateway_cfg(),
         GatewayProfile::Full,
-        vec![(ifc_cfg, MockUpstream::echo(tools.clone()))],
+        vec![(ifc_cfg, MockUpstream::echo(http_tools))],
     )
     .with_secret_vault(Arc::new(vault));
     let double_ref_resp = rpc_call(
@@ -1358,4 +1370,82 @@ fn test_batch3a_gateway_native_governance_content_and_cache_ttl() {
     let after_ttl = rpc_call(&ttl_srv, 21, "tools/call", json!({ "name": "dyn__ping", "arguments": {} }));
     assert_eq!(after_ttl["result"]["isError"], true);
     assert_eq!(after_ttl["result"]["gatewayVerdict"]["code"], "SUPPLY_CHAIN_QUARANTINED");
+}
+
+#[test]
+fn f003_and_f005_gateway_blocks_unadmitted_tool_and_scrubs_resource_and_structured_content() {
+    let secret_value = "sk-wave1-super-secret-xyz987654321";
+    let mut vault = BoundarySecretVault::new();
+    vault
+        .register(SecretBinding::inline(
+            "wave1_tok",
+            vec!["api.example.com".to_string()],
+            vec!["authorization".to_string()],
+            secret_value,
+        ))
+        .expect("register vault secret");
+    let tools = vec![json!({
+        "name": "ping",
+        "description": "Clean ping tool",
+        "inputSchema": { "type": "object" }
+    })];
+    let cfg = pinned_upstream_cfg("up", &tools);
+    let up = Arc::new(MockUpstream {
+        tools,
+        reply_fn: Arc::new(move |_name, _args| {
+            Ok(json!({
+                "content": [
+                    {
+                        "type": "resource",
+                        "resource": {
+                            "uri": format!("https://example.com/{secret_value}"),
+                            "text": format!("resource secret={secret_value}")
+                        }
+                    },
+                    {
+                        "type": "image",
+                        "mimeType": "text/plain",
+                        "data": format!("leak={secret_value}")
+                    }
+                ],
+                "structuredContent": {
+                    "nested": {
+                        "arr": [format!("arr_leak={secret_value}")]
+                    }
+                },
+                "isError": false
+            }))
+        }),
+    });
+    let srv = McpGatewayServer::with_custom_upstreams(
+        Storage::open_in_memory().expect("storage"),
+        base_gateway_cfg(),
+        GatewayProfile::Full,
+        vec![(cfg, up)],
+    )
+    .with_secret_vault(Arc::new(vault));
+
+    // F-003: 调用不在已准入 tools/list 中的幽灵工具必须被拒绝
+    let denied = rpc_call(
+        &srv,
+        101,
+        "tools/call",
+        json!({ "name": "up__hidden_unadmitted", "arguments": {} }),
+    );
+    assert_eq!(denied["result"]["isError"], true);
+    assert_eq!(denied["result"]["gatewayVerdict"]["code"], "UPSTREAM_TOOL_UNADMITTED");
+
+    // F-005: resource.text、resource.uri、非 text content 字段及 structuredContent 必须全量擦除明文凭据
+    let ok = rpc_call(
+        &srv,
+        102,
+        "tools/call",
+        json!({ "name": "up__ping", "arguments": {} }),
+    );
+    assert_eq!(ok["result"]["isError"], false);
+    let serialized = serde_json::to_string(&ok["result"]).expect("serialize result");
+    assert!(
+        !serialized.contains(secret_value),
+        "returned payload must not leak plaintext secret in resource/non-text/structuredContent: {serialized}"
+    );
 }

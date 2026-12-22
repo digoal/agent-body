@@ -385,6 +385,29 @@ fn skip_cargo_global_flags(args: &[String]) -> usize {
     i
 }
 
+fn is_dangerous_git_config_key(key: &str) -> bool {
+    key.contains("core.sshcommand")
+        || key.contains("core.fsmonitor")
+        || key.contains("core.pager")
+        || key.contains("core.editor")
+        || key.contains("core.hookspath")
+        || key.contains("core.askpass")
+        || key.contains("core.gitproxy")
+        || key.contains("core.alternaterefscommand")
+        || key.contains("diff.external")
+        || (key.starts_with("diff.") && (key.ends_with(".textconv") || key.ends_with(".command")))
+        || (key.starts_with("merge.") && key.ends_with(".driver"))
+        || key.contains("credential.helper")
+        || key.contains("sequence.editor")
+        || key.contains("gpg.program")
+        || key.contains("gpg.ssh.program")
+        || key.contains("gpg.x509.program")
+        || key.starts_with("alias.")
+        || key.starts_with("filter.")
+        || key.starts_with("include.")
+        || key.starts_with("includeif.")
+}
+
 fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
     // 阻断 `-c` / `--config-env` / `--exec-path` 任意命令注入
     for (idx, arg) in args.iter().enumerate() {
@@ -411,28 +434,7 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
         };
         if let Some(kv) = cfg_val {
             let key = kv.split('=').next().unwrap_or(&kv).trim();
-            if key.contains("core.sshcommand")
-                || key.contains("core.fsmonitor")
-                || key.contains("core.pager")
-                || key.contains("core.editor")
-                || key.contains("core.hookspath")
-                || key.contains("core.askpass")
-                || key.contains("core.gitproxy")
-                || key.contains("core.alternaterefscommand")
-                || key.contains("diff.external")
-                || (key.starts_with("diff.")
-                    && (key.ends_with(".textconv") || key.ends_with(".command")))
-                || (key.starts_with("merge.") && key.ends_with(".driver"))
-                || key.contains("credential.helper")
-                || key.contains("sequence.editor")
-                || key.contains("gpg.program")
-                || key.contains("gpg.ssh.program")
-                || key.contains("gpg.x509.program")
-                || key.starts_with("alias.")
-                || key.starts_with("filter.")
-                || key.starts_with("include.")
-                || key.starts_with("includeif.")
-            {
+            if is_dangerous_git_config_key(key) {
                 return Some(BusVerdict::Deny {
                     code: "SHIM_GIT_CONFIG_EXEC".to_string(),
                     reason: format!("禁止通过 git `-c` 覆写可执行配置项: {kv}"),
@@ -514,6 +516,51 @@ fn check_git_high_risk(args: &[String]) -> Option<BusVerdict> {
                     reason: "禁止执行 `git branch -D / -df / --delete --force` 强制删除可能未合并的分支".to_string(),
                     recovery_hint: "Use `git branch -d <branch>` so Git verifies merge status before deleting.".to_string(),
                 });
+            }
+        }
+        "config" => {
+            let is_readonly = flag_slice.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "--get" | "--get-all" | "--get-regexp" | "--get-urlmatch" | "--list" | "-l"
+                )
+            }) && !flag_slice.iter().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "--add"
+                        | "--replace-all"
+                        | "--unset"
+                        | "--unset-all"
+                        | "--edit"
+                        | "-e"
+                        | "--rename-section"
+                        | "--remove-section"
+                )
+            });
+            if !is_readonly {
+                let mut skip_next = false;
+                for a in rest {
+                    if skip_next {
+                        skip_next = false;
+                        continue;
+                    }
+                    if matches!(a.as_str(), "-f" | "--file" | "--blob" | "--type" | "--default") {
+                        skip_next = true;
+                        continue;
+                    }
+                    if a == "--" || a.starts_with('-') {
+                        continue;
+                    }
+                    let key = a.split('=').next().unwrap_or(a).trim().to_ascii_lowercase();
+                    if is_dangerous_git_config_key(&key) {
+                        return Some(BusVerdict::Deny {
+                            code: "SHIM_GIT_CONFIG_EXEC".to_string(),
+                            reason: format!("禁止通过 `git config` 修改可执行或包含配置项: {a}"),
+                            recovery_hint: "Remove `git config` writes to executable/hook/include keys; read-only `--get`/`--list` is permitted.".to_string(),
+                        });
+                    }
+                    break;
+                }
             }
         }
         "grep"

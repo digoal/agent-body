@@ -139,6 +139,77 @@ fn mark_status(
     append_entry(ledger_dir, &updated)
 }
 
+fn resolve_with_existing_prefix(path: &Path) -> Result<PathBuf> {
+    let mut cur = path.to_path_buf();
+    let mut suffix = Vec::new();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !cur.pop() {
+            break;
+        }
+    }
+    let mut resolved = fs::canonicalize(&cur).unwrap_or(cur);
+    for comp in suffix.into_iter().rev() {
+        resolved.push(comp);
+    }
+    Ok(resolved)
+}
+
+fn validate_safe_note_dir(note_dir: &Path) -> Result<PathBuf> {
+    use std::path::Component;
+    if note_dir.as_os_str().is_empty() || !note_dir.is_absolute() {
+        bail!("note_dir 必须是有效的绝对路径: {}", note_dir.display());
+    }
+    if note_dir.components().any(|c| matches!(c, Component::ParentDir)) {
+        bail!("note_dir 禁止包含 `..` 路径穿越段: {}", note_dir.display());
+    }
+    if let Ok(meta) = fs::symlink_metadata(note_dir) {
+        if meta.file_type().is_symlink() {
+            bail!("note_dir 禁止为符号链接: {}", note_dir.display());
+        }
+    }
+    let resolved = resolve_with_existing_prefix(note_dir)?;
+    let canon_note_base = resolve_with_existing_prefix(&default_note_dir())?;
+    let in_default_note_dir = resolved == canon_note_base || resolved.starts_with(&canon_note_base);
+    let temp_roots = default_temp_allowlist_roots();
+    let in_temp_root = temp_roots.iter().any(|root| {
+        let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        resolved.starts_with(&canon_root) && resolved != canon_root
+    });
+    if !in_default_note_dir && !in_temp_root {
+        bail!(
+            "note_dir 超出允许的备忘目录范围（仅允许 default_note_dir 或受控临时目录）: {}",
+            note_dir.display()
+        );
+    }
+    // 禁止允许根目录下任意已存在中间子路径为符号链接
+    let anchor = if in_default_note_dir {
+        Some(canon_note_base)
+    } else {
+        temp_roots
+            .iter()
+            .map(|root| fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+            .find(|r| resolved.starts_with(r) && resolved != *r)
+    };
+    if let Some(base) = anchor {
+        if let Ok(rel) = resolved.strip_prefix(&base) {
+            let mut probe = base.clone();
+            for comp in rel.components() {
+                probe.push(comp);
+                if let Ok(meta) = fs::symlink_metadata(&probe) {
+                    if meta.file_type().is_symlink() {
+                        bail!("note_dir 路径包含符号链接子项: {}", probe.display());
+                    }
+                }
+            }
+        }
+    }
+    Ok(resolved)
+}
+
 /// 分级回收指定会话的 `active` 资源（默认 `dry_run = true`）。
 pub fn reclaim_session_with_options(
     ledger_dir: &Path,
@@ -149,9 +220,10 @@ pub fn reclaim_session_with_options(
 ) -> Result<SessionReclaimReport> {
     let safe_sid = sanitize_session_id(session_id)?;
     let entries = load_session_resources(ledger_dir, &safe_sid)?;
-    let resolved_note_dir = note_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(default_note_dir);
+    let resolved_note_dir = match note_dir {
+        Some(nd) => validate_safe_note_dir(nd)?,
+        None => default_note_dir(),
+    };
     let mut items = Vec::new();
     let mut processed_count = 0usize;
     let mut cleaned_count = 0usize;

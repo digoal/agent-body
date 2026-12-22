@@ -278,7 +278,19 @@ pub(super) fn find_native_skill_dir(
                 as_path.display()
             );
         }
-        return Ok(as_path.to_path_buf());
+        let canon_target = fs::canonicalize(as_path)
+            .with_context(|| format!("解析 SKILL 目录真实路径失败: {}", as_path.display()))?;
+        let in_native_root = native_dirs
+            .iter()
+            .filter_map(|root| fs::canonicalize(root).ok())
+            .any(|canon_root| canon_target.starts_with(&canon_root) && canon_target != canon_root);
+        if !in_native_root {
+            bail!(
+                "拒绝停泊非原生技能目录之外的路径: {}",
+                as_path.display()
+            );
+        }
+        return Ok(canon_target);
     }
     let safe_name = validate_safe_skill_name(trimmed)?;
     for root in native_dirs {

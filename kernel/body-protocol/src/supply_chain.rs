@@ -245,7 +245,10 @@ pub fn verify_plugin_admission(
         )
     } else if let Some(expected_pin) = pin {
         let expected_hex = expected_pin.expected_sha256.trim();
-        if !expected_pin.plugin_id.is_empty() && expected_pin.plugin_id != plugin_id {
+        let expected_pid = expected_pin.plugin_id.trim();
+        if expected_pid.is_empty() {
+            (false, "empty plugin_id in capability pin (fail-closed)".to_string())
+        } else if expected_pid != plugin_id {
             (
                 false,
                 format!(
@@ -415,5 +418,26 @@ mod tests {
         let mismatch = verify_plugin_admission("p1", manifest, &descriptors, Some(&bad_pin));
         assert!(!mismatch.admitted);
         assert!(matches!(mismatch.trust_state, PluginTrustState::Quarantined { .. }));
+    }
+
+    #[test]
+    fn fail_closed_on_empty_or_whitespace_pin_plugin_id() {
+        let manifest = b"[extension]\nid = \"p1\"\n";
+        let descriptors = vec![(
+            "t1".to_string(),
+            "Safe tool".to_string(),
+            serde_json::json!({"type": "object"}),
+        )];
+        let digest = compute_descriptor_capability_digest(manifest, &descriptors);
+        for bad_id in ["", "   "] {
+            let pin = CapabilityPin {
+                plugin_id: bad_id.to_string(),
+                expected_sha256: digest.clone(),
+                schema_version: "1.0".to_string(),
+            };
+            let res = verify_plugin_admission("p1", manifest, &descriptors, Some(&pin));
+            assert!(!res.admitted, "empty/whitespace pin plugin_id must fail-closed");
+            assert!(matches!(res.trust_state, PluginTrustState::Quarantined { .. }));
+        }
     }
 }

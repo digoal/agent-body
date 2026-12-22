@@ -382,14 +382,57 @@ pub(crate) fn enforce_http_policy_with_policy(
                 pick_str(&["resource_id", "path", "target", "peer"]),
             ));
         }
+        (Method::Post, "/api/v1/demo/run") => {
+            actions.push(("demo_run", pick_str(&["scenario", "target", "path"])));
+        }
         (Method::Post, "/api/v1/demo/reset") => {
             actions.push(("demo_reset", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/benchmark/run") => {
+            actions.push((
+                "benchmark_run",
+                pick_str(&["scenario", "suite", "target", "path"]),
+            ));
         }
         (Method::Post, "/api/v1/benchmark/reset") => {
             actions.push(("benchmark_reset", pick_str(&["target", "path"])));
         }
         (Method::Post, "/api/v1/audit/evolve") => {
             actions.push(("audit_evolve", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/audit/export") => {
+            actions.push(("audit_export", pick_str(&["path", "output", "out", "target"])));
+        }
+        (Method::Post, "/api/v1/analytics/export") => {
+            actions.push((
+                "analytics_export",
+                pick_str(&["path", "output", "out", "target"]),
+            ));
+        }
+        (Method::Post, "/api/v1/audit/outbox/flush") => {
+            actions.push(("audit_outbox_flush", pick_str(&["target", "path"])));
+        }
+        (Method::Post, "/api/v1/policy/approve") => {
+            actions.push(("policy_approve", pick_str(&["action", "target", "path"])));
+        }
+        (Method::Post, "/api/v1/feedback") => {
+            actions.push((
+                "feedback_mutate",
+                pick_str(&["target", "id", "task_id", "path"]),
+            ));
+        }
+        (Method::Post, "/api/v1/hooks/pre") => {
+            // 不把 file_path 作为 envelope target，避免干扰 hooks/pre 对禁区路径的自身判定
+            actions.push(("hook_pre", pick_str(&["target"])));
+        }
+        (Method::Post, "/api/v1/hooks/post") => {
+            actions.push(("hook_post", pick_str(&["target"])));
+        }
+        (Method::Post, "/api/v1/placement/suggest") => {
+            actions.push(("placement_suggest", pick_str(&["path", "file_path", "target"])));
+        }
+        (Method::Post, "/api/v1/ecosystem/check-create") => {
+            actions.push(("artifact_check_create", pick_str(&["name", "path", "target"])));
         }
         (Method::Post, "/api/v1/scan-policies") => {
             actions.push((
@@ -521,15 +564,28 @@ mod tests {
             (Method::Post, "/api/v1/demo/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/benchmark/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
+            (Method::Post, "/api/v1/audit/export", serde_json::json!({"path": "/tmp/a.json"})),
+            (Method::Post, "/api/v1/analytics/export", serde_json::json!({"path": "/tmp/b.json"})),
+            (Method::Post, "/api/v1/audit/outbox/flush", serde_json::json!({})),
+            (Method::Post, "/api/v1/policy/approve", serde_json::json!({"action": "lock_release"})),
+            (Method::Post, "/api/v1/feedback", serde_json::json!({"task_id": "t1", "rating": 1})),
+            (Method::Post, "/api/v1/hooks/pre", serde_json::json!({"tool_name": "read_file", "file_path": "/tmp/x"})),
+            (Method::Post, "/api/v1/hooks/post", serde_json::json!({"tool_name": "read_file"})),
+            (Method::Post, "/api/v1/demo/run", serde_json::json!({"scenario": "basic"})),
+            (Method::Post, "/api/v1/benchmark/run", serde_json::json!({"suite": "basic"})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
             (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),
         ];
+
+        let mut observe_blocked = routes.clone();
+        observe_blocked.push((Method::Post, "/api/v1/placement/suggest", serde_json::json!({"path": "/tmp/x"})));
+        observe_blocked.push((Method::Post, "/api/v1/ecosystem/check-create", serde_json::json!({"name": "demo"})));
 
         let allow_only_brief = PolicyConfig {
             allowed_actions: vec!["brief".to_string()],
             ..Default::default()
         };
-        for (method, path, body) in &routes {
+        for (method, path, body) in &observe_blocked {
             let req = make_req(method.clone(), path, body.clone());
             let resp = enforce_http_policy_with_policy(&req, provider, &allow_only_brief)
                 .expect("restricted allowed_actions must block");
@@ -545,6 +601,17 @@ mod tests {
             let resp = enforce_http_policy_with_policy(&req, provider, &observe_only)
                 .expect("L0_OBSERVE must block");
             assert_eq!(resp.status, StatusCode::FORBIDDEN, "{method:?} {path} should be 403");
+        }
+        // L0_OBSERVE 仍应放行两项只读评估接口
+        for (method, path, body) in [
+            (Method::Post, "/api/v1/placement/suggest", serde_json::json!({"path": "/tmp/x"})),
+            (Method::Post, "/api/v1/ecosystem/check-create", serde_json::json!({"name": "demo"})),
+        ] {
+            let req = make_req(method, path, body);
+            assert!(
+                enforce_http_policy_with_policy(&req, provider, &observe_only).is_none(),
+                "L0_OBSERVE should allow {path}"
+            );
         }
     }
 

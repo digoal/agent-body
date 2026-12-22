@@ -151,7 +151,7 @@ fn advance_wrapper_tokens<T: AsRef<str>>(tokens: &[T], idx: &mut usize, mut on_e
         let b = cmd_basename(tokens[*idx].as_ref());
         if !matches!(
             b.as_str(),
-            "sudo" | "command" | "nohup" | "env" | "timeout"
+            "sudo" | "command" | "builtin" | "nohup" | "env" | "timeout"
                 | "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!"
                 | "nice" | "time" | "exec" | "stdbuf" | "setsid"
         ) { break; }
@@ -206,7 +206,7 @@ fn check_remote_pipe_exec(tokens: &[ShellToken], saw_remote_fetch: &mut bool, ou
 
 fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
     let Some(idx) = first_cmd_index(tokens) else { return };
-    if !matches!(cmd_basename(&tokens[idx].text).as_str(), "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "grep" | "rg" | "base64" | "xxd" | "hexdump" | "strings") {
+    if !matches!(cmd_basename(&tokens[idx].text).as_str(), "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "grep" | "rg" | "base64" | "xxd" | "hexdump" | "strings" | "tac" | "nl" | "od" | "sort" | "jq" | "diff" | "openssl") {
         return;
     }
     for raw in tokens[idx + 1..].iter().map(|t| t.text.trim()).filter(|s| !s.is_empty() && !s.starts_with('-')) {
@@ -552,7 +552,8 @@ pub(super) fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
     let mut in_dq = false;
     let mut escaped = false;
 
-    for ch in seg.chars() {
+    let mut chars = seg.chars().peekable();
+    while let Some(ch) = chars.next() {
         if escaped {
             cur_text.push(ch);
             escaped = false;
@@ -561,6 +562,19 @@ pub(super) fn tokenize_shell_words(seg: &str) -> Vec<ShellToken> {
             continue;
         }
         if ch == '\\' && !in_sq {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+                continue;
+            }
+            if chars.peek() == Some(&'\r') {
+                let mut look = chars.clone();
+                look.next();
+                if look.peek() == Some(&'\n') {
+                    chars.next();
+                    chars.next();
+                    continue;
+                }
+            }
             escaped = true;
             in_word = true;
             saw_dq_or_unquoted = true;
@@ -811,6 +825,22 @@ fn analyze_pipeline_stage(
         return Vec::new();
     }
 
+    for k in idx..tokens.len() {
+        let t = tokens[k].text.as_str();
+        let split_arg = if matches!(t, "-S" | "--split-string") {
+            tokens.get(k + 1).map(|x| x.text.as_str())
+        } else {
+            t.strip_prefix("--split-string=").or_else(|| t.strip_prefix("-S").filter(|s| !s.is_empty()))
+        };
+        if let Some(s) = split_arg {
+            if k > 0 && matches!(cmd_basename(&tokens[k - 1].text).as_str(), "env")
+                || (idx..k).any(|j| cmd_basename(&tokens[j].text) == "env")
+            {
+                let mut child_vars = vars.clone();
+                analyze_recursive(s, cwd, depth + 1, &mut child_vars, out, seen_targets);
+            }
+        }
+    }
     advance_wrapper_tokens(&tokens, &mut idx, |k, v| {
         if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
             if let Ok(p) = v.parse::<u16>() {
@@ -835,7 +865,7 @@ fn analyze_pipeline_stage(
     }
 
     if cmd_bin == "xargs" {
-        dispatch_xargs(args, piped_items, cwd, depth, out, seen_targets);
+        super::shell_guard_script::dispatch_xargs(args, piped_items, cwd, depth, out, seen_targets);
         return Vec::new();
     }
 
@@ -852,7 +882,7 @@ fn analyze_pipeline_stage(
     }
 
     analyze_cmd_with_port(&cmd_bin, args, env_port, cwd, depth, out, seen_targets);
-    collect_piped_items(&cmd_bin, args)
+    super::shell_guard_script::collect_piped_items(&cmd_bin, args)
 }
 
 pub(super) fn analyze_resolved_tokens(
@@ -894,95 +924,6 @@ fn analyze_cmd_with_port(
 
     if out.listen_port.is_none() {
         out.listen_port = super::shell_guard_ports::extract_segment_listen_port(cmd_bin, args, env_port);
-    }
-}
-
-fn collect_piped_items(cmd_bin: &str, args: &[&ShellToken]) -> Vec<String> {
-    let mut items = Vec::new();
-    match cmd_bin {
-        "echo" => {
-            let mut skipping_flags = true;
-            for a in args {
-                let t = a.text.as_str();
-                if skipping_flags
-                    && t.starts_with('-')
-                    && t.len() > 1
-                    && t[1..].bytes().all(|b| matches!(b, b'n' | b'e' | b'E'))
-                {
-                    continue;
-                }
-                skipping_flags = false;
-                items.extend(t.split_whitespace().map(str::to_string));
-            }
-        }
-        "printf" if args.len() >= 2 => {
-            for a in &args[1..] {
-                items.extend(a.text.split_whitespace().map(str::to_string));
-            }
-        }
-        _ => {}
-    }
-    items
-}
-
-fn dispatch_xargs(
-    args: &[&ShellToken],
-    piped_items: &[String],
-    cwd: Option<&str>,
-    depth: usize,
-    out: &mut ShellAnalysis,
-    seen_targets: &mut HashSet<String>,
-) {
-    let mut replace_str: Option<&str> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let t = args[i].text.as_str();
-        if t == "-I" {
-            replace_str = args.get(i + 1).map(|s| s.text.as_str());
-            i += 2;
-        } else if let Some(r) = t.strip_prefix("-I").filter(|s| !s.is_empty()) {
-            replace_str = Some(r);
-            i += 1;
-        } else if let Some(r) = t.strip_prefix("--replace=") {
-            replace_str = Some(r);
-            i += 1;
-        } else if t == "--replace" {
-            replace_str = Some("{}");
-            i += 1;
-        } else if matches!(
-            t,
-            "-n" | "-L" | "-P" | "-s" | "-a" | "-d" | "-E" | "-e"
-                | "--max-args" | "--max-lines" | "--max-procs" | "--max-chars"
-                | "--arg-file" | "--delimiter" | "--eof"
-        ) {
-            i += 2;
-        } else if t.starts_with('-') {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-
-    let inner_template: Vec<&str> = if i < args.len() {
-        args[i..].iter().map(|s| s.text.as_str()).collect()
-    } else {
-        vec!["echo"]
-    };
-    let run_tokens = |storage: Vec<ShellToken>, out: &mut ShellAnalysis, seen: &mut HashSet<String>| {
-        let refs: Vec<&ShellToken> = storage.iter().collect();
-        analyze_resolved_tokens(&refs, cwd, depth + 1, out, seen);
-    };
-
-    if piped_items.is_empty() {
-        run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect(), out, seen_targets);
-    } else if let Some(repl) = replace_str {
-        for item in piped_items {
-            run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted(s.replace(repl, item))).collect(), out, seen_targets);
-        }
-    } else {
-        let mut storage: Vec<ShellToken> = inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect();
-        storage.extend(piped_items.iter().cloned().map(ShellToken::new_unquoted));
-        run_tokens(storage, out, seen_targets);
     }
 }
 

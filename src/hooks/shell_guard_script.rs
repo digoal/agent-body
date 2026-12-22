@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::shell_guard::{push_target, ShellAnalysis, ShellToken};
+use super::shell_guard::{analyze_resolved_tokens, push_target, ShellAnalysis, ShellToken};
 
 pub(super) fn extract_inline_script_writes(
     cmd_bin: &str,
@@ -759,6 +759,95 @@ pub(super) fn is_python_stdin_exec(args: &[ShellToken]) -> bool {
         i += if matches!(t, "-W" | "-X" | "--check-hash-based-pycs") { 2 } else if t.starts_with('-') { 1 } else { return false };
     }
     true
+}
+
+pub(super) fn collect_piped_items(cmd_bin: &str, args: &[&ShellToken]) -> Vec<String> {
+    let mut items = Vec::new();
+    match cmd_bin {
+        "echo" => {
+            let mut skipping_flags = true;
+            for a in args {
+                let t = a.text.as_str();
+                if skipping_flags
+                    && t.starts_with('-')
+                    && t.len() > 1
+                    && t[1..].bytes().all(|b| matches!(b, b'n' | b'e' | b'E'))
+                {
+                    continue;
+                }
+                skipping_flags = false;
+                items.extend(t.split_whitespace().map(str::to_string));
+            }
+        }
+        "printf" if args.len() >= 2 => {
+            for a in &args[1..] {
+                items.extend(a.text.split_whitespace().map(str::to_string));
+            }
+        }
+        _ => {}
+    }
+    items
+}
+
+pub(super) fn dispatch_xargs(
+    args: &[&ShellToken],
+    piped_items: &[String],
+    cwd: Option<&str>,
+    depth: usize,
+    out: &mut ShellAnalysis,
+    seen_targets: &mut HashSet<String>,
+) {
+    let mut replace_str: Option<&str> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-I" {
+            replace_str = args.get(i + 1).map(|s| s.text.as_str());
+            i += 2;
+        } else if let Some(r) = t.strip_prefix("-I").filter(|s| !s.is_empty()) {
+            replace_str = Some(r);
+            i += 1;
+        } else if let Some(r) = t.strip_prefix("--replace=") {
+            replace_str = Some(r);
+            i += 1;
+        } else if t == "--replace" {
+            replace_str = Some("{}");
+            i += 1;
+        } else if matches!(
+            t,
+            "-n" | "-L" | "-P" | "-s" | "-a" | "-d" | "-E" | "-e"
+                | "--max-args" | "--max-lines" | "--max-procs" | "--max-chars"
+                | "--arg-file" | "--delimiter" | "--eof"
+        ) {
+            i += 2;
+        } else if t.starts_with('-') {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+
+    let inner_template: Vec<&str> = if i < args.len() {
+        args[i..].iter().map(|s| s.text.as_str()).collect()
+    } else {
+        vec!["echo"]
+    };
+    let run_tokens = |storage: Vec<ShellToken>, out: &mut ShellAnalysis, seen: &mut HashSet<String>| {
+        let refs: Vec<&ShellToken> = storage.iter().collect();
+        analyze_resolved_tokens(&refs, cwd, depth + 1, out, seen);
+    };
+
+    if piped_items.is_empty() {
+        run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect(), out, seen_targets);
+    } else if let Some(repl) = replace_str {
+        for item in piped_items {
+            run_tokens(inner_template.iter().map(|s| ShellToken::new_unquoted(s.replace(repl, item))).collect(), out, seen_targets);
+        }
+    } else {
+        let mut storage: Vec<ShellToken> = inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect();
+        storage.extend(piped_items.iter().cloned().map(ShellToken::new_unquoted));
+        run_tokens(storage, out, seen_targets);
+    }
 }
 
 #[cfg(test)]

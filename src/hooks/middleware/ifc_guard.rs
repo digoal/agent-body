@@ -104,7 +104,10 @@ impl IfcGuardMiddleware {
             Value::Object(map) => {
                 for (k, v) in map {
                     let lk = k.to_ascii_lowercase();
-                    if matches!(lk.as_str(), "domain" | "host" | "target_domain") {
+                    if matches!(
+                        lk.as_str(),
+                        "domain" | "host" | "target_domain" | "target_host" | "hostname" | "server" | "remote_host"
+                    ) {
                         if let Some(s) = v.as_str() {
                             Self::push_unique_domain(out, s.to_string());
                         }
@@ -183,22 +186,57 @@ impl IfcGuardMiddleware {
 
     fn extract_header_from_prefix(prefix: &str, allow_bare_header: bool) -> Option<String> {
         let trimmed = prefix.trim_end();
-        // Check CLI flag `-H` or `--header` followed by `Header-Name: ...`
-        let lower = trimmed.to_ascii_lowercase();
-        if let Some(flag_pos) = lower
-            .rfind("--header=")
-            .map(|p| p + "--header=".len())
-            .or_else(|| lower.rfind("--header ").map(|p| p + "--header ".len()))
-            .or_else(|| lower.rfind("-h ").map(|p| p + "-h ".len()))
-            .or_else(|| lower.rfind("-h\t").map(|p| p + "-h\t".len()))
-        {
-            let after_flag = trimmed[flag_pos..].trim_start_matches(|c: char| {
-                c.is_whitespace() || matches!(c, '"' | '\'')
-            });
-            if let Some((hname, _)) = after_flag.split_once(':') {
-                let cand = hname.trim();
-                if Self::is_valid_header_token(cand) {
-                    return Some(cand.to_string());
+        // Check CLI flag `-H` (incl. glued `-H'...'`, `-H"..."`, `-HX-Evil:`) or `--header` followed by `Header-Name: ...`
+        // Operate on pure ASCII byte slices so multi-byte UTF-8 prefixes never panic.
+        let bytes = trimmed.as_bytes();
+        let mut i = bytes.len();
+        while i > 0 {
+            i -= 1;
+            let flag_pos = if bytes[i..].len() >= 8
+                && bytes[i..i + 8].eq_ignore_ascii_case(b"--header")
+            {
+                let before_ok = i == 0
+                    || bytes[i - 1].is_ascii_whitespace()
+                    || matches!(bytes[i - 1], b'"' | b'\'');
+                let after = i + 8;
+                if before_ok
+                    && after < bytes.len()
+                    && matches!(bytes[after], b'=' | b' ' | b'\t' | b'"' | b'\'')
+                {
+                    Some(if matches!(bytes[after], b'=' | b' ' | b'\t') {
+                        after + 1
+                    } else {
+                        after
+                    })
+                } else {
+                    None
+                }
+            } else if bytes[i] == b'-'
+                && i + 2 < bytes.len()
+                && bytes[i + 1].eq_ignore_ascii_case(&b'h')
+                && (i == 0
+                    || bytes[i - 1].is_ascii_whitespace()
+                    || matches!(bytes[i - 1], b'"' | b'\''))
+            {
+                Some(if bytes[i + 2].is_ascii_whitespace() {
+                    i + 3
+                } else {
+                    i + 2
+                })
+            } else {
+                None
+            };
+            if let Some(pos) = flag_pos {
+                if pos <= trimmed.len() && trimmed.is_char_boundary(pos) {
+                    let after_flag = trimmed[pos..].trim_start_matches(|c: char| {
+                        c.is_whitespace() || matches!(c, '"' | '\'')
+                    });
+                    if let Some((hname, _)) = after_flag.split_once(':') {
+                        let cand = hname.trim();
+                        if Self::is_valid_header_token(cand) {
+                            return Some(cand.to_string());
+                        }
+                    }
                 }
             }
         }

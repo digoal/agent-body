@@ -30,10 +30,25 @@ impl TempPgDatabase {
         admin
             .batch_execute(&format!("CREATE DATABASE {}", db_name))
             .expect("create isolated temporary pg test database");
-        let pg_url = format!(
-            "host=127.0.0.1 port=5432 user=postgres dbname={} connect_timeout=5",
-            db_name
+        let pg_cfg: postgres::Config = admin_url
+            .parse()
+            .expect("parse AGENT_BODY_TEST_PG_ADMIN_URL");
+        let host = match pg_cfg.get_hosts().first() {
+            Some(postgres::config::Host::Tcp(h)) => h.as_str(),
+            #[cfg(unix)]
+            Some(postgres::config::Host::Unix(p)) => p.to_str().unwrap_or("127.0.0.1"),
+            None => "127.0.0.1",
+        };
+        let port = pg_cfg.get_ports().first().copied().unwrap_or(5432);
+        let user = pg_cfg.get_user().unwrap_or("postgres");
+        let mut pg_url = format!(
+            "host={} port={} user={} dbname={} connect_timeout=5",
+            host, port, user, db_name
         );
+        if let Some(pw) = pg_cfg.get_password().and_then(|b| std::str::from_utf8(b).ok()) {
+            let escaped = pw.replace('\\', "\\\\").replace('\'', "\\'");
+            pg_url.push_str(&format!(" password='{}'", escaped));
+        }
         Some(Self { db_name, pg_url })
     }
 }

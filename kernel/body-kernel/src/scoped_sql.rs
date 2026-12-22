@@ -371,11 +371,8 @@ fn validate_all_table_references(
                         pos += 1;
                     }
                     // 跳过可选别名: [AS] alias
-                    if kw(pos) == "AS" {
-                        pos += 2;
-                    } else if pos < tokens.len() {
-                        let k = kw(pos);
-                        if !matches!(
+                    let is_clause_kw = |k: &str| {
+                        matches!(
                             k,
                             "" | ","
                                 | ")"
@@ -383,6 +380,7 @@ fn validate_all_table_references(
                                 | "WHERE"
                                 | "GROUP"
                                 | "HAVING"
+                                | "WINDOW"
                                 | "ORDER"
                                 | "LIMIT"
                                 | "OFFSET"
@@ -404,13 +402,36 @@ fn validate_all_table_references(
                                 | "JOIN"
                                 | "FROM"
                                 | "INTO"
-                        ) {
-                            pos += 1;
+                                | "INDEXED"
+                                | "NOT"
+                                | "FOR"
+                                | "FETCH"
+                        )
+                    };
+                    if kw(pos) == "AS" {
+                        if pos + 1 >= tokens.len() || raw(pos + 1) == "," || is_clause_kw(kw(pos + 1)) {
+                            bail!("扩展 '{ext_id}' 迁移沙盒检测到不完整的 AS 别名: {stmt}");
                         }
+                        pos += 2;
+                    } else if pos < tokens.len() && !is_clause_kw(kw(pos)) {
+                        pos += 1;
+                    }
+                    // 跳过 SQLite 索引提示: INDEXED BY <prefixed_index> | NOT INDEXED
+                    if kw(pos) == "INDEXED" && kw(pos + 1) == "BY" {
+                        check_prefixed_ident(ext_id, prefix, raw(pos + 2), stmt)?;
+                        pos += 3;
+                    } else if kw(pos) == "NOT" && kw(pos + 1) == "INDEXED" {
+                        pos += 2;
                     }
                     if raw(pos) == "," {
                         pos += 1;
                     } else {
+                        let tail = kw(pos);
+                        if !is_clause_kw(tail) || matches!(tail, "INDEXED" | "NOT") {
+                            bail!(
+                                "扩展 '{ext_id}' 迁移沙盒在 FROM/JOIN 子句检测到非法尾随 token '{tail}': {stmt}"
+                            );
+                        }
                         break;
                     }
                 }
@@ -612,11 +633,24 @@ mod tests {
             "CREATE TABLE ext_demo_a__dump AS SELECT * FROM ext_demo_a__items, sqlite_master;",
             "DELETE FROM ext_demo_a__items WHERE EXISTS (SELECT 1 FROM ext_demo_a__items, body_cat_extension);",
             "INSERT INTO ext_demo_a__dump SELECT * FROM (SELECT id FROM ext_demo_a__items) s, kernel_entities;",
+            // F-001: SQLite INDEXED BY / NOT INDEXED 与多余别名 token 绕过逗号连接校验
+            "INSERT INTO ext_demo_a__dump SELECT * FROM ext_demo_a__a INDEXED BY ext_demo_a__i, assets;",
+            "INSERT INTO ext_demo_a__dump SELECT * FROM ext_demo_a__a NOT INDEXED, memories;",
+            "INSERT INTO ext_demo_a__dump SELECT * FROM ext_demo_a__a a b, assets;",
+            "INSERT INTO ext_demo_a__dump SELECT * FROM ext_demo_a__a INDEXED BY other_idx;",
         ];
         for sql in bypass_cases {
             let res = ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", sql);
             assert!(res.is_err(), "P0-18 must reject bypass SQL: {sql}");
         }
+
+        // 合法的带索引提示与多表逗号连接
+        let indexed_ok =
+            "INSERT INTO ext_demo_a__dump SELECT * FROM ext_demo_a__a AS a INDEXED BY ext_demo_a__idx, ext_demo_a__b b NOT INDEXED;";
+        assert!(
+            ScopedSqlExecutor::validate_scoped_sql("demo_a", "ext_demo_a__", indexed_ok).is_ok(),
+            "valid INDEXED BY / NOT INDEXED scoped query should pass"
+        );
 
         // P1-53: 含中文/多字节 UTF-8 字面量的合法迁移 SQL 不得损坏编码，且字面量内关键字不误报
         let utf8_sql = "INSERT INTO ext_demo_a__items (id, note) VALUES ('中文ID', '测试包含 SELECT FROM kernel_entities; 的中文备注');";

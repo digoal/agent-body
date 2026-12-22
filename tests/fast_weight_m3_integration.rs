@@ -602,3 +602,151 @@ fn fast_weight_mcp_web_parity_and_auth_and_43_tools_zero_bloat() {
     );
     assert_eq!(post_auth.status.0, 200);
 }
+
+#[test]
+fn f002_selective_unlearn_isolates_tenants_and_prevents_double_claim() {
+    let Some(temp_db) = pg::TempPgDatabase::try_create() else {
+        return;
+    };
+
+    let storage = Storage::open_in_memory().expect("open sqlite");
+    let adapter = PgTxMemoryAdapter::connect_or_fallback(
+        PgTxAdapterConfig {
+            pg_url: temp_db.pg_url.clone(),
+            pool_size: 4,
+            tenant_scope: "tenant_a".to_string(),
+            vector_backend: "none".to_string(),
+            fallback_to_sqlite: false,
+            mirror_writes_to_sqlite: false,
+        },
+        storage,
+    )
+    .expect("connect live PG");
+    let engine = adapter.engine().expect("live pg engine");
+    let policy = FastWeightGatePolicy::default();
+    let runtime = MockFastWeightRuntime::default();
+
+    let ev_a = adapter
+        .append_tx_event(&TxMemoryWriteInput {
+            body_id: "body-a".to_string(),
+            tenant_scope: "tenant_a".to_string(),
+            fact_key: "secret:a".to_string(),
+            memory_type: "fact".to_string(),
+            content: "Tenant A event for unlearn isolation check".to_string(),
+            summary: Some("tenant a".to_string()),
+            tags: vec!["a".to_string()],
+            evidence_tier: TxEvidenceTier::L1Explicit,
+            salience_score: 0.9,
+            expected_epoch: None,
+            source_agent: Some("agent-a".to_string()),
+            source_session: Some("sess-a".to_string()),
+            embedding_ref: None,
+        })
+        .expect("append tenant_a");
+    let ev_b = adapter
+        .append_tx_event(&TxMemoryWriteInput {
+            body_id: "body-b".to_string(),
+            tenant_scope: "tenant_b".to_string(),
+            fact_key: "secret:b".to_string(),
+            memory_type: "fact".to_string(),
+            content: "TenantBProtectedNeedle994411 must survive tenant A unlearn".to_string(),
+            summary: Some("tenant b".to_string()),
+            tags: vec!["b".to_string()],
+            evidence_tier: TxEvidenceTier::L1Explicit,
+            salience_score: 0.9,
+            expected_epoch: None,
+            source_agent: Some("agent-b".to_string()),
+            source_session: Some("sess-b".to_string()),
+            embedding_ref: None,
+        })
+        .expect("append tenant_b");
+
+    // 向 tenant_a 注入一条夹带 tenant_b event_id 的 selective_unlearn 任务
+    let mut raw_pg = Client::connect(&temp_db.pg_url, NoTls).expect("raw pg");
+    let job_id: i64 = raw_pg
+        .query_one(
+            "INSERT INTO ext_mem_pg_tx__compaction_jobs (tenant_scope, job_kind, from_epoch, to_epoch, state, tombstone_ids, audit_trace_id)
+             VALUES ('tenant_a', 'selective_unlearn', 0, $1, 'queued', ARRAY[$2::bigint, $3::bigint], 'trace-seed-f002')
+             RETURNING job_id",
+            &[&ev_a.tx_epoch, &ev_a.event_id, &ev_b.event_id],
+        )
+        .expect("insert cross-tenant unlearn job")
+        .get(0);
+
+    let first = engine
+        .execute_selective_unlearn(
+            "body-a",
+            "tenant_a",
+            "qwen3-coder-next",
+            AdapterKind::ScolLora,
+            Some(job_id),
+            &runtime,
+            &policy,
+            "trace-f002-first",
+        )
+        .expect("first unlearn");
+    assert_eq!(first.job_state, "committed");
+    assert_eq!(
+        first.purged_event_ids,
+        vec![ev_a.event_id],
+        "tenant_a 任务仅应实际擦除属于 body-a/tenant_a 的 event_id"
+    );
+
+    // 验证 tenant_b 事件与分段零误删
+    let b_event_cnt: i64 = raw_pg
+        .query_one(
+            "SELECT COUNT(*) FROM ext_mem_pg_tx__events WHERE event_id = $1 AND tenant_scope = 'tenant_b'",
+            &[&ev_b.event_id],
+        )
+        .expect("count tenant_b event")
+        .get(0);
+    assert_eq!(b_event_cnt, 1, "tenant_b 事件绝不能被 tenant_a 任务删除");
+    let b_live_segs: i64 = raw_pg
+        .query_one(
+            "SELECT COUNT(*) FROM ext_mem_pg_tx__segments WHERE event_id = $1 AND NOT is_deleted",
+            &[&ev_b.event_id],
+        )
+        .expect("count tenant_b segments")
+        .get(0);
+    assert!(b_live_segs >= 1, "tenant_b 活跃分段绝不能被 tenant_a 任务标记删除");
+
+    // 重复认领同一 job_id（已 committed 或模拟 running）必须返回 noop
+    let second = engine
+        .execute_selective_unlearn(
+            "body-a",
+            "tenant_a",
+            "qwen3-coder-next",
+            AdapterKind::ScolLora,
+            Some(job_id),
+            &runtime,
+            &policy,
+            "trace-f002-second",
+        )
+        .expect("second claim");
+    assert_eq!(second.job_state, "noop");
+    assert!(second.purged_event_ids.is_empty());
+
+    // 模拟另一个 running 任务，显式 job_id 也必须返回 noop（不能重复认领）
+    let running_job: i64 = raw_pg
+        .query_one(
+            "INSERT INTO ext_mem_pg_tx__compaction_jobs (tenant_scope, job_kind, from_epoch, to_epoch, state, tombstone_ids, audit_trace_id)
+             VALUES ('tenant_a', 'selective_unlearn', 0, $1, 'running', ARRAY[$2::bigint], 'trace-seed-running')
+             RETURNING job_id",
+            &[&ev_a.tx_epoch, &ev_b.event_id],
+        )
+        .expect("insert running job")
+        .get(0);
+    let running_claim = engine
+        .execute_selective_unlearn(
+            "body-a",
+            "tenant_a",
+            "qwen3-coder-next",
+            AdapterKind::ScolLora,
+            Some(running_job),
+            &runtime,
+            &policy,
+            "trace-f002-running",
+        )
+        .expect("claim running job");
+    assert_eq!(running_claim.job_state, "noop");
+}

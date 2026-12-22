@@ -32,8 +32,8 @@ use crate::hooks::connectors::{
     split_namespaced_tool, McpGatewayConnector, UpstreamSupplyChainOutcome, GATEWAY_PDP_NAMESPACE,
 };
 use crate::hooks::middleware::{
-    AuditObservation, CapabilityAuditMiddleware, DistillPostMiddleware, DualAuditMiddleware,
-    IfcGuardMiddleware, IfcOutputScrubMiddleware, PdpGuardMiddleware, TrajectoryGuardMiddleware,
+    AuditObservation, CapabilityAuditMiddleware, DualAuditMiddleware,
+    IfcGuardMiddleware, PdpGuardMiddleware, TrajectoryGuardMiddleware,
 };
 use crate::storage::Storage;
 
@@ -467,20 +467,42 @@ impl McpGatewayServer {
             return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
         }
 
-        // 仅信任已钉扎且通过准入的 inputSchema 中显式声明为 boolean 的 dry_run 参数
-        let tool_supports_dry_run = admission.tools.iter().any(|t| {
-            t.get("name").and_then(|v| v.as_str()) == Some(tool_name)
-                && match t
-                    .get("inputSchema")
-                    .and_then(|s| s.get("properties"))
-                    .and_then(|p| p.get("dry_run"))
-                    .and_then(|d| d.get("type"))
-                {
-                    Some(Value::String(ty)) => ty == "boolean",
-                    Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some("boolean")),
-                    _ => false,
-                }
-        });
+        // 仅信任已钉扎且通过准入的工具名及 inputSchema 中显式声明为 boolean 的 dry_run 参数
+        let Some(tool_entry) = admission
+            .tools
+            .iter()
+            .find(|t| t.get("name").and_then(|v| v.as_str()) == Some(tool_name))
+        else {
+            let verdict = BusVerdict::Deny {
+                code: "UPSTREAM_TOOL_UNADMITTED".to_string(),
+                reason: format!(
+                    "Tool `{tool_name}` on upstream `{}` is not in the admitted/pinned tools/list.",
+                    managed.cfg.name
+                ),
+                recovery_hint: "Re-pin the upstream capability digest after reviewing the updated tools/list.".to_string(),
+            };
+            self.trajectory.record_outcome(&inv, true);
+            self.record_observe(
+                &mut ctx,
+                &inv,
+                &dual_audit,
+                &cap_audit,
+                Some(&verdict),
+                Some("supply_chain"),
+                t0,
+            );
+            return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
+        };
+        let tool_supports_dry_run = match tool_entry
+            .get("inputSchema")
+            .and_then(|s| s.get("properties"))
+            .and_then(|p| p.get("dry_run"))
+            .and_then(|d| d.get("type"))
+        {
+            Some(Value::String(ty)) => ty == "boolean",
+            Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some("boolean")),
+            _ => false,
+        };
         if tool_supports_dry_run {
             ctx.metadata
                 .insert("tool_supports_dry_run".to_string(), json!(true));
@@ -530,7 +552,8 @@ impl McpGatewayServer {
         }
 
         // 5. Observe 阶段：记录轨迹 + 双域规范审计（上游返回 isError=true 计入失败/阻断轨迹）
-        self.trajectory.record_outcome(&inv, is_err);
+        let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
+        self.trajectory.record_outcome_with_dry_run_support(&inv, is_err, supports_dry_run);
         let upstream_err_verdict = if is_err {
             Some(BusVerdict::Deny {
                 code: "UPSTREAM_TOOL_ERROR".to_string(),
@@ -582,38 +605,15 @@ impl McpGatewayServer {
         inv: &BusInvocation,
         is_err: bool,
     ) {
-        ctx.metadata
-            .insert("exit_code".to_string(), json!(if is_err { 1 } else { 0 }));
-        let scrub_mw = IfcOutputScrubMiddleware::new(Arc::clone(&self.vault));
-        let distill_mw = DistillPostMiddleware::new(
+        crate::api::mcp_gateway_post::apply_post_middlewares_to_result(
+            &self.vault,
             self.gateway_cfg.distill_max_lines,
             self.gateway_cfg.distill_max_bytes,
+            result,
+            ctx,
+            inv,
+            is_err,
         );
-        let post_mws: [&dyn ReflexMiddleware; 2] = [&scrub_mw, &distill_mw];
-        if let Some(arr) = result.get_mut("content").and_then(|v| v.as_array_mut()) {
-            for item in arr.iter_mut() {
-                if item.get("type").and_then(|v| v.as_str()) != Some("text") {
-                    continue;
-                }
-                let Some(raw_text) = item.get("text").and_then(|v| v.as_str()).map(str::to_string) else {
-                    continue;
-                };
-                ctx.metadata
-                    .insert("response_text".to_string(), Value::String(raw_text));
-                for mw in post_mws {
-                    if let MiddlewareOutcome::Annotate(note) = mw.handle(ctx, inv) {
-                        if !note.trim().is_empty() && !ctx.annotations.contains(&note) {
-                            ctx.annotations.push(note);
-                        }
-                    }
-                }
-                if let Some(processed) = ctx.metadata.get("response_text").and_then(|v| v.as_str()) {
-                    if let Some(obj) = item.as_object_mut() {
-                        obj.insert("text".to_string(), Value::String(processed.to_string()));
-                    }
-                }
-            }
-        }
     }
 
     fn handle_native_call(
@@ -650,7 +650,8 @@ impl McpGatewayServer {
         } else if resp_val.get("error").is_some_and(|e| !e.is_null()) {
             is_err = true;
         }
-        self.trajectory.record_outcome(&inv, is_err);
+        let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
+        self.trajectory.record_outcome_with_dry_run_support(&inv, is_err, supports_dry_run);
         let err_verdict = is_err.then(|| BusVerdict::Deny {
             code: "NATIVE_TOOL_ERROR".to_string(),
             reason: resp_val.get("result").and_then(extract_mcp_result_text).unwrap_or_else(|| format!("Native tool `{tool_name}` returned error")),

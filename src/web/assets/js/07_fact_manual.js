@@ -90,6 +90,31 @@ function fmEpistemicBadge(props) {
 }
 
 function renderFactManualPanel(el) {
+  if (!el.dataset.fmDelegated) {
+    el.dataset.fmDelegated = "1";
+    el.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-fm-action]");
+      if (!btn || !el.contains(btn)) return;
+      const act = btn.dataset.fmAction;
+      if (act === "delete-segment") {
+        fmDeleteSegment(btn.dataset.path || "", btn.dataset.segId || "");
+      } else if (act === "set-edge-src") {
+        const sEl = document.getElementById("fm-edge-src");
+        if (sEl) sEl.value = btn.dataset.nodeId || "";
+      } else if (act === "set-edge-dst") {
+        const dEl = document.getElementById("fm-edge-dst");
+        if (dEl) dEl.value = btn.dataset.nodeId || "";
+      } else if (act === "delete-node") {
+        fmDeleteNode(btn.dataset.nodeId || "");
+      } else if (act === "toggle-edge-history") {
+        fmToggleEdgeHistory(Number(btn.dataset.idx));
+      } else if (act === "feedback-edge") {
+        fmSelectEdgeForFeedback(btn.dataset.src || "", btn.dataset.dst || "", btn.dataset.rel || "");
+      } else if (act === "delete-edge") {
+        fmDeleteEdge(btn.dataset.src || "", btn.dataset.dst || "", btn.dataset.rel || "");
+      }
+    });
+  }
   el.innerHTML = `
     <div class="card mb-12">
       <div class="card-header">
@@ -338,7 +363,7 @@ async function fmLoadSegments() {
         <td>${esc(s.modality)}</td>
         <td class="mono">${esc(s.locator)}</td>
         <td>${esc(s.semantic_summary || s.title || "")}</td>
-        <td><button class="btn btn-ghost btn-xs" onclick="fmDeleteSegment(${JSON.stringify(path).replace(/"/g, "&quot;")}, ${JSON.stringify(s.id).replace(/"/g, "&quot;")})">🗑️ 删除</button></td>
+        <td><button class="btn btn-ghost btn-xs" data-fm-action="delete-segment" data-path="${esc(path)}" data-seg-id="${esc(s.id)}">🗑️ 删除</button></td>
       </tr>`).join("") + `</tbody></table>`;
   } catch (e) {
     box.innerHTML = `<div class="empty">加载切片失败: ${esc(e.message)}</div>`;
@@ -405,14 +430,14 @@ async function fmLoadNodes() {
     }
     box.innerHTML = `<table class="data-table"><thead><tr><th>类型</th><th>标签 / ID</th><th>操作</th></tr></thead><tbody>` +
       nodes.map((n) => {
-        const nidAttr = JSON.stringify(n.id).replace(/"/g, "&quot;");
+        const nidEsc = esc(n.id);
         return `<tr>
           <td><span class="badge">${esc(n.node_type)}</span></td>
-          <td><strong>${esc(n.label)}</strong><div class="mono muted-text" style="font-size:11px;">${esc(n.id)}</div></td>
+          <td><strong>${esc(n.label)}</strong><div class="mono muted-text" style="font-size:11px;">${nidEsc}</div></td>
           <td style="white-space:nowrap;">
-            <button class="btn btn-ghost btn-xs" onclick="document.getElementById('fm-edge-src').value=${nidAttr}">源</button>
-            <button class="btn btn-ghost btn-xs" onclick="document.getElementById('fm-edge-dst').value=${nidAttr}">宿</button>
-            <button class="btn btn-ghost btn-xs" onclick="fmDeleteNode(${nidAttr})">🗑️</button>
+            <button class="btn btn-ghost btn-xs" data-fm-action="set-edge-src" data-node-id="${nidEsc}">源</button>
+            <button class="btn btn-ghost btn-xs" data-fm-action="set-edge-dst" data-node-id="${nidEsc}">宿</button>
+            <button class="btn btn-ghost btn-xs" data-fm-action="delete-node" data-node-id="${nidEsc}">🗑️</button>
           </td>
         </tr>`;
       }).join("") + `</tbody></table>`;
@@ -484,13 +509,13 @@ async function fmLoadEdges() {
     }
     box.innerHTML = `<table class="data-table"><thead><tr><th>关系</th><th>等级</th><th>认识论状态</th><th>操作</th></tr></thead><tbody>` +
       edges.map((e, idx) => {
-        const s = JSON.stringify(e.source_id).replace(/"/g, "&quot;");
-        const t = JSON.stringify(e.target_id).replace(/"/g, "&quot;");
-        const r = JSON.stringify(e.relation).replace(/"/g, "&quot;");
+        const s = esc(e.source_id);
+        const t = esc(e.target_id);
+        const r = esc(e.relation);
         const props = fmParseProps(e.properties);
         const hist = Array.isArray(props.evidence_history) ? props.evidence_history : [];
         const histBtn = hist.length
-          ? `<button class="btn btn-ghost btn-xs" onclick="fmToggleEdgeHistory(${idx})" title="查看最近证据历史">📜 历史 (${hist.length})</button>`
+          ? `<button class="btn btn-ghost btn-xs" data-fm-action="toggle-edge-history" data-idx="${idx}" title="查看最近证据历史">📜 历史 (${hist.length})</button>`
           : "";
         const histRows = hist.length
           ? `<tr id="fm-edge-hist-${idx}" class="hidden"><td colspan="4" style="background:var(--bg-soft, rgba(148,163,184,0.08));padding:8px;">` +
@@ -514,9 +539,9 @@ async function fmLoadEdges() {
           <td><span class="badge">${esc(e.evidence_tier)}</span></td>
           <td>${fmEpistemicBadge(props)}</td>
           <td style="white-space:nowrap;">
-            <button class="btn btn-ghost btn-xs" onclick="fmSelectEdgeForFeedback(${s}, ${t}, ${r})" title="选中此边提交反馈">🧪 反馈</button>
+            <button class="btn btn-ghost btn-xs" data-fm-action="feedback-edge" data-src="${s}" data-dst="${t}" data-rel="${r}" title="选中此边提交反馈">🧪 反馈</button>
             ${histBtn}
-            <button class="btn btn-ghost btn-xs" onclick="fmDeleteEdge(${s}, ${t}, ${r})">🗑️</button>
+            <button class="btn btn-ghost btn-xs" data-fm-action="delete-edge" data-src="${s}" data-dst="${t}" data-rel="${r}">🗑️</button>
           </td>
         </tr>${histRows}`;
       }).join("") + `</tbody></table>`;

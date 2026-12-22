@@ -50,7 +50,7 @@ impl PgTxEngine {
                     "UPDATE ext_mem_pg_tx__compaction_jobs
                      SET state = 'running'
                      WHERE job_id = $1 AND tenant_scope = $2 AND job_kind = 'selective_unlearn'
-                       AND state IN ('queued', 'running')
+                       AND state = 'queued'
                      RETURNING job_id, tombstone_ids, to_epoch",
                     &[&jid, &scope],
                 )?
@@ -58,7 +58,11 @@ impl PgTxEngine {
                 tx.query(
                     "UPDATE ext_mem_pg_tx__compaction_jobs
                      SET state = 'running'
-                     WHERE tenant_scope = $1 AND job_kind = 'selective_unlearn' AND state = 'queued'
+                     WHERE job_id IN (
+                         SELECT job_id FROM ext_mem_pg_tx__compaction_jobs
+                         WHERE tenant_scope = $1 AND job_kind = 'selective_unlearn' AND state = 'queued'
+                         FOR UPDATE SKIP LOCKED
+                     )
                      RETURNING job_id, tombstone_ids, to_epoch",
                     &[&scope],
                 )?
@@ -92,15 +96,31 @@ impl PgTxEngine {
             all_tombs.sort_unstable();
             all_tombs.dedup();
 
-            let fk_rows = if all_tombs.is_empty() {
-                Vec::new()
+            let (fk_rows, scoped_tombs): (Vec<postgres::Row>, Vec<i64>) = if all_tombs.is_empty() {
+                (Vec::new(), Vec::new())
             } else {
-                tx.query(
-                    "SELECT DISTINCT fact_key FROM ext_mem_pg_tx__events WHERE event_id = ANY($1)",
-                    &[&all_tombs],
-                )?
+                let valid_ids: Vec<i64> = tx
+                    .query(
+                        "SELECT event_id FROM ext_mem_pg_tx__events
+                         WHERE event_id = ANY($1) AND body_id = $2 AND tenant_scope = $3",
+                        &[&all_tombs, &body_id, &scope],
+                    )?
+                    .into_iter()
+                    .map(|r| r.get(0))
+                    .collect();
+                let fkr = if valid_ids.is_empty() {
+                    Vec::new()
+                } else {
+                    tx.query(
+                        "SELECT DISTINCT fact_key FROM ext_mem_pg_tx__events
+                         WHERE event_id = ANY($1) AND body_id = $2 AND tenant_scope = $3",
+                        &[&valid_ids, &body_id, &scope],
+                    )?
+                };
+                (fkr, valid_ids)
             };
             let fks: Vec<String> = fk_rows.iter().map(|r| r.get(0)).collect();
+            let all_tombs = scoped_tombs;
 
             let active_row: Option<(String, i64)> = tx
                 .query_opt(
@@ -223,32 +243,45 @@ impl PgTxEngine {
                 ],
             )?;
 
-            if !tomb_ids.is_empty() {
-                tx.execute(
+            let purged_ids: Vec<i64> = if !tomb_ids.is_empty() {
+                let purged_rows = tx.query(
                     "UPDATE ext_mem_pg_tx__events
                      SET consolidation_st = 'purged', embedding_status = 'tombstoned'
-                     WHERE event_id = ANY($1)",
-                    &[&tomb_ids],
+                     WHERE event_id = ANY($1) AND body_id = $2 AND tenant_scope = $3
+                     RETURNING event_id",
+                    &[&tomb_ids, &body_id, &scope],
                 )?;
-                tx.execute(
-                    "UPDATE ext_mem_pg_tx__segments
-                     SET is_deleted = TRUE, updated_at = clock_timestamp()
-                     WHERE event_id = ANY($1)",
-                    &[&tomb_ids],
-                )?;
-            }
+                let ids: Vec<i64> = purged_rows.into_iter().map(|r| r.get(0)).collect();
+                if !ids.is_empty() {
+                    tx.execute(
+                        "UPDATE ext_mem_pg_tx__segments AS s
+                         SET is_deleted = TRUE, updated_at = clock_timestamp()
+                         WHERE s.event_id = ANY($1)
+                           AND EXISTS (
+                               SELECT 1 FROM ext_mem_pg_tx__events e
+                               WHERE e.event_id = s.event_id
+                                 AND e.body_id = $2
+                                 AND e.tenant_scope = $3
+                           )",
+                        &[&ids, &body_id, &scope],
+                    )?;
+                }
+                ids
+            } else {
+                Vec::new()
+            };
             tx.execute(
                 "UPDATE ext_mem_pg_tx__compaction_jobs
                  SET state = 'committed', eval_glue_delta = $2, unlearn_leak_rate = $3
-                 WHERE job_id = ANY($1)",
-                &[&job_ids, &metrics.eval_glue_delta, &metrics.unlearn_leak_rate],
+                 WHERE job_id = ANY($1) AND tenant_scope = $4",
+                &[&job_ids, &metrics.eval_glue_delta, &metrics.unlearn_leak_rate, &scope],
             )?;
             tx.commit()?;
 
             Ok(FastWeightUnlearnResult {
                 processed_job_ids: job_ids,
                 job_state: "committed".to_string(),
-                purged_event_ids: tomb_ids,
+                purged_event_ids: purged_ids,
                 gate_verdict: Some(verdict),
                 metrics: Some(metrics),
                 snapshot: Some(map_snapshot_row(&snap_row)),

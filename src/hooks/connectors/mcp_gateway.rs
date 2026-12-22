@@ -65,7 +65,9 @@ pub fn upstream_manifest_bytes(cfg: &GatewayUpstreamConfig) -> Vec<u8> {
     canonical_json_string(&manifest_val).into_bytes()
 }
 
-/// 从上游 MCP `tools/list` 原始 JSON 数组提取 `(name, description, inputSchema)` 三元组
+/// 从上游 MCP `tools/list` 原始 JSON 数组提取 `(name, description, schema_with_meta)` 三元组。
+/// 若工具包含 `title`、`outputSchema`、`annotations`、`_meta` 或任何其他额外元数据字段，
+/// 将其封装进 `{"inputSchema": ..., "__mcp_tool_meta": {...}}`，确保投毒扫描与能力摘要钉扎覆盖全部元数据。
 pub fn extract_tool_descriptors(tools: &[Value]) -> Vec<(String, String, Value)> {
     tools
         .iter()
@@ -80,10 +82,26 @@ pub fn extract_tool_descriptors(tools: &[Value]) -> Vec<(String, String, Value)>
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let schema = tool
+            let input_schema = tool
                 .get("inputSchema")
                 .cloned()
                 .unwrap_or_else(|| json!({"type": "object"}));
+            let mut extras = serde_json::Map::new();
+            if let Some(obj) = tool.as_object() {
+                for (k, v) in obj {
+                    if !matches!(k.as_str(), "name" | "description" | "inputSchema") {
+                        extras.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            let schema = if extras.is_empty() {
+                input_schema
+            } else {
+                json!({
+                    "inputSchema": input_schema,
+                    "__mcp_tool_meta": Value::Object(extras),
+                })
+            };
             (name, description, schema)
         })
         .collect()
