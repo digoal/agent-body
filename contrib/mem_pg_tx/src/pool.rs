@@ -29,12 +29,42 @@ pub struct PooledClient {
     broken: bool,
 }
 
+fn extract_sslmode(url: &str) -> Option<String> {
+    let query_part = url.split_once('?').map(|(_, q)| q).unwrap_or(url);
+    let sep = if url.contains('?') { '&' } else { ' ' };
+    for token in query_part.split(sep) {
+        let token = token.trim();
+        if let Some((k, v)) = token.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("sslmode") {
+                let val = v.trim().trim_matches(|c| c == '\'' || c == '"');
+                if !val.is_empty() {
+                    return Some(val.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
+}
+
 impl PgConnPool {
+    pub fn validate_tls_mode(url: &str) -> Result<()> {
+        if let Some(mode) = extract_sslmode(url) {
+            if matches!(mode.as_str(), "require" | "verify-ca" | "verify-full") {
+                anyhow::bail!(
+                    "安全拦截: 连接串要求 sslmode={}，但当前 ext-mem-pg-tx 构建未启用 TLS connector（仅锁定 NoTls），拒绝静默降级为明文连接",
+                    mode
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(url: String, max_size: usize) -> Result<Arc<Self>> {
         let trimmed = url.trim();
         if trimmed.is_empty() {
             anyhow::bail!("PostgreSQL 连接串不能为空");
         }
+        Self::validate_tls_mode(trimmed)?;
         let capped = max_size.clamp(1, 64);
         let pool = Arc::new(Self {
             url: trimmed.to_string(),
@@ -196,5 +226,25 @@ impl Drop for PooledClient {
         if let Some(client) = self.client.take() {
             self.pool.return_client(client, self.broken);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_tls_required_sslmodes_without_downgrade() {
+        for mode in ["require", "verify-ca", "verify-full", "REQUIRE"] {
+            let url = format!("postgresql://u:p@127.0.0.1:5432/db?sslmode={mode}");
+            let err = PgConnPool::validate_tls_mode(&url)
+                .expect_err("must reject TLS sslmode when NoTls is used");
+            assert!(err.to_string().contains("拒绝静默降级"));
+        }
+        assert!(PgConnPool::validate_tls_mode("postgresql://u:p@127.0.0.1:5432/db").is_ok());
+        assert!(
+            PgConnPool::validate_tls_mode("postgresql://u:p@127.0.0.1:5432/db?sslmode=disable")
+                .is_ok()
+        );
     }
 }

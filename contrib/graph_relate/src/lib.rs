@@ -133,6 +133,21 @@ impl GraphRelateIndexAm {
             .unwrap_or(false)
     }
 
+    pub fn with_engine<T, F>(&self, f: F) -> anyhow::Result<T>
+    where
+        F: FnOnce(&RelateGraphEngine) -> anyhow::Result<T>,
+    {
+        self.ensure_engine()?;
+        let guard = self
+            .engine
+            .lock()
+            .map_err(|_| anyhow::anyhow!("idx:graph_relate 引擎锁已中毒"))?;
+        let eng = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Relate 引擎未初始化"))?;
+        f(eng)
+    }
+
     fn ensure_engine(&self) -> anyhow::Result<()> {
         let mut guard = self
             .engine
@@ -415,8 +430,13 @@ impl ProcRoutine for GraphRelateStatusProc {
         ctx: &KernelServices,
     ) -> anyhow::Result<serde_json::Value> {
         let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
-        let payload = match RelateGraphEngine::open(cfg.clone()) {
-            Ok(eng) => serde_json::to_value(eng.status()?)?,
+        let status_res = if cfg == self.ext.config {
+            self.ext.index_am.with_engine(|eng| eng.status())
+        } else {
+            RelateGraphEngine::open(cfg.clone()).and_then(|eng| eng.status())
+        };
+        let payload = match status_res {
+            Ok(st) => serde_json::to_value(st)?,
             Err(_) => {
                 let probe = RelateGraphEngine::probe_library(cfg.lib_path.as_deref());
                 serde_json::to_value(probe)?
@@ -475,8 +495,14 @@ impl ProcRoutine for GraphRelateQueryProc {
             .cloned()
             .unwrap_or_default();
         let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
-        let eng = RelateGraphEngine::open(cfg)?;
-        let out = eng.query_readonly(cypher, &params)?;
+        let out = if cfg == self.ext.config {
+            self.ext
+                .index_am
+                .with_engine(|eng| eng.query_readonly(cypher, &params))?
+        } else {
+            let eng = RelateGraphEngine::open(cfg)?;
+            eng.query_readonly(cypher, &params)?
+        };
         Ok(serde_json::to_value(out)?)
     }
 }
@@ -534,8 +560,14 @@ impl ProcRoutine for GraphRelateImpactProc {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let cfg = resolve_proc_config(&self.ext.config, &fcinfo.args, true)?;
-        let eng = RelateGraphEngine::open(cfg)?;
-        let hits = eng.analyze_impact(target, max_depth, min_weight, include_semantic)?;
+        let hits = if cfg == self.ext.config {
+            self.ext.index_am.with_engine(|eng| {
+                eng.analyze_impact(target, max_depth, min_weight, include_semantic)
+            })?
+        } else {
+            let eng = RelateGraphEngine::open(cfg)?;
+            eng.analyze_impact(target, max_depth, min_weight, include_semantic)?
+        };
         Ok(serde_json::to_value(hits)?)
     }
 }

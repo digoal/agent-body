@@ -48,7 +48,7 @@ impl VectorBackendKind {
 }
 
 /// PostgreSQL 事务级记忆配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PgTxConfig {
     pub pg_url: String,
     pub pool_size: usize,
@@ -149,6 +149,16 @@ pub struct PgTxStatus {
 pub struct PgTxEngine {
     pub(crate) pool: Arc<PgConnPool>,
     pub(crate) config: PgTxConfig,
+}
+
+impl std::fmt::Debug for PgTxEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PgTxEngine")
+            .field("pool_size", &self.config.pool_size)
+            .field("tenant_scope", &self.config.tenant_scope)
+            .field("vector_backend", &self.config.vector_backend)
+            .finish()
+    }
 }
 
 impl PgTxEngine {

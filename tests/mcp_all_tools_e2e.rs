@@ -1163,7 +1163,7 @@ fn test_batch3a_mcp_catalog_default_export_ext_and_empty_lock_resource() {
     );
     assert!(!err_cat_route, "body_mcp_catalog action=route should succeed: {out_cat_route}");
 
-    // AUD-018: body_audit_query export default output filename must be .parquet
+    // AUD-018 / F-021: body_audit_query export default must produce a real file matching format (.parquet or downgraded .csv with warning)
     let (err_exp, out_exp) = call_tool(
         &server,
         4003,
@@ -1174,9 +1174,35 @@ fn test_batch3a_mcp_catalog_default_export_ext_and_empty_lock_resource() {
     let exp_val: Value = serde_json::from_str(&out_exp).expect("export json");
     let out_path = exp_val["output_path"].as_str().unwrap_or("");
     assert!(
-        out_path.ends_with("audit_events_export.parquet"),
-        "default audit export must end with audit_events_export.parquet, got: {out_exp}"
+        std::path::Path::new(out_path).exists(),
+        "default audit export output file must exist, got: {out_exp}"
     );
+    match exp_val["format"].as_str().unwrap_or("") {
+        "parquet" => {
+            assert!(
+                out_path.ends_with("audit_events_export.parquet"),
+                "parquet audit export must end with audit_events_export.parquet, got: {out_exp}"
+            );
+            assert!(
+                exp_val["fallback_warning"].is_null(),
+                "parquet audit export must not include fallback_warning, got: {out_exp}"
+            );
+        }
+        "csv" => {
+            assert!(
+                out_path.ends_with("audit_events_export.csv"),
+                "downgraded csv audit export must end with audit_events_export.csv, got: {out_exp}"
+            );
+            assert!(
+                exp_val["fallback_warning"]
+                    .as_str()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false),
+                "downgraded csv audit export must include non-empty fallback_warning, got: {out_exp}"
+            );
+        }
+        other => panic!("unexpected audit export format '{other}', payload: {out_exp}"),
+    }
 
     // AUD-028: empty/whitespace resource_id must be rejected by body_lock_wait and body_mesh_query(acquire)
     let (err_wait_empty, _) = call_tool(

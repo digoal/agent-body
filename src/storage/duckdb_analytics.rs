@@ -47,6 +47,10 @@ pub struct ExportSummary {
     pub row_count: usize,
     pub output_path: String,
     pub file_size_bytes: u64,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +444,14 @@ impl AnalyticsProvider for DuckDbAnalyticsEngine {
         // 优先尝试 PARQUET；若当前环境未内置/无法在线拉取 parquet 扩展，则回退到 CSV 格式以保证离线强壮性
         let is_csv_requested = safe_path_str.ends_with(".csv");
         let sql_escaped_path = safe_path_str.replace('\'', "''");
+        let mut final_path = safe_path.clone();
+        let mut final_path_str = safe_path_str.clone();
+        let mut format = if is_csv_requested {
+            "csv".to_string()
+        } else {
+            "parquet".to_string()
+        };
+        let mut fallback_warning: Option<String> = None;
         let mut exported = false;
 
         if !is_csv_requested {
@@ -448,28 +460,48 @@ impl AnalyticsProvider for DuckDbAnalyticsEngine {
                 eprintln!("[DuckDB][WARN] 设置离线扩展策略失败: {}", e);
             }
             let parquet_sql = format!("COPY (SELECT * FROM {}) TO '{}' (FORMAT PARQUET)", table, sql_escaped_path);
-            if conn.execute(&parquet_sql, []).is_ok() {
-                exported = true;
+            match conn.execute(&parquet_sql, []) {
+                Ok(_) => exported = true,
+                Err(parquet_err) => {
+                    // 绝不将 CSV 写入 .parquet 后缀文件：清理残缺文件并改写为 .csv 路径
+                    if safe_path.exists() {
+                        if let Err(rm_err) = std::fs::remove_file(&safe_path) {
+                            eprintln!("[DuckDB][WARN] 清理失败的 Parquet 输出文件失败: {}", rm_err);
+                        }
+                    }
+                    // 基于原始 output_path 改写后缀，避免 macOS 上已 canonicalize 的 /private/var 路径二次命中词法白名单误拒
+                    let csv_candidate = std::path::Path::new(output_path.trim()).with_extension("csv");
+                    let csv_candidate_str = csv_candidate.to_string_lossy().to_string();
+                    final_path = validate_safe_export_path(&csv_candidate_str)?;
+                    final_path_str = final_path.to_string_lossy().to_string();
+                    format = "csv".to_string();
+                    fallback_warning = Some(format!(
+                        "Parquet 导出不可用 ({})，已降级导出为 CSV 文件: {}",
+                        parquet_err, final_path_str
+                    ));
+                }
             }
         }
 
         if !exported {
             // 回退到 DuckDB 核心原生内置的 CSV 格式（无外部依赖，零挂死）
-            // 显式指定 FORMAT CSV，避免 DuckDB 根据 .parquet 后缀推断调用缺失的 parquet 扩展
-            let csv_sql = format!("COPY (SELECT * FROM {}) TO '{}' (FORMAT CSV, HEADER, DELIMITER ',')", table, sql_escaped_path);
+            let csv_sql_path = final_path_str.replace('\'', "''");
+            let csv_sql = format!("COPY (SELECT * FROM {}) TO '{}' (FORMAT CSV, HEADER, DELIMITER ',')", table, csv_sql_path);
             conn.execute(&csv_sql, [])
                 .with_context(|| format!("DuckDB 导出数据失败: {}", csv_sql))?;
         }
 
-        let file_size_bytes = std::fs::metadata(&safe_path)
+        let file_size_bytes = std::fs::metadata(&final_path)
             .map(|m| m.len())
             .unwrap_or(0);
 
         Ok(ExportSummary {
             table: table.to_string(),
             row_count: row_count as usize,
-            output_path: safe_path_str,
+            output_path: final_path_str,
             file_size_bytes,
+            format,
+            fallback_warning,
         })
     }
 }

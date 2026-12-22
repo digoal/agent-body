@@ -4,7 +4,8 @@
 //! 100% 退出码保真与无损落盘可追溯的输出压缩能力。
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -732,17 +733,39 @@ fn persist_full_output(raw: &str, cmd_hint: &str) -> Option<PathBuf> {
         eprintln!("[Distill][WARN] 创建落盘目录失败 ({:?}): {}", dir, e);
         return None;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)) {
+            eprintln!("[Distill][WARN] 设置落盘目录 0700 权限失败 ({:?}): {}", dir, e);
+        }
+    }
     prune_old_distill_logs(&dir, DEFAULT_MAX_LOG_FILES);
 
+    let redacted = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(raw);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let pid = std::process::id();
     let hash = fnv1a_32(cmd_hint.as_bytes());
-    let file_path = dir.join(format!("{}_{}_{:08x}.log", ts, pid, hash));
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let file_path = dir.join(format!("distill_{}_{:08x}_{}.log", ts, hash, nonce));
 
-    if let Err(e) = fs::write(&file_path, raw) {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = match opts.open(&file_path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("[Distill][WARN] 创建无损日志失败 ({:?}): {}", file_path, e);
+            return None;
+        }
+    };
+    if let Err(e) = file.write_all(redacted.as_bytes()) {
         eprintln!("[Distill][WARN] 写入无损日志失败 ({:?}): {}", file_path, e);
         return None;
     }
@@ -1074,5 +1097,37 @@ mod tests {
             resolved,
             PathBuf::from("/tmp/ab-distill-env-test").join("distill")
         );
+    }
+
+    #[test]
+    fn test_persist_full_output_redacts_secrets_and_sets_0600_mode() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let prev = std::env::var("AGENT_BODY_TMP_DIR").ok();
+        std::env::set_var("AGENT_BODY_TMP_DIR", tmp.path());
+        let saved = persist_full_output(
+            "api_key=sk-proj-1234567890abcdefghijklmnop\nline ok\n",
+            "curl-test",
+        )
+        .expect("persist_full_output");
+        if let Some(v) = prev {
+            std::env::set_var("AGENT_BODY_TMP_DIR", v);
+        } else {
+            std::env::remove_var("AGENT_BODY_TMP_DIR");
+        }
+        let body = fs::read_to_string(&saved).expect("read saved log");
+        assert!(!body.contains("sk-proj-1234567890abcdefghijklmnop"));
+        assert!(body.contains("line ok"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file_mode = fs::metadata(&saved).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600);
+            let dir_mode = fs::metadata(saved.parent().unwrap())
+                .expect("dir meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+        }
     }
 }

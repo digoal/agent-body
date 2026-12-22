@@ -87,7 +87,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             }),
             serde_json::json!({
                 "name": "body_hook_generate",
-                "description": "Agent 客户端 Hook 与 Token 优化套件自动生成器。为 Antigravity (agy，含 body_bridge.py + token_optimizer.py + .ripgreprc)、Cursor、Claude Code (含 .claude/settings.json)、Codex (AGENTS.md)、Hermes 或 Git 生成自动化 Pre/Post Hook 集成配置（规约 #13 MCP 与 CLI 1:1 映射）。",
+                "description": "Agent 客户端 Hook 与 Token 优化套件自动生成器。为 Antigravity (agy，含 body_bridge.py + token_optimizer.py + .ripgreprc)、Cursor、Claude Code (含 .claude/settings.local.json)、Codex (AGENTS.md)、Hermes 或 Git 生成自动化 Pre/Post Hook 集成配置（规约 #13 MCP 与 CLI 1:1 映射）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -149,21 +149,21 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             }),
             serde_json::json!({
                 "name": "body_analytics_export",
-                "description": "基于 DuckDB 原生列式引擎将指定的Agent 本体数据表秒级导出为 Parquet 格式，供离线深度分析或数据科学工具消费。",
+                "description": "基于 DuckDB 原生列式引擎将指定的 Agent 本体数据表秒级导出为 Parquet 或 CSV 格式；若离线环境 Parquet 扩展不可用，将自动降级为 `.csv` 文件并在返回 JSON 中标注 `format`、`output_path` 与 `fallback_warning`。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "table": {
                             "type": "string",
-                            "enum": ["assets", "changes", "memories", "fact_nodes", "fact_edges", "links", "active_processes"],
+                            "enum": ["assets", "changes", "memories", "fact_nodes", "fact_edges", "links", "active_processes", "audit_events", "effectiveness_ledger", "body_checkpoints"],
                             "description": "待导出的数据表名称"
                         },
                         "output_path": {
                             "type": "string",
-                            "description": "输出的目标 Parquet 文件绝对路径（需位于受信任临时目录下，如 '/tmp/assets.parquet'）"
+                            "description": "可选输出的目标绝对路径（`.parquet` 或 `.csv`，需位于受信任临时目录下，如 '/tmp/assets.parquet'；省略时默认写入受控临时目录）"
                         }
                     },
-                    "required": ["table", "output_path"]
+                    "required": ["table"]
                 }
             }),
             serde_json::json!({

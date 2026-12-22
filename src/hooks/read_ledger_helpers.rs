@@ -19,6 +19,8 @@ const OVERLAP_CONTEXT_LINES: usize = 5;
 const MIN_OVERLAP_LINES_TO_TRIM: usize = 40;
 const MIN_UNCOVERED_LINES_TO_TRIM: usize = 10;
 const MIN_SAVED_LINES_TO_TRIM: usize = 30;
+pub(crate) const DEFAULT_IMPLICIT_READ_MAX_LINES: usize = 800;
+pub(crate) const DEFAULT_IMPLICIT_READ_MAX_BYTES: usize = 46_080;
 
 const BINARY_OR_MEDIA_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "pdf", "mp3", "mp4", "wav", "ogg",
@@ -339,6 +341,47 @@ fn extract_int_arg(v: &Value, keys: &[&str]) -> Option<usize> {
     None
 }
 
+fn compute_capped_implicit_end(path: &Path, start: usize, total_lines: usize) -> usize {
+    let max_by_lines = start
+        .saturating_add(DEFAULT_IMPLICIT_READ_MAX_LINES.saturating_sub(1))
+        .min(total_lines)
+        .max(start);
+    let Ok(file) = File::open(path) else {
+        return max_by_lines;
+    };
+    let mut reader = BufReader::new(file);
+    let mut line_buf = Vec::new();
+    let mut line_no = 0usize;
+    let mut bytes_acc = 0usize;
+    let mut last_line_in_cap = start;
+
+    loop {
+        line_buf.clear();
+        match reader.read_until(b'\n', &mut line_buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                line_no += 1;
+                if line_no < start {
+                    continue;
+                }
+                if line_no > max_by_lines {
+                    break;
+                }
+                if line_no > start && bytes_acc.saturating_add(n) > DEFAULT_IMPLICIT_READ_MAX_BYTES {
+                    break;
+                }
+                bytes_acc = bytes_acc.saturating_add(n);
+                last_line_in_cap = line_no;
+                if line_no == max_by_lines {
+                    break;
+                }
+            }
+            Err(_) => return max_by_lines,
+        }
+    }
+    last_line_in_cap.min(total_lines).max(start)
+}
+
 pub(crate) fn resolve_effective_range(
     path: &Path,
     args: &Value,
@@ -361,7 +404,7 @@ pub(crate) fn resolve_effective_range(
     } else if let Some(limit) = extract_int_arg(args, &["limit"]) {
         start.saturating_add(limit).saturating_sub(1).min(total_lines)
     } else {
-        total_lines.max(start)
+        compute_capped_implicit_end(path, start, total_lines)
     };
     Some((start, end, total_lines))
 }

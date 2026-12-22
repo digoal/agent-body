@@ -424,9 +424,21 @@ fn try_pre_tool_fast(
 ) -> Option<Value> {
     let tc = payload.get("toolCall")?;
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let args = tc.get("args").filter(|v| v.is_object())?;
     let mapped = crate::hooks::bridge_clients::map_tool_name(tname);
     let lower = mapped.trim().to_ascii_lowercase();
+    let args = match tc.get("args") {
+        Some(v) if v.is_object() => v,
+        Some(_) => {
+            if matches!(lower.as_str(), "write_file" | "edit_file" | "run_command") {
+                return Some(json!({
+                    "decision": "deny",
+                    "reason": "[agent-body 阻断] 工具 args 非对象格式，已按 fail-closed 拦截"
+                }));
+            }
+            return None;
+        }
+        None => return None,
+    };
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
 
     match lower.as_str() {

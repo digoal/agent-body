@@ -64,12 +64,46 @@ impl GovComplianceRedactor {
                 r#"(?i)(\b(?:PGPASSWORD|MYSQL_PWD|API_SECRET|SECRET_KEY|ACCESS_TOKEN|PASSWORD|PASSWD|TOKEN|SECRET)=)(?:"[^"]*"|'[^']*'|[^\s"';`]+)"#,
             )?,
             id_card_re: Regex::new(
-                r"(^|[^0-9])([1-9]\d{2})\d{3}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(\d{3}[\dXx])([^0-9A-Za-z]|$)",
+                r"[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]",
             )?,
-            mobile_re: Regex::new(r"(^|[^0-9])(1[3-9]\d)\d{4}(\d{4})([^0-9]|$)")?,
+            mobile_re: Regex::new(r"1[3-9]\d{9}")?,
             custom_res,
             enable_pii_masking: cfg.enable_pii_masking,
         })
+    }
+
+    fn replace_bounded_matches<F>(
+        input: &str,
+        re: &Regex,
+        reject_next_alnum: bool,
+        mask: F,
+    ) -> String
+    where
+        F: Fn(&str) -> String,
+    {
+        let bytes = input.as_bytes();
+        let mut out = String::with_capacity(input.len());
+        let mut last = 0usize;
+        for m in re.find_iter(input) {
+            let prev_blocked = m.start() > 0 && bytes[m.start() - 1].is_ascii_digit();
+            let next_blocked = m.end() < bytes.len()
+                && if reject_next_alnum {
+                    bytes[m.end()].is_ascii_alphanumeric()
+                } else {
+                    bytes[m.end()].is_ascii_digit()
+                };
+            if prev_blocked || next_blocked {
+                continue;
+            }
+            out.push_str(&input[last..m.start()]);
+            out.push_str(&mask(m.as_str()));
+            last = m.end();
+        }
+        if last == 0 {
+            return input.to_string();
+        }
+        out.push_str(&input[last..]);
+        out
     }
 
     /// 对单个字符串执行精确分段脱敏，返回 `(新字符串, 是否发生修改)`
@@ -83,8 +117,12 @@ impl GovComplianceRedactor {
         out = self.env_secret_re.replace_all(&out, "${1}[REDACTED]").into_owned();
 
         if self.enable_pii_masking {
-            out = self.id_card_re.replace_all(&out, "${1}${2}***********${3}${4}").into_owned();
-            out = self.mobile_re.replace_all(&out, "${1}${2}****${3}${4}").into_owned();
+            out = Self::replace_bounded_matches(&out, &self.id_card_re, true, |s| {
+                format!("{}***********{}", &s[..3], &s[14..])
+            });
+            out = Self::replace_bounded_matches(&out, &self.mobile_re, false, |s| {
+                format!("{}****{}", &s[..3], &s[7..])
+            });
         }
 
         for re in &self.custom_res {
@@ -142,5 +180,31 @@ impl GovComplianceRedactor {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_adjacent_mobiles_and_id_cards_without_consuming_separators() {
+        let cfg = GovComplianceConfig {
+            enable_pii_masking: true,
+            ..Default::default()
+        };
+        let redactor = GovComplianceRedactor::from_config(&cfg).unwrap();
+
+        let (masked_phones, changed_p) = redactor.redact_str("13800138000 13900139000,13711112222");
+        assert!(changed_p);
+        assert_eq!(masked_phones, "138****8000 139****9000,137****2222");
+
+        let (masked_ids, changed_i) =
+            redactor.redact_str("11010519491231002X 110105198001010011,11010519991231003X");
+        assert!(changed_i);
+        assert_eq!(
+            masked_ids,
+            "110***********002X 110***********0011,110***********003X"
+        );
     }
 }

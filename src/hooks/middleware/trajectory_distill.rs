@@ -45,16 +45,26 @@ impl TrajectoryGuardMiddleware {
         }
     }
 
-    /// 将一次总线调用结局记入轨迹窗口（供 `dry_run` 放行与 `deny_burst` 防探测计数）
+    /// 将一次总线调用结局记入轨迹窗口（默认不信任调用方传入的 `dry_run` 声明）
     pub fn record_outcome(&self, inv: &BusInvocation, denied: bool) {
+        self.record_outcome_with_dry_run_support(inv, denied, false);
+    }
+
+    /// 将一次总线调用结局记入轨迹窗口；仅当工具元数据显式支持 `dry_run` 且参数为 `true` 时记为 `dry_run`
+    pub fn record_outcome_with_dry_run_support(
+        &self,
+        inv: &BusInvocation,
+        denied: bool,
+        tool_supports_dry_run: bool,
+    ) {
         let args = inv.payload.get("arguments").unwrap_or(&inv.payload);
         let eff_target = Self::effective_target(inv);
         let dry_run = !denied
-            && (args
+            && tool_supports_dry_run
+            && args
                 .get("dry_run")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-                || inv.target.to_ascii_lowercase().contains("dry_run"));
+                .unwrap_or(false);
         let event_type = if denied {
             "gateway.tool_denied"
         } else if dry_run {

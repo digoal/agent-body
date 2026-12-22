@@ -2207,5 +2207,18 @@ mod tests {
                 .count(),
             10
         );
+
+        let ops_default_raw = ops_server
+            .handle_message(r#"{"jsonrpc":"2.0","id":104,"method":"tools/list"}"#)
+            .expect("ops default tools/list");
+        let ops_default_val: Value = serde_json::from_str(&ops_default_raw).expect("parse ops default");
+        let ops_default_tools = ops_default_val["result"]["tools"].as_array().expect("ops default tools");
+        assert_eq!(
+            ops_default_tools
+                .iter()
+                .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
+                .count(),
+            10
+        );
     }
 }

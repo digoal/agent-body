@@ -15,7 +15,7 @@ pub mod salience;
 pub mod schema;
 pub mod sleep_compactor;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use agent_body_sdk::{
     body_module_magic, AutonomyLevel, BodyExtension, ExtensionKind, ExtensionMeta,
@@ -56,6 +56,8 @@ body_module_magic!();
 
 const MIGRATION_0_1_0: &str = include_str!("../sql/mem_pg_tx--0.1.0.sql");
 
+type CachedEngine = Arc<Mutex<Option<(PgTxConfig, Arc<PgTxEngine>)>>>;
+
 /// 微内核 `BodyExtension` 注册入口（标准五件套）
 #[derive(Debug, Clone, Default)]
 pub struct MemPgTxExtension {
@@ -63,6 +65,7 @@ pub struct MemPgTxExtension {
     pub pool_size: usize,
     pub tenant_scope: String,
     pub vector_backend: String,
+    cached_engine: CachedEngine,
 }
 
 impl MemPgTxExtension {
@@ -72,7 +75,36 @@ impl MemPgTxExtension {
             pool_size: 8,
             tenant_scope: "default".to_string(),
             vector_backend: "none".to_string(),
+            cached_engine: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn build_tx_config(&self, url: String) -> PgTxConfig {
+        let mut cfg = PgTxConfig::new(url);
+        if self.pool_size > 0 {
+            cfg.pool_size = self.pool_size;
+        }
+        if !self.tenant_scope.trim().is_empty() {
+            cfg.tenant_scope = self.tenant_scope.clone();
+        }
+        cfg.vector_backend =
+            VectorBackendKind::parse_str(&self.vector_backend).unwrap_or(VectorBackendKind::None);
+        cfg
+    }
+
+    pub fn get_or_open_engine(&self, cfg: &PgTxConfig) -> anyhow::Result<Arc<PgTxEngine>> {
+        let mut guard = self
+            .cached_engine
+            .lock()
+            .map_err(|_| anyhow::anyhow!("mem_pg_tx 引擎缓存锁已中毒"))?;
+        if let Some((cached_cfg, cached_eng)) = guard.as_ref() {
+            if cached_cfg == cfg {
+                return Ok(Arc::clone(cached_eng));
+            }
+        }
+        let eng = Arc::new(PgTxEngine::connect(cfg.clone())?);
+        *guard = Some((cfg.clone(), Arc::clone(&eng)));
+        Ok(eng)
     }
 }
 
@@ -147,16 +179,8 @@ impl ProcRoutine for MemPgTxStatusProc {
 
         let payload = match url_opt {
             Some(url) => {
-                let mut cfg = PgTxConfig::new(url);
-                if self.ext.pool_size > 0 {
-                    cfg.pool_size = self.ext.pool_size;
-                }
-                if !self.ext.tenant_scope.trim().is_empty() {
-                    cfg.tenant_scope = self.ext.tenant_scope.clone();
-                }
-                cfg.vector_backend =
-                    VectorBackendKind::parse_str(&self.ext.vector_backend).unwrap_or(VectorBackendKind::None);
-                match PgTxEngine::connect(cfg).and_then(|e| e.status()) {
+                let cfg = self.ext.build_tx_config(url);
+                match self.ext.get_or_open_engine(&cfg).and_then(|e| e.status()) {
                     Ok(st) => serde_json::to_value(st)?,
                     Err(e) => serde_json::json!({
                         "connected": false,
@@ -268,7 +292,8 @@ impl ProcRoutine for MemPgTxQueryProc {
             .unwrap_or(15) as usize)
             .clamp(1, 500);
 
-        let engine = PgTxEngine::connect(PgTxConfig::new(url))?;
+        let cfg = self.ext.build_tx_config(url);
+        let engine = self.ext.get_or_open_engine(&cfg)?;
         let snap = engine.search(query, tenant_scope, limit, as_of_epoch, include_history)?;
         Ok(serde_json::to_value(snap)?)
     }

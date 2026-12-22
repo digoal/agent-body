@@ -510,4 +510,55 @@ mod tests {
         );
         assert!(err.is_err());
     }
+
+    #[test]
+    fn sqlite_am_edge_traverse_blocks_unauthorized_intermediate_hop() {
+        let am = SqliteCoreTableAm::open_in_memory().unwrap();
+        am.init_catalog_and_base_tables().unwrap();
+
+        am.entity_upsert(&sample_tuple("a", "t1", "prod", "h1", "alpha"))
+            .unwrap();
+        am.entity_upsert(&sample_tuple("b", "t2", "prod", "h1", "secret bridge"))
+            .unwrap();
+        am.entity_upsert(&sample_tuple("c", "t1", "prod", "h1", "gamma"))
+            .unwrap();
+
+        let mk_edge = |id: &str, src: &str, dst: &str| KernelEdge {
+            edge_id: id.to_string(),
+            src_id: src.to_string(),
+            dst_id: dst.to_string(),
+            edge_type: "REL".to_string(),
+            weight: 1.0,
+            evidence_tier: "L1_EXPLICIT".to_string(),
+            source_ext: "test".to_string(),
+            collected_at: "2026-12-22T00:00:00+08:00".to_string(),
+            payload: serde_json::json!({}),
+        };
+        am.edge_upsert(&mk_edge("e1", "a", "b")).unwrap();
+        am.edge_upsert(&mk_edge("e2", "b", "c")).unwrap();
+
+        let rls_t1 = RowFilterPredicate {
+            tenant_id: Some("t1".to_string()),
+            ..Default::default()
+        };
+        let sg = am.edge_traverse("a", 3, 0.0, Some(&rls_t1)).unwrap();
+        let node_ids: Vec<&str> = sg.nodes.iter().map(|n| n.entity_id.as_str()).collect();
+        assert_eq!(node_ids, vec!["a"], "禁止经由未授权中间节点 b 穿跳到达 c");
+        assert!(sg.edges.is_empty());
+        assert!(!sg.truncated);
+
+        // 无 RLS 时正常连通 a -> b -> c
+        let sg_all = am.edge_traverse("a", 3, 0.0, None).unwrap();
+        assert_eq!(sg_all.nodes.len(), 3);
+        assert_eq!(sg_all.edges.len(), 2);
+
+        // 根节被 RLS 拒绝时返回空子图
+        let rls_t9 = RowFilterPredicate {
+            tenant_id: Some("t9".to_string()),
+            ..Default::default()
+        };
+        let sg_denied_root = am.edge_traverse("a", 3, 0.0, Some(&rls_t9)).unwrap();
+        assert!(sg_denied_root.nodes.is_empty());
+        assert!(sg_denied_root.edges.is_empty());
+    }
 }

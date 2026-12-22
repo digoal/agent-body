@@ -170,8 +170,37 @@ fn test_duckdb_parquet_export() {
 
     assert_eq!(summary.table, "assets");
     assert_eq!(summary.row_count, 1);
-    assert!(summary.file_size_bytes > 0, "导出的 Parquet 文件大小必须大于 0");
-    assert!(parquet_path.exists(), "导出的 Parquet 文件必须在磁盘真实存在");
+    assert!(summary.file_size_bytes > 0, "导出文件大小必须大于 0");
+    assert!(
+        std::path::Path::new(&summary.output_path).exists(),
+        "实际导出文件必须在磁盘真实存在: {}",
+        summary.output_path
+    );
+    match summary.format.as_str() {
+        "parquet" => {
+            assert!(parquet_path.exists(), "parquet 模式下目标 .parquet 文件必须存在");
+            assert!(
+                summary.fallback_warning.is_none(),
+                "parquet 模式下不应包含降级告警"
+            );
+        }
+        "csv" => {
+            assert!(
+                summary.output_path.ends_with(".csv"),
+                "csv 降级模式下输出路径必须为 .csv: {}",
+                summary.output_path
+            );
+            assert!(
+                !parquet_path.exists(),
+                "csv 降级模式下不得残留伪造的 .parquet 文件"
+            );
+            assert!(
+                summary.fallback_warning.is_some(),
+                "csv 降级模式下必须返回 fallback_warning"
+            );
+        }
+        other => panic!("unexpected export format: {other}"),
+    }
 }
 
 #[test]

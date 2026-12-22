@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
           artifact_count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" \
-            --jq '[.artifacts[] | select(.name | startswith("release-artifact-"))] | length')
+            --jq '[.artifacts[] | select((.name | startswith("release-artifact-")) and (.expired == false))] | length')
           if [ "$artifact_count" -lt 4 ]; then
             echo "CI release artifacts are missing or expired; re-run ci.yml for ${COMMIT_SHA} and retry the tag release"
             exit 1
@@ -226,5 +226,5 @@ jobs:
         with:
           files: dist/*
           fail_on_unmatched_files: true
-          prerelease: ${{ contains(github.ref_name, '-rc') }}
-          make_latest: ${{ !contains(github.ref_name, '-rc') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}

@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::ffi::{RelateConnHandle, RelateDbHandle, RelateFfiLib};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelateGraphConfig {
     /// 支持 `:memory:`、目录路径或 `.rl` 单文件存储
     pub db_path: String,

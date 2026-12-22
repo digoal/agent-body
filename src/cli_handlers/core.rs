@@ -232,11 +232,20 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
                                 raw_gw_profile
                             )
                         })?;
+                let effective_native_profile = match profile.as_deref() {
+                    Some(_) => resolved_profile,
+                    None if resolved_gw_profile
+                        == agent_body::api::mcp_gateway::GatewayProfile::Full =>
+                    {
+                        agent_body::config::McpToolProfile::Full
+                    }
+                    None => resolved_profile,
+                };
                 rt.block_on(async {
                     let gw = agent_body::api::mcp_gateway::McpGatewayServer::from_config(
                         storage,
                         cfg.clone(),
-                        resolved_profile,
+                        effective_native_profile,
                         resolved_gw_profile,
                     )?;
                     gw.run_stdio().await

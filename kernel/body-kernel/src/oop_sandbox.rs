@@ -5,7 +5,7 @@ pub mod sanitize;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -165,95 +165,14 @@ impl OutOfProcessFdwAdapter {
         };
         let max_bytes = sb.max_output_bytes;
 
-        let mut cmd = Command::new(&sb.command);
-        cmd.args(&sb.args)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        for key in ["PATH", "LANG", "TZ"] {
-            if let Some(val) = std::env::var_os(key) {
-                cmd.env(key, val);
-            }
-        }
-
-        let mut child = cmd.spawn().with_context(|| {
-            format!(
-                "启动轨 B 沙盒进程 '{}' ({}) 失败",
-                self.manifest.extension.id, sb.command
-            )
-        })?;
-
         let rpc_req = RpcRequest::new(RpcId::Number(1), method, params);
         let payload_line = format!("{}\n", serde_json::to_string(&rpc_req)?);
-        if let Some(mut stdin) = child.stdin.take() {
-            let write_res = stdin.write_all(payload_line.as_bytes());
-            drop(stdin);
-            if let Err(err) = write_res {
-                let _kill = child.kill();
-                let _wait = child.wait();
-                bail!("向轨 B 沙盒进程写入 JSON-RPC 请求失败: {err}");
-            }
-        }
 
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow!("无法获取轨 B 沙盒 stdout 管道"))?;
-
-        let reader_handle = thread::spawn(move || -> anyhow::Result<(Vec<u8>, bool)> {
-            let mut limited = stdout.take((max_bytes as u64).saturating_add(1));
-            let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
-            limited.read_to_end(&mut buf)?;
-            let overflow = buf.len() > max_bytes;
-            if overflow {
-                buf.truncate(max_bytes);
-            }
-            Ok((buf, overflow))
-        });
-
-        let start = Instant::now();
-        let timeout = Duration::from_millis(timeout_ms);
-        let exit_status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if start.elapsed() >= timeout {
-                if let Err(kill_err) = child.kill() {
-                    let wait_res = child.wait();
-                    // 孙进程可能继承了 stdout FD，超时强杀路径直接分离 reader 线程，避免 join 永久阻塞
-                    drop(reader_handle);
-                    bail!(
-                        "轨 B 沙盒 '{}' 超时 ({timeout_ms}ms) 且终止失败: {kill_err}; wait={wait_res:?}",
-                        self.manifest.extension.id
-                    );
-                }
-                let _wait_status = child.wait();
-                drop(reader_handle);
-                bail!(
-                    "轨 B 沙盒 '{}' 执行超时 ({timeout_ms}ms)，已强杀并回收子进程",
-                    self.manifest.extension.id
-                );
-            }
-            thread::sleep(Duration::from_millis(5));
+        let raw_bytes = match sb.transport.as_str() {
+            "stdio_jsonrpc" => self.call_stdio_jsonrpc(sb, &payload_line, timeout_ms, max_bytes)?,
+            "unix_socket" => self.call_unix_socket(sb, &payload_line, timeout_ms, max_bytes)?,
+            other => bail!("不支持的轨 B 沙盒 transport: {}", other),
         };
-
-        let (raw_bytes, overflow) = reader_handle
-            .join()
-            .map_err(|_| anyhow!("轨 B stdout 读取线程异常退出"))??;
-        if overflow {
-            bail!(
-                "轨 B 沙盒 '{}' 输出超过 max_output_bytes ({max_bytes}B) 上限",
-                self.manifest.extension.id
-            );
-        }
-        if !exit_status.success() {
-            bail!(
-                "轨 B 沙盒 '{}' 进程非零退出: {}",
-                self.manifest.extension.id,
-                exit_status
-            );
-        }
 
         let raw_text = String::from_utf8(raw_bytes).with_context(|| {
             format!(
@@ -280,6 +199,166 @@ impl OutOfProcessFdwAdapter {
             );
         }
         Ok(rpc_resp.result.unwrap_or(serde_json::Value::Null))
+    }
+
+    fn call_stdio_jsonrpc(
+        &self,
+        sb: &agent_body_protocol::SandboxSection,
+        payload_line: &str,
+        timeout_ms: u64,
+        max_bytes: usize,
+    ) -> anyhow::Result<Vec<u8>> {
+        let mut cmd = Command::new(&sb.command);
+        cmd.args(&sb.args)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let env_keys: Vec<&str> = if sb.env_whitelist.is_empty() {
+            vec!["PATH", "LANG", "TZ"]
+        } else {
+            sb.env_whitelist
+                .iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        for key in env_keys {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
+
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "启动轨 B 沙盒进程 '{}' ({}) 失败",
+                self.manifest.extension.id, sb.command
+            )
+        })?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let write_res = stdin.write_all(payload_line.as_bytes());
+            drop(stdin);
+            if let Err(err) = write_res {
+                let _kill = child.kill();
+                let _wait = child.wait();
+                bail!("向轨 B 沙盒进程写入 JSON-RPC 请求失败: {err}");
+            }
+        }
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("无法获取轨 B 沙盒 stdout 管道"))?;
+
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut limited = stdout.take((max_bytes as u64).saturating_add(1));
+            let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+            let res = limited.read_to_end(&mut buf).map(|_| {
+                let overflow = buf.len() > max_bytes;
+                if overflow {
+                    buf.truncate(max_bytes);
+                }
+                (buf, overflow)
+            });
+            let _send = tx.send(res);
+        });
+
+        let start = Instant::now();
+        let timeout = Duration::from_millis(timeout_ms);
+        let exit_status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if start.elapsed() >= timeout {
+                if let Err(kill_err) = child.kill() {
+                    let wait_res = child.wait();
+                    bail!(
+                        "轨 B 沙盒 '{}' 超时 ({timeout_ms}ms) 且终止失败: {kill_err}; wait={wait_res:?}",
+                        self.manifest.extension.id
+                    );
+                }
+                let _wait_status = child.wait();
+                bail!(
+                    "轨 B 沙盒 '{}' 执行超时 ({timeout_ms}ms)，已强杀并回收子进程",
+                    self.manifest.extension.id
+                );
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        // 即使主进程已正常退出，若孙进程仍持有 stdout FD，也必须在剩余超时内返回而非永久阻塞
+        let remaining = timeout.saturating_sub(start.elapsed()).max(Duration::from_millis(50));
+        let (raw_bytes, overflow) = rx
+            .recv_timeout(remaining)
+            .map_err(|_| {
+                anyhow!(
+                    "轨 B 沙盒 '{}' 主进程已退出但 stdout 在超时 ({timeout_ms}ms) 内未关闭（疑似孙进程持有 FD）",
+                    self.manifest.extension.id
+                )
+            })?
+            .map_err(|e| anyhow!("读取轨 B 沙盒 stdout 失败: {e}"))?;
+        if overflow {
+            bail!(
+                "轨 B 沙盒 '{}' 输出超过 max_output_bytes ({max_bytes}B) 上限",
+                self.manifest.extension.id
+            );
+        }
+        if !exit_status.success() {
+            bail!(
+                "轨 B 沙盒 '{}' 进程非零退出: {}",
+                self.manifest.extension.id,
+                exit_status
+            );
+        }
+        Ok(raw_bytes)
+    }
+
+    #[cfg(unix)]
+    fn call_unix_socket(
+        &self,
+        sb: &agent_body_protocol::SandboxSection,
+        payload_line: &str,
+        timeout_ms: u64,
+        max_bytes: usize,
+    ) -> anyhow::Result<Vec<u8>> {
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
+
+        let timeout = Duration::from_millis(timeout_ms);
+        let mut stream = UnixStream::connect(&sb.command).with_context(|| {
+            format!(
+                "连接轨 B Unix Socket 沙盒 '{}' ({}) 失败",
+                self.manifest.extension.id, sb.command
+            )
+        })?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        stream.write_all(payload_line.as_bytes())?;
+        let _shutdown = stream.shutdown(Shutdown::Write);
+
+        let mut limited = stream.take((max_bytes as u64).saturating_add(1));
+        let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+        limited.read_to_end(&mut buf)?;
+        if buf.len() > max_bytes {
+            bail!(
+                "轨 B 沙盒 '{}' 输出超过 max_output_bytes ({max_bytes}B) 上限",
+                self.manifest.extension.id
+            );
+        }
+        Ok(buf)
+    }
+
+    #[cfg(not(unix))]
+    fn call_unix_socket(
+        &self,
+        _sb: &agent_body_protocol::SandboxSection,
+        _payload_line: &str,
+        _timeout_ms: u64,
+        _max_bytes: usize,
+    ) -> anyhow::Result<Vec<u8>> {
+        bail!("当前平台不支持 unix_socket 沙箱 transport")
     }
 
     fn build_evidence_tuples(
@@ -532,5 +611,121 @@ max_output_bytes = 65536
             .err()
             .expect("expected timeout error");
         assert!(err.to_string().contains("超时"));
+    }
+
+    #[test]
+    fn sandbox_respects_env_whitelist_and_grandchild_stdout_timeout() {
+        let env_var = "AGENT_BODY_WAVE3_SANDBOX_TOKEN";
+        std::env::set_var(env_var, "allow-me-42");
+        let toml = format!(
+            r#"
+[extension]
+id = "env_probe"
+version = "0.1.0"
+kind = "out_of_process"
+
+[schema]
+table_prefix = "ext_env_probe__"
+default_autonomy = "L0_OBSERVE"
+
+[capabilities]
+provides_fdws = ["env_fdw"]
+
+[sandbox]
+transport = "stdio_jsonrpc"
+command = "/bin/sh"
+args = ["-c", "printf '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{{\"entity_id\":\"e1\",\"val\":\"%s\"}}]}}\\n' \"$AGENT_BODY_WAVE3_SANDBOX_TOKEN\""]
+timeout_ms = 500
+max_output_bytes = 65536
+env_whitelist = ["PATH", "{env_var}"]
+"#
+        );
+        let manifest = ExtensionControlManifest::from_toml_str(&toml).unwrap();
+        let adapter = OutOfProcessFdwAdapter::from_manifest(manifest, None, None).unwrap();
+        let mut scan = adapter.begin_scan(None, &ProbeContext::default()).unwrap();
+        let tuples = scan.iterate_scan(16).unwrap();
+        scan.end_scan().unwrap();
+        std::env::remove_var(env_var);
+        assert_eq!(tuples.len(), 1);
+        assert_eq!(tuples[0].payload["val"], "allow-me-42");
+
+        // 主进程立即退出但孙进程仍持有 stdout FD，必须在超时内返回而不能永久阻塞
+        let hang_toml = r#"
+[extension]
+id = "grandchild_probe"
+version = "0.1.0"
+kind = "out_of_process"
+
+[schema]
+table_prefix = "ext_grandchild_probe__"
+default_autonomy = "L0_OBSERVE"
+
+[capabilities]
+provides_fdws = ["gc_fdw"]
+
+[sandbox]
+transport = "stdio_jsonrpc"
+command = "/bin/sh"
+args = ["-c", "(sleep 2) & exit 0"]
+timeout_ms = 120
+max_output_bytes = 65536
+"#;
+        let hang_manifest = ExtensionControlManifest::from_toml_str(hang_toml).unwrap();
+        let hang_adapter = OutOfProcessFdwAdapter::from_manifest(hang_manifest, None, None).unwrap();
+        let t0 = Instant::now();
+        let err = hang_adapter
+            .begin_scan(None, &ProbeContext::default())
+            .err()
+            .expect("expected grandchild stdout timeout");
+        assert!(err.to_string().contains("孙进程持有 FD") || err.to_string().contains("超时"));
+        assert!(t0.elapsed() < Duration::from_millis(1200));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_supports_unix_socket_jsonrpc() {
+        use std::os::unix::net::UnixListener;
+        let sock_path = std::env::temp_dir().join(format!("ab_wave3_sb_{}.sock", Uuid::new_v4().simple()));
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        let srv = thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut req_buf = Vec::new();
+                let _r = conn.read_to_end(&mut req_buf);
+                let resp = r#"{"jsonrpc":"2.0","id":1,"result":[{"entity_id":"sock-1","ok":true}]}"#;
+                let _w = conn.write_all(resp.as_bytes());
+            }
+        });
+        let toml = format!(
+            r#"
+[extension]
+id = "sock_probe"
+version = "0.1.0"
+kind = "out_of_process"
+
+[schema]
+table_prefix = "ext_sock_probe__"
+default_autonomy = "L0_OBSERVE"
+
+[capabilities]
+provides_fdws = ["sock_fdw"]
+
+[sandbox]
+transport = "unix_socket"
+command = "{}"
+timeout_ms = 1000
+max_output_bytes = 65536
+"#,
+            sock_path.display()
+        );
+        let manifest = ExtensionControlManifest::from_toml_str(&toml).unwrap();
+        let adapter = OutOfProcessFdwAdapter::from_manifest(manifest, None, None).unwrap();
+        let mut scan = adapter.begin_scan(None, &ProbeContext::default()).unwrap();
+        let tuples = scan.iterate_scan(16).unwrap();
+        scan.end_scan().unwrap();
+        let _j = srv.join();
+        let _rm = std::fs::remove_file(&sock_path);
+        assert_eq!(tuples.len(), 1);
+        assert_eq!(tuples[0].entity_id, "sock-1");
+        assert_eq!(tuples[0].payload["ok"], true);
     }
 }

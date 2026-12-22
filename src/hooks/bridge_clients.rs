@@ -177,15 +177,14 @@ pub fn normalize_incoming_payload(client: BridgeClient, event: &str, raw: &Value
 fn normalize_claude_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) {
     let raw_tool = extract_str(raw, &["tool_name", "toolName"]).unwrap_or_default();
     let mapped_tool = map_tool_name(&raw_tool);
-    let mut args = extract_args_object(raw, &["tool_input", "toolInput"]);
-    ensure_path_from_file_path(&mut args);
+    let args = extract_args_value(raw, &["tool_input", "toolInput"]);
 
     if !mapped_tool.is_empty() {
         out.insert(
             "toolCall".to_string(),
             json!({
                 "name": mapped_tool,
-                "args": Value::Object(args),
+                "args": args,
             }),
         );
     }
@@ -281,34 +280,36 @@ fn normalize_cursor_fields(ev: &str, raw: &Value, out: &mut Map<String, Value>) 
     });
     let mapped_tool = map_tool_name(&raw_tool);
 
-    let mut args = extract_args_object(raw, &["tool_input", "toolInput"]);
-    if args.is_empty() {
-        for key in [
-            "command",
-            "CommandLine",
-            "cmd",
-            "file_path",
-            "path",
-            "Path",
-            "StartLine",
-            "EndLine",
-            "offset",
-            "limit",
-            "SearchPath",
-        ] {
-            if let Some(val) = raw.get(key) {
-                args.insert(key.to_string(), val.clone());
+    let mut args = extract_args_value(raw, &["tool_input", "toolInput"]);
+    if let Value::Object(ref mut args_map) = args {
+        if args_map.is_empty() {
+            for key in [
+                "command",
+                "CommandLine",
+                "cmd",
+                "file_path",
+                "path",
+                "Path",
+                "StartLine",
+                "EndLine",
+                "offset",
+                "limit",
+                "SearchPath",
+            ] {
+                if let Some(val) = raw.get(key) {
+                    args_map.insert(key.to_string(), val.clone());
+                }
             }
         }
+        ensure_path_from_file_path(args_map);
     }
-    ensure_path_from_file_path(&mut args);
 
     if !mapped_tool.is_empty() {
         out.insert(
             "toolCall".to_string(),
             json!({
                 "name": mapped_tool,
-                "args": Value::Object(args),
+                "args": args,
             }),
         );
     }
@@ -333,30 +334,24 @@ fn normalize_codex_or_hermes_fields(raw: &Value, out: &mut Map<String, Value>) {
     if let Some(tc) = raw.get("toolCall").and_then(|v| v.as_object()) {
         let raw_tool = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let mapped = map_tool_name(raw_tool);
-        let mut args = tc
-            .get("args")
-            .and_then(|v| v.as_object())
-            .cloned()
-            .unwrap_or_default();
-        ensure_path_from_file_path(&mut args);
+        let args = extract_args_value(&Value::Object(tc.clone()), &["args", "arguments"]);
         out.insert(
             "toolCall".to_string(),
             json!({
                 "name": mapped,
-                "args": Value::Object(args),
+                "args": args,
             }),
         );
     } else {
         let raw_tool = extract_str(raw, &["tool_name", "toolName", "name"]).unwrap_or_default();
         if !raw_tool.is_empty() {
             let mapped = map_tool_name(&raw_tool);
-            let mut args = extract_args_object(raw, &["tool_input", "toolInput", "arguments", "args"]);
-            ensure_path_from_file_path(&mut args);
+            let args = extract_args_value(raw, &["tool_input", "toolInput", "arguments", "args"]);
             out.insert(
                 "toolCall".to_string(),
                 json!({
                     "name": mapped,
-                    "args": Value::Object(args),
+                    "args": args,
                 }),
             );
         }
@@ -415,20 +410,31 @@ fn extract_cwd(v: &Value) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn extract_args_object(raw: &Value, keys: &[&str]) -> Map<String, Value> {
+fn extract_args_value(raw: &Value, keys: &[&str]) -> Value {
     for k in keys {
         if let Some(val) = raw.get(*k) {
             if let Some(obj) = val.as_object() {
-                return obj.clone();
+                let mut cloned = obj.clone();
+                ensure_path_from_file_path(&mut cloned);
+                return Value::Object(cloned);
             }
             if let Some(s) = val.as_str() {
-                if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(s) {
-                    return obj;
+                if s.trim().is_empty() {
+                    return Value::Object(Map::new());
                 }
+                if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(s) {
+                    ensure_path_from_file_path(&mut obj);
+                    return Value::Object(obj);
+                }
+                return Value::String(s.to_string());
             }
+            if val.is_null() {
+                return Value::Object(Map::new());
+            }
+            return val.clone();
         }
     }
-    Map::new()
+    Value::Object(Map::new())
 }
 
 fn ensure_path_from_file_path(args: &mut Map<String, Value>) {

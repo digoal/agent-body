@@ -114,9 +114,13 @@ impl RrfMergeExecutor {
         table_am: &dyn TableAmRoutine,
         waits: &KernelWaitRegistry,
     ) -> anyhow::Result<RrfSearchResult> {
+        let initial_channels = match &query.allowed_channels {
+            Some(list) => list.clone(),
+            None => self.channels.iter().map(|c| c.am_id().to_string()).collect(),
+        };
         let mut plan = SearchPlan {
             query_text: query.query_text.clone(),
-            channels: query.allowed_channels.clone().unwrap_or_default(),
+            channels: initial_channels,
             disabled_channels: query.disabled_channels.clone(),
             rls_filter: query.rls_filter.clone(),
             timeout_ms: 1500,
@@ -134,11 +138,8 @@ impl RrfMergeExecutor {
             rls_filter: plan.rls_filter.clone(),
             limit: plan.limit,
         };
-        let allowed_set: Option<BTreeSet<String>> = if plan.channels.is_empty() {
-            None
-        } else {
-            Some(plan.channels.into_iter().collect())
-        };
+        // 严格 Fail-Closed：空 plan.channels（无论来自显式 Some(vec![]) 还是 PlannerRewriteHook 清空）一律视为不允许任何通道
+        let allowed_set: Option<BTreeSet<String>> = Some(plan.channels.into_iter().collect());
         let disabled_set: BTreeSet<String> = plan.disabled_channels.into_iter().collect();
 
         self.execute_scan(&scan, allowed_set.as_ref(), &disabled_set, caller, hooks, table_am, waits)
@@ -481,5 +482,81 @@ mod tests {
         let tuple = res.hits[0].tuple.as_ref().unwrap();
         assert!(tuple.redacted);
         assert_eq!(tuple.payload["token"], "***");
+    }
+
+    #[test]
+    fn rrf_empty_allowed_channels_or_cleared_plan_fails_closed() {
+        use agent_body_sdk::PlannerRewriteHook;
+
+        struct ClearChannelsHook;
+        impl PlannerRewriteHook for ClearChannelsHook {
+            fn hook_id(&self) -> &'static str {
+                "test:clear_channels"
+            }
+            fn rewrite_search_plan(
+                &self,
+                plan: &mut SearchPlan,
+                _caller: &CallerIdentity,
+            ) -> Result<PlanRewriteVerdict, anyhow::Error> {
+                plan.channels.clear();
+                Ok(PlanRewriteVerdict::Modified)
+            }
+        }
+
+        let mem = MemoryTableAm::new();
+        mem.init_catalog_and_base_tables().unwrap();
+        let t1 = make_tuple("a", "t1", false);
+        mem.entity_upsert(&t1).unwrap();
+
+        let mut rrf = RrfMergeExecutor::default();
+        rrf.register_channel(Arc::new(StubIndex {
+            id: "ch_lexical",
+            weight: 1.0,
+            available: true,
+            hits: vec![IndexHit {
+                entity_id: "a".to_string(),
+                entity_type: "entity:item".to_string(),
+                score: 1.0,
+                channel: "ch_lexical".to_string(),
+                reasoning_path: None,
+                tuple: Some(t1),
+            }],
+        }));
+
+        // 1. 显式 allowed_channels = Some(vec![]) 必须 Fail-Closed 返回 0 命中
+        let q_empty = SearchQuery {
+            query_text: "test".to_string(),
+            allowed_channels: Some(vec![]),
+            ..Default::default()
+        };
+        let res_empty = rrf
+            .search(
+                &q_empty,
+                &CallerIdentity::default(),
+                &HookChain::new(),
+                &mem,
+                KernelWaitRegistry::global(),
+            )
+            .unwrap();
+        assert!(res_empty.hits.is_empty());
+
+        // 2. PlannerRewriteHook 清空 plan.channels 必须 Fail-Closed 返回 0 命中
+        let mut hooks = HookChain::new();
+        hooks.register(HookRegistration::PlannerRewrite(Arc::new(ClearChannelsHook)));
+        let q_all = SearchQuery {
+            query_text: "test".to_string(),
+            allowed_channels: None,
+            ..Default::default()
+        };
+        let res_cleared = rrf
+            .search(
+                &q_all,
+                &CallerIdentity::default(),
+                &hooks,
+                &mem,
+                KernelWaitRegistry::global(),
+            )
+            .unwrap();
+        assert!(res_cleared.hits.is_empty());
     }
 }

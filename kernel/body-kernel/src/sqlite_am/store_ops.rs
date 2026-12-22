@@ -1,9 +1,9 @@
 //! SQLite 事件流、协作租约、KV 胶囊与扩展私有 DDL 操作子模块
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use agent_body_sdk::{
-    EventQueryFilter, KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph,
+    EventQueryFilter, EvidenceTuple, KernelEdge, KernelEventRecord, KernelLease, KernelSubGraph,
     LeaseAcquireReq, LeaseMode, LeaseOutcome, RowFilterPredicate,
 };
 use anyhow::bail;
@@ -14,6 +14,31 @@ use uuid::Uuid;
 use super::ddl::{decode_entity_row, rls_allows_event};
 use crate::scoped_sql::ScopedSqlExecutor;
 
+const MAX_TRAVERSE_NODES: usize = 1000;
+const MAX_TRAVERSE_EDGES: usize = 4000;
+
+fn load_allowed_tuples(
+    conn: &Connection,
+    entity_id: &str,
+    rls: Option<&RowFilterPredicate>,
+) -> anyhow::Result<Vec<EvidenceTuple>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT entity_type, entity_id, evidence_id, host_id, host_labels_json,
+                source_ext, evidence_tier, collected_at, ttl_sec, payload_json,
+                redacted, evidence_sha256
+         FROM kernel_entities WHERE entity_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![entity_id], decode_entity_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let tuple = row?;
+        if rls.map(|p| p.matches_tuple(&tuple)).unwrap_or(true) {
+            out.push(tuple);
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn edge_traverse(
     conn: &Connection,
     root_id: &str,
@@ -21,18 +46,32 @@ pub(crate) fn edge_traverse(
     min_weight: f32,
     rls: Option<&RowFilterPredicate>,
 ) -> anyhow::Result<KernelSubGraph> {
+    let mut tuple_cache: BTreeMap<String, Vec<EvidenceTuple>> = BTreeMap::new();
+    let root_tuples = load_allowed_tuples(conn, root_id, rls)?;
+    if rls.is_some() && root_tuples.is_empty() {
+        return Ok(KernelSubGraph {
+            root_id: root_id.to_string(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            truncated: false,
+        });
+    }
+    tuple_cache.insert(root_id.to_string(), root_tuples);
+
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut seen_edges: BTreeSet<String> = BTreeSet::new();
     let mut collected_edges: Vec<KernelEdge> = Vec::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    let mut truncated = false;
+
     visited.insert(root_id.to_string());
     queue.push_back((root_id.to_string(), 0));
 
-    while let Some((curr, hop)) = queue.pop_front() {
+    'bfs: while let Some((curr, hop)) = queue.pop_front() {
         if hop >= max_hops {
             continue;
         }
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT edge_id, src_id, dst_id, edge_type, weight, evidence_tier,
                     source_ext, collected_at, payload_json
              FROM kernel_edges WHERE (src_id = ?1 OR dst_id = ?1) AND weight >= ?2",
@@ -58,42 +97,47 @@ pub(crate) fn edge_traverse(
             } else {
                 edge.src_id.clone()
             };
-            if seen_edges.insert(edge.edge_id.clone()) {
-                collected_edges.push(edge);
+            // 先校验 RLS，杜绝经过未授权中间节点穿跳
+            let allowed_tuples = match tuple_cache.get(&next_node) {
+                Some(cached) => cached,
+                None => {
+                    let loaded = load_allowed_tuples(conn, &next_node, rls)?;
+                    tuple_cache.entry(next_node.clone()).or_insert(loaded)
+                }
+            };
+            if rls.is_some() && allowed_tuples.is_empty() {
+                continue;
             }
-            if visited.insert(next_node.clone()) {
+            if !visited.contains(&next_node) {
+                if visited.len() >= MAX_TRAVERSE_NODES {
+                    truncated = true;
+                    break 'bfs;
+                }
+                visited.insert(next_node.clone());
                 queue.push_back((next_node, hop + 1));
+            }
+            if !seen_edges.contains(&edge.edge_id) {
+                if collected_edges.len() >= MAX_TRAVERSE_EDGES {
+                    truncated = true;
+                    break 'bfs;
+                }
+                seen_edges.insert(edge.edge_id.clone());
+                collected_edges.push(edge);
             }
         }
     }
 
     let mut nodes = Vec::new();
-    let mut allowed_ids = BTreeSet::new();
     for nid in &visited {
-        let mut stmt = conn.prepare(
-            "SELECT entity_type, entity_id, evidence_id, host_id, host_labels_json,
-                    source_ext, evidence_tier, collected_at, ttl_sec, payload_json,
-                    redacted, evidence_sha256
-             FROM kernel_entities WHERE entity_id = ?1",
-        )?;
-        let rows = stmt.query_map(params![nid], decode_entity_row)?;
-        for row in rows {
-            let tuple = row?;
-            if rls.map(|p| p.matches_tuple(&tuple)).unwrap_or(true) {
-                allowed_ids.insert(tuple.entity_id.clone());
-                nodes.push(tuple);
-            }
+        if let Some(tuples) = tuple_cache.remove(nid) {
+            nodes.extend(tuples);
         }
-    }
-    if rls.is_some() {
-        collected_edges
-            .retain(|e| allowed_ids.contains(&e.src_id) && allowed_ids.contains(&e.dst_id));
     }
     Ok(KernelSubGraph {
         root_id: root_id.to_string(),
         nodes,
         edges: collected_edges,
-        truncated: false,
+        truncated,
     })
 }
 
