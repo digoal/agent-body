@@ -1,5 +1,7 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use anyhow::Result;
@@ -29,6 +31,49 @@ pub struct LinkRepairReport {
 pub struct LinkRepairer {
     storage: Arc<Storage>,
     auditor: LinkAuditor,
+}
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn write_file_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let orig_perms = fs::metadata(path).ok().map(|m| m.permissions());
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("link_repair");
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".{file_name}.agent-body-tmp-{}-{seq}",
+        std::process::id()
+    ));
+    let mut tmp = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)?;
+    if let Err(err) = tmp.write_all(content.as_bytes()).and_then(|()| tmp.flush()) {
+        drop(tmp);
+        if let Err(rm_err) = fs::remove_file(&tmp_path) {
+            eprintln!("[Links][WARN] 清理临时文件失败 ({}): {}", tmp_path.display(), rm_err);
+        }
+        return Err(err);
+    }
+    drop(tmp);
+    if let Some(perms) = orig_perms {
+        if let Err(perm_err) = fs::set_permissions(&tmp_path, perms) {
+            eprintln!("[Links][WARN] 同步临时文件权限失败 ({}): {}", tmp_path.display(), perm_err);
+        }
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        if let Err(rm_err) = fs::remove_file(&tmp_path) {
+            eprintln!("[Links][WARN] 清理临时文件失败 ({}): {}", tmp_path.display(), rm_err);
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 impl LinkRepairer {
@@ -261,6 +306,9 @@ impl LinkRepairer {
                         continue;
                     }
                     let source_path = Path::new(&issue.source);
+                    let before_meta = fs::metadata(source_path)
+                        .ok()
+                        .map(|m| (m.modified().ok(), m.len()));
                     if let Ok(content) = fs::read_to_string(source_path) {
                         if let Some(new_content) = Self::replace_reference_safely(
                             &content,
@@ -269,7 +317,20 @@ impl LinkRepairer {
                             issue.line_number,
                             &confidence_for_apply,
                         ) {
-                            if fs::write(source_path, new_content).is_ok() {
+                            // 写入前复检协作锁与文件元数据，降低并发 TOCTOU 覆盖风险
+                            if matches!(
+                                self.storage.get_coordination_lock("file", &issue.source),
+                                Ok(Some(_))
+                            ) {
+                                continue;
+                            }
+                            let after_meta = fs::metadata(source_path)
+                                .ok()
+                                .map(|m| (m.modified().ok(), m.len()));
+                            if before_meta.is_some() && before_meta != after_meta {
+                                continue;
+                            }
+                            if write_file_atomic(source_path, &new_content).is_ok() {
                                 applied_count += 1;
                                 // 同步更新 links 表
                                 if let Err(e) = self.storage.update_link_target(

@@ -103,7 +103,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
   - 真实编码任务 A/B 基线：`Track 3`（跨会话/长任务）**`cache_inclusive -47.28%` / `uncached -19.29%`**；单次冷启动轻量探索 `Track 1` 为 **`+1.11%`**（明确存在冷前缀开销，因此我们克制盲目注入）；
   - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1114 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1114 项全工作区自动化测试基线**（33 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 

@@ -25,4 +25,4 @@
 
 - **`make quality-gate` + `cargo clippy --all-targets -- -D warnings`**：`0 drift`、`0 warnings`、`0` 生产 `unwrap/expect`、`let _ = <= 43/50`、`>1500L: 0`、`18/18 WaitEventId`。
 - **全平台测试套件**：`cargo test --lib` 与全部 8 套集成测试 `100%` 通过。
-- **本机真库 A/B 实证（`shadow_ab` + `/Users/digoal/.agent-body/body.db`）**：验证知识网络构建完成、离线跨词图扩散与 `reasoning_paths` 生效，且 `ShadowAbEngine` 此前 `0 hits / body_regression` 彻底消除。
+- **本机真库 A/B 实证（`shadow_ab` + `~/.agent-body/body.db`）**：验证知识网络构建完成、离线跨词图扩散与 `reasoning_paths` 生效，且 `ShadowAbEngine` 此前 `0 hits / body_regression` 彻底消除。

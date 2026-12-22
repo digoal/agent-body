@@ -435,6 +435,9 @@ impl KernelSelfTelemetry {
     }
 
     /// 跨平台 `sysinfo` 内核状态回退采集（供 macOS / Windows 或无 `/proc/self` 容器环境复用）
+    ///
+    /// 注意：在非 `/proc/self` 回退模式下，OS 不直接暴露 `VmHWM`，因此 `hwm_kb`
+    /// 记录进程生命周期内通过本路径观测到的单调非递减 RSS 峰值。
     pub fn collect_via_sysinfo_raw() -> Self {
         let mut t = Self {
             pid: std::process::id(),
@@ -450,7 +453,7 @@ impl KernelSelfTelemetry {
             );
             if let Some(proc_info) = sys.process(pid) {
                 t.rss_kb = proc_info.memory() / 1024;
-                t.hwm_kb = t.rss_kb;
+                t.hwm_kb = record_sysinfo_rss_hwm(t.rss_kb);
                 t.vm_size_kb = proc_info.virtual_memory() / 1024;
                 let disk = proc_info.disk_usage();
                 t.io_read_bytes = disk.total_read_bytes;
@@ -459,4 +462,15 @@ impl KernelSelfTelemetry {
         }
         t
     }
+}
+
+static SYSINFO_RSS_HWM_KB: AtomicU64 = AtomicU64::new(0);
+
+/// 更新并返回一个单调非递减的 RSS 高水位值（KB）。
+pub fn record_rss_hwm_kb(tracker: &AtomicU64, rss_kb: u64) -> u64 {
+    tracker.fetch_max(rss_kb, Ordering::Relaxed).max(rss_kb)
+}
+
+fn record_sysinfo_rss_hwm(rss_kb: u64) -> u64 {
+    record_rss_hwm_kb(&SYSINFO_RSS_HWM_KB, rss_kb)
 }

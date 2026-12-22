@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 29 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E 与基准套件 (全工作区 1114 项测试：1108 passed / 0 failed / 6 ignored)
+├── tests/                   # 33 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–4 审计回归与基准套件
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
@@ -78,6 +78,10 @@ agent-body/
 │   ├── mcp_gateway_integration.rs     # B2 MCP Gateway 聚合代理（stdio 上游、供应链钉扎 Fail-Closed、PDP/IFC/Distill/轨迹守卫、双域审计、minimal/full 与 P99 <2ms）
 │   ├── shell_shim_integration.rs      # B3 Shell Shim 边界垫片（opt-in install/status/uninstall 零残留、无 Hook 硬阻断/Recovery/端口锁/双域审计、只读快路径 <5ms 与 SovereignLedger 诚实分级）
 │   ├── multimodal_integration.rs      # 纯 Rust 多模态 L1A 解析与 kv_filter 检索测试
+│   ├── wave1_security_regressions.rs  # Wave 1 P1 安全/沙箱/网关/Web 边界回归套件
+│   ├── wave2_storage_lock_regressions.rs # Wave 2 P1 分布式锁/三后端存储/审计链一致性回归套件
+│   ├── wave3_mcp_hooks_runtime_regressions.rs # Wave 3 P2 MCP 契约/Hooks/扩展运行时回归套件
+│   ├── wave4_p3_governance_regressions.rs # Wave 4 P3 供应链钉扎/原子修复/截断告警/HWM 回归套件
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)
     ├── main.rs / cli_args.rs / cli_subcommands.rs / cli_subcommands/ / cli_handlers/

@@ -78,7 +78,7 @@ To weave unstructured Markdown notes, PDFs, and SVG diagram labels (`svg_text_sn
 
 ## 4. Adaptive 8-Dimension Omni-RRF Retrieval Pipeline
 
-To guarantee high recall across exact code symbols, misspelled queries, multi-hop causal chains, and multimodal SVG/document pairs—even when dense vector services are offline—`AssetSearchEngine` ([`src/scanner/asset_search.rs`](../src/scanner/asset_search.rs)) implements **Omni-RRF**:
+To guarantee high recall across exact code symbols, misspelled queries, multi-hop causal chains, and multimodal SVG/document pairs—even when dense vector services are offline—`AssetSearchEngine` ([`src/scanner/asset_search/mod.rs`](../src/scanner/asset_search/mod.rs)) implements **Omni-RRF**:
 
 $$\text{Score}(d \mid q) = \left( \sum_{c \in \mathcal{C}_{\text{active}}(q)} \frac{\tilde{w}_c}{k_c + \text{rank}_c(d, q)} \right) \cdot \Phi_{\text{scalar}}(d), \qquad \tilde{w}_c = \frac{w_c}{\sum_{j \in \mathcal{C}_{\text{active}}(q)} w_j}$$
 

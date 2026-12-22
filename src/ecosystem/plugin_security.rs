@@ -243,7 +243,10 @@ mod adapter {
             )
         } else if let Some(expected_pin) = pin {
             let expected_hex = expected_pin.expected_sha256.trim();
-            if !expected_pin.plugin_id.is_empty() && expected_pin.plugin_id != plugin_id {
+            let expected_pid = expected_pin.plugin_id.trim();
+            if expected_pid.is_empty() {
+                (false, "empty plugin_id in capability pin (fail-closed)".to_string())
+            } else if expected_pid != plugin_id {
                 (
                     false,
                     format!(
@@ -436,5 +439,27 @@ mod tests {
             events.iter().filter(|e| e.action == "plugin_quarantined" && e.outcome == "blocked").count(),
             3
         );
+    }
+
+    #[test]
+    fn fail_closed_on_empty_or_whitespace_pin_plugin_id() {
+        let manifest = b"[extension]\nid = \"ext_clean\"\nversion = \"1.0.0\"\n";
+        let schema = serde_json::json!({"type": "object"});
+        let descriptors = vec![(
+            "clean_probe".to_string(),
+            "Read host health metadata".to_string(),
+            schema,
+        )];
+        let digest = compute_descriptor_capability_digest(manifest, &descriptors);
+        for bad_id in ["", "  "] {
+            let pin = CapabilityPin {
+                plugin_id: bad_id.to_string(),
+                expected_sha256: digest.clone(),
+                schema_version: "1.0".to_string(),
+            };
+            let res = verify_plugin_admission("ext_clean", manifest, &descriptors, Some(&pin));
+            assert!(!res.admitted, "empty/whitespace pin plugin_id must fail-closed");
+            assert!(matches!(res.trust_state, PluginTrustState::Quarantined { .. }));
+        }
     }
 }

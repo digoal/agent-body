@@ -423,7 +423,10 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertIn('echo "run-id=${run_id}" >> "$GITHUB_OUTPUT"', workflow)
         self.assertIn("run-id: ${{ needs.verify-ci.outputs.run-id }}", workflow)
         self.assertIn("github-token: ${{ secrets.GITHUB_TOKEN }}", workflow)
-        self.assertIn('select(.name | startswith("release-artifact-"))', workflow)
+        self.assertIn(
+            'select((.name | startswith("release-artifact-")) and (.expired == false))',
+            workflow,
+        )
         self.assertIn("re-run ci.yml for ${COMMIT_SHA}", workflow)
 
     def test_release_workflow_retries_cosign_operations(self) -> None:
@@ -1411,6 +1414,58 @@ class ToolingAntiDriftGateTests(unittest.TestCase):
         )
         self.assertIsNotNone(tests_re.search("全工作区 1051 项测试全绿"))
         self.assertIsNone(tests_re.search(f"全工作区 {verified_tests} 项测试全绿"))
+
+    def test_verify_release_rejects_mismatched_sha256_filename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            asset = dist / "agent-body-test.tar.gz"
+            asset.write_bytes(b"tarball-bytes")
+            checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
+            Path(f"{asset}.sbom.json").write_text(
+                json.dumps({"spdxVersion": "SPDX-2.3", "packages": [{"name": "agent-body"}]}),
+                encoding="utf-8",
+            )
+            Path(f"{asset}.smoke.json").write_text(
+                json.dumps({"asset": asset.name, "target": "test-target", "smoke_passed": True}),
+                encoding="utf-8",
+            )
+
+            Path(f"{asset}.sha256").write_text(f"{checksum}  other-file.tar.gz\n", encoding="utf-8")
+            bad = run_script("verify_release.py", "--dist", tmp, "--unsigned")
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            self.assertIn("SHA-256 filename mismatch", bad.stderr)
+
+            Path(f"{asset}.sha256").write_text(f"{checksum}  ./{asset.name}\n", encoding="utf-8")
+            ok = run_script("verify_release.py", "--dist", tmp, "--unsigned")
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_arch_boundary_prod_slice_preserves_code_after_inline_cfg_test(self) -> None:
+        import sys as _sys
+
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in _sys.path:
+            _sys.path.insert(0, scripts_dir)
+        import arch_boundary_check as _abc
+
+        sample = (
+            "pub fn before_tests() {}\n"
+            "#[cfg(test)]\n"
+            "mod tests {\n"
+            "    fn helper() { let _ = \"duckdb\"; }\n"
+            "}\n"
+            "pub fn after_tests() { let _ = \"nginx\"; }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.rs"
+            p.write_text(sample, encoding="utf-8")
+            sliced = _abc.prod_slice(p)
+            self.assertIn("pub fn before_tests()", sliced)
+            self.assertNotIn("duckdb", sliced)
+            self.assertIn("pub fn after_tests()", sliced)
+            self.assertIn("nginx", sliced)
+            lines = sliced.splitlines()
+            self.assertEqual(len(lines), len(sample.splitlines()))
+            self.assertIn("nginx", lines[5])
 
 
 if __name__ == "__main__":

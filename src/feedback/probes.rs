@@ -29,6 +29,8 @@ pub struct FreshnessReconcileReport {
     #[serde(default)]
     pub segments_cleaned: usize,
     pub ghost_fact_nodes_pruned: usize,
+    #[serde(default)]
+    pub fact_nodes_truncated: bool,
     pub duplicate_memories_archived: usize,
     #[serde(default)]
     pub multimodal_assets_backfilled: usize,
@@ -220,53 +222,7 @@ impl FreshnessReconciler {
         }
 
         // 2. 属性图幽灵节点剪枝（已关闭 port / 失踪 file / 失踪 project）
-        let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
-        let has_port_nodes = fact_nodes
-            .iter()
-            .any(|n| n.node_type == "port" && !n.id.contains("bench:") && !n.id.contains("demo:"));
-        let live_port_ids: HashSet<String> = if has_port_nodes {
-            ProcessNetTopology::scan_listening_ports()
-                .map(|ports| ports.into_iter().map(|p| format!("port:{}", p.port)).collect())
-                .unwrap_or_default()
-        } else {
-            HashSet::new()
-        };
-        for node in &fact_nodes {
-            if node.id.contains("bench:") || node.id.contains("demo:") {
-                continue;
-            }
-            match node.node_type.as_str() {
-                "port" if !live_port_ids.is_empty() && !live_port_ids.contains(&node.id) => {
-                    if storage.delete_fact_node(&node.id).unwrap_or(0) > 0 {
-                        rep.ghost_fact_nodes_pruned += 1;
-                    }
-                }
-                "file" => {
-                    if let Some(p) = node.id.strip_prefix("file:") {
-                        if p.starts_with('/') && !Path::new(p).exists()
-                            && storage.delete_fact_node(&node.id).unwrap_or(0) > 0 {
-                                rep.ghost_fact_nodes_pruned += 1;
-                            }
-                    }
-                }
-                "project" => {
-                    let canon = node
-                        .properties
-                        .get("canonical_path")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if canon.starts_with('/') && !Path::new(canon).exists()
-                        && storage.delete_fact_node(&node.id).unwrap_or(0) > 0 {
-                            rep.ghost_fact_nodes_pruned += 1;
-                        }
-                    // 检查 .codegraph/codegraph.db 是否滞后于源码修改时间
-                    if !canon.is_empty() && is_codegraph_stale(Path::new(canon)) {
-                        rep.stale_codegraph_repos.push(canon.to_string());
-                    }
-                }
-                _ => {}
-            }
-        }
+        prune_ghost_fact_nodes(storage, 25_000, &mut rep);
 
         // 3. 长期记忆中同路径 auto_sync 摘要记忆幂等去重归档（active_memories 已按 updated_at DESC 排序，保留首条最新，归档其余旧版）
         let mut seen_auto_paths: HashSet<String> = HashSet::new();
@@ -287,7 +243,6 @@ impl FreshnessReconciler {
         }
 
         drop(active_memories);
-        drop(fact_nodes);
         if let Err(e) = storage.provider().get_benchmark_run("perf:pragma_optimize") {
             eprintln!("[Reconcile][WARN] 读取 pragma_optimize 状态失败: {}", e);
         }
@@ -677,6 +632,99 @@ fn extract_auto_sync_path(content: &str) -> Option<String> {
     let start = content.find(prefix)? + prefix.len();
     let end_rel = content[start..].find("` 摘要:")?;
     Some(content[start..start + end_rel].to_string())
+}
+
+/// 按受管类型分页扫描并剪枝属性图幽灵节点；若任一类型达到 `limit_per_type`，显式标记截断。
+pub fn prune_ghost_fact_nodes(
+    storage: &Storage,
+    limit_per_type: usize,
+    rep: &mut FreshnessReconcileReport,
+) {
+    let port_nodes = storage
+        .list_fact_nodes_by_type("port", limit_per_type)
+        .unwrap_or_default();
+    if port_nodes.len() >= limit_per_type {
+        rep.fact_nodes_truncated = true;
+        eprintln!(
+            "[Reconcile][WARN] fact_nodes (type=port) 达到单次扫描上限 {}, 结果可能截断",
+            limit_per_type
+        );
+    }
+    let has_port_nodes = port_nodes
+        .iter()
+        .any(|n| !n.id.contains("bench:") && !n.id.contains("demo:"));
+    let live_port_ids: HashSet<String> = if has_port_nodes {
+        ProcessNetTopology::scan_listening_ports()
+            .map(|ports| ports.into_iter().map(|p| format!("port:{}", p.port)).collect())
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+    for node in &port_nodes {
+        if node.id.contains("bench:") || node.id.contains("demo:") {
+            continue;
+        }
+        if !live_port_ids.is_empty()
+            && !live_port_ids.contains(&node.id)
+            && storage.delete_fact_node(&node.id).unwrap_or(0) > 0
+        {
+            rep.ghost_fact_nodes_pruned += 1;
+        }
+    }
+
+    let file_nodes = storage
+        .list_fact_nodes_by_type("file", limit_per_type)
+        .unwrap_or_default();
+    if file_nodes.len() >= limit_per_type {
+        rep.fact_nodes_truncated = true;
+        eprintln!(
+            "[Reconcile][WARN] fact_nodes (type=file) 达到单次扫描上限 {}, 结果可能截断",
+            limit_per_type
+        );
+    }
+    for node in &file_nodes {
+        if node.id.contains("bench:") || node.id.contains("demo:") {
+            continue;
+        }
+        if let Some(p) = node.id.strip_prefix("file:") {
+            if p.starts_with('/')
+                && !Path::new(p).exists()
+                && storage.delete_fact_node(&node.id).unwrap_or(0) > 0
+            {
+                rep.ghost_fact_nodes_pruned += 1;
+            }
+        }
+    }
+
+    let project_nodes = storage
+        .list_fact_nodes_by_type("project", limit_per_type)
+        .unwrap_or_default();
+    if project_nodes.len() >= limit_per_type {
+        rep.fact_nodes_truncated = true;
+        eprintln!(
+            "[Reconcile][WARN] fact_nodes (type=project) 达到单次扫描上限 {}, 结果可能截断",
+            limit_per_type
+        );
+    }
+    for node in &project_nodes {
+        if node.id.contains("bench:") || node.id.contains("demo:") {
+            continue;
+        }
+        let canon = node
+            .properties
+            .get("canonical_path")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if canon.starts_with('/')
+            && !Path::new(canon).exists()
+            && storage.delete_fact_node(&node.id).unwrap_or(0) > 0
+        {
+            rep.ghost_fact_nodes_pruned += 1;
+        }
+        if !canon.is_empty() && is_codegraph_stale(Path::new(canon)) {
+            rep.stale_codegraph_repos.push(canon.to_string());
+        }
+    }
 }
 
 fn is_codegraph_stale(repo_root: &Path) -> bool {

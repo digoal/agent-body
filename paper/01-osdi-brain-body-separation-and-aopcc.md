@@ -162,7 +162,7 @@ For cross-brain handoff, `ContinuityManager` ([`src/body/continuity.rs`](../src/
 
 ### 4.4 Lock-Free 18-Wait-Event AWR & Zero-Privilege `/proc/self` ADDM
 
-Production daemons require endogenous observability that works inside unprivileged containers without `CAP_BPF` or external Prometheus scrapers. Inspired by PostgreSQL `pg_stat_activity` and Oracle AWR ([`src/body/perf_awr/`](../src/body/perf_awr/)), we decompose active substrate time as:
+Production daemons require endogenous observability that works inside unprivileged containers without `CAP_BPF` or external Prometheus scrapers. Inspired by PostgreSQL `pg_stat_activity` and Oracle AWR ([`src/body/perf/`](../src/body/perf/)), we decompose active substrate time as:
 
 $$T_{\text{body}} = \underbrace{T_{\text{cpu\_regex}} + T_{\text{cpu\_cosine}} + T_{\text{cpu\_redact}} + T_{\text{cpu\_brief}}}_{T_{\text{cpu}}} + \underbrace{T_{\text{lock}} + T_{\text{io}} + T_{\text{net}} + T_{\text{ipc}}}_{T_{\text{wait}}}$$
 

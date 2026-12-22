@@ -305,6 +305,7 @@ flowchart LR
 | `AGENT_BODY_PRESCRIPTION_INJECTIONS` | 字符串路径 | `~/.agent-body/prescription_injections.jsonl` | 碰壁自愈处方注入账本路径（`src/hooks/prescription.rs`） |
 | `AGENT_BODY_READ_LEDGER` | 枚举 `0`/`off`/`false`/`no` | 启用 | 关闭会话读取账本去重（与 `AGENT_BODY_TOKEN_GUARD`/`AGY_TOKEN_OPTIMIZER` 联动）（`src/hooks/read_ledger_helpers.rs`） |
 | `AGENT_BODY_REQUIRE_PG` | 精确匹配 `"1"` | 非 `"1"` 时打印 `[SKIP][PG]` 并跳过 | PostgreSQL 集成测试不可达时设为 `"1"` 强制 fail-closed（`tests/common/pg.rs`、`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
+| `AGENT_BODY_REQUIRE_RELATE` | 精确匹配 `"1"` | 非 `"1"` 时跳过 Relate FFI 测试 | 当 `librelate_ffi.so`（或 `.dylib`）不可用时设为 `"1"` 强制 fail-closed，避免图谱集成测试静默跳过（`tests/relate_graph_integration.rs`、`contrib/graph_relate/tests/regress.rs`） |
 | `AGENT_BODY_RX_CACHE_DIR` | 非空字符串路径 | 单测用临时目录；生产用 `~/.agent-body/tmp` | 碰壁自愈处方缓存目录（`src/hooks/prescription.rs`） |
 | `AGENT_BODY_SESSION_BRIEF` | 忽略大小写匹配 `"full"` | `false`（关闭） | `SessionStart` Hook 是否注入最多 1200 字符完整开工简报（`src/hooks/bridge.rs`） |
 | `AGENT_BODY_SESSION_ID` | 非空字符串 | 回退 `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID` / `CURSOR_SESSION_ID` 或生成 `mcp-<pid>-<8hex>` | 当前会话 ID；同时存在时禁止进程内自签发带外 L2 审批令牌（`src/api/mcp.rs`、`src/api/hooks.rs`、`src/cli_handlers/governance/body.rs`） |

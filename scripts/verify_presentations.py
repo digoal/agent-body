@@ -147,12 +147,19 @@ def verify_deck(page, html_path: Path) -> list[str]:
     page.wait_for_timeout(60)
     if not page.locator(NOTES_OPEN_SELECTOR).count():
         issues.append("shortcut 'n' failed to open notes panel")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(40)
+    if page.locator(NOTES_OPEN_SELECTOR).count():
+        issues.append("shortcut 'Escape' failed to close notes panel after 'n'")
+
     page.keyboard.press("t")
     page.wait_for_timeout(60)
     if not page.locator(NOTES_OPEN_SELECTOR).count():
-        issues.append("shortcut 't' failed to keep panel open in full-script mode")
+        issues.append("shortcut 't' failed to open panel in full-script mode")
     page.keyboard.press("Escape")
     page.wait_for_timeout(40)
+    if page.locator(NOTES_OPEN_SELECTOR).count():
+        issues.append("shortcut 'Escape' failed to close notes panel after 't'")
 
     # Test P / A / S / R / F interactive shortcuts
     page.keyboard.press("p")

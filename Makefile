@@ -100,7 +100,7 @@ endif
 	@daemon_bin=$$(ps -eo args= 2>/dev/null | awk '/agent-body[[:space:]]+daemon/ {print $$1; exit}'); \
 	if [ -n "$$daemon_bin" ] && [ "$$daemon_bin" != "$(INSTALL_PATH)" ]; then \
 	  echo "⚠️  检测到运行中的 daemon 二进制为 $$daemon_bin（与 $(INSTALL_PATH) 不一致），WebUI 实测前请同步并重启："; \
-	  echo "   cp $(INSTALL_PATH) $$daemon_bin && pkill -f 'agent-body daemon'"; \
+	  echo "   pkill -f 'agent-body daemon' || true; install -m 755 $(INSTALL_PATH) \"$$daemon_bin\""; \
 	elif [ -n "$$daemon_bin" ]; then \
 	  echo "ℹ️  检测到运行中的 daemon ($$daemon_bin)，如需在 WebUI 立即生效请执行 make restart 或重启 daemon"; \
 	fi
@@ -202,7 +202,7 @@ clean:
 # 安全镜像同步至开源仓库（强制排除 target/ 避免占满根分区）
 sync-mirror:
 	mkdir -p $(MIRROR_DIR)
-	rsync -a --delete --exclude 'target/' $(CURDIR)/ $(MIRROR_DIR)/
+	rsync -a --delete --exclude '.git/' --exclude 'target/' $(CURDIR)/ $(MIRROR_DIR)/
 	@echo "✅ 已安全镜像同步至 $(MIRROR_DIR)/"
 
 # 构建生产 Docker 容器镜像
@@ -236,18 +236,18 @@ verify-webui:
 # 按需验证已解耦的企业周边扩展与 3 套精简发行版（不纳入默认主仓 workspace 与主 CI）
 check-extensions:
 	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
-	cargo check --manifest-path distributions/kernel-minimal/Cargo.toml && \
-	cargo check --manifest-path distributions/aiops-probe/Cargo.toml && \
-	cargo check --manifest-path distributions/dba-sentinel/Cargo.toml && \
-	cargo check --manifest-path contrib/probe_linux_ops/Cargo.toml && \
-	cargo check --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
-	cargo check --manifest-path contrib/obs_telemetry/Cargo.toml && \
-	cargo check --manifest-path contrib/probe_db_engines/Cargo.toml && \
-	cargo check --manifest-path contrib/probe_jvm_middleware/Cargo.toml && \
-	cargo check --manifest-path contrib/hook_audit_siem/Cargo.toml && \
-	cargo check --manifest-path contrib/fdw_cmdb_ticket/Cargo.toml && \
-	cargo check --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
-	cargo check --manifest-path contrib/hook_gov_compliance/Cargo.toml
+	cargo check --locked --manifest-path distributions/kernel-minimal/Cargo.toml && \
+	cargo check --locked --manifest-path distributions/aiops-probe/Cargo.toml && \
+	cargo check --locked --manifest-path distributions/dba-sentinel/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/probe_linux_ops/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/obs_telemetry/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/probe_db_engines/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/probe_jvm_middleware/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/hook_audit_siem/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/fdw_cmdb_ticket/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
+	cargo check --locked --manifest-path contrib/hook_gov_compliance/Cargo.toml
 
 # 按需运行已解耦的 9 个企业周边扩展与 3 套精简发行版测试套件（均支持 --locked 离线通过）
 test-extensions:

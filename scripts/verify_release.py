@@ -19,6 +19,27 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def parse_sha256_for_asset(content: str, asset_name: str) -> str | None:
+    gnu_re = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
+    bsd_re = re.compile(r"^SHA256\s+\((.+?)\)\s*=\s*([0-9a-fA-F]{64})\s*$")
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m_gnu = gnu_re.match(line)
+        if m_gnu:
+            digest, recorded = m_gnu.group(1).lower(), m_gnu.group(2).strip()
+        else:
+            m_bsd = bsd_re.match(line)
+            if not m_bsd:
+                continue
+            recorded, digest = m_bsd.group(1).strip(), m_bsd.group(2).lower()
+        normalized = recorded.lstrip("./") if recorded.startswith("./") else recorded
+        if normalized == asset_name or Path(normalized).name == asset_name:
+            return digest
+    return None
+
+
 def verify_asset(asset: Path, unsigned: bool = False) -> list[str]:
     errors: list[str] = []
     required = [
@@ -44,9 +65,11 @@ def verify_asset(asset: Path, unsigned: bool = False) -> list[str]:
 
     checksum_path = Path(f"{asset}.sha256")
     if asset.is_file() and checksum_path.is_file():
-        match = re.search(r"\b([0-9a-fA-F]{64})\b", checksum_path.read_text(encoding="utf-8"))
+        expected = parse_sha256_for_asset(checksum_path.read_text(encoding="utf-8"), asset.name)
         actual = sha256(asset)
-        if not match or match.group(1).lower() != actual:
+        if expected is None:
+            errors.append(f"SHA-256 filename mismatch or missing entry: {asset.name}")
+        elif expected != actual:
             errors.append(f"SHA-256 mismatch: {asset.name}")
 
     sbom_path = Path(f"{asset}.sbom.json")

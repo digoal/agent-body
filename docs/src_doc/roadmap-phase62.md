@@ -23,4 +23,4 @@
 - [x] `src/fact/knowhow_extractor.rs` (`verify_grounding_quote`, `ingest_triples_for_section`, `extract_from_storage` `think: false`)
 - [x] `Benchmark v3.9`: `W19` (`workloads/knowledge.rs`) + `DQ10` (`dq.rs`)
 - [x] CLI / MCP / Web UI 1:1:1 与 `EVOLUTION_GUIDE.md` / `progress.md` / `ISSUE.md` 更新
-- [x] 全量门禁 (`make quality-gate`, `clippy`, `cargo test --lib` + 8 组集成测试 + 本机 `/Users/digoal/.agent-body/body.db` 实操校验)
+- [x] 全量门禁 (`make quality-gate`, `clippy`, `cargo test --lib` + 8 组集成测试 + 本机 `~/.agent-body/body.db` 实操校验)

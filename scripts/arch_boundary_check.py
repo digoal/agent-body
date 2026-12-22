@@ -40,15 +40,13 @@ BANNED_KERNEL_BUSINESS_WORDS = (
 
 
 def prod_slice(path: Path) -> str:
-    text = path.read_text(encoding="utf-8")
-    masked = list(text)
-    for m in re.finditer(r'(?<![A-Za-z0-9_])r(#*)"[\s\S]*?"\1', text):
-        for idx in range(m.start(), m.end()):
-            if masked[idx] != "\n":
-                masked[idx] = " "
-    masked_text = "".join(masked)
-    m = re.search(r"(?m)^#\[cfg\(test\)\]\s*\n\s*(?:pub\s+)?mod\s+[a-zA-Z0-9_]+\b", masked_text)
-    return text[: m.start()] if m else text
+    """精确剥离全部 #[cfg(test)] 修饰项并保留换行与后续生产代码（复用 code_hygiene.strip_cfg_test_items）。"""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from code_hygiene import strip_cfg_test_items
+
+    return strip_cfg_test_items(path.read_text(encoding="utf-8"))
 
 
 def check_kernel_unidirectional_deps(errors: list[str]) -> int:
