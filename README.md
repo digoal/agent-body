@@ -5,7 +5,7 @@
 
 [![Version](https://img.shields.io/badge/Version-v1.4.0-245A6B.svg)](docs/releases/v1.4.0.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-1062_Passed-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-1114_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
@@ -23,7 +23,7 @@
 |---|---|---|
 | **1. 隔夜复工 / 换脑不再从零摸黑** | 跨客户端共享 `<=300 tok` 脱敏接力胶囊 + 双通道混合记忆检索（FTS5 + 可选向量 RRF）+ 品质治理（`boost`/`downweight`/`govern`/`recompile`） | `agent-body brief` · `Track 3` 跨会话总 Token **`-47.28%`**、轮次 **`-33.33%`** |
 | **2. 怕删库、泄密、乱改或被三方 MCP 注入** | 中央 PDP（`P99=28µs`）+ IFC 污点保险库（`secret_ref` 零明文）+ `TrajectoryGuard`（**`42/42` 对抗 0% ASR**）；三方 MCP 可经 **`mcp --gateway`** 统一钉扎与注入扫描；软规则客户端可选装 **`shim install`** | `agent-body mcp --gateway`（回环 **`P99 < 2ms`**）· `agent-body shim install`（快路径 **`p50=1µs / p99=21µs`**） |
-| **3. Token 被大仓库目录和几十个 SKILL 烧光** | 三层防爆护栏：Hook 噪音蒸馏 + MCP 按需档位（默认 `core` 仅 10 工具 / `3.6 KB`）+ **SKILL 无损冷库**（量化常驻税 → 物理停泊 → 按需唤醒） | `agent-body skill audit` → `vault-park` → `wake`（随时 `vault-restore`） |
+| **3. Token 被大仓库目录和几十个 SKILL 烧光** | 三层防爆护栏：Hook 噪音蒸馏 + MCP 按需档位（默认 `core` 仅 10 工具 / `3,589 B`）+ **SKILL 无损冷库**（量化常驻税 → 物理停泊 → 按需唤醒） | `agent-body skill audit` → `vault-park` → `wake`（随时 `vault-restore`） |
 | **4. 改一行代码怕牵连未知服务 / 端口撞车** | 物理感官（文件/进程/端口/多模态切片）+ `L1~L3` 依赖图谱与爆炸半径 + CodeGraph 函数级符号穿透 + **零 eBPF 用户态三道同步写穿屏障** | `agent-body env port 8080` · `agent-body links impact <path>` |
 | **5. 多 Agent 并行干活互相踩踏** | 目录/端口互斥租约 + WFG 死锁消解 + 双轨 `VQueue`（抖动 `-8.87%`）+ 原子 CAS `task_claim`（12 Agent 零脑裂）+ TTL CoW 分支 + 离线 Web 指挥舱 | `agent-body web --port 8765`（**10 大顶层视图 / 14 大功能工作台** + 7 幕剧场） |
 
@@ -69,9 +69,9 @@ agent-body init --client claude --profile core
 
 | 档位 | 原生工具数 | `tools/list` 体积 | `body_state` 可用 action | 适用场景 |
 |---|---:|---:|---:|---|
-| **`core`（默认；兼容别名 `minimal`）** | **10** | **`3.6 KB`**（较 `full` 省 **`92.6%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
-| **`dev`** | **18** | `28.9 KB`（省 `40.6%`） | **`45`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增与主权账本 |
-| **`ops`** | **20** | `30.6 KB`（省 `37.1%`） | **`66`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
+| **`core`（默认；兼容别名 `minimal`）** | **10** | **`3,589 B`**（较 `full` 省 **`92.6%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
+| **`dev`** | **18** | `28,911 B`（省 `40.7%`） | **`45`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增与主权账本 |
+| **`ops`** | **20** | `30,623 B`（省 `37.1%`） | **`66`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
 | **`full`** | **43** | `48.7 KB` | **`66`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
 
 **跨客户端执行力三档诚实分级**（绝不虚报边界强度，`SovereignLedger` 实时审计）：
@@ -206,14 +206,14 @@ flowchart LR
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
 | **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `66` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `37` SQLite 表 · 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1062 项全工作区自动化测试**（`29` 套集成套件，`1056 passed / 0 failed / 6 ignored`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **测试与门禁** | **1114 项全工作区自动化测试**（`29` 套集成套件，`1108 passed / 0 failed / 6 ignored`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1062 项测试
+RUST_TEST_THREADS=1 make test     # 全工作区 1114 项测试
 make verify-webui                 # Playwright WebUI 10 视图 / 14 工作台 + 7 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
@@ -275,7 +275,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（11 个标准五件套模块；主仓活跃 `mem_pg_tx` / `graph_relate`，其余 9 套按 ADR 冻结维护）
 - `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
-- `tests/` : 29 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，1062 项 Rust 测试）
+- `tests/` : 29 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，1114 项 Rust 测试）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
@@ -298,7 +298,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1062 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1114 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）

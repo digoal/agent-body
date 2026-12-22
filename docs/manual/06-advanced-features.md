@@ -278,24 +278,47 @@ flowchart LR
 
 | 环境变量 | 解析/类型 | 默认值或回退逻辑 | 作用与源码位置 |
 |---|---|---|---|
+| `AGENT_BODY_ASYNC_POST_SYNC` | 布尔真值（`1`/`true`/`on`/`yes`） | `false`（默认同步写穿） | 显式开启 PostToolUse 异步写穿回退逃生门（`src/hooks/write_through.rs`） |
+| `AGENT_BODY_AUDIT_CHAIN` | 字符串路径或 `off`/空 | `~/.agent-body/audit_chain.jsonl`（单测默认禁用） | 审计哈希链 JSONL 账本路径；设为 `off` 或空禁用默认落盘（`src/audit/chain.rs`、`src/cli_handlers/governance/audit.rs`、`src/cli_handlers/projections.rs`） |
+| `AGENT_BODY_AUDIT_CHAIN_MAX_BYTES` | 正整数 `u64`（`> 0`） | `10485760`（10 MiB） | 审计哈希链滚动归档字节阈值（最多保留 5 份归档）（`src/audit/chain.rs`） |
+| `AGENT_BODY_AUDIT_KEY` | 字符串路径 | `~/.agent-body/audit_signing.key` | Ed25519 审计链签名密钥文件路径（0600 hex 种子）（`src/audit/chain.rs`） |
 | `AGENT_BODY_AUDIT_OUTBOX_PATH` | 字符串路径 | `~/.agent-body/audit-outbox.jsonl` | 审计 Outbox 缓冲文件路径（`src/storage/canonical.rs`） |
-| `AGENT_BODY_AUTH_TOKEN` | 非空字符串 | 无（回退 `AGENT_BODY_WEB_TOKEN` 优先于本变量） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`） |
+| `AGENT_BODY_AUDIT_SIGN` | 布尔真值（`1`/`true`/`on`/`yes`） | 读取 `[identity].sign`（单测默认 `false`） | 是否对 JSONL 审计链启用 Ed25519 签名（`src/audit/chain.rs`） |
+| `AGENT_BODY_AUTH_TOKEN` | 非空字符串 | 无（`AGENT_BODY_WEB_TOKEN` 优先于本变量） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`） |
 | `AGENT_BODY_CAPSULE_TTL_DAYS` | 正整数 `i64`（`> 0`） | `7` | 自动接力胶囊过期天数，手动胶囊永不过期（`src/body/continuity_scope.rs`） |
+| `AGENT_BODY_CLIENT` | 非空字符串 | `"codex"` | Shell Shim 构造 `AgentIdentity` 时的客户端标识（`src/hooks/connectors/shell_shim.rs`） |
+| `AGENT_BODY_CONFIG` | 非空字符串路径 | `~/.agent-body/config.toml` | 指定配置文件路径（优先级低于 `--config`，高于默认路径）（`src/config/mod.rs`、`src/main.rs`、`src/cli_handlers/init.rs`、`src/hooks/client_uninstall.rs`） |
+| `AGENT_BODY_CONFIRM` | 布尔真值（`1`/`true`/`yes`） | `false` | 高危 CLI 操作的非交互确认环境变量（`src/cli_handlers/mod.rs`） |
+| `AGENT_BODY_CONTEXT_WINDOW` | 整数 `usize`（`32_000..=10_000_000`） | 读取策略/回退 `AGY_CONTEXT_WINDOW`（默认 `1_000_000`） | 动态水位估算的上下文窗口容量基线（tokens）（`src/hooks/watermark.rs`、`src/config/types.rs`） |
 | `AGENT_BODY_DATA_DIR` | 目录存在性判断 | 无（测试期与 `AGENT_BODY_CONFIG` 同用于隔离检测） | 测试隔离下判断是否跳过宿主机过期会话账本扫描（`src/env/gc.rs`） |
+| `AGENT_BODY_DISTILL` | 枚举 `0`/`off`/`false`/`no` | 启用 | 关闭 Token 守卫中的命令输出蒸馏（`src/hooks/token_guard.rs`） |
+| `AGENT_BODY_DISTILL_BIN` | 非空字符串路径 | 当前 `agent-body` 可执行文件 | 指定命令蒸馏调用的二进制路径（`src/hooks/distill.rs`） |
 | `AGENT_BODY_FAST_WEIGHT_TOKEN` | 可选字符串 | 无（未设置则不附带鉴权头） | 外部快权重 JSON-RPC 运行时鉴权 Token（`src/memory/fast_weight.rs`） |
+| `AGENT_BODY_HOME` | 非空字符串路径 | 回退 `$HOME/.locks` | 子代理协作锁目录基准路径（拼接 `.locks`）（`src/coordination/subagent.rs`） |
 | `AGENT_BODY_LOCALE` | 前缀 `zh*` 判断 | 中立（尊重宿主机/仓库语言） | 仅当显式设为 `zh*` 时附加北京时间与中文倾向（`src/placement/conventions.rs`） |
+| `AGENT_BODY_LOG_FORMAT` | 枚举 `json`/`jsonl`（忽略大小写） | 人类可读文本 | 切换运行期日志为结构化 JSONL 输出（`src/body/obs_log.rs`） |
+| `AGENT_BODY_MCP_PROFILE` | `core`/`minimal`/`dev`/`ops`/`full` | 读取 `[runtime].mcp_profile`（默认 `core`） | 覆盖生效的 MCP 工具暴露档位（`src/config/mod.rs`、`src/body/runtime_ab.rs`） |
 | `AGENT_BODY_MEMORY_PG_URL` | 连接串 | 无（回退 `[memory].pg_url` / `[storage].pg_url`） | PostgreSQL 事务级记忆连接串（`src/config/mod.rs`、`src/memory/adapters/pg_tx.rs`） |
+| `AGENT_BODY_MODE` | `RuntimeMode` 字符串 | 读取 override 文件 / `[runtime].mode` | 覆盖当前生效的运行模式（`src/config/mod.rs`、`src/body/runtime_ab.rs`、`src/hooks/client_templates*.rs`） |
 | `AGENT_BODY_MULTIMODAL_TOOLS` | 枚举 `0`/`false`/`off`/`disabled` | 读取 `[annotation].multimodal_tools_enabled` | 关闭外部多模态只读探针（`src/scanner/multimodal_ext/mod.rs`） |
 | `AGENT_BODY_PG_URL` | 示例引用变量 | 无（仅作 `auth_env_var` 元数据引用） | 自动注册 `svc:postgres` 时登记的外部鉴权环境变量名（`src/ecosystem/contacts.rs`） |
 | `AGENT_BODY_PRESCRIPTION_INJECTIONS` | 字符串路径 | `~/.agent-body/prescription_injections.jsonl` | 碰壁自愈处方注入账本路径（`src/hooks/prescription.rs`） |
+| `AGENT_BODY_READ_LEDGER` | 枚举 `0`/`off`/`false`/`no` | 启用 | 关闭会话读取账本去重（与 `AGENT_BODY_TOKEN_GUARD`/`AGY_TOKEN_OPTIMIZER` 联动）（`src/hooks/read_ledger_helpers.rs`） |
 | `AGENT_BODY_REQUIRE_PG` | 精确匹配 `"1"` | 非 `"1"` 时打印 `[SKIP][PG]` 并跳过 | PostgreSQL 集成测试不可达时设为 `"1"` 强制 fail-closed（`tests/common/pg.rs`、`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
+| `AGENT_BODY_RX_CACHE_DIR` | 非空字符串路径 | 单测用临时目录；生产用 `~/.agent-body/tmp` | 碰壁自愈处方缓存目录（`src/hooks/prescription.rs`） |
 | `AGENT_BODY_SESSION_BRIEF` | 忽略大小写匹配 `"full"` | `false`（关闭） | `SessionStart` Hook 是否注入最多 1200 字符完整开工简报（`src/hooks/bridge.rs`） |
 | `AGENT_BODY_SESSION_ID` | 非空字符串 | 回退 `CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID` / `CURSOR_SESSION_ID` 或生成 `mcp-<pid>-<8hex>` | 当前会话 ID；同时存在时禁止进程内自签发带外 L2 审批令牌（`src/api/mcp.rs`、`src/api/hooks.rs`、`src/cli_handlers/governance/body.rs`） |
+| `AGENT_BODY_SHIM_BYPASS` | 精确匹配 `"1"` | 关闭（默认执行垫片拦截） | 紧急显式旁路 Shell Shim，直接穿透执行真实命令（`src/hooks/connectors/shim_lifecycle.rs`、`src/hooks/connectors/shell_shim.rs`） |
+| `AGENT_BODY_SHIM_DIR` | 非空字符串路径 | `<data_dir>/shims`（默认 `~/.agent-body/shims`） | 自定义 Opt-In Shell Shim 安装目录（`src/hooks/connectors/shim_lifecycle.rs`） |
 | `AGENT_BODY_SQLITE_BUSY_TIMEOUT_MS` | 正整数 `u64`（`> 0`） | `open_with_busy_timeout` 参数（默认 `5000`，下限 `100`） | SQLite `busy_timeout` 毫秒数（`src/storage/sqlite_provider/mod.rs`） |
 | `AGENT_BODY_SUBAGENT_ID` | 规范化字符串 | 无（优先读取 `CLAUDE_CODE_AGENT_ID`） | CLI 等路径记录子代理首写归属（`src/coordination/subagent.rs`） |
 | `AGENT_BODY_TEST_PG_ADMIN_URL` | PostgreSQL URL | `host=127.0.0.1 port=5432 user=postgres dbname=postgres connect_timeout=2` | 集成测试创建/清理临时库的管理连接串（`tests/common/pg.rs`） |
 | `AGENT_BODY_TEST_PG_URL` | PostgreSQL URL | `postgresql://postgres@127.0.0.1:5432/agent_body_test` | 单测连接的 PostgreSQL 测试库（`src/storage/pg_provider/mod.rs`、`src/storage/migration.rs`） |
-| `AGENT_BODY_TMP_DIR` | 字符串路径 | `{workspace_base}/tmp`（若存在）否则 `OS temp_dir/agent-body` | 受管安全临时验证与导出目录（`src/config/mod.rs`、`src/hooks/distill.rs`） |
+| `AGENT_BODY_TMP_DIR` | 字符串路径 | `{workspace_base}/tmp`（若存在）否则 `OS temp_dir/agent-body` | 受管安全临时验证与导出目录（`src/config/defaults.rs`、`src/hooks/distill.rs`） |
+| `AGENT_BODY_TOKEN_GUARD` | 枚举 `0`/`off`/`false`/`no` | 启用 | PreToolUse Token 守卫总开关（同步控制蒸馏/读账本/水位，亦兼容 `AGY_TOKEN_OPTIMIZER`）（`src/hooks/token_guard.rs`、`src/hooks/read_ledger_helpers.rs`、`src/hooks/watermark.rs`、`src/hooks/token_guard_templates.rs`） |
+| `AGENT_BODY_WATERMARK` | 枚举 `0`/`off`/`false`/`no` | 启用 | 关闭上下文动态水位监测（`src/hooks/watermark.rs`） |
+| `AGENT_BODY_WEB_TOKEN` | 非空字符串 | 无（优先于 `AGENT_BODY_AUTH_TOKEN`） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`、`src/web/server.rs`） |
+| `AGENT_BODY_WORKSPACE_BASE` | 非空字符串路径 | `$HOME/new`（若存在）否则 `$HOME/agent-body-workspace` | 宿主机默认工作区基准目录（`src/config/defaults.rs`、`src/body/vitals.rs`、`src/env/gc.rs`） |
 | `AGENT_BODY_WRITE_THROUGH_MAX_BYTES` | 正整数 `u64`（`> 0`） | `4194304`（4 MiB） | 单文件同步 Write-Through 最大字节阈值，超限标记 `stale_pending` 并异步补齐（`src/hooks/write_through.rs`） |
 
 ---

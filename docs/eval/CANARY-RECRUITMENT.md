@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用发布版本：**`v1.2.9`**（线上 Release `releases/latest` 已同步包含全部 Canary-30D 体验修复）及 **`main` 源码构建版**。注：`v1.2.9` 已通过 `install.sh` 直接分发（含 `shell_guard`/fail-closed bridge/AGY 路径、`Stop` 托管文件过滤、混合检索空符号查询保护、`body resume --session-id` 对称参数、`.claude/settings.local.json` 隔离、`memory add` 空白拒绝与 `--version` commit 短哈希）；如需从源码构建最新 `main`，可执行 `make install`。  
+> 适用发布版本：**`v1.4.0`**（含 RFC 24 MCP Gateway 与 Opt-In Shell Shim，详见 [`v1.4.0.md`](../releases/v1.4.0.md)）及 **`main` 源码构建版**。历史 `v1.2.9` 已通过 `install.sh` 直接分发并包含 Canary-30D 体验修复；如需从源码构建最新 `main`（含 `v1.4.0` 全部修复），可执行 `make install`。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 # curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh
 # 如需从源码编译最新版（含 main 分支最新 Canary-30D 体验修复与完整 shell_guard 护栏、工作区胶囊隔离、fail-closed hook 与 memory digest），可执行 `make install`
 export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
-agent-body --version   # 形如 `1.2.9 (<commit>)`；源码构建的 commit 与 `git rev-parse --short HEAD` 一致。若本地仍显示旧版 `1.2.8`，请重新运行 install.sh 或 `make install` 更新
+agent-body --version   # 形如 `1.4.0 (<commit>)`；源码构建的 commit 与 `git rev-parse --short HEAD` 一致。若本地仍显示旧版，请重新运行 install.sh 或 `make install` 更新
 agent-body preflight
 
 # 2. 在你的真实研发仓库执行冷启动初始化与感知
@@ -53,7 +53,7 @@ agent-body body manifest
 
 > **安全、档位边界与退出保障**：
 > - `--out-dir <repo-root>` 语义为**项目根目录**（不要传 `.claude` 子目录）；Claude Code Hook 会写入个人本地配置 `.claude/settings.local.json`（含本机绝对路径，切勿提交到团队仓库，建议将 `.claude/settings.local.json`、`.claude/hooks/` 及 `memory digest` 生成的 `.agent-body/` 加入 `.gitignore`）；若需启用仓库内 `.ripgreprc`，请设置 `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"`（`rg` 默认不自动读取当前目录 `.ripgreprc`）。团队共享 `.claude/settings.json` 保持零改动；若仓库内已存在 `CLAUDE.md` / `AGENTS.md` / `.cursorrules` / `.cursor/hooks.json` / `.ripgreprc`，`init` / `hooks generate` 会采用**标记区块（`<!-- agent-body:begin --> ... <!-- agent-body:end -->`）与 JSON `hooks` 键非破坏式合并**，保留原有团队规则、权限与自有 Hook；非托管的 `.git/hooks/post-commit` 会自动跳过并提示冲突（仅在显式追加 `--force` 时先创建 `.agent-body.bak.*` 备份再覆盖）。若被修改的 `CLAUDE.md` 已被 Git 跟踪，提交前请先 `git diff` 确认或按需忽略。
-> - `core` 档位（10 个工具，净 `inputSchema` `2,704 B` / `tools_schema` `3,520 B` / MCP `tools/list` 实测 `tools` 数组 `3,520 B`、完整响应 `3,564 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
+> - `core` 档位（10 个工具，净 `inputSchema` `2,828 B` / `tools_schema` `3,589 B` / MCP `tools/list` 实测 `tools` 数组 `3,589 B`、`result` `3,599 B`、完整响应 `3,633 B`）已内置 `body_brief` / `body_memory_search` 的 `include_receipt`、记忆修订 `body_memory_add`（`supersedes_id`/`expected_version`）与 `body_state` 的 `handoff_save`/`handoff_resume`（7 个动作）。MCP 侧记忆退役/历史追溯工具为 `body_memory_audit`（参数 `retire_id`/`history_id`，需 `--profile full`），默认 `core` 档可直接用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`（全档位权威矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)）。
 > - L2 高风险写操作默认 Fail-Closed；需要可逆卸载时，**请务必先用 `uninstall` 剥离 Hook，不要直接删目录**（否则仓库残留的 fail-closed Hook 会阻断客户端工具调用）：
 >   - 若仓库生成过项目级 Hook：`agent-body uninstall --out-dir . --purge-data`（可先加 `--dry-run` 预览）；
 >   - 若仅全局初始化过：`agent-body uninstall --purge-data`；随后建议移除对应编辑器里的 MCP 配置项（`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` (AGY CLI) 或 `~/.gemini/antigravity/mcp_config.json` (IDE)）。已清除 `~/.agent-body/` 后，即使客户端仍启动已注册的 `agent-body mcp`、旧 Hook `hooks bridge` 或其他 CLI 入口，均不会重建 `~/.agent-body/`（MCP 仅返回空工具清单、Hook 静默透传放行）。

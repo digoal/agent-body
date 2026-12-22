@@ -928,6 +928,8 @@ def _scan_onboarding_cli_ghost_commands() -> list[dict[str, Any]]:
 CLI_SOURCE_FILES = (
     "src/cli_args.rs",
     "src/cli_subcommands.rs",
+    "src/cli_subcommands/data.rs",
+    "src/cli_subcommands/ops.rs",
     "src/cli_fact_subcommands.rs",
     "src/cli_memory_args.rs",
 )
@@ -1377,7 +1379,14 @@ def _collect_config_example_drift() -> list[dict[str, Any]]:
 
 def _collect_round7_probes() -> dict[str, Any]:
     """Static probes for the round-7 issue set (asset forget path, capsule claim, hook fail-closed)."""
-    cli_sub = read_text_safe(ROOT / "src" / "cli_subcommands.rs")
+    cli_sub = "\n".join(
+        read_text_safe(ROOT / rel)
+        for rel in (
+            "src/cli_subcommands.rs",
+            "src/cli_subcommands/data.rs",
+            "src/cli_subcommands/ops.rs",
+        )
+    )
     asset_store = read_text_safe(ROOT / "src" / "storage" / "sqlite_provider" / "assets.rs")
     session_ctx = prod_part(read_text_safe(ROOT / "src" / "hooks" / "session_context.rs"))
     client_gen = read_text_safe(ROOT / "src" / "hooks" / "client_gen.rs")

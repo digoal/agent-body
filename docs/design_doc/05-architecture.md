@@ -375,9 +375,9 @@ Go 生态可用 `yanyiwu/gojieba` 或 `go-ego/gse`（纯 Go，无 cgo 依赖）�
 
 1. **安装**: `make install` 下载或编译二进制到 `~/.local/bin/agent-body`（无需 root）
 2. **初始化**: `agent-body init` → 创建 `~/.agent-body/` 目录、初始化 SQLite 数据库、生成默认配置
-3. **启动**: `agent-body start` → 以 daemon 模式运行，同时启动 MCP/REST/Scheduler
+3. **启动**: `agent-body daemon`（建议 `make restart` 托管 launchd/systemd；历史 v0.x 曾写作 `agent-body start`）→ 常驻运行并启动后台调度/REST/Watcher
 4. **连接**: Agent 通过 `agent-body mcp` 子命令获得 stdio MCP 通道
-5. **停止**: `agent-body stop` → 优雅关闭，刷盘所有数据
+5. **停止**: 停止守护进程或卸载服务（如 `launchctl bootout` / `systemctl --user stop` / `Ctrl+C`；历史 v0.x 曾写作 `agent-body stop`）→ 优雅关闭并刷盘数据
 6. **自恢复**: 进程崩溃后 systemd/launchd 自动重启，SQLite WAL 保证数据一致性
 
 ### 4.2 MCP 连接模式
@@ -560,7 +560,7 @@ k = 60  (标准值，平衡精确匹配与语义匹配)
 | `~/Documents/` | 文档 |
 | 用户 `$HOME` 下的 `.bashrc`, `.zshrc`, `.gitconfig` 等 | 环境配置 |
 
-用户可通过 `agent-body watch add <path>` 增加、`agent-body watch rm <path>` 移除。
+用户可通过编辑 `config.toml` 的 `[scanner]` 配置并执行 `agent-body asset scan <path>` 管理扫描目录（历史 v0.x 曾规划 `agent-body watch add/rm`）。
 
 ---
 
@@ -837,8 +837,10 @@ if N == M:
 
 ### 14.2 数据导出/导入
 
+> 注：以下 `export`/`import` 为早期 v0.x 设计草图；现行 `v1.4.0` 请使用 `agent-body storage cold-export`、`agent-body storage migrate`、`agent-body analytics export`（权威参数见 [03-cli-reference.md](../manual/03-cli-reference.md)）。
+
 ```bash
-# 导出全部数据为 JSON（可选过滤）
+# [历史 v0.x 蓝图示例] 导出全部数据为 JSON（可选过滤）
 agent-body export --format json --output backup.json
 
 # 导出为 SQLite 副本

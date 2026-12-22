@@ -706,6 +706,8 @@ agent-body 对外提供三套等价接口，功能完全一致：
 
 ## 四、CLI 命令清单
 
+> **历史蓝图说明（v0.x）**：以下清单保留早期设计草图供演进回溯，部分命令名已重塑。现行 `v1.4.0` 权威 **34 组顶层 CLI** 请以 [03-cli-reference.md](../manual/03-cli-reference.md) 为准。主要映射：`start`/`stop`/`restart` -> `daemon` / `make restart`；`watch add|rm|list` -> `config.toml` `[scanner]` + `asset scan`；`export`/`import` -> `storage cold-export` / `storage migrate` / `analytics export`；`db` -> `storage` / `feedback`。
+
 ```
 agent-body                          # 显示帮助
 agent-body init                     # 初始化

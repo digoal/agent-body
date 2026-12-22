@@ -631,7 +631,7 @@ def build_roadshow_deck() -> None:
                         "lines": [
                             "agent-body mcp --gateway (config.toml 配置上游)",
                             "SHA-256 钉扎 Fail-Closed + 注入扫描",
-                            "10 核心前门 3.6KB + 上游 defer_loading",
+                            "10 核心前门 3,589 B + 上游 defer_loading",
                         ],
                     },
                     {
@@ -652,7 +652,7 @@ def build_roadshow_deck() -> None:
             "script": (
                 f"v{APP_VER} 在零新增外部依赖的前提下，按 RFC 24 完成了脑体神经总线三阶段闭环。\n"
                 "B1 把 6 家客户端收敛到声明式能力矩阵与四条正交原语；\n"
-                "B2 的 `agent-body mcp --gateway [--gateway-profile minimal|full]` 接管第三方 MCP 工具流量（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms）；Gateway `minimal` 暴露 10 个 `core` 前门工具（3.6KB）+ 上游 `defer_loading: true` 与确定性错误导航；\n"
+                "B2 的 `agent-body mcp --gateway [--gateway-profile minimal|full]` 接管第三方 MCP 工具流量（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms）；Gateway `minimal` 暴露 10 个 `core` 前门工具（3,589 B）+ 上游 `defer_loading: true` 与确定性错误导航；\n"
                 "B3 交付第 34 组 CLI `agent-body shim {install,status,uninstall}`，为软规则客户端提供 opt-in 边界垫片，零 DB 启停、零改写 shell rc、100% 无残留卸载，只读快路径实测 p50=1µs / p99=21µs，让主权账本诚实区分三种执行力等级。"
             ),
         },
@@ -665,7 +665,7 @@ def build_roadshow_deck() -> None:
                 kicker="NEXT-GEN OS EMBODIED SUBSTRATE FOR AI AGENTS",
                 headline="让每个瞬态大脑，一着陆就拥有耳聪目明的物理身体",
                 pillars=[
-                    ("1. 一键安装 (1 分钟)", "bash scripts/install.sh && agent-body init --client claude --profile core", "默认 core/minimal 10 工具 (3.6KB)"),
+                    ("1. 一键安装 (1 分钟)", "bash scripts/install.sh && agent-body init --client claude --profile core", "默认 core/minimal 10 工具 (3,589 B)"),
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],

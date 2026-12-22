@@ -952,7 +952,7 @@ def build_tech_deck() -> None:
                         "icon": "shield",
                         "lines": [
                             "mcp --gateway + --gateway-profile minimal",
-                            "10 核心前门 3.6KB + 上游 defer_loading",
+                            "10 核心前门 3,589 B + 上游 defer_loading",
                             "PDP/IFC + 蒸馏 + TrajectoryGuard + 审计",
                         ],
                     },
@@ -974,7 +974,7 @@ def build_tech_deck() -> None:
             "script": (
                 f"这一页把 v{APP_VER} RFC 24 三阶段映射到源码与实证数据：\n"
                 "B1 落在 `src/hooks/bus/{mod,pipeline,types}.rs`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/*`，将 6 家客户端抽象为声明式 `ClientCapabilityProfile` 和 3 级 `EnforcementTier`；\n"
-                "B2 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），Gateway `minimal` 暴露 10 个 `core` 前门工具（`3.6KB`）+ 上游 `defer_loading: true`，回环额外延迟 P99 `< 2ms`；\n"
+                "B2 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），Gateway `minimal` 暴露 10 个 `core` 前门工具（`3,589 B`）+ 上游 `defer_loading: true`，回环额外延迟 P99 `< 2ms`；\n"
                 "B3 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。"
             ),
         },

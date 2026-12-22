@@ -33,7 +33,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ![Agent Body 分层架构与微内核全景图](svg/architecture.svg)
 
-1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，分为 `core`［别名 `minimal`，10 工具 / `3.6 KB`］/`dev` 18/`ops` 20/`full` 43 四档，叠加 `agent-body mcp --gateway --gateway-profile minimal|full` 聚合代理——Gateway `minimal` 暴露 10 个核心前门工具并对上游启用 `defer_loading: true` 与确定性错误导航）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体神经总线（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语 + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**10 大顶层视图 / 14 大功能工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
+1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，分为 `core`［别名 `minimal`，10 工具 / `3,589 B`］/`dev` 18/`ops` 20/`full` 43 四档，叠加 `agent-body mcp --gateway --gateway-profile minimal|full` 聚合代理——Gateway `minimal` 暴露 10 个核心前门工具并对上游启用 `defer_loading: true` 与确定性错误导航）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体神经总线（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语 + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**10 大顶层视图 / 14 大功能工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
 3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 37 张 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
@@ -92,7 +92,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 当开发者在本地同时跑多个 Agent 客户端、十几个第三方 MCP Server 和一串终端命令时，真正棘手的问题变成了**安全边界、供应链投毒与记忆退化**。围绕这三件事，Agent 本体在零新增外部 Cargo 依赖的前提下把三套机制融进了同一个底座：
 
 - **统一神经总线与诚实分级**：所有接入通道（原生 Hook / MCP Gateway / Shell Shim）收敛到 `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四条原语与 `ReflexPipeline`，覆盖 6 家主流客户端，并在 `SovereignLedger` 里如实区分 `os_pretool_hook`（硬拦截）、`enforced_via_shim`（单会话命令垫片守卫）和 `soft_rules_only`（仅软规约）——绝不把提示词规约吹成内核硬阻断。
-- **中央 PDP、IFC 污点保险库与 MCP Gateway**：运行 `agent-body mcp --gateway`（上游、Pinning 与蒸馏规则写在 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`），即可让第三方 stdio MCP 统一经过 SHA-256 能力钉扎 **Fail-Closed**、递归提示词注入与不可见 Unicode 扫描、中央 PDP（debug P50=7µs / P99=28µs）、双标签 IFC `secret_ref` 零明文防泄密与 `TrajectoryGuard` 轨迹防环（联合 P99=59.83µs，对抗测试 `42/42` 拦截 / `0.00% ASR`），回环代理额外延迟 **P99 `< 2ms`**；`--gateway-profile minimal` 仅展开 10 个核心前门工具（`3.6 KB`），避免启动时把几十 KB 上游 Schema 塞爆上下文。
+- **中央 PDP、IFC 污点保险库与 MCP Gateway**：运行 `agent-body mcp --gateway`（上游、Pinning 与蒸馏规则写在 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`），即可让第三方 stdio MCP 统一经过 SHA-256 能力钉扎 **Fail-Closed**、递归提示词注入与不可见 Unicode 扫描、中央 PDP（debug P50=7µs / P99=28µs）、双标签 IFC `secret_ref` 零明文防泄密与 `TrajectoryGuard` 轨迹防环（联合 P99=59.83µs，对抗测试 `42/42` 拦截 / `0.00% ASR`），回环代理额外延迟 **P99 `< 2ms`**；`--gateway-profile minimal` 仅展开 10 个核心前门工具（`3,589 B`），避免启动时把几十 KB 上游 Schema 塞爆上下文。
 - **Opt-In Shell Shim 与双轨稳定控制面**：对于缺乏原生 `PreToolUse` 的客户端，第 **34** 组 CLI `agent-body shim {install,status,uninstall}` 提供按需启用的薄垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、只读快路径 **`p50=1µs / p99=21µs`**；后台则配合双轨 `VQueue`（在线 P99 抖动 `-8.87%`）、原子认领 `task_claim`（12 Agent 零脑裂）、Ed25519 联邦令牌、TTL CoW 状态分支与 `MemoryRecord v2` 品质治理（`detail`/`quality`/`boost`/`downweight`/`govern`/`recompile`，UTF-8 边界预算 P95=`2.408ms`）及 `ColdExportReport` 离线一致性导出，让多智能体协作真正经得起长期运转。
 
 ---
@@ -103,7 +103,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
   - 真实编码任务 A/B 基线：`Track 3`（跨会话/长任务）**`cache_inclusive -47.28%` / `uncached -19.29%`**；单次冷启动轻量探索 `Track 1` 为 **`+1.11%`**（明确存在冷前缀开销，因此我们克制盲目注入）；
   - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1062 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1114 项全工作区自动化测试**（29 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 

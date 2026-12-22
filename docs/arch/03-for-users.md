@@ -88,7 +88,7 @@ agent-body close session-20261118-01 --clean-temp
 
 | 发行版 | Release 二进制 | 运行依赖 | 定位与快速自检 |
 |---|---|---|---|
-| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（43 MCP 默认 `core`［别名 `minimal`］10 工具 `3.6 KB`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
+| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（43 MCP 默认 `core`［别名 `minimal`］10 工具 `3,589 B`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
 | **政务云 AIOps 探针（冻结参考）** | `agent-body-probe` (`6.7 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | 服务器与政务云只读采集参考构建（`--manifest-path distributions/aiops-probe/Cargo.toml`） |
 | **DBA 专项哨兵（冻结参考）** | `agent-body-dba` (`6.4 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | PG / 达梦 / 金仓配置诊断参考构建（`--manifest-path distributions/dba-sentinel/Cargo.toml`） |
 | **纯微内核验证版（冻结参考）** | `agent-body-kernel-minimal` (`3.9 MB`) | **纯 Rust（0 `contrib`）** | 微内核目录表与 Hooks 最小验证参考构建（`--manifest-path distributions/kernel-minimal/Cargo.toml`） |
@@ -103,7 +103,7 @@ agent-body memory search "数据库连接池排障" --hybrid # 混合检索记�
 ```
 
 ### 方式 2：AI Agent MCP 原生挂载（智能体首选）
-在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位［别名 `minimal`］暴露 10 个核心工具 `3.6 KB`，支持切换至 `full` 43 个全量工具；如需聚合外部 MCP Server 可使用 `agent-body mcp --gateway --gateway-profile minimal|full` 并在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，详见 `docs/manual/04-mcp-integration.md`）：
+在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位［别名 `minimal`］暴露 10 个核心工具 `3,589 B`，支持切换至 `full` 43 个全量工具；如需聚合外部 MCP Server 可使用 `agent-body mcp --gateway --gateway-profile minimal|full` 并在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，详见 `docs/manual/04-mcp-integration.md`）：
 ```json
 {
   "mcpServers": {

@@ -103,7 +103,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 1. 快速语法与类型检查 (耗时约 2~4 秒)
 cargo check
 
-# 2. 运行全工作区 1062 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
+# 2. 运行全工作区 1114 项自动化测试套件（含根包、kernel/protocol/sdk/dba、contrib 与 distributions）
 RUST_TEST_THREADS=1 cargo test --workspace
 
 # 2b. 单独校验微内核防腐边界、Playwright WebUI 10 视图 / 14 大工作台 + 老库迁移 E2E 与精简发行版（Maintenance-Only 冻结参考构建）
@@ -182,7 +182,7 @@ sequenceDiagram
 
     Dev->>Impl: 创建 MyStorageProvider 结构体
     Dev->>Impl: 实现 impl StorageProvider for MyStorageProvider
-    Note over Impl: 实现 64 个核心方法，并按能力实现 EventLogStore / AuditStore / CoordinationStore / MemoryGovernanceStore / MemoryTouchStore / BenchmarkStore / MeshStore / ContinuityStore
+    Note over Impl: 实现 66 个核心方法，并按能力实现 EventLogStore / AuditStore / CoordinationStore / MemoryGovernanceStore / MemoryTouchStore / BenchmarkStore / MeshStore / ContinuityStore
     Dev->>Facade: 在 Storage::from_config 中注册分支匹配
     Dev->>Dev: 编写单元测试验证 CRUD 与 FTS 行为
 ```

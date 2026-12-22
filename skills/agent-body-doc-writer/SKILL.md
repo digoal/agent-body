@@ -14,7 +14,7 @@ description: 指导 Agent 编写与同步 agent-body 使用手册（`docs/manual
 写技术文档不是堆砌名词，更不是凭空编造。编写本项目的任何文档，必须严格遵守以下 **六大铁律**：
 
 1. **代码真实性第一（Zero Hallucination）**：
-   - 所有的命令参数、子命令名称、配置项键名、MCP 工具名称（共 43 个）、JSON 返回结构，必须直接源自 `src/` 源码（如 `src/cli_args.rs`, `src/cli_subcommands.rs`, `src/api/mcp_schemas*.rs`, `src/api/mcp_tools/mod.rs`, `src/config/mod.rs`, `src/body/`），绝不允许擅自发明不存在的命令或参数。
+   - 所有的命令参数、子命令名称、配置项键名、MCP 工具名称（共 43 个）、JSON 返回结构，必须直接源自 `src/` 源码（如 `src/cli_args.rs`, `src/cli_subcommands.rs`, `src/cli_subcommands/{data,ops}.rs`, `src/api/mcp_schemas*.rs`, `src/api/mcp_tools/mod.rs`, `src/config/mod.rs`, `src/body/`），绝不允许擅自发明不存在的命令或参数。
    - 遵循 **三层命名兼容纪律**：对外文档叙事统一围绕 **「脑体分离 · Agent 本体（宿主机具身底座）」**，同时工程标识（`agent-body`、`body_*`、`~/.agent-body/`）100% 保持原样不误导改动。
    - 凡涉及运行依赖、环境要求与部署配置，必须严格注明**“必选 (Required)”**与**“可选 (Optional)”**，并在 [INSTALL.md](../../INSTALL.md) 与 [config.example.toml](../../config.example.toml) 中保持事实对齐。
 2. **命令必须实跑验证（Execution-Verified）**：
@@ -86,7 +86,7 @@ flowchart TD
 - `src/mesh/`：`MeshEnvelope v1.0` HMAC-SHA256 签名防重放、跨机图谱、双向脱敏对话与沙盒收件箱投递；
 - `src/feedback/` & `src/audit/`：`user_feedback.md` 双向同步、`FreshnessReconciler`、`P1~P5` 自进化探针与双域审计流水；
 - `src/benchmark/`：`v4.1` 实证评测引擎（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）；
-- **活体治理 9 大核心模块与环境变量参考**：`src/memory/{revision,override_engine}.rs`（分级降级与 Append-Only 原子覆盖）、`src/scanner/semantic_chunks.rs`（`asset_segments` 切片）、`src/ecosystem/{skill_vault,governance}.rs`（SKILL 冷库与 4D 碰撞防重）、`src/hooks/write_through.rs`（三道写穿屏障）、`src/session/ephemeral_ledger.rs`（临时环境回收账本）、`src/feedback/anti_entropy.rs`（6D 反熵增三端对等）、`src/web/{policy_guard,parity_api/*}.rs` 与前端 `07_fact_manual.js` / `08_memory_override.js`（文档须如实区分 WebUI+REST 与仅 REST 入口，并同步核对 `docs/manual/06-advanced-features.md` 第 19 节 19 个 `AGENT_BODY_*` 环境变量参考）。
+- **活体治理 9 大核心模块与环境变量参考**：`src/memory/{revision,override_engine}.rs`（分级降级与 Append-Only 原子覆盖）、`src/scanner/semantic_chunks.rs`（`asset_segments` 切片）、`src/ecosystem/{skill_vault,governance}.rs`（SKILL 冷库与 4D 碰撞防重）、`src/hooks/write_through.rs`（三道写穿屏障）、`src/session/ephemeral_ledger.rs`（临时环境回收账本）、`src/feedback/anti_entropy.rs`（6D 反熵增三端对等）、`src/web/{policy_guard,parity_api/*}.rs` 与前端 `07_fact_manual.js` / `08_memory_override.js`（文档须如实区分 WebUI+REST 与仅 REST 入口，并同步核对 `docs/manual/06-advanced-features.md` 第 19 节 42 个 `AGENT_BODY_*` 环境变量参考）。
 
 ### 步骤 2: 实操命令获取真实输出
 针对文档中需要出现的示例，在终端中以 release 二进制执行捕获：
@@ -131,7 +131,7 @@ flowchart TD
 
 ## 五、自检 Checklist（发布文档前必对）
 
-- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/cli_subcommands.rs`（34 个顶级子命令）中的定义 100% 吻合？
+- [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/cli_subcommands.rs` / `src/cli_subcommands/{data,ops}.rs`（34 个顶级子命令）中的定义 100% 吻合？
 - [ ] 文档中的 MCP 工具名是否与 `src/api/mcp_schemas.rs` / `src/api/mcp_tools/mod.rs`（共 43 个）100% 吻合？
 - [ ] 文档中贴出的 JSON 输出是否经过实际命令运行捕获，而非凭空假想？
 - [ ] Mermaid 节点文字中的括号是否全部加了双引号（防渲染崩溃）？

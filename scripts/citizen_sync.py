@@ -43,7 +43,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C03",
         "ring": "Ring 1 · 内核与契约源头",
         "name": "CLI 命令树、子命令参数与 `--help` 文本",
-        "paths": ["src/main.rs", "src/cli_args.rs", "src/cli_subcommands.rs", "src/cli_handlers/"],
+        "paths": ["src/main.rs", "src/cli_args.rs", "src/cli_subcommands.rs", "src/cli_subcommands/", "src/cli_handlers/"],
         "verify": "make evolution-check && cargo test --test cli_e2e",
     },
     {

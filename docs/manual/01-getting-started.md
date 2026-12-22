@@ -37,7 +37,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 bash scripts/install.sh
 agent-body init --client claude --profile core
 ```
-> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3.6 KB`）。如需从源码构建，请继续看下面 2.1。
+> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建，请继续看下面 2.1。
 
 ### 2.1 编译 Release 生产二进制
 进入项目根目录，直接使用 Cargo 执行生产编译优化：

@@ -1,6 +1,6 @@
 # Agent Body 30 天外部 Canary 外测协议（`R7-T5`）
 
-> 目标：在作者宿主机之外，向真实开发者开放并收集连续 5–30 天的实际工程使用反馈，重点验证 **Track 3（跨会话/重复上下文工作流）** 的开箱收益与运维摩擦，并严格执行项目止损红线。
+> 目标：在作者宿主机之外，向真实开发者开放并收集连续 5–30 天的实际工程使用反馈，重点验证 **Track 3（跨会话/重复上下文工作流）** 的开箱收益与运维摩擦，并严格执行项目止损红线。当前推荐体验版本为 **`v1.4.0`**（在 `v1.2.0`–`v1.3.0` 基础上新增 RFC 24 MCP Gateway 与 Opt-In Shell Shim，详见 [`v1.4.0.md`](../releases/v1.4.0.md)）；下方 A/B 基线数据严格保留自 `v1.2.0` GA 68 组可复现归档。
 
 ---
 
@@ -49,7 +49,7 @@ agent-body memory digest
 ```
 
 > 档位与命令边界说明：
-> - `core` 档位（10 个核心 MCP 工具，净 `inputSchema` `2,704 B` / `tools_schema` `3,520 B` / MCP `tools/list` 实测 `tools` 数组 `3,520 B`、完整响应 `3,564 B`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
+> - `core` 档位（10 个核心 MCP 工具，净 `inputSchema` `2,828 B` / `tools_schema` `3,589 B` / MCP `tools/list` 实测 `tools` 数组 `3,589 B`、`result` `3,599 B`、完整响应 `3,633 B`）已包含 `body_brief` / `body_memory_search` 的 `include_receipt`、`body_memory_add` 的 `supersedes_id` / `expected_version`，以及 `body_state` 的 `handoff_save` / `handoff_resume`（对应 CLI `agent-body body handoff` / `agent-body body resume`）。全档位矩阵见 [`04-mcp-integration.md`](../manual/04-mcp-integration.md)。
 > - 若需记忆显式退役与演进链追溯：CLI 使用 `agent-body memory audit --retire-id <id>` / `agent-body memory audit --history-id <id>`（任意档位可用）；MCP 侧工具为 `body_memory_audit`（需切换至 `--profile full`）。
 > - 接力胶囊为**单大脑一次性接管**：首个大脑调用 `handoff_resume` 消费后，后续大脑拉取将看到 `already_resumed_by` 提示，避免双大脑并发续写冲突。
 > - 团队仓库注意：`.claude/settings.local.json` 与 `.claude/hooks/` 含本机绝对路径及个人桥接脚本，建议连同 `.agent-body/` 一并加入 `.gitignore`（切勿提交到团队仓库）；若需让 `rg` 加载仓库 `.ripgreprc`，请设置 `export RIPGREP_CONFIG_PATH="<repo>/.ripgreprc"`；若仓库已跟踪 `CLAUDE.md` / `.ripgreprc`，提交前请先用 `git diff` 确认托管区块是否需要保留（或按需加入 `.gitignore`）。需要回退卸载时运行 `agent-body uninstall --out-dir . --purge-data`（可先 `--dry-run` 预览，仅剥离 `agent-body` 托管区块与桥接条目，不误删已有规则）并按提示移除客户端 MCP 配置（`claude mcp remove agent-body`、`~/.claude.json`、`<repo>/.mcp.json`、`~/.codex/config.toml`、`~/.cursor/mcp.json`、`~/.gemini/config/mcp_config.json` / `~/.gemini/antigravity/mcp_config.json`），零宿主机破坏且即使旧 Hook、`agent-body mcp` 或其他 CLI 入口在清理后仍被触发，也不会重建 `~/.agent-body/`。

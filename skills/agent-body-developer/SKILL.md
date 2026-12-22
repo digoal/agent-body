@@ -184,7 +184,7 @@ flowchart TD
 ### 场景 A: 新增一个 MCP 宿主感知工具
 1. 在 `src/api/mcp_schemas.rs` 或 `src/api/mcp_schemas_ops.rs` 中追加工具定义，给出清晰的 `description` 与 JSON Schema 参数校验。
 2. 在 `src/api/mcp_tools/mod.rs` 及其子模块（`core_handlers.rs` / `infra_handlers.rs` / `body_handlers.rs`）中注入执行代码（必填参数缺失须显式返回错误，禁止静默降级）。
-3. 在 `src/cli_args.rs`、`src/cli_subcommands.rs` 与 `src/cli_handlers/` 及 `src/web/` (`server.rs` + `parity_api/`) 保持 1:1:1 对等支持。
+3. 在 `src/cli_args.rs`、`src/cli_subcommands.rs`、`src/cli_subcommands/{data,ops}.rs` 与 `src/cli_handlers/` 及 `src/web/` (`server.rs` + `parity_api/`) 保持 1:1:1 对等支持。
 4. 运行 `cargo test --test mcp_all_tools_e2e` 与 `cargo test --test web_full_e2e` 确保全矩阵 E2E 与 Parity 契约全绿。
 
 ### 场景 B: 扩展图智能与依赖推演规则

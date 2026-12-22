@@ -349,7 +349,7 @@ docker run -d \
    ```
 2. **导出 `RIPGREP_CONFIG_PATH` 与按需开启 MCP 减税档位**：
    - 在 `~/.bashrc` / `~/.profile` 持久化 `export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"`；
-   - 默认 `mcp_profile = "core"`（别名 `"minimal"`，10 个核心工具 / `3.6 KB`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；如需聚合外部 MCP Server，可在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]` 并运行 `agent-body mcp --gateway --gateway-profile minimal|full`；记忆退役/历史追溯可在任意档位使用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或在需要 MCP `body_memory_audit` 等全量能力时显式设 `"full"`（43 个工具，全档位矩阵见 `docs/manual/04-mcp-integration.md`）；
+   - 默认 `mcp_profile = "core"`（别名 `"minimal"`，10 个核心工具 / `3,589 B`，已内置 `include_receipt` 与 `body_memory_add` 的 `supersedes_id`/`expected_version`，可直接通过 `agent-body init --profile core` 一键冷启动初始化）；如需聚合外部 MCP Server，可在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]` 并运行 `agent-body mcp --gateway --gateway-profile minimal|full`；记忆退役/历史追溯可在任意档位使用 CLI `agent-body memory audit --retire-id <ID>` / `--history-id <ID>`，或在需要 MCP `body_memory_audit` 等全量能力时显式设 `"full"`（43 个工具，全档位矩阵见 `docs/manual/04-mcp-integration.md`）；
    - 如需临时旁路 Token 守卫，可设置环境变量 `AGENT_BODY_TOKEN_GUARD=0` 或 `AGY_TOKEN_OPTIMIZER=0`。
 
 ---
