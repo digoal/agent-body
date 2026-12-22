@@ -220,11 +220,17 @@ impl FreshnessReconciler {
         }
 
         // 2. 属性图幽灵节点剪枝（已关闭 port / 失踪 file / 失踪 project）
-        let live_port_ids: HashSet<String> = ProcessNetTopology::scan_listening_ports()
-            .map(|ports| ports.into_iter().map(|p| format!("port:{}", p.port)).collect())
-            .unwrap_or_default();
-
         let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
+        let has_port_nodes = fact_nodes
+            .iter()
+            .any(|n| n.node_type == "port" && !n.id.contains("bench:") && !n.id.contains("demo:"));
+        let live_port_ids: HashSet<String> = if has_port_nodes {
+            ProcessNetTopology::scan_listening_ports()
+                .map(|ports| ports.into_iter().map(|p| format!("port:{}", p.port)).collect())
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
         for node in &fact_nodes {
             if node.id.contains("bench:") || node.id.contains("demo:") {
                 continue;
