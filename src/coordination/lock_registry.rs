@@ -74,38 +74,44 @@ impl LockRegistry {
             trimmed.to_string()
         };
         let is_abs = anchored.starts_with('/');
-        let mut segments: Vec<&str> = Vec::new();
+        let mut resolved = if is_abs {
+            PathBuf::from("/")
+        } else {
+            PathBuf::new()
+        };
+        let mut has_leading_parent = false;
         for seg in anchored.split('/') {
             if seg.is_empty() || seg == "." {
                 continue;
             }
             if seg == ".." {
-                if is_abs || segments.last().is_some_and(|s| *s != "..") {
-                    segments.pop();
+                if !has_leading_parent && !resolved.as_os_str().is_empty() {
+                    if let Ok(canon) = std::fs::canonicalize(&resolved) {
+                        resolved = canon;
+                    }
+                    if (!resolved.pop() || resolved.as_os_str().is_empty()) && is_abs {
+                        resolved = PathBuf::from("/");
+                    }
+                } else if is_abs {
+                    resolved = PathBuf::from("/");
                 } else {
-                    segments.push("..");
+                    has_leading_parent = true;
+                    resolved.push("..");
                 }
             } else {
-                segments.push(seg);
+                resolved.push(seg);
+                if !has_leading_parent {
+                    if let Ok(canon) = std::fs::canonicalize(&resolved) {
+                        resolved = canon;
+                    }
+                }
             }
         }
-        let lexical = if is_abs {
-            if segments.is_empty() {
-                "/".to_string()
-            } else {
-                format!("/{}", segments.join("/"))
-            }
-        } else if segments.is_empty() {
-            ".".to_string()
-        } else {
-            segments.join("/")
-        };
-
-        let resolved = if !is_abs && segments.first().is_some_and(|s| *s == "..") {
-            PathBuf::from(&lexical)
-        } else {
-            let full = PathBuf::from(&lexical);
-            let mut cur: &Path = full.as_path();
+        if resolved.as_os_str().is_empty() {
+            resolved = PathBuf::from(if is_abs { "/" } else { "." });
+        }
+        if !has_leading_parent {
+            let mut cur: &Path = resolved.as_path();
             let mut tail: Vec<OsString> = Vec::new();
             while !cur.exists() {
                 let Some(name) = cur.file_name() else {
@@ -117,17 +123,15 @@ impl LockRegistry {
                 };
                 cur = parent;
             }
-            if cur.as_os_str().is_empty() {
-                full
-            } else if let Ok(mut canon) = std::fs::canonicalize(cur) {
-                for comp in tail.into_iter().rev() {
-                    canon.push(comp);
+            if !cur.as_os_str().is_empty() {
+                if let Ok(mut canon) = std::fs::canonicalize(cur) {
+                    for comp in tail.into_iter().rev() {
+                        canon.push(comp);
+                    }
+                    resolved = canon;
                 }
-                canon
-            } else {
-                full
             }
-        };
+        }
 
         let mut out = resolved.to_string_lossy().to_string();
         if is_dir {
@@ -140,6 +144,108 @@ impl LockRegistry {
         } else {
             out
         }
+    }
+
+    pub(super) fn guard_resource_write_store_for_session(
+        storage: &dyn crate::storage::CoordinationStore,
+        resource_type: &str,
+        resource_id: &str,
+        holder_agent: Option<&str>,
+        session_id: Option<&str>,
+        fencing_token: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let rt_enum = ResourceType::from_str_loose(resource_type);
+        let norm_id = Self::normalize_resource_id(&rt_enum, resource_id);
+        let norm_rt = rt_enum.as_str();
+        let now = chrono::Utc::now();
+        let active_locks: Vec<crate::storage::models::CoordinationLock> = storage
+            .list_coordination_locks(None)?
+            .into_iter()
+            .filter(|l| !super::is_lock_expired_at(&l.expires_at, now))
+            .collect();
+
+        let matching: Vec<&crate::storage::models::CoordinationLock> = active_locks
+            .iter()
+            .filter(|l| {
+                (l.resource_type == norm_rt && l.resource_id == norm_id)
+                    || crate::storage::capabilities::lock_paths_conflict(
+                        norm_rt,
+                        &norm_id,
+                        &l.resource_type,
+                        &l.resource_id,
+                    )
+            })
+            .collect();
+
+        let clean_holder = holder_agent.map(str::trim).filter(|s| !s.is_empty());
+        let caller_meta = session_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| serde_json::json!({ "session_id": s }));
+        let is_same_caller = |lock: &crate::storage::models::CoordinationLock| -> bool {
+            clean_holder.is_some_and(|h| {
+                crate::storage::capabilities::lock_same_owner(
+                    h,
+                    caller_meta.as_ref(),
+                    &lock.holder_agent,
+                    lock.metadata.as_ref(),
+                )
+            })
+        };
+
+        if let Some(tok) = fencing_token {
+            let Some(matched) = matching
+                .iter()
+                .copied()
+                .find(|l| super::CoordinationEngine::extract_fencing_token(l) == Some(tok))
+            else {
+                anyhow::bail!(
+                    "stale or invalid fencing_token {} for {}:{}",
+                    tok,
+                    norm_rt,
+                    norm_id
+                );
+            };
+            if clean_holder.is_some() && matched.scope == "exclusive" && !is_same_caller(matched) {
+                anyhow::bail!(
+                    "fencing_token {} belongs to holder '{}' (different owner/session)",
+                    tok,
+                    matched.holder_agent
+                );
+            }
+            for other in &matching {
+                if !crate::storage::capabilities::lock_same_owner(
+                    &other.holder_agent,
+                    other.metadata.as_ref(),
+                    &matched.holder_agent,
+                    matched.metadata.as_ref(),
+                ) && (other.scope == "exclusive" || other.scope == "shared")
+                {
+                    anyhow::bail!(
+                        "resource {}:{} has conflicting {} lock held by '{}'",
+                        norm_rt,
+                        norm_id,
+                        other.scope,
+                        other.holder_agent
+                    );
+                }
+            }
+            return Ok(());
+        }
+
+        for lock in matching {
+            if (lock.scope == "exclusive" || lock.scope == "shared") && !is_same_caller(lock) {
+                anyhow::bail!(
+                    "resource {}:{} is {} locked by '{}' (lock_id={}); provide matching holder/fencing_token",
+                    norm_rt,
+                    norm_id,
+                    lock.scope,
+                    lock.holder_agent,
+                    lock.lock_id
+                );
+            }
+        }
+        Ok(())
     }
 
     /// 资源标识规范化清洗
@@ -259,5 +365,35 @@ mod tests {
 
         let h3 = LockRegistry::hash_to_i64(&ResourceType::Port, "8081");
         assert_ne!(h1, h3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_aud035_normalize_symlink_before_parent_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "ab_lock_norm_symlink_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let secret_dir = base.join("real_parent");
+        let deep = secret_dir.join("deep");
+        let wrapper = base.join("wrapper");
+        std::fs::create_dir_all(&deep).expect("mkdir deep");
+        std::fs::create_dir_all(&wrapper).expect("mkdir wrapper");
+        let secret = secret_dir.join("secret.txt");
+        std::fs::write(&secret, "x").expect("write secret");
+        let link = wrapper.join("link");
+        std::os::unix::fs::symlink(&deep, &link).expect("symlink");
+
+        let norm_via_link = LockRegistry::normalize_resource_id(
+            &ResourceType::File,
+            &format!("{}/../secret.txt", link.display()),
+        );
+        let norm_secret = LockRegistry::normalize_resource_id(
+            &ResourceType::File,
+            &secret.to_string_lossy(),
+        );
+        assert_eq!(norm_via_link, norm_secret);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

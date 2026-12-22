@@ -315,16 +315,73 @@ pub(super) fn slugify(raw: &str) -> String {
 }
 
 fn redact_opt(val: Option<String>) -> Option<String> {
-    val.map(|s| SecretRedactor::redact(&s))
+    val.map(|s| SecretRedactor::redact_single_line(&s))
+}
+
+struct LedgerLockGuard {
+    path: PathBuf,
+}
+
+impl LedgerLockGuard {
+    fn acquire(ledger_dir: &Path) -> Result<Self> {
+        fs::create_dir_all(ledger_dir)
+            .with_context(|| format!("创建会话资源账本目录失败: {:?}", ledger_dir))?;
+        let path = ledger_dir.join(".ledger.lock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if let Ok(meta) = fs::metadata(&path) {
+                        if let Ok(modified) = meta.modified() {
+                            if modified.elapsed().map(|d| d.as_secs() > 30).unwrap_or(false) {
+                                if let Err(err) = fs::remove_file(&path) {
+                                    if err.kind() != std::io::ErrorKind::NotFound {
+                                        eprintln!(
+                                            "[EphemeralLedger][WARN] 清理陈旧账本锁失败 ({}): {}",
+                                            path.display(),
+                                            err
+                                        );
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        anyhow::bail!("会话资源账本繁忙（锁超时）: {}", path.display());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+impl Drop for LedgerLockGuard {
+    fn drop(&mut self) {
+        if let Err(err) = fs::remove_file(&self.path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "[EphemeralLedger][WARN] 释放账本锁失败 ({}): {}",
+                    self.path.display(),
+                    err
+                );
+            }
+        }
+    }
 }
 
 pub(super) fn append_entry(ledger_dir: &Path, entry: &EphemeralResourceEntry) -> Result<()> {
     let path = ledger_path(ledger_dir, &entry.session_id)?;
-    fs::create_dir_all(ledger_dir)
-        .with_context(|| format!("创建会话资源账本目录失败: {:?}", ledger_dir))?;
+    let _lock = LedgerLockGuard::acquire(ledger_dir)?;
     let mut sanitized = entry.clone();
+    sanitized.id = SecretRedactor::redact_single_line(&sanitized.id);
+    sanitized.path = redact_opt(sanitized.path);
+    sanitized.container_id = redact_opt(sanitized.container_id);
     sanitized.command = redact_opt(sanitized.command);
-    sanitized.purpose = SecretRedactor::redact(&sanitized.purpose);
+    sanitized.purpose = SecretRedactor::redact_single_line(&sanitized.purpose);
     let line = serde_json::to_string(&sanitized)?;
     let mut file = OpenOptions::new()
         .create(true)
@@ -332,6 +389,7 @@ pub(super) fn append_entry(ledger_dir: &Path, entry: &EphemeralResourceEntry) ->
         .open(&path)
         .with_context(|| format!("打开会话资源账本失败: {:?}", path))?;
     writeln!(file, "{}", line)?;
+    file.flush()?;
     Ok(())
 }
 
@@ -344,18 +402,35 @@ pub fn load_session_resources(
     if !path.exists() {
         return Ok(Vec::new());
     }
+    let _lock = LedgerLockGuard::acquire(ledger_dir).ok();
     let file = fs::File::open(&path).with_context(|| format!("读取账本失败: {:?}", path))?;
     let reader = BufReader::new(file);
     let mut order: Vec<String> = Vec::new();
     let mut by_id: HashMap<String, EphemeralResourceEntry> = HashMap::new();
-    for line_res in reader.lines() {
-        let Ok(line) = line_res else { continue };
+    for (idx, line_res) in reader.lines().enumerate() {
+        let Ok(line) = line_res else {
+            eprintln!(
+                "[EphemeralLedger][WARN] 读取账本行失败 ({}:{}): 行编码异常",
+                path.display(),
+                idx + 1
+            );
+            continue;
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(mut entry) = serde_json::from_str::<EphemeralResourceEntry>(trimmed) else {
-            continue;
+        let mut entry = match serde_json::from_str::<EphemeralResourceEntry>(trimmed) {
+            Ok(e) => e,
+            Err(err) => {
+                eprintln!(
+                    "[EphemeralLedger][WARN] 跳过损坏的账本记录 ({}:{}): {}",
+                    path.display(),
+                    idx + 1,
+                    err
+                );
+                continue;
+            }
         };
         if let Some(prev) = by_id.get(&entry.id) {
             entry.created_at = prev.created_at.clone();
@@ -402,12 +477,15 @@ pub fn register_resource_in_dir(
         path: input.path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         pid: input.pid,
         port: input.port,
-        command: input.command.map(|s| SecretRedactor::redact(s.trim())).filter(|s| !s.is_empty()),
+        command: input
+            .command
+            .map(|s| SecretRedactor::redact_single_line(s.trim()))
+            .filter(|s| !s.is_empty()),
         container_id: input
             .container_id
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
-        purpose: SecretRedactor::redact(&if input.purpose.trim().is_empty() {
+        purpose: SecretRedactor::redact_single_line(&if input.purpose.trim().is_empty() {
             format!("{} resource", input.kind.as_str())
         } else {
             input.purpose.trim().to_string()
@@ -498,5 +576,56 @@ pub(super) fn looks_like_temp_path(raw: &str, allowlist_roots: &[PathBuf]) -> bo
         || low.contains("/.agent-body/tmp/")
         || low.contains("/scratch/")
         || low.starts_with("$tmpdir/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn test_aud034_append_redacts_all_sensitive_fields_and_skips_corrupt_lines() {
+        let dir = std::env::temp_dir().join(format!(
+            "ab_ephemeral_ledger_test_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let secret = "sk-proj-1234567890abcdef1234567890abcdef";
+        let entry = EphemeralResourceEntry {
+            id: format!("id-{}", secret),
+            session_id: "sess-redaction".to_string(),
+            kind: ResourceKind::VerifyProcess,
+            disposition: ResourceDisposition::Ephemeral,
+            path: Some(format!("/tmp/app?token={}", secret)),
+            pid: Some(42),
+            port: Some(8080),
+            command: Some(format!("curl -H 'Authorization: Bearer {}'", secret)),
+            container_id: Some(format!("cid-{}", secret)),
+            purpose: format!("debug with api_key={}", secret),
+            status: ResourceStatus::Active,
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        append_entry(&dir, &entry).expect("append");
+
+        let path = ledger_path(&dir, "sess-redaction").expect("ledger_path");
+        let raw = fs::read_to_string(&path).expect("read raw");
+        assert!(!raw.contains(secret), "secret leaked into ledger: {raw}");
+
+        {
+            let mut f = OpenOptions::new().append(true).open(&path).expect("open append");
+            writeln!(f, "{{not valid json").expect("write corrupt");
+        }
+        let loaded = load_session_resources(&dir, "sess-redaction").expect("load");
+        assert_eq!(loaded.len(), 1);
+        assert!(!loaded[0].id.contains(secret));
+        assert!(!loaded[0].path.as_deref().unwrap_or("").contains(secret));
+        assert!(!loaded[0].container_id.as_deref().unwrap_or("").contains(secret));
+        assert!(!loaded[0].command.as_deref().unwrap_or("").contains(secret));
+        assert!(!loaded[0].purpose.contains(secret));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 

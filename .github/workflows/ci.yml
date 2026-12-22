@@ -56,10 +56,12 @@ jobs:
         run: cargo test --locked --workspace --tests
 
       - name: Verify optional kernel runtime bridge
-        run: cargo test --locked --features kernel-runtime --lib body::kernel_runtime::tests
+        run: RUST_TEST_THREADS=1 cargo test --locked --features kernel-runtime --lib
 
       - name: Verify standalone contrib extensions and slim distributions
-        run: make check-extensions
+        run: |
+          make check-extensions
+          make test-extensions
 
       - name: Validate Dockerfile syntax (Ubuntu)
         if: runner.os == 'Linux'
@@ -188,6 +190,9 @@ jobs:
 
       - name: Run real-browser WebUI E2E (non-loopback + loopback)
         run: python3 scripts/verify_webui_e2e.py --mode both --bin target/debug/agent-body
+
+      - name: Run presentation decks Playwright verification
+        run: python3 scripts/verify_presentations.py
 
   release-artifacts:
     name: Build Release Artifacts (${{ matrix.target }})

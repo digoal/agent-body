@@ -4,6 +4,7 @@ pub mod mcp_gateway;
 pub mod native;
 pub mod native_render;
 pub mod shell_shim;
+mod shell_shim_net_sql;
 mod shell_shim_rules;
 pub mod shim_lifecycle;
 

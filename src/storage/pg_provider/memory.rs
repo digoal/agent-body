@@ -44,6 +44,7 @@ fn map_memory_row(row: &postgres::Row) -> Result<MemoryRecord> {
 }
 
 fn parse_pg_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::TimeZone;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -51,9 +52,33 @@ fn parse_pg_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
         return Some(dt.with_timezone(&chrono::Utc));
     }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f%#z",
+        "%Y-%m-%d %H:%M:%S%#z",
+        "%Y-%m-%dT%H:%M:%S%.f%#z",
+        "%Y-%m-%dT%H:%M:%S%#z",
+    ] {
+        if let Ok(dt) = chrono::DateTime::parse_from_str(trimmed, fmt) {
+            return Some(dt.with_timezone(&chrono::Utc));
+        }
+    }
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+    ] {
         if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(trimmed, fmt) {
-            return Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc));
+            return chrono::Local
+                .from_local_datetime(&naive)
+                .single()
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .or_else(|| {
+                    Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+                        naive,
+                        chrono::Utc,
+                    ))
+                });
         }
     }
     None
@@ -487,6 +512,20 @@ impl PgStorageProvider {
     }
 }
 
+impl PgStorageProvider {
+    pub(crate) fn list_memory_sensitive_map(&self) -> Result<std::collections::HashMap<String, bool>> {
+        let mut client = self.lock_client()?;
+        let rows = client.query("SELECT id, COALESCE(sensitive, FALSE) FROM memories", &[])?;
+        let mut map = std::collections::HashMap::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.get(0);
+            let sens: bool = row.get(1);
+            map.insert(id, sens);
+        }
+        Ok(map)
+    }
+}
+
 impl crate::storage::MemoryGovernanceStore for PgStorageProvider {
     fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
         self.impl_get_memory_by_id(id)
@@ -498,5 +537,26 @@ impl crate::storage::MemoryGovernanceStore for PgStorageProvider {
         query: Option<&str>,
     ) -> Result<Vec<MemoryRecord>> {
         self.impl_list_quarantined_memories(limit, query)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aud035_parse_pg_timestamp_formats() {
+        let rfc = parse_pg_timestamp("2026-12-22T09:00:00+08:00").expect("rfc3339");
+        assert_eq!(rfc.to_rfc3339(), "2026-12-22T01:00:00+00:00");
+
+        let pg_short = parse_pg_timestamp("2026-12-22 09:00:00+08").expect("pg short tz");
+        assert_eq!(pg_short.to_rfc3339(), "2026-12-22T01:00:00+00:00");
+
+        let pg_frac = parse_pg_timestamp("2026-12-22 09:00:00.123456+08:00").expect("pg frac tz");
+        assert_eq!(pg_frac.timestamp(), rfc.timestamp());
+
+        let naive = parse_pg_timestamp("2026-12-22 09:00:00").expect("naive");
+        assert!(naive.timestamp() > 0);
+        assert!(parse_pg_timestamp("   ").is_none());
     }
 }

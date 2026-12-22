@@ -212,6 +212,24 @@ impl CoordinationEngine {
 
     /// 下游写入/变更保护：若调用方携带 fencing_token 则强校验仍匹配活动锁且未过期/未易主；
     /// 若未携带 fencing_token，当目标资源或其父路径被其他持有者排他锁定时拒绝写入。
+    pub fn guard_resource_write_store_for_session(
+        storage: &dyn crate::storage::CoordinationStore,
+        resource_type: &str,
+        resource_id: &str,
+        holder_agent: Option<&str>,
+        session_id: Option<&str>,
+        fencing_token: Option<u64>,
+    ) -> Result<()> {
+        LockRegistry::guard_resource_write_store_for_session(
+            storage,
+            resource_type,
+            resource_id,
+            holder_agent,
+            session_id,
+            fencing_token,
+        )
+    }
+
     pub fn guard_resource_write_store(
         storage: &dyn crate::storage::CoordinationStore,
         resource_type: &str,
@@ -219,86 +237,19 @@ impl CoordinationEngine {
         holder_agent: Option<&str>,
         fencing_token: Option<u64>,
     ) -> Result<()> {
-        let rt_enum = ResourceType::from_str_loose(resource_type);
-        let norm_id = LockRegistry::normalize_resource_id(&rt_enum, resource_id);
-        let norm_rt = rt_enum.as_str();
-        let now = Utc::now();
-        let active_locks: Vec<CoordinationLock> = storage
-            .list_coordination_locks(None)?
-            .into_iter()
-            .filter(|l| !is_lock_expired_at(&l.expires_at, now))
-            .collect();
-
-        let matching: Vec<&CoordinationLock> = active_locks
-            .iter()
-            .filter(|l| {
-                (l.resource_type == norm_rt && l.resource_id == norm_id)
-                    || crate::storage::capabilities::lock_paths_conflict(
-                        norm_rt,
-                        &norm_id,
-                        &l.resource_type,
-                        &l.resource_id,
-                    )
-            })
-            .collect();
-
-        if let Some(tok) = fencing_token {
-            let Some(matched) = matching
-                .iter()
-                .copied()
-                .find(|l| Self::extract_fencing_token(l) == Some(tok))
-            else {
-                anyhow::bail!(
-                    "stale or invalid fencing_token {} for {}:{}",
-                    tok,
-                    norm_rt,
-                    norm_id
-                );
-            };
-            if let Some(holder) = holder_agent.map(str::trim).filter(|s| !s.is_empty()) {
-                if matched.scope == "exclusive" && matched.holder_agent != holder {
-                    anyhow::bail!(
-                        "fencing_token {} belongs to holder '{}', not '{}'",
-                        tok,
-                        matched.holder_agent,
-                        holder
-                    );
-                }
-            }
-            for other in &matching {
-                if other.holder_agent != matched.holder_agent
-                    && (other.scope == "exclusive" || other.scope == "shared")
-                {
-                    anyhow::bail!(
-                        "resource {}:{} has conflicting {} lock held by '{}'",
-                        norm_rt,
-                        norm_id,
-                        other.scope,
-                        other.holder_agent
-                    );
-                }
-            }
-            return Ok(());
-        }
-
-        let clean_holder = holder_agent.map(str::trim).filter(|s| !s.is_empty());
-        for lock in matching {
-            if (lock.scope == "exclusive" || lock.scope == "shared")
-                && clean_holder
-                    .map(|h| h != lock.holder_agent)
-                    .unwrap_or(true)
-            {
-                anyhow::bail!(
-                    "resource {}:{} is {} locked by '{}' (lock_id={}); provide matching holder/fencing_token",
-                    norm_rt,
-                    norm_id,
-                    lock.scope,
-                    lock.holder_agent,
-                    lock.lock_id
-                );
-            }
-        }
-        Ok(())
+        let ambient = crate::body::agent_identity::current();
+        let ambient_session = ambient
+            .as_ref()
+            .map(|i| i.session_id.as_str())
+            .filter(|s| !s.is_empty());
+        Self::guard_resource_write_store_for_session(
+            storage,
+            resource_type,
+            resource_id,
+            holder_agent,
+            ambient_session,
+            fencing_token,
+        )
     }
 
     pub fn guard_resource_write(
@@ -864,12 +815,13 @@ impl CoordinationEngine {
         let rt_str = req.resource_type.as_str();
 
         // 2. 死锁环路预检测
+        let applicant_sid = crate::storage::capabilities::extract_lock_session_id(req.metadata.as_ref());
         let active_locks = self.storage.list_coordination_locks(None)?;
         let waits = self.storage.list_lock_wait_queue(None, None)?;
-        let dl_rep = DeadlockDetector::detect_with_request(
+        let dl_rep = DeadlockDetector::detect_with_session_request(
             &active_locks,
             &waits,
-            Some((&req.holder_agent, rt_str, &norm_id, req.scope.as_str())),
+            Some((&req.holder_agent, applicant_sid, rt_str, &norm_id, req.scope.as_str())),
         );
         if dl_rep.has_deadlock {
             if let Some(first) = dl_rep.cycles.into_iter().next() {
@@ -902,7 +854,7 @@ impl CoordinationEngine {
             resource_type: rt_str.to_string(),
             resource_id: norm_id.clone(),
             scope: req.scope.as_str().to_string(),
-            waiting_agent: req.holder_agent.clone(),
+            waiting_agent: DeadlockDetector::owner_key(&req.holder_agent, applicant_sid),
             priority,
             enqueued_at: now.to_rfc3339(),
             timeout_at,
@@ -999,6 +951,64 @@ impl CoordinationEngine {
 mod tests {
     use super::*;
     use crate::storage::Storage;
+
+    #[test]
+    fn test_aud035_guard_resource_write_isolates_same_holder_different_session() {
+        let storage = Storage::open_in_memory().expect("storage");
+        let engine = CoordinationEngine::new(storage.provider().clone());
+        let req = LockRequest {
+            resource_type: ResourceType::File,
+            resource_id: "/tmp/aud035_session_guard.rs".to_string(),
+            scope: LockScope::Exclusive,
+            holder_agent: "same-agent".to_string(),
+            holder_pid: Some(123),
+            ttl_seconds: 60,
+            metadata: Some(serde_json::json!({ "session_id": "sess-a" })),
+        };
+        let lock_res = engine.try_acquire(&req).expect("acquire");
+        let tok = match lock_res {
+            LockResult::Granted { fencing_token, .. } => fencing_token,
+            other => panic!("expected Granted, got {other:?}"),
+        };
+        // Same holder + same session allowed
+        assert!(CoordinationEngine::guard_resource_write_store_for_session(
+            storage.provider().as_ref(),
+            "file",
+            "/tmp/aud035_session_guard.rs",
+            Some("same-agent"),
+            Some("sess-a"),
+            None,
+        )
+        .is_ok());
+        // Same holder + different session denied (with or without fencing token)
+        assert!(CoordinationEngine::guard_resource_write_store_for_session(
+            storage.provider().as_ref(),
+            "file",
+            "/tmp/aud035_session_guard.rs",
+            Some("same-agent"),
+            Some("sess-b"),
+            None,
+        )
+        .is_err());
+        assert!(CoordinationEngine::guard_resource_write_store_for_session(
+            storage.provider().as_ref(),
+            "file",
+            "/tmp/aud035_session_guard.rs",
+            Some("same-agent"),
+            Some("sess-b"),
+            Some(tok),
+        )
+        .is_err());
+        // Same holder + missing session denied when lock declares session_id
+        assert!(CoordinationEngine::guard_resource_write_store(
+            storage.provider().as_ref(),
+            "file",
+            "/tmp/aud035_session_guard.rs",
+            Some("same-agent"),
+            None,
+        )
+        .is_err());
+    }
 
     #[test]
     fn test_coordination_engine_acquire_and_release() {

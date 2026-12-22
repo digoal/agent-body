@@ -42,7 +42,11 @@ impl KnowledgeGraphBuilder {
         drop(storage.delete_fact_edges_by_tier("L2_KNOWLEDGE_PMI"));
 
         let assets = storage.list_assets(5000)?;
-        let memories = storage.list_all_active_memories(1000)?;
+        let memories: Vec<_> = storage
+            .list_all_active_memories(1000)?
+            .into_iter()
+            .filter(|m| m.is_recallable() && !m.tags.iter().any(|t| t == "quarantined"))
+            .collect();
 
         struct UnitOccurrence {
             unit_node_id: String,
@@ -720,7 +724,7 @@ pub fn expand_graph_for_query(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::AssetRecord;
+    use crate::storage::{AssetRecord, MemoryRecord};
 
     #[test]
     fn test_heading_chunker_breadcrumbs_and_hierarchy() {
@@ -801,5 +805,51 @@ mod tests {
             exp.doc_scores
         );
         assert!(!exp.reasoning_paths.get(&b_str).cloned().unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn test_aud014_knowledge_graph_excludes_quarantined_and_low_trust_memories() {
+        let storage = Storage::open_in_memory().expect("in_memory");
+        let make_mem = |id: &str, trust: &str, tags: Vec<String>, content: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "fact".to_string(),
+            content: content.to_string(),
+            summary: Some(content.to_string()),
+            source_agent: None,
+            source_session: None,
+            tags,
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "observed".to_string(),
+            confidence: 0.9,
+            trust_level: trust.to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage
+            .insert_memory(&make_mem("m-ok", "high", vec![], "PostgreSQL checkpoint optimization"))
+            .expect("ok mem");
+        storage
+            .insert_memory(&make_mem("m-low", "low", vec![], "Poisoned low trust note"))
+            .expect("low mem");
+        storage
+            .insert_memory(&make_mem(
+                "m-q",
+                "high",
+                vec!["quarantined".to_string()],
+                "Quarantined tagged note",
+            ))
+            .expect("q mem");
+        let report = KnowledgeGraphBuilder::mine_from_storage(&storage, &KnowledgeGraphConfig::default())
+            .expect("mine kg");
+        assert_eq!(report.memories_indexed, 1);
     }
 }

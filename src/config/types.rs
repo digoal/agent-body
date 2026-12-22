@@ -660,9 +660,9 @@ impl GatewayConfig {
     /// 校验 MCP Gateway 档位、钉扎策略、超时与上游命名空间配置
     pub fn validate(&self) -> anyhow::Result<()> {
         match self.profile.trim().to_ascii_lowercase().as_str() {
-            "minimal" | "full" => {}
+            "minimal" | "core" | "full" | "all" => {}
             other => anyhow::bail!(
-                "未知 gateway.profile: '{}'，仅支持 'minimal' / 'full'",
+                "未知 gateway.profile: '{}'，仅支持 'minimal' / 'core' / 'full' / 'all'",
                 other
             ),
         }

@@ -9,7 +9,7 @@
 use agent_body::api::mcp_schemas::{tool_input_examples, tool_schemas_for_profile};
 use agent_body::config::McpToolProfile;
 use agent_body::ecosystem::plugin_security::{
-    admit_and_audit_plugin, compute_capability_digest, CapabilityPin, PluginTrustState,
+    admit_and_audit_plugin, compute_descriptor_capability_digest, CapabilityPin, PluginTrustState,
 };
 use agent_body::storage::models::AuditQueryFilter;
 use agent_body::storage::Storage;
@@ -95,10 +95,9 @@ fn pin_for(
     manifest: &str,
     descriptors: &[(String, String, serde_json::Value)],
 ) -> CapabilityPin {
-    let schemas: Vec<serde_json::Value> = descriptors.iter().map(|(_, _, s)| s.clone()).collect();
     CapabilityPin {
         plugin_id: plugin_id.to_string(),
-        expected_sha256: compute_capability_digest(manifest.as_bytes(), &schemas),
+        expected_sha256: compute_descriptor_capability_digest(manifest.as_bytes(), descriptors),
         schema_version: "1.0".to_string(),
     }
 }

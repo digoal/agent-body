@@ -101,13 +101,22 @@ fn build_sqlite_event_query_sql(filter: &EventQueryFilter) -> (String, Vec<Box<d
     );
     let mut conditions: Vec<String> = Vec::new();
     let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
+    let since_wide = filter
+        .since_iso
+        .as_deref()
+        .map(crate::storage::event_archive::widened_rfc3339_lower_bound);
+    let until_wide = filter
+        .until_iso
+        .as_deref()
+        .map(crate::storage::event_archive::widened_rfc3339_upper_bound);
+    let has_time_bound = since_wide.is_some() || until_wide.is_some();
     let predicates = [
         ("stream =", filter.stream.as_deref()),
         ("event_type =", filter.event_type.as_deref()),
         ("source_ext =", filter.source_ext.as_deref()),
         ("action_id =", filter.action_id.as_deref()),
-        ("occurred_at >=", filter.since_iso.as_deref()),
-        ("occurred_at <=", filter.until_iso.as_deref()),
+        ("occurred_at >=", since_wide.as_deref()),
+        ("occurred_at <=", until_wide.as_deref()),
     ];
     for (expr, val) in predicates {
         if let Some(v) = val {
@@ -120,7 +129,7 @@ fn build_sqlite_event_query_sql(filter: &EventQueryFilter) -> (String, Vec<Box<d
         sql.push_str(&conditions.join(" AND "));
     }
     sql.push_str(" ORDER BY epoch_seq ASC");
-    if filter.limit > 0 {
+    if filter.limit > 0 && !has_time_bound {
         let limit = filter.limit.min(i64::MAX as usize) as i64;
         dyn_params.push(Box::new(limit));
         sql.push_str(&format!(" LIMIT ?{}", dyn_params.len()));
@@ -167,16 +176,65 @@ impl EventLogStore for SqliteStorageProvider {
         let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(refs.as_slice(), map_event_row)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(anyhow::Error::from)
+        let mut out = Vec::new();
+        for row in rows {
+            let ev = row?;
+            if let Some(since) = filter.since_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, since)
+                    .is_lt()
+                {
+                    continue;
+                }
+            }
+            if let Some(until) = filter.until_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, until)
+                    .is_gt()
+                {
+                    continue;
+                }
+            }
+            out.push(ev);
+            if filter.limit > 0 && out.len() >= filter.limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     fn event_prune_before(&self, stream: &str, before_iso: &str) -> Result<usize> {
         let conn = self.lock_conn()?;
-        Ok(conn.execute(
-            "DELETE FROM kernel_event_log WHERE stream = ?1 AND occurred_at < ?2",
-            params![stream, before_iso],
-        )?)
+        let upper = crate::storage::event_archive::widened_rfc3339_upper_bound(before_iso);
+        let candidate_ids: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT event_id, occurred_at FROM kernel_event_log WHERE stream = ?1 AND occurred_at <= ?2",
+            )?;
+            let rows = stmt.query_map(params![stream, upper], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (id, occurred_at) = row?;
+                if crate::storage::event_archive::compare_rfc3339_or_str(&occurred_at, before_iso)
+                    .is_lt()
+                {
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        if candidate_ids.is_empty() {
+            return Ok(0);
+        }
+        let tx = conn.unchecked_transaction()?;
+        let mut deleted = 0usize;
+        {
+            let mut del = tx.prepare("DELETE FROM kernel_event_log WHERE event_id = ?1")?;
+            for id in &candidate_ids {
+                deleted += del.execute([id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
     }
 
     fn event_replace_stream(
@@ -343,5 +401,59 @@ mod tests {
             .expect("multi");
         assert_eq!(multi.len(), 1);
         assert_eq!(multi[0].event_id, "ev-3");
+    }
+
+    #[test]
+    fn test_aud012_event_query_and_prune_respect_rfc3339_offsets_and_fractionals() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        // 2026-12-10T01:00:00+08:00 == 2026-12-09T17:00:00Z
+        let ev_tz = make_event(
+            "ev-tz",
+            "audit",
+            "audit.hook",
+            "core",
+            "2026-12-10T01:00:00+08:00",
+            None,
+        );
+        // 2026-12-09T18:00:00.500Z
+        let ev_frac = make_event(
+            "ev-frac",
+            "audit",
+            "audit.hook",
+            "core",
+            "2026-12-09T18:00:00.500Z",
+            None,
+        );
+        let ev_late = make_event(
+            "ev-late",
+            "audit",
+            "audit.hook",
+            "core",
+            "2026-12-09T19:00:00Z",
+            None,
+        );
+        for ev in [&ev_tz, &ev_frac, &ev_late] {
+            provider.event_append("audit", ev).expect("append");
+        }
+        // Query with UTC bounds that only match ev_frac (NOT ev_tz, NOT ev_late)
+        let res = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("audit".to_string()),
+                since_iso: Some("2026-12-09T17:30:00Z".to_string()),
+                until_iso: Some("2026-12-09T18:30:00Z".to_string()),
+                limit: 1,
+                ..Default::default()
+            })
+            .expect("query");
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].event_id, "ev-frac");
+
+        // Prune before 2026-12-09T17:30:00Z must remove ev_tz (17:00Z) even though its string starts with 2026-12-10
+        let pruned = provider
+            .event_prune_before("audit", "2026-12-09T17:30:00Z")
+            .expect("prune");
+        assert_eq!(pruned, 1);
+        assert!(provider.event_get("ev-tz").expect("get tz").is_none());
+        assert!(provider.event_get("ev-frac").expect("get frac").is_some());
     }
 }

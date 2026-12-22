@@ -250,7 +250,7 @@ impl McpToolRegistry {
                     "export" => {
                         let default_out = crate::config::Config::load_effective_or_default()
                             .effective_temp_dir()
-                            .join("audit_events_export.csv");
+                            .join("audit_events_export.parquet");
                         let default_out_str = default_out.to_string_lossy().to_string();
                         let out_path = args
                             .get("output_path")

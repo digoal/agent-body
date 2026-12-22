@@ -559,7 +559,7 @@ pub fn run_plugin_conformance_suite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_body_protocol::compute_capability_digest;
+    use agent_body_protocol::compute_descriptor_capability_digest;
 
     #[test]
     fn full_conformance_suite_passes_for_clean_pinned_plugin() {
@@ -587,17 +587,18 @@ timeout_ms = 500
 "#;
         let manifest = ExtensionControlManifest::from_toml_str(manifest_str).unwrap();
         let schema = serde_json::json!({"type": "object", "properties": {"target": {"type": "string"}}});
-        let digest = compute_capability_digest(manifest_str.as_bytes(), std::slice::from_ref(&schema));
-        let pin = CapabilityPin {
-            plugin_id: "demo_probe".to_string(),
-            expected_sha256: digest,
-            schema_version: "1.0".to_string(),
-        };
         let descriptors = vec![(
             "demo_probe".to_string(),
             "Read local target diagnostics".to_string(),
             schema,
         )];
+        let digest =
+            compute_descriptor_capability_digest(manifest_str.as_bytes(), &descriptors);
+        let pin = CapabilityPin {
+            plugin_id: "demo_probe".to_string(),
+            expected_sha256: digest,
+            schema_version: "1.0".to_string(),
+        };
         let report = run_plugin_conformance_suite(
             "demo_probe",
             &manifest,

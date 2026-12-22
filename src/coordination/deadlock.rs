@@ -21,6 +21,14 @@ pub struct DeadlockReport {
 pub struct DeadlockDetector;
 
 impl DeadlockDetector {
+    /// 将 `(agent, session_id)` 编码为 WFG 节点键，隔离同 Agent 不同会话的持锁/等锁视图
+    pub fn owner_key(agent: &str, session_id: Option<&str>) -> String {
+        match session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sid) => format!("{agent}#{sid}"),
+            None => agent.to_string(),
+        }
+    }
+
     /// 构建有向等待图 (Waiter -> Holder) 并执行 DFS 环路检测
     /// `pending_request`: 可选 `(applicant_agent, resource_type, norm_resource_id)`，用于入队前死锁预判
     pub fn detect(
@@ -28,10 +36,10 @@ impl DeadlockDetector {
         wait_queue: &[LockWaitEntry],
         pending_request: Option<(&str, &str, &str)>,
     ) -> DeadlockReport {
-        Self::detect_with_request(
+        Self::detect_with_session_request(
             active_locks,
             wait_queue,
-            pending_request.map(|(applicant, rt, rid)| (applicant, rt, rid, "exclusive")),
+            pending_request.map(|(applicant, rt, rid)| (applicant, None, rt, rid, "exclusive")),
         )
     }
 
@@ -41,13 +49,30 @@ impl DeadlockDetector {
         wait_queue: &[LockWaitEntry],
         pending_request: Option<(&str, &str, &str, &str)>,
     ) -> DeadlockReport {
-        // 邻接表: waiter -> Vec<(holder, resource_desc)>
+        Self::detect_with_session_request(
+            active_locks,
+            wait_queue,
+            pending_request.map(|(applicant, rt, rid, scope)| (applicant, None, rt, rid, scope)),
+        )
+    }
+
+    /// 带可选 `session_id` 的死锁环路预检测（同 `holder_agent` 不同 `session_id` 视作独立节点）
+    pub fn detect_with_session_request(
+        active_locks: &[CoordinationLock],
+        wait_queue: &[LockWaitEntry],
+        pending_request: Option<(&str, Option<&str>, &str, &str, &str)>,
+    ) -> DeadlockReport {
+        // 邻接表: waiter_key -> Vec<(holder_key, resource_desc)>
         let mut adj: HashMap<String, Vec<(String, String)>> = HashMap::new();
         let mut edge_count = 0usize;
 
-        let mut add_wait_edges = |waiter: &str, rt: &str, rid: &str, req_scope: &str| {
+        let mut add_wait_edges = |waiter_key: &str, rt: &str, rid: &str, req_scope: &str| {
             for lock in active_locks {
-                if lock.holder_agent == waiter {
+                let holder_key = Self::owner_key(
+                    &lock.holder_agent,
+                    crate::storage::capabilities::extract_lock_session_id(lock.metadata.as_ref()),
+                );
+                if holder_key == waiter_key {
                     continue;
                 }
                 if req_scope.eq_ignore_ascii_case("shared")
@@ -57,9 +82,9 @@ impl DeadlockDetector {
                 }
                 if Self::resources_conflict(rt, rid, &lock.resource_type, &lock.resource_id) {
                     let res_desc = format!("{}:{}", lock.resource_type, lock.resource_id);
-                    adj.entry(waiter.to_string())
+                    adj.entry(waiter_key.to_string())
                         .or_default()
-                        .push((lock.holder_agent.clone(), res_desc));
+                        .push((holder_key, res_desc));
                     edge_count += 1;
                 }
             }
@@ -71,8 +96,9 @@ impl DeadlockDetector {
             }
         }
 
-        if let Some((applicant, rt, rid, scope)) = pending_request {
-            add_wait_edges(applicant, rt, rid, scope);
+        if let Some((applicant, applicant_sid, rt, rid, scope)) = pending_request {
+            let applicant_key = Self::owner_key(applicant, applicant_sid);
+            add_wait_edges(&applicant_key, rt, rid, scope);
         }
 
         // DFS 环路检测
@@ -257,5 +283,29 @@ mod tests {
         let rep = DeadlockDetector::detect(&locks, &waits, Some(("agent-c", "file", "/work/a.rs")));
         assert!(rep.has_deadlock, "目录祖先互斥传递必须触发 3-Agent 死锁检出");
         assert_eq!(rep.cycles[0].cycle_agents.len(), 4); // C -> A -> B -> C
+    }
+
+    #[test]
+    fn test_aud035_same_agent_cross_session_deadlock_detected() {
+        let mut l1 = make_lock("port", "8080", "agent-x");
+        l1.metadata = Some(serde_json::json!({ "session_id": "s1" }));
+        let mut l2 = make_lock("port", "8081", "agent-x");
+        l2.metadata = Some(serde_json::json!({ "session_id": "s2" }));
+        let locks = vec![l1, l2];
+
+        let waits = vec![make_wait(
+            "port",
+            "8081",
+            &DeadlockDetector::owner_key("agent-x", Some("s1")),
+        )];
+        let rep = DeadlockDetector::detect_with_session_request(
+            &locks,
+            &waits,
+            Some(("agent-x", Some("s2"), "port", "8080", "exclusive")),
+        );
+        assert!(rep.has_deadlock, "同 agent 不同 session 交叉等待必须检出死锁");
+        assert_eq!(rep.cycles.len(), 1);
+        assert!(rep.cycles[0].cycle_agents.contains(&"agent-x#s1".to_string()));
+        assert!(rep.cycles[0].cycle_agents.contains(&"agent-x#s2".to_string()));
     }
 }

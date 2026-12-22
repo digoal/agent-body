@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,8 @@ impl ImpactAnalyzer {
 
         let mut direct_dependents = Vec::new();
         let mut indirect_dependents = Vec::new();
-        let mut visited = HashSet::new();
+        let mut best_scores: HashMap<String, f32> = HashMap::new();
+        let mut best_nodes: HashMap<String, DependentNode> = HashMap::new();
 
         // 探测目标是否处于某个拥有 CodeGraph 代码图的项目中
         let target_path = Path::new(target_id);
@@ -161,7 +162,6 @@ impl ImpactAnalyzer {
 
         // 兼容带前缀(project:/file:/service:)与裸路径双向匹配
         let mut queue = VecDeque::new();
-        visited.insert(target_id.to_string());
         queue.push_back((target_id.to_string(), 0usize, 1.0_f32));
 
         let root_norm = target_id.trim_end_matches('/');
@@ -212,12 +212,17 @@ impl ImpactAnalyzer {
                 };
 
                 if let Some((neighbor_id, neighbor_type)) = hit_neighbor {
-                    if visited.contains(neighbor_id) {
+                    if neighbor_id == target_id || matches_target(neighbor_id, target_id) {
                         continue;
                     }
-                    visited.insert(neighbor_id.clone());
                     let next_depth = depth + 1;
-                    let eff_score = (acc_score * edge.weight * HOP_DECAY.powi((next_depth as i32) - 1)).clamp(0.0, 1.0);
+                    let hop_factor = if next_depth == 1 { 1.0 } else { HOP_DECAY };
+                    let eff_score = (acc_score * edge.weight * hop_factor).clamp(0.0, 1.0);
+                    let prev_best = best_scores.get(neighbor_id).copied().unwrap_or(-1.0);
+                    if eff_score <= prev_best + 1e-6 {
+                        continue;
+                    }
+                    best_scores.insert(neighbor_id.clone(), eff_score);
 
                     let node = DependentNode {
                         node_type: neighbor_type.clone(),
@@ -233,13 +238,17 @@ impl ImpactAnalyzer {
                         provenance: edge.provenance.clone(),
                     };
 
-                    if next_depth == 1 {
-                        direct_dependents.push(node);
-                    } else {
-                        indirect_dependents.push(node);
-                    }
+                    best_nodes.insert(neighbor_id.clone(), node);
                     queue.push_back((neighbor_id.clone(), next_depth, eff_score));
                 }
+            }
+        }
+
+        for node in best_nodes.into_values() {
+            if node.depth == 1 {
+                direct_dependents.push(node);
+            } else {
+                indirect_dependents.push(node);
             }
         }
 
@@ -591,5 +600,38 @@ mod tests {
             .expect("indexed");
         assert_eq!(indexed.risk_level, "LOW");
         assert!(indexed.summary.contains("Risk: LOW"));
+    }
+
+    #[test]
+    fn test_aud034_impact_geometric_decay_and_diamond_relaxation() {
+        let storage = Arc::new(Storage::open_in_memory().expect("mem"));
+        let engine = LinksEngine::new(storage.clone());
+        let analyzer = ImpactAnalyzer::new(storage);
+
+        // 3-hop chain: c -> b -> a -> root (all weight 1.0)
+        engine.create_link("asset", "a", "asset", "root", "depends_on", 1.0).expect("a->root");
+        engine.create_link("asset", "b", "asset", "a", "depends_on", 1.0).expect("b->a");
+        engine.create_link("asset", "c", "asset", "b", "depends_on", 1.0).expect("c->b");
+
+        let report = analyzer.analyze_impact_weighted("root", 4, 0.0, true).expect("chain");
+        let a = report.direct_dependents.iter().find(|n| n.node_id == "a").expect("a");
+        let b = report.indirect_dependents.iter().find(|n| n.node_id == "b").expect("b");
+        let c = report.indirect_dependents.iter().find(|n| n.node_id == "c").expect("c");
+        assert!((a.effective_score - 1.0).abs() < 1e-3, "hop1={}", a.effective_score);
+        assert!((b.effective_score - 0.8).abs() < 1e-3, "hop2={}", b.effective_score);
+        assert!((c.effective_score - 0.64).abs() < 1e-3, "hop3={}", c.effective_score);
+
+        // Diamond relaxation: weak -> root (0.2), strong -> root (1.0), target -> weak (1.0), target -> strong (1.0)
+        let s2 = Arc::new(Storage::open_in_memory().expect("mem2"));
+        let e2 = LinksEngine::new(s2.clone());
+        let a2 = ImpactAnalyzer::new(s2);
+        e2.create_link("asset", "weak", "asset", "droot", "depends_on", 0.2).expect("w");
+        e2.create_link("asset", "strong", "asset", "droot", "depends_on", 1.0).expect("s");
+        e2.create_link("asset", "target", "asset", "weak", "depends_on", 1.0).expect("tw");
+        e2.create_link("asset", "target", "asset", "strong", "depends_on", 1.0).expect("ts");
+
+        let rep2 = a2.analyze_impact_weighted("droot", 3, 0.0, true).expect("diamond");
+        let tgt = rep2.indirect_dependents.iter().find(|n| n.node_id == "target").expect("target");
+        assert!((tgt.effective_score - 0.8).abs() < 1e-3, "diamond={}", tgt.effective_score);
     }
 }

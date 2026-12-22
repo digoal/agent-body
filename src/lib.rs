@@ -2,7 +2,7 @@
 //! Agent Body（宿主机具身底座）旗舰运行时 Crate。
 //!
 //! 秉持「脑体分离 × 递弱代偿 × 微内核防腐」原则，组织为 `27` 个顶层模块、
-//! `43` 个 1:1:1 同步原生 MCP 工具、`66` 方法核心存储 SPI + `12` 个窄能力 SPI（另含 `AnalyticsProvider`）、`37` 张 SQLite 表（`31` 实表 + `6` FTS5 虚表）与可重建审计投影，
+//! `43` 个 1:1:1 同步原生 MCP 工具、`66` 方法核心存储 SPI + `13` 个窄能力 SPI（合计 `131` 方法，另含 `AnalyticsProvider`）、`37` 张 SQLite 表（`31` 实表 + `6` FTS5 虚表）与可重建审计投影，
 //! 并与 `kernel/`（`3` Crates）、`contrib/`（`11` 周边五件套，含 `mem_pg_tx` /
 //! `obs_telemetry`）及 `distributions/`（`3` 精简发行版）协同演化。
 

@@ -163,11 +163,7 @@ impl PgTxMemoryAdapter {
             .storage
             .list_all_active_memories(limit.clamp(1, 5000))?
             .into_iter()
-            .filter(|m| {
-                m.trust_level != "low"
-                    && m.contradiction_refs.is_empty()
-                    && !m.tags.iter().any(|t| t == "quarantined")
-            })
+            .filter(|m| m.is_recallable() && !m.tags.iter().any(|t| t == "quarantined"))
             .collect();
         let mut synced = 0usize;
         for m in memories {
@@ -200,19 +196,32 @@ impl PgTxMemoryAdapter {
         let snap = engine.search("", &self.config.tenant_scope, limit.clamp(1, 5000), None, false)?;
         let mut synced = 0usize;
         for row in snap.hits {
+            let mem_id = format!("pgtx-{}", row.fact_key.replace(':', "_"));
+            let prev = self.storage.get_memory_by_id(&mem_id)?;
+            // 防复活：已被隔离/低可信/降级或存在冲突引用的本地记忆不得被同步静默覆写为 active medium
+            if prev.as_ref().is_some_and(|p| {
+                p.is_quarantined()
+                    || p.status == "quarantined"
+                    || p.trust_level == "low"
+                    || !p.contradiction_refs.is_empty()
+                    || p.is_demoted()
+                    || p.tags.iter().any(|t| t == "quarantined")
+            }) {
+                continue;
+            }
             let rec = MemoryRecord {
                 provenance: "pg_tx:sync".to_string(),
                 confidence: row.salience_score.clamp(0.0, 1.0),
                 trust_level: "medium".to_string(),
-                expires_at: None,
+                expires_at: prev.as_ref().and_then(|p| p.expires_at.clone()),
                 last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
-                contradiction_refs: Vec::new(),
-                access_count: 0,
-                last_accessed_at: None,
-                demote_count: 0,
-                demote_reason: None,
-                demoted_at: None,
-                id: format!("pgtx-{}", row.fact_key.replace(':', "_")),
+                contradiction_refs: prev.as_ref().map(|p| p.contradiction_refs.clone()).unwrap_or_default(),
+                access_count: prev.as_ref().map(|p| p.access_count).unwrap_or(0),
+                last_accessed_at: prev.as_ref().and_then(|p| p.last_accessed_at.clone()),
+                demote_count: prev.as_ref().map(|p| p.demote_count).unwrap_or(0),
+                demote_reason: prev.as_ref().and_then(|p| p.demote_reason.clone()),
+                demoted_at: prev.as_ref().and_then(|p| p.demoted_at.clone()),
+                id: mem_id,
                 memory_type: crate::memory::MemoryManager::normalize_memory_type(&row.memory_type)
                     .unwrap_or("fact")
                     .to_string(),
@@ -222,7 +231,7 @@ impl PgTxMemoryAdapter {
                 source_session: None,
                 tags: row.tags,
                 weight: row.salience_score.clamp(0.1, 1.0),
-                pinned: false,
+                pinned: prev.as_ref().is_some_and(|p| p.pinned),
                 status: "active".to_string(),
                 embedding: vec![],
             };
@@ -278,29 +287,49 @@ impl PgTxMemoryAdapter {
         let res = engine.append_event(&sanitized)?;
 
         if self.config.mirror_writes_to_sqlite {
-            let mirror_rec = MemoryRecord {
-                provenance: "pg_tx:mirror".to_string(),
-                confidence: sanitized.salience_score.clamp(0.0, 1.0),
-                trust_level: "medium".to_string(),
-                expires_at: None,
-                last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
-                contradiction_refs: Vec::new(),
-                access_count: 0,
-                last_accessed_at: None,
-                demote_count: 0,
-                demote_reason: None,
-                demoted_at: None,
-                id: format!("pgtx-{}", sanitized.fact_key.replace(':', "_")),
-                memory_type: sanitized.memory_type.clone(),
-                content: sanitized.content.clone(),
-                summary: sanitized.summary.clone(),
-                source_agent: sanitized.source_agent.clone(),
-                source_session: sanitized.source_session.clone(),
-                tags: sanitized.tags.clone(),
-                weight: sanitized.salience_score.clamp(0.1, 1.0),
-                pinned: false,
-                status: "active".to_string(),
-                embedding: vec![],
+            let mem_id = format!("pgtx-{}", sanitized.fact_key.replace(':', "_"));
+            let prev = self.storage.get_memory_by_id(&mem_id).ok().flatten();
+            let preserve_quarantine = prev.as_ref().is_some_and(|p| {
+                p.is_quarantined()
+                    || p.status == "quarantined"
+                    || p.trust_level == "low"
+                    || !p.contradiction_refs.is_empty()
+                    || p.is_demoted()
+                    || p.tags.iter().any(|t| t == "quarantined")
+            });
+            let mirror_rec = if let Some(p) = prev.filter(|_| preserve_quarantine) {
+                let mut kept = p;
+                kept.content = sanitized.content.clone();
+                kept.summary = sanitized.summary.clone();
+                kept.source_agent = sanitized.source_agent.clone().or(kept.source_agent);
+                kept.source_session = sanitized.source_session.clone().or(kept.source_session);
+                kept.last_verified_at = Some(chrono::Utc::now().to_rfc3339());
+                kept
+            } else {
+                MemoryRecord {
+                    provenance: "pg_tx:mirror".to_string(),
+                    confidence: sanitized.salience_score.clamp(0.0, 1.0),
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
+                    contradiction_refs: Vec::new(),
+                    access_count: 0,
+                    last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
+                    id: mem_id,
+                    memory_type: sanitized.memory_type.clone(),
+                    content: sanitized.content.clone(),
+                    summary: sanitized.summary.clone(),
+                    source_agent: sanitized.source_agent.clone(),
+                    source_session: sanitized.source_session.clone(),
+                    tags: sanitized.tags.clone(),
+                    weight: sanitized.salience_score.clamp(0.1, 1.0),
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                }
             };
             if let Err(e) = self.storage.insert_memory(&mirror_rec) {
                 eprintln!("[PgTx][WARN] SQLite 本地镜像写入失败（不影响 PG 主事务）: {}", e);
@@ -411,6 +440,9 @@ impl MemoryProvider for PgTxMemoryAdapter {
             if !f.tags.is_empty() {
                 items.retain(|i| f.tags.iter().all(|t| i.tags.contains(t)));
             }
+            if let Some(ss) = f.source_session.as_deref() {
+                items.retain(|i| i.source_session.as_deref() == Some(ss));
+            }
             if let Some(min_s) = f.min_score {
                 items.retain(|i| i.score.unwrap_or(0.0) >= min_s);
             }
@@ -462,7 +494,14 @@ impl MemoryProvider for PgTxMemoryAdapter {
         let Some(_) = &self.engine else {
             return self.fallback.get_context(session_id);
         };
-        let all = self.search("", 30, None)?;
+        let all = self.search(
+            "",
+            30,
+            Some(&MemoryFilter {
+                source_session: Some(session_id.to_string()),
+                ..Default::default()
+            }),
+        )?;
         let mut key_decisions = Vec::new();
         let mut active_tasks = Vec::new();
         let mut relevant_experiences = Vec::new();
@@ -638,11 +677,7 @@ impl TxMemoryProvider for PgTxMemoryAdapter {
             self.storage.search_memories_fts(query, opts.limit)?
         }
         .into_iter()
-        .filter(|m| {
-            m.trust_level != "low"
-                && m.contradiction_refs.is_empty()
-                && !m.tags.iter().any(|t| t == "quarantined")
-        })
+        .filter(|m| m.is_recallable() && !m.tags.iter().any(|t| t == "quarantined"))
         .collect();
         let now = Utc::now().to_rfc3339();
         if !query.trim().is_empty() && !local.is_empty() {
@@ -829,5 +864,124 @@ impl FastWeightCheckpointSpi for PgTxMemoryAdapter {
         let trace_id = format!("spi-rb-{}", uuid::Uuid::new_v4());
         let outcome = engine.rollback_fast_weight_to_epoch(&body, tenant_scope, target_epoch, None, &trace_id)?;
         Ok(outcome.restored_snapshot.map(pg_snapshot_to_spi))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aud014_pg_tx_fallback_excludes_unrecallable_memories() {
+        let storage = Storage::open_in_memory().expect("in_memory");
+        let make = |id: &str, trust: &str, tags: Vec<String>, content: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "fact".to_string(),
+            content: content.to_string(),
+            summary: Some(content.to_string()),
+            source_agent: None,
+            source_session: None,
+            tags,
+            weight: 0.9,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "observed".to_string(),
+            confidence: 0.9,
+            trust_level: trust.to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage
+            .insert_memory(&make("m-ok", "high", vec![], "alpha pg_tx clean fact"))
+            .expect("insert ok");
+        storage
+            .insert_memory(&make("m-low", "low", vec![], "alpha pg_tx low trust"))
+            .expect("insert low");
+        storage
+            .insert_memory(&make(
+                "m-quar",
+                "high",
+                vec!["quarantined".to_string()],
+                "alpha pg_tx quarantined",
+            ))
+            .expect("insert quar");
+
+        let adapter = PgTxMemoryAdapter::connect_or_fallback(
+            PgTxAdapterConfig {
+                pg_url: String::new(),
+                fallback_to_sqlite: true,
+                ..Default::default()
+            },
+            storage,
+        )
+        .expect("fallback adapter");
+
+        let snap = adapter
+            .search_tx("alpha", &TxSearchOptions::default())
+            .expect("fallback search");
+        assert!(snap.fallback_active);
+        assert_eq!(snap.hits.len(), 1);
+        assert_eq!(snap.hits[0].fact_key, "m-ok");
+    }
+
+    #[test]
+    fn test_aud035_memory_filter_source_session_isolation() {
+        let storage = Storage::open_in_memory().expect("mem");
+        let make = |id: &str, session: &str, content: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: content.to_string(),
+            summary: Some(content.to_string()),
+            source_agent: Some("agent-a".to_string()),
+            source_session: Some(session.to_string()),
+            tags: vec![],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "test".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage
+            .insert_memory(&make("m-s1", "sess-1", "session one isolation decision"))
+            .expect("insert s1");
+        storage
+            .insert_memory(&make("m-s2", "sess-2", "session two isolation decision"))
+            .expect("insert s2");
+
+        let adapter = PgTxMemoryAdapter::connect_or_fallback(
+            PgTxAdapterConfig {
+                pg_url: String::new(),
+                fallback_to_sqlite: true,
+                ..Default::default()
+            },
+            storage,
+        )
+        .expect("fallback adapter");
+
+        let ctx = adapter.get_context("sess-1").expect("ctx");
+        assert!(
+            ctx.key_decisions
+                .iter()
+                .all(|m| m.source_session.as_deref() == Some("sess-1"))
+        );
+        assert_eq!(ctx.key_decisions.len(), 1);
+        assert_eq!(ctx.key_decisions[0].id, "m-s1");
     }
 }

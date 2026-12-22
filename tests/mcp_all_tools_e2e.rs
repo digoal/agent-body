@@ -1145,3 +1145,53 @@ fn test_mcp_memory_governance_detail_quality_boost_downweight_govern_e2e() {
     assert!(!err_s, "body_memory_search include_details failed: {out_s}");
     assert!(out_s.contains("max_connections=250") || out_s.contains("连接池调优"));
 }
+
+#[test]
+fn test_batch3a_mcp_catalog_default_export_ext_and_empty_lock_resource() {
+    let _iso = common::IsolatedBodyEnv::new();
+    let storage = Storage::open_in_memory().expect("storage");
+    let server = McpServer::new(storage);
+
+    // AUD-017: body_mcp_catalog default action "route" and explicit "route" must succeed
+    let (err_cat_def, out_cat_def) = call_tool(&server, 4001, "body_mcp_catalog", json!({}));
+    assert!(!err_cat_def, "body_mcp_catalog default action should succeed: {out_cat_def}");
+    let (err_cat_route, out_cat_route) = call_tool(
+        &server,
+        4002,
+        "body_mcp_catalog",
+        json!({"action": "route", "intent": "postgres"}),
+    );
+    assert!(!err_cat_route, "body_mcp_catalog action=route should succeed: {out_cat_route}");
+
+    // AUD-018: body_audit_query export default output filename must be .parquet
+    let (err_exp, out_exp) = call_tool(
+        &server,
+        4003,
+        "body_audit_query",
+        json!({"action": "export"}),
+    );
+    assert!(!err_exp, "body_audit_query default export should succeed: {out_exp}");
+    let exp_val: Value = serde_json::from_str(&out_exp).expect("export json");
+    let out_path = exp_val["output_path"].as_str().unwrap_or("");
+    assert!(
+        out_path.ends_with("audit_events_export.parquet"),
+        "default audit export must end with audit_events_export.parquet, got: {out_exp}"
+    );
+
+    // AUD-028: empty/whitespace resource_id must be rejected by body_lock_wait and body_mesh_query(acquire)
+    let (err_wait_empty, _) = call_tool(
+        &server,
+        4004,
+        "body_lock_wait",
+        json!({"resource_type": "custom", "resource_id": "   ", "holder_agent": "agent-a"}),
+    );
+    assert!(err_wait_empty, "body_lock_wait must reject whitespace resource_id");
+
+    let (err_mesh_empty, _) = call_tool(
+        &server,
+        4005,
+        "body_mesh_query",
+        json!({"action": "acquire", "resource_type": "custom", "resource_id": "   "}),
+    );
+    assert!(err_mesh_empty, "body_mesh_query acquire must reject whitespace resource_id");
+}

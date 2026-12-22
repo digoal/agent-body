@@ -197,8 +197,18 @@ pub fn refresh_asset_from_disk(
     let cls = classify_asset_path(path);
     let asset_type = cls.asset_type;
     let size_bytes = Some(size_u64 as i64);
+    let scan_tier: &str = if crate::scanner::redactor::is_sensitive_file(path) {
+        "restricted"
+    } else if let Some(ref old) = existing {
+        match old.scan_tier.as_str() {
+            "restricted" | "shallow" | "deep" => old.scan_tier.as_str(),
+            _ => "deep",
+        }
+    } else {
+        "deep"
+    };
     let extracted =
-        HeuristicMetadataExtractor::extract(path, asset_type, "deep", None, size_bytes);
+        HeuristicMetadataExtractor::extract(path, asset_type, scan_tier, None, size_bytes);
     let mut tags = cls.tags;
     if let Some(ref old) = existing {
         for t in &old.tags {
@@ -234,7 +244,7 @@ pub fn refresh_asset_from_disk(
         asset_type: asset_type.to_string(),
         owner,
         security_level: extracted.security_level,
-        scan_tier: "deep".to_string(),
+        scan_tier: scan_tier.to_string(),
         description: Some(extracted.description),
         desc_kv,
         usage: extracted.usage,
@@ -562,5 +572,57 @@ mod tests {
             vec![mk_hit(virtual_asset), mk_hit(rel_asset)],
         );
         assert_eq!(out.len(), 2, "虚拟 URI 与相对路径应安全保留不误标 missing");
+    }
+
+    #[test]
+    fn test_refresh_asset_preserves_existing_tier_and_restricts_sensitive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+
+        let shallow_file = dir.path().join("notes.md");
+        std::fs::write(&shallow_file, "# Shallow note\nhello").expect("write notes");
+        let shallow_path = shallow_file.to_string_lossy().to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                path: shallow_path.clone(),
+                asset_type: "document".to_string(),
+                owner: "user:tester".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "shallow".to_string(),
+                description: Some("shallow".to_string()),
+                desc_kv: json!({}),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: None,
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .expect("upsert shallow");
+
+        let (refreshed, _) = refresh_asset_from_disk(
+            storage.provider().as_ref(),
+            &shallow_path,
+            "user:tester",
+            None,
+            1024 * 1024,
+        )
+        .expect("refresh shallow")
+        .expect("some shallow");
+        assert_eq!(refreshed.scan_tier, "shallow", "must preserve existing shallow tier");
+
+        let secret_file = dir.path().join("SECRETS.JSON");
+        std::fs::write(&secret_file, "{\"token\":\"dummy\"}").expect("write secret");
+        let secret_path = secret_file.to_string_lossy().to_string();
+        let (secret_rec, _) = refresh_asset_from_disk(
+            storage.provider().as_ref(),
+            &secret_path,
+            "user:tester",
+            None,
+            1024 * 1024,
+        )
+        .expect("refresh secret")
+        .expect("some secret");
+        assert_eq!(secret_rec.scan_tier, "restricted", "sensitive file must use restricted tier");
     }
 }

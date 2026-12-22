@@ -180,6 +180,7 @@ impl BodyDaemon {
             Duration::from_secs(1800),
         );
         let inspection_running = Arc::new(AtomicBool::new(false));
+        let mut inspection_handle: Option<std::thread::JoinHandle<()>> = None;
         let _scheduler_ready = std::any::type_name::<BackgroundScheduler>(); // 每次巡检在独立 OS 线程构造调度器以隔离 reqwest::blocking
 
         let proc_probe_kind = match std::env::consts::OS {
@@ -252,10 +253,15 @@ impl BodyDaemon {
                         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                         .is_ok()
                     {
+                        if let Some(prev) = inspection_handle.take() {
+                            if let Err(panic_err) = prev.join() {
+                                emit_obs_log("WARN", "daemon", None, &format!("上一轮后台巡检线程异常退出: {:?}", panic_err), None, None);
+                            }
+                        }
                         let storage_for_cycle = self.storage.clone();
                         let sse_for_cycle = sse_broadcaster.clone();
                         let running_flag = Arc::clone(&inspection_running);
-                        std::thread::spawn(move || {
+                        inspection_handle = Some(std::thread::spawn(move || {
                             let _running_guard = RunningFlagGuard(running_flag);
                             let scheduler = BackgroundScheduler::new(storage_for_cycle);
                             match scheduler.run_inspection_cycle() {
@@ -295,7 +301,7 @@ impl BodyDaemon {
                                     emit_obs_log("WARN", "daemon", None, &format!("后台深度巡检失败: {e}"), None, None);
                                 }
                             }
-                        });
+                        }));
                     }
                 }
 
@@ -306,6 +312,11 @@ impl BodyDaemon {
                         idle_wait_start.elapsed().as_micros() as u64,
                     );
                     println!("\n[Agent Body] 收到停机信号，正在保存状态并安全退出...");
+                    if let Some(handle) = inspection_handle.take() {
+                        if let Err(panic_err) = handle.join() {
+                            emit_obs_log("WARN", "daemon", None, &format!("停机等待后台巡检线程异常: {:?}", panic_err), None, None);
+                        }
+                    }
                     break;
                 }
             }

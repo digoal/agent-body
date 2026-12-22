@@ -319,3 +319,22 @@ fn legacy_audit_events_are_backfilled_once() {
         .expect("query empty duckdb audit events")
         .is_empty());
 }
+
+#[test]
+fn test_aud016_outbox_flush_locks_and_quarantines_corrupt_lines() {
+    use agent_body::storage::canonical::flush_audit_outbox_store;
+    use agent_body::storage::sqlite_provider::SqliteStorageProvider;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let outbox = tmp.path().join("audit_outbox.jsonl");
+    std::fs::write(&outbox, "{not-json\n\n").expect("write corrupt outbox");
+
+    let sqlite = SqliteStorageProvider::open_in_memory().expect("sqlite");
+    let replayed = flush_audit_outbox_store(&sqlite, &outbox).expect("flush");
+    assert_eq!(replayed, 0);
+    assert!(!outbox.exists(), "processed outbox should be removed");
+    let quarantine = outbox.with_extension("quarantine.jsonl");
+    assert!(quarantine.exists(), "corrupt line must be persisted to quarantine");
+    let q_content = std::fs::read_to_string(&quarantine).expect("read quarantine");
+    assert!(q_content.contains("{not-json"));
+}

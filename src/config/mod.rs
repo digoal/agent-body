@@ -1095,6 +1095,17 @@ timeout_ms = 1000
     }
 
     #[test]
+    fn test_gateway_config_validate_accepts_core_and_all_aliases() {
+        let mut cfg = Config::default();
+        for valid in ["minimal", "core", "full", "all"] {
+            cfg.gateway.profile = valid.to_string();
+            assert!(cfg.gateway.validate().is_ok(), "profile '{valid}' should be valid");
+        }
+        cfg.gateway.profile = "invalid_gw".to_string();
+        assert!(cfg.gateway.validate().is_err());
+    }
+
+    #[test]
     fn test_custom_data_dir_auto_links_db_path() {
         let tmp_dir = tempfile::tempdir().expect("tempdir");
         let custom_data = tmp_dir.path().join("isolated_data");

@@ -21,7 +21,8 @@ use crate::body::pdp_engine::{
 use crate::body::AgentIdentity;
 use crate::config::GatewayUpstreamConfig;
 use crate::ecosystem::plugin_security::{
-    admit_and_audit_plugin, compute_capability_digest, CapabilityPin, PluginAdmissionResult,
+    admit_and_audit_plugin, compute_descriptor_capability_digest, CapabilityPin,
+    PluginAdmissionResult,
 };
 use crate::hooks::bus::{
     BrainConnector, BusInvocation, BusPrimitive, BusVerdict, ClientCapabilityProfile,
@@ -88,14 +89,11 @@ pub fn extract_tool_descriptors(tools: &[Value]) -> Vec<(String, String, Value)>
         .collect()
 }
 
-/// 计算某上游与其 `tools/list` 返回集合的确定性 SHA-256 能力摘要
+/// 计算某上游与其 `tools/list` 返回集合（含工具名、描述、inputSchema）的确定性 SHA-256 能力摘要
 pub fn compute_upstream_digest(cfg: &GatewayUpstreamConfig, tools: &[Value]) -> String {
     let manifest_bytes = upstream_manifest_bytes(cfg);
-    let schemas: Vec<Value> = extract_tool_descriptors(tools)
-        .into_iter()
-        .map(|(_, _, schema)| schema)
-        .collect();
-    compute_capability_digest(&manifest_bytes, &schemas)
+    let descriptors = extract_tool_descriptors(tools);
+    compute_descriptor_capability_digest(&manifest_bytes, &descriptors)
 }
 
 /// 上游供应链准入判定结果
@@ -251,6 +249,15 @@ pub fn gateway_default_pdp_engine(
             conditions: Vec::new(),
         });
     }
+    rules.push(PolicyRule {
+        id: "permit.gateway.native.body".to_string(),
+        effect: PolicyEffect::Permit,
+        principal_pattern: "*".to_string(),
+        action_pattern: "body_*".to_string(),
+        resource_pattern: "*".to_string(),
+        namespace: GATEWAY_PDP_NAMESPACE.to_string(),
+        conditions: vec![PolicyCondition::MaxAutonomy(AutonomyLevel::L2Supervised)],
+    });
     for upstream in upstream_names {
         let name = upstream.trim();
         if !name.is_empty() {

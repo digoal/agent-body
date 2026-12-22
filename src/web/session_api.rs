@@ -120,6 +120,8 @@ pub async fn handle_sessions_stream(
     req: &HttpRequest,
     storage: Arc<dyn StorageProvider>,
     origin: Option<&str>,
+    bound_port: Option<u16>,
+    non_loopback: bool,
 ) -> anyhow::Result<()> {
     let ttl_secs = req
         .query_params
@@ -140,7 +142,10 @@ pub async fn handle_sessions_stream(
         .unwrap_or(DASHBOARD_TOP_N)
         .clamp(1, 100);
 
-    let cors_line = match origin.map(str::trim).filter(|s| crate::web::http::is_loopback_origin(s)) {
+    let host_hdr = req.headers.get("host").map(String::as_str);
+    let cors_line = match origin.map(str::trim).filter(|s| {
+        crate::web::http::is_trusted_origin_for_server(s, host_hdr, bound_port, non_loopback)
+    }) {
         Some(orig) => format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig),
         None => "Vary: Origin\r\n".to_string(),
     };

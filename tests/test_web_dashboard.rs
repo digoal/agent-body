@@ -403,7 +403,7 @@ Content-Length: 75\r\n\r\n\
     assert!(sse_welcome.contains("Content-Type: text/event-stream"));
     assert!(sse_welcome.contains("Connected to Agent Body Event Stream"));
 
-    // 5.1 验证 Origin 安全收口（外部恶意 Origin 直接 403，回环 Origin 正常回显）
+    // 5.1 验证 Origin/Host 安全收口（外部恶意 Origin / DNS rebinding / 跨端口 Origin 直接 403，精确同源端口回显）
     let resp_evil_cors = send_http_request(
         "127.0.0.1",
         bound_port,
@@ -413,13 +413,27 @@ Content-Length: 75\r\n\r\n\
     assert!(resp_evil_cors.contains("HTTP/1.1 403 Forbidden"));
     assert!(!resp_evil_cors.contains("Access-Control-Allow-Origin"), "外部 Origin 绝不允许跨域读取");
 
-    let resp_local_cors = send_http_request(
-        "127.0.0.1",
-        bound_port,
-        "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:8765\r\n\r\n",
-    )
-    .await;
-    assert!(resp_local_cors.contains("Access-Control-Allow-Origin: http://127.0.0.1:8765"));
+    let rebind_req = format!(
+        "GET /api/v1/health HTTP/1.1\r\nHost: evil.rebind.test:{bound_port}\r\n\r\n"
+    );
+    let resp_rebind = send_http_request("127.0.0.1", bound_port, &rebind_req).await;
+    assert!(resp_rebind.contains("HTTP/1.1 403 Forbidden"), "DNS rebinding Host must be 403: {resp_rebind}");
+
+    let wrong_port = if bound_port == 8765 { 8766 } else { 8765 };
+    let cross_port_req = format!(
+        "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{bound_port}\r\nOrigin: http://127.0.0.1:{wrong_port}\r\n\r\n"
+    );
+    let resp_cross_port = send_http_request("127.0.0.1", bound_port, &cross_port_req).await;
+    assert!(resp_cross_port.contains("HTTP/1.1 403 Forbidden"), "cross-port Origin must be 403: {resp_cross_port}");
+
+    let local_cors_req = format!(
+        "GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:{bound_port}\r\nOrigin: http://127.0.0.1:{bound_port}\r\n\r\n"
+    );
+    let resp_local_cors = send_http_request("127.0.0.1", bound_port, &local_cors_req).await;
+    assert!(
+        resp_local_cors.contains(&format!("Access-Control-Allow-Origin: http://127.0.0.1:{bound_port}")),
+        "exact bound-port loopback Origin must echo CORS: {resp_local_cors}"
+    );
 
     // 5.2 验证 Phase 58 /api/v1/body/runtime-mode 与 /api/v1/body/ab-report
     let resp_rt = send_http_request(
@@ -555,10 +569,11 @@ async fn test_non_loopback_sse_requires_bearer_token_and_streams_events() {
     let mut unauth_stream = TcpStream::connect(format!("127.0.0.1:{}", bound_port))
         .await
         .expect("connect unauth sse");
+    let sse_unauth_req = format!(
+        "GET /api/v1/stream HTTP/1.1\r\nHost: 127.0.0.1:{bound_port}\r\nOrigin: http://127.0.0.1:{bound_port}\r\n\r\n"
+    );
     unauth_stream
-        .write_all(
-            b"GET /api/v1/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:8756\r\n\r\n",
-        )
+        .write_all(sse_unauth_req.as_bytes())
         .await
         .expect("write unauth sse");
     unauth_stream.flush().await.expect("flush unauth sse");
@@ -571,8 +586,8 @@ async fn test_non_loopback_sse_requires_bearer_token_and_streams_events() {
         unauth_text
     );
     assert!(
-        unauth_text.contains("Access-Control-Allow-Origin: http://127.0.0.1:8756"),
-        "401 SSE response must carry loopback CORS header: {}",
+        unauth_text.contains(&format!("Access-Control-Allow-Origin: http://127.0.0.1:{bound_port}")),
+        "401 SSE response must carry exact-port loopback CORS header: {}",
         unauth_text
     );
 

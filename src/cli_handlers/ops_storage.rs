@@ -10,7 +10,10 @@ pub fn handle_storage(action: StorageCommands, cfg: &Config, storage: Storage) -
             println!("当前活跃存储提供者: {}", storage.provider_name());
             println!("配置数据库文件路径: {:?}", cfg.db_path);
             if let Some(ref pg) = cfg.storage.pg_url {
-                println!("配置 PostgreSQL URL: {}", pg);
+                println!(
+                    "配置 PostgreSQL URL: {}",
+                    agent_body::ecosystem::contacts::sanitize_pg_endpoint(pg)
+                );
             }
         }
         StorageCommands::Compact => {

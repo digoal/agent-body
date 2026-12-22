@@ -183,7 +183,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
             if let Some(err) = last_fts_err {
                 eprintln!("[SQLite][FTS] 查询候选回退 LIKE ({}): {}", query, err);
             }
-            let kw = format!("%{}%", query.trim().to_lowercase());
+            let kw = format!("%{}%", super::audit::escape_like_literal(&query.trim().to_lowercase()));
             let mut like_stmt = conn.prepare(
                 "SELECT id, type, content, summary, source_agent, source_session, tags, weight, pinned, status, embedding, provenance, confidence, trust_level, expires_at, last_verified_at, contradiction_refs, COALESCE(access_count, 0), last_accessed_at, COALESCE(demote_count, 0), demote_reason, demoted_at
                  FROM memories
@@ -192,7 +192,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
                    AND trust_level IN ('medium', 'high')
                    AND contradiction_refs = '[]'
                    AND COALESCE(demote_count, 0) = 0
-                   AND (lower(content) LIKE ?1 OR lower(COALESCE(summary, '')) LIKE ?1 OR lower(tags) LIKE ?1)
+                   AND (lower(content) LIKE ?1 ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\' OR lower(tags) LIKE ?1 ESCAPE '\\')
                  ORDER BY updated_at DESC
                  LIMIT ?2",
             )?;
@@ -550,6 +550,24 @@ impl SqliteStorageProvider {
     }
 }
 
+impl SqliteStorageProvider {
+    pub(crate) fn list_memory_sensitive_map(&self) -> Result<std::collections::HashMap<String, bool>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT id, COALESCE(sensitive, 0) FROM memories")?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let sens: i64 = row.get(1)?;
+            Ok((id, sens != 0))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (id, sens) = row?;
+            map.insert(id, sens);
+        }
+        Ok(map)
+    }
+}
+
 impl crate::storage::MemoryGovernanceStore for SqliteStorageProvider {
     fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
         self.impl_get_memory_by_id(id)
@@ -561,5 +579,96 @@ impl crate::storage::MemoryGovernanceStore for SqliteStorageProvider {
         query: Option<&str>,
     ) -> Result<Vec<MemoryRecord>> {
         self.impl_list_quarantined_memories(limit, query)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::models::{AuditEventRecord, AuditQueryFilter, McpCatalogRecord};
+
+    #[test]
+    fn test_aud035_sqlite_like_escapes_percent_and_underscore() {
+        let p = SqliteStorageProvider::open_in_memory().expect("open");
+        p.impl_upsert_mcp_catalog(&McpCatalogRecord {
+            id: "mcp-1".to_string(),
+            server_name: "srv_100%".to_string(),
+            client_source: "local".to_string(),
+            transport: "stdio".to_string(),
+            command_or_url: "cmd".to_string(),
+            tools_json: serde_json::json!([]),
+            tool_count: 1,
+            est_total_tokens: 10,
+            status: "active".to_string(),
+            last_scanned_at: Some(String::new()),
+        })
+        .expect("upsert 1");
+        p.impl_upsert_mcp_catalog(&McpCatalogRecord {
+            id: "mcp-2".to_string(),
+            server_name: "srvX1000".to_string(),
+            client_source: "local".to_string(),
+            transport: "stdio".to_string(),
+            command_or_url: "cmd".to_string(),
+            tools_json: serde_json::json!([]),
+            tool_count: 1,
+            est_total_tokens: 10,
+            status: "active".to_string(),
+            last_scanned_at: Some(String::new()),
+        })
+        .expect("upsert 2");
+
+        let hits = p.impl_search_mcp_catalog("srv_100%", 10).expect("search");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].server_name, "srv_100%");
+
+        p.impl_insert_audit_event(&AuditEventRecord {
+            event_id: "ev-1".to_string(),
+            trace_id: "tr-1".to_string(),
+            session_id: "s-1".to_string(),
+            domain: "IN_AGENT".to_string(),
+            actor_kind: "agent".to_string(),
+            actor_id: "a-1".to_string(),
+            source_channel: "cli".to_string(),
+            category: "test".to_string(),
+            action: "act".to_string(),
+            target_type: "file".to_string(),
+            target_id: "path_100%".to_string(),
+            concurrency_mode: Some("none".to_string()),
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 1,
+            evidence_sha256: "abc".to_string(),
+            created_at: "2026-12-22T00:00:00Z".to_string(),
+        })
+        .expect("insert ev1");
+        p.impl_insert_audit_event(&AuditEventRecord {
+            event_id: "ev-2".to_string(),
+            trace_id: "tr-2".to_string(),
+            session_id: "s-1".to_string(),
+            domain: "IN_AGENT".to_string(),
+            actor_kind: "agent".to_string(),
+            actor_id: "a-1".to_string(),
+            source_channel: "cli".to_string(),
+            category: "test".to_string(),
+            action: "act".to_string(),
+            target_type: "file".to_string(),
+            target_id: "pathX1000".to_string(),
+            concurrency_mode: Some("none".to_string()),
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 1,
+            evidence_sha256: "def".to_string(),
+            created_at: "2026-12-22T00:00:01Z".to_string(),
+        })
+        .expect("insert ev2");
+
+        let evs = p
+            .impl_query_audit_events(&AuditQueryFilter {
+                target_contains: Some("path_100%".to_string()),
+                ..Default::default()
+            })
+            .expect("query evs");
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].event_id, "ev-1");
     }
 }

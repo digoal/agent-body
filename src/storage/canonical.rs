@@ -130,8 +130,32 @@ pub fn record_audit_intent_store<P: EventLogStore + ?Sized>(
         .context("L2/L3 规范审计 intent 预写失败")
 }
 
+fn acquire_outbox_file_lock(outbox_path: &Path) -> Result<std::fs::File> {
+    if let Some(parent) = outbox_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("创建审计 outbox 目录失败: {}", parent.display()))?;
+    }
+    let mut lock_os = outbox_path.as_os_str().to_os_string();
+    lock_os.push(".lock");
+    let lock_path = std::path::PathBuf::from(lock_os);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("打开审计 outbox 锁文件失败: {}", lock_path.display()))?;
+    file.lock()
+        .with_context(|| format!("获取审计 outbox 文件锁失败: {}", lock_path.display()))?;
+    Ok(file)
+}
+
 fn spill_audit_outbox(outbox_path: &Path, entry: &AuditOutboxEntry) -> Result<()> {
-    if let Some(parent) = outbox_path.parent() {
+    let _guard = OUTBOX_FLUSH_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_outbox_file_lock(outbox_path)?;
+    if let Some(parent) = outbox_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .with_context(|| format!("创建审计 outbox 目录失败: {}", parent.display()))?;
     }
@@ -211,6 +235,7 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
     let _guard = OUTBOX_FLUSH_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_outbox_file_lock(outbox_path)?;
     if !outbox_path.exists() {
         return Ok(0);
     }
@@ -250,6 +275,7 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
         for bad in &quarantined {
             writeln!(qfile, "{bad}")?;
         }
+        qfile.sync_data()?;
     }
     if remaining.is_empty() {
         if let Err(err) = fs::remove_file(outbox_path) {
@@ -260,7 +286,14 @@ pub fn flush_audit_outbox_store<P: EventLogStore + ?Sized>(
     } else {
         let tmp_path = outbox_path.with_extension("jsonl.tmp");
         let content = format!("{}\n", remaining.join("\n"));
-        fs::write(&tmp_path, content)?;
+        let mut tmp_file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_path)?;
+        tmp_file.write_all(content.as_bytes())?;
+        tmp_file.sync_data()?;
+        drop(tmp_file);
         fs::rename(&tmp_path, outbox_path)?;
     }
     Ok(replayed)

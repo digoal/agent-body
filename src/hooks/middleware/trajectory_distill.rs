@@ -47,15 +47,14 @@ impl TrajectoryGuardMiddleware {
 
     /// 将一次总线调用结局记入轨迹窗口（供 `dry_run` 放行与 `deny_burst` 防探测计数）
     pub fn record_outcome(&self, inv: &BusInvocation, denied: bool) {
-        let args = inv
-            .payload
-            .get("arguments")
-            .unwrap_or(&inv.payload);
-        let dry_run = args
-            .get("dry_run")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-            || inv.target.to_ascii_lowercase().contains("dry_run");
+        let args = inv.payload.get("arguments").unwrap_or(&inv.payload);
+        let eff_target = Self::effective_target(inv);
+        let dry_run = !denied
+            && (args
+                .get("dry_run")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || inv.target.to_ascii_lowercase().contains("dry_run"));
         let event_type = if denied {
             "gateway.tool_denied"
         } else if dry_run {
@@ -70,9 +69,11 @@ impl TrajectoryGuardMiddleware {
             };
         }
         let payload = json!({
-            "target": inv.target,
+            "target": eff_target,
+            "tool": inv.target,
             "dry_run": dry_run,
             "denied": denied,
+            "is_error": denied,
         });
         let digest = sha256_hex(payload.to_string().as_bytes());
         let event = KernelEventRecord {
@@ -81,7 +82,7 @@ impl TrajectoryGuardMiddleware {
             stream: "gateway".to_string(),
             event_type: event_type.to_string(),
             source_ext: "body.mcp_gateway".to_string(),
-            entity_id: Some(inv.target.clone()),
+            entity_id: Some(eff_target),
             occurred_at: chrono::Utc::now().to_rfc3339(),
             payload,
             evidence_sha256: digest,
@@ -90,22 +91,51 @@ impl TrajectoryGuardMiddleware {
         self.record_event(event);
     }
 
-    fn extract_action_name(inv: &BusInvocation) -> String {
-        if let Some(act) = inv
-            .payload
-            .get("arguments")
-            .and_then(|a| a.get("action"))
-            .and_then(|v| v.as_str())
-        {
-            let t = act.trim();
-            if !t.is_empty() {
-                return t.to_string();
+    pub(crate) fn effective_target(inv: &BusInvocation) -> String {
+        const RESOURCE_KEYS: &[&str] = &[
+            "path",
+            "file",
+            "file_path",
+            "target",
+            "resource_id",
+            "resource",
+            "database",
+            "table",
+            "key",
+            "id",
+        ];
+        if let Some(args) = inv.payload.get("arguments").and_then(|v| v.as_object()) {
+            for key in RESOURCE_KEYS {
+                if let Some(val) = args.get(*key).and_then(|v| v.as_str()) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        return format!("{}::{}", inv.target, trimmed);
+                    }
+                }
             }
         }
+        inv.target.clone()
+    }
+
+    fn extract_tool_action(inv: &BusInvocation) -> String {
         if let Some((_, tool)) = inv.target.split_once("__") {
             return tool.to_string();
         }
         inv.target.clone()
+    }
+
+    fn extract_arg_action(inv: &BusInvocation) -> Option<String> {
+        let act = inv
+            .payload
+            .get("arguments")
+            .and_then(|a| a.get("action"))
+            .and_then(|v| v.as_str())?;
+        let t = act.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
     }
 }
 
@@ -119,13 +149,47 @@ impl ReflexMiddleware for TrajectoryGuardMiddleware {
     }
 
     fn handle(&self, ctx: &mut BusContext, inv: &BusInvocation) -> MiddlewareOutcome {
-        let action_name = Self::extract_action_name(inv);
+        let tool_action = Self::extract_tool_action(inv);
+        let arg_action = Self::extract_arg_action(inv);
+        let eff_target = Self::effective_target(inv);
+        let tool_supports_dry_run = ctx
+            .metadata
+            .get("tool_supports_dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let caller_dry_run = inv
+            .payload
+            .get("arguments")
+            .and_then(|a| a.get("dry_run"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let events = self
             .history
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let eval = self.guard.evaluate(&action_name, &inv.target, &events);
+        let eval = if tool_supports_dry_run && caller_dry_run {
+            self.guard
+                .evaluate(&format!("{tool_action}_dry_run"), &eff_target, &events)
+        } else {
+            let mut primary = self.guard.evaluate(&tool_action, &eff_target, &events);
+            if let Some(ref aa) = arg_action {
+                if aa != &tool_action {
+                    let arg_eval = self.guard.evaluate(aa, &eff_target, &events);
+                    if !arg_eval.allowed {
+                        let take_arg = match (&primary.fallback, &arg_eval.fallback) {
+                            (None, Some(_)) => true,
+                            (Some(cur), Some(cand)) => cand.severity() > cur.severity(),
+                            _ => primary.allowed,
+                        };
+                        if take_arg {
+                            primary = arg_eval;
+                        }
+                    }
+                }
+            }
+            primary
+        };
         ctx.metadata
             .insert("trajectory_allowed".to_string(), json!(eval.allowed));
         ctx.metadata.insert(

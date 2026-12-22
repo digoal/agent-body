@@ -52,7 +52,11 @@ pub fn parse_netstat_ano(text: &str, pid_names: &HashMap<u32, String>) -> Vec<Li
     let mut ports = Vec::new();
     for line in text.lines() {
         let t: Vec<&str> = line.split_whitespace().collect();
-        if t.len() < 5 || !t[0].eq_ignore_ascii_case("TCP") || !is_listening_state(t[3]) {
+        if t.len() < 5 || !t[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        let state = t[3..t.len() - 1].join(" ");
+        if !is_listening_state(&state) {
             continue;
         }
         let (ip_raw, port_str) = match t[1].rsplit_once(':') {
@@ -63,7 +67,7 @@ pub fn parse_netstat_ano(text: &str, pid_names: &HashMap<u32, String>) -> Vec<Li
             Ok(p) => p,
             Err(_) => continue,
         };
-        let pid: Option<u32> = t[4].parse().ok();
+        let pid: Option<u32> = t.last().and_then(|s| s.parse().ok());
         let ip_clean = ip_raw.trim_matches(|c| c == '[' || c == ']');
         let is_v6 = ip_clean.contains(':');
         let name = pid.and_then(|p| pid_names.get(&p).cloned());
@@ -188,5 +192,16 @@ Active Connections
         assert!(ports.iter().any(|p| p.port == 135 && p.pid == Some(1048)));
         assert!(ports.iter().any(|p| p.port == 8765 && p.pid == Some(4412)));
         assert!(ports.iter().all(|p| p.port != 50234 && p.port != 443));
+    }
+
+    #[test]
+    fn test_aud034_parse_netstat_multiword_korean_listening_state() {
+        let ko = "\
+  TCP    0.0.0.0:15432          0.0.0.0:0              수신 대기        5120\n\
+  TCP    192.168.1.5:50234      142.250.1.1:443        연결됨           7788\n";
+        let ports = parse_netstat_ano(ko, &HashMap::new());
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0].port, 15432);
+        assert_eq!(ports[0].pid, Some(5120));
     }
 }

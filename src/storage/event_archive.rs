@@ -230,13 +230,27 @@ fn archive_stale_changes<P: StorageProvider + ?Sized>(
     Ok(())
 }
 
-fn compare_rfc3339_or_str(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_rfc3339_or_str(a: &str, b: &str) -> std::cmp::Ordering {
     match (
         chrono::DateTime::parse_from_rfc3339(a),
         chrono::DateTime::parse_from_rfc3339(b),
     ) {
         (Ok(da), Ok(db)) => da.with_timezone(&Utc).cmp(&db.with_timezone(&Utc)),
         _ => a.cmp(b),
+    }
+}
+
+pub(crate) fn widened_rfc3339_lower_bound(iso: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(iso) {
+        Ok(dt) => (dt.with_timezone(&Utc) - chrono::Duration::hours(24)).to_rfc3339(),
+        Err(_) => iso.to_string(),
+    }
+}
+
+pub(crate) fn widened_rfc3339_upper_bound(iso: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(iso) {
+        Ok(dt) => (dt.with_timezone(&Utc) + chrono::Duration::hours(24)).to_rfc3339(),
+        Err(_) => iso.to_string(),
     }
 }
 

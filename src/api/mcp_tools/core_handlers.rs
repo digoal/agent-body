@@ -454,49 +454,6 @@ impl McpToolRegistry {
                 let evidence_tier = args.get("evidence_tier").and_then(|v| v.as_str()).unwrap_or("L3_SEMANTIC");
                 let expected_epoch = args.get("expected_epoch").and_then(|v| v.as_i64());
                 let tenant_scope = args.get("tenant_scope").and_then(|v| v.as_str()).unwrap_or("");
-
-                let cfg = crate::config::Config::load_effective_or_default();
-                if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
-                    || fact_key.is_some()
-                    || expected_epoch.is_some()
-                {
-                    if let Ok(tx_prov) = cfg.build_tx_memory_provider(self.storage.clone()) {
-                        let health = tx_prov.tx_health().ok();
-                        if health.as_ref().is_some_and(|h| h.connected) {
-                            if expires_at.is_some() {
-                                bail!("expires_at 暂不支持 pg_tx 写入，请使用内置记忆存储");
-                            }
-                            let fk = fact_key
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| format!("mcp:{}", uuid::Uuid::new_v4()));
-                            let scope = if tenant_scope.trim().is_empty() {
-                                cfg.memory.pg_tenant_scope.clone()
-                            } else {
-                                tenant_scope.trim().to_string()
-                            };
-                            let out = tx_prov.append_tx_event(&crate::memory::TxMemoryWriteInput {
-                                body_id: crate::body::manifest::compute_body_id(),
-                                tenant_scope: scope,
-                                fact_key: fk.clone(),
-                                memory_type: mem_type.to_string(),
-                                content: content.to_string(),
-                                summary: summary.map(|s| s.to_string()),
-                                tags: vec![],
-                                evidence_tier: crate::memory::TxEvidenceTier::parse_str(evidence_tier),
-                                salience_score: 0.75,
-                                expected_epoch,
-                                source_agent: Some("mcp".to_string()),
-                                source_session: None,
-                                embedding_ref: None,
-                            })?;
-                            return Ok(format!(
-                                "✅ 事务级长期记忆已录入 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
-                                out.event_id, fk, out.tx_epoch, out.retries
-                            ));
-                        }
-                    }
-                }
-
                 let supersedes_id = args
                     .get("supersedes_id")
                     .and_then(|v| v.as_str())
@@ -515,6 +472,51 @@ impl McpToolRegistry {
                         .collect(),
                     Some(_) => bail!("evidence_refs 必须为字符串数组"),
                 };
+
+                let cfg = crate::config::Config::load_effective_or_default();
+                if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
+                    || fact_key.is_some()
+                    || expected_epoch.is_some()
+                {
+                    if let Ok(tx_prov) = cfg.build_tx_memory_provider(self.storage.clone()) {
+                        let health = tx_prov.tx_health().ok();
+                        if health.as_ref().is_some_and(|h| h.connected) {
+                            if expires_at.is_some() {
+                                bail!("expires_at 暂不支持 pg_tx 写入，请使用内置记忆存储");
+                            }
+                            if supersedes_id.is_some() || expected_version.is_some() {
+                                bail!("supersedes_id/expected_version 暂不支持 pg_tx 写入，请改用 fact_key + expected_epoch 或内置记忆存储");
+                            }
+                            let fk = fact_key
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| format!("mcp:{}", uuid::Uuid::new_v4()));
+                            let scope = if tenant_scope.trim().is_empty() {
+                                cfg.memory.pg_tenant_scope.clone()
+                            } else {
+                                tenant_scope.trim().to_string()
+                            };
+                            let out = tx_prov.append_tx_event(&crate::memory::TxMemoryWriteInput {
+                                body_id: crate::body::manifest::compute_body_id(),
+                                tenant_scope: scope,
+                                fact_key: fk.clone(),
+                                memory_type: mem_type.to_string(),
+                                content: content.to_string(),
+                                summary: summary.map(|s| s.to_string()),
+                                tags: evidence_refs.iter().map(|r| format!("evidence:{r}")).collect(),
+                                evidence_tier: crate::memory::TxEvidenceTier::parse_str(evidence_tier),
+                                salience_score: 0.75,
+                                expected_epoch,
+                                source_agent: Some("mcp".to_string()),
+                                source_session: None,
+                                embedding_ref: None,
+                            })?;
+                            return Ok(format!(
+                                "✅ 事务级长期记忆已录入 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
+                                out.event_id, fk, out.tx_epoch, out.retries
+                            ));
+                        }
+                    }
+                }
 
                 let outcome = mm.add_with_options(
                     mem_type,

@@ -22,6 +22,103 @@ pub struct ExternalContactsManager {
     storage: Storage,
 }
 
+/// 脱敏 PostgreSQL 连接串中的密码字段（URI 支持密码含 `@` 及 `?password=` 参数，libpq 支持带引号值）
+pub fn sanitize_pg_endpoint(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(scheme_idx) = trimmed.find("://") {
+        let after_scheme = &trimmed[scheme_idx + 3..];
+        let auth_end = after_scheme
+            .find(['/', '?', '#'])
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..auth_end];
+        let rest = &after_scheme[auth_end..];
+        let sanitized_auth = if let Some(at_idx) = authority.rfind('@') {
+            let userinfo = &authority[..at_idx];
+            let host = &authority[at_idx + 1..];
+            if let Some((user, _)) = userinfo.split_once(':') {
+                format!("{user}:***@{host}")
+            } else {
+                format!("***@{host}")
+            }
+        } else {
+            authority.to_string()
+        };
+        let sanitized_rest = if let Some(q_idx) = rest.find('?') {
+            let path = &rest[..q_idx];
+            let q_and_frag = &rest[q_idx + 1..];
+            let (query, frag) = match q_and_frag.find('#') {
+                Some(f_idx) => (&q_and_frag[..f_idx], &q_and_frag[f_idx..]),
+                None => (q_and_frag, ""),
+            };
+            let masked_q: Vec<String> = query
+                .split('&')
+                .filter(|pair| !pair.is_empty())
+                .filter(|pair| {
+                    pair.split_once('=')
+                        .map(|(k, _)| !k.eq_ignore_ascii_case("password"))
+                        .unwrap_or(true)
+                })
+                .map(|pair| pair.to_string())
+                .collect();
+            if masked_q.is_empty() {
+                format!("{path}{frag}")
+            } else {
+                format!("{path}?{}{frag}", masked_q.join("&"))
+            }
+        } else {
+            rest.to_string()
+        };
+        return format!("{}://{sanitized_auth}{sanitized_rest}", &trimmed[..scheme_idx]);
+    }
+    // libpq key=value 解析：支持单/双引号及转义字符
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut parts = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] != '=' && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        let key: String = chars[start..i].iter().collect();
+        if i < chars.len() && chars[i] == '=' {
+            i += 1;
+            let val_start = i;
+            if i < chars.len() && (chars[i] == '\'' || chars[i] == '"') {
+                let quote = chars[i];
+                i += 1;
+                while i < chars.len() {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if chars[i] == quote {
+                        i += 1;
+                        break;
+                    }
+                    i += 1;
+                }
+            } else {
+                while i < chars.len() && !chars[i].is_whitespace() {
+                    i += 1;
+                }
+            }
+            if !key.eq_ignore_ascii_case("password") {
+                let raw_val: String = chars[val_start..i].iter().collect();
+                parts.push(format!("{key}={raw_val}"));
+            }
+        } else {
+            parts.push(key);
+        }
+    }
+    parts.join(" ")
+}
+
 impl ExternalContactsManager {
     pub fn new(storage: Storage) -> Self {
         Self { storage }
@@ -105,16 +202,8 @@ impl ExternalContactsManager {
     }
 
     /// 脱敏 PostgreSQL 连接串中的密码字段
-    fn sanitize_pg_endpoint(raw: &str) -> String {
-        if let Some(at_idx) = raw.find('@') {
-            if let Some(scheme_idx) = raw.find("://") {
-                return format!("{}://***@{}", &raw[..scheme_idx], &raw[at_idx + 1..]);
-            }
-        }
-        raw.split_whitespace()
-            .filter(|part| !part.to_lowercase().starts_with("password="))
-            .collect::<Vec<_>>()
-            .join(" ")
+    pub fn sanitize_pg_endpoint(raw: &str) -> String {
+        sanitize_pg_endpoint(raw)
     }
 
     /// 检查所需鉴权环境变量是否已在当前进程环境就绪（不读取具体值）
@@ -280,5 +369,20 @@ mod tests {
         let svcs = storage.list_external_services(None).expect("list");
         let pg = svcs.iter().find(|s| s.service_name == "postgres-shared-store").expect("pg");
         assert!(!pg.endpoint.contains("supersecret"), "PG 密码必须脱敏");
+    }
+
+    #[test]
+    fn test_aud009_aud010_sanitize_pg_endpoint_edge_cases() {
+        // Password containing '@'
+        let uri_at = sanitize_pg_endpoint("postgresql://alice:p@ss@word@127.0.0.1:5432/mydb?sslmode=require&password=leak");
+        assert!(!uri_at.contains("p@ss"), "uri password with @ must be masked: {uri_at}");
+        assert!(!uri_at.contains("leak"), "query password must be omitted: {uri_at}");
+        assert!(uri_at.contains("sslmode=require"), "non-secret query param preserved: {uri_at}");
+
+        // libpq key=value with quoted password containing spaces
+        let kv = sanitize_pg_endpoint("host=127.0.0.1 user=bob password='my secret pass' dbname=app");
+        assert!(!kv.contains("my secret pass"), "libpq password must be omitted: {kv}");
+        assert!(!kv.contains("password="), "libpq password key must be omitted: {kv}");
+        assert!(kv.contains("host=127.0.0.1") && kv.contains("dbname=app"));
     }
 }

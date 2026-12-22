@@ -21,6 +21,51 @@ use crate::config::GatewayUpstreamConfig;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MIN_TIMEOUT_MS: u64 = 100;
 const STDOUT_CHANNEL_BOUND: usize = 64;
+const MAX_UPSTREAM_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SKIPPED_NON_JSON_LINES: usize = 64;
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len().saturating_add(take) > max_bytes {
+                reader.consume(take);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("upstream stdout line exceeded max limit of {max_bytes} bytes"),
+                ));
+            }
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            break;
+        }
+        let len = available.len();
+        if buf.len().saturating_add(len) > max_bytes {
+            reader.consume(len);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("upstream stdout line exceeded max limit of {max_bytes} bytes"),
+            ));
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+    let line = String::from_utf8(buf).map_err(|err| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("upstream stdout line is not valid UTF-8: {err}"),
+        )
+    })?;
+    Ok(Some(line))
+}
 
 /// 上游 MCP 传输抽象（支持真实 stdio 子进程与内存回环测试/基准实现）
 pub trait UpstreamTransport: Send + Sync {
@@ -102,10 +147,9 @@ impl StdioUpstreamClient {
             .spawn(move || {
                 let mut reader = StdBufReader::new(stdout);
                 loop {
-                    let mut line = String::new();
-                    match reader.read_line(&mut line) {
-                        Ok(0) => break,
-                        Ok(_) => {
+                    match read_bounded_line(&mut reader, MAX_UPSTREAM_LINE_BYTES) {
+                        Ok(None) => break,
+                        Ok(Some(line)) => {
                             if tx.send(Ok(line)).is_err() {
                                 break;
                             }
@@ -154,6 +198,7 @@ impl StdioUpstreamClient {
         }
 
         let deadline = Instant::now() + self.timeout;
+        let mut skipped_non_json = 0usize;
         loop {
             let now = Instant::now();
             if now >= deadline {
@@ -190,8 +235,24 @@ impl StdioUpstreamClient {
             if trimmed.is_empty() {
                 continue;
             }
-            let val: Value = serde_json::from_str(trimmed)
-                .with_context(|| format!("invalid JSON-RPC response from upstream: {trimmed}"))?;
+            let val: Value = match serde_json::from_str(trimmed) {
+                Ok(v) => v,
+                Err(err) => {
+                    skipped_non_json += 1;
+                    let preview: String = trimmed.chars().take(120).collect();
+                    eprintln!(
+                        "[Gateway][WARN] upstream '{}' emitted non-JSON stdout line ({skipped_non_json}/{MAX_SKIPPED_NON_JSON_LINES}): {err}; preview={preview:?}",
+                        self.cfg.name
+                    );
+                    if skipped_non_json > MAX_SKIPPED_NON_JSON_LINES {
+                        return Err(anyhow::anyhow!(
+                            "upstream '{}' exceeded non-JSON stdout line limit ({MAX_SKIPPED_NON_JSON_LINES}): {preview}",
+                            self.cfg.name
+                        ));
+                    }
+                    continue;
+                }
+            };
             if val.get("id").and_then(|v| v.as_u64()) != Some(id) {
                 continue;
             }
@@ -302,5 +363,61 @@ impl UpstreamTransport for StdioUpstreamClient {
                 "arguments": arguments,
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn test_read_bounded_line_enforces_limit_and_handles_eof() {
+        let mut ok_reader = Cursor::new(b"hello\nworld".to_vec());
+        assert_eq!(read_bounded_line(&mut ok_reader, 16).unwrap().as_deref(), Some("hello\n"));
+        assert_eq!(read_bounded_line(&mut ok_reader, 16).unwrap().as_deref(), Some("world"));
+        assert_eq!(read_bounded_line(&mut ok_reader, 16).unwrap(), None);
+
+        let mut big_reader = Cursor::new(vec![b'a'; 64]);
+        let err = read_bounded_line(&mut big_reader, 32).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn test_stdio_client_skips_startup_non_json_banner() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("noisy_mcp.py");
+        let py = r#"import json, sys
+print("INFO: warming up server banner", flush=True)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    rid = req.get("id")
+    if rid is None:
+        continue
+    if req.get("method") == "initialize":
+        res = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+    elif req.get("method") == "tools/list":
+        print("WARN: non-json log line before tools/list reply", flush=True)
+        res = {"tools": [{"name": "ok_tool", "description": "safe", "inputSchema": {"type": "object"}}]}
+    else:
+        res = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}) + "\n")
+    sys.stdout.flush()
+"#;
+        std::fs::write(&script, py).expect("write script");
+        let cfg = GatewayUpstreamConfig {
+            name: "noisy".to_string(),
+            command: "python3".to_string(),
+            args: vec![script.to_string_lossy().to_string()],
+            trusted_sha256: String::new(),
+            env: Default::default(),
+        };
+        let client = StdioUpstreamClient::new_with_timeout(cfg, 5_000);
+        let tools = client.list_tools().expect("should skip non-json banners");
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "ok_tool");
     }
 }

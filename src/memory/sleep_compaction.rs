@@ -361,10 +361,10 @@ impl SleepCompactionOrchestrator {
         let mut by_topic: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
         for (idx, m) in active.iter().enumerate() {
             if m.pinned
-                || m.status != "active"
-                || m.trust_level == "low"
-                || !m.contradiction_refs.is_empty()
-                || m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary")
+                || !m.is_recallable()
+                || m.is_quarantined()
+                || m.is_demoted()
+                || m.tags.iter().any(|t| t == "sleep_compacted" || t == "sleep_summary" || t == "quarantined")
             {
                 continue;
             }
@@ -540,22 +540,34 @@ impl SleepCompactionOrchestrator {
                     .clamp(0.1, 0.85);
                 let summary_id = format!("sleep-sum-{}", topic);
                 let prev_opt = storage.get_memory_by_id(&summary_id)?;
-                if prev_opt
-                    .as_ref()
-                    .is_some_and(|p| p.status == "quarantined")
-                {
+                if prev_opt.as_ref().is_some_and(|p| {
+                    p.status == "quarantined"
+                        || p.is_quarantined()
+                        || p.is_demoted()
+                        || p.tags.iter().any(|t| t == "quarantined")
+                }) {
                     continue;
                 }
                 let mut merged_trust = summary_trust.to_string();
                 let mut merged_contradictions = Vec::new();
                 let mut rotated_snapshot_id: Option<String> = None;
                 let mut merged_tags = tag_vec;
+                let mut prev_access_count = 0i64;
+                let mut prev_last_accessed_at: Option<String> = None;
+                let mut prev_demote_count = 0i64;
+                let mut prev_demote_reason: Option<String> = None;
+                let mut prev_demoted_at: Option<String> = None;
                 let merged_content = match prev_opt {
                     Some(prev) => {
                         if prev.trust_level == "low" {
                             merged_trust = "low".to_string();
                         }
                         merged_contradictions = prev.contradiction_refs.clone();
+                        prev_access_count = prev.access_count;
+                        prev_last_accessed_at = prev.last_accessed_at.clone();
+                        prev_demote_count = prev.demote_count;
+                        prev_demote_reason = prev.demote_reason.clone();
+                        prev_demoted_at = prev.demoted_at.clone();
                         for pt in &prev.tags {
                             if !merged_tags.contains(pt)
                                 && !pt.starts_with(crate::memory::lineage::LINEAGE_SOURCES_TAG_PREFIX)
@@ -584,9 +596,9 @@ impl SleepCompactionOrchestrator {
                                     contradiction_refs: prev.contradiction_refs.clone(),
                                     access_count: prev.access_count,
                                     last_accessed_at: prev.last_accessed_at.clone(),
-                                    demote_count: 0,
-                                    demote_reason: None,
-                                    demoted_at: None,
+                                    demote_count: prev.demote_count,
+                                    demote_reason: prev.demote_reason.clone(),
+                                    demoted_at: prev.demoted_at.clone(),
                                     id: snap_id.clone(),
                                     memory_type: prev.memory_type.clone(),
                                     content: prev.content.clone(),
@@ -632,11 +644,11 @@ impl SleepCompactionOrchestrator {
                     expires_at: None,
                     last_verified_at: Some(chrono::Utc::now().to_rfc3339()),
                     contradiction_refs: merged_contradictions,
-                    access_count: 0,
-                    last_accessed_at: None,
-                    demote_count: 0,
-                    demote_reason: None,
-                    demoted_at: None,
+                    access_count: prev_access_count,
+                    last_accessed_at: prev_last_accessed_at,
+                    demote_count: prev_demote_count,
+                    demote_reason: prev_demote_reason,
+                    demoted_at: prev_demoted_at,
                     id: summary_id.clone(),
                     memory_type: "experience".to_string(),
                     content: merged_content,

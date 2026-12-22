@@ -135,6 +135,7 @@ impl WebServer {
 
     /// 基于已绑定的 `TcpListener` 启动 HTTP 服务主循环（消除随机端口探测到重新绑定之间的竞争窗口）
     pub async fn run_with_listener(&self, listener: TcpListener) -> anyhow::Result<()> {
+        let bound_port = listener.local_addr().ok().map(|a| a.port());
         let addr = listener
             .local_addr()
             .map(|a| a.to_string())
@@ -186,6 +187,7 @@ impl WebServer {
                             event_tx,
                             auth_token,
                             non_loopback,
+                            bound_port,
                         )
                         .await
                         {
@@ -208,6 +210,7 @@ impl WebServer {
         event_tx: broadcast::Sender<String>,
         auth_token: Option<String>,
         enforce_token_for_writes: bool,
+        bound_port: Option<u16>,
     ) -> anyhow::Result<()> {
         const MAX_HEADER_BYTES: usize = 32 * 1024;
         let mut buffer = [0u8; 4096];
@@ -306,11 +309,58 @@ impl WebServer {
         };
 
         let origin_hdr = req.headers.get("origin").cloned();
+        let host_hdr = req.headers.get("host").cloned();
+
+        // 防御 DNS rebinding：校验 Host 头属于允许的主机与绑定端口
+        if !crate::web::http::is_allowed_host_for_server(
+            host_hdr.as_deref(),
+            bound_port,
+            enforce_token_for_writes,
+        ) {
+            let resp = HttpResponse::json(
+                StatusCode::FORBIDDEN,
+                &serde_json::json!({
+                    "code": 403,
+                    "error": "Forbidden",
+                    "message": "Untrusted Host"
+                }),
+            );
+            stream.write_all(&resp.to_bytes()).await?;
+            stream.flush().await?;
+            return Ok(());
+        }
+
+        // 统一在 OPTIONS / SSE / REST 之前校验 Origin，防止跨端口 CSRF 与未授权跨域探针
+        if let Some(origin) = origin_hdr.as_deref() {
+            if !crate::web::http::is_trusted_origin_for_server(
+                origin,
+                host_hdr.as_deref(),
+                bound_port,
+                enforce_token_for_writes,
+            ) {
+                let resp = HttpResponse::json(
+                    StatusCode::FORBIDDEN,
+                    &serde_json::json!({
+                        "code": 403,
+                        "error": "Forbidden",
+                        "message": "Untrusted Origin"
+                    }),
+                );
+                stream.write_all(&resp.to_bytes()).await?;
+                stream.flush().await?;
+                return Ok(());
+            }
+        }
 
         // 处理 CORS OPTIONS preflight
         if req.method == Method::Options {
             let mut resp = HttpResponse::new(StatusCode::NO_CONTENT);
-            resp.apply_cors_for_origin(origin_hdr.as_deref());
+            resp.apply_cors_for_trusted_origin(
+                origin_hdr.as_deref(),
+                host_hdr.as_deref(),
+                bound_port,
+                enforce_token_for_writes,
+            );
             stream.write_all(&resp.to_bytes()).await?;
             stream.flush().await?;
             return Ok(());
@@ -318,31 +368,28 @@ impl WebServer {
 
         // 处理 SSE 实时流；非回环暴露时先执行与 REST 统一的鉴权。
         if req.method == Method::Get && matches!(req.path.as_str(), "/api/v1/stream" | "/api/v1/sessions/stream") {
-            if let Some(origin) = origin_hdr.as_deref() {
-                let host = req.headers.get("host").map(String::as_str);
-                if !crate::web::http::is_trusted_origin(origin, host) {
-                    let resp = HttpResponse::json(
-                        StatusCode::FORBIDDEN,
-                        &serde_json::json!({
-                            "code": 403,
-                            "error": "Forbidden",
-                            "message": "Untrusted Origin"
-                        }),
-                    );
-                    stream.write_all(&resp.to_bytes()).await?;
-                    stream.flush().await?;
-                    return Ok(());
-                }
-            }
             if let Some(mut resp) = check_write_or_sensitive_auth(&req, &auth_token, enforce_token_for_writes) {
-                resp.apply_cors_for_origin(origin_hdr.as_deref());
+                resp.apply_cors_for_trusted_origin(
+                    origin_hdr.as_deref(),
+                    host_hdr.as_deref(),
+                    bound_port,
+                    enforce_token_for_writes,
+                );
                 stream.write_all(&resp.to_bytes()).await?;
                 stream.flush().await?;
                 return Ok(());
             }
         }
         if req.method == Method::Get && req.path == "/api/v1/stream" {
-            return Self::handle_sse_stream(stream, event_tx, origin_hdr.as_deref()).await;
+            return Self::handle_sse_stream(
+                stream,
+                event_tx,
+                origin_hdr.as_deref(),
+                host_hdr.as_deref(),
+                bound_port,
+                enforce_token_for_writes,
+            )
+            .await;
         }
         // Phase 87: 活跃会话 SSE 实时流
         if req.method == Method::Get && req.path == "/api/v1/sessions/stream" {
@@ -352,6 +399,8 @@ impl WebServer {
                 &req,
                 st,
                 origin_hdr.as_deref(),
+                bound_port,
+                enforce_token_for_writes,
             )
             .await;
         }
@@ -362,16 +411,22 @@ impl WebServer {
         let demo_path = req.path.clone();
         let require_auth = enforce_token_for_writes || is_state_changing_request(&req);
         let mut resp = tokio::task::spawn_blocking(move || {
-            Self::route_request_storage_with_policy(
+            Self::route_request_storage_with_policy_and_port(
                 &req,
                 storage,
                 &start_time,
                 &auth_token,
                 require_auth,
+                bound_port,
             )
         })
         .await?;
-        resp.apply_cors_for_origin(origin_hdr.as_deref());
+        resp.apply_cors_for_trusted_origin(
+            origin_hdr.as_deref(),
+            host_hdr.as_deref(),
+            bound_port,
+            enforce_token_for_writes,
+        );
         if (is_demo_run || is_bench_run) && resp.status == StatusCode::OK {
             let payload = serde_json::json!({
                 "type": if is_bench_run { "benchmark_run" } else { "demo_run" },
@@ -417,18 +472,63 @@ impl WebServer {
         auth_token: &Option<String>,
         enforce_token_for_writes: bool,
     ) -> HttpResponse {
+        Self::route_request_storage_with_policy_and_port(
+            req,
+            storage,
+            start_time,
+            auth_token,
+            enforce_token_for_writes,
+            None,
+        )
+    }
+
+    /// 持有完整 `Storage` 门面的路由分发（带绑定端口，用于 DNS rebinding 与跨端口 CSRF 防护）
+    pub fn route_request_storage_with_policy_and_port(
+        req: &HttpRequest,
+        storage: Storage,
+        start_time: &Instant,
+        auth_token: &Option<String>,
+        enforce_token_for_writes: bool,
+        bound_port: Option<u16>,
+    ) -> HttpResponse {
         if req.method == Method::Head {
             let mut get_req = req.clone();
             get_req.method = Method::Get;
-            let mut resp = Self::route_request_storage_with_policy(&get_req, storage, start_time, auth_token, enforce_token_for_writes);
+            let mut resp = Self::route_request_storage_with_policy_and_port(
+                &get_req,
+                storage,
+                start_time,
+                auth_token,
+                enforce_token_for_writes,
+                bound_port,
+            );
             resp.body.clear();
             return resp;
         }
         let storage_facade = storage;
         let storage = storage_facade.provider().clone();
+        let host_hdr = req.headers.get("host").map(String::as_str);
+        if !crate::web::http::is_allowed_host_for_server(
+            host_hdr,
+            bound_port,
+            enforce_token_for_writes,
+        ) {
+            return HttpResponse::json(
+                StatusCode::FORBIDDEN,
+                &serde_json::json!({
+                    "code": 403,
+                    "error": "Forbidden",
+                    "message": "Untrusted Host"
+                }),
+            );
+        }
         if let Some(origin) = req.headers.get("origin") {
-            let host = req.headers.get("host").map(String::as_str);
-            if !crate::web::http::is_trusted_origin(origin, host) {
+            if !crate::web::http::is_trusted_origin_for_server(
+                origin,
+                host_hdr,
+                bound_port,
+                enforce_token_for_writes,
+            ) {
                 return HttpResponse::json(
                     StatusCode::FORBIDDEN,
                     &serde_json::json!({
@@ -549,7 +649,7 @@ impl WebServer {
             (Method::Get, "/api/v1/facts/port-check") => parity_api::handle_facts_port_check(req),
             (Method::Get, "/api/v1/facts/query") => parity_api::handle_facts_query(req),
             (Method::Get, "/api/v1/links/audit") => parity_api::handle_links_audit(storage),
-            (Method::Post, "/api/v1/links/repair") => parity_api::handle_links_repair(storage),
+            (Method::Post, "/api/v1/links/repair") => parity_api::handle_links_repair(req, storage),
             (Method::Get, "/api/v1/links/mermaid") => parity_api::handle_links_mermaid(req, storage),
             (Method::Post, "/api/v1/links/mermaid") => parity_api::handle_links_mermaid(req, storage),
             (Method::Get, "/api/v1/links/codegraph") => parity_api::handle_links_codegraph(req),
@@ -753,8 +853,13 @@ impl WebServer {
         mut stream: TcpStream,
         event_tx: broadcast::Sender<String>,
         origin: Option<&str>,
+        host: Option<&str>,
+        bound_port: Option<u16>,
+        non_loopback: bool,
     ) -> anyhow::Result<()> {
-        let cors_line = match origin.map(str::trim).filter(|s| crate::web::http::is_loopback_origin(s)) {
+        let cors_line = match origin.map(str::trim).filter(|s| {
+            crate::web::http::is_trusted_origin_for_server(s, host, bound_port, non_loopback)
+        }) {
             Some(orig) => format!("Access-Control-Allow-Origin: {}\r\nVary: Origin\r\n", orig),
             None => "Vary: Origin\r\n".to_string(),
         };

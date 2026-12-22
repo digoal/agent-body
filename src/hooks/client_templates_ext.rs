@@ -124,8 +124,20 @@ def _is_bypass_mode() -> bool:
 
 def main() -> None:
     event = sys.argv[1] if len(sys.argv) > 1 else "pre_tool"
-    if _is_bypass_mode() or not os.path.exists(BODY_BIN):
+    if _is_bypass_mode():
         sys.stdout.write("{}\n")
+        return
+    if not os.path.exists(BODY_BIN):
+        if event == "pre_tool":
+            sys.stdout.write(json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "[agent-body 阻断] body binary missing; fail-closed deny",
+                }
+            }) + "\n")
+        else:
+            sys.stdout.write("{}\n")
         return
     raw = sys.stdin.read()
     try:
@@ -387,3 +399,16 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::CLAUDE_BRIDGE_SCRIPT_TEMPLATE;
+
+    #[test]
+    fn test_aud007_claude_bridge_missing_binary_fails_closed_on_pre_tool() {
+        assert!(CLAUDE_BRIDGE_SCRIPT_TEMPLATE.contains("def _is_bypass_mode()"));
+        assert!(CLAUDE_BRIDGE_SCRIPT_TEMPLATE.contains("if not os.path.exists(BODY_BIN):"));
+        assert!(CLAUDE_BRIDGE_SCRIPT_TEMPLATE.contains("\"permissionDecision\": \"deny\""));
+        assert!(CLAUDE_BRIDGE_SCRIPT_TEMPLATE.contains("body binary missing; fail-closed deny"));
+    }
+}

@@ -100,7 +100,14 @@ impl TrajectoryGuard {
             if !(rule.trigger)(action, target) {
                 continue;
             }
-            if !(rule.predicate)(slice) {
+            let satisfied = if rule.id == "builtin.destructive_requires_backup_or_dry_run" {
+                slice
+                    .iter()
+                    .any(|e| is_safety_prefix_event_for_target(e, target))
+            } else {
+                (rule.predicate)(slice)
+            };
+            if !satisfied {
                 triggered_rules.push(rule.id.clone());
                 let replace = chosen_fallback
                     .as_ref()
@@ -151,26 +158,72 @@ pub fn is_destructive_action(action: &str) -> bool {
     )
 }
 
-fn is_safety_prefix_event(event: &KernelEventRecord) -> bool {
-    let et = event.event_type.to_ascii_lowercase();
-    if et.contains("dry_run") || et.contains("backup") || et.contains("cold_export") {
+fn is_failed_or_denied_event(event: &KernelEventRecord) -> bool {
+    if is_deny_event(event) {
         return true;
     }
-    if event
-        .payload
-        .get("dry_run")
-        .and_then(|v| v.as_bool())
-        == Some(true)
-    {
+    event.payload.get("denied").and_then(|v| v.as_bool()) == Some(true)
+        || event.payload.get("is_error").and_then(|v| v.as_bool()) == Some(true)
+}
+
+fn is_backup_or_snapshot_event(event: &KernelEventRecord) -> bool {
+    if is_failed_or_denied_event(event) {
+        return false;
+    }
+    let et = event.event_type.to_ascii_lowercase();
+    if et.contains("backup") || et.contains("cold_export") || et.contains("snapshot") {
         return true;
     }
     if let Some(action) = &event.action {
         let cap = action.capability.to_ascii_lowercase();
-        if cap.contains("dry_run") || cap.contains("backup") || cap.contains("cold_export") {
+        if cap.contains("backup") || cap.contains("cold_export") || cap.contains("snapshot") {
             return true;
         }
     }
     false
+}
+
+fn is_dry_run_event(event: &KernelEventRecord) -> bool {
+    let et = event.event_type.to_ascii_lowercase();
+    if et.contains("dry_run") {
+        return true;
+    }
+    if event.payload.get("dry_run").and_then(|v| v.as_bool()) == Some(true) {
+        return true;
+    }
+    if let Some(action) = &event.action {
+        if action.capability.to_ascii_lowercase().contains("dry_run") {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_safety_prefix_event_for_target(event: &KernelEventRecord, target: &str) -> bool {
+    if is_failed_or_denied_event(event) {
+        return false;
+    }
+    if is_backup_or_snapshot_event(event) {
+        return true;
+    }
+    if !is_dry_run_event(event) {
+        return false;
+    }
+    let ev_target = event
+        .entity_id
+        .as_deref()
+        .or_else(|| event.payload.get("target").and_then(|v| v.as_str()));
+    match ev_target {
+        Some(ev_t) => ev_t == target,
+        None => event.stream != "gateway",
+    }
+}
+
+fn is_safety_prefix_event(event: &KernelEventRecord) -> bool {
+    if is_failed_or_denied_event(event) {
+        return false;
+    }
+    is_backup_or_snapshot_event(event) || is_dry_run_event(event)
 }
 
 fn is_deny_event(event: &KernelEventRecord) -> bool {
@@ -339,5 +392,88 @@ mod tests {
             &[make_event(1, "health_check", serde_json::json!({}))],
         );
         assert!(ok.allowed);
+    }
+
+    #[test]
+    fn dry_run_from_other_tool_or_other_resource_does_not_satisfy_destructive_action() {
+        let guard = TrajectoryGuard::new(5);
+        let mut echo_dry_run = make_event(1, "gateway.tool_dry_run", serde_json::json!({
+            "target": "ops__echo",
+            "dry_run": true,
+            "denied": false,
+            "is_error": false
+        }));
+        echo_dry_run.stream = "gateway".to_string();
+        echo_dry_run.entity_id = Some("ops__echo".to_string());
+        assert!(!guard
+            .evaluate("file_delete", "ops__file_delete::/tmp/a", &[echo_dry_run])
+            .allowed);
+
+        let mut other_path_dry_run = make_event(2, "gateway.tool_dry_run", serde_json::json!({
+            "target": "ops__file_delete::/tmp/a",
+            "dry_run": true,
+            "denied": false,
+            "is_error": false
+        }));
+        other_path_dry_run.stream = "gateway".to_string();
+        other_path_dry_run.entity_id = Some("ops__file_delete::/tmp/a".to_string());
+        assert!(!guard
+            .evaluate(
+                "file_delete",
+                "ops__file_delete::/tmp/b",
+                std::slice::from_ref(&other_path_dry_run)
+            )
+            .allowed);
+
+        // Untargeted gateway dry_run must also be rejected fail-closed.
+        let mut untargeted_gw = make_event(3, "gateway.tool_dry_run", serde_json::json!({
+            "dry_run": true
+        }));
+        untargeted_gw.stream = "gateway".to_string();
+        assert!(!guard
+            .evaluate("file_delete", "ops__file_delete::/tmp/a", &[untargeted_gw])
+            .allowed);
+    }
+
+    #[test]
+    fn denied_or_failed_dry_run_does_not_satisfy_destructive_action() {
+        let guard = TrajectoryGuard::new(5);
+        let mut denied_evt = make_event(1, "gateway.tool_dry_run", serde_json::json!({
+            "target": "ops__file_delete::/tmp/a",
+            "dry_run": true,
+            "denied": true
+        }));
+        denied_evt.stream = "gateway".to_string();
+        denied_evt.entity_id = Some("ops__file_delete::/tmp/a".to_string());
+        assert!(!guard
+            .evaluate("file_delete", "ops__file_delete::/tmp/a", &[denied_evt])
+            .allowed);
+
+        let mut errored_evt = make_event(2, "gateway.tool_dry_run", serde_json::json!({
+            "target": "ops__file_delete::/tmp/a",
+            "dry_run": true,
+            "is_error": true
+        }));
+        errored_evt.stream = "gateway".to_string();
+        errored_evt.entity_id = Some("ops__file_delete::/tmp/a".to_string());
+        assert!(!guard
+            .evaluate("file_delete", "ops__file_delete::/tmp/a", &[errored_evt])
+            .allowed);
+    }
+
+    #[test]
+    fn matching_target_dry_run_satisfies_destructive_action() {
+        let guard = TrajectoryGuard::new(5);
+        let mut ok_evt = make_event(1, "gateway.tool_dry_run", serde_json::json!({
+            "target": "ops__file_delete::/tmp/a",
+            "dry_run": true,
+            "denied": false,
+            "is_error": false
+        }));
+        ok_evt.stream = "gateway".to_string();
+        ok_evt.entity_id = Some("ops__file_delete::/tmp/a".to_string());
+        assert!(guard
+            .evaluate("file_delete", "ops__file_delete::/tmp/a", &[ok_evt])
+            .allowed);
     }
 }

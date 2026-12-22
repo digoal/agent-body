@@ -120,25 +120,98 @@ fn extract_docker_container(cmd: &str) -> Option<(String, Option<u16>)> {
 
 fn extract_shell_temp_targets(cmd: &str, allowlist_roots: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
-    let tokens: Vec<&str> = cmd.split_whitespace().collect();
-    for (idx, tok) in tokens.iter().enumerate() {
-        let clean = tok.trim_matches('"').trim_matches('\'');
-        let is_write_target = (idx > 0
-            && matches!(tokens[idx - 1], ">" | ">>" | "tee" | "touch" | "cp" | "mv" | "mkdir"))
-            || clean.starts_with('>');
-        if !is_write_target {
-            continue;
-        }
-        let path_part = clean.trim_start_matches('>').trim();
+    let mut push_if_temp = |raw: &str| {
+        let path_part = raw.trim_matches('"').trim_matches('\'').trim_start_matches('>').trim();
         if path_part.is_empty() || path_part == "/dev/null" {
-            continue;
+            return;
         }
         if looks_like_temp_path(path_part, allowlist_roots)
             && !found.iter().any(|x| x == path_part)
         {
             found.push(expand_tilde(path_part).to_string_lossy().to_string());
         }
+    };
+
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    for (idx, tok) in tokens.iter().enumerate() {
+        let clean = tok.trim_matches('"').trim_matches('\'');
+        let is_simple_write_target =
+            (idx > 0 && matches!(tokens[idx - 1], ">" | ">>" | "tee" | "touch" | "mkdir"))
+                || clean.starts_with('>');
+        if is_simple_write_target {
+            push_if_temp(clean);
+        }
     }
+
+    // 对 cp / mv 按 shell 分隔符拆分，仅提取目标路径（绝不将源路径登记为可删除临时文件）
+    let mut segment: Vec<&str> = Vec::new();
+    let flush_cp_mv = |seg: &[&str], push: &mut dyn FnMut(&str)| {
+        let Some(first) = seg.first() else {
+            return;
+        };
+        let cmd_name = first.trim_matches('"').trim_matches('\'');
+        if !matches!(cmd_name, "cp" | "mv") {
+            return;
+        }
+        let mut target_dir: Option<&str> = None;
+        let mut positionals: Vec<&str> = Vec::new();
+        let mut i = 1usize;
+        let mut after_double_dash = false;
+        while i < seg.len() {
+            let tok = seg[i];
+            if !after_double_dash && tok == "--" {
+                after_double_dash = true;
+                i += 1;
+                continue;
+            }
+            if !after_double_dash && (tok == "-t" || tok == "--target-directory") {
+                if let Some(dir) = seg.get(i + 1) {
+                    target_dir = Some(dir);
+                    i += 2;
+                    continue;
+                }
+            } else if !after_double_dash {
+                if let Some(rest) = tok.strip_prefix("--target-directory=") {
+                    target_dir = Some(rest);
+                    i += 1;
+                    continue;
+                }
+                if tok.starts_with('-') && tok != "-" {
+                    i += 1;
+                    continue;
+                }
+            }
+            if matches!(tok, ">" | ">>") {
+                break;
+            }
+            positionals.push(tok);
+            i += 1;
+        }
+        if let Some(dir) = target_dir {
+            push(dir);
+        } else if positionals.len() >= 2 {
+            if let Some(dst) = positionals.last() {
+                push(dst);
+            }
+        }
+    };
+
+    for tok in tokens {
+        if matches!(tok, "&&" | "||" | ";" | "|") {
+            flush_cp_mv(&segment, &mut push_if_temp);
+            segment.clear();
+        } else if let Some(stripped) = tok.strip_suffix(';') {
+            if !stripped.is_empty() {
+                segment.push(stripped);
+            }
+            flush_cp_mv(&segment, &mut push_if_temp);
+            segment.clear();
+        } else {
+            segment.push(tok);
+        }
+    }
+    flush_cp_mv(&segment, &mut push_if_temp);
+
     found
 }
 
@@ -497,5 +570,26 @@ pub fn scan_stale_ledgers(ledger_dir: &Path, max_age_hours: u64) -> Vec<StaleLed
     }
     out.sort_by(|a, b| a.session_id.cmp(&b.session_id));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_shell_temp_targets_ignores_cp_mv_source_paths() {
+        let roots = vec![PathBuf::from("/tmp")];
+        let targets = extract_shell_temp_targets(
+            "cp /tmp/important_source.rs /tmp/copy_dst.rs && mv -f /tmp/src_data.txt /tmp/dst_data.txt",
+            &roots,
+        );
+        assert!(targets.contains(&"/tmp/copy_dst.rs".to_string()));
+        assert!(targets.contains(&"/tmp/dst_data.txt".to_string()));
+        assert!(!targets.contains(&"/tmp/important_source.rs".to_string()));
+        assert!(!targets.contains(&"/tmp/src_data.txt".to_string()));
+
+        let t_targets = extract_shell_temp_targets("cp -t /tmp/out_dir /tmp/real_src.rs", &roots);
+        assert_eq!(t_targets, vec!["/tmp/out_dir".to_string()]);
+    }
 }
 

@@ -264,15 +264,47 @@ fn is_git_readonly_fast_path(args: &[String]) -> bool {
     }
     let sub = args[i].as_str();
     let rest = &args[i + 1..];
-    if rest.iter().any(|a| a == "-o" || a.starts_with("--output")) {
+    let flag_slice = rest.split(|a| a == "--").next().unwrap_or(rest);
+    if flag_slice.iter().any(|a| {
+        a == "-o"
+            || a.starts_with("--output")
+            || a == "--no-index"
+            || a == "--ext-diff"
+            || a == "--textconv"
+            || a == "-c"
+            || a.starts_with("-c")
+            || a == "--config-env"
+            || a.starts_with("--config-env=")
+    }) {
         return false;
+    }
+    // 任意参数（含 `-C <dir>` 与 `rev:path`）命中凭据/关键路径时均退回完整守卫慢路径
+    for a in args {
+        let mut cands = crate::hooks::connectors::shell_shim_rules::extract_path_candidates_from_arg(a);
+        if !a.contains("://") {
+            if let Some((_, rhs)) = a.split_once(':') {
+                cands.push(rhs.to_string());
+                cands.extend(crate::hooks::connectors::shell_shim_rules::extract_path_candidates_from_arg(rhs));
+            }
+        }
+        if cands.is_empty() && !a.starts_with('-') {
+            cands.push(a.clone());
+        }
+        for c in cands {
+            let norm = crate::hooks::shell_guard::normalize_shell_path(&c, None);
+            if crate::hooks::shell_guard::check_credential_read_path(&norm).is_some()
+                || crate::hooks::shell_guard::check_critical_path(&norm).is_some()
+            {
+                return false;
+            }
+        }
     }
     match sub {
         "status" | "log" | "diff" | "show" | "rev-parse" | "describe" | "shortlog"
         | "ls-files" | "ls-tree" | "cat-file" | "blame" | "version" | "help" => true,
-        "grep" => !rest.iter().any(|a| {
+        "grep" => !flag_slice.iter().any(|a| {
             a == "-O"
-                || a.starts_with("-O")
+                || crate::hooks::connectors::shell_shim_rules::short_flag_contains(a, 'O')
                 || a == "--open-files-in-pager"
                 || a.starts_with("--open-files-in-pager=")
         }),

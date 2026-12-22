@@ -475,6 +475,24 @@ impl DuckDbStorageProvider {
     }
 }
 
+impl DuckDbStorageProvider {
+    pub(crate) fn list_memory_sensitive_map(&self) -> Result<std::collections::HashMap<String, bool>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare("SELECT id, COALESCE(sensitive, FALSE) FROM memories")?;
+        let rows = stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let sens: bool = row.get(1)?;
+            Ok((id, sens))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (id, sens) = row?;
+            map.insert(id, sens);
+        }
+        Ok(map)
+    }
+}
+
 impl crate::storage::MemoryGovernanceStore for DuckDbStorageProvider {
     fn get_memory_by_id(&self, id: &str) -> Result<Option<MemoryRecord>> {
         self.impl_get_memory_by_id(id)

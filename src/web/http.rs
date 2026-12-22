@@ -165,65 +165,137 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-/// 校验 Origin 是否属于受信任的本机回环源（防止外部恶意网页跨域窃取只读事实/记忆）
-pub fn is_loopback_origin(origin: &str) -> bool {
-    let trimmed = origin.trim();
-    let Some(rest) = trimmed
-        .strip_prefix("http://")
-        .or_else(|| trimmed.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    if rest.contains('/') || rest.contains('@') || rest.contains('?') || rest.contains('#') {
-        return false;
-    }
-    if rest == "localhost" || rest.starts_with("localhost:") {
-        return true;
-    }
-    if rest == "127.0.0.1" || rest.starts_with("127.0.0.1:") {
-        return true;
-    }
-    if rest == "[::1]" || rest.starts_with("[::1]:") {
-        return true;
-    }
-    false
-}
-
 fn has_invalid_authority_chars(s: &str) -> bool {
     s.is_empty()
         || s.chars()
             .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '?' | '#'))
 }
 
-fn strip_default_port(authority: &str, default_port_suffix: &str) -> String {
-    let lower = authority.to_ascii_lowercase();
-    lower
-        .strip_suffix(default_port_suffix)
-        .unwrap_or(&lower)
-        .to_string()
+/// 解析 authority (`host[:port]` 或 `[ipv6][:port]`)，拒绝非法端口与多冒号畸形串
+pub(crate) fn parse_host_port(authority: &str) -> Option<(String, Option<u16>)> {
+    let trimmed = authority.trim();
+    if has_invalid_authority_chars(trimmed) {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.is_empty() || !host.contains(':') {
+            return None;
+        }
+        if after.is_empty() {
+            return Some((format!("[{}]", host.to_ascii_lowercase()), None));
+        }
+        let port_str = after.strip_prefix(':')?;
+        if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((format!("[{}]", host.to_ascii_lowercase()), Some(port)));
+    }
+    if let Some((host, port_str)) = trimmed.split_once(':') {
+        if host.is_empty()
+            || port_str.is_empty()
+            || port_str.contains(':')
+            || !port_str.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        return Some((host.to_ascii_lowercase(), Some(port)));
+    }
+    Some((trimmed.to_ascii_lowercase(), None))
 }
 
-/// 校验请求 Origin 是否受信任：放行本机回环 Origin，以及与 Host 请求头严格同源的非回环 Origin
-pub fn is_trusted_origin(origin: &str, host_header: Option<&str>) -> bool {
-    if is_loopback_origin(origin) {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn parse_origin(origin: &str) -> Option<(&'static str, String, Option<u16>)> {
+    let trimmed = origin.trim();
+    let (scheme, rest) = if let Some(r) = trimmed.strip_prefix("http://") {
+        ("http", r)
+    } else {
+        let r = trimmed.strip_prefix("https://")?;
+        ("https", r)
+    };
+    let (host, port) = parse_host_port(rest)?;
+    Some((scheme, host, port))
+}
+
+fn default_port_for_scheme(scheme: &str) -> u16 {
+    if scheme == "https" {
+        443
+    } else {
+        80
+    }
+}
+
+/// 校验 Origin 是否属于受信任的本机回环源（严格校验 authority 与端口语法）
+pub fn is_loopback_origin(origin: &str) -> bool {
+    matches!(parse_origin(origin), Some((_, host, _)) if is_loopback_host(&host))
+}
+
+/// 校验请求 Host 是否允许（防止 DNS rebinding 攻击本地回环端口）
+pub fn is_allowed_host_for_server(host_header: Option<&str>, bound_port: Option<u16>, non_loopback: bool) -> bool {
+    let Some(raw) = host_header.map(str::trim).filter(|s| !s.is_empty()) else {
+        // 无 Host 头时仅在直接单测/未绑定端口模式下放行
+        return bound_port.is_none();
+    };
+    let Some((host, port)) = parse_host_port(raw) else {
+        return false;
+    };
+    if !non_loopback && !is_loopback_host(&host) {
+        return false;
+    }
+    if let (Some(expected), Some(actual)) = (bound_port, port) {
+        if actual != expected {
+            return false;
+        }
+    }
+    true
+}
+
+/// 校验请求 Origin 是否受信任（绑定端口已知时严格要求同主机+同端口，防止跨端口 CSRF）
+pub fn is_trusted_origin_for_server(
+    origin: &str,
+    host_header: Option<&str>,
+    bound_port: Option<u16>,
+    non_loopback: bool,
+) -> bool {
+    let Some((scheme, orig_host, orig_port_opt)) = parse_origin(origin) else {
+        return false;
+    };
+    let orig_port = orig_port_opt.unwrap_or_else(|| default_port_for_scheme(scheme));
+    if !non_loopback && !is_loopback_host(&orig_host) {
+        return false;
+    }
+    if let Some(expected_port) = bound_port {
+        if orig_port != expected_port {
+            return false;
+        }
+        if let Some(host_raw) = host_header.map(str::trim).filter(|s| !s.is_empty()) {
+            let Some((h_host, h_port_opt)) = parse_host_port(host_raw) else {
+                return false;
+            };
+            let h_port = h_port_opt.unwrap_or_else(|| default_port_for_scheme(scheme));
+            return orig_host == h_host && orig_port == h_port;
+        }
         return true;
     }
-    let trimmed = origin.trim();
-    let (authority, default_port_suffix) = if let Some(rest) = trimmed.strip_prefix("http://") {
-        (rest, ":80")
-    } else if let Some(rest) = trimmed.strip_prefix("https://") {
-        (rest, ":443")
-    } else {
-        return false;
-    };
-    if has_invalid_authority_chars(authority) {
-        return false;
+    // 未指定 bound_port 时（纯函数/离线路由测试）要求与 Host 严格同源；无 Host 时仅放行回环 Origin
+    if let Some(host_raw) = host_header.map(str::trim).filter(|s| !s.is_empty()) {
+        let Some((h_host, h_port_opt)) = parse_host_port(host_raw) else {
+            return false;
+        };
+        let h_port = h_port_opt.unwrap_or_else(|| default_port_for_scheme(scheme));
+        return orig_host == h_host && orig_port == h_port;
     }
-    let Some(host) = host_header.map(str::trim).filter(|s| !has_invalid_authority_chars(s)) else {
-        return false;
-    };
-    strip_default_port(authority, default_port_suffix)
-        == strip_default_port(host, default_port_suffix)
+    false
+}
+
+/// 校验请求 Origin 是否受信任：放行与 Host 请求头严格同源的 Origin（保留对外函数签名兼容）
+pub fn is_trusted_origin(origin: &str, host_header: Option<&str>) -> bool {
+    is_trusted_origin_for_server(origin, host_header, None, true)
 }
 
 impl HttpResponse {
@@ -254,6 +326,22 @@ impl HttpResponse {
     pub fn apply_cors_for_origin(&mut self, origin: Option<&str>) {
         if let Some(orig) = origin.map(str::trim).filter(|s| !s.is_empty()) {
             if is_loopback_origin(orig) {
+                self.headers
+                    .insert("Access-Control-Allow-Origin".to_string(), orig.to_string());
+            }
+        }
+    }
+
+    /// 仅当请求 Origin 通过服务器严格同源校验（含绑定端口与 Host 校验）时回显 CORS 头
+    pub fn apply_cors_for_trusted_origin(
+        &mut self,
+        origin: Option<&str>,
+        host_header: Option<&str>,
+        bound_port: Option<u16>,
+        non_loopback: bool,
+    ) {
+        if let Some(orig) = origin.map(str::trim).filter(|s| !s.is_empty()) {
+            if is_trusted_origin_for_server(orig, host_header, bound_port, non_loopback) {
                 self.headers
                     .insert("Access-Control-Allow-Origin".to_string(), orig.to_string());
             }

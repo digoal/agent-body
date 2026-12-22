@@ -84,6 +84,10 @@ impl AutonomyEnvelope {
             (".ssh/", "SSH 私钥目录属于 L3 绝对禁区"),
             ("id_rsa", "SSH 私钥文件属于 L3 绝对禁区"),
             ("id_ed25519", "SSH 私钥文件属于 L3 绝对禁区"),
+            (".aws/credentials", "云凭据文件属于 L3 绝对禁区"),
+            (".kube/config", "Kubernetes 集群凭据配置属于 L3 绝对禁区"),
+            ("/.gnupg/", "GPG 私钥目录属于 L3 绝对禁区"),
+            (".gnupg/", "GPG 私钥目录属于 L3 绝对禁区"),
         ];
         let normalized = candidate.trim().to_ascii_lowercase().replace('\\', "/");
         for (pat, reason) in forbidden_patterns {
@@ -96,14 +100,21 @@ impl AutonomyEnvelope {
         if file_name == ".ssh" {
             return Some("SSH 私钥与授权目录属于 L3 绝对禁区");
         }
+        if file_name == ".gnupg" {
+            return Some("GPG 私钥目录属于 L3 绝对禁区");
+        }
         if (file_name == ".env"
             || (file_name.starts_with(".env.")
                 && !matches!(
                     file_name,
                     ".env.example" | ".env.sample" | ".env.template" | ".env.dist"
                 )))
+            || matches!(file_name, ".netrc" | ".pgpass" | ".npmrc" | ".pypirc")
             || file_name.ends_with(".pem")
             || file_name.ends_with(".key")
+            || file_name.ends_with(".p12")
+            || file_name.ends_with(".pfx")
+            || file_name.ends_with(".jks")
         {
             return Some("敏感凭据或密钥文件属于 L3 保护范围，禁止直接读写或明文入库");
         }
@@ -289,6 +300,9 @@ impl AutonomyEnvelope {
                 | "audit_evolve"
                 | "scan_policy_upsert"
                 | "scan_policy_delete"
+                | "uninstall_purge"
+                | "storage_migrate"
+                | "projection_rebuild"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
@@ -445,5 +459,27 @@ mod tests {
         let l3 = AutonomyEnvelope::evaluate("mesh_transfer_accept", Some("/Users/digoal/.ssh"), false);
         assert_eq!(l3.level, AutonomyLevel::L3Forbidden);
         assert!(!l3.allowed);
+    }
+
+    #[test]
+    fn test_aud033_forbidden_targets_cover_cloud_gpg_and_keystores() {
+        for p in [
+            "~/.aws/credentials",
+            "/home/u/.kube/config",
+            "/Users/u/.gnupg",
+            "/Users/u/.gnupg/secring.gpg",
+            "~/.netrc",
+            "~/.pgpass",
+            "~/.npmrc",
+            "~/.pypirc",
+            "/tmp/cert.p12",
+            "/tmp/cert.pfx",
+            "/tmp/store.jks",
+        ] {
+            assert!(
+                AutonomyEnvelope::is_forbidden_target(p).is_some(),
+                "expected forbidden target for {p}"
+            );
+        }
     }
 }

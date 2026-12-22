@@ -690,8 +690,25 @@ fn strip_cypher_strings_and_comments(input: &str) -> String {
             out.push(' ');
             continue;
         }
-        // 单/双引号及反引号字面量
-        if ch == '\'' || ch == '"' || ch == '`' {
+        // 反引号标识符（openCypher 仅支持 `` 双写转义，反斜杠是普通字符）
+        if ch == '`' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '`' {
+                    if i + 1 < chars.len() && chars[i + 1] == '`' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        // 单/双引号字符串字面量
+        if ch == '\'' || ch == '"' {
             let quote = ch;
             i += 1;
             while i < chars.len() {
@@ -712,4 +729,20 @@ fn strip_cypher_strings_and_comments(input: &str) -> String {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_readonly_cypher;
+
+    #[test]
+    fn test_aud008_backtick_backslash_cannot_smuggle_write_cypher() {
+        let payload = "MATCH (n:`foo\\`) DELETE n //` RETURN n";
+        assert!(
+            ensure_readonly_cypher(payload).is_err(),
+            "backslash inside backtick identifier must NOT escape closing backtick"
+        );
+        // Doubled backtick escape remains allowed
+        assert!(ensure_readonly_cypher("MATCH (n:`foo``DELETE`) RETURN n").is_ok());
+    }
 }

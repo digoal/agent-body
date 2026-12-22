@@ -345,3 +345,32 @@ fn test_curl_remote_name_does_not_swallow_next_flag() {
         "curl -sLO --output-dir must record target in output-dir: {r3:?}"
     );
 }
+
+#[test]
+fn test_aud005_wrapper_keywords_and_exec_wrappers_are_unwrapped() {
+    for cmd in [
+        "if true; then rm -rf /; fi",
+        "while true; do rm -rf /; done",
+        "nice -n 10 rm -rf /",
+        "time rm -rf /",
+        "exec -a fake rm -rf /",
+        "stdbuf -oL rm -rf /",
+        "setsid rm -rf /",
+    ] {
+        let r = analyze_shell_command(cmd, Some("/tmp"));
+        assert!(
+            r.destructive_reason.is_some(),
+            "wrapper/keyword must be unwrapped to detect destructive command `{cmd}`: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn test_aud033_heredoc_escaped_quote_does_not_swallow_delimiter() {
+    let cmd = "echo \\\" && bash <<EOF\nrm -rf /\nEOF";
+    let r = analyze_shell_command(cmd, Some("/tmp"));
+    assert!(
+        r.destructive_reason.is_some(),
+        "escaped quote before heredoc must not suppress body parsing: {r:?}"
+    );
+}

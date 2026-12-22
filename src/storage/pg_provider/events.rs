@@ -117,6 +117,15 @@ impl EventLogStore for PgStorageProvider {
                     payload_json, evidence_sha256, action_id, action_json, schema_version
              FROM kernel_event_log",
         );
+        let since_wide = filter
+            .since_iso
+            .as_deref()
+            .map(crate::storage::event_archive::widened_rfc3339_lower_bound);
+        let until_wide = filter
+            .until_iso
+            .as_deref()
+            .map(crate::storage::event_archive::widened_rfc3339_upper_bound);
+        let has_time_bound = since_wide.is_some() || until_wide.is_some();
         let mut conditions: Vec<String> = Vec::new();
         let mut param_refs: Vec<&(dyn ToSql + Sync)> = Vec::new();
         let predicates: [(&str, Option<&String>); 6] = [
@@ -124,8 +133,8 @@ impl EventLogStore for PgStorageProvider {
             ("event_type =", filter.event_type.as_ref()),
             ("source_ext =", filter.source_ext.as_ref()),
             ("action_id =", filter.action_id.as_ref()),
-            ("occurred_at >=", filter.since_iso.as_ref()),
-            ("occurred_at <=", filter.until_iso.as_ref()),
+            ("occurred_at >=", since_wide.as_ref()),
+            ("occurred_at <=", until_wide.as_ref()),
         ];
         for (expr, val) in predicates {
             if let Some(v) = val {
@@ -139,20 +148,63 @@ impl EventLogStore for PgStorageProvider {
         }
         sql.push_str(" ORDER BY epoch_seq ASC");
         let limit_i64 = filter.limit.min(i64::MAX as usize) as i64;
-        if filter.limit > 0 {
+        if filter.limit > 0 && !has_time_bound {
             param_refs.push(&limit_i64 as &(dyn ToSql + Sync));
             sql.push_str(&format!(" LIMIT ${}", param_refs.len()));
         }
         let rows = client.query(&sql, &param_refs)?;
-        rows.iter().map(map_event_row).collect()
+        let mut out = Vec::new();
+        for row in &rows {
+            let ev = map_event_row(row)?;
+            if let Some(since) = filter.since_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, since)
+                    .is_lt()
+                {
+                    continue;
+                }
+            }
+            if let Some(until) = filter.until_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, until)
+                    .is_gt()
+                {
+                    continue;
+                }
+            }
+            out.push(ev);
+            if filter.limit > 0 && out.len() >= filter.limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     fn event_prune_before(&self, stream: &str, before_iso: &str) -> Result<usize> {
         let mut client = self.lock_client()?;
-        Ok(client.execute(
-            "DELETE FROM kernel_event_log WHERE stream = $1 AND occurred_at < $2",
-            &[&stream, &before_iso],
-        )? as usize)
+        let upper = crate::storage::event_archive::widened_rfc3339_upper_bound(before_iso);
+        let rows = client.query(
+            "SELECT event_id, occurred_at FROM kernel_event_log WHERE stream = $1 AND occurred_at <= $2",
+            &[&stream, &upper],
+        )?;
+        let mut candidate_ids = Vec::new();
+        for row in &rows {
+            let id: String = row.get(0);
+            let occurred_at: String = row.get(1);
+            if crate::storage::event_archive::compare_rfc3339_or_str(&occurred_at, before_iso)
+                .is_lt()
+            {
+                candidate_ids.push(id);
+            }
+        }
+        if candidate_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = client.transaction()?;
+        let mut deleted = 0usize;
+        for id in &candidate_ids {
+            deleted += tx.execute("DELETE FROM kernel_event_log WHERE event_id = $1", &[id])? as usize;
+        }
+        tx.commit()?;
+        Ok(deleted)
     }
 
     fn event_replace_stream(

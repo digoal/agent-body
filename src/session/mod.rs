@@ -197,7 +197,16 @@ impl SessionManager {
         let mut merged_active_files: Vec<String> = Vec::new();
         for f in extra_active_files.iter().chain(cleaned_paths.iter()) {
             let trimmed = f.trim();
-            if !trimmed.is_empty() && !merged_active_files.iter().any(|existing| existing == trimmed) {
+            if trimmed.is_empty() {
+                continue;
+            }
+            if is_hook_auto
+                && (Self::is_agent_body_managed_path(trimmed)
+                    || Self::is_unmodified_agent_body_instruction_file(workspace_root, trimmed))
+            {
+                continue;
+            }
+            if !merged_active_files.iter().any(|existing| existing == trimmed) {
                 merged_active_files.push(trimmed.to_string());
                 if merged_active_files.len() >= 8 {
                     break;
@@ -233,12 +242,6 @@ impl SessionManager {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        if is_hook_auto {
-            merged_active_files.retain(|p| {
-                !Self::is_agent_body_managed_path(p)
-                    && !Self::is_unmodified_agent_body_instruction_file(workspace_root, p)
-            });
-        }
         if is_hook_auto && effective_goal.is_some() && merged_active_files.is_empty() {
             self.collect_hook_fallback_files(workspace_root, &mut merged_active_files);
         }
@@ -627,14 +630,21 @@ impl SessionManager {
                 let path = entry.path();
                 let file_name = path.file_name().unwrap_or_default().to_string_lossy();
                 if file_name.contains(sid) {
-                    if let Ok(meta) = entry.metadata() {
-                        *freed_bytes += meta.len();
-                    }
-                    *cleaned_files_count += 1;
-                    cleaned_paths.push(path.to_string_lossy().to_string());
-                    if !dry_run {
-                        if let Err(e) = fs::remove_file(&path) {
-                            eprintln!("[Session][WARN] 清理临时文件失败 ({:?}): {}", path, e);
+                    let file_len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    if dry_run {
+                        *freed_bytes += file_len;
+                        *cleaned_files_count += 1;
+                        cleaned_paths.push(path.to_string_lossy().to_string());
+                    } else {
+                        match fs::remove_file(&path) {
+                            Ok(()) => {
+                                *freed_bytes += file_len;
+                                *cleaned_files_count += 1;
+                                cleaned_paths.push(path.to_string_lossy().to_string());
+                            }
+                            Err(e) => {
+                                eprintln!("[Session][WARN] 清理临时文件失败 ({:?}): {}", path, e);
+                            }
                         }
                     }
                 }
@@ -1056,5 +1066,73 @@ mod tests {
         assert!(!own_file.exists());
         assert!(other_test.exists(), "must not delete cross-session test_* file");
         assert!(other_tmp.exists(), "must not delete cross-session tmp_* file");
+    }
+
+    #[test]
+    fn test_hook_auto_filters_managed_paths_before_cap_of_eight() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let sm = SessionManager::new(storage.clone());
+        let mut extras: Vec<String> = (0..8)
+            .map(|i| format!("/tmp/home/.agent-body/managed_{i}.db"))
+            .collect();
+        extras.push("/tmp/workspace/real_user_file.rs".to_string());
+        let res = sm
+            .close_session_with_handoff_details_in_workspace(
+                "sess-filter-cap-01",
+                false,
+                false,
+                Some("会话 sess-filter-cap-01 结束自动接力"),
+                Some("hook:agy:session_end"),
+                None,
+                &extras,
+                None,
+            )
+            .expect("close session");
+        let cid = res.saved_checkpoint_id.expect("checkpoint saved");
+        let cp = storage
+            .list_body_checkpoints(None, 10)
+            .expect("list cps")
+            .into_iter()
+            .find(|c| c.checkpoint_id == cid)
+            .expect("exists");
+        assert!(
+            cp.active_files.iter().any(|p| p.ends_with("real_user_file.rs")),
+            "managed paths must not evict real user file before cap: {:?}",
+            cp.active_files
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_clean_session_temp_files_does_not_count_failed_remove() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ro_dir = tmp.path().join("readonly_dir");
+        std::fs::create_dir(&ro_dir).expect("mkdir");
+        let target = ro_dir.join("work_sess-ro-01.tmp");
+        std::fs::write(&target, b"1234567890").expect("write");
+        let mut perms = std::fs::metadata(&ro_dir).expect("meta").permissions();
+        perms.set_mode(0o555);
+        std::fs::set_permissions(&ro_dir, perms).expect("chmod 555");
+
+        let mut count = 0;
+        let mut bytes = 0;
+        let mut paths = Vec::new();
+        SessionManager::clean_session_temp_files(&ro_dir, "sess-ro-01", false, &mut count, &mut bytes, &mut paths);
+
+        // 恢复目录权限以便 tempdir 正常清理
+        let mut restore = std::fs::metadata(&ro_dir).expect("meta").permissions();
+        restore.set_mode(0o755);
+        std::fs::set_permissions(&ro_dir, restore).expect("chmod 755");
+
+        // 若以 root 运行则会真实删除；非 root 下删除失败，统计必须为 0
+        if target.exists() {
+            assert_eq!(count, 0);
+            assert_eq!(bytes, 0);
+            assert!(paths.is_empty());
+        } else {
+            assert_eq!(count, 1);
+            assert_eq!(bytes, 10);
+        }
     }
 }

@@ -110,6 +110,48 @@ fn write_metadata_atomic(meta_path: &Path, meta: &BranchMetadata) -> Result<()> 
     Ok(())
 }
 
+fn checkpoint_sqlite_wal_strict(db_path: &Path, role: &str) -> Result<()> {
+    let conn = rusqlite::Connection::open(db_path)
+        .with_context(|| format!("打开{} {:?} 执行 WAL checkpoint 失败", role, db_path))?;
+    let (busy, log_frames, checkpointed): (i64, i64, i64) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .with_context(|| format!("{} {:?} WAL checkpoint 执行失败", role, db_path))?;
+    if busy != 0 || log_frames != checkpointed {
+        bail!(
+            "{} {:?} WAL checkpoint 未完全落盘 (busy={}, log={}, checkpointed={})，拒绝继续以防止数据丢失或摘要不一致",
+            role,
+            db_path,
+            busy,
+            log_frames,
+            checkpointed
+        );
+    }
+    Ok(())
+}
+
+fn acquire_merge_lock(source_db: &Path) -> Result<File> {
+    let mut lock_os = source_db.as_os_str().to_os_string();
+    lock_os.push(".merge.lock");
+    let lock_path = PathBuf::from(lock_os);
+    if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("创建合并锁目录失败: {:?}", parent))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("打开合并锁文件失败: {:?}", lock_path))?;
+    restrict_private_permissions(&lock_path, false);
+    file.lock()
+        .with_context(|| format!("获取合并文件锁失败: {:?}", lock_path))?;
+    Ok(file)
+}
+
 /// TTL CoW 本地状态分支管理器
 pub struct StateBranchManager;
 
@@ -168,6 +210,9 @@ impl StateBranchManager {
     /// 刷新分支文件当前 SHA-256 并回写元数据（在分支库完成预期事务提交后调用）
     pub fn seal_branch_digest(meta: &mut BranchMetadata) -> Result<String> {
         check_path_allowed(&meta.branch_db, "分支数据库")?;
+        if meta.branch_db.exists() {
+            checkpoint_sqlite_wal_strict(&meta.branch_db, "分支数据库")?;
+        }
         let sha256 = compute_file_sha256(&meta.branch_db)?;
         meta.sha256 = sha256.clone();
         let meta_path = meta
@@ -195,6 +240,9 @@ impl StateBranchManager {
         if !meta.branch_db.exists() {
             bail!("状态分支文件不存在: {:?}", meta.branch_db);
         }
+        let _merge_lock = acquire_merge_lock(&meta.source_db)?;
+        // 合并前先对分支库执行严格 WAL truncate checkpoint，再计算 SHA-256，防止 WAL 未落盘或摘要与实际复制内容不一致
+        checkpoint_sqlite_wal_strict(&meta.branch_db, "分支数据库")?;
         let actual_sha = compute_file_sha256(&meta.branch_db)?;
         if actual_sha != meta.sha256 {
             bail!(
@@ -224,15 +272,6 @@ impl StateBranchManager {
             os.push(suffix);
             PathBuf::from(os)
         };
-
-        // 合并前先对分支库执行 WAL truncate checkpoint，避免仅复制主文件丢失 WAL 内已提交写入
-        {
-            let br_conn = rusqlite::Connection::open(&meta.branch_db)
-                .with_context(|| format!("打开分支数据库 {:?} 执行 WAL checkpoint 失败", meta.branch_db))?;
-            br_conn
-                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-                .with_context(|| format!("分支数据库 {:?} WAL checkpoint 失败", meta.branch_db))?;
-        }
 
         let source_parent = match meta.source_db.parent().filter(|p| !p.as_os_str().is_empty()) {
             Some(p) => p.to_path_buf(),
@@ -267,13 +306,9 @@ impl StateBranchManager {
         }
         restrict_private_permissions(&tmp_target, false);
 
-        // 原子替换前对源库执行 WAL truncate checkpoint，防止残留旧 WAL 在重启时覆盖新合并主库
+        // 原子替换前对源库执行严格 WAL truncate checkpoint，防止残留旧 WAL 在重启时覆盖新合并主库
         if meta.source_db.exists() {
-            let src_conn = rusqlite::Connection::open(&meta.source_db)
-                .with_context(|| format!("打开源数据库 {:?} 执行 WAL checkpoint 失败", meta.source_db))?;
-            if let Err(err) = src_conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
-                eprintln!("[StateBranch][WARN] 源数据库 {:?} WAL checkpoint 失败: {}", meta.source_db, err);
-            }
+            checkpoint_sqlite_wal_strict(&meta.source_db, "源数据库")?;
         }
 
         if let Err(err) = fs::rename(&tmp_target, &meta.source_db) {
@@ -480,5 +515,33 @@ mod tests {
             .expect("gc must skip corrupt meta");
         assert_eq!(deleted, vec![br_meta.branch_id]);
         assert!(corrupt_meta.exists());
+    }
+
+    #[test]
+    fn test_aud013_merge_branch_creates_lock_file_and_detects_tamper_after_seal() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src_db = tmp.path().join("lock_main.sqlite");
+        let branch_dir = tmp.path().join("lock_branches");
+
+        let src = SqliteStorageProvider::open(&src_db).expect("open source");
+        src.insert_memory(&sample_memory("base-1", "base")).expect("insert base");
+        drop(src);
+
+        let mut br_meta = StateBranchManager::create_branch(&src_db, &branch_dir, "lock-exp", 300, 1000)
+            .expect("create branch");
+        StateBranchManager::seal_branch_digest(&mut br_meta).expect("seal");
+        // Tamper with branch DB without resealing -> merge must reject
+        let br_provider = SqliteStorageProvider::open(&br_meta.branch_db).expect("open branch");
+        br_provider
+            .insert_memory(&sample_memory("tamper-1", "tampered"))
+            .expect("insert tamper");
+        drop(br_provider);
+        assert!(StateBranchManager::merge_branch(&br_meta, 1050).is_err());
+
+        // Reseal -> merge succeeds and lock file exists
+        StateBranchManager::seal_branch_digest(&mut br_meta).expect("reseal");
+        let _backup = StateBranchManager::merge_branch(&br_meta, 1050).expect("merge");
+        let lock_file = tmp.path().join("lock_main.sqlite.merge.lock");
+        assert!(lock_file.exists(), "merge lock file must exist");
     }
 }

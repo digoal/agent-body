@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -24,7 +24,8 @@ use crate::body::trajectory_guard::{TrajectoryGuard, DEFAULT_TRAJECTORY_WINDOW};
 use crate::body::AgentIdentity;
 use crate::config::{Config, GatewayConfig, GatewayUpstreamConfig, McpToolProfile};
 use crate::hooks::bus::{
-    BrainConnector, BusContext, BusVerdict, MiddlewareOutcome, ReflexMiddleware,
+    BrainConnector, BusContext, BusInvocation, BusPrimitive, BusVerdict, MiddlewareOutcome,
+    ReflexMiddleware,
 };
 use crate::hooks::connectors::{
     evaluate_upstream_supply_chain, gateway_default_pdp_engine, namespace_tool_name,
@@ -60,10 +61,15 @@ impl GatewayProfile {
     }
 }
 
+const DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL: Duration = Duration::from_secs(60);
+
 #[derive(Clone)]
 struct CachedUpstreamAdmission {
     outcome: UpstreamSupplyChainOutcome,
     tools: Vec<Value>,
+    fetched_at: Instant,
+    pin_policy: String,
+    trusted_sha256: String,
 }
 
 #[derive(Clone)]
@@ -86,6 +92,7 @@ pub struct McpGatewayServer {
     pdp_engine: Arc<dyn PolicyEngine>,
     admin_frozen: bool,
     max_autonomy: AutonomyLevel,
+    admission_cache_ttl: Duration,
     vault: Arc<BoundarySecretVault>,
     trajectory: Arc<TrajectoryGuardMiddleware>,
     audit_sink: Arc<Mutex<Vec<AuditObservation>>>,
@@ -136,6 +143,7 @@ impl McpGatewayServer {
             pdp_engine,
             admin_frozen: cfg.policy.admin_frozen,
             max_autonomy,
+            admission_cache_ttl: DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL,
             vault: Arc::new(BoundarySecretVault::new()),
             trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
                 trajectory_window,
@@ -182,6 +190,7 @@ impl McpGatewayServer {
             pdp_engine,
             admin_frozen: false,
             max_autonomy: AutonomyLevel::L2Supervised,
+            admission_cache_ttl: DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL,
             vault: Arc::new(BoundarySecretVault::new()),
             trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
                 DEFAULT_TRAJECTORY_WINDOW,
@@ -214,6 +223,20 @@ impl McpGatewayServer {
     pub fn with_trajectory_guard(mut self, guard: TrajectoryGuard) -> Self {
         self.trajectory = Arc::new(TrajectoryGuardMiddleware::new(guard));
         self
+    }
+
+    pub fn with_admission_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.admission_cache_ttl = ttl;
+        self
+    }
+
+    /// 主动失效指定上游（或全部上游）的供应链准入缓存
+    pub fn invalidate_upstream_admission_cache(&self, upstream: Option<&str>) {
+        for (name, managed) in self.upstreams.iter() {
+            if upstream.is_none_or(|target| target == name) {
+                *managed.cached.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
     }
 
     pub fn audit_observations(&self) -> Vec<AuditObservation> {
@@ -260,7 +283,12 @@ impl McpGatewayServer {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
         {
-            return existing;
+            let still_fresh = existing.fetched_at.elapsed() < self.admission_cache_ttl;
+            let same_policy = existing.pin_policy == self.gateway_cfg.pin_policy
+                && existing.trusted_sha256 == managed.cfg.trusted_sha256;
+            if still_fresh && same_policy {
+                return existing;
+            }
         }
         let fetched = match managed.transport.list_tools() {
             Ok(tools) => tools,
@@ -280,6 +308,9 @@ impl McpGatewayServer {
                 return CachedUpstreamAdmission {
                     outcome,
                     tools: Vec::new(),
+                    fetched_at: Instant::now(),
+                    pin_policy: self.gateway_cfg.pin_policy.clone(),
+                    trusted_sha256: managed.cfg.trusted_sha256.clone(),
                 };
             }
         };
@@ -292,6 +323,9 @@ impl McpGatewayServer {
         let entry = CachedUpstreamAdmission {
             outcome,
             tools: fetched,
+            fetched_at: Instant::now(),
+            pin_policy: self.gateway_cfg.pin_policy.clone(),
+            trusted_sha256: managed.cfg.trusted_sha256.clone(),
         };
         *managed.cached.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry.clone());
         entry
@@ -344,6 +378,38 @@ impl McpGatewayServer {
             }
         }
         json!({ "tools": combined })
+    }
+
+    fn run_pre_middlewares(
+        &self,
+        ctx: &mut BusContext,
+        inv: &BusInvocation,
+        connector: &McpGatewayConnector,
+        dual_audit: &DualAuditMiddleware,
+        cap_audit: &CapabilityAuditMiddleware,
+        t0: Instant,
+    ) -> Option<Value> {
+        let pdp_mw = PdpGuardMiddleware::new(Arc::clone(&self.pdp_engine))
+            .with_namespace(GATEWAY_PDP_NAMESPACE)
+            .with_admin_frozen(self.admin_frozen)
+            .with_default_autonomy(self.max_autonomy);
+        let ifc_mw = IfcGuardMiddleware::new(Arc::clone(&self.vault));
+        let pre_mws: [&dyn ReflexMiddleware; 3] = [&pdp_mw, &ifc_mw, self.trajectory.as_ref()];
+        for mw in pre_mws {
+            match mw.handle(ctx, inv) {
+                MiddlewareOutcome::Continue => {}
+                MiddlewareOutcome::Annotate(note) if !note.trim().is_empty() => {
+                    ctx.annotations.push(note);
+                }
+                MiddlewareOutcome::Annotate(_) => {}
+                MiddlewareOutcome::ShortCircuit(verdict) => {
+                    self.trajectory.record_outcome(inv, verdict.is_deny());
+                    self.record_observe(ctx, inv, dual_audit, cap_audit, Some(&verdict), Some(mw.name()), t0);
+                    return Some(connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true })));
+                }
+            }
+        }
+        None
     }
 
     fn handle_upstream_call(
@@ -401,36 +467,28 @@ impl McpGatewayServer {
             return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
         }
 
+        // 仅信任已钉扎且通过准入的 inputSchema 中显式声明为 boolean 的 dry_run 参数
+        let tool_supports_dry_run = admission.tools.iter().any(|t| {
+            t.get("name").and_then(|v| v.as_str()) == Some(tool_name)
+                && match t
+                    .get("inputSchema")
+                    .and_then(|s| s.get("properties"))
+                    .and_then(|p| p.get("dry_run"))
+                    .and_then(|d| d.get("type"))
+                {
+                    Some(Value::String(ty)) => ty == "boolean",
+                    Some(Value::Array(arr)) => arr.iter().any(|v| v.as_str() == Some("boolean")),
+                    _ => false,
+                }
+        });
+        if tool_supports_dry_run {
+            ctx.metadata
+                .insert("tool_supports_dry_run".to_string(), json!(true));
+        }
+
         // 2. Pre 阶段：PDP -> IFC -> TrajectoryGuard（任一 ShortCircuit 立即阻断）
-        let pdp_mw = PdpGuardMiddleware::new(Arc::clone(&self.pdp_engine))
-            .with_namespace(GATEWAY_PDP_NAMESPACE)
-            .with_admin_frozen(self.admin_frozen)
-            .with_default_autonomy(self.max_autonomy);
-        let ifc_mw = IfcGuardMiddleware::new(Arc::clone(&self.vault));
-        let pre_mws: [&dyn ReflexMiddleware; 3] = [&pdp_mw, &ifc_mw, self.trajectory.as_ref()];
-        for mw in pre_mws {
-            match mw.handle(&mut ctx, &inv) {
-                MiddlewareOutcome::Continue => {}
-                MiddlewareOutcome::Annotate(note) => {
-                    if !note.trim().is_empty() {
-                        ctx.annotations.push(note);
-                    }
-                }
-                MiddlewareOutcome::ShortCircuit(verdict) => {
-                    let denied = verdict.is_deny();
-                    self.trajectory.record_outcome(&inv, denied);
-                    self.record_observe(
-                        &mut ctx,
-                        &inv,
-                        &dual_audit,
-                        &cap_audit,
-                        Some(&verdict),
-                        Some(mw.name()),
-                        t0,
-                    );
-                    return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
-                }
-            }
+        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, &dual_audit, &cap_audit, t0) {
+            return deny;
         }
 
         // 3. 转发上游 MCP tools/call
@@ -459,33 +517,12 @@ impl McpGatewayServer {
             }
         };
 
-        // 4. Post 阶段：IFC 输出凭据擦除 -> Fail-Open 输出蒸馏
+        // 4. Post 阶段：逐项执行 IFC 输出凭据擦除 -> Fail-Open 输出蒸馏（保留多段 content 数组）
         let is_err = upstream_result
             .get("isError")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        if let Some(raw_text) = extract_mcp_result_text(&upstream_result) {
-            ctx.metadata
-                .insert("response_text".to_string(), Value::String(raw_text));
-            ctx.metadata
-                .insert("exit_code".to_string(), json!(if is_err { 1 } else { 0 }));
-            let scrub_mw = IfcOutputScrubMiddleware::new(Arc::clone(&self.vault));
-            let distill_mw = DistillPostMiddleware::new(
-                self.gateway_cfg.distill_max_lines,
-                self.gateway_cfg.distill_max_bytes,
-            );
-            let post_mws: [&dyn ReflexMiddleware; 2] = [&scrub_mw, &distill_mw];
-            for mw in post_mws {
-                if let MiddlewareOutcome::Annotate(note) = mw.handle(&mut ctx, &inv) {
-                    if !note.trim().is_empty() {
-                        ctx.annotations.push(note);
-                    }
-                }
-            }
-            if let Some(processed) = ctx.metadata.get("response_text").and_then(|v| v.as_str()) {
-                replace_mcp_result_text(&mut upstream_result, processed);
-            }
-        }
+        self.apply_post_middlewares_to_result(&mut upstream_result, &mut ctx, &inv, is_err);
         if !ctx.annotations.is_empty() {
             if let Some(obj) = upstream_result.as_object_mut() {
                 obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
@@ -514,6 +551,114 @@ impl McpGatewayServer {
             t0,
         );
         upstream_result
+    }
+
+    fn build_native_invocation(&self, tool_name: &str, arguments: &Value) -> (McpGatewayConnector, BusInvocation) {
+        let (client_id, identity) = self.current_identity();
+        let connector = McpGatewayConnector::new(client_id, identity.clone());
+        let trace_id = format!("gw-{}", uuid::Uuid::new_v4().simple());
+        let payload = json!({
+            "upstream": "native",
+            "tool": tool_name,
+            "arguments": arguments,
+            "toolCall": { "name": tool_name, "args": arguments }
+        });
+        let inv = BusInvocation::new(
+            trace_id,
+            format!("mcp_gateway:native:{tool_name}"),
+            identity,
+            connector.capability_profile(),
+            BusPrimitive::Guard,
+            tool_name.to_string(),
+            payload,
+        );
+        (connector, inv)
+    }
+
+    fn apply_post_middlewares_to_result(
+        &self,
+        result: &mut Value,
+        ctx: &mut BusContext,
+        inv: &BusInvocation,
+        is_err: bool,
+    ) {
+        ctx.metadata
+            .insert("exit_code".to_string(), json!(if is_err { 1 } else { 0 }));
+        let scrub_mw = IfcOutputScrubMiddleware::new(Arc::clone(&self.vault));
+        let distill_mw = DistillPostMiddleware::new(
+            self.gateway_cfg.distill_max_lines,
+            self.gateway_cfg.distill_max_bytes,
+        );
+        let post_mws: [&dyn ReflexMiddleware; 2] = [&scrub_mw, &distill_mw];
+        if let Some(arr) = result.get_mut("content").and_then(|v| v.as_array_mut()) {
+            for item in arr.iter_mut() {
+                if item.get("type").and_then(|v| v.as_str()) != Some("text") {
+                    continue;
+                }
+                let Some(raw_text) = item.get("text").and_then(|v| v.as_str()).map(str::to_string) else {
+                    continue;
+                };
+                ctx.metadata
+                    .insert("response_text".to_string(), Value::String(raw_text));
+                for mw in post_mws {
+                    if let MiddlewareOutcome::Annotate(note) = mw.handle(ctx, inv) {
+                        if !note.trim().is_empty() && !ctx.annotations.contains(&note) {
+                            ctx.annotations.push(note);
+                        }
+                    }
+                }
+                if let Some(processed) = ctx.metadata.get("response_text").and_then(|v| v.as_str()) {
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("text".to_string(), Value::String(processed.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_native_call(
+        &self,
+        id: Value,
+        trimmed: &str,
+        tool_name: &str,
+        args: Value,
+    ) -> Option<String> {
+        let t0 = Instant::now();
+        let (connector, inv) = self.build_native_invocation(tool_name, &args);
+        let mut ctx = BusContext::new("mcp_gateway_call");
+        ctx.metadata.insert("upstream".to_string(), json!("native"));
+        let dual_audit = DualAuditMiddleware::new(self.storage.clone());
+        let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
+
+        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, &dual_audit, &cap_audit, t0) {
+            return serde_json::to_string(&JsonRpcResponse { jsonrpc: "2.0".into(), id: Some(id), result: Some(deny), error: None }).ok();
+        }
+        let raw_resp = self.native.handle_message(trimmed)?;
+        let Ok(mut resp_val) = serde_json::from_str::<Value>(&raw_resp) else {
+            self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, None, None, t0);
+            return Some(raw_resp);
+        };
+        let mut is_err = false;
+        if let Some(result_val) = resp_val.get_mut("result") {
+            is_err = result_val.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+            self.apply_post_middlewares_to_result(result_val, &mut ctx, &inv, is_err);
+            if !ctx.annotations.is_empty() {
+                if let Some(obj) = result_val.as_object_mut() {
+                    obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
+                }
+            }
+        } else if resp_val.get("error").is_some_and(|e| !e.is_null()) {
+            is_err = true;
+        }
+        self.trajectory.record_outcome(&inv, is_err);
+        let err_verdict = is_err.then(|| BusVerdict::Deny {
+            code: "NATIVE_TOOL_ERROR".to_string(),
+            reason: resp_val.get("result").and_then(extract_mcp_result_text).unwrap_or_else(|| format!("Native tool `{tool_name}` returned error")),
+            recovery_hint: "Inspect tool arguments and host state.".to_string(),
+        });
+        let sc = is_err.then_some("native_tool_error");
+        self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, err_verdict.as_ref(), sc, t0);
+        serde_json::to_string(&resp_val).ok().or(Some(raw_resp))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -669,7 +814,34 @@ impl McpGatewayServer {
                     })
                     .ok();
                 }
+                let args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 if self.admin_frozen {
+                    let t0 = Instant::now();
+                    let (upstream_label, inv) = match split_namespaced_tool(tool_name) {
+                        Some((up, inner)) => {
+                            let (cid, ident) = self.current_identity();
+                            let conn = McpGatewayConnector::new(cid, ident.clone());
+                            let decoded = conn
+                                .decode(&json!({ "upstream": up, "tool": inner, "arguments": &args }))
+                                .unwrap_or_else(|_| self.build_native_invocation(tool_name, &args).1);
+                            (up.to_string(), decoded)
+                        }
+                        None => ("native".to_string(), self.build_native_invocation(tool_name, &args).1),
+                    };
+                    let mut ctx = BusContext::new("mcp_gateway_call");
+                    ctx.metadata.insert("upstream".to_string(), json!(upstream_label));
+                    let verdict = BusVerdict::Deny {
+                        code: "ADMIN_FROZEN".to_string(),
+                        reason: format!("policy.admin_frozen=true unconditionally blocks tool call `{tool_name}`."),
+                        recovery_hint: "Clear `[policy].admin_frozen = false` only via authorized host configuration change.".to_string(),
+                    };
+                    let dual_audit = DualAuditMiddleware::new(self.storage.clone());
+                    let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
+                    self.trajectory.record_outcome(&inv, true);
+                    self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, Some(&verdict), Some("admin_frozen"), t0);
                     let deny = json!({
                         "content": [{
                             "type": "text",
@@ -689,10 +861,6 @@ impl McpGatewayServer {
                     })
                     .ok();
                 }
-                let args = params
-                    .get("arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
 
                 if let Some((upstream, inner_tool)) = split_namespaced_tool(tool_name) {
                     if let Some(managed) = self.upstreams.get(upstream) {
@@ -751,7 +919,7 @@ impl McpGatewayServer {
                     .ok();
                 }
 
-                return self.native.handle_message(trimmed);
+                return self.handle_native_call(id, trimmed, tool_name, args);
             }
             _ => JsonRpcResponse {
                 jsonrpc: "2.0".to_string(),
@@ -811,21 +979,4 @@ fn extract_mcp_result_text(result: &Value) -> Option<String> {
         }
     }
     None
-}
-
-fn replace_mcp_result_text(result: &mut Value, new_text: &str) {
-    if let Some(arr) = result.get_mut("content").and_then(|v| v.as_array_mut()) {
-        if let Some(first_text) = arr
-            .iter_mut()
-            .find(|item| item.get("type").and_then(|v| v.as_str()) == Some("text"))
-        {
-            if let Some(obj) = first_text.as_object_mut() {
-                obj.insert("text".to_string(), Value::String(new_text.to_string()));
-                arr.retain(|item| {
-                    item.get("type").and_then(|v| v.as_str()) != Some("text")
-                        || item.get("text").and_then(|v| v.as_str()) == Some(new_text)
-                });
-            }
-        }
-    }
 }

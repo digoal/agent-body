@@ -474,3 +474,150 @@ fn sleep_compaction_mcp_web_parity_and_43_tools_zero_bloat() {
     assert_eq!(auth_post.status.0, 200);
     assert!(String::from_utf8_lossy(&auth_post.body).contains("sleep_compaction"));
 }
+
+#[test]
+fn test_aud014_sleep_compaction_skips_quarantined_and_demoted_summary() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut cfg = Config {
+        data_dir: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    cfg.memory.provider = "builtin".to_string();
+    cfg.memory.sleep_min_events = 3;
+    cfg.memory.sleep_max_batch = 64;
+
+    let storage = Storage::open_in_memory().expect("sqlite");
+    let now = chrono::Utc::now().to_rfc3339();
+    // Seed a demoted summary for topic "auth"
+    storage
+        .insert_memory(&MemoryRecord {
+            id: "sleep-sum-auth".to_string(),
+            memory_type: "experience".to_string(),
+            content: "Previously demoted summary".to_string(),
+            summary: Some("demoted".to_string()),
+            source_agent: Some("sleep_time_compactor".to_string()),
+            source_session: None,
+            tags: vec!["auth".to_string(), "sleep_summary".to_string()],
+            weight: 0.5,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "sleep_compaction".to_string(),
+            confidence: 0.5,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: Some(now.clone()),
+            contradiction_refs: vec![],
+            access_count: 7,
+            last_accessed_at: Some(now.clone()),
+            demote_count: 2,
+            demote_reason: Some("contradicted".to_string()),
+            demoted_at: Some(now.clone()),
+        })
+        .expect("insert demoted summary");
+    // Insert 5 active normal episodic memories in topic "auth"
+    for idx in 1..=5 {
+        storage
+            .insert_memory(&MemoryRecord {
+                id: format!("auto_sync:auth-{idx}"),
+                memory_type: "note".to_string(),
+                content: format!(
+                    "auto_sync: Checked auth token service health during periodic patrol #{idx}. Port 8443 oauth refresh active."
+                ),
+                summary: Some("auth episodic".to_string()),
+                source_agent: Some("hook".to_string()),
+                source_session: Some("sess-auth".to_string()),
+                tags: vec!["auth".to_string(), "auto_sync".to_string()],
+                weight: 0.4,
+                pinned: false,
+                status: "active".to_string(),
+                embedding: vec![],
+                provenance: "observed".to_string(),
+                confidence: 0.8,
+                trust_level: "medium".to_string(),
+                expires_at: None,
+                last_verified_at: Some(now.clone()),
+                contradiction_refs: vec![],
+                access_count: 0,
+                last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
+            })
+            .expect("insert auth mem");
+    }
+    // Insert 1 quarantined memory and 1 low-trust memory in topic "auth"
+    storage
+        .insert_memory(&MemoryRecord {
+            id: "auto_sync:auth-quar".to_string(),
+            memory_type: "note".to_string(),
+            content: "POISON_QUARANTINED_TOKEN_999".to_string(),
+            summary: Some("quarantined".to_string()),
+            source_agent: Some("hook".to_string()),
+            source_session: Some("sess-auth".to_string()),
+            tags: vec!["auth".to_string(), "quarantined".to_string()],
+            weight: 0.4,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "observed".to_string(),
+            confidence: 0.8,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: Some(now.clone()),
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        })
+        .expect("insert quarantined mem");
+    storage
+        .insert_memory(&MemoryRecord {
+            id: "auto_sync:auth-low".to_string(),
+            memory_type: "note".to_string(),
+            content: "POISON_LOW_TRUST_999".to_string(),
+            summary: Some("low trust".to_string()),
+            source_agent: Some("hook".to_string()),
+            source_session: Some("sess-auth".to_string()),
+            tags: vec!["auth".to_string()],
+            weight: 0.4,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "observed".to_string(),
+            confidence: 0.4,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: Some(now.clone()),
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        })
+        .expect("insert low trust mem");
+
+    let _rep = SleepCompactionOrchestrator::execute(&storage, &cfg, false, true)
+        .expect("run sleep compaction");
+    let kept = storage
+        .get_memory_by_id("sleep-sum-auth")
+        .expect("get summary")
+        .expect("summary exists");
+    assert_eq!(kept.demote_count, 2, "demoted summary must not be resurrected");
+    assert_eq!(kept.access_count, 7, "access_count must be preserved");
+    assert_eq!(kept.content, "Previously demoted summary");
+
+    let quar = storage
+        .get_memory_by_id("auto_sync:auth-quar")
+        .expect("get quarantined")
+        .expect("quarantined exists");
+    assert_eq!(quar.status, "active", "quarantined memory must not be compacted");
+    let low = storage
+        .get_memory_by_id("auto_sync:auth-low")
+        .expect("get low trust")
+        .expect("low trust exists");
+    assert_eq!(low.status, "active", "low-trust memory must not be compacted");
+}

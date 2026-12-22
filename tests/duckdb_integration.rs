@@ -1394,3 +1394,105 @@ fn test_delete_fact_edge_parity_sqlite_and_duckdb_via_storage_new() {
         assert_eq!(del.deleted_edges, 1, "{label} should delete 1 edge");
     }
 }
+
+#[test]
+fn test_aud015_sync_pipeline_preserves_embeddings_and_sensitive_flag() {
+    use agent_body::storage::duckdb_provider::DuckDbStorageProvider;
+    use agent_body::storage::models::{AssetRecord, FactNodeRecord, MemoryRecord};
+    use agent_body::storage::sqlite_provider::SqliteStorageProvider;
+    use agent_body::storage::spi::StorageProvider;
+    use agent_body::storage::sync_pipeline::SyncPipeline;
+    use std::sync::Arc;
+
+    let sqlite = Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite"));
+    sqlite
+        .upsert_asset(&AssetRecord {
+            id: "a-emb".to_string(),
+            path: "/tmp/emb_doc.md".to_string(),
+            asset_type: "document".to_string(),
+            owner: "user".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("emb test".to_string()),
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: None,
+            tags: vec![],
+            status: "active".to_string(),
+        })
+        .expect("asset");
+    sqlite
+        .update_asset_embedding("/tmp/emb_doc.md", &[0.25, 0.5, 0.75])
+        .expect("asset emb");
+    sqlite
+        .upsert_fact_node(&FactNodeRecord {
+            id: "n-emb".to_string(),
+            node_type: "service".to_string(),
+            name: "pg-main".to_string(),
+            label: "PG Main".to_string(),
+            properties: serde_json::json!({}),
+            updated_at: None,
+        })
+        .expect("node");
+    sqlite
+        .update_fact_node_embedding("n-emb", &[0.1, 0.9])
+        .expect("node emb");
+    sqlite
+        .insert_memory(&MemoryRecord {
+            id: "m-sens".to_string(),
+            memory_type: "note".to_string(),
+            content: "sensitive memory".to_string(),
+            summary: None,
+            source_agent: None,
+            source_session: None,
+            tags: vec![],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "observed".to_string(),
+            confidence: 0.9,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        })
+        .expect("mem");
+    sqlite
+        .conn()
+        .lock()
+        .expect("lock")
+        .execute("UPDATE memories SET sensitive = 1 WHERE id = 'm-sens'", [])
+        .expect("mark sensitive");
+
+    let duckdb = Arc::new(DuckDbStorageProvider::open_in_memory().expect("duckdb"));
+    SyncPipeline::new(sqlite, duckdb.clone())
+        .sync_all()
+        .expect("sync_all");
+
+    let a_emb = duckdb.get_asset_embedding("/tmp/emb_doc.md").expect("get asset emb");
+    assert_eq!(a_emb.len(), 3);
+    assert!((a_emb[1] - 0.5).abs() < 1e-3);
+
+    let n_emb = duckdb.get_fact_node_embedding("n-emb").expect("get node emb");
+    assert_eq!(n_emb.len(), 2);
+    assert!((n_emb[1] - 0.9).abs() < 1e-3);
+
+    let sens: bool = duckdb
+        .conn()
+        .lock()
+        .expect("duckdb conn lock")
+        .query_row(
+            "SELECT COALESCE(sensitive, FALSE) FROM memories WHERE id = 'm-sens'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query sensitive flag");
+    assert!(sens, "sensitive flag must be preserved across sync_all");
+}

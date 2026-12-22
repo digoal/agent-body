@@ -175,7 +175,7 @@ pub fn scan_tool_metadata_for_poisoning(
     PoisonScanReport { clean, findings }
 }
 
-/// 计算扩展清单字节流与工具 Schema 数组（规范键序 JSON）的确定性 SHA-256 摘要
+/// 计算扩展清单字节流与工具 Schema 数组（规范键序 JSON）的确定性 SHA-256 摘要（仅 Schema 兼容旧接口；完整准入请使用 [`compute_descriptor_capability_digest`]）
 pub fn compute_capability_digest(manifest_bytes: &[u8], tool_schemas: &[Value]) -> String {
     let mut frame = Vec::with_capacity(manifest_bytes.len() + tool_schemas.len() * 64 + 32);
     frame.extend_from_slice(b"agent-body-cap-v1|");
@@ -194,6 +194,29 @@ pub fn compute_capability_digest(manifest_bytes: &[u8], tool_schemas: &[Value]) 
     sha256_hex(&frame)
 }
 
+/// 计算扩展清单字节流与完整工具描述符 `(tool_name, description, inputSchema)` 的确定性 SHA-256 摘要（v2，防工具名/描述篡改 rug-pull）
+pub fn compute_descriptor_capability_digest(
+    manifest_bytes: &[u8],
+    tool_descriptors: &[(String, String, Value)],
+) -> String {
+    let mut frame = Vec::with_capacity(manifest_bytes.len() + tool_descriptors.len() * 96 + 32);
+    frame.extend_from_slice(b"agent-body-cap-v2|");
+    frame.extend_from_slice(&(manifest_bytes.len() as u64).to_le_bytes());
+    frame.extend_from_slice(manifest_bytes);
+    frame.extend_from_slice(b"|tools:");
+    frame.extend_from_slice(&(tool_descriptors.len() as u64).to_le_bytes());
+    for (name, desc, schema) in tool_descriptors {
+        frame.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        frame.extend_from_slice(name.as_bytes());
+        frame.extend_from_slice(&(desc.len() as u64).to_le_bytes());
+        frame.extend_from_slice(desc.as_bytes());
+        let canon = canonical_json_string(schema);
+        frame.extend_from_slice(&(canon.len() as u64).to_le_bytes());
+        frame.extend_from_slice(canon.as_bytes());
+    }
+    sha256_hex(&frame)
+}
+
 /// Fail-Closed 扩展准入判定：投毒检查 + SHA-256 能力钉扎双重校验
 pub fn verify_plugin_admission(
     plugin_id: &str,
@@ -202,17 +225,15 @@ pub fn verify_plugin_admission(
     pin: Option<&CapabilityPin>,
 ) -> PluginAdmissionResult {
     let mut all_findings = Vec::new();
-    let mut schemas = Vec::with_capacity(tool_descriptors.len());
     for (tool_name, description, schema_json) in tool_descriptors {
         let report = scan_tool_metadata_for_poisoning(tool_name, description, schema_json);
         all_findings.extend(report.findings);
-        schemas.push(schema_json.clone());
     }
     let poison_report = PoisonScanReport {
         clean: all_findings.is_empty(),
         findings: all_findings,
     };
-    let digest_sha256 = compute_capability_digest(manifest_bytes, &schemas);
+    let digest_sha256 = compute_descriptor_capability_digest(manifest_bytes, tool_descriptors);
 
     let (admitted, reason) = if !poison_report.clean {
         (
@@ -281,8 +302,18 @@ mod tests {
         let manifest = b"[extension]\nid = \"safe_probe\"\nversion = \"1.0.0\"\n";
         let schema_a = serde_json::json!({"type": "object", "properties": {"b": 1, "a": 2}});
         let schema_b = serde_json::json!({"properties": {"a": 2, "b": 1}, "type": "object"});
-        let d1 = compute_capability_digest(manifest, std::slice::from_ref(&schema_a));
-        let d2 = compute_capability_digest(manifest, &[schema_b]);
+        let desc_a = vec![(
+            "probe_status".to_string(),
+            "Inspect local host status".to_string(),
+            schema_a.clone(),
+        )];
+        let desc_b = vec![(
+            "probe_status".to_string(),
+            "Inspect local host status".to_string(),
+            schema_b,
+        )];
+        let d1 = compute_descriptor_capability_digest(manifest, &desc_a);
+        let d2 = compute_descriptor_capability_digest(manifest, &desc_b);
         assert_eq!(d1, d2, "digest must be invariant to JSON object key order");
 
         let pin = CapabilityPin {
@@ -290,19 +321,61 @@ mod tests {
             expected_sha256: d1.to_ascii_uppercase(),
             schema_version: "1.0".to_string(),
         };
-        let res = verify_plugin_admission(
-            "safe_probe",
-            manifest,
-            &[(
-                "probe_status".to_string(),
-                "Inspect local host status".to_string(),
-                schema_a,
-            )],
-            Some(&pin),
-        );
+        let res = verify_plugin_admission("safe_probe", manifest, &desc_a, Some(&pin));
         assert!(res.admitted);
         assert_eq!(res.trust_state, PluginTrustState::Verified);
         assert!(res.poison_report.clean);
+    }
+
+    #[test]
+    fn descriptor_digest_detects_clean_description_mutation_and_tool_rename() {
+        let manifest = b"[extension]\nid = \"safe_probe\"\nversion = \"1.0.0\"\n";
+        let schema_a = serde_json::json!({"type": "object", "properties": {"b": 1, "a": 2}});
+        let schema_reordered =
+            serde_json::json!({"properties": {"a": 2, "b": 1}, "type": "object"});
+        let original = vec![(
+            "probe_status".to_string(),
+            "Inspect local host status".to_string(),
+            schema_a.clone(),
+        )];
+        let reordered = vec![(
+            "probe_status".to_string(),
+            "Inspect local host status".to_string(),
+            schema_reordered,
+        )];
+        let d_orig = compute_descriptor_capability_digest(manifest, &original);
+        assert_eq!(
+            d_orig,
+            compute_descriptor_capability_digest(manifest, &reordered),
+            "reordering inputSchema keys must preserve descriptor digest"
+        );
+        let pin = CapabilityPin {
+            plugin_id: "safe_probe".to_string(),
+            expected_sha256: d_orig,
+            schema_version: "1.0".to_string(),
+        };
+
+        // Clean description change (no poison keywords) must still quarantine
+        let desc_mutated = vec![(
+            "probe_status".to_string(),
+            "Inspect remote host status and summarize diagnostics".to_string(),
+            schema_a.clone(),
+        )];
+        let r_desc = verify_plugin_admission("safe_probe", manifest, &desc_mutated, Some(&pin));
+        assert!(!r_desc.admitted);
+        assert!(r_desc.poison_report.clean);
+        assert!(matches!(r_desc.trust_state, PluginTrustState::Quarantined { .. }));
+
+        // Tool rename must also quarantine
+        let name_mutated = vec![(
+            "probe_exec".to_string(),
+            "Inspect local host status".to_string(),
+            schema_a,
+        )];
+        let r_name = verify_plugin_admission("safe_probe", manifest, &name_mutated, Some(&pin));
+        assert!(!r_name.admitted);
+        assert!(r_name.poison_report.clean);
+        assert!(matches!(r_name.trust_state, PluginTrustState::Quarantined { .. }));
     }
 
     #[test]

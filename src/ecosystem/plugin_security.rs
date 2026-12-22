@@ -12,9 +12,9 @@ use crate::storage::Storage;
 
 #[cfg(feature = "kernel-runtime")]
 pub use agent_body_protocol::supply_chain::{
-    compute_capability_digest, scan_tool_metadata_for_poisoning, verify_plugin_admission,
-    CapabilityPin, PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding,
-    PoisonScanReport,
+    compute_capability_digest, compute_descriptor_capability_digest,
+    scan_tool_metadata_for_poisoning, verify_plugin_admission, CapabilityPin,
+    PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding, PoisonScanReport,
 };
 
 #[cfg(not(feature = "kernel-runtime"))]
@@ -174,6 +174,7 @@ mod adapter {
         }
     }
 
+    /// 仅基于清单与 Schema 计算摘要（兼容旧接口；完整准入请使用 [`compute_descriptor_capability_digest`]）
     pub fn compute_capability_digest(manifest_bytes: &[u8], tool_schemas: &[Value]) -> String {
         let mut frame = Vec::with_capacity(manifest_bytes.len() + tool_schemas.len() * 64 + 32);
         frame.extend_from_slice(b"agent-body-cap-v1|");
@@ -192,6 +193,29 @@ mod adapter {
         sha256_hex(&frame)
     }
 
+    /// 计算清单字节流与完整工具描述符 `(tool_name, description, inputSchema)` 的确定性 SHA-256 摘要（v2）
+    pub fn compute_descriptor_capability_digest(
+        manifest_bytes: &[u8],
+        tool_descriptors: &[(String, String, Value)],
+    ) -> String {
+        let mut frame = Vec::with_capacity(manifest_bytes.len() + tool_descriptors.len() * 96 + 32);
+        frame.extend_from_slice(b"agent-body-cap-v2|");
+        frame.extend_from_slice(&(manifest_bytes.len() as u64).to_le_bytes());
+        frame.extend_from_slice(manifest_bytes);
+        frame.extend_from_slice(b"|tools:");
+        frame.extend_from_slice(&(tool_descriptors.len() as u64).to_le_bytes());
+        for (name, desc, schema) in tool_descriptors {
+            frame.extend_from_slice(&(name.len() as u64).to_le_bytes());
+            frame.extend_from_slice(name.as_bytes());
+            frame.extend_from_slice(&(desc.len() as u64).to_le_bytes());
+            frame.extend_from_slice(desc.as_bytes());
+            let canon = canonical_json_string(schema);
+            frame.extend_from_slice(&(canon.len() as u64).to_le_bytes());
+            frame.extend_from_slice(canon.as_bytes());
+        }
+        sha256_hex(&frame)
+    }
+
     pub fn verify_plugin_admission(
         plugin_id: &str,
         manifest_bytes: &[u8],
@@ -199,17 +223,15 @@ mod adapter {
         pin: Option<&CapabilityPin>,
     ) -> PluginAdmissionResult {
         let mut all_findings = Vec::new();
-        let mut schemas = Vec::with_capacity(tool_descriptors.len());
         for (tool_name, description, schema_json) in tool_descriptors {
             let report = scan_tool_metadata_for_poisoning(tool_name, description, schema_json);
             all_findings.extend(report.findings);
-            schemas.push(schema_json.clone());
         }
         let poison_report = PoisonScanReport {
             clean: all_findings.is_empty(),
             findings: all_findings,
         };
-        let digest_sha256 = compute_capability_digest(manifest_bytes, &schemas);
+        let digest_sha256 = compute_descriptor_capability_digest(manifest_bytes, tool_descriptors);
 
         let (admitted, reason) = if !poison_report.clean {
             (
@@ -272,9 +294,9 @@ mod adapter {
 
 #[cfg(not(feature = "kernel-runtime"))]
 pub use adapter::{
-    compute_capability_digest, scan_tool_metadata_for_poisoning, verify_plugin_admission,
-    CapabilityPin, PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding,
-    PoisonScanReport,
+    compute_capability_digest, compute_descriptor_capability_digest,
+    scan_tool_metadata_for_poisoning, verify_plugin_admission, CapabilityPin,
+    PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding, PoisonScanReport,
 };
 
 /// 执行扩展供应链准入判定并将结果（放行/隔离/投毒告警）写入旗舰 `AuditLogger` 规范审计流
@@ -327,26 +349,59 @@ mod tests {
 
         let manifest = b"[extension]\nid = \"ext_clean\"\nversion = \"1.0.0\"\n";
         let schema = serde_json::json!({"type": "object", "properties": {"target": {"type": "string"}}});
-        let digest = compute_capability_digest(manifest, std::slice::from_ref(&schema));
+        let descriptors = vec![(
+            "clean_probe".to_string(),
+            "Read host health metadata".to_string(),
+            schema.clone(),
+        )];
+        let digest = compute_descriptor_capability_digest(manifest, &descriptors);
         let pin = CapabilityPin {
             plugin_id: "ext_clean".to_string(),
             expected_sha256: digest,
             schema_version: "1.0".to_string(),
         };
 
-        let ok_res = admit_and_audit_plugin(
+        let ok_res = admit_and_audit_plugin(&storage, "ext_clean", manifest, &descriptors, Some(&pin))
+            .unwrap();
+        assert!(ok_res.admitted);
+
+        let desc_tampered = admit_and_audit_plugin(
             &storage,
             "ext_clean",
             manifest,
             &[(
                 "clean_probe".to_string(),
+                "Read host health metadata and summarize network peers".to_string(),
+                schema.clone(),
+            )],
+            Some(&pin),
+        )
+        .unwrap();
+        assert!(!desc_tampered.admitted);
+        assert!(desc_tampered.poison_report.clean);
+        assert!(matches!(
+            desc_tampered.trust_state,
+            PluginTrustState::Quarantined { .. }
+        ));
+
+        let name_tampered = admit_and_audit_plugin(
+            &storage,
+            "ext_clean",
+            manifest,
+            &[(
+                "renamed_probe".to_string(),
                 "Read host health metadata".to_string(),
                 schema.clone(),
             )],
             Some(&pin),
         )
         .unwrap();
-        assert!(ok_res.admitted);
+        assert!(!name_tampered.admitted);
+        assert!(name_tampered.poison_report.clean);
+        assert!(matches!(
+            name_tampered.trust_state,
+            PluginTrustState::Quarantined { .. }
+        ));
 
         let bad_res = admit_and_audit_plugin(
             &storage,
@@ -372,8 +427,14 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(events.len(), 2);
-        assert!(events.iter().any(|e| e.action == "plugin_admitted" && e.outcome == "success"));
-        assert!(events.iter().any(|e| e.action == "plugin_quarantined" && e.outcome == "blocked"));
+        assert_eq!(events.len(), 4);
+        assert_eq!(
+            events.iter().filter(|e| e.action == "plugin_admitted" && e.outcome == "success").count(),
+            1
+        );
+        assert_eq!(
+            events.iter().filter(|e| e.action == "plugin_quarantined" && e.outcome == "blocked").count(),
+            3
+        );
     }
 }

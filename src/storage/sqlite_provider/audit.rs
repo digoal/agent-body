@@ -3,6 +3,12 @@ use anyhow::{Result};
 use rusqlite::params;
 use crate::storage::models::*;
 
+pub(super) fn escape_like_literal(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 impl SqliteStorageProvider {
     pub(super) fn impl_upsert_mcp_catalog(&self, rec: &McpCatalogRecord) -> Result<()> {
         let conn = self.lock_conn()?;
@@ -44,11 +50,11 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_search_mcp_catalog(&self, query: &str, limit: usize) -> Result<Vec<McpCatalogRecord>> {
         let conn = self.lock_conn()?;
-        let kw = format!("%{}%", query.to_lowercase());
+        let kw = format!("%{}%", escape_like_literal(&query.to_lowercase()));
         let mut stmt = conn.prepare(
             "SELECT id, server_name, client_source, transport, command_or_url, tools_json, tool_count, est_total_tokens, status, last_scanned_at
              FROM mcp_catalog
-             WHERE lower(server_name) LIKE ?1 OR lower(tools_json) LIKE ?1 OR lower(client_source) LIKE ?1
+             WHERE lower(server_name) LIKE ?1 ESCAPE '\\' OR lower(tools_json) LIKE ?1 ESCAPE '\\' OR lower(client_source) LIKE ?1 ESCAPE '\\'
              ORDER BY tool_count DESC LIMIT ?2"
         )?;
         let rows = stmt.query_map(params![kw, limit as i64], Self::map_mcp_row)?;
@@ -122,11 +128,11 @@ impl SqliteStorageProvider {
                 }
             }
         }
-        let kw = format!("%{}%", query.to_lowercase());
+        let kw = format!("%{}%", escape_like_literal(&query.to_lowercase()));
         let mut stmt = conn.prepare(
             "SELECT id, skill_name, root_source, skill_path, description, triggers_json, est_tokens, has_scripts, has_references, status, last_scanned_at
              FROM skills_catalog
-             WHERE lower(skill_name) LIKE ?1 OR lower(description) LIKE ?1 OR lower(triggers_json) LIKE ?1
+             WHERE lower(skill_name) LIKE ?1 ESCAPE '\\' OR lower(description) LIKE ?1 ESCAPE '\\' OR lower(triggers_json) LIKE ?1 ESCAPE '\\'
              ORDER BY skill_name ASC LIMIT ?2"
         )?;
         let rows = stmt.query_map(params![kw, limit as i64], Self::map_skill_row)?;
@@ -189,11 +195,11 @@ impl SqliteStorageProvider {
 
     pub(super) fn impl_search_external_services(&self, query: &str, limit: usize) -> Result<Vec<ExternalServiceRecord>> {
         let conn = self.lock_conn()?;
-        let kw = format!("%{}%", query.to_lowercase());
+        let kw = format!("%{}%", escape_like_literal(&query.to_lowercase()));
         let mut stmt = conn.prepare(
             "SELECT id, service_name, category, endpoint, protocol, capabilities, auth_type, auth_env_var, health_endpoint, usage_example, status, last_checked_at
              FROM external_services
-             WHERE lower(service_name) LIKE ?1 OR lower(category) LIKE ?1 OR lower(capabilities) LIKE ?1
+             WHERE lower(service_name) LIKE ?1 ESCAPE '\\' OR lower(category) LIKE ?1 ESCAPE '\\' OR lower(capabilities) LIKE ?1 ESCAPE '\\'
              ORDER BY service_name ASC LIMIT ?2"
         )?;
         let rows = stmt.query_map(params![kw, limit as i64], Self::map_ext_svc_row)?;
@@ -709,7 +715,7 @@ impl SqliteStorageProvider {
         let outcome = filter.outcome.as_deref().unwrap_or("");
         let trace_id = filter.trace_id.as_deref().unwrap_or("");
         let session_id = filter.session_id.as_deref().unwrap_or("");
-        let target_kw = filter.target_contains.as_deref().unwrap_or("");
+        let target_kw = escape_like_literal(filter.target_contains.as_deref().unwrap_or(""));
         let cutoff = filter
             .window
             .as_deref()
@@ -755,7 +761,7 @@ impl SqliteStorageProvider {
                AND (?5 = '' OR outcome = ?5)
                AND (?6 = '' OR trace_id = ?6)
                AND (?7 = '' OR session_id = ?7)
-               AND (?8 = '' OR target_id LIKE '%' || ?8 || '%')
+               AND (?8 = '' OR target_id LIKE '%' || ?8 || '%' ESCAPE '\\')
                AND (?9 = '' OR created_at >= ?9)
              ORDER BY created_at DESC LIMIT ?10",
         )?;

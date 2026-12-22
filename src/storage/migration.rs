@@ -3,6 +3,17 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use crate::storage::Storage;
 
+const MIGRATION_FETCH_CAP: usize = 1_000_000;
+const MIGRATION_SUB_CAP: usize = 100_000;
+
+fn warn_if_truncated(warnings: &mut Vec<String>, label: &str, count: usize, cap: usize) {
+    if count >= cap {
+        let msg = format!("{label}: fetched {count} rows (reached cap {cap}; results may be truncated)");
+        eprintln!("[StorageMigrator][WARN] {msg}");
+        warnings.push(msg);
+    }
+}
+
 /// 跨存储后端数据迁移报告
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MigrationReport {
@@ -50,6 +61,8 @@ pub struct MigrationReport {
     pub mesh_transfers_migrated: usize,
     #[serde(default)]
     pub agent_artifacts_migrated: usize,
+    #[serde(default)]
+    pub truncation_warnings: Vec<String>,
     pub duration_ms: u128,
 }
 
@@ -65,6 +78,7 @@ impl StorageMigrator {
     /// 执行两个存储提供者之间的全量数据热迁移（幂等可重入）
     pub fn migrate(source: &Storage, target: &Storage) -> Result<MigrationReport> {
         let start = Instant::now();
+        let mut truncation_warnings = Vec::new();
 
         // 确保目标库已完成 Schema 初始化
         target.init_schema().context("初始化目标库Schema失败")?;
@@ -86,7 +100,8 @@ impl StorageMigrator {
         }
 
         // 3. 迁移 Assets (全量资产与元数据 + 非空向量 + 内容级切片 asset_segments)
-        let assets = source.list_assets(1_000_000)?;
+        let assets = source.list_assets(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "assets", assets.len(), MIGRATION_FETCH_CAP);
         let mut assets_count = 0;
         let mut asset_embeddings_count = 0;
         let mut asset_segments_count = 0;
@@ -103,7 +118,8 @@ impl StorageMigrator {
                 target.update_asset_embedding(&asset.path, &emb)?;
                 asset_embeddings_count += 1;
             }
-            let segs = source.list_asset_segments(&asset.path, 100_000)?;
+            let segs = source.list_asset_segments(&asset.path, MIGRATION_SUB_CAP)?;
+            warn_if_truncated(&mut truncation_warnings, "asset_segments", segs.len(), MIGRATION_SUB_CAP);
             if !segs.is_empty() {
                 asset_segments_count += target.replace_asset_segments(&asset.path, &segs)?;
             }
@@ -117,7 +133,8 @@ impl StorageMigrator {
         }
 
         // 5. 迁移 Memories (全状态记忆含 archived/outdated 与向量)
-        let memories = source.list_all_memories(1_000_000)?;
+        let memories = source.list_all_memories(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "memories", memories.len(), MIGRATION_FETCH_CAP);
         let mut memories_count = 0;
         for mem in &memories {
             target.insert_memory(mem)?;
@@ -125,9 +142,10 @@ impl StorageMigrator {
         }
 
         // 6. 迁移 Changes (变更审计轨迹，按内容键去重以保障重复迁移幂等)
-        let changes = source.list_changes(1_000_000)?;
+        let changes = source.list_changes(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "changes", changes.len(), MIGRATION_FETCH_CAP);
         let existing_changes: std::collections::HashSet<(String, String, Option<String>, String)> = target
-            .list_changes(1_000_000)?
+            .list_changes(MIGRATION_FETCH_CAP)?
             .into_iter()
             .map(|c| (c.change_type, c.target, c.description, c.source))
             .collect();
@@ -146,7 +164,8 @@ impl StorageMigrator {
         }
 
         // 7. 迁移 Links (关联网络与行号溯源)
-        let links = source.list_all_links(1_000_000)?;
+        let links = source.list_all_links(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "links", links.len(), MIGRATION_FETCH_CAP);
         let mut links_count = 0;
         for link in &links {
             target.add_link(link)?;
@@ -154,7 +173,8 @@ impl StorageMigrator {
         }
 
         // 8. 迁移 Scan Jobs (断点断续作业)
-        let jobs = source.list_scan_jobs(1_000_000)?;
+        let jobs = source.list_scan_jobs(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "scan_jobs", jobs.len(), MIGRATION_FETCH_CAP);
         let mut jobs_count = 0;
         for job in &jobs {
             if target.get_scan_job(&job.id)?.is_some() {
@@ -166,7 +186,8 @@ impl StorageMigrator {
         }
 
         // 9. 迁移 Fact Graph Nodes & Edges (宿主机属性图 + 非空向量)
-        let nodes = source.list_all_fact_nodes(1_000_000)?;
+        let nodes = source.list_all_fact_nodes(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "fact_nodes", nodes.len(), MIGRATION_FETCH_CAP);
         let mut nodes_count = 0;
         let mut node_embeddings_count = 0;
         for node in &nodes {
@@ -179,7 +200,8 @@ impl StorageMigrator {
             }
         }
 
-        let edges = source.list_all_fact_edges(1_000_000)?;
+        let edges = source.list_all_fact_edges(MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "fact_edges", edges.len(), MIGRATION_FETCH_CAP);
         let mut edges_count = 0;
         for edge in &edges {
             target.upsert_fact_edge(edge)?;
@@ -188,9 +210,10 @@ impl StorageMigrator {
 
         // 10. 迁移 Audit Events (双域全链路行为审计事件)
         let audits = source.query_audit_events(&crate::storage::models::AuditQueryFilter {
-            limit: 100_000,
+            limit: MIGRATION_SUB_CAP,
             ..Default::default()
         })?;
+        warn_if_truncated(&mut truncation_warnings, "audit_events", audits.len(), MIGRATION_SUB_CAP);
         let mut audit_count = 0;
         for aud in &audits {
             target.insert_audit_event(aud)?;
@@ -232,7 +255,8 @@ impl StorageMigrator {
         }
 
         // 11. 迁移 Body Checkpoints (Agent 本体跨大脑连续性接力胶囊)
-        let checkpoints = source.list_body_checkpoints(None, 100_000)?;
+        let checkpoints = source.list_body_checkpoints(None, MIGRATION_SUB_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "body_checkpoints", checkpoints.len(), MIGRATION_SUB_CAP);
         let mut checkpoints_count = 0;
         for cp in &checkpoints {
             target.insert_body_checkpoint(cp)?;
@@ -278,14 +302,16 @@ impl StorageMigrator {
         }
 
         // 14. 迁移 Benchmark Runs (含性能快照/报告内部元数据) 与效能存证账本
-        let runs = source.list_all_benchmark_runs(100_000)?;
+        let runs = source.list_all_benchmark_runs(MIGRATION_SUB_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "benchmark_runs", runs.len(), MIGRATION_SUB_CAP);
         let mut runs_count = 0;
         for run in &runs {
             target.insert_benchmark_run(run)?;
             runs_count += 1;
         }
 
-        let ledger = source.query_effectiveness_ledger("all", None, 100_000)?;
+        let ledger = source.query_effectiveness_ledger("all", None, MIGRATION_SUB_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "effectiveness_ledger", ledger.recent_events.len(), MIGRATION_SUB_CAP);
         let mut ledger_count = 0;
         for ev in &ledger.recent_events {
             target.insert_effectiveness_event(ev)?;
@@ -293,14 +319,16 @@ impl StorageMigrator {
         }
 
         // 15. 迁移联邦网格跨机对话与沙盒文件投递记录
-        let dialogues = source.list_mesh_dialogues(100_000)?;
+        let dialogues = source.list_mesh_dialogues(MIGRATION_SUB_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "mesh_dialogues", dialogues.len(), MIGRATION_SUB_CAP);
         let mut dialogues_count = 0;
         for dlg in &dialogues {
             target.insert_mesh_dialogue(dlg)?;
             dialogues_count += 1;
         }
 
-        let transfers = source.list_mesh_transfers(100_000)?;
+        let transfers = source.list_mesh_transfers(MIGRATION_SUB_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "mesh_transfers", transfers.len(), MIGRATION_SUB_CAP);
         let mut transfers_count = 0;
         for tr in &transfers {
             target.insert_mesh_transfer(tr)?;
@@ -308,7 +336,8 @@ impl StorageMigrator {
         }
 
         // 16. 迁移多 Agent 沉淀资产统一注册表 (agent_artifacts)
-        let artifacts = source.list_agent_artifacts(None, None, 1_000_000)?;
+        let artifacts = source.list_agent_artifacts(None, None, MIGRATION_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "agent_artifacts", artifacts.len(), MIGRATION_FETCH_CAP);
         let mut artifacts_count = 0usize;
         for art in &artifacts {
             target.upsert_agent_artifact(art)?;
@@ -346,6 +375,7 @@ impl StorageMigrator {
             mesh_dialogues_migrated: dialogues_count,
             mesh_transfers_migrated: transfers_count,
             agent_artifacts_migrated: artifacts_count,
+            truncation_warnings,
             duration_ms,
         })
     }

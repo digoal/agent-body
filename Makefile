@@ -30,7 +30,7 @@ endif
 MIRROR_DIR ?= $(HOME)/new/shared_git/agent-body
 DIST ?= .
 
-.PHONY: all build check check-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
+.PHONY: all build check check-extensions test-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
 
 all: build
 
@@ -52,7 +52,7 @@ lint-hygiene:
 
 # 严格零警告编译（仅对本 crate 启用 -D warnings，避免触发 libduckdb-sys 等三方依赖全量重编）
 lint-strict:
-	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --locked --workspace --all-targets -- -D warnings; else echo "ℹ️  clippy 未安装，已通过 cargo rustc --lib/--bin -D warnings 严格编译门禁"; fi
+	@export PATH="$$HOME/.cargo/bin:$$PATH" && cargo rustc --locked --lib -- -D warnings && cargo rustc --locked --bin agent-body -- -D warnings && cargo check --locked --workspace --all-targets && if cargo clippy --version >/dev/null 2>&1; then cargo clippy --locked --workspace --all-targets -- -D warnings; elif [ -n "$$CI" ]; then echo "❌ CI 环境下缺少 clippy，禁止跳过严格 lint 门禁"; exit 1; else echo "⚠️  clippy 未安装，仅通过 cargo rustc --lib/--bin -D warnings 严格编译门禁（本地请安装 rustup component add clippy）"; fi
 
 # 确定性质量门禁一键联检（清单零漂移 + 16类一等公民交叉审计 + 微内核防腐 + 零Panic + 卫生 + 零告警 + 工具契约）
 quality-gate: evolution-check citizen-audit arch-check lint-panic lint-hygiene lint-strict verify-tooling
@@ -248,3 +248,19 @@ check-extensions:
 	cargo check --manifest-path contrib/fdw_cmdb_ticket/Cargo.toml && \
 	cargo check --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
 	cargo check --manifest-path contrib/hook_gov_compliance/Cargo.toml
+
+# 按需运行已解耦的 9 个企业周边扩展与 3 套精简发行版测试套件（均支持 --locked 离线通过）
+test-extensions:
+	@export PATH="$$HOME/.cargo/bin:$$PATH" && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/kernel-minimal/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/aiops-probe/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path distributions/dba-sentinel/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/probe_linux_ops/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/idx_fts_fuzzy/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/obs_telemetry/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/probe_db_engines/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/probe_jvm_middleware/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/hook_audit_siem/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/fdw_cmdb_ticket/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/hook_auth_mtls_rbac/Cargo.toml && \
+	RUST_TEST_THREADS=1 cargo test --locked --manifest-path contrib/hook_gov_compliance/Cargo.toml

@@ -15,28 +15,44 @@ use agent_body::config::Config;
 use agent_body::storage::Storage;
 use crate::cli_args::*;
 
+fn env_confirmed() -> bool {
+    std::env::var("AGENT_BODY_CONFIRM")
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
 fn enforce_cli_policy(
     cmd: &Commands,
     policy: &agent_body::body::PolicyConfig,
 ) -> Result<()> {
-    let (action, target, dry_run) = match cmd {
+    let (action, target, dry_run, confirmed) = match cmd {
         Commands::Coordination { action: CoordinationCommands::Release { force: true, lock_id, lock_id_pos, resource_id, .. } } => {
-            ("lock_force_release", lock_id.clone().or_else(|| lock_id_pos.clone()).or_else(|| resource_id.clone()), false)
+            ("lock_force_release", lock_id.clone().or_else(|| lock_id_pos.clone()).or_else(|| resource_id.clone()), false, true)
         }
         Commands::Mesh { action: MeshCommands::TransferSend { file, .. } } => {
-            ("mesh_transfer_send", Some(file.clone()), false)
+            ("mesh_transfer_send", Some(file.clone()), false, env_confirmed())
         }
         Commands::Mesh { action: MeshCommands::TransferAccept { dest_dir, .. } } => {
-            ("mesh_transfer_accept", Some(dest_dir.clone()), false)
+            ("mesh_transfer_accept", Some(dest_dir.clone()), false, env_confirmed())
         }
         Commands::Links { action: LinksCommands::Repair { apply: true } } => {
-            ("link_repair_apply", None, false)
+            ("link_repair_apply", None, false, true)
         }
         Commands::Gc { apply: true, tmp_dir, .. } => {
-            ("env_gc", tmp_dir.as_ref().map(|path| path.to_string_lossy().to_string()), false)
+            ("env_gc", tmp_dir.as_ref().map(|path| path.to_string_lossy().to_string()), false, true)
         }
         Commands::Body { action: BodyCommands::PerfDelete { id, .. } } => {
-            ("perf_delete", Some(id.clone()), false)
+            ("perf_delete", Some(id.clone()), false, env_confirmed())
+        }
+        Commands::Storage { action: StorageCommands::Migrate { to_url, .. } } => {
+            ("storage_migrate", to_url.clone(), false, env_confirmed())
+        }
+        Commands::Storage { action: StorageCommands::Projections { action: ProjectionCommands::Rebuild { apply: true, .. } } } => {
+            ("projection_rebuild", None, false, true)
+        }
+        Commands::Uninstall { purge_data: true, dry_run: false, .. } => {
+            ("uninstall_purge", None, false, true)
         }
         // Note: `body runtime-mode` via direct human CLI is an operator emergency bypass
         // (documented in 07-troubleshooting.md) and must work without `[policy].allowed_actions`.
@@ -48,7 +64,7 @@ fn enforce_cli_policy(
         action: action.to_string(),
         target,
         dry_run,
-        confirmed: true,
+        confirmed,
     });
     if !decision.allowed {
         anyhow::bail!("policy decision denied for '{}': {}", action, decision.reason);
@@ -149,5 +165,100 @@ mod tests {
         assert!(enforce_cli_policy(&Commands::Links { action: LinksCommands::Repair {
             apply: false
         } }, &Default::default()).is_ok());
+    }
+
+    #[test]
+    fn cli_policy_aud034_guards_destructive_and_confirmation_actions() {
+        let uninstall = Commands::Uninstall {
+            client: "all".to_string(),
+            out_dir: None,
+            purge_data: true,
+            dry_run: false,
+            json: false,
+        };
+        let migrate = Commands::Storage {
+            action: StorageCommands::Migrate {
+                from: "sqlite".to_string(),
+                from_url: None,
+                to: "postgres".to_string(),
+                to_url: None,
+            },
+        };
+        let rebuild = Commands::Storage {
+            action: StorageCommands::Projections {
+                action: ProjectionCommands::Rebuild {
+                    projection: "all".to_string(),
+                    apply: true,
+                    json: false,
+                    duckdb_path: None,
+                    chain_path: None,
+                },
+            },
+        };
+
+        let default_pol = agent_body::body::PolicyConfig::default();
+        assert!(enforce_cli_policy(&uninstall, &default_pol).is_ok());
+        assert!(enforce_cli_policy(&migrate, &default_pol).is_ok());
+        assert!(enforce_cli_policy(&rebuild, &default_pol).is_ok());
+
+        let frozen_pol = agent_body::body::PolicyConfig {
+            admin_frozen: true,
+            ..Default::default()
+        };
+        assert!(enforce_cli_policy(&uninstall, &frozen_pol).is_err());
+        assert!(enforce_cli_policy(&migrate, &frozen_pol).is_err());
+        assert!(enforce_cli_policy(&rebuild, &frozen_pol).is_err());
+
+        let narrow_pol = agent_body::body::PolicyConfig {
+            allowed_actions: vec!["brief".to_string()],
+            ..Default::default()
+        };
+        assert!(enforce_cli_policy(&uninstall, &narrow_pol).is_err());
+        assert!(enforce_cli_policy(&migrate, &narrow_pol).is_err());
+        assert!(enforce_cli_policy(&rebuild, &narrow_pol).is_err());
+
+        let migrate_l3 = Commands::Storage {
+            action: StorageCommands::Migrate {
+                from: "sqlite".to_string(),
+                from_url: None,
+                to: "postgres".to_string(),
+                to_url: Some("/etc/shadow".to_string()),
+            },
+        };
+        assert!(enforce_cli_policy(&migrate_l3, &default_pol).is_err());
+
+        let prev_confirm = std::env::var_os("AGENT_BODY_CONFIRM");
+        std::env::remove_var("AGENT_BODY_CONFIRM");
+        let accept_pol = agent_body::body::PolicyConfig {
+            allowed_actions: vec!["mesh_transfer_accept".to_string()],
+            ..Default::default()
+        };
+        let accept_cmd = Commands::Mesh {
+            action: MeshCommands::TransferAccept {
+                transfer_id: "tx-1".to_string(),
+                dest_dir: "/tmp/out".to_string(),
+            },
+        };
+        let accept_res = enforce_cli_policy(&accept_cmd, &accept_pol);
+        if let Some(v) = prev_confirm {
+            std::env::set_var("AGENT_BODY_CONFIRM", v);
+        }
+        assert!(accept_res.is_err());
+
+        let release_pol = agent_body::body::PolicyConfig {
+            allowed_actions: vec!["lock_force_release".to_string()],
+            ..Default::default()
+        };
+        let release_cmd = Commands::Coordination {
+            action: CoordinationCommands::Release {
+                force: true,
+                lock_id: None,
+                lock_id_pos: None,
+                resource_type: None,
+                resource_id: Some("lock-1".to_string()),
+                holder_agent: None,
+            },
+        };
+        assert!(enforce_cli_policy(&release_cmd, &release_pol).is_ok());
     }
 }

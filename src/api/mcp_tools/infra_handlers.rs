@@ -520,7 +520,7 @@ impl McpToolRegistry {
                         let list = self.storage.list_mcp_catalog()?;
                         Ok(serde_json::to_string_pretty(&list)?)
                     }
-                    "search" | "query" => {
+                    "route" | "search" | "query" => {
                         let list = if query.trim().is_empty() {
                             self.storage.list_mcp_catalog()?.into_iter().take(limit).collect()
                         } else {
@@ -622,7 +622,10 @@ impl McpToolRegistry {
             "body_lock_wait" => {
                 use crate::coordination::{CoordinationEngine, LockRequest, LockScope, ResourceType};
                 let rt_str = args.get("resource_type").and_then(|v| v.as_str()).unwrap_or("custom");
-                let res_id = args.get("resource_id").and_then(|v| v.as_str()).unwrap_or("");
+                let res_id = args.get("resource_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if res_id.is_empty() {
+                    bail!("缺少必填参数 resource_id（锁目标资源标识不能为空）");
+                }
                 let scope_str = args.get("scope").and_then(|v| v.as_str()).unwrap_or("exclusive");
                 let holder = args.get("holder_agent").and_then(|v| v.as_str()).unwrap_or("current-agent");
                 let ttl = args.get("ttl_seconds").and_then(|v| v.as_u64()).unwrap_or(300);
@@ -686,9 +689,13 @@ impl McpToolRegistry {
                         if peer.is_empty() {
                             bail!("action=acquire 必须提供 peer 参数");
                         }
+                        let res_id = args.get("resource_id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if res_id.is_empty() {
+                            bail!("缺少必填参数 resource_id（跨机锁目标资源标识不能为空）");
+                        }
                         let req = LockRequest {
                             resource_type: ResourceType::from_str_loose(args.get("resource_type").and_then(|v| v.as_str()).unwrap_or("custom")),
-                            resource_id: args.get("resource_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            resource_id: res_id.to_string(),
                             scope: LockScope::from_str_loose(args.get("scope").and_then(|v| v.as_str()).unwrap_or("exclusive")),
                             holder_agent: args.get("holder_agent").and_then(|v| v.as_str()).unwrap_or("current-agent").to_string(),
                             holder_pid: None,

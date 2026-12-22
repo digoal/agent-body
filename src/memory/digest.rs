@@ -87,8 +87,9 @@ pub fn build_memory_digest(
                     archived_count += 1;
                     continue;
                 }
-                if m.trust_level == "low" || !m.contradiction_refs.is_empty() {
+                if !m.is_recallable() || m.tags.iter().any(|t| t == "quarantined") {
                     fallback_quarantined += 1;
+                    continue;
                 }
                 active.push(m);
             }
@@ -321,8 +322,9 @@ mod tests {
 
         let report = build_memory_digest(&storage, Some(&db), 5).expect("build digest");
         assert_eq!(report.total_memories, 2);
-        assert_eq!(report.active_count, 2);
+        assert_eq!(report.active_count, 1);
         assert_eq!(report.quarantined_count, 1);
+        assert_eq!(report.top_memories.len(), 1);
         assert_eq!(report.top_memories[0].id, "mem-1");
 
         let md = render_memory_digest_markdown(&report);

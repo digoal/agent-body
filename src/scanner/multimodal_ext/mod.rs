@@ -522,14 +522,12 @@ pub fn backfill_multimodal_assets(
 
         let mut merged = merge_with_existing_asset(candidate, Some(&existing));
         merged.asset_type = cls.asset_type.to_string();
-        if existing.asset_type != cls.asset_type {
-            if let Some(obj) = merged.desc_kv.as_object_mut() {
-                obj.insert("schema_version".into(), json!("2.0"));
-                obj.insert("mime_type".into(), json!(cls.mime_type));
-                obj.insert("modality".into(), json!(cls.modality));
-                if existing.asset_type == "other" {
-                    obj.insert("embedding_status".into(), json!("stale"));
-                }
+        if let Some(obj) = merged.desc_kv.as_object_mut() {
+            obj.insert("schema_version".into(), json!("2.0"));
+            obj.insert("mime_type".into(), json!(cls.mime_type));
+            obj.insert("modality".into(), json!(cls.modality));
+            if existing.asset_type != cls.asset_type && existing.asset_type == "other" {
+                obj.insert("embedding_status".into(), json!("stale"));
             }
         }
 
@@ -847,5 +845,38 @@ mod tests {
         let out = run_command_bounded("sh", &["-c", "sleep 2; echo done"], 80);
         assert!(out.is_none());
         assert!(started.elapsed().as_millis() < 1200);
+    }
+
+    #[test]
+    fn test_backfill_updates_metadata_when_asset_type_unchanged() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let doc = dir.path().join("same_type.md");
+        std::fs::write(&doc, "# Hello\nworld").expect("write doc");
+        let st = Storage::open_in_memory().expect("mem db");
+        st.upsert_asset(&AssetRecord {
+            id: "same-1".into(),
+            path: doc.to_string_lossy().to_string(),
+            asset_type: "document".into(),
+            owner: "user:test".into(),
+            security_level: "internal".into(),
+            scan_tier: "deep".into(),
+            description: Some("old".into()),
+            desc_kv: json!({ "schema_version": "1.0" }),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: None,
+            tags: vec![],
+            status: "active".into(),
+        })
+        .expect("seed");
+        let rep = backfill_multimodal_assets(&st, 10, None).expect("backfill");
+        assert_eq!(rep.upgraded, 1);
+        let after = st
+            .get_asset_by_path(doc.to_string_lossy().as_ref())
+            .expect("get")
+            .expect("exists");
+        assert_eq!(after.desc_kv.get("schema_version").and_then(|v| v.as_str()), Some("2.0"));
+        assert!(after.desc_kv.get("mime_type").is_some());
+        assert!(after.desc_kv.get("modality").is_some());
     }
 }

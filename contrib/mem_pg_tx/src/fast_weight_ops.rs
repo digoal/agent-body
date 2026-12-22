@@ -181,6 +181,15 @@ impl PgTxEngine {
         )?;
 
         if verdict.passed {
+            let latest_active_snap: Option<String> = tx
+                .query_opt(
+                    "SELECT snapshot_id::text
+                     FROM ext_mem_pg_tx__fast_weight_snapshots
+                     WHERE body_id = $1 AND tenant_scope = $2 AND status = 'active'
+                     ORDER BY anchored_epoch DESC LIMIT 1",
+                    &[&body_id, &scope],
+                )?
+                .map(|r| r.get(0));
             tx.execute(
                 "UPDATE ext_mem_pg_tx__fast_weight_snapshots
                  SET status = 'compacted'
@@ -206,7 +215,7 @@ impl PgTxEngine {
                     &body_id,
                     &scope,
                     &model,
-                    &active_snap.as_deref().unwrap_or(""),
+                    &latest_active_snap.as_deref().unwrap_or(""),
                     &anchored_ep,
                     &adapter_kind.as_str(),
                     &resp.artifact_uri.trim(),

@@ -91,6 +91,21 @@ fn contains_admin_freeze_override_marker(raw: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+fn is_all_wildcard(pattern: &str) -> bool {
+    !pattern.is_empty() && pattern.chars().all(|c| c == '*' || c == '?')
+}
+
+fn is_overbroad_wildcard(pattern: &str) -> bool {
+    let p = pattern.trim();
+    if is_all_wildcard(p) {
+        return true;
+    }
+    !p.is_empty()
+        && has_wildcard(p)
+        && p.chars()
+            .all(|c| matches!(c, '*' | '?' | '/' | ':' | '.' | '-' | '_'))
+}
+
 fn has_wildcard(pattern: &str) -> bool {
     pattern.contains('*') || pattern.contains('?')
 }
@@ -212,11 +227,14 @@ pub fn verify_policy_set_invariants(
             }
             let act = rule.action_pattern.trim();
             let res = rule.resource_pattern.trim();
-            if act.is_empty() || res.is_empty() || (act == "*" && res == "*") {
+            if act.is_empty()
+                || res.is_empty()
+                || (is_overbroad_wildcard(act) && is_overbroad_wildcard(res))
+            {
                 violations.push(InvariantViolation {
                     rule_id: rule.id.clone(),
                     invariant: "NO_UNSCOPED_WILDCARD_PERMIT".to_string(),
-                    detail: "permit rule must not combine empty or wildcard action='*' and resource='*'".to_string(),
+                    detail: "permit rule must not combine empty or overbroad wildcard action and resource patterns".to_string(),
                 });
             }
         }
@@ -277,4 +295,31 @@ pub fn builtin_baseline_policy_rules() -> Vec<PolicyRule> {
         rule("permit.memory.l2_trust_update", Permit, "memory_trust_update", "memory/*", "body.memory", vec![MaxAutonomy(AutonomyLevel::L2Supervised), RequireDryRunOrConfirmed]),
         rule("permit.audit.l0_read", Permit, "audit_query", "audit/*", "body.audit", vec![MaxAutonomy(AutonomyLevel::L0Observe)]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aud033_wildcard_invariants() {
+        let baseline = builtin_baseline_policy_rules();
+        assert!(verify_policy_set_invariants(&baseline).is_ok());
+
+        for (id, act, res) in [
+            ("p.double_star", "**", "*"),
+            ("p.star_slash", "*", "/*"),
+            ("p.underscore_slash", "*_*", "/*"),
+        ] {
+            let r = vec![rule(id, PolicyEffect::Permit, act, res, "body.local", vec![])];
+            let errs = verify_policy_set_invariants(&r).expect_err("should reject overbroad wildcard");
+            assert!(
+                errs.iter().any(|v| v.invariant == "NO_UNSCOPED_WILDCARD_PERMIT"),
+                "expected NO_UNSCOPED_WILDCARD_PERMIT for ({act}, {res}), got {errs:?}"
+            );
+        }
+
+        let scoped = vec![rule("p.scoped", PolicyEffect::Permit, "body_*", "*", "body.local", vec![])];
+        assert!(verify_policy_set_invariants(&scoped).is_ok());
+    }
 }

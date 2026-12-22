@@ -399,57 +399,76 @@ pub fn handle_mesh_query(req: &HttpRequest, storage: &dyn StorageProvider) -> Ht
     }
 }
 
-fn map_tool_parity(tool_name: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+fn map_tool_parity(tool_name: &str) -> (&'static str, &'static str, &'static str) {
     match tool_name {
-        "body_brief" => ("agent-body brief", "GET /api/v1/brief", "governance", "synced"),
-        "body_placement_suggest" => ("agent-body place suggest", "POST /api/v1/placement/suggest", "governance", "synced"),
-        "body_placement_rules" => ("agent-body place rules", "GET /api/v1/governance", "governance", "synced"),
-        "body_placement_learn" => ("agent-body place learn", "GET /api/v1/placement/learn", "governance", "synced"),
-        "body_asset_search" => ("agent-body asset search", "GET /api/v1/assets/search", "facts", "synced"),
-        "body_asset_register" => ("agent-body asset register", "POST /api/v1/assets/register", "facts", "synced"),
-        "body_asset_scan" => ("agent-body asset scan", "POST /api/v1/assets/scan", "facts", "synced"),
-        "body_env_processes" => ("agent-body env processes", "GET /api/v1/facts", "facts", "synced"),
-        "body_env_show" => ("agent-body env show", "GET /api/v1/overview", "topbar", "synced"),
-        "body_env_gc" => ("agent-body gc", "GET/POST /api/v1/env/gc", "governance", "synced"),
-        "body_memory_add" => ("agent-body memory add", "POST /api/v1/memories/add", "governance", "synced"),
-        "body_memory_search" => ("agent-body memory search", "GET /api/v1/memories/search", "governance", "synced"),
-        "body_memory_audit" => ("agent-body memory audit", "GET /api/v1/memories/audit", "governance", "synced"),
-        "body_links_query" => ("agent-body links query", "GET /api/v1/topology", "topology", "synced"),
-        "body_links_visualize" => ("agent-body links graph", "GET /api/v1/links/mermaid", "topology", "synced"),
-        "body_links_impact" => ("agent-body links impact", "GET /api/v1/topology/impact", "topology", "synced"),
-        "body_links_audit" => ("agent-body links audit", "GET /api/v1/links/audit", "topology", "synced"),
-        "body_links_repair" => ("agent-body links repair", "POST /api/v1/links/repair", "topology", "synced"),
-        "body_codegraph_bridge" => ("agent-body links codegraph", "GET /api/v1/links/codegraph", "topology", "synced"),
-        "body_changes_since" => ("agent-body changes", "GET /api/v1/governance", "governance", "synced"),
-        "body_port_check" => ("agent-body env port", "GET /api/v1/facts/port-check", "facts", "synced"),
-        "body_session_close" => ("agent-body close", "POST /api/v1/session/close", "governance", "synced"),
-        "body_fact_query" => ("agent-body fact", "GET /api/v1/facts/query", "facts", "synced"),
-        "body_hook_pre" => ("agent-body hooks pre", "POST /api/v1/hooks/pre", "ecosystem", "synced"),
-        "body_hook_post" => ("agent-body hooks post", "POST /api/v1/hooks/post", "ecosystem", "synced"),
-        "body_hook_generate" => ("agent-body hooks generate", "GET /api/v1/hooks/generate", "ecosystem", "synced"),
-        "body_analytics_heatmap" => ("agent-body analytics heatmap", "GET /api/v1/analytics/heatmap", "governance", "synced"),
-        "body_analytics_trend" => ("agent-body analytics trend", "GET /api/v1/analytics/trend", "governance", "synced"),
-        "body_analytics_export" => ("agent-body analytics export", "POST /api/v1/analytics/export", "governance", "synced"),
-        "body_lock_acquire" => ("agent-body coordination acquire", "POST /api/v1/locks/acquire", "locks", "synced"),
-        "body_lock_release" => ("agent-body coordination release", "POST /api/v1/locks/release", "locks", "synced"),
-        "body_lock_list" => ("agent-body coordination list", "GET /api/v1/locks", "locks", "synced"),
-        "body_lock_wait" => ("agent-body coordination wait", "POST /api/v1/locks/wait", "locks", "synced"),
-        "body_lock_deadlock_check" => ("agent-body coordination deadlock", "GET /api/v1/locks/deadlocks", "locks", "synced"),
-        "body_mcp_catalog" => ("agent-body mcp-catalog", "GET /api/v1/ecosystem", "ecosystem", "synced"),
-        "body_skill_route" => ("agent-body skill route", "GET /api/v1/ecosystem/route", "ecosystem", "synced"),
-        "body_service_contact" => ("agent-body service", "GET /api/v1/ecosystem/service-check", "ecosystem", "synced"),
-        "body_mesh_query" => ("agent-body mesh", "GET /api/v1/mesh/query", "governance", "synced"),
-        "body_demo_scenario" => ("agent-body demo", "POST /api/v1/demo/run", "demo", "synced"),
-        "body_benchmark" => ("agent-body bench", "POST /api/v1/benchmark/run", "benchmark", "synced"),
-        "body_feedback" => ("agent-body feedback", "GET/POST /api/v1/feedback", "benchmark", "synced"),
-        "body_audit_query" => ("agent-body audit", "GET /api/v1/audit/events", "audit", "synced"),
-        "body_state" => ("agent-body body", "GET /api/v1/body/manifest", "body", "synced"),
-        _ => ("", "", "", "missing"),
+        "body_brief" => ("agent-body brief", "GET /api/v1/brief", "governance"),
+        "body_placement_suggest" => ("agent-body place suggest", "POST /api/v1/placement/suggest", "governance"),
+        "body_placement_rules" => ("agent-body place rules", "GET /api/v1/governance", "governance"),
+        "body_placement_learn" => ("agent-body place learn", "GET /api/v1/placement/learn", "governance"),
+        "body_asset_search" => ("agent-body asset search", "GET /api/v1/assets/search", "facts"),
+        "body_asset_register" => ("agent-body asset register", "POST /api/v1/assets/register", "facts"),
+        "body_asset_scan" => ("agent-body asset scan", "POST /api/v1/assets/scan", "facts"),
+        "body_env_processes" => ("agent-body env processes", "GET /api/v1/facts", "facts"),
+        "body_env_show" => ("agent-body env show", "GET /api/v1/overview", "topbar"),
+        "body_env_gc" => ("agent-body gc", "GET/POST /api/v1/env/gc", "governance"),
+        "body_memory_add" => ("agent-body memory add", "POST /api/v1/memories/add", "governance"),
+        "body_memory_search" => ("agent-body memory search", "GET /api/v1/memories/search", "governance"),
+        "body_memory_audit" => ("agent-body memory audit", "GET /api/v1/memories/audit", "governance"),
+        "body_links_query" => ("agent-body links query", "GET /api/v1/topology", "topology"),
+        "body_links_visualize" => ("agent-body links graph", "GET /api/v1/links/mermaid", "topology"),
+        "body_links_impact" => ("agent-body links impact", "GET /api/v1/topology/impact", "topology"),
+        "body_links_audit" => ("agent-body links audit", "GET /api/v1/links/audit", "topology"),
+        "body_links_repair" => ("agent-body links repair", "POST /api/v1/links/repair", "topology"),
+        "body_codegraph_bridge" => ("agent-body links codegraph", "GET /api/v1/links/codegraph", "topology"),
+        "body_changes_since" => ("agent-body changes", "GET /api/v1/governance", "governance"),
+        "body_port_check" => ("agent-body env port", "GET /api/v1/facts/port-check", "facts"),
+        "body_session_close" => ("agent-body close", "POST /api/v1/session/close", "governance"),
+        "body_fact_query" => ("agent-body fact", "GET /api/v1/facts/query", "facts"),
+        "body_hook_pre" => ("agent-body hooks pre", "POST /api/v1/hooks/pre", "ecosystem"),
+        "body_hook_post" => ("agent-body hooks post", "POST /api/v1/hooks/post", "ecosystem"),
+        "body_hook_generate" => ("agent-body hooks generate", "GET /api/v1/hooks/generate", "ecosystem"),
+        "body_analytics_heatmap" => ("agent-body analytics heatmap", "GET /api/v1/analytics/heatmap", "governance"),
+        "body_analytics_trend" => ("agent-body analytics trend", "GET /api/v1/analytics/trend", "governance"),
+        "body_analytics_export" => ("agent-body analytics export", "POST /api/v1/analytics/export", "governance"),
+        "body_lock_acquire" => ("agent-body coordination acquire", "POST /api/v1/locks/acquire", "locks"),
+        "body_lock_release" => ("agent-body coordination release", "POST /api/v1/locks/release", "locks"),
+        "body_lock_list" => ("agent-body coordination list", "GET /api/v1/locks", "locks"),
+        "body_lock_wait" => ("agent-body coordination wait", "POST /api/v1/locks/wait", "locks"),
+        "body_lock_deadlock_check" => ("agent-body coordination deadlock", "GET /api/v1/locks/deadlocks", "locks"),
+        "body_mcp_catalog" => ("agent-body mcp-catalog", "GET /api/v1/ecosystem", "ecosystem"),
+        "body_skill_route" => ("agent-body skill route", "GET /api/v1/ecosystem/route", "ecosystem"),
+        "body_service_contact" => ("agent-body service", "GET /api/v1/ecosystem/service-check", "ecosystem"),
+        "body_mesh_query" => ("agent-body mesh", "GET /api/v1/mesh/query", "governance"),
+        "body_demo_scenario" => ("agent-body demo", "POST /api/v1/demo/run", "demo"),
+        "body_benchmark" => ("agent-body bench", "POST /api/v1/benchmark/run", "benchmark"),
+        "body_feedback" => ("agent-body feedback", "GET/POST /api/v1/feedback", "benchmark"),
+        "body_audit_query" => ("agent-body audit", "GET /api/v1/audit/events", "audit"),
+        "body_state" => ("agent-body body", "GET /api/v1/body/manifest", "body"),
+        _ => ("", "", ""),
+    }
+}
+
+fn evaluate_tool_parity_status(cli_cmd: &str, web_ep: &str, server_src: &str) -> &'static str {
+    if !cli_cmd.starts_with("agent-body ") || web_ep.contains('*') {
+        return "missing";
+    }
+    let Some(route_path) = web_ep
+        .split_whitespace()
+        .find(|s| s.starts_with("/api/v1/"))
+    else {
+        return "missing";
+    };
+    let quoted = format!("\"{route_path}\"");
+    if server_src.contains(&quoted) {
+        "synced"
+    } else {
+        "missing"
     }
 }
 
 /// 处理 GET /api/v1/parity/matrix (黑白屏全能力对齐自检矩阵)
 pub fn handle_parity_matrix(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let server_src = include_str!("../server.rs");
     let registry = McpToolRegistry::new(Storage::new(storage));
     let tools = registry.list_tools();
     let mut items = Vec::with_capacity(tools.len());
@@ -458,7 +477,8 @@ pub fn handle_parity_matrix(storage: Arc<dyn StorageProvider>) -> HttpResponse {
     for t in &tools {
         let name = t.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let desc = t.get("description").and_then(|v| v.as_str()).unwrap_or("");
-        let (cli_cmd, web_ep, workbench, status) = map_tool_parity(name);
+        let (cli_cmd, web_ep, workbench) = map_tool_parity(name);
+        let status = evaluate_tool_parity_status(cli_cmd, web_ep, server_src);
         if status == "synced" {
             synced_count += 1;
         }

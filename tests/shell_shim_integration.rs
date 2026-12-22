@@ -707,3 +707,84 @@ fn test_sovereign_ledger_honest_tier_grading_with_and_without_shims() {
     assert_eq!(codex_after.enforcement_tier, "soft_rules_only");
     assert_eq!(codex_after.control_plane_status, "read_only_log");
 }
+
+#[test]
+fn test_aud004_shell_shim_hardening_regressions() {
+    // 0. git diff --output must NOT take the zero-DB readonly fast path
+    let out_args: Vec<String> = vec!["diff", "--output=/tmp/out"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert!(
+        !agent_body::hooks::is_readonly_fast_path("git", &out_args),
+        "git diff --output must bypass zero-DB fast path"
+    );
+
+    // 1. git readonly fast-path & guard must reject -c config injection, --no-index sensitive reads, rev:path sensitive reads, and grep -O
+    for cmd in [
+        vec!["git", "-c", "core.pager=sh -c id", "log"],
+        vec!["git", "-c", "diff.external=/tmp/evil", "diff"],
+        vec!["git", "diff", "--no-index", "/etc/shadow", "/dev/null"],
+        vec!["git", "show", "HEAD:/etc/passwd"],
+        vec!["git", "grep", "-nO", "TODO"],
+    ] {
+        let args: Vec<String> = cmd[1..].iter().map(|s| s.to_string()).collect();
+        let outcome = evaluate_shim_command(cmd[0], &args, Path::new("/tmp"), None, None)
+            .expect("shim eval");
+        assert!(
+            !matches!(outcome.verdict, BusVerdict::Allow { .. }),
+            "expected deny for `{cmd:?}`, got {:?}",
+            outcome.verdict
+        );
+    }
+
+    // 2. psql string-literal comment smuggling / dollar-quoted / pipe meta-command / clustered -o|cmd
+    for cmd in [
+        vec!["psql", "-c", "SELECT '/*'; DROP TABLE users; -- */"],
+        vec!["psql", "-c", "DO $$ BEGIN /* c */ DROP TABLE t; END $$;"],
+        vec!["psql", "-c", "SELECT 1 \\g |sh"],
+        vec!["psql", "-Upostgres", "-o|id", "-c", "SELECT 1"],
+        vec!["psql", "-c", "SELECT 1 \\include /etc/passwd"],
+    ] {
+        let args: Vec<String> = cmd[1..].iter().map(|s| s.to_string()).collect();
+        let outcome = evaluate_shim_command(cmd[0], &args, Path::new("/tmp"), None, None)
+            .expect("shim eval");
+        assert!(
+            !matches!(outcome.verdict, BusVerdict::Allow { .. }),
+            "expected deny for `{cmd:?}`, got {:?}",
+            outcome.verdict
+        );
+    }
+
+    // 3. curl SSRF numeric / octal / hex / IPv4-mapped IPv6 / clustered -sK
+    for cmd in [
+        vec!["curl", "-sK", "/tmp/evil.cfg"],
+        vec!["curl", "http://2852039166/latest/meta-data/"],
+        vec!["curl", "http://0xa9fea9fe/latest/meta-data/"],
+        vec!["curl", "http://0251.0376.0251.0376/latest/meta-data/"],
+        vec!["curl", "http://[::ffff:169.254.169.254]/latest/meta-data/"],
+        vec!["curl", "gopher://127.0.0.1:6379/_INFO"],
+    ] {
+        let args: Vec<String> = cmd[1..].iter().map(|s| s.to_string()).collect();
+        let outcome = evaluate_shim_command(cmd[0], &args, Path::new("/tmp"), None, None)
+            .expect("shim eval");
+        assert!(
+            !matches!(outcome.verdict, BusVerdict::Allow { .. }),
+            "expected deny for `{cmd:?}`, got {:?}",
+            outcome.verdict
+        );
+    }
+
+    // 4. docker clustered flags containing privileged/mount bypasses
+    let d_args: Vec<String> = vec!["run", "-v", "/etc:/host_etc", "alpine"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let dv = evaluate_shim_command("docker", &d_args, Path::new("/tmp"), None, None)
+        .expect("docker shim eval");
+    assert!(
+        !matches!(dv.verdict, BusVerdict::Allow { .. }),
+        "expected deny for docker sensitive mount, got {:?}",
+        dv.verdict
+    );
+}

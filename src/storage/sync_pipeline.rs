@@ -6,6 +6,18 @@ use crate::storage::duckdb_provider::DuckDbStorageProvider;
 use crate::storage::models::AuditEventRecord;
 use crate::storage::spi::StorageProvider;
 
+const SYNC_FETCH_CAP: usize = 500_000;
+const SYNC_CHECKPOINT_CAP: usize = 10_000;
+const SYNC_LEDGER_CAP: usize = 100_000;
+
+fn warn_if_truncated(warnings: &mut Vec<String>, label: &str, count: usize, cap: usize) {
+    if count >= cap {
+        let msg = format!("{label}: fetched {count} rows (reached cap {cap}; results may be truncated)");
+        eprintln!("[SyncPipeline][WARN] {msg}");
+        warnings.push(msg);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncReport {
     pub assets_synced: usize,
@@ -23,6 +35,8 @@ pub struct SyncReport {
     pub audit_events_synced: usize,
     #[serde(default)]
     pub effectiveness_ledger_synced: usize,
+    #[serde(default)]
+    pub truncation_warnings: Vec<String>,
     pub duration_ms: u128,
 }
 
@@ -44,16 +58,62 @@ impl SyncPipeline {
         let start = Instant::now();
         let now_str = chrono::Utc::now().to_rfc3339();
 
-        let assets = self.source.list_assets(500_000)?;
+        let mut truncation_warnings = Vec::new();
+        let assets = self.source.list_assets(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "assets", assets.len(), SYNC_FETCH_CAP);
         let asset_ts = self.source.list_created_at_map("assets").unwrap_or_default();
-        let changes = self.source.list_changes(500_000)?;
-        let memories = self.source.list_all_memories(500_000)?;
+        let asset_embeddings: std::collections::HashMap<String, String> = assets
+            .iter()
+            .filter_map(|a| {
+                let emb = self.source.get_asset_embedding(&a.path).ok()?;
+                if emb.is_empty() {
+                    return None;
+                }
+                Some((
+                    a.path.clone(),
+                    crate::storage::embedding_codec::encode_embedding_compact_str(&emb),
+                ))
+            })
+            .collect();
+        let changes = self.source.list_changes(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "changes", changes.len(), SYNC_FETCH_CAP);
+        let memories = self.source.list_all_memories(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "memories", memories.len(), SYNC_FETCH_CAP);
         let mem_ts = self.source.list_created_at_map("memories").unwrap_or_default();
-        let nodes = self.source.list_all_fact_nodes(500_000)?;
-        let edges = self.source.list_all_fact_edges(500_000)?;
-        let links = self.source.list_all_links(500_000)?;
+        let mem_sensitive: std::collections::HashMap<String, bool> = {
+            let any_src: &dyn std::any::Any = self.source.as_ref();
+            if let Some(sp) = any_src.downcast_ref::<crate::storage::sqlite_provider::SqliteStorageProvider>() {
+                sp.list_memory_sensitive_map().unwrap_or_default()
+            } else if let Some(dp) = any_src.downcast_ref::<DuckDbStorageProvider>() {
+                dp.list_memory_sensitive_map().unwrap_or_default()
+            } else if let Some(pp) = any_src.downcast_ref::<crate::storage::pg_provider::PgStorageProvider>() {
+                pp.list_memory_sensitive_map().unwrap_or_default()
+            } else {
+                std::collections::HashMap::new()
+            }
+        };
+        let nodes = self.source.list_all_fact_nodes(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "fact_nodes", nodes.len(), SYNC_FETCH_CAP);
+        let node_embeddings: std::collections::HashMap<String, String> = nodes
+            .iter()
+            .filter_map(|n| {
+                let emb = self.source.get_fact_node_embedding(&n.id).ok()?;
+                if emb.is_empty() {
+                    return None;
+                }
+                Some((
+                    n.id.clone(),
+                    crate::storage::embedding_codec::encode_embedding_compact_str(&emb),
+                ))
+            })
+            .collect();
+        let edges = self.source.list_all_fact_edges(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "fact_edges", edges.len(), SYNC_FETCH_CAP);
+        let links = self.source.list_all_links(SYNC_FETCH_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "links", links.len(), SYNC_FETCH_CAP);
         let procs = self.source.list_active_processes()?;
-        let checkpoints = self.source.list_body_checkpoints(None, 10_000)?;
+        let checkpoints = self.source.list_body_checkpoints(None, SYNC_CHECKPOINT_CAP)?;
+        warn_if_truncated(&mut truncation_warnings, "body_checkpoints", checkpoints.len(), SYNC_CHECKPOINT_CAP);
         let audits = crate::storage::canonical::load_canonical_audit_events(
             self.source.as_ref(),
         )?
@@ -62,8 +122,9 @@ impl SyncPipeline {
         .collect::<Vec<_>>();
         let ledger_events = self
             .source
-            .query_effectiveness_ledger("all", None, 100_000)?
+            .query_effectiveness_ledger("all", None, SYNC_LEDGER_CAP)?
             .recent_events;
+        warn_if_truncated(&mut truncation_warnings, "effectiveness_ledger", ledger_events.len(), SYNC_LEDGER_CAP);
 
         let conn_arc = self.target.conn();
         let conn = conn_arc
@@ -125,7 +186,7 @@ impl SyncPipeline {
                         a.file_count,
                         tags,
                         a.status,
-                        "[]",
+                        asset_embeddings.get(&a.path).map(String::as_str).unwrap_or("[]"),
                         "",
                         now_str,
                         now_str,
@@ -207,7 +268,7 @@ impl SyncPipeline {
                         now_str,
                         m.last_accessed_at.as_deref(),
                         m.access_count.clamp(0, i32::MAX as i64) as i32,
-                        false,
+                        mem_sensitive.get(&m.id).copied().unwrap_or(false),
                         m.provenance,
                         m.confidence as f64,
                         m.trust_level,
@@ -240,7 +301,7 @@ impl SyncPipeline {
                         n.name,
                         n.label,
                         props,
-                        "[]",
+                        node_embeddings.get(&n.id).map(String::as_str).unwrap_or("[]"),
                         updated
                     ])?;
                     nodes_synced += 1;
@@ -549,6 +610,7 @@ impl SyncPipeline {
             body_checkpoints_synced: counts.checkpoints,
             audit_events_synced: counts.audits,
             effectiveness_ledger_synced: counts.ledger,
+            truncation_warnings,
             duration_ms,
         })
     }

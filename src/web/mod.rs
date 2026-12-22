@@ -190,6 +190,14 @@ mod tests {
             Some("body.example.com")
         ));
         assert!(!http::is_trusted_origin("https://body.example.com", None));
+
+        // 6. AUD-006: bound_port 严格校验（防御跨端口 CSRF 与 DNS rebinding）
+        assert!(!http::is_allowed_host_for_server(Some("evil.rebind.test:8765"), Some(8765), false));
+        assert!(http::is_allowed_host_for_server(Some("127.0.0.1:8765"), Some(8765), false));
+        assert!(!http::is_trusted_origin_for_server("http://127.0.0.1:9999", Some("127.0.0.1:8765"), Some(8765), false));
+        assert!(http::is_trusted_origin_for_server("http://127.0.0.1:8765", Some("127.0.0.1:8765"), Some(8765), false));
+        assert!(!http::is_loopback_origin("http://127.0.0.1:badport"));
+        assert!(!http::is_loopback_origin("http://localhost:99999"));
     }
 
     #[test]
@@ -1552,5 +1560,104 @@ mod tests {
         );
         assert_eq!(r_ro_mermaid.status, StatusCode::OK);
         assert!(!r_ro_mermaid.headers.contains_key("Deprecation"));
+    }
+
+    #[test]
+    fn test_web_links_repair_honors_apply_flag() {
+        use crate::storage::models::{AssetRecord, LinkRecord};
+
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite"));
+        storage.init().expect("init");
+        let start_time = Instant::now();
+        let token = Some("repair-tok".to_string());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let src_file = dir.path().join("caller.py");
+        let missing_target = dir.path().join("old_utils.py");
+        let candidate_target = dir.path().join("new_utils.py");
+        std::fs::write(&src_file, format!("import {}\n", missing_target.to_string_lossy())).expect("write src");
+        std::fs::write(&candidate_target, "# new utils\n").expect("write candidate");
+
+        storage.upsert_asset(&AssetRecord {
+            id: "asset_web_repair_1".to_string(),
+            path: candidate_target.to_string_lossy().to_string(),
+            asset_type: "script".to_string(),
+            owner: "test".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("new utils".to_string()),
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: Some(1),
+            tags: vec![],
+            status: "active".to_string(),
+        }).expect("upsert candidate");
+
+        storage.add_link(&LinkRecord {
+            id: None,
+            source_type: "asset".to_string(),
+            source_id: src_file.to_string_lossy().to_string(),
+            target_type: "asset".to_string(),
+            target_id: missing_target.to_string_lossy().to_string(),
+            relation: "depends_on".to_string(),
+            confidence: 0.9,
+            auto_discovered: true,
+            line_number: Some(1),
+            snippet: Some(format!("import {}", missing_target.to_string_lossy())),
+            provenance: Some("test".to_string()),
+            created_at: None,
+        }).expect("add broken link");
+
+        let make_post = |raw_query: &str, body: Vec<u8>| HttpRequest {
+            method: Method::Post,
+            path: "/api/v1/links/repair".to_string(),
+            raw_query: raw_query.to_string(),
+            query_params: if raw_query == "apply=true" {
+                [("apply".to_string(), "true".to_string())].into_iter().collect()
+            } else {
+                Default::default()
+            },
+            headers: [
+                ("content-type".to_string(), "application/json".to_string()),
+                ("authorization".to_string(), "Bearer repair-tok".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            body,
+        };
+
+        // 1. Default preview (apply=false): must NOT modify file
+        let preview = server::WebServer::route_request_arc(
+            &make_post("", b"{}".to_vec()),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(preview.status, StatusCode::OK);
+        let p_json: serde_json::Value = serde_json::from_slice(&preview.body).expect("preview json");
+        assert_eq!(p_json["data"]["reparable_count"].as_u64(), Some(1));
+        assert_eq!(p_json["data"]["applied_count"].as_u64(), Some(0));
+        assert!(std::fs::read_to_string(&src_file).expect("read src").contains("old_utils.py"));
+
+        // 2. Explicit apply=true via route_request_arc with default policy must be blocked (L2 fail-closed -> 403)
+        let denied = server::WebServer::route_request_arc(
+            &make_post("", br#"{"apply":true}"#.to_vec()),
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(denied.status, StatusCode::FORBIDDEN);
+        assert!(std::fs::read_to_string(&src_file).expect("read src").contains("old_utils.py"));
+
+        // 3. Direct handler invocation with apply=true via JSON body must apply and update file
+        let applied = parity_api::handle_links_repair(
+            &make_post("", br#"{"apply":true}"#.to_vec()),
+            storage,
+        );
+        assert_eq!(applied.status, StatusCode::OK);
+        let a_json: serde_json::Value = serde_json::from_slice(&applied.body).expect("applied json");
+        assert_eq!(a_json["data"]["applied_count"].as_u64(), Some(1));
+        assert!(std::fs::read_to_string(&src_file).expect("read src").contains("new_utils.py"));
     }
 }

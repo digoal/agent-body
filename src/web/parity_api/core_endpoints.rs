@@ -440,13 +440,31 @@ pub fn handle_links_audit(storage: Arc<dyn StorageProvider>) -> HttpResponse {
     }
 }
 
-pub fn handle_links_repair(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+pub fn handle_links_repair(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let body_json: Option<serde_json::Value> = if req.body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice(&req.body).ok()
+    };
+    let apply = body_json
+        .as_ref()
+        .and_then(|v| v.get("apply"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| {
+            matches!(
+                query_str(req, "apply", "false")
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "true" | "1" | "yes"
+            )
+        });
     let repairer = LinkRepairer::new(Arc::new(Storage::new(storage)));
-    match repairer.repair_links(false) {
+    match repairer.repair_links(apply) {
         Ok(rep) => WebResponse::success(rep),
         Err(e) => WebResponse::error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Links repair preview failed: {}", e),
+            &format!("Links repair failed: {}", e),
         ),
     }
 }

@@ -67,6 +67,19 @@ pub trait AuditStore: Send + Sync {
     }
 }
 
+fn normalize_lock_path_key(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.is_empty() {
+        if raw.starts_with('/') {
+            "/".to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub(crate) fn lock_paths_conflict(
     left_type: &str,
     left_path: &str,
@@ -76,13 +89,19 @@ pub(crate) fn lock_paths_conflict(
     if !matches!(left_type, "file" | "directory") || !matches!(right_type, "file" | "directory") {
         return false;
     }
-    let left = left_path.trim_end_matches('/');
-    let right = right_path.trim_end_matches('/');
+    let left = normalize_lock_path_key(left_path);
+    let right = normalize_lock_path_key(right_path);
     if left.is_empty() || right.is_empty() {
         return false;
     }
     if left == right {
         return left_type != right_type;
+    }
+    if left == "/" {
+        return right.starts_with('/');
+    }
+    if right == "/" {
+        return left.starts_with('/');
     }
     left.starts_with(&format!("{right}/")) || right.starts_with(&format!("{left}/"))
 }
@@ -444,5 +463,21 @@ pub trait FactEdgeLookupStore: Send + Sync {
         _relation: &str,
     ) -> Result<Option<FactEdgeRecord>> {
         unsupported("FactEdgeLookupStore", "get_fact_edge")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aud035_root_lock_path_conflicts_with_descendants() {
+        assert!(lock_paths_conflict("directory", "/", "file", "/tmp/a.rs"));
+        assert!(lock_paths_conflict("file", "/tmp/a.rs", "directory", "/"));
+        assert!(lock_paths_conflict("directory", "/", "directory", "/etc"));
+        assert!(!lock_paths_conflict("directory", "/", "directory", "/"));
+        assert!(lock_paths_conflict("directory", "/", "file", "/"));
+        assert!(!lock_paths_conflict("directory", "/", "file", "relative.rs"));
+        assert!(!lock_paths_conflict("directory", "", "file", "/tmp/a.rs"));
     }
 }

@@ -14,9 +14,9 @@ pub use federation::{
     ScopePolicy, DEFAULT_REPLAY_CACHE_CAPACITY, MAX_SCOPE_LIST_LEN,
 };
 pub use supply_chain::{
-    compute_capability_digest, scan_tool_metadata_for_poisoning, verify_plugin_admission,
-    CapabilityPin, PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding,
-    PoisonScanReport,
+    compute_capability_digest, compute_descriptor_capability_digest,
+    scan_tool_metadata_for_poisoning, verify_plugin_admission, CapabilityPin,
+    PluginAdmissionResult, PluginAuditRecord, PluginTrustState, PoisonFinding, PoisonScanReport,
 };
 
 /// JSON-RPC 2.0 协议版本常量

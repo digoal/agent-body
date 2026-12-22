@@ -126,6 +126,15 @@ impl EventLogStore for DuckDbStorageProvider {
                     payload_json, evidence_sha256, action_id, action_json, schema_version
              FROM kernel_event_log",
         );
+        let since_wide = filter
+            .since_iso
+            .as_deref()
+            .map(crate::storage::event_archive::widened_rfc3339_lower_bound);
+        let until_wide = filter
+            .until_iso
+            .as_deref()
+            .map(crate::storage::event_archive::widened_rfc3339_upper_bound);
+        let has_time_bound = since_wide.is_some() || until_wide.is_some();
         let mut conditions: Vec<String> = Vec::new();
         let mut dyn_params: Vec<Box<dyn ToSql>> = Vec::new();
         let predicates = [
@@ -133,8 +142,8 @@ impl EventLogStore for DuckDbStorageProvider {
             ("event_type =", filter.event_type.as_deref()),
             ("source_ext =", filter.source_ext.as_deref()),
             ("action_id =", filter.action_id.as_deref()),
-            ("occurred_at >=", filter.since_iso.as_deref()),
-            ("occurred_at <=", filter.until_iso.as_deref()),
+            ("occurred_at >=", since_wide.as_deref()),
+            ("occurred_at <=", until_wide.as_deref()),
         ];
         for (expr, val) in predicates {
             if let Some(v) = val {
@@ -147,7 +156,7 @@ impl EventLogStore for DuckDbStorageProvider {
             sql.push_str(&conditions.join(" AND "));
         }
         sql.push_str(" ORDER BY epoch_seq ASC");
-        if filter.limit > 0 {
+        if filter.limit > 0 && !has_time_bound {
             let limit = filter.limit.min(i64::MAX as usize) as i64;
             dyn_params.push(Box::new(limit));
             sql.push_str(&format!(" LIMIT ?{}", dyn_params.len()));
@@ -155,16 +164,75 @@ impl EventLogStore for DuckDbStorageProvider {
         let refs: Vec<&dyn ToSql> = dyn_params.iter().map(|b| b.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(refs.as_slice(), map_event_row)?;
-        rows.collect::<duckdb::Result<Vec<_>>>()
-            .map_err(anyhow::Error::from)
+        let mut out = Vec::new();
+        for row in rows {
+            let ev = row?;
+            if let Some(since) = filter.since_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, since)
+                    .is_lt()
+                {
+                    continue;
+                }
+            }
+            if let Some(until) = filter.until_iso.as_deref() {
+                if crate::storage::event_archive::compare_rfc3339_or_str(&ev.occurred_at, until)
+                    .is_gt()
+                {
+                    continue;
+                }
+            }
+            out.push(ev);
+            if filter.limit > 0 && out.len() >= filter.limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     fn event_prune_before(&self, stream: &str, before_iso: &str) -> Result<usize> {
         let conn = self.lock_conn()?;
-        Ok(conn.execute(
-            "DELETE FROM kernel_event_log WHERE stream = ?1 AND occurred_at < ?2",
-            params![stream, before_iso],
-        )?)
+        let upper = crate::storage::event_archive::widened_rfc3339_upper_bound(before_iso);
+        let candidate_ids: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT event_id, occurred_at FROM kernel_event_log WHERE stream = ?1 AND occurred_at <= ?2",
+            )?;
+            let rows = stmt.query_map(params![stream, upper], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (id, occurred_at) = row?;
+                if crate::storage::event_archive::compare_rfc3339_or_str(&occurred_at, before_iso)
+                    .is_lt()
+                {
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        if candidate_ids.is_empty() {
+            return Ok(0);
+        }
+        conn.execute_batch("BEGIN TRANSACTION;")?;
+        let res = (|| -> Result<usize> {
+            let mut deleted = 0usize;
+            for id in &candidate_ids {
+                deleted += conn.execute("DELETE FROM kernel_event_log WHERE event_id = ?1", [id])?;
+            }
+            Ok(deleted)
+        })();
+        match res {
+            Ok(deleted) => {
+                conn.execute_batch("COMMIT;")?;
+                Ok(deleted)
+            }
+            Err(e) => {
+                if let Err(rb_err) = conn.execute_batch("ROLLBACK;") {
+                    eprintln!("[DuckDB][WARN] 规范事件清理回滚失败: {}", rb_err);
+                }
+                Err(e)
+            }
+        }
     }
 
     fn event_replace_stream(
@@ -203,5 +271,51 @@ impl EventLogStore for DuckDbStorageProvider {
                 Err(e)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_body_sdk::{EventQueryFilter, KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+
+    #[test]
+    fn test_aud012_duckdb_event_query_and_prune_offset_aware() {
+        let provider = DuckDbStorageProvider::open_in_memory().expect("open duckdb");
+        let make = |id: &str, occurred_at: &str| KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: id.to_string(),
+            stream: "audit".to_string(),
+            event_type: "audit.hook".to_string(),
+            source_ext: "core".to_string(),
+            entity_id: None,
+            occurred_at: occurred_at.to_string(),
+            payload: serde_json::json!({}),
+            evidence_sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+                .to_string(),
+            action: None,
+        };
+        provider
+            .event_append("audit", &make("d-tz", "2026-12-10T01:00:00+08:00"))
+            .expect("append tz");
+        provider
+            .event_append("audit", &make("d-mid", "2026-12-09T18:00:00.250Z"))
+            .expect("append mid");
+        let hits = provider
+            .event_query(&EventQueryFilter {
+                stream: Some("audit".to_string()),
+                since_iso: Some("2026-12-09T17:30:00Z".to_string()),
+                until_iso: Some("2026-12-09T18:30:00Z".to_string()),
+                limit: 1,
+                ..Default::default()
+            })
+            .expect("query");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].event_id, "d-mid");
+        let pruned = provider
+            .event_prune_before("audit", "2026-12-09T17:30:00Z")
+            .expect("prune");
+        assert_eq!(pruned, 1);
+        assert!(provider.event_get("d-tz").expect("get").is_none());
     }
 }

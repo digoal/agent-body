@@ -11,7 +11,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "自然语言意图或关键词（例如 '处理 PDF 提取文字', '8080', '/root/.agent-body/config.toml', '权威网站'）"
+                            "description": "自然语言意图或关键词（例如 '处理 PDF 提取文字', '8080', '~/.agent-body/config.toml', '权威网站'）"
                         },
                         "fact_type": {
                             "type": "string",
@@ -276,7 +276,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "action": { "type": "string", "enum": ["scan", "list", "route"], "default": "route" },
+                        "action": { "type": "string", "enum": ["scan", "list", "route", "search"], "default": "route" },
                         "query": { "type": "string", "description": "意图或关键词" },
                         "limit": { "type": "integer", "default": 5 }
                     }
@@ -288,7 +288,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "action": { "type": "string", "enum": ["scan", "list", "route"], "default": "route" },
+                        "action": { "type": "string", "enum": ["scan", "list", "route", "search"], "default": "route" },
                         "intent": { "type": "string", "description": "任务意图或关键词" },
                         "budget_tokens": { "type": "integer", "default": 600 },
                         "max_skills": { "type": "integer", "default": 3 }
@@ -453,7 +453,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "format": { "type": "string", "enum": ["prometheus", "json"], "default": "prometheus" },
                         "mode": { "type": "string", "enum": ["body_only", "bypass", "shadow_ab"] },
                         "shadow_primary": { "type": "string", "enum": ["live", "body"] },
-                        "mcp_profile": { "type": "string", "enum": ["core", "dev", "ops", "full"] },
+                        "mcp_profile": { "type": "string", "enum": ["core", "minimal", "dev", "ops", "full"] },
                         "query": { "type": "string" },
                         "path": { "type": "string", "description": "资产文件路径（如 asset_segments）" },
                         "scope_path": { "type": "string" },
@@ -640,16 +640,15 @@ pub fn tool_input_examples(tool_name: &str) -> Option<Vec<Value>> {
         ]),
         "body_asset_register" => Some(vec![
             serde_json::json!({
-                "name": "agent-body-cli",
-                "asset_type": "project",
-                "path": "/Users/digoal/new/src/agent-body",
+                "path": "/path/to/workspace/agent-body",
+                "type": "project",
                 "description": "Host embodiment runtime workspace"
             }),
             serde_json::json!({
-                "name": "evolution-guide",
-                "asset_type": "doc",
-                "path": "/Users/digoal/new/src/agent-body/EVOLUTION_GUIDE.md",
-                "description": "Architecture living map"
+                "path": "/path/to/workspace/agent-body/EVOLUTION_GUIDE.md",
+                "type": "document",
+                "description": "Architecture living map",
+                "tags": ["architecture", "guide"]
             }),
         ]),
         "body_lock_acquire" => Some(vec![

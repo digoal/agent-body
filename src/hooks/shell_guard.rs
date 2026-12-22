@@ -149,7 +149,12 @@ fn analyze_recursive(
 fn advance_wrapper_tokens<T: AsRef<str>>(tokens: &[T], idx: &mut usize, mut on_env: impl FnMut(&str, &str)) {
     while *idx < tokens.len() {
         let b = cmd_basename(tokens[*idx].as_ref());
-        if !matches!(b.as_str(), "sudo" | "command" | "nohup" | "env" | "timeout") { break; }
+        if !matches!(
+            b.as_str(),
+            "sudo" | "command" | "nohup" | "env" | "timeout"
+                | "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!"
+                | "nice" | "time" | "exec" | "stdbuf" | "setsid"
+        ) { break; }
         *idx += 1;
         while *idx < tokens.len() {
             let t = tokens[*idx].as_ref();
@@ -157,7 +162,10 @@ fn advance_wrapper_tokens<T: AsRef<str>>(tokens: &[T], idx: &mut usize, mut on_e
                 *idx += 1;
                 let takes_val = (b == "sudo" && matches!(t, "-u"|"-g"|"-C"|"-D"|"-R"|"-T"|"-h"|"-p"|"-r"|"-t"|"-U"))
                     || (b == "env" && matches!(t, "-u"|"--unset"|"-C"|"--chdir"|"-S"|"--split-string"))
-                    || (b == "timeout" && matches!(t, "-k"|"--kill-after"|"-s"|"--signal"));
+                    || (b == "timeout" && matches!(t, "-k"|"--kill-after"|"-s"|"--signal"))
+                    || (b == "nice" && matches!(t, "-n"|"--adjustment"))
+                    || (b == "exec" && t == "-a")
+                    || (b == "stdbuf" && matches!(t, "-i"|"-o"|"-e"));
                 if takes_val && *idx < tokens.len() { *idx += 1; }
             } else if b == "env" {
                 if let Some((k, v)) = is_env_assignment(t) { on_env(k, v); *idx += 1; } else { break; }
@@ -232,6 +240,10 @@ fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {
         let (mut i, mut in_sq, mut in_dq) = (0usize, false, false);
         while i + 1 < bytes.len() {
             let b = bytes[i];
+            if b == b'\\' && !in_sq {
+                i += 2;
+                continue;
+            }
             if b == b'\'' && !in_dq {
                 in_sq = !in_sq;
             } else if b == b'"' && !in_sq {

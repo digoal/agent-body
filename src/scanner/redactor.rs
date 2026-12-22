@@ -16,13 +16,24 @@ pub fn is_sensitive_file(path: &Path) -> bool {
     if name == ".env" || name.starts_with(".env.") || name == "id_rsa" || name == "id_ed25519" {
         return true;
     }
-    if name.ends_with(".pem") || name.ends_with(".key") || name.ends_with(".p12") || name.ends_with(".pfx") {
+    if name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.ends_with(".p12")
+        || name.ends_with(".pfx")
+        || name.ends_with(".jks")
+        || name.ends_with(".keystore")
+        || name.ends_with(".kdbx")
+    {
         return true;
     }
     if name.contains("secret") || name.contains("credential") || name.contains("password") {
         // 允许代码/文档自身讨论脱敏规则，仅拦截数据/配置文件
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if matches!(ext, "json" | "toml" | "yaml" | "yml" | "ini" | "conf" | "env" | "txt" | "") {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "json" | "toml" | "yaml" | "yml" | "ini" | "conf" | "env" | "txt" | "") {
             return true;
         }
     }
@@ -146,6 +157,24 @@ impl SecretRedactor {
         Self::mask_inline_tokens(line)
     }
 
+    fn find_unescaped_quote(s: &str, quote: char) -> Option<usize> {
+        let mut escaped = false;
+        for (idx, ch) in s.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == quote {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
     fn mask_inline_kv_secrets(line: &str, keys: &[&str]) -> String {
         let mut result = line.to_string();
         for key in keys {
@@ -188,8 +217,7 @@ impl SecretRedactor {
                 }
                 let (replace_end, replacement) = if let Some(q @ ('"' | '\'')) = first_val_char {
                     let inner_start = val_start + 1;
-                    let end = result[inner_start..]
-                        .find(q)
+                    let end = Self::find_unescaped_quote(&result[inner_start..], q)
                         .map(|off| inner_start + off + 1)
                         .unwrap_or(result.len());
                     (end, format!("{q}<REDACTED>{q}"))
@@ -538,5 +566,32 @@ mod tests {
         assert!(redacted.contains("<REDACTED_PRIVATE_KEY>"));
         assert!(!redacted.contains("SECRETKEYBYTES"));
         assert!(redacted.ends_with("\ntail"));
+    }
+
+    #[test]
+    fn test_aud011_keystore_and_uppercase_config_extensions_classified() {
+        for path in [
+            "/tmp/prod.jks",
+            "/tmp/service.keystore",
+            "/tmp/vault.kdbx",
+            "/tmp/secret_app.TOML",
+            "/tmp/credential_cfg.YAML",
+            "/tmp/password_settings.JSON",
+            "/tmp/SECRET.ENV",
+        ] {
+            assert!(
+                is_sensitive_file(Path::new(path)),
+                "sensitive/config path {path} must be classified as sensitive"
+            );
+        }
+        assert!(!is_sensitive_file(Path::new("/tmp/secret_notes.md")));
+    }
+
+    #[test]
+    fn test_aud033_inline_kv_handles_escaped_quotes_without_leak() {
+        let line = r#"curl -v password="abc\"defSECRET_TAIL" user=alice"#;
+        let redacted = SecretRedactor::redact_single_line(line);
+        assert!(!redacted.contains("SECRET_TAIL"), "escaped quote leaked tail: {redacted}");
+        assert!(redacted.contains("user=alice"), "must preserve trailing field: {redacted}");
     }
 }
