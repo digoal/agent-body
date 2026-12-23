@@ -193,6 +193,9 @@ else
   LOCAL_TGZ="${TMP_DIR}/${ASSET_NAME}"
   LOCAL_SHA="${TMP_DIR}/${ASSET_NAME}.sha256"
   printf 'Downloading %s...\n' "$ASSET_URL"
+  if [ -z "$MIRROR" ]; then
+    printf '(tip: slow network? pipe to `AGENT_BODY_MIRROR=https://gh-proxy.com/ sh` or pass `--mirror <prefix>`; .sha256 always verifies directly from GitHub.)\n'
+  fi
   if [ ! -t 2 ]; then
     printf '(non-interactive: no progress bar; slow networks may take several minutes. Stalls >60s below 1KB/s abort and retry.)\n'
   fi

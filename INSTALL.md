@@ -95,13 +95,16 @@ source "$HOME/.cargo/env"
 
 ### 方案 0：预编译签名二进制一键安装（最快 `< 1` 分钟，无需 Rust 工具链）
 
-支持 Linux / macOS 的 `x86_64` 与 `arm64`，自动下载 GitHub Release 压缩包并强制校验 `.sha256`（Linux 旗舰版运行时需系统已安装 `libstdc++6` [Debian/Ubuntu] / `libstdc++` [RHEL/Fedora] / `libstdc++` + `gcompat` [Alpine]）：
+支持 Linux / macOS 的 `x86_64` 与 `arm64`，自动下载 GitHub Release 压缩包（当前最新公开 Release 为 **`v1.2.9`**；在 `v1.4.0` 发布 GitHub Release 前，如需体验 MCP Gateway / Shell Shim 请改用方案 A/B 从 `main` 源码构建）并强制校验 `.sha256`。脚本默认会在安装完成后隐式执行 `agent-body init --profile core` 并创建 `~/.agent-body/`（仅装二进制可追加 `-s -- --no-init`）。Linux 旗舰版运行时需系统已安装 `libstdc++6` [Debian/Ubuntu] / `libstdc++` [RHEL/Fedora] / `libstdc++` + `gcompat` [Alpine]：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
-# 如需指定版本、目标客户端（claude/cursor/codex/agy/hermes）或先干跑预览：
+# 国内下载较慢时，可将 AGENT_BODY_MIRROR 传给管道右侧的 sh（或传 --mirror <prefix>）仅加速 tarball；.sha256 仍直连 GitHub 校验：
+# curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh
+# 如需指定版本、目标客户端（claude/cursor/codex/agy/hermes）、仅装二进制或先干跑预览：
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --profile core --client claude
+curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --no-init
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh -s -- --dry-run
 # 如需可逆卸载并清理托管 Hook 与状态目录：
 agent-body uninstall --out-dir . --purge-data
@@ -110,7 +113,7 @@ agent-body uninstall --out-dir . --purge-data
 #### 可选：验证 Cosign 签名与 SLSA 构建溯源
 > 说明：`.sha256` 仅校验下载完整性，不防同源篡改；如对供应链安全有强校验需求，可使用 Cosign Keyless OIDC 或 GitHub Attestation 对下载的 Release 压缩包验签：
 ```bash
-VERSION="v1.4.0"
+VERSION="v1.2.9"   # 替换为 GitHub Releases 已发布的版本标签（当前最新公开 Release 为 v1.2.9；v1.4.0 发布后改为 v1.4.0）
 ASSET="agent-body-linux-x86_64.tar.gz"
 BASE="https://github.com/digoal/agent-body/releases/download/${VERSION}"
 curl -fsSLO "${BASE}/${ASSET}" -fsSLO "${BASE}/${ASSET}.sig" -fsSLO "${BASE}/${ASSET}.pem"

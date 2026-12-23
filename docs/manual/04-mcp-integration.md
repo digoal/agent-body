@@ -71,6 +71,19 @@ sequenceDiagram
 
 > **`core` 档位（别名 `minimal`）10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
 
+<details>
+<summary><b>可复现 `tools/list` 体积实测命令（先执行 `agent-body init --profile core`）</b></summary>
+
+```bash
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"check","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
+  | agent-body mcp \
+  | python3 -c 'import json,sys; line=[l for l in sys.stdin if "\"id\":2" in l or "\"id\": 2" in l][0].strip(); r=json.loads(line); res=r["result"]; ts=res["tools"]; d=lambda o:len(json.dumps(o,separators=(",",":"),ensure_ascii=False).encode()); arr=[t["inputSchema"] for t in ts]; s=sum(d(t["inputSchema"]) for t in ts); print(f"count={len(ts)} tools={d(ts)}B result={d(res)}B resp={len(line.encode())}B inputSchema_arr={d(arr)}B inputSchema_sum={s}B")'
+```
+
+`core` 档预期输出：`count=10 tools=3589B result=3599B resp=3633B inputSchema_arr=2828B inputSchema_sum=2817B`（`inputSchema_arr` 与 `inputSchema_sum` 相差 `11 B`，对应外层数组 `[]` 与 `9` 个逗号）。
+
+</details>
+
 ### 2.4 MCP Gateway 聚合代理模式（`agent-body mcp --gateway`）
 
 当你同时挂载多个外部 MCP Server（如数据库、代码图谱、云厂商工具）时，可把它们收敛到单入口 **`agent-body mcp --gateway`**：

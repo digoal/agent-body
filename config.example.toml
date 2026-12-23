@@ -268,8 +268,9 @@ port = 8765
 # 9. 生态目录 (MCP / SKILL / 外部服务通讯录) 与 Context 防爆路由 (Phase 16)
 # ==============================================================================
 # 默认扫描路径 (可在 [workspace].skills_dirs 中覆盖):
-#   - MCP 配置: ~/.hermes/config.yaml, ~/.gemini/config/mcp_config.json,
-#               ~/.gemini/antigravity-cli/mcp_config.json,
+#   - MCP 配置: ~/.hermes/config.yaml, ~/.gemini/config/mcp_config.json (AGY CLI),
+#               ~/.gemini/antigravity/mcp_config.json (IDE),
+#               ~/.gemini/antigravity-cli/mcp_config.json (legacy 兼容扫描),
 #               ~/Library/Application Support/Claude/claude_desktop_config.json (macOS),
 #               ~/.config/Claude/claude_desktop_config.json (Linux), ~/.cursor/mcp.json
 #   - SKILL 目录: {workspace.base_dir}/skills, ~/.agent-body/skills, ~/.gemini/config/skills,

@@ -49,11 +49,12 @@
 ### 第 1 步：一键安装
 
 ```bash
-# 方式 A：下载签名 Release + SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+# 方式 A：下载签名 Release（当前最新公开 Release 为 v1.2.9）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+# 注：默认会隐式执行 `agent-body init --profile core` 并创建 `~/.agent-body/`（仅装二进制加 `-s -- --no-init`；国内加速可在 sh 前传 `AGENT_BODY_MIRROR=https://gh-proxy.com/`）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 方式 B：从源码编译安装旗舰版（需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
+# 方式 B：从源码编译安装旗舰版（含 main 最新 v1.4.0 的 mcp --gateway / shim；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
 # make build && make install
 ```
 
