@@ -3,6 +3,16 @@ use agent_body::config::Config;
 use agent_body::storage::Storage;
 use crate::cli_args::*;
 
+pub(super) fn record_cli_body_state(storage: &Storage, out: &str, t0: std::time::Instant) {
+    agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+        storage.provider().as_ref(),
+        "cli",
+        "body_state",
+        out,
+        t0.elapsed().as_micros() as i64,
+    );
+}
+
 #[allow(unused_variables)]
 pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) -> Result<()> {
         use agent_body::body::{
@@ -14,13 +24,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             BodyCommands::Manifest { json } => {
                 let m = BodyManifestEngine::build(&storage);
                 let out = serde_json::to_string_pretty(&m)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else {
@@ -129,13 +133,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     fast_weight_snapshot_id.as_deref(),
                 )?;
                 let out = serde_json::to_string_pretty(&cp)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else {
@@ -202,13 +200,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         miss_val.as_ref().unwrap_or(&serde_json::json!({ "resumed": false })),
                     )?
                 };
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else if let Some(res) = outcome {
@@ -251,186 +243,6 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     }
                 }
             }
-            BodyCommands::PerfSnapshot { label, set_baseline, json } => {
-                let snap = agent_body::body::BodyPerfEngine::capture_snapshot(
-                    &storage,
-                    Some(&label),
-                    set_baseline,
-                )?;
-                let out = serde_json::to_string_pretty(&snap)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else {
-                    println!(
-                        "📸 已抓取本体性能快照 `{}` (label={}, baseline={}) | RSS={} KB | HWM={} KB | FDs={} | 稳态分={:.1}",
-                        snap.snapshot_id,
-                        snap.label,
-                        snap.is_baseline,
-                        snap.kernel_telemetry.rss_kb,
-                        snap.kernel_telemetry.hwm_kb,
-                        snap.kernel_telemetry.open_fds,
-                        snap.homeostasis_score
-                    );
-                }
-            }
-            BodyCommands::PerfReport { snap_a, snap_b, report_id, vs_baseline, json } => {
-                let rep = if let Some(rid) = report_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    agent_body::body::BodyPerfEngine::load_perf_report(
-                        storage.provider().as_ref(),
-                        rid,
-                    )
-                    .ok_or_else(|| anyhow::anyhow!("未找到历史性能体检报告: {}", rid))?
-                } else {
-                    agent_body::body::BodyPerfEngine::generate_perf_report(
-                        &storage,
-                        snap_a.as_deref(),
-                        snap_b.as_deref(),
-                        vs_baseline,
-                    )?
-                };
-                let out = serde_json::to_string_pretty(&rep)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else {
-                    print!("{}", rep.markdown_summary);
-                }
-            }
-            BodyCommands::PerfSnapshots { json } => {
-                let (snapshots, baseline) =
-                    agent_body::body::BodyPerfEngine::list_snapshots_meta(storage.provider().as_ref());
-                let payload = serde_json::json!({
-                    "baseline": baseline,
-                    "snapshots": snapshots,
-                    "count": snapshots.len(),
-                });
-                let out = serde_json::to_string_pretty(&payload)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else if snapshots.is_empty() {
-                    println!("ℹ️ 快照库暂无已保存的性能快照。");
-                } else {
-                    println!("📸 已保存 {} 份本体性能快照：", snapshots.len());
-                    for s in &snapshots {
-                        println!(
-                            "  - `{}` [{}] {} | RSS={} KB | FDs={} | BodyTime={} μs | 稳态={:.1}",
-                            s.snapshot_id,
-                            if s.is_baseline { "BASELINE" } else { &s.label },
-                            s.captured_at,
-                            s.rss_kb,
-                            s.open_fds,
-                            s.total_body_time_us,
-                            s.homeostasis_score
-                        );
-                    }
-                }
-            }
-            BodyCommands::PerfReports { json } => {
-                let reports =
-                    agent_body::body::BodyPerfEngine::list_perf_reports_meta(storage.provider().as_ref());
-                let payload = serde_json::json!({
-                    "reports": reports,
-                    "count": reports.len(),
-                });
-                let out = serde_json::to_string_pretty(&payload)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else if reports.is_empty() {
-                    println!("ℹ️ 报告库暂无已保存的性能体检差分报告。");
-                } else {
-                    println!("📈 已保存 {} 份性能体检历史报告：", reports.len());
-                    for r in &reports {
-                        println!(
-                            "  - `{}` [{} → {}] {} | RSS漂移={:+.1}% | 退化={}",
-                            r.report_id,
-                            r.base_snapshot_id,
-                            r.target_snapshot_id,
-                            r.generated_at,
-                            r.rss_drift_pct,
-                            r.regression_detected
-                        );
-                    }
-                }
-            }
-            BodyCommands::PerfDelete { kind, id, json } => {
-                let res = agent_body::body::BodyPerfEngine::delete_perf_artifact(
-                    &storage,
-                    &kind,
-                    &id,
-                )?;
-                let out = serde_json::to_string_pretty(&res)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else {
-                    println!(
-                        "🗑️ 已处理性能资产清理请求: kind={}, target_id={}, deleted={}",
-                        res.get("kind").and_then(|v| v.as_str()).unwrap_or(&kind),
-                        id,
-                        res.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false)
-                    );
-                }
-            }
-            BodyCommands::PerfTune { json } => {
-                let rep = agent_body::body::BodyPerfEngine::run_l1_auto_tune(&storage)?;
-                let out = serde_json::to_string_pretty(&rep)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
-                if json {
-                    println!("{}", out);
-                } else {
-                    println!(
-                        "⚡ L1 内生性能自调优完成 ({} μs): RSS {} KB → {} KB (释放 {:+} KB) | WAL {} KB → {} KB",
-                        rep.elapsed_us,
-                        rep.before_rss_kb,
-                        rep.after_rss_kb,
-                        rep.rss_freed_kb,
-                        rep.before_wal_bytes / 1024,
-                        rep.after_wal_bytes / 1024
-                    );
-                    for act in &rep.actions_executed {
-                        println!("  - {}", act);
-                    }
-                }
-            }
             BodyCommands::Metrics { format, json } => {
                 let is_json = json || format.eq_ignore_ascii_case("json");
                 let out = if is_json {
@@ -445,13 +257,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         0.0,
                     )
                 };
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if is_json {
                     println!("{}", out);
                 } else {
@@ -488,13 +294,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     agent_body::body::ShadowAbEngine::build_runtime_status(cfg)
                 };
                 let out = serde_json::to_string_pretty(&payload)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else {
@@ -518,13 +318,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     limit,
                 )?;
                 let out = serde_json::to_string_pretty(&rep)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else {
@@ -588,13 +382,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 )?;
                 let cmp = &rep.comparison;
                 let out = serde_json::to_string_pretty(&rep)?;
-                agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
-                    storage.provider().as_ref(),
-                    "cli",
-                    "body_state",
-                    &out,
-                    t0.elapsed().as_micros() as i64,
-                );
+                record_cli_body_state(&storage, &out, t0);
                 if json {
                     println!("{}", out);
                 } else {
@@ -629,188 +417,6 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     }
                 }
             }
-        BodyCommands::Sessions { ttl_secs, limit, json } => {
-            let rows = agent_body::web::sessions::build_active_sessions(
-                storage.provider().as_ref(),
-                ttl_secs,
-                limit,
-            );
-            if json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                    "active_sessions": rows,
-                    "count": rows.len(),
-                    "ttl_secs": ttl_secs,
-                }))?);
-            } else {
-                println!("╔═ Active Sessions ({} in last {}s) ═╗", rows.len(), ttl_secs);
-                for r in &rows {
-                    let status_icon = match r.status.as_str() {
-                        "active" => "🟢",
-                        "idle"   => "⚪",
-                        "error"  => "🔴",
-                        _        => "❓",
-                    };
-                    let local_ts = chrono::DateTime::parse_from_rfc3339(&r.last_event_at)
-                        .map(|dt| dt.with_timezone(&chrono::Local).to_rfc3339())
-                        .unwrap_or_else(|_| r.last_event_at.clone());
-                    println!(
-                        "{} [{}] agent={} session={} client={} events={} mcp={} hook={} errors={} elapsed={}s p95={:.1}ms wm={}",
-                        status_icon,
-                        local_ts,
-                        r.agent_id,
-                        r.session_id.chars().take(12).collect::<String>(),
-                        r.client,
-                        r.event_count,
-                        r.mcp_calls,
-                        r.hook_calls,
-                        r.error_count,
-                        r.elapsed_secs,
-                        r.p95_elapsed_ms,
-                        r.watermark.as_str(),
-                    );
-                    if let Some(ref tool) = r.slowest_tool {
-                        println!("   ↳ slowest: {} ({:.1}ms)", tool, r.slowest_tool_ms);
-                    }
-                    if let Some(ref parent) = r.parent_session_id {
-                        println!("   ↳ subagent of {}", parent);
-                    }
-                }
-                if rows.is_empty() {
-                    println!("  (no active sessions in last {}s)", ttl_secs);
-                }
-            }
-        }
-        BodyCommands::ToolStats {
-            window_secs,
-            top_n,
-            buckets,
-            sort_by,
-            json,
-        } => {
-            let report = agent_body::web::sessions::build_statements_report(
-                storage.provider().as_ref(),
-                window_secs,
-                top_n,
-                buckets,
-                &sort_by,
-            );
-            if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                println!(
-                    "╔═ 工具耗时画像 (window={}s, events={}, sort={}) ═╗",
-                    report.window_secs, report.total_events, report.sort_by
-                );
-                println!("-- Top-{} 工具耗时排行 --", report.top_slow_tools.len());
-                for (i, t) in report.top_slow_tools.iter().enumerate() {
-                    println!(
-                        "  #{:<2} {:<26} [{}] calls={} err={}({:.0}%) mean={:.1}ms p95={:.1}ms max={:.1}ms stddev={:.1}ms total={:.1}ms",
-                        i + 1,
-                        t.tool_name,
-                        t.category,
-                        t.calls,
-                        t.error_count,
-                        t.error_rate_pct,
-                        t.mean_time_ms,
-                        t.p95_time_ms,
-                        t.max_time_ms,
-                        t.stddev_time_ms,
-                        t.total_time_ms,
-                    );
-                }
-                if report.top_slow_tools.is_empty() {
-                    println!("  (no tool calls in last {}s)", report.window_secs);
-                }
-                println!("-- Cross-Agent P95 Trends ({} agents) --", report.agent_p95_trends.len());
-                for a in &report.agent_p95_trends {
-                    println!(
-                        "  {:<18} client={:<10} calls={} err={} p50={:.1}ms p95={:.1}ms max={:.1}ms trend={} ({:+.1}%)",
-                        a.agent_id,
-                        a.client,
-                        a.total_calls,
-                        a.error_count,
-                        a.p50_time_ms,
-                        a.p95_time_ms,
-                        a.max_time_ms,
-                        a.trend_direction,
-                        a.delta_pct,
-                    );
-                }
-            }
-        }
-        BodyCommands::Dashboard {
-            ttl_secs,
-            top_n,
-            json,
-        } => {
-            let report = agent_body::web::session_insights::build_session_dashboard(
-                storage.provider().as_ref(),
-                ttl_secs,
-                50,
-                top_n,
-            );
-            if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            } else {
-                println!(
-                    "╔═ Session Dashboard (window={}s, sessions={}, events={}, errors={}) ═╗",
-                    report.window_secs,
-                    report.total_sessions,
-                    report.total_events,
-                    report.total_errors
-                );
-                println!(
-                    "-- Health Score: {}/100 --",
-                    report.health.score
-                );
-                for d in &report.health.deductions {
-                    println!("  · {}", d);
-                }
-                if report.health.deductions.is_empty() {
-                    println!("  · 无扣分项");
-                }
-                for board in &report.rankings {
-                    println!("-- {} --", board.label);
-                    for e in &board.entries {
-                        // 毫秒保留 1 位小数，计数类指标取整
-                        let metric = if board.metric_unit == "ms" {
-                            format!("{:.1}", e.metric_value)
-                        } else {
-                            format!("{}", e.metric_value.round() as i64)
-                        };
-                        println!(
-                            "  #{:<2} {:<14} agent={:<18} client={:<10} {}={}{} events={} err={} p95={:.1}ms idle={}s wm={}",
-                            e.rank,
-                            e.session_id.chars().take(12).collect::<String>(),
-                            e.agent_id,
-                            e.client,
-                            e.metric_label,
-                            metric,
-                            board.metric_unit,
-                            e.event_count,
-                            e.error_count,
-                            e.p95_elapsed_ms,
-                            e.idle_secs,
-                            e.watermark,
-                        );
-                    }
-                    if board.entries.is_empty() {
-                        println!("  (无数据)");
-                    }
-                }
-                println!("-- Insights ({} 条) --", report.insights.len());
-                for ins in &report.insights {
-                    let icon = match ins.severity.as_str() {
-                        "critical" => "🔴",
-                        "warn" => "🟠",
-                        _ => "🔵",
-                    };
-                    println!("  {} [{}] {}", icon, ins.rule_id, ins.title);
-                    println!("      证据: {}", ins.evidence);
-                    println!("      处方: {}", ins.prescription);
-                }
-            }
-        }
         BodyCommands::Approve {
             action,
             target,
@@ -892,63 +498,7 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 println!("  - token:      {}", payload["approval_token"].as_str().unwrap_or(""));
             }
         }
-        BodyCommands::Session { action } => {
-            use agent_body::session::ephemeral_ledger::{
-                audit_session_residue, default_ledger_dir, load_session_resources,
-                reclaim_session, register_resource, RegisterResourceInput, ResourceDisposition,
-                ResourceKind,
-            };
-            match action {
-                SessionCommands::Resources { session_id } => {
-                    let resources = load_session_resources(&default_ledger_dir(), &session_id)?;
-                    let audit = audit_session_residue(&session_id)?;
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({
-                            "session_id": audit.session_id,
-                            "resources": resources,
-                            "audit": audit,
-                        }))?
-                    );
-                }
-                SessionCommands::RegisterResource {
-                    session_id,
-                    kind,
-                    disposition,
-                    path,
-                    pid,
-                    port,
-                    command,
-                    container_id,
-                    purpose,
-                } => {
-                    let entry = register_resource(RegisterResourceInput {
-                        session_id,
-                        kind: ResourceKind::parse(&kind)?,
-                        disposition: disposition
-                            .as_deref()
-                            .map(ResourceDisposition::parse)
-                            .transpose()?,
-                        id: None,
-                        path,
-                        pid,
-                        port,
-                        command,
-                        container_id,
-                        purpose,
-                    })?;
-                    println!("{}", serde_json::to_string_pretty(&entry)?);
-                }
-                SessionCommands::Reclaim {
-                    session_id,
-                    apply,
-                    note_dir,
-                } => {
-                    let rep = reclaim_session(&session_id, !apply, note_dir.as_deref(), None)?;
-                    println!("{}", serde_json::to_string_pretty(&rep)?);
-                }
-            }
-        }
+        other => super::body_telemetry::handle_body_telemetry(other, &storage, t0)?,
     }
 
     Ok(())
