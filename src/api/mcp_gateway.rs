@@ -108,49 +108,37 @@ impl McpGatewayServer {
         gateway_profile: GatewayProfile,
     ) -> Result<Self> {
         cfg.gateway.validate()?;
-        let mut map = BTreeMap::new();
-        for up in &cfg.gateway.upstreams {
-            let transport: Arc<dyn UpstreamTransport> = Arc::new(
-                StdioUpstreamClient::new_with_timeout(up.clone(), cfg.gateway.timeout_ms),
-            );
-            map.insert(
-                up.name.clone(),
-                ManagedUpstream {
-                    cfg: up.clone(),
-                    transport,
-                    cached: Arc::new(Mutex::new(None)),
-                },
-            );
-        }
+        let upstreams = cfg
+            .gateway
+            .upstreams
+            .iter()
+            .map(|up| {
+                let transport: Arc<dyn UpstreamTransport> = Arc::new(
+                    StdioUpstreamClient::new_with_timeout(up.clone(), cfg.gateway.timeout_ms),
+                );
+                (up.clone(), transport)
+            })
+            .collect();
         let mode = PolicyMode::parse_str(&cfg.policy.mode).unwrap_or(PolicyMode::Enforce);
         let max_autonomy =
             AutonomyLevel::parse_str(&cfg.policy.max_autonomy).unwrap_or(AutonomyLevel::L2Supervised);
         let trajectory_window = cfg.policy.trajectory_window.clamp(1, 500);
-        let upstream_names: Vec<String> = map.keys().cloned().collect();
-        let pdp_engine: Arc<dyn PolicyEngine> = gateway_default_pdp_engine(&upstream_names, mode);
         let effective_native = match gateway_profile {
             GatewayProfile::Minimal => McpToolProfile::Core,
             GatewayProfile::Full => native_profile,
         };
-        Ok(Self {
-            native: McpServer::with_profile(storage.clone(), effective_native),
+        Ok(Self::build_server(
             storage,
-            gateway_cfg: cfg.gateway,
-            profile: gateway_profile,
-            identity_cfg: cfg.identity,
-            client_name: Arc::new(Mutex::new(String::new())),
-            session_id: format!("mcp-gw-{}-{}", std::process::id(), short_rand_id()),
-            pdp_engine,
-            admin_frozen: cfg.policy.admin_frozen,
+            cfg.gateway,
+            effective_native,
+            gateway_profile,
+            cfg.identity,
+            mode,
+            cfg.policy.admin_frozen,
             max_autonomy,
-            admission_cache_ttl: DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL,
-            vault: Arc::new(BoundarySecretVault::new()),
-            trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
-                trajectory_window,
-            ))),
-            audit_sink: Arc::new(Mutex::new(Vec::new())),
-            upstreams: Arc::new(map),
-        })
+            trajectory_window,
+            upstreams,
+        ))
     }
 
     /// 使用自定义上游传输构造 Gateway（供集成测试与本地回环微基准复用）
@@ -160,40 +148,66 @@ impl McpGatewayServer {
         gateway_profile: GatewayProfile,
         upstreams: Vec<(GatewayUpstreamConfig, Arc<dyn UpstreamTransport>)>,
     ) -> Self {
+        let native_profile = match gateway_profile {
+            GatewayProfile::Minimal => McpToolProfile::Core,
+            GatewayProfile::Full => McpToolProfile::Full,
+        };
+        Self::build_server(
+            storage,
+            gateway_cfg,
+            native_profile,
+            gateway_profile,
+            crate::body::IdentityConfig::default(),
+            PolicyMode::Enforce,
+            false,
+            AutonomyLevel::L2Supervised,
+            DEFAULT_TRAJECTORY_WINDOW,
+            upstreams,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_server(
+        storage: Storage,
+        gateway_cfg: GatewayConfig,
+        native_profile: McpToolProfile,
+        gateway_profile: GatewayProfile,
+        identity_cfg: crate::body::IdentityConfig,
+        policy_mode: PolicyMode,
+        admin_frozen: bool,
+        max_autonomy: AutonomyLevel,
+        trajectory_window: usize,
+        upstreams: Vec<(GatewayUpstreamConfig, Arc<dyn UpstreamTransport>)>,
+    ) -> Self {
         let mut map = BTreeMap::new();
-        let mut names = Vec::with_capacity(upstreams.len());
-        for (up_cfg, transport) in upstreams {
-            names.push(up_cfg.name.clone());
+        for (cfg, transport) in upstreams {
             map.insert(
-                up_cfg.name.clone(),
+                cfg.name.clone(),
                 ManagedUpstream {
-                    cfg: up_cfg,
+                    cfg,
                     transport,
                     cached: Arc::new(Mutex::new(None)),
                 },
             );
         }
-        let native_profile = match gateway_profile {
-            GatewayProfile::Minimal => McpToolProfile::Core,
-            GatewayProfile::Full => McpToolProfile::Full,
-        };
+        let upstream_names: Vec<String> = map.keys().cloned().collect();
         let pdp_engine: Arc<dyn PolicyEngine> =
-            gateway_default_pdp_engine(&names, PolicyMode::Enforce);
+            gateway_default_pdp_engine(&upstream_names, policy_mode);
         Self {
             native: McpServer::with_profile(storage.clone(), native_profile),
             storage,
             gateway_cfg,
             profile: gateway_profile,
-            identity_cfg: crate::body::IdentityConfig::default(),
+            identity_cfg,
             client_name: Arc::new(Mutex::new(String::new())),
             session_id: format!("mcp-gw-{}-{}", std::process::id(), short_rand_id()),
             pdp_engine,
-            admin_frozen: false,
-            max_autonomy: AutonomyLevel::L2Supervised,
+            admin_frozen,
+            max_autonomy,
             admission_cache_ttl: DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL,
             vault: Arc::new(BoundarySecretVault::new()),
             trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
-                DEFAULT_TRAJECTORY_WINDOW,
+                trajectory_window,
             ))),
             audit_sink: Arc::new(Mutex::new(Vec::new())),
             upstreams: Arc::new(map),
@@ -385,8 +399,6 @@ impl McpGatewayServer {
         ctx: &mut BusContext,
         inv: &BusInvocation,
         connector: &McpGatewayConnector,
-        dual_audit: &DualAuditMiddleware,
-        cap_audit: &CapabilityAuditMiddleware,
         t0: Instant,
     ) -> Option<Value> {
         let pdp_mw = PdpGuardMiddleware::new(Arc::clone(&self.pdp_engine))
@@ -403,9 +415,7 @@ impl McpGatewayServer {
                 }
                 MiddlewareOutcome::Annotate(_) => {}
                 MiddlewareOutcome::ShortCircuit(verdict) => {
-                    self.trajectory.record_outcome(inv, verdict.is_deny());
-                    self.record_observe(ctx, inv, dual_audit, cap_audit, Some(&verdict), Some(mw.name()), t0);
-                    return Some(connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true })));
+                    return Some(self.short_circuit_deny(ctx, inv, connector, verdict, mw.name(), t0));
                 }
             }
         }
@@ -440,11 +450,7 @@ impl McpGatewayServer {
         };
 
         let mut ctx = BusContext::new("mcp_gateway_call");
-        ctx.metadata
-            .insert("upstream".to_string(), json!(managed.cfg.name));
-
-        let dual_audit = DualAuditMiddleware::new(self.storage.clone());
-        let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
+        ctx.metadata.insert("upstream".to_string(), json!(managed.cfg.name));
 
         // 1. 供应链准入 Fail-Closed 门禁
         let admission = self.ensure_upstream_admission(managed);
@@ -454,17 +460,7 @@ impl McpGatewayServer {
                 reason: admission.outcome.reason,
                 recovery_hint: admission.outcome.recovery_hint,
             };
-            self.trajectory.record_outcome(&inv, true);
-            self.record_observe(
-                &mut ctx,
-                &inv,
-                &dual_audit,
-                &cap_audit,
-                Some(&verdict),
-                Some("supply_chain"),
-                t0,
-            );
-            return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
+            return self.short_circuit_deny(&mut ctx, &inv, &connector, verdict, "supply_chain", t0);
         }
 
         // 仅信任已钉扎且通过准入的工具名及 inputSchema 中显式声明为 boolean 的 dry_run 参数
@@ -481,17 +477,7 @@ impl McpGatewayServer {
                 ),
                 recovery_hint: "Re-pin the upstream capability digest after reviewing the updated tools/list.".to_string(),
             };
-            self.trajectory.record_outcome(&inv, true);
-            self.record_observe(
-                &mut ctx,
-                &inv,
-                &dual_audit,
-                &cap_audit,
-                Some(&verdict),
-                Some("supply_chain"),
-                t0,
-            );
-            return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
+            return self.short_circuit_deny(&mut ctx, &inv, &connector, verdict, "supply_chain", t0);
         };
         let tool_supports_dry_run = match tool_entry
             .get("inputSchema")
@@ -504,12 +490,11 @@ impl McpGatewayServer {
             _ => false,
         };
         if tool_supports_dry_run {
-            ctx.metadata
-                .insert("tool_supports_dry_run".to_string(), json!(true));
+            ctx.metadata.insert("tool_supports_dry_run".to_string(), json!(true));
         }
 
         // 2. Pre 阶段：PDP -> IFC -> TrajectoryGuard（任一 ShortCircuit 立即阻断）
-        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, &dual_audit, &cap_audit, t0) {
+        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, t0) {
             return deny;
         }
 
@@ -519,58 +504,28 @@ impl McpGatewayServer {
             Err(err) => {
                 let verdict = BusVerdict::Deny {
                     code: "UPSTREAM_RPC_ERROR".to_string(),
-                    reason: format!(
-                        "Upstream `{}` call to `{}` failed: {}",
-                        managed.cfg.name, tool_name, err
-                    ),
+                    reason: format!("Upstream `{}` call to `{}` failed: {}", managed.cfg.name, tool_name, err),
                     recovery_hint: "Check upstream MCP process health and tool arguments.".to_string(),
                 };
-                self.trajectory.record_outcome(&inv, true);
-                self.record_observe(
-                    &mut ctx,
-                    &inv,
-                    &dual_audit,
-                    &cap_audit,
-                    Some(&verdict),
-                    Some("upstream_rpc"),
-                    t0,
-                );
-                return connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }));
+                return self.short_circuit_deny(&mut ctx, &inv, &connector, verdict, "upstream_rpc", t0);
             }
         };
 
         // 4. Post 阶段：逐项执行 IFC 输出凭据擦除 -> Fail-Open 输出蒸馏（保留多段 content 数组）
-        let is_err = upstream_result
-            .get("isError")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let is_err = upstream_result.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
         self.apply_post_middlewares_to_result(&mut upstream_result, &mut ctx, &inv, is_err);
-        if !ctx.annotations.is_empty() {
-            if let Some(obj) = upstream_result.as_object_mut() {
-                obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
-            }
-        }
+        attach_gateway_annotations(&mut upstream_result, &ctx);
 
         // 5. Observe 阶段：记录轨迹 + 双域规范审计（上游返回 isError=true 计入失败/阻断轨迹）
-        let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
-        self.trajectory.record_outcome_with_dry_run_support(&inv, is_err, supports_dry_run);
-        let upstream_err_verdict = if is_err {
-            Some(BusVerdict::Deny {
-                code: "UPSTREAM_TOOL_ERROR".to_string(),
-                reason: extract_mcp_result_text(&upstream_result)
-                    .unwrap_or_else(|| format!("Upstream `{}` returned isError=true", managed.cfg.name)),
-                recovery_hint: "Inspect upstream tool output and arguments.".to_string(),
-            })
-        } else {
-            None
-        };
-        self.record_observe(
+        self.finalize_call(
             &mut ctx,
             &inv,
-            &dual_audit,
-            &cap_audit,
-            upstream_err_verdict.as_ref(),
-            if is_err { Some("upstream_tool_error") } else { None },
+            is_err,
+            "UPSTREAM_TOOL_ERROR",
+            "upstream_tool_error",
+            extract_mcp_result_text(&upstream_result)
+                .unwrap_or_else(|| format!("Upstream `{}` returned isError=true", managed.cfg.name)),
+            "Inspect upstream tool output and arguments.",
             t0,
         );
         upstream_result
@@ -627,70 +582,98 @@ impl McpGatewayServer {
         let (connector, inv) = self.build_native_invocation(tool_name, &args);
         let mut ctx = BusContext::new("mcp_gateway_call");
         ctx.metadata.insert("upstream".to_string(), json!("native"));
-        let dual_audit = DualAuditMiddleware::new(self.storage.clone());
-        let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
 
-        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, &dual_audit, &cap_audit, t0) {
-            return serde_json::to_string(&JsonRpcResponse { jsonrpc: "2.0".into(), id: Some(id), result: Some(deny), error: None }).ok();
+        if let Some(deny) = self.run_pre_middlewares(&mut ctx, &inv, &connector, t0) {
+            return jsonrpc_ok_str(id, deny);
         }
         let raw_resp = self.native.handle_message(trimmed)?;
         let Ok(mut resp_val) = serde_json::from_str::<Value>(&raw_resp) else {
-            self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, None, None, t0);
+            self.record_observe(&mut ctx, &inv, None, None, t0);
             return Some(raw_resp);
         };
         let mut is_err = false;
         if let Some(result_val) = resp_val.get_mut("result") {
             is_err = result_val.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
             self.apply_post_middlewares_to_result(result_val, &mut ctx, &inv, is_err);
-            if !ctx.annotations.is_empty() {
-                if let Some(obj) = result_val.as_object_mut() {
-                    obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
-                }
-            }
+            attach_gateway_annotations(result_val, &ctx);
         } else if resp_val.get("error").is_some_and(|e| !e.is_null()) {
             is_err = true;
         }
-        let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
-        self.trajectory.record_outcome_with_dry_run_support(&inv, is_err, supports_dry_run);
-        let err_verdict = is_err.then(|| BusVerdict::Deny {
-            code: "NATIVE_TOOL_ERROR".to_string(),
-            reason: resp_val.get("result").and_then(extract_mcp_result_text).unwrap_or_else(|| format!("Native tool `{tool_name}` returned error")),
-            recovery_hint: "Inspect tool arguments and host state.".to_string(),
-        });
-        let sc = is_err.then_some("native_tool_error");
-        self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, err_verdict.as_ref(), sc, t0);
+        let err_reason = resp_val
+            .get("result")
+            .and_then(extract_mcp_result_text)
+            .unwrap_or_else(|| format!("Native tool `{tool_name}` returned error"));
+        self.finalize_call(
+            &mut ctx,
+            &inv,
+            is_err,
+            "NATIVE_TOOL_ERROR",
+            "native_tool_error",
+            err_reason,
+            "Inspect tool arguments and host state.",
+            t0,
+        );
         serde_json::to_string(&resp_val).ok().or(Some(raw_resp))
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn finalize_call(
+        &self,
+        ctx: &mut BusContext,
+        inv: &BusInvocation,
+        is_err: bool,
+        err_code: &str,
+        err_stage: &str,
+        err_reason: String,
+        recovery_hint: &str,
+        t0: Instant,
+    ) {
+        let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
+        self.trajectory.record_outcome_with_dry_run_support(inv, is_err, supports_dry_run);
+        let verdict = is_err.then(|| BusVerdict::Deny {
+            code: err_code.to_string(),
+            reason: err_reason,
+            recovery_hint: recovery_hint.to_string(),
+        });
+        self.record_observe(ctx, inv, verdict.as_ref(), is_err.then_some(err_stage), t0);
+    }
+
+    fn short_circuit_deny(
+        &self,
+        ctx: &mut BusContext,
+        inv: &BusInvocation,
+        connector: &McpGatewayConnector,
+        verdict: BusVerdict,
+        stage: &str,
+        t0: Instant,
+    ) -> Value {
+        self.trajectory.record_outcome(inv, verdict.is_deny());
+        self.record_observe(ctx, inv, Some(&verdict), Some(stage), t0);
+        connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }))
+    }
+
     fn record_observe(
         &self,
         ctx: &mut BusContext,
-        inv: &crate::hooks::bus::BusInvocation,
-        dual_audit: &DualAuditMiddleware,
-        cap_audit: &CapabilityAuditMiddleware,
+        inv: &BusInvocation,
         verdict: Option<&BusVerdict>,
         short_circuited_by: Option<&str>,
         t0: Instant,
     ) {
         let elapsed_us = t0.elapsed().as_micros() as i64;
-        ctx.metadata
-            .insert("elapsed_us".to_string(), json!(elapsed_us));
+        ctx.metadata.insert("elapsed_us".to_string(), json!(elapsed_us));
         if let Some(sc) = short_circuited_by {
-            ctx.metadata
-                .insert("short_circuited_by".to_string(), json!(sc));
+            ctx.metadata.insert("short_circuited_by".to_string(), json!(sc));
         }
         if let Some(BusVerdict::Deny { code, reason, .. }) = verdict {
-            ctx.metadata
-                .insert("verdict_denied".to_string(), json!(true));
-            ctx.metadata
-                .insert("deny_code".to_string(), json!(code));
-            ctx.metadata
-                .insert("deny_reason".to_string(), json!(reason));
+            ctx.metadata.insert("verdict_denied".to_string(), json!(true));
+            ctx.metadata.insert("deny_code".to_string(), json!(code));
+            ctx.metadata.insert("deny_reason".to_string(), json!(reason));
         } else {
-            ctx.metadata
-                .insert("verdict_denied".to_string(), json!(false));
+            ctx.metadata.insert("verdict_denied".to_string(), json!(false));
         }
+        let dual_audit = DualAuditMiddleware::new(self.storage.clone());
+        let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
         let _dual_outcome = dual_audit.handle(ctx, inv);
         let _cap_outcome = cap_audit.handle(ctx, inv);
     }
@@ -704,35 +687,14 @@ impl McpGatewayServer {
         let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
             Ok(r) => r,
             Err(e) => {
-                let err_resp = JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: None,
-                    result: None,
-                    error: Some(JsonRpcError {
-                        code: -32700,
-                        message: format!("Parse error: {e}"),
-                        data: None,
-                    }),
-                };
-                return serde_json::to_string(&err_resp).ok();
+                return serde_json::to_string(&jsonrpc_err(None, -32700, format!("Parse error: {e}")))
+                    .ok();
             }
         };
         let id = req.id.clone()?;
         if req.jsonrpc != "2.0" {
-            let err_resp = JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: None,
-                error: Some(JsonRpcError {
-                    code: -32600,
-                    message: format!(
-                        "Invalid Request: unsupported jsonrpc version '{}'",
-                        req.jsonrpc
-                    ),
-                    data: None,
-                }),
-            };
-            return serde_json::to_string(&err_resp).ok();
+            let msg = format!("Invalid Request: unsupported jsonrpc version '{}'", req.jsonrpc);
+            return serde_json::to_string(&jsonrpc_err(Some(id), -32600, msg)).ok();
         }
 
         let resp = match req.method.as_str() {
@@ -747,10 +709,9 @@ impl McpGatewayServer {
                     *self.client_name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
                 }
                 let _native_init = self.native.handle_message(trimmed);
-                JsonRpcResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: Some(id),
-                    result: Some(json!({
+                jsonrpc_ok(
+                    id,
+                    json!({
                         "protocolVersion": "2024-11-05",
                         "capabilities": {
                             "tools": { "listChanged": false },
@@ -764,67 +725,32 @@ impl McpGatewayServer {
                             "name": "agent-body-gateway",
                             "version": env!("CARGO_PKG_VERSION")
                         }
-                    })),
-                    error: None,
-                }
+                    }),
+                )
             }
-            "notifications/initialized" | "ping" => JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: Some(json!({})),
-                error: None,
-            },
-            "resources/list" => JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: Some(json!({ "resources": [] })),
-                error: None,
-            },
-            "prompts/list" => JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: Some(json!({ "prompts": [] })),
-                error: None,
-            },
-            "tools/list" => JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: Some(self.handle_tools_list(req.params.as_ref())),
-                error: None,
-            },
+            "notifications/initialized" | "ping" => jsonrpc_ok(id, json!({})),
+            "resources/list" => jsonrpc_ok(id, json!({ "resources": [] })),
+            "prompts/list" => jsonrpc_ok(id, json!({ "prompts": [] })),
+            "tools/list" => jsonrpc_ok(id, self.handle_tools_list(req.params.as_ref())),
             "tools/call" => {
                 let params = req.params.unwrap_or(Value::Null);
                 let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
                 if tool_name.is_empty() {
-                    let deny = json!({
-                        "content": [{
-                            "type": "text",
-                            "text": "[GATEWAY_DENY] code=GATEWAY_INVALID_TOOL_NAME\nReason: Tool name must be non-empty.\nRecovery: Call `tools/list` to inspect available tool names."
-                        }],
-                        "isError": true,
-                        "gatewayVerdict": {
-                            "decision": "deny",
-                            "code": "GATEWAY_INVALID_TOOL_NAME",
-                        }
-                    });
-                    return serde_json::to_string(&JsonRpcResponse {
-                        jsonrpc: "2.0".to_string(),
-                        id: Some(id),
-                        result: Some(deny),
-                        error: None,
-                    })
-                    .ok();
+                    let deny = gateway_deny_payload(
+                        "GATEWAY_INVALID_TOOL_NAME",
+                        "Tool name must be non-empty.",
+                        "Call `tools/list` to inspect available tool names.",
+                        None,
+                    );
+                    return jsonrpc_ok_str(id, deny);
                 }
-                let args = params
-                    .get("arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 if self.admin_frozen {
                     let t0 = Instant::now();
                     let (upstream_label, inv) = match split_namespaced_tool(tool_name) {
                         Some((up, inner)) => {
                             let (cid, ident) = self.current_identity();
-                            let conn = McpGatewayConnector::new(cid, ident.clone());
+                            let conn = McpGatewayConnector::new(cid, ident);
                             let decoded = conn
                                 .decode(&json!({ "upstream": up, "tool": inner, "arguments": &args }))
                                 .unwrap_or_else(|_| self.build_native_invocation(tool_name, &args).1);
@@ -834,104 +760,48 @@ impl McpGatewayServer {
                     };
                     let mut ctx = BusContext::new("mcp_gateway_call");
                     ctx.metadata.insert("upstream".to_string(), json!(upstream_label));
+                    let reason = format!("policy.admin_frozen=true unconditionally blocks tool call `{tool_name}`.");
+                    let recovery = "Clear `[policy].admin_frozen = false` only via authorized host configuration change.";
                     let verdict = BusVerdict::Deny {
                         code: "ADMIN_FROZEN".to_string(),
-                        reason: format!("policy.admin_frozen=true unconditionally blocks tool call `{tool_name}`."),
-                        recovery_hint: "Clear `[policy].admin_frozen = false` only via authorized host configuration change.".to_string(),
+                        reason: reason.clone(),
+                        recovery_hint: recovery.to_string(),
                     };
-                    let dual_audit = DualAuditMiddleware::new(self.storage.clone());
-                    let cap_audit = CapabilityAuditMiddleware::with_sink(Arc::clone(&self.audit_sink));
                     self.trajectory.record_outcome(&inv, true);
-                    self.record_observe(&mut ctx, &inv, &dual_audit, &cap_audit, Some(&verdict), Some("admin_frozen"), t0);
-                    let deny = json!({
-                        "content": [{
-                            "type": "text",
-                            "text": format!("[GATEWAY_DENY] code=ADMIN_FROZEN\nReason: policy.admin_frozen=true unconditionally blocks tool call `{tool_name}`.\nRecovery: Clear `[policy].admin_frozen = false` only via authorized host configuration change.")
-                        }],
-                        "isError": true,
-                        "gatewayVerdict": {
-                            "decision": "deny",
-                            "code": "ADMIN_FROZEN",
-                        }
-                    });
-                    return serde_json::to_string(&JsonRpcResponse {
-                        jsonrpc: "2.0".to_string(),
-                        id: Some(id),
-                        result: Some(deny),
-                        error: None,
-                    })
-                    .ok();
+                    self.record_observe(&mut ctx, &inv, Some(&verdict), Some("admin_frozen"), t0);
+                    return jsonrpc_ok_str(id, gateway_deny_payload("ADMIN_FROZEN", &reason, recovery, None));
                 }
 
                 if let Some((upstream, inner_tool)) = split_namespaced_tool(tool_name) {
                     if let Some(managed) = self.upstreams.get(upstream) {
                         let result = self.handle_upstream_call(managed, inner_tool, args);
-                        return serde_json::to_string(&JsonRpcResponse {
-                            jsonrpc: "2.0".to_string(),
-                            id: Some(id),
-                            result: Some(result),
-                            error: None,
-                        })
-                        .ok();
+                        return jsonrpc_ok_str(id, result);
                     }
-                    let deny = json!({
-                        "content": [{
-                            "type": "text",
-                            "text": format!(
-                                "[GATEWAY_DENY] code=UNKNOWN_UPSTREAM\nReason: Upstream `{upstream}` is not registered in [gateway.upstreams].\nRecovery: Add [[gateway.upstreams]] with name=\"{upstream}\" and a valid trusted_sha256."
-                            )
-                        }],
-                        "isError": true,
-                        "gatewayVerdict": {
-                            "decision": "deny",
-                            "code": "UNKNOWN_UPSTREAM",
-                        }
-                    });
-                    return serde_json::to_string(&JsonRpcResponse {
-                        jsonrpc: "2.0".to_string(),
-                        id: Some(id),
-                        result: Some(deny),
-                        error: None,
-                    })
-                    .ok();
+                    let reason = format!("Upstream `{upstream}` is not registered in [gateway.upstreams].");
+                    let recovery = format!("Add [[gateway.upstreams]] with name=\"{upstream}\" and a valid trusted_sha256.");
+                    return jsonrpc_ok_str(id, gateway_deny_payload("UNKNOWN_UPSTREAM", &reason, &recovery, None));
                 }
 
                 // 原生工具：minimal 模式下非 core 工具返回“错误即导航”
                 if self.profile == GatewayProfile::Minimal
                     && !tool_allowed_in_profile(McpToolProfile::Core, tool_name)
                 {
-                    let hint = format!(
-                        "[GATEWAY_DENY] code=MINIMAL_PROFILE_DEFERRED\nReason: Native tool `{tool_name}` is hidden under gateway profile `minimal` to reduce cognitive entropy.\nRecovery: Prefer `body_brief` / `body_state` front-door tools, or restart with `agent-body mcp --gateway --gateway-profile full`."
+                    let reason = format!("Native tool `{tool_name}` is hidden under gateway profile `minimal` to reduce cognitive entropy.");
+                    let recovery = "Prefer `body_brief` / `body_state` front-door tools, or restart with `agent-body mcp --gateway --gateway-profile full`.";
+                    return jsonrpc_ok_str(
+                        id,
+                        gateway_deny_payload(
+                            "MINIMAL_PROFILE_DEFERRED",
+                            &reason,
+                            recovery,
+                            Some("Use `body_brief` / `body_state`, or pass `--gateway-profile full`."),
+                        ),
                     );
-                    return serde_json::to_string(&JsonRpcResponse {
-                        jsonrpc: "2.0".to_string(),
-                        id: Some(id),
-                        result: Some(json!({
-                            "content": [{ "type": "text", "text": hint }],
-                            "isError": true,
-                            "gatewayVerdict": {
-                                "decision": "deny",
-                                "code": "MINIMAL_PROFILE_DEFERRED",
-                                "recovery_hint": "Use `body_brief` / `body_state`, or pass `--gateway-profile full`.",
-                            }
-                        })),
-                        error: None,
-                    })
-                    .ok();
                 }
 
                 return self.handle_native_call(id, trimmed, tool_name, args);
             }
-            _ => JsonRpcResponse {
-                jsonrpc: "2.0".to_string(),
-                id: Some(id),
-                result: None,
-                error: Some(JsonRpcError {
-                    code: -32601,
-                    message: format!("Method not found: {}", req.method),
-                    data: None,
-                }),
-            },
+            _ => jsonrpc_err(Some(id), -32601, format!("Method not found: {}", req.method)),
         };
         serde_json::to_string(&resp).ok()
     }
@@ -955,6 +825,60 @@ impl McpGatewayServer {
             }
         }
         Ok(())
+    }
+}
+
+fn jsonrpc_ok(id: Value, result: Value) -> JsonRpcResponse {
+    JsonRpcResponse {
+        jsonrpc: "2.0".to_string(),
+        id: Some(id),
+        result: Some(result),
+        error: None,
+    }
+}
+
+fn jsonrpc_ok_str(id: Value, result: Value) -> Option<String> {
+    serde_json::to_string(&jsonrpc_ok(id, result)).ok()
+}
+
+fn jsonrpc_err(id: Option<Value>, code: i32, message: String) -> JsonRpcResponse {
+    JsonRpcResponse {
+        jsonrpc: "2.0".to_string(),
+        id,
+        result: None,
+        error: Some(JsonRpcError {
+            code,
+            message,
+            data: None,
+        }),
+    }
+}
+
+fn gateway_deny_payload(
+    code: &str,
+    reason: &str,
+    recovery: &str,
+    extra_recovery_hint: Option<&str>,
+) -> Value {
+    let mut verdict = json!({ "decision": "deny", "code": code });
+    if let (Some(hint), Some(obj)) = (extra_recovery_hint, verdict.as_object_mut()) {
+        obj.insert("recovery_hint".to_string(), Value::String(hint.to_string()));
+    }
+    json!({
+        "content": [{
+            "type": "text",
+            "text": format!("[GATEWAY_DENY] code={code}\nReason: {reason}\nRecovery: {recovery}"),
+        }],
+        "isError": true,
+        "gatewayVerdict": verdict,
+    })
+}
+
+fn attach_gateway_annotations(result: &mut Value, ctx: &BusContext) {
+    if !ctx.annotations.is_empty() {
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
+        }
     }
 }
 
