@@ -1,5 +1,6 @@
 pub mod mcp;
 pub mod mcp_gateway;
+mod mcp_gateway_calls;
 pub mod mcp_gateway_transport;
 pub(crate) mod mcp_gateway_post;
 pub mod mcp_schemas;
