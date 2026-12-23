@@ -537,23 +537,29 @@ class ReleaseToolingTests(unittest.TestCase):
 
     def test_ci_workflow_consolidates_macos_release_artifacts_and_skips_pr_artifacts(self) -> None:
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        start = ci_text.index("  release-artifacts:")
-        end = ci_text.index("  security-audit:")
-        release_block = ci_text[start:end]
+        self.assertEqual(ci_text.count("macos-latest"), 1)
+
+        rel_start = ci_text.index("  release-artifacts:")
+        mac_start = ci_text.index("  macos-verify-and-release:")
+        sec_start = ci_text.index("  security-audit:")
+        release_block = ci_text[rel_start:mac_start]
+        macos_block = ci_text[mac_start:sec_start]
 
         self.assertIn("if: ${{ success() && github.event_name != 'pull_request' }}", release_block)
-        self.assertEqual(release_block.count("os: macos-latest"), 1)
-        for triple in (
-            "x86_64-unknown-linux-gnu",
-            "aarch64-unknown-linux-gnu",
-            "aarch64-apple-darwin",
-            "x86_64-apple-darwin",
-        ):
-            self.assertIn(triple, release_block)
-        self.assertIn("toolchain_targets: aarch64-apple-darwin,x86_64-apple-darwin", release_block)
-        self.assertIn("matrix.extra_target == 'x86_64-apple-darwin'", release_block)
+        self.assertIn("x86_64-unknown-linux-gnu", release_block)
+        self.assertIn("aarch64-unknown-linux-gnu", release_block)
         self.assertIn("name: release-artifact-${{ matrix.target }}", release_block)
-        self.assertIn("name: release-artifact-${{ matrix.extra_target }}", release_block)
+
+        self.assertIn("runs-on: macos-latest", macos_block)
+        self.assertIn(
+            "needs: [quality-and-test, pg-integration, release-benchmark, webui-e2e, security-audit]",
+            macos_block,
+        )
+        self.assertIn("targets: aarch64-apple-darwin,x86_64-apple-darwin", macos_block)
+        self.assertIn("runner.arch == 'ARM64'", macos_block)
+        self.assertIn("name: release-artifact-aarch64-apple-darwin", macos_block)
+        self.assertIn("name: release-artifact-x86_64-apple-darwin", macos_block)
+        self.assertIn("if: ${{ github.event_name != 'pull_request' }}", macos_block)
 
     def test_eval_default_ledger_path_is_persistent_and_synced(self) -> None:
         eval_text = (ROOT / "scripts/real_task_eval.py").read_text(encoding="utf-8")

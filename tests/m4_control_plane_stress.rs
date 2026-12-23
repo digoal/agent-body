@@ -149,13 +149,74 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
         ScopedQuotaRule::new(scope_b.clone(), 12, 2),
     ]);
 
+    // Deterministic 12-agent concurrent capacity isolation check under 100% offline saturation.
+    {
+        let off_a1 = scheduler
+            .try_acquire(&scope_a, TrafficTrack::OfflineConsolidation)
+            .expect("off_a1");
+        let off_a2 = scheduler
+            .try_acquire(&scope_a, TrafficTrack::OfflineConsolidation)
+            .expect("off_a2");
+        let off_b1 = scheduler
+            .try_acquire(&scope_b, TrafficTrack::OfflineConsolidation)
+            .expect("off_b1");
+        let off_b2 = scheduler
+            .try_acquire(&scope_b, TrafficTrack::OfflineConsolidation)
+            .expect("off_b2");
+        assert!(matches!(
+            scheduler.try_acquire(&scope_a, TrafficTrack::OfflineConsolidation),
+            Err(QuotaDeniedError::TrackSaturated { limit: 2, .. })
+        ));
+        assert!(matches!(
+            scheduler.try_acquire(&scope_b, TrafficTrack::OfflineConsolidation),
+            Err(QuotaDeniedError::TrackSaturated { limit: 2, .. })
+        ));
+
+        let mut online_permits = Vec::with_capacity(12);
+        for idx in 0..12 {
+            let scope = if idx < 6 { &scope_a } else { &scope_b };
+            online_permits.push(
+                scheduler
+                    .try_acquire(scope, TrafficTrack::OnlineInteractive)
+                    .expect("online permit must succeed under 100% offline saturation"),
+            );
+        }
+        let snap_a = scheduler.snapshot(&scope_a);
+        let snap_b = scheduler.snapshot(&scope_b);
+        assert_eq!(snap_a.online_in_flight, 6);
+        assert_eq!(snap_a.offline_in_flight, 2);
+        assert_eq!(snap_b.online_in_flight, 6);
+        assert_eq!(snap_b.offline_in_flight, 2);
+
+        drop(online_permits);
+        drop(off_a1);
+        drop(off_a2);
+        drop(off_b1);
+        drop(off_b2);
+        assert_eq!(scheduler.snapshot(&scope_a).online_in_flight, 0);
+        assert_eq!(scheduler.snapshot(&scope_a).offline_in_flight, 0);
+        assert_eq!(scheduler.snapshot(&scope_b).online_in_flight, 0);
+        assert_eq!(scheduler.snapshot(&scope_b).offline_in_flight, 0);
+    }
+
+    let host_cpus = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    // Reserve 1 vCPU for the offline saturation thread and cap at 6 threads so
+    // 4-vCPU CI VMs never oversubscribe CFS runqueues and hybrid P/E-core hosts
+    // stay on uniform performance cores.
+    let online_workers = host_cpus.saturating_sub(1).clamp(2, 6);
+    let iters_per_worker = 240usize.div_ceil(online_workers);
+
     let run_online_wave = |sched: &VirtualQueueScheduler| -> Vec<u128> {
-        let latencies = Arc::new(Mutex::new(Vec::with_capacity(240)));
+        let latencies = Arc::new(Mutex::new(Vec::with_capacity(
+            online_workers * iters_per_worker,
+        )));
         let sink = Arc::new(AtomicUsize::new(0));
-        let barrier = Arc::new(Barrier::new(12));
+        let barrier = Arc::new(Barrier::new(online_workers));
         thread::scope(|s| {
-            for agent_idx in 0..12 {
-                let scope = if agent_idx < 6 {
+            for worker_idx in 0..online_workers {
+                let scope = if worker_idx.is_multiple_of(2) {
                     scope_a.clone()
                 } else {
                     scope_b.clone()
@@ -165,13 +226,13 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
                 let b = Arc::clone(&barrier);
                 s.spawn(move || {
                     b.wait();
-                    let mut local = Vec::with_capacity(20);
-                    for req_idx in 0..20 {
+                    let mut local = Vec::with_capacity(iters_per_worker);
+                    for req_idx in 0..iters_per_worker {
                         let start = Instant::now();
                         let permit = sched
                             .try_acquire(&scope, TrafficTrack::OnlineInteractive)
                             .expect("online permit must never be denied under offline saturation");
-                        let v = deterministic_online_work(agent_idx * 1000 + req_idx);
+                        let v = deterministic_online_work(worker_idx * 1000 + req_idx);
                         sk.fetch_add(v as usize, Ordering::Relaxed);
                         drop(permit);
                         local.push(start.elapsed().as_nanos());
@@ -189,15 +250,14 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
     // Warm-up wave to eliminate cold CPU frequency / cache effects.
     let _warmup = run_online_wave(&scheduler);
 
-    // Interleave 7 (baseline, saturated) wave pairs to cancel OS/thermal drift.
-    let mut base_p99s = Vec::with_capacity(7);
-    let mut sat_p99s = Vec::with_capacity(7);
+    // Interleave 9 AB/BA wave pairs to cancel OS/thermal drift and CFS preemption bias.
+    const PAIRS: usize = 9;
+    let mut base_p99s = Vec::with_capacity(PAIRS);
+    let mut sat_p99s = Vec::with_capacity(PAIRS);
+    let mut pair_ratios = Vec::with_capacity(PAIRS);
     let rejected_offline = Arc::new(AtomicUsize::new(0));
 
-    for _ in 0..7 {
-        let mut base = run_online_wave(&scheduler);
-        base_p99s.push(p99_nanos(&mut base));
-
+    let run_saturated_wave = || -> u128 {
         // Saturate offline consolidation at 100% on both virtual hosts.
         let off_a1 = scheduler
             .try_acquire(&scope_a, TrafficTrack::OfflineConsolidation)
@@ -259,24 +319,43 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
             stop.store(true, Ordering::Relaxed);
             p99
         });
-        sat_p99s.push(sat_val);
 
         drop(off_a1);
         drop(off_a2);
         drop(off_b1);
         drop(off_b2);
+        sat_val
+    };
+
+    for round in 0..PAIRS {
+        let (base_p99, sat_p99) = if round.is_multiple_of(2) {
+            let mut base = run_online_wave(&scheduler);
+            let b = p99_nanos(&mut base);
+            let s = run_saturated_wave();
+            (b, s)
+        } else {
+            let s = run_saturated_wave();
+            let mut base = run_online_wave(&scheduler);
+            let b = p99_nanos(&mut base);
+            (b, s)
+        };
+        base_p99s.push(base_p99);
+        sat_p99s.push(sat_p99);
+        pair_ratios.push((sat_p99 as f64) / (base_p99.max(1) as f64));
     }
 
     base_p99s.sort_unstable();
     sat_p99s.sort_unstable();
+    pair_ratios.sort_by(f64::total_cmp);
     let baseline_p99 = base_p99s[base_p99s.len() / 2];
     let sat_p99 = sat_p99s[sat_p99s.len() / 2];
+    let ratio = pair_ratios[pair_ratios.len() / 2];
 
-    assert!(rejected_offline.load(Ordering::Relaxed) >= 7 * 16);
-    let ratio = (sat_p99 as f64) / (baseline_p99.max(1) as f64);
+    assert!(rejected_offline.load(Ordering::Relaxed) >= PAIRS * 16);
     let max_ratio = if cfg!(debug_assertions) { 1.35 } else { 1.15 };
     println!(
-        "[M4 VQueue] baseline_p99={}ns saturated_p99={}ns ratio={:.4} max_ratio={:.2} jitter={:.2}% rejected_offline={}",
+        "[M4 VQueue] workers={} baseline_p99={}ns saturated_p99={}ns ratio={:.4} max_ratio={:.2} jitter={:.2}% rejected_offline={}",
+        online_workers,
         baseline_p99,
         sat_p99,
         ratio,

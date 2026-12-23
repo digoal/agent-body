@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
 
     steps:
       - name: Checkout repository
@@ -195,7 +195,7 @@ jobs:
         run: python3 scripts/verify_presentations.py
 
   release-artifacts:
-    name: Build Release Artifacts (${{ matrix.label || matrix.target }})
+    name: Build Release Artifacts (${{ matrix.target }})
     needs: [quality-and-test, pg-integration, release-benchmark, webui-e2e, security-audit]
     if: ${{ success() && github.event_name != 'pull_request' }}
     runs-on: ${{ matrix.os }}
@@ -205,19 +205,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            toolchain_targets: x86_64-unknown-linux-gnu
             asset_name: agent-body-linux-x86_64.tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            toolchain_targets: aarch64-unknown-linux-gnu
             asset_name: agent-body-linux-arm64.tar.gz
-          - os: macos-latest
-            label: macos-arm64+x86_64
-            target: aarch64-apple-darwin
-            asset_name: agent-body-macos-arm64.tar.gz
-            extra_target: x86_64-apple-darwin
-            extra_asset_name: agent-body-macos-x86_64.tar.gz
-            toolchain_targets: aarch64-apple-darwin,x86_64-apple-darwin
 
     steps:
       - name: Checkout repository
@@ -226,14 +217,10 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.toolchain_targets }}
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
-
-      - name: Ensure x86_64 smoke support on Apple Silicon
-        if: (matrix.target == 'x86_64-apple-darwin' || matrix.extra_target == 'x86_64-apple-darwin') && runner.arch == 'ARM64'
-        run: sudo softwareupdate --install-rosetta --agree-to-license
 
       - name: Pin reproducible build timestamp
         run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
@@ -286,51 +273,6 @@ jobs:
             '{asset: $asset, target: $target, smoke_passed: true}' \
             > "dist/${{ matrix.asset_name }}.smoke.json"
 
-      - name: Build secondary release binaries
-        if: ${{ matrix.extra_target != '' }}
-        run: |
-          cargo build --locked --release --target ${{ matrix.extra_target }} --bin agent-body
-
-      - name: Package secondary deterministic tarball and SHA-256
-        if: ${{ matrix.extra_target != '' }}
-        run: |
-          mkdir -p dist
-          cp "target/${{ matrix.extra_target }}/release/agent-body" "dist/agent-body"
-          chmod +x "dist/agent-body"
-          python3 scripts/package_release.py \
-            --dist dist \
-            --target ${{ matrix.extra_target }} \
-            --asset-name ${{ matrix.extra_asset_name }} \
-            --source-date-epoch "$SOURCE_DATE_EPOCH" \
-            --binaries agent-body
-          rm -f dist/agent-body
-
-      - name: Generate secondary SBOM
-        if: ${{ matrix.extra_target != '' }}
-        uses: anchore/sbom-action@v0
-        with:
-          path: sbom_input/
-          format: cyclonedx-json
-          artifact-name: ${{ matrix.extra_asset_name }}.sbom.json
-          output-file: dist/${{ matrix.extra_asset_name }}.sbom.json
-          upload-artifact: false
-          upload-release-artifacts: false
-
-      - name: Smoke-test secondary packaged release binaries
-        if: ${{ matrix.extra_target != '' }}
-        shell: bash
-        run: |
-          rm -rf smoke_unpack
-          mkdir -p smoke_unpack
-          tar -xzf "dist/${{ matrix.extra_asset_name }}" -C smoke_unpack
-          file smoke_unpack/agent-body
-          ./smoke_unpack/agent-body --version
-          jq -n \
-            --arg asset "${{ matrix.extra_asset_name }}" \
-            --arg target "${{ matrix.extra_target }}" \
-            '{asset: $asset, target: $target, smoke_passed: true}' \
-            > "dist/${{ matrix.extra_asset_name }}.smoke.json"
-
       - name: Verify unsigned release artifact bundle
         shell: bash
         run: python3 scripts/verify_release.py --dist dist --unsigned
@@ -343,12 +285,153 @@ jobs:
           if-no-files-found: error
           retention-days: 400
 
-      - name: Upload tested secondary release artifacts
-        if: ${{ matrix.extra_target != '' }}
+  macos-verify-and-release:
+    name: macOS Quality Gate, Test & Release Artifacts
+    needs: [quality-and-test, pg-integration, release-benchmark, webui-e2e, security-audit]
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run quality gate (evolution, citizen-audit, arch, panic, hygiene, strict lint, tooling)
+        run: make quality-gate
+
+      - name: Run clippy with -D warnings across workspace
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit tests (--lib)
+        run: RUST_TEST_THREADS=1 cargo test --locked --workspace --lib
+
+      - name: Run workspace integration tests (--tests)
+        env:
+          CARGO_BUILD_JOBS: "2"
+          RUST_TEST_THREADS: "1"
+        run: cargo test --locked --workspace --tests
+
+      - name: Verify optional kernel runtime bridge
+        run: RUST_TEST_THREADS=1 cargo test --locked --features kernel-runtime --lib
+
+      - name: Verify standalone contrib extensions and slim distributions
+        run: |
+          make check-extensions
+          make test-extensions
+
+      - name: Ensure x86_64 smoke support on Apple Silicon
+        if: ${{ github.event_name != 'pull_request' && runner.arch == 'ARM64' }}
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+
+      - name: Pin reproducible build timestamp
+        if: ${{ github.event_name != 'pull_request' }}
+        run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build macOS release binaries (arm64 + x86_64)
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin --bin agent-body
+          cargo build --locked --release --target x86_64-apple-darwin --bin agent-body
+
+      - name: Package deterministic macOS tarballs and SHA-256
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          for spec in \
+            "aarch64-apple-darwin:agent-body-macos-arm64.tar.gz" \
+            "x86_64-apple-darwin:agent-body-macos-x86_64.tar.gz"; do
+            target="${spec%%:*}"
+            asset="${spec##*:}"
+            cp "target/${target}/release/agent-body" "dist/agent-body"
+            chmod +x "dist/agent-body"
+            python3 scripts/package_release.py \
+              --dist dist \
+              --target "$target" \
+              --asset-name "$asset" \
+              --source-date-epoch "$SOURCE_DATE_EPOCH" \
+              --binaries agent-body
+            rm -f dist/agent-body
+          done
+
+      - name: Stage Cargo manifests for SBOM
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: bash
+        run: |
+          rm -rf sbom_input
+          mkdir -p sbom_input
+          cp Cargo.toml Cargo.lock sbom_input/
+
+      - name: Generate SBOM (macos-arm64)
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: anchore/sbom-action@v0
+        with:
+          path: sbom_input/
+          format: cyclonedx-json
+          artifact-name: agent-body-macos-arm64.tar.gz.sbom.json
+          output-file: dist/agent-body-macos-arm64.tar.gz.sbom.json
+          upload-artifact: false
+          upload-release-artifacts: false
+
+      - name: Generate SBOM (macos-x86_64)
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: anchore/sbom-action@v0
+        with:
+          path: sbom_input/
+          format: cyclonedx-json
+          artifact-name: agent-body-macos-x86_64.tar.gz.sbom.json
+          output-file: dist/agent-body-macos-x86_64.tar.gz.sbom.json
+          upload-artifact: false
+          upload-release-artifacts: false
+
+      - name: Smoke-test packaged macOS release binaries
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: bash
+        run: |
+          for spec in \
+            "aarch64-apple-darwin:agent-body-macos-arm64.tar.gz" \
+            "x86_64-apple-darwin:agent-body-macos-x86_64.tar.gz"; do
+            target="${spec%%:*}"
+            asset="${spec##*:}"
+            rm -rf smoke_unpack
+            mkdir -p smoke_unpack
+            tar -xzf "dist/${asset}" -C smoke_unpack
+            file smoke_unpack/agent-body
+            ./smoke_unpack/agent-body --version
+            jq -n \
+              --arg asset "$asset" \
+              --arg target "$target" \
+              '{asset: $asset, target: $target, smoke_passed: true}' \
+              > "dist/${asset}.smoke.json"
+          done
+
+      - name: Verify unsigned macOS release artifact bundles
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: bash
+        run: python3 scripts/verify_release.py --dist dist --unsigned
+
+      - name: Upload tested macOS arm64 release artifacts
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
-          name: release-artifact-${{ matrix.extra_target }}
-          path: dist/${{ matrix.extra_asset_name }}*
+          name: release-artifact-aarch64-apple-darwin
+          path: dist/agent-body-macos-arm64.tar.gz*
+          if-no-files-found: error
+          retention-days: 400
+
+      - name: Upload tested macOS x86_64 release artifacts
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifact-x86_64-apple-darwin
+          path: dist/agent-body-macos-x86_64.tar.gz*
           if-no-files-found: error
           retention-days: 400
 
