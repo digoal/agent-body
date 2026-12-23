@@ -16,6 +16,7 @@ pub(crate) mod client_templates_ext;
 pub mod client_uninstall;
 pub mod connectors;
 pub mod diagnoser;
+mod diagnoser_helpers;
 pub mod dispatcher;
 pub mod distill;
 pub mod event_bus;
