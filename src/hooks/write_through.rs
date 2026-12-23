@@ -309,11 +309,37 @@ pub(crate) fn handle_post_tool_write_through(
     storage: &Storage,
     ledger_store: &ReadLedgerStore,
 ) -> Vec<WriteThroughReport> {
+    handle_post_tool_write_through_with_noise_filter(
+        tool_name,
+        raw_args,
+        conv_id,
+        cwd,
+        step_idx,
+        storage,
+        ledger_store,
+        is_noise_path,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_post_tool_write_through_with_noise_filter<F>(
+    tool_name: &str,
+    raw_args: &Value,
+    conv_id: &str,
+    cwd: Option<&str>,
+    step_idx: u64,
+    storage: &Storage,
+    ledger_store: &ReadLedgerStore,
+    noise_fn: F,
+) -> Vec<WriteThroughReport>
+where
+    F: Fn(&str) -> bool,
+{
     let tlower = tool_name.trim().to_ascii_lowercase();
     let targets = extract_targets_for_tool(&tlower, raw_args, cwd);
     let mut reports = Vec::with_capacity(targets.len());
     for target in targets {
-        if is_noise_path(&target) {
+        if noise_fn(&target) {
             ledger_store.invalidate_path(conv_id, &target, None, step_idx);
             continue;
         }
@@ -540,7 +566,7 @@ mod tests {
         let orig_str = f_orig.to_string_lossy().to_string();
         let renamed_str = f_renamed.to_string_lossy().to_string();
 
-        let rep_write = handle_post_tool_write_through(
+        let rep_write = handle_post_tool_write_through_with_noise_filter(
             "run_command",
             &json!({"CommandLine": "echo '# Orig' > orig.md"}),
             "conv-sh-1",
@@ -548,6 +574,7 @@ mod tests {
             1,
             &storage,
             &ledger,
+            |_| false,
         );
         assert_eq!(rep_write.len(), 1);
         assert_eq!(rep_write[0].action, WriteThroughAction::Synced);
@@ -575,7 +602,7 @@ mod tests {
         seed_read_ledger(&ledger, "conv-sh-1", &f_orig);
 
         fs::rename(&f_orig, &f_renamed).expect("rename");
-        let rep_mv = handle_post_tool_write_through(
+        let rep_mv = handle_post_tool_write_through_with_noise_filter(
             "run_command",
             &json!({"CommandLine": "mv orig.md renamed.md"}),
             "conv-sh-1",
@@ -583,6 +610,7 @@ mod tests {
             2,
             &storage,
             &ledger,
+            |_| false,
         );
         assert_eq!(rep_mv.len(), 2);
         assert!(rep_mv
@@ -609,7 +637,7 @@ mod tests {
         assert_eq!(ren_asset.status, "active");
 
         fs::remove_file(&f_renamed).expect("rm");
-        let rep_rm = handle_post_tool_write_through(
+        let rep_rm = handle_post_tool_write_through_with_noise_filter(
             "run_command",
             &json!({"CommandLine": "rm -f renamed.md"}),
             "conv-sh-1",
@@ -617,6 +645,7 @@ mod tests {
             3,
             &storage,
             &ledger,
+            |_| false,
         );
         assert_eq!(rep_rm.len(), 1);
         assert_eq!(rep_rm[0].action, WriteThroughAction::MarkedMissing);
@@ -625,5 +654,48 @@ mod tests {
             .expect("get ren2")
             .expect("ren2 exists");
         assert_eq!(ren_after.status, "missing");
+    }
+
+    #[test]
+    fn test_handle_post_tool_write_through_skips_noise_but_invalidates_ledger() {
+        assert!(is_noise_path("/tmp/agent_body_noise_probe.md"));
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger = make_ledger_store(&tmp);
+        let cwd = tmp.path().to_string_lossy().to_string();
+        let file = tmp.path().join("noise_doc.md");
+        fs::write(&file, "# Noise\ntemporary_marker\n").expect("write noise doc");
+        let path_str = file.to_string_lossy().to_string();
+
+        seed_read_ledger(&ledger, "conv-noise-1", &file);
+
+        let reports = handle_post_tool_write_through_with_noise_filter(
+            "run_command",
+            &json!({"CommandLine": "echo '# Noise' > noise_doc.md"}),
+            "conv-noise-1",
+            Some(&cwd),
+            2,
+            &storage,
+            &ledger,
+            |_| true,
+        );
+        assert!(reports.is_empty());
+        assert!(storage.get_asset_by_path(&path_str).expect("get").is_none());
+
+        let req = crate::hooks::ReadLedgerRequest {
+            conversation_id: "conv-noise-1",
+            agent_id: None,
+            transcript_path: None,
+            cwd: None,
+            step_idx: 3,
+            args: &json!({"Path": path_str, "StartLine": 1, "EndLine": 10}),
+            upstream_overwrite: None,
+            policy: &crate::hooks::TokenGuardPolicy::default(),
+        };
+        assert!(!matches!(
+            ledger.evaluate_pre_read(&req),
+            crate::hooks::ReadLedgerDecision::DenyDuplicate { .. }
+        ));
     }
 }
