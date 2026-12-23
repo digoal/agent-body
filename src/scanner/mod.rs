@@ -3,6 +3,7 @@ pub mod state_machine;
 pub mod importance;
 pub mod content_extract;
 pub mod metadata;
+pub mod metadata_view;
 pub mod redactor;
 pub mod multimodal;
 pub mod multimodal_docs;

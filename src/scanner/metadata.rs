@@ -6,188 +6,7 @@ use serde_json::{json, Map, Value};
 use crate::scanner::importance::ImportanceScore;
 use crate::storage::models::AssetRecord;
 
-/// 渐进式元数据披露粒度 (ISSUE #8 Context 防爆设计)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DetailLevel {
-    /// 极简名片 (~25 tokens): path, type, purpose, domain, entry_point
-    Micro,
-    /// 标准语义卡 (~85 tokens): L1 核心层 + L2 类型特化层，自动剥离 L0 管线噪音键
-    Standard,
-    /// 全量诊断卡 (~180 tokens): 完整 AssetRecord 含 L0 管线溯源键
-    Full,
-}
-
-impl DetailLevel {
-    pub fn from_str_opt(s: Option<&str>) -> Self {
-        match s.unwrap_or("standard").trim().to_lowercase().as_str() {
-            "micro" | "min" | "brief" => Self::Micro,
-            "full" | "all" | "raw" => Self::Full,
-            _ => Self::Standard,
-        }
-    }
-}
-
-/// L0 管线治理与溯源内部键（在 Standard 级别对 Agent 隐藏以节省 Context Token）
-const L0_PIPELINE_KEYS: &[&str] = &[
-    "content_hash",
-    "annotation_status",
-    "annotation_model",
-    "annotated_at",
-    "importance_score",
-    "importance_reason",
-    "tier",
-    "filename",
-    "watcher_sync",
-];
-
-/// 按披露级别投影资产 JSON 视图
-pub fn project_asset_view(asset: &AssetRecord, level: DetailLevel) -> Value {
-    let kv_obj = asset.desc_kv.as_object();
-    let purpose = kv_obj
-        .and_then(|m| m.get("purpose"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| asset.description.clone())
-        .unwrap_or_default();
-    let domain = kv_obj
-        .and_then(|m| m.get("domain"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("general");
-    let entry_point = kv_obj
-        .and_then(|m| m.get("entry_point"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    match level {
-        DetailLevel::Micro => json!({
-            "path": asset.path,
-            "type": asset.asset_type,
-            "domain": domain,
-            "purpose": purpose,
-            "entry_point": entry_point,
-        }),
-        DetailLevel::Standard => {
-            let mut filtered_kv = Map::new();
-            if let Some(map) = kv_obj {
-                for (k, v) in map {
-                    if !L0_PIPELINE_KEYS.contains(&k.as_str()) {
-                        filtered_kv.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-            json!({
-                "id": asset.id,
-                "path": asset.path,
-                "type": asset.asset_type,
-                "owner": asset.owner,
-                "security_level": asset.security_level,
-                "scan_tier": asset.scan_tier,
-                "description": asset.description,
-                "usage": asset.usage,
-                "tags": asset.tags,
-                "desc_kv": Value::Object(filtered_kv),
-            })
-        }
-        DetailLevel::Full => serde_json::to_value(asset).unwrap_or_else(|_| json!({})),
-    }
-}
-
-/// 格式化单条资产为高信噪比可读文本行（供 MCP / CLI 输出）
-pub fn format_asset_line(asset: &AssetRecord, level: DetailLevel) -> String {
-    let kv = asset.desc_kv.as_object();
-    let purpose = kv
-        .and_then(|m| m.get("purpose"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| asset.description.clone())
-        .unwrap_or_else(|| "(无描述)".to_string());
-    let domain = kv
-        .and_then(|m| m.get("domain"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("-");
-    let entry = kv
-        .and_then(|m| m.get("entry_point"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    match level {
-        DetailLevel::Micro => {
-            if entry.is_empty() {
-                format!("  - [{}|{}] {} | {}", asset.asset_type, domain, asset.path, purpose)
-            } else {
-                format!("  - [{}|{}] {} | {} (入口: {})", asset.asset_type, domain, asset.path, purpose, entry)
-            }
-        }
-        DetailLevel::Standard => {
-            let caps = kv
-                .and_then(|m| m.get("capabilities"))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" / ")
-                })
-                .unwrap_or_default();
-            let symbols_or_headings = kv
-                .and_then(|m| m.get("symbols").or_else(|| m.get("headings")).or_else(|| m.get("config_sections")))
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str())
-                        .take(5)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
-            let modality_spec = kv
-                .map(crate::scanner::multimodal::format_modality_spec)
-                .unwrap_or_default();
-            let mut line = format!(
-                "  - [{}|{}] {}\n    用途: {}",
-                asset.asset_type, domain, asset.path, purpose
-            );
-            if !modality_spec.is_empty() {
-                line.push_str(&format!(" | 多模态: [{}]", modality_spec));
-            }
-            if !caps.is_empty() {
-                line.push_str(&format!(" | 能力: [{}]", caps));
-            }
-            if !entry.is_empty() {
-                line.push_str(&format!("\n    入口: {}", entry));
-            }
-            if !symbols_or_headings.is_empty() {
-                line.push_str(&format!(" | 关键符号/章节: [{}]", symbols_or_headings));
-            }
-            if let Some(ref u) = asset.usage {
-                if !u.is_empty() {
-                    line.push_str(&format!("\n    用法: {}", u));
-                }
-            }
-            line
-        }
-        DetailLevel::Full => {
-            let model = kv
-                .and_then(|m| m.get("annotation_model"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
-            let status = kv
-                .and_then(|m| m.get("annotation_status"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
-            format!(
-                "  - [{}|{}|status:{}|model:{}] {}\n    用途: {}\n    desc_kv: {}",
-                asset.asset_type,
-                domain,
-                status,
-                model,
-                asset.path,
-                purpose,
-                serde_json::to_string(&asset.desc_kv).unwrap_or_default()
-            )
-        }
-    }
-}
+pub use crate::scanner::metadata_view::{format_asset_line, project_asset_view, DetailLevel};
 
 
 pub use crate::scanner::redactor::{
@@ -869,27 +688,33 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
     new_rec
 }
 
+const DOMAIN_PATH_RULES: &[(&str, &str)] = &[
+    ("/coordination/", "lock_coordination"),
+    ("/scanner/", "asset_scanner"),
+    ("/fact/", "host_reality_graph"),
+    ("/memory/", "memory_context"),
+    ("/placement/", "placement_governance"),
+    ("/links/", "dependency_graph"),
+    ("/web/", "web_dashboard"),
+    ("/api/", "mcp_api"),
+    ("/hooks/", "hooks_pipeline"),
+    ("/ecosystem/", "ecosystem_router"),
+    ("/demo/", "roadshow_demo"),
+    ("/storage/", "storage_engine"),
+    ("/skills/", "agent_skills"),
+    ("/design_doc/", "architecture_design"),
+    ("/manual/", "user_manual"),
+    ("/shared_proj/", "shared_tools"),
+    ("/note/", "knowledge_notes"),
+];
+
 pub fn infer_domain_from_path(path: &Path) -> String {
     let s = path.to_string_lossy().to_lowercase();
-    if s.contains("/coordination/") { "lock_coordination" }
-    else if s.contains("/scanner/") { "asset_scanner" }
-    else if s.contains("/fact/") { "host_reality_graph" }
-    else if s.contains("/memory/") { "memory_context" }
-    else if s.contains("/placement/") { "placement_governance" }
-    else if s.contains("/links/") { "dependency_graph" }
-    else if s.contains("/web/") { "web_dashboard" }
-    else if s.contains("/api/") { "mcp_api" }
-    else if s.contains("/hooks/") { "hooks_pipeline" }
-    else if s.contains("/ecosystem/") { "ecosystem_router" }
-    else if s.contains("/demo/") { "roadshow_demo" }
-    else if s.contains("/storage/") { "storage_engine" }
-    else if s.contains("/skills/") { "agent_skills" }
-    else if s.contains("/design_doc/") { "architecture_design" }
-    else if s.contains("/manual/") { "user_manual" }
-    else if s.contains("/shared_proj/") { "shared_tools" }
-    else if s.contains("/note/") { "knowledge_notes" }
-    else { "workspace_general" }
-    .to_string()
+    DOMAIN_PATH_RULES
+        .iter()
+        .find_map(|(pat, domain)| s.contains(pat).then_some(*domain))
+        .unwrap_or("workspace_general")
+        .to_string()
 }
 
 pub fn read_head_utf8(path: &Path, max_bytes: usize) -> Option<String> {
@@ -913,50 +738,36 @@ fn compute_fnv1a_hash(content: &str, size_bytes: i64) -> String {
     format!("{:016x}", hash)
 }
 
+fn strip_ident_after_prefixes(line: &str, prefixes: &[&str], skip_private: bool) -> Option<String> {
+    for kw in prefixes {
+        if let Some(rest) = line.strip_prefix(kw) {
+            let name = rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
+            if !name.is_empty() && (!skip_private || !name.starts_with('_')) {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn extract_symbol_name(line: &str, lang: &str) -> Option<String> {
     match lang {
-        "rust" => {
-            for kw in &["pub fn ", "pub async fn ", "pub struct ", "pub enum ", "pub trait ", "fn "] {
-                if let Some(rest) = line.strip_prefix(kw) {
-                    let name = rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-                    if !name.is_empty() {
-                        return Some(name.to_string());
-                    }
-                }
-            }
-            None
-        }
-        "python" => {
-            for kw in &["def ", "async def ", "class "] {
-                if let Some(rest) = line.strip_prefix(kw) {
-                    let name = rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-                    if !name.is_empty() && !name.starts_with('_') {
-                        return Some(name.to_string());
-                    }
-                }
-            }
-            None
-        }
-        "javascript" | "typescript" => {
-            for kw in &["export function ", "export async function ", "export class ", "function ", "class "] {
-                if let Some(rest) = line.strip_prefix(kw) {
-                    let name = rest.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-                    if !name.is_empty() {
-                        return Some(name.to_string());
-                    }
-                }
-            }
-            None
-        }
+        "rust" => strip_ident_after_prefixes(
+            line,
+            &["pub fn ", "pub async fn ", "pub struct ", "pub enum ", "pub trait ", "fn "],
+            false,
+        ),
+        "python" => strip_ident_after_prefixes(line, &["def ", "async def ", "class "], true),
+        "javascript" | "typescript" => strip_ident_after_prefixes(
+            line,
+            &["export function ", "export async function ", "export class ", "function ", "class "],
+            false,
+        ),
         "go" => {
-            if let Some(rest) = line.strip_prefix("func ") {
-                let clean = rest.trim_start_matches(|c: char| c != ')' && !c.is_alphabetic());
-                let name = clean.trim_start_matches(')').trim().split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
-                if !name.is_empty() {
-                    return Some(name.to_string());
-                }
-            }
-            None
+            let rest = line.strip_prefix("func ")?;
+            let clean = rest.trim_start_matches(|c: char| c != ')' && !c.is_alphabetic());
+            let name = clean.trim_start_matches(')').trim().split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
+            (!name.is_empty()).then(|| name.to_string())
         }
         _ => None,
     }
