@@ -6,6 +6,7 @@ pub mod locks_api;
 pub mod parity_api;
 pub(crate) mod policy_guard;
 pub mod assets;
+mod connection;
 pub mod server;
 pub mod sessions;
 pub mod session_api;
