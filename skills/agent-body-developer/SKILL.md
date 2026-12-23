@@ -74,7 +74,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | `src/` | Rust 旗舰版源码目录（27 个顶层模块） | 旗舰业务实现与单元测试所在（`<1000L` / 模块） |
 | ├── `src/config/` | 配置文件结构体与 `~/.agent-body/config.toml` 引导、参数校验 | 保持向后兼容 |
 | ├── `src/preflight/` | 运行时环境与依赖完整性预检引擎 | 严格保障可移植部署与优雅降级 |
-| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 13 窄能力 SPI（另含 `AnalyticsProvider`）、37 张 SQLite 表（31 实表 + 6 FTS5 虚表）、`state_branch.rs` TTL CoW、`cold_export.rs` 与分域子模块 (`{assets,facts,memory,locks,audit,audit_projection,events}.rs`) 及 `canonical.rs` | 任何表变更必须同步 schema |
+| ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 13 窄能力 SPI（另含 `AnalyticsProvider`）、37 张 SQLite 表（31 实表 + 6 FTS5 虚表）、`state_branch.rs` TTL CoW、`cold_export.rs` 与分域子模块 (`{init,assets,facts,memory,locks,audit,audit_projection,catalog_bench,events}.rs`) 及 `canonical.rs` | 任何表变更必须同步 schema |
 | ├── `src/audit/` | 双域行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、脱敏防洪与 AOPCC 自进化 | 写入严禁 Panic，强制脱敏 |
 | ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
 | ├── `src/coordination/` | 多 Agent 协作锁中枢 (Port/Dir/File 互斥、TTL、WFG 死锁、Advisory Lock) | 跨 Agent 资源互斥保证 |
