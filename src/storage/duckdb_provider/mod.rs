@@ -86,6 +86,7 @@ mod artifacts;
 mod assets;
 mod assets_search;
 mod audit;
+mod catalog_bench;
 mod audit_projection;
 mod events;
 mod facts;
