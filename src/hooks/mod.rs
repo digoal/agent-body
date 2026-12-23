@@ -7,6 +7,7 @@ pub(crate) mod bridge_cli;
 pub mod bridge_clients;
 pub(crate) mod bridge_helpers;
 pub(crate) mod bridge_lifecycle;
+pub(crate) mod bridge_tool;
 pub mod bus;
 pub mod client_gen;
 pub(crate) mod client_merge;

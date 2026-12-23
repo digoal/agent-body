@@ -14,21 +14,18 @@ use super::bridge_lifecycle::{
     handle_pre_invocation, handle_pre_tool_storage_unavailable, handle_session_end,
     handle_session_start_storage_unavailable, handle_stop,
 };
-use crate::api::hooks::AgentHookEngine;
+use super::bridge_tool::{
+    handle_post_tool_with_storage, handle_post_tool_with_storage_and_ledger,
+    handle_pre_tool_with_storage, try_post_tool_fast, try_pre_tool_fast,
+};
 use crate::brief::{BriefAssembler, BriefRequest};
 use crate::config::{Config, RuntimeMode};
 use crate::hooks::bridge_clients::{
     attach_agent_identity, normalize_incoming_payload, render_outgoing_response, BridgeClient,
 };
 pub(super) use crate::hooks::bridge_helpers::is_pre_tool_noise_path;
-use crate::hooks::bridge_helpers::{
-    append_rx_cache, check_resolved_path_policy, detect_missing_curated_cli_in_command,
-    extract_failure_text, extract_tool_file_path, inject_cli_cwd_if_missing,
-};
-use crate::hooks::{
-    apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
-    TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
-};
+use crate::hooks::bridge_helpers::inject_cli_cwd_if_missing;
+use crate::hooks::{ReadLedgerStore, WatermarkStore};
 use crate::storage::Storage;
 
 
@@ -75,6 +72,29 @@ pub fn handle_bridge_with_storage(
     handle_bridge_with_storage_for_client(event, BridgeClient::Agy, raw_stdin, cfg, storage)
 }
 
+fn pre_tool_fail_closed_deny(
+    ev: &str,
+    client: BridgeClient,
+    cfg: &Config,
+    reason: impl Into<String>,
+) -> Option<Value> {
+    if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
+        let deny = json!({
+            "decision": "deny",
+            "reason": reason.into()
+        });
+        Some(render_outgoing_response(
+            client,
+            ev,
+            &deny,
+            &json!({}),
+            &json!({}),
+        ))
+    } else {
+        None
+    }
+}
+
 /// 解析 Hook 标准输入 JSON；`pre_tool` 在非 Bypass 模式下遇到空输入或非空畸形 JSON 时直接 Fail-Closed 阻断。
 fn parse_hook_stdin_or_fail_closed(
     ev: &str,
@@ -84,63 +104,39 @@ fn parse_hook_stdin_or_fail_closed(
 ) -> std::result::Result<Value, Value> {
     let trimmed = raw_stdin.trim();
     if trimmed.is_empty() {
-        if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
-            let deny = json!({
-                "decision": "deny",
-                "reason": "[agent-body 阻断] pre_tool Hook 输入为空 (fail-closed)"
-            });
-            return Err(render_outgoing_response(
-                client,
-                ev,
-                &deny,
-                &json!({}),
-                &json!({}),
-            ));
-        }
-        return Ok(json!({}));
+        return match pre_tool_fail_closed_deny(
+            ev,
+            client,
+            cfg,
+            "[agent-body 阻断] pre_tool Hook 输入为空 (fail-closed)",
+        ) {
+            Some(resp) => Err(resp),
+            None => Ok(json!({})),
+        };
     }
     match serde_json::from_str::<Value>(trimmed) {
-        Ok(val) => {
-            if !val.is_object() {
-                if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
-                    let deny = json!({
-                        "decision": "deny",
-                        "reason": "[agent-body 阻断] pre_tool Hook 输入必须是 JSON 对象 (fail-closed)"
-                    });
-                    Err(render_outgoing_response(
-                        client,
-                        ev,
-                        &deny,
-                        &json!({}),
-                        &json!({}),
-                    ))
-                } else {
-                    Ok(json!({}))
-                }
-            } else {
-                Ok(val)
-            }
-        }
-        Err(err) => {
-            if ev == "pre_tool" && cfg.effective_runtime_mode() != RuntimeMode::Bypass {
-                let deny = json!({
-                    "decision": "deny",
-                    "reason": format!(
-                        "[agent-body 阻断] pre_tool Hook 输入 JSON 解析失败 (fail-closed): {}",
-                        err
-                    )
-                });
-                Err(render_outgoing_response(
-                    client,
-                    ev,
-                    &deny,
-                    &json!({}),
-                    &json!({}),
-                ))
-            } else {
-                Ok(json!({}))
-            }
-        }
+        Ok(val) if val.is_object() => Ok(val),
+        Ok(_) => match pre_tool_fail_closed_deny(
+            ev,
+            client,
+            cfg,
+            "[agent-body 阻断] pre_tool Hook 输入必须是 JSON 对象 (fail-closed)",
+        ) {
+            Some(resp) => Err(resp),
+            None => Ok(json!({})),
+        },
+        Err(err) => match pre_tool_fail_closed_deny(
+            ev,
+            client,
+            cfg,
+            format!(
+                "[agent-body 阻断] pre_tool Hook 输入 JSON 解析失败 (fail-closed): {}",
+                err
+            ),
+        ) {
+            Some(resp) => Err(resp),
+            None => Ok(json!({})),
+        },
     }
 }
 
@@ -389,433 +385,12 @@ fn bypass_response(event: &str) -> Value {
     }
 }
 
-fn extract_step_idx(payload: &Value) -> u64 {
+pub(super) fn extract_step_idx(payload: &Value) -> u64 {
     payload
         .get("stepIdx")
         .or_else(|| payload.get("step_idx"))
         .and_then(|v| v.as_u64())
         .unwrap_or(0)
-}
-
-fn resolve_effective_policy(
-    payload: &Value,
-    cfg: &Config,
-    watermark_store: &WatermarkStore,
-) -> TokenGuardPolicy {
-    let base_policy = TokenGuardPolicy::from_config(cfg);
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let transcript_path = payload.get("transcriptPath").and_then(|v| v.as_str());
-    let wm = watermark_store.evaluate(conv_id, transcript_path, &base_policy);
-    if let Some(ref hint) = wm.transition_hint {
-        append_rx_cache(payload, hint);
-    }
-    apply_watermark_to_policy(&base_policy, wm.tier)
-}
-
-fn try_pre_tool_fast(
-    client: BridgeClient,
-    payload: &Value,
-    cfg: &Config,
-    ledger_store: &ReadLedgerStore,
-    watermark_store: &WatermarkStore,
-) -> Option<Value> {
-    let tc = payload.get("toolCall")?;
-    let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let mapped = crate::hooks::bridge_clients::map_tool_name(tname);
-    let lower = mapped.trim().to_ascii_lowercase();
-    let args = match tc.get("args") {
-        Some(v) if v.is_object() => v,
-        Some(_) => {
-            if matches!(lower.as_str(), "write_file" | "edit_file" | "run_command") {
-                return Some(json!({
-                    "decision": "deny",
-                    "reason": "[agent-body 阻断] 工具 args 非对象格式，已按 fail-closed 拦截"
-                }));
-            }
-            return None;
-        }
-        None => return None,
-    };
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
-
-    match lower.as_str() {
-        "write_file" | "edit_file" => {
-            let path = extract_tool_file_path(args);
-            if path.is_empty() {
-                return None;
-            }
-            if let Some(desc) = check_resolved_path_policy(path, cwd, false) {
-                return Some(json!({"decision": "deny", "reason": format!("[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到高危系统/凭据写入目标 `{}` ({})；禁止直接修改。", path, desc)}));
-            }
-            if is_pre_tool_noise_path(path) {
-                return Some(json!({"decision": "allow"}));
-            }
-            None
-        }
-        "read_file" | "view_file" | "read" => {
-            let read_path = extract_tool_file_path(args);
-            if let Some(desc) = check_resolved_path_policy(read_path, cwd, true) {
-                return Some(json!({
-                    "decision": "deny",
-                    "reason": format!(
-                        "[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到敏感凭据读取目标 `{}` ({})；禁止直接读取私钥或凭据原文。",
-                        read_path, desc
-                    )
-                }));
-            }
-            let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
-                TokenGuardDecision::Deny { .. } => return None,
-                TokenGuardDecision::Overwrite { overwrite, .. } => Some(overwrite),
-                TokenGuardDecision::Pass => None,
-            };
-
-            let conv_id = payload
-                .get("conversationId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let agent_id = payload.get("agentId").and_then(|v| v.as_str());
-            let transcript_path = payload.get("transcriptPath").and_then(|v| v.as_str());
-            let cwd = payload.get("cwd").and_then(|v| v.as_str());
-            let step_idx = extract_step_idx(payload);
-
-            let ledger_decision = ledger_store.evaluate_pre_read_for_client(
-                &ReadLedgerRequest {
-                    conversation_id: conv_id,
-                    agent_id,
-                    transcript_path,
-                    cwd,
-                    step_idx,
-                    args,
-                    upstream_overwrite: upstream_ow.as_ref(),
-                    policy: &policy,
-                },
-                client,
-            );
-            match ledger_decision {
-                ReadLedgerDecision::DenyDuplicate { reason, .. } => {
-                    Some(json!({ "decision": "deny", "reason": reason }))
-                }
-                ReadLedgerDecision::TrimOverlap { overwrite, .. } => {
-                    Some(json!({ "decision": "allow", "overwrite": overwrite }))
-                }
-                ReadLedgerDecision::AllowRecord {
-                    effective_overwrite,
-                    outline_hint,
-                    ..
-                } => {
-                    if let Some(hint) = outline_hint {
-                        append_rx_cache(payload, &hint);
-                    }
-                    if let Some(ow) = effective_overwrite.or(upstream_ow) {
-                        Some(json!({ "decision": "allow", "overwrite": ow }))
-                    } else {
-                        Some(json!({ "decision": "allow" }))
-                    }
-                }
-                ReadLedgerDecision::Pass => {
-                    if let Some(ow) = upstream_ow {
-                        Some(json!({ "decision": "allow", "overwrite": ow }))
-                    } else {
-                        Some(json!({ "decision": "allow" }))
-                    }
-                }
-            }
-        }
-        "grep_search" | "find_by_name" | "grep" | "glob" => {
-            let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match TokenGuardEngine::evaluate(tname, args, &policy) {
-                TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
-                TokenGuardDecision::Overwrite { overwrite, .. } => {
-                    Some(json!({ "decision": "allow", "overwrite": overwrite }))
-                }
-                TokenGuardDecision::Deny { .. } => None,
-            }
-        }
-        "run_command" | "bash" | "exec" => {
-            let cmd = args
-                .get("CommandLine")
-                .or_else(|| args.get("command"))
-                .or_else(|| args.get("cmd"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if cmd.trim().is_empty() {
-                return Some(json!({"decision": "allow"}));
-            }
-            let cwd = payload.get("cwd").and_then(|v| v.as_str());
-            if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
-                return None;
-            }
-            if let Some((bin, alt)) = detect_missing_curated_cli_in_command(cmd) {
-                return Some(json!({
-                    "decision": "deny",
-                    "reason": format!(
-                        "[agent-body 工具预检] 宿主机 PATH 未安装 `{}`，已拦截避免 exit=127 失败；请改用 `{}`。",
-                        bin, alt
-                    )
-                }));
-            }
-            let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            match TokenGuardEngine::evaluate(tname, args, &policy) {
-                TokenGuardDecision::Pass => Some(json!({"decision": "allow"})),
-                TokenGuardDecision::Overwrite { overwrite, .. } => {
-                    Some(json!({ "decision": "allow", "overwrite": overwrite }))
-                }
-                TokenGuardDecision::Deny { .. } => None,
-            }
-        }
-        _ => Some(json!({"decision": "allow"})),
-    }
-}
-
-fn handle_pre_tool_with_storage(payload: &Value, cfg: &Config, storage: &Storage) -> Value {
-    let tc = payload.get("toolCall").cloned().unwrap_or_else(|| json!({}));
-    let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("run_command");
-    let mut args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    let mapped_tname = crate::hooks::bridge_clients::map_tool_name(tname);
-    let lower = mapped_tname.trim().to_ascii_lowercase();
-    if !args.is_object() {
-        if matches!(lower.as_str(), "write_file" | "edit_file" | "run_command") {
-            return json!({"decision": "deny", "reason": "[agent-body 阻断] 工具 args 非对象格式，已按 fail-closed 拦截"});
-        }
-        return json!({"decision": "allow"});
-    }
-    if matches!(lower.as_str(), "write_file" | "edit_file") {
-        let path = extract_tool_file_path(&args).to_string();
-        if path.is_empty() {
-            return json!({"decision": "deny", "reason": "[agent-body 阻断] 写入/编辑工具缺失目标路径字段，已按 fail-closed 拦截"});
-        }
-        if let Some(desc) = check_resolved_path_policy(&path, cwd, false) {
-            return json!({"decision": "deny", "reason": format!("[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到高危系统/凭据写入目标 `{}` ({})；禁止直接修改。", path, desc)});
-        }
-        if is_pre_tool_noise_path(&path) {
-            return json!({"decision": "allow"});
-        }
-        if args.get("path").is_none() {
-            if let Some(obj) = args.as_object_mut() {
-                obj.insert("path".to_string(), json!(path));
-            }
-        }
-    } else if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
-        let read_path = extract_tool_file_path(&args).to_string();
-        if !read_path.is_empty() {
-            if let Some(desc) = check_resolved_path_policy(&read_path, cwd, true) {
-                return json!({
-                    "decision": "deny",
-                    "reason": format!(
-                        "[agent-body 阻断] 🛑 [CRITICAL · 安全红线] 检测到敏感凭据读取目标 `{}` ({})；禁止直接读取私钥或凭据原文。",
-                        read_path, desc
-                    )
-                });
-            }
-        }
-    } else if matches!(lower.as_str(), "run_command" | "bash" | "exec") {
-        let cmd = args
-            .get("CommandLine")
-            .or_else(|| args.get("command"))
-            .or_else(|| args.get("cmd"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if let Some(port) = crate::hooks::shell_guard::extract_listen_port(&cmd) {
-            if args.get("port").is_none() {
-                if let Some(obj) = args.as_object_mut() {
-                    obj.insert("port".to_string(), json!(port));
-                }
-            }
-        }
-        if args.get("command").is_none() {
-            if let Some(obj) = args.as_object_mut() {
-                obj.insert("command".to_string(), json!(cmd));
-            }
-        }
-    }
-
-    let ident = crate::hooks::bridge_clients::payload_agent_identity(payload);
-    let caller_agent = (!ident.agent_id.is_empty()).then_some(ident.agent_id.as_str());
-    let caller_session = (!ident.session_id.is_empty()).then_some(ident.session_id.as_str());
-    let caller_subagent = payload
-        .get("agentId")
-        .or_else(|| payload.get("agent_id"))
-        .and_then(|v| v.as_str());
-
-    let engine = AgentHookEngine::new(storage.clone());
-    let res = engine.pre_tool_call_with_subagent(
-        tname,
-        &args,
-        cfg.effective_runtime_mode(),
-        &cfg.runtime.shadow_primary,
-        caller_agent,
-        caller_session,
-        cwd,
-        caller_subagent,
-    );
-
-    if !res.allowed {
-        let reason = res
-            .warnings
-            .into_iter()
-            .chain(res.suggestions)
-            .collect::<Vec<_>>()
-            .join(" ; ");
-        let msg = if reason.is_empty() {
-            "[agent-body 阻断] 命中安全/协作锁策略".to_string()
-        } else {
-            format!("[agent-body 阻断] {}", reason)
-        };
-        return json!({ "decision": "deny", "reason": msg });
-    }
-    if let Some(msg) = res.subagent_contention_warning {
-        return json!({
-            "decision": "ask",
-            "reason": format!("[agent-body 同会话协作锁冲突] {}", msg)
-        });
-    }
-    if res.has_warnings {
-        let reason = res
-            .warnings
-            .into_iter()
-            .chain(res.suggestions)
-            .collect::<Vec<_>>()
-            .join(" ; ");
-        return json!({
-            "decision": "ask",
-            "reason": format!("[agent-body 风险预警] {}", reason)
-        });
-    }
-    if let Some(agent_id) = caller_agent {
-        let coord = crate::coordination::CoordinationEngine::new(storage.provider().clone());
-        let expiring = coord.check_expiring_session_locks(agent_id, caller_session);
-        if !expiring.is_empty() {
-            let summary = expiring
-                .into_iter()
-                .map(|n| format!("{}({}:{}, 剩{}s)", n.lock_id, n.resource_type, n.resource_id, n.remaining_seconds))
-                .collect::<Vec<_>>()
-                .join(", ");
-            append_rx_cache(
-                payload,
-                &format!("⏳ [协作锁临期] {}，请及时调用 body_state(action='locks', lock_action='renew') 续期或释放", summary),
-            );
-        }
-    }
-    if let Some(ow) = res.overwrite {
-        return json!({ "decision": "allow", "overwrite": ow });
-    }
-    json!({ "decision": "allow" })
-}
-
-fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option<Value> {
-    if extract_failure_text(payload).is_some() {
-        return None;
-    }
-    let tc = payload.get("toolCall")?;
-    let tname = tc
-        .get("name")
-        .or_else(|| tc.get("toolName"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    let args = tc.get("args")?;
-    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    crate::hooks::write_through::try_post_tool_fast_dispatch(
-        &tname,
-        args,
-        conv_id,
-        cwd,
-        extract_step_idx(payload),
-        ledger_store,
-    )
-}
-
-fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
-    handle_post_tool_with_storage_and_ledger(payload, storage, &ReadLedgerStore::default_host())
-}
-
-fn handle_post_tool_with_storage_and_ledger(
-    payload: &Value,
-    storage: &Storage,
-    ledger_store: &ReadLedgerStore,
-) -> Value {
-    let tc = payload.get("toolCall").cloned().unwrap_or_else(|| json!({}));
-    let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("run_command");
-    let raw_args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
-
-    let conv_id = payload.get("conversationId").and_then(|v| v.as_str()).unwrap_or("");
-    let cwd = payload.get("cwd").and_then(|v| v.as_str());
-    let step_idx = extract_step_idx(payload);
-
-    if let Some(err_text) = extract_failure_text(payload) {
-        let mapped_lower = crate::hooks::bridge_clients::map_tool_name(tname)
-            .trim()
-            .to_ascii_lowercase();
-        let file_path = extract_tool_file_path(&raw_args);
-        if !file_path.is_empty()
-            && matches!(
-                mapped_lower.as_str(),
-                "read_file"
-                    | "view_file"
-                    | "read"
-                    | "edit_file"
-                    | "write_file"
-                    | "replace_file_content"
-                    | "multi_replace_file_content"
-            )
-        {
-            ledger_store.invalidate_path(conv_id, file_path, cwd, step_idx);
-        }
-        let mut body_args = serde_json::Map::new();
-        if let Some(cmd) = raw_args
-            .get("CommandLine")
-            .or_else(|| raw_args.get("command"))
-            .and_then(|v| v.as_str())
-        {
-            if !cmd.is_empty() {
-                body_args.insert("command".to_string(), json!(cmd));
-            }
-        }
-        if !file_path.is_empty() {
-            body_args.insert("path".to_string(), json!(file_path));
-        }
-        let engine = AgentHookEngine::new(storage.clone());
-        let res = engine.post_tool_call_with_error(
-            tname,
-            &Value::Object(body_args),
-            false,
-            Some(&err_text),
-        );
-        if let Some(rx) = res.recovery_prescription {
-            let mut hint = format!(
-                "[agent-body AOPCC 自愈处方 | {}] {}",
-                rx.failure_kind, rx.root_cause
-            );
-            if !rx.recovery_actions.is_empty() {
-                let actions: Vec<String> = rx.recovery_actions.into_iter().take(3).collect();
-                hint.push_str(" | 建议动作: ");
-                hint.push_str(&actions.join(" ; "));
-            }
-            append_rx_cache(payload, &hint);
-        }
-        return json!({});
-    }
-
-    let _reports = crate::hooks::write_through::handle_post_tool_write_through(
-        tname,
-        &raw_args,
-        conv_id,
-        cwd,
-        step_idx,
-        storage,
-        ledger_store,
-    );
-    let _captured =
-        crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
-    json!({})
 }
 
 fn merge_pre_invocation_notice(mut base: Value, notice: Option<String>) -> Value {
