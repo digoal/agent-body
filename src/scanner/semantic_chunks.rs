@@ -691,6 +691,30 @@ impl SemanticSegmentExtractor {
             }
             "svg" => slice_svg(path),
             "png" => slice_png_text_chunks(path),
+            "srt" | "vtt" => existing_text
+                .map(str::to_string)
+                .or_else(|| read_text_safely(path))
+                .map(|t| {
+                    let parsed = parse_srt_or_vtt(&t);
+                    if parsed.is_empty() {
+                        slice_generic_text(&t)
+                    } else {
+                        parsed
+                    }
+                })
+                .unwrap_or_default(),
+            "lrc" => existing_text
+                .map(str::to_string)
+                .or_else(|| read_text_safely(path))
+                .map(|t| {
+                    let parsed = parse_lrc(&t);
+                    if parsed.is_empty() {
+                        slice_generic_text(&t)
+                    } else {
+                        parsed
+                    }
+                })
+                .unwrap_or_default(),
             "mp3" | "mp4" | "wav" | "flac" | "ogg" | "m4a" | "mov" | "mkv" | "avi" | "webm" => {
                 slice_media_and_subtitles(path, existing_text)
             }
@@ -1051,6 +1075,17 @@ mod tests {
         .expect("search video");
         assert!(!vhits.is_empty());
         assert_eq!(vhits[0].matched_segment_locator.as_deref(), Some("00:00:42-00:01:05"));
+        let srt_str = srt.to_string_lossy().to_string();
+        let mp4_hit = vhits.iter().find(|h| h.asset.path == mp4_str).expect("mp4 hit");
+        assert_eq!(
+            mp4_hit.matched_segment_locator.as_deref(),
+            Some("00:00:42-00:01:05")
+        );
+        let srt_hit = vhits.iter().find(|h| h.asset.path == srt_str).expect("srt hit");
+        assert_eq!(
+            srt_hit.matched_segment_locator.as_deref(),
+            Some("00:00:42-00:01:05")
+        );
 
         // Verify OllamaAnnotator gracefully degrades to L1 when Ollama is unreachable
         let cfg = crate::config::AnnotationConfig {
