@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agent_body::coordination::task_claim::{
     generate_short_task_id, AtomicTaskClaimRegistry, ClaimError,
@@ -22,11 +22,12 @@ use ed25519_dalek::SigningKey;
 use sha2::{Digest, Sha256};
 
 fn deterministic_online_work(seed: usize) -> u8 {
-    let mut buf = seed.to_le_bytes().to_vec();
+    let mut buf = [0u8; 32];
+    buf[..8].copy_from_slice(&seed.to_le_bytes());
     for _ in 0..80 {
         let mut h = Sha256::new();
-        h.update(&buf);
-        buf = h.finalize().to_vec();
+        h.update(buf);
+        buf.copy_from_slice(&h.finalize());
     }
     buf[0]
 }
@@ -188,12 +189,12 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
     // Warm-up wave to eliminate cold CPU frequency / cache effects.
     let _warmup = run_online_wave(&scheduler);
 
-    // Interleave 5 (baseline, saturated) wave pairs to cancel OS/thermal drift.
-    let mut base_p99s = Vec::with_capacity(5);
-    let mut sat_p99s = Vec::with_capacity(5);
+    // Interleave 7 (baseline, saturated) wave pairs to cancel OS/thermal drift.
+    let mut base_p99s = Vec::with_capacity(7);
+    let mut sat_p99s = Vec::with_capacity(7);
     let rejected_offline = Arc::new(AtomicUsize::new(0));
 
-    for _ in 0..5 {
+    for _ in 0..7 {
         let mut base = run_online_wave(&scheduler);
         base_p99s.push(p99_nanos(&mut base));
 
@@ -220,28 +221,39 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
         ));
 
         let stop = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(Barrier::new(2));
         let sat_val = thread::scope(|s| {
             let st = Arc::clone(&stop);
+            let rd = Arc::clone(&started);
             let rej = Arc::clone(&rejected_offline);
             let sa = scope_a.clone();
             let sb = scope_b.clone();
             let sched_ref = &scheduler;
             s.spawn(move || {
                 let mut i = 0usize;
+                let mut signaled = false;
                 while !st.load(Ordering::Relaxed) {
-                    let target = if i.is_multiple_of(2) { &sa } else { &sb };
-                    if let Err(QuotaDeniedError::TrackSaturated { .. }) =
-                        sched_ref.try_acquire(target, TrafficTrack::OfflineConsolidation)
-                    {
-                        rej.fetch_add(1, Ordering::Relaxed);
+                    for _ in 0..16 {
+                        let target = if i.is_multiple_of(2) { &sa } else { &sb };
+                        if let Err(QuotaDeniedError::TrackSaturated { .. }) =
+                            sched_ref.try_acquire(target, TrafficTrack::OfflineConsolidation)
+                        {
+                            rej.fetch_add(1, Ordering::Relaxed);
+                        }
+                        i += 1;
                     }
-                    i += 1;
-                    if i.is_multiple_of(16) {
-                        thread::yield_now();
+                    if !signaled {
+                        signaled = true;
+                        rd.wait();
                     }
+                    thread::sleep(Duration::from_micros(250));
+                }
+                if !signaled {
+                    rd.wait();
                 }
             });
 
+            started.wait();
             let mut saturated = run_online_wave(&scheduler);
             let p99 = p99_nanos(&mut saturated);
             stop.store(true, Ordering::Relaxed);
@@ -260,7 +272,7 @@ fn m4_dual_track_vqueue_offline_saturation_keeps_online_p99_jitter_under_15pct()
     let baseline_p99 = base_p99s[base_p99s.len() / 2];
     let sat_p99 = sat_p99s[sat_p99s.len() / 2];
 
-    assert!(rejected_offline.load(Ordering::Relaxed) > 0);
+    assert!(rejected_offline.load(Ordering::Relaxed) >= 7 * 16);
     let ratio = (sat_p99 as f64) / (baseline_p99.max(1) as f64);
     let max_ratio = if cfg!(debug_assertions) { 1.35 } else { 1.15 };
     println!(

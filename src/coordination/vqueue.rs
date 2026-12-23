@@ -217,21 +217,37 @@ impl VirtualQueueScheduler {
         let mut guard = pools
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.len() > 1024 && !guard.contains_key(scope) {
+        if let Some(slot) = guard.get_mut(scope) {
+            if slot.in_flight >= slot.limit {
+                return Err(QuotaDeniedError::TrackSaturated {
+                    scope: scope.clone(),
+                    track,
+                    limit: slot.limit,
+                });
+            }
+            slot.in_flight += 1;
+            return Ok(QuotaPermit {
+                pools: Arc::clone(pools),
+                scope: scope.clone(),
+                track,
+                released: false,
+            });
+        }
+
+        if guard.len() > 1024 {
             guard.retain(|_, s| !(s.in_flight == 0 && s.limit == default_limit));
         }
-        let slot = guard
-            .entry(scope.clone())
-            .or_insert_with(|| TrackSlot::new(default_limit));
-
-        if slot.in_flight >= slot.limit {
+        if default_limit == 0 {
+            guard.insert(scope.clone(), TrackSlot::new(0));
             return Err(QuotaDeniedError::TrackSaturated {
                 scope: scope.clone(),
                 track,
-                limit: slot.limit,
+                limit: 0,
             });
         }
-        slot.in_flight += 1;
+        let mut slot = TrackSlot::new(default_limit);
+        slot.in_flight = 1;
+        guard.insert(scope.clone(), slot);
 
         Ok(QuotaPermit {
             pools: Arc::clone(pools),
@@ -368,5 +384,26 @@ mod tests {
         let _p2 = scheduler
             .try_acquire(&s2, TrafficTrack::OnlineInteractive)
             .expect("s2 isolated from s1");
+    }
+
+    #[test]
+    fn cold_path_zero_default_limit_rejects_and_keeps_zero_in_flight() {
+        let scope = QuotaScope::new("host-z", "repo-z", "worker");
+        let scheduler = VirtualQueueScheduler::with_defaults(0, 0);
+
+        let err = scheduler
+            .try_acquire(&scope, TrafficTrack::OnlineInteractive)
+            .expect_err("zero default limit must reject on cold path");
+        assert!(matches!(
+            err,
+            QuotaDeniedError::TrackSaturated {
+                track: TrafficTrack::OnlineInteractive,
+                limit: 0,
+                ..
+            }
+        ));
+        let snap = scheduler.snapshot(&scope);
+        assert_eq!(snap.online_in_flight, 0);
+        assert_eq!(snap.max_online, 0);
     }
 }
