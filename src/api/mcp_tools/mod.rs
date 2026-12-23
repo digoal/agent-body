@@ -4,6 +4,7 @@ use crate::storage::Storage;
 
 
 mod body_handlers;
+mod body_state_handlers;
 mod core_handlers;
 mod infra_handlers;
 mod memory_gov_handlers;
@@ -595,4 +596,40 @@ pub(super) fn handle_body_state_locks(
         }
         other => bail!("未知 locks 子操作: {}（可选 list/acquire/renew/release/check）", other),
     }
+}
+
+pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(|v| v.as_str())
+}
+
+pub(super) fn arg_str_trimmed<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    arg_str(args, key).map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub(super) fn arg_str_any<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| arg_str(args, k))
+}
+
+pub(super) fn arg_str_any_trimmed<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|k| arg_str_trimmed(args, k))
+}
+
+pub(super) fn arg_u64(args: &Value, key: &str, default: u64) -> u64 {
+    args.get(key).and_then(|v| v.as_u64()).unwrap_or(default)
+}
+
+pub(super) fn arg_usize(args: &Value, key: &str, default: usize) -> usize {
+    arg_u64(args, key, default as u64) as usize
+}
+
+pub(super) fn arg_bool(args: &Value, key: &str, default: bool) -> bool {
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
+}
+
+pub(super) fn arg_f32_opt(args: &Value, key: &str) -> Option<f32> {
+    args.get(key).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+pub(super) fn pretty_json<T: serde::Serialize>(val: &T) -> Result<String> {
+    Ok(serde_json::to_string_pretty(val)?)
 }

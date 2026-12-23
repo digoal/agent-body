@@ -462,9 +462,14 @@ def collect_mcp_surface() -> dict[str, Any]:
                     if not body_state_params:
                         body_state_params = re.findall(r'"([a-z0-9_]+)"\s*:\s*\{', props_block)
 
-    handlers_text = prod_part(read_text_safe(ROOT / "src" / "api" / "mcp_tools" / "body_handlers.rs"))
+    bs_handlers_path = ROOT / "src" / "api" / "mcp_tools" / "body_state_handlers.rs"
+    if not bs_handlers_path.exists():
+        bs_handlers_path = ROOT / "src" / "api" / "mcp_tools" / "body_handlers.rs"
+    handlers_text = prod_part(read_text_safe(bs_handlers_path))
     body_state_handler_arms = 0
-    bs_match_idx = handlers_text.find('"body_state" =>')
+    bs_match_idx = handlers_text.find("fn handle_body_state(")
+    if bs_match_idx == -1:
+        bs_match_idx = handlers_text.find('"body_state" =>')
     if bs_match_idx != -1:
         arm_block = extract_balanced_block(
             handlers_text, handlers_text.find("{", bs_match_idx), "{", "}"
