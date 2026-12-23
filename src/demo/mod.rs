@@ -217,7 +217,7 @@ impl DemoEngine {
 
         let ledger_summary = storage.query_effectiveness_ledger("all", None, 5).ok();
         let latest_run = storage
-            .list_benchmark_runs(1)
+            .list_benchmark_runs(1, false)
             .ok()
             .and_then(|mut v| if v.is_empty() { None } else { Some(v.remove(0)) });
 

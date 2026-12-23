@@ -497,10 +497,10 @@ impl CoordinationEngine {
             .as_ref()
             .map(|l| l.holder_agent.as_str())
             .unwrap_or(holder_agent);
-        let res = self.storage.delete_coordination_lock_if_holder_and_session(
+        let res = self.storage.delete_coordination_lock_scoped(
             lock_id,
             db_holder,
-            caller_session,
+            crate::storage::LockSessionScope::Require(caller_session),
         )?;
         if res {
             if let Some(l) = target_lock {

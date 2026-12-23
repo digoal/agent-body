@@ -5,7 +5,7 @@ use agent_body::storage::{
     BenchmarkRunRecord, BenchmarkStore, BodyCheckpointRecord, ChangeRecord, ContinuityStore,
     CoordinationLock, CoordinationStore, DuckDbStorageProvider, EffectivenessLedgerRecord,
     EventLogStore, EventQueryFilter, ExternalServiceRecord, FactEdgeRecord, FactNodeRecord,
-    KernelEventRecord, LinkRecord, LockWaitEntry, McpCatalogRecord, MemoryRecord,
+    KernelEventRecord, LinkRecord, LockSessionScope, LockWaitEntry, McpCatalogRecord, MemoryRecord,
     MeshDialogueRecord, MeshStore, MeshTransferRecord, PgStorageProvider, PlacementRule,
     ScanJobRecord, ScanPolicy, SkillCatalogRecord, SqliteStorageProvider, StorageProvider,
 };
@@ -576,7 +576,7 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
     })
     .expect("insert_benchmark_run");
     assert!(p.get_benchmark_run("bench-contract-1").expect("get_benchmark_run").is_some());
-    assert!(!p.list_benchmark_runs(10).expect("list_benchmark_runs").is_empty());
+    assert!(!p.list_benchmark_runs(10, false).expect("list_benchmark_runs").is_empty());
     assert!(p.delete_benchmark_run("bench-contract-1").expect("delete_benchmark_run"));
 
     p.insert_effectiveness_event(&EffectivenessLedgerRecord {
@@ -705,8 +705,8 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
     })
     .expect("insert_body_checkpoint");
     assert!(p
-        .get_latest_active_body_checkpoint("body-contract")
-        .expect("get_latest_active_body_checkpoint")
+        .get_latest_body_checkpoint("body-contract", None, "active")
+        .expect("get_latest_body_checkpoint")
         .is_some());
     assert_eq!(
         p.list_body_checkpoints(Some("active"), 10)
@@ -754,7 +754,7 @@ fn assert_auxiliary_narrow_stores_roundtrip(
         })
         .expect("narrow insert_benchmark_run");
     assert!(bench.get_benchmark_run(&run_id).expect("narrow get_benchmark_run").is_some());
-    assert!(!bench.list_all_benchmark_runs(10).expect("narrow list_all_benchmark_runs").is_empty());
+    assert!(!bench.list_benchmark_runs(10, true).expect("narrow list_benchmark_runs").is_empty());
     assert!(bench.delete_benchmark_run(&run_id).expect("narrow delete_benchmark_run"));
 
     let dlg_id = format!("dlg-aux-{tag}");
@@ -789,7 +789,7 @@ fn assert_auxiliary_narrow_stores_roundtrip(
         fast_weight_snapshot_id: None, fast_weight_base_model: None,
         workspace_root: None,
     }).expect("narrow insert_body_checkpoint");
-    assert!(cont.get_latest_active_body_checkpoint(&body_id).expect("narrow get_latest_active_body_checkpoint").is_some());
+    assert!(cont.get_latest_body_checkpoint(&body_id, None, "active").expect("narrow get_latest_body_checkpoint").is_some());
     assert!(cont.mark_body_checkpoint_resumed(&cp_id, "agy", &now).expect("narrow mark_body_checkpoint_resumed"));
 }
 
@@ -1378,13 +1378,13 @@ fn test_batch1_lock_timezone_session_and_duckdb_fencing() {
     );
     assert!(
         !sqlite
-            .delete_coordination_lock_if_holder_and_session(&lock.lock_id, "agent-a", Some("sess-B"))
+            .delete_coordination_lock_scoped(&lock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-B")))
             .expect("sqlite cross-session delete"),
         "cross-session delete must be rejected by SQLite"
     );
     assert!(
         sqlite
-            .delete_coordination_lock_if_holder_and_session(&lock.lock_id, "agent-a", Some("sess-A"))
+            .delete_coordination_lock_scoped(&lock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-A")))
             .expect("sqlite same-session delete"),
         "same-session delete must succeed in SQLite"
     );
@@ -1411,13 +1411,13 @@ fn test_batch1_lock_timezone_session_and_duckdb_fencing() {
     );
     assert!(
         !duck
-            .delete_coordination_lock_if_holder_and_session(&dlock.lock_id, "agent-a", Some("sess-B"))
+            .delete_coordination_lock_scoped(&dlock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-B")))
             .expect("duck cross-session delete"),
         "cross-session delete must be rejected by DuckDB"
     );
     assert!(
         duck
-            .delete_coordination_lock_if_holder_and_session(&dlock.lock_id, "agent-a", Some("sess-A"))
+            .delete_coordination_lock_scoped(&dlock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-A")))
             .expect("duck same-session delete"),
         "same-session delete must succeed in DuckDB"
     );
@@ -1457,13 +1457,13 @@ fn test_batch1_lock_timezone_session_and_duckdb_fencing() {
         );
         assert!(
             !pg_provider
-                .delete_coordination_lock_if_holder_and_session(&plock.lock_id, "agent-a", Some("sess-B"))
+                .delete_coordination_lock_scoped(&plock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-B")))
                 .expect("pg cross-session delete"),
             "cross-session delete must be rejected by PG"
         );
         assert!(
             pg_provider
-                .delete_coordination_lock_if_holder_and_session(&plock.lock_id, "agent-a", Some("sess-A"))
+                .delete_coordination_lock_scoped(&plock.lock_id, "agent-a", LockSessionScope::Require(Some("sess-A")))
                 .expect("pg same-session delete"),
             "same-session delete must succeed in PG"
         );

@@ -597,21 +597,13 @@ impl SqliteStorageProvider {
 }
 
 impl crate::storage::VitalsStatsStore for SqliteStorageProvider {
-    fn asset_vitals_stats(&self) -> Result<crate::storage::AssetVitalsStats> {
+    fn vitals_snapshot_stats(&self) -> Result<(crate::storage::AssetVitalsStats, crate::storage::FactGraphCounts)> {
         let conn = self.lock_conn()?;
         let (total, with_desc): (i64, i64) = conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(CASE WHEN description IS NOT NULL AND TRIM(description) <> '' THEN 1 ELSE 0 END), 0) FROM assets",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        Ok(crate::storage::AssetVitalsStats {
-            total_assets: total.max(0) as usize,
-            assets_with_description: with_desc.max(0) as usize,
-        })
-    }
-
-    fn fact_graph_counts(&self) -> Result<crate::storage::FactGraphCounts> {
-        let conn = self.lock_conn()?;
         let (total_nodes, total_edges, project_nodes, connected_project_nodes): (i64, i64, i64, i64) = conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM fact_nodes),
@@ -621,22 +613,33 @@ impl crate::storage::VitalsStatsStore for SqliteStorageProvider {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
-        Ok(crate::storage::FactGraphCounts {
-            total_nodes: total_nodes.max(0) as usize,
-            total_edges: total_edges.max(0) as usize,
-            project_nodes: project_nodes.max(0) as usize,
-            connected_project_nodes: connected_project_nodes.max(0) as usize,
-        })
+        Ok((
+            crate::storage::AssetVitalsStats {
+                total_assets: total.max(0) as usize,
+                assets_with_description: with_desc.max(0) as usize,
+            },
+            crate::storage::FactGraphCounts {
+                total_nodes: total_nodes.max(0) as usize,
+                total_edges: total_edges.max(0) as usize,
+                project_nodes: project_nodes.max(0) as usize,
+                connected_project_nodes: connected_project_nodes.max(0) as usize,
+            },
+        ))
     }
 }
 
 impl crate::storage::SessionChangesStore for SqliteStorageProvider {
-    fn list_changes_by_session(&self, session_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
-        self.impl_list_changes_by_session(session_id, limit)
-    }
-
-    fn list_changes_before(&self, before_iso: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
-        self.impl_list_changes_before(before_iso, limit)
+    fn query_changes(
+        &self,
+        query: crate::storage::ChangeQuery<'_>,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        match query {
+            crate::storage::ChangeQuery::BySession(sid) => self.impl_list_changes_by_session(sid, limit),
+            crate::storage::ChangeQuery::BeforeIso(before_iso) => {
+                self.impl_list_changes_before(before_iso, limit)
+            }
+        }
     }
 
     fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {

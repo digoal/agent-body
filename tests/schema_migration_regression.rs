@@ -237,7 +237,7 @@ fn test_legacy_sqlite_db_auto_migrates_losslessly_and_runs_benchmark_and_perf() 
     assert!(report_w1.total_body_tokens > 0);
 
     let all_runs = provider
-        .list_benchmark_runs(20)
+        .list_benchmark_runs(20, false)
         .expect("list benchmark runs after save");
     assert_eq!(all_runs.len(), 3, "应包含 1 条历史记录 + 2 条新跑批记录");
 

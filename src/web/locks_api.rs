@@ -405,7 +405,11 @@ pub(crate) fn handle_lock_release_with_policy(
                     );
                 }
             }
-            match storage.delete_coordination_lock_if_holder(&lock.lock_id, holder) {
+            match storage.delete_coordination_lock_scoped(
+                &lock.lock_id,
+                holder,
+                crate::storage::LockSessionScope::Any,
+            ) {
                 Ok(true) => WebResponse::success(serde_json::json!({
                     "released": true,
                     "lock_id": lock.lock_id,

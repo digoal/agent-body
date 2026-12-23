@@ -180,22 +180,6 @@ impl PgStorageProvider {
         Ok(affected > 0)
     }
 
-    pub(super) fn impl_renew_coordination_lock(
-        &self,
-        lock_id: &str,
-        holder_agent: &str,
-        expires_at: &str,
-        metadata: Option<&serde_json::Value>,
-    ) -> Result<bool> {
-        let mut client = self.lock_client()?;
-        let affected = client.execute(
-            "UPDATE coordination_locks SET expires_at = $1, metadata = COALESCE($2, metadata)
-             WHERE lock_id = $3 AND holder_agent = $4 AND expires_at::timestamptz > NOW()",
-            &[&expires_at, &metadata, &lock_id, &holder_agent],
-        )?;
-        Ok(affected > 0)
-    }
-
     pub(super) fn impl_renew_coordination_lock_for_session(
         &self,
         lock_id: &str,
@@ -222,39 +206,34 @@ impl PgStorageProvider {
         Ok(affected > 0)
     }
 
-    pub(super) fn impl_delete_coordination_lock_if_holder(
+    pub(super) fn impl_delete_coordination_lock_scoped(
         &self,
         lock_id: &str,
         holder_agent: &str,
+        session_scope: crate::storage::LockSessionScope<'_>,
     ) -> Result<bool> {
         let mut client = self.lock_client()?;
-        let affected = client.execute(
-            "DELETE FROM coordination_locks WHERE lock_id = $1 AND holder_agent = $2",
-            &[&lock_id, &holder_agent],
-        )?;
-        Ok(affected > 0)
-    }
-
-    pub(super) fn impl_delete_coordination_lock_if_holder_and_session(
-        &self,
-        lock_id: &str,
-        holder_agent: &str,
-        expected_session_id: Option<&str>,
-    ) -> Result<bool> {
-        let mut client = self.lock_client()?;
-        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(sid) => client.execute(
-                "DELETE FROM coordination_locks
-                 WHERE lock_id = $1 AND holder_agent = $2
-                   AND metadata->>'session_id' = $3",
-                &[&lock_id, &holder_agent, &sid],
-            )?,
-            None => client.execute(
-                "DELETE FROM coordination_locks
-                 WHERE lock_id = $1 AND holder_agent = $2
-                   AND COALESCE(metadata->>'session_id', '') = ''",
+        let affected = match session_scope {
+            crate::storage::LockSessionScope::Any => client.execute(
+                "DELETE FROM coordination_locks WHERE lock_id = $1 AND holder_agent = $2",
                 &[&lock_id, &holder_agent],
             )?,
+            crate::storage::LockSessionScope::Require(expected_session_id) => {
+                match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(sid) => client.execute(
+                        "DELETE FROM coordination_locks
+                         WHERE lock_id = $1 AND holder_agent = $2
+                           AND metadata->>'session_id' = $3",
+                        &[&lock_id, &holder_agent, &sid],
+                    )?,
+                    None => client.execute(
+                        "DELETE FROM coordination_locks
+                         WHERE lock_id = $1 AND holder_agent = $2
+                           AND COALESCE(metadata->>'session_id', '') = ''",
+                        &[&lock_id, &holder_agent],
+                    )?,
+                }
+            }
         };
         Ok(affected > 0)
     }
@@ -530,25 +509,13 @@ impl crate::storage::CoordinationStore for PgStorageProvider {
         self.impl_delete_coordination_lock(lock_id)
     }
 
-    fn delete_coordination_lock_if_holder(
+    fn delete_coordination_lock_scoped(
         &self,
         lock_id: &str,
         holder_agent: &str,
+        session_scope: crate::storage::LockSessionScope<'_>,
     ) -> Result<bool> {
-        self.impl_delete_coordination_lock_if_holder(lock_id, holder_agent)
-    }
-
-    fn delete_coordination_lock_if_holder_and_session(
-        &self,
-        lock_id: &str,
-        holder_agent: &str,
-        expected_session_id: Option<&str>,
-    ) -> Result<bool> {
-        self.impl_delete_coordination_lock_if_holder_and_session(
-            lock_id,
-            holder_agent,
-            expected_session_id,
-        )
+        self.impl_delete_coordination_lock_scoped(lock_id, holder_agent, session_scope)
     }
 
     fn get_coordination_lock(
@@ -577,16 +544,6 @@ impl crate::storage::CoordinationStore for PgStorageProvider {
         metadata: &serde_json::Value,
     ) -> Result<bool> {
         self.impl_update_coordination_lock_metadata(lock_id, metadata)
-    }
-
-    fn renew_coordination_lock(
-        &self,
-        lock_id: &str,
-        holder_agent: &str,
-        expires_at: &str,
-        metadata: Option<&serde_json::Value>,
-    ) -> Result<bool> {
-        self.impl_renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
     }
 
     fn renew_coordination_lock_for_session(

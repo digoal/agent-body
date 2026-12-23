@@ -238,33 +238,24 @@ impl DuckDbStorageProvider {
     }
 
 
-    pub(super) fn impl_list_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
+    pub(super) fn impl_list_benchmark_runs(&self, limit: usize, include_internal: bool) -> Result<Vec<BenchmarkRunRecord>> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
+        let sql = if include_internal {
             "SELECT run_id, suite_name, git_commit, app_version, host_fingerprint,
                     workload_count, total_baseline_tokens, total_body_tokens,
                     overall_token_savings_pct, overall_speedup_factor,
                     total_hazards_intercepted, total_noise_blocked, sla_passed,
                     results_json, report_sha256, duration_ms, created_at
-             FROM benchmark_runs WHERE run_id NOT LIKE 'perf:%' AND run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT ?1",
-        )?;
-        let rows = stmt
-            .query_map(params![limit as i64], Self::map_benchmark_run_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
-    }
-
-
-    pub(super) fn impl_list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
+             FROM benchmark_runs ORDER BY created_at DESC LIMIT ?1"
+        } else {
             "SELECT run_id, suite_name, git_commit, app_version, host_fingerprint,
                     workload_count, total_baseline_tokens, total_body_tokens,
                     overall_token_savings_pct, overall_speedup_factor,
                     total_hazards_intercepted, total_noise_blocked, sla_passed,
                     results_json, report_sha256, duration_ms, created_at
-             FROM benchmark_runs ORDER BY created_at DESC LIMIT ?1",
-        )?;
+             FROM benchmark_runs WHERE run_id NOT LIKE 'perf:%' AND run_id NOT LIKE 'awr:%' ORDER BY created_at DESC LIMIT ?1"
+        };
+        let mut stmt = conn.prepare(sql)?;
         let rows = stmt
             .query_map(params![limit as i64], Self::map_benchmark_run_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -837,50 +828,41 @@ impl DuckDbStorageProvider {
     }
 
 
-    pub(super) fn impl_get_latest_active_body_checkpoint(&self, body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT checkpoint_id, body_id, from_brain, session_id, goal_summary,
-                    active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
-                    next_step_hint, token_budget, status, evidence_sha256, created_at,
-                    resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
-             FROM body_checkpoints
-             WHERE status = 'active' AND (?1 = '' OR body_id = ?1)
-             ORDER BY created_at DESC LIMIT 1",
-        )?;
-        let mut rows = stmt.query_map(params![body_id], Self::map_body_checkpoint_row)?;
-        if let Some(r) = rows.next() {
-            Ok(Some(r?))
-        } else {
-            Ok(None)
-        }
-    }
-
-
-    pub(super) fn impl_get_latest_body_checkpoint_for_workspace(
+    pub(super) fn impl_get_latest_body_checkpoint(
         &self,
         body_id: &str,
-        workspace_root: &str,
+        workspace_root: Option<&str>,
         status: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT checkpoint_id, body_id, from_brain, session_id, goal_summary,
-                    active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
-                    next_step_hint, token_budget, status, evidence_sha256, created_at,
-                    resumed_by_brain, resumed_at, tx_epoch,
-                    fast_weight_snapshot_id, fast_weight_base_model, workspace_root
-             FROM body_checkpoints
-             WHERE status = ?1 AND workspace_root = ?2 AND (?3 = '' OR body_id = ?3)
-             ORDER BY created_at DESC LIMIT 1",
-        )?;
-        let mut rows = stmt.query_map(params![status, workspace_root, body_id], Self::map_body_checkpoint_row)?;
-        if let Some(r) = rows.next() {
-            Ok(Some(r?))
+        let row = if let Some(ws) = workspace_root {
+            let mut stmt = conn.prepare(
+                "SELECT checkpoint_id, body_id, from_brain, session_id, goal_summary,
+                        active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
+                        next_step_hint, token_budget, status, evidence_sha256, created_at,
+                        resumed_by_brain, resumed_at, tx_epoch,
+                        fast_weight_snapshot_id, fast_weight_base_model, workspace_root
+                 FROM body_checkpoints
+                 WHERE status = ?1 AND workspace_root = ?2 AND (?3 = '' OR body_id = ?3)
+                 ORDER BY created_at DESC LIMIT 1",
+            )?;
+            let mut rows = stmt.query_map(params![status, ws, body_id], Self::map_body_checkpoint_row)?;
+            rows.next().transpose()?
         } else {
-            Ok(None)
-        }
+            let mut stmt = conn.prepare(
+                "SELECT checkpoint_id, body_id, from_brain, session_id, goal_summary,
+                        active_files_json, active_locks_json, verified_facts_json, open_blockers_json,
+                        next_step_hint, token_budget, status, evidence_sha256, created_at,
+                        resumed_by_brain, resumed_at, tx_epoch,
+                        fast_weight_snapshot_id, fast_weight_base_model, workspace_root
+                 FROM body_checkpoints
+                 WHERE status = ?1 AND (?2 = '' OR body_id = ?2)
+                 ORDER BY created_at DESC LIMIT 1",
+            )?;
+            let mut rows = stmt.query_map(params![status, body_id], Self::map_body_checkpoint_row)?;
+            rows.next().transpose()?
+        };
+        Ok(row)
     }
 
 

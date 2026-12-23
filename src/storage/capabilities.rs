@@ -134,24 +134,33 @@ pub(crate) fn lock_same_owner(
     }
 }
 
+/// 多 Agent 协作锁释放的会话匹配范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockSessionScope<'a> {
+    /// 忽略会话标识，仅校验 `lock_id` 与 `holder_agent`。
+    Any,
+    /// 严格校验会话标识（`None` 或空白仅匹配无会话锁）。
+    Require(Option<&'a str>),
+}
+
+/// 变更流水查询条件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeQuery<'a> {
+    BySession(&'a str),
+    BeforeIso(&'a str),
+}
+
 /// 多 Agent 协作锁与等待队列存储端口。
 pub trait CoordinationStore: Send + Sync {
     fn insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool>;
     fn delete_coordination_lock(&self, lock_id: &str) -> Result<bool>;
-    fn delete_coordination_lock_if_holder(
+    fn delete_coordination_lock_scoped(
         &self,
         _lock_id: &str,
         _holder_agent: &str,
+        _session_scope: LockSessionScope<'_>,
     ) -> Result<bool> {
-        unsupported("CoordinationStore", "delete_coordination_lock_if_holder")
-    }
-    fn delete_coordination_lock_if_holder_and_session(
-        &self,
-        lock_id: &str,
-        holder_agent: &str,
-        _expected_session_id: Option<&str>,
-    ) -> Result<bool> {
-        self.delete_coordination_lock_if_holder(lock_id, holder_agent)
+        unsupported("CoordinationStore", "delete_coordination_lock_scoped")
     }
     fn get_coordination_lock(
         &self,
@@ -170,26 +179,16 @@ pub trait CoordinationStore: Send + Sync {
     ) -> Result<bool> {
         Ok(false)
     }
-    /// 仅更新已存在锁的 expires_at 与 metadata（绝不 INSERT，防止续期 TOCTOU 复活已释放锁）
-    fn renew_coordination_lock(
-        &self,
-        _lock_id: &str,
-        _holder_agent: &str,
-        _expires_at: &str,
-        _metadata: Option<&serde_json::Value>,
-    ) -> Result<bool> {
-        unsupported("CoordinationStore", "renew_coordination_lock")
-    }
     /// 原子按 holder_agent + 可选 session_id 续期已存在锁（防跨会话 TOCTOU）
     fn renew_coordination_lock_for_session(
         &self,
-        lock_id: &str,
-        holder_agent: &str,
+        _lock_id: &str,
+        _holder_agent: &str,
         _expected_session_id: Option<&str>,
-        expires_at: &str,
-        metadata: Option<&serde_json::Value>,
+        _expires_at: &str,
+        _metadata: Option<&serde_json::Value>,
     ) -> Result<bool> {
-        self.renew_coordination_lock(lock_id, holder_agent, expires_at, metadata)
+        unsupported("CoordinationStore", "renew_coordination_lock_for_session")
     }
 
     fn enqueue_lock_wait(&self, entry: &LockWaitEntry) -> Result<()>;
@@ -248,11 +247,12 @@ pub trait BenchmarkStore: Send + Sync {
     fn get_benchmark_run(&self, _run_id: &str) -> Result<Option<BenchmarkRunRecord>> {
         unsupported("BenchmarkStore", "get_benchmark_run")
     }
-    fn list_benchmark_runs(&self, _limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
+    fn list_benchmark_runs(
+        &self,
+        _limit: usize,
+        _include_internal: bool,
+    ) -> Result<Vec<BenchmarkRunRecord>> {
         unsupported("BenchmarkStore", "list_benchmark_runs")
-    }
-    fn list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.list_benchmark_runs(limit)
     }
     fn delete_benchmark_run(&self, _run_id: &str) -> Result<bool> {
         unsupported("BenchmarkStore", "delete_benchmark_run")
@@ -305,19 +305,13 @@ pub trait ContinuityStore: Send + Sync {
     fn insert_body_checkpoint(&self, _rec: &BodyCheckpointRecord) -> Result<()> {
         unsupported("ContinuityStore", "insert_body_checkpoint")
     }
-    fn get_latest_active_body_checkpoint(
+    fn get_latest_body_checkpoint(
         &self,
         _body_id: &str,
-    ) -> Result<Option<BodyCheckpointRecord>> {
-        unsupported("ContinuityStore", "get_latest_active_body_checkpoint")
-    }
-    fn get_latest_body_checkpoint_for_workspace(
-        &self,
-        _body_id: &str,
-        _workspace_root: &str,
+        _workspace_root: Option<&str>,
         _status: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
-        Ok(None)
+        unsupported("ContinuityStore", "get_latest_body_checkpoint")
     }
     fn list_body_checkpoints(
         &self,
@@ -354,23 +348,15 @@ pub struct FactGraphCounts {
 
 /// 稳态体征精确聚合统计能力（独立窄 trait，不扩大 StorageProvider 核心 66 方法契约）
 pub trait VitalsStatsStore: Send + Sync {
-    fn asset_vitals_stats(&self) -> Result<AssetVitalsStats> {
-        unsupported("VitalsStatsStore", "asset_vitals_stats")
-    }
-
-    fn fact_graph_counts(&self) -> Result<FactGraphCounts> {
-        unsupported("VitalsStatsStore", "fact_graph_counts")
+    fn vitals_snapshot_stats(&self) -> Result<(AssetVitalsStats, FactGraphCounts)> {
+        unsupported("VitalsStatsStore", "vitals_snapshot_stats")
     }
 }
 
 /// 按来源会话隔离检索变更流水（Issue 14，独立窄 trait，不扩大 StorageProvider 核心 66 方法契约）
 pub trait SessionChangesStore: Send + Sync {
-    fn list_changes_by_session(&self, _session_id: &str, _limit: usize) -> Result<Vec<ChangeRecord>> {
-        unsupported("SessionChangesStore", "list_changes_by_session")
-    }
-
-    fn list_changes_before(&self, _before_iso: &str, _limit: usize) -> Result<Vec<ChangeRecord>> {
-        unsupported("SessionChangesStore", "list_changes_before")
+    fn query_changes(&self, _query: ChangeQuery<'_>, _limit: usize) -> Result<Vec<ChangeRecord>> {
+        unsupported("SessionChangesStore", "query_changes")
     }
 
     fn prune_old_changes(&self, _before_iso: &str) -> Result<usize> {

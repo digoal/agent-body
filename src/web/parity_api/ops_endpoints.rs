@@ -637,7 +637,7 @@ pub fn handle_benchmark_run(req: &HttpRequest, storage: Arc<dyn StorageProvider>
 
 pub fn handle_benchmark_report(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
     let run_id = req.query_params.get("run_id").map(|s| s.as_str());
-    let history = match storage.list_benchmark_runs(20) {
+    let history = match storage.list_benchmark_runs(20, false) {
         Ok(list) => list,
         Err(e) => {
             return WebResponse::error(

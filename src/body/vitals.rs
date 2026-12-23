@@ -218,8 +218,8 @@ impl HomeostasisVitalsEngine {
             total_edges,
             proj_nodes_cnt,
             conn_proj_cnt,
-        ) = match (storage.asset_vitals_stats(), storage.fact_graph_counts()) {
-            (Ok(astats), Ok(gcounts)) => (
+        ) = match storage.vitals_snapshot_stats() {
+            Ok((astats, gcounts)) => (
                 astats.total_assets,
                 astats.assets_with_description,
                 gcounts.total_nodes,

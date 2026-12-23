@@ -148,8 +148,9 @@ impl DuckDbAnalyticsEngine {
             .ok()
             .and_then(|v| v.into_iter().next().map(|m| (m.id, m.status)))
             .unwrap_or_default();
-        let asset_count = source.asset_vitals_stats().map(|s| s.total_assets).unwrap_or(0);
-        let graph_counts = source.fact_graph_counts().ok();
+        let vitals_snap = source.vitals_snapshot_stats().ok();
+        let asset_count = vitals_snap.as_ref().map(|(s, _)| s.total_assets).unwrap_or(0);
+        let graph_counts = vitals_snap.map(|(_, g)| g);
         let counts_sig = (
             asset_count,
             graph_counts.as_ref().map(|g| g.total_nodes).unwrap_or(0),

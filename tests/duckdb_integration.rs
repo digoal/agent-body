@@ -418,8 +418,8 @@ fn test_duckdb_provider_parity_rules_links_stale_emb_perf_sandbox() {
         ..perf_rec.clone()
     };
     provider.insert_benchmark_run(&legacy_awr).expect("insert legacy awr");
-    assert!(provider.list_benchmark_runs(10).expect("list").is_empty());
-    assert_eq!(provider.list_all_benchmark_runs(10).expect("list all").len(), 2);
+    assert!(provider.list_benchmark_runs(10, false).expect("list").is_empty());
+    assert_eq!(provider.list_benchmark_runs(10, true).expect("list all").len(), 2);
     assert!(provider.delete_benchmark_run("perf:snap:duck-1").expect("del perf"));
     assert!(provider.delete_benchmark_run("awr:snap:duck-legacy").expect("del legacy awr"));
 

@@ -277,11 +277,8 @@ impl crate::storage::BenchmarkStore for PgStorageProvider {
     fn get_benchmark_run(&self, run_id: &str) -> Result<Option<BenchmarkRunRecord>> {
         self.impl_get_benchmark_run(run_id)
     }
-    fn list_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.impl_list_benchmark_runs(limit)
-    }
-    fn list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.impl_list_all_benchmark_runs(limit)
+    fn list_benchmark_runs(&self, limit: usize, include_internal: bool) -> Result<Vec<BenchmarkRunRecord>> {
+        self.impl_list_benchmark_runs(limit, include_internal)
     }
     fn delete_benchmark_run(&self, run_id: &str) -> Result<bool> {
         self.impl_delete_benchmark_run(run_id)
@@ -322,16 +319,13 @@ impl crate::storage::ContinuityStore for PgStorageProvider {
     fn insert_body_checkpoint(&self, rec: &BodyCheckpointRecord) -> Result<()> {
         self.impl_insert_body_checkpoint(rec)
     }
-    fn get_latest_active_body_checkpoint(&self, body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
-        self.impl_get_latest_active_body_checkpoint(body_id)
-    }
-    fn get_latest_body_checkpoint_for_workspace(
+    fn get_latest_body_checkpoint(
         &self,
         body_id: &str,
-        workspace_root: &str,
+        workspace_root: Option<&str>,
         status: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
-        self.impl_get_latest_body_checkpoint_for_workspace(body_id, workspace_root, status)
+        self.impl_get_latest_body_checkpoint(body_id, workspace_root, status)
     }
     fn list_body_checkpoints(&self, status_filter: Option<&str>, limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
         self.impl_list_body_checkpoints(status_filter, limit)
@@ -749,14 +743,14 @@ mod tests {
         provider.insert_benchmark_run(&perf_run).expect("insert perf");
         assert!(
             provider
-                .list_benchmark_runs(100)
+                .list_benchmark_runs(100, false)
                 .expect("filtered")
                 .iter()
                 .all(|r| !r.run_id.starts_with("perf:") && !r.run_id.starts_with("awr:"))
         );
         assert!(
             provider
-                .list_all_benchmark_runs(100)
+                .list_benchmark_runs(100, true)
                 .expect("all")
                 .iter()
                 .any(|r| r.run_id == perf_id)

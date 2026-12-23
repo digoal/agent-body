@@ -174,10 +174,10 @@ fn assert_backend_lock_invariants(provider: &dyn StorageProvider, backend: &str)
     );
     assert!(
         !provider
-            .delete_coordination_lock_if_holder_and_session(
+            .delete_coordination_lock_scoped(
                 &sessionless.lock_id,
                 "agent-a",
-                Some("sess-b"),
+                agent_body::storage::LockSessionScope::Require(Some("sess-b")),
             )
             .expect("delete sessionless with sess-b"),
         "{backend}: sess-b must not delete sessionless lock"
@@ -192,7 +192,11 @@ fn assert_backend_lock_invariants(provider: &dyn StorageProvider, backend: &str)
     );
     assert!(
         !provider
-            .delete_coordination_lock_if_holder_and_session(&orig.lock_id, "agent-a", None)
+            .delete_coordination_lock_scoped(
+                &orig.lock_id,
+                "agent-a",
+                agent_body::storage::LockSessionScope::Require(None),
+            )
             .expect("delete session lock with None"),
         "{backend}: None session must not delete session-bound lock"
     );
@@ -212,10 +216,10 @@ fn assert_backend_lock_invariants(provider: &dyn StorageProvider, backend: &str)
     );
     assert!(
         provider
-            .delete_coordination_lock_if_holder_and_session(
+            .delete_coordination_lock_scoped(
                 &orig.lock_id,
                 "agent-a",
-                Some("sess-a"),
+                agent_body::storage::LockSessionScope::Require(Some("sess-a")),
             )
             .expect("delete matching session"),
         "{backend}: matching session must delete"
@@ -234,7 +238,11 @@ fn assert_backend_lock_invariants(provider: &dyn StorageProvider, backend: &str)
     );
     assert!(
         provider
-            .delete_coordination_lock_if_holder_and_session(&sessionless.lock_id, "agent-a", None)
+            .delete_coordination_lock_scoped(
+                &sessionless.lock_id,
+                "agent-a",
+                agent_body::storage::LockSessionScope::Require(None),
+            )
             .expect("delete matching sessionless"),
         "{backend}: None session must delete sessionless lock"
     );

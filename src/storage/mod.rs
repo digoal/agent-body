@@ -20,8 +20,9 @@ use anyhow::Result;
 pub use models::*;
 pub use capabilities::{
     ArtifactRegistryStore, AssetSegmentStore, AssetVitalsStats, AuditStore, BenchmarkStore,
-    ContinuityStore, CoordinationStore, EventLogStore, FactEdgeLookupStore, FactGraphCounts,
-    MemoryGovernanceStore, MemoryTouchStore, MeshStore, SessionChangesStore, VitalsStatsStore,
+    ChangeQuery, ContinuityStore, CoordinationStore, EventLogStore, FactEdgeLookupStore,
+    FactGraphCounts, LockSessionScope, MemoryGovernanceStore, MemoryTouchStore, MeshStore,
+    SessionChangesStore, VitalsStatsStore,
 };
 pub use agent_body_sdk::{EventQueryFilter, KernelEventRecord};
 pub use spi::StorageProvider;
@@ -409,11 +410,11 @@ impl Storage {
         if sid.is_empty() {
             return Ok(Vec::new());
         }
-        self.provider.list_changes_by_session(sid, limit)
+        self.provider.query_changes(ChangeQuery::BySession(sid), limit)
     }
 
     pub fn list_changes_before(&self, before_iso: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
-        self.provider.list_changes_before(before_iso, limit)
+        self.provider.query_changes(ChangeQuery::BeforeIso(before_iso), limit)
     }
 
     pub fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
@@ -701,7 +702,7 @@ impl Storage {
         lock_id: &str,
         holder_agent: &str,
     ) -> Result<bool> {
-        self.provider.delete_coordination_lock_if_holder(lock_id, holder_agent)
+        self.provider.delete_coordination_lock_scoped(lock_id, holder_agent, LockSessionScope::Any)
     }
 
     pub fn delete_coordination_lock_if_holder_and_session(
@@ -710,10 +711,10 @@ impl Storage {
         holder_agent: &str,
         expected_session_id: Option<&str>,
     ) -> Result<bool> {
-        self.provider.delete_coordination_lock_if_holder_and_session(
+        self.provider.delete_coordination_lock_scoped(
             lock_id,
             holder_agent,
-            expected_session_id,
+            LockSessionScope::Require(expected_session_id),
         )
     }
 
@@ -830,11 +831,11 @@ impl Storage {
     }
 
     pub fn list_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.provider.list_benchmark_runs(limit)
+        self.provider.list_benchmark_runs(limit, false)
     }
 
     pub fn list_all_benchmark_runs(&self, limit: usize) -> Result<Vec<BenchmarkRunRecord>> {
-        self.provider.list_all_benchmark_runs(limit)
+        self.provider.list_benchmark_runs(limit, true)
     }
 
     pub fn delete_benchmark_run(&self, run_id: &str) -> Result<bool> {
@@ -875,7 +876,7 @@ impl Storage {
     }
 
     pub fn get_latest_active_body_checkpoint(&self, body_id: &str) -> Result<Option<BodyCheckpointRecord>> {
-        self.provider.get_latest_active_body_checkpoint(body_id)
+        self.provider.get_latest_body_checkpoint(body_id, None, "active")
     }
 
     pub fn get_latest_body_checkpoint_for_workspace(
@@ -885,7 +886,7 @@ impl Storage {
         status: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
         self.provider
-            .get_latest_body_checkpoint_for_workspace(body_id, workspace_root, status)
+            .get_latest_body_checkpoint(body_id, Some(workspace_root), status)
     }
 
     pub fn list_body_checkpoints(&self, status_filter: Option<&str>, limit: usize) -> Result<Vec<BodyCheckpointRecord>> {
@@ -896,12 +897,16 @@ impl Storage {
         self.provider.mark_body_checkpoint_resumed(checkpoint_id, by_brain, resumed_at)
     }
 
+    pub fn vitals_snapshot_stats(&self) -> Result<(AssetVitalsStats, FactGraphCounts)> {
+        self.provider.vitals_snapshot_stats()
+    }
+
     pub fn asset_vitals_stats(&self) -> Result<AssetVitalsStats> {
-        self.provider.asset_vitals_stats()
+        Ok(self.provider.vitals_snapshot_stats()?.0)
     }
 
     pub fn fact_graph_counts(&self) -> Result<FactGraphCounts> {
-        self.provider.fact_graph_counts()
+        Ok(self.provider.vitals_snapshot_stats()?.1)
     }
 }
 

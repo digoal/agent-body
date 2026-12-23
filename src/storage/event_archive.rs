@@ -191,7 +191,10 @@ fn archive_stale_changes<P: StorageProvider + ?Sized>(
     } else {
         max_per_cycle.saturating_add(1)
     };
-    let mut eligible = provider.list_changes_before(effective_cutoff_iso, fetch_limit)?;
+    let mut eligible = provider.query_changes(
+        crate::storage::ChangeQuery::BeforeIso(effective_cutoff_iso),
+        fetch_limit,
+    )?;
     if eligible.is_empty() {
         return Ok(());
     }
