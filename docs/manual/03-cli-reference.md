@@ -224,7 +224,7 @@ agent-body [OPTIONS] <COMMAND>
   - `--as-of-epoch <N>`: 可选双时态逻辑纪元时间旅行回放（仅查询 `tx_epoch <= N` 视图）
   - `--include-history`: 是否包含已覆盖的历史双时态事件版本
   - `--receipt`: 在输出末尾附加脱敏可校验召回回执（`agent-body.recall_receipt.v1`，含 `query_sha256`、`search_mode`/`fallback_reason` 与 `omitted` 预算裁剪追踪）
-  - **排序说明**: RRF 分数会综合命中计数（`hit_count`）与时间衰减权重，因此连续执行相同查询时，第二次命中后分数小幅上升属预期行为。
+  - **排序说明**: RRF 分数会综合访问计数（`access_count`）热度加权与时间衰减权重，因此连续执行相同查询时，每次命中写回 `access_count` 后分数小幅上升属预期行为（与是否传 `--receipt` 无关）。
 - **示例**:
   ```bash
   agent-body memory search "Rust 选型" --hybrid --receipt
