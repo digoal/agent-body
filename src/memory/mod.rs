@@ -20,6 +20,7 @@ pub mod revision;
 pub mod digest;
 pub mod lineage;
 pub mod override_engine;
+mod override_exec;
 pub mod ppr;
 pub mod quality;
 pub mod quality_ops;
