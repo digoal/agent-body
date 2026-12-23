@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::shell_guard::{analyze_resolved_tokens, push_target, ShellAnalysis, ShellToken};
+use super::shell_guard_extract::{short_flag_has, take_flag_val};
 
 pub(super) fn extract_inline_script_writes(
     cmd_bin: &str,
@@ -27,12 +28,7 @@ pub(super) fn extract_inline_script_writes(
     let mut i = 0;
     while i < args.len() {
         let t = args[i].text.as_str();
-        if cmd_bin == "perl"
-            && (t == "-i"
-                || t.starts_with("-i")
-                || t == "--in-place"
-                || (t.starts_with('-') && !t.starts_with("--") && t.contains('i')))
-        {
+        if cmd_bin == "perl" && (t == "--in-place" || short_flag_has(t, 'i')) {
             perl_in_place = true;
             if t.contains('e') || t.contains('E') {
                 if let Some(code) = args.get(i + 1) {
@@ -42,21 +38,14 @@ pub(super) fn extract_inline_script_writes(
                     continue;
                 }
             }
-        } else if matches!(t, "-c" | "-e" | "-E" | "--eval") {
-            if let Some(code) = args.get(i + 1) {
-                script_snippets.push(code.text.clone());
-                saw_inline_flag = true;
-                i += 2;
-                continue;
-            }
-        } else if let Some(code) = t.strip_prefix("-c").or_else(|| t.strip_prefix("-e")).or_else(|| t.strip_prefix("-E")).or_else(|| t.strip_prefix("--eval=")) {
-            if !code.is_empty() {
-                script_snippets.push(code.to_string());
-                saw_inline_flag = true;
-            }
-        } else if matches!(t, "-m" | "-W" | "-I" | "-r" | "--require") {
-            i += 2;
+        } else if let Some(code) = ["-c", "-e", "-E"].iter().find_map(|f| take_flag_val(args, &mut i, Some(f), None))
+            .or_else(|| take_flag_val(args, &mut i, None, Some("--eval")))
+        {
+            script_snippets.push(code.to_string());
+            saw_inline_flag = true;
             continue;
+        } else if matches!(t, "-m" | "-W" | "-I" | "-r" | "--require") {
+            i += 2; continue;
         } else if !t.starts_with('-') {
             positional.push(t);
         }
@@ -90,18 +79,12 @@ pub(super) fn extract_awk_write_targets(
         let t = args[i].text.as_str();
         if matches!(t, "-F" | "-v" | "--field-separator" | "--assign") {
             i += 2;
-        } else if matches!(t, "-f" | "--file") {
+        } else if take_flag_val(args, &mut i, Some("-f"), Some("--file")).is_some() {
             saw_prog_file = true;
-            i += 2;
-        } else if t.starts_with("-f") || t.starts_with("--file=") {
-            saw_prog_file = true;
-            i += 1;
         } else if t.starts_with('-') {
             i += 1;
         } else {
-            if !saw_prog_file {
-                analyze_awk_program(t, cwd, out, seen_targets);
-            }
+            if !saw_prog_file { analyze_awk_program(t, cwd, out, seen_targets); }
             break;
         }
     }
@@ -294,36 +277,25 @@ fn handle_path_method(
             open_args.extend(split_top_level_args(method_inner));
             if parse_open_mode(&open_args, vars) != OpenModeKind::ReadOnly {
                 out.has_opaque_write = true;
-                if let Some(p) = path {
-                    push_target(p, cwd, out, seen_targets);
-                }
+                if let Some(p) = path { push_target(p, cwd, out, seen_targets); }
             } else if let Some(p) = path {
                 super::shell_guard::check_credential_read_target(p, cwd, out);
             }
         }
         "read_text" | "read_bytes" => {
-            if let Some(p) = path {
-                super::shell_guard::check_credential_read_target(p, cwd, out);
-            }
+            if let Some(p) = path { super::shell_guard::check_credential_read_target(p, cwd, out); }
         }
         "rename" | "replace" => {
             out.has_opaque_write = true;
-            if let Some(p) = path {
-                push_target(p, cwd, out, seen_targets);
-            }
-            if let Some(dst) = split_top_level_args(method_inner)
-                .first()
-                .and_then(|a| resolve_str_expr(a, vars))
-            {
+            if let Some(p) = path { push_target(p, cwd, out, seen_targets); }
+            if let Some(dst) = split_top_level_args(method_inner).first().and_then(|a| resolve_str_expr(a, vars)) {
                 push_target(&dst, cwd, out, seen_targets);
             }
         }
         "write_text" | "write_bytes" | "unlink" | "rmdir" | "touch" | "mkdir" | "chmod"
         | "symlink_to" | "hardlink_to" => {
             out.has_opaque_write = true;
-            if let Some(p) = path {
-                push_target(p, cwd, out, seen_targets);
-            }
+            if let Some(p) = path { push_target(p, cwd, out, seen_targets); }
         }
         _ => {}
     }
@@ -417,24 +389,22 @@ fn analyze_ruby_code(
     depth: usize,
 ) {
     let (str_vars, _) = collect_vars(code);
-    for (func, needs_mode) in [
-        ("File.write", false),
-        ("File.open", true),
-        ("File.delete", false),
-        ("File.unlink", false),
-        ("FileUtils.rm_rf", false),
-        ("FileUtils.rm_f", false),
-        ("FileUtils.rm", false),
-    ] {
-        for idx in find_call_sites(code, func, true, false) {
-            if let Some(inner) = extract_paren_body(&code[idx + func.len()..]) {
-                let args = split_top_level_args(inner);
-                let is_write = !needs_mode || parse_open_mode(&args, &str_vars) != OpenModeKind::ReadOnly;
-                if is_write {
-                    out.has_opaque_write = true;
-                    if let Some(p) = args.first().and_then(|a| resolve_str_expr(a, &str_vars)) {
-                        push_target(&p, cwd, out, seen_targets);
-                    }
+    const RUBY_MUTATIONS: &[(&str, &[usize], bool)] = &[
+        ("File.write", &[0], true),
+        ("File.delete", &[0], true),
+        ("File.unlink", &[0], true),
+        ("FileUtils.rm_rf", &[0], true),
+        ("FileUtils.rm_f", &[0], true),
+        ("FileUtils.rm", &[0], true),
+    ];
+    scan_call_arg_indices(code, RUBY_MUTATIONS, &str_vars, cwd, out, seen_targets);
+    for idx in find_call_sites(code, "File.open", true, false) {
+        if let Some(inner) = extract_paren_body(&code[idx + 9..]) {
+            let args = split_top_level_args(inner);
+            if parse_open_mode(&args, &str_vars) != OpenModeKind::ReadOnly {
+                out.has_opaque_write = true;
+                if let Some(p) = args.first().and_then(|a| resolve_str_expr(a, &str_vars)) {
+                    push_target(&p, cwd, out, seen_targets);
                 }
             }
         }
@@ -471,7 +441,7 @@ fn collect_vars(code: &str) -> (HashMap<String, String>, HashMap<String, String>
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if let Some((lhs, rhs)) = split_simple_assignment(trimmed) {
+        if let Some((lhs, rhs)) = split_top_level_kwarg(trimmed) {
             if let Some(lit) = unquote_literal(rhs) {
                 str_vars.insert(lhs.to_string(), lit);
             } else if let Some(inner) = rhs.strip_prefix("Path").and_then(extract_paren_body) {
@@ -703,18 +673,6 @@ fn split_top_level_kwarg(expr: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn split_simple_assignment(stmt: &str) -> Option<(&str, &str)> {
-    let eq = stmt.find('=')?;
-    if stmt[eq + 1..].starts_with('=') {
-        return None;
-    }
-    let lhs = stmt[..eq].trim();
-    if lhs.is_empty() || !lhs.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return None;
-    }
-    Some((lhs, stmt[eq + 1..].trim()))
-}
-
 fn unquote_literal(expr: &str) -> Option<String> {
     let e = expr.trim();
     let e = e.strip_prefix('r').filter(|s| s.starts_with('\'') || s.starts_with('"')).unwrap_or(e);
@@ -801,18 +759,10 @@ pub(super) fn dispatch_xargs(
     let mut i = 0;
     while i < args.len() {
         let t = args[i].text.as_str();
-        if t == "-I" {
-            replace_str = args.get(i + 1).map(|s| s.text.as_str());
-            i += 2;
-        } else if let Some(r) = t.strip_prefix("-I").filter(|s| !s.is_empty()) {
+        if t == "--replace" {
+            replace_str = Some("{}"); i += 1;
+        } else if let Some(r) = take_flag_val(args, &mut i, Some("-I"), Some("--replace")) {
             replace_str = Some(r);
-            i += 1;
-        } else if let Some(r) = t.strip_prefix("--replace=") {
-            replace_str = Some(r);
-            i += 1;
-        } else if t == "--replace" {
-            replace_str = Some("{}");
-            i += 1;
         } else if matches!(
             t,
             "-n" | "-L" | "-P" | "-s" | "-a" | "-d" | "-E" | "-e"
@@ -847,65 +797,5 @@ pub(super) fn dispatch_xargs(
         let mut storage: Vec<ShellToken> = inner_template.iter().map(|s| ShellToken::new_unquoted((*s).to_string())).collect();
         storage.extend(piped_items.iter().cloned().map(ShellToken::new_unquoted));
         run_tokens(storage, out, seen_targets);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::shell_guard::{analyze_shell_command, check_critical_path};
-    use super::*;
-
-    fn analyze_py(code: &str) -> ShellAnalysis {
-        let mut out = ShellAnalysis::default();
-        let mut seen = HashSet::new();
-        analyze_inline_script_code("python3", code, Some("/tmp/ws"), &mut out, &mut seen, 0);
-        out
-    }
-
-    #[test]
-    fn test_python_open_read_only_vs_write() {
-        for ro in [
-            "open('/etc/passwd').read()",
-            "open('data.txt', 'r').read()",
-            "open('data.txt', 'rb').read()",
-            "open('data.txt', mode='rt').read()",
-            "import json; json.load(open('cfg.json'))",
-            "from pathlib import Path; Path('notes.md').read_text()",
-            "from pathlib import Path; Path('cfg.json').open('r').read()",
-        ] {
-            let a = analyze_py(ro);
-            assert!(
-                a.write_targets.is_empty() && !a.has_opaque_write,
-                "expected read-only for `{ro}`, got {:?}",
-                a
-            );
-        }
-
-        let w1 = analyze_py("open('/etc/passwd', 'w').write('x')");
-        assert!(w1.write_targets.iter().any(|p| p == "/etc/passwd"));
-        assert!(check_critical_path("/etc/passwd").is_some());
-
-        let w2 = analyze_py("open('out.txt', 'a').write('x')");
-        assert!(w2.write_targets.iter().any(|p| p == "/tmp/ws/out.txt"));
-
-        let w3 = analyze_py("p = '/tmp/ws/v.txt'; open(p, mode='r+').write('x')");
-        assert!(w3.write_targets.iter().any(|p| p == "/tmp/ws/v.txt"));
-
-        let w4 = analyze_py("from pathlib import Path; p = Path('p.txt'); p.write_text('hi')");
-        assert!(w4.write_targets.iter().any(|p| p == "/tmp/ws/p.txt"));
-
-        let w5 = analyze_py("from pathlib import Path; Path('q.bin').write_bytes(b'1')");
-        assert!(w5.write_targets.iter().any(|p| p == "/tmp/ws/q.bin"));
-    }
-
-    #[test]
-    fn test_awk_and_perl_inline_writes() {
-        let awk_res = analyze_shell_command(r#"awk 'BEGIN{print "x" > "/etc/passwd"}'"#, None);
-        assert!(awk_res.write_targets.iter().any(|p| p == "/etc/passwd"));
-        assert!(!awk_res.critical_path_hits.is_empty());
-
-        let perl_res = analyze_shell_command("perl -pi -e s/a/b/ /etc/hosts", None);
-        assert!(perl_res.write_targets.iter().any(|p| p == "/etc/hosts"));
-        assert!(!perl_res.critical_path_hits.is_empty());
     }
 }

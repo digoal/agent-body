@@ -374,3 +374,103 @@ fn test_aud033_heredoc_escaped_quote_does_not_swallow_delimiter() {
         "escaped quote before heredoc must not suppress body parsing: {r:?}"
     );
 }
+
+#[test]
+fn test_allowlist_servers_and_tunnels() {
+    let cases = [
+        ("python3 manage.py runserver 18080", Some(18080)),
+        ("python3 manage.py runserver 0.0.0.0:18081", Some(18081)),
+        ("python3 -m http.server 18082", Some(18082)),
+        ("cargo run -p agent-body -- --port 18083", Some(18083)),
+        ("cargo run -p 18083", None),
+        ("kubectl port-forward svc/web 18084:80", Some(18084)),
+        ("ssh -L 18085:127.0.0.1:80 user@host", Some(18085)),
+        ("ssh -D 18086 user@host", Some(18086)),
+        ("socat TCP-LISTEN:18087,fork TCP:127.0.0.1:80", Some(18087)),
+        ("go run . --addr :18088", Some(18088)),
+        ("streamlit run app.py --server.port 18089", Some(18089)),
+        ("dotnet run --urls http://0.0.0.0:18090", Some(18090)),
+        ("nc -lk 18091", Some(18091)),
+        ("php -S 127.0.0.1:18092", Some(18092)),
+        ("docker run -p 18093:80 nginx", Some(18093)),
+        ("PORT=18094 npm run dev", Some(18094)),
+    ];
+    for (cmd, expected) in cases {
+        assert_eq!(
+            analyze_shell_command(cmd, None).listen_port,
+            expected,
+            "unexpected listen_port for `{cmd}`"
+        );
+    }
+}
+
+#[test]
+fn test_client_commands_never_false_positive() {
+    for cmd in [
+        "pg_dump -h 127.0.0.1 -p 15433 postgres",
+        "ps -p 1234",
+        "patch -p1 -i foo.patch",
+        "ssh -p 2222 user@host",
+        "nc 127.0.0.1 18080",
+        "docker-compose ps",
+        "custom_tool -p 18080",
+        "PORT=18080 npm install",
+    ] {
+        assert_eq!(
+            analyze_shell_command(cmd, None).listen_port,
+            None,
+            "false positive listen_port for `{cmd}`"
+        );
+    }
+}
+
+#[test]
+fn test_python_open_read_only_vs_write() {
+    let analyze_py = |code: &str| {
+        let cmd = format!("python3 - <<'PY'\n{code}\nPY");
+        analyze_shell_command(&cmd, Some("/tmp/ws"))
+    };
+    for ro in [
+        "open('/etc/passwd').read()",
+        "open('data.txt', 'r').read()",
+        "open('data.txt', 'rb').read()",
+        "open('data.txt', mode='rt').read()",
+        "import json; json.load(open('cfg.json'))",
+        "from pathlib import Path; Path('notes.md').read_text()",
+        "from pathlib import Path; Path('cfg.json').open('r').read()",
+    ] {
+        let a = analyze_py(ro);
+        assert!(
+            a.write_targets.is_empty() && !a.has_opaque_write,
+            "expected read-only for `{ro}`, got {:?}",
+            a
+        );
+    }
+
+    let w1 = analyze_py("open('/etc/passwd', 'w').write('x')");
+    assert!(w1.write_targets.iter().any(|p| p == "/etc/passwd"));
+    assert!(agent_body::hooks::shell_guard::check_critical_path("/etc/passwd").is_some());
+
+    let w2 = analyze_py("open('out.txt', 'a').write('x')");
+    assert!(w2.write_targets.iter().any(|p| p == "/tmp/ws/out.txt"));
+
+    let w3 = analyze_py("p = '/tmp/ws/v.txt'; open(p, mode='r+').write('x')");
+    assert!(w3.write_targets.iter().any(|p| p == "/tmp/ws/v.txt"));
+
+    let w4 = analyze_py("from pathlib import Path; p = Path('p.txt'); p.write_text('hi')");
+    assert!(w4.write_targets.iter().any(|p| p == "/tmp/ws/p.txt"));
+
+    let w5 = analyze_py("from pathlib import Path; Path('q.bin').write_bytes(b'1')");
+    assert!(w5.write_targets.iter().any(|p| p == "/tmp/ws/q.bin"));
+}
+
+#[test]
+fn test_awk_and_perl_inline_writes() {
+    let awk_res = analyze_shell_command(r#"awk 'BEGIN{print "x" > "/etc/passwd"}'"#, None);
+    assert!(awk_res.write_targets.iter().any(|p| p == "/etc/passwd"));
+    assert!(!awk_res.critical_path_hits.is_empty());
+
+    let perl_res = analyze_shell_command("perl -pi -e s/a/b/ /etc/hosts", None);
+    assert!(perl_res.write_targets.iter().any(|p| p == "/etc/hosts"));
+    assert!(!perl_res.critical_path_hits.is_empty());
+}

@@ -210,12 +210,7 @@ fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out
         return;
     }
     for raw in tokens[idx + 1..].iter().map(|t| t.text.trim()).filter(|s| !s.is_empty() && !s.starts_with('-')) {
-        let norm = normalize_shell_path(raw, cwd);
-        if let Some(desc) = check_credential_read_path(&norm).or_else(|| check_credential_read_path(raw)) {
-            if !out.critical_path_hits.iter().any(|(p, _)| p == &norm) {
-                out.critical_path_hits.push((norm, desc));
-            }
-        }
+        check_credential_read_target(raw, cwd, out);
     }
 }
 
@@ -226,9 +221,8 @@ fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {
 
     for line in cmd.lines() {
         if let Some((delim, mut body)) = pending.pop_front() {
-            if line.trim() == delim.as_str() {
-                bodies.push(body);
-            } else {
+            if line.trim() == delim.as_str() { bodies.push(body); }
+            else {
                 body.push_str(line);
                 body.push('\n');
                 pending.push_front((delim, body));
@@ -240,58 +234,38 @@ fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {
         let (mut i, mut in_sq, mut in_dq) = (0usize, false, false);
         while i + 1 < bytes.len() {
             let b = bytes[i];
-            if b == b'\\' && !in_sq {
-                i += 2;
-                continue;
-            }
-            if b == b'\'' && !in_dq {
-                in_sq = !in_sq;
-            } else if b == b'"' && !in_sq {
-                in_dq = !in_dq;
-            } else if !in_sq && !in_dq && b == b'<' && bytes[i + 1] == b'<' {
+            if b == b'\\' && !in_sq { i += 2; continue; }
+            if b == b'\'' && !in_dq { in_sq = !in_sq; }
+            else if b == b'"' && !in_sq { in_dq = !in_dq; }
+            else if !in_sq && !in_dq && b == b'<' && bytes[i + 1] == b'<' {
                 if bytes.get(i + 2) != Some(&b'<') {
                     let mut j = i + 2 + usize::from(bytes.get(i + 2) == Some(&b'-'));
-                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() { j += 1; }
                     if j < bytes.len() {
                         let delim = extract_heredoc_delim(&line[j..]);
-                        if !delim.is_empty() {
-                            pending.push_back((delim, String::new()));
-                        }
+                        if !delim.is_empty() { pending.push_back((delim, String::new())); }
                     }
                     i += 1;
-                } else {
-                    i += 2;
-                }
+                } else { i += 2; }
             }
             i += 1;
         }
     }
-    while let Some((_, body)) = pending.pop_front() {
-        bodies.push(body);
-    }
+    while let Some((_, body)) = pending.pop_front() { bodies.push(body); }
     (out_lines.join("\n"), bodies)
 }
 
 fn extract_heredoc_delim(rest: &str) -> String {
     let mut chars = rest.chars().peekable();
-    let quote = match chars.peek().copied() {
-        Some('\'' | '"') => chars.next(),
-        _ => None,
-    };
+    let quote = match chars.peek().copied() { Some('\'' | '"') => chars.next(), _ => None };
     let mut delim = String::new();
     for ch in chars {
         if let Some(q) = quote {
-            if ch == q {
-                break;
-            }
+            if ch == q { break; }
             delim.push(ch);
         } else if ch.is_ascii_whitespace() || matches!(ch, ';' | '&' | '|' | '>' | '<') {
             break;
-        } else if quote.is_none() && ch == '\\' {
-            continue;
-        } else {
+        } else if ch != '\\' {
             delim.push(ch);
         }
     }
@@ -301,92 +275,43 @@ fn extract_heredoc_delim(rest: &str) -> String {
 fn split_outside_quotes(cmd: &str, single_seps: &str, split_logical_ops: bool) -> Vec<String> {
     let mut segments = Vec::new();
     let mut cur = String::new();
+    let mut flush = |seg: &mut String| {
+        if !seg.trim().is_empty() { segments.push(std::mem::take(seg)); } else { seg.clear(); }
+    };
     let chars: Vec<char> = cmd.chars().collect();
     let (mut i, mut in_sq, mut in_dq, mut escaped, mut group_depth) = (0usize, false, false, false, 0usize);
 
     while i < chars.len() {
         let ch = chars[i];
-        if escaped {
-            cur.push(ch);
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if ch == '\\' && !in_sq {
-            cur.push(ch);
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if ch == '\'' && !in_dq {
-            in_sq = !in_sq;
-            cur.push(ch);
-            i += 1;
-            continue;
-        }
-        if ch == '"' && !in_sq {
-            in_dq = !in_dq;
-            cur.push(ch);
-            i += 1;
-            continue;
-        }
+        if escaped { cur.push(ch); escaped = false; i += 1; continue; }
+        if ch == '\\' && !in_sq { cur.push(ch); escaped = true; i += 1; continue; }
+        if ch == '\'' && !in_dq { in_sq = !in_sq; cur.push(ch); i += 1; continue; }
+        if ch == '"' && !in_sq { in_dq = !in_dq; cur.push(ch); i += 1; continue; }
         if !in_sq && !in_dq {
             if matches!(ch, '(' | '{') { group_depth += 1; }
             else if matches!(ch, ')' | '}') { group_depth = group_depth.saturating_sub(1); }
             if group_depth == 0 {
                 if (ch == '&' || ch == '|') && chars.get(i + 1) == Some(&ch) {
-                if split_logical_ops {
-                    if !cur.trim().is_empty() {
-                        segments.push(std::mem::take(&mut cur));
-                    } else {
-                        cur.clear();
+                    if split_logical_ops { flush(&mut cur); } else { cur.push(ch); cur.push(ch); }
+                    i += 2; continue;
+                }
+                if !split_logical_ops && ch == '|' && chars.get(i + 1) == Some(&'&') {
+                    flush(&mut cur); i += 2; continue;
+                }
+                if split_logical_ops && ch == '&' {
+                    let prev = i.checked_sub(1).and_then(|k| chars.get(k).copied());
+                    let next = chars.get(i + 1).copied();
+                    if next != Some('>') && !matches!(prev, Some('>') | Some('<') | Some('|')) {
+                        flush(&mut cur); i += 1; continue;
                     }
-                } else {
-                    cur.push(ch);
-                    cur.push(ch);
                 }
-                i += 2;
-                continue;
-            }
-            if !split_logical_ops && ch == '|' && chars.get(i + 1) == Some(&'&') {
-                if !cur.trim().is_empty() {
-                    segments.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
-                i += 2;
-                continue;
-            }
-            if split_logical_ops && ch == '&' {
-                let prev = i.checked_sub(1).and_then(|k| chars.get(k).copied());
-                let next = chars.get(i + 1).copied();
-                if next != Some('>') && !matches!(prev, Some('>') | Some('<') | Some('|')) {
-                    if !cur.trim().is_empty() {
-                        segments.push(std::mem::take(&mut cur));
-                    } else {
-                        cur.clear();
-                    }
-                    i += 1;
-                    continue;
-                }
-            }
-            if single_seps.contains(ch) {
-                if !cur.trim().is_empty() {
-                    segments.push(std::mem::take(&mut cur));
-                } else {
-                    cur.clear();
-                }
-                i += 1;
-                continue;
-            }
+                if single_seps.contains(ch) { flush(&mut cur); i += 1; continue; }
             }
         }
         cur.push(ch);
         i += 1;
     }
-    if !cur.trim().is_empty() {
-        segments.push(cur);
-    }
+    flush(&mut cur);
     segments
 }
 
@@ -666,59 +591,36 @@ fn strip_redirections_and_collect<'a>(
     while i < tokens.len() {
         let tok = &tokens[i];
         if !tok.quoted {
-            if tok.text == "<" || tok.text == "0<" {
+            let t = tok.text.as_str();
+            if matches!(t, "<" | "0<" | "<<<") {
                 if let Some(next_tok) = tokens.get(i + 1) {
-                    check_credential_read_target(&next_tok.text, cwd, out);
+                    if t == "<<<" { here_strings.push(next_tok.text.clone()); }
+                    else { check_credential_read_target(&next_tok.text, cwd, out); }
                 }
-                i += 2;
-                continue;
+                i += 2; continue;
             }
-            if tok.text == "<<<" {
-                if let Some(next_tok) = tokens.get(i + 1) {
-                    here_strings.push(next_tok.text.clone());
-                }
-                i += 2;
-                continue;
+            if let Some(rest) = t.strip_prefix("<<<") {
+                if !rest.is_empty() { here_strings.push(rest.to_string()); }
+                i += 1; continue;
             }
-            if let Some(rest) = tok.text.strip_prefix("<<<") {
-                if !rest.is_empty() {
-                    here_strings.push(rest.to_string());
-                }
-                i += 1;
-                continue;
-            }
-            if let Some(rest) = tok.text.strip_prefix("0<") {
-                check_credential_read_target(rest, cwd, out);
-                i += 1;
-                continue;
-            }
-            if tok.text.starts_with('<')
-                && !tok.text.starts_with("<<")
-                && !tok.text.starts_with("<(")
+            if let Some(rest) = t.strip_prefix("0<")
+                .or_else(|| (t.starts_with('<') && !t.starts_with("<<") && !t.starts_with("<(")).then(|| &t[1..]))
             {
-                check_credential_read_target(&tok.text[1..], cwd, out);
-                i += 1;
-                continue;
+                check_credential_read_target(rest, cwd, out);
+                i += 1; continue;
             }
-            if let Some(redir) = parse_inline_redir(&tok.text) {
+            if let Some(redir) = parse_inline_redir(t) {
                 match redir {
-                    InlineRedir::FdDup => {
-                        i += 1;
-                        continue;
-                    }
-                    InlineRedir::NextToken => {
-                        if let Some(next_tok) = tokens.get(i + 1) {
-                            check_block_dev_redir(&next_tok.text, out);
-                            push_target(&next_tok.text, cwd, out, seen_targets);
-                            i += 2;
-                            continue;
-                        }
-                    }
+                    InlineRedir::FdDup => { i += 1; continue; }
+                    InlineRedir::NextToken => if let Some(next_tok) = tokens.get(i + 1) {
+                        check_block_dev_redir(&next_tok.text, out);
+                        push_target(&next_tok.text, cwd, out, seen_targets);
+                        i += 2; continue;
+                    },
                     InlineRedir::Target(target) => {
                         check_block_dev_redir(target, out);
                         push_target(target, cwd, out, seen_targets);
-                        i += 1;
-                        continue;
+                        i += 1; continue;
                     }
                 }
             }
@@ -748,16 +650,17 @@ fn parse_inline_redir(s: &str) -> Option<InlineRedir<'_>> {
 }
 
 pub(super) fn check_block_dev_redir(target: &str, out: &mut ShellAnalysis) {
+    const DEV_PREFIXES: &[&str] = &["/dev/sd", "/dev/nvme", "/dev/vd", "/dev/hd", "/dev/disk"];
     let lower = target.to_ascii_lowercase();
-    if (lower.starts_with("/dev/sd")
-        || lower.starts_with("/dev/nvme")
-        || lower.starts_with("/dev/vd")
-        || lower.starts_with("/dev/hd")
-        || lower.starts_with("/dev/disk"))
-        && out.destructive_reason.is_none()
-    {
+    if DEV_PREFIXES.iter().any(|p| lower.starts_with(p)) && out.destructive_reason.is_none() {
         out.destructive_reason = Some("底层块设备重定向覆盖风险");
     }
+}
+
+fn parse_env_port(k: &str, v: &str) -> Option<u16> {
+    matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT")
+        .then(|| v.parse::<u16>().ok().filter(|&p| p >= 1))
+        .flatten()
 }
 
 fn is_env_assignment(s: &str) -> Option<(&str, &str)> {
@@ -795,18 +698,10 @@ fn analyze_pipeline_stage(
     let mut prefix_assigns: Vec<(&str, &str)> = Vec::new();
     while idx < tokens.len() {
         if let Some((k, v)) = is_env_assignment(&tokens[idx].text) {
-            if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
-                if let Ok(p) = v.parse::<u16>() {
-                    if p >= 1 {
-                        env_port = Some(p);
-                    }
-                }
-            }
+            if let Some(p) = parse_env_port(k, v) { env_port = Some(p); }
             prefix_assigns.push((k, v));
             idx += 1;
-        } else {
-            break;
-        }
+        } else { break; }
     }
     if idx >= tokens.len() {
         for (k, v) in prefix_assigns {
@@ -842,11 +737,7 @@ fn analyze_pipeline_stage(
         }
     }
     advance_wrapper_tokens(&tokens, &mut idx, |k, v| {
-        if matches!(k, "PORT" | "SERVER_PORT" | "HTTP_PORT") {
-            if let Ok(p) = v.parse::<u16>() {
-                if p >= 1 { env_port = Some(p); }
-            }
-        }
+        if let Some(p) = parse_env_port(k, v) { env_port = Some(p); }
     });
     if idx >= tokens.len() {
         return Vec::new();

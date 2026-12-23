@@ -8,7 +8,7 @@ use super::shell_guard::{
 };
 
 /// 统一解析 `-X val`、`--long val`、`--long=val`、`-Xval` 四种常见 CLI 选项值并推进索引。
-fn take_flag_val<'a>(
+pub(super) fn take_flag_val<'a>(
     args: &[&'a ShellToken],
     i: &mut usize,
     short: Option<&str>,
@@ -35,6 +35,25 @@ fn take_flag_val<'a>(
     None
 }
 
+pub(super) fn short_flag_has(t: &str, ch: char) -> bool {
+    t.starts_with('-') && !t.starts_with("--") && t[1..].contains(ch)
+}
+
+fn collect_positional_skipping_flags<'a>(
+    args: &[&'a ShellToken],
+    val_flags: &[&str],
+) -> Vec<&'a str> {
+    let mut pos = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if val_flags.contains(&t) { i += 2; continue; }
+        if t != "--" && !t.starts_with('-') { pos.push(t); }
+        i += 1;
+    }
+    pos
+}
+
 pub(super) fn extract_segment_write_targets(
     cmd_bin: &str,
     args: &[&ShellToken],
@@ -45,27 +64,14 @@ pub(super) fn extract_segment_write_targets(
 ) {
     match cmd_bin {
         "sed" => {
-            let mut in_place = false;
-            let mut has_script_flag = false;
-            let mut positional = Vec::new();
-            let mut i = 0;
+            let (mut in_place, mut has_script_flag, mut positional, mut i) = (false, false, Vec::new(), 0);
             while i < args.len() {
                 let t = args[i].text.as_str();
-                if t == "--in-place"
-                    || t.starts_with("--in-place=")
-                    || t == "-i"
-                    || t.starts_with("-i")
-                    || (t.starts_with('-') && !t.starts_with("--") && t.contains('i'))
-                {
+                if t == "--in-place" || t.starts_with("--in-place=") || short_flag_has(t, 'i') {
                     in_place = true;
                 } else if matches!(t, "-e" | "-f" | "--expression" | "--file") {
-                    has_script_flag = true;
-                    i += 1; // skip script/expression argument
-                } else if t.starts_with("-e")
-                    || t.starts_with("--expression=")
-                    || t.starts_with("-f")
-                    || t.starts_with("--file=")
-                {
+                    has_script_flag = true; i += 1;
+                } else if t.starts_with("-e") || t.starts_with("--expression=") || t.starts_with("-f") || t.starts_with("--file=") {
                     has_script_flag = true;
                 } else if !t.starts_with('-') {
                     positional.push(t);
@@ -73,39 +79,16 @@ pub(super) fn extract_segment_write_targets(
                 i += 1;
             }
             if in_place {
-                let files = if !has_script_flag && positional.len() >= 2 {
-                    &positional[1..]
-                } else {
-                    &positional[..]
-                };
-                for f in files {
-                    push_target(f, cwd, out, seen_targets);
-                }
+                let start = usize::from(!has_script_flag && positional.len() >= 2);
+                for f in &positional[start..] { push_target(f, cwd, out, seen_targets); }
             }
         }
         "rm" | "rmdir" | "unlink" | "shred" | "touch" | "mkdir" | "tee" => {
-            for a in args {
-                let t = a.text.as_str();
-                if t == "--" || t.starts_with('-') {
-                    continue;
-                }
-                push_target(t, cwd, out, seen_targets);
-            }
+            for t in collect_positional_skipping_flags(args, &[]) { push_target(t, cwd, out, seen_targets); }
         }
         "truncate" => {
-            let mut i = 0;
-            while i < args.len() {
-                let t = args[i].text.as_str();
-                if matches!(t, "-s" | "--size" | "-r" | "--reference") {
-                    i += 2;
-                    continue;
-                }
-                if t.starts_with('-') {
-                    i += 1;
-                    continue;
-                }
+            for t in collect_positional_skipping_flags(args, &["-s", "--size", "-r", "--reference"]) {
                 push_target(t, cwd, out, seen_targets);
-                i += 1;
             }
         }
         "chmod" | "chown" | "chgrp" => {
@@ -158,19 +141,17 @@ pub(super) fn extract_segment_write_targets(
                 }
                 i += 1;
             }
-            if let Some(dir) = target_dir {
-                push_target(dir, cwd, out, seen_targets);
+            let (dst, srcs): (Option<&str>, &[&str]) = if let Some(dir) = target_dir {
+                (Some(dir), &positional)
+            } else if let Some((d, s)) = positional.split_last() {
+                (Some(d), s)
+            } else {
+                (None, &[])
+            };
+            if let Some(d) = dst {
+                push_target(d, cwd, out, seen_targets);
                 if matches!(cmd_bin, "cp" | "install") {
-                    for src in &positional {
-                        super::shell_guard::check_credential_read_target(src, cwd, out);
-                    }
-                }
-            } else if let Some((dst, srcs)) = positional.split_last() {
-                push_target(dst, cwd, out, seen_targets);
-                if matches!(cmd_bin, "cp" | "install") {
-                    for src in srcs {
-                        super::shell_guard::check_credential_read_target(src, cwd, out);
-                    }
+                    for src in srcs { super::shell_guard::check_credential_read_target(src, cwd, out); }
                 }
             }
         }
@@ -183,12 +164,7 @@ pub(super) fn extract_segment_write_targets(
             }
         }
         "sqlite3" => {
-            let mut positional = Vec::new();
-            for a in args {
-                if !a.text.starts_with('-') {
-                    positional.push(a.text.as_str());
-                }
-            }
+            let positional = collect_positional_skipping_flags(args, &[]);
             if let Some(db_path) = positional.first() {
                 let rest = positional[1..].join(" ").to_ascii_lowercase();
                 let mutating_sql = [
@@ -248,48 +224,25 @@ fn extract_download_write_targets(
 
     while i < args.len() {
         let t = args[i].text.as_str();
-        if matches!(t, "-o" | "--output")
-            || (cmd_bin == "wget" && matches!(t, "-O" | "--output-document"))
-        {
-            explicit_output = true;
-            if let Some(dst) = args.get(i + 1) {
-                record_out(&dst.text, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(dst) = t
-            .strip_prefix("--output=")
-            .or_else(|| (cmd_bin == "wget").then(|| t.strip_prefix("--output-document=")).flatten())
-            .or_else(|| (t.len() > 2 && t.starts_with("-o")).then(|| &t[2..]))
-        {
+        if let Some(dst) = take_flag_val(args, &mut i, Some("-o"), Some("--output")) {
             explicit_output = true;
             record_out(dst, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
-            i += 1;
             continue;
         }
-        if cmd_bin == "curl" {
-            if matches!(t, "-O" | "--remote-name" | "--remote-name-all")
-                || (t.starts_with('-') && !t.starts_with("--") && t[1..].contains('O'))
-            {
-                curl_remote_name = true;
-                i += 1;
+        if cmd_bin == "wget" {
+            if let Some(dst) = take_flag_val(args, &mut i, Some("-O"), Some("--output-document")) {
+                explicit_output = true;
+                record_out(dst, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
                 continue;
             }
-            if let Some(dir) = take_flag_val(args, &mut i, None, Some("--output-dir")) {
+            if let Some(dir) = take_flag_val(args, &mut i, Some("-P"), Some("--directory-prefix")) {
                 dir_prefix = Some(normalize_shell_path(dir, cwd));
                 continue;
             }
-            if !t.starts_with('-') && (first_url.is_none() || (t.contains("://") && !first_url.is_some_and(|u| u.contains("://")))) {
-                first_url = Some(t);
-            }
-            i += 1;
-            continue;
-        }
-        if cmd_bin == "wget" && t.starts_with('-') && !t.starts_with("--") {
-            if let Some(o_pos) = t[1..].find('O') {
-                explicit_output = true;
+            if short_flag_has(t, 'O') {
+                let o_pos = t[1..].find('O').unwrap_or(0);
                 let after = &t[1 + o_pos + 1..];
+                explicit_output = true;
                 if !after.is_empty() {
                     record_out(after, dir_prefix.as_deref(), &mut stdout_output, out, seen_targets);
                     i += 1;
@@ -301,17 +254,22 @@ fn extract_download_write_targets(
                 }
                 continue;
             }
+            if t == "--spider" { spider = true; }
+            else if !t.starts_with('-') && first_url.is_none() { first_url = Some(t); }
+            i += 1;
+            continue;
         }
-        if cmd_bin == "wget" {
-            if let Some(dir) = take_flag_val(args, &mut i, Some("-P"), Some("--directory-prefix")) {
-                dir_prefix = Some(normalize_shell_path(dir, cwd));
-                continue;
-            }
-            if t == "--spider" {
-                spider = true;
-            } else if !t.starts_with('-') && first_url.is_none() {
-                first_url = Some(t);
-            }
+        if matches!(t, "-O" | "--remote-name" | "--remote-name-all") || short_flag_has(t, 'O') {
+            curl_remote_name = true;
+            i += 1;
+            continue;
+        }
+        if let Some(dir) = take_flag_val(args, &mut i, None, Some("--output-dir")) {
+            dir_prefix = Some(normalize_shell_path(dir, cwd));
+            continue;
+        }
+        if !t.starts_with('-') && (first_url.is_none() || (t.contains("://") && !first_url.is_some_and(|u| u.contains("://")))) {
+            first_url = Some(t);
         }
         i += 1;
     }
@@ -336,30 +294,16 @@ fn extract_rsync_write_targets(
     out: &mut ShellAnalysis,
     seen_targets: &mut HashSet<String>,
 ) {
-    let mut dry_run = false;
-    let mut positional = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let t = args[i].text.as_str();
-        const RSYNC_VAL_FLAGS: &[&str] = &[
-            "-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from",
-            "--files-from", "--bwlimit", "--chmod", "--chown", "--compare-dest", "--copy-dest",
-            "--link-dest", "--log-file", "--out-format", "--port", "--timeout", "--temp-dir",
-            "--backup-dir", "--suffix", "--iconv",
-        ];
-        if t == "--dry-run" || (t.starts_with('-') && !t.starts_with("--") && t.contains('n')) {
-            dry_run = true;
-        } else if RSYNC_VAL_FLAGS.contains(&t) {
-            i += 2;
-            continue;
-        } else if !t.starts_with('-') {
-            positional.push(t);
-        }
-        i += 1;
-    }
-    if dry_run || positional.len() < 2 {
-        return;
-    }
+    const RSYNC_VAL_FLAGS: &[&str] = &[
+        "-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from",
+        "--files-from", "--bwlimit", "--chmod", "--chown", "--compare-dest", "--copy-dest",
+        "--link-dest", "--log-file", "--out-format", "--port", "--timeout", "--temp-dir",
+        "--backup-dir", "--suffix", "--iconv",
+    ];
+    let dry_run = args.iter().any(|a| a.text == "--dry-run" || short_flag_has(&a.text, 'n'));
+    if dry_run { return; }
+    let positional = collect_positional_skipping_flags(args, RSYNC_VAL_FLAGS);
+    if positional.len() < 2 { return; }
     if let Some(dst) = positional.last() {
         let is_remote = match (dst.find(':'), dst.find('/')) {
             (Some(c), Some(s)) => c < s,
@@ -381,33 +325,17 @@ fn extract_patch_write_targets(
     let mut base_dir = cwd.map(str::to_string);
     let mut positional = Vec::new();
     let mut i = 0;
+    const PATCH_VAL_FLAGS: &[&str] = &[
+        "-i", "--input", "-p", "--strip", "-F", "--fuzz", "-B", "-Y", "-z", "-o", "-r", "-g", "-V",
+    ];
     while i < args.len() {
-        let t = args[i].text.as_str();
-        if matches!(t, "-d" | "--directory") {
-            if let Some(dir) = args.get(i + 1) {
-                base_dir = Some(normalize_shell_path(&dir.text, cwd));
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(dir) = t
-            .strip_prefix("--directory=")
-            .or_else(|| (t.len() > 2 && t.starts_with("-d")).then(|| &t[2..]))
-        {
+        if let Some(dir) = take_flag_val(args, &mut i, Some("-d"), Some("--directory")) {
             base_dir = Some(normalize_shell_path(dir, cwd));
-            i += 1;
             continue;
         }
-        if matches!(
-            t,
-            "-i" | "--input" | "-p" | "--strip" | "-F" | "--fuzz" | "-B" | "-Y" | "-z" | "-o" | "-r" | "-g" | "-V"
-        ) {
-            i += 2;
-            continue;
-        }
-        if !t.starts_with('-') {
-            positional.push(t);
-        }
+        let t = args[i].text.as_str();
+        if PATCH_VAL_FLAGS.contains(&t) { i += 2; continue; }
+        if !t.starts_with('-') { positional.push(t); }
         i += 1;
     }
     if let Some(orig) = positional.first() {
@@ -725,18 +653,8 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
     }
     match cmd_bin {
         "rm" => {
-            let mut has_r = false;
-            let mut targets = Vec::new();
-            for a in args {
-                let t = a.text.as_str();
-                if t == "--recursive" {
-                    has_r = true;
-                } else if t.starts_with('-') && !t.starts_with("--") && t.len() > 1 {
-                    has_r |= t.contains('r') || t.contains('R');
-                } else if !t.starts_with('-') {
-                    targets.push(t);
-                }
-            }
+            let has_r = args.iter().any(|a| a.text == "--recursive" || short_flag_has(&a.text, 'r') || short_flag_has(&a.text, 'R'));
+            let targets = collect_positional_skipping_flags(args, &[]);
             if has_r
                 && targets.iter().any(|t| {
                     const DANGER_EXACT: &[&str] = &[
@@ -808,14 +726,7 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
                 out.destructive_reason = Some("全局放开根目录权限将破坏系统安全模型");
             }
         }
-        "crontab"
-            if args.iter().any(|a| {
-                let t = a.text.as_str();
-                t == "-r"
-                    || t == "--remove"
-                    || (t.starts_with('-') && !t.starts_with("--") && t.contains('r'))
-            }) =>
-        {
+        "crontab" if args.iter().any(|a| a.text == "--remove" || short_flag_has(&a.text, 'r')) => {
             out.destructive_reason = Some("删除当前用户全部定时任务 (crontab -r)");
         }
         "shutdown" | "reboot" | "poweroff" | "halt" => {
