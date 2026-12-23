@@ -37,6 +37,7 @@ pub mod token_audit;
 pub(crate) mod token_audit_clients;
 pub(crate) mod token_audit_helpers;
 pub mod token_guard;
+pub(crate) mod token_guard_cmd;
 pub(crate) mod token_guard_templates;
 pub mod watermark;
 pub mod write_through;
