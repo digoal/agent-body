@@ -11,6 +11,7 @@ pub mod knowledge_terms;
 pub mod knowhow_extractor;
 pub mod manual_entry;
 pub mod manual_entry_graph;
+mod manual_entry_segments;
 pub mod epistemic;
 
 pub use capability::{CapabilityEngine, ToolCapability, CapabilityQueryResult};
