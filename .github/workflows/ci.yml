@@ -195,8 +195,9 @@ jobs:
         run: python3 scripts/verify_presentations.py
 
   release-artifacts:
-    name: Build Release Artifacts (${{ matrix.target }})
+    name: Build Release Artifacts (${{ matrix.label || matrix.target }})
     needs: [quality-and-test, pg-integration, release-benchmark, webui-e2e, security-audit]
+    if: ${{ success() && github.event_name != 'pull_request' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -204,16 +205,19 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            toolchain_targets: x86_64-unknown-linux-gnu
             asset_name: agent-body-linux-x86_64.tar.gz
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            toolchain_targets: aarch64-unknown-linux-gnu
             asset_name: agent-body-linux-arm64.tar.gz
           - os: macos-latest
+            label: macos-arm64+x86_64
             target: aarch64-apple-darwin
             asset_name: agent-body-macos-arm64.tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            asset_name: agent-body-macos-x86_64.tar.gz
+            extra_target: x86_64-apple-darwin
+            extra_asset_name: agent-body-macos-x86_64.tar.gz
+            toolchain_targets: aarch64-apple-darwin,x86_64-apple-darwin
 
     steps:
       - name: Checkout repository
@@ -222,13 +226,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.toolchain_targets }}
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
       - name: Ensure x86_64 smoke support on Apple Silicon
-        if: matrix.target == 'x86_64-apple-darwin' && runner.arch == 'ARM64'
+        if: (matrix.target == 'x86_64-apple-darwin' || matrix.extra_target == 'x86_64-apple-darwin') && runner.arch == 'ARM64'
         run: sudo softwareupdate --install-rosetta --agree-to-license
 
       - name: Pin reproducible build timestamp
@@ -249,6 +253,7 @@ jobs:
             --asset-name ${{ matrix.asset_name }} \
             --source-date-epoch "$SOURCE_DATE_EPOCH" \
             --binaries agent-body
+          rm -f dist/agent-body
 
       - name: Stage Cargo manifests for SBOM
         shell: bash
@@ -270,6 +275,7 @@ jobs:
       - name: Smoke-test packaged release binaries
         shell: bash
         run: |
+          rm -rf smoke_unpack
           mkdir -p smoke_unpack
           tar -xzf "dist/${{ matrix.asset_name }}" -C smoke_unpack
           file smoke_unpack/agent-body
@@ -280,6 +286,51 @@ jobs:
             '{asset: $asset, target: $target, smoke_passed: true}' \
             > "dist/${{ matrix.asset_name }}.smoke.json"
 
+      - name: Build secondary release binaries
+        if: ${{ matrix.extra_target != '' }}
+        run: |
+          cargo build --locked --release --target ${{ matrix.extra_target }} --bin agent-body
+
+      - name: Package secondary deterministic tarball and SHA-256
+        if: ${{ matrix.extra_target != '' }}
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.extra_target }}/release/agent-body" "dist/agent-body"
+          chmod +x "dist/agent-body"
+          python3 scripts/package_release.py \
+            --dist dist \
+            --target ${{ matrix.extra_target }} \
+            --asset-name ${{ matrix.extra_asset_name }} \
+            --source-date-epoch "$SOURCE_DATE_EPOCH" \
+            --binaries agent-body
+          rm -f dist/agent-body
+
+      - name: Generate secondary SBOM
+        if: ${{ matrix.extra_target != '' }}
+        uses: anchore/sbom-action@v0
+        with:
+          path: sbom_input/
+          format: cyclonedx-json
+          artifact-name: ${{ matrix.extra_asset_name }}.sbom.json
+          output-file: dist/${{ matrix.extra_asset_name }}.sbom.json
+          upload-artifact: false
+          upload-release-artifacts: false
+
+      - name: Smoke-test secondary packaged release binaries
+        if: ${{ matrix.extra_target != '' }}
+        shell: bash
+        run: |
+          rm -rf smoke_unpack
+          mkdir -p smoke_unpack
+          tar -xzf "dist/${{ matrix.extra_asset_name }}" -C smoke_unpack
+          file smoke_unpack/agent-body
+          ./smoke_unpack/agent-body --version
+          jq -n \
+            --arg asset "${{ matrix.extra_asset_name }}" \
+            --arg target "${{ matrix.extra_target }}" \
+            '{asset: $asset, target: $target, smoke_passed: true}' \
+            > "dist/${{ matrix.extra_asset_name }}.smoke.json"
+
       - name: Verify unsigned release artifact bundle
         shell: bash
         run: python3 scripts/verify_release.py --dist dist --unsigned
@@ -289,6 +340,15 @@ jobs:
         with:
           name: release-artifact-${{ matrix.target }}
           path: dist/${{ matrix.asset_name }}*
+          if-no-files-found: error
+          retention-days: 400
+
+      - name: Upload tested secondary release artifacts
+        if: ${{ matrix.extra_target != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifact-${{ matrix.extra_target }}
+          path: dist/${{ matrix.extra_asset_name }}*
           if-no-files-found: error
           retention-days: 400
 

@@ -535,6 +535,26 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertNotIn("path: dist/\n", ci_text)
         self.assertIn("python3 scripts/verify_release.py --dist dist --unsigned", ci_text)
 
+    def test_ci_workflow_consolidates_macos_release_artifacts_and_skips_pr_artifacts(self) -> None:
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        start = ci_text.index("  release-artifacts:")
+        end = ci_text.index("  security-audit:")
+        release_block = ci_text[start:end]
+
+        self.assertIn("if: ${{ success() && github.event_name != 'pull_request' }}", release_block)
+        self.assertEqual(release_block.count("os: macos-latest"), 1)
+        for triple in (
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+        ):
+            self.assertIn(triple, release_block)
+        self.assertIn("toolchain_targets: aarch64-apple-darwin,x86_64-apple-darwin", release_block)
+        self.assertIn("matrix.extra_target == 'x86_64-apple-darwin'", release_block)
+        self.assertIn("name: release-artifact-${{ matrix.target }}", release_block)
+        self.assertIn("name: release-artifact-${{ matrix.extra_target }}", release_block)
+
     def test_eval_default_ledger_path_is_persistent_and_synced(self) -> None:
         eval_text = (ROOT / "scripts/real_task_eval.py").read_text(encoding="utf-8")
         retro_text = (ROOT / "skills/agent-body-retrospective/scripts/retro_snapshot.py").read_text(encoding="utf-8")
