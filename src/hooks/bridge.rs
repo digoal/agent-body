@@ -186,16 +186,28 @@ pub fn handle_bridge_with_storage_for_client(
             .and_then(|pending| {
                 consume_pending_auto_capsule_with_storage(cfg, &payload, storage, &pending)
             });
-            merge_pre_invocation_notice(handle_pre_invocation(&payload), claim_notice)
+            let recall_notice =
+                crate::hooks::cognitive_loop::should_attempt_prompt_recall(cfg, &payload)
+                    .and_then(|req| {
+                        crate::hooks::cognitive_loop::recall_memories_for_prompt(
+                            cfg, storage, &req,
+                        )
+                    });
+            let combined_notice = match (claim_notice, recall_notice) {
+                (Some(a), Some(b)) => Some(format!("{}\n\n{}", a, b)),
+                (a, b) => a.or(b),
+            };
+            merge_pre_invocation_notice(handle_pre_invocation(&payload), combined_notice)
         }
         "stop" => handle_stop(client, &payload),
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
+            crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);
             handle_session_end(client, &payload)
         }
         "session_start" => handle_session_start(cfg, storage, &payload, client.as_str())?,
         "pre_tool" => handle_pre_tool_with_storage(&payload, cfg, storage),
-        "post_tool" => handle_post_tool_with_storage(&payload, storage),
+        "post_tool" => handle_post_tool_with_storage(cfg, &payload, storage),
         _ => json!({}),
     };
     Ok(render_outgoing_response(
@@ -314,23 +326,42 @@ where
 
     let canonical = match ev.as_str() {
         "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
-            let claim_notice = crate::hooks::session_context::take_pending_auto_capsule_consume(
-                cfg, &payload,
-            )
-            .and_then(|pending| match load_storage() {
-                Ok(storage) => {
-                    consume_pending_auto_capsule_with_storage(cfg, &payload, &storage, &pending)
+            let pending_capsule =
+                crate::hooks::session_context::take_pending_auto_capsule_consume(cfg, &payload);
+            let pending_recall =
+                crate::hooks::cognitive_loop::should_attempt_prompt_recall(cfg, &payload);
+            let combined_notice = if pending_capsule.is_some() || pending_recall.is_some() {
+                match load_storage() {
+                    Ok(storage) => {
+                        let claim_notice = pending_capsule.and_then(|pending| {
+                            consume_pending_auto_capsule_with_storage(
+                                cfg, &payload, &storage, &pending,
+                            )
+                        });
+                        let recall_notice = pending_recall.and_then(|req| {
+                            crate::hooks::cognitive_loop::recall_memories_for_prompt(
+                                cfg, &storage, &req,
+                            )
+                        });
+                        match (claim_notice, recall_notice) {
+                            (Some(a), Some(b)) => Some(format!("{}\n\n{}", a, b)),
+                            (a, b) => a.or(b),
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[HooksBridge][WARN] PreInvocation 加载存储失败: {}", e);
+                        None
+                    }
                 }
-                Err(e) => {
-                    eprintln!("[HooksBridge][WARN] 消费待接力自动胶囊失败: {}", e);
-                    None
-                }
-            });
-            merge_pre_invocation_notice(handle_pre_invocation(&payload), claim_notice)
+            } else {
+                None
+            };
+            merge_pre_invocation_notice(handle_pre_invocation(&payload), combined_notice)
         }
         "stop" => handle_stop(client, &payload),
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
+            crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);
             handle_session_end(client, &payload)
         }
         "pre_tool" => {
@@ -346,11 +377,12 @@ where
             }
         }
         "post_tool" => {
-            if let Some(fast) = try_post_tool_fast(&payload, ledger_store) {
+            if let Some(fast) = try_post_tool_fast(cfg, &payload, ledger_store) {
                 fast
             } else {
                 match load_storage() {
                     Ok(storage) => handle_post_tool_with_storage_and_ledger(
+                        cfg,
                         &payload,
                         &storage,
                         ledger_store,
@@ -2201,5 +2233,130 @@ mod tests {
             .as_str()
             .unwrap_or("");
         assert!(msg.contains("EDIT_TARGET_MISMATCH"), "expected EDIT_TARGET_MISMATCH: {}", msg);
+    }
+
+    #[test]
+    fn test_p1_cognitive_loop_zero_db_and_error_fix_recall() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let db_path = dir.path().join("body.db");
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db_path.clone(),
+            ..Default::default()
+        };
+
+        let ledger_store = ReadLedgerStore::with_dir(dir.path().to_path_buf());
+        let wm_store = WatermarkStore::with_dir(dir.path().to_path_buf());
+
+        // 1. invocationNum=1 与缺省 invocationNum 的 pre_invocation 均不打开 SQLite
+        for payload in [
+            json!({"conversationId": "c-zero", "lastUserInput": "排查 cargo test 报错"}),
+            json!({"conversationId": "c-zero", "invocationNum": 1, "lastUserInput": "排查 cargo test 报错"}),
+        ] {
+            let out = evaluate_cli_bridge_for_client_with_stores(
+                "pre_invocation",
+                BridgeClient::Agy,
+                &payload.to_string(),
+                &cfg,
+                &ledger_store,
+                &wm_store,
+                || panic!("pre_invocation with missing or >0 invocationNum must not open SQLite"),
+            )
+            .expect("zero-db pre_invocation");
+            assert_eq!(out, json!({}));
+        }
+
+        let open_db = || Storage::open(&db_path);
+        let conv = "c-errfix-e2e";
+
+        // 2. post_tool run_command fail -> edit_file -> run_command ok 自动蒸馏经验
+        let fail_payload = json!({
+            "conversationId": conv,
+            "cwd": "/tmp/demo_repo",
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "cargo test --locked --lib preflight"}
+            },
+            "error": "error[E0425]: cannot find function client_health in module"
+        })
+        .to_string();
+        evaluate_cli_bridge_for_client_with_stores(
+            "post_tool",
+            BridgeClient::Agy,
+            &fail_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            open_db,
+        )
+        .expect("post_tool fail");
+
+        let edit_payload = json!({
+            "conversationId": conv,
+            "cwd": "/tmp/demo_repo",
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"TargetFile": "/tmp/demo_repo/src/preflight/mod.rs"}
+            }
+        })
+        .to_string();
+        evaluate_cli_bridge_for_client_with_stores(
+            "post_tool",
+            BridgeClient::Agy,
+            &edit_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            open_db,
+        )
+        .expect("post_tool edit");
+
+        let pass_payload = json!({
+            "conversationId": conv,
+            "cwd": "/tmp/demo_repo",
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "cargo test --locked --lib preflight"}
+            }
+        })
+        .to_string();
+        evaluate_cli_bridge_for_client_with_stores(
+            "post_tool",
+            BridgeClient::Agy,
+            &pass_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            open_db,
+        )
+        .expect("post_tool pass");
+
+        // 3. 新会话首轮 (invocationNum = 0) 自动召回刚才沉淀的 active 经验
+        let recall_payload = json!({
+            "conversationId": "c-next-session",
+            "invocationNum": 0,
+            "cwd": "/tmp/demo_repo",
+            "lastUserInput": "帮我排查 cargo test preflight client_health 编译错误"
+        })
+        .to_string();
+        let pre_inv = evaluate_cli_bridge_for_client_with_stores(
+            "pre_invocation",
+            BridgeClient::Agy,
+            &recall_payload,
+            &cfg,
+            &ledger_store,
+            &wm_store,
+            open_db,
+        )
+        .expect("pre_invocation recall");
+        let injected = pre_inv["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            injected.contains("AgentBody 相关历史经验"),
+            "expected recall notice in injectSteps, got: {:?}",
+            pre_inv
+        );
+        assert!(injected.contains("preflight"));
     }
 }

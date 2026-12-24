@@ -474,3 +474,60 @@ fn test_awk_and_perl_inline_writes() {
     assert!(perl_res.write_targets.iter().any(|p| p == "/etc/hosts"));
     assert!(!perl_res.critical_path_hits.is_empty());
 }
+
+#[test]
+fn test_p0_1_pattern_reader_and_python_str_replace_no_false_positive() {
+    // 1. Real false-positive regression: grep pattern containing /etc/passwd|/etc/shadow
+    for safe_cmd in [
+        r#"grep -n "/etc/passwd|/etc/shadow" src/hooks/shell_guard.rs"#,
+        r#"rg -n -e "/etc/shadow" src/hooks/shell_guard.rs"#,
+        r#"grep -rn --regexp="/etc/passwd" src/"#,
+        r#"sed -n 's|/etc/shadow|/tmp/x|p' README.md"#,
+        r#"awk '/\/etc\/passwd/ {print}' README.md"#,
+    ] {
+        let a = analyze_shell_command(safe_cmd, Some("/tmp/ws"));
+        assert!(
+            a.critical_path_hits.is_empty(),
+            "unexpected critical_path_hits for `{safe_cmd}`: {:?}",
+            a
+        );
+    }
+
+    // 2. Real false-positive regression: Path("EVOLUTION_GUIDE.md").read_text(...); eg.replace(old, new)
+    let py_ro = "python3 - <<'PY'\nfrom pathlib import Path\neg = Path(\"EVOLUTION_GUIDE.md\").read_text(encoding=\"utf-8\")\neg = eg.replace(\"│   ├── shell_guard_regression.rs ... (.ssh/.gnupg/.agent-body)...\", \"new\")\nPY";
+    let py_ro_res = analyze_shell_command(py_ro, Some("/tmp/ws"));
+    assert!(
+        !py_ro_res.has_opaque_write && py_ro_res.critical_path_hits.is_empty() && py_ro_res.write_targets.is_empty(),
+        "str.replace should not trigger write/critical hit: {:?}",
+        py_ro_res
+    );
+
+    let py_safe = "python3 - <<'PY'\nfrom pathlib import Path\neg = Path(\"EVOLUTION_GUIDE.md\").read_text(encoding=\"utf-8\")\neg = eg.replace(\"│   ├── shell_guard_regression.rs ... (.ssh/.gnupg/.agent-body)...\", \"new\")\nPath(\"EVOLUTION_GUIDE.md\").write_text(eg, encoding=\"utf-8\")\nPY";
+    let py_res = analyze_shell_command(py_safe, Some("/tmp/ws"));
+    assert!(
+        py_res.critical_path_hits.is_empty(),
+        "unexpected critical_path_hits for python str.replace: {:?}",
+        py_res
+    );
+    assert_eq!(py_res.write_targets, vec!["/tmp/ws/EVOLUTION_GUIDE.md".to_string()]);
+
+    // 3. Security strictness preserved: actual reads/writes to sensitive paths MUST still hit
+    for dangerous_cmd in [
+        r#"grep -n "root" /etc/shadow"#,
+        r#"grep -e "root" /etc/shadow"#,
+        r#"grep -f /etc/shadow README.md"#,
+        r#"rg --file=/etc/shadow README.md"#,
+        r#"sed -n '1p' /etc/shadow"#,
+        r#"awk '{print}' /etc/shadow"#,
+        r#"python3 -c 'from pathlib import Path; p = Path("x"); p.replace("/etc/passwd")'"#,
+        r#"python3 -c 'from pathlib import Path; Path("/etc/passwd").replace("/tmp/y")'"#,
+    ] {
+        let a = analyze_shell_command(dangerous_cmd, Some("/tmp/ws"));
+        assert!(
+            !a.critical_path_hits.is_empty(),
+            "expected critical_path_hits for dangerous cmd `{dangerous_cmd}`: {:?}",
+            a
+        );
+    }
+}
+

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 
 mod checks;
+mod client_health;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckCategory {
     Required,      // 必须满足，否则关键功能不可用，启动将阻断
@@ -144,8 +145,10 @@ impl PreflightChecker {
         Self::check_disk_watermark(&mut report);
         Self::check_multimodal_tools(&mut report);
         Self::check_security_posture(&mut report, data_dir, config);
+        Self::check_agy_hooks_drift(&mut report);
 
         if let Some(cfg) = config {
+            Self::check_runtime_overhead_health(&mut report, data_dir, cfg);
             Self::check_ollama(&mut report, &cfg.embedding.ollama_url, &cfg.embedding.model, cfg.embedding.fallback_fts_only);
             Self::check_annotation_model(&mut report, &cfg.annotation);
             Self::check_storage_backend(&mut report, cfg);

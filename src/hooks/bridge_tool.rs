@@ -331,7 +331,11 @@ pub(super) fn handle_pre_tool_with_storage(
     decision_allow(res.overwrite)
 }
 
-pub(super) fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore) -> Option<Value> {
+pub(super) fn try_post_tool_fast(
+    cfg: &Config,
+    payload: &Value,
+    ledger_store: &ReadLedgerStore,
+) -> Option<Value> {
     if extract_failure_text(payload).is_some() {
         return None;
     }
@@ -346,9 +350,33 @@ pub(super) fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore
     let args = tc.get("args")?;
     let conv_id = payload
         .get("conversationId")
+        .or_else(|| payload.get("sessionId"))
+        .or_else(|| payload.get("session_id"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
+    let mapped_lower = crate::hooks::bridge_clients::map_tool_name(&tname)
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(
+        mapped_lower.as_str(),
+        "write_file" | "edit_file" | "replace_file_content" | "multi_replace_file_content" | "apply_patch"
+    ) {
+        let fpath = extract_tool_file_path(args);
+        if !fpath.is_empty() {
+            crate::hooks::cognitive_loop::note_file_edited_for_pending_failures(
+                cfg, conv_id, fpath,
+            );
+        }
+    } else if matches!(
+        mapped_lower.as_str(),
+        "run_command" | "bash" | "shell" | "exec" | "execute_command"
+    ) {
+        let cmd = extract_cmd_line(args);
+        if crate::hooks::cognitive_loop::has_matching_pending_failure(cfg, conv_id, cmd) {
+            return None;
+        }
+    }
     crate::hooks::write_through::try_post_tool_fast_dispatch(
         &tname,
         args,
@@ -359,11 +387,16 @@ pub(super) fn try_post_tool_fast(payload: &Value, ledger_store: &ReadLedgerStore
     )
 }
 
-pub(super) fn handle_post_tool_with_storage(payload: &Value, storage: &Storage) -> Value {
-    handle_post_tool_with_storage_and_ledger(payload, storage, &ReadLedgerStore::default_host())
+pub(super) fn handle_post_tool_with_storage(
+    cfg: &Config,
+    payload: &Value,
+    storage: &Storage,
+) -> Value {
+    handle_post_tool_with_storage_and_ledger(cfg, payload, storage, &ReadLedgerStore::default_host())
 }
 
 pub(super) fn handle_post_tool_with_storage_and_ledger(
+    cfg: &Config,
     payload: &Value,
     storage: &Storage,
     ledger_store: &ReadLedgerStore,
@@ -408,6 +441,13 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
                 body_args.insert("command".to_string(), json!(cmd));
             }
         }
+        if matches!(
+            mapped_lower.as_str(),
+            "run_command" | "bash" | "shell" | "exec" | "execute_command"
+        ) {
+            let cmd = extract_cmd_line(&raw_args);
+            crate::hooks::cognitive_loop::record_command_failure(cfg, conv_id, cmd, &err_text);
+        }
         if !file_path.is_empty() {
             body_args.insert("path".to_string(), json!(file_path));
         }
@@ -431,6 +471,31 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
             append_rx_cache(payload, &hint);
         }
         return json!({});
+    }
+
+    let mapped_lower = crate::hooks::bridge_clients::map_tool_name(tname)
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(
+        mapped_lower.as_str(),
+        "write_file" | "edit_file" | "replace_file_content" | "multi_replace_file_content" | "apply_patch"
+    ) {
+        let fpath = extract_tool_file_path(&raw_args);
+        if !fpath.is_empty() {
+            crate::hooks::cognitive_loop::note_file_edited_for_pending_failures(
+                cfg, conv_id, fpath,
+            );
+        }
+    } else if matches!(
+        mapped_lower.as_str(),
+        "run_command" | "bash" | "shell" | "exec" | "execute_command"
+    ) {
+        let cmd = extract_cmd_line(&raw_args);
+        if crate::hooks::cognitive_loop::distill_resolved_failure(cfg, storage, conv_id, cmd, cwd)
+            .is_some()
+        {
+            // Error->Fix 经验记忆已自动写入 active 存储
+        }
     }
 
     let _reports = crate::hooks::write_through::handle_post_tool_write_through(

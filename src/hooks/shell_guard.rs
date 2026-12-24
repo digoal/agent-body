@@ -206,12 +206,112 @@ fn check_remote_pipe_exec(tokens: &[ShellToken], saw_remote_fetch: &mut bool, ou
 
 fn check_credential_read_in_tokens(tokens: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
     let Some(idx) = first_cmd_index(tokens) else { return };
-    if !matches!(cmd_basename(&tokens[idx].text).as_str(), "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "grep" | "rg" | "base64" | "xxd" | "hexdump" | "strings" | "tac" | "nl" | "od" | "sort" | "jq" | "diff" | "openssl") {
+    let cmd = cmd_basename(&tokens[idx].text);
+    if !matches!(
+        cmd.as_str(),
+        "cat" | "head" | "tail" | "less" | "more" | "bat" | "sed" | "awk" | "gawk" | "mawk"
+            | "grep" | "egrep" | "fgrep" | "rg" | "base64" | "xxd" | "hexdump" | "strings"
+            | "tac" | "nl" | "od" | "sort" | "jq" | "diff" | "openssl"
+    ) {
+        return;
+    }
+    if matches!(cmd.as_str(), "grep" | "egrep" | "fgrep" | "rg" | "sed" | "awk" | "gawk" | "mawk") {
+        check_pattern_reader_targets(&cmd, &tokens[idx + 1..], cwd, out);
         return;
     }
     for raw in tokens[idx + 1..].iter().map(|t| t.text.trim()).filter(|s| !s.is_empty() && !s.starts_with('-')) {
         check_credential_read_target(raw, cwd, out);
     }
+}
+
+fn check_pattern_reader_targets(cmd: &str, args: &[ShellToken], cwd: Option<&str>, out: &mut ShellAnalysis) {
+    let is_awk = matches!(cmd, "awk" | "gawk" | "mawk");
+    let mut has_expr_or_file = false;
+    let mut end_of_opts = false;
+    let mut expect_pattern = false;
+    let mut expect_file = false;
+    let mut expect_skip_val = false;
+    for raw in args.iter().map(|t| t.text.trim()) {
+        if expect_pattern {
+            expect_pattern = false;
+            has_expr_or_file = true;
+            continue;
+        }
+        if expect_file {
+            expect_file = false;
+            has_expr_or_file = true;
+            if !raw.is_empty() {
+                check_credential_read_target(raw, cwd, out);
+            }
+            continue;
+        }
+        if expect_skip_val {
+            expect_skip_val = false;
+            continue;
+        }
+        if raw.is_empty() {
+            continue;
+        }
+        if !end_of_opts && raw == "--" {
+            end_of_opts = true;
+            continue;
+        }
+        if !end_of_opts && raw.starts_with("--") {
+            if let Some(path) = raw.strip_prefix("--file=") {
+                has_expr_or_file = true;
+                check_credential_read_target(path, cwd, out);
+            } else if raw.starts_with("--regexp=") || raw.starts_with("--expression=") {
+                has_expr_or_file = true;
+            } else if matches!(raw, "--file" | "-f") {
+                expect_file = true;
+            } else if matches!(raw, "--regexp" | "--expression") {
+                expect_expr_flag(&mut expect_pattern);
+            } else if matches!(
+                raw,
+                "--max-count" | "--after-context" | "--before-context" | "--context" | "--include"
+                    | "--exclude" | "--exclude-dir" | "--exclude-from" | "--type" | "--type-not"
+                    | "--glob" | "--iglob" | "--threads" | "--color" | "--colour" | "--label"
+            ) {
+                expect_skip_val = true;
+            }
+            continue;
+        }
+        if !end_of_opts && raw.starts_with('-') && raw.len() > 1 {
+            if let Some(rest) = raw.strip_prefix("-f") {
+                has_expr_or_file = true;
+                if rest.is_empty() {
+                    expect_file = true;
+                } else {
+                    check_credential_read_target(rest, cwd, out);
+                }
+            } else if !is_awk && raw.starts_with("-e") {
+                has_expr_or_file = true;
+                if raw.len() == 2 {
+                    expect_pattern = true;
+                }
+            } else if !is_awk && raw.ends_with('e') {
+                expect_pattern = true;
+            } else if raw.ends_with('f') {
+                expect_file = true;
+            } else if (is_awk && matches!(raw, "-v" | "-F" | "-W"))
+                || (!is_awk
+                    && !matches!(cmd, "sed")
+                    && matches!(raw, "-m" | "-A" | "-B" | "-C" | "-d" | "-D" | "-g" | "-t" | "-T" | "-j"))
+            {
+                expect_skip_val = true;
+            }
+            continue;
+        }
+        if !has_expr_or_file {
+            has_expr_or_file = true;
+            continue;
+        }
+        check_credential_read_target(raw, cwd, out);
+    }
+}
+
+fn expect_expr_flag(flag: &mut bool) {
+    *flag = true;
 }
 
 fn extract_heredoc_bodies(cmd: &str) -> (String, Vec<String>) {

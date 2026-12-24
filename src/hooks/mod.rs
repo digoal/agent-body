@@ -8,6 +8,7 @@ pub mod bridge_clients;
 pub(crate) mod bridge_helpers;
 pub(crate) mod bridge_lifecycle;
 pub(crate) mod bridge_tool;
+pub(crate) mod cognitive_loop;
 pub mod bus;
 pub mod client_gen;
 pub(crate) mod client_merge;

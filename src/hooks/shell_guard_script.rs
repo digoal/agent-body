@@ -286,9 +286,13 @@ fn handle_path_method(
             if let Some(p) = path { super::shell_guard::check_credential_read_target(p, cwd, out); }
         }
         "rename" | "replace" => {
+            let args = split_top_level_args(method_inner);
+            if args.len() != 1 {
+                return;
+            }
             out.has_opaque_write = true;
             if let Some(p) = path { push_target(p, cwd, out, seen_targets); }
-            if let Some(dst) = split_top_level_args(method_inner).first().and_then(|a| resolve_str_expr(a, vars)) {
+            if let Some(dst) = args.first().and_then(|a| resolve_str_expr(a, vars)) {
                 push_target(&dst, cwd, out, seen_targets);
             }
         }
@@ -444,12 +448,21 @@ fn collect_vars(code: &str) -> (HashMap<String, String>, HashMap<String, String>
         if let Some((lhs, rhs)) = split_top_level_kwarg(trimmed) {
             if let Some(lit) = unquote_literal(rhs) {
                 str_vars.insert(lhs.to_string(), lit);
-            } else if let Some(inner) = rhs.strip_prefix("Path").and_then(extract_paren_body) {
-                if let Some(p) = split_top_level_args(inner)
-                    .first()
-                    .and_then(|a| resolve_str_expr(a, &str_vars))
-                {
-                    path_vars.insert(lhs.to_string(), p);
+            } else if let Some((inner, tail)) = rhs.strip_prefix("Path").and_then(extract_paren_body_with_tail) {
+                let tail_trimmed = tail.trim();
+                let is_path_chain = tail_trimmed.is_empty()
+                    || tail_trimmed.starts_with('/')
+                    || tail_trimmed.starts_with(".resolve(")
+                    || tail_trimmed.starts_with(".expanduser(")
+                    || tail_trimmed.starts_with(".absolute(")
+                    || tail_trimmed.starts_with(".parent");
+                if is_path_chain {
+                    if let Some(p) = split_top_level_args(inner)
+                        .first()
+                        .and_then(|a| resolve_str_expr(a, &str_vars))
+                    {
+                        path_vars.insert(lhs.to_string(), p);
+                    }
                 }
             }
         }
