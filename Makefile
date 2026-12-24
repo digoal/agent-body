@@ -119,7 +119,7 @@ endif
 	if [ -n "$$daemon_bin" ] && [ "$$daemon_bin" != "$(INSTALL_PATH)" ]; then \
 	  echo "⚠️  检测到运行中的 daemon 二进制为 $$daemon_bin（与 $(INSTALL_PATH) 不一致），WebUI 实测前请同步并重启："; \
 	  echo "   pkill -f 'agent-body daemon' || true; install -m 755 $(INSTALL_PATH) \"$$daemon_bin\""; \
-	elif [ -n "$$daemon_bin" ]; then \
+	elif [ -n "$$daemon_bin" ] && [ "$(filter restart,$(MAKECMDGOALS))" != "restart" ]; then \
 	  echo "ℹ️  检测到运行中的 daemon ($$daemon_bin)，如需在 WebUI 立即生效请执行 make restart 或重启 daemon"; \
 	fi
 
