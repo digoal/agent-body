@@ -868,6 +868,18 @@ fn warn_misplaced_storage_keys(content: &str, config_path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_web_bind_env_overrides_valid_and_invalid() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.web.host, "127.0.0.1");
+        defaults::apply_web_bind_env_overrides(&mut cfg, Some("0.0.0.0"), Some("9001"));
+        assert_eq!((cfg.web.host.as_str(), cfg.web.port), ("0.0.0.0", 9001));
+        defaults::apply_web_bind_env_overrides(&mut cfg, Some("not-an-ip"), Some("0"));
+        assert_eq!((cfg.web.host.as_str(), cfg.web.port), ("0.0.0.0", 9001));
+        defaults::apply_web_bind_env_overrides(&mut cfg, None, Some("99999"));
+        assert_eq!(cfg.web.port, 9001);
+    }
+
     use super::*;
 
     #[test]

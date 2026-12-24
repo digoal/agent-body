@@ -25,9 +25,27 @@ ifeq ($(UNAME_S),Darwin)
     endif
   endif
 else
-  INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
+  ifeq ($(DEPLOY_ENV),sandbox)
+    INSTALL_PATH ?= /usr/local/bin/agent-body
+  else
+    INSTALL_PATH ?= $(HOME)/.local/bin/agent-body
+  endif
 endif
 MIRROR_DIR ?= $(HOME)/new/shared_git/agent-body
+# 部署环境：prod（默认，禁止 root 运行守护、用户级 systemd 加固）| sandbox（沙箱/容器/个人开发机：允许 root 编译与运行，系统级 systemd 单元，不加沙箱加固指令）
+# 用法：make DEPLOY_ENV=sandbox restart
+DEPLOY_ENV ?= prod
+# Web 看板监听地址/端口（经 AGENT_BODY_WEB_HOST / AGENT_BODY_WEB_PORT 注入守护进程，优先于 config.toml）：
+# sandbox 默认 0.0.0.0；prod 默认留空 = 沿用 config.toml（缺省 127.0.0.1）。非回环监听请务必配置 [web].auth_token
+ifeq ($(DEPLOY_ENV),sandbox)
+  WEB_HOST ?= 0.0.0.0
+else
+  WEB_HOST ?=
+endif
+WEB_PORT ?=
+ifeq ($(filter $(DEPLOY_ENV),prod sandbox),)
+  $(error DEPLOY_ENV 只能为 prod 或 sandbox，当前为 '$(DEPLOY_ENV)')
+endif
 DIST ?= .
 
 .PHONY: all build check check-extensions test-extensions test preflight install restart clean docker-build lint-panic lint-hygiene lint-strict arch-check quality-gate sync-mirror codegraph evolution-check citizen-impact citizen-audit verify-decks verify-webui verify-release verify-tooling verify-bench
@@ -156,10 +174,48 @@ else
 	  echo "ℹ️ 未检测到 systemd，请直接运行: $(INSTALL_PATH) daemon"; \
 	  exit 0; \
 	fi; \
+	if [ "$(DEPLOY_ENV)" = "sandbox" ]; then \
+	  set -e; \
+	  UNIT_FILE="/etc/systemd/system/$(SYSTEMD_SERVICE)"; \
+	  if [ ! -f "$${UNIT_FILE}" ]; then \
+	    printf '%s\n' \
+	      '# Managed by agent-body (DEPLOY_ENV=sandbox)' \
+	      '[Unit]' \
+	      'Description=Agent Body Daemon (sandbox)' \
+	      'After=network.target' \
+	      '' \
+	      '[Service]' \
+	      'Type=simple' \
+	      'ExecStart=$(INSTALL_PATH) daemon' \
+	      'WorkingDirectory=%h' \
+	      'Restart=always' \
+	      'RestartSec=5s' \
+	      'LimitNOFILE=65535' \
+	      '' \
+	      '[Install]' \
+	      'WantedBy=multi-user.target' > "$${UNIT_FILE}"; \
+	    echo "📝 已自动生成系统级 systemd 服务 (sandbox): $${UNIT_FILE}"; \
+	    systemctl daemon-reload; \
+	    systemctl enable "$(SYSTEMD_SERVICE)"; \
+	  fi; \
+	  DROPIN_DIR="/etc/systemd/system/$(SYSTEMD_SERVICE).d"; \
+	  mkdir -p "$${DROPIN_DIR}"; \
+	  { echo '# Managed by agent-body (DEPLOY_ENV=sandbox)'; echo '[Service]'; \
+	    [ -n "$(WEB_HOST)" ] && echo 'Environment="AGENT_BODY_WEB_HOST=$(WEB_HOST)"'; \
+	    [ -n "$(WEB_PORT)" ] && echo 'Environment="AGENT_BODY_WEB_PORT=$(WEB_PORT)"'; \
+	    true; } > "$${DROPIN_DIR}/10-web-bind.conf"; \
+	  systemctl daemon-reload; \
+	  systemctl restart "$(SYSTEMD_SERVICE)"; \
+	  sleep 2; \
+	  systemctl is-active --quiet "$(SYSTEMD_SERVICE)" || { echo "❌ $(SYSTEMD_SERVICE) 重启后未处于 active"; exit 1; }; \
+	  echo "✅ $(SYSTEMD_SERVICE) (system, sandbox) 守护服务已重启"; \
+	  exit 0; \
+	fi; \
 	if [ "$$(id -u)" -eq 0 ]; then \
-	  echo "❌ 禁止以 root 运行 Agent Body 守护服务；请以普通用户执行 make install && make restart"; \
+	  echo "❌ 禁止以 root 运行 Agent Body 守护服务（生产环境）；请以普通用户执行 make install && make restart，沙箱环境请用 make DEPLOY_ENV=sandbox restart"; \
 	  exit 1; \
 	fi; \
+	set -e; \
 	USER_UNIT_DIR="$(HOME)/.config/systemd/user"; \
 	UNIT_FILE="$${USER_UNIT_DIR}/$(SYSTEMD_SERVICE)"; \
 	mkdir -p "$${USER_UNIT_DIR}"; \
@@ -180,6 +236,8 @@ else
 	  'Restart=always' \
 	  'RestartSec=5s' \
 	  'LimitNOFILE=65535' \
+	  $(if $(WEB_HOST),'Environment="AGENT_BODY_WEB_HOST=$(WEB_HOST)"') \
+	  $(if $(WEB_PORT),'Environment="AGENT_BODY_WEB_PORT=$(WEB_PORT)"') \
 	  'NoNewPrivileges=true' \
 	  'PrivateTmp=true' \
 	  'ProtectSystem=full' \

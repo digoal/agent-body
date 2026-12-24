@@ -504,8 +504,23 @@ pub(super) fn normalize_config_paths(cfg: &mut Config) {
     }
 }
 
+/// `AGENT_BODY_WEB_HOST` / `AGENT_BODY_WEB_PORT` 覆盖 `[web].host/port`（环境变量优先于配置文件；非法值忽略）
+pub(super) fn apply_web_bind_env_overrides(cfg: &mut Config, host: Option<&str>, port: Option<&str>) {
+    if let Some(h) = host.map(str::trim).filter(|h| !h.is_empty() && h.parse::<std::net::IpAddr>().is_ok()) {
+        cfg.web.host = h.to_string();
+    }
+    if let Some(p) = port.and_then(|p| p.trim().parse::<u16>().ok()).filter(|p| *p > 0) {
+        cfg.web.port = p;
+    }
+}
+
 /// 注入环境变量覆盖（`AGENT_BODY_WEB_TOKEN` / `AGENT_BODY_AUTH_TOKEN` -> `[web].auth_token`）
 pub(super) fn apply_config_env_overrides(cfg: &mut Config) {
+    apply_web_bind_env_overrides(
+        cfg,
+        std::env::var("AGENT_BODY_WEB_HOST").ok().as_deref(),
+        std::env::var("AGENT_BODY_WEB_PORT").ok().as_deref(),
+    );
     let token_missing = cfg
         .web
         .auth_token
