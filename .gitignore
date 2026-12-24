@@ -8,3 +8,6 @@ target/
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# 本地运行时数据目录
+/.agent-body/
