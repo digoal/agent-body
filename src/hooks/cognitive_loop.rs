@@ -537,7 +537,7 @@ fn collect_tokens(text: &str) -> HashSet<String> {
         }
         // 保留以下划线/连字符分隔的含数字短标识（如 模块_07_服务端口 中的 "07"、"v2"），
         // 避免在同模板事实库中被 DF 过滤后丢失唯一辨识锚点。
-        for sub in low.split(|c: char| c == '_' || c == '-') {
+        for sub in low.split(['_', '-']) {
             if sub.len() >= 2 && sub.chars().any(|c| c.is_ascii_digit()) {
                 out.insert(sub.to_string());
             }

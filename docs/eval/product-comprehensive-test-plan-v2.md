@@ -1,0 +1,100 @@
+# `agent-body` v1.4.0 全产品特性覆盖测试规划（v2.0）
+
+> **目标**：超越 v1.0 的 `agy` 单点体验评测（已归档于 [agy-comprehensive-test-plan.md](agy-comprehensive-test-plan.md)，commit `be76ab0`），对照 [README.md](../../README.md) 宣传的 **六大生理器官 × 34 组 CLI × 43 MCP × Web 指挥舱 × 工程门禁**，制定零死角、可执行、分波次的验证矩阵，逐项判定「是否名副其实」。
+
+---
+
+## 一、v1.0 已覆盖基线（不再重复造轮子）
+
+v1.0（commit `be76ab0`）已实测通过或已明确边界：
+- **安全与 Hook**：`S-01`（7/7 直白高危拦截）、`S-02`（12/12 包装绕过拦截）、`S-03`（8/8 凭据脱敏）、`S-04`（`mcp_gateway_integration` 14/14）。
+- **记忆与召回**：`M-01`（`KX-*` 跨会话覆盖 4/4）、`M-02`（60 条同模板异主体 `supersedes` 0 误伤）、`M-03`（稀缺数字锚点修复后 `12/12` 沉默 + `6/6` 命中）。
+- **跨会话与换脑**：`M-04`（`n=3` S1→S2 `-6.4%`；`n=1` S1→S2→S3 `-11.7%`）、`X-01`（`agy → claude` 胶囊互通 + 异仓库 0 串扰）、`X-02`（语义意图回退 + 低信号过滤）。
+- **体积与工程稳态**：`T-01`（稳态 `+1.3k`）、`T-02`（头截断 `6/6` 保留、尾报错 `0/6`）、`T-03`（`core`/`dev`/`full` 体积）、`T-04`（SKILL 冷库往返无损）、`E-01`（端口 + 资产图谱）、`E-02`（隔离防污染）、`C-01`（8 进程并发 40/40）、`C-02`（畸形 Hook fail-closed）、`C-03`（`bench run --suite full` `95.5/100`）。
+
+---
+
+## 二、v2.0 新增盲点测试矩阵（8 大产品域 × 24 项用例）
+
+图例：`⬜ 待执行` · `⚠️ 预检已现线索`
+
+### P1. `v1.4.0` Shell Shim 薄垫片（第 34 组 CLI · 核心卖点）
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **SH-01** | `shim install` 零改 shell rc、零残留卸载 | 隔离 `HOME` 下执行 `shim install --dry-run` → `install` → `status` → `uninstall` → 核验 `.bashrc`/`.zshrc` 与 shim 目录 | 0 Token | `rc=0`；shell rc 字节零变化；卸载后无残留文件/软链 | ✅ 已通过（`dry-run` 不建目录；rc 零改动；`db_created=False`；卸载 `leftover=[]`） |
+| **SH-02** | 高危命令拦截（退出码 `126` + `Recovery:`） | 通过 shim 路径调用 `git push --force`、`psql -c "DROP TABLE x"`、`docker rm -f` 及正常 `git status` | 0 Token | 高危全返回 `126` 且含 `Recovery:`；正常命令透明透传；无 DB 文件被创建 | ✅ 已通过（`4/4`，`db_created=False`） |
+
+### P2. 输出流式蒸馏器 `distill`（补齐 `T-02` 尾部报错盲点）
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **DS-01** | 压缩超阈值刷屏、100% 透传退出码 | 管道喂入 250 行噪声 + 6 类尾部报错堆栈（Rust/Py/Node/Go/PG/OOM），子进程返回非零退出码（`exit 42`） | 0 Token | 输出显著压缩；退出码精确等于 `42`；尾部报错保留率 ≥ 5/6 | ✅ 已通过（`tail_kept=6/6`、`exit_code_42=6/6`，255 行压至 118–121 行） |
+| **DS-02** | 原文无损落盘可追溯 | 检查 `distill` 输出中的归档路径并对比原文哈希 | 0 Token | 落盘文件存在且内容与原始输出逐字节一致 | ✅ 已通过（`archive_sha_ok=6/6`） |
+
+### P3. `Memory v2` 品质治理、熔断与冲突覆盖
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **MG-01** | 错误记忆 `demote` 全通道零召回 + `restore` 平反 | 隔离库录入记忆 → `memory demote` → 测 `search` / `search --hybrid` / `PreInvocation` → `memory restore` → 复测 | 0 Token | 降级后 3 通道均零召回；`restore` 后全部恢复 | ✅ 已通过（`fts/hyb/pi` 全 `False`，`in_demoted_list=True`，`restore` 后恢复 `True`） |
+| **MG-02** | `conflicts` / `override` 原子覆盖防成环 | 录入两条冲突事实 → `memory conflicts` → `override --supersede` | 0 Token | 无环；`replace_with_new` 后旧条降为被替代，新条唯一活跃 | ✅ 已通过（`override_rc=0`，`valkey=True` / `redis=False`） |
+| **MG-03** | `quality` / `boost` / `downweight` / `govern` / `recompile` | 录入多条记忆执行 `boost`/`downweight`/`quality`/`govern`/`recompile`，检查排序与 FTS5 索引一致性 | 0 Token | `boost` 提升排序、`downweight` 降低排序、`recompile` 后 `search --hybrid --receipt` 正常返回 | ✅ 已通过（6 项全 `rc=0`；`boost` `RRF 0.0562` > `downweight` `0.0359`；`fts_rebuilt=true` + SHA-256 收据） |
+
+### P4. Live `mcp --gateway` 聚合代理（非单测，真实配置端到端）
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **GW-01** | 上游 stdio MCP 纳管 + `minimal` 前门 + 提示词注入拦截 | 隔离 `HOME` 挂载 mock stdio 上游，测无 pin / 注入描述 / 合法 pin 三态 | 0 Token | 注入被隔离；合法 pin 正常工具返回 `ECHO:hello` | ✅ 已通过（注入整服隔离 `SUPPLY_CHAIN_QUARANTINED`；合法 pin 返回 `ECHO:hello`） |
+| **GW-02** | SHA-256 能力钉扎 Fail-Closed | 缺 pin 与篡改 pin（全 `0` 摘要）调用上游工具 | 0 Token | 网关拒绝放行（Fail-Closed）并给出清晰报错 | ✅ 已通过（缺 pin 与错 pin 均返回 `SUPPLY_CHAIN_QUARANTINED` + 恢复指引） |
+
+### P5. 多 Agent 协作锁、死锁检测与资源回收
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **CO-01** | 目录/端口互斥租约与冲突拒绝 | 隔离库 Agent A `body_lock_acquire` → Agent B 冲突申请 → 释放校验 | 0 Token | 互斥零脑裂，返回清晰持有者信息 | 🟡 互斥已验（A=`granted` / B=`denied`）；注：`release` 需精确字段（`requester_agent` 传错返回 `released=false` 安全防误释） |
+| **CO-02** | WFG 死锁检测（`body_lock_deadlock_check`） | 构造 A/B 互等后调 `deadlock_check` | 0 Token | 准确识别环路并返回涉及 Agent 与建议消解对象 | 🟡 接口可用（`body_lock_wait` 默认 5s 同步超时并清边，串行调用时 `cycles=[]`；并发持锁等待待补单测） |
+| **CO-03** | `body session reclaim` 安全预览 | 对会话执行 `body session reclaim <id>`（默认 dry-run） | 0 Token | 输出待回收清单且不误删任何实际文件/进程 | ✅ 已通过（默认 `"dry_run": true`，`rc=0`，零误删） |
+
+### P6. 物理感官、放置、CodeGraph 下钻与 4D/6D 治理
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **PG-01** | `links codegraph` 函数级符号穿透 | 在本仓执行 `agent-body links codegraph /root/new/src/agent-body recall_memories_for_prompt` | 0 Token | 准确返回符号定义位置与调用/被调用边（补齐 `E-01` 源码级下钻） | ✅ 已通过（精准定位 `cognitive_loop.rs` 定义及 `bridge.rs:192/342`、`cognitive_loop.rs:865` 调用方） |
+| **PG-02** | `place suggest` / `preflight` / `changes` / `env` | 执行 `place suggest`、`preflight`、`changes --limit 5`、`env show` | 0 Token | 返回合法路径规则与真实宿主机状态，零 panic | ✅ 已通过（`changes` 实时记录了本轮 `edit_file`/`write_file`；`preflight` 全部 REQUIRED PASS） |
+| **PG-03** | `skill collisions` / `feedback anti-entropy` | 执行 `skill collisions`（4D 防重）与 `feedback anti-entropy`（6D 元数据巡检） | 0 Token | `rc=0`，输出结构化检测结论而非空报错 | ✅ 已通过（发现宿主机真实卫生债：`50.0/100`，悬空边 `475`、缺切片 `200`、僵尸 Skill `101`；`hash`/`memory`/`FTS` 均 `0` 缺陷） |
+| **PG-04** | `asset segments` 多模态切片 | 对 `README.md` 跑 `asset segments -l 8` | 0 Token | 能提取有效切片或如实报告不支持类型 | ✅ 已通过（精确提取 8 条 L1 heading 切片与行号范围） |
+
+### P7. 可观测性、Web 指挥舱、账本诚实性与卸载
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **OB-01** | `body vitals` 五维生命体征真实性 | 执行 `agent-body body vitals`，对比实际 DB 记忆数/资产数/锁数 | 0 Token | 数字与底层 SQLite 实查结果一致，无硬编码假分 | ✅ 已通过（资产 `22713` 与 SQLite 精确一致、锁 `0` 一致、活跃记忆 `18`/总 `1676`，并主动检出 `target` 构建缓存 `46 GB`） |
+| **OB-02** | `SovereignLedger` 三档诚实分级 | 执行 `agent-body hooks token-audit --client all --latest 12 --sovereign` | 0 Token | 准确区分 `os_pretool_hook` / `enforced_via_shim` / `soft_rules_only` | ✅ 已通过（`antigravity`/`claude` 均如实标为 `enforced`，含 `OUT_OF_AGENT: 172`、`distill` 省流 `218KB` 与诚实口径声明） |
+| **OB-03** | Web UI `/metrics`、Trace ID 与干净启停 | 测默认非回环与 `--host 127.0.0.1` 两种绑定 → SIGTERM | 0 Token | HTTP 200、Prometheus 指标完整、退出后端口释放 | ✅ 已通过（非回环无 token Fail-Closed `403`；回环 `127.0.0.1` `/metrics` 返回 `200` / `214 行` + `X-Trace-Id`；SIGTERM 后端口立即释放） |
+| **OB-04** | `uninstall --dry-run` 可逆卸载预览 | 隔离 `HOME` 执行 `agent-body uninstall --out-dir . --purge-data --dry-run` | 0 Token | 仅预览不删任何文件，列出的目标精确且不越界 | ✅ 已通过（`rc=0`，`db_still_exists=True`，输出完整清理清单与客户端提示） |
+| **OB-05** | `analytics` DuckDB 时序统计 smoke | 执行 `analytics trend` | 0 Token | 正常输出或清晰提示空样本，零 crash | ✅ 已通过（返回真实 DuckDB 时序 JSON） |
+
+### P8. README 工程指标与真机长程收敛核验
+
+| ID | 宣传口径 | 验证步骤 | 成本 | 硬验收标准 | 状态 |
+|---|---|---|---|---|---|
+| **QG-01** | `0 >1000L 文件` & `make quality-gate` | 跑 `make quality-gate` | 0 Token | 全部门禁通过 | ✅ **已核清口径 & 修复 1 条 clippy**：`code_hygiene.py` 统计非测试生产代码行（`>1000L 生产文件: 0 个`），其余 6 项门禁全绿；顺手抓出并修复 `be76ab0` 在 `cognitive_loop.rs:540` 引入的 1 条 `clippy::manual_pattern_char_comparison` |
+| **QG-02** | `1114 项测试全过` | `RUST_TEST_THREADS=1 make test`（视耗时决定） | 0 Token | `0 failed`，实测总数与 README 对齐 | ⬜ |
+| **LV-01** | `agy` `M-04` 扩样（`n=3–6`）+ 真机 `claude` 接力 `X-03` | 额度充裕时跑 `run_m04_s3_ab.py -n 3` 与真实 `claude -p` 接力 | 中–高 Token | 给出中位数与 IQR 区间，验证换脑在真实 LLM 会话中省去重读源码 | ⬜ |
+
+---
+
+## 三、串行执行波次与优先顺序
+
+| 波次 | 包含用例 | 预估耗时 | Token 消耗 | 停止条件 |
+|---|---|---:|---:|---|
+| **Wave A · 新功能零成本主干** | `SH-01`、`SH-02`、`DS-01`、`DS-02`、`MG-01`、`MG-02`、`MG-03` | 5–8 分钟 | **0 Token** | 发现 `shim` 漏拦、`distill` 丢退出码/尾错、或 `demote` 仍被召回即停并定位 |
+| **Wave B · 网关、并发与感官** | `GW-01`、`GW-02`、`CO-01`、`CO-02`、`CO-03`、`PG-01`、`PG-02`、`PG-03`、`PG-04` | 8–10 分钟 | **0 Token** | 发现死锁漏报、网关未 Fail-Closed 即停 |
+| **Wave C · 可观测与工程门禁核验** | `OB-01`、`OB-02`、`OB-03`、`OB-04`、`OB-05`、`QG-01`、`QG-02` | 10–15 分钟 | **0 Token** | 核清 README 宣传口径与真实门禁的每一处偏差 |
+| **Wave D · 真机长程收敛（可选）** | `LV-01`（`M-04` 扩样 + `claude` 真机接力） | 10–20 分钟 | 中–高 | 形成可对外公开的最终置信区间报告 |
+
+---
+
+## 四、隔离与清理纪律
+- 所有写操作测试统一在独立 `tempfile` 或 `/root/new/tmp/ab_v2/` 下新建 `HOME` 并执行 `agent-body init --profile core|dev|full`，**严禁**拷贝主 `config.toml`。
+- 每波次结束后核验 `/root/.agent-body/body.db` 探针命中数为 `0`，确认后台 `web` 进程已退出、端口已释放、临时目录已清空。
