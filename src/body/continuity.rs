@@ -1000,6 +1000,25 @@ mod tests {
             expected_outside,
             "workspace root search must stop before HOME"
         );
+
+        assert_eq!(
+            ContinuityManager::resolve_workspace_root_with_env(
+                "/root/isolated_eval_non_git_proj",
+                None,
+                Some("/tmp/isolated_eval_home")
+            ),
+            Some("/root/isolated_eval_non_git_proj".to_string()),
+            "non-git dir under /root must not collapse to /root when HOME is overridden"
+        );
+        assert_eq!(
+            ContinuityManager::resolve_workspace_root_with_env(
+                "/home/alice/non_git_proj",
+                None,
+                Some("/tmp/isolated_eval_home")
+            ),
+            Some("/home/alice/non_git_proj".to_string()),
+            "non-git dir under /home/<user> must stop at user home boundary"
+        );
     }
 
     #[test]

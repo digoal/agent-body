@@ -80,7 +80,7 @@ v1.0（commit `be76ab0`）已实测通过或已明确边界：
 |---|---|---|---|---|---|
 | **QG-01** | `0 >1000L 文件` & `make quality-gate` | 跑 `make quality-gate` | 0 Token | 全部门禁通过 | ✅ **已核清口径 & 修复 1 条 clippy**：`code_hygiene.py` 统计非测试生产代码行（`>1000L 生产文件: 0 个`），其余 6 项门禁全绿；顺手抓出并修复 `be76ab0` 在 `cognitive_loop.rs:540` 引入的 1 条 `clippy::manual_pattern_char_comparison` |
 | **QG-02** | `1114 项测试全过` | `RUST_TEST_THREADS=1 make test`（视耗时决定） | 0 Token | `0 failed`，实测总数与 README 对齐 | ⬜ |
-| **LV-01** | `agy` `M-04` 扩样（`n=3–6`）+ 真机 `claude` 接力 `X-03` | 额度充裕时跑 `run_m04_s3_ab.py -n 3` 与真实 `claude -p` 接力 | 中–高 Token | 给出中位数与 IQR 区间，验证换脑在真实 LLM 会话中省去重读源码 | ⬜ |
+| **LV-01** | `agy` `M-04` 扩样（`n=3–6`）+ 真机 `claude` 接力 `X-03` | 额度充裕时跑 `run_m04_s3_ab.py -n 3` 与真实 `claude -p` 接力 | 中–高 Token | 给出中位数与 IQR 区间，验证换脑在真实 LLM 会话中省去重读源码 | 🟡 **`X-03` 已通过（git 仓库内）**；**`M-04` 部分完成（额度耗尽中止）**。详见第五节 |
 
 ---
 
@@ -98,3 +98,33 @@ v1.0（commit `be76ab0`）已实测通过或已明确边界：
 ## 四、隔离与清理纪律
 - 所有写操作测试统一在独立 `tempfile` 或 `/root/new/tmp/ab_v2/` 下新建 `HOME` 并执行 `agent-body init --profile core|dev|full`，**严禁**拷贝主 `config.toml`。
 - 每波次结束后核验 `/root/.agent-body/body.db` 探针命中数为 `0`，确认后台 `web` 进程已退出、端口已释放、临时目录已清空。
+
+---
+
+## 五、Wave D 真机验证实录（2026-12-25）
+
+### 5.1 `X-03`：`agy` Stop 胶囊 → 真实 `claude -p` SessionStart 接力
+
+| 场景 | `workspace_root`（`agy` Stop 落盘） | `claude -p` `SessionStart` 注入 | `TOKEN_HIT` | `GOAL_HIT` | 耗时 / Turns / 成本 | 主库污染 |
+|---|---|---|---:|---:|---|---:|
+| **git 仓库内**（`git init`） | `.../x03_live_git/proj` | `72ms` 注入 `584 chars`（`cp-auto-5113afbc90778ac9`） | **True** | **True** | `7.9s` / `1 turn` / `0` 工具调用（`in=16,092`, `cache_read=944`, `out=139`） | `0` |
+| **非 git 目录**（无 `.git`） | `/root`（`resolve_workspace_root` 回退） | `65ms` 返回 `{}`（`claude -p` 自动设 `CLAUDE_PROJECT_DIR=<proj>`，触发严格隔离失配） | **False** | **False** | `8.6s` / `1 turn` | `0` |
+
+- **结论**：git 仓库内的跨客户端自动接力 **名副其实**（零工具调用、1 turn 精准还原上一会话目标与 `X03_HANDOFF_SECRET=AGY-LIVE-CLAUDE-774`）。
+- **新发现真实边界缺陷（非 git 目录）**：当 `agy` 与 `claude` 同在无 `.git` 的普通目录工作时，`hook:agy:stop` 因无 `CLAUDE_PROJECT_DIR` 而把 `workspace_root` 归一化为 `/root`，而 `claude -p` 会注入 `CLAUDE_PROJECT_DIR=<proj>`，导致 `SessionStart` 按不同 `workspace_root` 严格隔离而丢弃胶囊。
+- **环境说明**：root 用户下 `claude -p` 拒绝 `--dangerously-skip-permissions`（exit `1`），直接省略该参数即可正常执行并触发 `SessionStart`。
+
+### 5.2 `M-04`：`agy` `S1→S2→S3` 跨会话扩样（`run_m04_s3_ab.py -n 3`）
+
+运行期间在 `on 1` 触发 `agy` 账号配额硬上限（`Individual quota reached. Resets in 165h21m12s.`），有效样本为 `off 0`、`on 0`、`off 1`（共 3 组完整三连会话）：
+
+| 轮次 | 臂 | `S1_in` | `S2_in` | `S3_in` | `S1+S2+S3 in` | `S1+S2+S3 wall` | `S2` / `S3` 得分 | 状态 |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| Round 0 | OFF | `17,904` | `22,594` | `25,859` | `66,357` | `158.5s` | `3 / 3` | `SUCCESS×3` |
+| Round 0 | ON | `25,646` | `17,107` | `17,061` | **`59,814`**（`-9.9%`） | **`43.2s`**（`-72.7%`） | `3 / 3` | `SUCCESS×3` |
+| Round 1 | OFF | `17,832` | `21,328` | `30,754` | `69,914` | `117.3s` | `3 / 0`（S3 答偏） | `SUCCESS×3` |
+| Round 1–2 | ON 1 / OFF 2 / ON 2 | — | — | — | — | — | — | `ERROR`（配额耗尽） |
+
+- **有效配对（Round 0）**：ON 在 `S1` 多花 `+7,742` token（`+43.2%`，冷启动 + 存记忆），但 `S2` 省 `-5,487`（`-24.3%`）、`S3` 省 `-8,798`（`-34.0%`），三会话累计净省 **`-6,543` token（`-9.9%`）**、总耗时缩短 **`-115.3s`（`-72.7%`）**，且 `S3` 精准引用全部 3 处锚点。
+- **叠加历史基线**：v1.0 `n=1` 三连会话（`S1 +16.0%`、`S2 -23.5%`、`S3 -22.4%`、累计 `-11.7%`、wall `-26.8%`），两轮完整配对方向高度一致——**跨会话 ≥2 次复用即可回本，第 3 轮起稳定净赚 token 与耗时**。
+- **未竟项**：因 `agy` 配额需约 `165h` 重置，`n=3–6` 置信区间待额度恢复后补跑。

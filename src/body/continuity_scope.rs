@@ -79,10 +79,20 @@ impl ContinuityManager {
         .any(|rel| dir.join(rel).exists())
     }
 
+    fn is_user_home_boundary(dir: &std::path::Path) -> bool {
+        if dir == std::path::Path::new("/root") {
+            return true;
+        }
+        matches!(
+            dir.parent().and_then(|p| p.to_str()),
+            Some("/home") | Some("/Users")
+        )
+    }
+
     /// 向上追溯工作区根目录（#30）：
     /// 1. 若 env `CLAUDE_PROJECT_DIR` 存在且 `cwd` 等于或位于其子树下，返回规范化后的 `CLAUDE_PROJECT_DIR`；
-    /// 2. 向上查找最近的 `.git`（兼容 worktree 与子模块，在 `$HOME` 和 `/` 前止步）；
-    /// 3. 若不在 git 仓库中，向上查找最近的客户端宿主锚点（`.claude/settings.json` 等）；
+    /// 2. 向上查找最近的 `.git`（兼容 worktree 与子模块，在 `$HOME`、用户主目录边界与 `/` 前止步）；
+    /// 3. 若不在 git 仓库中，向上查找最近的客户端宿主锚点（`.claude/settings.json` 等，同样止步于 `$HOME` 与用户主目录边界）；
     /// 4. 回退为规范化后的 `cwd` 本身。
     pub fn resolve_workspace_root(raw_cwd: &str) -> Option<String> {
         let env_proj = std::env::var("CLAUDE_PROJECT_DIR").ok();
@@ -114,7 +124,9 @@ impl ContinuityManager {
             if ancestor == std::path::Path::new("/") {
                 break;
             }
-            if home_norm.as_deref() == Some(anc_str.as_ref()) {
+            if home_norm.as_deref() == Some(anc_str.as_ref())
+                || Self::is_user_home_boundary(ancestor)
+            {
                 break;
             }
             if ancestor.join(".git").exists() {
@@ -127,7 +139,9 @@ impl ContinuityManager {
             if ancestor == std::path::Path::new("/") {
                 break;
             }
-            if home_norm.as_deref() == Some(anc_str.as_ref()) {
+            if home_norm.as_deref() == Some(anc_str.as_ref())
+                || Self::is_user_home_boundary(ancestor)
+            {
                 break;
             }
             if Self::has_client_workspace_marker(ancestor) {
