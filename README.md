@@ -3,7 +3,7 @@
 > **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计的物理身体。**  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.4.0-245A6B.svg)](docs/releases/v1.4.0.md)
+[![Version](https://img.shields.io/badge/Version-v1.4.1-245A6B.svg)](docs/releases/v1.4.1.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
 [![Tests](https://img.shields.io/badge/Workspace_Tests-1167_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
@@ -203,7 +203,7 @@ flowchart LR
 
 ---
 
-## 实证指标与质量门禁（`v1.4.0` 基线）
+## 实证指标与质量门禁（`v1.4.1` 基线）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
@@ -287,7 +287,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.4.0`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.4.1`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
