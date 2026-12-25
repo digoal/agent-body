@@ -533,7 +533,14 @@ fn collect_tokens(text: &str) -> HashSet<String> {
                     | "will" | "what" | "when" | "where" | "how" | "why" | "please" | "help"
             )
         {
-            out.insert(low);
+            out.insert(low.clone());
+        }
+        // 保留以下划线/连字符分隔的含数字短标识（如 模块_07_服务端口 中的 "07"、"v2"），
+        // 避免在同模板事实库中被 DF 过滤后丢失唯一辨识锚点。
+        for sub in low.split(|c: char| c == '_' || c == '-') {
+            if sub.len() >= 2 && sub.chars().any(|c| c.is_ascii_digit()) {
+                out.insert(sub.to_string());
+            }
         }
     }
     // 补充连续中文 2-gram 词片以便中文提问也可命中中文经验记忆
@@ -548,6 +555,34 @@ fn collect_tokens(text: &str) -> HashSet<String> {
         out.insert(s);
     }
     out
+}
+
+/// 判断 token 是否在 haystack 中出现；对短 ASCII/数字标识启用边界校验，避免 "07" 误中 "10007"。
+fn haystack_contains_token(hay: &str, tok: &str) -> bool {
+    if !tok.is_ascii() || !tok.chars().any(|c| c.is_ascii_digit()) || tok.len() >= 5 {
+        return hay.contains(tok);
+    }
+    let bytes = hay.as_bytes();
+    let tbytes = tok.as_bytes();
+    if tbytes.is_empty() || bytes.len() < tbytes.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = hay[start..].find(tok) {
+        let idx = start + rel;
+        let end = idx + tbytes.len();
+        let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn is_rare_numeric_anchor(tok: &str) -> bool {
+    tok.len() >= 2 && tok.is_ascii() && tok.chars().any(|c| c.is_ascii_digit())
 }
 
 /// P1-2 前置零 DB 门控：仅在首轮用户调用 (`invocationNum == 0`) 且提示词具备检索信号时放行。
@@ -595,6 +630,8 @@ pub(crate) fn should_attempt_prompt_recall(cfg: &Config, payload: &Value) -> Opt
 fn score_memory_candidate(
     mem: &MemoryRecord,
     prompt_tokens: &HashSet<String>,
+    raw_prompt_tokens: &HashSet<String>,
+    rare_anchor_tokens: &HashSet<String>,
     workspace_tag: &str,
 ) -> f64 {
     if !mem.is_recallable() || mem.status != "active" {
@@ -612,17 +649,33 @@ fn score_memory_candidate(
     .to_ascii_lowercase();
 
     let mut matched = 0usize;
+    let mut rare_anchor_hit = false;
     for tok in prompt_tokens {
-        if hay.contains(tok) {
+        if haystack_contains_token(&hay, tok) {
             matched += 1;
+            if rare_anchor_tokens.contains(tok) {
+                rare_anchor_hit = true;
+            }
         }
     }
-    // 单词命中（尤其是 agent-body/core 这类高频词）不足以构成相关性证据，须至少 2 个不同词命中。
+    let mut bonus = 0.0;
+    // 单词命中（尤其是 agent-body/core 这类高频词）不足以构成相关性证据，须至少 2 个不同词命中；
+    // 例外：同模板事实库中共享上下文词已被 DF 过滤时，允许“稀缺含数字锚点（如 07/v2）+ ≥2 个原始上下文词重合”。
     if matched < MIN_DISTINCT_MATCHES {
-        return 0.0;
+        if !(matched == 1 && rare_anchor_hit) {
+            return 0.0;
+        }
+        let raw_overlap = raw_prompt_tokens
+            .iter()
+            .filter(|tok| haystack_contains_token(&hay, tok))
+            .count();
+        if raw_overlap < 2 {
+            return 0.0;
+        }
+        bonus += 0.6 + (raw_overlap.min(4) as f64) * 0.1;
     }
 
-    let mut score = matched as f64 * 1.2 + (mem.weight as f64).clamp(0.0, 1.5);
+    let mut score = matched as f64 * 1.2 + bonus + (mem.weight as f64).clamp(0.0, 1.5);
     if mem.tags.iter().any(|t| t == workspace_tag) {
         score += 1.0;
     }
@@ -651,13 +704,13 @@ pub(crate) fn recall_memories_for_prompt(
         return None;
     }
 
-    let prompt_tokens = collect_tokens(&req.prompt);
-    if prompt_tokens.is_empty() {
+    let raw_prompt_tokens = collect_tokens(&req.prompt);
+    if raw_prompt_tokens.is_empty() {
         return None;
     }
     let workspace_tag = format!("scope:workspace:{}", derive_workspace_slug(req.cwd.as_deref()));
 
-    let mut fts_terms: Vec<&str> = prompt_tokens
+    let mut fts_terms: Vec<&str> = raw_prompt_tokens
         .iter()
         .filter(|t| t.is_ascii())
         .map(|s| s.as_str())
@@ -679,7 +732,7 @@ pub(crate) fn recall_memories_for_prompt(
     }
     let mut recency_rank: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
-    if let Ok(active_rows) = storage.list_all_active_memories(40) {
+    if let Ok(active_rows) = storage.list_all_active_memories(120) {
         for (idx, r) in active_rows.into_iter().enumerate() {
             recency_rank.entry(r.id.clone()).or_insert(idx);
             if seen_ids.insert(r.id.clone()) {
@@ -688,7 +741,9 @@ pub(crate) fn recall_memories_for_prompt(
         }
     }
 
-    // 剔除候选集内的泛化高频词，避免 `agent-body`/`core` 之类单词撑起相关度。
+    // 剔除候选集内的泛化高频词，避免 `agent-body`/`core` 之类单词撑起相关度；
+    // 同时识别低 DF 的含数字短标识（如 `07`/`12`/`v2`）作为同模板库的稀缺强锚点。
+    let mut rare_anchor_tokens: HashSet<String> = HashSet::new();
     let prompt_tokens: HashSet<String> = if candidates.len() >= GENERIC_TOKEN_MIN_CANDIDATES {
         let n = candidates.len() as f64;
         let hays: Vec<String> = candidates
@@ -703,23 +758,36 @@ pub(crate) fn recall_memories_for_prompt(
                 .to_ascii_lowercase()
             })
             .collect();
-        prompt_tokens
-            .iter()
-            .filter(|t| {
-                let df = hays.iter().filter(|h| h.contains(t.as_str())).count() as f64;
-                df / n <= GENERIC_TOKEN_DF_RATIO
-            })
-            .cloned()
-            .collect()
+        let mut kept = HashSet::new();
+        for t in &raw_prompt_tokens {
+            let df = hays
+                .iter()
+                .filter(|h| haystack_contains_token(h, t.as_str()))
+                .count() as f64;
+            let ratio = df / n;
+            if ratio <= GENERIC_TOKEN_DF_RATIO {
+                kept.insert(t.clone());
+                if is_rare_numeric_anchor(t) && ratio <= 0.2 {
+                    rare_anchor_tokens.insert(t.clone());
+                }
+            }
+        }
+        kept
     } else {
-        prompt_tokens
+        raw_prompt_tokens.clone()
     };
 
     let mut scored: Vec<(f64, MemoryRecord)> = candidates
         .into_iter()
         .filter(|m| !state.injected_memory_ids.contains(&m.id))
         .filter_map(|m| {
-            let s = score_memory_candidate(&m, &prompt_tokens, &workspace_tag);
+            let s = score_memory_candidate(
+                &m,
+                &prompt_tokens,
+                &raw_prompt_tokens,
+                &rare_anchor_tokens,
+                &workspace_tag,
+            );
             if s >= 1.8 {
                 Some((s, m))
             } else {
@@ -1005,5 +1073,64 @@ mod tests {
         let pos_new = pushed.find("KX-NEW222").expect("new secret included");
         let pos_old = pushed.find("KX-OLD111").unwrap_or(usize::MAX);
         assert!(pos_new < pos_old, "newer memory must rank ahead of older on tie: {pushed}");
+    }
+
+    #[test]
+    fn test_recall_rare_numeric_anchor_in_homogeneous_corpus() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&dir);
+        let storage = Storage::open_in_memory().expect("sqlite");
+        for i in 0..60 {
+            let port = if i == 7 { 20005 } else { 10000 + i };
+            storage
+                .insert_memory(&MemoryRecord {
+                    id: format!("mem-mod-{i:02}"),
+                    memory_type: "fact".to_string(),
+                    content: format!("模块_{i:02}_服务端口是 {port}"),
+                    summary: None,
+                    source_agent: Some("manual".to_string()),
+                    source_session: Some("prev".to_string()),
+                    tags: vec![],
+                    weight: 0.75,
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                    provenance: "manual".to_string(),
+                    confidence: 0.9,
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: vec![],
+                    access_count: 0,
+                    last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
+                })
+                .expect("insert");
+        }
+        // "07" 必须精准命中 模块_07（20005），不得误撞含 "10007" 的其他条目
+        let payload = json!({
+            "conversationId": "c-mod-07",
+            "invocationNum": 0,
+            "cwd": "/tmp/proj",
+            "lastUserInput": "模块_07_服务端口是什么？"
+        });
+        let req = should_attempt_prompt_recall(&cfg, &payload).expect("gate open");
+        let pushed = recall_memories_for_prompt(&cfg, &storage, &req).expect("should match 07");
+        assert!(pushed.contains("20005"), "expected 20005 in {pushed}");
+        assert!(!pushed.contains("10007"), "must not collide with 10007: {pushed}");
+        // 无相关编号的闲聊在同模板库下依然必须沉默
+        let chatter = json!({
+            "conversationId": "c-chatter-homo",
+            "invocationNum": 0,
+            "cwd": "/tmp/proj",
+            "lastUserInput": "今天天气怎么样"
+        });
+        let creq = should_attempt_prompt_recall(&cfg, &chatter).expect("gate open");
+        assert!(recall_memories_for_prompt(&cfg, &storage, &creq).is_none());
+        // 验证短数字边界匹配工具本身
+        assert!(haystack_contains_token("模块_07_服务端口是 20005", "07"));
+        assert!(!haystack_contains_token("模块_00_服务端口是 10007", "07"));
     }
 }

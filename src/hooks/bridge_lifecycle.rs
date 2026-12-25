@@ -647,6 +647,38 @@ fn parse_transcript_for_handoff(path: &str) -> (Option<String>, Option<String>, 
     (head_user, merged_assistant, merged_files)
 }
 
+fn is_trivial_goal_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return true;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "ok" | "yes" | "no" | "y" | "n" | "hi" | "hello" | "thanks" | "thank you" | "commit"
+            | "push" | "continue" | "go" | "done" | "1" | "2" | "3" | "继续" | "好的"
+            | "收到" | "谢谢" | "确认" | "开始" | "跑" | "是" | "好" | "要"
+    ) {
+        return true;
+    }
+    trimmed.chars().count() < 4
+}
+
+fn extract_payload_user_goal(payload: &Value) -> Option<String> {
+    for key in ["lastUserInput", "prompt", "userPrompt", "user_prompt"] {
+        if let Some(raw) = payload.get(key).and_then(|v| v.as_str()) {
+            let cleaned = raw
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !is_trivial_goal_text(&cleaned) {
+                return Some(truncate_sentence_safe(&cleaned, 120));
+            }
+        }
+    }
+    None
+}
+
 fn extract_handoff_args_inner(
     client: BridgeClient,
     payload: &Value,
@@ -699,6 +731,7 @@ fn extract_handoff_args_inner(
         })
         .collect();
 
+    let payload_user_goal = extract_payload_user_goal(payload);
     let payload_assistant = payload
         .get("lastAssistantMessage")
         .or_else(|| payload.get("last_assistant_message"))
@@ -710,6 +743,7 @@ fn extract_handoff_args_inner(
     // Issue #37：零轮空会话退出（SessionEnd 无用户目标、无修改文件、无助手回复）禁止落盘占位垃圾胶囊，防止顶掉上一轮真目标
     if event_suffix == "session_end"
         && user_goal.is_none()
+        && payload_user_goal.is_none()
         && edited_files.is_empty()
         && assistant_snippet.is_none()
         && payload_assistant.is_none()
@@ -719,7 +753,7 @@ fn extract_handoff_args_inner(
 
     let cwd = cwd_opt.unwrap_or("-");
 
-    let goal = user_goal.unwrap_or_else(|| {
+    let goal = user_goal.or(payload_user_goal).unwrap_or_else(|| {
         if !edited_files.is_empty() {
             format!("变更 {}（会话 {} 自动接力）", edited_files.join(", "), conv_id)
         } else {
@@ -844,5 +878,28 @@ mod tests {
 
         cleanup_stages_for_session_in_vault(&json!({ "session_id": "sess-hook-end" }), &vault_root);
         assert!(!sym.exists());
+    }
+
+    #[test]
+    fn test_extract_stop_handoff_args_prefers_payload_user_intent_and_skips_trivial() {
+        let with_intent = json!({
+            "conversationId": "conv-intent-1",
+            "cwd": "/tmp/repo",
+            "lastUserInput": "修复 PreInvocation 同模板事实库漏召回问题",
+            "lastAssistantMessage": "已修复并补齐单测"
+        });
+        let args = extract_stop_handoff_args(BridgeClient::Agy, &with_intent).expect("args");
+        let goal_idx = args.iter().position(|a| a == "--handoff-goal").expect("goal flag");
+        assert_eq!(args[goal_idx + 1], "修复 PreInvocation 同模板事实库漏召回问题");
+
+        let with_trivial = json!({
+            "conversationId": "conv-intent-2",
+            "cwd": "/tmp/repo",
+            "lastUserInput": "继续",
+            "lastAssistantMessage": "已完成下一步"
+        });
+        let args2 = extract_stop_handoff_args(BridgeClient::Agy, &with_trivial).expect("args2");
+        let goal_idx2 = args2.iter().position(|a| a == "--handoff-goal").expect("goal flag");
+        assert!(args2[goal_idx2 + 1].starts_with("会话 conv-intent-2 结束自动接力"));
     }
 }
