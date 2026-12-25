@@ -137,6 +137,21 @@ fn finalize_packed_memory(packed: crate::memory::JitPackResult, meta: ReceiptMet
     text
 }
 
+/// 从 `fact` 正文中提取主体前缀（按常见赋值/陈述分隔符切分），长度 < 4 字符时返回 None 避免误匹配。
+fn extract_fact_subject(content: &str) -> Option<String> {
+    let trimmed = content.trim();
+    let sep_pos = ['：', ':', '=', '是', '为']
+        .iter()
+        .filter_map(|&ch| trimmed.find(ch))
+        .min()?;
+    let subj = trimmed[..sep_pos].trim();
+    if subj.chars().count() < 4 {
+        None
+    } else {
+        Some(subj.to_string())
+    }
+}
+
 impl McpToolRegistry {
     pub(super) fn handle_body_memory_add(&self, args: &Value) -> Result<String> {
         let mm = MemoryManager::new(self.storage.clone());
@@ -151,7 +166,7 @@ impl McpToolRegistry {
         let evidence_tier = explicit_evidence_tier.unwrap_or("L3_SEMANTIC");
         let expected_epoch = args.get("expected_epoch").and_then(|v| v.as_i64());
         let tenant_scope = arg_str(args, "tenant_scope").map(str::trim).unwrap_or("");
-        let supersedes_id = arg_str_trimmed(args, "supersedes_id").map(str::to_string);
+        let mut supersedes_id = arg_str_trimmed(args, "supersedes_id").map(str::to_string);
         let expected_version = super::parse_optional_expected_version(args)?;
         let evidence_refs: Vec<String> = match args.get("evidence_refs") {
             None | Some(Value::Null) => Vec::new(),
@@ -245,6 +260,22 @@ impl McpToolRegistry {
                 degraded_fields.join(", ")
             )
         };
+
+        // 若写入 fact 且未显式指定 supersedes_id，自动检测同主体旧 active fact 并走既有修订链（置为 outdated）。
+        if supersedes_id.is_none() && mem_type == "fact" {
+            if let Some(new_subj) = extract_fact_subject(content) {
+                if let Ok(active) = self.storage.list_all_active_memories(80) {
+                    if let Some(old) = active.into_iter().find(|m| {
+                        m.memory_type == "fact"
+                            && m.status == "active"
+                            && m.content.trim() != content.trim()
+                            && extract_fact_subject(&m.content).as_deref() == Some(new_subj.as_str())
+                    }) {
+                        supersedes_id = Some(old.id);
+                    }
+                }
+            }
+        }
 
         let outcome = mm.add_with_options(
             mem_type,
@@ -500,5 +531,59 @@ impl McpToolRegistry {
                 },
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_extract_fact_subject_delimiters_and_min_len() {
+        assert_eq!(
+            extract_fact_subject("本项目的发布暗号是 KX-123456").as_deref(),
+            Some("本项目的发布暗号")
+        );
+        assert_eq!(
+            extract_fact_subject("生产端口: 8080").as_deref(),
+            Some("生产端口")
+        );
+        assert_eq!(
+            extract_fact_subject("primary_db=postgres").as_deref(),
+            Some("primary_db")
+        );
+        // 主体过短 (< 4 字符) 返回 None，避免误覆盖
+        assert!(extract_fact_subject("它是旧的").is_none());
+        assert!(extract_fact_subject("无分隔符的一句话").is_none());
+    }
+
+    #[test]
+    fn test_auto_supersede_fact_chain_and_non_collision() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = crate::storage::Storage::open(&dir.path().join("body.db")).expect("db");
+        let reg = McpToolRegistry::new(storage.clone());
+
+        let _ = reg
+            .handle_body_memory_add(&json!({"type": "fact", "content": "本项目的发布暗号是 KX-V1"}))
+            .expect("add v1");
+        let _ = reg
+            .handle_body_memory_add(&json!({"type": "fact", "content": "其他项目的发布暗号是 OTHER-1"}))
+            .expect("add unrelated");
+        let r2 = reg
+            .handle_body_memory_add(&json!({"type": "fact", "content": "本项目的发布暗号是 KX-V2"}))
+            .expect("add v2");
+        assert!(r2.contains("supersedes="), "v2 should supersede v1: {r2}");
+        let r3 = reg
+            .handle_body_memory_add(&json!({"type": "fact", "content": "本项目的发布暗号是 KX-V3"}))
+            .expect("add v3");
+        assert!(r3.contains("supersedes="), "v3 should supersede v2: {r3}");
+
+        let active = storage.list_all_active_memories(20).expect("list active");
+        let active_contents: Vec<&str> = active.iter().map(|m| m.content.as_str()).collect();
+        assert!(active_contents.contains(&"本项目的发布暗号是 KX-V3"));
+        assert!(active_contents.contains(&"其他项目的发布暗号是 OTHER-1"));
+        assert!(!active_contents.contains(&"本项目的发布暗号是 KX-V1"));
+        assert!(!active_contents.contains(&"本项目的发布暗号是 KX-V2"));
     }
 }

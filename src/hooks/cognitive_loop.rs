@@ -16,6 +16,11 @@ const MAX_PENDING_FAILURES: usize = 5;
 const MAX_RECALLED_HASHES: usize = 16;
 const MAX_INJECTED_IDS: usize = 32;
 const MAX_RECALL_ITEMS: usize = 2;
+/// 召回相关性门槛：prompt 与记忆至少共享的“非泛化”词数。
+const MIN_DISTINCT_MATCHES: usize = 2;
+/// 候选集内文档频率超过该比例的词视为泛化词（IDF≈0），不参与打分。
+const GENERIC_TOKEN_DF_RATIO: f64 = 0.5;
+const GENERIC_TOKEN_MIN_CANDIDATES: usize = 4;
 const MAX_RECALL_CHARS: usize = 900;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,7 +617,8 @@ fn score_memory_candidate(
             matched += 1;
         }
     }
-    if matched == 0 {
+    // 单词命中（尤其是 agent-body/core 这类高频词）不足以构成相关性证据，须至少 2 个不同词命中。
+    if matched < MIN_DISTINCT_MATCHES {
         return 0.0;
     }
 
@@ -671,13 +677,43 @@ pub(crate) fn recall_memories_for_prompt(
             }
         }
     }
+    let mut recency_rank: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     if let Ok(active_rows) = storage.list_all_active_memories(40) {
-        for r in active_rows {
+        for (idx, r) in active_rows.into_iter().enumerate() {
+            recency_rank.entry(r.id.clone()).or_insert(idx);
             if seen_ids.insert(r.id.clone()) {
                 candidates.push(r);
             }
         }
     }
+
+    // 剔除候选集内的泛化高频词，避免 `agent-body`/`core` 之类单词撑起相关度。
+    let prompt_tokens: HashSet<String> = if candidates.len() >= GENERIC_TOKEN_MIN_CANDIDATES {
+        let n = candidates.len() as f64;
+        let hays: Vec<String> = candidates
+            .iter()
+            .map(|m| {
+                format!(
+                    "{} {} {}",
+                    m.content,
+                    m.summary.as_deref().unwrap_or(""),
+                    m.tags.join(" ")
+                )
+                .to_ascii_lowercase()
+            })
+            .collect();
+        prompt_tokens
+            .iter()
+            .filter(|t| {
+                let df = hays.iter().filter(|h| h.contains(t.as_str())).count() as f64;
+                df / n <= GENERIC_TOKEN_DF_RATIO
+            })
+            .cloned()
+            .collect()
+    } else {
+        prompt_tokens
+    };
 
     let mut scored: Vec<(f64, MemoryRecord)> = candidates
         .into_iter()
@@ -692,7 +728,16 @@ pub(crate) fn recall_memories_for_prompt(
         })
         .collect();
 
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    // 同分时优先召回 updated_at 更新的记忆（recency_rank 越小越新），避免 FTS 顺序让旧事实压过新事实。
+    scored.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                let ra = recency_rank.get(&a.1.id).copied().unwrap_or(usize::MAX);
+                let rb = recency_rank.get(&b.1.id).copied().unwrap_or(usize::MAX);
+                ra.cmp(&rb)
+            })
+    });
 
     state.recalled_prompt_hashes.push(req.prompt_hash.clone());
     if state.recalled_prompt_hashes.len() > MAX_RECALLED_HASHES {
@@ -868,5 +913,97 @@ mod tests {
 
         // 同一提示词同会话去重，不再重复召回
         assert!(should_attempt_prompt_recall(&cfg, &payload).is_none());
+    }
+
+    #[test]
+    fn test_recall_silent_on_single_generic_token_overlap() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&dir);
+        let storage = Storage::open_in_memory().expect("sqlite");
+        for i in 0..5 {
+            storage
+                .insert_memory(&MemoryRecord {
+                    id: format!("mem-g-{i}"),
+                    memory_type: "decision".to_string(),
+                    content: format!("agent-body 选型决策 {i}：采用方案甲"),
+                    summary: None,
+                    source_agent: Some("manual".to_string()),
+                    source_session: Some("prev".to_string()),
+                    tags: vec![],
+                    weight: 0.9,
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                    provenance: "manual".to_string(),
+                    confidence: 0.9,
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: vec![],
+                    access_count: 0,
+                    last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
+                })
+                .expect("insert");
+        }
+        let payload = json!({
+            "conversationId": "c-silent",
+            "invocationNum": 0,
+            "cwd": "/tmp/proj",
+            "lastUserInput": "please check agent-body core profile benchmark numbers"
+        });
+        let req = should_attempt_prompt_recall(&cfg, &payload).expect("gate open");
+        // 仅共享泛化词 agent-body：必须沉默
+        assert!(recall_memories_for_prompt(&cfg, &storage, &req).is_none());
+    }
+
+    #[test]
+    fn test_recall_prefers_newer_memory_on_score_tie() {
+        let dir = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&dir);
+        let storage = Storage::open_in_memory().expect("sqlite");
+        for (id, secret) in [("mem-old", "KX-OLD111"), ("mem-new", "KX-NEW222")] {
+            storage
+                .insert_memory(&MemoryRecord {
+                    id: id.to_string(),
+                    memory_type: "fact".to_string(),
+                    content: format!("本项目发布暗号是 {secret}"),
+                    summary: None,
+                    source_agent: Some("manual".to_string()),
+                    source_session: Some("prev".to_string()),
+                    tags: vec![],
+                    weight: 0.9,
+                    pinned: false,
+                    status: "active".to_string(),
+                    embedding: vec![],
+                    provenance: "manual".to_string(),
+                    confidence: 0.9,
+                    trust_level: "medium".to_string(),
+                    expires_at: None,
+                    last_verified_at: None,
+                    contradiction_refs: vec![],
+                    access_count: 0,
+                    last_accessed_at: None,
+                    demote_count: 0,
+                    demote_reason: None,
+                    demoted_at: None,
+                })
+                .expect("insert");
+            // 确保 updated_at 严格递增
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        let payload = json!({
+            "conversationId": "c-recency",
+            "invocationNum": 0,
+            "cwd": "/tmp/proj",
+            "lastUserInput": "请问本项目的发布暗号是什么"
+        });
+        let req = should_attempt_prompt_recall(&cfg, &payload).expect("gate open");
+        let pushed = recall_memories_for_prompt(&cfg, &storage, &req).expect("should match");
+        let pos_new = pushed.find("KX-NEW222").expect("new secret included");
+        let pos_old = pushed.find("KX-OLD111").unwrap_or(usize::MAX);
+        assert!(pos_new < pos_old, "newer memory must rank ahead of older on tie: {pushed}");
     }
 }

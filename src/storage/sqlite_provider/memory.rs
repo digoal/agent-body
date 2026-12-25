@@ -144,7 +144,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
               AND m.trust_level IN ('medium', 'high')
               AND m.contradiction_refs = '[]'
               AND COALESCE(m.demote_count, 0) = 0
-             ORDER BY bm25(memories_fts, 1.5, 3.0, 2.5)
+             ORDER BY bm25(memories_fts, 1.5, 3.0, 2.5), m.updated_at DESC, m.rowid DESC
              LIMIT ?2"
         )?;
 
