@@ -20,6 +20,8 @@ pub const CRITICAL_PATH_RULES: &[(&str, &str)] = &[
     ("~/.ssh/", "SSH 私钥与 authorized_keys 凭据目录"),
     ("/.gnupg/", "GPG 私钥与信任链目录"),
     ("~/.gnupg/", "GPG 私钥与信任链目录"),
+    ("/.aws/", "AWS 凭据与配置目录，禁止由 Agent 直接读取或篡改"),
+    ("~/.aws/", "AWS 凭据与配置目录，禁止由 Agent 直接读取或篡改"),
     ("/boot/", "系统内核与引导分区目录"),
     ("/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),
     ("~/.agent-body/body.db", "Agent 本体主 SQLite 数据库文件，禁止绕过 Agent Body API 直接写文件"),

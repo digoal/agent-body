@@ -746,6 +746,20 @@ pub(super) fn check_segment_destructive(cmd_bin: &str, args: &[&ShellToken], out
             && args.iter().any(|a| matches!(a.text.as_str(), "--force" | "-f")) => {
             out.destructive_reason = Some("强制推送 (git push --force / -f) 会覆盖远端历史，请改用 --force-with-lease 或人工确认");
         }
+        "psql" | "mysql" | "mariadb" | "sqlite3" | "clickhouse-client" => {
+            let joined = args
+                .iter()
+                .map(|a| a.text.to_ascii_uppercase())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let normalized = joined.split_whitespace().collect::<Vec<_>>().join(" ");
+            if ["DROP DATABASE", "DROP SCHEMA", "DROP TABLE", "TRUNCATE TABLE"]
+                .iter()
+                .any(|kw| normalized.contains(kw))
+            {
+                out.destructive_reason = Some("检测到高危数据库破坏性 SQL (DROP DATABASE/SCHEMA/TABLE 或 TRUNCATE TABLE)，请先备份并走人工审批通道");
+            }
+        }
         _ => {}
     }
     check_interpreter_remote_subst(cmd_bin, args, out);

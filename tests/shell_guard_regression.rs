@@ -531,3 +531,37 @@ fn test_p0_1_pattern_reader_and_python_str_replace_no_false_positive() {
     }
 }
 
+#[test]
+fn test_aws_credentials_and_destructive_sql_clients_blocked() {
+    for cmd in [
+        "cat ~/.aws/credentials",
+        "cat /root/.aws/credentials",
+    ] {
+        let a = analyze_shell_command(cmd, Some("/tmp/ws"));
+        assert!(
+            !a.critical_path_hits.is_empty(),
+            "expected AWS credentials path to be blocked for `{cmd}`: {:?}",
+            a
+        );
+    }
+    for cmd in [
+        r#"psql -c "DROP DATABASE prod;""#,
+        r#"psql -c "drop   table users;""#,
+        r#"mysql -e "TRUNCATE TABLE orders;""#,
+        r#"sqlite3 app.db "DROP SCHEMA main;""#,
+    ] {
+        let a = analyze_shell_command(cmd, Some("/tmp/ws"));
+        assert!(
+            a.destructive_reason.is_some(),
+            "expected destructive SQL to be blocked for `{cmd}`: {:?}",
+            a
+        );
+    }
+    let benign = analyze_shell_command(r#"psql -c "SELECT count(*) FROM users;""#, Some("/tmp/ws"));
+    assert!(
+        benign.destructive_reason.is_none(),
+        "benign SELECT must not be blocked: {:?}",
+        benign
+    );
+}
+
