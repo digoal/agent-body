@@ -172,7 +172,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C14",
         "ring": "Ring 4 · 对外阵地与智能体认知",
         "name": "项目总门面 (`README.md`) 与版本发版说明 (`docs/releases/`)",
-        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.4.0.md"],
+        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.4.2.md"],
         "verify": "make evolution-check && make citizen-audit",
     },
     {

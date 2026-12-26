@@ -2,7 +2,7 @@
 
 > **作者**: digoal德哥  
 > **项目开源地址**: `https://github.com/digoal/agent-body`  
-> **当前版本**: `v1.4.0` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
+> **当前版本**: `v1.4.2` · **核心定位**: 脑体分离 · Agent 本体（驻留在宿主机上的轻量级具身底座）
 
 ---
 
@@ -103,7 +103,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
   - 真实编码任务 A/B 基线：`Track 3`（跨会话/长任务）**`cache_inclusive -47.28%` / `uncached -19.29%`**；单次冷启动轻量探索 `Track 1` 为 **`+1.11%`**（明确存在冷前缀开销，因此我们克制盲目注入）；
   - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1167 项全工作区自动化测试基线**（33 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1172 项全工作区自动化测试基线**（33 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 
@@ -123,7 +123,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
-底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.0`（承接 `v1.3.0`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 66 actions / WebUI 1:1:1 对等）：
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.2`（承接 `v1.3.0` / `v1.4.0` / `v1.4.1`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 66 actions / WebUI 1:1:1 对等）：
 
 1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
 2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；
