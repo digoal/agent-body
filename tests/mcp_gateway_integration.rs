@@ -129,6 +129,7 @@ fn base_gateway_cfg() -> GatewayConfig {
         distill_max_lines: 40,
         distill_max_bytes: 2_048,
         upstreams: Vec::new(),
+        secret_bindings: Vec::new(),
     }
 }
 
@@ -1448,4 +1449,102 @@ fn f003_and_f005_gateway_blocks_unadmitted_tool_and_scrubs_resource_and_structur
         !serialized.contains(secret_value),
         "returned payload must not leak plaintext secret in resource/non-text/structuredContent: {serialized}"
     );
+}
+
+#[test]
+fn test_gateway_secret_bindings_config_validation_and_from_config_wiring() {
+    let _env = common::IsolatedBodyEnv::new();
+    let env_key = "AGENT_BODY_TEST_GW_SECRET_BINDING_TOKEN";
+    std::env::set_var(env_key, "ghp_mock_env_secret_value_for_test");
+
+    // 1. 非法通配符域名必须 Fail-Closed
+    let bad_domain_toml = r#"
+[gateway]
+enabled = true
+profile = "minimal"
+
+[[gateway.secret_bindings]]
+key = "github_token"
+env_var = "AGENT_BODY_TEST_GW_SECRET_BINDING_TOKEN"
+allowed_domains = ["*"]
+allowed_headers = ["Authorization"]
+"#;
+    let bad_domain_cfg: agent_body::config::Config =
+        toml::from_str(bad_domain_toml).expect("parse bad domain toml");
+    assert!(
+        bad_domain_cfg.gateway.validate().is_err(),
+        "wildcard allowed_domains must fail validation"
+    );
+
+    // 2. 疑似明文密钥误填入 env_var 必须 Fail-Closed
+    let bad_env_toml = r#"
+[gateway]
+enabled = true
+profile = "minimal"
+
+[[gateway.secret_bindings]]
+key = "github_token"
+env_var = "ghp_xxx-plain-secret"
+allowed_domains = ["api.github.com"]
+allowed_headers = ["Authorization"]
+"#;
+    let bad_env_cfg: agent_body::config::Config =
+        toml::from_str(bad_env_toml).expect("parse bad env toml");
+    assert!(
+        bad_env_cfg.gateway.validate().is_err(),
+        "plaintext token in env_var must fail validation"
+    );
+
+    // 3. 合法零明文配置通过 validate 并成功装配 McpGatewayServer::from_config
+    let good_toml = r#"
+[gateway]
+enabled = true
+profile = "minimal"
+
+[[gateway.secret_bindings]]
+key = "github_token"
+env_var = "AGENT_BODY_TEST_GW_SECRET_BINDING_TOKEN"
+allowed_domains = ["api.github.com"]
+allowed_headers = ["Authorization"]
+"#;
+    let good_cfg: agent_body::config::Config =
+        toml::from_str(good_toml).expect("parse good toml");
+    good_cfg.gateway.validate().expect("valid secret_bindings");
+
+    let binding_cfg = good_cfg.gateway.secret_bindings[0].clone();
+    let srv = McpGatewayServer::from_config(
+        Storage::open_in_memory().expect("storage"),
+        good_cfg,
+        agent_body::config::McpToolProfile::Core,
+        GatewayProfile::Minimal,
+    )
+    .expect("from_config should succeed with valid secret_bindings");
+    let init_resp = rpc_call(&srv, 201, "initialize", json!({ "clientInfo": { "name": "test" } }));
+    assert!(init_resp.get("result").is_some(), "initialize failed: {init_resp}");
+
+    // 直接验证同款配置绑定的 BoundarySecretVault 放行白名单域名并拦截跨域外发
+    let mut vault = BoundarySecretVault::new();
+    vault
+        .register(agent_body::body::ifc_vault::SecretBinding::from_env(
+            &binding_cfg.key,
+            binding_cfg.allowed_domains.clone(),
+            binding_cfg.allowed_headers.clone(),
+            &binding_cfg.env_var,
+        ))
+        .expect("register binding");
+    let allowed = vault
+        .resolve_for_egress("secret_ref://github_token", "api.github.com", "Authorization")
+        .expect("allowlisted domain must resolve");
+    assert_eq!(
+        allowed.expose_for_boundary_header(),
+        "ghp_mock_env_secret_value_for_test"
+    );
+    assert!(
+        vault
+            .resolve_for_egress("secret_ref://github_token", "evil.example.com", "Authorization")
+            .is_err(),
+        "non-allowlisted domain must be blocked"
+    );
+
+    std::env::remove_var(env_key);
 }

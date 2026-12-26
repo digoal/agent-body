@@ -200,6 +200,13 @@ impl BackgroundScheduler {
                 }
             };
 
+        // 8.65 轻量级超期幽灵资产墓碑与归档记忆向量回收（保留 24h 内墓碑，不触发 VACUUM）
+        if let Some(sq) = self.storage.sqlite_provider() {
+            if let Err(e) = sq.purge_stale_metadata(24) {
+                eprintln!("[Scheduler][WARN] 周期清理超期幽灵资产墓碑失败: {}", e);
+            }
+        }
+
         // 8.7 规范审计降级 outbox 自动回放清空 (R7-1 M1 闭环)
         let outbox_path = crate::storage::canonical::default_audit_outbox_path();
         let audit_outbox_flushed = match crate::storage::canonical::flush_audit_outbox(

@@ -334,6 +334,65 @@ fn truncate_sentence_safe(s: &str, max_chars: usize) -> String {
     }
 }
 
+fn is_conversational_ack_or_status(raw: &str) -> bool {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let core = collapsed
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '.' | '!' | '?' | '。' | '！' | '？' | '～' | '~' | ',' | '，' | ';' | '；'
+            )
+        })
+        .trim();
+    let char_len = core.chars().count();
+    if char_len <= 3 {
+        return true;
+    }
+    if char_len > 36 {
+        return false;
+    }
+
+    let lower = core.to_ascii_lowercase();
+    const TASK_VERBS: &[&str] = &[
+        "修复", "实现", "重构", "新增", "排查", "审计", "检查", "优化", "设计", "编写", "添加",
+        "支持", "分析", "迁移", "升级", "清理", "补齐", "接线", "验证", "测试", "解决", "调研",
+        "为什么", "如何", "怎么", "方案", "fix", "implement", "refactor", "add", "audit",
+        "optimize", "design", "migrate", "debug", "investigate", "verify",
+    ];
+    if TASK_VERBS.iter().any(|v| lower.contains(v)) {
+        return false;
+    }
+
+    // 模式 A：编号选项或执行回执短句（如 "1,3. 2已执行，结果正常"）
+    let mut chars = core.chars();
+    if chars.next().is_some_and(|c| c.is_ascii_digit())
+        && core
+            .chars()
+            .skip(1)
+            .take(3)
+            .any(|c| matches!(c, ',' | '.' | '、' | ':' | '：' | ' '))
+    {
+        return true;
+    }
+
+    // 模式 B：起手确认 / 开干 / 寒暄前缀（<= 24 字符）
+    const ACK_PREFIXES: &[&str] = &[
+        "好的", "好，", "好 ", "收到", "明白", "可以", "没问题", "行，", "行 ", "开干", "开始干",
+        "直接干", "继续", "按这个", "照这个", "同意", "确认", "辛苦", "多谢", "谢谢", "ok ",
+        "ok,", "okay", "lgtm", "sounds good", "go ahead", "ship it",
+    ];
+    if char_len <= 24 && ACK_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+
+    // 模式 C：纯状态播报 / 队列询问短句
+    const STATUS_MARKERS: &[&str] = &[
+        "已 push", "已push", "已经 push", "已提交", "已执行", "以执行", "结果正常", "还在排队",
+        "排队吗", "跑完了吗", "完成了吗", "pushed", "committed",
+    ];
+    STATUS_MARKERS.iter().any(|m| lower.contains(m))
+}
+
 fn is_meaningful_user_intent(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -363,7 +422,7 @@ fn is_meaningful_user_intent(raw: &str) -> bool {
             matches!(c, '.' | '!' | '?' | '。' | '！' | '？' | '～' | '~' | ',' | '，')
         })
         .trim();
-    if core.is_empty() || core.chars().count() <= 3 {
+    if core.is_empty() || core.chars().count() <= 3 || is_conversational_ack_or_status(core) {
         return false;
     }
 
@@ -661,6 +720,9 @@ fn is_trivial_goal_text(text: &str) -> bool {
     ) {
         return true;
     }
+    if is_conversational_ack_or_status(trimmed) {
+        return true;
+    }
     trimmed.chars().count() < 4
 }
 
@@ -901,5 +963,67 @@ mod tests {
         let args2 = extract_stop_handoff_args(BridgeClient::Agy, &with_trivial).expect("args2");
         let goal_idx2 = args2.iter().position(|a| a == "--handoff-goal").expect("goal flag");
         assert!(args2[goal_idx2 + 1].starts_with("会话 conv-intent-2 结束自动接力"));
+    }
+
+    #[test]
+    fn test_conversational_ack_or_status_does_not_overwrite_handoff_goal() {
+        for noise in [
+            "好的已 push",
+            "好的，开干",
+            "还在排队吗",
+            "以执行 git push origin main",
+            "1,3. 2已执行，结果正常。",
+        ] {
+            assert!(
+                !is_meaningful_user_intent(noise),
+                "noise should be rejected by is_meaningful_user_intent: {noise}"
+            );
+            assert!(
+                is_trivial_goal_text(noise),
+                "noise should be rejected by is_trivial_goal_text: {noise}"
+            );
+        }
+
+        for real_goal in [
+            "好的，请全面重构 PostgreSQL 事务记忆层",
+            "修复 ContinuityCapsule 目标覆盖缺陷",
+        ] {
+            assert!(
+                is_meaningful_user_intent(real_goal),
+                "real goal should be preserved: {real_goal}"
+            );
+            assert!(
+                !is_trivial_goal_text(real_goal),
+                "real goal should not be trivial: {real_goal}"
+            );
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let transcript = dir.path().join("session.jsonl");
+        let lines = [
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": "全面重构 PostgreSQL 事务记忆与边界保险库" }
+            })
+            .to_string(),
+            json!({
+                "type": "assistant",
+                "message": { "role": "assistant", "content": "已完成核心重构并通过测试。" }
+            })
+            .to_string(),
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": "好的已 push" }
+            })
+            .to_string(),
+        ];
+        std::fs::write(&transcript, lines.join("\n")).expect("write transcript");
+
+        let (goal, _summary, _files) =
+            parse_transcript_for_handoff(&transcript.display().to_string());
+        assert_eq!(
+            goal.as_deref(),
+            Some("全面重构 PostgreSQL 事务记忆与边界保险库")
+        );
     }
 }

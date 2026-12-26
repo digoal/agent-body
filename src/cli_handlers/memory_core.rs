@@ -23,65 +23,100 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 anyhow::bail!("EMPTY_MEMORY_CONTENT: 记忆正文不能为空或纯空白 (--content)");
             }
             let fk_opt = fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let scope_opt = tenant_scope.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
             let has_local_cas_opts = supersedes.is_some()
                 || expected_version.is_some()
                 || expires_at.is_some()
                 || !evidence.is_empty();
-            if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
+            if is_pg_provider
                 || fk_opt.is_some()
                 || expected_epoch.is_some()
+                || scope_opt.is_some()
             {
                 if has_local_cas_opts && (fk_opt.is_some() || expected_epoch.is_some()) {
                     anyhow::bail!(
                         "CONFLICTING_MEMORY_OPTIONS: --fact-key/--expected-epoch (PG MVCC) 与 --supersedes/--expected-version/--expires-at/--evidence (本地版本 CAS) 不可同时混用，请按目标后端二选一"
                     );
                 }
+                let mut pg_err: Option<String> = None;
                 if !has_local_cas_opts {
-                    if let Ok(tx_prov) = cfg.build_tx_memory_provider(storage.clone()) {
-                        if tx_prov.tx_health().map(|h| h.connected).unwrap_or(false) {
-                            let fk = fk_opt
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| format!("cli:{}", uuid::Uuid::new_v4()));
-                            let scope = tenant_scope
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or(&cfg.memory.pg_tenant_scope)
-                                .to_string();
-                            let out = tx_prov.append_tx_event(&agent_body::memory::TxMemoryWriteInput {
-                                body_id: agent_body::body::manifest::compute_body_id(),
-                                tenant_scope: scope,
-                                fact_key: fk.clone(),
-                                memory_type: r#type.clone(),
-                                content: content.clone(),
-                                summary: summary.clone(),
-                                tags: vec![],
-                                evidence_tier: agent_body::memory::TxEvidenceTier::parse_str(&evidence_tier),
-                                salience_score: 0.75,
-                                expected_epoch,
-                                source_agent: Some("cli".to_string()),
-                                source_session: None,
-                                embedding_ref: None,
-                            })?;
-                            println!(
-                                "✅ 事务级记忆已保存 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
-                                out.event_id, fk, out.tx_epoch, out.retries
-                            );
-                            return Ok(());
-                        }
+                    match cfg.build_tx_memory_provider(storage.clone()) {
+                        Ok(tx_prov) => match tx_prov.tx_health() {
+                            Ok(health) if health.connected => {
+                                let fk = fk_opt
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| format!("cli:{}", uuid::Uuid::new_v4()));
+                                let scope = scope_opt
+                                    .unwrap_or(&cfg.memory.pg_tenant_scope)
+                                    .to_string();
+                                let out = tx_prov.append_tx_event(&agent_body::memory::TxMemoryWriteInput {
+                                    body_id: agent_body::body::manifest::compute_body_id(),
+                                    tenant_scope: scope,
+                                    fact_key: fk.clone(),
+                                    memory_type: r#type.clone(),
+                                    content: content.clone(),
+                                    summary: summary.clone(),
+                                    tags: vec![],
+                                    evidence_tier: agent_body::memory::TxEvidenceTier::parse_str(&evidence_tier),
+                                    salience_score: 0.75,
+                                    expected_epoch,
+                                    source_agent: Some("cli".to_string()),
+                                    source_session: None,
+                                    embedding_ref: None,
+                                })?;
+                                println!(
+                                    "✅ 事务级记忆已保存 (PG MVCC): event_id={}, fact_key={}, tx_epoch={}, retries={}",
+                                    out.event_id, fk, out.tx_epoch, out.retries
+                                );
+                                return Ok(());
+                            }
+                            Ok(health) => {
+                                pg_err = Some(if health.detail.trim().is_empty() {
+                                    "PG 未连通".to_string()
+                                } else {
+                                    health.detail
+                                });
+                            }
+                            Err(e) => pg_err = Some(e.to_string()),
+                        },
+                        Err(e) => pg_err = Some(e.to_string()),
                     }
                 }
+                let suffix = pg_err.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+                if expected_epoch.is_some() {
+                    anyhow::bail!(
+                        "expected_epoch (MVCC CAS) 要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                    );
+                }
+                if scope_opt.is_some() {
+                    anyhow::bail!(
+                        "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                    );
+                }
+                if is_pg_provider && !cfg.memory.fallback_to_sqlite {
+                    anyhow::bail!(
+                        "已配置 memory.provider=\"pg_tx\" 且关闭 fallback_to_sqlite，PostgreSQL 事务记忆后端不可用{suffix}"
+                    );
+                }
             }
+            let canonical_type = MemoryManager::normalize_memory_type(&r#type)?;
             let mm = MemoryManager::new(storage);
+            let mut local_tags = Vec::new();
+            if let Some(fk) = fk_opt {
+                local_tags.push(format!("fact_key:{fk}"));
+            }
+            let resolved_supersedes = supersedes
+                .or_else(|| mm.resolve_local_fact_supersedes(canonical_type, &content, fk_opt));
             let outcome = mm.add_with_options(
-                &r#type,
+                canonical_type,
                 &content,
                 summary.as_deref(),
                 Some("cli"),
-                vec![],
+                local_tags,
                 agent_body::memory::MemoryAddOptions {
                     expires_at,
-                    supersedes_id: supersedes,
+                    supersedes_id: resolved_supersedes,
                     expected_version,
                     evidence_refs: evidence,
                 },

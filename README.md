@@ -25,7 +25,7 @@
 | **2. 怕删库、泄密、乱改或被三方 MCP 注入** | 中央 PDP（`P99=28µs`）+ IFC 污点保险库（`secret_ref` 零明文）+ `TrajectoryGuard`（**`42/42` 对抗 0% ASR**）；三方 MCP 可经 **`mcp --gateway`** 统一钉扎与注入扫描；软规则客户端可选装 **`shim install`** | `agent-body mcp --gateway`（回环 **`P99 < 2ms`**）· `agent-body shim install`（快路径 **`p50=1µs / p99=21µs`**） |
 | **3. Token 被大仓库目录和几十个 SKILL 烧光** | 三层防爆护栏：Hook 噪音蒸馏 + MCP 按需档位（默认 `core` 仅 10 工具 / `3,589 B`）+ **SKILL 无损冷库**（量化常驻税 → 物理停泊 → 按需唤醒） | `agent-body skill audit` → `vault-park` → `wake`（随时 `vault-restore`） |
 | **4. 改一行代码怕牵连未知服务 / 端口撞车** | 物理感官（文件/进程/端口/多模态切片）+ `L1~L3` 依赖图谱与爆炸半径 + CodeGraph 函数级符号穿透 + **零 eBPF 用户态三道同步写穿屏障** | `agent-body env port 8080` · `agent-body links impact <path>` |
-| **5. 多 Agent 并行干活互相踩踏** | 目录/端口互斥租约 + WFG 死锁消解 + 双轨 `VQueue`（抖动 `-8.87%`）+ 原子 CAS `task_claim`（12 Agent 零脑裂）+ TTL CoW 分支 + 离线 Web 指挥舱 | `agent-body web --port 8765`（**10 大顶层视图 / 14 大功能工作台** + 7 幕剧场） |
+| **5. 多 Agent 并行干活互相踩踏** | 目录/端口互斥租约 + WFG 死锁消解 + 联邦节点状态（默认运行时）；内核 SDK / 压测原语另含双轨 `VQueue`（抖动 `-8.87%`）、原子 CAS `task_claim`（12 Agent 零脑裂）与 TTL CoW 分支 | `agent-body web --port 8765`（**10 大顶层视图 / 14 大功能工作台** + 7 幕剧场） |
 
 ### 先说清边界：它适合谁，不适合谁？
 
@@ -55,8 +55,8 @@
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 方式 B：从源码编译安装旗舰版（含 main 最新 v1.4.0 的 mcp --gateway / shim；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
-# make build && make install
+# 方式 B：从源码编译安装旗舰版（含 main 最新 v1.4.1 的 `mcp --gateway`、`[[gateway.secret_bindings]]` 与 `shim`；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
+make build && make install
 ```
 
 ### 第 2 步：按客户端初始化
@@ -92,7 +92,8 @@ agent-body mcp --gateway --gateway-profile minimal   # 默认 10 核心前门 + 
 
 # B. 为无原生 Hook 的客户端选装 Opt-In 边界垫片（绝不改写 ~/.zshrc / 全局 PATH，可无残留卸载）
 agent-body shim install --dry-run
-agent-body shim install && agent-body shim status
+agent-body shim install
+export PATH="$HOME/.agent-body/shims:$PATH" && agent-body shim status   # 仅对当前会话或目标客户端启动环境生效
 
 # C. 启动单二进制 Web 2.0 指挥舱（10 大顶层视图 / 14 大功能工作台 + 7 幕离线剧场）
 agent-body web --port 8765
@@ -184,12 +185,12 @@ flowchart LR
 - **中央策略与防泄密**：中央 PDP（`src/body/pdp_engine.rs`，debug `P50=7µs / P99=28µs < 500µs` SLA）、双标签 IFC 污点保险库（`secret_ref` 零明文）、`TrajectoryGuard` 轨迹防环（联合 `P99=59.83µs`），对抗回归测试 **`42/42` 拦截（`0.00% ASR`）**；
 - **供应链验真**：递归提示词注入/不可见 Unicode 扫描 + SHA-256 能力钉扎 **Fail-Closed** + `input_examples`（≤5）+ `ConformanceKit` 跨发行版验真；
 - **脑体神经总线（RFC 24）**：统一 `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语与 `ReflexPipeline`，以声明式能力矩阵覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）；
-- **MCP Gateway 聚合代理**：通过 `agent-body mcp --gateway [--gateway-profile minimal|full]` 纳管第三方 stdio MCP（配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），串联钉扎 Fail-Closed、注入扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **`P99 < 2ms`**）；
+- **MCP Gateway 聚合代理**：通过 `agent-body mcp --gateway [--gateway-profile minimal|full]` 纳管第三方 stdio MCP（配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`，并通过 `[[gateway.secret_bindings]]` 以环境变量名零明文绑定 IFC `BoundarySecretVault`），串联钉扎 Fail-Closed、注入扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **`P99 < 2ms`**）；
 - **Opt-In Shell Shim**：第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}` 提供单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载，保守只读快路径实测 **`p50=1µs / p99=21µs`**。
 
 ### 3. 多 Agent 控制面与可观测性
 
-- **双轨调度与零脑裂联邦**：双轨 `VQueue` 隔离前后台任务（高压 **P99 抖动 `-8.87% < 15%` SLA**）、原子 CAS `task_claim`（双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）、Ed25519 联邦校验与 TTL CoW `state_branch.rs` 沙盒分支；
+- **双轨调度与零脑裂联邦**：目录/端口互斥租约、WFG 死锁消解与联邦节点状态已接入 CLI/MCP/Web 默认运行时；双轨 `VQueue`（高压 **P99 抖动 `-8.87% < 15%` SLA**）、原子 CAS `task_claim`（双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）、Ed25519 联邦令牌校验与 TTL CoW `state_branch.rs` 沙盒分支当前作为内核 Rust SDK / 压测验证原语交付（供嵌入式编排器与演进接入，非默认 CLI 子命令）；
 - **内生性能与全栈可观测**：18 种 `<100ns` 等待事件直方图、性能快照黄金基线差分、Prometheus `/metrics`、W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 - **双引擎自进化**：运行时由 `FreshnessReconciler` + [schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs)（老库无损迁移）+ `ShadowAbEngine` `H1~H5` 护航；工程态由 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) + `make citizen-impact` / `make citizen-audit` 驱动 16 类一等公民 O(1) 同步。
 

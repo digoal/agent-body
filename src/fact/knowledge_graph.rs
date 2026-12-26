@@ -674,6 +674,12 @@ pub fn expand_graph_for_query(
         }
     };
 
+    let ppr_seeds: Vec<(String, f32)> = frontier
+        .iter()
+        .filter(|(nid, _, _)| !suppressed_targets.contains(nid))
+        .map(|(nid, sc, _)| (nid.clone(), *sc as f32))
+        .collect();
+
     for (nid, sc, lbl) in &frontier {
         record_hit(nid, *sc, lbl);
     }
@@ -716,6 +722,49 @@ pub fn expand_graph_for_query(
         next_frontier.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         next_frontier.truncate(48);
         frontier = next_frontier;
+    }
+
+    // 3. 当启用 >=2 跳扩展时，叠加本地稀疏 PPR 多路径汇聚召回（排除 quarantined 边与 suppressed 目标）
+    if hops >= 2 && !ppr_seeds.is_empty() && !adj.is_empty() {
+        let mut ppr_edges: Vec<crate::memory::ppr::PprEdge> = Vec::new();
+        for (src, nbrs) in &adj {
+            if suppressed_targets.contains(src) {
+                continue;
+            }
+            for (dst, _rel, w) in nbrs {
+                if suppressed_targets.contains(dst) {
+                    continue;
+                }
+                ppr_edges.push(crate::memory::ppr::PprEdge::new(
+                    src.clone(),
+                    dst.clone(),
+                    *w as f32,
+                ));
+            }
+        }
+        if !ppr_edges.is_empty() {
+            let ppr_cfg = crate::memory::ppr::PprConfig {
+                top_k: 32,
+                ..Default::default()
+            };
+            let ppr_scores = crate::memory::ppr::compute_ppr_scores(&ppr_seeds, &ppr_edges, &ppr_cfg);
+            let seed_ids: HashSet<&str> = ppr_seeds.iter().map(|(id, _)| id.as_str()).collect();
+            for (nid, ppr_score) in ppr_scores {
+                if ppr_score < 0.035 || seed_ids.contains(nid.as_str()) {
+                    continue;
+                }
+                let mapped_score = (ppr_score as f64) * 0.85;
+                let prev_best = best_node_score.get(&nid).copied().unwrap_or(0.0);
+                if mapped_score > prev_best {
+                    best_node_score.insert(nid.clone(), mapped_score);
+                }
+                let lbl = node_map
+                    .get(&nid)
+                    .map(|n| n.label.chars().take(28).collect::<String>())
+                    .unwrap_or_else(|| nid.clone());
+                record_hit(&nid, mapped_score, &format!("[PPR:{:.3}] {}", ppr_score, lbl));
+            }
+        }
     }
 
     res
@@ -851,5 +900,95 @@ mod tests {
         let report = KnowledgeGraphBuilder::mine_from_storage(&storage, &KnowledgeGraphConfig::default())
             .expect("mine kg");
         assert_eq!(report.memories_indexed, 1);
+    }
+
+    #[test]
+    fn test_expand_graph_two_hop_sparse_ppr_converges_and_skips_quarantined_edges() {
+        let storage = Storage::open_in_memory().expect("in_memory");
+        let make_node = |id: &str, label: &str, node_type: &str, props: serde_json::Value| FactNodeRecord {
+            id: id.to_string(),
+            node_type: node_type.to_string(),
+            name: label.to_string(),
+            label: label.to_string(),
+            properties: props,
+            updated_at: None,
+        };
+        let make_edge = |src: &str, dst: &str, w: f32, props: serde_json::Value| FactEdgeRecord {
+            id: None,
+            source_id: src.to_string(),
+            target_id: dst.to_string(),
+            relation: "semantically_related".to_string(),
+            properties: props,
+            confidence: 0.9,
+            evidence_tier: "L2_STRUCTURAL".to_string(),
+            weight: w,
+            direction_kind: "symmetric_affinity".to_string(),
+            updated_at: None,
+        };
+
+        storage
+            .upsert_fact_node(&make_node("n-a", "PgBouncer", "domain_term", serde_json::json!({})))
+            .expect("n-a");
+        storage
+            .upsert_fact_node(&make_node(
+                "n-c",
+                "ConvergedTarget",
+                "file",
+                serde_json::json!({ "source_path": "/tmp/doc/converged.md" }),
+            ))
+            .expect("n-c");
+        storage
+            .upsert_fact_node(&make_node(
+                "n-q",
+                "QuarantinedTarget",
+                "file",
+                serde_json::json!({ "source_path": "/tmp/doc/quarantined.md" }),
+            ))
+            .expect("n-q");
+        for (id, lbl) in [("n-b1", "RelayOne"), ("n-b2", "RelayTwo"), ("n-b3", "RelayThree")] {
+            storage
+                .upsert_fact_node(&make_node(id, lbl, "domain_term", serde_json::json!({})))
+                .expect(id);
+            storage
+                .upsert_fact_edge(&make_edge("n-a", id, 0.9, serde_json::json!({})))
+                .expect("a->b");
+            storage
+                .upsert_fact_edge(&make_edge(id, "n-c", 0.9, serde_json::json!({})))
+                .expect("b->c");
+        }
+        storage
+            .upsert_fact_edge(&make_edge(
+                "n-a",
+                "n-q",
+                1.0,
+                serde_json::json!({ "epistemic_status": "quarantined" }),
+            ))
+            .expect("quarantined edge");
+
+        let exp = expand_graph_for_query(
+            storage.provider().as_ref(),
+            "PgBouncer",
+            2,
+            &AliasCanonicalizer::default(),
+        );
+        assert!(
+            exp.doc_scores.contains_key("/tmp/doc/converged.md"),
+            "expected multi-path converged target to be recalled via 2-hop PPR: {:?}",
+            exp.doc_scores
+        );
+        assert!(
+            !exp.doc_scores.contains_key("/tmp/doc/quarantined.md"),
+            "quarantined edge target must not be recalled via PPR: {:?}",
+            exp.doc_scores
+        );
+        let paths = exp
+            .reasoning_paths
+            .get("/tmp/doc/converged.md")
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            paths.iter().any(|p| p.contains("[PPR:") || p.contains("->")),
+            "expected PPR or multi-hop reasoning path, got: {paths:?}"
+        );
     }
 }

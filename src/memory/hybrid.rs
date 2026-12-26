@@ -337,7 +337,7 @@ impl HybridSearchEngine {
             let g_exp = crate::fact::expand_graph_for_query(
                 storage.provider().as_ref(),
                 query,
-                1,
+                2,
                 &aliases,
             );
             let mut g_mem_vec: Vec<(String, f64)> = g_exp.memory_scores.into_iter().collect();

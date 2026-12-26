@@ -542,6 +542,7 @@ distill_max_lines = 120
 # 上游工具返回文本自动蒸馏字节上限 (512..=1048576)
 distill_max_bytes = 16384
 # upstreams = []
+# secret_bindings = []
 
 # 第三方上游 MCP 服务示例（按 <name>__<tool> 命名空间聚合暴露，强制经由脑体总线裁决）
 # [[gateway.upstreams]]
@@ -550,6 +551,13 @@ distill_max_bytes = 16384
 # args = ["serve", "--mcp"]
 # trusted_sha256 = ""
 # env = {}
+
+# 边界秘密绑定示例（IFC 零明文保险库：仅登记宿主机环境变量名与允许出站域名/请求头，严禁写入明文密钥）
+# [[gateway.secret_bindings]]
+# key = "github_token"
+# env_var = "GITHUB_PERSONAL_ACCESS_TOKEN"
+# allowed_domains = ["api.github.com"]
+# allowed_headers = ["Authorization"]
 
 
 

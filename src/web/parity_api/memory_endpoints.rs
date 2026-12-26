@@ -69,62 +69,92 @@ pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
     };
     let fk_opt = body.fact_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let scope_opt = body.tenant_scope.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let cfg = Config::load_effective_or_default();
-    if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx")
-        || fk_opt.is_some()
-        || body.expected_epoch.is_some()
-    {
-        if let Ok(tx_prov) = cfg.build_tx_memory_provider(st.clone()) {
-            if tx_prov.tx_health().map(|h| h.connected).unwrap_or(false) {
-                let fk = fk_opt
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| format!("web:{}", uuid::Uuid::new_v4()));
-                let scope = body
-                    .tenant_scope
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&cfg.memory.pg_tenant_scope)
-                    .to_string();
-                match tx_prov.append_tx_event(&crate::memory::TxMemoryWriteInput {
-                    body_id: crate::body::manifest::compute_body_id(),
-                    tenant_scope: scope,
-                    fact_key: fk.clone(),
-                    memory_type: canonical_type.to_string(),
-                    content: body.content.trim().to_string(),
-                    summary: body.summary.clone(),
-                    tags: vec![],
-                    evidence_tier: crate::memory::TxEvidenceTier::parse_str(
-                        body.evidence_tier.as_deref().unwrap_or("L3_SEMANTIC"),
-                    ),
-                    salience_score: 0.75,
-                    expected_epoch: body.expected_epoch,
-                    source_agent: Some("web_console".to_string()),
-                    source_session: None,
-                    embedding_ref: None,
-                }) {
-                    Ok(out) => {
-                        return WebResponse::success(serde_json::json!({
-                            "id": format!("pgtx-ev-{}", out.event_id),
-                            "event_id": out.event_id,
-                            "fact_key": fk,
-                            "tx_epoch": out.tx_epoch,
-                            "retries": out.retries,
-                            "memory_type": canonical_type,
-                            "backend": "pg_tx",
-                            "saved": true,
-                        }));
-                    }
-                    Err(e) => {
-                        let status = if e.to_string().contains("MVCC_EPOCH_CONFLICT") {
-                            StatusCode::CONFLICT
-                        } else {
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        };
-                        return WebResponse::error(status, &format!("Tx memory add failed: {}", e));
+    let is_pg_provider = cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx");
+    if is_pg_provider || fk_opt.is_some() || body.expected_epoch.is_some() || scope_opt.is_some() {
+        let pg_err: Option<String> = match cfg.build_tx_memory_provider(st.clone()) {
+            Ok(tx_prov) => match tx_prov.tx_health() {
+                Ok(health) if health.connected => {
+                    let fk = fk_opt
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| format!("web:{}", uuid::Uuid::new_v4()));
+                    let scope = scope_opt.unwrap_or(&cfg.memory.pg_tenant_scope).to_string();
+                    match tx_prov.append_tx_event(&crate::memory::TxMemoryWriteInput {
+                        body_id: crate::body::manifest::compute_body_id(),
+                        tenant_scope: scope,
+                        fact_key: fk.clone(),
+                        memory_type: canonical_type.to_string(),
+                        content: body.content.trim().to_string(),
+                        summary: body.summary.clone(),
+                        tags: vec![],
+                        evidence_tier: crate::memory::TxEvidenceTier::parse_str(
+                            body.evidence_tier.as_deref().unwrap_or("L3_SEMANTIC"),
+                        ),
+                        salience_score: 0.75,
+                        expected_epoch: body.expected_epoch,
+                        source_agent: Some("web_console".to_string()),
+                        source_session: None,
+                        embedding_ref: None,
+                    }) {
+                        Ok(out) => {
+                            return WebResponse::success(serde_json::json!({
+                                "id": format!("pgtx-ev-{}", out.event_id),
+                                "event_id": out.event_id,
+                                "fact_key": fk,
+                                "tx_epoch": out.tx_epoch,
+                                "retries": out.retries,
+                                "memory_type": canonical_type,
+                                "backend": "pg_tx",
+                                "saved": true,
+                            }));
+                        }
+                        Err(e) => {
+                            let status = if e.to_string().contains("MVCC_EPOCH_CONFLICT") {
+                                StatusCode::CONFLICT
+                            } else {
+                                StatusCode::INTERNAL_SERVER_ERROR
+                            };
+                            return WebResponse::error(
+                                status,
+                                &format!("Tx memory add failed: {}", e),
+                            );
+                        }
                     }
                 }
-            }
+                Ok(health) => Some(if health.detail.trim().is_empty() {
+                    "PG 未连通".to_string()
+                } else {
+                    health.detail
+                }),
+                Err(e) => Some(e.to_string()),
+            },
+            Err(e) => Some(e.to_string()),
+        };
+        let suffix = pg_err.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+        if body.expected_epoch.is_some() {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "expected_epoch (MVCC CAS) 要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                ),
+            );
+        }
+        if scope_opt.is_some() {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "tenant_scope 多租户隔离要求连通 PostgreSQL 事务记忆后端 (memory.provider=\"pg_tx\")，拒绝静默降级至 SQLite{suffix}"
+                ),
+            );
+        }
+        if is_pg_provider && !cfg.memory.fallback_to_sqlite {
+            return WebResponse::error(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "已配置 memory.provider=\"pg_tx\" 且关闭 fallback_to_sqlite，PostgreSQL 事务记忆后端不可用{suffix}"
+                ),
+            );
         }
     }
 
@@ -132,15 +162,23 @@ pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
         return WebResponse::error(StatusCode::BAD_REQUEST, "expected_version must be >= 1");
     }
     let mm = MemoryManager::new(st);
+    let mut local_tags = Vec::new();
+    if let Some(fk) = fk_opt {
+        local_tags.push(format!("fact_key:{fk}"));
+    }
+    let resolved_supersedes = body
+        .supersedes_id
+        .or_else(|| mm.resolve_local_fact_supersedes(canonical_type, body.content.trim(), fk_opt));
+    let fk_owned = fk_opt.map(str::to_string);
     match mm.add_with_options(
         canonical_type,
         body.content.trim(),
         body.summary.as_deref(),
         Some("web_console"),
-        vec![],
+        local_tags,
         crate::memory::MemoryAddOptions {
             expires_at: body.expires_at,
-            supersedes_id: body.supersedes_id,
+            supersedes_id: resolved_supersedes,
             expected_version: body.expected_version,
             evidence_refs: body.evidence_refs,
         },
@@ -151,6 +189,8 @@ pub fn handle_memories_add(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
             "superseded_id": outcome.superseded_id,
             "evidence_refs": outcome.evidence_refs,
             "contradiction_ids": outcome.contradiction_ids,
+            "fact_key": fk_owned,
+            "backend": "sqlite",
             "memory_type": canonical_type,
             "saved": true,
         })),

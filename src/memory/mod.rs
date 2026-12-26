@@ -125,6 +125,21 @@ struct SanitizedMemoryDraft<'a> {
     evidence_refs: Vec<String>,
 }
 
+/// 从 `fact` 正文中提取主体前缀（按常见赋值/陈述分隔符切分），长度 < 4 字符时返回 None 避免误匹配。
+pub fn extract_fact_subject(content: &str) -> Option<String> {
+    let trimmed = content.trim();
+    let sep_pos = ['：', ':', '=', '是', '为']
+        .iter()
+        .filter_map(|&ch| trimmed.find(ch))
+        .min()?;
+    let subj = trimmed[..sep_pos].trim();
+    if subj.chars().count() < 4 {
+        None
+    } else {
+        Some(subj.to_string())
+    }
+}
+
 impl MemoryManager {
     pub fn new(storage: Storage) -> Self {
         Self { storage }
@@ -202,6 +217,40 @@ impl MemoryManager {
                 ..Default::default()
             },
         )
+    }
+
+    /// 在本地 SQLite 模式下解析同 `fact_key`（任意记忆类型）或同主体（`fact` 类型）的既有活跃记忆 ID，
+    /// 供写入时自动挂接 `supersedes_id` 修订链（将旧记录原子置为 `outdated`，避免同键更新误触发矛盾隔离）。
+    pub fn resolve_local_fact_supersedes(
+        &self,
+        canonical_type: &str,
+        content: &str,
+        fact_key: Option<&str>,
+    ) -> Option<String> {
+        let active = self.storage.list_all_active_memories(500).ok()?;
+        let trimmed_new = content.trim();
+        if let Some(fk) = fact_key.map(str::trim).filter(|s| !s.is_empty()) {
+            let fk_tag = format!("fact_key:{fk}");
+            if let Some(old) = active.iter().find(|m| {
+                m.status == "active"
+                    && m.content.trim() != trimmed_new
+                    && m.tags.iter().any(|t| t == &fk_tag)
+            }) {
+                return Some(old.id.clone());
+            }
+        }
+        if canonical_type == "fact" {
+            let new_subj = extract_fact_subject(trimmed_new)?;
+            if let Some(old) = active.iter().find(|m| {
+                m.memory_type == "fact"
+                    && m.status == "active"
+                    && m.content.trim() != trimmed_new
+                    && extract_fact_subject(&m.content).as_deref() == Some(new_subj.as_str())
+            }) {
+                return Some(old.id.clone());
+            }
+        }
+        None
     }
 
     /// 写入长期记忆（支持修订链 supersedes_id、CAS expected_version 与 evidence_refs）

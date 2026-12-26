@@ -130,6 +130,32 @@ impl SqliteStorageProvider {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
         Ok(report)
     }
+
+    /// 轻量级周期元数据回收：清理超期 (`min_age_hours` 小时前已标记为 `missing`；`0` 表示立即全清) 的幽灵资产墓碑，
+    /// 并清空已归档记忆的冗余向量载荷（不触发全库 `VACUUM` 阻塞）。
+    pub fn purge_stale_metadata(&self, min_age_hours: u32) -> Result<(usize, usize)> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        let age_param = i64::from(min_age_hours);
+        let missing_assets_purged = tx.execute(
+            "DELETE FROM assets
+             WHERE status = 'missing'
+               AND (?1 <= 0
+                    OR updated_at IS NULL
+                    OR trim(updated_at) = ''
+                    OR datetime(updated_at) IS NULL
+                    OR datetime(updated_at) <= datetime('now', printf('-%d hours', ?1)))",
+            rusqlite::params![age_param],
+        )?;
+        let archived_memories_cleared = tx.execute(
+            "UPDATE memories SET embedding = X''
+             WHERE status = 'archived'
+               AND (embedding IS NULL OR length(embedding) > 0 OR typeof(embedding) = 'text')",
+            [],
+        )?;
+        tx.commit()?;
+        Ok((missing_assets_purged, archived_memories_cleared))
+    }
 }
 
 /// 历史库向量压缩与归档清理报告
@@ -893,5 +919,61 @@ mod fts_candidate_tests {
             .query_row("PRAGMA synchronous;", [], |r| r.get(0))
             .expect("query PRAGMA synchronous");
         assert_eq!(sync_mode, 1, "WAL fast-path must enforce PRAGMA synchronous = NORMAL (1)");
+    }
+
+    #[test]
+    fn test_purge_stale_metadata_respects_age_and_preserves_active_assets() {
+        let provider = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        provider.init().expect("init");
+        let make_asset = |path: &str, status: &str| AssetRecord {
+            id: format!("a-{path}"),
+            path: path.to_string(),
+            asset_type: "script".to_string(),
+            owner: "tester".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: None,
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: Some(1),
+            tags: Vec::new(),
+            status: status.to_string(),
+        };
+        provider
+            .upsert_asset(&make_asset("/tmp/old_missing.py", "missing"))
+            .expect("old missing");
+        provider
+            .upsert_asset(&make_asset("/tmp/fresh_missing.py", "missing"))
+            .expect("fresh missing");
+        provider
+            .upsert_asset(&make_asset("/tmp/active.py", "active"))
+            .expect("active");
+
+        {
+            let conn_arc = provider.conn();
+            let conn = conn_arc.lock().expect("lock");
+            conn.execute(
+                "UPDATE assets SET updated_at = datetime('now', '-48 hours') WHERE path = '/tmp/old_missing.py'",
+                [],
+            )
+            .expect("age old missing");
+            conn.execute(
+                "UPDATE assets SET updated_at = datetime('now') WHERE path = '/tmp/fresh_missing.py'",
+                [],
+            )
+            .expect("timestamp fresh missing");
+        }
+
+        let (purged_24h, _cleared) = provider.purge_stale_metadata(24).expect("purge 24h");
+        assert_eq!(purged_24h, 1);
+        assert!(provider.get_asset_by_path("/tmp/old_missing.py").expect("q").is_none());
+        assert!(provider.get_asset_by_path("/tmp/fresh_missing.py").expect("q").is_some());
+        assert!(provider.get_asset_by_path("/tmp/active.py").expect("q").is_some());
+
+        let (purged_all, _cleared2) = provider.purge_stale_metadata(0).expect("purge 0h");
+        assert_eq!(purged_all, 1);
+        assert!(provider.get_asset_by_path("/tmp/fresh_missing.py").expect("q").is_none());
+        assert!(provider.get_asset_by_path("/tmp/active.py").expect("q").is_some());
     }
 }

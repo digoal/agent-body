@@ -187,6 +187,20 @@ impl McpGatewayServer {
         let upstream_names: Vec<String> = map.keys().cloned().collect();
         let pdp_engine: Arc<dyn PolicyEngine> =
             gateway_default_pdp_engine(&upstream_names, policy_mode);
+        let mut vault = BoundarySecretVault::new();
+        for binding_cfg in &gateway_cfg.secret_bindings {
+            if let Err(e) = vault.register(crate::body::ifc_vault::SecretBinding::from_env(
+                binding_cfg.key.trim(),
+                binding_cfg.allowed_domains.clone(),
+                binding_cfg.allowed_headers.clone(),
+                binding_cfg.env_var.trim(),
+            )) {
+                eprintln!(
+                    "[Gateway][IFC][WARN] 跳过无效 secret_binding '{}': {}",
+                    binding_cfg.key, e
+                );
+            }
+        }
         Self {
             native: McpServer::with_profile(storage.clone(), native_profile),
             storage,
@@ -199,7 +213,7 @@ impl McpGatewayServer {
             admin_frozen,
             max_autonomy,
             admission_cache_ttl: DEFAULT_UPSTREAM_ADMISSION_CACHE_TTL,
-            vault: Arc::new(BoundarySecretVault::new()),
+            vault: Arc::new(vault),
             trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
                 trajectory_window,
             ))),

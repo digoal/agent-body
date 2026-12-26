@@ -617,6 +617,17 @@ pub struct GatewayUpstreamConfig {
     pub env: std::collections::BTreeMap<String, String>,
 }
 
+/// MCP Gateway 边界秘密绑定配置 (`[[gateway.secret_bindings]]`，零明文：仅绑定环境变量名与允许域名/请求头)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GatewaySecretBindingConfig {
+    pub key: String,
+    pub env_var: String,
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+}
+
 /// MCP Gateway 聚合代理配置 (`[gateway]`, RFC 24 / v1.4 B2)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayConfig {
@@ -640,6 +651,9 @@ pub struct GatewayConfig {
 
     #[serde(default)]
     pub upstreams: Vec<GatewayUpstreamConfig>,
+
+    #[serde(default)]
+    pub secret_bindings: Vec<GatewaySecretBindingConfig>,
 }
 
 impl Default for GatewayConfig {
@@ -652,6 +666,7 @@ impl Default for GatewayConfig {
             distill_max_lines: default_gateway_distill_max_lines(),
             distill_max_bytes: default_gateway_distill_max_bytes(),
             upstreams: Vec::new(),
+            secret_bindings: Vec::new(),
         }
     }
 }
@@ -728,6 +743,38 @@ impl GatewayConfig {
                     name
                 );
             }
+        }
+        let mut seen_secret_keys = std::collections::BTreeSet::new();
+        let mut check_vault = crate::body::ifc_vault::BoundarySecretVault::new();
+        for binding in &self.secret_bindings {
+            let key = binding.key.trim();
+            if !seen_secret_keys.insert(key.to_string()) {
+                anyhow::bail!("gateway.secret_bindings[].key '{}' 存在重复定义", key);
+            }
+            let env_var = binding.env_var.trim();
+            let valid_env_name = !env_var.is_empty()
+                && env_var
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                && env_var
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !valid_env_name {
+                anyhow::bail!(
+                    "gateway.secret_bindings['{}'].env_var '{}' 必须是合法的环境变量名（禁止填入明文密钥）",
+                    key,
+                    env_var
+                );
+            }
+            check_vault
+                .register(crate::body::ifc_vault::SecretBinding::from_env(
+                    key,
+                    binding.allowed_domains.clone(),
+                    binding.allowed_headers.clone(),
+                    env_var,
+                ))
+                .map_err(|e| anyhow::anyhow!("gateway.secret_bindings['{}'] 校验失败: {}", key, e))?;
         }
         Ok(())
     }

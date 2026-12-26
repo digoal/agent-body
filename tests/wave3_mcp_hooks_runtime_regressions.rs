@@ -284,3 +284,58 @@ fn f027_trajectory_does_not_trust_spoofed_dry_run_without_tool_metadata() {
         "expected destructive exec_inv to be allowed after metadata-backed dry_run"
     );
 }
+
+#[test]
+fn sqlite_fact_key_supersedes_config_update_without_contradiction_quarantine() {
+    let storage = Storage::open_in_memory().expect("open sqlite");
+    let registry = McpToolRegistry::with_profile(storage.clone(), McpToolProfile::Full);
+
+    let r1 = registry
+        .call_tool(
+            "body_memory_add",
+            json!({
+                "type": "fact",
+                "fact_key": "db.primary.port",
+                "content": "PostgreSQL 主库端口为 5432"
+            }),
+        )
+        .expect("insert v1");
+    assert!(r1.contains("版本: v1"), "unexpected v1 output: {r1}");
+
+    let r2 = registry
+        .call_tool(
+            "body_memory_add",
+            json!({
+                "type": "fact",
+                "fact_key": "db.primary.port",
+                "content": "PostgreSQL 主库端口为 6432"
+            }),
+        )
+        .expect("insert v2");
+    assert!(
+        r2.contains("版本: v2 (supersedes="),
+        "expected v2 superseding v1, got: {r2}"
+    );
+    assert!(
+        !r2.contains("quarantined"),
+        "fact_key update must not trigger contradiction quarantine: {r2}"
+    );
+
+    let search = registry
+        .call_tool(
+            "body_memory_search",
+            json!({ "query": "PostgreSQL 主库端口 6432", "hybrid": true }),
+        )
+        .expect("search 6432");
+    assert!(
+        search.contains("6432"),
+        "expected search to recall updated port 6432, got: {search}"
+    );
+
+    let active = storage.list_all_active_memories(20).expect("list active");
+    assert!(active.iter().any(|m| m.content.contains("6432")));
+    assert!(
+        !active.iter().any(|m| m.content.contains("5432")),
+        "old port 5432 must be marked outdated and excluded from active memories"
+    );
+}

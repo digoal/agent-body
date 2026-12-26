@@ -137,20 +137,7 @@ fn finalize_packed_memory(packed: crate::memory::JitPackResult, meta: ReceiptMet
     text
 }
 
-/// 从 `fact` 正文中提取主体前缀（按常见赋值/陈述分隔符切分），长度 < 4 字符时返回 None 避免误匹配。
-fn extract_fact_subject(content: &str) -> Option<String> {
-    let trimmed = content.trim();
-    let sep_pos = ['：', ':', '=', '是', '为']
-        .iter()
-        .filter_map(|&ch| trimmed.find(ch))
-        .min()?;
-    let subj = trimmed[..sep_pos].trim();
-    if subj.chars().count() < 4 {
-        None
-    } else {
-        Some(subj.to_string())
-    }
-}
+
 
 impl McpToolRegistry {
     pub(super) fn handle_body_memory_add(&self, args: &Value) -> Result<String> {
@@ -255,26 +242,19 @@ impl McpToolRegistry {
             String::new()
         } else {
             format!(
-                "\n⚠️ [降级提示] 当前未启用 PostgreSQL 事务记忆后端 (provider={})，已回退至本地 SQLite 写入；以下 PG 专属字段未持久化 (degraded_fields=[{}])",
+                "\n⚠️ [降级提示] 当前未启用 PostgreSQL 事务记忆后端 (provider={})，已回退至本地 SQLite 写入（fact_key 已按本地标签修订链归并）；以下 PG 专属字段未进入 MVCC 事务日志 (degraded_fields=[{}])",
                 cfg.memory.provider,
                 degraded_fields.join(", ")
             )
         };
 
-        // 若写入 fact 且未显式指定 supersedes_id，自动检测同主体旧 active fact 并走既有修订链（置为 outdated）。
-        if supersedes_id.is_none() && mem_type == "fact" {
-            if let Some(new_subj) = extract_fact_subject(content) {
-                if let Ok(active) = self.storage.list_all_active_memories(80) {
-                    if let Some(old) = active.into_iter().find(|m| {
-                        m.memory_type == "fact"
-                            && m.status == "active"
-                            && m.content.trim() != content.trim()
-                            && extract_fact_subject(&m.content).as_deref() == Some(new_subj.as_str())
-                    }) {
-                        supersedes_id = Some(old.id);
-                    }
-                }
-            }
+        let mut local_tags = Vec::new();
+        if let Some(fk) = fact_key {
+            local_tags.push(format!("fact_key:{fk}"));
+        }
+        // 若未显式指定 supersedes_id，按 fact_key 标签（任意类型）或同主体（fact）自动解析既有活跃记忆并走修订链（置为 outdated）。
+        if supersedes_id.is_none() {
+            supersedes_id = mm.resolve_local_fact_supersedes(mem_type, content, fact_key);
         }
 
         let outcome = mm.add_with_options(
@@ -282,7 +262,7 @@ impl McpToolRegistry {
             content,
             summary,
             Some("mcp"),
-            vec![],
+            local_tags,
             crate::memory::MemoryAddOptions {
                 expires_at,
                 supersedes_id,
@@ -537,6 +517,7 @@ impl McpToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::extract_fact_subject;
     use serde_json::json;
 
     #[test]
