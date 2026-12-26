@@ -19,7 +19,10 @@ use serde_json::{json, Value};
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::{extract_file_outline, format_outline_compact_for_client};
 use crate::hooks::read_ledger_cross;
-pub use crate::hooks::read_ledger_cross::{CrossSessionDigestEntry, CrossSessionLedgerSummary};
+pub use crate::hooks::read_ledger_cross::{
+    CrossSessionClientStats, CrossSessionDigestEntry, CrossSessionLedgerSummary,
+    CrossSessionWorkspaceStats,
+};
 use crate::hooks::read_ledger_helpers::{
     base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
     format_intervals, has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled,
@@ -524,6 +527,7 @@ impl ReadLedgerStore {
             &self.base_dir,
             &scope_key,
             req.conversation_id,
+            client,
             &norm_path,
             path_obj,
             (mtime_secs, mtime_nanos, size),

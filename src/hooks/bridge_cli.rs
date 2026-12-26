@@ -120,13 +120,52 @@ pub fn handle_cli_read_ledger_with_cross(
             println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
             println!(
-                "[ReadLedger] 跨会话摘要缓存: {} | 条目={} | 累计复用命中={}",
-                summary.index_path, summary.total_entries, summary.total_reuse_hits
+                "[ReadLedger] 跨会话摘要缓存: {} | 条目={}/{} (新鲜={} / 失效={}) | 多客户端共享={} | 复用命中={} (跨客户端={}) | 累计净省={} B",
+                summary.index_path,
+                summary.total_entries,
+                summary.max_entries,
+                summary.fresh_entries,
+                summary.stale_entries,
+                summary.multi_client_shared_entries,
+                summary.total_reuse_hits,
+                summary.cross_client_reuse_hits,
+                summary.total_net_saved_bytes
             );
-            for e in &summary.entries {
+            for ws in &summary.by_workspace {
                 println!(
-                    "  - {} ({}, {}L, {}B, head=L1~{}, hits={})",
-                    e.path, e.language, e.total_lines, e.size, e.head_end_line, e.reuse_hits
+                    "  [Workspace] {} | 条目={}(新鲜={}/失效={}) | 多客户端共享={} | 复用={}(跨客户端={}) | 净省={} B | 客户端={}",
+                    ws.workspace_root,
+                    ws.total_entries,
+                    ws.fresh_entries,
+                    ws.stale_entries,
+                    ws.multi_client_shared_entries,
+                    ws.reuse_hits,
+                    ws.cross_client_reuse_hits,
+                    ws.net_saved_bytes,
+                    if ws.observed_clients.is_empty() {
+                        "-".to_string()
+                    } else {
+                        ws.observed_clients.join(",")
+                    }
+                );
+            }
+            for e in &summary.entries {
+                let clients_tag = if e.observed_clients.is_empty() {
+                    "-".to_string()
+                } else {
+                    e.observed_clients.join(",")
+                };
+                println!(
+                    "  - [{} | {}] {} ({}, {}L, {}B, head=L1~{}, hits={}, net={}B)",
+                    e.freshness_status,
+                    clients_tag,
+                    e.path,
+                    e.language,
+                    e.total_lines,
+                    e.size,
+                    e.head_end_line,
+                    e.reuse_hits,
+                    e.cumulative_net_saved_bytes
                 );
             }
         }

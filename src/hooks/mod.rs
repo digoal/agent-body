@@ -91,9 +91,9 @@ pub use pipeline::{
     PipelineExecutionStatus,
 };
 pub use read_ledger::{
-    CrossSessionDigestEntry, CrossSessionLedgerSummary, FileReadCoverageSummary, LedgerEvent,
-    ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore, SessionLedgerSummary,
-    SubagentLedgerSummary,
+    CrossSessionClientStats, CrossSessionDigestEntry, CrossSessionLedgerSummary,
+    CrossSessionWorkspaceStats, FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision,
+    ReadLedgerRequest, ReadLedgerStore, SessionLedgerSummary, SubagentLedgerSummary,
 };
 pub use replay_bench::{
     format_replay_batch_table, run_replay_bench_cli, CrossSessionContinuityStats,

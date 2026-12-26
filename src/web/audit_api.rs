@@ -198,6 +198,89 @@ pub(crate) fn handle_hooks_replay_bench(req: &HttpRequest) -> HttpResponse {
     }
 }
 
+/// 只读跨会话 ReadLedger 摘要缓存可观测端点 (`GET /api/v1/hooks/read-ledger/cross-session`)
+pub(crate) fn handle_hooks_cross_session_digests(req: &HttpRequest) -> HttpResponse {
+    let store = crate::hooks::ReadLedgerStore::default_host();
+    handle_hooks_cross_session_digests_at(req, &store)
+}
+
+pub(crate) fn handle_hooks_cross_session_digests_at(
+    req: &HttpRequest,
+    store: &crate::hooks::ReadLedgerStore,
+) -> HttpResponse {
+    if req
+        .query_params
+        .get("path")
+        .map(|s| s.trim())
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "arbitrary 'path' query parameter is disabled over HTTP; use 'client', 'status', 'workspace', and 'limit'",
+        );
+    }
+
+    let client_filter = req
+        .query_params
+        .get("client")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all")
+        .map(|s| if s == "antigravity" { "agy".to_string() } else { s });
+    let status_filter = req
+        .query_params
+        .get("status")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+    let workspace_filter = req
+        .query_params
+        .get("workspace")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let limit = req
+        .query_params
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 256);
+
+    let mut summary = store.inspect_cross_session();
+    summary.entries.retain(|e| {
+        if let Some(ref cf) = client_filter {
+            let hit = e.last_client.eq_ignore_ascii_case(cf)
+                || e.observed_clients.iter().any(|c| c.eq_ignore_ascii_case(cf));
+            if !hit {
+                return false;
+            }
+        }
+        if let Some(ref sf) = status_filter {
+            let ok = match sf.as_str() {
+                "fresh" => e.freshness_status == "fresh",
+                "stale" => e.freshness_status != "fresh",
+                other => e.freshness_status == other,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        if let Some(ref wf) = workspace_filter {
+            let hit = e.workspace_root.to_ascii_lowercase().contains(wf)
+                || e.path.to_ascii_lowercase().contains(wf);
+            if !hit {
+                return false;
+            }
+        }
+        true
+    });
+    let filtered_entries = summary.entries.len();
+    summary.entries.truncate(limit);
+
+    let mut val = serde_json::to_value(&summary).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("filtered_entries".to_string(), serde_json::json!(filtered_entries));
+    }
+    HttpResponse::json(StatusCode::OK, &val)
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct PolicyApproveRequest {
     pub action: String,
@@ -603,5 +686,98 @@ mod tests {
         assert_eq!(json["data"]["flushed"], 1);
         assert_eq!(json["data"]["remaining_pending_intents"], 0);
         assert!(!outbox.exists());
+    }
+
+    #[test]
+    fn test_hooks_cross_session_digests_endpoint_filters_and_rejects_arbitrary_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path().join("demo_ws");
+        std::fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
+        let doc = ws.join("ARCH.md");
+        let mut content = String::from("# Architecture\n\nShared digest body.\n");
+        for i in 1..=160 {
+            content.push_str(&format!(
+                "Line {i:03}: Realistic cross-session digest observability line payload.\n"
+            ));
+        }
+        std::fs::write(&doc, content).expect("write doc");
+
+        let store = crate::hooks::ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let policy = crate::hooks::TokenGuardPolicy::default();
+        let args = serde_json::json!({ "Path": doc });
+        let _w = store.evaluate_pre_read_for_client(
+            &crate::hooks::ReadLedgerRequest {
+                conversation_id: "c-claude",
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            },
+            crate::hooks::BridgeClient::Claude,
+        );
+        let _r = store.evaluate_pre_read_for_client(
+            &crate::hooks::ReadLedgerRequest {
+                conversation_id: "c-agy",
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            },
+            crate::hooks::BridgeClient::Agy,
+        );
+
+        let make_get = |params: Vec<(&str, &str)>| HttpRequest {
+            method: Method::Get,
+            path: "/api/v1/hooks/read-ledger/cross-session".to_string(),
+            raw_query: String::new(),
+            query_params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            headers: std::collections::HashMap::new(),
+            body: Vec::new(),
+        };
+
+        // Arbitrary path must be rejected
+        let bad = handle_hooks_cross_session_digests_at(
+            &make_get(vec![("path", "/etc/passwd")]),
+            &store,
+        );
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+        // antigravity normalizes to agy
+        let ok = handle_hooks_cross_session_digests_at(
+            &make_get(vec![
+                ("client", "antigravity"),
+                ("status", "fresh"),
+                ("workspace", "demo_ws"),
+                ("limit", "10"),
+            ]),
+            &store,
+        );
+        assert_eq!(ok.status, StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(&ok.body).expect("json");
+        assert_eq!(body["max_entries"], 256);
+        assert_eq!(body["total_entries"], 1);
+        assert_eq!(body["multi_client_shared_entries"], 1);
+        assert_eq!(body["cross_client_reuse_hits"], 1);
+        assert_eq!(body["filtered_entries"], 1);
+        assert_eq!(body["entries"].as_array().expect("entries").len(), 1);
+
+        // stale filter excludes fresh entry
+        let stale = handle_hooks_cross_session_digests_at(
+            &make_get(vec![("status", "stale")]),
+            &store,
+        );
+        assert_eq!(stale.status, StatusCode::OK);
+        let stale_body: serde_json::Value = serde_json::from_slice(&stale.body).expect("json");
+        assert_eq!(stale_body["filtered_entries"], 0);
+        assert_eq!(stale_body["entries"].as_array().expect("entries").len(), 0);
     }
 }

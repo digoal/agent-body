@@ -563,6 +563,19 @@ def run_browser_checks(
             )
         print("  ✅ [12/12] 记忆冲突检出与原子权威覆盖工作台 (08_memory_override.js) 正常")
 
+        # 13. Hooks 运维子页签：多客户端共享工作区摘要缓存可观测面板自动加载与刷新
+        page.click("#gov-subtabs button[data-sub='hooks-ops']")
+        page.wait_for_function(
+            "() => { const txt = document.getElementById('hooks-cross-digests-box')?.innerText || ''; return txt.includes('缓存容量水位') && txt.includes('/ 256'); }",
+            timeout=10000,
+        )
+        page.click("#btn-hooks-cross-digests")
+        page.wait_for_function(
+            "() => { const txt = document.getElementById('hooks-cross-digests-box')?.innerText || ''; return txt.includes('缓存容量水位') && txt.includes('/ 256'); }",
+            timeout=10000,
+        )
+        print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 (read-ledger --cross-session) 正常")
+
         browser.close()
 
     if console_errors:

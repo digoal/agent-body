@@ -514,8 +514,8 @@ agent-body [OPTIONS] <COMMAND>
     - 从标准输入读取各客户端原生 JSON 负载（AGY `toolCall`、Claude `hook_event_name/tool_name/tool_input`、Cursor `beforeShellExecution/beforeReadFile/afterFileEdit/stop`、Codex/Hermes `thread_id/tool_name/arguments`），遵循 `[runtime].mode`（`bypass` / `shadow_ab` / `body_only`），零 DB 快路径集成 `TokenGuardEngine`、`ReadLedgerStore`、`FileOutline`、`OutputDistiller` 与 `WatermarkStore`（50% Compact / 75% Emergency 动态紧凑档位），并将结果与覆写参数精确渲染为目标客户端原生协议（如 Claude `updatedInput` `offset`/`limit` 与 `additionalContext`、Cursor `permission` / `agentMessage`、Codex/Hermes `additional_context`）。
   - `outline <PATH> [--after-line 250] [--max-bytes 1400] [--json]` (Phase 82):
     - 零 DB 提取多语言文件结构骨架与精确符号行号。
-  - `read-ledger [<CONV_ID>] [--cross-session] [--clear] [--json]` (Phase 82 / Wave P2):
-    - 零 DB 查看或清空指定会话的 `Session Read Ledger` 读账本统计；传入 `--cross-session` 时查看或清空跨会话文件摘要缓存索引（`cross_session_digests.json`，物理 4 元组 `mtime_secs/mtime_nanos/size/content_hash64` 校验 + 72h TTL）。
+  - `read-ledger [<CONV_ID>] [--cross-session] [--clear] [--json]` (Phase 82 / Wave P2 / Wave P2.1):
+    - 零 DB 查看或清空指定会话的 `Session Read Ledger` 读账本统计；传入 `--cross-session` 时查看或清空跨会话文件摘要缓存索引（`cross_session_digests.json`，物理 4 元组 `mtime_secs/mtime_nanos/size/content_hash64` 校验 + 72h TTL），并输出实时新鲜度、多客户端共享归因与按工作区聚合的净省字节（同步提供只读 Web 端点 `GET /api/v1/hooks/read-ledger/cross-session`，支持 `client`/`status`/`workspace`/`limit` 过滤且禁止任意 `path` 参数）。
   - `token-audit [--session <ID>] [--path <FILE|DIR>] [--latest 1] [--client <antigravity|claude|codex|all>] [--sovereign] [--compact-only] [--no-cache] [--json]` (Phase 83 + SovereignLedger):
     - 原生支持 **Antigravity / Claude Code / Codex** 三大脑 transcript 发现与增量游标解析（Codex 自动按 `total_token_usage` 累计差分并扣减已包含的 `cached_input_tokens` 防双计）；
     - 追加 `--sovereign` 时升级输出 **跨大脑主权效能与护城河账本**（聚合象限 B 防浪费实测/SKILL 泄漏税与象限 C 接力胶囊/协作锁/`OUT_OF_AGENT` 审计/事实底座/熔断与隔离记忆；同步提供 MCP `body_state(action="sovereign_ledger")` 与 Web 只读端点 `GET /api/v1/body/sovereign-ledger`）。

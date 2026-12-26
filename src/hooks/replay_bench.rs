@@ -823,8 +823,6 @@ impl ReplayBenchEngine {
 
         let mut static_cross = SimCrossSessionCache::default();
         let mut dynamic_cross = SimCrossSessionCache::default();
-        let mut cross_hits = 0usize;
-        let mut cross_saved = 0u64;
 
         // 按真实时间正序（旧 -> 新）回放，确保跨会话缓存预热与中间编辑失效具备因果准确性
         for (conv_id, tp, used_full, client) in targets.into_iter().rev() {
@@ -839,15 +837,11 @@ impl ReplayBenchEngine {
             total_dynamic = total_dynamic.saturating_add(rep.dynamic_watermark.net_treatment_bytes);
             fail_total = fail_total.saturating_add(rep.dynamic_watermark.failure_anchor_total);
             fail_preserved = fail_preserved.saturating_add(rep.dynamic_watermark.failure_anchor_preserved);
-            cross_hits = cross_hits.saturating_add(rep.dynamic_watermark.cross_session_reuse_hits);
-            cross_saved = cross_saved.saturating_add(rep.dynamic_watermark.cross_session_saved_bytes);
             session_events.push((conv_id, events));
             sessions.push(rep);
         }
 
-        let mut cross_session = compute_cross_session_continuity(&session_events);
-        cross_session.cross_session_reused_hits = cross_hits;
-        cross_session.cross_session_reused_saved_bytes = cross_saved;
+        let cross_session = compute_cross_session_continuity(&session_events, &sessions);
         sessions.reverse();
         let by_client = aggregate_by_client(&sessions);
         let total_static_saved = total_baseline.saturating_sub(total_static);
@@ -1213,5 +1207,20 @@ mod tests {
         assert_eq!(batch.sessions[1].dynamic_watermark.cross_session_digest_overhead_bytes, 520);
         assert_eq!(batch.sessions[0].dynamic_watermark.cross_session_reuse_hits, 0);
         assert_eq!(batch.cross_session.cross_session_reused_hits, 1);
+        assert!(batch.cross_session.cross_session_digest_overhead_bytes > 0);
+        assert!(batch.cross_session.cross_session_net_saved_bytes > 0);
+        assert_eq!(
+            batch.cross_session.cross_session_net_saved_bytes,
+            batch
+                .cross_session
+                .cross_session_reused_saved_bytes
+                .saturating_sub(batch.cross_session.cross_session_digest_overhead_bytes)
+        );
+        assert_eq!(batch.by_client.len(), 1);
+        assert_eq!(batch.by_client[0].cross_session_reuse_hits, 1);
+        assert_eq!(
+            batch.by_client[0].cross_session_net_saved_bytes,
+            batch.cross_session.cross_session_net_saved_bytes
+        );
     }
 }

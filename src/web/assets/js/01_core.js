@@ -458,6 +458,9 @@ function bindNavigation() {
       });
       if (state.govTab === "analytics") loadAnalytics();
       if (state.govTab === "mesh") loadParityMatrix();
+      if (state.govTab === "hooks-ops" && typeof loadCrossSessionDigests === "function") {
+        loadCrossSessionDigests();
+      }
     });
   });
 }

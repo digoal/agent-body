@@ -33,6 +33,10 @@ pub struct ReplayClientSummary {
     pub dynamic_saved_bytes: u64,
     pub dynamic_saved_pct: f64,
     pub failure_stack_preservation_pct: f64,
+    #[serde(default)]
+    pub cross_session_reuse_hits: usize,
+    #[serde(default)]
+    pub cross_session_net_saved_bytes: u64,
 }
 
 /// 跨会话连续性诊断（量化多会话之间未发生编辑却重复读取同一文件的字节开销）
@@ -46,6 +50,10 @@ pub struct CrossSessionContinuityStats {
     pub cross_session_reused_hits: usize,
     #[serde(default)]
     pub cross_session_reused_saved_bytes: u64,
+    #[serde(default)]
+    pub cross_session_digest_overhead_bytes: u64,
+    #[serde(default)]
+    pub cross_session_net_saved_bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -490,6 +498,15 @@ pub(crate) fn aggregate_by_client(sessions: &[ReplaySessionReport]) -> Vec<Repla
         sum.dynamic_net_bytes = sum
             .dynamic_net_bytes
             .saturating_add(s.dynamic_watermark.net_treatment_bytes);
+        sum.cross_session_reuse_hits = sum
+            .cross_session_reuse_hits
+            .saturating_add(s.dynamic_watermark.cross_session_reuse_hits);
+        let cs_net = s
+            .dynamic_watermark
+            .cross_session_saved_bytes
+            .saturating_sub(s.dynamic_watermark.cross_session_digest_overhead_bytes);
+        sum.cross_session_net_saved_bytes =
+            sum.cross_session_net_saved_bytes.saturating_add(cs_net);
         *fail_total = fail_total.saturating_add(s.dynamic_watermark.failure_anchor_total);
         *fail_preserved =
             fail_preserved.saturating_add(s.dynamic_watermark.failure_anchor_preserved);
@@ -515,6 +532,7 @@ pub(crate) fn aggregate_by_client(sessions: &[ReplaySessionReport]) -> Vec<Repla
 /// 统计跨会话重复读取（未在会话间被写入/编辑却被其他会话重复读取的文件与字节数）
 pub(crate) fn compute_cross_session_continuity(
     session_events: &[(String, Vec<ReplayEvent>)],
+    sessions: &[ReplaySessionReport],
 ) -> CrossSessionContinuityStats {
     let mut last_read_session: HashMap<String, String> = HashMap::new();
     let mut unique_files: HashSet<String> = HashSet::new();
@@ -570,13 +588,24 @@ pub(crate) fn compute_cross_session_continuity(
         }
     }
 
+    let mut reused_hits = 0usize;
+    let mut raw_saved = 0u64;
+    let mut digest_oh = 0u64;
+    for s in sessions {
+        reused_hits = reused_hits.saturating_add(s.dynamic_watermark.cross_session_reuse_hits);
+        raw_saved = raw_saved.saturating_add(s.dynamic_watermark.cross_session_saved_bytes);
+        digest_oh = digest_oh.saturating_add(s.dynamic_watermark.cross_session_digest_overhead_bytes);
+    }
+
     CrossSessionContinuityStats {
         unique_files_read: unique_files.len(),
         cross_session_reread_files: reread_files.len(),
         cross_session_repeat_reads: repeat_reads,
         cross_session_repeat_read_bytes: repeat_bytes,
-        cross_session_reused_hits: 0,
-        cross_session_reused_saved_bytes: 0,
+        cross_session_reused_hits: reused_hits,
+        cross_session_reused_saved_bytes: raw_saved,
+        cross_session_digest_overhead_bytes: digest_oh,
+        cross_session_net_saved_bytes: raw_saved.saturating_sub(digest_oh),
     }
 }
 
@@ -761,7 +790,7 @@ pub fn format_replay_batch_table(batch: &ReplayBenchBatchReport) -> String {
     }
     if batch.cross_session.unique_files_read > 0 {
         out.push_str(&format!(
-            "  跨会话连续性诊断: 独立文件={} | 跨会话重复读取文件={} ({} 次, {} B ~{} tok) | 跨会话摘要复用={}次(省{}B ~{} tok)\n",
+            "  跨会话连续性诊断: 独立文件={} | 跨会话重复读取文件={} ({} 次, {} B ~{} tok) | 跨会话摘要复用={}次(毛省{}B / 净省{}B ~{} tok)\n",
             batch.cross_session.unique_files_read,
             batch.cross_session.cross_session_reread_files,
             batch.cross_session.cross_session_repeat_reads,
@@ -769,7 +798,8 @@ pub fn format_replay_batch_table(batch: &ReplayBenchBatchReport) -> String {
             estimate_tokens(batch.cross_session.cross_session_repeat_read_bytes),
             batch.cross_session.cross_session_reused_hits,
             batch.cross_session.cross_session_reused_saved_bytes,
-            estimate_tokens(batch.cross_session.cross_session_reused_saved_bytes)
+            batch.cross_session.cross_session_net_saved_bytes,
+            estimate_tokens(batch.cross_session.cross_session_net_saved_bytes)
         ));
     }
 

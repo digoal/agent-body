@@ -569,13 +569,43 @@
                 </div>
                 <div class="card-body">
                   <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+                    <select id="hooks-rb-client" class="input input-sm" title="client">
+                      <option value="all">全部大脑 (all)</option>
+                      <option value="antigravity">antigravity</option>
+                      <option value="claude">claude</option>
+                      <option value="codex">codex</option>
+                    </select>
                     <input id="hooks-rb-session" class="input flex-1" type="text" placeholder="session_id (选填，留空回放最近)" />
                     <input id="hooks-rb-latest" class="input input-sm" type="number" value="3" min="1" max="20" style="width:68px;" title="latest" />
                     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-rb-compact" type="checkbox" /> compact_only</label>
                     <button id="btn-hooks-replay-bench" class="btn btn-primary btn-xs" onclick="runHooksReplayBench()">▶ 运行 Replay Bench</button>
                   </div>
-                  <div id="hooks-replay-bench-box" class="mt-8"><div class="empty">点击按钮对比开启/关闭 Token Guard 的离线回放收益</div></div>
+                  <div id="hooks-replay-bench-box" class="mt-8"><div class="empty">点击按钮对比开启/关闭 Token Guard 的离线回放收益（含跨会话摘要复用净省 ROI）</div></div>
                 </div>
+              </div>
+            </div>
+            <div class="card mt-12">
+              <div class="card-header">
+                <h3>🗂️ 多客户端共享工作区摘要缓存可观测面板 (read-ledger --cross-session)</h3>
+                <span class="badge badge-ok">Cross-Session Cache</span>
+              </div>
+              <div class="card-body">
+                <div class="inline-bar" style="flex-wrap:wrap;gap:6px;">
+                  <select id="hooks-csd-client" class="input input-sm" title="client">
+                    <option value="all">全部客户端 (all)</option>
+                    <option value="antigravity">antigravity (agy)</option>
+                    <option value="claude">claude</option>
+                    <option value="codex">codex</option>
+                  </select>
+                  <select id="hooks-csd-status" class="input input-sm" title="status">
+                    <option value="all">全部状态 (all)</option>
+                    <option value="fresh">仅新鲜 (fresh)</option>
+                    <option value="stale">仅失效 (stale)</option>
+                  </select>
+                  <input id="hooks-csd-workspace" class="input flex-1" type="text" placeholder="工作区/路径过滤关键词 (选填)" />
+                  <button id="btn-hooks-cross-digests" class="btn btn-primary btn-xs" onclick="loadCrossSessionDigests()">🔄 刷新摘要缓存统计</button>
+                </div>
+                <div id="hooks-cross-digests-box" class="mt-8"><div class="empty">切换至此子页签自动加载，或点击按钮实时只读巡检共享摘要缓存水位、跨端复用与物理新鲜度</div></div>
               </div>
             </div>
             <div class="card mt-12">

@@ -716,30 +716,217 @@ async function runHooksTokenAudit() {
   }
 }
 
+function fmtHookBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n)) return "-";
+  const abs = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (abs >= 1024 * 1024) return `${sign}${(abs / (1024 * 1024)).toFixed(2)} MB`;
+  if (abs >= 1024) return `${sign}${(abs / 1024).toFixed(1)} KB`;
+  return `${sign}${Math.round(abs).toLocaleString()} B`;
+}
+
 async function runHooksReplayBench() {
   const box = document.getElementById("hooks-replay-bench-box");
   if (!box) return;
+  const client = document.getElementById("hooks-rb-client")?.value || "all";
   const session = document.getElementById("hooks-rb-session")?.value?.trim() || "";
-  const latest = document.getElementById("hooks-rb-latest")?.value || "3";
+  const latestRaw = Number(document.getElementById("hooks-rb-latest")?.value || "3");
+  const latest = Number.isFinite(latestRaw) ? Math.max(1, Math.min(20, latestRaw)) : 3;
   const compactOnly = Boolean(document.getElementById("hooks-rb-compact")?.checked);
-  const qs = new URLSearchParams({ latest });
+  const qs = new URLSearchParams({ latest: String(latest) });
+  if (client && client !== "all") qs.set("client", client);
   if (session) qs.set("session", session);
   if (compactOnly) qs.set("compact_only", "true");
-  box.innerHTML = '<div class="muted-text">正在回放离线 Transcript 进行 A/B 压测...</div>';
-  mirrorBlackScreen(`agent-body hooks replay-bench --latest ${latest}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`, null, { session, latest: Number(latest), compact_only: compactOnly });
+  box.innerHTML = '<div class="muted-text">正在按时间正序回放离线 Transcript 进行 A/B 压测...</div>';
+  mirrorBlackScreen(
+    `agent-body hooks replay-bench --latest ${latest}${client && client !== "all" ? ` --client ${client}` : ""}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`,
+    null,
+    { client, session, latest, compact_only: compactOnly }
+  );
   try {
     const res = await apiGet(`/api/v1/hooks/replay-bench?${qs.toString()}`);
-    const runs = res.runs || res.sessions || [];
-    const ratio = res.compression_ratio ?? res.saved_ratio ?? "-";
+    const sessions = Array.isArray(res.sessions) ? res.sessions : [];
+    const byClient = Array.isArray(res.by_client) ? res.by_client : [];
+    const cs = res.cross_session || {};
+    const scanned = res.scanned_sessions ?? sessions.length;
+    const dynSavedBytes = Number(res.total_dynamic_saved_bytes ?? 0);
+    const dynSavedPct = Number(res.total_dynamic_saved_pct ?? 0).toFixed(1);
+    const csHits = Number(cs.cross_session_reused_hits ?? 0);
+    const csRawSaved = Number(cs.cross_session_reused_saved_bytes ?? 0);
+    const csOverhead = Number(cs.cross_session_digest_overhead_bytes ?? 0);
+    const csNetSaved = cs.cross_session_net_saved_bytes != null
+      ? Number(cs.cross_session_net_saved_bytes)
+      : Math.max(0, csRawSaved - csOverhead);
+    const extraSaved = Number(res.total_watermark_extra_saved_bytes ?? 0);
+    const stackPct = Number(res.overall_failure_stack_preservation_pct ?? 100).toFixed(1);
+    const cacheBadge = res.prefix_cache_preserved ? "100%保持" : "异常";
+
+    const clientRows = byClient.length
+      ? byClient.map((r) => `<tr>
+          <td><strong>${esc(String(r.brain_client || "-"))}</strong></td>
+          <td>${esc(String(r.sessions ?? 0))}</td>
+          <td>${esc(String(r.tool_executions ?? 0))}</td>
+          <td>${esc(fmtHookBytes(r.baseline_bytes ?? 0))}</td>
+          <td class="c-green">${esc(fmtHookBytes(r.dynamic_saved_bytes ?? 0))} (${esc(Number(r.dynamic_saved_pct ?? 0).toFixed(1))}%)</td>
+          <td class="c-cyan">${esc(String(r.cross_session_reuse_hits ?? 0))} 次</td>
+          <td class="c-green">${esc(fmtHookBytes(r.cross_session_net_saved_bytes ?? 0))}</td>
+          <td>${esc(Number(r.failure_stack_preservation_pct ?? 100).toFixed(1))}%</td>
+        </tr>`).join("")
+      : "";
+
+    const highlights = [];
+    for (const s of sessions) {
+      const tops = Array.isArray(s.top_savings) ? s.top_savings : [];
+      for (const item of tops) {
+        highlights.push({
+          conv: s.conversation_id || "-",
+          mechanism: item.mechanism || "-",
+          tool: item.tool_name || "-",
+          target: item.target || "-",
+          saved: Number(item.saved_bytes ?? 0),
+          before: Number(item.baseline_bytes ?? 0),
+          after: Number(item.treatment_bytes ?? 0),
+        });
+      }
+    }
+    highlights.sort((a, b) => {
+      const aCs = String(a.mechanism).includes("跨会话摘要复用") ? 1 : 0;
+      const bCs = String(b.mechanism).includes("跨会话摘要复用") ? 1 : 0;
+      if (aCs !== bCs) return bCs - aCs;
+      return b.saved - a.saved;
+    });
+    const topRows = highlights.slice(0, 6).map((h) => `<tr>
+      <td>${esc(String(h.conv).slice(0, 10))}</td>
+      <td><span class="badge ${String(h.mechanism).includes("跨会话摘要复用") ? "badge-ok" : ""}">${esc(String(h.mechanism))}</span></td>
+      <td>${esc(String(h.tool))}</td>
+      <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(String(h.target))}">${esc(String(h.target))}</td>
+      <td>${esc(fmtHookBytes(h.before))} → ${esc(fmtHookBytes(h.after))}</td>
+      <td class="c-green">${esc(fmtHookBytes(h.saved))}</td>
+    </tr>`).join("");
+
     box.innerHTML = `
       <div class="summary-kpi-row">
-        <div class="summary-kpi"><span class="sk-label">回放样本数</span><span class="sk-val">${runs.length || res.total_sessions || "-"}</span></div>
-        <div class="summary-kpi"><span class="sk-label">压缩/节省比</span><span class="sk-val c-green">${esc(String(ratio))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">回放会话数</span><span class="sk-val">${esc(String(scanned))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">Dynamic 总净省</span><span class="sk-val c-green">${esc(fmtHookBytes(dynSavedBytes))} (${esc(dynSavedPct)}%)</span></div>
+        <div class="summary-kpi"><span class="sk-label">跨会话复用命中</span><span class="sk-val c-cyan">${esc(String(csHits))} 次</span></div>
+        <div class="summary-kpi"><span class="sk-label">跨会话复用净省</span><span class="sk-val c-green">${esc(fmtHookBytes(csNetSaved))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">水位额外净省</span><span class="sk-val c-purple">${esc(`${extraSaved >= 0 ? "+" : ""}${fmtHookBytes(extraSaved)}`)}</span></div>
+        <div class="summary-kpi"><span class="sk-label">堆栈保真 & Prefix Cache</span><span class="sk-val">${esc(`${stackPct}% · ${cacheBadge}`)}</span></div>
       </div>
+      <div class="muted-text mt-8" style="font-size:12px;">
+        Baseline ${esc(fmtHookBytes(res.total_baseline_bytes ?? 0))} → Static ${esc(fmtHookBytes(res.total_static_bytes ?? 0))} (${esc(Number(res.total_static_saved_pct ?? 0).toFixed(1))}%) → Dynamic ${esc(fmtHookBytes(res.total_dynamic_bytes ?? 0))} (${esc(dynSavedPct)}%) ｜ 跨会话复用明细：毛省 ${esc(fmtHookBytes(csRawSaved))} − 摘要开销 ${esc(fmtHookBytes(csOverhead))} = 净省 ${esc(fmtHookBytes(csNetSaved))}
+      </div>
+      ${clientRows ? `<div class="mt-8" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>客户端</th><th>会话</th><th>工具</th><th>Baseline</th><th>Dynamic 净省</th><th>跨会话复用</th><th>跨会话净省</th><th>堆栈保真</th></tr></thead><tbody>${clientRows}</tbody></table></div>` : ""}
+      ${topRows ? `<div class="mt-8" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>会话</th><th>机制</th><th>工具</th><th>目标</th><th>载荷变化</th><th>省流</th></tr></thead><tbody>${topRows}</tbody></table></div>` : ""}
       ${rawJsonDrawer(res, "查看 Replay Bench 报告 JSON")}
     `;
   } catch (e) {
     box.innerHTML = `<div class="empty">Replay Bench 失败: ${esc(e.message)}</div>`;
+  }
+}
+
+/* ─── Cross-Session Digest Cache (多客户端共享工作区摘要缓存可观测面板) ────── */
+async function loadCrossSessionDigests() {
+  const box = document.getElementById("hooks-cross-digests-box");
+  if (!box) return;
+  const client = document.getElementById("hooks-csd-client")?.value || "all";
+  const status = document.getElementById("hooks-csd-status")?.value || "all";
+  const workspace = document.getElementById("hooks-csd-workspace")?.value?.trim() || "";
+  const qs = new URLSearchParams({ limit: "100" });
+  if (client && client !== "all") qs.set("client", client);
+  if (status && status !== "all") qs.set("status", status);
+  if (workspace) qs.set("workspace", workspace);
+  box.innerHTML = '<div class="muted-text">正在只读巡检多客户端共享摘要缓存...</div>';
+  mirrorBlackScreen(
+    "agent-body hooks read-ledger --cross-session --json",
+    null,
+    { cross_session: true, client, status, workspace }
+  );
+  try {
+    const res = await apiGet(`/api/v1/hooks/read-ledger/cross-session?${qs.toString()}`);
+    const byWs = Array.isArray(res.by_workspace) ? res.by_workspace : [];
+    const byClient = Array.isArray(res.by_client) ? res.by_client : [];
+    const entries = Array.isArray(res.entries) ? res.entries : [];
+    const maxEntries = Number(res.max_entries ?? 256);
+    const ttlHours = Math.round(Number(res.ttl_secs ?? 259200) / 3600);
+    const filteredCount = res.filtered_entries ?? entries.length;
+
+    const wsRows = byWs.length
+      ? byWs.map((w) => {
+          const clients = Array.isArray(w.observed_clients) && w.observed_clients.length
+            ? w.observed_clients.join(", ")
+            : "-";
+          return `<tr>
+            <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(String(w.workspace_root || "-"))}">${esc(String(w.workspace_root || "-"))}</td>
+            <td>${esc(String(w.total_entries ?? 0))} (${esc(String(w.fresh_entries ?? 0))}/${esc(String(w.stale_entries ?? 0))})</td>
+            <td class="c-cyan">${esc(String(w.multi_client_shared_entries ?? 0))}</td>
+            <td>${esc(String(w.reuse_hits ?? 0))} (${esc(String(w.cross_client_reuse_hits ?? 0))})</td>
+            <td class="c-green">${esc(fmtHookBytes(w.net_saved_bytes ?? 0))}</td>
+            <td>${esc(clients)}</td>
+          </tr>`;
+        }).join("")
+      : '<tr><td colspan="6" class="empty">暂无工作区摘要缓存记录</td></tr>';
+
+    const clRows = byClient.length
+      ? byClient.map((c) => `<tr>
+          <td><strong>${esc(String(c.client || "-"))}</strong></td>
+          <td>${esc(String(c.participating_entries ?? 0))}</td>
+          <td>${esc(String(c.last_writer_entries ?? 0))}</td>
+          <td class="c-cyan">${esc(String(c.reuse_hits_attributed ?? 0))} 次</td>
+        </tr>`).join("")
+      : '<tr><td colspan="4" class="empty">暂无客户端归因记录</td></tr>';
+
+    const entryRows = entries.length
+      ? entries.map((e) => {
+          const isFresh = e.freshness_status === "fresh";
+          const stBadge = isFresh
+            ? '<span class="badge badge-ok">fresh</span>'
+            : `<span class="badge badge-warn">${esc(String(e.freshness_status || "stale"))}</span>`;
+          const clients = Array.isArray(e.observed_clients) && e.observed_clients.length
+            ? e.observed_clients.join(", ")
+            : (e.last_client || "-");
+          return `<tr>
+            <td>${stBadge}</td>
+            <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(String(e.path || "-"))}"><strong>${esc(String(e.path || "-").split("/").pop() || e.path)}</strong><div class="muted-text" style="font-size:11px;">${esc(String(e.workspace_root || "-"))}</div></td>
+            <td>${esc(String(e.language || "-"))} / ${esc(String(e.total_lines ?? 0))}L / ${esc(fmtHookBytes(e.size ?? 0))}</td>
+            <td>L1~${esc(String(e.head_end_line ?? 0))}</td>
+            <td>${esc(clients)}</td>
+            <td>${esc(String(e.reuse_hits ?? 0))} (${esc(String(e.cross_client_reuse_hits ?? 0))})</td>
+            <td class="c-green">${esc(fmtHookBytes(e.cumulative_net_saved_bytes ?? 0))}</td>
+          </tr>`;
+        }).join("")
+      : "";
+
+    box.innerHTML = `
+      <div class="summary-kpi-row">
+        <div class="summary-kpi"><span class="sk-label">缓存容量水位</span><span class="sk-val">${esc(String(res.total_entries ?? 0))} / ${esc(String(maxEntries))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">新鲜 / 失效条目</span><span class="sk-val">${esc(String(res.fresh_entries ?? 0))} / ${esc(String(res.stale_entries ?? 0))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">多客户端共享文件</span><span class="sk-val c-cyan">${esc(String(res.multi_client_shared_entries ?? 0))}</span></div>
+        <div class="summary-kpi"><span class="sk-label">累计复用命中</span><span class="sk-val">${esc(String(res.total_reuse_hits ?? 0))} 次</span></div>
+        <div class="summary-kpi"><span class="sk-label">跨客户端复用命中</span><span class="sk-val c-purple">${esc(String(res.cross_client_reuse_hits ?? 0))} 次</span></div>
+        <div class="summary-kpi"><span class="sk-label">累计净省字节</span><span class="sk-val c-green">${esc(fmtHookBytes(res.total_net_saved_bytes ?? 0))}</span></div>
+      </div>
+      <div class="muted-text mt-8" style="font-size:12px;">
+        索引: ${esc(String(res.index_path || "-"))} ｜ TTL: ${esc(String(ttlHours))}h ｜ 筛选命中: ${esc(String(filteredCount))} 条
+      </div>
+      <div class="grid-2 mt-12">
+        <div>
+          <div class="muted-text" style="font-size:12px;margin-bottom:4px;"><strong>按共享工作区聚合</strong></div>
+          <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>工作区</th><th>条目(新/旧)</th><th>多端共享</th><th>复用(跨端)</th><th>净省</th><th>客户端</th></tr></thead><tbody>${wsRows}</tbody></table></div>
+        </div>
+        <div>
+          <div class="muted-text" style="font-size:12px;margin-bottom:4px;"><strong>按客户端参与归因</strong></div>
+          <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>客户端</th><th>参与共享条目</th><th>最后写入</th><th>归因复用命中</th></tr></thead><tbody>${clRows}</tbody></table></div>
+        </div>
+      </div>
+      ${entryRows
+        ? `<div class="mt-12" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>状态</th><th>文件 / 工作区</th><th>语言 / 行数 / 体积</th><th>首屏收敛</th><th>客户端</th><th>命中(跨端)</th><th>累计净省</th></tr></thead><tbody>${entryRows}</tbody></table></div>`
+        : '<div class="empty mt-12">当前筛选条件下暂无跨会话摘要缓存条目；任意已接入 Hook 的客户端读取 ≥6KB 文本文件后将自动预热。</div>'}
+      ${rawJsonDrawer(res, "查看 Cross-Session Digest 缓存快照 JSON")}
+    `;
+  } catch (e) {
+    box.innerHTML = `<div class="empty">加载跨会话摘要缓存统计失败: ${esc(e.message)}</div>`;
   }
 }
 

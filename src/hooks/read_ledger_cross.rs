@@ -11,7 +11,7 @@
 //!   3. 读取时强制校验物理四元组 (`mtime_secs`, `mtime_nanos`, `size`, FNV-1a 64-bit `content_hash64`) 与 TTL，
 //!      失配（含同秒同尺寸外部修改）立即自愈驱逐并放行全量新读，确保 0 脏命中。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::extract_file_outline;
-use crate::hooks::read_ledger_helpers::{base_name, format_intervals, merge_intervals};
+use crate::hooks::read_ledger_helpers::{base_name, format_intervals, merge_intervals, meta_version};
 use crate::hooks::replay_bench_helpers::ReadOutputLayout;
 use crate::hooks::token_guard::has_any_slice_args;
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
@@ -78,16 +78,69 @@ pub struct CrossSessionDigestEntry {
     pub hot_ranges: Vec<(usize, usize)>,
     pub last_scope_key: String,
     pub last_conversation_id: String,
+    #[serde(default)]
+    pub last_client: String,
+    #[serde(default)]
+    pub observed_clients: Vec<String>,
     pub reuse_hits: usize,
+    #[serde(default)]
+    pub cross_client_reuse_hits: usize,
+    #[serde(default)]
+    pub cumulative_net_saved_bytes: u64,
+    #[serde(default)]
+    pub workspace_root: String,
+    #[serde(default)]
+    pub freshness_status: String,
     pub updated_at_secs: u64,
 }
 
-/// CLI / 诊断用的跨会话摘要索引快照
+/// 按共享工作区聚合的摘要缓存统计
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CrossSessionWorkspaceStats {
+    pub workspace_root: String,
+    pub total_entries: usize,
+    pub fresh_entries: usize,
+    pub stale_entries: usize,
+    pub multi_client_shared_entries: usize,
+    pub reuse_hits: usize,
+    pub cross_client_reuse_hits: usize,
+    pub net_saved_bytes: u64,
+    pub observed_clients: Vec<String>,
+}
+
+/// 按客户端聚合的摘要缓存参与统计
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CrossSessionClientStats {
+    pub client: String,
+    pub participating_entries: usize,
+    pub last_writer_entries: usize,
+    pub reuse_hits_attributed: usize,
+}
+
+/// CLI / WebUI / 诊断用的跨会话摘要索引快照
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CrossSessionLedgerSummary {
     pub index_path: String,
+    #[serde(default)]
+    pub max_entries: usize,
+    #[serde(default)]
+    pub ttl_secs: u64,
     pub total_entries: usize,
+    #[serde(default)]
+    pub fresh_entries: usize,
+    #[serde(default)]
+    pub stale_entries: usize,
+    #[serde(default)]
+    pub multi_client_shared_entries: usize,
     pub total_reuse_hits: usize,
+    #[serde(default)]
+    pub cross_client_reuse_hits: usize,
+    #[serde(default)]
+    pub total_net_saved_bytes: u64,
+    #[serde(default)]
+    pub by_workspace: Vec<CrossSessionWorkspaceStats>,
+    #[serde(default)]
+    pub by_client: Vec<CrossSessionClientStats>,
     pub entries: Vec<CrossSessionDigestEntry>,
 }
 
@@ -115,6 +168,38 @@ fn now_epoch_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn insert_unique_sorted(list: &mut Vec<String>, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !list.iter().any(|item| item == trimmed) {
+        list.push(trimmed.to_string());
+        list.sort();
+    }
+}
+
+fn infer_workspace_root(path_obj: &Path, memo: &mut HashMap<PathBuf, String>) -> String {
+    let Some(parent) = path_obj.parent() else { return path_obj.to_string_lossy().to_string(); };
+    if let Some(cached) = memo.get(parent) { return cached.clone(); }
+    const MARKERS: &[&str] = &[".hg", "Cargo.toml", "package.json", "pyproject.toml", "go.mod"];
+    let found = parent.ancestors().find(|a| a.join(".git").exists())
+        .or_else(|| parent.ancestors().find(|a| MARKERS.iter().any(|m| a.join(m).exists())))
+        .unwrap_or(parent);
+    let root = found.to_string_lossy().to_string();
+    memo.insert(parent.to_path_buf(), root.clone());
+    root
+}
+
+fn evaluate_entry_freshness(entry: &CrossSessionDigestEntry, now_secs: u64) -> &'static str {
+    if now_secs.saturating_sub(entry.updated_at_secs) > CROSS_SESSION_TTL_SECS { return "ttl_expired"; }
+    let Ok(meta) = fs::metadata(&entry.path) else { return "missing_on_disk"; };
+    let (mtime_secs, mtime_nanos, size) = meta_version(&meta);
+    if mtime_secs == entry.mtime_secs && mtime_nanos == entry.mtime_nanos && size == entry.size {
+        "fresh"
+    } else { "modified_on_disk" }
 }
 
 fn index_path(base_dir: &Path) -> PathBuf {
@@ -552,7 +637,13 @@ pub(crate) fn try_plan_cross_session_reuse(
     }
 
     if let Some(slot) = idx.entries.get_mut(norm_path) {
+        let client_str = client.as_str();
         slot.reuse_hits = slot.reuse_hits.saturating_add(1);
+        slot.cumulative_net_saved_bytes = slot.cumulative_net_saved_bytes.saturating_add(net_saved);
+        if !slot.last_client.is_empty() && slot.last_client != client_str {
+            slot.cross_client_reuse_hits = slot.cross_client_reuse_hits.saturating_add(1);
+        }
+        insert_unique_sorted(&mut slot.observed_clients, client_str);
         if let Err(e) = save_index_atomic(base_dir, &idx) {
             eprintln!("[ReadLedgerCross][WARN] 更新复用计数失败: {}", e);
         }
@@ -570,6 +661,7 @@ pub(crate) fn record_verified_read(
     base_dir: &Path,
     scope_key: &str,
     conversation_id: &str,
+    client: BridgeClient,
     norm_path: &str,
     path_obj: &Path,
     meta_tuple: (u64, u32, u64),
@@ -585,6 +677,7 @@ pub(crate) fn record_verified_read(
     }
 
     let now_secs = now_epoch_secs();
+    let client_str = client.as_str();
     let mut idx = load_index(base_dir);
     let unchanged_existing = idx.entries.get(norm_path).is_some_and(|e| {
         e.mtime_secs == mtime_secs && e.mtime_nanos == mtime_nanos && e.size == size
@@ -599,6 +692,17 @@ pub(crate) fn record_verified_read(
             existing.hot_ranges = consolidated;
             existing.last_scope_key = scope_key.to_string();
             existing.last_conversation_id = conversation_id.to_string();
+            let prev_client = existing.last_client.clone();
+            if !prev_client.is_empty() {
+                insert_unique_sorted(&mut existing.observed_clients, &prev_client);
+            }
+            insert_unique_sorted(&mut existing.observed_clients, client_str);
+            existing.last_client = client_str.to_string();
+            if existing.workspace_root.is_empty() {
+                let mut memo = HashMap::new();
+                existing.workspace_root = infer_workspace_root(path_obj, &mut memo);
+            }
+            existing.freshness_status = "fresh".to_string();
             existing.updated_at_secs = now_secs;
         }
     } else {
@@ -616,6 +720,10 @@ pub(crate) fn record_verified_read(
             ("text".to_string(), String::new())
         };
         let hot_ranges = merge_intervals(&[(req_start, req_end)]);
+        let mut memo = HashMap::new();
+        let workspace_root = infer_workspace_root(path_obj, &mut memo);
+        let mut observed_clients = Vec::new();
+        insert_unique_sorted(&mut observed_clients, client_str);
         idx.entries.insert(
             norm_path.to_string(),
             CrossSessionDigestEntry {
@@ -633,7 +741,13 @@ pub(crate) fn record_verified_read(
                 hot_ranges,
                 last_scope_key: scope_key.to_string(),
                 last_conversation_id: conversation_id.to_string(),
+                last_client: client_str.to_string(),
+                observed_clients,
                 reuse_hits: 0,
+                cross_client_reuse_hits: 0,
+                cumulative_net_saved_bytes: 0,
+                workspace_root,
+                freshness_status: "fresh".to_string(),
                 updated_at_secs: now_secs,
             },
         );
@@ -659,17 +773,82 @@ pub(crate) fn invalidate_cross_session_path(base_dir: &Path, norm_path: &str) {
     }
 }
 
-/// 第 2 层 CLI 检查：导出跨会话摘要缓存快照
+/// 第 2 层 CLI / WebUI 检查：只读导出跨会话摘要缓存快照（零磁盘写副作用）
 pub(crate) fn inspect_cross_session(base_dir: &Path) -> CrossSessionLedgerSummary {
     let p = index_path(base_dir);
     let idx = load_index(base_dir);
+    let now_secs = now_epoch_secs();
+    let mut ws_memo: HashMap<PathBuf, String> = HashMap::new();
+    let mut ws_map: BTreeMap<String, CrossSessionWorkspaceStats> = BTreeMap::new();
+    let mut client_map: BTreeMap<String, CrossSessionClientStats> = BTreeMap::new();
+
     let mut entries: Vec<CrossSessionDigestEntry> = idx.entries.into_values().collect();
     entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at_secs));
-    let total_reuse_hits = entries.iter().map(|e| e.reuse_hits).sum();
+
+    let (mut fresh_entries, mut stale_entries, mut multi_client_shared_entries) = (0usize, 0usize, 0usize);
+    let (mut total_reuse_hits, mut cross_client_reuse_hits, mut total_net_saved_bytes) = (0usize, 0usize, 0u64);
+
+    for e in &mut entries {
+        if e.observed_clients.is_empty() && !e.last_client.trim().is_empty() {
+            insert_unique_sorted(&mut e.observed_clients, &e.last_client);
+        }
+        if e.workspace_root.trim().is_empty() {
+            e.workspace_root = infer_workspace_root(Path::new(&e.path), &mut ws_memo);
+        }
+        let status = evaluate_entry_freshness(e, now_secs);
+        e.freshness_status = status.to_string();
+        let is_fresh = status == "fresh";
+        let is_multi = e.observed_clients.len() >= 2;
+        if is_fresh { fresh_entries += 1; } else { stale_entries += 1; }
+        if is_multi { multi_client_shared_entries += 1; }
+        total_reuse_hits = total_reuse_hits.saturating_add(e.reuse_hits);
+        cross_client_reuse_hits = cross_client_reuse_hits.saturating_add(e.cross_client_reuse_hits);
+        total_net_saved_bytes = total_net_saved_bytes.saturating_add(e.cumulative_net_saved_bytes);
+
+        let ws = ws_map.entry(e.workspace_root.clone()).or_insert_with(|| CrossSessionWorkspaceStats {
+            workspace_root: e.workspace_root.clone(), ..Default::default()
+        });
+        ws.total_entries += 1;
+        if is_fresh { ws.fresh_entries += 1; } else { ws.stale_entries += 1; }
+        if is_multi { ws.multi_client_shared_entries += 1; }
+        ws.reuse_hits = ws.reuse_hits.saturating_add(e.reuse_hits);
+        ws.cross_client_reuse_hits = ws.cross_client_reuse_hits.saturating_add(e.cross_client_reuse_hits);
+        ws.net_saved_bytes = ws.net_saved_bytes.saturating_add(e.cumulative_net_saved_bytes);
+        for c in &e.observed_clients { insert_unique_sorted(&mut ws.observed_clients, c); }
+
+        for c in &e.observed_clients {
+            client_map.entry(c.clone()).or_insert_with(|| CrossSessionClientStats {
+                client: c.clone(), ..Default::default()
+            }).participating_entries += 1;
+        }
+        if !e.last_client.trim().is_empty() {
+            let cs = client_map.entry(e.last_client.clone()).or_insert_with(|| CrossSessionClientStats {
+                client: e.last_client.clone(), ..Default::default()
+            });
+            cs.last_writer_entries += 1;
+            cs.reuse_hits_attributed = cs.reuse_hits_attributed.saturating_add(e.reuse_hits);
+        }
+    }
+
+    let mut by_workspace: Vec<_> = ws_map.into_values().collect();
+    by_workspace.sort_by(|a, b| b.net_saved_bytes.cmp(&a.net_saved_bytes)
+        .then_with(|| b.total_entries.cmp(&a.total_entries)).then_with(|| a.workspace_root.cmp(&b.workspace_root)));
+    let mut by_client: Vec<_> = client_map.into_values().collect();
+    by_client.sort_by(|a, b| b.participating_entries.cmp(&a.participating_entries).then_with(|| a.client.cmp(&b.client)));
+
     CrossSessionLedgerSummary {
         index_path: p.to_string_lossy().to_string(),
+        max_entries: MAX_CROSS_SESSION_ENTRIES,
+        ttl_secs: CROSS_SESSION_TTL_SECS,
         total_entries: entries.len(),
+        fresh_entries,
+        stale_entries,
+        multi_client_shared_entries,
         total_reuse_hits,
+        cross_client_reuse_hits,
+        total_net_saved_bytes,
+        by_workspace,
+        by_client,
         entries,
     }
 }
@@ -1048,5 +1227,94 @@ mod tests {
         assert!((15..=45).contains(&limit), "unexpected Claude limit: {}", limit);
         let ctx = hso["additionalContext"].as_str().expect("additionalContext");
         assert!(ctx.contains("跨会话 ReadLedger 摘要复用"), "ctx: {}", ctx);
+    }
+
+    #[test]
+    fn test_cross_session_multi_client_shared_workspace_observability_and_freshness() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ws = tmp.path().join("shared_repo");
+        fs::create_dir_all(ws.join(".git")).expect("create .git marker");
+        let doc_dir = ws.join("docs");
+        fs::create_dir_all(&doc_dir).expect("create docs");
+        let file = make_rich_doc(&doc_dir, "SHARED.md");
+
+        let ledger_dir = tmp.path().join("ledger");
+        let store = ReadLedgerStore::with_dir(&ledger_dir);
+        let policy = TokenGuardPolicy::default();
+        let args = json!({ "Path": file });
+
+        // 1. Claude seeds the digest cache
+        let _d1 = store.evaluate_pre_read_for_client(
+            &ReadLedgerRequest {
+                conversation_id: "sess-claude",
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            },
+            BridgeClient::Claude,
+        );
+
+        // 2. Agy reuses Claude's digest (cross-client reuse #1)
+        let d2 = store.evaluate_pre_read_for_client(
+            &ReadLedgerRequest {
+                conversation_id: "sess-agy",
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            },
+            BridgeClient::Agy,
+        );
+        assert!(matches!(d2, ReadLedgerDecision::AllowRecord { effective_overwrite: Some(_), .. }));
+
+        // 3. Codex reuses Claude's digest (cross-client reuse #2)
+        let d3 = store.evaluate_pre_read_for_client(
+            &ReadLedgerRequest {
+                conversation_id: "sess-codex",
+                agent_id: None,
+                transcript_path: None,
+                cwd: None,
+                step_idx: 1,
+                args: &args,
+                upstream_overwrite: None,
+                policy: &policy,
+            },
+            BridgeClient::Codex,
+        );
+        assert!(matches!(d3, ReadLedgerDecision::AllowRecord { effective_overwrite: Some(_), .. }));
+
+        let snap = store.inspect_cross_session();
+        assert_eq!(snap.max_entries, MAX_CROSS_SESSION_ENTRIES);
+        assert_eq!(snap.ttl_secs, CROSS_SESSION_TTL_SECS);
+        assert_eq!(snap.total_entries, 1);
+        assert_eq!(snap.fresh_entries, 1);
+        assert_eq!(snap.stale_entries, 0);
+        assert_eq!(snap.multi_client_shared_entries, 1);
+        assert_eq!(snap.total_reuse_hits, 2);
+        assert_eq!(snap.cross_client_reuse_hits, 2);
+        assert!(snap.total_net_saved_bytes > 0);
+        assert_eq!(snap.entries[0].freshness_status, "fresh");
+        assert_eq!(snap.entries[0].last_client, "claude");
+        assert_eq!(snap.entries[0].observed_clients, vec!["agy", "claude", "codex"]);
+        assert_eq!(snap.entries[0].workspace_root, ws.to_string_lossy().as_ref());
+        assert_eq!(snap.by_workspace.len(), 1);
+        assert_eq!(snap.by_workspace[0].multi_client_shared_entries, 1);
+        assert_eq!(snap.by_workspace[0].cross_client_reuse_hits, 2);
+        assert_eq!(snap.by_client.len(), 3);
+
+        // 4. External file edit flips live freshness to modified_on_disk without mutating cache
+        fs::write(&file, format!("{}\n// external edit\n", fs::read_to_string(&file).expect("read")))
+            .expect("edit file");
+        let after = store.inspect_cross_session();
+        assert_eq!(after.fresh_entries, 0);
+        assert_eq!(after.stale_entries, 1);
+        assert_eq!(after.entries[0].freshness_status, "modified_on_disk");
     }
 }

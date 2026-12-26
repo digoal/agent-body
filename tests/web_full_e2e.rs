@@ -536,9 +536,41 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     let (st_idx, _, b_idx) = http_call(port, "GET", "/", None, None).await;
     assert_eq!(st_idx, 200);
     assert!(b_idx.contains("btn-hooks-sovereign-ledger"));
+    assert!(b_idx.contains("btn-hooks-cross-digests"));
+    assert!(b_idx.contains("hooks-rb-client"));
     let (st_js, _, b_js) = http_call(port, "GET", "/app.js", None, None).await;
     assert_eq!(st_js, 200);
     assert!(b_js.contains("runSovereignLedger"));
+    assert!(b_js.contains("loadCrossSessionDigests"));
+    assert!(b_js.contains("cross_session_net_saved_bytes"));
+
+    let (st_csd, _, b_csd) = http_call(
+        port,
+        "GET",
+        "/api/v1/hooks/read-ledger/cross-session",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_csd, 200, "cross-session digests body: {}", b_csd);
+    let csd_json: Value = serde_json::from_str(&b_csd).expect("cross-session digests json");
+    assert_eq!(csd_json.get("max_entries").and_then(|v| v.as_u64()), Some(256));
+    assert!(csd_json.get("by_workspace").and_then(|v| v.as_array()).is_some());
+    assert!(csd_json.get("by_client").and_then(|v| v.as_array()).is_some());
+    assert!(csd_json.get("entries").and_then(|v| v.as_array()).is_some());
+
+    let (st_csd_bad, _, _) = http_call(
+        port,
+        "GET",
+        "/api/v1/hooks/read-ledger/cross-session?path=/etc/passwd",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        st_csd_bad, 400,
+        "cross-session digests must reject arbitrary path query"
+    );
 
     let (st_ta_bad, _, _) = http_call(
         port,
