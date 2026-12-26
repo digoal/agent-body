@@ -85,7 +85,57 @@ pub fn handle_cli_harvest(
 
 /// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
 pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool) -> Result<()> {
+    handle_cli_read_ledger_with_cross(Some(conversation_id), false, clear, json_out)
+}
+
+/// CLI 零 DB 会话读账本与跨会话摘要缓存排查/清理 (`agent-body hooks read-ledger [conv_id] [--cross-session]`)
+pub fn handle_cli_read_ledger_with_cross(
+    conversation_id: Option<&str>,
+    cross_session: bool,
+    clear: bool,
+    json_out: bool,
+) -> Result<()> {
     let store = ReadLedgerStore::default_host();
+    if cross_session {
+        if clear {
+            let removed = store.clear_cross_session()?;
+            if json_out {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "cross_session": true,
+                        "cleared": removed,
+                    }))?
+                );
+            } else {
+                println!(
+                    "[ReadLedger] 跨会话摘要缓存{}",
+                    if removed { "已清理" } else { "不存在或已为空" }
+                );
+            }
+            return Ok(());
+        }
+        let summary = store.inspect_cross_session();
+        if json_out {
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        } else {
+            println!(
+                "[ReadLedger] 跨会话摘要缓存: {} | 条目={} | 累计复用命中={}",
+                summary.index_path, summary.total_entries, summary.total_reuse_hits
+            );
+            for e in &summary.entries {
+                println!(
+                    "  - {} ({}, {}L, {}B, head=L1~{}, hits={})",
+                    e.path, e.language, e.total_lines, e.size, e.head_end_line, e.reuse_hits
+                );
+            }
+        }
+        return Ok(());
+    }
+    let conversation_id = conversation_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("请指定 conversation_id，或传入 --cross-session"))?;
     if clear {
         let removed = store.clear_session(conversation_id)?;
         if json_out {

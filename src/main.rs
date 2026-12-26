@@ -329,12 +329,14 @@ fn main() -> Result<()> {
             action:
                 HooksCommands::ReadLedger {
                     conversation_id,
+                    cross_session,
                     clear,
                     json,
                 },
         } => {
-            return agent_body::hooks::bridge::handle_cli_read_ledger(
-                conversation_id,
+            return agent_body::hooks::bridge::handle_cli_read_ledger_with_cross(
+                conversation_id.as_deref(),
+                *cross_session,
                 *clear,
                 *json,
             );

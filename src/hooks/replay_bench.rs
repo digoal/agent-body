@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::hooks::distill::{distill_output, DistillKind};
+use crate::hooks::read_ledger_cross::SimCrossSessionCache;
 use crate::hooks::read_ledger_helpers::{
     base_name, compute_overlap_trim, extract_read_path, has_byte_offset, is_binary_ext,
     is_fully_covered, merge_intervals,
 };
+use crate::hooks::write_through::extract_shell_write_targets;
 pub use crate::hooks::replay_bench_helpers::{
     format_replay_batch_table, CrossSessionContinuityStats, ReplayClientSummary,
 };
@@ -94,6 +96,12 @@ pub struct ReplayPolicyStats {
     pub read_ledger_denies: usize,
     pub read_ledger_trims: usize,
     pub read_ledger_saved_bytes: u64,
+    #[serde(default)]
+    pub cross_session_reuse_hits: usize,
+    #[serde(default)]
+    pub cross_session_saved_bytes: u64,
+    #[serde(default)]
+    pub cross_session_digest_overhead_bytes: u64,
     pub search_caps: usize,
     pub search_cap_saved_bytes: u64,
     pub watermark_switches: usize,
@@ -171,6 +179,7 @@ struct InMemoryReadLedger {
     epoch: u64,
     files: BTreeMap<String, InMemoryFileLedger>,
     outlines_sent: HashSet<String>,
+    cross_reused: HashSet<String>,
 }
 
 enum LedgerSimOutcome {
@@ -189,11 +198,28 @@ impl InMemoryReadLedger {
         self.epoch = self.epoch.saturating_add(1);
         self.files.clear();
         self.outlines_sent.clear();
+        self.cross_reused.clear();
     }
 
     fn invalidate(&mut self, path: &str) {
         self.files.remove(path);
         self.outlines_sent.remove(path);
+        self.cross_reused.remove(path);
+    }
+
+    fn has_active_reads(&self, path: &str, step_idx: u64, window_steps: usize) -> bool {
+        self.files.get(path).is_some_and(|e| {
+            !e.intervals.is_empty() && step_idx.saturating_sub(e.last_step) <= window_steps as u64
+        })
+    }
+
+    fn record_cross_reuse(&mut self, path: &str, head_end: usize, step_idx: u64) {
+        let entry = self.files.entry(path.to_string()).or_default();
+        entry.intervals.push((1, head_end));
+        entry.last_step = step_idx;
+        entry.last_deny = None;
+        self.outlines_sent.insert(path.to_string());
+        self.cross_reused.insert(path.to_string());
     }
 
     fn evaluate_and_record(
@@ -250,6 +276,7 @@ impl InMemoryReadLedger {
 }
 
 struct ReplayRunner {
+    session_id: String,
     base_policy: TokenGuardPolicy,
     dynamic_watermark: bool,
     window_tokens: u64,
@@ -261,8 +288,14 @@ struct ReplayRunner {
 }
 
 impl ReplayRunner {
-    fn new(base_policy: TokenGuardPolicy, dynamic_watermark: bool, window_tokens: u64) -> Self {
+    fn new(
+        session_id: &str,
+        base_policy: TokenGuardPolicy,
+        dynamic_watermark: bool,
+        window_tokens: u64,
+    ) -> Self {
         Self {
+            session_id: session_id.to_string(),
             base_policy,
             dynamic_watermark,
             window_tokens,
@@ -345,13 +378,15 @@ impl ReplayRunner {
         self.highlights.truncate(12);
     }
 
-    fn process_tool(&mut self, step_index: u64, tool_name: &str, args: &Value, output: &str) {
+    fn process_tool(&mut self, step_index: u64, tool_name: &str, args: &Value, output: &str, cross_cache: Option<&mut SimCrossSessionCache>) {
         let lower = tool_name.trim().to_ascii_lowercase();
         let policy = self.effective_policy();
 
         if is_edit_tool_name(&lower) {
             if let Some(p) = extract_read_path(args) {
-                self.ledger.invalidate(&p.replace('\\', "/"));
+                let np = p.replace('\\', "/");
+                self.ledger.invalidate(&np);
+                if let Some(c) = cross_cache { c.invalidate(&np); }
             }
             let len = output.len() as u64;
             self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
@@ -360,12 +395,12 @@ impl ReplayRunner {
         }
 
         if is_command_tool_name(&lower) {
-            self.process_command_tool(step_index, tool_name, args, output, &policy);
+            self.process_command_tool(step_index, tool_name, args, output, &policy, cross_cache);
             return;
         }
 
         if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
-            self.process_read_tool(step_index, tool_name, args, output, &policy);
+            self.process_read_tool(step_index, tool_name, args, output, &policy, cross_cache);
             return;
         }
 
@@ -411,7 +446,17 @@ impl ReplayRunner {
         args: &Value,
         output: &str,
         policy: &TokenGuardPolicy,
+        cross_cache: Option<&mut SimCrossSessionCache>,
     ) {
+        let eval_args = normalize_command_args_for_eval(args);
+        if let Some(raw_cmd) = eval_args.get("CommandLine").or_else(|| eval_args.get("command")).or_else(|| eval_args.get("cmd")).and_then(|v| v.as_str()) {
+            let mut cc = cross_cache;
+            for wt in extract_shell_write_targets(raw_cmd, None) {
+                let np = wt.replace('\\', "/");
+                self.ledger.invalidate(&np);
+                if let Some(c) = cc.as_deref_mut() { c.invalidate(&np); }
+            }
+        }
         let len = output.len() as u64;
         let existing_distill = extract_distill_savings_from_output(output);
         if !existing_distill.is_empty() {
@@ -444,7 +489,6 @@ impl ReplayRunner {
             self.stats.failure_anchor_total = self.stats.failure_anchor_total.saturating_add(1);
         }
 
-        let eval_args = normalize_command_args_for_eval(args);
         let decision = TokenGuardEngine::evaluate("run_command", &eval_args, policy);
 
         if let TokenGuardDecision::Overwrite { overwrite, .. } = decision {
@@ -543,6 +587,7 @@ impl ReplayRunner {
         args: &Value,
         output: &str,
         policy: &TokenGuardPolicy,
+        cross_cache: Option<&mut SimCrossSessionCache>,
     ) {
         let len = output.len() as u64;
         self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
@@ -616,6 +661,26 @@ impl ReplayRunner {
             "pass"
         };
 
+        let scope_key = format!("{}#e{}", self.session_id, self.ledger.epoch);
+        if !self.ledger.has_active_reads(&norm_path, step_index, policy.read_ledger_window_steps)
+            && !self.ledger.cross_reused.contains(&norm_path)
+            && policy.read_ledger_enabled && policy.outline_enabled
+        {
+            if let Some((head_end, head_bytes, digest_oh)) = cross_cache
+                .as_deref()
+                .and_then(|c| c.try_simulate_reuse(&scope_key, &norm_path, args, &layout, len))
+            {
+                self.ledger.record_cross_reuse(&norm_path, head_end, step_index);
+                let tr_c = head_bytes.min(len);
+                self.stats.cross_session_reuse_hits = self.stats.cross_session_reuse_hits.saturating_add(1);
+                self.stats.cross_session_saved_bytes = self.stats.cross_session_saved_bytes.saturating_add(len.saturating_sub(tr_c));
+                self.stats.cross_session_digest_overhead_bytes = self.stats.cross_session_digest_overhead_bytes.saturating_add(digest_oh);
+                self.stats.raw_treatment_bytes = self.stats.raw_treatment_bytes.saturating_add(tr_c);
+                self.record_highlight(step_index, tool_name, "跨会话摘要复用", base_name(&norm_path).to_string(), len, tr_c);
+                return;
+            }
+        }
+
         match self.ledger.evaluate_and_record(
             &norm_path,
             eff_start,
@@ -650,6 +715,7 @@ impl ReplayRunner {
                     mechanism = "ReadLedger重叠裁剪";
                 }
                 tr = trimmed_bytes;
+                if let Some(c) = cross_cache { c.record_sim_read(&scope_key, &norm_path, len); }
             }
             LedgerSimOutcome::AllowNew { need_outline_hint } => {
                 if slice_saved > 0 {
@@ -662,6 +728,7 @@ impl ReplayRunner {
                     self.stats.outline_overhead_bytes =
                         self.stats.outline_overhead_bytes.saturating_add(oh);
                 }
+                if let Some(c) = cross_cache { c.record_sim_read(&scope_key, &norm_path, len); }
             }
         }
 
@@ -682,6 +749,7 @@ impl ReplayRunner {
         self.stats.injected_overhead_bytes = self
             .stats
             .outline_overhead_bytes
+            .saturating_add(self.stats.cross_session_digest_overhead_bytes)
             .saturating_add(self.stats.watermark_hint_bytes);
         self.stats.net_treatment_bytes = self
             .stats
@@ -753,27 +821,35 @@ impl ReplayBenchEngine {
         let mut fail_total = 0usize;
         let mut fail_preserved = 0usize;
 
-        for (conv_id, tp, used_full, client) in targets {
+        let mut static_cross = SimCrossSessionCache::default();
+        let mut dynamic_cross = SimCrossSessionCache::default();
+        let mut cross_hits = 0usize;
+        let mut cross_saved = 0u64;
+
+        // 按真实时间正序（旧 -> 新）回放，确保跨会话缓存预热与中间编辑失效具备因果准确性
+        for (conv_id, tp, used_full, client) in targets.into_iter().rev() {
             let events = parse_transcript_events(&tp)?;
-            let mut rep =
-                Self::replay_events(&conv_id, &tp, used_full, &events, &eff_policy, window_tokens);
-            if !client.trim().is_empty() {
-                rep.brain_client = client;
-            }
+            let mut rep = Self::replay_events(
+                &conv_id, &tp, used_full, &events, &eff_policy, window_tokens,
+                Some(&mut static_cross), Some(&mut dynamic_cross),
+            );
+            if !client.trim().is_empty() { rep.brain_client = client; }
             total_baseline = total_baseline.saturating_add(rep.baseline_bytes);
-            total_static =
-                total_static.saturating_add(rep.static_normal.net_treatment_bytes);
-            total_dynamic =
-                total_dynamic.saturating_add(rep.dynamic_watermark.net_treatment_bytes);
+            total_static = total_static.saturating_add(rep.static_normal.net_treatment_bytes);
+            total_dynamic = total_dynamic.saturating_add(rep.dynamic_watermark.net_treatment_bytes);
             fail_total = fail_total.saturating_add(rep.dynamic_watermark.failure_anchor_total);
-            fail_preserved =
-                fail_preserved.saturating_add(rep.dynamic_watermark.failure_anchor_preserved);
+            fail_preserved = fail_preserved.saturating_add(rep.dynamic_watermark.failure_anchor_preserved);
+            cross_hits = cross_hits.saturating_add(rep.dynamic_watermark.cross_session_reuse_hits);
+            cross_saved = cross_saved.saturating_add(rep.dynamic_watermark.cross_session_saved_bytes);
             session_events.push((conv_id, events));
             sessions.push(rep);
         }
 
+        let mut cross_session = compute_cross_session_continuity(&session_events);
+        cross_session.cross_session_reused_hits = cross_hits;
+        cross_session.cross_session_reused_saved_bytes = cross_saved;
+        sessions.reverse();
         let by_client = aggregate_by_client(&sessions);
-        let cross_session = compute_cross_session_continuity(&session_events);
         let total_static_saved = total_baseline.saturating_sub(total_static);
         let total_dynamic_saved = total_baseline.saturating_sub(total_dynamic);
         let static_pct = if total_baseline > 0 {
@@ -828,9 +904,12 @@ impl ReplayBenchEngine {
             &events,
             base_policy,
             window_tokens,
+            None,
+            None,
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn replay_events(
         conversation_id: &str,
         transcript_path: &Path,
@@ -838,6 +917,8 @@ impl ReplayBenchEngine {
         events: &[ReplayEvent],
         base_policy: &TokenGuardPolicy,
         window_tokens: u64,
+        mut static_cross: Option<&mut SimCrossSessionCache>,
+        mut dynamic_cross: Option<&mut SimCrossSessionCache>,
     ) -> ReplaySessionReport {
         let total_events = events.len();
         let mut checkpoint_count = 0u64;
@@ -845,8 +926,8 @@ impl ReplayBenchEngine {
         let mut peak_tier = ContextWatermarkTier::Normal;
         let mut tool_executions = 0usize;
 
-        let mut static_runner = ReplayRunner::new(base_policy.clone(), false, window_tokens);
-        let mut dynamic_runner = ReplayRunner::new(base_policy.clone(), true, window_tokens);
+        let mut static_runner = ReplayRunner::new(conversation_id, base_policy.clone(), false, window_tokens);
+        let mut dynamic_runner = ReplayRunner::new(conversation_id, base_policy.clone(), true, window_tokens);
 
         for ev in events {
             match ev {
@@ -870,8 +951,8 @@ impl ReplayBenchEngine {
                     output,
                 } => {
                     tool_executions = tool_executions.saturating_add(1);
-                    static_runner.process_tool(*step_index, tool_name, args, output);
-                    dynamic_runner.process_tool(*step_index, tool_name, args, output);
+                    static_runner.process_tool(*step_index, tool_name, args, output, static_cross.as_deref_mut());
+                    dynamic_runner.process_tool(*step_index, tool_name, args, output, dynamic_cross.as_deref_mut());
                 }
             }
         }
@@ -1058,5 +1139,79 @@ mod tests {
         assert_eq!(rep.static_normal.already_distilled_calls, 1);
         assert_eq!(rep.static_normal.distill_saved_bytes, 19_000);
         assert_eq!(rep.static_normal.read_ledger_denies, 1);
+    }
+
+    #[test]
+    fn test_replay_bench_chronological_cross_session_reuse_and_edit_invalidation() {
+        use std::time::{Duration, SystemTime};
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let brain_dir = tmp.path().join("brain");
+        let base_t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let guide_path = "/repo/docs/guide.md";
+        let doc_body = (1..=160)
+            .map(|i| format!("{i}: Detailed cross-session verification paragraph number {i:03} for realistic byte size.\n"))
+            .collect::<String>();
+        assert!(doc_body.len() > 12_000);
+
+        let write_sess = |id: &str, secs_offset: u64, also_edit: bool| {
+            let sdir = brain_dir.join(id).join(".system_generated").join("logs");
+            fs::create_dir_all(&sdir).expect("mkdir");
+            let tp = sdir.join("transcript_full.jsonl");
+            let mut calls = vec![json!({ "name": "Read", "args": { "file_path": guide_path } })];
+            if also_edit {
+                calls.push(json!({ "name": "Edit", "args": { "file_path": guide_path } }));
+            }
+            let mut raw = json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 5_000,
+                "tool_calls": calls,
+            })
+            .to_string();
+            raw.push('\n');
+            raw.push_str(&json!({ "step_index": 2, "type": "GENERIC", "content": doc_body }).to_string());
+            raw.push('\n');
+            if also_edit {
+                raw.push_str(&json!({ "step_index": 3, "type": "GENERIC", "content": "ok edited" }).to_string());
+                raw.push('\n');
+            }
+            fs::write(&tp, raw).expect("write tp");
+            let f = fs::File::options().write(true).open(&tp).expect("open");
+            f.set_modified(base_t + Duration::from_secs(secs_offset)).expect("set mtime");
+        };
+
+        write_sess("sess-1-old", 10, false);
+        write_sess("sess-2-mid", 20, true);
+        write_sess("sess-3-new", 30, false);
+
+        let analyzer = TokenAuditAnalyzer::with_dirs(
+            tmp.path().join("cache"),
+            tmp.path().join("ledger"),
+            brain_dir,
+        );
+        let batch = ReplayBenchEngine::run(
+            &analyzer,
+            &ReplayBenchOptions {
+                latest: 5,
+                client: Some("antigravity".to_string()),
+                ..ReplayBenchOptions::default()
+            },
+            &TokenGuardPolicy::default(),
+        )
+        .expect("replay bench");
+
+        assert_eq!(batch.sessions.len(), 3);
+        // Display order stays newest-first
+        assert_eq!(batch.sessions[0].conversation_id, "sess-3-new");
+        assert_eq!(batch.sessions[1].conversation_id, "sess-2-mid");
+        assert_eq!(batch.sessions[2].conversation_id, "sess-1-old");
+
+        // sess-1 warms cache (0 reuse), sess-2 reuses (1 hit, net > 0) then edits, sess-3 invalidates (0 hits)
+        assert_eq!(batch.sessions[2].dynamic_watermark.cross_session_reuse_hits, 0);
+        assert_eq!(batch.sessions[1].dynamic_watermark.cross_session_reuse_hits, 1);
+        assert!(batch.sessions[1].dynamic_watermark.cross_session_saved_bytes > 8_000);
+        assert_eq!(batch.sessions[1].dynamic_watermark.cross_session_digest_overhead_bytes, 520);
+        assert_eq!(batch.sessions[0].dynamic_watermark.cross_session_reuse_hits, 0);
+        assert_eq!(batch.cross_session.cross_session_reused_hits, 1);
     }
 }

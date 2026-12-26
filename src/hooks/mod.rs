@@ -29,6 +29,7 @@ pub mod pipeline;
 pub mod prescription;
 pub mod push;
 pub mod read_ledger;
+pub(crate) mod read_ledger_cross;
 pub(crate) mod read_ledger_helpers;
 pub mod shell_guard;
 pub(crate) mod shell_guard_extract;
@@ -90,8 +91,9 @@ pub use pipeline::{
     PipelineExecutionStatus,
 };
 pub use read_ledger::{
-    FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
-    SessionLedgerSummary, SubagentLedgerSummary,
+    CrossSessionDigestEntry, CrossSessionLedgerSummary, FileReadCoverageSummary, LedgerEvent,
+    ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore, SessionLedgerSummary,
+    SubagentLedgerSummary,
 };
 pub use replay_bench::{
     format_replay_batch_table, run_replay_bench_cli, CrossSessionContinuityStats,

@@ -42,6 +42,10 @@ pub struct CrossSessionContinuityStats {
     pub cross_session_reread_files: usize,
     pub cross_session_repeat_reads: usize,
     pub cross_session_repeat_read_bytes: u64,
+    #[serde(default)]
+    pub cross_session_reused_hits: usize,
+    #[serde(default)]
+    pub cross_session_reused_saved_bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -536,6 +540,19 @@ pub(crate) fn compute_cross_session_continuity(
                 }
                 continue;
             }
+            if is_command_tool_name(&lower) {
+                if let Some(raw_cmd) = args
+                    .get("CommandLine")
+                    .or_else(|| args.get("command"))
+                    .or_else(|| args.get("cmd"))
+                    .and_then(|v| v.as_str())
+                {
+                    for wt in crate::hooks::write_through::extract_shell_write_targets(raw_cmd, None) {
+                        last_read_session.remove(&wt.replace('\\', "/"));
+                    }
+                }
+                continue;
+            }
             if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
                 if let Some(raw_p) = extract_read_path(args) {
                     let norm = raw_p.replace('\\', "/");
@@ -558,6 +575,8 @@ pub(crate) fn compute_cross_session_continuity(
         cross_session_reread_files: reread_files.len(),
         cross_session_repeat_reads: repeat_reads,
         cross_session_repeat_read_bytes: repeat_bytes,
+        cross_session_reused_hits: 0,
+        cross_session_reused_saved_bytes: 0,
     }
 }
 
@@ -742,12 +761,15 @@ pub fn format_replay_batch_table(batch: &ReplayBenchBatchReport) -> String {
     }
     if batch.cross_session.unique_files_read > 0 {
         out.push_str(&format!(
-            "  跨会话连续性诊断: 独立文件={} | 跨会话重复读取文件={} ({} 次, {} B ~{} tok)\n",
+            "  跨会话连续性诊断: 独立文件={} | 跨会话重复读取文件={} ({} 次, {} B ~{} tok) | 跨会话摘要复用={}次(省{}B ~{} tok)\n",
             batch.cross_session.unique_files_read,
             batch.cross_session.cross_session_reread_files,
             batch.cross_session.cross_session_repeat_reads,
             batch.cross_session.cross_session_repeat_read_bytes,
-            estimate_tokens(batch.cross_session.cross_session_repeat_read_bytes)
+            estimate_tokens(batch.cross_session.cross_session_repeat_read_bytes),
+            batch.cross_session.cross_session_reused_hits,
+            batch.cross_session.cross_session_reused_saved_bytes,
+            estimate_tokens(batch.cross_session.cross_session_reused_saved_bytes)
         ));
     }
 
@@ -812,7 +834,7 @@ fn format_session_block(rep: &ReplaySessionReport) -> String {
 fn append_policy_breakdown(out: &mut String, label: &str, s: &ReplayPolicyStats) {
     let net_est_tok = estimate_tokens(s.baseline_bytes.saturating_sub(s.net_treatment_bytes));
     out.push_str(&format!(
-        "  [{:<14}] distill={}次(省{}B) | guard拦截={}次(省{}B) | 切片={}次(省{}B) | ReadLedger阻断={}次/裁剪={}次(省{}B) | 开销={}B(outline {}B + 水位提示 {}B) | 净省~{} tok | 堆栈保真={:.1}%\n",
+        "  [{:<14}] distill={}次(省{}B) | guard拦截={}次(省{}B) | 切片={}次(省{}B) | ReadLedger阻断={}次/裁剪={}次(省{}B) | 跨会话复用={}次(省{}B) | 开销={}B(outline {}B + 跨会话摘要 {}B + 水位提示 {}B) | 净省~{} tok | 堆栈保真={:.1}%\n",
         label,
         s.distill_hits,
         s.distill_saved_bytes,
@@ -823,8 +845,11 @@ fn append_policy_breakdown(out: &mut String, label: &str, s: &ReplayPolicyStats)
         s.read_ledger_denies,
         s.read_ledger_trims,
         s.read_ledger_saved_bytes,
+        s.cross_session_reuse_hits,
+        s.cross_session_saved_bytes,
         s.injected_overhead_bytes,
         s.outline_overhead_bytes,
+        s.cross_session_digest_overhead_bytes,
         s.watermark_hint_bytes,
         net_est_tok,
         round1(s.failure_stack_preservation_pct)

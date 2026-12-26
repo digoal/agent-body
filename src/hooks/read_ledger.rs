@@ -7,7 +7,7 @@
 //! 3. 联动 `PostToolUse(write_file|edit_file)` 与 `transcript.jsonl` `CHECKPOINT` 自动失效/清空，
 //!    防止 auto-compact 后上下文丢失却被误拦。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::{extract_file_outline, format_outline_compact_for_client};
+use crate::hooks::read_ledger_cross;
+pub use crate::hooks::read_ledger_cross::{CrossSessionDigestEntry, CrossSessionLedgerSummary};
 use crate::hooks::read_ledger_helpers::{
     base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
     format_intervals, has_byte_offset, is_binary_ext, is_fully_covered, is_read_ledger_env_disabled,
@@ -78,6 +80,12 @@ pub enum LedgerEvent {
         mtime_secs: u64,
         mtime_nanos: u32,
         size: u64,
+        epoch: u64,
+    },
+    CrossSessionReuse {
+        path: String,
+        slice_end: usize,
+        step: u64,
         epoch: u64,
     },
 }
@@ -185,6 +193,7 @@ struct LedgerState {
     reads: Vec<ReadRecord>,
     denies: Vec<DenyRecord>,
     outlines_sent: HashSet<(String, u64, u32, u64)>,
+    cross_session_reused: HashMap<String, u64>,
     total_reads: usize,
     total_denies: usize,
     estimated_saved_lines: usize,
@@ -442,6 +451,26 @@ impl ReadLedgerStore {
             }
         }
 
+        let scope_key =
+            read_ledger_cross::build_scope_key(req.conversation_id, norm_agent.as_deref(), state.epoch);
+        if !recently_denied && matching.is_empty() && !state.cross_session_reused.contains_key(&norm_path) && req.policy.outline_enabled {
+            let meta_v = (mtime_secs, mtime_nanos, size);
+            let rng = (req_start, req_end, total_lines);
+            if let Some(plan) = read_ledger_cross::try_plan_cross_session_reuse(
+                &self.base_dir, &scope_key, &norm_path, path_obj, meta_v, rng, req.args, client,
+            ) {
+                let end_l = plan.head_end_line;
+                self.append_event(&ledger_path, &LedgerEvent::CrossSessionReuse { path: norm_path.clone(), slice_end: end_l, step: req.step_idx, epoch: state.epoch });
+                self.append_event(&ledger_path, &LedgerEvent::Read { path: norm_path.clone(), start: 1, end: end_l, total_lines, mtime_secs, mtime_nanos, size, step: req.step_idx, epoch: state.epoch });
+                self.append_event(&ledger_path, &LedgerEvent::OutlineSent { path: norm_path, mtime_secs, mtime_nanos, size, epoch: state.epoch });
+                return ReadLedgerDecision::AllowRecord {
+                    effective_overwrite: Some(json!({ "StartLine": 1, "EndLine": end_l })),
+                    outline_hint: Some(plan.digest_hint),
+                    range: (1, end_l),
+                };
+            }
+        }
+
         self.append_event(
             &ledger_path,
             &LedgerEvent::Read {
@@ -476,7 +505,7 @@ impl ReadLedgerStore {
                 self.append_event(
                     &ledger_path,
                     &LedgerEvent::OutlineSent {
-                        path: norm_path,
+                        path: norm_path.clone(),
                         mtime_secs,
                         mtime_nanos,
                         size,
@@ -491,6 +520,17 @@ impl ReadLedgerStore {
             None
         };
 
+        read_ledger_cross::record_verified_read(
+            &self.base_dir,
+            &scope_key,
+            req.conversation_id,
+            &norm_path,
+            path_obj,
+            (mtime_secs, mtime_nanos, size),
+            (req_start, req_end, total_lines),
+            req.policy.outline_enabled,
+        );
+
         ReadLedgerDecision::AllowRecord {
             effective_overwrite: req.upstream_overwrite.cloned(),
             outline_hint,
@@ -498,7 +538,7 @@ impl ReadLedgerStore {
         }
     }
 
-    /// 文件写入/编辑后使主会话及所有同会话子代理的对应路径读账本失效
+    /// 文件写入/编辑后使主会话及所有同会话子代理的对应路径读账本失效，并同步驱逐跨会话摘要缓存
     pub fn invalidate_path(
         &self,
         conversation_id: &str,
@@ -506,10 +546,14 @@ impl ReadLedgerStore {
         cwd: Option<&str>,
         step_idx: u64,
     ) {
-        if conversation_id.trim().is_empty() || raw_path.trim().is_empty() {
+        if raw_path.trim().is_empty() {
             return;
         }
         let norm_path = normalize_path(raw_path, cwd);
+        read_ledger_cross::invalidate_cross_session_path(&self.base_dir, &norm_path);
+        if conversation_id.trim().is_empty() {
+            return;
+        }
         let mut targets = vec![self.ledger_path(conversation_id)];
         for (_, sub_path) in self.subagent_ledger_paths(conversation_id) {
             targets.push(sub_path);
@@ -590,6 +634,16 @@ impl ReadLedgerStore {
             files,
             subagents,
         }
+    }
+
+    /// 查看跨会话已验证文件摘要缓存快照
+    pub fn inspect_cross_session(&self) -> CrossSessionLedgerSummary {
+        read_ledger_cross::inspect_cross_session(&self.base_dir)
+    }
+
+    /// 清空跨会话已验证文件摘要缓存
+    pub fn clear_cross_session(&self) -> std::io::Result<bool> {
+        read_ledger_cross::clear_cross_session(&self.base_dir)
     }
 
     /// 清空指定会话（含子代理）的读账本文件
@@ -777,6 +831,7 @@ fn clear_epoch_state(state: &mut LedgerState) {
     state.reads.clear();
     state.denies.clear();
     state.outlines_sent.clear();
+    state.cross_session_reused.clear();
     state.last_step = 0;
 }
 
@@ -844,12 +899,14 @@ fn load_state(ledger_path: &Path) -> LedgerState {
                     state.reads.retain(|r| r.path != path);
                     state.denies.retain(|d| d.path != path);
                     state.outlines_sent.retain(|(p, _, _, _)| p != &path);
+                    state.cross_session_reused.remove(&path);
                 }
             }
             LedgerEvent::RollbackStep { step, epoch } => {
                 if epoch == state.epoch {
                     state.reads.retain(|r| r.step != step);
                     state.denies.retain(|d| d.step != step);
+                    state.cross_session_reused.retain(|_, s| *s != step);
                 }
             }
             LedgerEvent::Deny {
@@ -887,6 +944,14 @@ fn load_state(ledger_path: &Path) -> LedgerState {
             } => {
                 if epoch == state.epoch {
                     state.outlines_sent.insert((path, mtime_secs, mtime_nanos, size));
+                }
+            }
+            LedgerEvent::CrossSessionReuse {
+                path, step, epoch, ..
+            } => {
+                if epoch == state.epoch {
+                    state.last_step = state.last_step.max(step);
+                    state.cross_session_reused.insert(path, step);
                 }
             }
         }

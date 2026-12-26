@@ -327,11 +327,16 @@ pub(crate) enum HooksCommands {
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出完整 FileOutline")]
         json: bool,
     },
-    #[command(about = "查看或清空指定会话的 Session Read Ledger 读账本统计（零 DB）")]
+    #[command(about = "查看或清空指定会话的 Session Read Ledger 读账本或跨会话摘要缓存（零 DB）")]
     ReadLedger {
-        #[arg(help = "会话 ID (conversationId)")]
-        conversation_id: String,
-        #[arg(long, default_value_t = false, help = "清空该会话读账本文件")]
+        #[arg(
+            required_unless_present = "cross_session",
+            help = "会话 ID (conversationId)；传入 --cross-session 时可省略"
+        )]
+        conversation_id: Option<String>,
+        #[arg(long, default_value_t = false, help = "查看或清空跨会话文件摘要复用缓存 (cross_session_digests.json)")]
+        cross_session: bool,
+        #[arg(long, default_value_t = false, help = "清空对应账本或跨会话摘要缓存文件")]
         clear: bool,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
