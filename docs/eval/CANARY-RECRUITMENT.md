@@ -1,6 +1,6 @@
 # Agent Body 30 天外部真实开发者 Canary 招募公告（`R7-T5`）
 
-> 适用版本说明：GitHub Releases 预编译版（`install.sh` 默认安装）与 `main` 已统一对齐至 **`v1.4.2`**（包含 RFC 24 MCP Gateway 与 `[[gateway.secret_bindings]]`、Opt-In Shell Shim、SQLite `fact_key` 写穿 superseded、混合检索 2-Hop 稀疏 PPR 与 `Stop` 接力胶囊口语/状态问询过滤，详见 [`v1.4.2.md`](../releases/v1.4.2.md)）。  
+> 适用版本说明：GitHub Releases 预编译版（`install.sh` 默认安装）与 `main` 已统一对齐至 **`v1.4.3`**（在 `v1.4.2` 基础上新增 Wave P0/P1 语义感知蒸馏自适应 ROI 门控、`BriefAssembler` KV-Cache 前缀稳态、`hooks harvest` 双重脱敏采集器与 `AGY / Claude / Codex` 三客户端跨会话回放基准，详见 [`v1.4.3.md`](../releases/v1.4.3.md)）。  
 > 核心协议与验收门槛详见：[`CANARY-30D.md`](CANARY-30D.md)
 
 ---
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/inst
 # curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh
 # 如需从源码编译最新版（含 main 分支最新 Canary-30D 体验修复与完整 shell_guard 护栏、工作区胶囊隔离、fail-closed hook 与 memory digest），可执行 `make install`
 export PATH="$HOME/.local/bin:$PATH"   # 若提示 agent-body: command not found，请先执行并写入 ~/.bashrc / ~/.zshrc
-agent-body --version   # 预编译 Release 与源码 main 均统一为 `1.4.2 (<commit>)`，与 `git rev-parse --short HEAD` 一致。若本地仍显示旧版，请重新运行 install.sh 或 `make install` 更新
+agent-body --version   # 预编译 Release 与源码 main 均统一为 `1.4.3 (<commit>)`，与 `git rev-parse --short HEAD` 一致。若本地仍显示旧版，请重新运行 install.sh 或 `make install` 更新
 agent-body preflight
 
 # 2. 在你的真实研发仓库执行冷启动初始化与感知
@@ -87,7 +87,7 @@ agent-body body manifest
 
 ## English TL;DR (Call for 30-Day External Canary Testers)
 
-We are looking for **3–5 external developers** to field-test **Agent Body** (prebuilt GitHub Release `v1.4.2` via `install.sh`, or source build via `make install`—aligned with `main`) on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
+We are looking for **3–5 external developers** to field-test **Agent Body** (prebuilt GitHub Release `v1.4.3` via `install.sh`, or source build via `make install`—aligned with `main`) on a real, multi-day repository for **5–30 days** using the slim `--profile core` (10 MCP tools).
 
 - **Honest scope**: Verified gains are concentrated in **cross-session / repeated-context workflows** (`Track 3`, 4 tasks, `n=48`, single-client `agy` CLI: `-47.28%` `cache_inclusive` median tokens, `-33.33%` fewer turns, `0` cross-scope leaks). Cross-client switching is a design goal and not yet benchmarked. **Not** for one-shot cold-start prompts (`Track 1`, `n=20`: `+1.11%`). Pooled `uncached` reduction (`-19.29%`) is currently under joint investigation in [`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md).
 - **Onboarding & Feedback**: Follow [`CANARY-30D.md`](CANARY-30D.md) (`< 5 min`, zero destructive host changes) and submit redacted reports via [`.github/ISSUE_TEMPLATE/canary_feedback.yml`](../../.github/ISSUE_TEMPLATE/canary_feedback.yml).

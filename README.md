@@ -3,9 +3,9 @@
 > **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计的物理身体。**  
 > **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh。
 
-[![Version](https://img.shields.io/badge/Version-v1.4.2-245A6B.svg)](docs/releases/v1.4.2.md)
+[![Version](https://img.shields.io/badge/Version-v1.4.3-245A6B.svg)](docs/releases/v1.4.3.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Workspace_Tests-1172_Total-2F7A66.svg)](docs/src_doc/development.md)
+[![Tests](https://img.shields.io/badge/Workspace_Tests-1190_Total-2F7A66.svg)](docs/src_doc/development.md)
 [![Parity](https://img.shields.io/badge/MCP%2FCLI%2FWeb_Parity-43%2F43-1E4B5A.svg)](docs/manual/04-mcp-integration.md)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5_Bundled-2F7A66.svg)](https://sqlite.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP_stdio_%7C_Gateway-6B4C9A.svg)](docs/manual/04-mcp-integration.md)
@@ -50,12 +50,12 @@
 ### 第 1 步：一键安装
 
 ```bash
-# 方式 A：下载签名 Release（`v1.4.2` 预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
+# 方式 A：下载签名 Release（`v1.4.3` 预编译包）+ SHA-256 校验安装到 ~/.local/bin（Linux/macOS x86_64 & arm64）
 # 注：默认会隐式执行 `agent-body init --profile core` 并创建 `~/.agent-body/`（仅装二进制加 `-s -- --no-init`；国内加速可在 sh 前传 `AGENT_BODY_MIRROR=https://gh-proxy.com/`）
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 
-# 方式 B：从源码编译安装旗舰版（`v1.4.2`，含 `mcp --gateway`、`[[gateway.secret_bindings]]`、`shim` 与 SQLite `fact_key` 写穿演进；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
+# 方式 B：从源码编译安装旗舰版（`v1.4.3`，含 `mcp --gateway`、`[[gateway.secret_bindings]]`、`shim`、SQLite `fact_key` 写穿演进与语义蒸馏自适应 / 三客户端回放基准；需 Rust 1.89+ / CMake / gcc；macOS 自动适配 SDK）
 make build && make install
 ```
 
@@ -204,19 +204,19 @@ flowchart LR
 
 ---
 
-## 实证指标与质量门禁（`v1.4.2` 基线）
+## 实证指标与质量门禁（`v1.4.3` 基线）
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
 | **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `66` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `37` SQLite 表 · 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1172 项全工作区自动化测试**（`29` 套集成套件，`0 failed`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **测试与门禁** | **1190 项全工作区自动化测试**（`29` 套集成套件，`0 failed`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make quality-gate                 # 7 项确定性门禁 (evolution / citizen-audit / arch / panic / hygiene / strict / tooling)
-RUST_TEST_THREADS=1 make test     # 全工作区 1172 项测试
+RUST_TEST_THREADS=1 make test     # 全工作区 1190 项测试
 make verify-webui                 # Playwright WebUI 10 视图 / 14 工作台 + 7 幕剧场 + 老库迁移 E2E
 make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全检
 ```
@@ -278,7 +278,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（11 个标准五件套模块；主仓活跃 `mem_pg_tx` / `graph_relate`，其余 9 套按 ADR 冻结维护）
 - `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
-- `tests/` : 29 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，1172 项 Rust 测试）
+- `tests/` : 29 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E，1190 项 Rust 测试）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
@@ -288,7 +288,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）
-  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.4.2`）
+  - `docs/releases/` : 版本发版说明（`v0.1.0` ~ `v1.4.3`）
   - `docs/retrospective/` : 每次项目复盘的结论、证据、GAP、决策与 Roadmap 档案
   - `docs/src_doc/` : 开发指南、边界治理、活跃演进路线图、进度总表与历史归档 (`archive/`)
 - `paper/` : 面向国际顶会（OSDI / SIGMOD / SIGIR / ICSE / USENIX Security）的 `1+4` 系统论文矩阵与确定性矢量图表库（详见 [paper/README.md](paper/README.md)）
@@ -301,7 +301,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
   - `Cargo.toml` : Rust Workspace 元数据、生产依赖清单与 Release 编译优化配置
   - `Cargo.lock` : Rust 依赖树精确版本锁定文件，保障跨环境确定性可复现构建
   - `build.rs` : Rust 编译期构建脚本，负责注入 Git Commit Hash、构建时间与目标平台信息至 `--version`
-  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1172 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
+  - `Makefile` : 一键构建、7 项质量门禁（`quality-gate`）、`citizen-impact`、1190 项测试、WebUI 与演说 Playwright 验真、热重启与开源镜像同步入口
   - `Dockerfile` : 多阶段轻量容器镜像构建文件（含旗舰镜像与零 `libstdc++6` 的 `--target probe` 极简探针镜像）
   - `docker-compose.yml` : 本地及生产容器化一键编排配置
   - `config.example.toml` : `~/.agent-body/config.toml` 配置模板（存储后端、三态模式、Gateway 上游钉扎、扫描策略、安全鉴权、Web/Mesh 与 Ollama 配置）

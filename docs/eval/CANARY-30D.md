@@ -1,6 +1,6 @@
 # Agent Body 30 天外部 Canary 外测协议（`R7-T5`）
 
-> 目标：在作者宿主机之外，向真实开发者开放并收集连续 5–30 天的实际工程使用反馈，重点验证 **Track 3（跨会话/重复上下文工作流）** 的开箱收益与运维摩擦，并严格执行项目止损红线。GitHub Releases 预编译版（`install.sh` 默认安装）与 `main` 已统一对齐至 **`v1.4.2`**（包含 RFC 24 MCP Gateway 与 `[[gateway.secret_bindings]]`、Opt-In Shell Shim、SQLite `fact_key` 写穿 superseded、混合检索 2-Hop 稀疏 PPR 与 `Stop` 接力胶囊口语/状态问询过滤，详见 [`v1.4.2.md`](../releases/v1.4.2.md)）；下方 A/B 基线数据严格保留自 `v1.2.0` GA 68 组可复现归档。
+> 目标：在作者宿主机之外，向真实开发者开放并收集连续 5–30 天的实际工程使用反馈，重点验证 **Track 3（跨会话/重复上下文工作流）** 的开箱收益与运维摩擦，并严格执行项目止损红线。GitHub Releases 预编译版（`install.sh` 默认安装）与 `main` 已统一对齐至 **`v1.4.3`**（在 `v1.4.2` 基础上新增 Wave P0/P1 语义感知蒸馏自适应 ROI 门控、`BriefAssembler` KV-Cache 前缀稳态、`hooks harvest` 双重脱敏采集器与 `AGY / Claude / Codex` 三客户端跨会话回放基准，详见 [`v1.4.3.md`](../releases/v1.4.3.md)）；下方 A/B 基线数据严格保留自 `v1.2.0` GA 68 组可复现归档。
 
 ---
 
@@ -19,7 +19,7 @@
 ### 步骤 A：安装与预检
 
 ```bash
-# 方式 1：一行命令下载签名 Release（`v1.4.2` 预编译包）+ SHA-256 校验，并默认自动执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制请在 sh 后加 `-s -- --no-init`；无需 Rust 工具链；国内可将 AGENT_BODY_MIRROR=https://gh-proxy.com/ 传给管道右侧的 sh 仅加速 tarball，校验仍直连 GitHub，如：`curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh`）
+# 方式 1：一行命令下载签名 Release（`v1.4.3` 预编译包）+ SHA-256 校验，并默认自动执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制请在 sh 后加 `-s -- --no-init`；无需 Rust 工具链；国内可将 AGENT_BODY_MIRROR=https://gh-proxy.com/ 传给管道右侧的 sh 仅加速 tarball，校验仍直连 GitHub，如：`curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | AGENT_BODY_MIRROR=https://gh-proxy.com/ sh`）
 # 注意：若由已接入 agent-body 的受控 Agent 代为执行，`curl | sh` 会触发 shell_guard 拦截，请先下载再审查执行
 curl -fsSL https://raw.githubusercontent.com/digoal/agent-body/main/scripts/install.sh | sh
 # 可先干跑预览：

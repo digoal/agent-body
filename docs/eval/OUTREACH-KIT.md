@@ -1,6 +1,6 @@
 # Agent Body 主动出击工具包（`R9-2` 外推实战资产）
 
-> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐直接体验已统一对齐预编译包与 `main` 的 **`v1.4.2`**，包含 RFC 24 脑体神经总线、MCP Gateway 与 `[[gateway.secret_bindings]]`、Opt-In Shell Shim、SQLite `fact_key` 写穿 superseded、混合检索 2-Hop 稀疏 PPR 与 `Stop` 接力胶囊口语/状态问询过滤，详见 [`v1.4.2.md`](../releases/v1.4.2.md)）。  
+> **目的**：停止“把公告挂在 GitHub 上被动等反馈”，围绕 **`2027-01-08` 门控（`>= 3` 位独立外部开发者完成 `>= 5` 天真实留存回执）**，直接提供可复制、可开播、可私聊、可投递的五件套触达物料（推荐直接体验已统一对齐预编译包与 `main` 的 **`v1.4.3`**，在 `v1.4.2` 基础上新增 Wave P0/P1 语义感知蒸馏自适应 ROI 门控、`BriefAssembler` KV-Cache 前缀稳态、`hooks harvest` 双重脱敏采集器与 `AGY / Claude / Codex` 三客户端跨会话回放基准，详见 [`v1.4.3.md`](../releases/v1.4.3.md)）。  
 > **事实红线**：本文 68 组 A/B 基线数据严格取自仓内可复现归档 [`v1.2.0-ga-summary.md`](v1.2.0-ga-summary.md)、[`track3-uncached-gap-analysis.md`](track3-uncached-gap-analysis.md) 与 [`v1.2.2.md`](../releases/v1.2.2.md)，`v1.2.4`–`v1.2.6` 冷启动合并、工作区隔离、可逆卸载与自动接力能力分别以 [`v1.2.4.md`](../releases/v1.2.4.md) 与 [`v1.2.6.md`](../releases/v1.2.6.md) 实测为准，绝不虚构外部案例或夸大 `uncached` 指标。
 
 ---
