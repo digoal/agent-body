@@ -93,6 +93,12 @@ impl DistillKind {
                 "npm test",
                 "pnpm test",
                 "yarn test",
+                "vitest",
+                "jest",
+                "tsc",
+                "eslint",
+                "ruff",
+                "golangci-lint",
                 "make ",
             ],
         ) || lower.trim() == "make"
@@ -105,7 +111,14 @@ impl DistillKind {
         if contains_any(
             &lower,
             &[
-                "rg ", "grep ", "egrep ", "fgrep ", "find ", "fd ", "ls ",
+                "rg ",
+                "grep ",
+                "egrep ",
+                "fgrep ",
+                "find ",
+                "fd ",
+                "ls ",
+                "codegraph explore",
             ],
         ) || matches!(lower.trim(), "rg" | "find" | "fd" | "ls")
         {
@@ -303,6 +316,7 @@ fn is_build_progress_line(line: &str) -> bool {
         || t.starts_with("Blocking waiting ")
         || t.starts_with("Locking ")
         || t.starts_with("Fresh ")
+        || crate::hooks::distill_profiles::is_runner_boilerplate_line(line)
 }
 
 fn is_passing_test_line(line: &str) -> bool {
@@ -311,6 +325,7 @@ fn is_passing_test_line(line: &str) -> bool {
         || t.starts_with("--- PASS:")
         || t.starts_with("PASS ")
         || t.ends_with(" PASSED")
+        || crate::hooks::distill_profiles::is_runner_passing_line(line)
 }
 
 fn is_build_summary_line(line: &str) -> bool {
@@ -332,6 +347,7 @@ fn is_build_summary_line(line: &str) -> bool {
         || t.starts_with("ok  ")
         || t.starts_with("Test Suites:")
         || t.starts_with("Tests:")
+        || crate::hooks::distill_profiles::is_runner_summary_line(line)
 }
 
 fn is_failure_anchor(line: &str) -> bool {
@@ -356,6 +372,7 @@ fn is_failure_anchor(line: &str) -> bool {
         || lower.contains("critical:")
         || t.contains("Traceback (most recent call last)")
         || t.contains("exit status")
+        || crate::hooks::distill_profiles::is_runner_failure_anchor(line)
 }
 
 fn distill_build_test(lines: &[&str], exit_code: i32, max_lines: usize) -> Vec<String> {
@@ -397,11 +414,12 @@ fn distill_build_test(lines: &[&str], exit_code: i32, max_lines: usize) -> Vec<S
         if kept.len() <= 1 {
             return distill_head_tail(lines, max_lines);
         }
-        if kept.len() > max_lines {
-            let refs: Vec<&str> = kept.iter().map(|s| s.as_str()).collect();
+        let clustered = crate::hooks::distill_profiles::cluster_repeated_diagnostics(&kept, exit_code);
+        if clustered.len() > max_lines {
+            let refs: Vec<&str> = clustered.iter().map(|s| s.as_str()).collect();
             return distill_head_tail(&refs, max_lines);
         }
-        return kept;
+        return clustered;
     }
 
     // exit_code == 0：折叠编译进度和逐行通过项，保留关键汇总、去重 warning 与尾部窗口
@@ -459,7 +477,7 @@ fn distill_build_test(lines: &[&str], exit_code: i32, max_lines: usize) -> Vec<S
         }
     }
 
-    out.extend(kept);
+    out.extend(crate::hooks::distill_profiles::cluster_repeated_diagnostics(&kept, exit_code));
     if out.len() > max_lines {
         let refs: Vec<&str> = out.iter().map(|s| s.as_str()).collect();
         return distill_head_tail(&refs, max_lines);
@@ -468,6 +486,12 @@ fn distill_build_test(lines: &[&str], exit_code: i32, max_lines: usize) -> Vec<S
 }
 
 fn distill_git_diff(lines: &[&str], max_lines: usize) -> Vec<String> {
+    if let Some(status_out) = crate::hooks::distill_profiles::try_distill_git_status(lines, max_lines) {
+        return status_out;
+    }
+    if let Some(log_out) = crate::hooks::distill_profiles::try_distill_git_log(lines, max_lines) {
+        return log_out;
+    }
     let mut out: Vec<String> = Vec::new();
     let mut file_hunk_lines = 0usize;
     let mut file_folded = 0usize;
@@ -516,6 +540,11 @@ fn distill_git_diff(lines: &[&str], max_lines: usize) -> Vec<String> {
 }
 
 fn distill_search_list(lines: &[&str], max_lines: usize) -> Vec<String> {
+    if let Some(cg_out) =
+        crate::hooks::distill_profiles::try_distill_codegraph_explore(lines, max_lines)
+    {
+        return cg_out;
+    }
     let head_cap = max_lines.saturating_sub(10).max(10).min(lines.len());
     let mut out: Vec<String> = lines[..head_cap].iter().map(|s| (*s).to_string()).collect();
 
@@ -526,11 +555,8 @@ fn distill_search_list(lines: &[&str], max_lines: usize) -> Vec<String> {
     let tail = &lines[head_cap..];
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for line in tail {
-        if let Some((path, rest)) = line.split_once(':') {
-            let first_seg = rest.split(':').next().unwrap_or("");
-            if !path.is_empty() && first_seg.chars().all(|c| c.is_ascii_digit()) {
-                *counts.entry(path).or_insert(0) += 1;
-            }
+        if let Some(path) = crate::hooks::distill_profiles::extract_search_hit_path(line) {
+            *counts.entry(path).or_insert(0) += 1;
         }
     }
 

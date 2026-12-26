@@ -370,6 +370,34 @@ pub(crate) enum HooksCommands {
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },
+    #[command(about = "确定性收割生产摩擦与失败样本并导出同构 JSONL（双重脱敏 + 去重 + ReplayBench 自检）")]
+    Harvest {
+        #[arg(long, help = "显式指定 transcript_full.jsonl / transcript.jsonl 或日志目录")]
+        path: Option<PathBuf>,
+        #[arg(long, help = "显式指定会话 ID (conversationId)")]
+        session: Option<String>,
+        #[arg(long, default_value_t = 5, help = "自动扫描最近活跃的 N 个会话")]
+        latest: usize,
+        #[arg(long, default_value_t = false, help = "仅读取 transcript.jsonl，不自动切换 transcript_full.jsonl")]
+        compact_only: bool,
+        #[arg(long, default_value = "7d", help = "审计事件回溯时间窗口（如 24h / 7d / 30d）")]
+        window: String,
+        #[arg(long, default_value_t = 4096, help = "高噪声输出收割最小原始字节数阈值")]
+        min_raw_bytes: usize,
+        #[arg(
+            long,
+            default_value_t = true,
+            action = clap::ArgAction::Set,
+            num_args = 0..=1,
+            default_missing_value = "true",
+            help = "是否只读附着 audit_events 中的 IN_AGENT 摩擦事件"
+        )]
+        include_audit: bool,
+        #[arg(long, help = "导出同构回归 JSONL 文件路径（0o600 权限，并自动执行 ReplayBench 回放自检）")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

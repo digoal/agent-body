@@ -214,6 +214,30 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     };
                     agent_body::hooks::bridge::handle_cli_replay_bench(&opts, cfg)?;
                 }
+                HooksCommands::Harvest {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    window,
+                    min_raw_bytes,
+                    include_audit,
+                    out,
+                    json,
+                } => {
+                    let opts = agent_body::hooks::HarvestOptions {
+                        path,
+                        session,
+                        latest,
+                        compact_only,
+                        window,
+                        min_raw_bytes,
+                        include_audit,
+                        out,
+                        json,
+                    };
+                    agent_body::hooks::bridge::handle_cli_harvest(&opts, cfg, true)?;
+                }
             }
         }
 

@@ -210,6 +210,61 @@ fn extract_file_output_anchor(core: &str) -> Option<String> {
     Some(format!("file_output:{}", path))
 }
 
+/// 判断记忆正文是否已被活跃跨大脑接力胶囊覆盖（消除 `body_brief` / `SessionStart` 双重注入）。
+pub(crate) fn is_memory_covered_by_checkpoint(
+    clean_text: &str,
+    cp: &crate::storage::models::BodyCheckpointRecord,
+) -> bool {
+    let cleaned = strip_decorative_noise(clean_text);
+    let core = strip_sleep_summary_prefix(&cleaned).trim().to_lowercase();
+    if core.is_empty() {
+        return false;
+    }
+
+    // 1. 同一会话的自动完工归档总结与活跃胶囊高度重叠，直接去重
+    if !cp.session_id.trim().is_empty() {
+        if let Some(anchor) = extract_session_close_anchor(&core) {
+            if anchor == format!("session_close:{}", cp.session_id.trim().to_lowercase()) {
+                return true;
+            }
+        }
+    }
+
+    // 2. 与胶囊目标、下一步提示或已验证事实互包含（>=12 字符阈值防误杀短词）
+    let core_len = core.chars().count();
+    let probe: String = core.chars().take(48).collect();
+    let probe_len = probe.chars().count();
+
+    let mut capsule_fields: Vec<String> = Vec::with_capacity(cp.verified_facts.len() + 2);
+    if !cp.goal_summary.trim().is_empty() {
+        capsule_fields.push(strip_decorative_noise(&cp.goal_summary).to_lowercase());
+    }
+    if !cp.next_step_hint.trim().is_empty() {
+        capsule_fields.push(strip_decorative_noise(&cp.next_step_hint).to_lowercase());
+    }
+    for fact in &cp.verified_facts {
+        let f = strip_decorative_noise(fact).to_lowercase();
+        if !f.is_empty() {
+            capsule_fields.push(f);
+        }
+    }
+
+    for field in &capsule_fields {
+        let field_len = field.chars().count();
+        if probe_len >= 12 && field.contains(&probe) {
+            return true;
+        }
+        if core_len >= 12 && field.contains(&core) {
+            return true;
+        }
+        if field_len >= 12 && core.contains(field.as_str()) {
+            return true;
+        }
+    }
+
+    false
+}
+
 fn token_counts(s: &str) -> (usize, usize) {
     let mut ascii_bytes = 0usize;
     let mut non_ascii_chars = 0usize;

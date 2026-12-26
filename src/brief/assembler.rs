@@ -127,14 +127,20 @@ impl BriefAssembler {
         let header_reserve = 62usize;
         let mut rem = budget.saturating_sub(header_reserve);
 
-        // ── 0.5 跨大脑连续性接力胶囊 (按实际预算先预扣) ────────────────────
-        let (capsule_section, active_capsule_id) = if budget >= 800
+        // ── 0.5 跨大脑连续性接力胶囊 (按实际预算先预扣并过滤过期自动胶囊) ──
+        let (capsule_section, active_cp) = if budget >= 800
             && rem >= 300
             && !req.session_id.starts_with("bench:")
             && !req.session_id.starts_with("demo:")
         {
+            let now_utc = chrono::Utc::now();
+            let ttl_days = crate::body::ContinuityManager::auto_capsule_ttl_days();
             match self.storage.get_latest_active_body_checkpoint(&body_id) {
-                Ok(Some(cp)) => {
+                Ok(Some(cp))
+                    if !crate::body::ContinuityManager::is_capsule_expired(
+                        &cp, now_utc, ttl_days,
+                    ) =>
+                {
                     let cap_budget = (rem * 12 / 100).min(120);
                     let raw_cap = format!(
                         "{}\n",
@@ -145,13 +151,14 @@ impl BriefAssembler {
                     } else {
                         raw_cap
                     };
-                    (bounded, Some(cp.checkpoint_id))
+                    (bounded, Some(cp))
                 }
                 _ => (String::new(), None),
             }
         } else {
             (String::new(), None)
         };
+        let active_capsule_id = active_cp.as_ref().map(|cp| cp.checkpoint_id.clone());
         if !capsule_section.is_empty() {
             rem = rem.saturating_sub(estimate_tokens(&capsule_section));
         }
@@ -197,6 +204,7 @@ impl BriefAssembler {
             &req.query,
             &req.session_id,
             mem_budget,
+            active_cp.as_ref(),
         );
         let mem_used = estimate_tokens(&mem_section);
 
@@ -215,7 +223,7 @@ impl BriefAssembler {
             String::new()
         };
 
-        // ── 4. 拼装最终 Markdown 并执行端到端硬预算守卫 ──────────────────
+        // ── 4. 拼装最终 Markdown（静态前缀在前、易变状态与时间戳置尾以最大化 KV-Cache 复用）
         let quality = BriefQuality::compute(fact_score, mem_score, pref_score);
         let session_disp = if req.session_id.is_empty() {
             "未指定".to_string()
@@ -223,29 +231,34 @@ impl BriefAssembler {
             req.session_id.chars().take(16).collect::<String>()
         };
 
-        let raw_markdown = format!(
+        let mut raw_markdown = format!(
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
-             **时间**: {now} | **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100 (Fact {fact} · Mem {mem} · Pref {pref})\n\n\
-             {capsule_section}\
+             **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100 (Fact {fact} · Mem {mem} · Pref {pref})\n\n\
              {fact_section}\n\
-             {lease_section}\
              {pref_section}\n\
+             {lease_section}\
+             {capsule_section}\
              {mem_section}\
              {eco_section}",
-            now = now,
             body_id = body_id,
             session_disp = session_disp,
             overall = quality.overall,
             fact = quality.fact_coverage,
             mem = quality.memory_relevance,
             pref = quality.preference_compliance,
-            capsule_section = capsule_section,
             fact_section = fact_section,
-            lease_section = lease_section,
             pref_section = pref_section,
+            lease_section = lease_section,
+            capsule_section = capsule_section,
             mem_section = mem_section,
             eco_section = eco_section,
         );
+        let tail_ts = format!("\n_生成锚点: {now}_\n");
+        if budget > 350
+            && estimate_tokens(&raw_markdown).saturating_add(estimate_tokens(&tail_ts)) <= budget
+        {
+            raw_markdown.push_str(&tail_ts);
+        }
 
         let markdown = if estimate_tokens(&raw_markdown) > budget {
             format::truncate_to_budget_clean(raw_markdown, budget)
@@ -603,6 +616,7 @@ impl BriefAssembler {
         query: &str,
         session_id: &str,
         budget_tokens: usize,
+        active_cp: Option<&crate::storage::models::BodyCheckpointRecord>,
     ) -> (String, u8, RecallReceipt) {
         let mut lines: Vec<String> = vec!["## 🧠 相关历史经验\n".to_string()];
         let mut score: u8 = 40;
@@ -675,6 +689,17 @@ impl BriefAssembler {
                         continue;
                     }
                     let clean = crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&item.content).sanitized;
+                    if let Some(cp) = active_cp {
+                        if format::is_memory_covered_by_checkpoint(&clean, cp) {
+                            receipt.omitted.push(RecallOmittedItem {
+                                id: item.id.clone(),
+                                reason: "covered_by_active_capsule".to_string(),
+                                tokens_estimated: estimate_tokens(&clean),
+                            });
+                            score = score.saturating_add(8);
+                            continue;
+                        }
+                    }
                     if !accept_memory(&item.id, &clean) {
                         receipt.omitted.push(RecallOmittedItem {
                             id: item.id.clone(),
@@ -702,7 +727,14 @@ impl BriefAssembler {
         }
 
         // 2. 语义搜索命中经验（结合 QueryPredictabilityGate 在常规 queries 优先利用睡眠压缩摘要）
-        let search_query = if query.is_empty() { "agent body" } else { query };
+        let search_query = if query.trim().is_empty() {
+            active_cp
+                .map(|cp| cp.goal_summary.trim())
+                .filter(|g| !g.is_empty())
+                .unwrap_or("agent body")
+        } else {
+            query
+        };
         let filter = MemoryFilter {
             memory_type: None,
             tags: vec![],
@@ -753,6 +785,17 @@ impl BriefAssembler {
                     continue;
                 }
                 let clean = crate::scanner::metadata::PromptInjectionScanner::scan_and_sanitize(&item.content).sanitized;
+                if let Some(cp) = active_cp {
+                    if format::is_memory_covered_by_checkpoint(&clean, cp) {
+                        receipt.omitted.push(RecallOmittedItem {
+                            id: item.id.clone(),
+                            reason: "covered_by_active_capsule".to_string(),
+                            tokens_estimated: estimate_tokens(&clean),
+                        });
+                        score = score.saturating_add(8);
+                        continue;
+                    }
+                }
                 if !accept_memory(&item.id, &clean) {
                     receipt.omitted.push(RecallOmittedItem {
                         id: item.id.clone(),
@@ -1360,5 +1403,104 @@ mod tests {
         assert!(header_line.contains("(Fact "), "must show Fact sub-score: {header_line}");
         assert!(header_line.contains(" · Mem "), "must show Mem sub-score: {header_line}");
         assert!(header_line.contains(" · Pref "), "must show Pref sub-score: {header_line}");
+    }
+
+    #[test]
+    fn test_brief_kv_cache_prefix_order_and_capsule_dedup() {
+        use crate::body::{ContinuityInput, ContinuityManager};
+        use crate::memory::builtin_provider::BuiltinMemoryProvider;
+        use crate::memory::spi::MemoryItem;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let cp = ContinuityManager::save_capsule(
+            &storage,
+            ContinuityInput {
+                from_brain: "claude".to_string(),
+                session_id: "sess-kv-dedup".to_string(),
+                goal_summary: "完成 P0 蒸馏与 KV-Cache 稳定化".to_string(),
+                active_files: vec!["src/brief/assembler.rs".to_string()],
+                active_locks: vec![],
+                verified_facts: vec![
+                    "已完成 distill_profiles 语义折叠回归测试 100% 通过".to_string(),
+                ],
+                open_blockers: vec![],
+                next_step_hint: "继续推进 failure_harvest".to_string(),
+                token_budget: Some(240),
+                workspace_root: None,
+            },
+        )
+        .expect("save capsule");
+
+        let provider = Arc::new(BuiltinMemoryProvider::new(storage.clone()));
+        provider
+            .store(&MemoryItem {
+                id: "mem-dup-cap".to_string(),
+                memory_type: "fact".to_string(),
+                content: "已完成 distill_profiles 语义折叠回归测试 100% 通过".to_string(),
+                summary: Some("distill_profiles".to_string()),
+                tags: vec!["distill".to_string()],
+                source_agent: Some("test".to_string()),
+                source_session: Some("sess-kv-dedup".to_string()),
+                created_at: "2026-12-26 16:00:00".to_string(),
+                score: Some(1.0),
+                extra: HashMap::new(),
+            })
+            .expect("store dup");
+        provider
+            .store(&MemoryItem {
+                id: "mem-unique".to_string(),
+                memory_type: "decision".to_string(),
+                content: "独立架构约束：core MCP schema 保持 3589 字节不膨胀".to_string(),
+                summary: Some("core schema freeze".to_string()),
+                tags: vec!["mcp".to_string()],
+                source_agent: Some("test".to_string()),
+                source_session: Some("sess-kv-dedup".to_string()),
+                created_at: "2026-12-26 16:05:00".to_string(),
+                score: Some(0.9),
+                extra: HashMap::new(),
+            })
+            .expect("store unique");
+
+        let assembler = BriefAssembler::new(storage, Some(provider));
+        let output = assembler
+            .assemble(&BriefRequest {
+                query: "distill_profiles".to_string(),
+                session_id: "sess-kv-dedup".to_string(),
+                budget_tokens: 1500,
+            })
+            .expect("assemble");
+
+        let header_line = output
+            .markdown
+            .lines()
+            .find(|l| l.contains("**质量分**:"))
+            .expect("header");
+        assert!(
+            !header_line.contains("**时间**:"),
+            "volatile timestamp must not sit in static prefix header: {header_line}"
+        );
+        let pos_fact = output.markdown.find("## 🔧 宿主机事实").expect("fact");
+        let pos_pref = output.markdown.find("## 📐 工程偏好").expect("pref");
+        let pos_mem = output.markdown.find("## 🧠 相关历史经验").expect("mem");
+        let pos_ts = output.markdown.find("_生成锚点:").expect("tail ts");
+        assert!(pos_fact < pos_pref && pos_pref < pos_mem && pos_mem < pos_ts);
+
+        assert_eq!(output.active_capsule_id.as_deref(), Some(cp.checkpoint_id.as_str()));
+        assert!(
+            output
+                .receipt
+                .omitted
+                .iter()
+                .any(|o| o.id == "mem-dup-cap" && o.reason == "covered_by_active_capsule"),
+            "expected duplicate memory omitted as covered_by_active_capsule: {:?}",
+            output.receipt.omitted
+        );
+        assert!(
+            output.markdown.contains("core MCP schema"),
+            "unique memory must remain in brief:\n{}",
+            output.markdown
+        );
     }
 }

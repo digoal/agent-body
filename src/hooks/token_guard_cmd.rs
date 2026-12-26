@@ -299,6 +299,13 @@ fn detect_distill_target(cmd: &str) -> Option<DistillKind> {
                 || starts_with_word(s, "make")
                 || starts_with_word(s, "pytest")
                 || starts_with_word(s, "python3 -m pytest")
+                || starts_with_word(s, "tsc")
+                || starts_with_word(s, "eslint")
+                || starts_with_word(s, "ruff")
+                || starts_with_word(s, "golangci-lint")
+                || starts_with_word(s, "vitest")
+                || starts_with_word(s, "jest")
+                || starts_with_subcmd(s, "npx", &["tsc", "eslint", "vitest", "jest"])
                 || ["go", "npm", "pnpm", "yarn"]
                     .iter()
                     .any(|t| starts_with_subcmd(s, t, &["test"]))

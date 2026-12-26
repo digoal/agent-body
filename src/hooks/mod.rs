@@ -20,7 +20,9 @@ pub mod diagnoser;
 mod diagnoser_helpers;
 pub mod dispatcher;
 pub mod distill;
+pub(crate) mod distill_profiles;
 pub mod event_bus;
+pub mod failure_harvest;
 pub mod middleware;
 pub mod outline;
 pub mod pipeline;
@@ -78,6 +80,10 @@ pub use diagnoser::{
 pub use dispatcher::{HookAction, HookDispatcher, HookFilter, HookRule};
 pub use distill::{distill_output, run_distill_cli, DistillKind, DistillOutput};
 pub use event_bus::{EventBus, EventBusHandle};
+pub use failure_harvest::{
+    format_harvest_report_table, run_harvest_cli, FailureHarvester, HarvestOptions,
+    HarvestReplayVerification, HarvestReport, HarvestedCase,
+};
 pub use outline::{extract_file_outline, format_outline_compact, FileOutline, OutlineItem};
 pub use pipeline::{
     HookAuditRecord, HookPipeline, HookPipelineEngine, HookStep, OnFailureStrategy,

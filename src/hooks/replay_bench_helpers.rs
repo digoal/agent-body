@@ -52,8 +52,12 @@ impl ReadOutputLayout {
         if e < s {
             return self.header_bytes;
         }
+        let max_idx = self.line_byte_lens.len() - 1;
         let from_idx = s.saturating_sub(self.start_line);
-        let to_idx = e.saturating_sub(self.start_line);
+        if from_idx > max_idx {
+            return self.header_bytes;
+        }
+        let to_idx = e.saturating_sub(self.start_line).min(max_idx);
         let body_bytes: usize = self.line_byte_lens[from_idx..=to_idx].iter().sum();
         self.header_bytes.saturating_add(body_bytes)
     }
@@ -465,4 +469,28 @@ fn append_policy_breakdown(out: &mut String, label: &str, s: &ReplayPolicyStats)
         net_est_tok,
         round1(s.failure_stack_preservation_pct)
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_slice_lines_bytes_clamps_truncated_body_without_panic() {
+        let header = "Showing lines 1-800 of 1200\n";
+        let mut raw = String::from(header);
+        let mut body_total = 0usize;
+        for i in 1..=219 {
+            let line = format!("line-{i:03}: sample truncated payload\n");
+            body_total += line.len();
+            raw.push_str(&line);
+        }
+        let layout = parse_read_output_layout(&raw, &json!({"StartLine": 1, "EndLine": 800}));
+        assert_eq!(layout.start_line, 1);
+        assert_eq!(layout.end_line, 800);
+        assert_eq!(layout.observed_lines(), 219);
+        assert_eq!(layout.slice_lines_bytes(1, 260), header.len() + body_total);
+        assert_eq!(layout.slice_lines_bytes(300, 400), header.len());
+    }
 }

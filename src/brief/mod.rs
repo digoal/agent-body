@@ -8,5 +8,8 @@ mod format;
 pub mod optimistic;
 
 pub use assembler::{BriefAssembler, BriefOutput, BriefQuality, BriefRequest, estimate_tokens};
-pub(crate) use format::{strip_decorative_noise, truncate_clean, truncate_to_budget_clean};
+pub(crate) use format::{
+    is_memory_covered_by_checkpoint, strip_decorative_noise, truncate_clean,
+    truncate_to_budget_clean,
+};
 pub use optimistic::{OptimisticLease, OptimisticLeaseEngine, OptimisticLeaseReport};

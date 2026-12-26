@@ -67,6 +67,22 @@ pub fn handle_cli_replay_bench(
     crate::hooks::run_replay_bench_cli(opts, &policy)
 }
 
+/// CLI 生产摩擦与失败事件同构回归样本收割 (`agent-body hooks harvest`)
+/// 当 `open_db && opts.include_audit && cfg.db_path.is_file()` 时只读附着 `audit_events`；否则零 DB 运行。
+pub fn handle_cli_harvest(
+    opts: &crate::hooks::HarvestOptions,
+    cfg: &Config,
+    open_db: bool,
+) -> Result<()> {
+    let policy = TokenGuardPolicy::from_config(cfg);
+    let storage = if open_db && opts.include_audit && cfg.db_path.is_file() {
+        crate::storage::Storage::open(&cfg.db_path).ok()
+    } else {
+        None
+    };
+    crate::hooks::run_harvest_cli(opts, storage.as_ref(), &policy)
+}
+
 /// CLI 零 DB 会话读账本排查/清理 (`agent-body hooks read-ledger <conv_id>`)
 pub fn handle_cli_read_ledger(conversation_id: &str, clear: bool, json_out: bool) -> Result<()> {
     let store = ReadLedgerStore::default_host();

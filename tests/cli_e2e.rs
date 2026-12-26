@@ -1475,3 +1475,81 @@ mode = "none"
     assert_eq!(ga_json["apply"].as_bool(), Some(true));
 }
 
+#[test]
+fn test_cli_hooks_harvest_zero_db_uninitialized_e2e() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&home).expect("mkdir home");
+    std::fs::create_dir_all(&repo).expect("mkdir repo");
+
+    let transcript = repo.join("transcript_full.jsonl");
+    let out_jsonl = repo.join("harvested.jsonl");
+    let mut output = String::new();
+    for i in 0..140 {
+        output.push_str(&format!("test unit::ok_{i} ... ok\n"));
+    }
+    output.push_str("token=sk-proj-99998888777766665555444433332222\n");
+    output.push_str("error[E0425]: cannot find value `missing_sym` in this scope\n");
+    let p_line = serde_json::json!({
+        "type": "PLANNER_RESPONSE",
+        "step_index": 1,
+        "tool_calls": [{
+            "name": "run_command",
+            "args": { "CommandLine": "cargo test --locked" }
+        }]
+    });
+    let g_line = serde_json::json!({
+        "type": "GENERIC",
+        "step_index": 2,
+        "content": format!("Command exited with code 101.\n{output}")
+    });
+    std::fs::write(&transcript, format!("{p_line}\n{g_line}\n")).expect("write transcript");
+
+    let bin = env!("CARGO_BIN_EXE_agent-body");
+    let run = Command::new(bin)
+        .env("HOME", &home)
+        .env_remove("AGENT_BODY_CONFIG")
+        .current_dir(&repo)
+        .args([
+            "hooks",
+            "harvest",
+            "--path",
+            transcript.to_str().expect("utf8"),
+            "--out",
+            out_jsonl.to_str().expect("utf8"),
+            "--json",
+        ])
+        .output()
+        .expect("run hooks harvest");
+    assert!(
+        run.status.success(),
+        "hooks harvest failed: stderr={}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&run.stdout).expect("valid harvest json");
+    assert!(report["unique_cases"].as_u64().unwrap_or(0) >= 1);
+    assert!(report["replay_verification"]["saved_pct"].as_f64().unwrap_or(0.0) > 0.0);
+    assert_eq!(
+        report["replay_verification"]["failure_stack_preservation_pct"].as_f64(),
+        Some(100.0)
+    );
+    // 零写盘守卫：未初始化环境下 --path 不得创建 ~/.agent-body
+    let body_dir = home.join(format!("{}{}", ".agent", "-body"));
+    assert!(!body_dir.exists(), "uninitialized harvest must not create state dir");
+    let exported = std::fs::read_to_string(&out_jsonl).expect("read out_jsonl");
+    assert!(!exported.contains("sk-proj-99998888777766665555444433332222"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out_jsonl)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "harvested jsonl must be 0o600");
+    }
+}
+
+

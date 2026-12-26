@@ -686,7 +686,7 @@ fn hydrate_scoped_memories(
         };
         if !rec.is_recallable()
             || is_auto_session_entry(&probe)
-            || is_covered_by_capsule(&rec, &capsule_lower)
+            || is_covered_by_capsule(&rec, &capsule_lower, active_cp)
         {
             continue;
         }
@@ -758,7 +758,16 @@ fn hydrate_scoped_memories(
     Some(packed.text)
 }
 
-fn is_covered_by_capsule(rec: &MemoryRecord, capsule_lower: &str) -> bool {
+fn is_covered_by_capsule(
+    rec: &MemoryRecord,
+    capsule_lower: &str,
+    active_cp: Option<&BodyCheckpointRecord>,
+) -> bool {
+    if let Some(cp) = active_cp {
+        if crate::brief::is_memory_covered_by_checkpoint(&rec.content, cp) {
+            return true;
+        }
+    }
     if capsule_lower.is_empty() {
         return false;
     }

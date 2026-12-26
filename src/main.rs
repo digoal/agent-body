@@ -224,6 +224,34 @@ fn main() -> Result<()> {
                 }
                 return Ok(());
             }
+            Commands::Hooks {
+                action:
+                    HooksCommands::Harvest {
+                        path,
+                        session,
+                        latest,
+                        compact_only,
+                        window,
+                        min_raw_bytes,
+                        out,
+                        json,
+                        ..
+                    },
+            } if path.is_some() => {
+                let cfg_fallback = loaded_cfg_opt.unwrap_or_default();
+                let opts = agent_body::hooks::HarvestOptions {
+                    path: path.clone(),
+                    session: session.clone(),
+                    latest: *latest,
+                    compact_only: *compact_only,
+                    window: window.clone(),
+                    min_raw_bytes: *min_raw_bytes,
+                    include_audit: false,
+                    out: out.clone(),
+                    json: *json,
+                };
+                return agent_body::hooks::bridge::handle_cli_harvest(&opts, &cfg_fallback, false);
+            }
             _ => {
                 if loaded_cfg_opt.is_some() {
                     eprintln!(
@@ -354,6 +382,33 @@ fn main() -> Result<()> {
                 json: *json,
             };
             return agent_body::hooks::bridge::handle_cli_replay_bench(&opts, &cfg);
+        }
+        Commands::Hooks {
+            action:
+                HooksCommands::Harvest {
+                    path,
+                    session,
+                    latest,
+                    compact_only,
+                    window,
+                    min_raw_bytes,
+                    include_audit,
+                    out,
+                    json,
+                },
+        } => {
+            let opts = agent_body::hooks::HarvestOptions {
+                path: path.clone(),
+                session: session.clone(),
+                latest: *latest,
+                compact_only: *compact_only,
+                window: window.clone(),
+                min_raw_bytes: *min_raw_bytes,
+                include_audit: *include_audit,
+                out: out.clone(),
+                json: *json,
+            };
+            return agent_body::hooks::bridge::handle_cli_harvest(&opts, &cfg, true);
         }
         _ => {}
     }
