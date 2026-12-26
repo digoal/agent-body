@@ -340,6 +340,8 @@ pub(crate) enum HooksCommands {
         clear: bool,
         #[arg(long, default_value_t = false, help = "仅清理跨会话摘要缓存中已失效（文件变更/删除/TTL过期）的条目")]
         prune_stale: bool,
+        #[arg(long, help = "按失效原因过滤查看或定向清理: modified_on_disk | missing_on_disk | ttl_expired")]
+        stale_reason: Option<String>,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },

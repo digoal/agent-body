@@ -106,8 +106,30 @@ pub fn handle_cli_read_ledger_full(
     prune_stale: bool,
     json_out: bool,
 ) -> Result<()> {
+    handle_cli_read_ledger_with_reason(
+        conversation_id,
+        cross_session,
+        clear,
+        prune_stale,
+        None,
+        json_out,
+    )
+}
+
+/// CLI 零 DB 会话读账本与跨会话摘要缓存排查/按失效原因过滤与定向裁剪入口
+pub fn handle_cli_read_ledger_with_reason(
+    conversation_id: Option<&str>,
+    cross_session: bool,
+    clear: bool,
+    prune_stale: bool,
+    stale_reason: Option<&str>,
+    json_out: bool,
+) -> Result<()> {
     if prune_stale && !cross_session {
         anyhow::bail!("--prune-stale 仅适用于跨会话摘要缓存，请同时传入 --cross-session");
+    }
+    if stale_reason.is_some_and(|s| !s.trim().is_empty()) && !cross_session {
+        anyhow::bail!("--stale-reason 仅适用于跨会话摘要缓存，请同时传入 --cross-session");
     }
     let store = ReadLedgerStore::default_host();
     if cross_session {
@@ -130,28 +152,43 @@ pub fn handle_cli_read_ledger_full(
             return Ok(());
         }
         if prune_stale {
-            let res = store.prune_stale_cross_session(false)?;
+            let res = store.prune_stale_cross_session_by_reason(false, stale_reason)?;
             if json_out {
                 println!("{}", serde_json::to_string_pretty(&res)?);
             } else {
+                let r = &res.removed_by_reason;
                 println!(
-                    "[ReadLedger] 跨会话失效摘要已清理: 扫描={} | 移除失效={} | 保留新鲜={}",
-                    res.scanned_entries, res.removed_entries, res.remaining_entries
+                    "[ReadLedger] 跨会话失效摘要已清理: 扫描={} | 移除失效={} (变更={} / 缺失={} / 过期={}) | 保留={}",
+                    res.scanned_entries,
+                    res.removed_entries,
+                    r.modified_on_disk,
+                    r.missing_on_disk,
+                    r.ttl_expired,
+                    res.remaining_entries
                 );
             }
             return Ok(());
         }
-        let summary = store.inspect_cross_session();
+        let target_reason =
+            crate::hooks::CrossSessionStaleBreakdown::parse_reason_filter(stale_reason)?;
+        let mut summary = store.inspect_cross_session();
+        if let Some(reason) = target_reason {
+            summary.entries.retain(|e| e.freshness_status == reason);
+        }
         if json_out {
             println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
+            let sb = &summary.stale_by_reason;
             println!(
-                "[ReadLedger] 跨会话摘要缓存: {} | 条目={}/{} (新鲜={} / 失效={}) | 多客户端共享={} | 复用命中={} (跨客户端={}) | 累计净省={} B",
+                "[ReadLedger] 跨会话摘要缓存: {} | 条目={}/{} (新鲜={} / 失效={} [变更={}, 缺失={}, 过期={}]) | 多客户端共享={} | 复用命中={} (跨客户端={}) | 累计净省={} B",
                 summary.index_path,
                 summary.total_entries,
                 summary.max_entries,
                 summary.fresh_entries,
                 summary.stale_entries,
+                sb.modified_on_disk,
+                sb.missing_on_disk,
+                sb.ttl_expired,
                 summary.multi_client_shared_entries,
                 summary.total_reuse_hits,
                 summary.cross_client_reuse_hits,

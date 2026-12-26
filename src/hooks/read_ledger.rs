@@ -21,7 +21,7 @@ use crate::hooks::outline::{extract_file_outline, format_outline_compact_for_cli
 use crate::hooks::read_ledger_cross;
 pub use crate::hooks::read_ledger_cross::{
     CrossSessionClientStats, CrossSessionDigestEntry, CrossSessionLedgerSummary,
-    CrossSessionPruneResult, CrossSessionWorkspaceStats,
+    CrossSessionPruneResult, CrossSessionStaleBreakdown, CrossSessionWorkspaceStats,
 };
 use crate::hooks::read_ledger_helpers::{
     base_name, build_unread_symbol_nav_for_client, compute_overlap_trim, extract_read_path,
@@ -648,6 +648,11 @@ impl ReadLedgerStore {
     /// 仅清理跨会话摘要缓存中已失效（文件变更/删除/TTL过期）的条目
     pub fn prune_stale_cross_session(&self, dry_run: bool) -> std::io::Result<CrossSessionPruneResult> {
         read_ledger_cross::prune_stale_cross_session(&self.base_dir, dry_run)
+    }
+
+    /// 按失效原因定向清理跨会话摘要缓存条目
+    pub fn prune_stale_cross_session_by_reason(&self, dry_run: bool, reason: Option<&str>) -> std::io::Result<CrossSessionPruneResult> {
+        read_ledger_cross::prune_stale_cross_session_by_reason(&self.base_dir, dry_run, reason)
     }
 
     /// 清空跨会话已验证文件摘要缓存

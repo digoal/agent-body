@@ -602,12 +602,35 @@ def run_browser_checks(
         prune_dry_ok = page.evaluate(
             """async () => {
                 const d = await apiPost('/api/v1/hooks/read-ledger/cross-session/prune', { dry_run: true });
-                return Boolean(d && d.dry_run === true && typeof d.scanned_entries === 'number');
+                const rbr = d && d.removed_by_reason;
+                return Boolean(
+                    d && d.dry_run === true && typeof d.scanned_entries === 'number'
+                    && rbr && typeof rbr.modified_on_disk === 'number'
+                    && typeof rbr.missing_on_disk === 'number'
+                    && typeof rbr.ttl_expired === 'number'
+                );
             }"""
         )
         if not prune_dry_ok:
             errors.append("POST /api/v1/hooks/read-ledger/cross-session/prune dry_run 响应契约异常")
-        print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 + context_window 档位 + Token 门控失效裁剪正常")
+
+        # Wave P2.3: per-reason stale count badges & quick filter
+        badges_txt = page.inner_text("#hooks-csd-reason-badges")
+        for tok in ("modified_on_disk", "missing_on_disk", "ttl_expired"):
+            if tok not in badges_txt:
+                errors.append(f"hooks-csd-reason-badges 缺失失效原因徽标 {tok}: {badges_txt!r}")
+        page.locator("#hooks-csd-reason-badges button", has_text="modified_on_disk").click()
+        page.wait_for_function(
+            "() => (document.getElementById('hooks-csd-status')?.value || '') === 'modified_on_disk' && (document.getElementById('hooks-csd-reason-badges')?.innerText || '').includes('显示全部')",
+            timeout=10000,
+        )
+        page.select_option("#hooks-csd-status", "all")
+        page.click("#btn-hooks-cross-digests")
+        page.wait_for_function(
+            "() => (document.getElementById('hooks-cross-digests-box')?.innerText || '').includes('缓存容量水位')",
+            timeout=10000,
+        )
+        print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 + 失效原因分类徽标/快捷筛选 + context_window + Token 门控裁剪正常")
 
         browser.close()
 

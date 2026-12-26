@@ -30,6 +30,7 @@ pub mod prescription;
 pub mod push;
 pub mod read_ledger;
 pub(crate) mod read_ledger_cross;
+pub(crate) mod read_ledger_cross_inspect;
 pub(crate) mod read_ledger_helpers;
 pub mod shell_guard;
 pub(crate) mod shell_guard_extract;
@@ -92,9 +93,9 @@ pub use pipeline::{
 };
 pub use read_ledger::{
     CrossSessionClientStats, CrossSessionDigestEntry, CrossSessionLedgerSummary,
-    CrossSessionPruneResult, CrossSessionWorkspaceStats, FileReadCoverageSummary, LedgerEvent,
-    ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore, SessionLedgerSummary,
-    SubagentLedgerSummary,
+    CrossSessionPruneResult, CrossSessionStaleBreakdown, CrossSessionWorkspaceStats,
+    FileReadCoverageSummary, LedgerEvent, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
+    SessionLedgerSummary, SubagentLedgerSummary,
 };
 pub use replay_bench::{
     format_replay_batch_table, run_replay_bench_cli, CrossSessionContinuityStats,

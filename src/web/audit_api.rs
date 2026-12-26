@@ -287,6 +287,8 @@ pub(crate) struct CrossSessionPruneRequest {
     pub dry_run: bool,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// 强鉴权跨会话失效摘要裁剪端点 (`POST /api/v1/hooks/read-ledger/cross-session/prune`)
@@ -363,11 +365,14 @@ pub(crate) fn handle_hooks_cross_session_digests_prune_at(
         );
     }
 
-    match store.prune_stale_cross_session(payload.dry_run) {
+    match store.prune_stale_cross_session_by_reason(payload.dry_run, payload.reason.as_deref()) {
         Ok(res) => match serde_json::to_value(res) {
             Ok(val) => api::WebResponse::success(val),
             Err(e) => api::WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         },
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+            api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Err(e) => api::WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
@@ -858,6 +863,9 @@ mod tests {
         assert_eq!(body["total_entries"], 1);
         assert_eq!(body["multi_client_shared_entries"], 1);
         assert_eq!(body["cross_client_reuse_hits"], 1);
+        assert_eq!(body["stale_by_reason"]["modified_on_disk"], 0);
+        assert_eq!(body["stale_by_reason"]["missing_on_disk"], 0);
+        assert_eq!(body["stale_by_reason"]["ttl_expired"], 0);
         assert_eq!(body["filtered_entries"], 1);
         assert_eq!(body["entries"].as_array().expect("entries").len(), 1);
 
@@ -968,8 +976,38 @@ mod tests {
         assert_eq!(dry_val["code"], 200);
         assert_eq!(dry_val["data"]["dry_run"], true);
         assert_eq!(dry_val["data"]["removed_entries"], 1);
+        assert_eq!(dry_val["data"]["removed_by_reason"]["missing_on_disk"], 1);
         assert_eq!(dry_val["data"]["remaining_entries"], 1);
         assert_eq!(store.inspect_cross_session().total_entries, 2);
+
+        // 4b. Verify GET status=missing_on_disk filters accurately and invalid prune reason -> 400
+        let get_miss = handle_hooks_cross_session_digests_at(
+            &HttpRequest {
+                method: Method::Get,
+                path: "/api/v1/hooks/read-ledger/cross-session".to_string(),
+                raw_query: String::new(),
+                query_params: [("status".to_string(), "missing_on_disk".to_string())]
+                    .into_iter()
+                    .collect(),
+                headers: std::collections::HashMap::new(),
+                body: Vec::new(),
+            },
+            &store,
+        );
+        assert_eq!(get_miss.status, StatusCode::OK);
+        let miss_val: serde_json::Value = serde_json::from_slice(&get_miss.body).expect("json");
+        assert_eq!(miss_val["filtered_entries"], 1);
+        assert_eq!(miss_val["stale_by_reason"]["missing_on_disk"], 1);
+
+        let r_bad_reason = handle_hooks_cross_session_digests_prune_at(
+            &make_post(
+                Some("Bearer tok"),
+                serde_json::json!({"dry_run": true, "reason": "bogus"}),
+            ),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_bad_reason.status, StatusCode::BAD_REQUEST);
 
         // 5. dry_run=false removes only stale entry and preserves fresh entry
         let r_real = handle_hooks_cross_session_digests_prune_at(
@@ -982,6 +1020,7 @@ mod tests {
         assert_eq!(real_val["code"], 200);
         assert_eq!(real_val["data"]["dry_run"], false);
         assert_eq!(real_val["data"]["removed_entries"], 1);
+        assert_eq!(real_val["data"]["removed_by_reason"]["missing_on_disk"], 1);
         assert_eq!(real_val["data"]["remaining_entries"], 1);
         let after = store.inspect_cross_session();
         assert_eq!(after.total_entries, 1);

@@ -22,10 +22,18 @@ use serde_json::Value;
 
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::outline::extract_file_outline;
-use crate::hooks::read_ledger_helpers::{base_name, format_intervals, merge_intervals, meta_version};
-use crate::hooks::replay_bench_helpers::ReadOutputLayout;
+use crate::hooks::read_ledger_helpers::{base_name, format_intervals, merge_intervals};
 use crate::hooks::token_guard::has_any_slice_args;
 use crate::scanner::metadata::{PromptInjectionScanner, SecretRedactor};
+
+pub use crate::hooks::read_ledger_cross_inspect::{
+    CrossSessionClientStats, CrossSessionLedgerSummary, CrossSessionPruneResult,
+    CrossSessionStaleBreakdown, CrossSessionWorkspaceStats,
+};
+pub(crate) use crate::hooks::read_ledger_cross_inspect::{
+    clear_cross_session, inspect_cross_session, prune_stale_cross_session,
+    prune_stale_cross_session_by_reason, SimCrossSessionCache,
+};
 
 pub(crate) const CROSS_SESSION_INDEX_FILE: &str = "cross_session_digests.json";
 pub(crate) const MAX_CROSS_SESSION_ENTRIES: usize = 256;
@@ -94,56 +102,6 @@ pub struct CrossSessionDigestEntry {
     pub updated_at_secs: u64,
 }
 
-/// 按共享工作区聚合的摘要缓存统计
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct CrossSessionWorkspaceStats {
-    pub workspace_root: String,
-    pub total_entries: usize,
-    pub fresh_entries: usize,
-    pub stale_entries: usize,
-    pub multi_client_shared_entries: usize,
-    pub reuse_hits: usize,
-    pub cross_client_reuse_hits: usize,
-    pub net_saved_bytes: u64,
-    pub observed_clients: Vec<String>,
-}
-
-/// 按客户端聚合的摘要缓存参与统计
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct CrossSessionClientStats {
-    pub client: String,
-    pub participating_entries: usize,
-    pub last_writer_entries: usize,
-    pub reuse_hits_attributed: usize,
-}
-
-/// CLI / WebUI / 诊断用的跨会话摘要索引快照
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct CrossSessionLedgerSummary {
-    pub index_path: String,
-    #[serde(default)]
-    pub max_entries: usize,
-    #[serde(default)]
-    pub ttl_secs: u64,
-    pub total_entries: usize,
-    #[serde(default)]
-    pub fresh_entries: usize,
-    #[serde(default)]
-    pub stale_entries: usize,
-    #[serde(default)]
-    pub multi_client_shared_entries: usize,
-    pub total_reuse_hits: usize,
-    #[serde(default)]
-    pub cross_client_reuse_hits: usize,
-    #[serde(default)]
-    pub total_net_saved_bytes: u64,
-    #[serde(default)]
-    pub by_workspace: Vec<CrossSessionWorkspaceStats>,
-    #[serde(default)]
-    pub by_client: Vec<CrossSessionClientStats>,
-    pub entries: Vec<CrossSessionDigestEntry>,
-}
-
 /// 跨会话摘要复用计划
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CrossSessionReusePlan {
@@ -152,25 +110,25 @@ pub(crate) struct CrossSessionReusePlan {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct CrossSessionDigestIndex {
+pub(super) struct CrossSessionDigestIndex {
     #[serde(default = "default_index_version")]
     version: u32,
     #[serde(default)]
-    entries: BTreeMap<String, CrossSessionDigestEntry>,
+    pub(super) entries: BTreeMap<String, CrossSessionDigestEntry>,
 }
 
 fn default_index_version() -> u32 {
     1
 }
 
-fn now_epoch_secs() -> u64 {
+pub(super) fn now_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
 
-fn insert_unique_sorted(list: &mut Vec<String>, value: &str) {
+pub(super) fn insert_unique_sorted(list: &mut Vec<String>, value: &str) {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return;
@@ -181,7 +139,7 @@ fn insert_unique_sorted(list: &mut Vec<String>, value: &str) {
     }
 }
 
-fn infer_workspace_root(path_obj: &Path, memo: &mut HashMap<PathBuf, String>) -> String {
+pub(super) fn infer_workspace_root(path_obj: &Path, memo: &mut HashMap<PathBuf, String>) -> String {
     let Some(parent) = path_obj.parent() else { return path_obj.to_string_lossy().to_string(); };
     if let Some(cached) = memo.get(parent) { return cached.clone(); }
     const MARKERS: &[&str] = &[".hg", "Cargo.toml", "package.json", "pyproject.toml", "go.mod"];
@@ -193,16 +151,7 @@ fn infer_workspace_root(path_obj: &Path, memo: &mut HashMap<PathBuf, String>) ->
     root
 }
 
-fn evaluate_entry_freshness(entry: &CrossSessionDigestEntry, now_secs: u64) -> &'static str {
-    if now_secs.saturating_sub(entry.updated_at_secs) > CROSS_SESSION_TTL_SECS { return "ttl_expired"; }
-    let Ok(meta) = fs::metadata(&entry.path) else { return "missing_on_disk"; };
-    let (mtime_secs, mtime_nanos, size) = meta_version(&meta);
-    if mtime_secs == entry.mtime_secs && mtime_nanos == entry.mtime_nanos && size == entry.size {
-        "fresh"
-    } else { "modified_on_disk" }
-}
-
-fn index_path(base_dir: &Path) -> PathBuf {
+pub(super) fn index_path(base_dir: &Path) -> PathBuf {
     base_dir.join(CROSS_SESSION_INDEX_FILE)
 }
 
@@ -507,7 +456,7 @@ fn format_reuse_hint(
     msg
 }
 
-fn load_index(base_dir: &Path) -> CrossSessionDigestIndex {
+pub(super) fn load_index(base_dir: &Path) -> CrossSessionDigestIndex {
     let p = index_path(base_dir);
     let Ok(raw) = fs::read_to_string(p) else {
         return CrossSessionDigestIndex::default();
@@ -515,7 +464,7 @@ fn load_index(base_dir: &Path) -> CrossSessionDigestIndex {
     serde_json::from_str::<CrossSessionDigestIndex>(&raw).unwrap_or_default()
 }
 
-fn save_index_atomic(base_dir: &Path, idx: &CrossSessionDigestIndex) -> std::io::Result<()> {
+pub(super) fn save_index_atomic(base_dir: &Path, idx: &CrossSessionDigestIndex) -> std::io::Result<()> {
     fs::create_dir_all(base_dir)?;
     let target = index_path(base_dir);
     let nanos = SystemTime::now()
@@ -770,223 +719,6 @@ pub(crate) fn invalidate_cross_session_path(base_dir: &Path, norm_path: &str) {
         if let Err(e) = save_index_atomic(base_dir, &idx) {
             eprintln!("[ReadLedgerCross][WARN] 同步失效跨会话摘要失败: {}", e);
         }
-    }
-}
-
-/// 第 2 层 CLI / WebUI 检查：只读导出跨会话摘要缓存快照（零磁盘写副作用）
-pub(crate) fn inspect_cross_session(base_dir: &Path) -> CrossSessionLedgerSummary {
-    let p = index_path(base_dir);
-    let idx = load_index(base_dir);
-    let now_secs = now_epoch_secs();
-    let mut ws_memo: HashMap<PathBuf, String> = HashMap::new();
-    let mut ws_map: BTreeMap<String, CrossSessionWorkspaceStats> = BTreeMap::new();
-    let mut client_map: BTreeMap<String, CrossSessionClientStats> = BTreeMap::new();
-
-    let mut entries: Vec<CrossSessionDigestEntry> = idx.entries.into_values().collect();
-    entries.sort_by_key(|e| std::cmp::Reverse(e.updated_at_secs));
-
-    let (mut fresh_entries, mut stale_entries, mut multi_client_shared_entries) = (0usize, 0usize, 0usize);
-    let (mut total_reuse_hits, mut cross_client_reuse_hits, mut total_net_saved_bytes) = (0usize, 0usize, 0u64);
-
-    for e in &mut entries {
-        if e.observed_clients.is_empty() && !e.last_client.trim().is_empty() {
-            insert_unique_sorted(&mut e.observed_clients, &e.last_client);
-        }
-        if e.workspace_root.trim().is_empty() {
-            e.workspace_root = infer_workspace_root(Path::new(&e.path), &mut ws_memo);
-        }
-        let status = evaluate_entry_freshness(e, now_secs);
-        e.freshness_status = status.to_string();
-        let is_fresh = status == "fresh";
-        let is_multi = e.observed_clients.len() >= 2;
-        if is_fresh { fresh_entries += 1; } else { stale_entries += 1; }
-        if is_multi { multi_client_shared_entries += 1; }
-        total_reuse_hits = total_reuse_hits.saturating_add(e.reuse_hits);
-        cross_client_reuse_hits = cross_client_reuse_hits.saturating_add(e.cross_client_reuse_hits);
-        total_net_saved_bytes = total_net_saved_bytes.saturating_add(e.cumulative_net_saved_bytes);
-
-        let ws = ws_map.entry(e.workspace_root.clone()).or_insert_with(|| CrossSessionWorkspaceStats {
-            workspace_root: e.workspace_root.clone(), ..Default::default()
-        });
-        ws.total_entries += 1;
-        if is_fresh { ws.fresh_entries += 1; } else { ws.stale_entries += 1; }
-        if is_multi { ws.multi_client_shared_entries += 1; }
-        ws.reuse_hits = ws.reuse_hits.saturating_add(e.reuse_hits);
-        ws.cross_client_reuse_hits = ws.cross_client_reuse_hits.saturating_add(e.cross_client_reuse_hits);
-        ws.net_saved_bytes = ws.net_saved_bytes.saturating_add(e.cumulative_net_saved_bytes);
-        for c in &e.observed_clients { insert_unique_sorted(&mut ws.observed_clients, c); }
-
-        for c in &e.observed_clients {
-            client_map.entry(c.clone()).or_insert_with(|| CrossSessionClientStats {
-                client: c.clone(), ..Default::default()
-            }).participating_entries += 1;
-        }
-        if !e.last_client.trim().is_empty() {
-            let cs = client_map.entry(e.last_client.clone()).or_insert_with(|| CrossSessionClientStats {
-                client: e.last_client.clone(), ..Default::default()
-            });
-            cs.last_writer_entries += 1;
-            cs.reuse_hits_attributed = cs.reuse_hits_attributed.saturating_add(e.reuse_hits);
-        }
-    }
-
-    let mut by_workspace: Vec<_> = ws_map.into_values().collect();
-    by_workspace.sort_by(|a, b| b.net_saved_bytes.cmp(&a.net_saved_bytes)
-        .then_with(|| b.total_entries.cmp(&a.total_entries)).then_with(|| a.workspace_root.cmp(&b.workspace_root)));
-    let mut by_client: Vec<_> = client_map.into_values().collect();
-    by_client.sort_by(|a, b| b.participating_entries.cmp(&a.participating_entries).then_with(|| a.client.cmp(&b.client)));
-
-    CrossSessionLedgerSummary {
-        index_path: p.to_string_lossy().to_string(),
-        max_entries: MAX_CROSS_SESSION_ENTRIES,
-        ttl_secs: CROSS_SESSION_TTL_SECS,
-        total_entries: entries.len(),
-        fresh_entries,
-        stale_entries,
-        multi_client_shared_entries,
-        total_reuse_hits,
-        cross_client_reuse_hits,
-        total_net_saved_bytes,
-        by_workspace,
-        by_client,
-        entries,
-    }
-}
-
-/// 仅清理已失效跨会话摘要条目的统计结果
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct CrossSessionPruneResult {
-    pub index_path: String,
-    pub dry_run: bool,
-    pub scanned_entries: usize,
-    pub removed_entries: usize,
-    pub remaining_entries: usize,
-    pub removed_paths: Vec<String>,
-}
-
-/// 第 2 层 CLI / WebUI 清理：仅淘汰已失效（文件变更/删除/TTL过期）条目，保留新鲜摘要
-pub(crate) fn prune_stale_cross_session(
-    base_dir: &Path,
-    dry_run: bool,
-) -> std::io::Result<CrossSessionPruneResult> {
-    let p = index_path(base_dir);
-    let mut idx = load_index(base_dir);
-    let now_secs = now_epoch_secs();
-    let scanned_entries = idx.entries.len();
-    let mut removed_paths: Vec<String> = idx
-        .entries
-        .iter()
-        .filter(|(_, e)| evaluate_entry_freshness(e, now_secs) != "fresh")
-        .map(|(k, _)| k.clone())
-        .collect();
-    removed_paths.sort();
-    if !dry_run && !removed_paths.is_empty() {
-        for k in &removed_paths {
-            idx.entries.remove(k);
-        }
-        save_index_atomic(base_dir, &idx)?;
-    }
-    let removed_entries = removed_paths.len();
-    Ok(CrossSessionPruneResult {
-        index_path: p.to_string_lossy().to_string(),
-        dry_run,
-        scanned_entries,
-        removed_entries,
-        remaining_entries: scanned_entries.saturating_sub(removed_entries),
-        removed_paths,
-    })
-}
-
-/// 第 2 层 CLI 清理：移除跨会话摘要缓存文件
-pub(crate) fn clear_cross_session(base_dir: &Path) -> std::io::Result<bool> {
-    let p = index_path(base_dir);
-    if p.exists() {
-        fs::remove_file(&p)?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-#[derive(Debug, Clone)]
-struct SimCrossEntry {
-    last_scope_key: String,
-    #[allow(dead_code)]
-    observed_bytes: u64,
-}
-
-/// 离线 ReplayBench 共享的跨会话摘要复用模拟器（与线上 `ReadLedger` 共享全部阈值常量）
-#[derive(Debug, Default)]
-pub(crate) struct SimCrossSessionCache {
-    entries: BTreeMap<String, SimCrossEntry>,
-}
-
-impl SimCrossSessionCache {
-    pub(crate) fn compute_layout_head_end(layout: &ReadOutputLayout) -> Option<usize> {
-        let total = layout.end_line;
-        if total <= CROSS_SESSION_HEAD_MIN_LINES.saturating_add(5) || layout.start_line != 1 {
-            return None;
-        }
-        let max_cap = CROSS_SESSION_HEAD_MAX_LINES
-            .min(total.saturating_sub(1))
-            .max(1);
-        let min_cap = CROSS_SESSION_HEAD_MIN_LINES.min(max_cap).max(1);
-        let mut head_end = min_cap;
-        for line in min_cap..=max_cap {
-            let bytes = layout.slice_lines_bytes(1, line);
-            head_end = line;
-            if bytes >= CROSS_SESSION_HEAD_TARGET_BYTES {
-                break;
-            }
-        }
-        if head_end < total {
-            Some(head_end)
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn try_simulate_reuse(
-        &self,
-        scope_key: &str,
-        norm_path: &str,
-        args: &Value,
-        layout: &ReadOutputLayout,
-        raw_len: u64,
-    ) -> Option<(usize, u64, u64)> {
-        if raw_len < CROSS_SESSION_MIN_BYTES
-            || !is_eligible_cross_session_probe(args, layout.start_line, layout.end_line)
-        {
-            return None;
-        }
-        let entry = self.entries.get(norm_path)?;
-        if entry.last_scope_key == scope_key {
-            return None;
-        }
-        let head_end = Self::compute_layout_head_end(layout)?;
-        let head_bytes = (layout.slice_lines_bytes(1, head_end) as u64).min(raw_len);
-        let net_saved =
-            raw_len.saturating_sub(head_bytes.saturating_add(EST_CROSS_SESSION_DIGEST_BYTES));
-        if net_saved < CROSS_SESSION_MIN_NET_SAVED_BYTES {
-            return None;
-        }
-        Some((head_end, head_bytes, EST_CROSS_SESSION_DIGEST_BYTES))
-    }
-
-    pub(crate) fn record_sim_read(&mut self, scope_key: &str, norm_path: &str, raw_len: u64) {
-        if raw_len < CROSS_SESSION_MIN_BYTES {
-            return;
-        }
-        self.entries.insert(
-            norm_path.to_string(),
-            SimCrossEntry {
-                last_scope_key: scope_key.to_string(),
-                observed_bytes: raw_len,
-            },
-        );
-    }
-
-    pub(crate) fn invalidate(&mut self, norm_path: &str) {
-        self.entries.remove(norm_path);
     }
 }
 
@@ -1415,5 +1147,117 @@ mod tests {
         assert_eq!(after.fresh_entries, 1);
         assert_eq!(after.stale_entries, 0);
         assert!(after.entries[0].path.ends_with("fresh.md"));
+    }
+
+    #[test]
+    fn test_cross_session_stale_breakdown_4tuple_hash_and_reason_scoped_prune() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ws = tmp.path().join("ws_reasons");
+        fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
+        let fresh_file = make_rich_doc(&ws, "fresh.md");
+        let mod_file = make_rich_doc(&ws, "mod_same_size.md");
+        let miss_file = make_rich_doc(&ws, "missing.md");
+        let ttl_file = make_rich_doc(&ws, "expired.md");
+        let ledger_dir = tmp.path().join("ledger");
+        let store = ReadLedgerStore::with_dir(&ledger_dir);
+        let policy = TokenGuardPolicy::default();
+
+        for p in [&fresh_file, &mod_file, &miss_file, &ttl_file] {
+            let args = json!({ "Path": p });
+            let _ = store.evaluate_pre_read_for_client(
+                &ReadLedgerRequest {
+                    conversation_id: "sess-r",
+                    agent_id: None,
+                    transcript_path: None,
+                    cwd: None,
+                    step_idx: 1,
+                    args: &args,
+                    upstream_overwrite: None,
+                    policy: &policy,
+                },
+                BridgeClient::Claude,
+            );
+        }
+
+        // 1. Same-size in-place content mutation with restored mtime (tests 4-tuple hash64 check)
+        let orig_bytes = fs::read(&mod_file).expect("read mod");
+        let orig_mtime = fs::metadata(&mod_file).expect("meta").modified().expect("mtime");
+        let mut mutated_bytes = orig_bytes.clone();
+        mutated_bytes[0] = if mutated_bytes[0] == b'#' { b'!' } else { b'#' };
+        assert_eq!(mutated_bytes.len(), orig_bytes.len());
+        fs::write(&mod_file, &mutated_bytes).expect("write mutated");
+        let mod_handle = fs::File::options().write(true).open(&mod_file).expect("reopen mod");
+        mod_handle.set_modified(orig_mtime).expect("restore mtime");
+        drop(mod_handle);
+
+        // 2. Missing on disk
+        fs::remove_file(&miss_file).expect("remove miss_file");
+
+        // 3. TTL expired (>72h)
+        let mut idx = load_index(&ledger_dir);
+        let ttl_key = ttl_file.to_string_lossy().to_string();
+        let ttl_entry = idx
+            .entries
+            .values_mut()
+            .find(|e| e.path.ends_with("expired.md"))
+            .expect("ttl entry exists");
+        ttl_entry.updated_at_secs = ttl_entry
+            .updated_at_secs
+            .saturating_sub(CROSS_SESSION_TTL_SECS + 120);
+        let _ = ttl_key;
+        save_index_atomic(&ledger_dir, &idx).expect("save backdated index");
+
+        let snap = store.inspect_cross_session();
+        assert_eq!(snap.total_entries, 4);
+        assert_eq!(snap.fresh_entries, 1);
+        assert_eq!(snap.stale_entries, 3);
+        assert_eq!(
+            snap.stale_by_reason,
+            CrossSessionStaleBreakdown {
+                modified_on_disk: 1,
+                missing_on_disk: 1,
+                ttl_expired: 1,
+            }
+        );
+        assert_eq!(snap.by_workspace.len(), 1);
+        assert_eq!(snap.by_workspace[0].stale_by_reason, snap.stale_by_reason);
+
+        // Invalid reason filter rejected
+        let bad = store.prune_stale_cross_session_by_reason(true, Some("bogus_reason"));
+        assert_eq!(bad.expect_err("must reject invalid reason").kind(), std::io::ErrorKind::InvalidInput);
+
+        // Prune only missing_on_disk
+        let p_miss = store
+            .prune_stale_cross_session_by_reason(false, Some("missing_on_disk"))
+            .expect("prune missing");
+        assert_eq!(p_miss.reason_filter.as_deref(), Some("missing_on_disk"));
+        assert_eq!(p_miss.removed_entries, 1);
+        assert_eq!(p_miss.remaining_entries, 3);
+        assert_eq!(
+            p_miss.removed_by_reason,
+            CrossSessionStaleBreakdown {
+                modified_on_disk: 0,
+                missing_on_disk: 1,
+                ttl_expired: 0,
+            }
+        );
+
+        // Prune remaining stale entries (modified_on_disk + ttl_expired), keep fresh
+        let p_rest = store.prune_stale_cross_session(false).expect("prune rest");
+        assert_eq!(p_rest.removed_entries, 2);
+        assert_eq!(p_rest.remaining_entries, 1);
+        assert_eq!(
+            p_rest.removed_by_reason,
+            CrossSessionStaleBreakdown {
+                modified_on_disk: 1,
+                missing_on_disk: 0,
+                ttl_expired: 1,
+            }
+        );
+        let final_snap = store.inspect_cross_session();
+        assert_eq!(final_snap.total_entries, 1);
+        assert_eq!(final_snap.fresh_entries, 1);
+        assert_eq!(final_snap.stale_entries, 0);
+        assert!(final_snap.entries[0].path.ends_with("fresh.md"));
     }
 }

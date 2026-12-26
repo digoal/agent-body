@@ -604,10 +604,13 @@
                     <option value="claude">claude</option>
                     <option value="codex">codex</option>
                   </select>
-                  <select id="hooks-csd-status" class="input input-sm" title="status">
+                  <select id="hooks-csd-status" class="input input-sm" title="status (新鲜度与失效原因筛选)">
                     <option value="all">全部状态 (all)</option>
                     <option value="fresh">仅新鲜 (fresh)</option>
-                    <option value="stale">仅失效 (stale)</option>
+                    <option value="stale">全部失效 (stale)</option>
+                    <option value="modified_on_disk">磁盘已变更 (modified_on_disk)</option>
+                    <option value="missing_on_disk">文件已缺失 (missing_on_disk)</option>
+                    <option value="ttl_expired">TTL 已过期 (ttl_expired)</option>
                   </select>
                   <input id="hooks-csd-workspace" class="input flex-1" type="text" placeholder="工作区/路径过滤关键词 (选填)" />
                   <button id="btn-hooks-cross-digests" class="btn btn-primary btn-xs" onclick="loadCrossSessionDigests()">🔄 刷新摘要缓存统计</button>

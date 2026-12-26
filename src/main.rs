@@ -332,14 +332,16 @@ fn main() -> Result<()> {
                     cross_session,
                     clear,
                     prune_stale,
+                    stale_reason,
                     json,
                 },
         } => {
-            return agent_body::hooks::bridge::handle_cli_read_ledger_full(
+            return agent_body::hooks::bridge::handle_cli_read_ledger_with_reason(
                 conversation_id.as_deref(),
                 *cross_session,
                 *clear,
                 *prune_stale,
+                stale_reason.as_deref(),
                 *json,
             );
         }

@@ -60,8 +60,8 @@ pub fn handle_cli_bridge_for_client(
 
 pub use super::bridge_cli::{
     handle_cli_harvest, handle_cli_outline, handle_cli_read_ledger,
-    handle_cli_read_ledger_full, handle_cli_read_ledger_with_cross, handle_cli_replay_bench,
-    handle_cli_token_audit,
+    handle_cli_read_ledger_full, handle_cli_read_ledger_with_cross,
+    handle_cli_read_ledger_with_reason, handle_cli_replay_bench, handle_cli_token_audit,
 };
 
 /// 已持有 `Storage` 时的桥接入口（默认 AGY 协议）

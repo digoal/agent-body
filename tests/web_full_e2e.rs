@@ -540,12 +540,18 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     assert!(b_idx.contains("btn-hooks-prune-stale"));
     assert!(b_idx.contains("hooks-rb-client"));
     assert!(b_idx.contains("hooks-rb-context-window"));
+    assert!(b_idx.contains("modified_on_disk"));
+    assert!(b_idx.contains("missing_on_disk"));
+    assert!(b_idx.contains("ttl_expired"));
     let (st_js, _, b_js) = http_call(port, "GET", "/app.js", None, None).await;
     assert_eq!(st_js, 200);
     assert!(b_js.contains("runSovereignLedger"));
     assert!(b_js.contains("loadCrossSessionDigests"));
     assert!(b_js.contains("pruneStaleCrossSessionDigests"));
     assert!(b_js.contains("syncPruneStaleButton"));
+    assert!(b_js.contains("filterCrossSessionByStatus"));
+    assert!(b_js.contains("stale_by_reason"));
+    assert!(b_js.contains("removed_by_reason"));
     assert!(b_js.contains("cross_session_net_saved_bytes"));
 
     let (st_rb_cw, _, b_rb_cw) = http_call(
@@ -574,9 +580,22 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     assert_eq!(st_csd, 200, "cross-session digests body: {}", b_csd);
     let csd_json: Value = serde_json::from_str(&b_csd).expect("cross-session digests json");
     assert_eq!(csd_json.get("max_entries").and_then(|v| v.as_u64()), Some(256));
+    assert!(csd_json["stale_by_reason"]["modified_on_disk"].is_u64());
+    assert!(csd_json["stale_by_reason"]["missing_on_disk"].is_u64());
+    assert!(csd_json["stale_by_reason"]["ttl_expired"].is_u64());
     assert!(csd_json.get("by_workspace").and_then(|v| v.as_array()).is_some());
     assert!(csd_json.get("by_client").and_then(|v| v.as_array()).is_some());
     assert!(csd_json.get("entries").and_then(|v| v.as_array()).is_some());
+
+    let (st_csd_mod, _, _) = http_call(
+        port,
+        "GET",
+        "/api/v1/hooks/read-ledger/cross-session?status=modified_on_disk",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_csd_mod, 200, "status=modified_on_disk query must succeed");
 
     let (st_csd_bad, _, _) = http_call(
         port,
@@ -622,6 +641,16 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     .await;
     assert_eq!(st_pr_400, 400, "prune handler must reject arbitrary path");
 
+    let (st_pr_bad_r, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/hooks/read-ledger/cross-session/prune",
+        Some("parity-tok"),
+        Some(r#"{"dry_run":true,"reason":"invalid"}"#),
+    )
+    .await;
+    assert_eq!(st_pr_bad_r, 400, "prune handler must reject invalid reason");
+
     let (st_pr_ok, _, b_pr_ok) = http_call(
         port,
         "POST",
@@ -635,6 +664,9 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     assert_eq!(pr_json["code"], 200);
     assert_eq!(pr_json["data"]["dry_run"], true);
     assert!(pr_json["data"]["remaining_entries"].is_u64());
+    assert!(pr_json["data"]["removed_by_reason"]["modified_on_disk"].is_u64());
+    assert!(pr_json["data"]["removed_by_reason"]["missing_on_disk"].is_u64());
+    assert!(pr_json["data"]["removed_by_reason"]["ttl_expired"].is_u64());
 
     let (st_ta_bad, _, _) = http_call(
         port,

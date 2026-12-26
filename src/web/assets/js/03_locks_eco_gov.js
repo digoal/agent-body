@@ -909,8 +909,9 @@ async function pruneStaleCrossSessionDigests() {
   );
   try {
     const out = await apiPost("/api/v1/hooks/read-ledger/cross-session/prune", { dry_run: false });
+    const rbr = out?.removed_by_reason || {};
     showToast(
-      `已清理 ${out?.removed_entries ?? 0} 条失效摘要，保留 ${out?.remaining_entries ?? 0} 条新鲜摘要`,
+      `已清理 ${out?.removed_entries ?? 0} 条失效摘要（变更 ${rbr.modified_on_disk ?? 0} / 缺失 ${rbr.missing_on_disk ?? 0} / 过期 ${rbr.ttl_expired ?? 0}），保留 ${out?.remaining_entries ?? 0} 条新鲜摘要`,
       false
     );
     await loadCrossSessionDigests();
@@ -918,6 +919,31 @@ async function pruneStaleCrossSessionDigests() {
     showToast(`清理失效摘要失败: ${e.message}`, true);
     syncPruneStaleButton();
   }
+}
+
+function filterCrossSessionByStatus(nextStatus) {
+  const sel = document.getElementById("hooks-csd-status");
+  if (!sel) return;
+  sel.value = (sel.value === nextStatus && nextStatus !== "all") ? "all" : nextStatus;
+  loadCrossSessionDigests();
+}
+window.filterCrossSessionByStatus = filterCrossSessionByStatus;
+
+function renderCrossDigestStatusBadge(st) {
+  const val = String(st || "stale");
+  if (val === "fresh") {
+    return '<span class="badge badge-ok">fresh</span>';
+  }
+  if (val === "modified_on_disk") {
+    return '<span class="badge badge-warn" title="文件物理指纹 (mtime/size/hash64) 已变更">modified_on_disk</span>';
+  }
+  if (val === "missing_on_disk") {
+    return '<span class="badge badge-err" title="源文件已从磁盘删除或不可访问">missing_on_disk</span>';
+  }
+  if (val === "ttl_expired") {
+    return '<span class="badge" title="超过 72h 跨会话摘要缓存 TTL">ttl_expired</span>';
+  }
+  return `<span class="badge badge-warn">${esc(val)}</span>`;
 }
 
 async function loadCrossSessionDigests() {
@@ -945,19 +971,41 @@ async function loadCrossSessionDigests() {
     const ttlHours = Math.round(Number(res.ttl_secs ?? 259200) / 3600);
     const filteredCount = res.filtered_entries ?? entries.length;
     const staleCount = Number(res.stale_entries ?? 0);
+    const sbr = res.stale_by_reason || {};
+    const modCnt = Number(sbr.modified_on_disk ?? 0);
+    const missCnt = Number(sbr.missing_on_disk ?? 0);
+    const ttlCnt = Number(sbr.ttl_expired ?? 0);
     syncPruneStaleButton(staleCount);
     const tokenHint = !getStoredAuthToken() && staleCount > 0
       ? " ｜ 💡 配置右上角 🔑 Token 后可清理已失效条目"
       : "";
+    const activeBorder = (target) => status === target
+      ? "outline:2px solid var(--accent, #3b82f6);outline-offset:1px;"
+      : "";
+    const reasonBadgesHtml = `
+      <div id="hooks-csd-reason-badges" class="inline-bar mt-8" style="flex-wrap:wrap;gap:6px;align-items:center;">
+        <span class="muted-text" style="font-size:12px;">失效原因分类：</span>
+        <button type="button" class="badge ${modCnt > 0 ? "badge-warn" : ""}" style="cursor:pointer;border:none;${activeBorder("modified_on_disk")}" onclick="filterCrossSessionByStatus('modified_on_disk')" title="点击快捷筛选磁盘已变更条目">📝 磁盘变更 modified_on_disk: ${esc(String(modCnt))}</button>
+        <button type="button" class="badge ${missCnt > 0 ? "badge-err" : ""}" style="cursor:pointer;border:none;${activeBorder("missing_on_disk")}" onclick="filterCrossSessionByStatus('missing_on_disk')" title="点击快捷筛选磁盘已删除条目">🗑️ 文件缺失 missing_on_disk: ${esc(String(missCnt))}</button>
+        <button type="button" class="badge" style="cursor:pointer;border:none;${activeBorder("ttl_expired")}" onclick="filterCrossSessionByStatus('ttl_expired')" title="点击快捷筛选超过 72h TTL 条目">⏳ TTL 过期 ttl_expired: ${esc(String(ttlCnt))}</button>
+        ${status !== "all" ? '<button type="button" class="badge badge-ok" style="cursor:pointer;border:none;" onclick="filterCrossSessionByStatus(\'all\')" title="重置状态筛选">↺ 显示全部 (all)</button>' : ""}
+      </div>
+    `;
 
     const wsRows = byWs.length
       ? byWs.map((w) => {
           const clients = Array.isArray(w.observed_clients) && w.observed_clients.length
             ? w.observed_clients.join(", ")
             : "-";
+          const wStale = Number(w.stale_entries ?? 0);
+          const wsbr = w.stale_by_reason || {};
+          const wsReasonDetail = wStale > 0
+            ? `<div class="muted-text" style="font-size:10.5px;">变${esc(String(wsbr.modified_on_disk ?? 0))}/缺${esc(String(wsbr.missing_on_disk ?? 0))}/过${esc(String(wsbr.ttl_expired ?? 0))}</div>`
+            : "";
+          const wsReasonTitle = `变更=${wsbr.modified_on_disk ?? 0}, 缺失=${wsbr.missing_on_disk ?? 0}, 过期=${wsbr.ttl_expired ?? 0}`;
           return `<tr>
             <td style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(String(w.workspace_root || "-"))}">${esc(String(w.workspace_root || "-"))}</td>
-            <td>${esc(String(w.total_entries ?? 0))} (${esc(String(w.fresh_entries ?? 0))}/${esc(String(w.stale_entries ?? 0))})</td>
+            <td title="${esc(wsReasonTitle)}">${esc(String(w.total_entries ?? 0))} (${esc(String(w.fresh_entries ?? 0))}/${esc(String(wStale))})${wsReasonDetail}</td>
             <td class="c-cyan">${esc(String(w.multi_client_shared_entries ?? 0))}</td>
             <td>${esc(String(w.reuse_hits ?? 0))} (${esc(String(w.cross_client_reuse_hits ?? 0))})</td>
             <td class="c-green">${esc(fmtHookBytes(w.net_saved_bytes ?? 0))}</td>
@@ -977,10 +1025,7 @@ async function loadCrossSessionDigests() {
 
     const entryRows = entries.length
       ? entries.map((e) => {
-          const isFresh = e.freshness_status === "fresh";
-          const stBadge = isFresh
-            ? '<span class="badge badge-ok">fresh</span>'
-            : `<span class="badge badge-warn">${esc(String(e.freshness_status || "stale"))}</span>`;
+          const stBadge = renderCrossDigestStatusBadge(e.freshness_status);
           const clients = Array.isArray(e.observed_clients) && e.observed_clients.length
             ? e.observed_clients.join(", ")
             : (e.last_client || "-");
@@ -1005,6 +1050,7 @@ async function loadCrossSessionDigests() {
         <div class="summary-kpi"><span class="sk-label">跨客户端复用命中</span><span class="sk-val c-purple">${esc(String(res.cross_client_reuse_hits ?? 0))} 次</span></div>
         <div class="summary-kpi"><span class="sk-label">累计净省字节</span><span class="sk-val c-green">${esc(fmtHookBytes(res.total_net_saved_bytes ?? 0))}</span></div>
       </div>
+      ${reasonBadgesHtml}
       <div class="muted-text mt-8" style="font-size:12px;">
         索引: ${esc(String(res.index_path || "-"))} ｜ TTL: ${esc(String(ttlHours))}h ｜ 筛选命中: ${esc(String(filteredCount))} 条${esc(tokenHint)}
       </div>
