@@ -537,12 +537,31 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     assert_eq!(st_idx, 200);
     assert!(b_idx.contains("btn-hooks-sovereign-ledger"));
     assert!(b_idx.contains("btn-hooks-cross-digests"));
+    assert!(b_idx.contains("btn-hooks-prune-stale"));
     assert!(b_idx.contains("hooks-rb-client"));
+    assert!(b_idx.contains("hooks-rb-context-window"));
     let (st_js, _, b_js) = http_call(port, "GET", "/app.js", None, None).await;
     assert_eq!(st_js, 200);
     assert!(b_js.contains("runSovereignLedger"));
     assert!(b_js.contains("loadCrossSessionDigests"));
+    assert!(b_js.contains("pruneStaleCrossSessionDigests"));
+    assert!(b_js.contains("syncPruneStaleButton"));
     assert!(b_js.contains("cross_session_net_saved_bytes"));
+
+    let (st_rb_cw, _, b_rb_cw) = http_call(
+        port,
+        "GET",
+        "/api/v1/hooks/replay-bench?latest=1&context_window=128000",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_rb_cw, 200, "replay-bench context_window body: {}", b_rb_cw);
+    let rb_cw_json: Value = serde_json::from_str(&b_rb_cw).expect("replay-bench json");
+    assert_eq!(
+        rb_cw_json.get("context_window_tokens").and_then(|v| v.as_u64()),
+        Some(128000)
+    );
 
     let (st_csd, _, b_csd) = http_call(
         port,
@@ -571,6 +590,51 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
         st_csd_bad, 400,
         "cross-session digests must reject arbitrary path query"
     );
+
+    // Prune endpoint: unauth 401, arbitrary path 400, dry_run 200 with envelope data
+    let (st_pr_401, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/hooks/read-ledger/cross-session/prune",
+        None,
+        Some(r#"{"dry_run":true}"#),
+    )
+    .await;
+    assert_eq!(st_pr_401, 401, "prune without token must return 401");
+
+    let (st_pr_403, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/hooks/read-ledger/cross-session/prune",
+        Some("parity-tok"),
+        Some(r#"{"path":"/etc/passwd","dry_run":true}"#),
+    )
+    .await;
+    assert_eq!(st_pr_403, 403, "PDP must block protected path /etc/passwd");
+
+    let (st_pr_400, _, _) = http_call(
+        port,
+        "POST",
+        "/api/v1/hooks/read-ledger/cross-session/prune",
+        Some("parity-tok"),
+        Some(r#"{"path":"/tmp/arbitrary-cross-ledger","dry_run":true}"#),
+    )
+    .await;
+    assert_eq!(st_pr_400, 400, "prune handler must reject arbitrary path");
+
+    let (st_pr_ok, _, b_pr_ok) = http_call(
+        port,
+        "POST",
+        "/api/v1/hooks/read-ledger/cross-session/prune",
+        Some("parity-tok"),
+        Some(r#"{"dry_run":true}"#),
+    )
+    .await;
+    assert_eq!(st_pr_ok, 200, "prune dry_run body: {}", b_pr_ok);
+    let pr_json: Value = serde_json::from_str(&b_pr_ok).expect("prune json");
+    assert_eq!(pr_json["code"], 200);
+    assert_eq!(pr_json["data"]["dry_run"], true);
+    assert!(pr_json["data"]["remaining_entries"].is_u64());
 
     let (st_ta_bad, _, _) = http_call(
         port,

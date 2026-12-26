@@ -574,7 +574,40 @@ def run_browser_checks(
             "() => { const txt = document.getElementById('hooks-cross-digests-box')?.innerText || ''; return txt.includes('缓存容量水位') && txt.includes('/ 256'); }",
             timeout=10000,
         )
-        print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 (read-ledger --cross-session) 正常")
+        # Wave P2.2: context_window selector + token-gated prune button + dry_run POST envelope
+        page.select_option("#hooks-rb-context-window", "128000")
+        selected_cw = page.eval_on_selector("#hooks-rb-context-window", "el => el.value")
+        if selected_cw != "128000":
+            errors.append(f"hooks-rb-context-window 选择失败: got {selected_cw!r}")
+        page.select_option("#hooks-rb-context-window", "")
+
+        gate_ok = page.evaluate(
+            """() => {
+                const btn = document.getElementById('btn-hooks-prune-stale');
+                if (!btn) return { ok: false, reason: 'missing btn-hooks-prune-stale' };
+                const prev = localStorage.getItem('agent_body_auth_token');
+                const visibleAuthed = !btn.classList.contains('hidden');
+                localStorage.removeItem('agent_body_auth_token');
+                updateAuthTokenButton();
+                const hiddenUnauthed = btn.classList.contains('hidden');
+                if (prev !== null) localStorage.setItem('agent_body_auth_token', prev);
+                updateAuthTokenButton();
+                const visibleRestored = !btn.classList.contains('hidden');
+                return { ok: visibleAuthed && hiddenUnauthed && visibleRestored, visibleAuthed, hiddenUnauthed, visibleRestored };
+            }"""
+        )
+        if not gate_ok.get("ok"):
+            errors.append(f"btn-hooks-prune-stale Token 显隐门控异常: {gate_ok}")
+
+        prune_dry_ok = page.evaluate(
+            """async () => {
+                const d = await apiPost('/api/v1/hooks/read-ledger/cross-session/prune', { dry_run: true });
+                return Boolean(d && d.dry_run === true && typeof d.scanned_entries === 'number');
+            }"""
+        )
+        if not prune_dry_ok:
+            errors.append("POST /api/v1/hooks/read-ledger/cross-session/prune dry_run 响应契约异常")
+        print("  ✅ [13/13] 多客户端共享工作区摘要缓存可观测面板 + context_window 档位 + Token 门控失效裁剪正常")
 
         browser.close()
 

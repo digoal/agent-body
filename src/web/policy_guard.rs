@@ -256,6 +256,9 @@ pub(crate) fn enforce_http_policy_with_policy(
         (Method::Post, "/api/v1/feedback/anti-entropy/repair") if non_dry_run_requested => {
             actions.push(("anti_entropy_repair", pick_str(&["target", "path"])));
         }
+        (Method::Post, "/api/v1/hooks/read-ledger/cross-session/prune") => {
+            actions.push(("cross_session_digest_prune", pick_str(&["path", "target"])));
+        }
         (Method::Post, "/api/v1/memories/override") => {
             actions.push((
                 "memory_override",
@@ -571,6 +574,7 @@ mod tests {
             (Method::Post, "/api/v1/feedback", serde_json::json!({"task_id": "t1", "rating": 1})),
             (Method::Post, "/api/v1/hooks/pre", serde_json::json!({"tool_name": "read_file", "file_path": "/tmp/x"})),
             (Method::Post, "/api/v1/hooks/post", serde_json::json!({"tool_name": "read_file"})),
+            (Method::Post, "/api/v1/hooks/read-ledger/cross-session/prune", serde_json::json!({})),
             (Method::Post, "/api/v1/demo/run", serde_json::json!({"scenario": "basic"})),
             (Method::Post, "/api/v1/benchmark/run", serde_json::json!({"suite": "basic"})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/tmp/demo"})),

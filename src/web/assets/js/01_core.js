@@ -246,6 +246,7 @@ function updateAuthTokenButton() {
   btn.title = has
     ? "已配置 Web Bearer Token (点击修改或留空清除)"
     : "配置 [web].auth_token 用于写操作与 GC 鉴权";
+  if (typeof window.syncPruneStaleButton === "function") window.syncPruneStaleButton();
 }
 
 function promptAuthToken() {

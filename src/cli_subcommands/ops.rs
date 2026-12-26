@@ -338,6 +338,8 @@ pub(crate) enum HooksCommands {
         cross_session: bool,
         #[arg(long, default_value_t = false, help = "清空对应账本或跨会话摘要缓存文件")]
         clear: bool,
+        #[arg(long, default_value_t = false, help = "仅清理跨会话摘要缓存中已失效（文件变更/删除/TTL过期）的条目")]
+        prune_stale: bool,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },

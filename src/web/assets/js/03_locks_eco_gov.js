@@ -730,19 +730,28 @@ async function runHooksReplayBench() {
   const box = document.getElementById("hooks-replay-bench-box");
   if (!box) return;
   const client = document.getElementById("hooks-rb-client")?.value || "all";
+  const cwRaw = document.getElementById("hooks-rb-context-window")?.value?.trim() || "";
+  const contextWindow = /^\d+$/.test(cwRaw) ? Number(cwRaw) : 0;
   const session = document.getElementById("hooks-rb-session")?.value?.trim() || "";
   const latestRaw = Number(document.getElementById("hooks-rb-latest")?.value || "3");
   const latest = Number.isFinite(latestRaw) ? Math.max(1, Math.min(20, latestRaw)) : 3;
   const compactOnly = Boolean(document.getElementById("hooks-rb-compact")?.checked);
   const qs = new URLSearchParams({ latest: String(latest) });
   if (client && client !== "all") qs.set("client", client);
+  if (contextWindow >= 32000) qs.set("context_window", String(contextWindow));
   if (session) qs.set("session", session);
   if (compactOnly) qs.set("compact_only", "true");
   box.innerHTML = '<div class="muted-text">正在按时间正序回放离线 Transcript 进行 A/B 压测...</div>';
   mirrorBlackScreen(
-    `agent-body hooks replay-bench --latest ${latest}${client && client !== "all" ? ` --client ${client}` : ""}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`,
+    `agent-body hooks replay-bench --latest ${latest}${client && client !== "all" ? ` --client ${client}` : ""}${contextWindow >= 32000 ? ` --context-window ${contextWindow}` : ""}${session ? ` --session "${session}"` : ""}${compactOnly ? " --compact-only" : ""}`,
     null,
-    { client, session, latest, compact_only: compactOnly }
+    {
+      client,
+      session,
+      latest,
+      compact_only: compactOnly,
+      ...(contextWindow >= 32000 ? { context_window: contextWindow } : {}),
+    }
   );
   try {
     const res = await apiGet(`/api/v1/hooks/replay-bench?${qs.toString()}`);
@@ -752,6 +761,10 @@ async function runHooksReplayBench() {
     const scanned = res.scanned_sessions ?? sessions.length;
     const dynSavedBytes = Number(res.total_dynamic_saved_bytes ?? 0);
     const dynSavedPct = Number(res.total_dynamic_saved_pct ?? 0).toFixed(1);
+    const activeCwTok = Number(res.context_window_tokens ?? (contextWindow || 0));
+    const cwLabel = activeCwTok >= 1000000
+      ? `${(activeCwTok / 1000000).toFixed(activeCwTok % 1000000 === 0 ? 0 : 2)}M tok`
+      : (activeCwTok > 0 ? `${Math.round(activeCwTok / 1000)}K tok` : "默认");
     const csHits = Number(cs.cross_session_reused_hits ?? 0);
     const csRawSaved = Number(cs.cross_session_reused_saved_bytes ?? 0);
     const csOverhead = Number(cs.cross_session_digest_overhead_bytes ?? 0);
@@ -815,7 +828,7 @@ async function runHooksReplayBench() {
         <div class="summary-kpi"><span class="sk-label">堆栈保真 & Prefix Cache</span><span class="sk-val">${esc(`${stackPct}% · ${cacheBadge}`)}</span></div>
       </div>
       <div class="muted-text mt-8" style="font-size:12px;">
-        Baseline ${esc(fmtHookBytes(res.total_baseline_bytes ?? 0))} → Static ${esc(fmtHookBytes(res.total_static_bytes ?? 0))} (${esc(Number(res.total_static_saved_pct ?? 0).toFixed(1))}%) → Dynamic ${esc(fmtHookBytes(res.total_dynamic_bytes ?? 0))} (${esc(dynSavedPct)}%) ｜ 跨会话复用明细：毛省 ${esc(fmtHookBytes(csRawSaved))} − 摘要开销 ${esc(fmtHookBytes(csOverhead))} = 净省 ${esc(fmtHookBytes(csNetSaved))}
+        窗口档位 ${esc(cwLabel)} ｜ Baseline ${esc(fmtHookBytes(res.total_baseline_bytes ?? 0))} → Static ${esc(fmtHookBytes(res.total_static_bytes ?? 0))} (${esc(Number(res.total_static_saved_pct ?? 0).toFixed(1))}%) → Dynamic ${esc(fmtHookBytes(res.total_dynamic_bytes ?? 0))} (${esc(dynSavedPct)}%) ｜ 跨会话复用明细：毛省 ${esc(fmtHookBytes(csRawSaved))} − 摘要开销 ${esc(fmtHookBytes(csOverhead))} = 净省 ${esc(fmtHookBytes(csNetSaved))}
       </div>
       ${clientRows ? `<div class="mt-8" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>客户端</th><th>会话</th><th>工具</th><th>Baseline</th><th>Dynamic 净省</th><th>跨会话复用</th><th>跨会话净省</th><th>堆栈保真</th></tr></thead><tbody>${clientRows}</tbody></table></div>` : ""}
       ${topRows ? `<div class="mt-8" style="overflow-x:auto;"><table class="data-table"><thead><tr><th>会话</th><th>机制</th><th>工具</th><th>目标</th><th>载荷变化</th><th>省流</th></tr></thead><tbody>${topRows}</tbody></table></div>` : ""}
@@ -827,6 +840,86 @@ async function runHooksReplayBench() {
 }
 
 /* ─── Cross-Session Digest Cache (多客户端共享工作区摘要缓存可观测面板) ────── */
+let __lastCrossSessionStaleCount = 0;
+let __pruneConfirmTimer = null;
+
+function resetPruneStaleConfirm(btn) {
+  if (__pruneConfirmTimer) {
+    clearTimeout(__pruneConfirmTimer);
+    __pruneConfirmTimer = null;
+  }
+  if (!btn) return;
+  delete btn.dataset.confirmArmed;
+  btn.classList.remove("btn-danger");
+  btn.classList.add("btn-ghost");
+}
+
+function syncPruneStaleButton(staleCount) {
+  if (typeof staleCount === "number" && Number.isFinite(staleCount)) {
+    __lastCrossSessionStaleCount = Math.max(0, Math.floor(staleCount));
+  }
+  const btn = document.getElementById("btn-hooks-prune-stale");
+  if (!btn) return;
+  resetPruneStaleConfirm(btn);
+  const hasToken = Boolean(getStoredAuthToken());
+  if (!hasToken) {
+    btn.classList.add("hidden");
+    btn.disabled = true;
+    return;
+  }
+  btn.classList.remove("hidden");
+  if (__lastCrossSessionStaleCount > 0) {
+    btn.disabled = false;
+    btn.textContent = `🧹 清理已失效条目 (${__lastCrossSessionStaleCount})`;
+  } else {
+    btn.disabled = true;
+    btn.textContent = "🧹 无失效条目 (0)";
+  }
+}
+window.syncPruneStaleButton = syncPruneStaleButton;
+
+async function pruneStaleCrossSessionDigests() {
+  const btn = document.getElementById("btn-hooks-prune-stale");
+  if (!btn) return;
+  if (!getStoredAuthToken()) {
+    syncPruneStaleButton();
+    showToast("请先点击右上角「🔑 Token」配置 [web].auth_token", true);
+    return;
+  }
+  if (__lastCrossSessionStaleCount <= 0) {
+    syncPruneStaleButton(0);
+    return;
+  }
+  if (btn.dataset.confirmArmed !== "1") {
+    btn.dataset.confirmArmed = "1";
+    btn.classList.remove("btn-ghost");
+    btn.classList.add("btn-danger");
+    btn.textContent = `⚠️ 确认清理 ${__lastCrossSessionStaleCount} 条失效摘要？(4s)`;
+    if (__pruneConfirmTimer) clearTimeout(__pruneConfirmTimer);
+    __pruneConfirmTimer = setTimeout(() => syncPruneStaleButton(), 4000);
+    return;
+  }
+  resetPruneStaleConfirm(btn);
+  btn.disabled = true;
+  btn.textContent = "🧹 正在清理...";
+  mirrorBlackScreen(
+    "agent-body hooks read-ledger --cross-session --prune-stale --json",
+    null,
+    { cross_session: true, prune_stale: true }
+  );
+  try {
+    const out = await apiPost("/api/v1/hooks/read-ledger/cross-session/prune", { dry_run: false });
+    showToast(
+      `已清理 ${out?.removed_entries ?? 0} 条失效摘要，保留 ${out?.remaining_entries ?? 0} 条新鲜摘要`,
+      false
+    );
+    await loadCrossSessionDigests();
+  } catch (e) {
+    showToast(`清理失效摘要失败: ${e.message}`, true);
+    syncPruneStaleButton();
+  }
+}
+
 async function loadCrossSessionDigests() {
   const box = document.getElementById("hooks-cross-digests-box");
   if (!box) return;
@@ -851,6 +944,11 @@ async function loadCrossSessionDigests() {
     const maxEntries = Number(res.max_entries ?? 256);
     const ttlHours = Math.round(Number(res.ttl_secs ?? 259200) / 3600);
     const filteredCount = res.filtered_entries ?? entries.length;
+    const staleCount = Number(res.stale_entries ?? 0);
+    syncPruneStaleButton(staleCount);
+    const tokenHint = !getStoredAuthToken() && staleCount > 0
+      ? " ｜ 💡 配置右上角 🔑 Token 后可清理已失效条目"
+      : "";
 
     const wsRows = byWs.length
       ? byWs.map((w) => {
@@ -908,7 +1006,7 @@ async function loadCrossSessionDigests() {
         <div class="summary-kpi"><span class="sk-label">累计净省字节</span><span class="sk-val c-green">${esc(fmtHookBytes(res.total_net_saved_bytes ?? 0))}</span></div>
       </div>
       <div class="muted-text mt-8" style="font-size:12px;">
-        索引: ${esc(String(res.index_path || "-"))} ｜ TTL: ${esc(String(ttlHours))}h ｜ 筛选命中: ${esc(String(filteredCount))} 条
+        索引: ${esc(String(res.index_path || "-"))} ｜ TTL: ${esc(String(ttlHours))}h ｜ 筛选命中: ${esc(String(filteredCount))} 条${esc(tokenHint)}
       </div>
       <div class="grid-2 mt-12">
         <div>

@@ -281,6 +281,97 @@ pub(crate) fn handle_hooks_cross_session_digests_at(
     HttpResponse::json(StatusCode::OK, &val)
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct CrossSessionPruneRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// 强鉴权跨会话失效摘要裁剪端点 (`POST /api/v1/hooks/read-ledger/cross-session/prune`)
+///
+/// 即便处于本机回环调用，未配置 `[web].auth_token` 时返回 403，缺少或错误 Bearer Token 返回 401。
+/// 仅淘汰非 `fresh`（变更/删除/TTL 过期）条目，保留新鲜摘要。
+pub(crate) fn handle_hooks_cross_session_digests_prune(
+    req: &HttpRequest,
+    auth_token: &Option<String>,
+) -> HttpResponse {
+    let store = crate::hooks::ReadLedgerStore::default_host();
+    handle_hooks_cross_session_digests_prune_at(req, &store, auth_token)
+}
+
+pub(crate) fn handle_hooks_cross_session_digests_prune_at(
+    req: &HttpRequest,
+    store: &crate::hooks::ReadLedgerStore,
+    auth_token: &Option<String>,
+) -> HttpResponse {
+    let Some(expected) = auth_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return api::WebResponse::error(
+            StatusCode::FORBIDDEN,
+            "Forbidden: POST /api/v1/hooks/read-ledger/cross-session/prune requires [web].auth_token",
+        );
+    };
+    let auth_header = req.headers.get("authorization").map(String::as_str).unwrap_or("");
+    let Some(supplied) = auth_header.strip_prefix("Bearer ").map(str::trim) else {
+        return api::WebResponse::error(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: valid Bearer auth_token required for cross-session digest prune",
+        );
+    };
+    if supplied.is_empty() || !crate::mesh::auth::constant_time_eq(supplied, expected) {
+        return api::WebResponse::error(
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized: valid Bearer auth_token required for cross-session digest prune",
+        );
+    }
+
+    if req
+        .query_params
+        .get("path")
+        .map(|s| s.trim())
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "arbitrary 'path' parameter is disabled over HTTP",
+        );
+    }
+
+    let payload: CrossSessionPruneRequest = if req.body.is_empty() {
+        CrossSessionPruneRequest::default()
+    } else {
+        match req.json() {
+            Ok(p) => p,
+            Err(e) => {
+                return api::WebResponse::error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("Invalid JSON body: {}", e),
+                )
+            }
+        }
+    };
+    if payload
+        .path
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api::WebResponse::error(
+            StatusCode::BAD_REQUEST,
+            "arbitrary 'path' parameter is disabled over HTTP",
+        );
+    }
+
+    match store.prune_stale_cross_session(payload.dry_run) {
+        Ok(res) => match serde_json::to_value(res) {
+            Ok(val) => api::WebResponse::success(val),
+            Err(e) => api::WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        },
+        Err(e) => api::WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct PolicyApproveRequest {
     pub action: String,
@@ -779,5 +870,123 @@ mod tests {
         let stale_body: serde_json::Value = serde_json::from_slice(&stale.body).expect("json");
         assert_eq!(stale_body["filtered_entries"], 0);
         assert_eq!(stale_body["entries"].as_array().expect("entries").len(), 0);
+    }
+
+    #[test]
+    fn test_hooks_cross_session_digests_prune_auth_and_stale_eviction() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ws = tmp.path().join("prune_ws");
+        std::fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
+        let make_doc = |name: &str| {
+            let p = ws.join(name);
+            let mut body = String::from("# Doc\n");
+            for i in 1..=160 {
+                body.push_str(&format!("Line {i:03}: Realistic prune test line content.\n"));
+            }
+            std::fs::write(&p, body).expect("write doc");
+            p
+        };
+        let fresh = make_doc("fresh.md");
+        let stale = make_doc("stale.md");
+        let store = crate::hooks::ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let policy = crate::hooks::TokenGuardPolicy::default();
+        for p in [&fresh, &stale] {
+            let args = serde_json::json!({ "Path": p });
+            let _ = store.evaluate_pre_read_for_client(
+                &crate::hooks::ReadLedgerRequest {
+                    conversation_id: "c-prune",
+                    agent_id: None,
+                    transcript_path: None,
+                    cwd: None,
+                    step_idx: 1,
+                    args: &args,
+                    upstream_overwrite: None,
+                    policy: &policy,
+                },
+                crate::hooks::BridgeClient::Claude,
+            );
+        }
+        std::fs::remove_file(&stale).expect("remove stale doc");
+
+        let make_post = |auth: Option<&str>, json_body: serde_json::Value| {
+            let mut headers = std::collections::HashMap::new();
+            if let Some(a) = auth {
+                headers.insert("authorization".to_string(), a.to_string());
+            }
+            HttpRequest {
+                method: Method::Post,
+                path: "/api/v1/hooks/read-ledger/cross-session/prune".to_string(),
+                raw_query: String::new(),
+                query_params: std::collections::HashMap::new(),
+                headers,
+                body: serde_json::to_vec(&json_body).expect("serialize body"),
+            }
+        };
+
+        // 1. Unconfigured auth_token -> 403
+        let r_unconf = handle_hooks_cross_session_digests_prune_at(
+            &make_post(Some("Bearer tok"), serde_json::json!({"dry_run": true})),
+            &store,
+            &None,
+        );
+        assert_eq!(r_unconf.status, StatusCode::FORBIDDEN);
+
+        let configured = Some("tok".to_string());
+        // 2. Missing or invalid Bearer -> 401
+        let r_missing = handle_hooks_cross_session_digests_prune_at(
+            &make_post(None, serde_json::json!({"dry_run": true})),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_missing.status, StatusCode::UNAUTHORIZED);
+        let r_wrong = handle_hooks_cross_session_digests_prune_at(
+            &make_post(Some("Bearer wrong"), serde_json::json!({"dry_run": true})),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_wrong.status, StatusCode::UNAUTHORIZED);
+
+        // 3. Arbitrary path rejected -> 400
+        let r_bad_path = handle_hooks_cross_session_digests_prune_at(
+            &make_post(
+                Some("Bearer tok"),
+                serde_json::json!({"path": "/etc/passwd", "dry_run": true}),
+            ),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_bad_path.status, StatusCode::BAD_REQUEST);
+
+        // 4. dry_run reports 1 stale entry without mutating disk
+        let r_dry = handle_hooks_cross_session_digests_prune_at(
+            &make_post(Some("Bearer tok"), serde_json::json!({"dry_run": true})),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_dry.status, StatusCode::OK);
+        let dry_val: serde_json::Value = serde_json::from_slice(&r_dry.body).expect("json");
+        assert_eq!(dry_val["code"], 200);
+        assert_eq!(dry_val["data"]["dry_run"], true);
+        assert_eq!(dry_val["data"]["removed_entries"], 1);
+        assert_eq!(dry_val["data"]["remaining_entries"], 1);
+        assert_eq!(store.inspect_cross_session().total_entries, 2);
+
+        // 5. dry_run=false removes only stale entry and preserves fresh entry
+        let r_real = handle_hooks_cross_session_digests_prune_at(
+            &make_post(Some("Bearer tok"), serde_json::json!({"dry_run": false})),
+            &store,
+            &configured,
+        );
+        assert_eq!(r_real.status, StatusCode::OK);
+        let real_val: serde_json::Value = serde_json::from_slice(&r_real.body).expect("json");
+        assert_eq!(real_val["code"], 200);
+        assert_eq!(real_val["data"]["dry_run"], false);
+        assert_eq!(real_val["data"]["removed_entries"], 1);
+        assert_eq!(real_val["data"]["remaining_entries"], 1);
+        let after = store.inspect_cross_session();
+        assert_eq!(after.total_entries, 1);
+        assert_eq!(after.fresh_entries, 1);
+        assert_eq!(after.stale_entries, 0);
+        assert!(after.entries[0].path.ends_with("fresh.md"));
     }
 }

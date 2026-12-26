@@ -331,13 +331,15 @@ fn main() -> Result<()> {
                     conversation_id,
                     cross_session,
                     clear,
+                    prune_stale,
                     json,
                 },
         } => {
-            return agent_body::hooks::bridge::handle_cli_read_ledger_with_cross(
+            return agent_body::hooks::bridge::handle_cli_read_ledger_full(
                 conversation_id.as_deref(),
                 *cross_session,
                 *clear,
+                *prune_stale,
                 *json,
             );
         }

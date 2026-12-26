@@ -575,6 +575,13 @@
                       <option value="claude">claude</option>
                       <option value="codex">codex</option>
                     </select>
+                    <select id="hooks-rb-context-window" class="input input-sm" title="context_window (上下文窗口档位对比)">
+                      <option value="">默认窗口 (自动推导)</option>
+                      <option value="128000">128K tok (紧凑窗口)</option>
+                      <option value="200000">200K tok (标准窗口)</option>
+                      <option value="272000">272K tok (Codex 窗口)</option>
+                      <option value="1000000">1M tok (长窗口)</option>
+                    </select>
                     <input id="hooks-rb-session" class="input flex-1" type="text" placeholder="session_id (选填，留空回放最近)" />
                     <input id="hooks-rb-latest" class="input input-sm" type="number" value="3" min="1" max="20" style="width:68px;" title="latest" />
                     <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input id="hooks-rb-compact" type="checkbox" /> compact_only</label>
@@ -604,6 +611,7 @@
                   </select>
                   <input id="hooks-csd-workspace" class="input flex-1" type="text" placeholder="工作区/路径过滤关键词 (选填)" />
                   <button id="btn-hooks-cross-digests" class="btn btn-primary btn-xs" onclick="loadCrossSessionDigests()">🔄 刷新摘要缓存统计</button>
+                  <button id="btn-hooks-prune-stale" class="btn btn-ghost btn-xs hidden" onclick="pruneStaleCrossSessionDigests()" title="仅在已配置右上角 Web Bearer Token 时开放，二次点击确认后仅淘汰已失效摘要">🧹 清理已失效条目</button>
                 </div>
                 <div id="hooks-cross-digests-box" class="mt-8"><div class="empty">切换至此子页签自动加载，或点击按钮实时只读巡检共享摘要缓存水位、跨端复用与物理新鲜度</div></div>
               </div>

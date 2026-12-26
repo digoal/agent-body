@@ -167,12 +167,14 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     conversation_id,
                     cross_session,
                     clear,
+                    prune_stale,
                     json,
                 } => {
-                    agent_body::hooks::bridge::handle_cli_read_ledger_with_cross(
+                    agent_body::hooks::bridge::handle_cli_read_ledger_full(
                         conversation_id.as_deref(),
                         cross_session,
                         clear,
+                        prune_stale,
                         json,
                     )?;
                 }

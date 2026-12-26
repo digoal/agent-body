@@ -517,6 +517,9 @@ impl WebServer {
             (Method::Get, "/api/v1/hooks/read-ledger/cross-session") => {
                 audit_api::handle_hooks_cross_session_digests(req)
             }
+            (Method::Post, "/api/v1/hooks/read-ledger/cross-session/prune") => {
+                audit_api::handle_hooks_cross_session_digests_prune(req, auth_token)
+            }
             (Method::Get, "/api/v1/scan-policies") => parity_api::handle_scan_policies_list(storage),
             (Method::Post, "/api/v1/scan-policies") => parity_api::handle_scan_policies_upsert(req, storage),
             (Method::Delete, "/api/v1/scan-policies") => parity_api::handle_scan_policies_delete(req, storage),

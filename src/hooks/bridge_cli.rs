@@ -95,6 +95,20 @@ pub fn handle_cli_read_ledger_with_cross(
     clear: bool,
     json_out: bool,
 ) -> Result<()> {
+    handle_cli_read_ledger_full(conversation_id, cross_session, clear, false, json_out)
+}
+
+/// CLI 零 DB 会话读账本与跨会话摘要缓存排查/失效裁剪/清理入口
+pub fn handle_cli_read_ledger_full(
+    conversation_id: Option<&str>,
+    cross_session: bool,
+    clear: bool,
+    prune_stale: bool,
+    json_out: bool,
+) -> Result<()> {
+    if prune_stale && !cross_session {
+        anyhow::bail!("--prune-stale 仅适用于跨会话摘要缓存，请同时传入 --cross-session");
+    }
     let store = ReadLedgerStore::default_host();
     if cross_session {
         if clear {
@@ -111,6 +125,18 @@ pub fn handle_cli_read_ledger_with_cross(
                 println!(
                     "[ReadLedger] 跨会话摘要缓存{}",
                     if removed { "已清理" } else { "不存在或已为空" }
+                );
+            }
+            return Ok(());
+        }
+        if prune_stale {
+            let res = store.prune_stale_cross_session(false)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            } else {
+                println!(
+                    "[ReadLedger] 跨会话失效摘要已清理: 扫描={} | 移除失效={} | 保留新鲜={}",
+                    res.scanned_entries, res.removed_entries, res.remaining_entries
                 );
             }
             return Ok(());

@@ -853,6 +853,50 @@ pub(crate) fn inspect_cross_session(base_dir: &Path) -> CrossSessionLedgerSummar
     }
 }
 
+/// 仅清理已失效跨会话摘要条目的统计结果
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CrossSessionPruneResult {
+    pub index_path: String,
+    pub dry_run: bool,
+    pub scanned_entries: usize,
+    pub removed_entries: usize,
+    pub remaining_entries: usize,
+    pub removed_paths: Vec<String>,
+}
+
+/// 第 2 层 CLI / WebUI 清理：仅淘汰已失效（文件变更/删除/TTL过期）条目，保留新鲜摘要
+pub(crate) fn prune_stale_cross_session(
+    base_dir: &Path,
+    dry_run: bool,
+) -> std::io::Result<CrossSessionPruneResult> {
+    let p = index_path(base_dir);
+    let mut idx = load_index(base_dir);
+    let now_secs = now_epoch_secs();
+    let scanned_entries = idx.entries.len();
+    let mut removed_paths: Vec<String> = idx
+        .entries
+        .iter()
+        .filter(|(_, e)| evaluate_entry_freshness(e, now_secs) != "fresh")
+        .map(|(k, _)| k.clone())
+        .collect();
+    removed_paths.sort();
+    if !dry_run && !removed_paths.is_empty() {
+        for k in &removed_paths {
+            idx.entries.remove(k);
+        }
+        save_index_atomic(base_dir, &idx)?;
+    }
+    let removed_entries = removed_paths.len();
+    Ok(CrossSessionPruneResult {
+        index_path: p.to_string_lossy().to_string(),
+        dry_run,
+        scanned_entries,
+        removed_entries,
+        remaining_entries: scanned_entries.saturating_sub(removed_entries),
+        removed_paths,
+    })
+}
+
 /// 第 2 层 CLI 清理：移除跨会话摘要缓存文件
 pub(crate) fn clear_cross_session(base_dir: &Path) -> std::io::Result<bool> {
     let p = index_path(base_dir);
@@ -1316,5 +1360,60 @@ mod tests {
         assert_eq!(after.fresh_entries, 0);
         assert_eq!(after.stale_entries, 1);
         assert_eq!(after.entries[0].freshness_status, "modified_on_disk");
+    }
+
+    #[test]
+    fn test_prune_stale_cross_session_evicts_only_non_fresh_and_honors_dry_run() {
+        let tmp = TempDir::new().expect("tempdir");
+        let ws = tmp.path().join("ws_prune");
+        fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
+        let fresh_file = make_rich_doc(&ws, "fresh.md");
+        let stale_file = make_rich_doc(&ws, "stale.md");
+        let store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
+        let policy = TokenGuardPolicy::default();
+
+        for p in [&fresh_file, &stale_file] {
+            let args = json!({ "Path": p });
+            let _ = store.evaluate_pre_read_for_client(
+                &ReadLedgerRequest {
+                    conversation_id: "sess-warm",
+                    agent_id: None,
+                    transcript_path: None,
+                    cwd: None,
+                    step_idx: 1,
+                    args: &args,
+                    upstream_overwrite: None,
+                    policy: &policy,
+                },
+                BridgeClient::Claude,
+            );
+        }
+        assert_eq!(store.inspect_cross_session().total_entries, 2);
+
+        fs::write(
+            &stale_file,
+            format!("{}\n// mutated\n", fs::read_to_string(&stale_file).expect("read")),
+        )
+        .expect("mutate stale file");
+
+        let dry = store.prune_stale_cross_session(true).expect("dry prune");
+        assert!(dry.dry_run);
+        assert_eq!(dry.scanned_entries, 2);
+        assert_eq!(dry.removed_entries, 1);
+        assert_eq!(dry.remaining_entries, 1);
+        assert_eq!(store.inspect_cross_session().total_entries, 2);
+        assert_eq!(store.inspect_cross_session().stale_entries, 1);
+
+        let real = store.prune_stale_cross_session(false).expect("real prune");
+        assert!(!real.dry_run);
+        assert_eq!(real.scanned_entries, 2);
+        assert_eq!(real.removed_entries, 1);
+        assert_eq!(real.remaining_entries, 1);
+
+        let after = store.inspect_cross_session();
+        assert_eq!(after.total_entries, 1);
+        assert_eq!(after.fresh_entries, 1);
+        assert_eq!(after.stale_entries, 0);
+        assert!(after.entries[0].path.ends_with("fresh.md"));
     }
 }

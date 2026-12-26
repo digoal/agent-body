@@ -305,6 +305,7 @@ impl AutonomyEnvelope {
                 | "feedback_mutate"
                 | "hook_pre"
                 | "hook_post"
+                | "cross_session_digest_prune"
                 | "demo_run"
                 | "benchmark_run"
                 | "scan_policy_upsert"
