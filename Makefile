@@ -115,10 +115,26 @@ endif
 	mkdir -p "$$(dirname "$(INSTALL_PATH)")"
 	install -m 755 $(TARGET) $(INSTALL_PATH)
 	@echo "✅ agent-body 已成功安装至 $(INSTALL_PATH)"
+	@if [ "$(DEPLOY_ENV)" = "sandbox" ] && [ "$(INSTALL_PATH)" != "$(HOME)/.local/bin/agent-body" ] && [ -f "$(HOME)/.local/bin/agent-body" ]; then \
+	  install -m 755 $(TARGET) "$(HOME)/.local/bin/agent-body"; \
+	  echo "✅ 已同步更新 $(HOME)/.local/bin/agent-body (sandbox 双路径防漂移)"; \
+	fi
 	@daemon_bin=$$(ps -eo args= 2>/dev/null | awk '/agent-body[[:space:]]+daemon/ {print $$1; exit}'); \
 	if [ -n "$$daemon_bin" ] && [ "$$daemon_bin" != "$(INSTALL_PATH)" ]; then \
-	  echo "⚠️  检测到运行中的 daemon 二进制为 $$daemon_bin（与 $(INSTALL_PATH) 不一致），WebUI 实测前请同步并重启："; \
-	  echo "   pkill -f 'agent-body daemon' || true; install -m 755 $(INSTALL_PATH) \"$$daemon_bin\""; \
+	  if [ -f "$$daemon_bin" ] && cmp -s "$$daemon_bin" "$(INSTALL_PATH)"; then \
+	    if [ "$(filter restart,$(MAKECMDGOALS))" != "restart" ]; then \
+	      echo "ℹ️  检测到运行中的 daemon ($$daemon_bin) 与 $(INSTALL_PATH) 二进制内容已一致"; \
+	    fi; \
+	  else \
+	    echo "⚠️  检测到运行中的 daemon 二进制为 $$daemon_bin（与 $(INSTALL_PATH) 版本不一致），WebUI 实测前请同步并重启："; \
+	    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$(SYSTEMD_SERVICE)" 2>/dev/null; then \
+	      echo "   make DEPLOY_ENV=sandbox restart"; \
+	    elif command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet "$(SYSTEMD_SERVICE)" 2>/dev/null; then \
+	      echo "   make restart"; \
+	    else \
+	      echo "   install -m 755 $(INSTALL_PATH) \"$$daemon_bin\" && pkill -f 'agent-body daemon' || true"; \
+	    fi; \
+	  fi; \
 	elif [ -n "$$daemon_bin" ] && [ "$(filter restart,$(MAKECMDGOALS))" != "restart" ]; then \
 	  echo "ℹ️  检测到运行中的 daemon ($$daemon_bin)，如需在 WebUI 立即生效请执行 make restart 或重启 daemon"; \
 	fi
