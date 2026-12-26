@@ -94,8 +94,9 @@ pub use read_ledger::{
     SessionLedgerSummary, SubagentLedgerSummary,
 };
 pub use replay_bench::{
-    format_replay_batch_table, run_replay_bench_cli, ReplayBenchBatchReport, ReplayBenchEngine,
-    ReplayBenchOptions, ReplayPolicyStats, ReplaySavingHighlight, ReplaySessionReport,
+    format_replay_batch_table, run_replay_bench_cli, CrossSessionContinuityStats,
+    ReplayBenchBatchReport, ReplayBenchEngine, ReplayBenchOptions, ReplayClientSummary,
+    ReplayPolicyStats, ReplaySavingHighlight, ReplaySessionReport,
 };
 pub use sovereign_ledger::{
     dispatch_body_state_sovereign_ledger, format_sovereign_ledger_table, BrainComparisonRow,

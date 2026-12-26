@@ -7,7 +7,9 @@
 //! - `pytest` / `jest` / `vitest` / `go test` 噪音与通过进度折叠；
 //! - 编译器/Linter 告警按规则码 (`dead_code` / `TS6133` / `clippy::...` / ruff/eslint) 聚类计数。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::hooks::distill::DistillKind;
 
 /// 从 `path:line:...` 风格搜索命中行安全提取文件路径。
 ///
@@ -649,6 +651,145 @@ pub(crate) fn cluster_repeated_diagnostics(lines: &[String], exit_code: i32) -> 
     out
 }
 
+fn is_codegraph_explore_output(lines: &[&str]) -> bool {
+    lines
+        .iter()
+        .take(5)
+        .any(|l| l.trim_start().starts_with("**Exploration:"))
+        || (lines.iter().any(|l| l.contains("**Blast radius"))
+            && lines.iter().any(|l| l.contains("**Source Code**")))
+}
+
+fn is_git_status_output(lines: &[&str]) -> bool {
+    if lines.iter().any(|l| l.starts_with("diff --git ")) {
+        return false;
+    }
+    let has_long_header = lines.iter().take(6).any(|l| {
+        let t = l.trim();
+        t.starts_with("On branch ")
+            || t.starts_with("HEAD detached at ")
+            || t.starts_with("Not currently on any branch")
+    });
+    let has_long_section = lines.iter().any(|l| {
+        let t = l.trim();
+        t.starts_with("Changes not staged for commit:")
+            || t.starts_with("Changes to be committed:")
+            || t.starts_with("Untracked files:")
+            || t.starts_with("Unmerged paths:")
+    });
+    if has_long_header && has_long_section {
+        return true;
+    }
+    let non_empty: Vec<&str> = lines.iter().copied().filter(|l| !l.trim().is_empty()).collect();
+    if non_empty.is_empty() {
+        return false;
+    }
+    let porcelain_hits = non_empty.iter().filter(|l| parse_porcelain_entry(l).is_some()).count();
+    porcelain_hits >= 4 && porcelain_hits * 4 >= non_empty.len() * 3
+}
+
+fn is_git_log_output(lines: &[&str]) -> bool {
+    if lines.iter().any(|l| l.starts_with("diff --git ")) {
+        return false;
+    }
+    lines.iter().filter(|l| is_git_commit_header(l)).count() >= 3
+}
+
+fn is_adaptive_build_noise_line(line: &str) -> bool {
+    let t = line.trim_start();
+    let trimmed = t.trim_end();
+    t.starts_with("Compiling ")
+        || t.starts_with("Downloading ")
+        || t.starts_with("Downloaded ")
+        || t.starts_with("Fetching ")
+        || t.starts_with("Updating ")
+        || t.starts_with("Checking ")
+        || t.starts_with("Blocking waiting ")
+        || t.starts_with("Locking ")
+        || t.starts_with("Fresh ")
+        || ((trimmed.starts_with("test ") || trimmed.starts_with("test_"))
+            && trimmed.ends_with("... ok"))
+        || trimmed.starts_with("--- PASS:")
+        || trimmed.starts_with("PASS ")
+        || trimmed.ends_with(" PASSED")
+        || is_runner_boilerplate_line(line)
+        || is_runner_passing_line(line)
+        || extract_diagnostic_rule_code(line).is_some()
+}
+
+/// 中等窗口（`20..=max_lines` 行且 `900..=max_bytes` 字节）自适应语义蒸馏激活判断。
+///
+/// - `BuildTest`：当高噪行（编译进度、通过用例、runner 样板或重复规则告警）>= 10 且占比 >= 35% 时，
+///   保留原始 `max_lines` 上限仅做无损语义折叠与规则聚类（零非噪行截断）。
+/// - `GitDiff`：仅针对 `git status` / `git log` 开启中等窗口折叠，绝不碰中小型原始代码 diff 补丁。
+/// - `SearchList`：跳过 `codegraph explore`，仅在 `>= 45` 行且单/少文件高度聚集时开启折叠。
+/// - 其余非结构化类型直接返回 `None`。
+pub(crate) fn adaptive_effective_max_lines(
+    kind: DistillKind,
+    lines: &[&str],
+    cleaned_len: usize,
+    max_lines: usize,
+) -> Option<usize> {
+    if lines.len() < 20 || cleaned_len < 900 {
+        return None;
+    }
+    match kind {
+        DistillKind::BuildTest => {
+            let noise_hits = lines
+                .iter()
+                .filter(|l| is_adaptive_build_noise_line(l))
+                .count();
+            if noise_hits >= 10 && noise_hits.saturating_mul(100) >= lines.len().saturating_mul(35) {
+                Some(max_lines)
+            } else {
+                None
+            }
+        }
+        DistillKind::GitDiff => {
+            if is_git_status_output(lines) || is_git_log_output(lines) {
+                Some((lines.len() / 2).clamp(20, max_lines))
+            } else {
+                None
+            }
+        }
+        DistillKind::SearchList => {
+            if is_codegraph_explore_output(lines) || lines.len() < 45 {
+                return None;
+            }
+            let mut hit_count = 0usize;
+            let mut unique_files: HashSet<&str> = HashSet::new();
+            for l in lines {
+                if let Some(p) = extract_search_hit_path(l) {
+                    hit_count += 1;
+                    unique_files.insert(p);
+                }
+            }
+            let uf = unique_files.len();
+            if hit_count.saturating_mul(100) >= lines.len().saturating_mul(70)
+                && uf > 0
+                && hit_count >= uf.saturating_mul(6)
+            {
+                Some((lines.len() / 2).clamp(24, max_lines))
+            } else {
+                None
+            }
+        }
+        DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => None,
+    }
+}
+
+/// 自适应中等窗口 ROI 门槛：净省须明显跑赢 ~160 B 蒸馏尾标开销，杜绝低收益/负收益截断。
+pub(crate) fn meets_adaptive_distill_roi(
+    cleaned_len: usize,
+    raw_lines: usize,
+    out_bytes: usize,
+    out_lines: usize,
+) -> bool {
+    cleaned_len.saturating_sub(out_bytes) >= 320
+        && out_bytes.saturating_mul(100) <= cleaned_len.saturating_mul(78)
+        && raw_lines.saturating_sub(out_lines) >= 8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -794,5 +935,81 @@ Date:   Sat Dec 26 13:00:00 2026 +0800
         assert!(is_runner_failure_anchor("--- FAIL: TestFoo (0.01s)"));
         assert!(is_runner_failure_anchor("E   AssertionError: 1 != 2"));
         assert!(is_runner_failure_anchor("● suite › case"));
+    }
+
+    #[test]
+    fn test_adaptive_build_test_medium_window_folds_noise_and_keeps_failure() {
+        use crate::hooks::distill::distill_output;
+
+        let mut lines = Vec::new();
+        for i in 0..55 {
+            lines.push(format!("test module::tests::passing_case_{:02} ... ok", i));
+        }
+        lines.push("test module::tests::broken_case ... FAILED".to_string());
+        lines.push("thread 'broken_case' panicked at src/lib.rs:99:5:".to_string());
+        lines.push("assertion `left == right` failed".to_string());
+        lines.push("test result: FAILED. 55 passed; 1 failed".to_string());
+        let raw = lines.join("\n");
+        assert!(raw.lines().count() <= 120 && raw.len() <= 6144);
+
+        let res = distill_output(&raw, DistillKind::BuildTest, 101, 120, 6144);
+        assert!(res.distilled, "medium-window noisy cargo test must activate adaptive distill");
+        assert!(res.out_bytes * 2 < res.raw_bytes, "expected >50% compression: {} -> {}", res.raw_bytes, res.out_bytes);
+        assert!(res.text.contains("broken_case ... FAILED"));
+        assert!(res.text.contains("panicked at src/lib.rs:99:5:"));
+        assert!(res.text.contains("assertion `left == right` failed"));
+    }
+
+    #[test]
+    fn test_adaptive_git_status_vs_git_diff_patch() {
+        use crate::hooks::distill::distill_output;
+
+        // 1. Medium dirty git status -> SHOULD activate adaptive distill
+        let mut status_lines = vec![
+            "On branch main".to_string(),
+            "Changes not staged for commit:".to_string(),
+            "  (use \"git add <file>...\" to update what will be committed)".to_string(),
+        ];
+        for i in 0..55 {
+            status_lines.push(format!("\tmodified:   src/hooks/worker_module_{:02}.rs", i));
+        }
+        let status_raw = status_lines.join("\n");
+        assert!(status_raw.lines().count() <= 120 && status_raw.len() <= 6144);
+        let status_res = distill_output(&status_raw, DistillKind::GitDiff, 0, 120, 6144);
+        assert!(status_res.distilled, "medium git status must compress adaptively");
+        assert!(status_res.text.contains("On branch main"));
+        assert!(status_res.text.contains("按目录聚类折叠"));
+
+        // 2. Medium raw git diff patch -> MUST stay 100% lossless (distilled=false)
+        let mut diff_lines = vec![
+            "diff --git a/src/foo.rs b/src/foo.rs".to_string(),
+            "--- a/src/foo.rs".to_string(),
+            "+++ b/src/foo.rs".to_string(),
+        ];
+        for i in 0..50 {
+            diff_lines.push(format!("+let meaningful_value_{i} = compute({i});"));
+        }
+        let diff_raw = diff_lines.join("\n");
+        let diff_res = distill_output(&diff_raw, DistillKind::GitDiff, 0, 120, 6144);
+        assert!(!diff_res.distilled, "medium raw git diff patch must remain untouched");
+    }
+
+    #[test]
+    fn test_adaptive_roi_guard_skips_dense_medium_outputs() {
+        use crate::hooks::distill::distill_output;
+
+        let generic_raw = (0..50)
+            .map(|i| format!("unique domain telemetry record #{i}: latency={}ms status=active", i * 7))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gen_res = distill_output(&generic_raw, DistillKind::Generic, 0, 120, 6144);
+        assert!(!gen_res.distilled);
+
+        let build_dense_raw = (0..40)
+            .map(|i| format!("warning: domain invariant check detail line #{i} requires review"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let build_res = distill_output(&build_dense_raw, DistillKind::BuildTest, 0, 120, 6144);
+        assert!(!build_res.distilled);
     }
 }

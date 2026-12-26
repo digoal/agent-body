@@ -10,19 +10,23 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::hooks::distill::{distill_output, DistillKind};
 use crate::hooks::read_ledger_helpers::{
     base_name, compute_overlap_trim, extract_read_path, has_byte_offset, is_binary_ext,
     is_fully_covered, merge_intervals,
 };
-pub use crate::hooks::replay_bench_helpers::format_replay_batch_table;
+pub use crate::hooks::replay_bench_helpers::{
+    format_replay_batch_table, CrossSessionContinuityStats, ReplayClientSummary,
+};
 use crate::hooks::replay_bench_helpers::{
-    estimate_tokens, has_failure_anchor, parse_read_output_layout, parse_transcript_events,
+    aggregate_by_client, compute_cross_session_continuity, estimate_tokens, has_failure_anchor,
+    is_command_tool_name, is_edit_tool_name, parse_read_output_layout, parse_transcript_events,
     simulate_awk_cap, split_agy_command_output, summarize_target, ReplayEvent,
 };
 use crate::hooks::token_audit::{TokenAuditAnalyzer, TokenAuditOptions};
+use crate::hooks::token_audit_clients::infer_brain_client_from_path;
 use crate::hooks::token_audit_helpers::{
     extract_distill_savings_from_output, round1, select_file_from_path,
 };
@@ -30,6 +34,7 @@ use crate::hooks::token_guard::{
     has_any_slice_args, is_bounded_slice_args, is_noise_or_minified_path, TokenGuardDecision,
     TokenGuardEngine, TokenGuardPolicy,
 };
+use crate::hooks::token_guard_cmd::normalize_command_args_for_eval;
 use crate::hooks::watermark::{
     apply_watermark_to_policy, compute_tier_with_hysteresis, resolve_effective_window,
     ContextWatermarkTier,
@@ -50,6 +55,7 @@ pub struct ReplayBenchOptions {
     pub latest: usize,
     pub compact_only: bool,
     pub context_window: Option<usize>,
+    pub client: Option<String>,
     pub json: bool,
 }
 
@@ -61,6 +67,7 @@ impl Default for ReplayBenchOptions {
             latest: 3,
             compact_only: false,
             context_window: None,
+            client: None,
             json: false,
         }
     }
@@ -113,6 +120,8 @@ pub struct ReplaySavingHighlight {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplaySessionReport {
     pub conversation_id: String,
+    #[serde(default)]
+    pub brain_client: String,
     pub transcript_path: String,
     pub used_full_transcript: bool,
     pub total_events: usize,
@@ -143,6 +152,10 @@ pub struct ReplayBenchBatchReport {
     pub total_dynamic_saved_pct: f64,
     pub total_watermark_extra_saved_bytes: i64,
     pub overall_failure_stack_preservation_pct: f64,
+    #[serde(default)]
+    pub by_client: Vec<ReplayClientSummary>,
+    #[serde(default)]
+    pub cross_session: CrossSessionContinuityStats,
     pub sessions: Vec<ReplaySessionReport>,
 }
 
@@ -336,7 +349,7 @@ impl ReplayRunner {
         let lower = tool_name.trim().to_ascii_lowercase();
         let policy = self.effective_policy();
 
-        if matches!(lower.as_str(), "write_file" | "edit_file" | "write" | "edit") {
+        if is_edit_tool_name(&lower) {
             if let Some(p) = extract_read_path(args) {
                 self.ledger.invalidate(&p.replace('\\', "/"));
             }
@@ -346,7 +359,7 @@ impl ReplayRunner {
             return;
         }
 
-        if matches!(lower.as_str(), "run_command" | "bash" | "exec" | "shell") {
+        if is_command_tool_name(&lower) {
             self.process_command_tool(step_index, tool_name, args, output, &policy);
             return;
         }
@@ -424,17 +437,14 @@ impl ReplayRunner {
         }
 
         self.stats.baseline_bytes = self.stats.baseline_bytes.saturating_add(len);
-        let (hdr_bytes, exit_code, body) = split_agy_command_output(output);
+        let (hdr_bytes, exit_code, body_cow) = split_agy_command_output(output);
+        let body = body_cow.as_ref();
         let has_fail = exit_code != 0 && has_failure_anchor(body);
         if has_fail {
             self.stats.failure_anchor_total = self.stats.failure_anchor_total.saturating_add(1);
         }
 
-        let eval_args = if args.get("CommandLine").is_none() && args.get("command").is_none() {
-            json!({})
-        } else {
-            args.clone()
-        };
+        let eval_args = normalize_command_args_for_eval(args);
         let decision = TokenGuardEngine::evaluate("run_command", &eval_args, policy);
 
         if let TokenGuardDecision::Overwrite { overwrite, .. } = decision {
@@ -727,7 +737,7 @@ impl ReplayBenchEngine {
             compact_only: opts.compact_only,
             no_cache: true,
             json: opts.json,
-            client: None,
+            client: opts.client.clone(),
             sovereign: false,
         };
         let targets = analyzer.resolve_targets(&audit_opts)?;
@@ -736,14 +746,20 @@ impl ReplayBenchEngine {
         }
 
         let mut sessions = Vec::with_capacity(targets.len());
+        let mut session_events: Vec<(String, Vec<ReplayEvent>)> = Vec::with_capacity(targets.len());
         let mut total_baseline = 0u64;
         let mut total_static = 0u64;
         let mut total_dynamic = 0u64;
         let mut fail_total = 0usize;
         let mut fail_preserved = 0usize;
 
-        for (conv_id, tp, used_full, _client) in targets {
-            let rep = Self::replay_single(&conv_id, &tp, used_full, &eff_policy, window_tokens)?;
+        for (conv_id, tp, used_full, client) in targets {
+            let events = parse_transcript_events(&tp)?;
+            let mut rep =
+                Self::replay_events(&conv_id, &tp, used_full, &events, &eff_policy, window_tokens);
+            if !client.trim().is_empty() {
+                rep.brain_client = client;
+            }
             total_baseline = total_baseline.saturating_add(rep.baseline_bytes);
             total_static =
                 total_static.saturating_add(rep.static_normal.net_treatment_bytes);
@@ -752,9 +768,12 @@ impl ReplayBenchEngine {
             fail_total = fail_total.saturating_add(rep.dynamic_watermark.failure_anchor_total);
             fail_preserved =
                 fail_preserved.saturating_add(rep.dynamic_watermark.failure_anchor_preserved);
+            session_events.push((conv_id, events));
             sessions.push(rep);
         }
 
+        let by_client = aggregate_by_client(&sessions);
+        let cross_session = compute_cross_session_continuity(&session_events);
         let total_static_saved = total_baseline.saturating_sub(total_static);
         let total_dynamic_saved = total_baseline.saturating_sub(total_dynamic);
         let static_pct = if total_baseline > 0 {
@@ -787,6 +806,8 @@ impl ReplayBenchEngine {
             total_dynamic_saved_pct: dynamic_pct,
             total_watermark_extra_saved_bytes: extra_saved,
             overall_failure_stack_preservation_pct: overall_fail_pct,
+            by_client,
+            cross_session,
             sessions,
         })
     }
@@ -800,6 +821,24 @@ impl ReplayBenchEngine {
         window_tokens: u64,
     ) -> Result<ReplaySessionReport> {
         let events = parse_transcript_events(transcript_path)?;
+        Ok(Self::replay_events(
+            conversation_id,
+            transcript_path,
+            used_full_transcript,
+            &events,
+            base_policy,
+            window_tokens,
+        ))
+    }
+
+    fn replay_events(
+        conversation_id: &str,
+        transcript_path: &Path,
+        used_full_transcript: bool,
+        events: &[ReplayEvent],
+        base_policy: &TokenGuardPolicy,
+        window_tokens: u64,
+    ) -> ReplaySessionReport {
         let total_events = events.len();
         let mut checkpoint_count = 0u64;
         let mut peak_context_tokens = 0u64;
@@ -809,7 +848,7 @@ impl ReplayBenchEngine {
         let mut static_runner = ReplayRunner::new(base_policy.clone(), false, window_tokens);
         let mut dynamic_runner = ReplayRunner::new(base_policy.clone(), true, window_tokens);
 
-        for ev in &events {
+        for ev in events {
             match ev {
                 ReplayEvent::Checkpoint => {
                     checkpoint_count = checkpoint_count.saturating_add(1);
@@ -843,8 +882,9 @@ impl ReplayBenchEngine {
         let watermark_extra_saved_bytes = (static_normal.net_treatment_bytes as i64)
             .saturating_sub(dynamic_watermark.net_treatment_bytes as i64);
 
-        Ok(ReplaySessionReport {
+        ReplaySessionReport {
             conversation_id: conversation_id.to_string(),
+            brain_client: infer_brain_client_from_path(transcript_path),
             transcript_path: transcript_path.to_string_lossy().to_string(),
             used_full_transcript,
             total_events,
@@ -858,7 +898,7 @@ impl ReplayBenchEngine {
             dynamic_watermark,
             watermark_extra_saved_bytes,
             top_savings: top_highlights.into_iter().take(5).collect(),
-        })
+        }
     }
 }
 
@@ -880,6 +920,7 @@ pub fn run_replay_bench_cli(opts: &ReplayBenchOptions, policy: &TokenGuardPolicy
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::fs;
 
     #[test]

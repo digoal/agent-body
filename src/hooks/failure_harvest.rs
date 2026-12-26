@@ -20,8 +20,8 @@ use serde_json::{json, Value};
 use crate::benchmark::provenance::sha256_hex;
 use crate::hooks::replay_bench::{ReplayBenchEngine, ReplayBenchOptions};
 use crate::hooks::replay_bench_helpers::{
-    has_failure_anchor, parse_transcript_events, split_agy_command_output, summarize_target,
-    ReplayEvent,
+    has_failure_anchor, is_command_tool_name, parse_transcript_events, split_agy_command_output,
+    summarize_target, ReplayEvent,
 };
 use crate::hooks::token_audit::{TokenAuditAnalyzer, TokenAuditOptions};
 use crate::hooks::token_guard::{TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy};
@@ -62,6 +62,7 @@ pub struct HarvestOptions {
     pub window: String,
     pub min_raw_bytes: usize,
     pub include_audit: bool,
+    pub client: Option<String>,
     pub out: Option<PathBuf>,
     pub json: bool,
 }
@@ -76,6 +77,7 @@ impl Default for HarvestOptions {
             window: "7d".to_string(),
             min_raw_bytes: 4096,
             include_audit: true,
+            client: None,
             out: None,
             json: false,
         }
@@ -88,6 +90,8 @@ pub struct HarvestedCase {
     pub signature_sha256: String,
     /// `"transcript"` | `"audit"`
     pub source: String,
+    #[serde(default)]
+    pub brain_client: String,
     /// `"command_failure"` | `"high_noise_output"` | `"unbounded_read"` | `"unbounded_search"` | `"audit_friction"`
     pub category: String,
     pub tool_name: String,
@@ -158,7 +162,7 @@ impl FailureHarvester {
             compact_only: opts.compact_only,
             no_cache: true,
             json: opts.json,
-            client: None,
+            client: opts.client.clone(),
             sovereign: false,
         };
         let targets = match analyzer.resolve_targets(&audit_opts) {
@@ -171,7 +175,7 @@ impl FailureHarvester {
             }
         };
 
-        for (_conv_id, tp, _used_full, _client) in &targets {
+        for (_conv_id, tp, _used_full, brain_client) in &targets {
             let events = parse_transcript_events(tp)
                 .with_context(|| format!("解析 transcript 失败: {}", tp.display()))?;
             scanned_sessions += 1;
@@ -198,6 +202,7 @@ impl FailureHarvester {
                             HarvestedCase {
                                 signature_sha256: sig,
                                 source: "transcript".to_string(),
+                                brain_client: brain_client.clone(),
                                 category,
                                 tool_name,
                                 target_summary,
@@ -265,6 +270,7 @@ impl FailureHarvester {
                         HarvestedCase {
                             signature_sha256: sig,
                             source: "audit".to_string(),
+                            brain_client: "audit".to_string(),
                             category: "audit_friction".to_string(),
                             tool_name,
                             target_summary,
@@ -306,6 +312,7 @@ impl FailureHarvester {
                         latest: 1,
                         compact_only: false,
                         context_window: None,
+                        client: None,
                         json: true,
                     },
                     policy,
@@ -348,9 +355,9 @@ fn classify_transcript_event(
     policy: &TokenGuardPolicy,
 ) -> Option<(String, i32, bool)> {
     let lower = tool_name.trim().to_ascii_lowercase();
-    if matches!(lower.as_str(), "run_command" | "bash" | "exec" | "shell") {
-        let (_hdr, exit_code, body) = split_agy_command_output(output);
-        let has_anchor = has_failure_anchor(body);
+    if is_command_tool_name(&lower) {
+        let (_hdr, exit_code, body_cow) = split_agy_command_output(output);
+        let has_anchor = has_failure_anchor(body_cow.as_ref());
         if exit_code != 0 || has_anchor {
             return Some(("command_failure".to_string(), exit_code, has_anchor));
         }

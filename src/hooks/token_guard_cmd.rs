@@ -276,6 +276,20 @@ fn is_bounded_git_subcmd(seg: &str) -> bool {
     if starts_with_subcmd(seg, "git", &["show"]) {
         return has_token(seg, &["--stat", "--name-only", "--name-status", "-s", "--no-patch"]);
     }
+    if starts_with_subcmd(seg, "git", &["status"]) {
+        return !has_token(
+            seg,
+            &[
+                "-v",
+                "--verbose",
+                "-u",
+                "-uall",
+                "--untracked-files",
+                "--untracked-files=all",
+                "--ignored",
+            ],
+        );
+    }
     starts_with_subcmd(seg, "git", &["log"]) && {
         let toks: Vec<&str> = seg.split_whitespace().skip(2).collect();
         find_flag_value(&toks, &["-n", "--max-count"], &["--max-count="], Some('n'), true)
@@ -312,7 +326,9 @@ fn detect_distill_target(cmd: &str) -> Option<DistillKind> {
             {
                 return Some(DistillKind::BuildTest);
             }
-            if starts_with_subcmd(s, "git", &["diff", "show", "log"]) && !is_bounded_git_subcmd(s) {
+            if starts_with_subcmd(s, "git", &["diff", "show", "log", "status"])
+                && !is_bounded_git_subcmd(s)
+            {
                 return Some(DistillKind::GitDiff);
             }
             if (starts_with_word(s, "curl") || starts_with_word(s, "wget")) && !is_bounded_curl(s) {
@@ -354,20 +370,47 @@ fn wrap_with_distill(cmd: &str, kind: DistillKind, max_lines: usize, max_bytes: 
     )
 }
 
+/// 将字符串或数组形式的命令参数（如 Codex `["bash", "-lc", "cargo test"]`）
+/// 归一化为只读评估用 JSON（绝不用于原地改写客户端 schema）。
+pub(crate) fn normalize_command_args_for_eval(args: &Value) -> Value {
+    for key in ["CommandLine", "command", "cmd"] {
+        if let Some(v) = args.get(key) {
+            if v.is_string() {
+                return args.clone();
+            }
+            if let Some(arr) = v.as_array() {
+                let parts: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                let extracted = if parts.len() >= 3
+                    && matches!(parts[1], "-c" | "-lc")
+                    && (parts[0].ends_with("bash")
+                        || parts[0].ends_with("sh")
+                        || parts[0].ends_with("zsh"))
+                {
+                    parts[2].to_string()
+                } else {
+                    parts.join(" ")
+                };
+                return json!({ "command": extracted });
+            }
+        }
+    }
+    json!({})
+}
+
 pub(super) fn evaluate_command(args: &Value, policy: &TokenGuardPolicy) -> TokenGuardDecision {
-    let cmd_key = if args.get("CommandLine").is_some() {
-        "CommandLine"
-    } else if args.get("command").is_some() {
-        "command"
+    let (cmd_key, cmd) = if let Some(s) = args.get("CommandLine").and_then(|v| v.as_str()) {
+        ("CommandLine", s)
+    } else if let Some(s) = args.get("command").and_then(|v| v.as_str()) {
+        ("command", s)
+    } else if let Some(s) = args.get("cmd").and_then(|v| v.as_str()) {
+        ("cmd", s)
     } else {
-        "cmd"
+        // 拒绝原地覆写非字符串（如数组）命令字段，防止破坏客户端参数 schema
+        return TokenGuardDecision::Pass;
     };
-    let cmd = args
-        .get("CommandLine")
-        .or_else(|| args.get("command"))
-        .or_else(|| args.get("cmd"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
     let stripped = cmd.trim();
     if stripped.is_empty() {
         return TokenGuardDecision::Pass;

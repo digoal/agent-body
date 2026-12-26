@@ -367,6 +367,8 @@ pub(crate) enum HooksCommands {
         compact_only: bool,
         #[arg(long, help = "覆盖用于动态水位档位测算的上下文窗口大小（如 200000）")]
         context_window: Option<usize>,
+        #[arg(long, help = "过滤大脑客户端：antigravity / claude / codex / all")]
+        client: Option<String>,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]
         json: bool,
     },
@@ -393,6 +395,8 @@ pub(crate) enum HooksCommands {
             help = "是否只读附着 audit_events 中的 IN_AGENT 摩擦事件"
         )]
         include_audit: bool,
+        #[arg(long, help = "过滤大脑客户端：antigravity / claude / codex / all")]
+        client: Option<String>,
         #[arg(long, help = "导出同构回归 JSONL 文件路径（0o600 权限，并自动执行 ReplayBench 回放自检）")]
         out: Option<PathBuf>,
         #[arg(long, default_value_t = false, help = "以 JSON 格式输出")]

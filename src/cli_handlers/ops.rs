@@ -202,6 +202,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     latest,
                     compact_only,
                     context_window,
+                    client,
                     json,
                 } => {
                     let opts = agent_body::hooks::ReplayBenchOptions {
@@ -210,6 +211,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         latest,
                         compact_only,
                         context_window,
+                        client,
                         json,
                     };
                     agent_body::hooks::bridge::handle_cli_replay_bench(&opts, cfg)?;
@@ -222,6 +224,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     window,
                     min_raw_bytes,
                     include_audit,
+                    client,
                     out,
                     json,
                 } => {
@@ -233,6 +236,7 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         window,
                         min_raw_bytes,
                         include_audit,
+                        client,
                         out,
                         json,
                     };

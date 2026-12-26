@@ -235,7 +235,17 @@ impl TokenGuardEngine {
         if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
             return evaluate_read(&lower, args, policy);
         }
-        if matches!(lower.as_str(), "run_command" | "bash" | "exec") {
+        if matches!(
+            lower.as_str(),
+            "run_command"
+                | "bash"
+                | "exec"
+                | "shell"
+                | "exec_command"
+                | "shell_command"
+                | "container.exec"
+                | "local_shell_call"
+        ) {
             return crate::hooks::token_guard_cmd::evaluate_command(args, policy);
         }
         if matches!(
@@ -692,6 +702,13 @@ mod tests {
             &policy,
         );
         assert_eq!(d_compound, TokenGuardDecision::Pass);
+
+        let d_status_verbose = TokenGuardEngine::evaluate(
+            "run_command",
+            &json!({"CommandLine": "git status --verbose"}),
+            &policy,
+        );
+        assert!(matches!(d_status_verbose, TokenGuardDecision::Overwrite { .. }));
     }
 
     #[test]

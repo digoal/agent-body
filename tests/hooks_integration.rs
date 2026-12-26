@@ -765,6 +765,7 @@ fn test_failure_harvest_redacts_dedups_and_replays_roundtrip() {
         window: "7d".to_string(),
         min_raw_bytes: 512,
         include_audit: false,
+        client: None,
         out: Some(out_jsonl.clone()),
         json: true,
     };
@@ -809,6 +810,7 @@ fn test_failure_harvest_redacts_dedups_and_replays_roundtrip() {
             latest: 1,
             compact_only: false,
             context_window: Some(200_000),
+            client: None,
             json: true,
         },
         &policy,
@@ -818,6 +820,166 @@ fn test_failure_harvest_redacts_dedups_and_replays_roundtrip() {
     assert!(
         (rb.overall_failure_stack_preservation_pct - 100.0).abs() < f64::EPSILON
     );
+}
+
+#[test]
+fn test_multi_client_replay_bench_and_harvest_cross_session() {
+    use agent_body::hooks::{
+        FailureHarvester, HarvestOptions, ReplayBenchEngine, ReplayBenchOptions,
+        TokenAuditAnalyzer, TokenGuardPolicy,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let agy_root = tmp.path().join("agy");
+    let claude_root = tmp.path().join("claude");
+    let codex_root = tmp.path().join("codex");
+    let agy_dir = agy_root.join("sess-agy-1").join(".system_generated").join("logs");
+    std::fs::create_dir_all(&agy_dir).expect("mkdir agy");
+    std::fs::create_dir_all(&claude_root).expect("mkdir claude");
+    std::fs::create_dir_all(&codex_root).expect("mkdir codex");
+
+    let shared_file_body: String = (1..=40)
+        .map(|i| format!("pub fn shared_logic_{i}() -> usize {{ {i} * 2 }}\n"))
+        .collect();
+    let noisy_test_body: String = (1..=60)
+        .map(|i| format!("test suite::case_{i:02} ... ok\n"))
+        .chain(std::iter::once(
+            "test suite::boom ... FAILED\nerror[E0308]: mismatched types\n".to_string(),
+        ))
+        .collect();
+
+    // 1. AGY 会话：读取 shared.rs
+    let agy_lines = [
+        serde_json::json!({
+            "type": "PLANNER_RESPONSE",
+            "step_index": 1,
+            "tool_calls": [{ "name": "read_file", "args": { "Path": "/repo/src/shared.rs" } }]
+        }),
+        serde_json::json!({
+            "type": "GENERIC",
+            "step_index": 2,
+            "content": shared_file_body
+        }),
+    ];
+    std::fs::write(
+        agy_dir.join("transcript_full.jsonl"),
+        agy_lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+    )
+    .expect("write agy");
+
+    // 2. Claude 会话：数组 tool_result 重复读取 shared.rs + 失败 Bash
+    let claude_lines = [
+        serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    { "type": "tool_use", "id": "tu1", "name": "Read", "input": { "file_path": "/repo/src/shared.rs" } },
+                    { "type": "tool_use", "id": "tu2", "name": "Bash", "input": { "command": "cargo test" } }
+                ]
+            }
+        }),
+        serde_json::json!({
+            "type": "user",
+            "message": {
+                "content": [
+                    { "type": "tool_result", "tool_use_id": "tu1", "content": [{ "type": "text", "text": shared_file_body }] },
+                    { "type": "tool_result", "tool_use_id": "tu2", "content": [{ "type": "text", "text": format!("Exit code 1\n{}", noisy_test_body) }] }
+                ]
+            }
+        }),
+    ];
+    std::fs::write(
+        claude_root.join("claude-001.jsonl"),
+        claude_lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+    )
+    .expect("write claude");
+
+    // 3. Codex 会话：exec_command JSON 封装输出 + 失败锚点 + 重复读取 shared.rs
+    let codex_lines = [
+        serde_json::json!({
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "call_id": "cx1",
+                "name": "exec_command",
+                "arguments": "{\"cmd\":\"cargo test --lib\"}"
+            }
+        }),
+        serde_json::json!({
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "cx1",
+                "output": serde_json::json!({ "output": noisy_test_body, "metadata": { "exit_code": 101 } }).to_string()
+            }
+        }),
+    ];
+    std::fs::write(
+        codex_root.join("rollout-codex-001.jsonl"),
+        codex_lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+    )
+    .expect("write codex");
+
+    let analyzer = TokenAuditAnalyzer::with_multi_brain_dirs(
+        tmp.path().join("cache"),
+        tmp.path().join("ledger"),
+        agy_root,
+        claude_root,
+        codex_root,
+    );
+    let policy = TokenGuardPolicy::default();
+
+    // 全量跨客户端回放
+    let all = ReplayBenchEngine::run(
+        &analyzer,
+        &ReplayBenchOptions {
+            latest: 10,
+            client: Some("all".to_string()),
+            ..ReplayBenchOptions::default()
+        },
+        &policy,
+    )
+    .expect("replay all");
+    assert_eq!(all.scanned_sessions, 3);
+    assert_eq!(all.by_client.len(), 3, "expected 3 clients: {:?}", all.by_client);
+    assert_eq!(all.cross_session.cross_session_reread_files, 1);
+    assert_eq!(all.cross_session.cross_session_repeat_reads, 1);
+    assert!(all.cross_session.cross_session_repeat_read_bytes > 0);
+    assert!((all.overall_failure_stack_preservation_pct - 100.0).abs() < f64::EPSILON);
+
+    // 单客户端过滤：claude / codex
+    let claude_only = ReplayBenchEngine::run(
+        &analyzer,
+        &ReplayBenchOptions {
+            latest: 10,
+            client: Some("claude".to_string()),
+            ..ReplayBenchOptions::default()
+        },
+        &policy,
+    )
+    .expect("replay claude");
+    assert_eq!(claude_only.scanned_sessions, 1);
+    assert_eq!(claude_only.sessions[0].brain_client, "claude");
+    assert!(claude_only.total_dynamic_saved_pct > 20.0);
+
+    let codex_harvest = FailureHarvester::harvest(
+        &analyzer,
+        None,
+        &HarvestOptions {
+            latest: 10,
+            include_audit: false,
+            client: Some("codex".to_string()),
+            min_raw_bytes: 512,
+            ..HarvestOptions::default()
+        },
+        &policy,
+    )
+    .expect("harvest codex");
+    assert_eq!(codex_harvest.scanned_sessions, 1);
+    assert_eq!(codex_harvest.unique_cases, 1);
+    assert_eq!(codex_harvest.cases[0].brain_client, "codex");
+    assert_eq!(codex_harvest.cases[0].exit_code, 101);
+    assert!(codex_harvest.cases[0].has_failure_anchor);
 }
 
 

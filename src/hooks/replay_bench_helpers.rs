@@ -3,19 +3,107 @@
 //! 从未截断 `transcript_full.jsonl`（兼容 `transcript.jsonl` 与 Claude JSONL）解析完整调用链，
 //! 提取真实命令输出正文、退化退出码、`read_file` 行区间布局与失败堆栈锚点，并渲染中文对比报表。
 
-use std::collections::VecDeque;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::hooks::read_ledger_helpers::extract_read_path;
 use crate::hooks::replay_bench::{ReplayBenchBatchReport, ReplayPolicyStats, ReplaySessionReport};
+use crate::hooks::token_audit_clients::extract_text_or_blocks;
 use crate::hooks::token_audit_helpers::{extract_target_hint, round1};
 use crate::hooks::watermark::extract_context_tokens;
 
 const BYTES_PER_TOKEN_EST: f64 = 3.5;
+
+/// 多客户端聚合回放汇总
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ReplayClientSummary {
+    pub brain_client: String,
+    pub sessions: usize,
+    pub tool_executions: usize,
+    pub baseline_bytes: u64,
+    pub static_net_bytes: u64,
+    pub dynamic_net_bytes: u64,
+    pub dynamic_saved_bytes: u64,
+    pub dynamic_saved_pct: f64,
+    pub failure_stack_preservation_pct: f64,
+}
+
+/// 跨会话连续性诊断（量化多会话之间未发生编辑却重复读取同一文件的字节开销）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CrossSessionContinuityStats {
+    pub unique_files_read: usize,
+    pub cross_session_reread_files: usize,
+    pub cross_session_repeat_reads: usize,
+    pub cross_session_repeat_read_bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+struct PendingToolCall {
+    id: Option<String>,
+    name: String,
+    args: Value,
+}
+
+fn pop_matching_pending(
+    pending: &mut VecDeque<PendingToolCall>,
+    call_id: Option<&str>,
+) -> (String, Value) {
+    if let Some(id) = call_id.filter(|s| !s.is_empty()) {
+        if let Some(pos) = pending
+            .iter()
+            .position(|entry| entry.id.as_deref() == Some(id))
+        {
+            if let Some(entry) = pending.remove(pos) {
+                return (entry.name, entry.args);
+            }
+        }
+    }
+    pending
+        .pop_front()
+        .map(|entry| (entry.name, entry.args))
+        .unwrap_or_else(|| ("unknown_tool".to_string(), json!({})))
+}
+
+fn parse_tool_args_value(raw: Option<&Value>) -> Value {
+    let Some(v) = raw else {
+        return json!({});
+    };
+    if let Some(s) = v.as_str() {
+        serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({ "cmd": s }))
+    } else if v.is_object() {
+        v.clone()
+    } else {
+        json!({})
+    }
+}
+
+pub(crate) fn is_command_tool_name(lower: &str) -> bool {
+    matches!(
+        lower,
+        "run_command"
+            | "bash"
+            | "exec"
+            | "shell"
+            | "exec_command"
+            | "shell_command"
+            | "container.exec"
+            | "local_shell_call"
+    )
+}
+
+pub(crate) fn is_edit_tool_name(lower: &str) -> bool {
+    matches!(
+        lower,
+        "write_file" | "edit_file" | "write" | "edit" | "apply_patch"
+    )
+}
 
 /// 回放事件流条目
 #[derive(Debug, Clone)]
@@ -72,8 +160,19 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
     let f = File::open(tp)?;
     let mut reader = BufReader::new(f);
     let mut events = Vec::new();
-    let mut pending: VecDeque<(String, Value)> = VecDeque::new();
+    let mut pending: VecDeque<PendingToolCall> = VecDeque::new();
     let mut raw_buf = Vec::with_capacity(8192);
+    let mut synthetic_step = 0u64;
+
+    let next_step = |v: &Value, syn: &mut u64| -> u64 {
+        if let Some(s) = v.get("step_index").and_then(|s| s.as_u64()) {
+            *syn = (*syn).max(s);
+            s
+        } else {
+            *syn = syn.saturating_add(1);
+            *syn
+        }
+    };
 
     loop {
         raw_buf.clear();
@@ -91,10 +190,15 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
         };
 
         let ev_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
-        let step_idx = v.get("step_index").and_then(|s| s.as_u64()).unwrap_or(0);
 
         match ev_type {
-            "CHECKPOINT" => {
+            "CHECKPOINT" | "summary" | "compacted" => {
+                pending.clear();
+                events.push(ReplayEvent::Checkpoint);
+            }
+            "system"
+                if v.get("subtype").and_then(|s| s.as_str()) == Some("compact_boundary") =>
+            {
                 pending.clear();
                 events.push(ReplayEvent::Checkpoint);
             }
@@ -112,20 +216,19 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
                             .and_then(|x| x.as_str())
                             .unwrap_or("unknown_tool")
                             .to_string();
+                        let id = call
+                            .get("id")
+                            .and_then(|x| x.as_str())
+                            .map(str::to_string);
                         let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                        pending.push_back((name, args));
+                        pending.push_back(PendingToolCall { id, name, args });
                     }
                 }
             }
             "GENERIC" => {
-                let (tool_name, args) = pending
-                    .pop_front()
-                    .unwrap_or_else(|| ("unknown_tool".to_string(), json!({})));
-                let output = v
-                    .get("content")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let step_idx = next_step(&v, &mut synthetic_step);
+                let (tool_name, args) = pop_matching_pending(&mut pending, None);
+                let output = extract_text_or_blocks(v.get("content"));
                 events.push(ReplayEvent::ToolExecution {
                     step_index: step_idx,
                     tool_name,
@@ -146,27 +249,27 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
                 {
                     for item in arr {
                         if item.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                            let id = item
+                                .get("id")
+                                .and_then(|x| x.as_str())
+                                .map(str::to_string);
                             let name = item
                                 .get("name")
                                 .and_then(|n| n.as_str())
                                 .unwrap_or("unknown_tool")
                                 .to_string();
                             let args = item.get("input").cloned().unwrap_or_else(|| json!({}));
-                            pending.push_back((name, args));
+                            pending.push_back(PendingToolCall { id, name, args });
                         }
                     }
                 }
             }
             "tool_result" | "user" => {
                 if ev_type == "tool_result" {
-                    let (tool_name, args) = pending
-                        .pop_front()
-                        .unwrap_or_else(|| ("unknown_tool".to_string(), json!({})));
-                    let output = v
-                        .get("content")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
+                    let step_idx = next_step(&v, &mut synthetic_step);
+                    let call_id = v.get("tool_use_id").and_then(|x| x.as_str());
+                    let (tool_name, args) = pop_matching_pending(&mut pending, call_id);
+                    let output = extract_text_or_blocks(v.get("content"));
                     events.push(ReplayEvent::ToolExecution {
                         step_index: step_idx,
                         tool_name,
@@ -180,14 +283,10 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
                 {
                     for item in arr {
                         if item.get("type").and_then(|t| t.as_str()) == Some("tool_result") {
-                            let (tool_name, args) = pending
-                                .pop_front()
-                                .unwrap_or_else(|| ("unknown_tool".to_string(), json!({})));
-                            let output = item
-                                .get("content")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string();
+                            let step_idx = next_step(&v, &mut synthetic_step);
+                            let call_id = item.get("tool_use_id").and_then(|x| x.as_str());
+                            let (tool_name, args) = pop_matching_pending(&mut pending, call_id);
+                            let output = extract_text_or_blocks(item.get("content"));
                             events.push(ReplayEvent::ToolExecution {
                                 step_index: step_idx,
                                 tool_name,
@@ -198,6 +297,74 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
                     }
                 }
             }
+            "event_msg" => {
+                if let Some(p) = v.get("payload") {
+                    match p.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+                        "context_compacted" | "compacted" => {
+                            pending.clear();
+                            events.push(ReplayEvent::Checkpoint);
+                        }
+                        "token_count" => {
+                            let ctx_tok = p
+                                .pointer("/info/last_token_usage/input_tokens")
+                                .and_then(|x| x.as_u64())
+                                .filter(|n| *n > 0)
+                                .or_else(|| {
+                                    p.pointer("/info/total_token_usage/input_tokens")
+                                        .and_then(|x| x.as_u64())
+                                        .filter(|n| *n > 0)
+                                });
+                            if let Some(tokens) = ctx_tok {
+                                events.push(ReplayEvent::PlannerTurn {
+                                    context_tokens: tokens,
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "response_item" => {
+                if let Some(p) = v.get("payload") {
+                    match p.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+                        "compacted" => {
+                            pending.clear();
+                            events.push(ReplayEvent::Checkpoint);
+                        }
+                        "function_call" | "custom_tool_call" => {
+                            let id = p
+                                .get("call_id")
+                                .or_else(|| p.get("id"))
+                                .and_then(|x| x.as_str())
+                                .map(str::to_string);
+                            let name = p
+                                .get("name")
+                                .and_then(|n| n.as_str())
+                                .unwrap_or("codex_tool")
+                                .to_string();
+                            let args =
+                                parse_tool_args_value(p.get("arguments").or_else(|| p.get("input")));
+                            pending.push_back(PendingToolCall { id, name, args });
+                        }
+                        "function_call_output" | "custom_tool_call_output" => {
+                            let step_idx = next_step(&v, &mut synthetic_step);
+                            let call_id = p
+                                .get("call_id")
+                                .or_else(|| p.get("id"))
+                                .and_then(|x| x.as_str());
+                            let (tool_name, args) = pop_matching_pending(&mut pending, call_id);
+                            let output = extract_text_or_blocks(p.get("output"));
+                            events.push(ReplayEvent::ToolExecution {
+                                step_index: step_idx,
+                                tool_name,
+                                args,
+                                output,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -205,12 +372,12 @@ pub(crate) fn parse_transcript_events(tp: &Path) -> Result<Vec<ReplayEvent>> {
     Ok(events)
 }
 
-/// 剥离 AGY `run_command` 外壳头并提取真实退出码与命令正文
-pub(crate) fn split_agy_command_output(raw: &str) -> (usize, i32, &str) {
+/// 剥离多客户端（AGY / Codex JSON & 文本 / Claude Bash）命令输出外壳并提取真实退出码与正文
+pub(crate) fn split_agy_command_output(raw: &str) -> (usize, i32, Cow<'_, str>) {
+    // 1. AGY 外壳：`Command exited with code N` ... `Command output:\n<body>`
     let mut exit_code = 0i32;
     let mut pos = 0usize;
-    let mut found_marker = false;
-
+    let mut found_agy_marker = false;
     for segment in raw.split_inclusive('\n') {
         let trimmed = segment.trim();
         if let Some(rest) = trimmed.strip_prefix("Command exited with code ") {
@@ -220,15 +387,177 @@ pub(crate) fn split_agy_command_output(raw: &str) -> (usize, i32, &str) {
         }
         pos = pos.saturating_add(segment.len());
         if trimmed == "Command output:" {
-            found_marker = true;
+            found_agy_marker = true;
             break;
         }
     }
+    if found_agy_marker {
+        return (pos, exit_code, Cow::Borrowed(&raw[pos..]));
+    }
 
-    if found_marker {
-        (pos, exit_code, &raw[pos..])
-    } else {
-        (0, exit_code, raw)
+    // 2. Codex JSON 封装：`{"output": "...", "metadata": {"exit_code": N}}`
+    if raw.trim_start().starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            if let Some(body) = v.get("output").and_then(|o| o.as_str()) {
+                let code = v
+                    .pointer("/metadata/exit_code")
+                    .and_then(|c| c.as_i64())
+                    .unwrap_or(0) as i32;
+                let hdr = raw.len().saturating_sub(body.len());
+                return (hdr, code, Cow::Owned(body.to_string()));
+            }
+        }
+    }
+
+    // 3. Codex 文本外壳：`Chunk ID:` / `Wall time:` / `Process exited with code N` ... `Output:\n`
+    let mut codex_pos = 0usize;
+    let mut codex_exit = 0i32;
+    let mut saw_codex_hdr = false;
+    let mut found_output_marker = false;
+    for segment in raw.split_inclusive('\n').take(12) {
+        let trimmed = segment.trim();
+        if trimmed.starts_with("Chunk ID:")
+            || trimmed.starts_with("Wall time:")
+            || trimmed.starts_with("Original token count:")
+        {
+            saw_codex_hdr = true;
+        } else if let Some(rest) = trimmed.strip_prefix("Process exited with code ") {
+            saw_codex_hdr = true;
+            if let Ok(code) = rest.trim_end_matches('.').trim().parse::<i32>() {
+                codex_exit = code;
+            }
+        }
+        codex_pos = codex_pos.saturating_add(segment.len());
+        if saw_codex_hdr && trimmed == "Output:" {
+            found_output_marker = true;
+            break;
+        }
+    }
+    if found_output_marker {
+        return (codex_pos, codex_exit, Cow::Borrowed(&raw[codex_pos..]));
+    }
+
+    // 4. Claude Bash 退出码首行：`Exit code N` 或 `Error: Exit code N`
+    if let Some(first_seg) = raw.split_inclusive('\n').next() {
+        let first_trim = first_seg.trim();
+        let rest = first_trim
+            .strip_prefix("Error: Exit code ")
+            .or_else(|| first_trim.strip_prefix("Exit code "));
+        if let Some(code_part) = rest {
+            let num_str = code_part.split_whitespace().next().unwrap_or("");
+            if let Ok(code) = num_str.trim_end_matches('.').parse::<i32>() {
+                return (
+                    first_seg.len(),
+                    code,
+                    Cow::Borrowed(&raw[first_seg.len()..]),
+                );
+            }
+        }
+    }
+
+    (0, exit_code, Cow::Borrowed(raw))
+}
+
+/// 聚合多客户端汇总统计（按客户端名称字典序稳定输出）
+pub(crate) fn aggregate_by_client(sessions: &[ReplaySessionReport]) -> Vec<ReplayClientSummary> {
+    let mut map: BTreeMap<String, (ReplayClientSummary, usize, usize)> = BTreeMap::new();
+    for s in sessions {
+        let key = if s.brain_client.trim().is_empty() {
+            "generic".to_string()
+        } else {
+            s.brain_client.clone()
+        };
+        let (sum, fail_total, fail_preserved) = map.entry(key.clone()).or_insert_with(|| {
+            (
+                ReplayClientSummary {
+                    brain_client: key,
+                    ..ReplayClientSummary::default()
+                },
+                0,
+                0,
+            )
+        });
+        sum.sessions = sum.sessions.saturating_add(1);
+        sum.tool_executions = sum.tool_executions.saturating_add(s.tool_executions);
+        sum.baseline_bytes = sum.baseline_bytes.saturating_add(s.baseline_bytes);
+        sum.static_net_bytes = sum
+            .static_net_bytes
+            .saturating_add(s.static_normal.net_treatment_bytes);
+        sum.dynamic_net_bytes = sum
+            .dynamic_net_bytes
+            .saturating_add(s.dynamic_watermark.net_treatment_bytes);
+        *fail_total = fail_total.saturating_add(s.dynamic_watermark.failure_anchor_total);
+        *fail_preserved =
+            fail_preserved.saturating_add(s.dynamic_watermark.failure_anchor_preserved);
+    }
+    map.into_values()
+        .map(|(mut sum, fail_total, fail_preserved)| {
+            sum.dynamic_saved_bytes = sum.baseline_bytes.saturating_sub(sum.dynamic_net_bytes);
+            sum.dynamic_saved_pct = if sum.baseline_bytes > 0 {
+                round1((sum.dynamic_saved_bytes as f64 / sum.baseline_bytes as f64) * 100.0)
+            } else {
+                0.0
+            };
+            sum.failure_stack_preservation_pct = if fail_total > 0 {
+                round1((fail_preserved as f64 / fail_total as f64) * 100.0)
+            } else {
+                100.0
+            };
+            sum
+        })
+        .collect()
+}
+
+/// 统计跨会话重复读取（未在会话间被写入/编辑却被其他会话重复读取的文件与字节数）
+pub(crate) fn compute_cross_session_continuity(
+    session_events: &[(String, Vec<ReplayEvent>)],
+) -> CrossSessionContinuityStats {
+    let mut last_read_session: HashMap<String, String> = HashMap::new();
+    let mut unique_files: HashSet<String> = HashSet::new();
+    let mut reread_files: HashSet<String> = HashSet::new();
+    let mut repeat_reads = 0usize;
+    let mut repeat_bytes = 0u64;
+
+    for (session_id, events) in session_events {
+        for ev in events {
+            let ReplayEvent::ToolExecution {
+                tool_name,
+                args,
+                output,
+                ..
+            } = ev
+            else {
+                continue;
+            };
+            let lower = tool_name.trim().to_ascii_lowercase();
+            if is_edit_tool_name(&lower) {
+                if let Some(raw_p) = extract_read_path(args) {
+                    last_read_session.remove(&raw_p.replace('\\', "/"));
+                }
+                continue;
+            }
+            if matches!(lower.as_str(), "read_file" | "view_file" | "read") {
+                if let Some(raw_p) = extract_read_path(args) {
+                    let norm = raw_p.replace('\\', "/");
+                    unique_files.insert(norm.clone());
+                    if let Some(prev_sid) = last_read_session.get(&norm) {
+                        if prev_sid != session_id {
+                            reread_files.insert(norm.clone());
+                            repeat_reads = repeat_reads.saturating_add(1);
+                            repeat_bytes = repeat_bytes.saturating_add(output.len() as u64);
+                        }
+                    }
+                    last_read_session.insert(norm, session_id.clone());
+                }
+            }
+        }
+    }
+
+    CrossSessionContinuityStats {
+        unique_files_read: unique_files.len(),
+        cross_session_reread_files: reread_files.len(),
+        cross_session_repeat_reads: repeat_reads,
+        cross_session_repeat_read_bytes: repeat_bytes,
     }
 }
 
@@ -396,6 +725,31 @@ pub fn format_replay_batch_table(batch: &ReplayBenchBatchReport) -> String {
         "  失败堆栈保真率: {:.1}% | 提示：严格剔除重复计账（历史已蒸馏/已拦截条目分别按实测计账）\n",
         batch.overall_failure_stack_preservation_pct
     ));
+    if !batch.by_client.is_empty() {
+        out.push_str("  按客户端汇总:\n");
+        for cs in &batch.by_client {
+            out.push_str(&format!(
+                "    - {:<12} 会话={} | 工具={} | Baseline={} B -> Dynamic={} B (省 {:.1}%) | 堆栈保真={:.1}%\n",
+                cs.brain_client,
+                cs.sessions,
+                cs.tool_executions,
+                cs.baseline_bytes,
+                cs.dynamic_net_bytes,
+                cs.dynamic_saved_pct,
+                cs.failure_stack_preservation_pct
+            ));
+        }
+    }
+    if batch.cross_session.unique_files_read > 0 {
+        out.push_str(&format!(
+            "  跨会话连续性诊断: 独立文件={} | 跨会话重复读取文件={} ({} 次, {} B ~{} tok)\n",
+            batch.cross_session.unique_files_read,
+            batch.cross_session.cross_session_reread_files,
+            batch.cross_session.cross_session_repeat_reads,
+            batch.cross_session.cross_session_repeat_read_bytes,
+            estimate_tokens(batch.cross_session.cross_session_repeat_read_bytes)
+        ));
+    }
 
     for rep in &batch.sessions {
         out.push_str("\n------------------------------------------------------------------------------------------\n");
@@ -411,9 +765,15 @@ fn format_session_block(rep: &ReplaySessionReport) -> String {
     } else {
         "transcript.jsonl (⚠ 截断样本，收益偏保守)"
     };
+    let client_tag = if rep.brain_client.is_empty() {
+        "generic"
+    } else {
+        rep.brain_client.as_str()
+    };
     out.push_str(&format!(
-        "会话: {} | 数据源: {} | CHECKPOINT={} | 峰值={} tok | 最高水位={}\n",
+        "会话: {} | 客户端={} | 数据源: {} | CHECKPOINT={} | 峰值={} tok | 最高水位={}\n",
         rep.conversation_id,
+        client_tag,
         src_tag,
         rep.checkpoint_count,
         rep.peak_context_tokens,
@@ -492,5 +852,147 @@ mod tests {
         assert_eq!(layout.observed_lines(), 219);
         assert_eq!(layout.slice_lines_bytes(1, 260), header.len() + body_total);
         assert_eq!(layout.slice_lines_bytes(300, 400), header.len());
+    }
+
+    #[test]
+    fn test_parse_claude_array_tool_result_and_out_of_order_ids() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let p = tmp.path().join("claude_session.jsonl");
+        let lines = [
+            json!({
+                "type": "assistant",
+                "message": {
+                    "usage": { "input_tokens": 12000, "cache_read_input_tokens": 4000 },
+                    "content": [
+                        { "type": "tool_use", "id": "tu_a", "name": "Read", "input": { "file_path": "/repo/src/lib.rs" } },
+                        { "type": "tool_use", "id": "tu_b", "name": "Bash", "input": { "command": "cargo test" } }
+                    ]
+                }
+            }),
+            json!({
+                "type": "user",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "tu_b",
+                            "content": [{ "type": "text", "text": "Exit code 1\nerror[E0308]: mismatched types\n" }]
+                        },
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "tu_a",
+                            "content": [{ "type": "text", "text": "fn main() {}\n" }]
+                        }
+                    ]
+                }
+            }),
+            json!({ "type": "system", "subtype": "compact_boundary" }),
+        ];
+        std::fs::write(
+            &p,
+            lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+        )
+        .expect("write claude jsonl");
+
+        let events = parse_transcript_events(&p).expect("parse claude");
+        assert!(matches!(events[0], ReplayEvent::PlannerTurn { context_tokens: 16000 }));
+        match &events[1] {
+            ReplayEvent::ToolExecution { step_index, tool_name, output, .. } => {
+                assert_eq!(*step_index, 1);
+                assert_eq!(tool_name, "Bash");
+                let (hdr, code, body) = split_agy_command_output(output);
+                assert!(hdr > 0);
+                assert_eq!(code, 1);
+                assert!(body.contains("error[E0308]"));
+            }
+            other => panic!("expected ToolExecution, got {:?}", other),
+        }
+        match &events[2] {
+            ReplayEvent::ToolExecution { step_index, tool_name, output, .. } => {
+                assert_eq!(*step_index, 2);
+                assert_eq!(tool_name, "Read");
+                assert_eq!(output, "fn main() {}\n");
+            }
+            other => panic!("expected ToolExecution, got {:?}", other),
+        }
+        assert!(matches!(events[3], ReplayEvent::Checkpoint));
+    }
+
+    #[test]
+    fn test_parse_codex_response_items_and_command_envelopes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let p = tmp.path().join("rollout-2026-test.jsonl");
+        let lines = [
+            json!({
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "info": { "last_token_usage": { "input_tokens": 55000 } }
+                }
+            }),
+            json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "exec_command",
+                    "arguments": "{\"cmd\":\"cargo test\"}"
+                }
+            }),
+            json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call_output",
+                    "call_id": "call_1",
+                    "output": "{\"output\":\"test broken ... FAILED\\n\",\"metadata\":{\"exit_code\":101}}"
+                }
+            }),
+            json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "call_id": "call_2",
+                    "name": "shell_command",
+                    "input": "{\"command\":[\"bash\",\"-lc\",\"cargo check\"]}"
+                }
+            }),
+            json!({
+                "type": "response_item",
+                "payload": {
+                    "type": "custom_tool_call_output",
+                    "call_id": "call_2",
+                    "output": "Chunk ID: abc\nWall time: 0.4s\nProcess exited with code 0\nOriginal token count: 12\nOutput:\nFinished dev profile\n"
+                }
+            }),
+            json!({ "type": "event_msg", "payload": { "type": "context_compacted" } }),
+        ];
+        std::fs::write(
+            &p,
+            lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"),
+        )
+        .expect("write codex jsonl");
+
+        let events = parse_transcript_events(&p).expect("parse codex");
+        assert!(matches!(events[0], ReplayEvent::PlannerTurn { context_tokens: 55000 }));
+        match &events[1] {
+            ReplayEvent::ToolExecution { tool_name, args, output, .. } => {
+                assert_eq!(tool_name, "exec_command");
+                assert_eq!(args["cmd"], "cargo test");
+                let (_hdr, code, body) = split_agy_command_output(output);
+                assert_eq!(code, 101);
+                assert_eq!(body.as_ref(), "test broken ... FAILED\n");
+            }
+            other => panic!("expected codex ToolExecution, got {:?}", other),
+        }
+        match &events[2] {
+            ReplayEvent::ToolExecution { tool_name, output, .. } => {
+                assert_eq!(tool_name, "shell_command");
+                let (_hdr, code, body) = split_agy_command_output(output);
+                assert_eq!(code, 0);
+                assert_eq!(body.as_ref(), "Finished dev profile\n");
+            }
+            other => panic!("expected codex text ToolExecution, got {:?}", other),
+        }
+        assert!(matches!(events[3], ReplayEvent::Checkpoint));
     }
 }

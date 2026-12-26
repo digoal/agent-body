@@ -519,9 +519,9 @@ agent-body [OPTIONS] <COMMAND>
   - `token-audit [--session <ID>] [--path <FILE|DIR>] [--latest 1] [--client <antigravity|claude|codex|all>] [--sovereign] [--compact-only] [--no-cache] [--json]` (Phase 83 + SovereignLedger):
     - 原生支持 **Antigravity / Claude Code / Codex** 三大脑 transcript 发现与增量游标解析（Codex 自动按 `total_token_usage` 累计差分并扣减已包含的 `cached_input_tokens` 防双计）；
     - 追加 `--sovereign` 时升级输出 **跨大脑主权效能与护城河账本**（聚合象限 B 防浪费实测/SKILL 泄漏税与象限 C 接力胶囊/协作锁/`OUT_OF_AGENT` 审计/事实底座/熔断与隔离记忆；同步提供 MCP `body_state(action="sovereign_ledger")` 与 Web 只读端点 `GET /api/v1/body/sovereign-ledger`）。
-  - `replay-bench [--session <ID>] [--path <FILE|DIR>] [--latest 3] [--compact-only] [--context-window <TOK>] [--json]` (Phase 84):
+  - `replay-bench [--session <ID>] [--path <FILE|DIR>] [--latest 3] [--compact-only] [--context-window <TOK>] [--client <antigravity|claude|codex|all>] [--json]` (Phase 84 / Wave P1):
     - 基于历史 `transcriptPath` 做零 SQLite、零宿主写盘副作用的离线三组消融回放（Baseline 裸跑 vs Static Normal vs Dynamic Watermark），量化 `distill`/Token Guard/大文件切片/`ReadLedger` 省流、Outline/水位提示注入开销、Prefix Cache 100% 保持状态与失败堆栈保真率（同步提供 Web 只读端点 `GET /api/v1/hooks/replay-bench`）。
-  - `harvest [--session <ID>] [--path <FILE|DIR>] [--latest 5] [--compact-only] [--window 7d] [--min-raw-bytes 4096] [--include-audit=true|false] [--out <JSONL>] [--json]` (Wave P0-3):
+  - `harvest [--session <ID>] [--path <FILE|DIR>] [--latest 5] [--compact-only] [--window 7d] [--min-raw-bytes 4096] [--include-audit=true|false] [--client <antigravity|claude|codex|all>] [--out <JSONL>] [--json]` (Wave P0-3 / Wave P1):
     - 确定性从历史 `transcriptPath` 与（可选只读）`audit_events` 收割高频命令失败、高噪声输出、无界读写及摩擦事件；经 `SecretRedactor` + `PromptInjectionScanner` 双重脱敏净化并按归一化 SHA-256 去重；传入 `--out` 时以 `0o600` 导出 `PLANNER_RESPONSE`/`GENERIC` 同构 JSONL，并立即经 `ReplayBenchEngine` 回放自检。
 - **示例**:
   ```bash

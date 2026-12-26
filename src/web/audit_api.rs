@@ -176,12 +176,19 @@ pub(crate) fn handle_hooks_replay_bench(req: &HttpRequest) -> HttpResponse {
         .get("context_window")
         .and_then(|s| s.parse::<usize>().ok());
 
+    let client = req
+        .query_params
+        .get("client")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let opts = crate::hooks::ReplayBenchOptions {
         path,
         session,
         latest,
         compact_only,
         context_window,
+        client,
         json: true,
     };
     let analyzer = crate::hooks::TokenAuditAnalyzer::default_host();

@@ -233,6 +233,7 @@ fn main() -> Result<()> {
                         compact_only,
                         window,
                         min_raw_bytes,
+                        client,
                         out,
                         json,
                         ..
@@ -247,6 +248,7 @@ fn main() -> Result<()> {
                     window: window.clone(),
                     min_raw_bytes: *min_raw_bytes,
                     include_audit: false,
+                    client: client.clone(),
                     out: out.clone(),
                     json: *json,
                 };
@@ -370,6 +372,7 @@ fn main() -> Result<()> {
                     latest,
                     compact_only,
                     context_window,
+                    client,
                     json,
                 },
         } => {
@@ -379,6 +382,7 @@ fn main() -> Result<()> {
                 latest: *latest,
                 compact_only: *compact_only,
                 context_window: *context_window,
+                client: client.clone(),
                 json: *json,
             };
             return agent_body::hooks::bridge::handle_cli_replay_bench(&opts, &cfg);
@@ -393,6 +397,7 @@ fn main() -> Result<()> {
                     window,
                     min_raw_bytes,
                     include_audit,
+                    client,
                     out,
                     json,
                 },
@@ -405,6 +410,7 @@ fn main() -> Result<()> {
                 window: window.clone(),
                 min_raw_bytes: *min_raw_bytes,
                 include_audit: *include_audit,
+                client: client.clone(),
                 out: out.clone(),
                 json: *json,
             };

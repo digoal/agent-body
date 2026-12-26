@@ -241,7 +241,17 @@ pub fn distill_output(
     let raw_lines = lines.len();
     let raw_bytes = raw.len();
 
-    if raw_lines <= max_lines && cleaned.len() <= max_bytes {
+    let exceeds_hard_cap = raw_lines > max_lines || cleaned.len() > max_bytes;
+    let effective_max_lines = if exceeds_hard_cap {
+        max_lines
+    } else if let Some(adapt_lines) = crate::hooks::distill_profiles::adaptive_effective_max_lines(
+        resolved_kind,
+        &lines,
+        cleaned.len(),
+        max_lines,
+    ) {
+        adapt_lines
+    } else {
         return DistillOutput {
             out_bytes: cleaned.len(),
             out_lines: raw_lines,
@@ -251,17 +261,17 @@ pub fn distill_output(
             raw_lines,
             kind: resolved_kind,
         };
-    }
+    };
 
     let distilled_lines = match resolved_kind {
-        DistillKind::BuildTest => distill_build_test(&lines, exit_code, max_lines),
-        DistillKind::GitDiff => distill_git_diff(&lines, max_lines),
-        DistillKind::SearchList => distill_search_list(&lines, max_lines),
+        DistillKind::BuildTest => distill_build_test(&lines, exit_code, effective_max_lines),
+        DistillKind::GitDiff => distill_git_diff(&lines, effective_max_lines),
+        DistillKind::SearchList => distill_search_list(&lines, effective_max_lines),
         DistillKind::HttpFetch | DistillKind::Generic | DistillKind::Auto => {
             if exit_code != 0 {
-                distill_head_tail_with_anchors(&lines, max_lines)
+                distill_head_tail_with_anchors(&lines, effective_max_lines)
             } else {
-                distill_head_tail(&lines, max_lines)
+                distill_head_tail(&lines, effective_max_lines)
             }
         }
     };
@@ -281,8 +291,16 @@ pub fn distill_output(
     let out_lines = final_text.lines().count();
     let out_bytes = final_text.len();
 
-    // 若蒸馏后文本并未比原文更短且原文未超字节上限，直接透传原文避免“越蒸馏越大”的负收益
-    if out_bytes >= cleaned.len() && cleaned.len() <= max_bytes {
+    // 若蒸馏后文本并未比原文更短且原文未超字节上限，或自适应模式未达到 ROI 门槛，直接透传原文
+    if (out_bytes >= cleaned.len() && cleaned.len() <= max_bytes)
+        || (!exceeds_hard_cap
+            && !crate::hooks::distill_profiles::meets_adaptive_distill_roi(
+                cleaned.len(),
+                raw_lines,
+                out_bytes,
+                out_lines,
+            ))
+    {
         return DistillOutput {
             out_bytes: cleaned.len(),
             out_lines: raw_lines,
