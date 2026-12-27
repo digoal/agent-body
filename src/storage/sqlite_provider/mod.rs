@@ -318,6 +318,7 @@ mod audit_projection;
 mod catalog_bench;
 pub mod cold_export;
 mod dictionary;
+mod enrichment;
 mod events;
 mod facts;
 mod init;

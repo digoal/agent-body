@@ -22,10 +22,21 @@ use super::sessions::{
     aggregate_session_rows, build_statements_report, fetch_window_events, unix_now_secs,
 };
 
-/// Phase 89: SSE 每 N 个 tick 推送一次仪表盘（tick = 500ms，默认约 5s 一次）
-const DASHBOARD_PUSH_TICKS: u64 = 10;
+/// Phase 89: SSE 每 N 个 tick 推送一次仪表盘（tick = 1000ms，默认约 5s 一次）
+const DASHBOARD_PUSH_TICKS: u64 = 5;
+/// SSE 空闲保活心跳间隔（tick = 1000ms，默认约 15s 一次）
+const KEEPALIVE_PUSH_TICKS: u64 = 15;
 /// Phase 89: 仪表盘每个维度的榜单条数
 const DASHBOARD_TOP_N: usize = 5;
+
+/// Lightweight cursor probe via SQLite index-only lookup.
+/// Returns `None` for non-SQLite backends (or query error) so callers never skip polling.
+fn audit_cursor_from_storage(storage: &dyn StorageProvider) -> Option<Option<(String, String)>> {
+    let any_st: &dyn std::any::Any = storage;
+    any_st
+        .downcast_ref::<crate::storage::sqlite_provider::SqliteStorageProvider>()
+        .and_then(|sq| sq.latest_audit_event_cursor().ok())
+}
 
 /// Phase 89: GET /api/v1/sessions/dashboard — 会话排行 + 洞察 + 健康分（只读）
 pub fn handle_sessions_dashboard(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
@@ -111,7 +122,7 @@ pub fn handle_sessions_statements(req: &HttpRequest, storage: &dyn StorageProvid
     handle_sessions_tool_stats(req, storage)
 }
 
-/// Phase 87: GET /api/v1/sessions/stream — 活跃会话 SSE 实时推送（500ms diff 增量）
+/// Phase 87: GET /api/v1/sessions/stream — 活跃会话 SSE 实时推送（1000ms diff 增量 + 空闲游标快路径）
 ///
 /// Phase 89: 快照消息附带仪表盘（排行 + 洞察 + 健康分），此后每约 5s 推送一次
 /// `dashboard` 消息；两者复用同一批审计事件，**不产生额外 SQL 查询**。
@@ -163,13 +174,15 @@ X-Accel-Buffering: no\r\n\
 
     let st_init = storage.clone();
     let initial = tokio::task::spawn_blocking(move || {
+        // Capture cursor before reading events so concurrent writes trigger a refresh next tick.
+        let cursor = audit_cursor_from_storage(st_init.as_ref());
         let events = fetch_window_events(st_init.as_ref(), ttl_secs);
         let rows = aggregate_session_rows(&events, ttl_secs, limit, unix_now_secs());
         let dashboard = build_session_dashboard_from_rows(&rows, &events, ttl_secs, top_n);
-        (rows, dashboard)
+        (rows, dashboard, cursor)
     })
     .await;
-    let (initial_rows, initial_dashboard) = match initial {
+    let (initial_rows, initial_dashboard, mut last_cursor) = match initial {
         Ok(v) => v,
         Err(_) => return Ok(()),
     };
@@ -195,7 +208,7 @@ X-Accel-Buffering: no\r\n\
     stream.write_all(snapshot_payload.as_bytes()).await?;
     stream.flush().await?;
 
-    let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(500));
+    let mut interval = tokio::time::interval(tokio::time::Duration::from_millis(1000));
     // 跳过首次立即触发的 tick，避免刚发完 snapshot 又立即重查
     interval.tick().await;
     let mut ticks: u64 = 0;
@@ -205,8 +218,14 @@ X-Accel-Buffering: no\r\n\
         ticks += 1;
 
         let want_dashboard = ticks.is_multiple_of(DASHBOARD_PUSH_TICKS);
+        let skip_when_idle = last_map.is_empty() && !want_dashboard;
+        let prev_cursor = last_cursor.clone();
         let st_poll = storage.clone();
         let polled = tokio::task::spawn_blocking(move || {
+            let current_cursor = audit_cursor_from_storage(st_poll.as_ref());
+            if skip_when_idle && current_cursor.is_some() && current_cursor == prev_cursor {
+                return None;
+            }
             let events = fetch_window_events(st_poll.as_ref(), ttl_secs);
             let rows = aggregate_session_rows(&events, ttl_secs, limit, unix_now_secs());
             let dashboard = if want_dashboard {
@@ -214,13 +233,23 @@ X-Accel-Buffering: no\r\n\
             } else {
                 None
             };
-            (rows, dashboard)
+            Some((rows, dashboard, current_cursor))
         })
         .await;
-        let (rows, dashboard) = match polled {
-            Ok(v) => v,
+        let (rows, dashboard, next_cursor) = match polled {
+            Ok(Some(v)) => v,
+            Ok(None) => {
+                if ticks.is_multiple_of(KEEPALIVE_PUSH_TICKS) {
+                    let ping = b": keepalive-ping\n\n";
+                    if stream.write_all(ping).await.is_err() || stream.flush().await.is_err() {
+                        break;
+                    }
+                }
+                continue;
+            }
             Err(_) => break,
         };
+        last_cursor = next_cursor;
 
         let mut next_map: std::collections::HashMap<String, String> =
             std::collections::HashMap::with_capacity(rows.len());
@@ -277,7 +306,7 @@ X-Accel-Buffering: no\r\n\
         }
 
         if outbound.is_empty() {
-            if ticks.is_multiple_of(30) {
+            if ticks.is_multiple_of(KEEPALIVE_PUSH_TICKS) {
                 let ping = b": keepalive-ping\n\n";
                 if stream.write_all(ping).await.is_err() || stream.flush().await.is_err() {
                     break;
@@ -299,4 +328,50 @@ X-Accel-Buffering: no\r\n\
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::capabilities::AuditStore;
+    use crate::storage::models::AuditEventRecord;
+    use crate::storage::sqlite_provider::SqliteStorageProvider;
+
+    #[test]
+    fn test_audit_cursor_from_storage_and_tick_constants() {
+        assert_eq!(DASHBOARD_PUSH_TICKS, 5);
+        assert_eq!(KEEPALIVE_PUSH_TICKS, 15);
+
+        let sq = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        assert_eq!(audit_cursor_from_storage(&sq), Some(None));
+
+        sq.insert_audit_event(&AuditEventRecord {
+            event_id: "sse-cur-1".to_string(),
+            trace_id: "t1".to_string(),
+            session_id: "s1".to_string(),
+            domain: "IN_AGENT".to_string(),
+            actor_kind: "cli_user".to_string(),
+            actor_id: "u1".to_string(),
+            source_channel: "cli".to_string(),
+            category: "asset_op".to_string(),
+            action: "read".to_string(),
+            target_type: "file".to_string(),
+            target_id: "a.rs".to_string(),
+            concurrency_mode: None,
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 10,
+            evidence_sha256: "0".repeat(64),
+            created_at: "2026-12-27T11:00:00+00:00".to_string(),
+        })
+        .expect("insert audit");
+
+        assert_eq!(
+            audit_cursor_from_storage(&sq),
+            Some(Some((
+                "sse-cur-1".to_string(),
+                "2026-12-27T11:00:00+00:00".to_string()
+            )))
+        );
+    }
 }

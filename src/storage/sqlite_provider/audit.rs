@@ -195,6 +195,21 @@ impl SqliteStorageProvider {
     }
 
 
+    /// Lightweight index-only cursor returning `(event_id, created_at)` of the newest audit event.
+    pub fn latest_audit_event_cursor(&self) -> Result<Option<(String, String)>> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT event_id, created_at FROM audit_events ORDER BY created_at DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some((row.get(0)?, row.get(1)?)))
+        } else {
+            Ok(None)
+        }
+    }
+
+
     pub(super) fn impl_query_audit_events(&self, filter: &AuditQueryFilter) -> Result<Vec<AuditEventRecord>> {
         fn map_audit_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEventRecord> {
             let delta_str: String = r.get(13)?;
@@ -236,48 +251,44 @@ impl SqliteStorageProvider {
             .unwrap_or_default();
         let lim = if filter.limit == 0 { 50 } else { filter.limit.min(100_000) } as i64;
 
-        let unfiltered = domain.is_empty()
-            && actor_kind.is_empty()
-            && category.is_empty()
-            && action.is_empty()
-            && outcome.is_empty()
-            && trace_id.is_empty()
-            && session_id.is_empty()
-            && target_kw.is_empty()
-            && cutoff.is_empty();
-
-        if unfiltered {
-            let sql = format!(
-                "SELECT {} FROM audit_events ORDER BY created_at DESC LIMIT ?1",
-                AUDIT_EVENT_SELECT_COLS
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt
-                .query_map(params![lim], map_audit_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            return Ok(rows);
+        let mut clauses: Vec<String> = Vec::new();
+        let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+        let mut push_eq = |col: &str, val: &str| {
+            if !val.is_empty() {
+                bind_vals.push(rusqlite::types::Value::Text(val.to_string()));
+                clauses.push(format!("{} = ?{}", col, bind_vals.len()));
+            }
+        };
+        push_eq("domain", domain);
+        push_eq("actor_kind", actor_kind);
+        push_eq("category", category);
+        push_eq("action", action);
+        push_eq("outcome", outcome);
+        push_eq("trace_id", trace_id);
+        push_eq("session_id", session_id);
+        if !target_kw.is_empty() {
+            bind_vals.push(rusqlite::types::Value::Text(target_kw));
+            clauses.push(format!("target_id LIKE '%' || ?{} || '%' ESCAPE '\\'", bind_vals.len()));
         }
-
+        if !cutoff.is_empty() {
+            bind_vals.push(rusqlite::types::Value::Text(cutoff));
+            clauses.push(format!("created_at >= ?{}", bind_vals.len()));
+        }
+        bind_vals.push(rusqlite::types::Value::Integer(lim));
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
         let sql = format!(
-            "SELECT {} FROM audit_events
-             WHERE (?1 = '' OR domain = ?1)
-               AND (?2 = '' OR actor_kind = ?2)
-               AND (?3 = '' OR category = ?3)
-               AND (?4 = '' OR action = ?4)
-               AND (?5 = '' OR outcome = ?5)
-               AND (?6 = '' OR trace_id = ?6)
-               AND (?7 = '' OR session_id = ?7)
-               AND (?8 = '' OR target_id LIKE '%' || ?8 || '%' ESCAPE '\\')
-               AND (?9 = '' OR created_at >= ?9)
-             ORDER BY created_at DESC LIMIT ?10",
-            AUDIT_EVENT_SELECT_COLS
+            "SELECT {} FROM audit_events{} ORDER BY created_at DESC LIMIT ?{}",
+            AUDIT_EVENT_SELECT_COLS,
+            where_sql,
+            bind_vals.len()
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(
-                params![domain, actor_kind, category, action, outcome, trace_id, session_id, target_kw, cutoff, lim],
-                map_audit_row,
-            )?
+            .query_map(rusqlite::params_from_iter(bind_vals.iter()), map_audit_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -286,17 +297,31 @@ impl SqliteStorageProvider {
     pub(super) fn impl_audit_domain_summary(&self, window: &str) -> Result<AuditDomainSummary> {
         let conn = self.lock_conn()?;
         let cutoff = crate::storage::window_to_cutoff_iso(window).unwrap_or_default();
-        let mut stmt = conn.prepare(
-            "SELECT domain, actor_kind, outcome,
-                    COUNT(*),
-                    COALESCE(AVG(elapsed_us), 0.0)
-             FROM audit_events
-             WHERE (?1 = '' OR created_at >= ?1)
-             GROUP BY domain, actor_kind, outcome
-             ORDER BY COUNT(*) DESC",
-        )?;
+        let (sql, bind_vals): (&str, Vec<rusqlite::types::Value>) = if cutoff.is_empty() {
+            (
+                "SELECT domain, actor_kind, outcome,
+                        COUNT(*),
+                        COALESCE(AVG(elapsed_us), 0.0)
+                 FROM audit_events
+                 GROUP BY domain, actor_kind, outcome
+                 ORDER BY COUNT(*) DESC",
+                Vec::new(),
+            )
+        } else {
+            (
+                "SELECT domain, actor_kind, outcome,
+                        COUNT(*),
+                        COALESCE(AVG(elapsed_us), 0.0)
+                 FROM audit_events
+                 WHERE created_at >= ?1
+                 GROUP BY domain, actor_kind, outcome
+                 ORDER BY COUNT(*) DESC",
+                vec![rusqlite::types::Value::Text(cutoff)],
+            )
+        };
+        let mut stmt = conn.prepare(sql)?;
         let breakdown = stmt
-            .query_map(params![cutoff], |r| {
+            .query_map(rusqlite::params_from_iter(bind_vals.iter()), |r| {
                 Ok(AuditDomainBreakdown {
                     domain: r.get(0)?,
                     actor_kind: r.get(1)?,
@@ -385,28 +410,28 @@ impl SqliteStorageProvider {
         status: &str,
     ) -> Result<Option<BodyCheckpointRecord>> {
         let conn = self.lock_conn()?;
-        let row = if let Some(ws) = workspace_root {
-            let sql = format!(
-                "SELECT {} FROM body_checkpoints
-                 WHERE status = ?1 AND workspace_root = ?2 AND (?3 = '' OR body_id = ?3)
-                 ORDER BY created_at DESC LIMIT 1",
-                BODY_CHECKPOINT_SELECT_COLS
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query_map(params![status, ws, body_id], Self::map_body_checkpoint_row)?;
-            rows.next().transpose()?
-        } else {
-            let sql = format!(
-                "SELECT {} FROM body_checkpoints
-                 WHERE status = ?1 AND (?2 = '' OR body_id = ?2)
-                 ORDER BY created_at DESC LIMIT 1",
-                BODY_CHECKPOINT_SELECT_COLS
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query_map(params![status, body_id], Self::map_body_checkpoint_row)?;
-            rows.next().transpose()?
-        };
-        Ok(row)
+        let mut clauses: Vec<String> = vec!["status = ?1".to_string()];
+        let mut bind_vals: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Text(status.to_string())];
+        if let Some(ws) = workspace_root {
+            bind_vals.push(rusqlite::types::Value::Text(ws.to_string()));
+            clauses.push(format!("workspace_root = ?{}", bind_vals.len()));
+        }
+        if !body_id.is_empty() {
+            bind_vals.push(rusqlite::types::Value::Text(body_id.to_string()));
+            clauses.push(format!("body_id = ?{}", bind_vals.len()));
+        }
+        let sql = format!(
+            "SELECT {} FROM body_checkpoints WHERE {} ORDER BY created_at DESC LIMIT 1",
+            BODY_CHECKPOINT_SELECT_COLS,
+            clauses.join(" AND ")
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query_map(
+            rusqlite::params_from_iter(bind_vals.iter()),
+            Self::map_body_checkpoint_row,
+        )?;
+        Ok(rows.next().transpose()?)
     }
 
 
@@ -414,15 +439,32 @@ impl SqliteStorageProvider {
         let conn = self.lock_conn()?;
         let st = status_filter.unwrap_or("");
         let lim = if limit == 0 { 20 } else { limit.min(1000) } as i64;
-        let sql = format!(
-            "SELECT {} FROM body_checkpoints
-             WHERE (?1 = '' OR status = ?1)
-             ORDER BY created_at DESC LIMIT ?2",
-            BODY_CHECKPOINT_SELECT_COLS
-        );
+        let (sql, bind_vals) = if st.is_empty() {
+            (
+                format!(
+                    "SELECT {} FROM body_checkpoints ORDER BY created_at DESC LIMIT ?1",
+                    BODY_CHECKPOINT_SELECT_COLS
+                ),
+                vec![rusqlite::types::Value::Integer(lim)],
+            )
+        } else {
+            (
+                format!(
+                    "SELECT {} FROM body_checkpoints WHERE status = ?1 ORDER BY created_at DESC LIMIT ?2",
+                    BODY_CHECKPOINT_SELECT_COLS
+                ),
+                vec![
+                    rusqlite::types::Value::Text(st.to_string()),
+                    rusqlite::types::Value::Integer(lim),
+                ],
+            )
+        };
         let mut stmt = conn.prepare(&sql)?;
         let out = stmt
-            .query_map(params![st, lim], Self::map_body_checkpoint_row)?
+            .query_map(
+                rusqlite::params_from_iter(bind_vals.iter()),
+                Self::map_body_checkpoint_row,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(out)
     }
@@ -439,4 +481,180 @@ impl SqliteStorageProvider {
         Ok(affected > 0)
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::SqliteStorageProvider;
+    use crate::storage::models::*;
+    use chrono::{Duration, Utc};
+
+    fn make_audit(id: &str, domain: &str, target: &str, created_at: String) -> AuditEventRecord {
+        AuditEventRecord {
+            event_id: id.to_string(),
+            trace_id: format!("trace-{}", id),
+            session_id: "sess-audit-test".to_string(),
+            domain: domain.to_string(),
+            actor_kind: "cli_user".to_string(),
+            actor_id: "tester".to_string(),
+            source_channel: "cli".to_string(),
+            category: "asset_op".to_string(),
+            action: "read".to_string(),
+            target_type: "file".to_string(),
+            target_id: target.to_string(),
+            concurrency_mode: None,
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 100,
+            evidence_sha256: "0".repeat(64),
+            created_at,
+        }
+    }
+
+    #[test]
+    fn test_query_audit_events_dynamic_where_and_explain_plan() {
+        let sq = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        let now = Utc::now();
+        let recent_ts = now.to_rfc3339();
+        let recent_ts_2 = (now - Duration::seconds(5)).to_rfc3339();
+        let old_ts = (now - Duration::hours(2)).to_rfc3339();
+
+        sq.impl_insert_audit_event(&make_audit("e1", "IN_AGENT", "dir/a%b_c.rs", recent_ts))
+            .unwrap();
+        sq.impl_insert_audit_event(&make_audit("e2", "OUT_OF_AGENT", "dir/aXXXbZc.rs", recent_ts_2))
+            .unwrap();
+        sq.impl_insert_audit_event(&make_audit("e3", "IN_AGENT", "dir/old.rs", old_ts))
+            .unwrap();
+
+        // Empty filter returns all 3
+        let all = sq.impl_query_audit_events(&AuditQueryFilter::default()).unwrap();
+        assert_eq!(all.len(), 3);
+
+        // Window-only filter excludes old event
+        let win = sq
+            .impl_query_audit_events(&AuditQueryFilter {
+                window: Some("60s".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(win.len(), 2);
+        assert!(win.iter().all(|e| e.event_id != "e3"));
+
+        // Domain + window filter intersects cleanly
+        let dom_win = sq
+            .impl_query_audit_events(&AuditQueryFilter {
+                domain: Some("IN_AGENT".to_string()),
+                window: Some("60s".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(dom_win.len(), 1);
+        assert_eq!(dom_win[0].event_id, "e1");
+
+        // target_contains escapes SQL LIKE wildcards '%' and '_'
+        let escaped = sq
+            .impl_query_audit_events(&AuditQueryFilter {
+                target_contains: Some("a%b_c".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(escaped.len(), 1);
+        assert_eq!(escaped[0].event_id, "e1");
+
+        // Summary with empty vs non-empty window
+        let sum_all = sq.impl_audit_domain_summary("all").unwrap();
+        assert_eq!(sum_all.total_events, 3);
+        let sum_60s = sq.impl_audit_domain_summary("60s").unwrap();
+        assert_eq!(sum_60s.total_events, 2);
+
+        // Verify EXPLAIN QUERY PLAN uses SEARCH on idx_audit_created_at, not SCAN
+        let conn = sq.lock_conn().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT event_id FROM audit_events \
+                 WHERE created_at >= ?1 ORDER BY created_at DESC LIMIT ?2",
+            )
+            .unwrap();
+        let details: Vec<String> = stmt
+            .query_map(rusqlite::params!["2026-01-01T00:00:00Z", 50i64], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let joined = details.join(" | ");
+        assert!(
+            joined.contains("SEARCH") && !joined.contains("SCAN"),
+            "expected SEARCH without SCAN in query plan, got: {}",
+            joined
+        );
+    }
+
+    #[test]
+    fn test_latest_audit_event_cursor_tracks_newest() {
+        let sq = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        assert_eq!(sq.latest_audit_event_cursor().unwrap(), None);
+
+        let t1 = "2026-12-27T10:00:00+00:00".to_string();
+        let t2 = "2026-12-27T10:05:00+00:00".to_string();
+        sq.impl_insert_audit_event(&make_audit("cur-1", "IN_AGENT", "f1", t1.clone()))
+            .unwrap();
+        assert_eq!(
+            sq.latest_audit_event_cursor().unwrap(),
+            Some(("cur-1".to_string(), t1))
+        );
+
+        sq.impl_insert_audit_event(&make_audit("cur-2", "IN_AGENT", "f2", t2.clone()))
+            .unwrap();
+        assert_eq!(
+            sq.latest_audit_event_cursor().unwrap(),
+            Some(("cur-2".to_string(), t2))
+        );
+    }
+
+    #[test]
+    fn test_body_checkpoint_dynamic_where_filters() {
+        let sq = SqliteStorageProvider::open_in_memory().expect("open_in_memory");
+        let make_cp = |id: &str, body_id: &str, ws: Option<&str>, status: &str, ts: &str| {
+            BodyCheckpointRecord {
+                checkpoint_id: id.to_string(),
+                body_id: body_id.to_string(),
+                from_brain: "codex".to_string(),
+                session_id: "sess".to_string(),
+                goal_summary: "goal".to_string(),
+                active_files: vec![],
+                active_locks: vec![],
+                verified_facts: vec![],
+                open_blockers: vec![],
+                next_step_hint: "next".to_string(),
+                token_budget: 256,
+                status: status.to_string(),
+                evidence_sha256: "0".repeat(64),
+                created_at: ts.to_string(),
+                resumed_by_brain: None,
+                resumed_at: None,
+                tx_epoch: 0,
+                fast_weight_snapshot_id: None,
+                fast_weight_base_model: None,
+                workspace_root: ws.map(|s| s.to_string()),
+            }
+        };
+        sq.impl_insert_body_checkpoint(&make_cp("cp1", "b1", Some("/ws1"), "active", "2026-12-27T01:00:00Z"))
+            .unwrap();
+        sq.impl_insert_body_checkpoint(&make_cp("cp2", "b2", Some("/ws2"), "resumed", "2026-12-27T02:00:00Z"))
+            .unwrap();
+
+        assert_eq!(
+            sq.impl_get_latest_body_checkpoint("", Some("/ws1"), "active")
+                .unwrap()
+                .map(|c| c.checkpoint_id),
+            Some("cp1".to_string())
+        );
+        assert_eq!(
+            sq.impl_get_latest_body_checkpoint("b2", None, "resumed")
+                .unwrap()
+                .map(|c| c.checkpoint_id),
+            Some("cp2".to_string())
+        );
+        assert_eq!(sq.impl_list_body_checkpoints(None, 10).unwrap().len(), 2);
+        assert_eq!(sq.impl_list_body_checkpoints(Some("active"), 10).unwrap().len(), 1);
+    }
 }

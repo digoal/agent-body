@@ -238,6 +238,15 @@ flowchart LR
   - `src/watcher/mod.rs`（`345L`）：新增 `with_ignore_patterns_and_cap` 与 `watch_cap_hit()`，区分监听目录上限截断与真实脏重扫标记。
   - `src/fact/property_graph.rs`（`937L`）：`embed_fact_nodes` 扫描窗口自 `limit.max(500)` 提升至 `limit.max(5_000)`，消除 500 条截断尾盲区。
   - 现网重启实测（`agent-body 1.4.3 (4e9a4c4)`，`DEPLOY_ENV=sandbox`，`2026-12-27T11:09:48Z`）：首轮 `run_inspection_cycle` `core_elapsed_ms=9579`（`< 10,000 ms` 门禁通过；部署前近 6 轮最高 `117,861 ms` / `78,902 ms`）、`enrichment_elapsed_ms=19335`、`total_ms=28915`、`anti_entropy_health_score=79.0`、`repairs_applied=0`、`canonical_projection_drifts=0`；启动无 Watcher 脏重扫警告（`0` 次）；`fact_nodes` `748/748` 全量具备向量且 `embedding_status='ready'`（`cron=7, file=454, port=11, project=236, service=21, tool=19`）；2 条活跃 WebUI 连接（sandbox WebUI 端口）下稳态采样瞬时 CPU `12.00%`（待进一步观察纯静默后台基线）；`body evolution --window 7d` `overall_readiness_score=60.15`，因历史 20 轮滑窗仍含部署前高耗时样本，`R1` `recent20_p50=55911ms` 暂未转绿，`C4` `env=31/86 (36.0%)`。
+- **Wave N3e-3 SSE 窗口过滤修复、动态 SQLite WHERE 与异步 Enrichment 解耦**：
+  - `src/storage/mod.rs`（`860L`）：修复 `window_to_cutoff_iso` 此前对 `"60s"` 等任意时长返回 `None` 导致每次 SSE tick 触发无过滤全表扫描的根因；现支持通用正整数时长后缀解析。
+  - `src/storage/sqlite_provider/audit.rs`（`660L`）+ `src/storage/sqlite_provider/catalog_bench.rs`（`503L`）：改为动态参数化 `WHERE` 以命中索引并新增 `latest_audit_event_cursor()`（O(1) 游标探针）；`src/web/session_api.rs`（`377L`）通过 `audit_cursor_from_storage` 在无新审计事件时跳过轮询，将 tick 调至 `1000ms`（`DASHBOARD_PUSH_TICKS = 5`、`KEEPALIVE_PUSH_TICKS = 15`）。
+  - `src/storage/sqlite_provider/enrichment.rs`（`128L`）+ `src/scanner/ollama_annotator.rs`（`900L`）+ `src/daemon/scheduler.rs`（`667L`）：新增 `has_pending_enrichment_work` / `list_pending_enrich_assets` 避免加载 50k 资产；通过 `EnrichmentFlightGuard`（`AtomicBool`）将 Ollama L2 enrichment 从主巡检周期异步剥离并独立记录 `async_ollama_enrich` 审计事件；`ollama_annotator` 增加既有向量 blob 自愈测试。
+  - 现网重启实测（`DEPLOY_ENV=sandbox`，`MainPID=3646601`，`2026-12-27T11:32:23Z` 重启）：
+    - 向量补齐：`backfill_embeddings.py --limit 50` 更新 17 条（`fact_nodes=6, assets=9, memories=2`，失败 `0`，剩余缺失全 `0`）；`fact_nodes` `754/754` 具备向量 blob；活跃深度 `assets` 中 `ready + has_blob = 21652`，仅剩 `2` 条 `<NULL> + has_blob`（均为 `annotation_status="skipped_sensitive"` 的 venv `cacert.pem`，按安全策略跳过）。
+    - CPU 与连接（2 条活跃 `:8756` WebUI 连接 `192.168.31.96:54917/54919`）：3s 采样总 CPU `0.33%`（`tokio-rt-worker` `0.33%`），5s 复测总 CPU `0.20%`（`tokio-rt-worker` `0.20%`），较 Wave N3e-2 基线 `12.00%`（及前测 `12.6%–13.0%`）下降约 `36x–65x`。
+    - 巡检耗时与异步解耦：`2026-12-27T11:32:38Z` `run_inspection_cycle` `core_elapsed_ms=6944`、`enrichment_elapsed_ms=0`、`assets_enriched=0`、`elapsed_us=6944583`（较 Wave N3e-2 `28915ms` 及前高 `137055ms` 大幅回落）；`11:32:49Z` 异步触发 `async_ollama_enrich`（`assets_enriched=1, assets_embedded=0, elapsed_ms=12360`）。
+    - 现网执行计划：`EXPLAIN QUERY PLAN SELECT event_id FROM audit_events WHERE created_at >= '2026-12-27T00:00:00Z' ORDER BY created_at DESC LIMIT 10000` → `SEARCH audit_events USING INDEX idx_audit_created_at (created_at>?)`。
 
 ---
 

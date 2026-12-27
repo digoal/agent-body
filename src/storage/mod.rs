@@ -209,12 +209,31 @@ impl Storage {
 /// 根据时间窗标识 ("24h" | "7d" | "30d" | "all") 返回统一 RFC3339 截止时间
 pub fn window_to_cutoff_iso(window: &str) -> Option<String> {
     let now = chrono::Utc::now();
-    match window {
-        "24h" | "1d" => Some((now - chrono::Duration::hours(24)).to_rfc3339()),
-        "7d" => Some((now - chrono::Duration::days(7)).to_rfc3339()),
-        "30d" => Some((now - chrono::Duration::days(30)).to_rfc3339()),
-        _ => None,
+    let trimmed = window.trim();
+    match trimmed {
+        "24h" | "1d" => return Some((now - chrono::Duration::hours(24)).to_rfc3339()),
+        "7d" => return Some((now - chrono::Duration::days(7)).to_rfc3339()),
+        "30d" => return Some((now - chrono::Duration::days(30)).to_rfc3339()),
+        _ => {}
     }
+    if trimmed.len() >= 2 {
+        let (num_str, unit) = trimmed.split_at(trimmed.len() - 1);
+        if let Ok(n) = num_str.parse::<i64>() {
+            if n > 0 {
+                let secs = match unit {
+                    "s" => Some(n),
+                    "m" => n.checked_mul(60),
+                    "h" => n.checked_mul(3600),
+                    "d" => n.checked_mul(86_400),
+                    _ => None,
+                };
+                if let Some(s) = secs.filter(|&v| v <= 3650 * 86_400) {
+                    return Some((now - chrono::Duration::seconds(s)).to_rfc3339());
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

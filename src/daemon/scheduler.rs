@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -168,11 +169,20 @@ fn default_scheduler_vqueue() -> Arc<VirtualQueueScheduler> {
     Arc::clone(DEFAULT_VQUEUE.get_or_init(|| Arc::new(VirtualQueueScheduler::with_defaults(8, 1))))
 }
 
+struct EnrichmentFlightGuard(Arc<AtomicBool>);
+impl Drop for EnrichmentFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// 后台巡查与增量调度引擎
 pub struct BackgroundScheduler {
     storage: Storage,
     vqueue: Arc<VirtualQueueScheduler>,
     quota_scope: QuotaScope,
+    enrichment_in_flight: Arc<AtomicBool>,
+    completed_async_enriched: Arc<AtomicUsize>,
 }
 
 impl BackgroundScheduler {
@@ -193,6 +203,8 @@ impl BackgroundScheduler {
             storage,
             vqueue,
             quota_scope,
+            enrichment_in_flight: Arc::new(AtomicBool::new(false)),
+            completed_async_enriched: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -378,27 +390,79 @@ impl BackgroundScheduler {
             }
         }
 
-        // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型)
+        // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型，单飞非阻塞脱离巡检主循环)
         let mut enrichment_elapsed_us: i64 = 0;
-        let assets_enriched = if cfg.annotation.enabled && cfg.annotation.auto_enrich_batch_size > 0 {
+        let assets_enriched = self.completed_async_enriched.swap(0, Ordering::Relaxed);
+        if cfg.annotation.enabled && cfg.annotation.auto_enrich_batch_size > 0 {
             let t_enrich = std::time::Instant::now();
-            let batch_size = cfg
-                .annotation
-                .auto_enrich_batch_size
-                .min(MAX_DAEMON_SYNC_ENRICH_BATCH);
-            let annotator = crate::scanner::OllamaAnnotator::new(self.storage.clone(), cfg.annotation.clone());
-            let enriched = annotator
-                .enrich_pending_assets(batch_size, None)
-                .map(|r| r.enriched_count)
-                .unwrap_or(0);
-            if let Err(e) = annotator.embed_pending_assets(batch_size * 2, None) {
-                eprintln!("[Scheduler][WARN] 资产向量补全失败: {}", e);
+            let has_work = self
+                .storage
+                .sqlite_provider()
+                .map(|sq| sq.has_pending_enrichment_work().unwrap_or(false))
+                .unwrap_or(true);
+            if has_work
+                && self
+                    .enrichment_in_flight
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                let flight_flag = Arc::clone(&self.enrichment_in_flight);
+                let completed_counter = Arc::clone(&self.completed_async_enriched);
+                let storage = self.storage.clone();
+                let annotation_cfg = cfg.annotation.clone();
+                let batch_size = annotation_cfg
+                    .auto_enrich_batch_size
+                    .min(MAX_DAEMON_SYNC_ENRICH_BATCH);
+                let spawn_res = std::thread::Builder::new()
+                    .name("ab-ollama-enrich".to_string())
+                    .spawn(move || {
+                        let _guard = EnrichmentFlightGuard(flight_flag);
+                        let t_bg = std::time::Instant::now();
+                        let annotator =
+                            crate::scanner::OllamaAnnotator::new(storage.clone(), annotation_cfg);
+                        let enriched_count = annotator
+                            .enrich_pending_assets(batch_size, None)
+                            .map(|r| r.enriched_count)
+                            .unwrap_or(0);
+                        let embedded_count =
+                            match annotator.embed_pending_assets(batch_size * 2, None) {
+                                Ok(n) => n,
+                                Err(e) => {
+                                    eprintln!("[Scheduler][WARN] 资产向量补全失败: {}", e);
+                                    0
+                                }
+                            };
+                        if enriched_count > 0 {
+                            completed_counter.fetch_add(enriched_count, Ordering::Relaxed);
+                        }
+                        if enriched_count > 0 || embedded_count > 0 {
+                            let bg_elapsed_us = t_bg.elapsed().as_micros() as i64;
+                            crate::audit::AuditLogger::record_best_effort(
+                                &storage,
+                                crate::audit::AuditEventInput::out_of_agent(
+                                    "daemon_scheduler",
+                                    "daemon",
+                                    "enrichment",
+                                    "async_ollama_enrich",
+                                )
+                                .with_target("host", "agent-body-daemon")
+                                .with_outcome("success")
+                                .with_elapsed_us(bg_elapsed_us)
+                                .with_delta(serde_json::json!({
+                                    "assets_enriched": enriched_count,
+                                    "assets_embedded": embedded_count,
+                                    "elapsed_ms": (bg_elapsed_us.max(0) / 1000) as u64,
+                                })),
+                            );
+                        }
+                    });
+                if let Err(e) = spawn_res {
+                    self.enrichment_in_flight.store(false, Ordering::Release);
+                    eprintln!("[Scheduler][WARN] 启动后台 Ollama 精炼线程失败: {}", e);
+                }
             }
             enrichment_elapsed_us = t_enrich.elapsed().as_micros() as i64;
-            enriched
-        } else {
-            0
-        };
+        }
 
         // 8.5 L1_AUTONOMIC 空闲窗口期记忆睡眠整理 (Phase 77 M2)
         let sleep_events_compacted =

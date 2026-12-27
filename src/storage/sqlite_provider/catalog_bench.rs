@@ -331,8 +331,36 @@ impl SqliteStorageProvider {
     ) -> Result<EffectivenessSummary> {
         let conn = self.lock_conn()?;
         let cutoff = crate::storage::window_to_cutoff_iso(window).unwrap_or_default();
-        let tool = tool_filter.unwrap_or("").to_string();
+        let tool = tool_filter.unwrap_or("");
 
+        let mut clauses: Vec<String> = Vec::new();
+        let mut base_params: Vec<rusqlite::types::Value> = Vec::new();
+        if !cutoff.is_empty() {
+            base_params.push(rusqlite::types::Value::Text(cutoff));
+            clauses.push(format!("created_at >= ?{}", base_params.len()));
+        }
+        if !tool.is_empty() {
+            base_params.push(rusqlite::types::Value::Text(tool.to_string()));
+            clauses.push(format!("tool_or_action = ?{}", base_params.len()));
+        }
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", clauses.join(" AND "))
+        };
+
+        let agg_sql = format!(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(baseline_tokens), 0),
+                    COALESCE(SUM(body_tokens), 0),
+                    COALESCE(SUM(tokens_saved), 0),
+                    COALESCE(SUM(rounds_saved), 0),
+                    COALESCE(SUM(hazard_intercepted), 0),
+                    COALESCE(SUM(noise_blocked), 0),
+                    COALESCE(AVG(elapsed_us), 0.0)
+             FROM effectiveness_ledger{}",
+            where_sql
+        );
         let (total_events, total_base, total_body, total_saved, total_rounds, total_haz, total_noise, avg_us): (
             i64,
             i64,
@@ -343,18 +371,8 @@ impl SqliteStorageProvider {
             i64,
             f64,
         ) = conn.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(baseline_tokens), 0),
-                    COALESCE(SUM(body_tokens), 0),
-                    COALESCE(SUM(tokens_saved), 0),
-                    COALESCE(SUM(rounds_saved), 0),
-                    COALESCE(SUM(hazard_intercepted), 0),
-                    COALESCE(SUM(noise_blocked), 0),
-                    COALESCE(AVG(elapsed_us), 0.0)
-             FROM effectiveness_ledger
-             WHERE (?1 = '' OR created_at >= ?1)
-               AND (?2 = '' OR tool_or_action = ?2)",
-            params![cutoff, tool],
+            &agg_sql,
+            rusqlite::params_from_iter(base_params.iter()),
             |r| {
                 Ok((
                     r.get(0)?,
@@ -369,21 +387,21 @@ impl SqliteStorageProvider {
             },
         )?;
 
-        let mut rule_stmt = conn.prepare(
+        let rule_sql = format!(
             "SELECT provenance_rule,
                     COUNT(*),
                     COALESCE(SUM(tokens_saved), 0),
                     COALESCE(SUM(rounds_saved), 0),
                     COALESCE(SUM(hazard_intercepted), 0),
                     COALESCE(SUM(noise_blocked), 0)
-             FROM effectiveness_ledger
-             WHERE (?1 = '' OR created_at >= ?1)
-               AND (?2 = '' OR tool_or_action = ?2)
+             FROM effectiveness_ledger{}
              GROUP BY provenance_rule
              ORDER BY SUM(tokens_saved) DESC, COUNT(*) DESC",
-        )?;
+            where_sql
+        );
+        let mut rule_stmt = conn.prepare(&rule_sql)?;
         let by_rule = rule_stmt
-            .query_map(params![cutoff, tool], |r| {
+            .query_map(rusqlite::params_from_iter(base_params.iter()), |r| {
                 Ok(RuleAggregate {
                     provenance_rule: r.get(0)?,
                     event_count: r.get::<_, i64>(1)? as usize,
@@ -395,18 +413,21 @@ impl SqliteStorageProvider {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        let mut ev_stmt = conn.prepare(
+        let mut ev_params = base_params;
+        ev_params.push(rusqlite::types::Value::Integer(limit as i64));
+        let ev_sql = format!(
             "SELECT event_id, session_id, source_channel, tool_or_action, provenance_rule,
                     baseline_tokens, body_tokens, tokens_saved,
                     baseline_rounds, body_rounds, rounds_saved,
                     hazard_intercepted, noise_blocked, elapsed_us, evidence_summary, created_at
-             FROM effectiveness_ledger
-             WHERE (?1 = '' OR created_at >= ?1)
-               AND (?2 = '' OR tool_or_action = ?2)
-             ORDER BY created_at DESC LIMIT ?3",
-        )?;
+             FROM effectiveness_ledger{}
+             ORDER BY created_at DESC LIMIT ?{}",
+            where_sql,
+            ev_params.len()
+        );
+        let mut ev_stmt = conn.prepare(&ev_sql)?;
         let recent_events = ev_stmt
-            .query_map(params![cutoff, tool, limit as i64], |r| {
+            .query_map(rusqlite::params_from_iter(ev_params.iter()), |r| {
                 Ok(EffectivenessLedgerRecord {
                     event_id: r.get(0)?,
                     session_id: r.get(1)?,

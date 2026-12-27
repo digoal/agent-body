@@ -92,41 +92,53 @@ impl OllamaAnnotator {
             return Ok(report);
         }
 
-        let all_assets = self.storage.list_assets(50_000)?;
-        let mut candidates: Vec<AssetRecord> = all_assets
-            .into_iter()
-            .filter(|a| {
-                if a.scan_tier != "deep" || a.status != "active" {
-                    return false;
-                }
-                if let Some(prefix) = path_prefix {
-                    if !a.path.starts_with(prefix) {
+        let (total_candidates, candidates) = if let Some(sq) = self.storage.sqlite_provider() {
+            let (sql_total, raw) = sq.list_pending_enrich_assets(limit, path_prefix)?;
+            let raw_len = raw.len();
+            let filtered: Vec<AssetRecord> = raw
+                .into_iter()
+                .filter(|a| !is_sensitive_file(Path::new(&a.path)))
+                .collect();
+            let dropped = raw_len.saturating_sub(filtered.len());
+            (sql_total.saturating_sub(dropped), filtered)
+        } else {
+            let all_assets = self.storage.list_assets(50_000)?;
+            let mut c: Vec<AssetRecord> = all_assets
+                .into_iter()
+                .filter(|a| {
+                    if a.scan_tier != "deep" || a.status != "active" {
                         return false;
                     }
-                }
-                if is_sensitive_file(Path::new(&a.path)) || a.security_level == "secret" {
-                    return false;
-                }
-                let status = a
-                    .desc_kv
-                    .get("annotation_status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("pending");
-                !matches!(
-                    status,
-                    "ollama_enriched" | "ollama_vision_enriched" | "manual" | "skipped_sensitive"
-                )
-            })
-            .collect();
+                    if let Some(prefix) = path_prefix {
+                        if !a.path.starts_with(prefix) {
+                            return false;
+                        }
+                    }
+                    if is_sensitive_file(Path::new(&a.path)) || a.security_level == "secret" {
+                        return false;
+                    }
+                    let status = a
+                        .desc_kv
+                        .get("annotation_status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("pending");
+                    !matches!(
+                        status,
+                        "ollama_enriched" | "ollama_vision_enriched" | "manual" | "skipped_sensitive"
+                    )
+                })
+                .collect();
 
-        // 按 importance_score 降序排列，高价值核心资产优先精炼
-        candidates.sort_by(|a, b| {
-            let sa = a.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
-            let sb = b.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
-            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
-        });
+            // 按 importance_score 降序排列，高价值核心资产优先精炼
+            c.sort_by(|a, b| {
+                let sa = a.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let sb = b.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            (c.len(), c)
+        };
 
-        report.total_candidates = candidates.len();
+        report.total_candidates = total_candidates;
         if candidates.is_empty() {
             report.ollama_available = self.is_ollama_available();
             report.elapsed_ms = started.elapsed().as_millis();
@@ -167,41 +179,73 @@ impl OllamaAnnotator {
         if limit == 0 {
             return Ok(0);
         }
-        let client = crate::memory::embedding::EmbeddingClient::default();
-        if !client.is_available() {
+        let candidates: Vec<(AssetRecord, bool)> = if let Some(sq) = self.storage.sqlite_provider()
+        {
+            sq.list_pending_embed_assets(limit, path_prefix)?
+                .into_iter()
+                .filter(|(a, _)| !is_sensitive_file(Path::new(&a.path)))
+                .collect()
+        } else {
+            let all_assets = self.storage.list_assets(50_000)?;
+            let mut c: Vec<AssetRecord> = all_assets
+                .into_iter()
+                .filter(|a| {
+                    if a.scan_tier != "deep" || a.status != "active" {
+                        return false;
+                    }
+                    if let Some(prefix) = path_prefix {
+                        if !a.path.starts_with(prefix) {
+                            return false;
+                        }
+                    }
+                    if is_sensitive_file(Path::new(&a.path)) || a.security_level == "secret" {
+                        return false;
+                    }
+                    a.desc_kv
+                        .get("embedding_status")
+                        .and_then(|v| v.as_str())
+                        != Some("ready")
+                })
+                .collect();
+
+            c.sort_by(|a, b| {
+                let sa = a.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                let sb = b.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            c.into_iter().map(|a| (a, false)).collect()
+        };
+
+        if candidates.is_empty() {
             return Ok(0);
         }
 
-        let all_assets = self.storage.list_assets(50_000)?;
-        let mut candidates: Vec<AssetRecord> = all_assets
-            .into_iter()
-            .filter(|a| {
-                if a.scan_tier != "deep" || a.status != "active" {
-                    return false;
-                }
-                if let Some(prefix) = path_prefix {
-                    if !a.path.starts_with(prefix) {
-                        return false;
-                    }
-                }
-                if is_sensitive_file(Path::new(&a.path)) || a.security_level == "secret" {
-                    return false;
-                }
-                a.desc_kv
-                    .get("embedding_status")
-                    .and_then(|v| v.as_str())
-                    != Some("ready")
-            })
-            .collect();
-
-        candidates.sort_by(|a, b| {
-            let sa = a.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
-            let sb = b.desc_kv.get("importance_score").and_then(|v| v.as_f64()).unwrap_or(0.5);
-            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
-        });
-
+        let client = crate::memory::embedding::EmbeddingClient::default();
+        let mut client_checked = false;
+        let mut client_available = false;
         let mut updated = 0usize;
-        for mut asset in candidates.into_iter().take(limit) {
+        for (mut asset, has_embedding_blob) in candidates.into_iter().take(limit) {
+            let emb_status = asset
+                .desc_kv
+                .get("embedding_status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            // Self-heal existing valid BLOBs without calling Ollama (upsert_asset preserves embedding when status != "stale").
+            if has_embedding_blob && emb_status != "stale" {
+                if let Some(obj) = asset.desc_kv.as_object_mut() {
+                    obj.insert("embedding_status".to_string(), json!("ready"));
+                }
+                self.storage.upsert_asset(&asset)?;
+                updated += 1;
+                continue;
+            }
+            if !client_checked {
+                client_available = client.is_available();
+                client_checked = true;
+            }
+            if !client_available {
+                continue;
+            }
             let purpose = asset
                 .desc_kv
                 .get("purpose")
@@ -805,5 +849,52 @@ mod tests {
         assert!(is_placeholder_value(" N/A "));
         assert!(!is_placeholder_value("架构拓扑图"));
         assert_eq!(AnnotationConfig::default().vision_model, "qwen3.5:0.8b");
+    }
+
+    #[test]
+    fn test_embed_pending_assets_self_heals_existing_blob_preserving_vector() {
+        let storage = Storage::open_in_memory().expect("in_memory");
+        let sq = storage.sqlite_provider().expect("sqlite");
+        assert!(!sq.has_pending_enrichment_work().expect("empty pending"));
+
+        let path = "/tmp/test_self_heal_blob.md";
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "a-heal-1".to_string(),
+                path: path.to_string(),
+                asset_type: "document".to_string(),
+                owner: "user:tester".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "deep".to_string(),
+                description: Some("doc".to_string()),
+                desc_kv: json!({
+                    "annotation_status": "ollama_enriched",
+                    "embedding_status": "pending_ollama",
+                    "importance_score": 0.9
+                }),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: None,
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .expect("upsert");
+
+        let vec_orig = vec![0.25f32, -0.5f32, 0.75f32, 1.0f32];
+        storage.update_asset_embedding(path, &vec_orig).expect("set embedding");
+        assert!(sq.has_pending_enrichment_work().expect("pending before heal"));
+
+        let annotator = OllamaAnnotator::new(storage.clone(), AnnotationConfig::default());
+        let healed = annotator.embed_pending_assets(4, None).expect("self heal");
+        assert_eq!(healed, 1);
+
+        let after = storage.get_asset_by_path(path).expect("get").expect("exists");
+        assert_eq!(
+            after.desc_kv.get("embedding_status").and_then(|v| v.as_str()),
+            Some("ready")
+        );
+        let vec_after = storage.get_asset_embedding(path).expect("get emb");
+        assert_eq!(vec_after, vec_orig, "upsert_asset must preserve existing embedding BLOB");
+        assert!(!sq.has_pending_enrichment_work().expect("no pending after heal"));
     }
 }
