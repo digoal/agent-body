@@ -52,6 +52,7 @@ from deck_engine import (
     vis_strategic_moat_triad,
     vis_tiered_scan_doors,
     vis_vitals_radar_autonomy,
+    vis_wave2_safety_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -62,6 +63,7 @@ APP_VER = _MANIFEST["app_version"]
 BENCH_VER = _MANIFEST["bench_spec_version"]
 MOD_CNT = _COUNTS["modules"]
 TOOL_CNT = _COUNTS["mcp_tools"]
+ACTION_CNT = _COUNTS["body_state_actions"]
 CLI_CNT = _COUNTS["cli_commands"]
 SPI_CNT = _COUNTS["spi_methods"]
 TABLE_CNT = _COUNTS["tables"]
@@ -97,11 +99,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (35 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (36 页)",
             ),
             "script": (
-                "各位技术同行好，这份 35 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、68 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
+                "各位技术同行好，这份 36 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、{ACTION_CNT} 个 `body_state` 原生治理 action（含 Wave 2 写前微快照 Undo / `preflight_edit` 复合编辑前哨 / CaMeL 会话污点动态提级）、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -934,7 +936,7 @@ def build_tech_deck() -> None:
             "script": (
                 "把 M1–M3 映射回具体 Rust 模块：\n"
                 "M1 落在 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`，中央 PDP P50=7µs、P99=28µs、MAX=54µs，叠加总延迟 P99=59.83µs，42 项对抗用例 42/42 拦截；\n"
-                "M2 落在 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`，`body_state` 在 M2 期扩展至 66 个 action（叠加 `evolution_obs`/`evolution_snapshot` 后当前为 68 个），存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
+                f"M2 落在 `src/memory/{{taxonomy,recompile,surprise,ppr}}.rs`，`body_state` 在 M2 期扩展至 66 个 action（叠加 `evolution_obs`/`evolution_snapshot` 与 Wave 2 `undo_list`/`undo_rollback`/`preflight_edit`/`taint_status` 后当前为 {ACTION_CNT} 个），存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
                 "M3 落在 `kernel/body-protocol/src/supply_chain.rs` 与 `kernel/body-kernel/src/conformance.rs`，确保供应链钉扎与 MCP `input_examples` (≤5) 严格受检。"
             ),
         },
@@ -1030,12 +1032,33 @@ def build_tech_deck() -> None:
                 ],
                 ("实测：B3 只读快路径 n=200 p50=1µs / p99=21µs (<5ms SLA)；SovereignLedger 诚实区分 os_pretool_hook / enforced_via_shim / soft_rules_only。", "源码直连 · RFC 24", "teal"),
             ),
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": "下一页直穿 Wave 2 源码模块：preflight_edit、Workspace Undo 与 CaMeL 污点提级。",
             "script": (
                 f"这一页把 v{APP_VER} RFC 24 三阶段映射到源码与实证数据：\n"
                 "B1 落在 `src/hooks/bus/{mod,pipeline,types}.rs`、`src/hooks/connectors/{mod,native,native_render}.rs` 与 `src/hooks/middleware/*`，将 6 家客户端抽象为声明式 `ClientCapabilityProfile` 和 3 级 `EnforcementTier`；\n"
                 "B2 落在 `src/hooks/connectors/mcp_gateway.rs`、`src/api/mcp_gateway.rs` 与 `src/hooks/middleware/{ifc_guard,trajectory_distill}.rs`，开放 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），Gateway `minimal` 暴露 10 个 `core` 前门工具（`3,589 B`）+ 上游 `defer_loading: true`，回环额外延迟 P99 `< 2ms`；\n"
-                "B3 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。"
+                "B3 落在 `src/hooks/connectors/{shim_lifecycle,shell_shim,shell_shim_rules}.rs`，成为第 34 组顶层 CLI `agent-body shim {install,status,uninstall}`，只读快路径实测 `p50=1µs / p99=21µs`，慢路径走 `ReflexPipeline` 拦截并返回 exit 126 与 `[SHIM_DENY]` + `Recovery:`，并让 `SovereignLedgerEngine` 诚实分级。\n"
+                "主线 Wave 2 进一步落在 `src/hooks/{undo_checkpoint,preflight_edit,session_taint}.rs`：写前 `<=2MiB` 微快照撤回、复合编辑前哨与单次高危提醒，以及零 I/O 快路径 + CaMeL 会话污点动态提级至 `L2_SUPERVISED`。"
+            ),
+        },
+        # 25.11 Wave 2 ENGINEERING BREAKDOWN: PREFLIGHT x UNDO x CAMEL TAINT
+        {
+            "eyebrow": f"25.11 · v{APP_VER} · WAVE 2 · PREFLIGHT × UNDO × CAMEL TAINT",
+            "title": "Wave 2 工程拆解：preflight_edit、Workspace Undo 与 CaMeL 污点提级",
+            "lead": f"新增 3 个独立 Hook 引擎模块 · <b>body_state {ACTION_CNT} Actions · 零新增 Cargo 依赖</b>",
+            "svg": vis_wave2_safety_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：src/hooks/preflight_edit.rs 聚合协作锁、links_impact、经验记忆与单次高危提醒",
+                "Step 2/4：src/hooks/undo_checkpoint.rs 实现写前微快照、孤立 Blob GC 与 L2 dry_run 回滚",
+                "Step 3/4：src/hooks/session_taint.rs 在 PreToolUse 先走零 I/O 快路径，染污外发提级至 ask",
+                f"Step 4/4：policy.rs / envelope.rs 锁死 L2 监督不变量，body_state 达 {ACTION_CNT} 个原生 action",
+            ],
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "把 Wave 2 映射回源码，一共新增 3 个独立 Hook 引擎模块，零新增 Cargo 依赖：\n"
+                "1) `src/hooks/preflight_edit.rs`：把文件锁冲突检查、`links::impact::ImpactAnalyzer` 爆炸半径、活跃文件记忆/Playbook 与 Undo 就绪态合并成单次 L0 `body_state(action=\"preflight_edit\")`；在 `PreToolUse` 对直接依赖 `>=3` 或命中 `auto_error_fix`/`experience` 的文件做每会话每文件仅 1 次的轻提示。\n"
+                "2) `src/hooks/undo_checkpoint.rs`：在 `Write`/`Edit` 落地前自动保存 `<=2 MiB` 微快照到 `0700`/`0600` 保险库（滚动 200 条 + 孤立 Blob GC），`undo_rollback` 在 `policy.rs`/`envelope.rs` 受 `L2_SUPERVISED` 约束，默认 `dry_run=true` 输出 unified diff，真正写回前再存 pre-rollback 备份并拒绝软链/越界路径。\n"
+                "3) `src/hooks/session_taint.rs`：`PostToolUse` 追踪 `untrusted_data` 与 `sensitive_context`（2h TTL、`0600`），`PreToolUse` 先走零 I/O 纯内存快路径，仅对非回环外发与远端写命令读取污点并强制提级为 `decision=\"ask\"`（不可被 `auto_yield=all` 旁路），只读状态通过 `taint_status` 暴露。"
             ),
         },
         # 25 终局与专题系列入口
@@ -1055,7 +1078,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 35 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 36 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

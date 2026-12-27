@@ -20,6 +20,7 @@ from evolution_manifest import extract_manifest
 
 _VIS_MANIFEST = extract_manifest()
 _VIS_COUNTS = _VIS_MANIFEST["counts"]
+_VIS_ACTION_CNT = _VIS_COUNTS["body_state_actions"]
 _VIS_BENCH_VER = _VIS_MANIFEST["bench_spec_version"]
 _VIS_WL_CNT = _VIS_COUNTS["workloads"]
 _VIS_MICRO_CNT = _VIS_COUNTS["micro"]
@@ -2557,6 +2558,131 @@ def vis_strategic_moat_triad(animated: bool = False) -> str:
     parts.append(f'<rect x="16" y="556" width="1440" height="68" rx="14" fill="{C_TEAL_D}" filter="url(#sm_sh)"/>')
     parts.append(f'<text x="736" y="586" font-family="var(--f-m)" font-size="12" fill="{C_TEAL_M}" font-weight="700" letter-spacing="1.4" text-anchor="middle">SOVEREIGN LEDGER · IRREDUCIBLE VALUE FORMULA</text>')
     parts.append(f'<text x="736" y="612" font-family="var(--f-r)" font-size="19" fill="{C_PAPER}" font-weight="700" text-anchor="middle">不可替代价值 = 跨大脑零锁定主权 × 独立防浪费账本 × 跨进程物理控制面</text>')
+    parts.append("</g>")
+
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def vis_wave2_safety_loop(animated: bool = True) -> str:
+    """Wave 2 3-pillar digital-employee safety loop: preflight_edit + Workspace Undo + CaMeL Session Taint."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("w2"),
+    ]
+
+    # Step 1: Composite ACI preflight_edit
+    parts.append(s(1))
+    parts.append(f'<rect x="16" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="2" filter="url(#w2_sh)"/>')
+    parts.append(f'<rect x="16" y="24" width="436" height="88" rx="18" fill="{C_TEAL_L}"/>')
+    parts.append(f'<rect x="16" y="90" width="436" height="22" fill="{C_TEAL_L}"/>')
+    parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("radar", 64, 68, 22, C_TEAL))
+    parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="21" fill="{C_INK}" font-weight="700">复合编辑前哨</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="13" fill="{C_TEAL}" font-weight="700">preflight_edit · 1 次合成读</text>')
+
+    preflight_rows = [
+        ("协作锁冲突检查", "active file lock status"),
+        ("影响面爆炸半径", "links_impact direct / transitive"),
+        ("历史记忆 &amp; Playbook", "auto_error_fix / experience"),
+        ("PreToolUse 单次轻提示", "高危文件 (deps &gt;= 3) 仅提醒 1 次"),
+    ]
+    for idx, (head, desc) in enumerate(preflight_rows):
+        ry = 128 + idx * 76
+        parts.append(f'<rect x="36" y="{ry}" width="396" height="62" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+        parts.append(f'<rect x="36" y="{ry}" width="6" height="62" rx="3" fill="{C_TEAL}"/>')
+        parts.append(f'<text x="56" y="{ry + 25}" font-family="var(--f-r)" font-size="15.5" fill="{C_INK}" font-weight="700">{head}</text>')
+        parts.append(f'<text x="56" y="{ry + 48}" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">{desc}</text>')
+
+    parts.append(f'<rect x="36" y="446" width="396" height="68" rx="12" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.2"/>')
+    parts.append(f'<text x="234" y="475" font-family="var(--f-r)" font-size="15" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">4 轮工具探查 → 1 次合成返回</text>')
+    parts.append(f'<text x="234" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" text-anchor="middle">L0 只读 · 零写副作用</text>')
+    parts.append("</g>")
+
+    # Connector 1 -> 2
+    parts.append(f'<line x1="452" y1="280" x2="514" y2="280" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#w2_t)"/>')
+
+    # Step 2: Workspace Undo checkpoints
+    parts.append(s(2))
+    parts.append(f'<rect x="518" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_GREEN}" stroke-width="2" filter="url(#w2_sh)"/>')
+    parts.append(f'<rect x="518" y="24" width="436" height="88" rx="18" fill="{C_GREEN_L}"/>')
+    parts.append(f'<rect x="518" y="90" width="436" height="22" fill="{C_GREEN_L}"/>')
+    parts.append(f'<line x1="518" y1="112" x2="954" y2="112" stroke="{C_GREEN}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("capsule", 566, 68, 22, C_GREEN))
+    parts.append(f'<text x="606" y="64" font-family="var(--f-r)" font-size="21" fill="{C_INK}" font-weight="700">写前微快照撤回</text>')
+    parts.append(f'<text x="606" y="91" font-family="var(--f-m)" font-size="13" fill="{C_GREEN}" font-weight="700">undo_list · undo_rollback</text>')
+
+    parts.append(f'<rect x="538" y="130" width="170" height="118" rx="12" fill="{C_PAPER}" stroke="{C_GREEN}" stroke-width="1.4"/>')
+    parts.append(f'<text x="623" y="164" font-family="var(--f-r)" font-size="15.5" fill="{C_INK}" font-weight="700" text-anchor="middle">Write / Edit 前</text>')
+    parts.append(f'<text x="623" y="193" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}" text-anchor="middle">自动落盘原文</text>')
+    parts.append(f'<text x="623" y="222" font-family="var(--f-m)" font-size="12.5" fill="{C_GREEN}" font-weight="700" text-anchor="middle">&lt;= 2 MiB 限额</text>')
+
+    parts.append(f'<line x1="712" y1="189" x2="758" y2="189" stroke="{C_GREEN}" stroke-width="2.6" marker-end="url(#w2_g)"/>')
+
+    parts.append(f'<rect x="764" y="130" width="170" height="118" rx="12" fill="{C_PAPER}" stroke="{C_GREEN}" stroke-width="1.4"/>')
+    parts.append(f'<text x="849" y="164" font-family="var(--f-m)" font-size="14" fill="{C_INK}" font-weight="700" text-anchor="middle">0700/0600 保险库</text>')
+    parts.append(f'<text x="849" y="193" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}" text-anchor="middle">滚动 200 条记录</text>')
+    parts.append(f'<text x="849" y="222" font-family="var(--f-m)" font-size="12.5" fill="{C_GREEN}" font-weight="700" text-anchor="middle">孤立 Blob GC</text>')
+
+    parts.append(f'<rect x="538" y="270" width="396" height="154" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.3"/>')
+    parts.append(f'<rect x="538" y="270" width="396" height="6" rx="3" fill="{C_GREEN}"/>')
+    parts.append(f'<text x="558" y="304" font-family="var(--f-m)" font-size="14" fill="{C_GREEN}" font-weight="700">L2_SUPERVISED 安全回滚</text>')
+    parts.append(f'<text x="558" y="336" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 默认 dry_run=true 先返回 unified diff</text>')
+    parts.append(f'<text x="558" y="366" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 回滚前先做 pre-rollback 二次备份</text>')
+    parts.append(f'<text x="558" y="396" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 拒绝软链与越界工作区路径覆写</text>')
+
+    parts.append(f'<rect x="538" y="446" width="396" height="68" rx="12" fill="{C_GREEN_L}" stroke="{C_GREEN}" stroke-width="1.2"/>')
+    parts.append(f'<text x="736" y="475" font-family="var(--f-r)" font-size="15" fill="{C_GREEN}" font-weight="700" text-anchor="middle">改坏 1 秒精准撤回 · 不污染 git</text>')
+    parts.append(f'<text x="736" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">src/hooks/undo_checkpoint.rs</text>')
+    parts.append("</g>")
+
+    # Connector 2 -> 3
+    parts.append(f'<line x1="954" y1="280" x2="1016" y2="280" stroke="{C_GREEN}" stroke-width="3" marker-end="url(#w2_g)"/>')
+
+    # Step 3: CaMeL Session Taint Escalation
+    parts.append(s(3))
+    parts.append(f'<rect x="1020" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_CLAY}" stroke-width="2" filter="url(#w2_sh)"/>')
+    parts.append(f'<rect x="1020" y="24" width="436" height="88" rx="18" fill="{C_CLAY_L}"/>')
+    parts.append(f'<rect x="1020" y="90" width="436" height="22" fill="{C_CLAY_L}"/>')
+    parts.append(f'<line x1="1020" y1="112" x2="1456" y2="112" stroke="{C_CLAY}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("shield", 1068, 68, 22, C_CLAY))
+    parts.append(f'<text x="1108" y="64" font-family="var(--f-r)" font-size="21" fill="{C_INK}" font-weight="700">CaMeL 会话污点提级</text>')
+    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="13" fill="{C_CLAY}" font-weight="700">taint_status · 数据流防注入</text>')
+
+    parts.append(f'<rect x="1040" y="128" width="396" height="122" rx="12" fill="{C_PAPER}" stroke="{C_CLAY}" stroke-width="1.3"/>')
+    parts.append(f'<text x="1238" y="156" font-family="var(--f-m)" font-size="13" fill="{C_CLAY}" font-weight="700" text-anchor="middle">PostToolUse 污点染色 (2h TTL · 0600)</text>')
+    parts.append(f'<rect x="1054" y="172" width="178" height="64" rx="10" fill="{C_GOLD_L}" stroke="{C_GOLD}" stroke-width="1.2"/>')
+    parts.append(f'<text x="1143" y="198" font-family="var(--f-m)" font-size="12.5" fill="{C_INK}" font-weight="700" text-anchor="middle">untrusted_data</text>')
+    parts.append(f'<text x="1143" y="222" font-family="var(--f-s)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">网页 / 外部抓取</text>')
+    parts.append(f'<rect x="1244" y="172" width="178" height="64" rx="10" fill="{C_RED_L}" stroke="{C_RED}" stroke-width="1.2"/>')
+    parts.append(f'<text x="1333" y="198" font-family="var(--f-m)" font-size="12" fill="{C_RED}" font-weight="700" text-anchor="middle">sensitive_context</text>')
+    parts.append(f'<text x="1333" y="222" font-family="var(--f-s)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">.env / 密钥 / 凭证</text>')
+
+    parts.append(f'<rect x="1040" y="270" width="396" height="154" rx="12" fill="{C_PAPER}" stroke="{C_RED}" stroke-width="1.3"/>')
+    parts.append(f'<rect x="1040" y="270" width="396" height="6" rx="3" fill="{C_RED}"/>')
+    parts.append(f'<text x="1060" y="304" font-family="var(--f-m)" font-size="14" fill="{C_RED}" font-weight="700">PreToolUse 零 I/O 快路径先行</text>')
+    parts.append(f'<text x="1060" y="336" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 外发 / 远端写 (curl -d / scp / git push)</text>')
+    parts.append(f'<text x="1060" y="366" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 自动提级 decision=&quot;ask&quot; (L2 人工确认)</text>')
+    parts.append(f'<text x="1060" y="396" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 严禁被 auto_yield=all 降级绕过</text>')
+
+    parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="15" fill="{C_CLAY}" font-weight="700" text-anchor="middle">只读零磁盘开销 · 染污外发强确认</text>')
+    parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">src/hooks/session_taint.rs</text>')
+    parts.append("</g>")
+
+    # Step 4: Bottom summary bar
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#w2_sh)"/>')
+    parts.append(
+        f'<text x="46" y="599" font-family="var(--f-r)" font-size="16" fill="{C_PAPER}" font-weight="700">'
+        f'Wave 2 安全编辑闭环：body_state 扩展至 {_VIS_ACTION_CNT} 个原生 action（+4：preflight_edit / undo_list / undo_rollback / taint_status）</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
+        f'0 新增依赖 · 零静默旁路</text>'
+    )
     parts.append("</g>")
 
     parts.append("</svg>")

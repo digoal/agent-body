@@ -36,6 +36,18 @@ def extract_manifest() -> dict:
         list_tools_block = mcp_rs.split("pub fn call_tool")[0]
         mcp_tools = re.findall(r'"name"\s*:\s*"(body_[a-zA-Z0-9_]+)"', list_tools_block)
 
+    body_state_actions: list[str] = []
+    if mcp_schemas_path.exists():
+        raw_schemas = mcp_schemas_path.read_text(encoding="utf-8")
+        m_actions = re.search(
+            r"pub\s+const\s+ALL_BODY_STATE_ACTIONS\s*:\s*&\[&str\]\s*=\s*&\[(.*?)\];",
+            raw_schemas,
+            flags=re.DOTALL,
+        )
+        if m_actions:
+            block_no_comments = re.sub(r"//.*", "", m_actions.group(1))
+            body_state_actions = re.findall(r'"([a-zA-Z0-9_]+)"', block_no_comments)
+
     spi_rs = (ROOT / "src/storage/spi.rs").read_text(encoding="utf-8")
     spi_methods = re.findall(r"^\s*fn\s+([a-zA-Z0-9_]+)\s*\(", spi_rs, flags=re.MULTILINE)
 
@@ -131,6 +143,7 @@ def extract_manifest() -> dict:
         "counts": {
             "modules": len(modules),
             "mcp_tools": len(mcp_tools),
+            "body_state_actions": len(body_state_actions),
             "cli_commands": len(cli_commands),
             "spi_methods": len(spi_methods),
             "tables": len(tables),

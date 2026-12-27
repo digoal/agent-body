@@ -47,6 +47,7 @@ from deck_engine import (
     vis_quality_gates,
     vis_security_dual_audit,
     vis_strategic_moat_triad,
+    vis_wave2_safety_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -57,6 +58,7 @@ APP_VER = _MANIFEST["app_version"]
 BENCH_VER = _MANIFEST["bench_spec_version"]
 MOD_CNT = _COUNTS["modules"]
 TOOL_CNT = _COUNTS["mcp_tools"]
+ACTION_CNT = _COUNTS["body_state_actions"]
 SPI_CNT = _COUNTS["spi_methods"]
 TABLE_CNT = _COUNTS["tables"]
 WL_CNT = _COUNTS["workloads"]
@@ -91,7 +93,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (26 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (27 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -495,7 +497,7 @@ def build_roadshow_deck() -> None:
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 68 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger` 与终局罗盘 v2 `evolution_obs` / `evolution_snapshot`）。\n"
+                f"看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 {ACTION_CNT} 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger`、终局罗盘 v2 `evolution_obs` / `evolution_snapshot`，以及写前微快照撤回 `undo_list`/`undo_rollback`、复合编辑前哨 `preflight_edit` 与 CaMeL 会话污点状态 `taint_status`）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -708,12 +710,33 @@ def build_roadshow_deck() -> None:
                 ],
                 (f"v{APP_VER} 补齐跨客户端最后一公里：能走原生 Hook 走 Hook，能聚合走 Gateway，软规则客户端可选装 Shell Shim。", "RFC 24 · B1/B2/B3 实证", "teal"),
             ),
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": "下一页展示主线 Wave 2 数字员工安全编辑闭环：前哨感知 × 微快照撤回 × CaMeL 污点提级。",
             "script": (
                 f"v{APP_VER} 在零新增外部依赖的前提下，按 RFC 24 完成了脑体神经总线三阶段闭环。\n"
                 "B1 把 6 家客户端收敛到声明式能力矩阵与四条正交原语；\n"
                 "B2 的 `agent-body mcp --gateway [--gateway-profile minimal|full]` 接管第三方 MCP 工具流量（上游与 Pinning 配置于 `config.toml` `[gateway]` / `[[gateway.upstreams]]`），执行 SHA-256 钉扎 Fail-Closed、递归注入扫描、PDP/IFC 与蒸馏审计（回环额外延迟 P99 < 2ms）；Gateway `minimal` 暴露 10 个 `core` 前门工具（3,589 B）+ 上游 `defer_loading: true` 与确定性错误导航；\n"
-                "B3 交付第 34 组 CLI `agent-body shim {install,status,uninstall}`，为软规则客户端提供 opt-in 边界垫片，零 DB 启停、零改写 shell rc、100% 无残留卸载，只读快路径实测 p50=1µs / p99=21µs，让主权账本诚实区分三种执行力等级。"
+                "B3 交付第 34 组 CLI `agent-body shim {install,status,uninstall}`，为软规则客户端提供 opt-in 边界垫片，零 DB 启停、零改写 shell rc、100% 无残留卸载，只读快路径实测 p50=1µs / p99=21µs，让主权账本诚实区分三种执行力等级。\n"
+                "在此基础上，主线 Wave 1 & Wave 2 进一步补齐数字员工执勤闭环：经验分流与可验真交接胶囊、海马体→小脑动态 Playbook、写前微快照 `undo_list`/`undo_rollback`、复合编辑前哨 `preflight_edit` 及 CaMeL 会话污点动态提级 `taint_status`。"
+            ),
+        },
+        # 17.11 Wave 2 数字员工安全编辑闭环
+        {
+            "eyebrow": f"17.11 · v{APP_VER} · WAVE 2 · 安全编辑闭环",
+            "title": "数字员工安全编辑闭环：前哨感知 × 微快照撤回 × CaMeL 污点提级",
+            "lead": f"body_state 扩展至 {ACTION_CNT} 个原生 action · <b>改前有预警 · 改坏可撤回 · 染污外发强确认</b>",
+            "svg": vis_wave2_safety_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：复合编辑前哨 preflight_edit 将锁、影响面、历史经验与高危提醒合为 1 次 L0 只读返回",
+                "Step 2/4：Write/Edit 前自动落盘 <=2MiB 微快照（0700/0600 滚动 200 条），支持 dry_run diff 与二次备份回滚",
+                "Step 3/4：CaMeL 会话污点染色（untrusted_data / sensitive_context）遇到外发与远端写自动提级为 L2 人工确认",
+                f"Step 4/4：body_state 扩展至 {ACTION_CNT} 个原生 action，零新增依赖、零静默旁路",
+            ],
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "如果把前面讲的脑体分离落到数字员工每天最频繁的三件事上，就是这页的 Wave 2 安全编辑闭环：\n"
+                "第一，动刀前不再反复敲 4 轮探查命令——一次 `preflight_edit` 直接告诉你有没有锁冲突、改坏会波及多少下游、以前踩过什么坑，高危文件在 `PreToolUse` 也会做每会话一次的轻提示；\n"
+                "第二，万一改坏了不用慌——`Write/Edit` 前自动把 `<=2MiB` 原文存进 `0700/0600` 微快照保险库，不污染 git，`undo_rollback` 默认先走 `dry_run=true` 给 diff，回滚前再做一次备份；\n"
+                "第三，防间接提示注入——一旦会话接触了外部网页或敏感凭证，后续外发与远端写命令（如 `curl -d`、`scp`、`git push`）自动提级 `decision=\"ask\"` 交人确认，而且严禁被 `auto_yield=all` 降级绕过。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -729,7 +752,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (35 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (36 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

@@ -24,6 +24,7 @@ APP_VER = _MANIFEST["app_version"]
 BENCH_VER = _MANIFEST["bench_spec_version"]
 MOD_CNT = _COUNTS["modules"]
 TOOL_CNT = _COUNTS["mcp_tools"]
+ACTION_CNT = _COUNTS["body_state_actions"]
 CLI_CNT = _COUNTS["cli_commands"]
 SPI_CNT = _COUNTS["spi_methods"]
 TABLE_CNT = _COUNTS["tables"]
@@ -1534,7 +1535,7 @@ def build_talk_06() -> None:
                 ["架构切面", "精确规模与实测状态", "对应硬门禁", "状态"],
                 [
                     ["存储与基准", f"{TABLE_CNT} 表 · {SPI_CNT}+13 窄 SPI · Bench v{BENCH_VER} (W1~{WL_CNT}/M1~{MICRO_CNT}/DQ1~{DQ_CNT}) · ColdExportReport API", "M0–M4 压测套件 + bench", "PASS"],
-                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 14 工作台 · 68 actions · /metrics", "test_web_parity + body metrics", "PASS"],
+                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 14 工作台 · {ACTION_CNT} actions · /metrics", "test_web_parity + body metrics", "PASS"],
                     ["微内核/扩展", f"{KERNEL_CNT} kernel · {CONTRIB_CNT} contrib 五件套 · {DIST_CNT} 精简版 3.9~6.7M", "make arch-check + self-check", "PASS"],
                     ["文档与演说", "EVOLUTION_GUIDE + 手册 + 4 SKILL + 17 份 HTML 演说 (9 旗舰/专题生成)", "evolution-check + Playwright", "PASS"],
                 ],
@@ -1543,7 +1544,7 @@ def build_talk_06() -> None:
             ),
             "next": "回顾从「#27 本体升维 → #52 微内核 → #54 全一等公民大一统」的零返工演进脉络。",
             "script": (
-                f"这是 v{APP_VER} M0–M4 终局闭环收官时的完整工程体检表：{MOD_CNT} 个旗舰模块、{TOOL_CNT} 个原生工具、{SPI_CNT} 个核心存储 SPI 加 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 逻辑表、66 个 `body_state` action、加上 {KERNEL_CNT} 个纯机制微内核 crate、{CONTRIB_CNT} 个标准五件套 `contrib` 扩展、{DIST_CNT} 款零 C++ 精简发行版，以及全工作区 {TEST_CNT} 项测试零失败。"
+                f"这是 v{APP_VER} M0–M4 终局闭环收官时的完整工程体检表：{MOD_CNT} 个旗舰模块、{TOOL_CNT} 个原生工具、{SPI_CNT} 个核心存储 SPI 加 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 逻辑表、{ACTION_CNT} 个 `body_state` action（含 Wave 2 `undo_list`/`undo_rollback`/`preflight_edit`/`taint_status`）、加上 {KERNEL_CNT} 个纯机制微内核 crate、{CONTRIB_CNT} 个标准五件套 `contrib` 扩展、{DIST_CNT} 款零 C++ 精简发行版，以及全工作区 {TEST_CNT} 项测试零失败。"
             ),
         },
         {
@@ -1806,7 +1807,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">26 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">27 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -1818,12 +1819,12 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">35 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">36 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">68 body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span>
+        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">{ACTION_CNT} body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>
