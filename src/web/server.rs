@@ -488,6 +488,9 @@ impl WebServer {
             (Method::Get, "/api/v1/body/envelope") => parity_api::handle_body_envelope(req),
             (Method::Get, "/api/v1/body/checkpoints") => parity_api::handle_body_checkpoints(req, storage.clone()),
             (Method::Get, "/api/v1/body/peers") => parity_api::handle_body_peers(),
+            (Method::Get, "/api/v1/body/branches") => {
+                parity_api::handle_body_branches_storage(&storage_facade)
+            }
             (Method::Post, "/api/v1/body/handoff") => parity_api::handle_body_handoff(req, storage.clone()),
             (Method::Post, "/api/v1/body/resume") => parity_api::handle_body_resume(req, storage.clone()),
             (Method::Post, "/api/v1/body/heal") => parity_api::handle_body_heal(storage.clone()),
@@ -509,7 +512,9 @@ impl WebServer {
             (Method::Post, "/api/v1/body/evolution/snapshot") => parity_api::handle_body_evolution_snapshot(req, storage.clone()),
             (Method::Get, "/api/v1/body/sovereign-ledger") => audit_api::handle_body_sovereign_ledger(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => audit_api::handle_audit_agent_trace(req),
-            (Method::Get, "/api/v1/audit/chain/verify") => audit_api::handle_audit_chain_verify(),
+            (Method::Get, "/api/v1/audit/chain/verify") => {
+                audit_api::handle_audit_chain_verify(req, storage.clone())
+            }
             (Method::Post, "/api/v1/policy/approve") => {
                 audit_api::handle_policy_approve(req, storage.as_ref(), auth_token)
             }

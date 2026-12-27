@@ -1919,3 +1919,81 @@ async fn test_web_memory_governance_e2e() {
     let ga_val: Value = serde_json::from_str(&b_ga).expect("gov apply json");
     assert_eq!(ga_val["data"]["apply"].as_bool(), Some(true));
 }
+
+#[tokio::test]
+async fn test_body_branches_endpoint_memory_and_file_backed() {
+    use agent_body::storage::Storage;
+
+    async fn spawn_facade_server(storage: Storage) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let port = listener.local_addr().expect("local addr").port();
+        let server = WebServer::from_storage(
+            WebConfig {
+                host: "127.0.0.1".to_string(),
+                port,
+                auth_token: None,
+            },
+            storage,
+        );
+        tokio::spawn(async move {
+            let _ = server.run_with_listener(listener).await;
+        });
+        tokio::task::yield_now().await;
+        port
+    }
+
+    // 1. In-memory SQLite -> supported: false
+    let mem_storage = Storage::open_in_memory().expect("open mem");
+    let mem_port = spawn_facade_server(mem_storage).await;
+    let (s_mem, _, b_mem) = http_call(mem_port, "GET", "/api/v1/body/branches", None, None).await;
+    assert_eq!(s_mem, 200, "mem branches failed: {b_mem}");
+    let mem_val: Value = serde_json::from_str(&b_mem).expect("mem json");
+    assert_eq!(mem_val["code"], 200);
+    assert_eq!(mem_val["data"]["supported"], false);
+    assert!(mem_val["data"]["branch_dir"].is_null());
+    assert_eq!(mem_val["data"]["total"], 0);
+    assert_eq!(mem_val["data"]["active"], 0);
+    assert_eq!(mem_val["data"]["expired"], 0);
+    assert_eq!(mem_val["data"]["branches"].as_array().expect("arr").len(), 0);
+    assert_eq!(mem_val["data"]["cli_hint"], "agent-body body branches");
+
+    // 2. File-backed SQLite with one active branch -> supported: true, total: 1, active: 1
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db_path = tmp.path().join("agent_body.sqlite");
+    let file_storage = Storage::open(&db_path).expect("open file db");
+    let branch_dir = agent_body::storage::state_branch::default_branch_dir(tmp.path());
+    let now = chrono::Utc::now().timestamp();
+    let meta = agent_body::storage::state_branch::StateBranchManager::create_branch(
+        &db_path,
+        &branch_dir,
+        "web-e2e",
+        3600,
+        now,
+    )
+    .expect("create branch");
+
+    let file_port = spawn_facade_server(file_storage).await;
+    let (s_file, _, b_file) =
+        http_call(file_port, "GET", "/api/v1/body/branches", None, None).await;
+    assert_eq!(s_file, 200, "file branches failed: {b_file}");
+    let file_val: Value = serde_json::from_str(&b_file).expect("file json");
+    assert_eq!(file_val["code"], 200);
+    assert_eq!(file_val["data"]["supported"], true);
+    assert_eq!(
+        file_val["data"]["branch_dir"].as_str(),
+        Some(branch_dir.to_string_lossy().as_ref())
+    );
+    assert_eq!(file_val["data"]["total"], 1);
+    assert_eq!(file_val["data"]["active"], 1);
+    assert_eq!(file_val["data"]["expired"], 0);
+    assert_eq!(
+        file_val["data"]["branches"][0]["metadata"]["branch_id"].as_str(),
+        Some(meta.branch_id.as_str())
+    );
+    assert_eq!(
+        file_val["data"]["cli_hint"],
+        "agent-body body branches --restore <branch_id> --confirm"
+    );
+}

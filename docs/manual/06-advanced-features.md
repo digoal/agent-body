@@ -389,3 +389,16 @@ flowchart LR
 - **守护进程低频巡检字段（`SchedulerCycleReport`）**：
   - `src/daemon/scheduler.rs` 新增 `#[serde(default)]` 字段 `canonical_projection_checked: bool` 与 `canonical_projection_drifts: usize`，兼容旧版 JSON 反序列化。
   - 仅在 Step 9.5（60 分钟节流、非 `:memory:` 且同轮未触发 `homeostasis_healed`）搭车调用只读 `check_canonical_projection_drift(&self.storage, 5_000)`，检出漂移仅记告警日志，`+0` 额外 LLM Token。
+
+---
+
+## 26. Wave N3d WebUI 只读状态分支与审计投影对账视图
+
+- **审计链验签 + 投影摘要对账卡片（审计视图）**：
+  - 在 `🔐 审计链 SHA-256 验签` 卡片中保留 `🔐 立即验签`（`GET /api/v1/audit/chain/verify`，镜像 `agent-body audit verify`），新增 `⚖️ 验签+投影对账`（`GET /api/v1/audit/chain/verify?reconcile_projection=1&limit=500`，镜像 `agent-body audit verify --reconcile-projection --projection-limit 500`）。
+  - 启用对账后在哈希链状态行下方额外展示 `canonical_projection` 一致性徽章（一致 / 存在漂移）、`canonical` / `projection` 条数、`missing_in_projection`、`missing_in_canonical` 及 `canonical_sha256` 前 12 位前缀，并保留完整 JSON 抽屉。
+- **CoW 本地状态分支快照卡片（本体视图 · 严格只读）**：
+  - 对应只读接口 `GET /api/v1/body/branches`（后端经 `&storage_facade` + `sqlite_provider()` 守卫解析数据目录，拒绝客户端传入路径）。
+  - 在本体视图展示 `active/total` 计数徽章、刷新按钮与每条分支快照的 `branch_id`、`label`、状态（`active`/`expired`/`missing`）、KB 大小与 `sha256` 前 12 位前缀；非文件型 SQLite 后端显示明确的未启用提示。
+  - 回滚操作仅在卡片中给出对应 CLI 命令提示（`agent-body body branches --restore <branch_id> --confirm`），WebUI 不提供任何写/删/回滚按钮。
+- **零新增开销与模块约束**：0 新表、0 新 SPI、0 新 MCP 工具、`+0` 额外 LLM Token；WebUI JS 模块数维持 `9` 个（仅增量修改 `04_demo_bench_audit.js` 与 `05_body.js`）。

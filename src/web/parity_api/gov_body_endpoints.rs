@@ -304,6 +304,55 @@ pub fn handle_body_peers() -> HttpResponse {
     }))
 }
 
+/// 只读状态分支列表端点 (`GET /api/v1/body/branches`)：不接受客户端传入的文件系统路径。
+/// 调用方应优先使用 `handle_body_branches_storage(&storage_facade)` 以保留 `Storage` 门面中的 SQLite 句柄，
+/// 避免经 `Storage::new(Arc)` 丢失底层库路径并回退至宿主 `~/.agent-body`。
+pub fn handle_body_branches(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let st = Storage::new(storage);
+    handle_body_branches_storage(&st)
+}
+
+/// 持有完整 `Storage` 门面的只读状态分支列表端点 (`GET /api/v1/body/branches`)。
+pub fn handle_body_branches_storage(st: &Storage) -> HttpResponse {
+    let data_dir = st
+        .sqlite_provider()
+        .and_then(|_| crate::body::capsule_lease::resolve_storage_data_dir(st));
+    match data_dir {
+        None => WebResponse::success(serde_json::json!({
+            "supported": false,
+            "branch_dir": serde_json::Value::Null,
+            "total": 0,
+            "active": 0,
+            "expired": 0,
+            "branches": [],
+            "cli_hint": "agent-body body branches",
+        })),
+        Some(data_dir) => {
+            let branch_dir = crate::storage::state_branch::default_branch_dir(&data_dir);
+            let now = chrono::Utc::now().timestamp();
+            match crate::storage::state_branch::StateBranchManager::list_branches(&branch_dir, now) {
+                Ok(entries) => {
+                    let active = entries
+                        .iter()
+                        .filter(|e| !e.expired && e.branch_db_exists)
+                        .count();
+                    let expired = entries.iter().filter(|e| e.expired).count();
+                    WebResponse::success(serde_json::json!({
+                        "supported": true,
+                        "branch_dir": branch_dir,
+                        "total": entries.len(),
+                        "active": active,
+                        "expired": expired,
+                        "branches": entries,
+                        "cli_hint": "agent-body body branches --restore <branch_id> --confirm",
+                    }))
+                }
+                Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+            }
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct BodyHandoffBody {
     pub from_brain: Option<String>,

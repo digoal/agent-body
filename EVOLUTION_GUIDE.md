@@ -210,6 +210,15 @@ flowchart LR
 - **`agent-body audit verify --reconcile-projection` 可选对账入口**：`src/cli_args.rs` 与 `src/cli_handlers/governance/audit.rs` 为 `AuditCommands::Verify` 新增严格 opt-in 的 `--reconcile-projection`（默认 `false`）与 `--projection-limit N`（默认 `0` 表示全量），缺省行为保持不变；启用后 `--json` 输出 `{ "chain", "canonical_projection", "ok" }`，退出码约定为：审计链断裂退出 `2`，链完好但投影摘要漂移退出 `3`。
 - **守护进程低频投影漂移巡检**：`src/daemon/scheduler.rs` 为 `SchedulerCycleReport` 新增 `#[serde(default)]` 字段 `canonical_projection_checked` 与 `canonical_projection_drifts`（兼容历史 JSON 反序列化），并在 Step 9.5（60 分钟节流、跳过 `:memory:` 且同轮未触发 `homeostasis_healed`）搭车调用只读 `check_canonical_projection_drift(&self.storage, 5_000)`，检出漂移时仅输出 `[Scheduler][Canonical][WARN]` 告警，不自动修改数据（`+0` 额外 LLM Token）。
 
+### 4.9 Wave N3d 调度器预防性拆瘦与 WebUI 只读治理视图接入（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **调度器测试预防性拆分（控制单文件 `< 1,000L`）**：从 `src/daemon/scheduler.rs` 拆出独立测试模块 `src/daemon/scheduler_tests.rs`（`385L`），`scheduler.rs` 由 `971L` 降至 `596L`，保持生产与测试职责隔离。
+- **只读状态分支 Web API（`GET /api/v1/body/branches`）**：`src/web/parity_api/gov_body_endpoints.rs` 新增 `handle_body_branches_storage(&storage_facade)`（并在 `src/web/server.rs` 路由直接传递 `&storage_facade`），经 `sqlite_provider()` 守卫仅对文件型 SQLite 后端启用本地 CoW 分支枚举，不接受客户端传入文件系统路径；非文件型 SQLite 返回 `supported: false` 与空列表，避免误回退宿主 `~/.agent-body`。
+- **审计链验签可选投影摘要对账 Web API（`GET /api/v1/audit/chain/verify?reconcile_projection=1&limit=...`）**：`src/web/audit_api.rs` 为 `handle_audit_chain_verify_at` 增加严格 opt-in 的 `reconcile_projection`（`1`/`true`/`yes`）与 `limit`（默认 `500`，上限 `50_000`）查询参数；默认行为保持原样，启用后返回 `{ ok, chain, canonical_projection }`。
+- **WebUI 双只读治理卡片（维持 `9` 个 JS 模块零增文件）**：
+  - 审计视图（`src/web/assets/index.html`、`src/web/assets/js/04_demo_bench_audit.js`）：`🔐 审计链 SHA-256 验签` 卡片保留 `🔐 立即验签` 并新增 `⚖️ 验签+投影对账`，兼容 `chain.total` 并展示 `canonical_projection` 的一致/漂移徽章、双侧计数、缺失数与 12 位 `canonical_sha256` 前缀。
+  - 本体视图（`src/web/assets/index.html`、`src/web/assets/js/05_body.js`）：新增 `🌿 CoW 本地状态分支快照 (StateBranch · 只读)` 卡片（`#body-branches-badge`、`#btn-body-branches-refresh`、`#body-branches-box`），展示 `active`/`expired`/`missing` 状态、KB 体积、12 位 SHA-256 前缀与人工 CLI 回滚提示（`agent-body body branches --restore <branch_id> --confirm`），全部输出经 `esc(...)` 转义且异常隔离不产生未捕获报错。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

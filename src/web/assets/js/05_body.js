@@ -23,6 +23,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-evo-collect-save")?.addEventListener("click", saveBodyEvolutionCollect);
   document.getElementById("btn-body-evo-export")?.addEventListener("click", triggerBodyEvolutionExport);
   document.getElementById("body-evo-window")?.addEventListener("change", loadBodyEvolution);
+  document.getElementById("btn-body-branches-refresh")?.addEventListener("click", loadBodyBranches);
 });
 
 async function loadBodyWorkbench() {
@@ -102,6 +103,7 @@ async function loadBodyWorkbench() {
     loadBodyPerfReport(true);
     loadBodyRuntimeAndAb();
     loadBodyEvolution();
+    loadBodyBranches();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
     if (orgBox) orgBox.innerHTML = `<div class="empty">加载本体中枢失败: ${esc(e.message)}</div>`;
@@ -1096,6 +1098,57 @@ async function runBodyAbCompare() {
   } catch (e) {
     if (cmpBox) cmpBox.innerHTML = `<div class="empty">对照失败: ${esc(e.message)}</div>`;
     showToast(`A/B 对照失败: ${e.message}`, true);
+  }
+}
+
+/* ─── CoW 本地状态分支快照 (StateBranch · 只读) ───────────────────── */
+async function loadBodyBranches() {
+  const box = document.getElementById("body-branches-box");
+  const badge = document.getElementById("body-branches-badge");
+  if (!box) return;
+  try {
+    const res = await apiGet("/api/v1/body/branches");
+    const branches = Array.isArray(res?.branches) ? res.branches : [];
+    const total = Number(res?.total ?? branches.length);
+    const active = Number(res?.active ?? branches.filter((b) => !b.expired && b.branch_db_exists).length);
+    if (badge) badge.textContent = `${active}/${total} 活跃`;
+    if (!res?.supported) {
+      box.innerHTML = '<div class="empty">当前存储后端非文件型 SQLite，未启用本地 CoW 分支快照</div>';
+      return;
+    }
+    if (!branches.length) {
+      box.innerHTML = '<div class="empty">暂无本地状态分支快照（触发反熵增修复前将自动生成 24h TTL 快照）</div>';
+      return;
+    }
+    box.innerHTML = branches.map((b) => {
+      const meta = b.metadata || {};
+      const branchId = String(meta.branch_id || "");
+      const label = String(meta.label || "unnamed");
+      const status = b.expired ? "expired" : (b.branch_db_exists ? "active" : "missing");
+      const statusCls = status === "active" ? "badge-ok" : (status === "expired" ? "badge-warn" : "badge-err");
+      const sizeKb = (Number(b.branch_db_bytes || 0) / 1024).toFixed(1);
+      const shaPrefix = String(meta.sha256 || "").slice(0, 12);
+      const restoreCmd = `agent-body body branches --restore ${branchId} --confirm`;
+      return `
+        <div class="list-item">
+          <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+            <div>
+              <strong class="mono">${esc(branchId)}</strong>
+              <span class="muted-text" style="font-size:12px;margin-left:6px;">${esc(label)}</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="badge ${statusCls}">${esc(status)}</span>
+              <span class="mono muted-text" style="font-size:11px;">${esc(sizeKb)} KB</span>
+              <span class="mono muted-text" style="font-size:11px;">sha256=${esc(shaPrefix)}…</span>
+            </div>
+          </div>
+          <div class="muted-text mono" style="font-size:11px;margin-top:4px;">回滚命令: ${esc(restoreCmd)}</div>
+        </div>
+      `;
+    }).join("");
+  } catch (e) {
+    if (badge) badge.textContent = "不可用";
+    box.innerHTML = `<div class="empty">加载状态分支失败: ${esc(e?.message || String(e))}</div>`;
   }
 }
 

@@ -844,7 +844,10 @@
               <div class="card">
                 <div class="item-top">
                   <strong>🔐 审计链 SHA-256 验签</strong>
-                  <button class="btn btn-primary btn-xs" onclick="loadAuditChainVerify()">🔐 立即验签</button>
+                  <div class="toolbar-left" style="gap:6px;">
+                    <button class="btn btn-primary btn-xs" onclick="loadAuditChainVerify(false)">🔐 立即验签</button>
+                    <button class="btn btn-ghost btn-xs" onclick="loadAuditChainVerify(true)">⚖️ 验签+投影对账</button>
+                  </div>
                 </div>
                 <div id="audit-chain-box" class="mt-8"><div class="empty">点击按钮校验审计事件哈希链完整性</div></div>
               </div>
@@ -1029,6 +1032,18 @@
                 <div class="item-top"><strong>🛡️ 四级本体自治权限包络 (L0~L3) &amp; 联邦名片</strong></div>
                 <div id="body-envelope-box" class="mt-8"><div class="empty">加载中...</div></div>
               </div>
+            </div>
+
+            <div class="card mt-12">
+              <div class="item-top">
+                <strong>🌿 CoW 本地状态分支快照 (StateBranch · 只读)</strong>
+                <div class="toolbar-left" style="gap:6px;">
+                  <span id="body-branches-badge" class="badge">0 个分支</span>
+                  <button id="btn-body-branches-refresh" class="btn btn-ghost btn-xs">🔄 刷新分支</button>
+                </div>
+              </div>
+              <div class="muted-text" style="margin-top:4px;font-size:12px;">反熵增修复前自动生成 24h TTL CoW 快照；回滚仅限人工通过 CLI 执行（<code>agent-body body branches --restore &lt;branch_id&gt; --confirm</code>），WebUI 保持严格只读。</div>
+              <div id="body-branches-box" class="mt-8"><div class="empty">加载中...</div></div>
             </div>
           </div>
         </section>

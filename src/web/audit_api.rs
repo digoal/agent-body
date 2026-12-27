@@ -27,13 +27,54 @@ pub(crate) fn handle_audit_agent_trace(req: &HttpRequest) -> HttpResponse {
     }
 }
 
-pub(crate) fn handle_audit_chain_verify() -> HttpResponse {
+pub(crate) fn handle_audit_chain_verify(
+    req: &HttpRequest,
+    storage: std::sync::Arc<dyn StorageProvider>,
+) -> HttpResponse {
     let Some(p) = crate::audit::chain::default_path() else {
         return api::WebResponse::error(StatusCode::BAD_REQUEST, "audit chain disabled");
     };
-    match crate::audit::chain::verify(&p) {
-        Ok(rep) => HttpResponse::json(StatusCode::OK, &rep),
-        Err(e) => api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    handle_audit_chain_verify_at(req, storage, &p)
+}
+
+pub(crate) fn handle_audit_chain_verify_at(
+    req: &HttpRequest,
+    storage: std::sync::Arc<dyn StorageProvider>,
+    path: &std::path::Path,
+) -> HttpResponse {
+    let rep = match crate::audit::chain::verify(path) {
+        Ok(rep) => rep,
+        Err(e) => return api::WebResponse::error(StatusCode::BAD_REQUEST, &e.to_string()),
+    };
+    let reconcile_projection = matches!(
+        req.query_params
+            .get("reconcile_projection")
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes")
+    );
+    if !reconcile_projection {
+        return HttpResponse::json(StatusCode::OK, &rep);
+    }
+    let limit = req
+        .query_params
+        .get("limit")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(500)
+        .min(50_000);
+    match crate::storage::canonical::reconcile_audit_projection_digest(storage.as_ref(), limit) {
+        Ok(digest) => HttpResponse::json(
+            StatusCode::OK,
+            &serde_json::json!({
+                "ok": rep.ok && digest.in_sync,
+                "chain": rep,
+                "canonical_projection": digest,
+            }),
+        ),
+        Err(e) => api::WebResponse::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("canonical projection digest failed: {}", e),
+        ),
     }
 }
 
@@ -1027,5 +1068,105 @@ mod tests {
         assert_eq!(after.fresh_entries, 1);
         assert_eq!(after.stale_entries, 0);
         assert!(after.entries[0].path.ends_with("fresh.md"));
+    }
+
+    #[test]
+    fn test_audit_chain_verify_default_and_reconcile_projection() {
+        use crate::audit::{AuditEventInput, AuditLogger};
+        use crate::storage::Storage;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let provider = storage.provider();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ledger_path = tmp.path().join("audit_chain.jsonl");
+
+        for i in 0..3 {
+            let input = AuditEventInput::in_agent("web", "asset_op", format!("verify_{i}"))
+                .with_session("sess-audit-chain-verify")
+                .with_target("file", format!("/tmp/verify-{i}.rs"))
+                .with_outcome("success")
+                .with_delta(serde_json::json!({ "idx": i }))
+                .with_elapsed_us(5 + i as i64);
+            AuditLogger::record(&storage, input)
+                .expect("record audit")
+                .expect("emitted");
+        }
+
+        let make_get = |params: Vec<(&str, &str)>| HttpRequest {
+            method: Method::Get,
+            path: "/api/v1/audit/chain/verify".to_string(),
+            raw_query: String::new(),
+            query_params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            headers: HashMap::new(),
+            body: Vec::new(),
+        };
+
+        // 1. Default mode preserves original flat VerifyReport schema exactly
+        let resp_default =
+            handle_audit_chain_verify_at(&make_get(vec![]), provider.clone(), &ledger_path);
+        assert_eq!(resp_default.status, StatusCode::OK);
+        let default_val: serde_json::Value =
+            serde_json::from_slice(&resp_default.body).expect("default json");
+        assert_eq!(default_val["ok"], true);
+        assert_eq!(default_val["total"], 0);
+        assert!(default_val.get("signed").is_some());
+        assert!(default_val.get("reason").is_some());
+        assert!(default_val.get("chain").is_none());
+        assert!(default_val.get("canonical_projection").is_none());
+
+        // 2. reconcile_projection=1 in sync with dual-written canonical + projection
+        let resp_sync = handle_audit_chain_verify_at(
+            &make_get(vec![("reconcile_projection", "1")]),
+            provider.clone(),
+            &ledger_path,
+        );
+        assert_eq!(resp_sync.status, StatusCode::OK);
+        let sync_val: serde_json::Value =
+            serde_json::from_slice(&resp_sync.body).expect("sync json");
+        assert_eq!(sync_val["ok"], true);
+        assert_eq!(sync_val["chain"]["ok"], true);
+        assert_eq!(sync_val["canonical_projection"]["in_sync"], true);
+        assert_eq!(sync_val["canonical_projection"]["canonical_count"], 3);
+        assert_eq!(sync_val["canonical_projection"]["projection_count"], 3);
+
+        // 3. reconcile_projection=true with limit=2 trims both sides symmetrically
+        let resp_lim = handle_audit_chain_verify_at(
+            &make_get(vec![("reconcile_projection", "true"), ("limit", "2")]),
+            provider.clone(),
+            &ledger_path,
+        );
+        assert_eq!(resp_lim.status, StatusCode::OK);
+        let lim_val: serde_json::Value =
+            serde_json::from_slice(&resp_lim.body).expect("limit json");
+        assert_eq!(lim_val["ok"], true);
+        assert_eq!(lim_val["canonical_projection"]["in_sync"], true);
+        assert_eq!(lim_val["canonical_projection"]["canonical_count"], 2);
+        assert_eq!(lim_val["canonical_projection"]["projection_count"], 2);
+
+        // 4. Projection-only drift makes top-level ok=false while chain.ok remains true
+        let extra_rec = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("web", "asset_op", "drift_only")
+                .with_session("sess-audit-chain-verify")
+                .with_target("file", "/tmp/drift.rs")
+                .with_outcome("success"),
+        );
+        provider
+            .insert_audit_event(&extra_rec)
+            .expect("insert projection-only event");
+        let resp_drift = handle_audit_chain_verify_at(
+            &make_get(vec![("reconcile_projection", "yes"), ("limit", "0")]),
+            provider.clone(),
+            &ledger_path,
+        );
+        assert_eq!(resp_drift.status, StatusCode::OK);
+        let drift_val: serde_json::Value =
+            serde_json::from_slice(&resp_drift.body).expect("drift json");
+        assert_eq!(drift_val["ok"], false);
+        assert_eq!(drift_val["chain"]["ok"], true);
+        assert_eq!(drift_val["canonical_projection"]["in_sync"], false);
+        assert_eq!(drift_val["canonical_projection"]["missing_in_canonical"], 1);
     }
 }

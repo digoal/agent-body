@@ -861,19 +861,44 @@ async function resetBenchmarkLedger() {
 }
 
 /* ─── 审计链 SHA-256 验签 ────────────────────────────────────────── */
-async function loadAuditChainVerify() {
+async function loadAuditChainVerify(withProjection = false) {
   const box = document.getElementById("audit-chain-box");
   if (!box) return;
-  box.innerHTML = '<div class="muted-text">正在校验 SHA-256 审计哈希链...</div>';
-  mirrorBlackScreen("agent-body audit verify", "body_audit_query", { action: "chain_verify" });
+  box.innerHTML = `<div class="muted-text">${withProjection ? "正在校验 SHA-256 审计哈希链并执行规范流↔投影对账..." : "正在校验 SHA-256 审计哈希链..."}</div>`;
+  if (withProjection) {
+    mirrorBlackScreen(
+      "agent-body audit verify --reconcile-projection --projection-limit 500",
+      "body_audit_query",
+      { action: "chain_verify", reconcile_projection: true, limit: 500 },
+    );
+  } else {
+    mirrorBlackScreen("agent-body audit verify", "body_audit_query", { action: "chain_verify" });
+  }
   try {
-    const res = await apiGet("/api/v1/audit/chain/verify");
-    const ok = Boolean(res.valid ?? res.ok);
+    const url = withProjection
+      ? "/api/v1/audit/chain/verify?reconcile_projection=1&limit=500"
+      : "/api/v1/audit/chain/verify";
+    const res = await apiGet(url);
+    const chain = res.chain || res;
+    const proj = res.canonical_projection || null;
+    const ok = Boolean(chain.ok ?? chain.valid);
+    const entryCount = chain.total ?? chain.checked_entries ?? chain.total_entries ?? chain.count ?? "-";
+    const projHtml = proj ? (() => {
+      const inSync = Boolean(proj.in_sync);
+      const shaPrefix = String(proj.canonical_sha256 || "").slice(0, 12);
+      return `
+        <div class="item-top mt-8" style="flex-wrap:wrap;gap:6px;">
+          <span class="badge ${inSync ? "badge-ok" : "badge-warn"}">${inSync ? "✅ 规范流↔投影摘要一致" : "⚠️ 规范流↔投影存在漂移"}</span>
+          <span class="mono muted-text" style="font-size:11px;">canonical=${esc(String(proj.canonical_count ?? "-"))} / projection=${esc(String(proj.projection_count ?? "-"))} · 缺投影 ${esc(String(proj.missing_in_projection ?? "-"))} · 缺规范 ${esc(String(proj.missing_in_canonical ?? "-"))} · sha256=${esc(shaPrefix)}…</span>
+        </div>
+      `;
+    })() : "";
     box.innerHTML = `
       <div class="item-top">
         <span class="badge ${ok ? "badge-ok" : "badge-err"}">${ok ? "✅ 哈希链完整有效" : "❌ 检测到链断裂/篡改"}</span>
-        <span class="mono muted-text">entries: ${esc(String(res.checked_entries ?? res.total_entries ?? res.count ?? "-"))}</span>
+        <span class="mono muted-text">entries: ${esc(String(entryCount))}</span>
       </div>
+      ${projHtml}
       ${rawJsonDrawer(res, "查看验签明细 JSON")}
     `;
   } catch (e) {
