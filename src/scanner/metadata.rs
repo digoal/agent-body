@@ -567,6 +567,26 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
     let sha_changed = old_sha.is_some() && new_sha.is_some() && old_sha != new_sha;
     let content_changed = hash_changed || size_changed || sha_changed;
 
+    let old_mtime_secs = old.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
+    let new_mtime_secs = new_rec.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
+    let old_mtime_nanos = old.desc_kv.get("mtime_nanos").and_then(|v| v.as_u64());
+    let new_mtime_nanos = new_rec.desc_kv.get("mtime_nanos").and_then(|v| v.as_u64());
+    let mtime_unchanged = match (old_mtime_secs, new_mtime_secs) {
+        (Some(o), Some(n)) => {
+            o == n
+                && match (old_mtime_nanos, new_mtime_nanos) {
+                    (Some(on), Some(nn)) => on == nn,
+                    _ => true,
+                }
+        }
+        _ => false,
+    };
+    let size_unchanged =
+        matches!((old.size_bytes, new_rec.size_bytes), (Some(o), Some(n)) if o == n);
+    let preserved_sha = old_sha
+        .filter(|_| new_sha.is_none() && !content_changed && mtime_unchanged && size_unchanged)
+        .map(str::to_string);
+
     // 辅助闭包：合并标签（去重并保持顺序）
     let merge_asset_tags = |base: &[String], extra: &[String]| -> Vec<String> {
         let mut out = Vec::new();
@@ -682,6 +702,12 @@ pub fn merge_with_existing_asset(mut new_rec: AssetRecord, existing: Option<&Ass
             } else if is_rich_old {
                 obj.insert("annotation_status".to_string(), json!("needs_re_enrich"));
             }
+        }
+    }
+
+    if let Some(sha) = preserved_sha {
+        if let Some(obj) = new_rec.desc_kv.as_object_mut() {
+            obj.insert("content_sha256".to_string(), json!(sha));
         }
     }
 
@@ -973,5 +999,87 @@ mod tests {
         assert_eq!(stale_merged.desc_kv["embedding_status"], "stale");
         assert_eq!(stale_merged.desc_kv["annotation_status"], "needs_re_enrich");
         assert_eq!(stale_merged.desc_kv["prev_content_hash"], "abc123");
+    }
+
+    #[test]
+    fn test_merge_preserves_sha256_only_when_undrifted() {
+        let old = AssetRecord {
+            id: "sha-id".to_string(),
+            path: "/tmp/keep_sha.rs".to_string(),
+            asset_type: "code".to_string(),
+            owner: "user:digoal".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: Some("old desc".to_string()),
+            desc_kv: json!({
+                "content_hash": "h1",
+                "content_sha256": "deadbeef01234567",
+                "mtime_secs": 1700000000_u64,
+                "mtime_nanos": 123_u64,
+                "annotation_status": "heuristic_only",
+            }),
+            usage: None,
+            size_bytes: Some(512),
+            file_count: None,
+            tags: vec![],
+            status: "active".to_string(),
+        };
+
+        // 1. mtime + size 未变，且新记录未提供非空 content_sha256 -> 无损保留旧 SHA-256
+        let undrifted_new = AssetRecord {
+            desc_kv: json!({
+                "content_hash": "h1",
+                "mtime_secs": 1700000000_u64,
+                "mtime_nanos": 123_u64,
+                "annotation_status": "heuristic_only",
+            }),
+            ..old.clone()
+        };
+        let merged_keep = merge_with_existing_asset(undrifted_new, Some(&old));
+        assert_eq!(
+            merged_keep.desc_kv.get("content_sha256").and_then(|v| v.as_str()),
+            Some("deadbeef01234567")
+        );
+
+        // 2. 新记录显式提供新 content_sha256 -> 使用新值
+        let explicit_new_sha = AssetRecord {
+            desc_kv: json!({
+                "content_hash": "h1",
+                "content_sha256": "cafebabe89abcdef",
+                "mtime_secs": 1700000000_u64,
+                "mtime_nanos": 123_u64,
+            }),
+            ..old.clone()
+        };
+        let merged_explicit = merge_with_existing_asset(explicit_new_sha, Some(&old));
+        assert_eq!(
+            merged_explicit.desc_kv.get("content_sha256").and_then(|v| v.as_str()),
+            Some("cafebabe89abcdef")
+        );
+
+        // 3. mtime 漂移 -> 不保留旧 SHA-256
+        let mtime_drifted = AssetRecord {
+            desc_kv: json!({
+                "content_hash": "h1",
+                "mtime_secs": 1700000005_u64,
+                "mtime_nanos": 123_u64,
+            }),
+            ..old.clone()
+        };
+        let merged_mtime = merge_with_existing_asset(mtime_drifted, Some(&old));
+        assert!(merged_mtime.desc_kv.get("content_sha256").is_none());
+
+        // 4. size 漂移 -> 不保留旧 SHA-256
+        let size_drifted = AssetRecord {
+            size_bytes: Some(520),
+            desc_kv: json!({
+                "content_hash": "h1",
+                "mtime_secs": 1700000000_u64,
+                "mtime_nanos": 123_u64,
+            }),
+            ..old.clone()
+        };
+        let merged_size = merge_with_existing_asset(size_drifted, Some(&old));
+        assert!(merged_size.desc_kv.get("content_sha256").is_none());
     }
 }

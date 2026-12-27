@@ -89,12 +89,53 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                         storage.provider().as_ref(),
                         projection_limit,
                     )?;
+                    let pending_kernel_intents: Option<usize> = {
+                        #[cfg(feature = "kernel-runtime")]
+                        {
+                            let resolved_db_path =
+                                agent_body::body::capsule_lease::resolve_storage_data_dir(&storage)
+                                    .and_then(|data_dir| {
+                                        if let Some(sp) = storage.sqlite_provider() {
+                                            let conn = sp.conn();
+                                            let guard = conn.lock().ok()?;
+                                            let path = guard.path()?;
+                                            if !path.is_empty() {
+                                                let p = std::path::PathBuf::from(path);
+                                                if p.exists() {
+                                                    return Some(p);
+                                                }
+                                            }
+                                        }
+                                        let fallback = data_dir.join("body.db");
+                                        fallback.exists().then_some(fallback)
+                                    });
+                            match resolved_db_path {
+                                Some(db_path) => match agent_body::body::kernel_runtime::KernelRuntimeBridge::pending_audit_intents(&db_path, 50) {
+                                    Ok(intents) => Some(intents.len()),
+                                    Err(e) => {
+                                        eprintln!(
+                                            "⚠️ 读取 KernelRuntimeBridge pending_audit_intents 失败 ({}): {}",
+                                            db_path.display(),
+                                            e
+                                        );
+                                        None
+                                    }
+                                },
+                                None => None,
+                            }
+                        }
+                        #[cfg(not(feature = "kernel-runtime"))]
+                        {
+                            None
+                        }
+                    };
                     if json {
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&serde_json::json!({
                                 "chain": rep,
                                 "canonical_projection": digest,
+                                "pending_kernel_intents": pending_kernel_intents,
                                 "ok": rep.ok && digest.in_sync,
                             }))?
                         );
@@ -123,6 +164,19 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                                 digest.missing_in_projection,
                                 digest.missing_in_canonical
                             );
+                        }
+                        match pending_kernel_intents {
+                            Some(0) => println!("✅ 内核待决审计 intent: 0"),
+                            Some(n) => println!(
+                                "⚠️ 内核待决审计 intent: {} 条（建议核查未完成 completion 的 L2/L3 动作）",
+                                n
+                            ),
+                            None => {
+                                #[cfg(feature = "kernel-runtime")]
+                                println!("ℹ️ 内核待决审计 intent: 不可用（未命中真实文件 DB 或读取失败）");
+                                #[cfg(not(feature = "kernel-runtime"))]
+                                println!("ℹ️ 内核待决审计 intent: n/a（当前构建未启用 kernel-runtime feature）");
+                            }
                         }
                     }
                     if !rep.ok {

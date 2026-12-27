@@ -92,6 +92,9 @@ impl ProcessNetTopology {
 
     /// 诊断指定端口是否已被占用，并返回客观进程事实与空闲推荐
     pub fn check_port(port: u16, suggest_count: usize) -> Result<PortQueryFactResult> {
+        if port == 0 {
+            anyhow::bail!("端口号必须在 1..=65535 范围内（端口 0 仅用于 OS 临时分配）");
+        }
         let all_ports = Self::scan_listening_ports()?;
         let occupied = all_ports.iter().find(|p| p.port == port).cloned();
 

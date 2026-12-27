@@ -219,6 +219,20 @@ flowchart LR
   - 审计视图（`src/web/assets/index.html`、`src/web/assets/js/04_demo_bench_audit.js`）：`🔐 审计链 SHA-256 验签` 卡片保留 `🔐 立即验签` 并新增 `⚖️ 验签+投影对账`，兼容 `chain.total` 并展示 `canonical_projection` 的一致/漂移徽章、双侧计数、缺失数与 12 位 `canonical_sha256` 前缀。
   - 本体视图（`src/web/assets/index.html`、`src/web/assets/js/05_body.js`）：新增 `🌿 CoW 本地状态分支快照 (StateBranch · 只读)` 卡片（`#body-branches-badge`、`#btn-body-branches-refresh`、`#body-branches-box`），展示 `active`/`expired`/`missing` 状态、KB 体积、12 位 SHA-256 前缀与人工 CLI 回滚提示（`agent-body body branches --restore <branch_id> --confirm`），全部输出经 `esc(...)` 转义且异常隔离不产生未捕获报错。
 
+### 4.10 Wave N3e Daemon 核心巡检去重提速、AOPCC 尾错截断与架构尾巴收口（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **R1 Daemon 核心巡检高延迟三大根因修复**：
+  - `src/fact/property_graph.rs`（`899L`）：`embed_fact_nodes` 遇到已有向量且非 `stale` 的节点跳过 Ollama HTTP 重算，仅补齐 `embedding_status="ready"`；`build_host_graph_with_options` 通过 `preserve_fact_node_embedding_meta` 在 `description` 未变时无损保留 embedding 元数据。
+  - `src/feedback/probes.rs`（`1572L`）+ `src/scanner/metadata.rs`（`1085L`）：`FreshnessReconciler::reconcile` 对未漂移且 `> DEFAULT_STAT_REFRESH_MAX_BYTES`（4 MiB）的大文件跳过哈希计算，未漂移缺失 `content_sha256` 受每轮 `MAX_SHA256_BACKFILL_PER_CYCLE = 64` 限流（真实漂移不受限）；`merge_with_existing_asset` 在未漂移且新记录未提供 `content_sha256` 时保留 `old` 的哈希值。
+  - `src/scanner/multimodal_ext/mod.rs`（`1039L`）：收敛 `backfill_multimodal_assets` SQL 中 `OR type = 'other'` 为 `OR (type = 'other' AND COALESCE(json_extract(desc_kv, '$.multimodal_v2_checked'), 0) != 1)`，避免合法 `schema_version='2.0'` 的 `other` 资产每轮反复重扫。
+- **C4 AOPCC 尾部报错截断修复、噪音过滤与新处方**：
+  - `src/hooks/bridge_helpers.rs`（`1025L`）、`src/hooks/bridge_tool.rs`（`989L`）、`src/api/hooks.rs`（`1418L`）：新增 UTF-8 字符边界安全的 `extract_head_tail_error_snippet`（头部摘要 + 关键错误行 + ~500 字符尾部），并经 `is_benign_search_no_match` 过滤 `rg`/`grep` 0 命中且无 stderr 报错的 exit-1 误报（真实 `os error 2` 等仍正常诊断）。
+  - `src/hooks/diagnoser_rules.rs`（`787L`）：新增 `SQLITE_SCHEMA_OR_SQL_ERROR` 与 `PYTHON_INLINE_SCRIPT_ERROR` 两条自愈处方。
+- **3 处残余架构尾巴收口**：
+  - `src/cli_handlers/governance/audit.rs`（`355L`）：`audit verify --reconcile-projection` 在 `#[cfg(feature = "kernel-runtime")]` 下 fail-soft 接入 `KernelRuntimeBridge::pending_audit_intents`（JSON 增量字段 `pending_kernel_intents: Option<usize>`；默认构建未开启该 feature 时返回 `null`）。
+  - `src/env/port.rs`（`179L`）→ `src/fact/process_net.rs`（`483L`）：`PortChecker::check_port` 单源委托给 `ProcessNetTopology::check_port`，后者补齐 `port == 0` 守卫（同时保留脱敏与 120 字符单行截断及 `PortChecker::find_next_free_ports` 公共方法）。
+  - 预防性拆分 `src/web/parity_api/gov_body_endpoints.rs`（`476L`）+ `src/web/parity_api/gov_body_perf_evolution_endpoints.rs`（`465L`），经 `src/web/parity_api/mod.rs`（`112L`）统一导出，两文件均 `< 550L`。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

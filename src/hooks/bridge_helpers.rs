@@ -12,6 +12,33 @@ const FAILURE_SIGNATURES: &[&str] = &[
     "EADDRINUSE",
 ];
 
+const MAX_FAILURE_TEXT_CHARS: usize = 1000;
+
+const ERROR_HIGHLIGHT_KEYWORDS: &[&str] = &[
+    "error",
+    "exception",
+    "traceback",
+    "failed",
+    "parse error",
+    "no such",
+    "usage:",
+    "denied",
+];
+
+const SEARCH_REAL_ERROR_MARKERS: &[&str] = &[
+    "no such file",
+    "permission denied",
+    "error:",
+    "fatal:",
+    "os error",
+    "regex parse error",
+    "unrecognized",
+    "invalid option",
+    "unknown flag",
+    "unknown option",
+    "command not found",
+];
+
 const SESSION_COMMON_CLI_PROBES: &[(&str, &str)] = &[
     ("rg", "grep -rn"),
     ("fd", "find"),
@@ -100,15 +127,277 @@ fn matches_failure_signature_line(s: &str) -> bool {
     })
 }
 
+fn take_head_chars(s: &str, max_chars: usize) -> &str {
+    if max_chars == 0 {
+        return "";
+    }
+    match s.char_indices().nth(max_chars) {
+        Some((byte_idx, _)) => &s[..byte_idx],
+        None => s,
+    }
+}
+
+fn take_tail_chars(s: &str, max_chars: usize) -> &str {
+    if max_chars == 0 {
+        return "";
+    }
+    let total = s.chars().count();
+    if total <= max_chars {
+        return s;
+    }
+    let skip = total - max_chars;
+    match s.char_indices().nth(skip) {
+        Some((byte_idx, _)) => &s[byte_idx..],
+        None => s,
+    }
+}
+
+/// 当失败输出超长时，同时保留头部摘要、中间关键报错行与尾部报错区（UTF-8 字符边界安全，总长度 <= max_chars）。
+pub(crate) fn extract_head_tail_error_snippet(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || max_chars == 0 {
+        return String::new();
+    }
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+
+    const SEP: &str = "\n...\n";
+    let sep_len = SEP.chars().count();
+    if max_chars <= sep_len + 4 {
+        return take_tail_chars(trimmed, max_chars).to_string();
+    }
+
+    // 优先预留尾部 ~500 字符（受 max_chars 约束），防止超长日志吞没末尾真正报错区
+    let tail_target = (max_chars.saturating_mul(55) / 100).min(500);
+    let head_target = (max_chars.saturating_mul(22) / 100).min(200);
+    let tail_slice = take_tail_chars(trimmed, tail_target);
+    let tail_start_byte = trimmed.len().saturating_sub(tail_slice.len());
+    let head_slice = take_head_chars(trimmed, head_target);
+    let head_end_byte = head_slice.len();
+
+    let mut mid_budget = max_chars
+        .saturating_sub(head_slice.chars().count())
+        .saturating_sub(tail_slice.chars().count())
+        .saturating_sub(sep_len * 2);
+    let mut key_lines: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if head_end_byte < tail_start_byte && mid_budget > 12 {
+        let mid_raw = &trimmed[head_end_byte..tail_start_byte];
+        for line in mid_raw.lines() {
+            let l = line.trim();
+            if l.is_empty() {
+                continue;
+            }
+            let lower = l.to_ascii_lowercase();
+            if !ERROR_HIGHLIGHT_KEYWORDS.iter().any(|kw| lower.contains(kw)) {
+                continue;
+            }
+            if !seen.insert(l) {
+                continue;
+            }
+            let needed = l.chars().count() + usize::from(!key_lines.is_empty());
+            if needed <= mid_budget {
+                mid_budget -= needed;
+                key_lines.push(l.to_string());
+            } else if mid_budget >= 20 {
+                let take_n = mid_budget.saturating_sub(usize::from(!key_lines.is_empty()));
+                key_lines.push(take_head_chars(l, take_n).to_string());
+                break;
+            } else {
+                break;
+            }
+            if key_lines.len() >= 6 {
+                break;
+            }
+        }
+    }
+
+    let out = if key_lines.is_empty() {
+        let avail = max_chars.saturating_sub(sep_len);
+        let expanded_tail = avail.saturating_sub(head_target).max(tail_target.min(avail));
+        let final_tail = take_tail_chars(trimmed, expanded_tail.min(avail));
+        let final_head_budget = avail.saturating_sub(final_tail.chars().count());
+        let final_head = take_head_chars(trimmed, final_head_budget);
+        format!("{final_head}{SEP}{final_tail}")
+    } else {
+        let mid_joined = key_lines.join("\n");
+        format!("{head_slice}{SEP}{mid_joined}{SEP}{tail_slice}")
+    };
+
+    if out.chars().count() <= max_chars {
+        out
+    } else {
+        take_tail_chars(&out, max_chars).to_string()
+    }
+}
+
+/// 从 Hook 载荷的结构化结果对象中提取显式退出码（若存在）。
+pub(crate) fn extract_payload_exit_code(payload: &Value) -> Option<i64> {
+    for key in [
+        "toolResult",
+        "toolResponse",
+        "tool_response",
+        "response",
+        "result",
+        "output",
+    ] {
+        let Some(obj) = payload.get(key).and_then(|v| v.as_object()) else {
+            continue;
+        };
+        if let Some(code) = obj
+            .get("exitCode")
+            .or_else(|| obj.get("returncode"))
+            .or_else(|| obj.get("exit_code"))
+            .and_then(|v| v.as_i64())
+        {
+            return Some(code);
+        }
+    }
+    None
+}
+
+fn split_unquoted(input: &str, multi_seps: &[&str]) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut idx = 0;
+    let bytes = input.as_bytes();
+    while idx < bytes.len() {
+        let ch = match input[idx..].chars().next() {
+            Some(c) => c,
+            None => break,
+        };
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+            idx += ch.len_utf8();
+            continue;
+        }
+        if ch == '\\' && !in_single {
+            cur.push(ch);
+            escaped = true;
+            idx += ch.len_utf8();
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+            cur.push(ch);
+            idx += ch.len_utf8();
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+            cur.push(ch);
+            idx += ch.len_utf8();
+            continue;
+        }
+        if !in_single && !in_double {
+            if let Some(sep) = multi_seps
+                .iter()
+                .find(|sep| input[idx..].starts_with(**sep))
+            {
+                let t = cur.trim();
+                if !t.is_empty() {
+                    parts.push(t.to_string());
+                }
+                cur.clear();
+                idx += sep.len();
+                continue;
+            }
+        }
+        cur.push(ch);
+        idx += ch.len_utf8();
+    }
+    let t = cur.trim();
+    if !t.is_empty() {
+        parts.push(t.to_string());
+    }
+    parts
+}
+
+fn extract_effective_binary(segment: &str) -> Option<String> {
+    let mut tokens = segment.split_whitespace().peekable();
+    while let Some(tok) = tokens.peek().copied() {
+        if tok.contains('=') && !tok.starts_with('-') && !tok.starts_with('/') {
+            tokens.next();
+            continue;
+        }
+        if matches!(tok, "env" | "command") {
+            tokens.next();
+            continue;
+        }
+        if tok == "timeout" {
+            tokens.next();
+            // 跳过可选 flags 与时长参数
+            while let Some(nt) = tokens.peek().copied() {
+                if nt.starts_with('-') {
+                    tokens.next();
+                } else {
+                    tokens.next();
+                    break;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    let raw_bin = tokens.next()?;
+    let base = raw_bin.rsplit('/').next().unwrap_or(raw_bin);
+    Some(base.to_ascii_lowercase())
+}
+
+fn is_readonly_search_command(cmd: &str) -> bool {
+    let chain = split_unquoted(cmd, &["&&", "||", ";", "\n"]);
+    let Some(last_chain) = chain.last() else {
+        return false;
+    };
+    let pipes = split_unquoted(last_chain, &["|"]);
+    if pipes.is_empty() {
+        return false;
+    }
+    let mut idx = pipes.len();
+    while idx > 1 {
+        let bin = extract_effective_binary(&pipes[idx - 1]).unwrap_or_default();
+        if matches!(bin.as_str(), "head" | "tail" | "cat" | "wc" | "sort" | "uniq") {
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    matches!(
+        extract_effective_binary(&pipes[idx - 1]).as_deref(),
+        Some("rg" | "grep" | "egrep" | "fgrep")
+    )
+}
+
+/// 判断是否为只读搜索命令（`rg`/`grep`）0 命中正常退出（exit=1 且无真实 stderr 报错关键字）。
+pub(crate) fn is_benign_search_no_match(
+    cmd: &str,
+    exit_code: Option<i64>,
+    error_output: &str,
+) -> bool {
+    if exit_code != Some(1) {
+        return false;
+    }
+    if !is_readonly_search_command(cmd) {
+        return false;
+    }
+    let lower = error_output.to_ascii_lowercase();
+    !SEARCH_REAL_ERROR_MARKERS.iter().any(|m| lower.contains(m))
+}
+
 fn evaluate_text_failure(s: &str) -> Option<String> {
     match parse_explicit_text_exit_code(s) {
         Some(0) => None,
-        Some(_) => Some(s.chars().take(800).collect()),
+        Some(_) => Some(extract_head_tail_error_snippet(s, MAX_FAILURE_TEXT_CHARS)),
         None => {
             if is_truncated_tool_wrapper(s) {
                 None
             } else if matches_failure_signature_line(s) {
-                Some(s.chars().take(800).collect())
+                Some(extract_head_tail_error_snippet(s, MAX_FAILURE_TEXT_CHARS))
             } else {
                 None
             }
@@ -116,7 +405,7 @@ fn evaluate_text_failure(s: &str) -> Option<String> {
     }
 }
 
-/// 从 Hook `post_tool` / 工具响应载荷中提取失败摘要（截断至 800 字符）。
+/// 从 Hook `post_tool` / 工具响应载荷中提取失败摘要（头尾+关键行摘录，最多 1000 字符）。
 pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
     if let Some(err_obj) = payload.get("error") {
         if !err_obj.is_null() {
@@ -127,7 +416,7 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
                 .or_else(|| err_obj.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()))
                 .unwrap_or_else(|| err_obj.to_string());
             if !txt.trim().is_empty() {
-                return Some(txt.chars().take(800).collect());
+                return Some(extract_head_tail_error_snippet(&txt, MAX_FAILURE_TEXT_CHARS));
             }
         }
     }
@@ -168,7 +457,7 @@ pub(crate) fn extract_failure_text(payload: &Value) -> Option<String> {
                         code_val.map(|v| v.to_string()).unwrap_or_default()
                     )
                 } else {
-                    txt.chars().take(800).collect()
+                    extract_head_tail_error_snippet(txt, MAX_FAILURE_TEXT_CHARS)
                 };
                 return Some(out);
             }
@@ -654,5 +943,83 @@ mod tests {
         assert!(hint.contains("rg(用 grep -rn)"), "{}", hint);
         assert!(hint.contains("fd(用 find)"), "{}", hint);
         assert!(hint.chars().count() <= 80, "chars={}", hint.chars().count());
+    }
+
+    #[test]
+    fn test_extract_head_tail_error_snippet_preserves_tail_keywords_and_utf8() {
+        use super::extract_head_tail_error_snippet;
+
+        let head = "Command exited with code 1.\n中文前置日志头说明";
+        let noise_a = "常规输出行-没有错误。".repeat(80);
+        let mid_key = "KeyError: 'missing_field'";
+        let noise_b = "更多正常执行记录-中文边界测试。".repeat(80);
+        let tail = "Parse error: near unexpected token\nFAILED tests/demo_case.py::test_x";
+        let long_out = format!("{head}\n{noise_a}\n{mid_key}\n{noise_b}\n{tail}");
+
+        let max_chars = 900;
+        let snippet = extract_head_tail_error_snippet(&long_out, max_chars);
+        assert!(
+            snippet.chars().count() <= max_chars,
+            "snippet len={} exceeded {}",
+            snippet.chars().count(),
+            max_chars
+        );
+        assert!(snippet.contains("Command exited with code 1."), "head missing: {snippet}");
+        assert!(snippet.contains("中文前置日志头说明"), "utf8 head missing: {snippet}");
+        assert!(snippet.contains("KeyError: 'missing_field'"), "mid KeyError missing: {snippet}");
+        assert!(snippet.contains("Parse error:"), "tail Parse error missing: {snippet}");
+        assert!(snippet.contains("FAILED tests/demo_case.py"), "tail FAILED missing: {snippet}");
+
+        // 载荷超长时 extract_failure_text 也必须保留尾部报错
+        let payload = json!({
+            "toolResponse": long_out,
+        });
+        let extracted = extract_failure_text(&payload).expect("failure text");
+        assert!(extracted.contains("FAILED tests/demo_case.py"), "tail lost in extract_failure_text: {extracted}");
+        assert!(extracted.contains("KeyError: 'missing_field'"), "mid lost in extract_failure_text: {extracted}");
+        assert!(extracted.chars().count() <= 1000);
+    }
+
+    #[test]
+    fn test_is_benign_search_no_match_filters_only_clean_exit_1() {
+        use super::is_benign_search_no_match;
+
+        assert!(is_benign_search_no_match(
+            "rg -n nonexistent src/",
+            Some(1),
+            "Command exited with code 1.\n"
+        ));
+        assert!(is_benign_search_no_match(
+            "cd /repo && grep -rn foo src/ | head -n 20",
+            Some(1),
+            ""
+        ));
+        assert!(is_benign_search_no_match(
+            "/usr/bin/rg pattern .",
+            Some(1),
+            "exitCode=1"
+        ));
+        // exit code 2 或包含真实 stderr 错误时不得过滤
+        assert!(!is_benign_search_no_match(
+            "rg -n foo missing.rs",
+            Some(2),
+            "rg: missing.rs: No such file or directory (os error 2)"
+        ));
+        assert!(!is_benign_search_no_match(
+            "rg -n foo missing.rs",
+            Some(1),
+            "rg: missing.rs: No such file or directory (os error 2)"
+        ));
+        assert!(!is_benign_search_no_match(
+            "grep -rn foo /root/secret",
+            Some(1),
+            "grep: /root/secret: Permission denied"
+        ));
+        // 复合命令末尾不是 rg/grep 时不得过滤
+        assert!(!is_benign_search_no_match(
+            "rg -n foo src/ && cargo test",
+            Some(1),
+            "Command exited with code 1."
+        ));
     }
 }

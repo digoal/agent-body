@@ -748,6 +748,17 @@ impl AgentHookEngine {
                     recovery_prescription: Some(rx),
                 };
             }
+            let cmd_str = Self::extract_command_str(args).unwrap_or("");
+            let exit_code = Self::parse_exit_code(err_str);
+            if crate::hooks::bridge_helpers::is_benign_search_no_match(cmd_str, exit_code, err_str) {
+                return PostHookResult {
+                    recorded: false,
+                    message: "只读搜索命令 0 命中正常退出 (exit=1)，已忽略失败审计".to_string(),
+                    affected_services: vec![],
+                    concurrency_mode: mode_str,
+                    recovery_prescription: None,
+                };
+            }
             crate::audit::AuditLogger::record_best_effort(
                 &self.storage,
                 crate::audit::AuditEventInput::in_agent("hook", "hook_post_recovery", tool_name)
@@ -863,7 +874,7 @@ impl AgentHookEngine {
 
     fn parse_exit_code(err_str: &str) -> Option<i64> {
         let lower = err_str.to_ascii_lowercase();
-        for pat in ["exited with code ", "exit code "] {
+        for pat in ["exited with code ", "exit code ", "exitcode="] {
             if let Some(pos) = lower.find(pat) {
                 let rest = lower[pos + pat.len()..].trim_start();
                 let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
@@ -876,30 +887,23 @@ impl AgentHookEngine {
     }
 
     fn build_error_snippet(err_str: &str) -> String {
-        let lines: Vec<&str> = err_str.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() {
+        const MAX_AUDIT_ERROR_SNIPPET_CHARS: usize = 800;
+        if err_str.trim().is_empty() {
             return String::new();
         }
-        let joined = if lines.len() <= 2 {
-            lines.join("\n")
+        let prepared = if err_str.len() <= 64 * 1024 {
+            Self::mask_home_and_redact(err_str)
         } else {
-            let head = lines[0];
-            let tail = lines[lines.len() - 1];
-            let mid = lines.iter().skip(1).take(lines.len() - 2).find(|l| !l.eq_ignore_ascii_case("command output:"));
-            match mid {
-                Some(m) => format!("{head}\n{m}\n...\n{tail}"),
-                None => format!("{head}\n...\n{tail}"),
-            }
+            let pre = crate::hooks::bridge_helpers::extract_head_tail_error_snippet(
+                err_str,
+                MAX_AUDIT_ERROR_SNIPPET_CHARS * 2,
+            );
+            Self::mask_home_and_redact(&pre)
         };
-        let masked = Self::mask_home_and_redact(&joined);
-        if masked.chars().count() <= 400 {
-            return masked;
-        }
-        let tail_line = Self::mask_home_and_redact(lines[lines.len() - 1]);
-        let tail_cap: String = tail_line.chars().take(180).collect();
-        let head_budget = 400usize.saturating_sub(tail_cap.chars().count() + 5);
-        let head_part: String = masked.chars().take(head_budget).collect();
-        format!("{head_part}\n...\n{tail_cap}")
+        crate::hooks::bridge_helpers::extract_head_tail_error_snippet(
+            &prepared,
+            MAX_AUDIT_ERROR_SNIPPET_CHARS,
+        )
     }
 
     fn build_command_skeleton(args: &Value) -> Option<String> {

@@ -86,6 +86,8 @@ impl PropertyGraphOrganizer {
                     }),
                     updated_at: None,
                 };
+                let mut node = node;
+                self.preserve_fact_node_embedding_meta(&mut node);
                 self.storage.upsert_fact_node(&node)?;
                 node_count += 1;
             }
@@ -139,7 +141,7 @@ impl PropertyGraphOrganizer {
                         exposure_scope
                     ),
                 };
-                let port_node = FactNodeRecord {
+                let mut port_node = FactNodeRecord {
                     id: port_id.clone(),
                     node_type: "port".to_string(),
                     name: p.port.to_string(),
@@ -162,6 +164,7 @@ impl PropertyGraphOrganizer {
                     }),
                     updated_at: None,
                 };
+                self.preserve_fact_node_embedding_meta(&mut port_node);
                 self.storage.upsert_fact_node(&port_node)?;
                 node_count += 1;
 
@@ -175,7 +178,7 @@ impl PropertyGraphOrganizer {
                         p.port,
                         p.user.as_deref().unwrap_or("unknown")
                     );
-                    let service_node = FactNodeRecord {
+                    let mut service_node = FactNodeRecord {
                         id: service_id.clone(),
                         node_type: "service".to_string(),
                         name: proc_name.clone(),
@@ -195,6 +198,7 @@ impl PropertyGraphOrganizer {
                         }),
                         updated_at: None,
                     };
+                    self.preserve_fact_node_embedding_meta(&mut service_node);
                     self.storage.upsert_fact_node(&service_node)?;
                     node_count += 1;
 
@@ -242,7 +246,7 @@ impl PropertyGraphOrganizer {
                 } else {
                     s.description.clone()
                 };
-                let snode = FactNodeRecord {
+                let mut snode = FactNodeRecord {
                     id: sid.clone(),
                     node_type: "service".to_string(),
                     name: s.service_name.clone(),
@@ -262,6 +266,7 @@ impl PropertyGraphOrganizer {
                     }),
                     updated_at: None,
                 };
+                self.preserve_fact_node_embedding_meta(&mut snode);
                 self.storage.upsert_fact_node(&snode)?;
                 node_count += 1;
 
@@ -300,7 +305,7 @@ impl PropertyGraphOrganizer {
                     (Some(ts), None) => format!("Cron 定时任务 ({}, 用户 {}): 执行 {}", schedule_human, c.user, ts),
                     (None, None) => format!("Cron 定时任务 ({}, 用户 {}): {}", schedule_human, c.user, c.command),
                 };
-                let cnode = FactNodeRecord {
+                let mut cnode = FactNodeRecord {
                     id: cid.clone(),
                     node_type: "cron".to_string(),
                     name: format!("{}-job-{}", c.user, i),
@@ -320,6 +325,7 @@ impl PropertyGraphOrganizer {
                     }),
                     updated_at: None,
                 };
+                self.preserve_fact_node_embedding_meta(&mut cnode);
                 self.storage.upsert_fact_node(&cnode)?;
                 node_count += 1;
 
@@ -352,7 +358,7 @@ impl PropertyGraphOrganizer {
             } else {
                 None
             };
-            let tnode = FactNodeRecord {
+            let mut tnode = FactNodeRecord {
                 id: tid,
                 node_type: "tool".to_string(),
                 name: tool.tool_name.clone(),
@@ -368,6 +374,7 @@ impl PropertyGraphOrganizer {
                 }),
                 updated_at: None,
             };
+            self.preserve_fact_node_embedding_meta(&mut tnode);
             self.storage.upsert_fact_node(&tnode)?;
             node_count += 1;
         }
@@ -430,29 +437,78 @@ impl PropertyGraphOrganizer {
         Ok((node_count, edge_count))
     }
 
+    /// 更新事实节点前，若既有节点存在且 description 未变，无损保留其 embedding 元数据；
+    /// 若 description 发生变化且旧节点曾为 ready，则标为 stale 以便后续重新生成向量。
+    fn preserve_fact_node_embedding_meta(&self, node: &mut FactNodeRecord) {
+        let Ok(Some(old)) = self.storage.get_fact_node(&node.id) else {
+            return;
+        };
+        let Some(old_obj) = old.properties.as_object() else {
+            return;
+        };
+        let old_desc = old_obj.get("description").and_then(|v| v.as_str());
+        let new_desc = node.properties.get("description").and_then(|v| v.as_str());
+        if old_desc != new_desc {
+            if old_obj.get("embedding_status").and_then(|v| v.as_str()) == Some("ready") {
+                if let Some(new_obj) = node.properties.as_object_mut() {
+                    new_obj.insert("embedding_status".to_string(), serde_json::json!("stale"));
+                }
+            }
+            return;
+        }
+        if let Some(new_obj) = node.properties.as_object_mut() {
+            for key in [
+                "embedding_status",
+                "embedding_model",
+                "embedding_dim",
+                "embedding_norm",
+                "embedding_preview",
+            ] {
+                if !new_obj.contains_key(key) {
+                    if let Some(val) = old_obj.get(key) {
+                        new_obj.insert(key.to_string(), val.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// 为 fact_nodes 批量生成本地 Ollama Embedding 并注入摘要属性
     pub fn embed_fact_nodes(&self, limit: usize) -> Result<usize> {
         let client = crate::memory::embedding::EmbeddingClient::default();
-        if !client.is_available() {
-            return Ok(0);
-        }
+        let mut client_available: Option<bool> = None;
         let nodes = self.storage.list_all_fact_nodes(limit.max(500))?;
         let mut updated = 0usize;
         for mut n in nodes {
             if updated >= limit {
                 break;
             }
-            let already_ready = n
+            let status = n
                 .properties
                 .get("embedding_status")
-                .and_then(|v| v.as_str())
-                == Some("ready");
-            if already_ready {
+                .and_then(|v| v.as_str());
+            if status != Some("stale") {
                 if let Ok(existing_vec) = self.storage.get_fact_node_embedding(&n.id) {
                     if !existing_vec.is_empty() {
+                        if status != Some("ready") {
+                            if !n.properties.is_object() {
+                                n.properties = serde_json::json!({});
+                            }
+                            if let Some(obj) = n.properties.as_object_mut() {
+                                obj.insert(
+                                    "embedding_status".to_string(),
+                                    serde_json::json!("ready"),
+                                );
+                            }
+                            self.storage.upsert_fact_node(&n)?;
+                        }
                         continue;
                     }
                 }
+            }
+            let available = *client_available.get_or_insert_with(|| client.is_available());
+            if !available {
+                return Ok(updated);
             }
             let desc = n
                 .properties
@@ -744,5 +800,100 @@ mod tests {
         let sub_filtered = organizer.query_subgraph("agent-body", 2).expect("filtered");
         assert!(sub_filtered.edges.iter().all(|e| e.target_id != "service:ghost"));
         assert!(sub_filtered.nodes.iter().all(|n| n.id != "service:ghost"));
+    }
+
+    #[test]
+    fn test_embed_fact_nodes_skips_existing_and_preserves_meta() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let organizer = PropertyGraphOrganizer::new(storage.clone());
+
+        // 1. 节点已有向量但缺少 embedding_status -> embed_fact_nodes 应跳过 HTTP 并补齐 ready，同时保留 model/dim
+        let existing_vec = vec![0.1_f32, 0.2, 0.3, 0.4];
+        storage
+            .upsert_fact_node(&FactNodeRecord {
+                id: "project:demo-embed".to_string(),
+                node_type: "project".to_string(),
+                name: "demo-embed".to_string(),
+                label: "Demo".to_string(),
+                properties: serde_json::json!({
+                    "description": "unchanged description",
+                    "embedding_model": "nomic-embed-text",
+                    "embedding_dim": 4,
+                }),
+                updated_at: None,
+            })
+            .expect("upsert");
+        storage
+            .update_fact_node_embedding("project:demo-embed", &existing_vec)
+            .expect("set embedding");
+
+        let newly_embedded = organizer.embed_fact_nodes(10).expect("embed_fact_nodes");
+        assert_eq!(newly_embedded, 0, "已有向量且非 stale 应跳过 HTTP 重算");
+
+        let after = storage
+            .get_fact_node("project:demo-embed")
+            .expect("get_fact_node")
+            .expect("exists");
+        assert_eq!(
+            after.properties.get("embedding_status").and_then(|v| v.as_str()),
+            Some("ready")
+        );
+        assert_eq!(
+            after.properties.get("embedding_model").and_then(|v| v.as_str()),
+            Some("nomic-embed-text")
+        );
+        assert_eq!(
+            after.properties.get("embedding_dim").and_then(|v| v.as_u64()),
+            Some(4)
+        );
+        assert_eq!(
+            storage
+                .get_fact_node_embedding("project:demo-embed")
+                .expect("get vec"),
+            existing_vec
+        );
+
+        // 2. preserve_fact_node_embedding_meta 在 description 未变时无损保留 embedding 元数据
+        let mut refreshed_same = FactNodeRecord {
+            id: "project:demo-embed".to_string(),
+            node_type: "project".to_string(),
+            name: "demo-embed".to_string(),
+            label: "Demo Updated Label".to_string(),
+            properties: serde_json::json!({
+                "description": "unchanged description",
+            }),
+            updated_at: None,
+        };
+        organizer.preserve_fact_node_embedding_meta(&mut refreshed_same);
+        assert_eq!(
+            refreshed_same.properties.get("embedding_status").and_then(|v| v.as_str()),
+            Some("ready")
+        );
+        assert_eq!(
+            refreshed_same.properties.get("embedding_model").and_then(|v| v.as_str()),
+            Some("nomic-embed-text")
+        );
+        assert_eq!(
+            refreshed_same.properties.get("embedding_dim").and_then(|v| v.as_u64()),
+            Some(4)
+        );
+
+        // 3. description 变化时不应保留 ready，而是标记 stale
+        let mut refreshed_changed = FactNodeRecord {
+            id: "project:demo-embed".to_string(),
+            node_type: "project".to_string(),
+            name: "demo-embed".to_string(),
+            label: "Demo".to_string(),
+            properties: serde_json::json!({
+                "description": "new description",
+            }),
+            updated_at: None,
+        };
+        organizer.preserve_fact_node_embedding_meta(&mut refreshed_changed);
+        assert_eq!(
+            refreshed_changed.properties.get("embedding_status").and_then(|v| v.as_str()),
+            Some("stale")
+        );
+        assert!(refreshed_changed.properties.get("embedding_model").is_none());
     }
 }

@@ -52,6 +52,12 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_local_http_auth_or_curl_error(err_lower, t0) {
         return Some(rx);
     }
+    if let Some(rx) = diagnose_sqlite_schema_or_sql_error(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_python_inline_script_error(args, err_lower, t0) {
+        return Some(rx);
+    }
     None
 }
 
@@ -428,6 +434,78 @@ fn diagnose_local_http_auth_or_curl_error(
     })
 }
 
+fn diagnose_sqlite_schema_or_sql_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    let has_missing_schema = err_lower.contains("no such column:")
+        || err_lower.contains("no such table:");
+    let has_sql_parse_error = err_lower.contains("parse error")
+        && (err_lower.contains("sqlite")
+            || err_lower.contains("select")
+            || err_lower.contains("pragma"));
+    if !(has_missing_schema || has_sql_parse_error) {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "SQLITE_SCHEMA_OR_SQL_ERROR".to_string(),
+        target: "sqlite:schema_sql".to_string(),
+        root_cause: "SQLite 查询引用了不存在的表/列名，或存在 SQL 语法解析错误".to_string(),
+        recovery_actions: vec![
+            "先运行 `sqlite3 <db> \".tables\"` 确认真实表名，再用 `sqlite3 <db> \"PRAGMA table_info(<table>);\"` 核对列名后重新查询".to_string(),
+            "若为 parse error，请检查引号、逗号与 SQL 关键字拼写，必要时改用单引号 heredoc 传入 SQL".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_python_inline_script_error(
+    args: &Value,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    let is_inline_py =
+        err_lower.contains("file \"<string>\"") || err_lower.contains("file \"<stdin>\"");
+    if !is_inline_py {
+        return None;
+    }
+    let cmd_lower = args
+        .get("CommandLine")
+        .or_else(|| args.get("command"))
+        .or_else(|| args.get("cmd"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if err_lower.contains("pytest")
+        || err_lower.contains("unittest")
+        || cmd_lower.contains("pytest")
+        || cmd_lower.contains("unittest")
+    {
+        return None;
+    }
+    let has_py_err = err_lower.contains("syntaxerror:")
+        || err_lower.contains("keyerror:")
+        || err_lower.contains("typeerror:")
+        || err_lower.contains("jsondecodeerror");
+    if !has_py_err {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PYTHON_INLINE_SCRIPT_ERROR".to_string(),
+        target: "python:inline_script".to_string(),
+        root_cause: "Python 内联脚本（`-c` 或 stdin）发生语法、类型、键缺失或 JSON 解析错误".to_string(),
+        recovery_actions: vec![
+            "改用单引号 heredoc `python3 - <<'PY' ... PY` 避免 Shell 引号转义冲突".to_string(),
+            "对 JSON 字段使用 `.get()` 防御读取，并在 `json.loads()` 前校验输入非空与格式".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
 fn count_lines_fast(path: &Path) -> Option<usize> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
@@ -627,6 +705,77 @@ mod tests {
             .as_deref(),
             Some("src/scanner/asset_search.rs")
         );
+    }
+
+    #[test]
+    fn test_sqlite_schema_and_python_inline_rules() {
+        let rx_col = run_ext("Error: in prepare, no such column: foo (1)")
+            .expect("SQLITE_SCHEMA_OR_SQL_ERROR column");
+        assert_eq!(rx_col.failure_kind, "SQLITE_SCHEMA_OR_SQL_ERROR");
+        assert!(rx_col
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("PRAGMA table_info")));
+
+        let rx_tbl = run_ext("sqlite3.OperationalError: no such table: audit_foo")
+            .expect("SQLITE_SCHEMA_OR_SQL_ERROR table");
+        assert_eq!(rx_tbl.failure_kind, "SQLITE_SCHEMA_OR_SQL_ERROR");
+        assert!(rx_tbl.recovery_actions.iter().any(|a| a.contains(".tables")));
+
+        let rx_parse = run_ext("Parse error near line 1: SELECT * FORM t")
+            .expect("SQLITE_SCHEMA_OR_SQL_ERROR parse");
+        assert_eq!(rx_parse.failure_kind, "SQLITE_SCHEMA_OR_SQL_ERROR");
+
+        // 非 SQLite parse error 不应误命中
+        assert!(run_ext("Parse error: invalid YAML indentation").is_none());
+
+        let rx_py_key = run_ext(
+            "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nKeyError: 'items'",
+        )
+        .expect("PYTHON_INLINE_SCRIPT_ERROR KeyError");
+        assert_eq!(rx_py_key.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
+        assert!(rx_py_key
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("<<'PY'")));
+        assert!(rx_py_key
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains(".get()")));
+
+        let rx_py_syntax = run_ext("  File \"<stdin>\", line 2\nSyntaxError: invalid syntax")
+            .expect("PYTHON_INLINE_SCRIPT_ERROR SyntaxError");
+        assert_eq!(rx_py_syntax.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
+
+        let rx_py_json = run_ext(
+            "  File \"<string>\", line 1, in <module>\njson.decoder.JSONDecodeError: Expecting value",
+        )
+        .expect("PYTHON_INLINE_SCRIPT_ERROR JSONDecodeError");
+        assert_eq!(rx_py_json.failure_kind, "PYTHON_INLINE_SCRIPT_ERROR");
+
+        // pytest / unittest TDD 场景不得误伤
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let err_pytest = "pytest failed\n  File \"<string>\", line 1\nKeyError: 'x'";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "pytest -q"}),
+            &err_pytest.to_lowercase(),
+            err_pytest,
+            Instant::now(),
+        )
+        .is_none());
+
+        let err_unittest = "  File \"<string>\", line 1\nTypeError: bad arg";
+        assert!(diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "python3 -m unittest"}),
+            &err_unittest.to_lowercase(),
+            err_unittest,
+            Instant::now(),
+        )
+        .is_none());
     }
 
     #[test]

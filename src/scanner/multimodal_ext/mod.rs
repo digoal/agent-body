@@ -481,7 +481,26 @@ fn backfill_single_asset(
     let version_ok = existing.desc_kv.get("schema_version").and_then(|v| v.as_str()) == Some("2.0")
         && existing.desc_kv.get("mime_type").is_some()
         && existing.desc_kv.get("modality").is_some();
+    let v2_checked = existing
+        .desc_kv
+        .get("multimodal_v2_checked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     if version_ok && existing.asset_type == cls.asset_type {
+        if existing.asset_type == "other" && !v2_checked {
+            let mut marked = existing.clone();
+            if !marked.desc_kv.is_object() {
+                marked.desc_kv = json!({});
+            }
+            if let Some(obj) = marked.desc_kv.as_object_mut() {
+                obj.insert("multimodal_v2_checked".into(), json!(true));
+            }
+            if let Err(e) = storage.upsert_asset(&marked) {
+                eprintln!("[Multimodal][WARN] 标记已校验 other 资产失败 ({}): {}", marked.path, e);
+                report.errors += 1;
+                return;
+            }
+        }
         report.skipped_existing += 1;
         return;
     }
@@ -503,6 +522,7 @@ fn backfill_single_asset(
         obj.insert("schema_version".into(), json!("2.0"));
         obj.insert("mime_type".into(), json!(cls.mime_type));
         obj.insert("modality".into(), json!(cls.modality));
+        obj.insert("multimodal_v2_checked".into(), json!(true));
         if existing.asset_type != cls.asset_type && existing.asset_type == "other" {
             obj.insert("embedding_status".into(), json!("stale"));
         }
@@ -552,7 +572,7 @@ pub fn backfill_multimodal_assets(
                             OR json_extract(desc_kv, '$.schema_version') != '2.0'
                             OR json_extract(desc_kv, '$.mime_type') IS NULL
                             OR json_extract(desc_kv, '$.modality') IS NULL
-                            OR type = 'other'
+                            OR (type = 'other' AND COALESCE(json_extract(desc_kv, '$.multimodal_v2_checked'), 0) != 1)
                           THEN 1 ELSE 0 END = 1
                    )
                    AND (?1 IS NULL OR path LIKE ?1 ESCAPE '\\')
@@ -969,5 +989,51 @@ mod tests {
         let upgraded = [&leg1, &leg2].iter().filter(|p| st.get_asset_by_path(&p.to_string_lossy()).expect("g").expect("s").desc_kv.get("schema_version").and_then(|v| v.as_str()) == Some("2.0")).count();
         assert_eq!(upgraded, 1);
         assert_eq!(backfill_multimodal_assets(&st, 0, Some(&scope_a)).expect("backfill2").upgraded, 1);
+    }
+
+    #[test]
+    fn test_backfill_skips_checked_other_assets_idempotently() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin_other = dir.path().join("archive.unknownbinxyz");
+        std::fs::write(&bin_other, "binary-bytes").expect("write");
+        let st = Storage::open_in_memory().expect("mem db");
+        let path_str = bin_other.to_string_lossy().to_string();
+        st.upsert_asset(&AssetRecord {
+            id: "other-v2".into(),
+            path: path_str.clone(),
+            asset_type: "other".into(),
+            owner: "u".into(),
+            security_level: "internal".into(),
+            scan_tier: "deep".into(),
+            description: Some("opaque".into()),
+            desc_kv: json!({
+                "schema_version": "2.0",
+                "mime_type": "application/octet-stream",
+                "modality": "binary",
+            }),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: None,
+            tags: vec![],
+            status: "active".into(),
+        })
+        .expect("seed");
+
+        // 首次执行：扫描 1 条，跳过升级并标记 multimodal_v2_checked=true
+        let rep1 = backfill_multimodal_assets(&st, 25, None).expect("backfill 1");
+        assert_eq!(rep1.scanned, 1);
+        assert_eq!(rep1.upgraded, 0);
+        assert_eq!(rep1.skipped_existing, 1);
+        let after1 = st.get_asset_by_path(&path_str).expect("get").expect("exists");
+        assert_eq!(
+            after1.desc_kv.get("multimodal_v2_checked").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // 二次执行：SQL 直接跳过，零扫描零写入
+        let rep2 = backfill_multimodal_assets(&st, 25, None).expect("backfill 2");
+        assert_eq!(rep2.scanned, 0);
+        assert_eq!(rep2.upgraded, 0);
+        assert_eq!(rep2.skipped_existing, 0);
     }
 }

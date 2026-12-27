@@ -402,3 +402,19 @@ flowchart LR
   - 在本体视图展示 `active/total` 计数徽章、刷新按钮与每条分支快照的 `branch_id`、`label`、状态（`active`/`expired`/`missing`）、KB 大小与 `sha256` 前 12 位前缀；非文件型 SQLite 后端显示明确的未启用提示。
   - 回滚操作仅在卡片中给出对应 CLI 命令提示（`agent-body body branches --restore <branch_id> --confirm`），WebUI 不提供任何写/删/回滚按钮。
 - **零新增开销与模块约束**：0 新表、0 新 SPI、0 新 MCP 工具、`+0` 额外 LLM Token；WebUI JS 模块数维持 `9` 个（仅增量修改 `04_demo_bench_audit.js` 与 `05_body.js`）。
+
+---
+
+## 27. Wave N3e Daemon 巡检提速、AOPCC 尾错诊断与审计意图对账
+
+- **`audit verify --reconcile-projection` 增量字段（`pending_kernel_intents`）**：
+  - 在 `src/cli_handlers/governance/audit.rs` 中新增 `pending_kernel_intents: Option<usize>` JSON 增量字段。
+  - 当以 `--features kernel-runtime` 编译时，会 fail-soft 查询 `KernelRuntimeBridge::pending_audit_intents` 汇报待提交内核审计意图数；**默认构建未开启 `kernel-runtime` feature 时返回 `null`**。
+- **守护进程后台巡检提速机制（R1）**：
+  - **Embedding 元数据保留**：`embed_fact_nodes` 跳过已有向量且非 `stale` 节点的 HTTP 重算（仅补齐 `embedding_status="ready"`）；`preserve_fact_node_embedding_meta` 在节点 `description` 未变化时保留既有向量元数据。
+  - **4 MiB 大文件跳过未漂移哈希 + 惰性回填配额**：`FreshnessReconciler::reconcile` 对未漂移且超过 `DEFAULT_STAT_REFRESH_MAX_BYTES`（4 MiB）的大文件跳过哈希；未漂移缺失 `content_sha256` 的普通文件按每轮 `MAX_SHA256_BACKFILL_PER_CYCLE = 64` 惰性回填（真实漂移不受限）；`merge_with_existing_asset` 在未漂移且新记录未提供哈希时保留既有 `content_sha256`。
+  - **多模态 `other` 资产一次性收敛**：`backfill_multimodal_assets` SQL 增加 `COALESCE(json_extract(desc_kv, '$.multimodal_v2_checked'), 0) != 1` 条件，避免合法 `schema_version='2.0'` 的 `other` 资产每轮重复扫描。
+- **AOPCC 头部+尾部截断、搜索去噪与新自愈处方（C4）**：
+  - **UTF-8 安全头尾摘录**：`extract_head_tail_error_snippet` 在输出超长时保留头部摘要、中间关键错误行与约 `500` 字符尾部报错区，避免末尾真正根因被截断吞没。
+  - **`rg`/`grep` exit-1 去噪**：`is_benign_search_no_match` 过滤 0 命中且无 stderr 错误的 exit-1 误报，真实报错（如 `os error 2`）仍正常触发诊断。
+  - **两条新自愈处方**：`src/hooks/diagnoser_rules.rs` 新增 `SQLITE_SCHEMA_OR_SQL_ERROR` 与 `PYTHON_INLINE_SCRIPT_ERROR`。

@@ -142,12 +142,16 @@ fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
     }
 }
 
+/// 每轮对账惰性回填缺失 content_sha256 的未漂移文件上限（真实漂移文件不受此配额限制）
+pub(crate) const MAX_SHA256_BACKFILL_PER_CYCLE: usize = 64;
+
 impl FreshnessReconciler {
     /// 执行全生命周期信息新鲜度对账（资产改删写穿 + 幽灵节点剪枝 + 同路径记忆去重 + CodeGraph 时效检查）
     pub fn reconcile(storage: &Storage) -> Result<FreshnessReconcileReport> {
         let _wait_guard = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoDiskWalk);
         let t0 = Instant::now();
         let mut rep = FreshnessReconcileReport::default();
+        let mut sha256_backfilled = 0usize;
 
         // 1. 磁盘物理状态 vs 库内 assets 对账
         let assets = storage.list_assets(25_000)?;
@@ -247,6 +251,17 @@ impl FreshnessReconciler {
                 let has_full_stat = db_mtime_secs.is_some() && db_sha256.is_some();
                 if !size_drifted && !mtime_drifted && has_full_stat {
                     continue;
+                }
+                if !size_drifted && !mtime_drifted && db_mtime_secs.is_some() {
+                    if disk_size as u64 > DEFAULT_STAT_REFRESH_MAX_BYTES {
+                        continue;
+                    }
+                    if db_sha256.is_none() {
+                        if sha256_backfilled >= MAX_SHA256_BACKFILL_PER_CYCLE {
+                            continue;
+                        }
+                        sha256_backfilled += 1;
+                    }
                 }
                 let disk_sha256 =
                     compute_bounded_file_sha256(path, DEFAULT_STAT_REFRESH_MAX_BYTES);
@@ -1171,6 +1186,152 @@ mod tests {
                 .is_empty(),
             "失活资产旧切片应被级联清理"
         );
+    }
+
+    #[test]
+    fn test_freshness_reconciler_sha_backfill_quota_and_oversized_skip() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. 构造超大未漂移稀疏文件（size > DEFAULT_STAT_REFRESH_MAX_BYTES），不应尝试哈希或回填 SHA-256
+        let big_file = dir.path().join("huge_sparse.bin");
+        let big_len = DEFAULT_STAT_REFRESH_MAX_BYTES + 4096;
+        let f = std::fs::File::create(&big_file).expect("create big");
+        f.set_len(big_len).expect("set_len");
+        let big_mtime = std::fs::metadata(&big_file)
+            .expect("big meta")
+            .modified()
+            .expect("big mtime")
+            .duration_since(UNIX_EPOCH)
+            .expect("big dur");
+        let big_str = big_file.to_string_lossy().to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "big-1".into(),
+                path: big_str.clone(),
+                asset_type: "other".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("huge".into()),
+                desc_kv: serde_json::json!({
+                    "mtime_secs": big_mtime.as_secs(),
+                    "mtime_nanos": big_mtime.subsec_nanos(),
+                    "schema_version": "2.0",
+                    "mime_type": "application/octet-stream",
+                    "modality": "binary",
+                    "multimodal_v2_checked": true,
+                }),
+                usage: None,
+                size_bytes: Some(big_len as i64),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert big");
+
+        // 2. 构造超过 MAX_SHA256_BACKFILL_PER_CYCLE 个未漂移且缺少 content_sha256 的普通文件
+        let total_backfill = MAX_SHA256_BACKFILL_PER_CYCLE + 8;
+        let mut backfill_paths = Vec::with_capacity(total_backfill);
+        for i in 0..total_backfill {
+            let p = dir.path().join(format!("bf_{i:03}.txt"));
+            let content = format!("payload-{i}");
+            std::fs::write(&p, &content).expect("write bf");
+            let meta = std::fs::metadata(&p).expect("meta");
+            let dur = meta.modified().expect("mtime").duration_since(UNIX_EPOCH).expect("dur");
+            let p_str = p.to_string_lossy().to_string();
+            storage
+                .upsert_asset(&AssetRecord {
+                    id: format!("bf-{i}"),
+                    path: p_str.clone(),
+                    asset_type: "document".into(),
+                    owner: "user:tester".into(),
+                    security_level: "internal".into(),
+                    scan_tier: "deep".into(),
+                    description: Some("bf".into()),
+                    desc_kv: serde_json::json!({
+                        "mtime_secs": dur.as_secs(),
+                        "mtime_nanos": dur.subsec_nanos(),
+                        "schema_version": "2.0",
+                        "mime_type": "text/plain",
+                        "modality": "document",
+                    }),
+                    usage: None,
+                    size_bytes: Some(content.len() as i64),
+                    file_count: None,
+                    tags: vec![],
+                    status: "active".into(),
+                })
+                .expect("upsert bf");
+            backfill_paths.push(p_str);
+        }
+
+        // 3. 构造一个真实漂移文件（size 与磁盘不一致），即使配额耗尽也必须立即刷新
+        let drifted = dir.path().join("zzz_drifted.md");
+        std::fs::write(&drifted, "new drifted body").expect("write drifted");
+        let drifted_str = drifted.to_string_lossy().to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "drift-1".into(),
+                path: drifted_str.clone(),
+                asset_type: "document".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("old".into()),
+                desc_kv: serde_json::json!({
+                    "mtime_secs": 1_u64,
+                    "schema_version": "2.0",
+                    "mime_type": "text/markdown",
+                    "modality": "document",
+                }),
+                usage: None,
+                size_bytes: Some(3),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert drifted");
+
+        let rep1 = FreshnessReconciler::reconcile(&storage).expect("reconcile cycle 1");
+        assert_eq!(rep1.drifted_assets_refreshed, 1, "真实漂移文件不受配额限制必须立即刷新");
+
+        let big_after = storage
+            .get_asset_by_path(&big_str)
+            .expect("get big")
+            .expect("big exists");
+        assert!(
+            big_after.desc_kv.get("content_sha256").is_none(),
+            "超大未漂移文件不应回填 SHA-256"
+        );
+
+        let filled_cycle1 = backfill_paths
+            .iter()
+            .filter(|p| {
+                storage
+                    .get_asset_by_path(p)
+                    .expect("get bf")
+                    .and_then(|a| a.desc_kv.get("content_sha256").and_then(|v| v.as_str()).map(str::to_string))
+                    .is_some_and(|s| !s.is_empty())
+            })
+            .count();
+        assert_eq!(
+            filled_cycle1, MAX_SHA256_BACKFILL_PER_CYCLE,
+            "单轮惰性 SHA-256 回填必须受 MAX_SHA256_BACKFILL_PER_CYCLE 限流"
+        );
+
+        let _rep2 = FreshnessReconciler::reconcile(&storage).expect("reconcile cycle 2");
+        let filled_cycle2 = backfill_paths
+            .iter()
+            .filter(|p| {
+                storage
+                    .get_asset_by_path(p)
+                    .expect("get bf")
+                    .and_then(|a| a.desc_kv.get("content_sha256").and_then(|v| v.as_str()).map(str::to_string))
+                    .is_some_and(|s| !s.is_empty())
+            })
+            .count();
+        assert_eq!(filled_cycle2, total_backfill, "第二轮应补齐剩余未漂移文件");
     }
 
     #[test]

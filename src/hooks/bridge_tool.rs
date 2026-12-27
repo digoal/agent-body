@@ -11,7 +11,8 @@ use crate::hooks::bridge::extract_step_idx;
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::bridge_helpers::{
     append_rx_cache, check_resolved_path_policy, detect_missing_curated_cli_in_command,
-    extract_failure_text, extract_tool_file_path, is_pre_tool_noise_path,
+    extract_failure_text, extract_payload_exit_code, extract_tool_file_path,
+    is_benign_search_no_match, is_pre_tool_noise_path, parse_explicit_text_exit_code,
 };
 use crate::hooks::{
     apply_watermark_to_policy, ReadLedgerDecision, ReadLedgerRequest, ReadLedgerStore,
@@ -599,6 +600,17 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
         let mapped_lower = crate::hooks::bridge_clients::map_tool_name(tname)
             .trim()
             .to_ascii_lowercase();
+        if matches!(
+            mapped_lower.as_str(),
+            "run_command" | "bash" | "shell" | "exec" | "execute_command"
+        ) {
+            let cmd = extract_cmd_line(&raw_args);
+            let exit_code = extract_payload_exit_code(payload)
+                .or_else(|| parse_explicit_text_exit_code(&err_text));
+            if is_benign_search_no_match(cmd, exit_code, &err_text) {
+                return json!({});
+            }
+        }
         let file_path = extract_tool_file_path(&raw_args);
         if !file_path.is_empty()
             && matches!(
@@ -905,5 +917,73 @@ mod tests {
         assert_eq!(r_cargo2["decision"], "allow");
         let wrapped = r_cargo2["overwrite"]["CommandLine"].as_str().unwrap_or("");
         assert!(wrapped.contains("distill"), "expected distill wrap, got: {wrapped}");
+    }
+
+    #[test]
+    fn post_tool_filters_benign_rg_zero_hit_but_diagnoses_real_rg_error() {
+        let storage = Storage::open_in_memory().unwrap();
+        let tmp = TempDir::new().unwrap();
+        let (ledger, _) = test_stores(&tmp);
+        let cfg = Config::default();
+
+        let benign_rg = json!({
+            "conversationId": "conv-rg-test",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "rg -n nonexistent_symbol src/" }
+            },
+            "toolResponse": "Command exited with code 1.\n"
+        });
+        handle_post_tool_with_storage_and_ledger(&cfg, &benign_rg, &storage, &ledger);
+
+        let benign_empty_obj = json!({
+            "conversationId": "conv-rg-test",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "grep -rn nonexistent_symbol src/" }
+            },
+            "toolResult": { "exitCode": 1, "stderr": "", "stdout": "" }
+        });
+        handle_post_tool_with_storage_and_ledger(&cfg, &benign_empty_obj, &storage, &ledger);
+
+        let failed_after_benign = storage
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                category: Some("hook_post_recovery".to_string()),
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            failed_after_benign.is_empty(),
+            "expected no hook_post_recovery event for benign rg/grep exit-1, got: {:?}",
+            failed_after_benign
+        );
+
+        let real_rg_err = json!({
+            "conversationId": "conv-rg-test",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "rg -n foo missing_file_xyz.rs" }
+            },
+            "toolResponse": "Command exited with code 2.\nrg: missing_file_xyz.rs: No such file or directory (os error 2)"
+        });
+        handle_post_tool_with_storage_and_ledger(&cfg, &real_rg_err, &storage, &ledger);
+
+        let after_real = storage
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                category: Some("hook_post_recovery".to_string()),
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(after_real.len(), 1);
+        assert_eq!(after_real[0].outcome, "recovered");
+        assert_eq!(
+            after_real[0]
+                .before_after_delta
+                .get("failure_kind")
+                .and_then(|v| v.as_str()),
+            Some("PATH_NOT_FOUND")
+        );
     }
 }

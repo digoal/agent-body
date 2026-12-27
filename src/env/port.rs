@@ -23,79 +23,68 @@ pub struct PortCheckResult {
 pub struct PortChecker;
 
 impl PortChecker {
-    /// 检查指定端口是否已被占用，并查询占用进程与推荐可用端口
+    /// 检查指定端口是否已被占用，并查询占用进程与推荐可用端口（核心探测委托给 `ProcessNetTopology::check_port`）
     pub fn check_port(port: u16, suggest_count: usize) -> Result<PortCheckResult> {
-        if port == 0 {
-            anyhow::bail!("端口号必须在 1..=65535 范围内（端口 0 仅用于 OS 临时分配）");
-        }
-        // 全平台统一经 PlatformProbe 获取监听端口（Linux 下复用 ProcessNetTopology::scan_listening_ports_procfs）
-        let listening = crate::platform::current_probe().listening_ports()?;
-        let mut occupied_ports: HashMap<u16, (u32, u64)> = HashMap::with_capacity(listening.len());
-        let mut matched_fact = None;
-        for f in listening {
-            occupied_ports.insert(f.port, (f.pid.unwrap_or(0), f.inode));
-            if f.port == port && matched_fact.is_none() {
-                matched_fact = Some(f);
-            }
-        }
+        let res = crate::fact::process_net::ProcessNetTopology::check_port(port, suggest_count)?;
 
-        if let Some(fact) = matched_fact {
-            let conflict_info = fact.pid.filter(|&pid| pid > 0).map(|pid| {
-                let name = fact.process_name.clone().unwrap_or_else(|| "unknown".to_string());
-                let raw_cmd = fact.command.clone().unwrap_or_else(|| name.clone());
-                let redacted = crate::scanner::metadata::SecretRedactor::redact(&raw_cmd)
-                    .trim()
-                    .to_string();
-                ProcessConflict {
-                    pid,
-                    name: name.clone(),
-                    command: if redacted.is_empty() { name } else { redacted },
-                    owner: fact.user.clone().unwrap_or_else(|| "system".to_string()),
-                }
-            });
-            let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
+        if res.status == "OCCUPIED" {
+            if let Some(fact) = res.occupied_by {
+                let conflict_info = fact.pid.filter(|&pid| pid > 0).map(|pid| {
+                    let name = fact.process_name.clone().unwrap_or_else(|| "unknown".to_string());
+                    let raw_cmd = fact.command.clone().unwrap_or_else(|| name.clone());
+                    let redacted = crate::scanner::metadata::SecretRedactor::redact(&raw_cmd)
+                        .trim()
+                        .to_string();
+                    ProcessConflict {
+                        pid,
+                        name: name.clone(),
+                        command: if redacted.is_empty() { name } else { redacted },
+                        owner: fact.user.clone().unwrap_or_else(|| "system".to_string()),
+                    }
+                });
+                let free_ports = res.recommended_free_ports;
 
-            let advice = if let Some(ref p) = conflict_info {
-                let compact_cmd = Self::summarize_command_for_advice(&p.command);
-                format!(
-                    "⚠️ 端口 {} 已被进程 '{}' (PID: {}, 用户: {}) 占用，命令行: {}。为避免服务冲突与踩踏，建议改用推荐空闲端口: {:?}",
-                    port, p.name, p.pid, p.owner, compact_cmd, free_ports
-                )
-            } else {
-                format!(
-                    "⚠️ 端口 {} 当前处于 LISTEN 状态 (inode: {})。建议改用推荐空闲端口: {:?}",
-                    port, fact.inode, free_ports
-                )
-            };
+                let advice = if let Some(ref p) = conflict_info {
+                    let compact_cmd = Self::summarize_command_for_advice(&p.command);
+                    format!(
+                        "⚠️ 端口 {} 已被进程 '{}' (PID: {}, 用户: {}) 占用，命令行: {}。为避免服务冲突与踩踏，建议改用推荐空闲端口: {:?}",
+                        port, p.name, p.pid, p.owner, compact_cmd, free_ports
+                    )
+                } else {
+                    format!(
+                        "⚠️ 端口 {} 当前处于 LISTEN 状态 (inode: {})。建议改用推荐空闲端口: {:?}",
+                        port, fact.inode, free_ports
+                    )
+                };
 
-            Ok(PortCheckResult {
-                port,
-                status: "OCCUPIED".to_string(),
-                conflict: conflict_info,
-                recommended_free_ports: free_ports,
-                advice,
-            })
-        } else {
-            // 端口当前未见 LISTEN，尝试直接 bind 探测是否可直接使用
-            let is_bindable = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), port)).is_ok();
-            if is_bindable {
                 Ok(PortCheckResult {
                     port,
-                    status: "FREE".to_string(),
-                    conflict: None,
-                    recommended_free_ports: vec![],
-                    advice: format!("✅ 端口 {} 处于空闲可用状态，可以安全绑定启动服务。", port),
+                    status: "OCCUPIED".to_string(),
+                    conflict: conflict_info,
+                    recommended_free_ports: free_ports,
+                    advice,
                 })
             } else {
-                let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
+                let free_ports = res.recommended_free_ports;
                 Ok(PortCheckResult {
                     port,
                     status: "OCCUPIED".to_string(),
                     conflict: None,
                     recommended_free_ports: free_ports.clone(),
-                    advice: format!("⚠️ 端口 {} 无法直接绑定 (可能处于 TIME_WAIT 或特殊权限受限)。建议改用推荐空闲端口: {:?}", port, free_ports),
+                    advice: format!(
+                        "⚠️ 端口 {} 无法直接绑定 (可能处于 TIME_WAIT 或特殊权限受限)。建议改用推荐空闲端口: {:?}",
+                        port, free_ports
+                    ),
                 })
             }
+        } else {
+            Ok(PortCheckResult {
+                port,
+                status: "FREE".to_string(),
+                conflict: None,
+                recommended_free_ports: vec![],
+                advice: format!("✅ 端口 {} 处于空闲可用状态，可以安全绑定启动服务。", port),
+            })
         }
     }
 
