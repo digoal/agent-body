@@ -220,12 +220,18 @@ agent-body body taint-status --session-id sess-042            # 如有污点提�
 agent-body body task-release ticket-2026-042 --agent-id worker-a --fencing-token 1
 agent-body close sess-042 --clean-temp
 
-# 6. 零 Token ROI 验收：查看 14 项核心特征记分卡与慢漂移告警（MCP: body_state dev/full；Web: /api/v1/body/feature-scorecard）
+# 6. 交付回执、幂等核查与载荷绑定审批（Wave 4 企业级工作流闭环）
+agent-body body receipt --session-id sess-042 --ticket-ref ticket-2026-042 --file ./src/service.rs
+agent-body body receipt --verify <RECEIPT_ID>
+agent-body body idempotency-list --limit 20
+agent-body body approve --action lock_force_release --target port:8080 --payload-sha256 <SHA> --ticket-ref ticket-2026-042 --bound-agent worker-a --risk-summary "释放僵尸锁"
+
+# 7. 零 Token ROI 验收：查看 18 项核心特征记分卡、失败分类与慢漂移告警（MCP: body_state dev/full；Web: /api/v1/body/feature-scorecard）
 agent-body body evolution --features
 ```
 
 > [!IMPORTANT]
-> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `3,589 B`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（56 action）/ `ops`（77 action）/ `full`（77 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
+> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `3,589 B`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `work_receipt_*` / `idempotency_list` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（60 action）/ `ops`（81 action）/ `full`（81 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
 
 ---
 

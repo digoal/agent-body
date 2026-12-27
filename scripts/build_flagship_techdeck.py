@@ -54,6 +54,7 @@ from deck_engine import (
     vis_vitals_radar_autonomy,
     vis_wave2_safety_loop,
     vis_wave3_anti_vaporware_scorecard,
+    vis_wave4_enterprise_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -1065,21 +1066,40 @@ def build_tech_deck() -> None:
         # 25.12 Wave 3 反纸上谈兵与防跑飞三护栏
         {
             "eyebrow": f"25.12 · v{APP_VER} · WAVE 3 · ANTI-VAPORWARE & GUARDRAILS",
-            "title": "Wave 3 工程闭环：防跑飞三护栏 × 14 特征反纸上谈兵记分卡",
-            "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 CI 门禁</b>",
+            "title": "Wave 3 工程闭环：防跑飞三护栏 × 18 特征反虚胖记分卡",
+            "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 门禁</b>",
             "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
             "anim_caps": [
-                "Step 1/4：FEATURE_CATALOG 登记 14 项核心特征，复用 hook_telemetry / evolution_obs / task_claim 零新表采集",
+                "Step 1/4：FEATURE_CATALOG 登记 18 项核心特征，复用 hook_telemetry / evolution_obs / task_claim 零新表采集",
                 "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决与慢漂移降级",
                 "Step 3/4：独立模块 loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
                 f"Step 4/4：CLI/MCP(dev/full {ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
             ],
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": "下一页深入 Wave 4 企业级工作流四原语与 Emitter-Evaluator Parity 校准。",
             "script": (
                 "Wave 3 的工程主线不是堆功能，而是解决数字员工长期运行里最致命的「静默空转、半接通断链、无护栏跑飞」三件事：\n"
-                "1) `src/feedback/feature_scorecard.rs` 定义 Rule #16 与 14 项 `FEATURE_CATALOG`，严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及 `net = saved - injected` 净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
+                "1) `src/feedback/feature_scorecard.rs` 与 `feature_scorecard_wave4.rs` 定义 Rule #16 与 18 项 `FEATURE_CATALOG`，严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及 `net = saved - injected` 净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
                 "2) 运行期护栏模块化落地：`src/hooks/loop_breaker.rs`（同失败 3 次 / 编辑震荡 4 次 → ask）、`src/hooks/verify_gate.rs`（未验证脏源码，默认 warn）、`src/hooks/budget_guard.rs`（80% warn / 100% ask），叠加 `undo_checkpoint` v2（文件锁 + 原子 rename + `group_id` + `existed_before`）与 `session_taint` v2（显式审计解除 + 持久化路径升级 + 失败命令回显污点）。\n"
-                "3) 多端保持 `core` 档位冻结（10 工具 / 7 action），仅向 `dev`/`ops`/`full`、CLI `body evolution --features`、只读 Web API `/api/v1/body/feature-scorecard` 与 Prometheus 指标对齐，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死覆盖率。"
+                "3) 多端保持 `core` 档位冻结（10 工具 / 7 action），仅向 `dev`/`ops`/`full`、CLI `body evolution --features`、只读 Web API `/api/v1/body/feature-scorecard` 与 Prometheus 指标对齐，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死特征与非测试发射端覆盖率。"
+            ),
+        },
+        # 25.13 Wave 4 企业级数字员工工作流四原语与发射端校准
+        {
+            "eyebrow": f"25.13 · v{APP_VER} · WAVE 4 · IDEMPOTENCY × APPROVAL × RECEIPT × TAXONOMY",
+            "title": "Wave 4 工程拆解：四原语闭环 × Emitter-Evaluator Parity",
+            "lead": f"新增 5 个精简模块 · <b>0 新表 / 0 新 SPI · body_state {ACTION_CNT} Actions</b>",
+            "svg": vis_wave4_enterprise_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：src/hooks/idempotency_guard.rs 拦截副作用重复提交并记录只读去重流水",
+                "Step 2/4：body approve 与 POST /api/v1/policy/approve 扩展 payload_sha256 / ticket_ref / bound_agent / risk_summary",
+                "Step 3/4：src/body/work_receipt.rs 生成 SHA-256 防篡改工单回执并支持离线验真",
+                "Step 4/4：src/hooks/failure_taxonomy.rs + feature_scorecard_wave4.rs 补齐 4 埋点与 6 项评分校准",
+            ],
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "Wave 4（RFC 26）严格在 0 新表、0 新 SPI、0 新顶层 MCP/CLI 工具的约束下，新增 5 个高内聚模块：`src/hooks/idempotency_guard.rs`、`src/hooks/failure_taxonomy.rs`、`src/body/work_receipt.rs`、`src/feedback/feature_scorecard_wave4.rs`、`src/cli_wave4_args.rs`：\n"
+                "1) 幂等守卫拦截重复高风险副作用调用；2) 参数绑定审批防「批 A 执 B」；3) 防篡改工单回执支持 `--verify` 与 `GET /api/v1/body/receipts?verify=<id>` 离线验真；4) O(1) 失败分类汇总入 `failure_taxonomy_summary`；\n"
+                "5) 同时修复 4 条缺失发射端（`shell_guard`/`aopcc_recovery`/`procedural_playbook`/`task_claim`）、校准 6 项 Wave 3 评分口径，并收敛 `read_ledger_cross.rs` 不再误截断新会话中小文件（`<500L && <32KB`）或显式有界切片读取（`<=400L`）。"
             ),
         },
         # 25 终局与专题系列入口
@@ -1099,7 +1119,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 37 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 38 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

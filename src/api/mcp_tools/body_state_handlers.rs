@@ -688,8 +688,52 @@ impl McpToolRegistry {
                     "generated_at": report.generated_at,
                     "verdict_counts": crate::feedback::feature_scorecard::FeatureVerdictCounts::from_scorecards(&report.feature_scorecards),
                     "feature_scorecards": report.feature_scorecards,
+                    "failure_taxonomy_summary": report.failure_taxonomy_summary,
                     "slow_drift_alerts": report.slow_drift_alerts,
                 }))
+            }
+            "work_receipt_generate" => {
+                let session_id = arg_str_trimmed(args, "session_id").unwrap_or("mcp-session").to_string();
+                let ticket_ref = arg_str_trimmed(args, "ticket_ref").map(str::to_string);
+                let agent_id = arg_str_any_trimmed(args, &["agent_id", "holder_agent"]).map(str::to_string);
+                let modified_files = args
+                    .get("modified_files")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let receipt = crate::body::work_receipt::generate_work_receipt(
+                    &self.storage,
+                    &crate::body::work_receipt::GenerateWorkReceiptInput {
+                        session_id,
+                        ticket_ref,
+                        agent_id,
+                        modified_files,
+                        brain_client: Some("mcp".to_string()),
+                        generated_at: None,
+                    },
+                )?;
+                pretty_json(&receipt)
+            }
+            "work_receipt_verify" => {
+                let Some(receipt_id) = arg_str_any_trimmed(args, &["receipt_id", "target_id", "target"]) else {
+                    bail!("action=work_receipt_verify 必须提供 receipt_id");
+                };
+                let res = crate::body::work_receipt::verify_work_receipt(&self.storage, receipt_id)?;
+                pretty_json(&res)
+            }
+            "work_receipt_list" => {
+                let limit = arg_usize(args, "limit", 20).clamp(1, 200);
+                let receipts = crate::body::work_receipt::list_work_receipts(&self.storage, limit);
+                pretty_json(&json!({ "count": receipts.len(), "receipts": receipts }))
+            }
+            "idempotency_list" => {
+                let limit = arg_usize(args, "limit", 20).clamp(1, 200);
+                let records = crate::hooks::idempotency_guard::list_recent_records(&self.storage, limit);
+                pretty_json(&json!({ "count": records.len(), "records": records }))
             }
             _ => bail!("未知 body_state action: {}", action),
         }

@@ -51,7 +51,7 @@ graph TD
         
         subgraph Protocols["统一接口与网关层 (Protocol Layer)"]
             P1["MCP stdio 服务端 (43 Tools)"]
-            P2["CLI 命令解析器 (Clap 30 Commands)"]
+            P2["CLI 命令解析器 (Clap 34 Commands)"]
             P3["Tokio 内嵌 HTTP / SSE 服务"]
         end
 
@@ -236,7 +236,7 @@ sequenceDiagram
 
 ## 六、活体治理与自愈免疫架构（六大器官映射）
 
-面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 77 actions / WebUI）语义 1:1:1 对等”：
+面向长期运行中的认知失真、熵增退化与多 Agent 资源冲突，Agent 本体将 **9 项活体治理能力** 正交映射至既有的六大生理器官，维持“零 eBPF 特权、零外部强依赖、三端（CLI / MCP `body_state` 81 actions / WebUI）语义 1:1:1 对等”：
 
 | 归属生理器官 | 活体治理能力 | 关键机制与数据契约 |
 |:---|:---|:---|
@@ -270,7 +270,7 @@ sequenceDiagram
 
 ---
 
-## 九、企业业务流程接入与数字员工控制面视角（Wave 2/3 闭环）
+## 九、企业业务流程接入与数字员工控制面视角（Wave 2/3/4 闭环）
 
 面向需要将 AI 接入工单、ITSM、CMDB、CI/CD、数据库与研发运维等企业业务流程的架构师，Agent Body 定位为**无侵入、可证伪的宿主机与控制面底座**（严守“递弱代偿”边界，不取代企业 BPM/编排框架、Vault、容器沙箱、OLTP 数据库或 SIEM）：
 
@@ -283,17 +283,18 @@ sequenceDiagram
         ▼
 ┌─────────────────── Agent Body 控制面 (单二进制 · 零新增依赖) ───────────────────┐
 │ 1. 外部接驳：mcp --gateway (SHA-256 钉扎 + 注入扫描 + [[gateway.secret_bindings]]) │
-│ 2. 变更安全：preflight_edit + undo_checkpoint v2 (group_id 成组回滚/existed_before)│
-│ 3. 运行护栏：session_taint v2 (审计解除/持久化路径/失败输出) + loop_breaker        │
-│              + verify_gate (默认 warn) + budget_guard (80% warn / 100% ask)       │
+│ 2. 变更安全：preflight_edit + undo_checkpoint v2 + idempotency_guard 幂等去重     │
+│ 3. 授权护栏：approval_binding (payload_sha256/ticket_ref/bound_agent) + taint v2  │
+│              + loop_breaker + verify_gate (默认 warn) + budget_guard              │
 │ 4. 多体秩序：task_claim (单调 fencing_token, 12 Agent 0 脑裂) + 协作锁/WFG + PDP   │
-│ 5. 审计验收：canonical 双域审计 + FEATURE_CATALOG (14 特征 6 态记分卡 + 慢漂移)     │
+│ 5. 审计验收：work_receipt 防篡改回执 + failure_taxonomy 零 Token 故障分类         │
+│              + canonical 双域审计 + FEATURE_CATALOG (18 特征 6 态记分卡 + 慢漂移) │
 └───────────────────────────────────────────────────────────────────────────────────┘
         │  按需冻结参考扩展 (contrib/)：
         ▼
 hook_auth_mtls_rbac · hook_gov_compliance · hook_audit_siem · fdw_cmdb_ticket · mem_pg_tx
 ```
 
-- **零额外 Token 可观测先行（Rule #16）**：Wave 3（RFC 25，[25-digital-employee-wave3-anti-vaporware-spec.md](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)）在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）** 约束下，将 14 个核心特征注册于 `FEATURE_CATALOG`，复用 `kernel_event_log`（`hook_telemetry` / `evolution_obs` / `task_claim`）、`audit_events` 与 `prescription_injections.jsonl`，输出 `Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented` 六态裁决与最近 5 次 `v2_endgame` 快照慢漂移检测，并导出 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` 与 `agent_body_evolution_slow_drift_alerts`。
+- **零额外 Token 可观测先行与反虚胖校准（Rule #16）**：Wave 3/4（RFC 25 / RFC 26，[25-digital-employee-wave3-anti-vaporware-spec.md](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)、[26-digital-employee-wave4-enterprise-workflow-spec.md](../design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）/ 0 新 CLI 组（`34`）** 约束下，将 18 个核心特征注册于 `FEATURE_CATALOG`（含 Wave 4 新增 `idempotency_guard`、`approval_binding`、`work_receipt`、`failure_taxonomy`），复用 `kernel_event_log`（`hook_telemetry` / `evolution_obs` / `task_claim`）、`audit_events` 与 `prescription_injections.jsonl`，输出 `Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented` 六态裁决、`failure_taxonomy_summary` 与最近 5 次 `v2_endgame` 快照慢漂移检测，并导出 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` 与 `agent_body_evolution_slow_drift_alerts`。
 - **企业合规与扩展接驳**：通过 `contrib/` 标准五件套按需装配（其中 `mem_pg_tx` 与 `graph_relate` 为主仓活跃扩展；`hook_auth_mtls_rbac`、`hook_gov_compliance`、`hook_audit_siem`、`fdw_cmdb_ticket` 等 9 套按 ADR 保持冻结参考维护），避免核心微内核被行业业务逻辑污染。
-- **CI 防漂移护栏**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制校验 14 项特征定义与端到端接线完整性；任何行为干预类新能力须先登记 `FEATURE_CATALOG` 并补零 Token 埋点。
+- **CI 防漂移护栏**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制校验 18 项特征定义与非测试 `src/` 遥测发射点覆盖完整性；任何行为干预类新能力须先登记 `FEATURE_CATALOG` 并补零 Token 埋点。

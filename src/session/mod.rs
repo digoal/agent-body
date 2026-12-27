@@ -379,6 +379,19 @@ impl SessionManager {
                 "saved_checkpoint_id": saved_checkpoint_id,
             }),
         );
+        if !dry_run {
+            let receipt_in = crate::body::work_receipt::GenerateWorkReceiptInput {
+                session_id: session_id.to_string(),
+                ticket_ref: None,
+                agent_id: Some(resolved_from_brain.to_string()),
+                modified_files: extra_active_files.to_vec(),
+                brain_client: Some("session_close".to_string()),
+                generated_at: None,
+            };
+            if let Err(err) = crate::body::work_receipt::generate_work_receipt(&self.storage, &receipt_in) {
+                eprintln!("[SessionClose][WARN] 自动生成工单回执失败 ({}): {}", session_id, err);
+            }
+        }
 
         let ephemeral_residue_warning = crate::session::ephemeral_ledger::audit_session_residue(session_id)
             .ok()

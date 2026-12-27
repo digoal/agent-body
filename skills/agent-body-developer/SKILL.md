@@ -59,9 +59,10 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 15. **活体治理 9 大自愈能力与 HTTP PDP 门禁红线**:
     - 九大活体治理能力覆盖：① 错误记忆分级降级与熔断（`src/memory/revision.rs`）、② 内容级/多模态语义切片 `asset_segments` / `asset_segments_fts`（`src/scanner/semantic_chunks.rs`）、③ SKILL 冷库托管 SHA-256 与 TTL 按需唤醒（`src/ecosystem/skill_vault.rs`）、④ 用户态三道同步写穿屏障（`src/hooks/write_through.rs`）、⑤ 多 Agent 资产注册表与 4D 碰撞防重（`src/ecosystem/governance.rs`）、⑥ 任务后临时环境回收账本（默认 `dry-run`、`reusable_env` 先落 `~/new/note/` 再停服，`src/session/ephemeral_ledger.rs`）、⑦ 活元数据 6D 反熵增三端对等（`src/feedback/anti_entropy.rs`）、⑧ 事实层统一手工收工录入（`07_fact_manual.js`）、⑨ 冲突/修订记忆 Append-Only 原子权威覆盖（`src/memory/override_engine.rs`、`08_memory_override.js`）。
     - 所有 HTTP 写路由与带副作用查询（含 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes`）必须经过 `src/web/policy_guard.rs` 鉴权与 PDP `L1/L2/L3` 策略评估；`/api/v1/benchmark/run` SLA/质量门禁失败返回 `422 Unprocessable Entity`，`/api/v1/sessions/:id/reclaim` 拒绝矛盾参数 `{"apply":true,"dry_run":true}`（`400 Bad Request`）。
-16. **可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware，对齐规约 #25）**:
-    - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决合约（`KEEP` / `TUNE` / `DEGRADE` / `ROLLBACK` / `INSUFFICIENT_DATA` / `NO_BASELINE`），并登记进 `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`）；
-    - 无足够样本或缺失基线时必须诚实返回 `INSUFFICIENT_DATA` / `NO_BASELINE`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage` 强制守卫。
+16. **可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware，对齐规约 #25 & #26）**:
+    - 任何面向生产或数字员工的新特性上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 确定性采集源、`min_sample_size > 0` 与 6 态裁决枚举（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`，唯一真相源 `src/feedback/feature_scorecard.rs`），并登记进 `FEATURE_CATALOG`（当前 **18 项**：Wave 3 14 项 + Wave 4 `idempotency_guard` / `approval_binding` / `work_receipt` / `failure_taxonomy`）；
+    - **Emitter-Evaluator Parity 红线**：发射端 `action_kind`/`outcome` 词表必须与评估端规则集合严格对齐（排除 `dry_run`/`preview`、拆分零节省提示 vs 真实省流截断、隔离 `mark`/`clear` 与拦截分母），杜绝静默 `Uninstrumented` 或假 `Harmful`；
+    - 无足够样本或零遥测埋点时必须诚实返回 `InsufficientData` / `Uninstrumented`，严禁把“无报错”或“纸面设计”宣称为“已验证有效”；门禁由 `CC-9_feature_scorecard_coverage`（18 项契约 + 非测试遥测发射点覆盖）强制守卫。
 
 ---
 
@@ -79,7 +80,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/preflight/` | 运行时环境与依赖完整性预检引擎 | 严格保障可移植部署与优雅降级 |
 | ├── `src/storage/` | SQLite/PG/DuckDB 三引擎、66 核心方法 + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）、33 张 SQLite 表（27 实表 + 6 FTS5 虚表）、`state_branch.rs` TTL CoW、`cold_export.rs` 与分域子模块 (`{init,assets,facts,memory,locks,audit,audit_projection,catalog_bench,events}.rs`) 及 `canonical.rs` | 任何表变更必须同步 schema |
 | ├── `src/audit/` | 双域行为审计（`IN_AGENT`/`OUT_OF_AGENT`）、脱敏防洪与 AOPCC 自进化 | 写入严禁 Panic，强制脱敏 |
-| ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
+| ├── `src/body/` | Agent 本体中枢（`BodyManifest`、`<300 tok` 接力胶囊、五维稳态、`L0~L3` 包络、`ShadowAbEngine` `H1~H5` 自愈、`work_receipt.rs` 防篡改工单回执、`approval.rs` 载荷绑定审批、`perf/*`） | 严守脑体分离不内置 LLM 循环 |
 | ├── `src/coordination/` | 多 Agent 协作锁中枢 (Port/Dir/File 互斥、TTL、WFG 死锁、Advisory Lock) | 跨 Agent 资源互斥保证 |
 | ├── `src/fact/` | 宿主机客观事实图谱 (`KnowledgeGraphBuilder` 知识网络 + `KnowHowExtractor` L2 抽取 + 端口/Systemd/Cron) | 客观图谱抽取、原文锚定防幻觉与语义查询 |
 | ├── `src/brief/` | 自适应情境组装引擎 (`BriefAssembler` + `OptimisticLeaseEngine`) | 意图驱动自适应情境裁剪与 AOPCC 租约 |
@@ -92,11 +93,11 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/links/` | 分层加权关联拓扑图、Mermaid 导出、断链审计与 CodeGraph 桥接 | AST 引用提取与宏微联邦 |
 | ├── `src/changes/` | 变更历史回溯与 Agent 会话简报 | 生成开工 markdown |
 | ├── `src/session/` | 会话绑定、完工结清与临时垃圾回收 | 会话生命周期自洁 |
-| ├── `src/hooks/` | 脑体神经总线 (`bus/{mod,pipeline,types}.rs`)、多面连接器 (`connectors/{native,native_render,mcp_gateway,shim_lifecycle,shell_shim,shell_shim_rules}.rs`)、Wave 3 护栏 (`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `session_taint.rs`)、中间件 (`middleware/*`)、事件总线、`AutoSyncEngine`、客户端生成器、`TokenGuardEngine` 与 `OptimisticFailureDiagnoser` | POSIX 转义防注入、Fail-Closed 门禁与零残留 Shim |
+| ├── `src/hooks/` | 脑体神经总线 (`bus/{mod,pipeline,types}.rs`)、多面连接器 (`connectors/{native,native_render,mcp_gateway,shim_lifecycle,shell_shim,shell_shim_rules}.rs`)、Wave 3/4 护栏与原语 (`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `session_taint.rs` / `idempotency_guard.rs` / `failure_taxonomy.rs`)、中间件 (`middleware/*`)、事件总线、`AutoSyncEngine`、客户端生成器、`TokenGuardEngine` 与 `OptimisticFailureDiagnoser` | POSIX 转义防注入、Fail-Closed 门禁与零残留 Shim |
 | ├── `src/api/` | 43 个原生 MCP (JSON-RPC 2.0 stdio) 工具注册与 Hook 门禁 | 必须与 CLI/Web 1:1:1 映射 |
 | ├── `src/benchmark/` | 双轨/三轨实证 Benchmark `v4.1` 引擎（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` 账本） | 必须真机实测与 SHA-256 存证 |
 | ├── `src/demo/` | 路演沙盒引擎（7 大黄金剧目、ROI 核算、`demo:*` 隔离） | 严禁假数据，必须真引擎实跑 |
-| ├── `src/feedback/` | `user_feedback.md` 双向总账、`FreshnessReconciler`、`P1~P5` 五点对比自进化探针、Wave 3 `FEATURE_CATALOG` / `FeatureScorecard` / 慢漂移告警 (`feature_scorecard{,_rules}.rs`) | 探针自愈、反纸上谈兵裁决与反馈沉淀闭环 |
+| ├── `src/feedback/` | `user_feedback.md` 双向总账、`FreshnessReconciler`、`P1~P5` 五点对比自进化探针、Wave 3/4 `FEATURE_CATALOG`（18 项）/ `FeatureScorecard` / 慢漂移告警 (`feature_scorecard{,_rules,_wave4}.rs`) | 探针自愈、反纸上谈兵裁决与反馈沉淀闭环 |
 | ├── `src/platform/` | 跨平台原生探针 (Linux/macOS/Windows) | 解析函数纯函数跨平台编译 |
 | ├── `src/mesh/` | 轻量多机联邦 HTTP Peer Mesh & `MeshEnvelope v1.0` | 写接口鉴权、HMAC 签名防重放与沙盒收件箱 |
 | ├── `src/ecosystem/` | MCP/SKILL 目录、外部服务通讯录与 Context 防爆路由 | 严禁存明文密钥 |
@@ -108,7 +109,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | `user_feedback.md` | 主理人与 Agent 实际使用体验与探针自上报总账 | `body_feedback` 双向读写目标 |
 | `docs/manual/` | 面向使用者与架构师的分卷深度技术手册 (01~10) | 保持与代码演进实时同步 |
 | `docs/src_doc/` | 开发者指南、产品边界治理、活跃演进路线图与历史 `archive/` | 任务流转枢纽，统一 kebab-case |
-| `docs/design_doc/` | 架构设计文档闭环交付件 (01~25) | 顶层架构事实依据，统一 kebab-case |
+| `docs/design_doc/` | 架构设计文档闭环交付件 (01~26，含 CLI 参数模块 `src/cli_wave4_args.rs`) | 顶层架构事实依据，统一 kebab-case |
 | `docs/idea_doc/` | 初始思考、方案推导与设计全过程长文 | 原始产品哲学思考沉淀 |
 | `docs/markdown/` | 面向公众传播的技术长文与高保真 SVG 架构图 | 宣传与技术分享沉淀 |
 | `skills/` | 本项目内置技能库 (`developer`, `doc-writer`, `guide`, `citizen-align`, `retrospective`, `evolution-radar`) | 指导 Agent 认知、迭代、文档对齐、复盘沉淀与月度演进雷达 |
@@ -129,7 +130,7 @@ flowchart TD
 
 ### 步骤 1: 需求对齐与设计查验
 1. 检查用户的需求是否符合第一节的“核心信条与设计红线”。
-2. 查阅 `docs/design_doc/` 中对应章节（如 API 规范查 [06-api-spec.md](../../docs/design_doc/06-api-spec.md)，数据模型查 [07-data-model.md](../../docs/design_doc/07-data-model.md)，图智能查 [08-graph-intelligence.md](../../docs/design_doc/08-graph-intelligence.md) 与 [14-graph-intelligence-and-mesh-protocol-spec.md](../../docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md)，AOPCC 并发策略查 [15-adaptive-optimistic-pessimistic-concurrency-spec.md](../../docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md)，双域审计与自进化查 [16-dual-domain-audit-and-self-evolution-spec.md](../../docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md)，Agent 本体与跨大脑连续性查 [17-agent-embodiment-and-continuity-spec.md](../../docs/design_doc/17-agent-embodiment-and-continuity-spec.md)，Wait Events 与内生性能体检诊断查 [18-wait-events-and-awr-perf-diagnostics-spec.md](../../docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md)，微内核与周边插件架构查 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md)，全栈可观测闭环查 [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md)，PostgreSQL 事务级海马体方案 A→B 查 [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)，超集检索与 DB 模糊索引查 [23-superset-search-and-db-fuzzy-spec.md](../../docs/design_doc/23-superset-search-and-db-fuzzy-spec.md)，脑体神经总线与多面连接器架构 RFC 查 [24-brain-body-bus-and-connectors-spec.md](../../docs/design_doc/24-brain-body-bus-and-connectors-spec.md)，Wave 3 反纸上谈兵与数字员工护栏查 [25-digital-employee-wave3-anti-vaporware-spec.md](../../docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)）。
+2. 查阅 `docs/design_doc/` 中对应章节（如 API 规范查 [06-api-spec.md](../../docs/design_doc/06-api-spec.md)，数据模型查 [07-data-model.md](../../docs/design_doc/07-data-model.md)，图智能查 [08-graph-intelligence.md](../../docs/design_doc/08-graph-intelligence.md) 与 [14-graph-intelligence-and-mesh-protocol-spec.md](../../docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md)，AOPCC 并发策略查 [15-adaptive-optimistic-pessimistic-concurrency-spec.md](../../docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md)，双域审计与自进化查 [16-dual-domain-audit-and-self-evolution-spec.md](../../docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md)，Agent 本体与跨大脑连续性查 [17-agent-embodiment-and-continuity-spec.md](../../docs/design_doc/17-agent-embodiment-and-continuity-spec.md)，Wait Events 与内生性能体检诊断查 [18-wait-events-and-awr-perf-diagnostics-spec.md](../../docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md)，微内核与周边插件架构查 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md)，全栈可观测闭环查 [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md)，PostgreSQL 事务级海马体方案 A→B 查 [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)，超集检索与 DB 模糊索引查 [23-superset-search-and-db-fuzzy-spec.md](../../docs/design_doc/23-superset-search-and-db-fuzzy-spec.md)，脑体神经总线与多面连接器架构 RFC 查 [24-brain-body-bus-and-connectors-spec.md](../../docs/design_doc/24-brain-body-bus-and-connectors-spec.md)，Wave 3 反纸上谈兵与数字员工护栏查 [25-digital-employee-wave3-anti-vaporware-spec.md](../../docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)，Wave 4 企业级数字员工工作流与反虚胖校准查 [26-digital-employee-wave4-enterprise-workflow-spec.md](../../docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
 3. 如涉及新增数据表或字段，先在 `src/storage/schema.sql`、`src/storage/models.rs`、`src/storage/mod.rs` 设计对齐。
 
 ### 步骤 2: 任务拆解与断点登记（严禁大步跨越）

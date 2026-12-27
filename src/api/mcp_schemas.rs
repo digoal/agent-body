@@ -111,6 +111,10 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "task_release",
     "task_list",
     "feature_scorecard",
+    "work_receipt_generate",
+    "work_receipt_verify",
+    "work_receipt_list",
+    "idempotency_list",
 ];
 
 /// 全部已知的 body_state action（含兼容别名），用于区分“未知动作”与“高档位受限动作”
@@ -192,6 +196,10 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "task_release",
     "task_list",
     "feature_scorecard",
+    "work_receipt_generate",
+    "work_receipt_verify",
+    "work_receipt_list",
+    "idempotency_list",
 ];
 
 pub fn is_known_body_state_action(action: &str) -> bool {
@@ -995,7 +1003,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 77);
+        assert_eq!(full_actions.len(), 81);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -1061,7 +1069,7 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 56);
+        assert_eq!(dev_actions.len(), 60);
         for w2 in [
             "undo_list",
             "undo_rollback",
@@ -1077,6 +1085,17 @@ mod tests {
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, w2));
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Ops, w2));
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Full, w2));
+        }
+        for w4 in [
+            "work_receipt_generate",
+            "work_receipt_verify",
+            "work_receipt_list",
+            "idempotency_list",
+        ] {
+            assert!(!body_state_action_allowed_in_profile(McpToolProfile::Core, w4));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, w4));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Ops, w4));
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Full, w4));
         }
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);

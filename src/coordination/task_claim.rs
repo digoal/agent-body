@@ -175,6 +175,9 @@ impl AtomicTaskClaimRegistry {
             else {
                 continue;
             };
+            if ev.event_type == "task_claim.conflict" {
+                continue;
+            }
             let fencing_token = ev
                 .payload
                 .get("fencing_token")
@@ -183,12 +186,12 @@ impl AtomicTaskClaimRegistry {
             if fencing_token == 0 {
                 continue;
             }
-            let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
-            if fencing_token > *entry {
-                *entry = fencing_token;
-            }
             match ev.event_type.as_str() {
                 "task_claim.claimed" | "task_claim.renewed" => {
+                    let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
+                    if fencing_token > *entry {
+                        *entry = fencing_token;
+                    }
                     let agent_id = ev
                         .payload
                         .get("agent_id")
@@ -215,6 +218,10 @@ impl AtomicTaskClaimRegistry {
                     );
                 }
                 "task_claim.released" => {
+                    let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
+                    if fencing_token > *entry {
+                        *entry = fencing_token;
+                    }
                     if let Some(existing) = state.active.get(&task_id) {
                         if existing.fencing_token == fencing_token {
                             state.active.remove(&task_id);
@@ -270,6 +277,56 @@ impl AtomicTaskClaimRegistry {
         }
     }
 
+    fn persist_conflict_event_best_effort(&self, task_id: &str, agent_id: &str, fencing_token: u64, reason: &str) {
+        let Some(ref storage) = self.storage else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "task_id": task_id,
+            "agent_id": agent_id,
+            "fencing_token": fencing_token,
+            "rejected": true,
+            "reason": reason,
+        });
+        let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+        let event = KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!("task_claim:conflict:{}:{}", task_id, uuid::Uuid::new_v4()),
+            stream: TASK_CLAIM_EVENT_STREAM.to_string(),
+            event_type: "task_claim.conflict".to_string(),
+            source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
+            entity_id: Some(task_id.to_string()),
+            occurred_at: Utc::now().to_rfc3339(),
+            payload,
+            evidence_sha256: sha256_hex(&payload_str),
+            action: None,
+        };
+        if let Err(err) = storage
+            .provider()
+            .event_append(TASK_CLAIM_EVENT_STREAM, &event)
+        {
+            eprintln!(
+                "[TaskClaim][WARN] 写入冲突事件 (task={}) 失败: {}",
+                task_id, err
+            );
+        }
+    }
+
+    fn record_telemetry_best_effort(&self, action_kind: &str, outcome: &str, detail: &str) {
+        let Some(ref storage) = self.storage else {
+            return;
+        };
+        crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+            storage,
+            "task_claim",
+            "coordination",
+            "task_claim",
+            action_kind,
+            outcome,
+            detail,
+        );
+    }
+
     fn validate_inputs(
         task_id: &str,
         agent_id: &str,
@@ -307,19 +364,27 @@ impl AtomicTaskClaimRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if let Some(existing) = guard.active.get(task_id) {
-            return Err(ClaimError::AlreadyClaimed {
+            let err = ClaimError::AlreadyClaimed {
                 task_id: task_id.to_string(),
                 holder: existing.agent_id.clone(),
                 holder_token: existing.fencing_token,
-            });
+            };
+            drop(guard);
+            self.persist_conflict_event_best_effort(task_id, agent_id, fencing_token, "already_claimed");
+            self.record_telemetry_best_effort("claim_conflict", "conflict_rejected", &format!("task={task_id};reason=already_claimed"));
+            return Err(err);
         }
         if let Some(&highest) = guard.highest_token.get(task_id) {
             if fencing_token <= highest {
-                return Err(ClaimError::StaleFencingToken {
+                let err = ClaimError::StaleFencingToken {
                     task_id: task_id.to_string(),
                     provided: fencing_token,
                     current: highest,
-                });
+                };
+                drop(guard);
+                self.persist_conflict_event_best_effort(task_id, agent_id, fencing_token, "stale_token");
+                self.record_telemetry_best_effort("claim_conflict", "conflict_rejected", &format!("task={task_id};reason=stale_token"));
+                return Err(err);
             }
         }
 
@@ -335,6 +400,7 @@ impl AtomicTaskClaimRegistry {
         guard.active.insert(task_id.to_string(), claim.clone());
         drop(guard);
         self.persist_event_best_effort("task_claim.claimed", &claim);
+        self.record_telemetry_best_effort("claim", "claimed", &format!("task={task_id};token={fencing_token}"));
         Ok(claim)
     }
 
@@ -385,6 +451,7 @@ impl AtomicTaskClaimRegistry {
         guard.active.insert(task_id.to_string(), updated.clone());
         drop(guard);
         self.persist_event_best_effort("task_claim.renewed", &updated);
+        self.record_telemetry_best_effort("renew", "ok", &format!("task={task_id};token={fencing_token}"));
         Ok(updated)
     }
 
@@ -407,23 +474,30 @@ impl AtomicTaskClaimRegistry {
             });
         };
         if existing.agent_id != agent_id {
-            return Err(ClaimError::NotHolder {
+            let err = ClaimError::NotHolder {
                 task_id: task_id.to_string(),
                 holder: existing.agent_id.clone(),
                 caller: agent_id.to_string(),
-            });
+            };
+            drop(guard);
+            self.record_telemetry_best_effort("release_conflict", "conflict_rejected", &format!("task={task_id};reason=not_holder"));
+            return Err(err);
         }
         if fencing_token != existing.fencing_token {
-            return Err(ClaimError::StaleFencingToken {
+            let err = ClaimError::StaleFencingToken {
                 task_id: task_id.to_string(),
                 provided: fencing_token,
                 current: existing.fencing_token,
-            });
+            };
+            drop(guard);
+            self.record_telemetry_best_effort("release_conflict", "conflict_rejected", &format!("task={task_id};reason=stale_token"));
+            return Err(err);
         }
         match guard.active.remove(task_id) {
             Some(removed) => {
                 drop(guard);
                 self.persist_event_best_effort("task_claim.released", &removed);
+                self.record_telemetry_best_effort("release", "released", &format!("task={task_id};token={fencing_token}"));
                 Ok(removed)
             }
             None => Err(ClaimError::NotFound {
@@ -540,7 +614,7 @@ mod tests {
         // Phase 3: reopen after release and verify fencing token stays strictly monotonic
         {
             let storage = Arc::new(Storage::open(&db_path).expect("reopen db 3"));
-            let reg = AtomicTaskClaimRegistry::open_persistent(storage).expect("reopen persistent 3");
+            let reg = AtomicTaskClaimRegistry::open_persistent(storage.clone()).expect("reopen persistent 3");
             assert!(reg.get(&tid).is_none());
 
             let stale = reg.claim(&tid, "agent-b", 1).expect_err("stale token must stay rejected");
@@ -556,6 +630,27 @@ mod tests {
             let c2 = reg.claim(&tid, "agent-b", 2).expect("token 2 succeeds");
             assert_eq!(c2.fencing_token, 2);
             assert_eq!(c2.agent_id, "agent-b");
+
+            let tc_stream = storage
+                .provider()
+                .event_query(&EventQueryFilter {
+                    stream: Some(TASK_CLAIM_EVENT_STREAM.to_string()),
+                    limit: 50,
+                    ..Default::default()
+                })
+                .expect("query task_claim stream");
+            assert!(tc_stream.iter().any(|e| e.event_type == "task_claim.conflict"
+                && e.payload.get("rejected").and_then(|v| v.as_bool()) == Some(true)));
+
+            let ht = crate::hooks::telemetry_sink::load_recent_hook_telemetry_events(
+                &storage,
+                Some("task_claim"),
+                None,
+                50,
+            );
+            assert!(ht.iter().any(|e| e.event.outcome == "claimed"));
+            assert!(ht.iter().any(|e| e.event.outcome == "conflict_rejected"));
+            assert!(ht.iter().any(|e| e.event.outcome == "released"));
         }
     }
 }

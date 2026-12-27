@@ -9,6 +9,10 @@ use crate::hooks::bus::{
     ReflexMiddleware,
 };
 use crate::hooks::connectors::{McpGatewayConnector, GATEWAY_PDP_NAMESPACE};
+use crate::hooks::idempotency_guard::{
+    check_or_block, is_mutating_tool, record_execution_outcome, IdempotencyCheckInput,
+    IdempotencyDecision,
+};
 use crate::hooks::middleware::{
     CapabilityAuditMiddleware, DualAuditMiddleware, IfcGuardMiddleware, PdpGuardMiddleware,
 };
@@ -118,10 +122,69 @@ impl McpGatewayServer {
             return deny;
         }
 
+        // 2.5. 幂等去重守卫：仅对潜在写副作用工具查重，只读/dry_run 零开销豁免
+        let caller_scope = if !inv.identity.agent_id.trim().is_empty() {
+            inv.identity.agent_id.clone()
+        } else {
+            inv.identity.client.clone()
+        };
+        let brain_client = inv.identity.client.clone();
+        let idem_args = is_mutating_tool(tool_name, &arguments).then(|| arguments.clone());
+        if let Some(ref guarded_args) = idem_args {
+            let idem_in = IdempotencyCheckInput::new(
+                &managed.cfg.name,
+                tool_name,
+                guarded_args,
+                &caller_scope,
+            )
+            .with_brain_client(&brain_client);
+            if let IdempotencyDecision::Block {
+                code,
+                reason,
+                retry_after_secs,
+                fingerprint,
+                ..
+            } = check_or_block(&self.storage, &idem_in)
+            {
+                let verdict = BusVerdict::Deny {
+                    code,
+                    reason,
+                    recovery_hint: format!(
+                        "Duplicate mutating call suppressed within idempotency window; retry after {retry_after_secs}s or supply a new idempotency_key (fp={}).",
+                        &fingerprint[..12.min(fingerprint.len())]
+                    ),
+                };
+                return self.short_circuit_deny(
+                    &mut ctx,
+                    &inv,
+                    &connector,
+                    verdict,
+                    "idempotency_guard",
+                    t0,
+                );
+            }
+        }
+
         // 3. 转发上游 MCP tools/call
         let mut upstream_result = match managed.transport.call_tool(tool_name, arguments) {
             Ok(val) => val,
             Err(err) => {
+                if let Some(ref guarded_args) = idem_args {
+                    let idem_in = IdempotencyCheckInput::new(
+                        &managed.cfg.name,
+                        tool_name,
+                        guarded_args,
+                        &caller_scope,
+                    )
+                    .with_brain_client(&brain_client);
+                    if let Err(idem_err) = record_execution_outcome(&self.storage, &idem_in, false)
+                    {
+                        eprintln!(
+                            "[IdempotencyGuard][WARN] 记录失败重试状态异常: {}",
+                            idem_err
+                        );
+                    }
+                }
                 let verdict = BusVerdict::Deny {
                     code: "UPSTREAM_RPC_ERROR".to_string(),
                     reason: format!("Upstream `{}` call to `{}` failed: {}", managed.cfg.name, tool_name, err),
@@ -133,6 +196,18 @@ impl McpGatewayServer {
 
         // 4. Post 阶段：逐项执行 IFC 输出凭据擦除 -> Fail-Open 输出蒸馏（保留多段 content 数组）
         let is_err = upstream_result.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+        if let Some(ref guarded_args) = idem_args {
+            let idem_in = IdempotencyCheckInput::new(
+                &managed.cfg.name,
+                tool_name,
+                guarded_args,
+                &caller_scope,
+            )
+            .with_brain_client(&brain_client);
+            if let Err(idem_err) = record_execution_outcome(&self.storage, &idem_in, !is_err) {
+                eprintln!("[IdempotencyGuard][WARN] 提交幂等锁状态异常: {}", idem_err);
+            }
+        }
         self.apply_post_middlewares_to_result(&mut upstream_result, &mut ctx, &inv, is_err);
         attach_gateway_annotations(&mut upstream_result, &ctx);
 
@@ -250,6 +325,9 @@ impl McpGatewayServer {
     ) {
         let supports_dry_run = ctx.metadata.get("tool_supports_dry_run").and_then(Value::as_bool).unwrap_or(false);
         self.trajectory.record_outcome_with_dry_run_support(inv, is_err, supports_dry_run);
+        if is_err {
+            crate::hooks::failure_taxonomy::record_classified_failure_with_storage(&self.storage, &inv.identity.client, &inv.target, Some(err_code), &err_reason);
+        }
         let verdict = is_err.then(|| BusVerdict::Deny {
             code: err_code.to_string(),
             reason: err_reason,

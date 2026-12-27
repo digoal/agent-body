@@ -1,4 +1,4 @@
-//! 反纸上谈兵（Anti-Vaporware）特征记分卡核心类型、14 特征契约与慢漂移检测。
+//! 反纸上谈兵（Anti-Vaporware）特征记分卡核心类型、18 特征契约与慢漂移检测。
 //!
 //! 对齐 `docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md` 第四节（Rule #16 可观测先行）。
 //! 纯确定性计算，零 LLM Token 消耗，0 新增表 / 0 新增 SPI / 0 新增顶层 MCP 工具。
@@ -81,7 +81,7 @@ pub struct FeatureKpiContract {
     pub data_sources: &'static [&'static str],
 }
 
-/// 14 项核心行为干预特征契约目录（与 Stage 0 规范与 CC-9 门禁精确对齐）
+/// 18 项核心行为干预特征契约目录（Wave 3 14 项 + Wave 4 4 项）
 pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
     FeatureKpiContract {
         id: "distill",
@@ -292,6 +292,66 @@ pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
         override_window_secs: 0,
         attribution_mode: AttributionMode::DeterministicVerified,
         data_sources: &["kernel_event_log(stream=task_claim)", "hook_telemetry(kind=task_claim)"],
+    },
+    FeatureKpiContract {
+        id: "idempotency_guard",
+        owner_module: "hooks/idempotency_guard",
+        primary_kpi: "重复副作用写操作/命令拦截率>=95%",
+        counter_metric: "合法新操作误判重复率<=5%",
+        min_sample_size: 10,
+        baseline: 0.00,
+        target: 0.95,
+        counter_redline: 0.05,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["kernel_event_log(stream=idempotency_guard)", "hook_telemetry(kind=idempotency_guard)"],
+    },
+    FeatureKpiContract {
+        id: "approval_binding",
+        owner_module: "body/approval",
+        primary_kpi: "篡改载荷/越权代理/过期审批拒绝与绑定验真率>=99%",
+        counter_metric: "未绑定回退或绕过率<=15%",
+        min_sample_size: 10,
+        baseline: 0.90,
+        target: 0.99,
+        counter_redline: 0.15,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["kernel_event_log(stream=policy_approval)", "hook_telemetry(kind=approval_binding)"],
+    },
+    FeatureKpiContract {
+        id: "work_receipt",
+        owner_module: "body/work_receipt",
+        primary_kpi: "工单回执规范SHA-256验真通过率>=95%",
+        counter_metric: "回执篡改或哈希链断裂率<=5%",
+        min_sample_size: 10,
+        baseline: 0.50,
+        target: 0.95,
+        counter_redline: 0.05,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["kernel_event_log(stream=work_receipt)", "hook_telemetry(kind=work_receipt)"],
+    },
+    FeatureKpiContract {
+        id: "failure_taxonomy",
+        owner_module: "hooks/failure_taxonomy",
+        primary_kpi: "失败事件确定性非other归类覆盖率>=75%",
+        counter_metric: "other/未归类占比<=25%",
+        min_sample_size: 20,
+        baseline: 0.40,
+        target: 0.75,
+        counter_redline: 0.25,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=failure_taxonomy)"],
     },
 ];
 
@@ -631,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn test_feature_catalog_has_exact_14_unique_entries() {
+    fn test_feature_catalog_has_exact_18_unique_entries() {
         let expected = [
             "distill",
             "read_ledger",
@@ -647,8 +707,12 @@ mod tests {
             "verify_gate",
             "budget_guard",
             "task_claim",
+            "idempotency_guard",
+            "approval_binding",
+            "work_receipt",
+            "failure_taxonomy",
         ];
-        assert_eq!(FEATURE_CATALOG.len(), 14);
+        assert_eq!(FEATURE_CATALOG.len(), 18);
         let mut seen = BTreeSet::new();
         for (c, exp_id) in FEATURE_CATALOG.iter().zip(expected.iter()) {
             assert_eq!(c.id, *exp_id);

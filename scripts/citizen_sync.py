@@ -868,6 +868,10 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "verify_gate",
         "budget_guard",
         "task_claim",
+        "idempotency_guard",
+        "approval_binding",
+        "work_receipt",
+        "failure_taxonomy",
     )
     if not scorecard_p.exists():
         checks["CC-9_feature_scorecard_coverage"].append(
@@ -923,6 +927,23 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                 if req_id not in seen_ids:
                     checks["CC-9_feature_scorecard_coverage"].append(
                         f"FEATURE_CATALOG 缺少核心 feature id: {req_id}"
+                    )
+            # 静态非测试遥测发射点覆盖校验（排除 #[cfg(test)] 与 scorecard 定义自身）
+            emitter_corpus: list[tuple[str, str]] = []
+            for rs_p in sorted((ROOT / "src").rglob("*.rs")):
+                if "feature_scorecard" in rs_p.name or rs_p.name.startswith("mcp_schemas"):
+                    continue
+                raw_rs = rs_p.read_text(encoding="utf-8", errors="ignore")
+                test_idx = raw_rs.find("#[cfg(test)]")
+                prod_rs = raw_rs if test_idx == -1 else raw_rs[:test_idx]
+                emitter_corpus.append((rs_p.relative_to(ROOT).as_posix(), prod_rs))
+            for req_id in required_features:
+                if req_id not in seen_ids:
+                    continue
+                needle = f'"{req_id}"'
+                if not any(needle in body for _, body in emitter_corpus):
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG[{req_id}] 在非测试 src/ 中未检出对应遥测发射字面量 {needle}"
                     )
 
     total_errors = sum(len(v) for v in checks.values())

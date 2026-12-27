@@ -289,3 +289,16 @@ budget_max_consecutive_failures = 8
 - `src/hooks/connectors/native_render.rs` 对 AGY 的 `PreToolUse` / `PostToolUse` 直接返回 `canonical.clone()`，**不在工具钩子阶段调用 `pop_rx_cache`**；
 - 自愈处方与护栏提示保留在 `rx_cache`（状态为 `deferred_inject`），等待下一轮 `PreInvocation`（`src/hooks/bridge_lifecycle.rs`）弹出并通过 `injectSteps` 注入模型上下文，确保不丢失且不破坏工具调用返回值格式。
 
+---
+
+## Wave 4 企业级数字员工闭环与零 Token 遥测对等 (`v1.4.3`)
+
+在 Wave 3 护栏之上，Wave 4（[RFC 26](../design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）在不新增 SQLite 表、不新增 SPI、不膨胀 `core` 档位（10 工具 / 7 action）的前提下补齐企业业务工作流四原语：
+
+- **幂等去重守卫（`src/hooks/idempotency_guard.rs`）**：对外部副作用/重试敏感操作记录幂等指纹，拦截重复提交并支持 `agent-body body idempotency-list` / `body_state(action="idempotency_list")` / `GET /api/v1/body/idempotency` 只读核查；
+- **参数绑定审批（`approval_binding`）**：`agent-body body approve` 与 `POST /api/v1/policy/approve` 支持可选 `payload_sha256`、`ticket_ref`、`bound_agent`、`risk_summary` 绑死审批对象，防范「批 A 执 B」；
+- **防篡改工单回执（`src/body/work_receipt.rs`）**：按会话/工单生成含 SHA-256 指纹的交付回执并支持离线验真（`body receipt --verify <ID>`、`work_receipt_{generate,verify,list}`、`GET /api/v1/body/receipts`）；
+- **O(1) 失败分类器（`src/hooks/failure_taxonomy.rs`）**：在零额外 LLM Token 前提下将运行失败归类，聚合输出于 `failure_taxonomy_summary`（同步接入 `body evolution --features` 与 `/api/v1/body/feature-scorecard`）；
+- **Emitter-Evaluator Parity 与校准**：修复 `shell_guard` / `aopcc_recovery` / `procedural_playbook` / `task_claim` 4 条缺失遥测埋点，校准 `undo_checkpoint`、`read_ledger`、`handoff_verify`、`preflight_edit`、`session_taint`、`budget_guard` 评分口径，并将 `read_ledger_cross.rs` 收敛为不截断新会话中小文件（`<500L && <32KB`）或显式有界切片读取（`<=400L`）。
+
+

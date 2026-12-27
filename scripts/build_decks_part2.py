@@ -13,7 +13,7 @@ from deck_engine import (
     vis_benchmark_pareto, vis_competitor_arena, vis_evolution_flywheel,
     vis_freshness_purifier, vis_handoff_capsule, vis_mesh_network,
     vis_microkernel_hub, vis_quality_gates, vis_security_dual_audit,
-    vis_storage_tri_engine, vis_wave3_anti_vaporware_scorecard,
+    vis_storage_tri_engine, vis_wave3_anti_vaporware_scorecard, vis_wave4_enterprise_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -1419,28 +1419,44 @@ def build_talk_06() -> None:
                 ],
                 ("旧 v1_claims 快照自动标注跨模型差异；backfill_multimodal_assets 升级 path-only 快路径。", "Endgame Compass v2", "teal"),
             ),
-            "next": "再往运行期走一步：用 Wave 3 反纸上谈兵 14 特征记分卡与三道护栏检验每项数字员工能力。",
+            "next": "再往运行期走一步：用 Wave 3/4 反虚胖 18 特征记分卡与四原语闭环检验每项数字员工能力。",
             "script": (
                 "离线合成基准 W1~W22 与 DQ1~DQ12 验证的是机制本身是否按设计工作，但真正的工程诚实在于追问：长期跑在真实宿主机上，哪些护城河真正兑现了？\n"
                 "因此我们升级为终局罗盘 v2（`v2_endgame`），严守 0 新表 / 0 新 SPI / 0 新顶层 MCP 工具：象限 B 主权与裁判 35%、象限 C 物理控制面 40%（`C4` 剔除编译/测试退出噪音）、象限 A 过渡杠杆 15%（`<5%` 标 `SUNSET`）、底盘 `R1` 10%（`Miss` 扣 `-10.0`），顶部叠加 Layer 0 护栏 `G1~G3` 并分流 `FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET`，同时暴露 6 项 Prometheus 指标。"
             ),
         },
         {
-            "eyebrow": "04.6 · 反纸上谈兵记分卡 (Wave 3)",
-            "title": "14 项核心特征零 Token 边用边验与数字员工运行期护栏",
+            "eyebrow": "04.6 · 反虚胖记分卡 (Wave 3/4)",
+            "title": "18 项核心特征零 Token 边用边验与数字员工运行期护栏",
             "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 门禁</b>",
             "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
             "anim_caps": [
-                "Step 1/4：FEATURE_CATALOG 登记 14 项核心特征，复用既有流零额外 Token 采集",
+                "Step 1/4：FEATURE_CATALOG 登记 18 项核心特征，复用既有流零额外 Token 采集",
                 "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决",
                 "Step 3/4：loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
-                "Step 4/4：body evolution --features 三端对等 + CC-9 铁门禁守住覆盖率",
+                "Step 4/4：body evolution --features 三端对等 + CC-9 铁门禁守住发射端与定义覆盖率",
+            ],
+            "next": "最后看 Wave 4 企业级工作流四原语：防重、绑票、防篡改回执与 O(1) 失败分类。",
+            "script": (
+                "把可观测再推进一步，就是 Wave 3/4 的反虚胖特征记分卡。\n"
+                "每一项面向数字员工行为干预的能力，都必须先登记 `FEATURE_CATALOG`（18 项），定义主指标、反向指标和净省流口径，边用边采集，零额外 LLM Token。\n"
+                "同时 `loop_breaker`、`verify_gate`、`budget_guard` 与 `undo v2`、`session_taint v2` 全面接线，由 `CC-9_feature_scorecard_coverage` 锁死定义与非测试发射端覆盖率，让企业用实证而非主观印象决策留存、修复还是淘汰。"
+            ),
+        },
+        {
+            "eyebrow": "04.7 · 企业工作流四原语 (Wave 4)",
+            "title": "防重 · 绑票 · 回执 · 归因：零新表企业级交付闭环",
+            "lead": f"0 新建表 / 0 新 SPI / core 冻结 · <b>body_state 7 / 60 / {ACTION_CNT} actions</b>",
+            "svg": vis_wave4_enterprise_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：idempotency_guard 拦截重复副作用调用",
+                "Step 2/4：approval_binding 绑死载荷哈希/工单/Agent 防批 A 执 B",
+                "Step 3/4：work_receipt 生成 SHA-256 防篡改交付回执并支持离线验真",
+                "Step 4/4：failure_taxonomy O(1) 归类汇总并校准 4 缺失埋点 + 6 项口径",
             ],
             "next": "再看轨道 C：把市面上热门开源竞品拉到同一台机器上实测，结果一目了然。",
             "script": (
-                "把可观测再推进一步，就是 Wave 3 的反纸上谈兵特征记分卡。\n"
-                "每一项面向数字员工行为干预的能力，都必须先登记 `FEATURE_CATALOG`（14 项），定义主指标、反向指标和净省流口径，边用边采集，零额外 LLM Token。\n"
-                "同时 `loop_breaker`、`verify_gate`、`budget_guard` 与 `undo v2`、`session_taint v2` 全面接线，由 `CC-9_feature_scorecard_coverage` 锁死门禁，让企业用实证而非主观印象决策留存、修复还是淘汰。"
+                "Wave 4（RFC 26）在不增加任何 SQLite 表、SPI 或顶层 MCP/CLI 工具的前提下，补齐企业级工作流四原语：`idempotency_guard` 幂等去重、`approval_binding` 参数绑定审批、`work_receipt` 防篡改工单回执与 `failure_taxonomy` O(1) 失败分类器，并同步修复 4 条缺失埋点与 6 项 Wave 3 评分口径。"
             ),
         },
         {
@@ -1668,8 +1684,8 @@ def build_index_hub() -> None:
          ["MemoryRecord v2", "品质治理/重编译", "150t 发光胶囊"]),
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
-        ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 15 页", "trophy", C_GOLD,
-         ["长任务 -47.3% · 微基准 -99.2%", "终局罗盘 v2 + Wave 3 记分卡", f"{TEST_CNT} 测 · 微内核"]),
+        ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 16 页", "trophy", C_GOLD,
+         ["长任务 -47.3% · 微基准 -99.2%", "18 特征记分卡 + Wave 4 闭环", f"{TEST_CNT} 测 · 微内核"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:
@@ -1825,7 +1841,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">28 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">29 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -1837,12 +1853,12 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">37 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">38 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
         <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">{ACTION_CNT} body_state action</span><span class="chip">终局罗盘 v2 (v2_endgame)</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
-        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3 记分卡/防跑飞</span>
+        <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span><span class="chip">Undo / Preflight / CaMeL</span><span class="chip">Wave 3/4 18特征·回执·幂等</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>
     </a>

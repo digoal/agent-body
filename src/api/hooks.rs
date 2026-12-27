@@ -361,7 +361,8 @@ impl AgentHookEngine {
         if let Some(cmd_str) = Self::extract_command_str(args) {
             let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
             let caller_id = caller_agent.unwrap_or("");
-            critical_blocked |= Self::check_shell_command_guard(
+            let warn_before = warnings.len();
+            let sg_blocked = Self::check_shell_command_guard(
                 &coord,
                 cmd_str,
                 cwd,
@@ -372,6 +373,19 @@ impl AgentHookEngine {
                 &mut suggestions,
                 &mut subagent_contention_warning,
             );
+            critical_blocked |= sg_blocked;
+            if sg_blocked || warnings.len() > warn_before {
+                let sg_target: String = cmd_str.chars().take(120).collect();
+                crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+                    &self.storage,
+                    "shell_guard",
+                    caller_agent.unwrap_or("hooks"),
+                    tool_name,
+                    if sg_blocked { "shell_guard_deny" } else { "shell_guard_warn" },
+                    if sg_blocked { "blocked" } else { "warn" },
+                    &sg_target,
+                );
+            }
         }
 
         let has_warnings = !warnings.is_empty();
@@ -739,6 +753,15 @@ impl AgentHookEngine {
                             "lease_downgraded": rx.lease_downgraded,
                             "recovery_actions": rx.recovery_actions,
                         })),
+                );
+                crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort(
+                    &self.storage,
+                    "aopcc_recovery",
+                    "hooks",
+                    tool_name,
+                    "aopcc_recovery",
+                    "prescribed",
+                    &rx.target,
                 );
                 return PostHookResult {
                     recorded: true,
@@ -1414,5 +1437,53 @@ mod tests {
             assert!(!snippet.contains(&home), "home leaked in snippet: {snippet}");
             assert!(!skel.contains(&home), "home leaked in skeleton: {skel}");
         }
+    }
+
+    #[test]
+    fn test_shell_guard_and_aopcc_recovery_emit_hook_telemetry() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("telemetry.db");
+        let storage = Storage::open(&db_path).expect("open db");
+        let engine = AgentHookEngine::new(storage.clone());
+
+        let rm_args = serde_json::json!({ "CommandLine": "rm -rf /" });
+        let sg = engine.pre_tool_call_with_subagent(
+            "run_command",
+            &rm_args,
+            crate::config::RuntimeMode::BodyOnly,
+            "live",
+            Some("claude"),
+            Some("sess-sg"),
+            None,
+            None,
+        );
+        assert!(!sg.allowed);
+
+        let rx_args = serde_json::json!({ "command": "cargo check" });
+        let rx = engine.post_tool_call_with_error(
+            "run_command",
+            &rx_args,
+            false,
+            Some("error: could not compile; address already in use on port 8080"),
+        );
+        assert!(rx.recovery_prescription.is_some());
+
+        let sg_events = crate::hooks::telemetry_sink::load_recent_hook_telemetry_events(
+            &storage,
+            Some("shell_guard"),
+            None,
+            10,
+        );
+        assert_eq!(sg_events.len(), 1);
+        assert_eq!(sg_events[0].event.outcome, "blocked");
+
+        let rx_events = crate::hooks::telemetry_sink::load_recent_hook_telemetry_events(
+            &storage,
+            Some("aopcc_recovery"),
+            None,
+            10,
+        );
+        assert_eq!(rx_events.len(), 1);
+        assert_eq!(rx_events[0].event.outcome, "prescribed");
     }
 }

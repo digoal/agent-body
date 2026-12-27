@@ -202,6 +202,8 @@ pub struct ProductEvolutionReport {
     #[serde(default)]
     pub feature_scorecards: Vec<FeatureScorecard>,
     #[serde(default)]
+    pub failure_taxonomy_summary: BTreeMap<String, usize>,
+    #[serde(default)]
     pub slow_drift_alerts: Vec<SlowDriftAlert>,
     pub trend: Option<EvolutionTrendDelta>,
     pub recent_snapshots: Vec<EvolutionSnapshotMeta>,
@@ -801,6 +803,8 @@ fn build_report(
     let mut adoption = compute_adoption(&inputs.audit_events, &inputs.eff);
     classify_adoption_items(&mut adoption, eval.marginal_savings_pct);
     let mut feature_scorecards = evaluate_feature_scorecards(&inputs);
+    let failure_taxonomy_summary =
+        crate::hooks::failure_taxonomy::summarize_failure_taxonomy(&inputs.hook_telemetry_events);
     let slow_drift_alerts =
         detect_slow_drift(eval.overall_readiness_score, &mut feature_scorecards, &drift_samples);
     let mut decision_queue = build_decision_queue(
@@ -828,6 +832,7 @@ fn build_report(
         adoption,
         telemetry_coverage: coverage,
         feature_scorecards,
+        failure_taxonomy_summary,
         slow_drift_alerts,
         trend: None,
         recent_snapshots,

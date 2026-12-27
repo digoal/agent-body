@@ -514,6 +514,8 @@ impl WebServer {
             (Method::Get, "/api/v1/body/taint") => parity_api::handle_body_taint(req),
             (Method::Get, "/api/v1/body/tasks") => parity_api::handle_body_tasks(storage.clone()),
             (Method::Get, "/api/v1/body/feature-scorecard") => parity_api::handle_body_feature_scorecard(req, storage.clone()),
+            (Method::Get, "/api/v1/body/receipts") => parity_api::handle_body_receipts(req, storage.clone()),
+            (Method::Get, "/api/v1/body/idempotency") => parity_api::handle_body_idempotency(req, storage.clone()),
             (Method::Get, "/api/v1/body/sovereign-ledger") => audit_api::handle_body_sovereign_ledger(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => audit_api::handle_audit_agent_trace(req),
             (Method::Get, "/api/v1/audit/chain/verify") => {

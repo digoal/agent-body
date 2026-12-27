@@ -2689,6 +2689,114 @@ def vis_wave2_safety_loop(animated: bool = True) -> str:
     return "".join(parts)
 
 
+def vis_wave4_enterprise_loop(animated: bool = True) -> str:
+    """Wave 4 enterprise digital employee closed loop (4 primitives + 18-feature scorecard)."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("w4"),
+    ]
+
+    cards = [
+        (
+            1, 16, C_TEAL, C_TEAL_L, "shield", "1. 幂等去重守卫", "idempotency_guard",
+            [
+                ("副作用指纹防重放", "SHA-256 请求键去重"),
+                ("重复提交安全拦截", "缓存既有裁决防双写"),
+                ("三端只读核验", "body idempotency-list"),
+            ],
+            "防重试双写 · 0 新表",
+        ),
+        (
+            2, 384, C_GOLD, C_GOLD_L, "lock", "2. 参数绑定审批", "approval_binding",
+            [
+                ("载荷哈希强绑定", "--payload-sha256"),
+                ("工单与执行体锁定", "--ticket-ref / bound"),
+                ("风险摘要显式入票", "--risk-summary"),
+            ],
+            "防「批 A 执 B」篡改",
+        ),
+        (
+            3, 752, C_GREEN, C_GREEN_L, "capsule", "3. 防篡改工单回执", "work_receipt",
+            [
+                ("全链路 SHA-256", "会话·工单·审批·产物"),
+                ("离线确定性验真", "body receipt --verify"),
+                ("MCP / Web 同源", "GET /api/v1/body/receipts"),
+            ],
+            "交付可审计 · 离线可验",
+        ),
+        (
+            4, 1120, C_CLAY, C_CLAY_L, "radar", "4. O(1) 失败分类", "failure_taxonomy",
+            [
+                ("零 Token 枚举归类", "误拦·重试·漂移即时统计"),
+                ("汇总直通记分卡", "failure_taxonomy_summary"),
+                ("补齐 4 缺失埋点", "shell/aopcc/pb/task"),
+            ],
+            "可归因 · 不靠猜",
+        ),
+    ]
+
+    for step, x, fg, bg, ic, title, sub, rows, foot in cards:
+        parts.append(s(step))
+        parts.append(f'<rect x="{x}" y="24" width="336" height="414" rx="16" fill="{C_WHITE}" stroke="{fg}" stroke-width="2" filter="url(#w4_sh)"/>')
+        parts.append(f'<rect x="{x}" y="24" width="336" height="82" rx="16" fill="{bg}"/>')
+        parts.append(f'<rect x="{x}" y="84" width="336" height="22" fill="{bg}"/>')
+        parts.append(f'<line x1="{x}" y1="106" x2="{x + 336}" y2="106" stroke="{fg}" stroke-width="1.2" opacity="0.45"/>')
+        parts.append(icon_badge(ic, x + 44, 65, 20, fg))
+        parts.append(f'<text x="{x + 78}" y="61" font-family="var(--f-r)" font-size="19" fill="{C_INK}" font-weight="700">{title}</text>')
+        parts.append(f'<text x="{x + 78}" y="86" font-family="var(--f-m)" font-size="12" fill="{fg}" font-weight="700">{sub}</text>')
+
+        for ridx, (rhead, rdesc) in enumerate(rows):
+            ry = 122 + ridx * 78
+            parts.append(f'<rect x="{x + 16}" y="{ry}" width="304" height="64" rx="10" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.1"/>')
+            parts.append(f'<rect x="{x + 16}" y="{ry}" width="5" height="64" rx="2.5" fill="{fg}"/>')
+            parts.append(f'<text x="{x + 32}" y="{ry + 25}" font-family="var(--f-r)" font-size="14.5" fill="{C_INK}" font-weight="700">{rhead}</text>')
+            parts.append(f'<text x="{x + 32}" y="{ry + 48}" font-family="var(--f-m)" font-size="11.5" fill="{C_INK2}">{rdesc}</text>')
+
+        parts.append(f'<rect x="{x + 16}" y="368" width="304" height="52" rx="10" fill="{bg}" stroke="{fg}" stroke-width="1.1"/>')
+        parts.append(f'<text x="{x + 168}" y="400" font-family="var(--f-r)" font-size="14" fill="{fg}" font-weight="700" text-anchor="middle">{foot}</text>')
+        parts.append("</g>")
+
+    # Connectors between the 4 stage cards
+    arrow_specs = [(352, 380, C_TEAL, "w4_t"), (720, 748, C_GOLD, "w4_t"), (1088, 1116, C_GREEN, "w4_g")]
+    for x1, x2, col, mk in arrow_specs:
+        parts.append(f'<line x1="{x1}" y1="230" x2="{x2}" y2="230" stroke="{col}" stroke-width="3" marker-end="url(#{mk})"/>')
+
+    # Step 4 bottom feedback loop bar: 18-Feature Scorecard + Emitter-Evaluator Parity
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="466" width="1440" height="76" rx="14" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.8" filter="url(#w4_sh)"/>')
+    parts.append(f'<path d="M1288,438 L1288,466" stroke="{C_CLAY}" stroke-width="2.4" stroke-dasharray="6,4" marker-end="url(#w4_c)"/>')
+    parts.append(f'<path d="M184,466 L184,442" stroke="{C_TEAL}" stroke-width="2.4" stroke-dasharray="6,4" marker-end="url(#w4_t)"/>')
+    parts.append(
+        f'<text x="46" y="499" font-family="var(--f-r)" font-size="16" fill="{C_TEAL_D}" font-weight="700">'
+        f'18 项 FEATURE_CATALOG 零 Token 反虚胖记分卡 × Emitter-Evaluator Parity (CC-9 静态发射端校验)</text>'
+    )
+    parts.append(
+        f'<text x="46" y="525" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">'
+        f'6 态枚举: Proven / Neutral / Vaporware / Harmful / InsufficientData / Uninstrumented · read_ledger 不误截断中小文件</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="510" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700" text-anchor="end">'
+        f'Wave 3 六项评分口径校准完成</text>'
+    )
+
+    # Bottom governance boundary bar
+    parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#w4_sh)"/>')
+    parts.append(
+        f'<text x="46" y="599" font-family="var(--f-r)" font-size="15" fill="{C_PAPER}" font-weight="700">'
+        f'Wave 4 克制红线：0 新建表 (33) · 0 新 SPI (66+13) · 0 新 MCP 工具 (43) · 0 新 CLI 组 (34) · core 冻结 (10 工具 / 7 action)</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
+        f'body_state 7 / 60 / {_VIS_ACTION_CNT} actions</text>'
+    )
+    parts.append("</g>")
+
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
     """Enterprise workflow & AI digital employee deterministic control plane (6 advantages)."""
     cls = "fig anim" if animated else "fig"
@@ -2766,13 +2874,13 @@ def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
     parts.append(f'<line x1="1020" y1="112" x2="1456" y2="112" stroke="{C_CLAY}" stroke-width="1.3" opacity="0.45"/>')
     parts.append(icon_badge("radar", 1068, 68, 22, C_CLAY))
     parts.append(f'<text x="1108" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">多体秩序、审计与验收</text>')
-    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">task_claim · 14 特征记分卡</text>')
+    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">task_claim · 18 特征记分卡</text>')
 
     c3_rows = [
         ("原子领单 task_claim", "fencing_token · 12 Agent 0 脑裂"),
         ("协作锁 / WFG / L0~L3 PDP", "debug P99=28µs · 双域审计"),
         ("跨班次接力与记忆治理", "Track 3 跨会话 Token -47.28%"),
-        ("14 特征零 Token 记分卡", "body evolution --features"),
+        ("18 特征零 Token 记分卡", "body evolution --features"),
     ]
     for idx, (head, desc) in enumerate(c3_rows):
         ry = 128 + idx * 76
@@ -2804,7 +2912,7 @@ def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
 
 
 def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
-    """Wave 3 anti-vaporware 14-feature scorecard, 6 verdicts, slow-drift & runtime guardrails."""
+    """Wave 3/4 anti-vaporware 18-feature scorecard, 6 verdicts, slow-drift & runtime guardrails."""
     cls = "fig anim" if animated else "fig"
     s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
     parts = [
@@ -2820,7 +2928,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
     parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
     parts.append(icon_badge("radar", 64, 68, 22, C_TEAL))
     parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">Rule #16 · 零 Token 采集</text>')
-    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 14 项特征</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 18 项特征</text>')
 
     parts.append(f'<rect x="36" y="128" width="190" height="106" rx="12" fill="{C_PAPER}" stroke="{C_TEAL}" stroke-width="1.3"/>')
     parts.append(f'<text x="131" y="162" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">hook_telemetry</text>')
@@ -2907,7 +3015,7 @@ def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
         parts.append(f'<text x="1060" y="{ry + 48}" font-family="var(--f-s)" font-size="13" fill="{C_INK2}">{desc}</text>')
 
     parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
-    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 14 项特征定义全覆盖</text>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 18 项特征与发射端覆盖</text>')
     parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12" fill="{C_INK2}" text-anchor="middle">agent-body body evolution --features</text>')
     parts.append("</g>")
 

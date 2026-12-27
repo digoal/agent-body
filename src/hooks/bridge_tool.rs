@@ -415,15 +415,21 @@ pub(crate) fn try_pre_tool_fast_with_yield(
                     effective_overwrite,
                     outline_hint,
                     range,
+                    saved_bytes,
                 } => {
                     if let Some(hint) = outline_hint {
                         append_rx_cache(payload, &hint);
+                        let (action_kind, outcome) = if saved_bytes > 0 {
+                            ("cross_session_reuse", "truncated")
+                        } else {
+                            ("outline_hint", "injected")
+                        };
                         crate::hooks::telemetry_sink::record_read_ledger_best_effort(
                             client.as_str(),
                             tname,
-                            "outline_hint",
-                            0,
-                            "injected",
+                            action_kind,
+                            saved_bytes,
+                            outcome,
                             &format!("L{}~{}", range.0, range.1),
                         );
                     }
@@ -852,6 +858,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
         }
         let file_path = extract_tool_file_path(&raw_args);
         record_guardrails_post_failure(cfg, payload, conv_id, &mapped_lower, &raw_args, &err_text);
+        crate::hooks::failure_taxonomy::record_classified_failure_with_storage(storage, "bridge_tool", tname, None, &err_text);
         if !file_path.is_empty()
             && matches!(
                 mapped_lower.as_str(),

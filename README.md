@@ -54,7 +54,7 @@
 | **业务变更前盲操作、改坏难撤回** | `preflight-edit` 单次合成返回协作锁、影响面爆炸半径与历史踩坑记忆；`undo_checkpoint` v2 写前自动落盘 `<=2 MiB` 微快照（`0700/0600`），支持单文件与 `group_id` 多文件成组原子回滚（记录 `existed_before` 兼容删新建文件，默认 `dry_run=true`） | `agent-body body preflight-edit <path>` · `body undo-list` · `body undo-rollback --group-id <id> --apply` |
 | **无人值守跑飞（死循环 / 未验证提交 / 超预算）** | 三道运行期护栏独立于主模型：`loop_breaker` 阻断同失败命令（3 次）或编辑震荡（4 次）；`verify_gate` 在 `git commit`/`push` 或 Stop 时校验脏源码（默认 `warn`，文案 `[agent-body 验证门禁]`）；`budget_guard` 在 80% 预警、100% 请求人工确认（`[agent-body 预算护栏]`） | 自动随 Hook 生效 · `config.toml` 配置阈值与模式（`off\|warn\|strict`） |
 | **多数字员工并发撞车与责任无法追溯** | `task_claim` 原子任务认领（带单调 `fencing_token`，双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）+ 协作锁/WFG 死锁雷达 + 中央 PDP（`L0~L3`，`P99=28µs`）+ `L1/L2` 双域不可抵赖审计 + 可选 `shim` OS 命令快路径 | `agent-body body task-claim\|task-release\|task-list` · `agent-body shim install`（**`p50=1µs / p99=21µs`**） |
-| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 14 项特征记分卡（`FEATURE_CATALOG`）**，边用边采集（**0 额外 LLM Token**），按主指标、反向指标与净省流（`saved - injected`）输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`），叠加最近 5 次 `v2_endgame` 快照慢漂移告警 | `agent-body body evolution --features` · `GET /api/v1/body/feature-scorecard` · Prometheus `/metrics` |
+| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 18 项特征记分卡（`FEATURE_CATALOG`）** + Wave 4 企业级工作流闭环（`idempotency_guard` 写操作幂等去重 → `approval_binding` 载荷绑定审批 → `work_receipt` SHA-256 防篡改工单回执 → `failure_taxonomy` 零 Token 故障分类），**0 额外 LLM Token** 输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`）与慢漂移告警 | `agent-body body evolution --features` · `body receipt` · `body idempotency-list` · `GET /api/v1/body/{feature-scorecard,receipts,idempotency}` |
 
 ### 企业业务流程分层与边界声明（严守“递弱代偿”）
 
@@ -62,10 +62,10 @@
 |---|---|---|
 | **业务编排与审批流** | 企业既有 **BPM / ITSM / LangGraph / Dify / CrewAI** | Agent Body **不替代** 业务工作流编排器或主战 ReAct 循环 |
 | **密钥托管与运行隔离** | 企业既有 **Vault / KMS / Docker / gVisor** | Agent Body 仅做句柄引用（`secret_ref` / `[[gateway.secret_bindings]]`）与命令门禁，**不替代** 密钥库或容器沙箱 |
-| **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、并发锁/`task_claim`、双域审计与 14 特征 ROI 记分卡 |
+| **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、并发锁/`task_claim`、幂等去重/载荷绑定审批/工单回执/故障分类、双域审计与 18 特征 ROI 记分卡 |
 | **企业主数据与日志中心** | 企业既有 **OLTP 数据库 / SIEM** | `contrib/` 仅提供按需冻结参考桥接（如 `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket`），不取代企业 SIEM 或 OLTP |
 
-> 注：以上机制均已在 `v1.4.3` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)）。
+> 注：以上机制均已在 `v1.4.3` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)）。
 
 ---
 
@@ -98,9 +98,9 @@ agent-body init --client claude --profile core
 | 档位 | 原生工具数 | `tools/list` 体积 | `body_state` 可用 action | 适用场景 |
 |---|---:|---:|---:|---|
 | **`core`（默认；兼容别名 `minimal`）** | **10** | **`3,589 B`**（较 `full` 省 **`92.6%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
-| **`dev`** | **18** | `28,911 B`（省 `40.7%`） | **`56`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3 护栏/记分卡 |
-| **`ops`** | **20** | `30,833 B`（省 `37.0%`） | **`77`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
-| **`full`** | **43** | `48.9 KB` | **`77`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
+| **`dev`** | **18** | `28,911 B`（省 `40.7%`） | **`60`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡 |
+| **`ops`** | **20** | `30,833 B`（省 `37.0%`） | **`81`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
+| **`full`** | **43** | `48.9 KB` | **`81`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
 
 **跨客户端执行力三档诚实分级**（绝不虚报边界强度，`SovereignLedger` 实时审计）：
 
@@ -234,8 +234,8 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `77` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
-| **测试与门禁** | **1388 项全工作区自动化测试基线**（`34` 套集成套件，`1382 passed / 0 failed / 6 ignored`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
+| **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `81` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `33` SQLite 表（27 实表 + 6 FTS5 虚表）· 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
+| **测试与门禁** | **1388 项全工作区自动化测试基线**（`35` 套集成套件）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |
 
@@ -251,7 +251,8 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 
 ## 版本演进亮点（`v1.2 → v1.3 → v1.4`）
 
-- **`v1.4.3` Wave 3 — 反纸上谈兵与数字员工护栏（RFC 25）**：在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）/ `core` 档位冻结（`10` 工具 / `7` action）** 约束下落地 Rule #16（可观测先行）与 14 项 `FEATURE_CATALOG` 特征记分卡（6 态确定性裁决 + 最近 5 次 `v2_endgame` 快照慢漂移检测）；上线会话污点 v2（显式审计解除、持久化敏感路径升级与失败命令输出污点）、循环熔断器（`[agent-body 循环熔断]`）、验证门禁（`[agent-body 验证门禁]`，默认 `warn`）、预算护栏（`[agent-body 预算护栏]`），并扩展多端对等入口（CLI `body evolution --features` 与 `undo-*`/`preflight-edit`/`taint-*`/`task-*`；`body_state` `DEV=56`/`ALL=77`；Web 只读 `GET /api/v1/body/{undo,taint,tasks,feature-scorecard}`）及 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` / `agent_body_evolution_slow_drift_alerts`。详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)。
+- **`v1.4.3` Wave 4 — 企业级工作流与反虚胖校准（RFC 26）**：在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）/ 0 新 CLI 组（`34`）/ `core` 档位冻结（`10` 工具 / `7` action）** 约束下，先校准 Wave 3 记分卡发射-评估词表与分母（剔除 `undo_checkpoint` `dry_run`、拆分 `read_ledger` 真实省流截断 vs 零节省导览、校准 `handoff_verify`/`preflight_edit`/`session_taint`/`budget_guard` 并补齐 4 路缺失遥测；`read_ledger_cross` 放行新会话显式有界切片 `<=400L`），再补齐 4 项企业级数字员工原语——**`idempotency_guard`**（写操作幂等去重）、**`approval_binding`**（`payload_sha256` / `ticket_ref` / `bound_agent` / `risk_summary` 载荷绑定审批）、**`work_receipt`**（SHA-256 链式防篡改工单回执，零明文落盘）与 **`failure_taxonomy`**（零 Token 确定性故障分类，暴露 `failure_taxonomy_summary`）；`FEATURE_CATALOG` 扩展至 **18 项**（`CC-9` 增加非测试 `src/` 遥测发射点校验），`body_state` `DEV=60` / `ALL=81`（新增 `work_receipt_{generate,verify,list}`、`idempotency_list`），新增 `body receipt` / `body idempotency-list` 与只读 `GET /api/v1/body/{receipts,idempotency}`。详见 [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)。
+- **`v1.4.3` Wave 3 — 反纸上谈兵与数字员工护栏（RFC 25）**：在 **0 新建表（`33`）/ 0 新核心 SPI（`66`）/ 0 新顶层 MCP 工具（`43`）/ `core` 档位冻结（`10` 工具 / `7` action）** 约束下落地 Rule #16（可观测先行）与 14 项 `FEATURE_CATALOG` 特征记分卡（6 态确定性裁决 + 最近 5 次 `v2_endgame` 快照慢漂移检测）；上线会话污点 v2、循环熔断器（`[agent-body 循环熔断]`）、验证门禁（`[agent-body 验证门禁]`，默认 `warn`）、预算护栏（`[agent-body 预算护栏]`），并扩展多端对等入口与 Prometheus 指标 `agent_body_feature_verdict_count{verdict}` / `agent_body_evolution_slow_drift_alerts`。详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)。
 - **`v1.4.0` — 脑体神经总线（RFC 24）**：在不新增外部依赖的前提下收敛 `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语与 6 客户端能力矩阵；上线 `agent-body mcp --gateway`（SHA-256 钉扎 Fail-Closed、注入扫描、PDP/IFC、蒸馏审计，`P99 < 2ms`）与第 34 组 CLI `agent-body shim`（opt-in 零残留薄垫片，`p50=1µs / p99=21µs`）及 `SovereignLedger` 三档诚实分级。详见 [docs/releases/v1.4.0.md](docs/releases/v1.4.0.md)。
 - **`v1.3.0` — M0–M4 终局闭环与记忆品质治理**：落地中央 PDP/IFC/`TrajectoryGuard`（42/42 对抗拦截）、`MemoryRecord v2` 血缘品质治理与 `memory recompile`、供应链 SHA-256 钉扎与 `ConformanceKit`、双轨 `VQueue` / 原子 CAS `task_claim` / Ed25519 联邦 / TTL CoW 分支，以及 `ColdExportReport` 离线快照。详见 [docs/releases/v1.3.0.md](docs/releases/v1.3.0.md) 与 [roadmap-endgame-m0-m4.md](docs/src_doc/roadmap-endgame-m0-m4.md)。
 - **`v1.2.x` & 历史里程碑**：完成活体治理九大能力、PG 事务级海马体（`contrib/mem_pg_tx/`，100 万事件流实测 `search_tx P99 = 4.42 ms`）、Phase 99/100 信任收敛与规范审计事件流（`canonical-first` 可重建投影）。完整历史脉络见 [docs/releases/README.md](docs/releases/README.md) 与 [docs/src_doc/progress.md](docs/src_doc/progress.md)。
@@ -295,7 +296,7 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 | **基础架构与接口** | [03-feature-spec.md](docs/design_doc/03-feature-spec.md) · [05-architecture.md](docs/design_doc/05-architecture.md) · [06-api-spec.md](docs/design_doc/06-api-spec.md) · [07-data-model.md](docs/design_doc/07-data-model.md) · [09-modular-roadmap.md](docs/design_doc/09-modular-roadmap.md) |
 | **安全、并发与图谱联邦** | [11-security-spec.md](docs/design_doc/11-security-spec.md) · [14-graph-intelligence-and-mesh-protocol-spec.md](docs/design_doc/14-graph-intelligence-and-mesh-protocol-spec.md) · [15-adaptive-optimistic-pessimistic-concurrency-spec.md](docs/design_doc/15-adaptive-optimistic-pessimistic-concurrency-spec.md) · [19-knowledge-network-and-graph-recall-spec.md](docs/design_doc/19-knowledge-network-and-graph-recall-spec.md) |
 | **本体稳态、审计与自进化** | [13-freshness-and-self-evolution-spec.md](docs/design_doc/13-freshness-and-self-evolution-spec.md) · [16-dual-domain-audit-and-self-evolution-spec.md](docs/design_doc/16-dual-domain-audit-and-self-evolution-spec.md) · [17-agent-embodiment-and-continuity-spec.md](docs/design_doc/17-agent-embodiment-and-continuity-spec.md) · [18-wait-events-and-awr-perf-diagnostics-spec.md](docs/design_doc/18-wait-events-and-awr-perf-diagnostics-spec.md) |
-| **评测、微内核、可观测与总线** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) · [24-brain-body-bus-and-connectors-spec.md](docs/design_doc/24-brain-body-bus-and-connectors-spec.md) · [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) |
+| **评测、微内核、可观测与总线** | [10-benchmark-spec.md](docs/design_doc/10-benchmark-spec.md) · [12-competitor-benchmark-spec.md](docs/design_doc/12-competitor-benchmark-spec.md) · [20-plugin-microkernel-architecture-spec.md](docs/design_doc/20-plugin-microkernel-architecture-spec.md) · [21-observability-and-telemetry-spec.md](docs/design_doc/21-observability-and-telemetry-spec.md) · [22-pg-tx-memory-spi-a-to-b-spec.md](docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) · [23-superset-search-and-db-fuzzy-spec.md](docs/design_doc/23-superset-search-and-db-fuzzy-spec.md) · [24-brain-body-bus-and-connectors-spec.md](docs/design_doc/24-brain-body-bus-and-connectors-spec.md) · [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) · [26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md) |
 
 ---
 
@@ -305,13 +306,13 @@ make verify-decks                 # Playwright 演说 HTML 视觉与快捷键全
 - `kernel/` : 纯机制微内核底座（3 crates：`body-sdk` / `body-protocol` / `body-kernel`，0 业务词污染）
 - `contrib/` : 独立周边扩展插件目录（11 个标准五件套模块；主仓活跃 `mem_pg_tx` / `graph_relate`，其余 9 套按 ADR 冻结维护）
 - `distributions/` : 零 C++/DuckDB 冻结参考发行版组装入口（`kernel-minimal` / `aiops-probe` / `dba-sentinel`，Maintenance-Only）
-- `tests/` : 34 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E、Wave 3 反纸上谈兵回归，1388 项 Rust 测试基线）
+- `tests/` : 35 个 Rust 集成 + 3 个 Python 工具自动化测试套件（含契约、MCP Gateway、Shell Shim、PG 18 并发与睡眠整理压测、老库迁移回归、43 工具 MCP 与 Web 全栈 E2E、Wave 3 反纸上谈兵回归与 Wave 4 企业级数字员工工作流回归，1388 项 Rust 测试基线）
 - `scripts/` : 工程门禁与自动化工具集（`evolution_manifest.py`、`citizen_sync.py`、`code_hygiene.py`、`arch_boundary_check.py`、Playwright `verify_webui_e2e.py` / `verify_presentations.py`、演说生成器与向量回填）
 - `skills/` : 项目内置 AI Agent 技能包（`agent-body-developer` / `agent-body-doc-writer` / `agent-body-guide` / `agent-body-citizen-align` / `agent-body-retrospective` / `agent-body-evolution-radar`）
 - `presentation/` : 单文件零依赖浅色工程蓝图 HTML 演讲体系（`index.html` + 路演版 + 深度技术版 + `01~06` 六讲专题）
 - `docs/` : 统一文档中心（详见 [docs/README.md](docs/README.md)）
   - `docs/arch/` : 面向架构师、开发者、用户的三视角全景指南
-  - `docs/design_doc/` : 25 份闭环架构设计与技术规格说明书
+  - `docs/design_doc/` : 26 份闭环架构设计与技术规格说明书
   - `docs/idea_doc/` : 比较优势起源与脑体分离哲学沉淀
   - `docs/manual/` : 10 卷官方使用手册（`01~10` + `README.md` 索引）
   - `docs/markdown/` : 对外技术长文与矢量 SVG 图表（`docs/markdown/svg/`）

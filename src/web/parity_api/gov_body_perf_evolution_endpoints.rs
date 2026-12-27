@@ -463,3 +463,48 @@ pub fn handle_body_evolution_snapshot(
         Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
+
+/// GET /api/v1/body/receipts?verify=<id>&limit=20 —— 只读查询或离线验真工单回执
+pub fn handle_body_receipts(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let st = Storage::new(storage);
+    if let Some(receipt_id) = req
+        .query_params
+        .get("verify")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return match crate::body::work_receipt::verify_work_receipt(&st, receipt_id) {
+            Ok(v) => WebResponse::success(serde_json::to_value(v).unwrap_or_default()),
+            Err(e) => WebResponse::error(StatusCode::NOT_FOUND, &e.to_string()),
+        };
+    }
+    let limit = query_str(req, "limit", "20")
+        .parse::<usize>()
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let receipts = crate::body::work_receipt::list_work_receipts(&st, limit);
+    WebResponse::success(serde_json::json!({
+        "count": receipts.len(),
+        "receipts": receipts,
+    }))
+}
+
+/// GET /api/v1/body/idempotency?limit=20 —— 只读列出最近的幂等去重守卫记录
+pub fn handle_body_idempotency(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let st = Storage::new(storage);
+    let limit = query_str(req, "limit", "20")
+        .parse::<usize>()
+        .unwrap_or(20)
+        .clamp(1, 200);
+    let records = crate::hooks::idempotency_guard::list_recent_records(&st, limit);
+    WebResponse::success(serde_json::json!({
+        "count": records.len(),
+        "records": records,
+    }))
+}

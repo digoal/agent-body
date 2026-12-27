@@ -113,6 +113,7 @@ pub enum ReadLedgerDecision {
         effective_overwrite: Option<Value>,
         outline_hint: Option<String>,
         range: (usize, usize),
+        saved_bytes: u64,
     },
     TrimOverlap {
         overwrite: Value,
@@ -470,6 +471,7 @@ impl ReadLedgerStore {
                     effective_overwrite: Some(json!({ "StartLine": 1, "EndLine": end_l })),
                     outline_hint: Some(plan.digest_hint),
                     range: (1, end_l),
+                    saved_bytes: plan.saved_bytes,
                 };
             }
         }
@@ -539,6 +541,7 @@ impl ReadLedgerStore {
             effective_overwrite: req.upstream_overwrite.cloned(),
             outline_hint,
             range: (req_start, req_end),
+            saved_bytes: 0,
         }
     }
 
@@ -709,6 +712,7 @@ impl ReadLedgerStore {
             effective_overwrite: Some(ow.clone()),
             outline_hint,
             range: (start, end),
+            saved_bytes: 0,
         }
     }
 

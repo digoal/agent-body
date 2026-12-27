@@ -80,6 +80,7 @@ pub fn handle_body_feature_scorecard(
         "generated_at": report.generated_at,
         "verdict_counts": FeatureVerdictCounts::from_scorecards(&report.feature_scorecards),
         "feature_scorecards": report.feature_scorecards,
+        "failure_taxonomy_summary": report.failure_taxonomy_summary,
         "slow_drift_alerts": report.slow_drift_alerts,
     }))
 }

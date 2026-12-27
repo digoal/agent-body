@@ -130,6 +130,10 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/audit/evolve` / `export` | 手动触发审计驱动自进化飞轮与 Parquet/CSV 安全导出 | Bearer Token |
 | `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
 | `GET` | `/api/v1/body/evolution?window=7d&history=10` | **终局罗盘 v2 (`v2_endgame`)** 只读体检报告：B/C/A/R1 10 项护城河断言、Layer 0 `G1~G3` 反指标护栏、`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列与跨模型趋势差分 | 开放 |
+| `GET` | `/api/v1/body/feature-scorecard` | **Wave 3/4 反虚胖 Feature Scorecard** 只读报告：18 项 `FEATURE_CATALOG` 特征的 6 态裁决（`Proven`/`Neutral`/`Vaporware`/`Harmful`/`InsufficientData`/`Uninstrumented`）、慢漂移告警与 `failure_taxonomy_summary` O(1) 失败分类汇总 | 开放 |
+| `GET` | `/api/v1/body/undo` / `/api/v1/body/taint` / `/api/v1/body/tasks` | Wave 2/3 数字员工运行态只读视图：微快照历史（Undo Checkpoint）、会话污点状态（Session Taint v2）与多 Agent Fencing Token 任务认领列表 | 开放 |
+| `GET` | `/api/v1/body/receipts?verify=<id>&limit=20` | **Wave 4 防篡改工单回执** 只读列表与离线验真（`work_receipt`，SHA-256 绑定输入/产物/审批链路，0 新建表） | 开放 |
+| `GET` | `/api/v1/body/idempotency?limit=20` | **Wave 4 幂等去重守卫** 只读记录列表（`idempotency_guard`，核验高风险副作用拦截与缓存重放） | 开放 |
 | `POST` | `/api/v1/body/evolution/snapshot` | 手动保存 `evolution_obs` 纵向快照至 `kernel_event_log`（受 `L1Autonomic` 包络保护） | Bearer Token |
 | `GET` | `/api/v1/body/evolution/collect` | 只读查询日常零额外 Token 进化采集档位（`off`/`standard`/`deep`）、快照/摩擦样本/Shadow 样本统计与磁盘占用 | 开放 |
 | `POST` | `/api/v1/body/evolution/collect` | 更新并持久化 `[evolution]` 日常采集配置（受 `L1Autonomic` 包络保护，保持 `0600` 与零额外 Token 红线） | Bearer Token |
@@ -165,7 +169,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/mesh/locks/renew` | 对等节点跨机协作锁续租（复用 `lock_acquire` PDP 分类） | Token / HMAC / Ed25519 |
 | `POST` | `/api/v1/mesh/locks/release` | 对等节点跨机协作锁释放（复用 `lock_release` PDP 分类，强制 fencing token） | Token / HMAC / Ed25519 |
 | `POST` / `GET` | `/api/v1/placement/suggest` / `/api/v1/placement/learn` | `POST` 获取对象规范放置建议；`GET` 查询聚类挖掘的规则候选 | `POST` Bearer Token / `GET` 开放 |
-| `POST` | `/api/v1/policy/approve` | 签发带外 `approval_token` 供 `L2_SUPERVISED` 高危动作显式审批 | Bearer Token |
+| `POST` | `/api/v1/policy/approve` | 签发带外 `approval_token` 供 `L2_SUPERVISED` 高危动作显式审批（Wave 4 新增可选参数绑定字段：`payload_sha256`、`ticket_ref`、`risk_summary`、`bound_agent`，防批东干西） | Bearer Token |
 | `GET` / `POST` / `DELETE` | `/api/v1/scan-policies` | 查询、新增/更新或删除分级扫描策略规则 | `GET` 开放 / 写 Bearer Token |
 | `POST` | `/api/v1/session/close` | 会话完工结清与临时资产清理 | Bearer Token |
 | `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁、24h 审计，以及 4 项产品自进化指标：`agent_body_product_evolution_readiness_score`、`agent_body_product_evolution_claims{status=...}`、`agent_body_product_evolution_recovery_hit_rate`、`agent_body_product_evolution_open_signals{priority=...}`） | 开放 |

@@ -1,6 +1,6 @@
 # 25. 数字员工 Wave 3：反纸上谈兵（Anti-Vaporware）规格与演进路线图
 
-> **状态**：Draft（Stage 0 规格，未进入实施） · **版本基线**：`v1.4.3` · **日期**：2026-12-27（Asia/Shanghai）
+> **状态**：Implemented in `7ffe340`（Wave 4 校准与企业级工作流演进见 [26-digital-employee-wave4-enterprise-workflow-spec.md](26-digital-employee-wave4-enterprise-workflow-spec.md)） · **版本基线**：`v1.4.3` · **日期**：2026-12-27（Asia/Shanghai）
 > **适用范围**：旗舰版 `src/`（`feedback` / `hooks` / `body/perf` / `coordination` / `env` / `api` / `cli_handlers` / `web`）与 `scripts/` 门禁；**不触碰** `kernel/`、`contrib/`、`distributions/` 与 HTML 演说文件。
 > **核心判断**：Wave 1/2 已把一批面向“数字员工可靠性”的 Hook 机制落盘，但当前主要矛盾不是缺新功能，而是**缺运行时归因、存在半接通断链、且无法用确定性数据证伪无效能力**。Wave 3 的主线是先修断链、先装零 Token 探针，再让每个能力接受 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`），用实证而非主观印象驱动留存、修复或淘汰。
 

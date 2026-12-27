@@ -422,6 +422,10 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
             target,
             issued_by,
             ttl_secs,
+            payload_sha256,
+            ticket_ref,
+            bound_agent,
+            risk_summary,
             json,
         } => {
             if std::env::var("AGENT_BODY_SESSION_ID")
@@ -444,12 +448,19 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 .map(str::to_string)
                 .or(env_user)
                 .unwrap_or_else(|| "cli-operator".to_string());
-            let issued = agent_body::body::issue_approval_token(
+            let bind_opts = agent_body::body::ApprovalBindOptions {
+                payload_sha256,
+                ticket_ref,
+                risk_summary,
+                bound_agent,
+            };
+            let issued = agent_body::body::issue_approval_token_bound(
                 storage.provider().as_ref(),
                 &action,
                 target.as_deref(),
                 &issuer,
                 ttl_secs,
+                &bind_opts,
             )?;
             agent_body::audit::AuditLogger::record_best_effort(
                 &storage,
@@ -479,6 +490,10 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                     "target": issued.ticket.target,
                     "issued_by": issued.ticket.issued_by,
                     "expires_at": issued.ticket.expires_at,
+                    "payload_sha256": issued.ticket.payload_sha256,
+                    "ticket_ref": issued.ticket.ticket_ref,
+                    "bound_agent": issued.ticket.bound_agent,
+                    "risk_summary": issued.ticket.risk_summary,
                 })),
             );
             let payload = serde_json::json!({
@@ -492,6 +507,18 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 println!("  - action:     {}", issued.ticket.action);
                 if let Some(ref t) = issued.ticket.target {
                     println!("  - target:     {}", t);
+                }
+                if let Some(ref h) = issued.ticket.payload_sha256 {
+                    println!("  - payload:    {}", h);
+                }
+                if let Some(ref r) = issued.ticket.ticket_ref {
+                    println!("  - ticket_ref: {}", r);
+                }
+                if let Some(ref a) = issued.ticket.bound_agent {
+                    println!("  - agent:      {}", a);
+                }
+                if let Some(ref s) = issued.ticket.risk_summary {
+                    println!("  - risk:       {}", s);
                 }
                 println!("  - issued_by:  {}", issued.ticket.issued_by);
                 println!("  - expires_at: {}", issued.ticket.expires_at);

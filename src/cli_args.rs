@@ -560,6 +560,18 @@ pub(crate) enum BodyCommands {
         /// 令牌有效期（秒，范围 5..=3600，默认 300）
         #[arg(long, default_value_t = 300)]
         ttl_secs: i64,
+        /// 可选载荷 SHA-256 绑定摘要（64 位十六进制，失配 fail-closed）
+        #[arg(long)]
+        payload_sha256: Option<String>,
+        /// 可选审批工单/变更单引用编号
+        #[arg(long)]
+        ticket_ref: Option<String>,
+        /// 可选绑定的调用代理 ID（仅该 agent 可消费令牌）
+        #[arg(long)]
+        bound_agent: Option<String>,
+        /// 可选风险摘要说明
+        #[arg(long)]
+        risk_summary: Option<String>,
         /// 以 JSON 格式输出完整签发回执
         #[arg(long, default_value_t = false)]
         json: bool,
@@ -659,6 +671,10 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(name = "receipt", about = "生成、离线验真或列出防篡改工单回执 (work_receipt)")]
+    Receipt(crate::cli_wave4_args::ReceiptArgs),
+    #[command(name = "idempotency-list", about = "只读列出最近的写操作幂等去重守卫记录")]
+    IdempotencyList(crate::cli_wave4_args::IdempotencyListArgs),
 }
 
 #[derive(Subcommand)]

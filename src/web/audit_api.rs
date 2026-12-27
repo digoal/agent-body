@@ -427,6 +427,14 @@ pub(crate) struct PolicyApproveRequest {
     pub issued_by: Option<String>,
     #[serde(default)]
     pub ttl_secs: Option<i64>,
+    #[serde(default)]
+    pub payload_sha256: Option<String>,
+    #[serde(default)]
+    pub ticket_ref: Option<String>,
+    #[serde(default)]
+    pub risk_summary: Option<String>,
+    #[serde(default)]
+    pub bound_agent: Option<String>,
 }
 
 /// 受控本地带外一次性 L2 审批令牌签发端点 (`POST /api/v1/policy/approve`)
@@ -475,12 +483,19 @@ pub(crate) fn handle_policy_approve(
         .ttl_secs
         .unwrap_or(crate::body::DEFAULT_APPROVAL_TTL_SECS);
 
-    match crate::body::issue_approval_token(
+    let bind_opts = crate::body::ApprovalBindOptions {
+        payload_sha256: payload.payload_sha256,
+        ticket_ref: payload.ticket_ref,
+        risk_summary: payload.risk_summary,
+        bound_agent: payload.bound_agent,
+    };
+    match crate::body::issue_approval_token_bound(
         storage,
         action,
         payload.target.as_deref(),
         issuer,
         ttl,
+        &bind_opts,
     ) {
         Ok(issued) => {
             // 审计日志仅记录 token_hash 与票据元数据，严禁落盘明文 approval_token
@@ -510,6 +525,10 @@ pub(crate) fn handle_policy_approve(
                     "target": issued.ticket.target,
                     "issued_by": issued.ticket.issued_by,
                     "expires_at": issued.ticket.expires_at,
+                    "payload_sha256": issued.ticket.payload_sha256,
+                    "ticket_ref": issued.ticket.ticket_ref,
+                    "bound_agent": issued.ticket.bound_agent,
+                    "risk_summary": issued.ticket.risk_summary,
                 })),
             );
             let action =
@@ -832,7 +851,7 @@ mod tests {
         std::fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
         let doc = ws.join("ARCH.md");
         let mut content = String::from("# Architecture\n\nShared digest body.\n");
-        for i in 1..=260 {
+        for i in 1..=520 {
             content.push_str(&format!(
                 "Line {i:03}: Realistic cross-session digest observability line payload.\n"
             ));
@@ -929,7 +948,7 @@ mod tests {
         let make_doc = |name: &str| {
             let p = ws.join(name);
             let mut body = String::from("# Doc\n");
-            for i in 1..=280 {
+            for i in 1..=520 {
                 body.push_str(&format!("Line {i:03}: Realistic prune test line content with extra padding payload.\n"));
             }
             std::fs::write(&p, body).expect("write doc");

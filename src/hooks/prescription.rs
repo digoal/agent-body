@@ -215,6 +215,19 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
         "budget_guard"
     } else if hint.contains("[历史接力已收口]") {
         "handoff_verify"
+    } else if hint.contains("[agent-body 污点护栏]")
+        || hint.contains("[agent-body CaMeL 污点")
+        || hint.contains("[agent-body CaMeL 高危污点")
+    {
+        "session_taint"
+    } else if hint.contains("[协作锁临期]") {
+        "coordination_lock"
+    } else if hint.contains("[agent-body 工具预检]") {
+        "tool_preflight"
+    } else if hint.contains("[agent-body 降级告警]") {
+        "degraded_mode"
+    } else if hint.contains("[Agent Body 自动开工简报]") {
+        "brief"
     } else {
         "unknown"
     }
@@ -372,6 +385,13 @@ mod tests {
             ("[agent-body 验证门禁] 尚有未验证脏源码", "verify_gate"),
             ("[agent-body 预算护栏] 已消耗 82% 预算", "budget_guard"),
             ("[历史接力已收口] 上一自动胶囊 cp-auto-1 对应改动已收口", "handoff_verify"),
+            ("[agent-body 污点护栏] 会话携带污点", "session_taint"),
+            ("[agent-body CaMeL 污点提级 | L2_SUPERVISED] 外部输入", "session_taint"),
+            ("[agent-body CaMeL 高危污点提级 | L2_SUPERVISED] 双污点", "session_taint"),
+            ("⏳ [协作锁临期] lock-1 剩30s", "coordination_lock"),
+            ("[agent-body 工具预检] 宿主机 PATH 未安装 fd", "tool_preflight"),
+            ("[agent-body 降级告警] 本体存储暂不可用", "degraded_mode"),
+            ("[Agent Body 自动开工简报]\nready", "brief"),
             ("完全未知的提示文本", "unknown"),
         ];
         for (hint, expected) in cases {

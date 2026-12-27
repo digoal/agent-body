@@ -1,0 +1,537 @@
+//! 确定性零 LLM Token 故障分类器 (`failure_taxonomy`) — Wave 4
+//!
+//! - 纯 O(1) 规则映射，零外部依赖、零额外 LLM Token；
+//! - 复用 `hook_telemetry` 流 (`kind = "failure_taxonomy"`, `action_kind = <class>`, `outcome = "classified"`)；
+//! - 严禁持久化原始报错文本、凭据明文或工具载荷，仅记录稳定枚举类别与安全规范化错误码。
+
+use std::collections::BTreeMap;
+
+use agent_body_sdk::KernelEventRecord;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::hooks::telemetry_sink::{
+    record_hook_telemetry_best_effort, record_hook_telemetry_with_storage_best_effort,
+    HookTelemetryEvent,
+};
+use crate::storage::Storage;
+
+pub const TELEMETRY_KIND_FAILURE_TAXONOMY: &str = "failure_taxonomy";
+const MAX_SAFE_CODE_LEN: usize = 48;
+
+/// 9 类稳定故障枚举（Wave 4 规范）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureClass {
+    EnvContract,
+    PermissionPolicy,
+    SchemaArgMismatch,
+    ResourceConflict,
+    TransientIoNet,
+    LoopDegeneration,
+    TaintSecurity,
+    VerificationFail,
+    Other,
+}
+
+impl FailureClass {
+    pub const ALL: [FailureClass; 9] = [
+        Self::EnvContract,
+        Self::PermissionPolicy,
+        Self::SchemaArgMismatch,
+        Self::ResourceConflict,
+        Self::TransientIoNet,
+        Self::LoopDegeneration,
+        Self::TaintSecurity,
+        Self::VerificationFail,
+        Self::Other,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::EnvContract => "env_contract",
+            Self::PermissionPolicy => "permission_policy",
+            Self::SchemaArgMismatch => "schema_arg_mismatch",
+            Self::ResourceConflict => "resource_conflict",
+            Self::TransientIoNet => "transient_io_net",
+            Self::LoopDegeneration => "loop_degeneration",
+            Self::TaintSecurity => "taint_security",
+            Self::VerificationFail => "verification_fail",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "env_contract" => Some(Self::EnvContract),
+            "permission_policy" => Some(Self::PermissionPolicy),
+            "schema_arg_mismatch" => Some(Self::SchemaArgMismatch),
+            "resource_conflict" => Some(Self::ResourceConflict),
+            "transient_io_net" => Some(Self::TransientIoNet),
+            "loop_degeneration" => Some(Self::LoopDegeneration),
+            "taint_security" => Some(Self::TaintSecurity),
+            "verification_fail" => Some(Self::VerificationFail),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| haystack.contains(n))
+}
+
+fn sanitize_error_code(error_code: Option<&str>) -> Option<String> {
+    let raw = error_code?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(MAX_SAFE_CODE_LEN)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+/// O(1)、确定性、零 LLM 故障分类（对空输入安全降级为 `FailureClass::Other`）
+pub fn classify_failure(
+    tool_name: &str,
+    error_code: Option<&str>,
+    error_msg: &str,
+) -> FailureClass {
+    let code = error_code.unwrap_or("").trim().to_ascii_lowercase();
+    let tool = tool_name.trim().to_ascii_lowercase();
+    let msg = error_msg.trim().to_ascii_lowercase();
+
+    if code.is_empty() && tool.is_empty() && msg.is_empty() {
+        return FailureClass::Other;
+    }
+
+    let combined = format!("{code}\n{tool}\n{msg}");
+
+    // 1. Taint / Security guardrails
+    if contains_any(
+        &combined,
+        &[
+            "taint",
+            "camel",
+            "ifc_",
+            "ifc ",
+            "secret leak",
+            "credential leak",
+            "prompt injection",
+            "prompt_injection",
+            "exfiltrat",
+            "shell_guard",
+            "dangerous command",
+            "sandbox escape",
+            "security violation",
+            "ssrf",
+            "path traversal",
+            "../",
+            "pii",
+        ],
+    ) {
+        return FailureClass::TaintSecurity;
+    }
+
+    // 2. Permission / Policy / Approval fail-closed
+    if contains_any(
+        &combined,
+        &[
+            "permission denied",
+            "eacces",
+            "eperm",
+            "erofs",
+            "read-only file system",
+            "access denied",
+            "unauthorized",
+            "forbidden",
+            "http 401",
+            "http 403",
+            "status 401",
+            "status 403",
+            "approval_",
+            "approval required",
+            "policy_deny",
+            "pdp_deny",
+            "denied by policy",
+            "not allowed",
+            "l2_supervised",
+            "l3_forbidden",
+            "auth token",
+        ],
+    ) {
+        return FailureClass::PermissionPolicy;
+    }
+
+    // 3. Loop / Degeneration / Circuit breaker
+    if contains_any(
+        &combined,
+        &[
+            "loop_breaker",
+            "loop detected",
+            "circuit breaker",
+            "repeated failure",
+            "infinite loop",
+            "max retries exceeded",
+            "retry storm",
+            "thrashing",
+            "oscillat",
+            "stalled loop",
+        ],
+    ) {
+        return FailureClass::LoopDegeneration;
+    }
+
+    // 4. Resource conflict / Idempotency / Locking
+    if contains_any(
+        &combined,
+        &[
+            "idempotency",
+            "duplicate",
+            "already exists",
+            "conflict",
+            "http 409",
+            "status 409",
+            "fencing",
+            "task_claim",
+            "database is locked",
+            "sqlite_busy",
+            "ebusy",
+            "resource busy",
+            "lock held",
+            "acquire lock",
+            "address already in use",
+            "port already in use",
+            "eaddrinuse",
+            "optimistic lock",
+            "stale version",
+            "file exists",
+        ],
+    ) {
+        return FailureClass::ResourceConflict;
+    }
+
+    // 5. Schema / Argument mismatch
+    if contains_any(
+        &combined,
+        &[
+            "invalid argument",
+            "invalid param",
+            "invalid input",
+            "invalid json",
+            "missing required",
+            "missing field",
+            "unknown field",
+            "unknown option",
+            "unknown argument",
+            "unexpected argument",
+            "unrecognized subcommand",
+            "schema",
+            "deserialize",
+            "serde",
+            "type mismatch",
+            "invalid type",
+            "bad request",
+            "http 400",
+            "status 400",
+            "parse error",
+            "validation failed",
+            "expected ",
+        ],
+    ) {
+        return FailureClass::SchemaArgMismatch;
+    }
+
+    // 6. Environment contract (missing binaries/files/imports/toolchain)
+    if contains_any(
+        &combined,
+        &[
+            "command not found",
+            "no such file or directory",
+            "enoent",
+            "module not found",
+            "modulenotfounderror",
+            "importerror",
+            "unresolved import",
+            "cannot find module",
+            "cannot find binary",
+            "executable not found",
+            "missing binary",
+            "env var",
+            "environment variable",
+            "not installed",
+            "toolchain",
+            "rustup",
+            "unsupported platform",
+            "version mismatch",
+            "path not found",
+            "file not found",
+        ],
+    ) {
+        return FailureClass::EnvContract;
+    }
+
+    // 7. Verification / Test / Build / Integrity failures
+    if contains_any(
+        &combined,
+        &[
+            "assertion failed",
+            "assert_eq",
+            "assert_ne",
+            "test failed",
+            "tests failed",
+            "verification failed",
+            "verify_gate",
+            "tampered",
+            "sha256 mismatch",
+            "sha-256 mismatch",
+            "hash mismatch",
+            "checksum mismatch",
+            "integrity check failed",
+            "compile error",
+            "could not compile",
+            "error[e",
+            "cannot borrow",
+            "syntax error",
+            "syntaxerror",
+            "typeerror",
+            "referenceerror",
+            "build failed",
+            "clippy",
+            "lint failed",
+        ],
+    ) {
+        return FailureClass::VerificationFail;
+    }
+
+    // 8. Transient I/O / Network / Rate limits
+    if contains_any(
+        &combined,
+        &[
+            "timeout",
+            "timed out",
+            "etimedout",
+            "connection reset",
+            "connection refused",
+            "econnreset",
+            "econnrefused",
+            "broken pipe",
+            "epipe",
+            "network unreachable",
+            "dns",
+            "temporary failure",
+            "temporarily unavailable",
+            "http 429",
+            "status 429",
+            "rate limit",
+            "http 502",
+            "http 503",
+            "http 504",
+            "status 502",
+            "status 503",
+            "status 504",
+            "eagain",
+            "unexpected eof",
+            "tls handshake",
+            "ssl error",
+            "io error",
+            "upstream_rpc_error",
+        ],
+    ) {
+        return FailureClass::TransientIoNet;
+    }
+
+    FailureClass::Other
+}
+
+fn build_telemetry_event(
+    brain_client: &str,
+    tool_name: &str,
+    class: FailureClass,
+    error_code: Option<&str>,
+) -> HookTelemetryEvent {
+    let safe_tool = tool_name
+        .trim()
+        .chars()
+        .take(80)
+        .collect::<String>();
+    let detail = match sanitize_error_code(error_code) {
+        Some(code) => format!("class={} code={code}", class.as_str()),
+        None => format!("class={}", class.as_str()),
+    };
+    HookTelemetryEvent {
+        kind: TELEMETRY_KIND_FAILURE_TAXONOMY.to_string(),
+        brain_client: if brain_client.trim().is_empty() {
+            "unknown".to_string()
+        } else {
+            brain_client.trim().to_string()
+        },
+        tool_name: safe_tool,
+        action_kind: class.as_str().to_string(),
+        raw_bytes: 0,
+        out_bytes: 0,
+        saved_bytes: 0,
+        est_tokens_saved: 0,
+        exit_code: None,
+        outcome: "classified".to_string(),
+        detail,
+    }
+}
+
+/// 分类并尽力而为上报零 Token 遥测（不含任何原始报错正文/凭据）
+pub fn record_classified_failure(
+    brain_client: &str,
+    tool_name: &str,
+    error_code: Option<&str>,
+    error_msg: &str,
+) -> FailureClass {
+    let class = classify_failure(tool_name, error_code, error_msg);
+    let ev = build_telemetry_event(brain_client, tool_name, class, error_code);
+    record_hook_telemetry_best_effort(&ev);
+    class
+}
+
+/// 在已持有 `Storage` 的慢路径中分类并上报零 Token 遥测（不含任何原始报错正文/凭据）
+pub fn record_classified_failure_with_storage(
+    storage: &Storage,
+    brain_client: &str,
+    tool_name: &str,
+    error_code: Option<&str>,
+    error_msg: &str,
+) -> FailureClass {
+    let class = classify_failure(tool_name, error_code, error_msg);
+    let ev = build_telemetry_event(brain_client, tool_name, class, error_code);
+    record_hook_telemetry_with_storage_best_effort(storage, &ev);
+    class
+}
+
+/// 从 `hook_telemetry` 流事件汇总故障类别计数 (`class_snake_case -> count`)
+pub fn summarize_failure_taxonomy(events: &[KernelEventRecord]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for ev in events {
+        let is_ft = ev.event_type == "hook.telemetry.failure_taxonomy"
+            || ev.payload.get("kind").and_then(Value::as_str)
+                == Some(TELEMETRY_KIND_FAILURE_TAXONOMY);
+        if !is_ft {
+            continue;
+        }
+        let raw_cls = ev
+            .payload
+            .get("action_kind")
+            .and_then(Value::as_str)
+            .unwrap_or("other");
+        let cls = FailureClass::parse_str(raw_cls)
+            .unwrap_or(FailureClass::Other)
+            .as_str()
+            .to_string();
+        *counts.entry(cls).or_insert(0) += 1;
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::telemetry_sink::load_recent_hook_telemetry_events;
+
+    #[test]
+    fn classifies_all_nine_variants_deterministically() {
+        assert_eq!(
+            classify_failure("run_command", None, "bash: jq: command not found"),
+            FailureClass::EnvContract
+        );
+        assert_eq!(
+            classify_failure("edit_file", Some("APPROVAL_PAYLOAD_MISMATCH"), "denied by policy"),
+            FailureClass::PermissionPolicy
+        );
+        assert_eq!(
+            classify_failure("mcp_tool", None, "invalid argument: missing required field `id`"),
+            FailureClass::SchemaArgMismatch
+        );
+        assert_eq!(
+            classify_failure("file_delete", Some("IDEMPOTENCY_DUPLICATE_BLOCKED"), "duplicate call"),
+            FailureClass::ResourceConflict
+        );
+        assert_eq!(
+            classify_failure("http_fetch", None, "connection reset by peer (timed out)"),
+            FailureClass::TransientIoNet
+        );
+        assert_eq!(
+            classify_failure("run_command", None, "loop_breaker triggered: repeated failure"),
+            FailureClass::LoopDegeneration
+        );
+        assert_eq!(
+            classify_failure("write_file", None, "taint escalation blocked potential exfiltration"),
+            FailureClass::TaintSecurity
+        );
+        assert_eq!(
+            classify_failure("cargo_test", None, "assertion failed: left == right (test failed)"),
+            FailureClass::VerificationFail
+        );
+        assert_eq!(classify_failure("", None, ""), FailureClass::Other);
+        assert_eq!(
+            classify_failure("custom_tool", None, "opaque mysterious glitch"),
+            FailureClass::Other
+        );
+        // Determinism check
+        let a = classify_failure("run_command", Some("ENOENT"), "No such file or directory");
+        let b = classify_failure("run_command", Some("ENOENT"), "No such file or directory");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn records_zero_secret_telemetry_and_summarizes_counts() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let secret = "sk-SUPER-SECRET-NEVER-PERSIST-987654";
+        let c1 = record_classified_failure_with_storage(
+            &storage,
+            "mcp_gateway",
+            "db_write",
+            Some("EACCES"),
+            &format!("permission denied token={secret}"),
+        );
+        let c2 = record_classified_failure_with_storage(
+            &storage,
+            "mcp_gateway",
+            "http_call",
+            Some("ETIMEDOUT"),
+            &format!("timed out bearer {secret}"),
+        );
+        let c3 = record_classified_failure_with_storage(
+            &storage,
+            "mcp_gateway",
+            "db_write",
+            None,
+            "unauthorized access",
+        );
+        assert_eq!(c1, FailureClass::PermissionPolicy);
+        assert_eq!(c2, FailureClass::TransientIoNet);
+        assert_eq!(c3, FailureClass::PermissionPolicy);
+
+        let stored = load_recent_hook_telemetry_events(
+            &storage,
+            Some(TELEMETRY_KIND_FAILURE_TAXONOMY),
+            None,
+            20,
+        );
+        assert_eq!(stored.len(), 3);
+        let serialized = serde_json::to_string(&stored).expect("serialize");
+        assert!(!serialized.contains(secret));
+        assert!(!serialized.contains("bearer"));
+        assert!(stored.iter().all(|s| s.event.outcome == "classified"));
+
+        let kernel_evs = storage
+            .provider()
+            .event_query(&agent_body_sdk::EventQueryFilter {
+                stream: Some(crate::hooks::telemetry_sink::HOOK_TELEMETRY_STREAM.to_string()),
+                ..Default::default()
+            })
+            .expect("query");
+        let summary = summarize_failure_taxonomy(&kernel_evs);
+        assert_eq!(summary.get("permission_policy").copied(), Some(2));
+        assert_eq!(summary.get("transient_io_net").copied(), Some(1));
+    }
+}

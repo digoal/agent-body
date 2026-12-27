@@ -196,6 +196,12 @@ pub(super) fn handle_body_telemetry(
                             &report.slow_drift_alerts,
                         )
                     );
+                    if !report.failure_taxonomy_summary.is_empty() {
+                        println!("\n### 故障分类汇总 (Failure Taxonomy)");
+                        for (cls, cnt) in &report.failure_taxonomy_summary {
+                            println!("- `{}`: {}", cls, cnt);
+                        }
+                    }
                 } else {
                     println!(
                         "{}",

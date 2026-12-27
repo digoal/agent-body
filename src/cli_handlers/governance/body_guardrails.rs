@@ -107,6 +107,39 @@ pub(super) fn try_handle_body_guardrails(
             print_value(&val, json, "active tasks")?;
             Ok(None)
         }
+        BodyCommands::Receipt(args) => {
+            if let Some(receipt_id) = args.verify.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let res = agent_body::body::work_receipt::verify_work_receipt(storage, receipt_id)?;
+                print_value(&serde_json::to_value(res)?, args.json, "work receipt verification")?;
+            } else if args.list || args.session_id.is_none() && args.ticket_ref.is_none() && args.files.is_empty() {
+                let items = agent_body::body::work_receipt::list_work_receipts(storage, args.limit.clamp(1, 200));
+                let val = serde_json::json!({ "count": items.len(), "receipts": items });
+                print_value(&val, args.json, "work receipts")?;
+            } else {
+                let receipt = agent_body::body::work_receipt::generate_work_receipt(
+                    storage,
+                    &agent_body::body::work_receipt::GenerateWorkReceiptInput {
+                        session_id: args.session_id.unwrap_or_else(|| "cli-session".to_string()),
+                        ticket_ref: args.ticket_ref,
+                        agent_id: args.agent_id,
+                        modified_files: args.files,
+                        brain_client: Some("cli".to_string()),
+                        generated_at: None,
+                    },
+                )?;
+                print_value(&serde_json::to_value(receipt)?, args.json, "work receipt generated")?;
+            }
+            Ok(None)
+        }
+        BodyCommands::IdempotencyList(args) => {
+            let records = agent_body::hooks::idempotency_guard::list_recent_records(
+                storage,
+                args.limit.clamp(1, 200),
+            );
+            let val = serde_json::json!({ "count": records.len(), "records": records });
+            print_value(&val, args.json, "idempotency records")?;
+            Ok(None)
+        }
         other => Ok(Some(other)),
     }
 }

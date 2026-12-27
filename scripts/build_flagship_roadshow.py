@@ -49,6 +49,7 @@ from deck_engine import (
     vis_strategic_moat_triad,
     vis_wave2_safety_loop,
     vis_enterprise_digital_employee_loop,
+    vis_wave4_enterprise_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -744,20 +745,41 @@ def build_roadshow_deck() -> None:
         {
             "eyebrow": f"17.12 · v{APP_VER} · ENTERPRISE · AI 数字员工闭环",
             "title": "企业业务流程落地：AI 数字员工上岗的 6 大确定性优势",
-            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>14 特征零 Token 验收</b>",
+            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>18 特征零 Token 验收</b>",
             "svg": vis_enterprise_digital_employee_loop(animated=True),
             "anim_caps": [
                 "Step 1/4：经 mcp --gateway 与 [[gateway.secret_bindings]] 零明文接驳企业工具链，编排层留给既有 BPM/LangGraph",
                 "Step 2/4：preflight-edit + undo v2 成组回滚 + loop_breaker / verify_gate / budget_guard 防止误改与无人值守跑飞",
                 "Step 3/4：task_claim 原子领单（12 Agent 0 脑裂）+ 协作锁/WFG + L0~L3 PDP 与双域审计追责",
-                "Step 4/4：FEATURE_CATALOG 14 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
+                "Step 4/4：FEATURE_CATALOG 18 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
             ],
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": "再往企业生产上线走最后一步：Wave 4 四原语闭环让每次副作用都可防重、可绑票、可验真、可归因。",
             "script": (
                 "把镜头拉到企业业务流程：工单、CMDB、数据库巡检、CI/CD——为什么很多 AI 数字员工演示惊艳、上岗却总翻车？核心不是模型不够聪明，而是少了宿主机侧的确定性底座。\n"
                 "第一层接驳安全：第三方企业 MCP 走 `mcp --gateway` 钉扎防投毒，凭据通过 `[[gateway.secret_bindings]]` 句柄注入，明文不进模型上下文，再叠加会话污点 v2 守住外发与持久化路径；\n"
                 "第二层执勤护栏：动刀前 `preflight-edit`，改坏用 `undo v2` 按 `group_id` 整组回滚（兼容删除新建文件），无人值守还有 `loop_breaker`、`verify_gate`（默认 warn）、`budget_guard` 三道刹车；\n"
-                "第三层多体与验收：`task_claim` 避免多个数字员工抢单撞车，双域审计确保责任可溯，最后用 `body evolution --features` 跑 14 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
+                "第三层多体与验收：`task_claim` 避免多个数字员工抢单撞车，双域审计确保责任可溯，最后用 `body evolution --features` 跑 18 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
+            ),
+        },
+        # 17.13 Wave 4 企业级工作流四原语闭环
+        {
+            "eyebrow": f"17.13 · v{APP_VER} · WAVE 4 · ENTERPRISE WORKFLOW LOOP",
+            "title": "Wave 4 企业级数字员工闭环：防重 · 绑票 · 回执 · 归因",
+            "lead": f"0 新建表 · 0 新 SPI · core 冻结 · <b>body_state 7 / 60 / {ACTION_CNT} actions</b>",
+            "svg": vis_wave4_enterprise_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：idempotency_guard 拦截重复副作用提交，body idempotency-list 只读核查",
+                "Step 2/4：approval_binding 绑定载荷 SHA-256、工单与执行体，彻底杜绝「批 A 执 B」",
+                "Step 3/4：work_receipt 生成防篡改 SHA-256 交付回执，支持离线 body receipt --verify",
+                "Step 4/4：failure_taxonomy O(1) 归类汇总直通 18 项特征记分卡与 CC-9 静态发射端校验",
+            ],
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "Wave 3 解决的是「跑飞与虚胖」，Wave 4（RFC 26）补上的是企业生产交付最在意的四块拼图——而且全程零新增 SQLite 表（33）、零新增 SPI（66+13）、零新增顶层 MCP/CLI 工具，`core` 档位继续冻结在 10 工具 / 7 action：\n"
+                "1) 幂等去重守卫 `idempotency_guard`：网络重试或 Agent 重复调用不会造成双写或重复发单；\n"
+                "2) 参数绑定审批 `approval_binding`：`body approve` 与 `/api/v1/policy/approve` 可绑死 `--payload-sha256`、`--ticket-ref`、`--bound-agent`、`--risk-summary`，杜绝批东干西；\n"
+                "3) 防篡改工单回执 `work_receipt`：把会话、工单、审批与产出文件收敛成可离线验真的 SHA-256 回执；\n"
+                "4) O(1) 失败分类 `failure_taxonomy`：零额外 Token 归类运行故障，连同修复的 4 条缺失遥测埋点与 6 项口径校准一起汇入 18 项 `FEATURE_CATALOG` 记分卡，并由 `CC-9` 锁死发射端与评估端一致。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -773,7 +795,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (37 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (38 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

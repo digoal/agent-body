@@ -145,3 +145,15 @@ agent-body bench reset
    - `agent_body_product_evolution_guardrails_tripped`
 
 > **升级前 `v1_claims` 现网基线证伪样例（`~/.agent-body/body.db`，2026-12-27）**：旧 `v1_claims` 口径下 `hook_post_recovery` 为 `95` 恢复 / `175` 失败（**`35.2%`** 恢复率，其中 `70` 起未恢复 `edit_file` target 不匹配）；`memories` 活跃 `36` 条仅 `3` 条被复用（**`8.3%`**），`8` 条带 `contradiction_refs`（**`22.2%`** 冲突率）；`body_checkpoints` 共 `275` 条（`145` 同脑续接、`8` 跨脑 AGY↔Claude、`110` `superseded` = **`40.0%`**）；`ab_shadow` 仅 `9` 样本（诚实标 `insufficient_data`）；`effectiveness_ledger` 仅 `3` 行 `hook` 记录，而 `tmp/distill/` 留存 `200` 个临时文件（`3.63 MB`）、`prescription_injections.jsonl` 达 `849` 行且存在 `"unknown"` 漏标。这正是促使我们升级为 `v2_endgame`（去噪 TDD 退出、加权战略象限与 Layer 0 护栏）的直接证据。
+
+---
+
+## 八、Wave 3/4 反虚胖 Feature Scorecard（18 项合约 × 6 态裁决）
+
+在宏观 `v2_endgame` 罗盘之外，Wave 3/4 将每一项面向数字员工干预的原子特性纳入 **`FEATURE_CATALOG`（18 项合约，`src/feedback/feature_scorecard{,_wave4}.rs`）**，通过零额外 LLM Token 的本地确定性评分防止“只写埋点不兑现”：
+
+- **18 项登记特征**：`distill`, `read_ledger`, `token_guard`, `shell_guard`, `aopcc_recovery`, `handoff_verify`, `procedural_playbook`, `preflight_edit`, `undo_checkpoint`, `session_taint`, `loop_breaker`, `verify_gate`, `budget_guard`, `task_claim`, `idempotency_guard`, `approval_binding`, `work_receipt`, `failure_taxonomy`；
+- **6 态裁决枚举**（严格对齐 Rust 实现）：`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`；
+- **O(1) 失败分类汇总**：同步输出 `failure_taxonomy_summary`，帮助定位误拦、重试与参数漂移瓶颈；
+- **CI 门禁锁死**：`scripts/citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 强制核验全部 18 项特征定义与非测试 `src/` 遥测发射端（Emitter-Evaluator Parity）。
+

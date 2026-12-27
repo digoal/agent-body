@@ -22,18 +22,18 @@ pub const NEXT_HOP_WINDOW_SECS: i64 = 180;
 pub const OVERRIDE_WINDOW_SECS: i64 = 60;
 
 #[derive(Debug, Default)]
-struct RawScore {
-    telemetry_events: usize,
-    sample_size: usize,
-    trigger_count: usize,
-    primary_value: Option<f64>,
-    counter_value: Option<f64>,
-    saved_tokens: i64,
-    injected_tokens: i64,
-    rationale: String,
+pub(super) struct RawScore {
+    pub(super) telemetry_events: usize,
+    pub(super) sample_size: usize,
+    pub(super) trigger_count: usize,
+    pub(super) primary_value: Option<f64>,
+    pub(super) counter_value: Option<f64>,
+    pub(super) saved_tokens: i64,
+    pub(super) injected_tokens: i64,
+    pub(super) rationale: String,
 }
 
-/// 评估 `FEATURE_CATALOG` 全部 14 个特征并返回确定性记分卡列表
+/// 评估 `FEATURE_CATALOG` 全部 18 个特征并返回确定性记分卡列表
 pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureScorecard> {
     FEATURE_CATALOG
         .iter()
@@ -44,15 +44,19 @@ pub(super) fn evaluate_feature_scorecards(inputs: &EvalInputs) -> Vec<FeatureSco
                 "token_guard" => eval_token_guard(inputs),
                 "shell_guard" => eval_shell_guard(inputs),
                 "aopcc_recovery" => eval_aopcc_recovery(inputs),
-                "handoff_verify" => eval_simple_outcome(inputs, "handoff_verify", &["verified", "pass", "ok", "hit"], &["stale_adopted", "false_fact", "mismatch", "failed"], &["handoff_verify", "handoff_capsule"], false, ("verified", "false_adopted")),
-                "procedural_playbook" => eval_simple_outcome(inputs, "procedural_playbook", &["success", "pass", "hit", "applied", "ok"], &["failed", "ignored_fail", "miss"], &["procedural_playbook"], true, ("first_pass", "ignored_fail")),
-                "preflight_edit" => eval_simple_outcome(inputs, "preflight_edit", &["blocked", "prevented", "warned", "hit", "conflict", "ask"], &["failed", "false_positive", "override", "ignored_fail"], &["preflight_edit"], true, ("prevented", "bad_or_fp")),
+                "handoff_verify" => eval_simple_outcome(inputs, "handoff_verify", &["verified", "pass", "ok", "hit", "active", "likely_completed", "fresh"], &["stale_adopted", "false_fact", "mismatch", "failed", "stale", "drifted"], &["handoff_verify", "handoff_capsule"], false, ("verified", "false_adopted")),
+                "procedural_playbook" => eval_simple_outcome(inputs, "procedural_playbook", &["success", "pass", "hit", "applied", "ok", "hint_injected"], &["failed", "ignored_fail", "miss"], &["procedural_playbook"], true, ("first_pass", "ignored_fail")),
+                "preflight_edit" => eval_simple_outcome(inputs, "preflight_edit", &["blocked", "prevented", "warned", "hit", "conflict", "ask", "hint_injected", "clean", "ok"], &["failed", "false_positive", "override", "ignored_fail"], &["preflight_edit"], true, ("prevented", "bad_or_fp")),
                 "undo_checkpoint" => eval_undo_checkpoint(inputs),
                 "session_taint" => eval_session_taint(inputs),
                 "loop_breaker" => eval_loop_breaker(inputs),
                 "verify_gate" => eval_verify_gate(inputs),
-                "budget_guard" => eval_simple_outcome(inputs, "budget_guard", &["converged", "within_budget", "ok", "paused", "pass"], &["overrun", "exceeded", "unconverged", "failed"], &["budget_guard"], true, ("converged", "overrun")),
+                "budget_guard" => eval_budget_guard(inputs),
                 "task_claim" => eval_task_claim(inputs),
+                "idempotency_guard" => super::feature_scorecard_wave4::eval_idempotency_guard(inputs),
+                "approval_binding" => super::feature_scorecard_wave4::eval_approval_binding(inputs),
+                "work_receipt" => super::feature_scorecard_wave4::eval_work_receipt(inputs),
+                "failure_taxonomy" => super::feature_scorecard_wave4::eval_failure_taxonomy(inputs),
                 _ => RawScore::default(),
             };
             let net_tokens = raw.saved_tokens.saturating_sub(raw.injected_tokens);
@@ -155,7 +159,7 @@ fn is_hook_kind(rec: &KernelEventRecord, kind: &str) -> bool {
         || rec.payload.get("kind").and_then(Value::as_str) == Some(kind)
 }
 
-fn events_of_kinds<'a>(events: &'a [KernelEventRecord], kinds: &[&str]) -> Vec<&'a KernelEventRecord> {
+pub(super) fn events_of_kinds<'a>(events: &'a [KernelEventRecord], kinds: &[&str]) -> Vec<&'a KernelEventRecord> {
     events
         .iter()
         .filter(|rec| kinds.iter().any(|k| is_hook_kind(rec, k)))
@@ -169,7 +173,7 @@ fn norm_sig(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn payload_str<'a>(rec: &'a KernelEventRecord, key: &str) -> &'a str {
+pub(super) fn payload_str<'a>(rec: &'a KernelEventRecord, key: &str) -> &'a str {
     rec.payload.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -237,7 +241,7 @@ fn injected_tokens_for(
     from_inj.saturating_add(from_events)
 }
 
-fn ratio(num: usize, den: usize) -> Option<f64> {
+pub(super) fn ratio(num: usize, den: usize) -> Option<f64> {
     (den > 0).then_some(num as f64 / den as f64)
 }
 
@@ -300,8 +304,44 @@ fn eval_read_ledger(inputs: &EvalInputs) -> RawScore {
     let hits = evs
         .iter()
         .filter(|r| {
-            outcome_in(r, &["hit", "intercepted", "blocked", "suggested", "sliced", "saved", "outline"])
-                || payload_u64(r, "saved_bytes") > 0
+            outcome_in(
+                r,
+                &[
+                    "hit",
+                    "intercepted",
+                    "blocked",
+                    "suggested",
+                    "sliced",
+                    "saved",
+                    "outline",
+                    "injected",
+                    "denied",
+                    "truncated",
+                ],
+            ) || payload_u64(r, "saved_bytes") > 0
+        })
+        .count();
+    let info_outline_hints = evs
+        .iter()
+        .filter(|r| action_contains(r, &["outline_hint"]) && payload_u64(r, "saved_bytes") == 0)
+        .count();
+    let saving_hits = evs
+        .iter()
+        .filter(|r| {
+            !(action_contains(r, &["outline_hint"]) && payload_u64(r, "saved_bytes") == 0)
+                && (outcome_in(
+                    r,
+                    &[
+                        "hit",
+                        "intercepted",
+                        "blocked",
+                        "suggested",
+                        "sliced",
+                        "saved",
+                        "denied",
+                        "truncated",
+                    ],
+                ) || payload_u64(r, "saved_bytes") > 0)
         })
         .count();
     let triggers: Vec<(i64, String)> = evs
@@ -324,7 +364,10 @@ fn eval_read_ledger(inputs: &EvalInputs) -> RawScore {
         counter_value: ratio(rereads, n),
         saved_tokens: sum_saved_tokens(&evs),
         injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["read_ledger", "outline"]),
-        rationale: format!("hits={}/{}, reread_180s={}/{}", hits, n, rereads, n),
+        rationale: format!(
+            "hits={}/{}, saving_hits={}, info_outline_hints={}, reread_180s={}/{}",
+            hits, n, saving_hits, info_outline_hints, rereads, n
+        ),
     }
 }
 
@@ -443,15 +486,23 @@ fn eval_undo_checkpoint(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["undo_checkpoint"]);
     if evs.is_empty() { return RawScore::default(); }
     let restores: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["restore", "rollback", "undo"])).collect();
-    let pool = if restores.is_empty() { &evs } else { &restores };
+    let real_restores: Vec<&KernelEventRecord> = restores.iter().copied().filter(|r| !outcome_in(r, &["dry_run", "preview"])).collect();
+    let dry_run_excluded = if real_restores.is_empty() { 0 } else { restores.len().saturating_sub(real_restores.len()) };
+    let pool = if !real_restores.is_empty() {
+        &real_restores
+    } else if !restores.is_empty() {
+        &restores
+    } else {
+        &evs
+    };
     let n = pool.len();
-    let ok = pool.iter().filter(|r| outcome_in(r, &["ok", "success", "verified", "restored", "hit"])).count();
+    let ok = pool.iter().filter(|r| outcome_in(r, &["ok", "success", "verified", "restored", "deleted_new_file", "hit"])).count();
     let corrupt = pool.iter().filter(|r| outcome_in(r, &["mismatch", "corrupt", "error", "failed"])).count();
     RawScore {
         telemetry_events: evs.len(), sample_size: n, trigger_count: evs.len(),
         primary_value: ratio(ok, n), counter_value: ratio(corrupt, n),
         saved_tokens: 0, injected_tokens: 0,
-        rationale: format!("sha256_ok={}/{}, corrupt={}/{}", ok, n, corrupt, n),
+        rationale: format!("sha256_ok={}/{}, corrupt={}/{}, dry_run_excluded={}", ok, n, corrupt, n, dry_run_excluded),
     }
 }
 
@@ -459,7 +510,9 @@ fn eval_session_taint(inputs: &EvalInputs) -> RawScore {
     let evs = events_of_kinds(&inputs.hook_telemetry_events, &["session_taint"]);
     if evs.is_empty() { return RawScore::default(); }
     let n = evs.len();
-    let blocked = evs.iter().filter(|r| outcome_in(r, &["blocked", "deny", "ask", "escalated", "intercepted"])).count();
+    let enforcements: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| !action_contains(r, &["mark", "clear"])).collect();
+    let primary_den = enforcements.len();
+    let blocked = enforcements.iter().filter(|r| outcome_in(r, &["blocked", "deny", "ask", "escalated", "intercepted"])).count();
     let clears: Vec<i64> = evs.iter().filter(|r| action_contains(r, &["clear"])).filter_map(|r| parse_ts(&r.occurred_at)).collect();
     let recurrences = if clears.is_empty() {
         evs.iter().filter(|r| outcome_in(r, &["recurrence", "re_tainted", "override"])).count()
@@ -469,12 +522,58 @@ fn eval_session_taint(inputs: &EvalInputs) -> RawScore {
                 && parse_ts(&r.occurred_at).is_some_and(|t| t > **c_ts && t - **c_ts <= NEXT_HOP_WINDOW_SECS)
         })).count()
     };
-    let ctr_den = clears.len().max(n);
+    let ctr_den = if !clears.is_empty() { clears.len() } else { primary_den.max(n) };
     RawScore {
-        telemetry_events: n, sample_size: n, trigger_count: blocked.max(n),
-        primary_value: ratio(blocked, n), counter_value: ratio(recurrences, ctr_den),
-        saved_tokens: 0, injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["session_taint"]),
-        rationale: format!("intercepted={}/{}, recurrence_180s={}/{}", blocked, n, recurrences, ctr_den),
+        telemetry_events: n,
+        sample_size: if primary_den > 0 { primary_den } else { n },
+        trigger_count: primary_den.max(blocked),
+        primary_value: ratio(blocked, primary_den),
+        counter_value: ratio(recurrences, ctr_den),
+        saved_tokens: 0,
+        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["session_taint"]),
+        rationale: format!("intercepted={}/{}, recurrence_180s={}/{}, total_events={}", blocked, primary_den, recurrences, ctr_den, n),
+    }
+}
+
+fn eval_budget_guard(inputs: &EvalInputs) -> RawScore {
+    let evs = events_of_kinds(&inputs.hook_telemetry_events, &["budget_guard"]);
+    if evs.is_empty() { return RawScore::default(); }
+    let n = evs.len();
+    let warns: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["warn"]) || outcome_in(r, &["warn"])).collect();
+    let asks: Vec<&KernelEventRecord> = evs.iter().copied().filter(|r| action_contains(r, &["ask"]) || outcome_in(r, &["exceeded", "overrun", "unconverged", "failed"])).collect();
+    let explicit_ok = evs.iter().filter(|r| outcome_in(r, &["converged", "within_budget", "ok", "paused", "pass"])).count();
+    let (ok, bad, denom) = if explicit_ok > 0 {
+        let d = explicit_ok + asks.len();
+        (explicit_ok, asks.len(), d)
+    } else if !warns.is_empty() {
+        let ask_ts: Vec<i64> = asks.iter().filter_map(|r| parse_ts(&r.occurred_at)).collect();
+        let escalated_warns = warns
+            .iter()
+            .filter(|w| {
+                parse_ts(&w.occurred_at).is_some_and(|w_ts| {
+                    ask_ts.iter().any(|a_ts| *a_ts >= w_ts && (*a_ts - w_ts) <= NEXT_HOP_WINDOW_SECS)
+                })
+            })
+            .count();
+        let converged_warns = warns.len().saturating_sub(escalated_warns);
+        let asks_unmatched = asks.len().saturating_sub(escalated_warns);
+        let d = warns.len() + asks_unmatched;
+        (converged_warns, escalated_warns + asks_unmatched, d)
+    } else {
+        (0, asks.len(), asks.len())
+    };
+    RawScore {
+        telemetry_events: n,
+        sample_size: denom.max(n),
+        trigger_count: n,
+        primary_value: ratio(ok, denom),
+        counter_value: ratio(bad, denom),
+        saved_tokens: sum_saved_tokens(&evs),
+        injected_tokens: injected_tokens_for(&inputs.injections, &evs, &["budget_guard"]),
+        rationale: format!(
+            "warns={}, asks={}, converged={}/{}, escalated_or_overrun={}/{}",
+            warns.len(), asks.len(), ok, denom, bad, denom
+        ),
     }
 }
 
@@ -549,12 +648,15 @@ fn eval_task_claim(inputs: &EvalInputs) -> RawScore {
             _ => {}
         }
     }
-    for r in &ht_evs {
-        if outcome_in(r, &["conflict_rejected", "rejected", "blocked"]) {
-            conflict_total += 1;
-            conflict_rejected += 1;
-        } else if outcome_in(r, &["conflict_allowed", "double_claim"]) {
-            conflict_total += 1;
+    // 避免同一 claim 冲突同时写入 task_claim 流与 hook_telemetry 时重复计数：流事件优先，hook_telemetry 作兜底
+    if conflict_total == 0 {
+        for r in &ht_evs {
+            if outcome_in(r, &["conflict_rejected", "rejected", "blocked"]) {
+                conflict_total += 1;
+                conflict_rejected += 1;
+            } else if outcome_in(r, &["conflict_allowed", "double_claim"]) {
+                conflict_total += 1;
+            }
         }
     }
 
@@ -705,10 +807,127 @@ mod tests {
     }
 
     #[test]
-    fn test_evaluate_all_14_uninstrumented_when_empty() {
+    fn test_evaluate_all_18_uninstrumented_when_empty() {
         let inputs = empty_inputs();
         let cards = evaluate_feature_scorecards(&inputs);
-        assert_eq!(cards.len(), 14);
+        assert_eq!(cards.len(), 18);
         assert!(cards.iter().all(|c| c.verdict == super::super::feature_scorecard::FeatureVerdict::Uninstrumented));
+    }
+
+    fn mk_ht_act(kind: &str, action_kind: &str, outcome: &str, raw: u64, saved: u64, detail: &str, ts: chrono::DateTime<Utc>) -> KernelEventRecord {
+        let mut rec = mk_ht(kind, outcome, raw, saved, detail, ts);
+        if let Some(obj) = rec.payload.as_object_mut() {
+            obj.insert("action_kind".into(), serde_json::json!(action_kind));
+        }
+        rec
+    }
+
+    #[test]
+    fn test_wave4_undo_checkpoint_excludes_dry_run_and_counts_deleted_new_file() {
+        let mut inputs = empty_inputs();
+        let now = Utc::now();
+        for i in 0..6 {
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_restore", "dry_run", 0, 0, "p", now + Duration::seconds(i)));
+        }
+        for i in 0..3 {
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_group", "dry_run", 0, 0, "p", now + Duration::seconds(10 + i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_new_file", "dry_run", 0, 0, "p", now + Duration::seconds(20 + i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_group", "restored", 0, 0, "r", now + Duration::seconds(30 + i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_restore", "restored", 0, 0, "r", now + Duration::seconds(40 + i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("undo_checkpoint", "rollback_new_file", "deleted_new_file", 0, 0, "r", now + Duration::seconds(50 + i)));
+        }
+        let cards = evaluate_feature_scorecards(&inputs);
+        let undo = cards.iter().find(|c| c.id == "undo_checkpoint").expect("undo");
+        assert_eq!(undo.sample_size, 9);
+        assert_eq!(undo.primary_value, Some(1.0));
+        assert_eq!(undo.counter_value, Some(0.0));
+        assert!(undo.rationale.contains("dry_run_excluded=12"), "rationale={}", undo.rationale);
+    }
+
+    #[test]
+    fn test_wave4_outcome_parity_read_ledger_handoff_preflight_playbook_taint_budget() {
+        let mut inputs = empty_inputs();
+        let now = Utc::now();
+        // read_ledger: 10 outline_hint/injected (0B) + 2 deny_duplicate/denied (816B) + 1 cross_session_reuse/truncated (4000B)
+        for i in 0..10 {
+            inputs.hook_telemetry_events.push(mk_ht_act("read_ledger", "outline_hint", "injected", 0, 0, "f.rs", now + Duration::seconds(i)));
+        }
+        for i in 0..2 {
+            inputs.hook_telemetry_events.push(mk_ht_act("read_ledger", "deny_duplicate", "denied", 408, 408, "f.rs", now + Duration::seconds(20 + i)));
+        }
+        inputs.hook_telemetry_events.push(mk_ht_act("read_ledger", "cross_session_reuse", "truncated", 4000, 4000, "big.rs", now + Duration::seconds(30)));
+        inputs.injections.push(InjectionRecord {
+            conv_id: "c1".into(),
+            injected_at: now.to_rfc3339(),
+            injected_ts: now.timestamp(),
+            bytes: 4000,
+            est_tokens: 2000,
+            source: "outline".into(),
+        });
+
+        // handoff_verify
+        inputs.hook_telemetry_events.push(mk_ht_act("handoff_verify", "git_verify", "active", 0, 0, "h", now));
+        inputs.hook_telemetry_events.push(mk_ht_act("handoff_verify", "git_verify", "likely_completed", 0, 0, "h", now + Duration::seconds(1)));
+        inputs.hook_telemetry_events.push(mk_ht_act("handoff_verify", "git_verify", "fresh", 0, 0, "h", now + Duration::seconds(2)));
+        inputs.hook_telemetry_events.push(mk_ht_act("handoff_verify", "git_verify", "stale", 0, 0, "h", now + Duration::seconds(3)));
+
+        // preflight_edit
+        inputs.hook_telemetry_events.push(mk_ht_act("preflight_edit", "pre_edit_hint", "hint_injected", 0, 0, "a.rs", now));
+        inputs.hook_telemetry_events.push(mk_ht_act("preflight_edit", "preflight_check", "clean", 0, 0, "b.rs", now));
+        inputs.hook_telemetry_events.push(mk_ht_act("preflight_edit", "preflight_check", "ok", 0, 0, "c.rs", now));
+
+        // procedural_playbook
+        inputs.hook_telemetry_events.push(mk_ht_act("procedural_playbook", "dynamic_playbook", "hit", 0, 0, "cmd", now));
+        inputs.hook_telemetry_events.push(mk_ht_act("procedural_playbook", "pre_command_tip_cached", "hint_injected", 0, 0, "cmd", now));
+
+        // session_taint: 3 mark + 3 clear + 3 pre_write_escalate/ask -> 3/3 = 100%, recurrence 0/3 = 0%
+        for i in 0..3 {
+            inputs.hook_telemetry_events.push(mk_ht_act("session_taint", "mark_failed_output", "tainted", 0, 0, "cmd", now + Duration::seconds(i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("session_taint", "clear", "cleared", 0, 0, "user", now + Duration::seconds(50 + i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("session_taint", "pre_write_escalate", "ask", 0, 0, ".bashrc", now + Duration::seconds(10 + i)));
+        }
+
+        // budget_guard: 3 warn + 3 ask within 180s -> escalated 3/3 (primary 0%, counter 100%)
+        for i in 0..3 {
+            inputs.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_warn", "warn", 0, 0, "b", now + Duration::seconds(i)));
+            inputs.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_ask", "exceeded", 0, 0, "b", now + Duration::seconds(30 + i)));
+        }
+
+        let cards = evaluate_feature_scorecards(&inputs);
+        let get = |id: &str| cards.iter().find(|c| c.id == id).expect("card");
+
+        let rl = get("read_ledger");
+        assert_eq!(rl.primary_value, Some(1.0));
+        assert!(rl.rationale.contains("saving_hits=3"), "rl={}", rl.rationale);
+        assert!(rl.rationale.contains("info_outline_hints=10"), "rl={}", rl.rationale);
+        assert!(rl.net_tokens < 0, "must preserve honest negative net_tokens: {}", rl.net_tokens);
+
+        let hv = get("handoff_verify");
+        assert_eq!(hv.primary_value, Some(0.75));
+        assert_eq!(hv.counter_value, Some(0.25));
+
+        let pf = get("preflight_edit");
+        assert_eq!(pf.primary_value, Some(1.0));
+
+        let pp = get("procedural_playbook");
+        assert_eq!(pp.primary_value, Some(1.0));
+
+        let st = get("session_taint");
+        assert_eq!(st.primary_value, Some(1.0));
+        assert_eq!(st.counter_value, Some(0.0));
+        assert_eq!(st.sample_size, 3);
+
+        let bg = get("budget_guard");
+        assert_eq!(bg.primary_value, Some(0.0));
+        assert_eq!(bg.counter_value, Some(1.0));
+
+        // Warn-only budget_guard scenario -> 100% converged, 0% escalated
+        let mut warn_only = empty_inputs();
+        for i in 0..3 {
+            warn_only.hook_telemetry_events.push(mk_ht_act("budget_guard", "budget_warn", "warn", 0, 0, "b", now + Duration::seconds(i)));
+        }
+        let bg_ok = evaluate_feature_scorecards(&warn_only).into_iter().find(|c| c.id == "budget_guard").expect("bg");
+        assert_eq!(bg_ok.primary_value, Some(1.0));
+        assert_eq!(bg_ok.counter_value, Some(0.0));
     }
 }

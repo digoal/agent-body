@@ -27,9 +27,16 @@ pub mod runtime_ab;
 pub mod runtime_ab_report;
 pub mod trajectory_guard;
 pub mod vitals;
+pub mod work_receipt;
 
 pub use agent_identity::{derive_agent_id, enter as enter_identity_scope, IdentityScope, AgentIdentity, IdentityConfig, ANONYMOUS_AGENT_ID};
-pub use approval::{consume_approval_token, issue_approval_token, ApprovalTicket, IssuedApproval, APPROVAL_STREAM, DEFAULT_APPROVAL_TTL_SECS};
+pub use approval::{
+    canonical_payload_sha256, consume_approval_token, consume_approval_token_bound,
+    consume_approval_token_bound_at, issue_approval_token, issue_approval_token_bound,
+    ApprovalBindOptions, ApprovalTicket, IssuedApproval, APPROVAL_AGENT_MISMATCH,
+    APPROVAL_PAYLOAD_MISMATCH, APPROVAL_STREAM, DEFAULT_APPROVAL_TTL_SECS,
+    TELEMETRY_KIND_APPROVAL_BINDING,
+};
 pub use continuity::{ContinuityInput, ContinuityManager};
 pub use envelope::{AutonomyEnvelope, AutonomyLevel, EnvelopeDecision, EnvelopeRuleSpec};
 pub use ifc_vault::{
@@ -61,3 +68,8 @@ pub use runtime_ab::{
     LiveAssetHit, ShadowAbComparison, ShadowAbEngine,
 };
 pub use vitals::{HomeostasisHealReport, HomeostasisVitals, HomeostasisVitalsEngine, VitalDimension};
+pub use work_receipt::{
+    compute_receipt_body_sha256, generate_work_receipt, list_work_receipts, verify_work_receipt,
+    GenerateWorkReceiptInput, ToolCallsSummary, WorkOrderReceipt, WorkReceiptVerification,
+    TELEMETRY_KIND_WORK_RECEIPT, WORK_RECEIPT_SCHEMA_VERSION, WORK_RECEIPT_STREAM,
+};

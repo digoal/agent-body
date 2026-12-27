@@ -2,7 +2,7 @@
 
 > **版本**: v1.4.0 (Rust Edition)
 > **更新时间**: 2026-12-21
-> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **34 套集成测试套件**（MANIFEST `verified_tests=1388`：`1382 passed / 0 failed / 6 ignored`）
+> **架构基线**: 脑体分离 Agent 本体（27 顶层模块 · 43 MCP · 34 CLI · 66 核心 SPI + 13 窄能力 SPI · 33 SQLite 逻辑表（27 实表 + 6 FTS5 虚表）· 事务式老库无损 Schema 自愈）+ 微内核与周边扩展体系 (`3 kernel / 11 contrib / 3 slim distributions`) + 分层加权图谱 + MeshEnvelope v1.0 + AOPCC + PreToolUse Token Guard + 内生 18 Wait Events / 性能体检快照差分与瓶颈自诊 / Prometheus `/metrics` / W3C Trace + ActionEnvelope 规范审计事件日志 + 旗舰可重建审计投影 + Benchmark v4.1 (`W22 / M6 / DQ12 / COMP-C4 / PR-16`) + **35 套集成测试套件**（MANIFEST `verified_tests=1388` 基线，含 Wave 4 集成套件）
 
 ---
 
@@ -49,7 +49,7 @@ agent-body/
 ├── kernel/                  # 纯机制微内核 (body-sdk / body-protocol / body-kernel)
 ├── contrib/                 # 11 个独立周边标准五件套扩展 (含 obs_telemetry / mem_pg_tx / graph_relate)
 ├── distributions/           # 3 个零 C++/DuckDB 精简发行版 (kernel-minimal / aiops-probe / dba-sentinel)
-├── tests/                   # 34 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–4 审计回归、Wave 3 反纸上谈兵数字员工回归与基准套件
+├── tests/                   # 35 个集成、契约、M1安全对抗、MCP Gateway、Shell Shim、PG 18 压测/睡眠整理/M2记忆评估/M3合规与百万流/M4控制面压测、迁移回归、全量 MCP/Web E2E、Wave 1–4 审计回归、Wave 3/4 数字员工与企业级工作流回归与基准套件
 │   ├── m2_memory_v2_eval.rs # M2 MemoryRecord v2 认知分层、recompile 屏障、惊喜门禁、UTF-8 截断信封与稀疏 PPR 评估套件
 │   ├── m3_conformance_kit.rs          # M3 生态治理：供应链投毒扫描、SHA-256 能力钉扎 Fail-Closed 隔离、`input_examples` 按需加载与标准化一致性套件
 │   ├── m4_control_plane_stress.rs     # M4 控制面压测：双宿主 12 Agent 原子认领零脑裂、VQueue 双轨隔离 P99 抖动 <15%、Ed25519 联邦令牌防重放与 TTL CoW 状态分支生命周期
@@ -82,6 +82,7 @@ agent-body/
 │   ├── wave2_storage_lock_regressions.rs # Wave 2 P1 分布式锁/三后端存储/审计链一致性回归套件
 │   ├── wave3_mcp_hooks_runtime_regressions.rs # Wave 3 P2 MCP 契约/Hooks/扩展运行时回归套件
 │   ├── wave3_digital_employee_integration.rs # Wave 3 反纸上谈兵特征记分卡、慢漂移、会话污点 v2、循环熔断、验证门禁与预算护栏集成套件
+│   ├── wave4_enterprise_digital_employee_integration.rs # Wave 4 企业级工作流原语（幂等去重/载荷绑定审批/防篡改回执/故障分类/18 项记分卡校准）集成套件
 │   ├── wave4_p3_governance_regressions.rs # Wave 4 P3 供应链钉扎/原子修复/截断告警/HWM 回归套件
 │   └── benchmarks.rs                  # 亚毫秒微基准与 v4.1 实证基准套件
 └── src/                     # Rust 旗舰源码 (27 个顶层模块，全量 <1000L)

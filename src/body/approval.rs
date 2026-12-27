@@ -1,17 +1,24 @@
-//! 带外一次性审批令牌 (`PolicyApprovalStore`) — Phase R6-2 / M1 信任垂直切片
+//! 带外一次性审批令牌 (`PolicyApprovalStore`) — Phase R6-2 / M1 + Wave 4 载荷绑定
 //!
 //! - 彻底废除 AI 自确认 (`confirm=true`)；L2 高危写操作需由外部/人工签发带外一次性 `approval_token`；
 //! - 存储复用现有 `EventLogStore` 的 `policy_approval` 事件流，零新增表、零新增 SPI 方法；
-//! - 数据库仅保存令牌 SHA-256 摘要，消费时利用 `event_append` 唯一性检查实现原子防重放。
+//! - 数据库仅保存令牌 SHA-256 摘要，消费时利用 `event_append` 唯一性检查实现原子防重放；
+//! - Wave 4 增强：可选密码学绑定 `payload_sha256`、`bound_agent`、`ticket_ref`、`risk_summary`，
+//!   绑定字段校验严格 fail-closed，失配时不消费令牌并产出零 Token `hook_telemetry(kind="approval_binding")`。
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
-use agent_body_sdk::KernelEventRecord;
+use agent_body_sdk::{canonical_json_string, KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
 
 use crate::benchmark::provenance::sha256_hex;
+use crate::hooks::prescription::truncate_utf8_bytes;
+use crate::hooks::telemetry_sink::{
+    HookTelemetryEvent, HOOK_TELEMETRY_SOURCE, HOOK_TELEMETRY_STREAM,
+};
 use crate::storage::canonical::CANONICAL_AUDIT_SOURCE;
 use crate::storage::capabilities::EventLogStore;
 
@@ -19,6 +26,11 @@ pub const APPROVAL_STREAM: &str = "policy_approval";
 pub const DEFAULT_APPROVAL_TTL_SECS: i64 = 300;
 const MIN_APPROVAL_TTL_SECS: i64 = 5;
 const MAX_APPROVAL_TTL_SECS: i64 = 3600;
+const MAX_DETAIL_BYTES: usize = 240;
+
+pub const APPROVAL_PAYLOAD_MISMATCH: &str = "APPROVAL_PAYLOAD_MISMATCH";
+pub const APPROVAL_AGENT_MISMATCH: &str = "APPROVAL_AGENT_MISMATCH";
+pub const TELEMETRY_KIND_APPROVAL_BINDING: &str = "approval_binding";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalTicket {
@@ -29,6 +41,49 @@ pub struct ApprovalTicket {
     pub issued_by: String,
     pub issued_at: String,
     pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_agent: Option<String>,
+}
+
+/// Wave 4 载荷与代理绑定可选项（全部可选，保持向后兼容）
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalBindOptions {
+    #[serde(default)]
+    pub payload_sha256: Option<String>,
+    #[serde(default)]
+    pub ticket_ref: Option<String>,
+    #[serde(default)]
+    pub risk_summary: Option<String>,
+    #[serde(default)]
+    pub bound_agent: Option<String>,
+}
+
+impl ApprovalBindOptions {
+    pub fn with_payload_sha256(mut self, payload_sha256: impl Into<String>) -> Self {
+        self.payload_sha256 = Some(payload_sha256.into());
+        self
+    }
+
+    pub fn with_ticket_ref(mut self, ticket_ref: impl Into<String>) -> Self {
+        self.ticket_ref = Some(ticket_ref.into());
+        self
+    }
+
+    pub fn with_risk_summary(mut self, risk_summary: impl Into<String>) -> Self {
+        self.risk_summary = Some(risk_summary.into());
+        self
+    }
+
+    pub fn with_bound_agent(mut self, bound_agent: impl Into<String>) -> Self {
+        self.bound_agent = Some(bound_agent.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,12 +106,82 @@ fn normalize_opt_str(val: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-fn issue_with_exact_ttl(
+fn normalize_sha256_opt(val: Option<&str>, validate_format: bool) -> Result<Option<String>> {
+    let Some(raw) = normalize_opt_str(val) else {
+        return Ok(None);
+    };
+    let lower = raw.to_ascii_lowercase();
+    if validate_format && (lower.len() != 64 || !lower.bytes().all(|b| b.is_ascii_hexdigit())) {
+        bail!("approval payload_sha256 必须是 64 位十六进制 SHA-256 摘要");
+    }
+    Ok(Some(lower))
+}
+
+/// 计算动作载荷的规范 SHA-256 摘要（JSON 对象键序无关）
+pub fn canonical_payload_sha256(
+    action_kind: &str,
+    resource: &str,
+    params: Option<&Value>,
+) -> String {
+    let canonical = canonical_json_string(&json!({
+        "action_kind": action_kind.trim().to_ascii_lowercase(),
+        "params": params.unwrap_or(&Value::Null),
+        "resource": resource.trim(),
+    }));
+    sha256_hex(&canonical)
+}
+
+fn emit_approval_telemetry(
+    provider: &dyn EventLogStore,
+    tool_name: &str,
+    action_kind: &str,
+    outcome: &str,
+    detail: &str,
+) {
+    let ev = HookTelemetryEvent {
+        kind: TELEMETRY_KIND_APPROVAL_BINDING.to_string(),
+        brain_client: "policy".to_string(),
+        tool_name: tool_name.to_string(),
+        action_kind: action_kind.to_string(),
+        raw_bytes: 0,
+        out_bytes: 0,
+        saved_bytes: 0,
+        est_tokens_saved: 0,
+        exit_code: None,
+        outcome: outcome.to_string(),
+        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+    };
+    let Ok(payload) = serde_json::to_value(&ev) else {
+        return;
+    };
+    let Ok(payload_str) = serde_json::to_string(&payload) else {
+        return;
+    };
+    let record = KernelEventRecord {
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+        event_id: format!("ht-{}-{}", TELEMETRY_KIND_APPROVAL_BINDING, Uuid::new_v4().simple()),
+        stream: HOOK_TELEMETRY_STREAM.to_string(),
+        event_type: format!("hook.telemetry.{}", TELEMETRY_KIND_APPROVAL_BINDING),
+        source_ext: HOOK_TELEMETRY_SOURCE.to_string(),
+        entity_id: (!tool_name.trim().is_empty()).then(|| tool_name.to_string()),
+        occurred_at: Utc::now().to_rfc3339(),
+        payload,
+        evidence_sha256: sha256_hex(&payload_str),
+        action: None,
+    };
+    if let Err(err) = provider.event_append(HOOK_TELEMETRY_STREAM, &record) {
+        eprintln!("[ApprovalBinding][WARN] 写入审批绑定遥测失败: {}", err);
+    }
+}
+
+fn issue_with_exact_ttl_bound(
     provider: &dyn EventLogStore,
     action: &str,
     target: Option<&str>,
     issued_by: &str,
     ttl_secs: i64,
+    bind: &ApprovalBindOptions,
+    now: DateTime<Utc>,
 ) -> Result<IssuedApproval> {
     let norm_action = action.trim().to_ascii_lowercase();
     if norm_action.is_empty() {
@@ -66,7 +191,11 @@ fn issue_with_exact_ttl(
     if issuer.is_empty() {
         bail!("approval issued_by 不能为空");
     }
-    let now = Utc::now();
+    let payload_sha256 = normalize_sha256_opt(bind.payload_sha256.as_deref(), true)?;
+    let ticket_ref = normalize_opt_str(bind.ticket_ref.as_deref());
+    let risk_summary = normalize_opt_str(bind.risk_summary.as_deref());
+    let bound_agent = normalize_opt_str(bind.bound_agent.as_deref());
+
     let expires_at = (now + Duration::seconds(ttl_secs)).to_rfc3339();
     let issued_at = now.to_rfc3339();
 
@@ -79,15 +208,19 @@ fn issue_with_exact_ttl(
         issued_by: issuer.to_string(),
         issued_at: issued_at.clone(),
         expires_at,
+        payload_sha256: payload_sha256.clone(),
+        ticket_ref: ticket_ref.clone(),
+        risk_summary,
+        bound_agent: bound_agent.clone(),
     };
     let payload = serde_json::to_value(&ticket)?;
     let event = KernelEventRecord {
-        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
         event_id: issued_event_id(&token_hash),
         stream: APPROVAL_STREAM.to_string(),
         event_type: "policy.approval.issued".to_string(),
         source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
-        entity_id: Some(norm_action),
+        entity_id: Some(norm_action.clone()),
         occurred_at: issued_at,
         payload,
         evidence_sha256: token_hash,
@@ -96,13 +229,40 @@ fn issue_with_exact_ttl(
     provider
         .event_append(APPROVAL_STREAM, &event)
         .context("持久化带外审批签发记录失败")?;
+
+    let is_bound = payload_sha256.is_some() || bound_agent.is_some();
+    emit_approval_telemetry(
+        provider,
+        &norm_action,
+        if is_bound { "issue_bound" } else { "issue_unbound" },
+        "issued",
+        &format!(
+            "bound_payload={} bound_agent={} ticket_ref={}",
+            payload_sha256.is_some(),
+            bound_agent.is_some(),
+            ticket_ref.as_deref().unwrap_or("none")
+        ),
+    );
     Ok(IssuedApproval {
         token: raw_token,
         ticket,
     })
 }
 
-/// 签发一次性带外审批令牌（仅将 SHA-256 哈希落盘至 `policy_approval` 流）
+/// 签发带载荷/代理可选绑定的一次性带外审批令牌
+pub fn issue_approval_token_bound(
+    provider: &dyn EventLogStore,
+    action: &str,
+    target: Option<&str>,
+    issued_by: &str,
+    ttl_secs: i64,
+    bind: &ApprovalBindOptions,
+) -> Result<IssuedApproval> {
+    let bounded_ttl = ttl_secs.clamp(MIN_APPROVAL_TTL_SECS, MAX_APPROVAL_TTL_SECS);
+    issue_with_exact_ttl_bound(provider, action, target, issued_by, bounded_ttl, bind, Utc::now())
+}
+
+/// 签发一次性带外审批令牌（向后兼容无绑定包装器；仅将 SHA-256 哈希落盘至 `policy_approval` 流）
 pub fn issue_approval_token(
     provider: &dyn EventLogStore,
     action: &str,
@@ -110,17 +270,25 @@ pub fn issue_approval_token(
     issued_by: &str,
     ttl_secs: i64,
 ) -> Result<IssuedApproval> {
-    let bounded_ttl = ttl_secs.clamp(MIN_APPROVAL_TTL_SECS, MAX_APPROVAL_TTL_SECS);
-    issue_with_exact_ttl(provider, action, target, issued_by, bounded_ttl)
+    issue_approval_token_bound(
+        provider,
+        action,
+        target,
+        issued_by,
+        ttl_secs,
+        &ApprovalBindOptions::default(),
+    )
 }
 
-/// 校验并原子消费一次性带外审批令牌；任一维度不匹配或重放均拒绝
-pub fn consume_approval_token(
+/// 在指定时刻 `now` 校验并原子消费带绑定的一次性审批令牌（失配时不消费令牌）
+pub fn consume_approval_token_bound_at(
     provider: &dyn EventLogStore,
     raw_token: &str,
     expected_action: &str,
     expected_target: Option<&str>,
     consumer: &str,
+    expected_payload_sha256: Option<&str>,
+    now: DateTime<Utc>,
 ) -> Result<ApprovalTicket> {
     let trimmed = raw_token.trim();
     if trimmed.is_empty() {
@@ -160,29 +328,97 @@ pub fn consume_approval_token(
         }
     }
 
+    // Fail-closed 载荷摘要绑定校验（失配时不消费令牌）
+    if let Some(bound_hash) = normalize_sha256_opt(ticket.payload_sha256.as_deref(), false)? {
+        let req_hash = normalize_sha256_opt(expected_payload_sha256, false)?;
+        if req_hash.as_deref() != Some(bound_hash.as_str()) {
+            emit_approval_telemetry(
+                provider,
+                &ticket.action,
+                "verify_payload",
+                "mismatch",
+                &format!(
+                    "expected={} actual={}",
+                    &bound_hash[..12.min(bound_hash.len())],
+                    req_hash
+                        .as_deref()
+                        .map(|h| &h[..12.min(h.len())])
+                        .unwrap_or("missing")
+                ),
+            );
+            bail!(
+                "{APPROVAL_PAYLOAD_MISMATCH}: 审批令牌载荷摘要不匹配或缺失 (token='{}', request='{}')",
+                &bound_hash[..12.min(bound_hash.len())],
+                req_hash
+                    .as_deref()
+                    .map(|h| &h[..12.min(h.len())])
+                    .unwrap_or("missing")
+            );
+        }
+    }
+
+    // Fail-closed 调用代理绑定校验（失配时不消费令牌）
+    if let Some(bound_agent) = normalize_opt_str(ticket.bound_agent.as_deref()) {
+        let req_agent = consumer.trim();
+        if req_agent.is_empty() || req_agent != bound_agent {
+            emit_approval_telemetry(
+                provider,
+                &ticket.action,
+                "verify_agent",
+                "mismatch",
+                &format!(
+                    "bound_agent={bound_agent} actual={}",
+                    if req_agent.is_empty() { "missing" } else { req_agent }
+                ),
+            );
+            bail!(
+                "{APPROVAL_AGENT_MISMATCH}: 审批令牌绑定代理不匹配 (token='{}', request='{}')",
+                bound_agent,
+                if req_agent.is_empty() { "missing" } else { req_agent }
+            );
+        }
+    }
+
     let expires_at = DateTime::parse_from_rfc3339(&ticket.expires_at)
         .context("解析审批令牌过期时间失败")?
         .with_timezone(&Utc);
-    if Utc::now() > expires_at {
+    if now > expires_at {
+        emit_approval_telemetry(
+            provider,
+            &ticket.action,
+            "verify_expiry",
+            "expired",
+            &format!("expires_at={}", ticket.expires_at),
+        );
         bail!("审批令牌已过期 ({})", ticket.expires_at);
     }
 
     let consumed_id = consumed_event_id(&token_hash);
     if provider.event_get(&consumed_id)?.is_some() {
+        emit_approval_telemetry(
+            provider,
+            &ticket.action,
+            "verify_replay",
+            "replayed",
+            "token already consumed",
+        );
         bail!("审批令牌已消费，禁止重放");
     }
 
-    let now_str = Utc::now().to_rfc3339();
-    let consume_payload = serde_json::json!({
+    let now_str = now.to_rfc3339();
+    let consume_payload = json!({
         "token_hash": token_hash,
         "action": ticket.action,
         "target": normalize_opt_str(expected_target),
         "consumed_by": if consumer.trim().is_empty() { "agent" } else { consumer.trim() },
         "consumed_at": now_str,
         "consume_nonce": Uuid::new_v4().to_string(),
+        "payload_sha256": ticket.payload_sha256,
+        "ticket_ref": ticket.ticket_ref,
+        "bound_agent": ticket.bound_agent,
     });
     let consume_event = KernelEventRecord {
-        schema_version: agent_body_sdk::KERNEL_EVENT_SCHEMA_VERSION,
+        schema_version: KERNEL_EVENT_SCHEMA_VERSION,
         event_id: consumed_id,
         stream: APPROVAL_STREAM.to_string(),
         event_type: "policy.approval.consumed".to_string(),
@@ -197,12 +433,64 @@ pub fn consume_approval_token(
         .event_append(APPROVAL_STREAM, &consume_event)
         .map_err(|_| anyhow::anyhow!("审批令牌已消费或并发冲突，禁止重放"))?;
 
+    let is_bound = ticket.payload_sha256.is_some() || ticket.bound_agent.is_some();
+    emit_approval_telemetry(
+        provider,
+        &ticket.action,
+        if is_bound { "consume_verified" } else { "consume_unbound" },
+        "ok",
+        &format!(
+            "bound_payload={} bound_agent={} ticket_ref={}",
+            ticket.payload_sha256.is_some(),
+            ticket.bound_agent.is_some(),
+            ticket.ticket_ref.as_deref().unwrap_or("none")
+        ),
+    );
     Ok(ticket)
+}
+
+/// 校验并原子消费带载荷/代理绑定的一次性带外审批令牌（任一维度不匹配或重放均拒绝）
+pub fn consume_approval_token_bound(
+    provider: &dyn EventLogStore,
+    raw_token: &str,
+    expected_action: &str,
+    expected_target: Option<&str>,
+    consumer: &str,
+    expected_payload_sha256: Option<&str>,
+) -> Result<ApprovalTicket> {
+    consume_approval_token_bound_at(
+        provider,
+        raw_token,
+        expected_action,
+        expected_target,
+        consumer,
+        expected_payload_sha256,
+        Utc::now(),
+    )
+}
+
+/// 校验并原子消费一次性带外审批令牌（向后兼容包装器；载荷绑定票据会 fail-closed 拒绝）
+pub fn consume_approval_token(
+    provider: &dyn EventLogStore,
+    raw_token: &str,
+    expected_action: &str,
+    expected_target: Option<&str>,
+    consumer: &str,
+) -> Result<ApprovalTicket> {
+    consume_approval_token_bound(
+        provider,
+        raw_token,
+        expected_action,
+        expected_target,
+        consumer,
+        None,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::telemetry_sink::load_recent_hook_telemetry_events;
     use crate::storage::Storage;
 
     #[test]
@@ -248,42 +536,49 @@ mod tests {
     fn consume_rejects_wrong_action_wrong_target_and_expired_token() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let store = storage.provider();
-        let issued = issue_approval_token(
+        let now = Utc::now();
+        let issued = issue_with_exact_ttl_bound(
             store.as_ref(),
             "env_gc",
             Some("/tmp/gc-dir"),
             "operator:digoal",
             120,
+            &ApprovalBindOptions::default(),
+            now,
         )
         .expect("issue token");
 
-        assert!(consume_approval_token(
+        assert!(consume_approval_token_bound_at(
             store.as_ref(),
             &issued.token,
             "runtime_mode_update",
             Some("/tmp/gc-dir"),
             "agt-test",
+            None,
+            now,
         )
         .is_err());
-        assert!(consume_approval_token(
+        assert!(consume_approval_token_bound_at(
             store.as_ref(),
             &issued.token,
             "env_gc",
             Some("/tmp/other-dir"),
             "agt-test",
+            None,
+            now,
         )
         .is_err());
-        // Bound token still unused after mismatched attempts; valid call succeeds.
-        assert!(consume_approval_token(
+        assert!(consume_approval_token_bound_at(
             store.as_ref(),
             &issued.token,
             "env_gc",
             Some("/tmp/gc-dir"),
             "agt-test",
+            None,
+            now,
         )
         .is_ok());
 
-        // Unbound target token matches any target
         let unbound = issue_approval_token(store.as_ref(), "lock_force_release", None, "op", 60)
             .expect("issue unbound");
         assert!(consume_approval_token(
@@ -295,11 +590,185 @@ mod tests {
         )
         .is_ok());
 
-        // Expired token rejected
-        let expired = issue_with_exact_ttl(store.as_ref(), "env_gc", None, "op", -10)
-            .expect("issue expired");
-        let err = consume_approval_token(store.as_ref(), &expired.token, "env_gc", None, "agt-test")
-            .expect_err("expired must fail");
+        // Expired token rejected deterministically via injected clock (no sleep)
+        let exp_issued = issue_with_exact_ttl_bound(
+            store.as_ref(),
+            "env_gc",
+            None,
+            "op",
+            60,
+            &ApprovalBindOptions::default(),
+            now,
+        )
+        .expect("issue exp token");
+        let err = consume_approval_token_bound_at(
+            store.as_ref(),
+            &exp_issued.token,
+            "env_gc",
+            None,
+            "agt-test",
+            None,
+            now + Duration::seconds(61),
+        )
+        .expect_err("expired must fail");
         assert!(err.to_string().contains("已过期"));
+    }
+
+    #[test]
+    fn canonical_payload_sha256_is_key_order_invariant() {
+        let p1 = json!({ "b": 2, "a": { "y": "v", "x": 1 } });
+        let p2 = json!({ "a": { "x": 1, "y": "v" }, "b": 2 });
+        let h1 = canonical_payload_sha256("env_gc", "/tmp/a", Some(&p1));
+        let h2 = canonical_payload_sha256("ENV_GC", " /tmp/a ", Some(&p2));
+        let h3 = canonical_payload_sha256("env_gc", "/tmp/b", Some(&p1));
+        assert_eq!(h1.len(), 64);
+        assert_eq!(h1, h2);
+        assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn bound_approval_fails_closed_on_payload_or_agent_mismatch_without_consuming() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let store = storage.provider();
+        let params = json!({ "dry_run": false, "max_age_days": 7 });
+        let good_hash = canonical_payload_sha256("env_gc", "/tmp/gc-dir", Some(&params));
+        let bad_hash = canonical_payload_sha256(
+            "env_gc",
+            "/tmp/gc-dir",
+            Some(&json!({ "dry_run": false, "max_age_days": 1 })),
+        );
+        let bind = ApprovalBindOptions::default()
+            .with_payload_sha256(good_hash.to_ascii_uppercase())
+            .with_bound_agent("agt-ops-1")
+            .with_ticket_ref("SEC-2026-042")
+            .with_risk_summary("prune stale scratch artifacts older than 7d");
+
+        // Malformed payload_sha256 rejected at issue time
+        let bad_bind = ApprovalBindOptions::default().with_payload_sha256("not-a-sha256");
+        assert!(issue_approval_token_bound(
+            store.as_ref(),
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "human:digoal",
+            120,
+            &bad_bind,
+        )
+        .is_err());
+
+        let issued = issue_approval_token_bound(
+            store.as_ref(),
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "human:digoal",
+            120,
+            &bind,
+        )
+        .expect("issue bound");
+        assert_eq!(issued.ticket.payload_sha256.as_deref(), Some(good_hash.as_str()));
+        assert_eq!(issued.ticket.bound_agent.as_deref(), Some("agt-ops-1"));
+        assert_eq!(issued.ticket.ticket_ref.as_deref(), Some("SEC-2026-042"));
+        assert_eq!(
+            issued.ticket.risk_summary.as_deref(),
+            Some("prune stale scratch artifacts older than 7d")
+        );
+
+        // Missing payload hash fails closed (legacy unbound consumer cannot bypass!)
+        let err = consume_approval_token(
+            store.as_ref(),
+            &issued.token,
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "agt-ops-1",
+        )
+        .expect_err("missing payload hash must fail closed");
+        assert!(err.to_string().contains(APPROVAL_PAYLOAD_MISMATCH));
+
+        // Wrong payload hash fails closed
+        let err = consume_approval_token_bound(
+            store.as_ref(),
+            &issued.token,
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "agt-ops-1",
+            Some(&bad_hash),
+        )
+        .expect_err("mismatched payload hash must fail closed");
+        assert!(err.to_string().contains(APPROVAL_PAYLOAD_MISMATCH));
+
+        // Wrong agent fails closed
+        let err = consume_approval_token_bound(
+            store.as_ref(),
+            &issued.token,
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "agt-rogue",
+            Some(&good_hash),
+        )
+        .expect_err("mismatched agent must fail closed");
+        assert!(err.to_string().contains(APPROVAL_AGENT_MISMATCH));
+
+        // Missing agent fails closed
+        let err = consume_approval_token_bound(
+            store.as_ref(),
+            &issued.token,
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "   ",
+            Some(&good_hash),
+        )
+        .expect_err("missing agent must fail closed");
+        assert!(err.to_string().contains(APPROVAL_AGENT_MISMATCH));
+
+        // Ticket MUST still be unconsumed after failed checks; exact match succeeds once!
+        let ticket = consume_approval_token_bound(
+            store.as_ref(),
+            &issued.token,
+            "env_gc",
+            Some("/tmp/gc-dir"),
+            "agt-ops-1",
+            Some(&good_hash),
+        )
+        .expect("exact match succeeds");
+        assert_eq!(ticket.ticket_ref.as_deref(), Some("SEC-2026-042"));
+
+        // Verify telemetry emitted with exact action_kind / outcome contract
+        let telemetry = load_recent_hook_telemetry_events(
+            &storage,
+            Some(TELEMETRY_KIND_APPROVAL_BINDING),
+            None,
+            20,
+        );
+        let pairs: Vec<(&str, &str)> = telemetry
+            .iter()
+            .map(|t| (t.event.action_kind.as_str(), t.event.outcome.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("issue_bound", "issued"),
+                ("verify_payload", "mismatch"),
+                ("verify_payload", "mismatch"),
+                ("verify_agent", "mismatch"),
+                ("verify_agent", "mismatch"),
+                ("consume_verified", "ok"),
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_ticket_json_without_wave4_fields_deserializes() {
+        let legacy = json!({
+            "token_hash": "abc",
+            "action": "env_gc",
+            "target": "/tmp/x",
+            "issued_by": "op",
+            "issued_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-01T00:05:00Z"
+        });
+        let ticket: ApprovalTicket = serde_json::from_value(legacy).expect("legacy deserialize");
+        assert!(ticket.payload_sha256.is_none());
+        assert!(ticket.ticket_ref.is_none());
+        assert!(ticket.risk_summary.is_none());
+        assert!(ticket.bound_agent.is_none());
     }
 }

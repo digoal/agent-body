@@ -164,14 +164,14 @@ flowchart LR
 | **周边 `contrib/` (11 五件套)** | 主仓活跃：`mem_pg_tx` · `graph_relate`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
 
-### 4.3 34 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1388`：`1382 passed / 0 failed / 6 ignored`）
+### 4.3 35 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1388`：`1382 passed / 0 failed / 6 ignored` 基线，含 Wave 4 集成套件）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
 | **存储契约、事务记忆与无损迁移** | `tests/schema_migration_regression.rs` · `tests/storage_spi_contract.rs` · `tests/duckdb_integration.rs` · `tests/canonical_projection_integration.rs` · `tests/pg_tx_memory_integration.rs` · `tests/sleep_compaction_integration.rs` · `tests/fast_weight_m3_integration.rs` · `tests/m2_memory_v2_eval.rs` | 老库列改名/补列无损自愈（含 `tx_epoch` 与 `Continuity v2` 快权重列）、重复排他锁收敛与部分唯一索引、FTS5 重建、WAL 控容、SQLite/DuckDB 12 域等价、三端规范事件 roundtrip/prune、投影删除后重建/幂等/首差定位、PG 18 MVCC 压测、M2 睡眠整理、M3 百万事件流与三门禁回滚、M2 `MemoryRecord v2` 认知分层/只读库守卫/`memory recompile` 零过期回声/惊喜门禁/字节预算/UTF-8 安全截断/本地稀疏 PPR 与 P95 `<15ms` 回归 |
 | **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、非回环敏感读/SSE 鉴权、CLI 端到端行为 |
 | **核心引擎与协同安全** | `tests/coordination_integration.rs` · `tests/deadlock_wait_integration.rs` · `tests/mesh_integration.rs` · `tests/ecosystem_integration.rs` · `tests/hooks_integration.rs` · `tests/shell_guard_regression.rs` · `tests/relate_graph_integration.rs` · `tests/m1_security_adversarial.rs` · `tests/m3_conformance_kit.rs` · `tests/m4_control_plane_stress.rs` · `tests/mcp_gateway_integration.rs` · `tests/shell_shim_integration.rs` | 跨连接排他锁原子竞争、目录祖先/后代互斥锁、WFG 死锁唤醒、Mesh Scope 强制来源与 HMAC 防重放、Hook L3 fail-closed/Token Guard `deny`+`overwrite`/`<2ms` 碰壁自愈、Shell Guard 高危路径(.ssh/.gnupg/.agent-body)与 rm -rf 逃逸拦截、Relate 图谱集成、M1 对抗安全矩阵（42 用例 IFC 双标签/Vault/PDP/轨迹守卫/PID 校验与 P99 `<500μs`）、M3 供应链投毒扫描/SHA-256 钉扎/零宽注入 Fail-Closed 隔离、`input_examples` 按需加载（`core10 < 12KB`）与 5 大标准化一致性套件、M4 双宿主 12 Agent 并发压测（VQueue 双轨隔离 P99 抖动 `<15%`/哈希短 ID 与原子认领防脑裂/Ed25519 联邦短周期令牌防重放/TTL CoW 状态分支隔离合并与过期回收）、B2 MCP Gateway 聚合代理（真实 stdio 上游、供应链 Fail-Closed 钉扎、PDP Enforce/LogOnly、IFC 污点与脱敏蒸馏、TrajectoryGuard、双域审计、`minimal`/`full` 认知面与本地回环 P99 `<2ms`）、B3 Shell Shim 边界垫片（opt-in `git`/`docker`/`psql`/`cargo`/`curl` 零残留启停、无 Hook 硬阻断与 `Recovery:` 提示、端口/资源锁冲突、双域审计、零 DB 只读快路径 `<5ms` 与 `SovereignLedger` 诚实分级 `enforced_via_shim`） |
-| **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_perf_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` · `tests/wave1_security_regressions.rs` · `tests/wave2_storage_lock_regressions.rs` · `tests/wave3_mcp_hooks_runtime_regressions.rs` · `tests/wave4_p3_governance_regressions.rs` · `tests/wave3_digital_employee_integration.rs` | 双域审计脱敏与自进化、性能体检快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA、Wave 1–4 全仓审计回归（安全/锁与存储/MCP 与 Hook 运行时/P3 治理与边界）、Wave 3 反纸上谈兵特征记分卡/慢漂移/会话污点 v2/循环熔断/验证门禁/预算护栏集成回归 |
+| **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_perf_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` · `tests/wave1_security_regressions.rs` · `tests/wave2_storage_lock_regressions.rs` · `tests/wave3_mcp_hooks_runtime_regressions.rs` · `tests/wave4_p3_governance_regressions.rs` · `tests/wave3_digital_employee_integration.rs` · `tests/wave4_enterprise_digital_employee_integration.rs` | 双域审计脱敏与自进化、性能体检快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA、Wave 1–4 全仓审计回归（安全/锁与存储/MCP 与 Hook 运行时/P3 治理与边界）、Wave 3 反纸上谈兵特征记分卡/慢漂移/会话污点 v2/循环熔断/验证门禁/预算护栏集成回归、Wave 4 企业级工作流原语（幂等去重/载荷绑定审批/防篡改回执/故障分类/18 项记分卡校准）集成回归 |
 
 ### 4.4 Wave N2c 工程收敛要点（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
 
@@ -258,6 +258,17 @@ flowchart LR
   - Web 只读端点：`GET /api/v1/body/{undo,taint,tasks,feature-scorecard}`。
   - Prometheus 指标：`agent_body_feature_verdict_count{verdict}`、`agent_body_evolution_slow_drift_alerts`。
   - 配置项（`src/config/types.rs` 与 `config.example.toml`）：`loop_breaker_enabled` / `loop_breaker_cmd_threshold` / `loop_breaker_edit_threshold` / `verify_gate_mode` / `budget_guard_enabled` / `budget_max_tool_calls` / `budget_max_consecutive_failures`。
+
+### 4.12 Wave 4 企业级数字员工工作流与反虚胖校准（0 新表 / 0 新 SPI / 0 新顶层 MCP 工具 / 0 新 CLI 组 / +0 Token）
+
+- **规格书**：[26-digital-employee-wave4-enterprise-workflow-spec.md](docs/design_doc/26-digital-employee-wave4-enterprise-workflow-spec.md)。
+- **新增生产模块与集成测试**：`src/hooks/idempotency_guard.rs`、`src/hooks/failure_taxonomy.rs`、`src/body/work_receipt.rs`、`src/feedback/feature_scorecard_wave4.rs`、`src/cli_wave4_args.rs`、`tests/wave4_enterprise_digital_employee_integration.rs`。
+- **Wave 3 记分卡校准与体验修复**：`undo_checkpoint` 排除 `dry_run`/`preview` 并计入 `deleted_new_file`；`read_ledger` 匹配 `injected`/`denied`/`truncated` 并拆分零节省 `outline_hint`；`handoff_verify` 匹配 `active`/`likely_completed`/`fresh`；`preflight_edit` 匹配 `hint_injected`/`clean`/`ok`；`session_taint` 主指标分母限定于拦截检查；`budget_guard` 区分 `warn` vs `exceeded`；补齐 4 路缺失遥测（`shell_guard`、`aopcc_recovery`、`procedural_playbook`、`task_claim`）；`read_ledger_cross.rs` 不再截断新会话适中文件（`<500L && <32KB`）与显式有界切片（`<=400L`）。
+- **多端对等入口（维持 `core` 冻结：10 工具 / 7 action；`FEATURE_CATALOG` 14 → 18）**：
+  - CLI（`body` 下）：`body receipt [--session-id <id>] [--ticket-ref <ref>] [--file <path>] [--verify <receipt_id>] [--list] [--limit N] [--json]`、`body idempotency-list [--limit N] [--json]`、`body approve` 新增 `--payload-sha256` / `--ticket-ref` / `--bound-agent` / `--risk-summary`。
+  - MCP `body_state`（`DEV=60` / `ALL=81`，不进 `CORE=7`）：新增 `work_receipt_generate`、`work_receipt_verify`、`work_receipt_list`、`idempotency_list`。
+  - Web 端点：只读 `GET /api/v1/body/receipts`（`?verify=<id>`, `?limit=20`）、`GET /api/v1/body/idempotency`（`?limit=20`）；`POST /api/v1/policy/approve` 新增可选 `payload_sha256` / `ticket_ref` / `risk_summary` / `bound_agent`。
+  - 门禁升级：`scripts/citizen_sync.py` `CC-9_feature_scorecard_coverage` 扩展至 18 项契约并新增非测试 `src/` 遥测发射字面量静态覆盖校验。
 
 ---
 
