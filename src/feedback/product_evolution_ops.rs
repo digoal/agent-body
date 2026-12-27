@@ -316,7 +316,7 @@ pub fn render_evolution_markdown(report: &ProductEvolutionReport) -> String {
 
 fn extract_error_snippet(ev: &AuditEventRecord) -> String {
     if let Some(obj) = ev.before_after_delta.as_object() {
-        for key in ["error", "error_summary", "message", "detail", "reason", "snippet"] {
+        for key in ["error_snippet", "error", "error_summary", "message", "detail", "reason", "snippet"] {
             if let Some(s) = obj.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
                 return truncate_utf8_bytes(s.trim(), 120);
             }
@@ -352,6 +352,9 @@ fn classify_failure_signature(action: &str, snippet: &str) -> (&'static str, &'s
 pub(super) fn cluster_recovery_failures(events: &[AuditEventRecord]) -> Vec<FailureCluster> {
     let mut map: BTreeMap<(String, String), FailureCluster> = BTreeMap::new();
     for ev in events.iter().filter(|e| e.category == "hook_post_recovery" && e.outcome == "failed") {
+        if super::product_evolution_moats::is_tdd_compile_or_test(ev) {
+            continue;
+        }
         let snippet = extract_error_snippet(ev);
         let (sig, cap) = classify_failure_signature(&ev.action, &snippet);
         let entry = map.entry((ev.action.clone(), sig.to_string())).or_insert_with(|| FailureCluster {

@@ -175,21 +175,64 @@ pub(super) fn build_decision_queue(claims: &[ClaimVerdict], guardrails: &[Guardr
             _ => {}
         }
     }
+    let mut activate_groups: std::collections::BTreeMap<(String, String), Vec<&FeatureAdoptionItem>> = Default::default();
+    let mut sunset_groups: std::collections::BTreeMap<(String, String), Vec<&FeatureAdoptionItem>> = Default::default();
     for item in &adoption.items {
-        if item.recommended_action == "ACTIVATE" {
-            push(EvolutionDecisionItem {
-                action: "ACTIVATE".to_string(), priority: "P2".to_string(), pillar: item.strategic_quadrant.clone(),
-                target_id: format!("{}:{}", item.kind, item.name), title: format!("暗特性待激活: {} `{}`", item.kind.to_ascii_uppercase(), item.name),
-                rationale: "核心护城河能力在观测窗口内零活跃调用".to_string(), suggested_action: "补齐默认触发入口或在工作流中验证真实收益".to_string(),
-            });
+        let key = (item.strategic_quadrant.clone(), item.kind.clone());
+        if item.recommended_action == "ACTIVATE" && !item.active {
+            activate_groups.entry(key).or_default().push(item);
         } else if item.recommended_action == "SUNSET" {
-            push(EvolutionDecisionItem {
-                action: "SUNSET".to_string(), priority: "P2".to_string(), pillar: item.strategic_quadrant.clone(),
-                target_id: format!("{}:{}", item.kind, item.name), title: format!("减法候选: {} `{}`", item.kind.to_ascii_uppercase(), item.name),
-                rationale: if item.active { "象限 A 边际节省低于 5%，进入减法审视" } else { "象限 A 能力长期沉寂，建议收敛" }.to_string(),
-                suggested_action: "保持 deferred、合并入口或规划退役".to_string(),
-            });
+            sunset_groups.entry(key).or_default().push(item);
         }
+    }
+    let quad_label = |q: &str| match q {
+        PILLAR_QUADRANT_A => "象限 A",
+        PILLAR_QUADRANT_B => "象限 B",
+        PILLAR_QUADRANT_C => "象限 C",
+        _ => "底盘",
+    };
+    let preview_names = |items: &[&FeatureAdoptionItem]| -> String {
+        let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        names.sort_unstable();
+        let shown: Vec<&str> = names.iter().copied().take(5).collect();
+        if names.len() > 5 {
+            format!("{} 等 {} 项", shown.join(", "), names.len())
+        } else {
+            shown.join(", ")
+        }
+    };
+    for ((quad, kind), items) in activate_groups {
+        let kind_upper = kind.to_ascii_uppercase();
+        push(EvolutionDecisionItem {
+            action: "ACTIVATE".to_string(),
+            priority: "P2".to_string(),
+            pillar: quad.clone(),
+            target_id: format!("dark_activate:{}:{}", quad, kind),
+            title: format!("暗特性待激活汇总: {} {} ({} 项)", quad_label(&quad), kind_upper, items.len()),
+            rationale: format!("窗口内零活跃调用: {}", preview_names(&items)),
+            suggested_action: "补齐默认触发入口或在工作流中验证真实收益".to_string(),
+        });
+    }
+    for ((quad, kind), items) in sunset_groups {
+        let kind_upper = kind.to_ascii_uppercase();
+        let dark_n = items.iter().filter(|i| !i.active).count();
+        let active_n = items.len().saturating_sub(dark_n);
+        let reason_prefix = if active_n > 0 && dark_n > 0 {
+            format!("活跃 {} 项边际节省低于 5%，暗特性 {} 项长期沉寂", active_n, dark_n)
+        } else if active_n > 0 {
+            "象限 A 边际节省低于 5%，进入减法审视".to_string()
+        } else {
+            "象限 A 能力长期沉寂，建议收敛".to_string()
+        };
+        push(EvolutionDecisionItem {
+            action: "SUNSET".to_string(),
+            priority: "P2".to_string(),
+            pillar: quad.clone(),
+            target_id: format!("sunset_group:{}:{}", quad, kind),
+            title: format!("减法候选汇总: {} {} ({} 项)", quad_label(&quad), kind_upper, items.len()),
+            rationale: format!("{}: {}", reason_prefix, preview_names(&items)),
+            suggested_action: "保持 deferred、合并入口或规划退役".to_string(),
+        });
     }
     if missing_clusters_count > 0 {
         push(EvolutionDecisionItem {
@@ -253,24 +296,53 @@ fn eval_g2_over_distill_fallback(ht_events: &[KernelEventRecord], audit_events: 
     GuardrailStatus { id: "G2_OVER_DISTILL_FALLBACK".into(), title: "过度蒸馏回退护栏".into(), status: status.into(), tripped, value_summary: format!("fallback={}/{} ({:.1}%)", fallbacks, total, rate), threshold: "fallback_rate <= 20.0% (distill >= 5)".into(), detail }
 }
 
+fn normalize_guard_target(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn has_explicit_override_flag(ev: &AuditEventRecord) -> bool {
+    ev.before_after_delta.as_object().is_some_and(|obj| {
+        ["override", "bypass", "user_approved"]
+            .iter()
+            .any(|k| obj.get(*k).and_then(Value::as_bool) == Some(true))
+    })
+}
+
 fn eval_g3_false_block_override(audit_events: &[AuditEventRecord]) -> GuardrailStatus {
     let mut sorted: Vec<(i64, &AuditEventRecord)> = audit_events.iter()
         .filter(|e| matches!(e.category.as_str(), "hook_pre_guard" | "hook_post_exec"))
         .filter_map(|e| Some((parse_rfc3339_ts(&e.created_at)?, e))).collect();
     sorted.sort_by_key(|(ts, _)| *ts);
-    let (mut blocked, mut overridden) = (0usize, 0usize);
+    let (mut blocked, mut overridden, mut compliant_rewrites) = (0usize, 0usize, 0usize);
     for (i, (ts1, ev1)) in sorted.iter().enumerate() {
         if ev1.category != "hook_pre_guard" || ev1.outcome != "blocked" { continue; }
         blocked += 1;
-        if sorted.iter().skip(i + 1).take_while(|(ts2, _)| *ts2 - *ts1 <= 60).any(|(_, ev2)| ev2.action.eq_ignore_ascii_case(&ev1.action) && matches!(ev2.outcome.as_str(), "success" | "warn")) {
+        let norm_b = normalize_guard_target(&ev1.target_id);
+        let (mut is_override, mut saw_rewrite) = (false, false);
+        for (_, ev2) in sorted.iter().skip(i + 1).take_while(|(ts2, _)| *ts2 - *ts1 <= 60) {
+            if !ev2.action.eq_ignore_ascii_case(&ev1.action) || !matches!(ev2.outcome.as_str(), "success" | "warn") {
+                continue;
+            }
+            let norm_n = normalize_guard_target(&ev2.target_id);
+            if (!norm_b.is_empty() && norm_n == norm_b) || has_explicit_override_flag(ev2) {
+                is_override = true;
+                break;
+            }
+            if !norm_n.is_empty() && norm_n != norm_b {
+                saw_rewrite = true;
+            }
+        }
+        if is_override {
             overridden += 1;
+        } else if saw_rewrite {
+            compliant_rewrites += 1;
         }
     }
     let rate = if blocked > 0 { overridden as f64 / blocked as f64 * 100.0 } else { 0.0 };
     let (status, tripped, detail) = if blocked < 5 { ("observing", false, format!("拦截样本 {}/5 不足", blocked)) }
-        else if rate > 15.0 { ("tripped", true, "拦截后 60s 内同工具频繁放行/成功，检查护栏误杀规则".to_string()) }
-        else { ("ok", false, "误拦重写率可控".to_string()) };
-    GuardrailStatus { id: "G3_FALSE_BLOCK_OVERRIDE".into(), title: "误拦绕过护栏".into(), status: status.into(), tripped, value_summary: format!("override={}/{} ({:.1}%)", overridden, blocked, rate), threshold: "override_rate <= 15.0% (blocked >= 5)".into(), detail }
+        else if rate > 15.0 { ("tripped", true, "拦截后 60s 内同目标频繁放行/绕过，检查护栏误杀规则".to_string()) }
+        else { ("ok", false, "真实同目标绕过率可控（合规改写已单列）".to_string()) };
+    GuardrailStatus { id: "G3_FALSE_BLOCK_OVERRIDE".into(), title: "误拦绕过护栏".into(), status: status.into(), tripped, value_summary: format!("override={}/{} ({:.1}%), compliant_rewrites={}", overridden, blocked, rate, compliant_rewrites), threshold: "override_rate <= 15.0% (blocked >= 5)".into(), detail }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -538,28 +610,44 @@ fn eval_a1_transitional_token_roi(inputs: &EvalInputs) -> (ClaimVerdict, Option<
 
 fn eval_r1_benchmark_and_runtime_floor(inputs: &EvalInputs) -> ClaimVerdict {
     let bench = inputs.benchmark_runs.iter().find(|r| r.suite_name == "full");
-    let (mut web_n, mut web_f, mut daemon_n, mut daemon_us) = (0usize, 0usize, 0usize, 0i64);
+    let (mut web_n, mut web_f) = (0usize, 0usize);
+    let mut daemon_samples: Vec<(i64, &str, f64)> = Vec::new();
     for ev in &inputs.audit_events {
         match ev.category.as_str() {
             "web_api" => { web_n += 1; if matches!(ev.outcome.as_str(), "failed" | "error") { web_f += 1; } }
-            "daemon_cycle" => { daemon_n += 1; daemon_us = daemon_us.saturating_add(ev.elapsed_us.max(0)); }
+            "daemon_cycle" => {
+                let dur_ms = ev.before_after_delta.get("core_elapsed_ms")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or_else(|| ev.elapsed_us.max(0) as f64 / 1000.0);
+                let ts = DateTime::parse_from_rfc3339(&ev.created_at).map(|dt| dt.timestamp_millis()).unwrap_or(0);
+                daemon_samples.push((ts, ev.created_at.as_str(), dur_ms));
+            }
             _ => {}
         }
     }
+    let daemon_n = daemon_samples.len();
+    daemon_samples.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+    let mut recent_durs: Vec<f64> = daemon_samples.into_iter().take(20).map(|(_, _, ms)| ms).collect();
+    recent_durs.sort_by(f64::total_cmp);
+    let daemon_p50_ms = match recent_durs.len() {
+        0 => 0.0,
+        n if n % 2 == 1 => recent_durs[n / 2],
+        n => (recent_durs[n / 2 - 1] + recent_durs[n / 2]) / 2.0,
+    };
     let web_fail_pct = if web_n > 0 { web_f as f64 / web_n as f64 * 100.0 } else { 0.0 };
-    let daemon_ms = if daemon_n > 0 { daemon_us as f64 / daemon_n as f64 / 1000.0 } else { 0.0 };
     let runtime_total = web_n + daemon_n;
     let bench_miss = bench.is_some_and(|r| !r.sla_passed);
     let bench_pass = bench.is_some_and(|r| r.sla_passed && r.overall_token_savings_pct >= 90.0);
-    let severe_rt = (web_n > 0 && web_fail_pct > 5.0) || (daemon_n > 0 && daemon_ms > 15_000.0);
-    let rt_pass = runtime_total >= 5 && (web_n == 0 || web_fail_pct <= 2.0) && (daemon_n == 0 || daemon_ms <= 10_000.0);
+    let severe_rt = (web_n > 0 && web_fail_pct > 5.0) || (daemon_n > 0 && daemon_p50_ms > 15_000.0);
+    let rt_pass = runtime_total >= 5 && (web_n == 0 || web_fail_pct <= 2.0) && (daemon_n == 0 || daemon_p50_ms <= 10_000.0);
     let (st, score, gap) = if bench.is_none() && runtime_total < 5 { (ClaimStatus::InsufficientData, 0.0, "缺少 full 基准基线且运行时样本 < 5".to_string()) }
-        else if bench_miss || severe_rt { (ClaimStatus::Miss, 30.0, format!("底盘门槛违例: bench_miss={}, web_fail={:.1}%, daemon_avg={:.0}ms", bench_miss, web_fail_pct, daemon_ms)) }
+        else if bench_miss || severe_rt { (ClaimStatus::Miss, 30.0, format!("底盘门槛违例: bench_miss={}, web_fail={:.1}%, daemon_p50={:.0}ms", bench_miss, web_fail_pct, daemon_p50_ms)) }
         else if (bench_pass || bench.is_none()) && (rt_pass || runtime_total == 0) { (ClaimStatus::Pass, 92.0, "基准 SLA 与运行时底盘健康".to_string()) }
-        else { (ClaimStatus::Partial, 68.0, format!("单维待补齐: bench={}, web_fail={:.1}%, daemon_avg={:.0}ms", bench_pass, web_fail_pct, daemon_ms)) };
+        else { (ClaimStatus::Partial, 68.0, format!("单维待补齐: bench={}, web_fail={:.1}%, daemon_p50={:.0}ms", bench_pass, web_fail_pct, daemon_p50_ms)) };
     let obs_val = bench.map(|r| round2(r.overall_token_savings_pct)).or_else(|| (runtime_total > 0).then_some(round2(web_fail_pct)));
-    mk_claim(PILLAR_BASE_FLOOR, "R1_BENCHMARK_AND_RUNTIME_FLOOR", "基准 SLA 与运行时底盘", "full 基准 SLA 通过且 Web/Daemon 稳定；违例扣减总分 -10", "sla_passed=true, web_fail <= 2%, daemon_avg <= 10s",
-        obs_val, format!("bench={}, web={}/{} ({:.1}% fail), daemon={} (avg {:.0}ms)", bench.map(|r| format!("{}({:.1}%)", if r.sla_passed { "ok" } else { "FAIL" }, r.overall_token_savings_pct)).unwrap_or_else(|| "none".into()), web_f, web_n, web_fail_pct, daemon_n, daemon_ms),
+    mk_claim(PILLAR_BASE_FLOOR, "R1_BENCHMARK_AND_RUNTIME_FLOOR", "基准 SLA 与运行时底盘", "full 基准 SLA 通过且 Web/Daemon 稳定；违例扣减总分 -10", "sla_passed=true, web_fail <= 2%, daemon_p50 <= 10s",
+        obs_val, format!("bench={}, web={}/{} ({:.1}% fail), daemon={} (recent20_p50 {:.0}ms)", bench.map(|r| format!("{}({:.1}%)", if r.sla_passed { "ok" } else { "FAIL" }, r.overall_token_savings_pct)).unwrap_or_else(|| "none".into()), web_f, web_n, web_fail_pct, daemon_n, daemon_p50_ms),
         runtime_total + usize::from(bench.is_some()), st, score, gap, "优先修复 benchmark SLA 或运行时高失败端点")
 }
 
@@ -589,13 +677,35 @@ fn parse_rfc3339_ts(raw: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.timestamp())
 }
 
-fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
+pub(super) fn is_tdd_compile_or_test(ev: &AuditEventRecord) -> bool {
+    const KEYS: &[&str] = &["error_snippet", "root_cause", "error", "reason", "detail"];
+    const PROTECT: &[&str] = &[
+        "no such file or directory", "enoent", "permission denied", "connection refused",
+        "address already in use", "command not found", "timed out", "context canceled",
+        "output was truncated", "target content not found", "尚未初始化",
+        "解析配置文件 toml 失败", "usage: ", "unrecognized arguments",
+        "unexpected argument", "exited with code 22",
+    ];
+    const EXCLUDE: &[&str] = &[
+        "cargo test", "pytest", "error[e", "test result: failed", "assertionerror", "compile_or_test",
+        "[build_test:", "compiling ", "could not compile", "exited with code 101",
+        "clippy::", "cargo clippy", "cargo check", "cargo build",
+        "file \"<stdin>\"", "file \"<string>\"",
+        "[fail] expect=", "evolution_manifest.py", "code_hygiene.py",
+        "verify-bench", "verify_presentations.py",
+    ];
     let Some(obj) = ev.before_after_delta.as_object() else { return false; };
-    ["error_snippet", "root_cause", "error", "reason", "detail"].iter().any(|key| {
-        obj.get(*key).and_then(Value::as_str).is_some_and(|s| {
-            let low = s.to_ascii_lowercase();
-            ["cargo test", "pytest", "error[e", "test result: failed", "assertionerror", "compile_or_test"].iter().any(|pat| low.contains(pat))
-        })
+    let texts: Vec<String> = KEYS.iter()
+        .filter_map(|k| obj.get(*k).and_then(Value::as_str))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if texts.iter().any(|low| PROTECT.iter().any(|p| low.contains(p))) {
+        return false;
+    }
+    texts.iter().any(|low| {
+        EXCLUDE.iter().any(|pat| low.contains(pat))
+            || (low.contains("running ") && low.contains(" test"))
+            || (low.contains("suites=") && low.contains("failed="))
     })
 }
 

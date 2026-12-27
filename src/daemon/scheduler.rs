@@ -8,6 +8,8 @@ use crate::fact::property_graph::PropertyGraphOrganizer;
 use crate::memory::lifecycle::MemoryLifecycleManager;
 use crate::scanner::state_machine::ScanStateMachine;
 
+const MAX_DAEMON_SYNC_ENRICH_BATCH: usize = 2;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchedulerCycleReport {
     pub synced_processes: usize,
@@ -37,6 +39,10 @@ pub struct SchedulerCycleReport {
     pub stale_session_ledgers: usize,
     #[serde(default)]
     pub anti_entropy_health_score: f64,
+    #[serde(default)]
+    pub core_elapsed_ms: u64,
+    #[serde(default)]
+    pub enrichment_elapsed_ms: u64,
 }
 
 fn default_scheduler_vqueue() -> Arc<VirtualQueueScheduler> {
@@ -225,8 +231,13 @@ impl BackgroundScheduler {
 
         // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型)
         let cfg = crate::config::Config::load_effective_or_default();
+        let mut enrichment_elapsed_us: i64 = 0;
         let assets_enriched = if cfg.annotation.enabled && cfg.annotation.auto_enrich_batch_size > 0 {
-            let batch_size = cfg.annotation.auto_enrich_batch_size;
+            let t_enrich = std::time::Instant::now();
+            let batch_size = cfg
+                .annotation
+                .auto_enrich_batch_size
+                .min(MAX_DAEMON_SYNC_ENRICH_BATCH);
             let annotator = crate::scanner::OllamaAnnotator::new(self.storage.clone(), cfg.annotation.clone());
             let enriched = annotator
                 .enrich_pending_assets(batch_size, None)
@@ -235,6 +246,7 @@ impl BackgroundScheduler {
             if let Err(e) = annotator.embed_pending_assets(batch_size * 2, None) {
                 eprintln!("[Scheduler][WARN] 资产向量补全失败: {}", e);
             }
+            enrichment_elapsed_us = t_enrich.elapsed().as_micros() as i64;
             enriched
         } else {
             0
@@ -348,6 +360,11 @@ impl BackgroundScheduler {
             }
         }
 
+        let total_elapsed_us = t0.elapsed().as_micros() as i64;
+        let core_elapsed_ms =
+            (total_elapsed_us.saturating_sub(enrichment_elapsed_us).max(0) / 1000) as u64;
+        let enrichment_elapsed_ms = (enrichment_elapsed_us.max(0) / 1000) as u64;
+
         let report = SchedulerCycleReport {
             synced_processes,
             graph_nodes_updated: graph_nodes,
@@ -366,6 +383,8 @@ impl BackgroundScheduler {
             audit_outbox_flushed,
             stale_session_ledgers,
             anti_entropy_health_score,
+            core_elapsed_ms,
+            enrichment_elapsed_ms,
         };
 
         crate::audit::AuditLogger::record_best_effort(
@@ -378,7 +397,7 @@ impl BackgroundScheduler {
             )
             .with_target("host", "agent-body-daemon")
             .with_outcome("success")
-            .with_elapsed_us(t0.elapsed().as_micros() as i64)
+            .with_elapsed_us(total_elapsed_us)
             .with_delta(serde_json::to_value(&report).unwrap_or_default()),
         );
 
@@ -510,6 +529,38 @@ mod tests {
         assert!(
             !meta.branch_db.exists(),
             "expired branch db should be deleted by scheduler GC"
+        );
+    }
+
+    #[test]
+    fn test_scheduler_cycle_report_timing_and_serde_defaults() {
+        assert_eq!(MAX_DAEMON_SYNC_ENRICH_BATCH, 2);
+
+        let legacy_json = serde_json::json!({
+            "synced_processes": 1,
+            "graph_nodes_updated": 2,
+            "graph_edges_updated": 3,
+            "memory_conflicts_found": 0,
+            "scan_job_resumed": false,
+            "expired_locks_cleaned": 0,
+            "assets_enriched": 0
+        });
+        let decoded: SchedulerCycleReport =
+            serde_json::from_value(legacy_json).expect("deserialize legacy report");
+        assert_eq!(decoded.core_elapsed_ms, 0);
+        assert_eq!(decoded.enrichment_elapsed_ms, 0);
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let scheduler = BackgroundScheduler::new(storage);
+        let report = scheduler.run_inspection_cycle().expect("run cycle");
+        let val = serde_json::to_value(&report).expect("serialize report");
+        assert_eq!(
+            val.get("core_elapsed_ms").and_then(|v| v.as_u64()),
+            Some(report.core_elapsed_ms)
+        );
+        assert_eq!(
+            val.get("enrichment_elapsed_ms").and_then(|v| v.as_u64()),
+            Some(report.enrichment_elapsed_ms)
         );
     }
 }

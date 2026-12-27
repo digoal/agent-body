@@ -940,4 +940,134 @@ mod tests {
         assert!(report.decision_queue.iter().any(|d| d.action == "SUNSET" && d.pillar == PILLAR_QUADRANT_A));
         Ok(())
     }
+
+    #[test]
+    fn test_v2_g3_ignores_different_target_rewrites_and_counts_same_target_override() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        for i in 0..6 {
+            let base = i * 100;
+            add_audit_row(&storage, "hook_pre_guard", "run_command", "rm -rf /tmp/foo", "blocked", serde_json::json!({}), base);
+            add_audit_row(&storage, "hook_post_exec", "run_command", "ls /tmp/foo", "success", serde_json::json!({}), base + 10);
+        }
+        let report_ok = ProductEvolutionEngine::evaluate(&storage, "7d", 5);
+        let g3_ok = report_ok.guardrails.iter().find(|g| g.id == "G3_FALSE_BLOCK_OVERRIDE").expect("g3");
+        assert!(!g3_ok.tripped);
+        assert_eq!(g3_ok.status, "ok");
+        assert!(g3_ok.value_summary.contains("override=0/6 (0.0%)"));
+        assert!(g3_ok.value_summary.contains("compliant_rewrites=6"));
+
+        let storage2 = Storage::open_in_memory()?;
+        for i in 0..6 {
+            let base = i * 100;
+            add_audit_row(&storage2, "hook_pre_guard", "run_command", "rm   -rf   /tmp/foo", "blocked", serde_json::json!({}), base);
+            let follow_target = if i == 0 { "echo safe" } else { "rm -rf /tmp/foo" };
+            let delta = if i == 0 { serde_json::json!({"override": true}) } else { serde_json::json!({}) };
+            add_audit_row(&storage2, "hook_post_exec", "run_command", follow_target, "success", delta, base + 15);
+        }
+        let report_trip = ProductEvolutionEngine::evaluate(&storage2, "7d", 5);
+        let g3_trip = report_trip.guardrails.iter().find(|g| g.id == "G3_FALSE_BLOCK_OVERRIDE").expect("g3");
+        assert!(g3_trip.tripped);
+        assert!(g3_trip.value_summary.contains("override=6/6 (100.0%)"));
+        assert!(g3_trip.value_summary.contains("compliant_rewrites=0"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_c4_excludes_extended_tdd_and_preserves_env_errors() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let tdd_samples = [
+            "exited with code 101",
+            "[build_test:failed] Compiling agent-body",
+            "Traceback (most recent call last): File \"<stdin>\", line 1",
+            "[FAIL] expect=ok got=err",
+        ];
+        for (i, msg) in tdd_samples.iter().enumerate() {
+            add_audit_row(
+                &storage, "hook_post_recovery", "run_command", "cmd", "failed",
+                serde_json::json!({"error_snippet": msg}), (i as i64) * 30,
+            );
+        }
+        let env_samples = [
+            "No such file or directory: /tmp/missing",
+            "Agent Body 尚未初始化",
+            "curl exited with code 22",
+        ];
+        for (i, msg) in env_samples.iter().enumerate() {
+            add_audit_row(
+                &storage, "hook_post_recovery", "run_command", "cmd", "failed",
+                serde_json::json!({"error_snippet": msg}), 200 + (i as i64) * 30,
+            );
+        }
+        for i in 0..2 {
+            add_audit_row(
+                &storage, "hook_post_recovery", "run_command", "cmd", "recovered",
+                serde_json::json!({}), 400 + (i as i64) * 30,
+            );
+        }
+        let report = ProductEvolutionEngine::evaluate(&storage, "7d", 5);
+        let c4 = report.claims.iter().find(|c| c.id == "C4_AOPCC_TRUE_RECOVERY").expect("c4");
+        assert_eq!(c4.sample_size, 5);
+        assert!(c4.observed_summary.contains("env=2/5 (40.0%)"));
+        assert!(c4.observed_summary.contains("excl_tdd=4"));
+        let total_clustered: usize = report.missing_capability_clusters.iter().map(|c| c.count).sum();
+        assert_eq!(total_clustered, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_r1_uses_core_elapsed_ms_and_recent20_median() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        // 5 very old 522s outliers that should not poison recent-20 median
+        for i in 0..5 {
+            let ts = (Utc::now() - Duration::hours(48) + Duration::seconds(i)).to_rfc3339();
+            let rec = AuditEventRecord {
+                event_id: format!("ev-old-{i}"), trace_id: "t-old".into(), session_id: "s-old".into(),
+                domain: "IN_AGENT".into(), actor_kind: "daemon".into(), actor_id: "daemon".into(),
+                source_channel: "daemon".into(), category: "daemon_cycle".into(), action: "tick".into(),
+                target_type: "daemon".into(), target_id: "cycle".into(), concurrency_mode: None,
+                outcome: "success".into(), before_after_delta: serde_json::json!({}),
+                elapsed_us: 522_000_000, evidence_sha256: "0".into(), created_at: ts,
+            };
+            storage.provider().insert_audit_event(&rec)?;
+        }
+        // 20 recent fast cycles where elapsed_us is large but core_elapsed_ms is small
+        for i in 0..20 {
+            let ts = (Utc::now() - Duration::seconds(200 - i)).to_rfc3339();
+            let rec = AuditEventRecord {
+                event_id: format!("ev-new-{i}"), trace_id: "t-new".into(), session_id: "s-new".into(),
+                domain: "IN_AGENT".into(), actor_kind: "daemon".into(), actor_id: "daemon".into(),
+                source_channel: "daemon".into(), category: "daemon_cycle".into(), action: "tick".into(),
+                target_type: "daemon".into(), target_id: "cycle".into(), concurrency_mode: None,
+                outcome: "success".into(), before_after_delta: serde_json::json!({"core_elapsed_ms": 1200.0}),
+                elapsed_us: 40_000_000, evidence_sha256: "0".into(), created_at: ts,
+            };
+            storage.provider().insert_audit_event(&rec)?;
+        }
+        let report = ProductEvolutionEngine::evaluate(&storage, "7d", 5);
+        let r1 = report.claims.iter().find(|c| c.id == "R1_BENCHMARK_AND_RUNTIME_FLOOR").expect("r1");
+        assert_eq!(r1.status, ClaimStatus::Pass);
+        assert!(r1.observed_summary.contains("daemon=25 (recent20_p50 1200ms)"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_decision_queue_groups_dark_activate_and_sunset_rows() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let report = ProductEvolutionEngine::evaluate(&storage, "7d", 5);
+        let dark_activate_rows: Vec<_> = report.decision_queue.iter()
+            .filter(|d| d.target_id.starts_with("dark_activate:"))
+            .collect();
+        let sunset_group_rows: Vec<_> = report.decision_queue.iter()
+            .filter(|d| d.target_id.starts_with("sunset_group:"))
+            .collect();
+        assert!(!dark_activate_rows.is_empty());
+        assert!(dark_activate_rows.len() <= 4);
+        assert!(!sunset_group_rows.is_empty());
+        assert!(sunset_group_rows.len() <= 2);
+        // No individual cli:/mcp: adoption rows remain in decision_queue
+        assert!(!report.decision_queue.iter().any(|d| d.target_id.starts_with("cli:") || d.target_id.starts_with("mcp:")));
+        // Adoption items themselves are completely preserved
+        assert!(!report.adoption.items.is_empty());
+        Ok(())
+    }
 }

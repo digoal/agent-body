@@ -40,6 +40,18 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_command_canceled_or_timeout(tool_name, err_lower, t0) {
         return Some(rx);
     }
+    if let Some(rx) = diagnose_agent_body_not_initialized(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_config_toml_parse_error(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_cli_usage_error(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_local_http_auth_or_curl_error(err_lower, t0) {
+        return Some(rx);
+    }
     None
 }
 
@@ -320,6 +332,102 @@ fn diagnose_command_canceled_or_timeout(
     })
 }
 
+fn diagnose_agent_body_not_initialized(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("agent body 尚未初始化")
+        || (err_lower.contains("未找到") && err_lower.contains("config.toml")))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "AGENT_BODY_NOT_INITIALIZED".to_string(),
+        target: "config:agent-body".to_string(),
+        root_cause: "Agent Body 尚未完成初始化或未找到有效的 config.toml 配置文件".to_string(),
+        recovery_actions: vec![
+            "运行 `agent-body init` 初始化默认配置与状态目录（`~/.agent-body/`）".to_string(),
+            "若使用自定义状态目录，请先设置环境变量 `AGENT_BODY_CONFIG=<config.toml path>` 后重试".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_config_toml_parse_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("解析配置文件 toml 失败")
+        || err_lower.contains("toml parse error")
+        || (err_lower.contains("expected") && err_lower.contains("toml")))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "CONFIG_TOML_PARSE_ERROR".to_string(),
+        target: "config:toml".to_string(),
+        root_cause: "TOML 配置文件语法错误或字段格式不合法，导致解析失败".to_string(),
+        recovery_actions: vec![
+            "检查报错指明的行号与配置文件路径下的 TOML 语法（引号、逗号、表头与类型匹配）".to_string(),
+            "确认环境变量 `AGENT_BODY_CONFIG` 是否指向预期的 `config.toml` 文件".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_cli_usage_error(err_lower: &str, t0: Instant) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("usage: ")
+        || err_lower.contains("unrecognized arguments")
+        || err_lower.contains("unexpected argument")
+        || err_lower.contains("unknown flag")
+        || err_lower.contains("the following arguments are required"))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "CLI_USAGE_ERROR".to_string(),
+        target: "cli:usage".to_string(),
+        root_cause: "命令行参数名、子命令或必填参数与工具实际接口不匹配".to_string(),
+        recovery_actions: vec![
+            "先运行 `<command> --help` 确认受支持的 flags/子命令与必填参数后再重试（勿凭印象猜测 CLI 参数）".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_local_http_auth_or_curl_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    let is_curl = err_lower.contains("curl") || err_lower.contains("exited with code 22");
+    let is_http_fail = err_lower.contains("401")
+        || err_lower.contains("403")
+        || err_lower.contains("unauthorized")
+        || err_lower.contains("code 22")
+        || err_lower.contains("failed to connect");
+    if !(is_curl && is_http_fail) {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "LOCAL_HTTP_AUTH_OR_CURL_ERROR".to_string(),
+        target: "http:local".to_string(),
+        root_cause: "本地 HTTP/curl 请求鉴权失败（401/403）或返回 HTTP 错误/连接异常".to_string(),
+        recovery_actions: vec![
+            "访问本地 `127.0.0.1:8756` API 时请从 `~/.agent-body/config.toml` 读取并附加 `Authorization: Bearer <token>` 请求头（严禁打印明文 token）".to_string(),
+            "若非鉴权问题，请执行 `curl -i` 查看响应头与状态码，或用 `systemctl is-active` / `body_port_check` 排查目标服务健康状态".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
 fn count_lines_fast(path: &Path) -> Option<usize> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.is_empty() {
@@ -373,9 +481,27 @@ fn extract_missing_path(args: &Value, combined_err: &str) -> Option<String> {
         }
     }
 
+    static REL_PATH_RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let rel_path_re = REL_PATH_RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(?:^|:\s+)((?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*|[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+)\s*:\s*(?:no such file or directory|enoent|does not exist)"#,
+        )
+        .ok()
+    });
+    if let Some(re) = rel_path_re {
+        if let Some(cap) = re.captures(combined_err) {
+            if let Some(m) = cap.get(1) {
+                let p = m.as_str().trim();
+                if !p.is_empty() {
+                    return Some(p.to_string());
+                }
+            }
+        }
+    }
+
     static UNIX_PATH_RE: OnceLock<Option<Regex>> = OnceLock::new();
-    let unix_path_re =
-        UNIX_PATH_RE.get_or_init(|| Regex::new(r#"(/[^\s:'"`)\]]{2,260})"#).ok());
+    let unix_path_re = UNIX_PATH_RE
+        .get_or_init(|| Regex::new(r#"(?:^|[\s:'"`(\[])(/[^\s:'"`)\]]{2,260})"#).ok());
     if let Some(re) = unix_path_re {
         if let Some(cap) = re.captures(combined_err) {
             if let Some(m) = cap.get(1) {
@@ -403,4 +529,110 @@ fn extract_valid_basename(raw_path: &str) -> Option<String> {
         return None;
     }
     Some(name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_ext(err: &str) -> Option<FailureRecoveryPrescription> {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let err_lower = err.to_lowercase();
+        diagnose_extended_rules(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "test"}),
+            &err_lower,
+            err,
+            Instant::now(),
+        )
+    }
+
+    #[test]
+    fn test_four_new_local_recovery_rules() {
+        let rx_init = run_ext("Error: Agent Body 尚未初始化，请先运行 init")
+            .expect("AGENT_BODY_NOT_INITIALIZED");
+        assert_eq!(rx_init.failure_kind, "AGENT_BODY_NOT_INITIALIZED");
+        assert!(rx_init
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("agent-body init")));
+
+        let rx_init_cfg = run_ext("错误：未找到 /custom/dir/config.toml")
+            .expect("AGENT_BODY_NOT_INITIALIZED via config.toml");
+        assert_eq!(rx_init_cfg.failure_kind, "AGENT_BODY_NOT_INITIALIZED");
+
+        let rx_toml = run_ext("解析配置文件 TOML 失败: line 12 expected '='")
+            .expect("CONFIG_TOML_PARSE_ERROR");
+        assert_eq!(rx_toml.failure_kind, "CONFIG_TOML_PARSE_ERROR");
+        assert!(rx_toml
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("AGENT_BODY_CONFIG")));
+
+        let rx_toml_en = run_ext("TOML parse error at line 3, column 1")
+            .expect("CONFIG_TOML_PARSE_ERROR en");
+        assert_eq!(rx_toml_en.failure_kind, "CONFIG_TOML_PARSE_ERROR");
+
+        let rx_cli = run_ext("citizen_sync.py: error: unrecognized arguments: --check")
+            .expect("CLI_USAGE_ERROR");
+        assert_eq!(rx_cli.failure_kind, "CLI_USAGE_ERROR");
+        assert!(rx_cli
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("--help")));
+
+        let rx_cli_flag =
+            run_ext("Error: unknown flag: --dry-run").expect("CLI_USAGE_ERROR flag");
+        assert_eq!(rx_cli_flag.failure_kind, "CLI_USAGE_ERROR");
+
+        let rx_http =
+            run_ext("curl: (22) The requested URL returned error: 401 Unauthorized")
+                .expect("LOCAL_HTTP_AUTH_OR_CURL_ERROR");
+        assert_eq!(rx_http.failure_kind, "LOCAL_HTTP_AUTH_OR_CURL_ERROR");
+        assert!(rx_http
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("127.0.0.1:8756") && a.contains("Authorization: Bearer")));
+
+        let rx_http_22 = run_ext("Command exited with code 22")
+            .expect("LOCAL_HTTP_AUTH_OR_CURL_ERROR code 22");
+        assert_eq!(rx_http_22.failure_kind, "LOCAL_HTTP_AUTH_OR_CURL_ERROR");
+    }
+
+    #[test]
+    fn test_extract_missing_path_variants() {
+        let empty = serde_json::json!({});
+        assert_eq!(
+            extract_missing_path(
+                &empty,
+                "ls: cannot access 'src/cli/': No such file or directory"
+            )
+            .as_deref(),
+            Some("src/cli/")
+        );
+        assert_eq!(
+            extract_missing_path(
+                &empty,
+                "wc: /root/new/tmp/ab_eval/results_private.jsonl: No such file or directory"
+            )
+            .as_deref(),
+            Some("/root/new/tmp/ab_eval/results_private.jsonl")
+        );
+        assert_eq!(
+            extract_missing_path(
+                &empty,
+                "rg: src/scanner/asset_search.rs: No such file or directory (os error 2)"
+            )
+            .as_deref(),
+            Some("src/scanner/asset_search.rs")
+        );
+    }
+
+    #[test]
+    fn test_normal_rust_failures_return_none() {
+        assert!(run_ext("Command exited with code 101").is_none());
+        assert!(run_ext("running 4 tests\ntest foo::bar ... FAILED").is_none());
+        assert!(run_ext("error[E0308]: mismatched types\n  expected `u32`, found `&str`").is_none());
+    }
 }
