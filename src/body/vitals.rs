@@ -395,6 +395,17 @@ impl HomeostasisVitalsEngine {
             recommended_l1_actions.push("审计免疫可溯度偏低，检查双域脱敏与 SHA-256 留痕".to_string());
         }
 
+        let drift_conflict_warns = audits
+            .iter()
+            .filter(|a| a.category == "drift_conflict" && a.outcome == "warn")
+            .count();
+        if drift_conflict_warns > 0 {
+            recommended_l1_actions.push(format!(
+                "检测到 {} 条 OUT_OF_AGENT 物理漂移冲突，建议核查活跃协作锁与交接胶囊状态",
+                drift_conflict_warns
+            ));
+        }
+
         let overall_raw = sensory_score * 0.25
             + reflex_score * 0.20
             + memory_score * 0.20
@@ -450,7 +461,15 @@ impl HomeostasisVitalsEngine {
                 weight_pct: 15,
                 score: immune_score,
                 status: Self::status_from_score(immune_score),
-                detail: format!("抽检最近 {} 条双域审计流水", audits.len()),
+                detail: if drift_conflict_warns > 0 {
+                    format!(
+                        "抽检最近 {} 条双域审计流水 · 漂移冲突 {} 条",
+                        audits.len(),
+                        drift_conflict_warns
+                    )
+                } else {
+                    format!("抽检最近 {} 条双域审计流水", audits.len())
+                },
             },
         ];
 
@@ -504,6 +523,26 @@ impl HomeostasisVitalsEngine {
                 rec.ghost_fact_nodes_pruned,
                 rec.duplicate_memories_archived
             ));
+        }
+
+        // 4. 抗熵增 6 维只读体检联动（严格只读，绝不自动调用 repair）
+        if let Ok(ae) = crate::feedback::anti_entropy::AntiEntropyEngine::audit(storage) {
+            if ae.total_defects > 0 {
+                let zombie_count = ae
+                    .dimensions
+                    .iter()
+                    .find(|d| d.key == "catalog_liveness")
+                    .map(|d| d.defect_count)
+                    .unwrap_or(0);
+                let fts_mismatch = ae.fts_details.iter().filter(|d| !d.consistent).count();
+                actions_executed.push(format!(
+                    "anti_entropy_audit: health={:.1}/100 defects={} zombies={} fts_mismatch={} (只读体检，可按需运行 `agent-body feedback anti-entropy --repair`)",
+                    ae.health_score,
+                    ae.total_defects,
+                    zombie_count,
+                    fts_mismatch,
+                ));
+            }
         }
 
         let after = Self::assess(storage);
@@ -789,5 +828,100 @@ mod tests {
         assert!(fresh.is_finite() && (0.0..=100.0).contains(&fresh));
         let cached = max_disk_used_pct_with_ttl(Duration::from_secs(15));
         assert!(cached.is_finite() && (0.0..=100.0).contains(&cached));
+    }
+
+    #[test]
+    fn test_vitals_detects_drift_conflict_warns_without_changing_immune_score() {
+        let storage = Storage::open_in_memory().expect("open");
+        let baseline = HomeostasisVitalsEngine::assess(&storage);
+        let base_immune = baseline
+            .dimensions
+            .iter()
+            .find(|d| d.key == "immune_traceability")
+            .expect("immune_traceability");
+        assert!(!base_immune.detail.contains("漂移冲突"));
+        assert!(!baseline
+            .recommended_l1_actions
+            .iter()
+            .any(|a| a.contains("物理漂移冲突")));
+
+        // 注入 1 条 OUT_OF_AGENT drift_conflict warn 审计记录
+        AuditLogger::record_best_effort(
+            &storage,
+            AuditEventInput::out_of_agent(
+                "watcher_inotify",
+                "watcher",
+                "drift_conflict",
+                "out_of_agent_drift_conflict",
+            )
+            .with_target("file", "/tmp/conflict_demo.rs")
+            .with_outcome("warn"),
+        );
+
+        let after = HomeostasisVitalsEngine::assess(&storage);
+        let after_immune = after
+            .dimensions
+            .iter()
+            .find(|d| d.key == "immune_traceability")
+            .expect("immune_traceability");
+        assert_eq!(after_immune.score, base_immune.score);
+        assert!(
+            after_immune.detail.contains(" · 漂移冲突 1 条"),
+            "detail 应精准包含漂移冲突 1 条，实测: {}",
+            after_immune.detail
+        );
+        assert!(
+            after
+                .recommended_l1_actions
+                .iter()
+                .any(|a| a.contains("检测到 1 条 OUT_OF_AGENT 物理漂移冲突")),
+            "recommended_l1_actions 应包含漂移冲突建议，实测: {:?}",
+            after.recommended_l1_actions
+        );
+    }
+
+    #[test]
+    fn test_l1_heal_reports_anti_entropy_audit_read_only() {
+        let storage = Storage::open_in_memory().expect("open");
+        let orphan_path = "/tmp/vitals_ae_orphan_segment.md".to_string();
+        storage
+            .replace_asset_segments(
+                &orphan_path,
+                &[crate::storage::models::AssetSegmentRecord {
+                    id: "seg-vitals-orphan-1".to_string(),
+                    asset_path: orphan_path.clone(),
+                    segment_index: 0,
+                    segment_kind: "paragraph".to_string(),
+                    locator: "L1-L1".to_string(),
+                    title: Some("orphan".to_string()),
+                    content_text: "orphan segment body for vitals read-only audit".to_string(),
+                    semantic_summary: "orphan".to_string(),
+                    entities_json: "[]".to_string(),
+                    modality: "text".to_string(),
+                    extraction_tier: "L1".to_string(),
+                    content_sha256: "abc".to_string(),
+                    embedding: Vec::new(),
+                    updated_at: None,
+                }],
+            )
+            .expect("seed orphan segment");
+
+        let heal = HomeostasisVitalsEngine::run_l1_autonomic_heal(&storage).expect("heal");
+        assert!(
+            heal.actions_executed
+                .iter()
+                .any(|a| a.starts_with("anti_entropy_audit:") && a.contains("defects=")),
+            "actions_executed 应包含只读 anti_entropy_audit 条目，实测: {:?}",
+            heal.actions_executed
+        );
+
+        let remaining = storage
+            .list_asset_segments(&orphan_path, 10)
+            .expect("list_asset_segments");
+        assert_eq!(
+            remaining.len(),
+            1,
+            "run_l1_autonomic_heal 必须保持严格只读诊断，绝不得删除孤儿切片"
+        );
     }
 }

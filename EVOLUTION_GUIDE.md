@@ -196,6 +196,13 @@ flowchart LR
 - **`OUT_OF_AGENT` 物理漂移冲突一等信号**：`src/watcher/handler.rs` 新增 `detect_out_of_agent_conflicts` 与 `record_drift_conflict_audit`，在 `fs_watch_sync` / `fs_watch_delete` 路径按路径边界匹配活跃协同锁（`file`/`dir`/`directory`/`workspace`/`path`，跳过已过期锁）及活跃 `BodyCheckpointRecord`（`status="active"`，校验 `workspace_root` 与 `active_files`）；命中冲突时在原事件 delta 补充 `drift_conflict: true`，并写入 `category="drift_conflict"`、`action="out_of_agent_drift_conflict"`、`outcome="warn"` 审计事件。
 - **回放实证驱动的 A 层自动让位推荐器**：`src/hooks/auto_yield.rs` 新增 `AutoYieldRecommendation`、`AUTO_YIELD_SAFETY_INVARIANT`、`recommend_auto_yield_from_replay` 与 `format_auto_yield_recommendation_lines`，并接入 `ReplayBenchBatchReport::auto_yield_recommendation`（`src/hooks/replay_bench.rs`）与 `format_replay_batch_table`（`src/hooks/replay_bench_helpers.rs`）。仅当单客户端样本充分（`sessions >= 2 && tool_executions >= 10 && baseline_bytes > 0`）且某项 A 层机制净省 `< 1%` 基线与 `< 4096 B` 或客户端原生覆盖 `>= 80%` 时输出推荐（三项全低收益时合并为客户端粒度），并始终附带安全不变量声明：**B/C 层安全红线（`shell_guard`、敏感路径拦截、写审计、交接胶囊）永不让位**。
 
+### 4.7 Wave N3b 稳态感知联动、周期审计进化与规范投影摘要对账（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **预防性模块拆分（严格控制单文件 `< 1,000L` 生产行数）**：从 `src/watcher/handler.rs` 拆出 `src/watcher/drift_conflict.rs`（`496L`），`handler.rs` 降至 `496L`（生产 `294L`）；从 `src/hooks/replay_bench.rs` 拆出 `src/hooks/replay_bench_sim.rs`（`115L`），`replay_bench.rs` 生产行数降至 `887L`。
+- **`HomeostasisVitals` 漂移冲突零额外查询感知与 `L1_AUTONOMIC` 只读体检联动**：`src/body/vitals.rs` 直接复用已加载审计列表统计 `category == "drift_conflict" && outcome == "warn"` 的漂移冲突数，提示至 `recommended_l1_actions` 与 `immune_traceability` 维度 `detail`（不改变 `immune_score` 计分权重）；`run_l1_autonomic_heal` 联动只读 `AntiEntropyEngine::audit`，仅在 `total_defects > 0` 时追加健康分与缺陷汇总并提示按需运行 `agent-body feedback anti-entropy --repair`，绝不自动调用 `repair`。
+- **自治周期审计进化（60 分钟节流 + 同轮去重）**：`src/daemon/scheduler.rs` 新增 `audit_evolution_ran` 与 `audit_evolution_hotspots` 字段；在 `!homeostasis_healed`、非 `:memory:` 存储（`resolve_storage_data_dir(&self.storage).is_some()`）且满足 `should_run_periodic_audit_evolution(&self.storage, 60)` 时执行 `AuditEvolutionAnalyzer::run_evolution_cycle(&self.storage, None, false, 3)`（`+0` 额外 LLM Token）。
+- **规范事件流与投影表多重集 SHA-256 只读对账**：`src/storage/canonical.rs` 新增 `CanonicalProjectionDigestReport` 与 `reconcile_audit_projection_digest(provider, limit)`，复用既有 `load_canonical_audit_events` 与 `list_all_audit_events`（`limit == 0` 全量，规避 `query_audit_events` 默认 `50` / 上限 `100_000` 截断）/ `query_audit_events`（`limit > 0` 按 `created_at DESC, event_id DESC` 对称截取最近 `limit.min(100_000)` 条）；基于 7 个同源确定性字段（`evidence_sha256`、`domain`、`category`、`action`、`target_type`、`target_id`、`outcome`）经 `BTreeMap` 多重集与 `sha2::Sha256` 计算 64 位小写 hex 摘要，精准捕获漏写投影、漏写规范流及重复指纹数量漂移。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

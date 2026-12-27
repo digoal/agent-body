@@ -487,6 +487,119 @@ pub(crate) fn backfill_legacy_audit_impl<P: AuditStore + EventLogStore + ?Sized>
     Ok(appended)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CanonicalProjectionDigestReport {
+    pub canonical_count: usize,
+    pub projection_count: usize,
+    pub missing_in_projection: usize,
+    pub missing_in_canonical: usize,
+    pub canonical_sha256: String,
+    pub projection_sha256: String,
+    pub in_sync: bool,
+}
+
+fn canonical_audit_fingerprint(rec: &AuditEventRecord) -> String {
+    // 仅选取两边完全同源、不随自增 ID 或 JSON/时间格式漂移的 7 个确定性字段，
+    // 经 JSON 数组序列化避免 target_id 等自由文本中的分隔符碰撞。
+    serde_json::to_string(&[
+        rec.evidence_sha256.as_str(),
+        rec.domain.as_str(),
+        rec.category.as_str(),
+        rec.action.as_str(),
+        rec.target_type.as_str(),
+        rec.target_id.as_str(),
+        rec.outcome.as_str(),
+    ])
+    .unwrap_or_else(|_| rec.evidence_sha256.clone())
+}
+
+fn multiset_sha256(counts: &std::collections::BTreeMap<String, usize>) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    for (fp, count) in counts {
+        hasher.update(fp.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(count.to_string().as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// 只读对账 `kernel_event_log` 规范审计流与 `audit_events` 投影表的多重集 SHA-256 摘要。
+///
+/// - `limit == 0`：全量对账（投影侧复用既有 `list_all_audit_events()`，规避 `query_audit_events`
+///   默认 `50` 与上限 `100_000` 截断）；
+/// - `limit > 0`：按 `created_at DESC`（同刻按 `event_id DESC`）对称截取两边最近
+///   `limit.min(100_000)` 条，避免单边截断制造假漂移。
+pub fn reconcile_audit_projection_digest(
+    provider: &dyn StorageProvider,
+    limit: usize,
+) -> Result<CanonicalProjectionDigestReport> {
+    let mut canonical_payloads = load_canonical_audit_events(provider)?;
+    let projection_records = if limit == 0 {
+        provider.list_all_audit_events()?
+    } else {
+        let effective_limit = limit.min(100_000);
+        canonical_payloads.sort_by(|a, b| {
+            b.audit_record
+                .created_at
+                .cmp(&a.audit_record.created_at)
+                .then_with(|| b.audit_record.event_id.cmp(&a.audit_record.event_id))
+        });
+        canonical_payloads.truncate(effective_limit);
+        provider.query_audit_events(&AuditQueryFilter {
+            limit: effective_limit,
+            ..Default::default()
+        })?
+    };
+
+    let mut canonical_counts = std::collections::BTreeMap::new();
+    for payload in &canonical_payloads {
+        *canonical_counts
+            .entry(canonical_audit_fingerprint(&payload.audit_record))
+            .or_insert(0usize) += 1;
+    }
+
+    let mut projection_counts = std::collections::BTreeMap::new();
+    for rec in &projection_records {
+        *projection_counts
+            .entry(canonical_audit_fingerprint(rec))
+            .or_insert(0usize) += 1;
+    }
+
+    let mut missing_in_projection = 0usize;
+    let mut missing_in_canonical = 0usize;
+    for (fp, c_count) in &canonical_counts {
+        let p_count = projection_counts.get(fp).copied().unwrap_or(0);
+        missing_in_projection += c_count.saturating_sub(p_count);
+    }
+    for (fp, p_count) in &projection_counts {
+        let c_count = canonical_counts.get(fp).copied().unwrap_or(0);
+        missing_in_canonical += p_count.saturating_sub(c_count);
+    }
+
+    let canonical_sha256 = multiset_sha256(&canonical_counts);
+    let projection_sha256 = multiset_sha256(&projection_counts);
+    let in_sync = missing_in_projection == 0
+        && missing_in_canonical == 0
+        && canonical_sha256 == projection_sha256;
+
+    Ok(CanonicalProjectionDigestReport {
+        canonical_count: canonical_payloads.len(),
+        projection_count: projection_records.len(),
+        missing_in_projection,
+        missing_in_canonical,
+        canonical_sha256,
+        projection_sha256,
+        in_sync,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -747,5 +860,101 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn test_reconcile_audit_projection_digest_in_sync_after_dual_write() {
+        use crate::audit::{AuditEventInput, AuditLogger};
+        use crate::storage::Storage;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for i in 0..3 {
+            let input = AuditEventInput::in_agent("mcp", "asset_op", format!("scan_{i}"))
+                .with_session("sess-reconcile-sync")
+                .with_target("file", format!("/tmp/reconcile-{i}.rs"))
+                .with_outcome("success")
+                .with_delta(serde_json::json!({ "idx": i }))
+                .with_elapsed_us(10 + i as i64);
+            let emitted = AuditLogger::record(&storage, input).expect("audit record");
+            assert!(emitted.is_some());
+        }
+
+        let full = reconcile_audit_projection_digest(storage.provider().as_ref(), 0)
+            .expect("full reconcile");
+        assert!(full.in_sync);
+        assert_eq!(full.canonical_count, 3);
+        assert_eq!(full.projection_count, 3);
+        assert_eq!(full.missing_in_projection, 0);
+        assert_eq!(full.missing_in_canonical, 0);
+        assert_eq!(full.canonical_sha256.len(), 64);
+        assert_eq!(full.canonical_sha256, full.projection_sha256);
+
+        let windowed = reconcile_audit_projection_digest(storage.provider().as_ref(), 2)
+            .expect("windowed reconcile");
+        assert!(windowed.in_sync);
+        assert_eq!(windowed.canonical_count, 2);
+        assert_eq!(windowed.projection_count, 2);
+        assert_eq!(windowed.missing_in_projection, 0);
+        assert_eq!(windowed.missing_in_canonical, 0);
+        assert_eq!(windowed.canonical_sha256, windowed.projection_sha256);
+    }
+
+    #[test]
+    fn test_reconcile_audit_projection_digest_detects_missing_in_canonical() {
+        use crate::audit::{AuditEventInput, AuditLogger};
+        use crate::storage::Storage;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let base = AuditEventInput::in_agent("cli", "asset_op", "scan_base")
+            .with_session("sess-reconcile-proj-only")
+            .with_target("file", "/tmp/base.rs")
+            .with_outcome("success");
+        AuditLogger::record(&storage, base)
+            .expect("record base")
+            .expect("emitted");
+
+        // 绕过 kernel_event_log 仅写 audit_events 投影表
+        let extra = sample_audit("aud-proj-only-1", "2026-12-27T08:00:00+00:00");
+        storage
+            .insert_audit_event(&extra)
+            .expect("insert projection only");
+
+        let report = reconcile_audit_projection_digest(storage.provider().as_ref(), 0)
+            .expect("reconcile");
+        assert!(!report.in_sync);
+        assert_eq!(report.canonical_count, 1);
+        assert_eq!(report.projection_count, 2);
+        assert_eq!(report.missing_in_canonical, 1);
+        assert_eq!(report.missing_in_projection, 0);
+        assert_ne!(report.canonical_sha256, report.projection_sha256);
+    }
+
+    #[test]
+    fn test_reconcile_audit_projection_digest_detects_missing_in_projection() {
+        use crate::audit::{AuditEventInput, AuditLogger};
+        use crate::storage::Storage;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let base = AuditEventInput::in_agent("cli", "asset_op", "scan_base")
+            .with_session("sess-reconcile-canon-only")
+            .with_target("file", "/tmp/base.rs")
+            .with_outcome("success");
+        AuditLogger::record(&storage, base)
+            .expect("record base")
+            .expect("emitted");
+
+        // 仅写 kernel_event_log 规范事件流，不写 audit_events 投影表
+        let extra = sample_audit("aud-canon-only-1", "2026-12-27T08:00:01+00:00");
+        record_audit_event(storage.provider().as_ref(), &extra, None)
+            .expect("append canonical only");
+
+        let report = reconcile_audit_projection_digest(storage.provider().as_ref(), 0)
+            .expect("reconcile");
+        assert!(!report.in_sync);
+        assert_eq!(report.canonical_count, 2);
+        assert_eq!(report.projection_count, 1);
+        assert_eq!(report.missing_in_projection, 1);
+        assert_eq!(report.missing_in_canonical, 0);
+        assert_ne!(report.canonical_sha256, report.projection_sha256);
     }
 }

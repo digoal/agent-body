@@ -40,6 +40,7 @@ pub(crate) mod shell_guard_ports;
 pub(crate) mod shell_guard_script;
 pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
+pub(crate) mod replay_bench_sim;
 pub(crate) mod session_context;
 pub mod sovereign_ledger;
 pub mod telemetry_sink;

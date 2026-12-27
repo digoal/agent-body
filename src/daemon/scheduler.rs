@@ -45,6 +45,35 @@ pub struct SchedulerCycleReport {
     pub core_elapsed_ms: u64,
     #[serde(default)]
     pub enrichment_elapsed_ms: u64,
+    #[serde(default)]
+    pub audit_evolution_ran: bool,
+    #[serde(default)]
+    pub audit_evolution_hotspots: usize,
+}
+
+fn should_run_periodic_audit_evolution(storage: &Storage, min_interval_mins: i64) -> bool {
+    let rows = match storage.query_audit_events(&crate::storage::models::AuditQueryFilter {
+        category: Some("audit_evolution".to_string()),
+        limit: 1,
+        ..Default::default()
+    }) {
+        Ok(rows) => rows,
+        Err(_) => return false,
+    };
+    let Some(latest) = rows.first() else {
+        return true;
+    };
+    let raw = latest.created_at.trim();
+    let parsed_utc = chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S")
+                .map(|ndt| ndt.and_utc())
+        });
+    match parsed_utc {
+        Ok(ts) => chrono::Utc::now().signed_duration_since(ts).num_minutes() >= min_interval_mins,
+        Err(_) => false,
+    }
 }
 
 fn should_auto_repair_anti_entropy(raw: Option<&str>) -> bool {
@@ -410,6 +439,38 @@ impl BackgroundScheduler {
             }
         }
 
+        // 9.5 周期审计进化（带 60 分钟节流保护、跳过 `:memory:`、同轮 homeostasis_healed 去重；0 额外 LLM Token）
+        let mut audit_evolution_ran = false;
+        let mut audit_evolution_hotspots = 0usize;
+        if !homeostasis_healed
+            && crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some()
+            && should_run_periodic_audit_evolution(&self.storage, 60)
+        {
+            match crate::audit::AuditEvolutionAnalyzer::run_evolution_cycle(
+                &self.storage,
+                None,
+                false,
+                3,
+            ) {
+                Ok(evo) => {
+                    audit_evolution_ran = true;
+                    audit_evolution_hotspots = evo.friction_hotspots.len();
+                    if !evo.downgraded_targets.is_empty() || !evo.friction_hotspots.is_empty() {
+                        println!(
+                            "[Scheduler][AuditEvolution] 周期审计进化完成: evaluated={}, downgraded={}, rehabilitated={}, hotspots={}",
+                            evo.evaluated_events,
+                            evo.downgraded_targets.len(),
+                            evo.rehabilitated_targets.len(),
+                            audit_evolution_hotspots
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[Scheduler][AuditEvolution][WARN] 周期审计进化失败: {}", e);
+                }
+            }
+        }
+
         // 10. 周期性性能快照采样 (>=60 分钟或尚无历史快照时自动留档；若尚无基线则自动设为黄金基线)
         let mut perf_snapshot_captured = false;
         let (snap_metas, baseline_meta) =
@@ -465,6 +526,8 @@ impl BackgroundScheduler {
             anti_entropy_repairs_applied,
             core_elapsed_ms,
             enrichment_elapsed_ms,
+            audit_evolution_ran,
+            audit_evolution_hotspots,
         };
 
         crate::audit::AuditLogger::record_best_effort(
@@ -663,6 +726,53 @@ mod tests {
             Some(report.enrichment_elapsed_ms)
         );
         assert_eq!(decoded.anti_entropy_repairs_applied, 0);
+        assert!(!decoded.audit_evolution_ran);
+        assert_eq!(decoded.audit_evolution_hotspots, 0);
+    }
+
+    #[test]
+    fn test_scheduler_periodic_audit_evolution_throttling() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open file storage");
+        let scheduler = BackgroundScheduler::with_vqueue(
+            storage.clone(),
+            Arc::new(VirtualQueueScheduler::with_defaults(8, 1)),
+            QuotaScope::new(
+                "test-host",
+                "test-repo",
+                "test_scheduler_periodic_audit_evolution_throttling",
+            ),
+        );
+
+        let first = scheduler.run_inspection_cycle().expect("first run cycle");
+        assert!(
+            !first.homeostasis_healed,
+            "fresh file db should not trigger homeostasis heal before periodic audit evolution"
+        );
+        assert!(
+            first.audit_evolution_ran,
+            "first inspection cycle on file db should run periodic audit evolution"
+        );
+
+        let second = scheduler.run_inspection_cycle().expect("second run cycle");
+        assert!(
+            !second.audit_evolution_ran,
+            "immediate second inspection cycle should be throttled by 60m window"
+        );
+
+        let evo_events = storage
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                category: Some("audit_evolution".to_string()),
+                limit: 10,
+                ..Default::default()
+            })
+            .expect("query audit_evolution events");
+        assert_eq!(
+            evo_events.len(),
+            1,
+            "throttled cycle must not append duplicate audit_evolution records"
+        );
     }
 
     #[test]

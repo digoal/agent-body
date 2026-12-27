@@ -1,3 +1,4 @@
+pub mod drift_conflict;
 pub mod handler;
 
 use std::path::{Path, PathBuf};
