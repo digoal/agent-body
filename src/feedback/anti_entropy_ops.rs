@@ -314,7 +314,9 @@ pub(super) fn build_report(provider_name: &str, f: &AuditFindings, elapsed_us: u
 mod tests {
     use super::*;
     use chrono::Duration;
-    use crate::feedback::anti_entropy::extract_missing_mcp_local_path;
+    use crate::feedback::anti_entropy::{
+        asset_needs_refresh, extract_missing_mcp_local_path, is_optionally_segmentable_media_ext,
+    };
     use crate::scanner::asset_search::{refresh_asset_from_disk, DEFAULT_STAT_REFRESH_MAX_BYTES};
     use crate::storage::models::{AgentArtifactRecord, AssetRecord, AssetSegmentRecord, LinkRecord, McpCatalogRecord, MemoryRecord, SkillCatalogRecord};
     use serde_json::json;
@@ -337,7 +339,7 @@ mod tests {
         )
         .expect("refresh keep");
 
-        // 1. Missing asset + drifted asset (same byte length, same mtime)
+        // 1. Missing asset + drifted asset (same byte length, bumped mtime)
         let drifted_file = dir.path().join("drift.md");
         std::fs::write(&drifted_file, "alpha").expect("write alpha");
         let drifted_str = drifted_file.to_string_lossy().to_string();
@@ -358,7 +360,8 @@ mod tests {
             .write(true)
             .open(&drifted_file)
             .expect("open drift");
-        fh.set_modified(orig_mtime).expect("set mtime");
+        fh.set_modified(orig_mtime + std::time::Duration::from_secs(2))
+            .expect("bump mtime");
         drop(fh);
 
         let missing_path = dir.path().join("missing.md").to_string_lossy().to_string();
@@ -583,6 +586,132 @@ mod tests {
         assert!(extract_missing_mcp_local_path("stdio", "npx -y @scope/server").is_none());
         assert!(extract_missing_mcp_local_path("stdio", "node /definitely/nonexistent/server.js").is_some());
         assert!(extract_missing_mcp_local_path("stdio", "/definitely/nonexistent/bin --serve").is_some());
+    }
+
+    #[test]
+    fn test_anti_entropy_stat_fast_path_and_sidecar_skip() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("fast.md");
+        std::fs::write(&file, "hello").expect("write hello");
+        let file_str = file.to_string_lossy().to_string();
+        let (rec, _) = refresh_asset_from_disk(
+            storage.provider().as_ref(),
+            &file_str,
+            "user:tester",
+            None,
+            DEFAULT_STAT_REFRESH_MAX_BYTES,
+        )
+        .expect("refresh")
+        .expect("record");
+
+        // 同 size + 同 mtime 且已有 content_sha256 -> 快路径返回 false（即使原地恢复 exact mtime）
+        let orig_mtime = std::fs::metadata(&file).expect("meta").modified().expect("mtime");
+        std::fs::write(&file, "world").expect("overwrite same len");
+        let fh = std::fs::OpenOptions::new().write(true).open(&file).expect("open");
+        fh.set_modified(orig_mtime).expect("restore mtime");
+        drop(fh);
+        assert!(
+            !asset_needs_refresh(&rec, &file),
+            "size+mtime 未变且已有 content_sha256 时应走 stat 快路径返回 false"
+        );
+
+        // mtime 变化 -> 返回 true
+        let fh = std::fs::OpenOptions::new().write(true).open(&file).expect("open");
+        fh.set_modified(orig_mtime + std::time::Duration::from_secs(2))
+            .expect("bump mtime");
+        drop(fh);
+        assert!(
+            asset_needs_refresh(&rec, &file),
+            "mtime 变化时应返回 true"
+        );
+
+        // size 变化（恢复 mtime） -> 返回 true
+        std::fs::write(&file, "much longer content").expect("write longer");
+        let fh = std::fs::OpenOptions::new().write(true).open(&file).expect("open");
+        fh.set_modified(orig_mtime).expect("restore mtime");
+        drop(fh);
+        assert!(
+            asset_needs_refresh(&rec, &file),
+            "size 变化时应返回 true"
+        );
+
+        // sidecar 路径始终跳过
+        let mut sidecar_rec = rec.clone();
+        sidecar_rec.path = format!("{}.DB-SHM", file_str);
+        assert!(!asset_needs_refresh(&sidecar_rec, &file));
+    }
+
+    #[test]
+    fn test_anti_entropy_filters_svg_media_without_starving_md_and_rs() {
+        assert!(is_optionally_segmentable_media_ext("/a/b/arch.svg"));
+        assert!(is_optionally_segmentable_media_ext("/a/b/PHOTO.PNG"));
+        assert!(is_optionally_segmentable_media_ext("/a/b/clip.WEBM"));
+        assert!(!is_optionally_segmentable_media_ext("/a/b/doc.md"));
+        assert!(!is_optionally_segmentable_media_ext("/a/b/main.rs"));
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let body = "x".repeat(120);
+
+        // 插入 210 个超过原 LIMIT 200 的无切片 .svg 资产，以及 1 个 .md 和 1 个 .rs 无切片资产
+        let svg_file = dir.path().join("icon_0.svg");
+        std::fs::write(&svg_file, format!("<svg>{}</svg>", body)).expect("write svg");
+        let md_file = dir.path().join("z_doc.md");
+        std::fs::write(&md_file, &body).expect("write md");
+        let rs_file = dir.path().join("z_lib.rs");
+        std::fs::write(&rs_file, format!("fn main() {{ /* {} */ }}", body)).expect("write rs");
+
+        let sqlite = storage.sqlite_provider().expect("sqlite");
+        {
+            let conn_mtx = sqlite.conn();
+            let conn = conn_mtx.lock().expect("lock");
+            for i in 0..210 {
+                let p = dir.path().join(format!("icon_{}.svg", i));
+                if i > 0 {
+                    std::fs::write(&p, format!("<svg>{}</svg>", body)).expect("write svg");
+                }
+                let p_str = p.to_string_lossy().to_string();
+                conn.execute(
+                    "INSERT INTO assets (id, path, type, owner, security_level, scan_tier, status, content_text, desc_kv)
+                     VALUES (?1, ?2, 'media', 'user:tester', 'internal', 'deep', 'active', ?3, '{}')",
+                    rusqlite::params![format!("a-svg-{}", i), p_str, format!("<svg>{}</svg>", body)],
+                )
+                .expect("insert svg");
+            }
+            for (id, path) in [("a-md", &md_file), ("a-rs", &rs_file)] {
+                let p_str = path.to_string_lossy().to_string();
+                conn.execute(
+                    "INSERT INTO assets (id, path, type, owner, security_level, scan_tier, status, content_text, desc_kv)
+                     VALUES (?1, ?2, 'document', 'user:tester', 'internal', 'deep', 'active', ?3, '{}')",
+                    rusqlite::params![id, p_str, body],
+                )
+                .expect("insert text asset");
+            }
+        }
+
+        let report = AntiEntropyEngine::audit(&storage).expect("audit");
+        let seg_dim = report
+            .dimensions
+            .iter()
+            .find(|d| d.key == "segment_integrity")
+            .expect("segment_integrity");
+        assert_eq!(
+            seg_dim.defect_count, 2,
+            "210 个 .svg 不应被误报为缺切片且不得截断后面的 .md/.rs，实际 sample: {:?}",
+            seg_dim.sample_items
+        );
+        assert!(
+            seg_dim.sample_items.iter().any(|s| s.trim_end().ends_with("z_doc.md")),
+            "expected z_doc.md in {:?}",
+            seg_dim.sample_items
+        );
+        assert!(
+            seg_dim.sample_items.iter().any(|s| s.trim_end().ends_with("z_lib.rs")),
+            "expected z_lib.rs in {:?}",
+            seg_dim.sample_items
+        );
+        assert!(seg_dim.sample_items.iter().all(|s| !s.trim_end().ends_with(".svg")));
     }
 
     #[test]

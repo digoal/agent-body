@@ -18,10 +18,11 @@ use crate::scanner::asset_search::{
 use crate::scanner::redactor::SecretRedactor;
 use crate::storage::models::{AssetRecord, LinkRecord, McpCatalogRecord, SkillCatalogRecord};
 use super::anti_entropy_ops::build_report;
+use super::probes::is_ephemeral_db_sidecar_path;
 use crate::storage::Storage;
 
 pub(super) const MAX_SAMPLE_ITEMS: usize = 8;
-const MAX_MISSING_SEG_REPAIR_BATCH: usize = 50;
+const MAX_MISSING_SEG_REPAIR_BATCH: usize = 200;
 pub(super) const STALE_VERIFY_DAYS: i64 = 90;
 const MIN_CONTENT_LEN_FOR_SEGMENT_CHECK: usize = 64;
 
@@ -402,7 +403,21 @@ fn is_skipped_virtual_path(path: &str) -> bool {
         || is_virtual_or_non_local_path(p)
 }
 
-fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
+pub(super) fn is_optionally_segmentable_media_ext(path: &str) -> bool {
+    const EXTS: &[&str] = &[
+        "svg", "png", "jpg", "jpeg", "gif", "webp", "ico",
+        "mp3", "mp4", "wav", "flac", "ogg", "m4a", "mov", "mkv", "avi", "webm",
+    ];
+    let Some(ext) = Path::new(path).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
+pub(super) fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
+    if is_ephemeral_db_sidecar_path(&asset.path) {
+        return false;
+    }
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -410,9 +425,7 @@ fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
         return false;
     }
     let disk_size = meta.len() as i64;
-    if asset.size_bytes.is_some_and(|s| s != disk_size) {
-        return true;
-    }
+    let size_drifted = asset.size_bytes.is_some_and(|s| s != disk_size);
     let disk_mtime_pair = meta
         .modified()
         .ok()
@@ -424,17 +437,24 @@ fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
         .get("mtime_nanos")
         .and_then(|v| v.as_u64())
         .and_then(|n| u32::try_from(n).ok());
-    if let (Some(old_s), Some((new_s, new_ns))) = (db_mtime_secs, disk_mtime_pair) {
-        if new_s != old_s || db_mtime_nanos.is_some_and(|old_ns| old_ns != new_ns) {
-            return true;
+    let mtime_drifted = match (db_mtime_secs, disk_mtime_pair) {
+        (Some(old_s), Some((new_s, new_ns))) => {
+            new_s != old_s || db_mtime_nanos.is_some_and(|old_ns| old_ns != new_ns)
         }
+        _ => false,
+    };
+    if size_drifted || mtime_drifted {
+        return true;
     }
-    if let Some(old_sha) = asset
+    let db_sha256 = asset
         .desc_kv
         .get("content_sha256")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-    {
+        .filter(|s| !s.is_empty());
+    if db_mtime_secs.is_some() && db_sha256.is_some() {
+        return false;
+    }
+    if let Some(old_sha) = db_sha256 {
         if let Some(disk_sha) = compute_bounded_file_sha256(path, DEFAULT_STAT_REFRESH_MAX_BYTES) {
             if disk_sha != old_sha {
                 return true;
@@ -480,7 +500,10 @@ fn collect_findings(storage: &Storage) -> Result<AuditFindings> {
     // 1. 文件与内容哈希新鲜度
     for asset in &assets {
         asset_status.insert(asset.path.clone(), asset.status.clone());
-        if asset.status != "active" || is_skipped_virtual_path(&asset.path) {
+        if asset.status != "active"
+            || is_skipped_virtual_path(&asset.path)
+            || is_ephemeral_db_sidecar_path(&asset.path)
+        {
             continue;
         }
         let path = Path::new(&asset.path);
@@ -513,7 +536,7 @@ fn collect_findings(storage: &Storage) -> Result<AuditFindings> {
                 }
             }
 
-            // 活跃深扫文件缺失切片（仅对正文 >= 64B 的本地非目录资产检查，防止极短文件误报）
+            // 活跃深扫文件缺失切片（仅对正文 >= 64B 的本地非目录资产检查，防止极短文件与纯矢量/媒体文件误报）
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT path FROM assets
                  WHERE status = 'active'
@@ -525,14 +548,22 @@ fn collect_findings(storage: &Storage) -> Result<AuditFindings> {
                    AND NOT EXISTS (
                        SELECT 1 FROM asset_segments s WHERE s.asset_path = assets.path
                    )
-                 LIMIT 200",
+                 LIMIT 25000",
             ) {
                 if let Ok(rows) = stmt.query_map([MIN_CONTENT_LEN_FOR_SEGMENT_CHECK as i64], |r| {
                     r.get::<_, String>(0)
                 }) {
                     for path in rows.flatten() {
-                        if !is_skipped_virtual_path(&path) && Path::new(&path).is_file() {
-                            f.missing_segment_assets.push(path);
+                        if is_skipped_virtual_path(&path)
+                            || is_ephemeral_db_sidecar_path(&path)
+                            || is_optionally_segmentable_media_ext(&path)
+                            || !Path::new(&path).is_file()
+                        {
+                            continue;
+                        }
+                        f.missing_segment_assets.push(path);
+                        if f.missing_segment_assets.len() >= MAX_MISSING_SEG_REPAIR_BATCH {
+                            break;
                         }
                     }
                 }

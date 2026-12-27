@@ -1,0 +1,406 @@
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use regex::Regex;
+use serde_json::Value;
+
+use crate::storage::Storage;
+
+use super::diagnoser::FailureRecoveryPrescription;
+
+const MAX_LINE_COUNT_BYTES: u64 = 256 * 1024;
+
+const NOISE_BASENAMES: &[&str] = &[
+    "file", "path", "dir", "tmp", "bin", "usr", "root", "var", "etc", "opt", "lib", "dev", "sys",
+    "proc", "home", "src", "app", "out", "log", "logs", "data", "test", "tests", "none", "null",
+    "true", "false",
+];
+
+pub(super) fn diagnose_extended_rules(
+    storage: &Storage,
+    tool_name: &str,
+    args: &Value,
+    err_lower: &str,
+    combined_err: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if let Some(rx) = diagnose_edit_target_mismatch(tool_name, args, err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_path_not_found(storage, args, err_lower, combined_err, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_git_ssh_auth_failed(err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_output_truncated(tool_name, err_lower, t0) {
+        return Some(rx);
+    }
+    if let Some(rx) = diagnose_command_canceled_or_timeout(tool_name, err_lower, t0) {
+        return Some(rx);
+    }
+    None
+}
+
+fn diagnose_edit_target_mismatch(
+    tool_name: &str,
+    args: &Value,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    let tool_lower = tool_name.trim().to_ascii_lowercase();
+    let is_edit_tool = tool_lower.contains("edit") || tool_lower.contains("replace");
+    let exact_phrase = err_lower.contains("target content not found")
+        || err_lower.contains("no edits were applied")
+        || err_lower.contains("not found in the file")
+        || err_lower.contains("multiple occurrences")
+        || err_lower.contains("target string not found")
+        || err_lower.contains("target not found")
+        || err_lower.contains("overlapping")
+        || err_lower.contains("is inside edit");
+    let tool_scoped_phrase = is_edit_tool
+        && (err_lower.contains("target")
+            || err_lower.contains("mismatch")
+            || err_lower.contains("not found")
+            || err_lower.contains("no edits"));
+
+    if !exact_phrase && !tool_scoped_phrase {
+        return None;
+    }
+
+    let path = args
+        .get("Path")
+        .or_else(|| args.get("path"))
+        .or_else(|| args.get("file_path"))
+        .or_else(|| args.get("TargetFile"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+
+    let is_overlap = err_lower.contains("overlapping") || err_lower.contains("is inside edit");
+    let is_multiple = err_lower.contains("multiple occurrences");
+
+    let (file_hint, file_stat_action) = if !path.is_empty() {
+        let p = Path::new(path);
+        if let Ok(meta) = std::fs::metadata(p) {
+            let size_bytes = meta.len();
+            let mtime_note = meta
+                .modified()
+                .ok()
+                .map(|t| {
+                    let dt: chrono::DateTime<chrono::Utc> = t.into();
+                    format!(", mtime={}", dt.format("%H:%M:%S"))
+                })
+                .unwrap_or_default();
+            if size_bytes <= MAX_LINE_COUNT_BYTES {
+                let lines = count_lines_fast(p).unwrap_or(0);
+                let desc = format!("{} 字节, {} 行", size_bytes, lines);
+                (
+                    format!("文件当前存在（{}{}）", desc, mtime_note),
+                    Some(format!("目标文件 `{}` 当前状态：{}", path, desc)),
+                )
+            } else {
+                let desc = format!("{} 字节（>256KB，已跳过快速行数统计）", size_bytes);
+                (
+                    format!("文件当前存在（{}{}）", desc, mtime_note),
+                    Some(format!("目标文件 `{}` 当前状态：{}", path, desc)),
+                )
+            }
+        } else {
+            (
+                "目标文件当前不存在或路径已变更".to_string(),
+                Some(format!("目标文件 `{}` 当前在磁盘不可读，请先核实路径", path)),
+            )
+        }
+    } else {
+        ("未提供目标文件路径".to_string(), None)
+    };
+
+    let root_cause = if is_overlap {
+        format!("提交的编辑区间存在重叠导致整批未应用（{}）", file_hint)
+    } else if is_multiple {
+        format!("目标文本在文件中命中多处，无法唯一定位替换（{}）", file_hint)
+    } else {
+        format!("目标文本与文件当前内容不一致导致替换未命中（{}）", file_hint)
+    };
+
+    let mut actions = Vec::new();
+    if let Some(stat_action) = file_stat_action {
+        actions.push(stat_action);
+    }
+    actions.push(
+        "已自动失效 ReadLedger 该文件读缓存，请先用 `rg -n` 定位行号，再用带 `StartLine`/`EndLine` 的 `read_file` 核对精确上下文后重试编辑".to_string(),
+    );
+    if is_overlap {
+        actions.push("检测到重叠的 Edits 区间：请合并相邻编辑为单条 edit 或分两次调用".to_string());
+    }
+    if is_multiple {
+        actions.push("目标文本不唯一：请在 Target 中多包含上下 2~3 行上下文后再提交".to_string());
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "EDIT_TARGET_MISMATCH".to_string(),
+        target: if path.is_empty() {
+            tool_name.trim().to_string()
+        } else {
+            format!("file:{}", path)
+        },
+        root_cause,
+        recovery_actions: actions,
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_path_not_found(
+    storage: &Storage,
+    args: &Value,
+    err_lower: &str,
+    combined_err: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("no such file or directory")
+        || err_lower.contains("enoent")
+        || err_lower.contains("cannot find the path")
+        || err_lower.contains("does not exist"))
+    {
+        return None;
+    }
+
+    let missing_path = extract_missing_path(args, combined_err);
+    let basename = missing_path
+        .as_deref()
+        .and_then(extract_valid_basename);
+
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(ref name) = basename {
+        if let Ok(hits) = storage.search_assets_fts(name, 5) {
+            let mut seen = std::collections::HashSet::new();
+            for asset in hits {
+                if asset.status == "active"
+                    && Path::new(&asset.path).exists()
+                    && seen.insert(asset.path.clone())
+                {
+                    candidates.push(asset.path);
+                    if candidates.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut actions = Vec::new();
+    if !candidates.is_empty() {
+        actions.push(format!(
+            "Body 活跃资产账本中命中 {} 个实际存在的候选路径（请核对后重试）：{}",
+            candidates.len(),
+            candidates.join(" | ")
+        ));
+    } else if let Some(ref name) = basename {
+        actions.push(format!(
+            "未在 Body 资产账本中找到 `{}` 的活跃路径，请调用 `body_asset_search(query=\"{}\")` 或用 `ls` / `find` 核实目录结构",
+            name, name
+        ));
+    } else {
+        actions.push(
+            "请调用 `body_asset_search` 或使用 `ls` 核实目标路径是否已移动、重命名或拼写有误"
+                .to_string(),
+        );
+    }
+
+    let target = match missing_path {
+        Some(ref p) => format!("path:{}", p),
+        None => "path:unknown".to_string(),
+    };
+    let root_cause = match missing_path {
+        Some(ref p) => format!("目标路径 `{}` 不存在或已迁移/重命名", p),
+        None => "目标文件或目录不存在 (ENOENT / No such file or directory)".to_string(),
+    };
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "PATH_NOT_FOUND".to_string(),
+        target,
+        root_cause,
+        recovery_actions: actions,
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_git_ssh_auth_failed(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("permission denied (publickey)")
+        || err_lower.contains("could not read from remote repository")
+        || err_lower.contains("host key verification failed"))
+    {
+        return None;
+    }
+
+    let is_host_key = err_lower.contains("host key verification failed");
+    let mut actions = vec![
+        "检查 SSH Agent 是否已加载密钥：`ssh-add -l`，必要时执行 `ssh-add <key_path>`".to_string(),
+        "核对仓库远端与 SSH/代理配置：`git remote -v` 及 `~/.ssh/config`（含 ProxyCommand/IdentityFile）".to_string(),
+    ];
+    if is_host_key {
+        actions.push(
+            "检测到主机指纹校验失败：请核实远端指纹真实性后更新 `~/.ssh/known_hosts`".to_string(),
+        );
+    }
+    actions.push("若当前非交互环境无法读取密钥口令，请改用交互终端或已授权凭据方式推送".to_string());
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "GIT_SSH_AUTH_FAILED".to_string(),
+        target: "git:ssh_auth".to_string(),
+        root_cause: if is_host_key {
+            "Git SSH 主机密钥指纹校验失败，连接被终止".to_string()
+        } else {
+            "Git SSH 公钥认证失败或远端仓库不可读".to_string()
+        },
+        recovery_actions: actions,
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_output_truncated(
+    tool_name: &str,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("output was truncated due to being too long")
+        || err_lower.contains("exceeded maximum output")
+        || err_lower.contains("output truncated"))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "OUTPUT_TRUNCATED".to_string(),
+        target: format!("tool:{}", tool_name.trim()),
+        root_cause: "工具输出超过长度上限被截断，可能导致关键报错信息丢失".to_string(),
+        recovery_actions: vec![
+            "改用 `agent-body distill --kind build_test --max-lines 120 --shell '<cmd>'` 蒸馏提取关键错误摘要".to_string(),
+            "或为命令追加管道 `| tail -n 80` / `| head -n 80`，先用 `rg -n` 定位行号再精准读取".to_string(),
+            "为构建/安装/测试命令添加静默参数（如 `--quiet`、`--no-progress`）以控制输出体量".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_command_canceled_or_timeout(
+    tool_name: &str,
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("context canceled")
+        || err_lower.contains("deadline exceeded")
+        || err_lower.contains("timed out")
+        || err_lower.contains("terminated by a signal"))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "COMMAND_CANCELED_OR_TIMEOUT".to_string(),
+        target: format!("tool:{}", tool_name.trim()),
+        root_cause: "命令或工具调用因超时、信号中断或上下文取消而终止".to_string(),
+        recovery_actions: vec![
+            "缩小测试或扫描范围：单测按用例名过滤，检索限定到具体子目录避免全仓/全盘扫描".to_string(),
+            "如确需长耗时执行，请改用异步后台运行并设置合理的超时与通知时间".to_string(),
+            "排查是否存在无超时网络请求、死锁等待或交互式stdin阻塞".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn count_lines_fast(path: &Path) -> Option<usize> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+    Some(if bytes.last() == Some(&b'\n') {
+        newlines
+    } else {
+        newlines + 1
+    })
+}
+
+fn extract_missing_path(args: &Value, combined_err: &str) -> Option<String> {
+    for key in ["Path", "path", "file_path", "TargetFile", "target"] {
+        if let Some(s) = args.get(key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 260 {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+
+    static QUOTED_RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let quoted_re = QUOTED_RE.get_or_init(|| {
+        Regex::new(r#"(?i)(?:no such file or directory|enoent|cannot find the path|does not exist)[^\n'"`]{0,24}['"`]([^'"`\n]{1,260})['"`]"#).ok()
+    });
+    if let Some(re) = quoted_re {
+        if let Some(cap) = re.captures(combined_err) {
+            if let Some(m) = cap.get(1) {
+                let p = m.as_str().trim();
+                if !p.is_empty() {
+                    return Some(p.to_string());
+                }
+            }
+        }
+    }
+
+    static QUOTED_BEFORE_RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let quoted_before_re = QUOTED_BEFORE_RE.get_or_init(|| {
+        Regex::new(r#"(?i)['"`]([^'"`\n]{1,260})['"`][^\n]{0,24}(?:no such file or directory|enoent|does not exist)"#).ok()
+    });
+    if let Some(re) = quoted_before_re {
+        if let Some(cap) = re.captures(combined_err) {
+            if let Some(m) = cap.get(1) {
+                let p = m.as_str().trim();
+                if !p.is_empty() {
+                    return Some(p.to_string());
+                }
+            }
+        }
+    }
+
+    static UNIX_PATH_RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let unix_path_re =
+        UNIX_PATH_RE.get_or_init(|| Regex::new(r#"(/[^\s:'"`)\]]{2,260})"#).ok());
+    if let Some(re) = unix_path_re {
+        if let Some(cap) = re.captures(combined_err) {
+            if let Some(m) = cap.get(1) {
+                let p = m.as_str().trim_end_matches(['.', ',', ';']);
+                if !p.is_empty() {
+                    return Some(p.to_string());
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn extract_valid_basename(raw_path: &str) -> Option<String> {
+    let name = Path::new(raw_path.trim())
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::trim)?;
+    if name.len() < 3 {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if NOISE_BASENAMES.contains(&lower.as_str()) {
+        return None;
+    }
+    Some(name.to_string())
+}

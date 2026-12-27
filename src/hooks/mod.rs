@@ -18,6 +18,7 @@ pub mod client_uninstall;
 pub mod connectors;
 pub mod diagnoser;
 mod diagnoser_helpers;
+mod diagnoser_rules;
 pub mod dispatcher;
 pub mod distill;
 pub(crate) mod distill_profiles;

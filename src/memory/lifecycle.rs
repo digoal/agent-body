@@ -57,6 +57,8 @@ impl<'a> MemoryLifecycleManager<'a> {
 
         // 1. 冲突矛盾检测 (双重循环配对分析，对仍可召回的活跃冲突对回写隔离标记)
         let active_list: Vec<&MemoryRecord> = memories.iter().filter(|m| m.status == "active").collect();
+        let active_map: std::collections::HashMap<&str, &MemoryRecord> =
+            active_list.iter().map(|m| (m.id.as_str(), *m)).collect();
         let mut quarantine_links: std::collections::BTreeMap<String, Vec<String>> =
             std::collections::BTreeMap::new();
         for i in 0..active_list.len() {
@@ -87,22 +89,76 @@ impl<'a> MemoryLifecycleManager<'a> {
             }
         }
 
-        if !quarantine_links.is_empty() {
+        // 1b. 合并隔离新增与陈旧/已解除 contradiction_refs 自动对账清理（避免快照互相覆盖）
+        let mut target_ids: std::collections::BTreeSet<&str> = active_list
+            .iter()
+            .filter(|m| !m.contradiction_refs.is_empty())
+            .map(|m| m.id.as_str())
+            .collect();
+        for mem_id in quarantine_links.keys() {
+            target_ids.insert(mem_id.as_str());
+        }
+
+        if !target_ids.is_empty() {
             let now_iso = chrono::Utc::now().to_rfc3339();
             let mut quarantined_ids = Vec::new();
-            for (mem_id, peer_ids) in quarantine_links {
-                if let Some(mut rec) = self.storage.get_memory_by_id(&mem_id)? {
-                    let mut changed = false;
+            let mut reconciled_ids = Vec::new();
+            let compute_refs = |content: &str, current: &[String], fresh: Option<&Vec<String>>| {
+                let mut next_refs: Vec<String> = Vec::new();
+                let mut removed = false;
+                let mut added = false;
+                for r in current {
+                    let still_conflicting = active_map
+                        .get(r.as_str())
+                        .and_then(|peer| Self::detect_contradiction(content, &peer.content))
+                        .is_some();
+                    if still_conflicting {
+                        if !next_refs.iter().any(|x| x == r) {
+                            next_refs.push(r.clone());
+                        }
+                    } else {
+                        removed = true;
+                    }
+                }
+                if let Some(peer_ids) = fresh {
                     for peer_id in peer_ids {
-                        if !rec.contradiction_refs.iter().any(|r| r == &peer_id) {
-                            rec.contradiction_refs.push(peer_id);
-                            changed = true;
+                        if !next_refs.iter().any(|x| x == peer_id) {
+                            next_refs.push(peer_id.clone());
+                            added = true;
                         }
                     }
-                    if changed {
+                }
+                (next_refs, removed, added)
+            };
+
+            for mem_id in target_ids {
+                let Some(snapshot) = active_map.get(mem_id) else {
+                    continue;
+                };
+                let fresh_peers = quarantine_links.get(mem_id);
+                let (_, snap_removed, snap_added) =
+                    compute_refs(&snapshot.content, &snapshot.contradiction_refs, fresh_peers);
+                if !snap_removed && !snap_added {
+                    continue;
+                }
+                if let Some(mut rec) = self.storage.get_memory_by_id(mem_id)? {
+                    let (next_refs, removed, added) =
+                        compute_refs(&rec.content, &rec.contradiction_refs, fresh_peers);
+                    if removed || added {
+                        rec.contradiction_refs = next_refs;
+                        // MemoryRecord::validate_trust() only allows "low" | "medium" | "high".
+                        // If a legacy row carried "conflicting", restore it to "medium" once cleared.
+                        if rec.contradiction_refs.is_empty() && rec.trust_level == "conflicting" {
+                            rec.trust_level = "medium".to_string();
+                        }
                         rec.last_verified_at = Some(now_iso.clone());
                         self.storage.insert_memory(&rec)?;
-                        quarantined_ids.push(mem_id);
+                        if added {
+                            quarantined_ids.push(mem_id.to_string());
+                        }
+                        if removed {
+                            reconciled_ids.push(mem_id.to_string());
+                        }
                     }
                 }
             }
@@ -116,6 +172,19 @@ impl<'a> MemoryLifecycleManager<'a> {
                 .with_delta(serde_json::json!({
                     "phase": "audit",
                     "quarantined_ids": quarantined_ids,
+                }));
+                crate::audit::AuditLogger::record_best_effort(self.storage, event);
+            }
+            if !reconciled_ids.is_empty() {
+                let event = crate::audit::AuditEventInput::in_agent(
+                    "memory_contradiction",
+                    "memory",
+                    "memory.contradiction.reconciled",
+                )
+                .with_outcome("success")
+                .with_delta(serde_json::json!({
+                    "phase": "audit",
+                    "reconciled_ids": reconciled_ids,
                 }));
                 crate::audit::AuditLogger::record_best_effort(self.storage, event);
             }
@@ -565,6 +634,119 @@ pub mod tests {
         let _report3 = mgr.audit_memories()?;
         let b_after = storage.get_memory_by_id("mem-legacy-b")?.expect("b exists");
         assert!(!b_after.is_quarantined());
+        Ok(())
+    }
+
+    #[test]
+    fn test_audit_memories_reconciles_stale_contradiction_refs() -> Result<()> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("reconcile_test.db");
+        let storage = Storage::open(&db_path)?;
+        let make_mem = |id: &str, content: &str, status: &str, refs: Vec<&str>| MemoryRecord {
+            provenance: "agent:test".to_string(),
+            confidence: 0.9,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: refs.into_iter().map(str::to_string).collect(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: None,
+            tags: vec![],
+            weight: 0.9,
+            pinned: false,
+            status: status.to_string(),
+            embedding: Vec::new(),
+        };
+
+        // 1. 对端已归档：stale ref 必须自动清除并解除隔离
+        storage.insert_memory(&make_mem(
+            "mem-keep-1",
+            "api-gateway port=8080",
+            "active",
+            vec!["mem-archived-peer"],
+        ))?;
+        storage.insert_memory(&make_mem(
+            "mem-archived-peer",
+            "api-gateway port=9090",
+            "outdated",
+            vec![],
+        ))?;
+
+        // 2. 规则修正后不再冲突（Duration / [Error->Fix] / [sleep_summary:*]）：旧误报 ref 必须清除
+        storage.insert_memory(&make_mem(
+            "mem-fp-a",
+            "[Error->Fix] cargo test failed Duration: 2m2s",
+            "active",
+            vec!["mem-fp-b", "mem-sleep-1"],
+        ))?;
+        storage.insert_memory(&make_mem(
+            "mem-fp-b",
+            "[Error->Fix] cargo test failed Duration: 1m2s",
+            "active",
+            vec!["mem-fp-a"],
+        ))?;
+        storage.insert_memory(&make_mem(
+            "mem-sleep-1",
+            "[sleep_summary:daily] 汇总日志 Duration: 3m0s",
+            "active",
+            vec!["mem-fp-a"],
+        ))?;
+
+        // 3. 遗留 trust_level == "conflicting" 的记录在 ref 清空后应恢复为合法信任级别 "medium"
+        storage.insert_memory(&make_mem(
+            "mem-legacy-conflicting",
+            "service timeout=5s",
+            "active",
+            vec!["mem-missing-peer"],
+        ))?;
+        {
+            let raw_conn = rusqlite::Connection::open(&db_path)?;
+            raw_conn.execute(
+                "UPDATE memories SET trust_level = 'conflicting' WHERE id = 'mem-legacy-conflicting'",
+                [],
+            )?;
+        }
+
+        let mgr = MemoryLifecycleManager::new(&storage);
+        let report = mgr.audit_memories()?;
+        assert_eq!(report.conflict_count, 0);
+
+        let keep1 = storage.get_memory_by_id("mem-keep-1")?.expect("keep1");
+        assert!(keep1.contradiction_refs.is_empty());
+        assert!(!keep1.is_quarantined());
+
+        for id in ["mem-fp-a", "mem-fp-b", "mem-sleep-1"] {
+            let rec = storage.get_memory_by_id(id)?.expect("fp rec");
+            assert!(rec.contradiction_refs.is_empty(), "{id} should clear stale refs");
+            assert!(!rec.is_quarantined());
+        }
+
+        let healed = storage
+            .get_memory_by_id("mem-legacy-conflicting")?
+            .expect("legacy conflicting");
+        assert!(healed.contradiction_refs.is_empty());
+        assert_eq!(healed.trust_level, "medium");
+        assert!(healed.validate_trust().is_ok());
+        assert!(healed.is_trusted());
+
+        let events = storage.query_audit_events(&crate::storage::models::AuditQueryFilter {
+            action: Some("memory.contradiction.reconciled".to_string()),
+            limit: 10,
+            ..Default::default()
+        })?;
+        assert!(
+            !events.is_empty(),
+            "expected memory.contradiction.reconciled audit event"
+        );
         Ok(())
     }
 }

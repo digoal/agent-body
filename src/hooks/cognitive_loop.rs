@@ -256,21 +256,43 @@ pub(crate) fn normalize_command_signature(cmd: &str) -> String {
     words.join(" ")
 }
 
+fn is_shell_wrapper_metadata(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with("---") || trimmed.chars().all(|c| c == '-') {
+        return true;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    low.starts_with("duration:")
+        || low.starts_with("command exited with code")
+        || low.starts_with("command output:")
+        || low.starts_with("exit code:")
+        || low.starts_with("running:")
+}
+
 fn summarize_error_text(err_text: &str) -> String {
     let redacted = SecretRedactor::redact_preserving_newlines(err_text);
-    let chosen = redacted
+    let content_lines: Vec<&str> = redacted
         .lines()
         .map(str::trim)
+        .filter(|line| !is_shell_wrapper_metadata(line))
+        .collect();
+    let chosen = content_lines
+        .iter()
+        .copied()
         .find(|line| {
             let low = line.to_ascii_lowercase();
-            !line.is_empty()
-                && (low.contains("error")
-                    || low.contains("failed")
-                    || low.contains("panic")
-                    || low.contains("exception")
-                    || low.contains("traceback"))
+            low.contains("error")
+                || low.contains("failed")
+                || low.contains("panic")
+                || low.contains("exception")
+                || low.contains("traceback")
+                || low.contains("denied")
+                || low.contains("not found")
         })
-        .or_else(|| redacted.lines().map(str::trim).find(|l| !l.is_empty()))
+        .or_else(|| content_lines.first().copied())
         .unwrap_or("command failed");
     truncate_chars(&SecretRedactor::redact_single_line(chosen), 200)
 }
@@ -1132,5 +1154,20 @@ mod tests {
         // 验证短数字边界匹配工具本身
         assert!(haystack_contains_token("模块_07_服务端口是 20005", "07"));
         assert!(!haystack_contains_token("模块_00_服务端口是 10007", "07"));
+    }
+
+    #[test]
+    fn test_summarize_error_text_skips_agy_wrapper_metadata() {
+        let raw = "Duration: 2m2s\nCommand exited with code 101\nCommand output:\nerror[E0425]: cannot find value foo";
+        assert_eq!(
+            summarize_error_text(raw),
+            "error[E0425]: cannot find value foo"
+        );
+
+        let no_kw = "Running: cargo check\n---\nDuration: 3s\nExit code: 1\nmissing config key bar";
+        assert_eq!(summarize_error_text(no_kw), "missing config key bar");
+
+        let only_meta = "Duration: 1s\nCommand exited with code 2\n---";
+        assert_eq!(summarize_error_text(only_meta), "command failed");
     }
 }

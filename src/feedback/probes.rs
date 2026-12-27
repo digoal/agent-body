@@ -66,6 +66,16 @@ pub struct ProbeEvolutionReport {
 
 pub struct FreshnessReconciler;
 
+/// 判断路径是否为 SQLite 等数据库的临时 sidecar 文件（`-shm` / `-wal` / `-journal`，忽略大小写）
+pub(crate) fn is_ephemeral_db_sidecar_path(path: &str) -> bool {
+    let bytes = path.trim().as_bytes();
+    let ends_with_ci = |suffix: &[u8]| {
+        bytes.len() >= suffix.len()
+            && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    };
+    ends_with_ci(b"-shm") || ends_with_ci(b"-wal") || ends_with_ci(b"-journal")
+}
+
 impl FreshnessReconciler {
     /// 执行全生命周期信息新鲜度对账（资产改删写穿 + 幽灵节点剪枝 + 同路径记忆去重 + CodeGraph 时效检查）
     pub fn reconcile(storage: &Storage) -> Result<FreshnessReconcileReport> {
@@ -94,6 +104,7 @@ impl FreshnessReconciler {
             if asset.path.starts_with("bench:")
                 || asset.path.starts_with("demo:")
                 || is_virtual_or_non_local_path(&asset.path)
+                || is_ephemeral_db_sidecar_path(&asset.path)
             {
                 continue;
             }
@@ -164,6 +175,10 @@ impl FreshnessReconciler {
                     .get("content_sha256")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty());
+                let has_full_stat = db_mtime_secs.is_some() && db_sha256.is_some();
+                if !size_drifted && !mtime_drifted && has_full_stat {
+                    continue;
+                }
                 let disk_sha256 =
                     compute_bounded_file_sha256(path, DEFAULT_STAT_REFRESH_MAX_BYTES);
                 let sha_drifted = match (db_sha256, disk_sha256.as_deref()) {
@@ -904,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn test_freshness_reconciler_detects_same_size_same_mtime_sha_drift_and_cleans_segments() {
+    fn test_freshness_reconciler_stat_fast_path_and_mtime_drift_and_cleans_segments() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
         let dir = tempfile::tempdir().expect("tempdir");
 
@@ -931,7 +946,7 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(old_content.trim(), "hello");
 
-        // 记录当前 mtime，模拟同字节数 (5B)、同秒级 mtime 的原地篡改
+        // 1a. 模拟 size + mtime 完全未变（即使原地改写并恢复 exact mtime），应走 stat 快路径跳过全量 SHA-256 刷新
         let orig_mtime = std::fs::metadata(&file)
             .expect("meta")
             .modified()
@@ -942,6 +957,29 @@ mod tests {
             .open(&file)
             .expect("open for set_modified");
         f_handle.set_modified(orig_mtime).expect("preserve exact mtime");
+        drop(f_handle);
+
+        let fast_rep = FreshnessReconciler::reconcile(&storage).expect("reconcile fast path");
+        assert_eq!(
+            fast_rep.drifted_assets_refreshed, 0,
+            "size+mtime 未变且已有 content_sha256 时应走 stat 快路径跳过刷新"
+        );
+        assert_eq!(
+            storage
+                .get_asset_content(&file_str)
+                .expect("content after fast path")
+                .unwrap_or_default()
+                .trim(),
+            "hello"
+        );
+
+        // 1b. 推进 mtime（模拟正常写入），同字节数 (5B) 内容变更必须触发 SHA-256 复核并刷新
+        let next_mtime = orig_mtime + std::time::Duration::from_secs(2);
+        let f_handle = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .expect("open for bump mtime");
+        f_handle.set_modified(next_mtime).expect("bump mtime");
         drop(f_handle);
 
         // 同时构造一条已删资产及其孤儿切片
@@ -987,7 +1025,7 @@ mod tests {
             .expect("seed gone segment");
 
         let rep = FreshnessReconciler::reconcile(&storage).expect("reconcile");
-        assert_eq!(rep.drifted_assets_refreshed, 1, "同字节数同 mtime 篡改必须被 SHA-256 捕获");
+        assert_eq!(rep.drifted_assets_refreshed, 1, "mtime 变化且内容变更必须被 SHA-256 捕获");
         assert_eq!(rep.missing_assets_marked, 1);
         assert_eq!(rep.segments_cleaned, 1);
 
@@ -1036,5 +1074,45 @@ mod tests {
                 .is_empty(),
             "失活资产旧切片应被级联清理"
         );
+    }
+
+    #[test]
+    fn test_freshness_reconciler_ignores_ephemeral_db_sidecar_paths() {
+        assert!(is_ephemeral_db_sidecar_path("/tmp/agent.db-shm"));
+        assert!(is_ephemeral_db_sidecar_path("/tmp/agent.sqlite-wal"));
+        assert!(is_ephemeral_db_sidecar_path("/tmp/agent.db-journal"));
+        assert!(is_ephemeral_db_sidecar_path("/tmp/AGENT.DB-SHM"));
+        assert!(is_ephemeral_db_sidecar_path("/tmp/AGENT.SQLITE-WAL"));
+        assert!(is_ephemeral_db_sidecar_path("/tmp/AGENT.DB-JOURNAL"));
+        assert!(!is_ephemeral_db_sidecar_path("/tmp/agent.db"));
+        assert!(!is_ephemeral_db_sidecar_path("/tmp/notes.md"));
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        for (idx, suffix) in ["foo.db-shm", "foo.sqlite-wal", "foo.db-journal", "FOO.DB-SHM"]
+            .iter()
+            .enumerate()
+        {
+            storage
+                .upsert_asset(&AssetRecord {
+                    id: format!("a-sidecar-{}", idx),
+                    path: format!("/nonexistent/dir/{}", suffix),
+                    asset_type: "other".into(),
+                    owner: "user:tester".into(),
+                    security_level: "internal".into(),
+                    scan_tier: "deep".into(),
+                    description: Some("ephemeral sidecar".into()),
+                    desc_kv: serde_json::json!({}),
+                    usage: None,
+                    size_bytes: Some(10),
+                    file_count: None,
+                    tags: vec![],
+                    status: "active".into(),
+                })
+                .expect("upsert sidecar");
+        }
+        let rep = FreshnessReconciler::reconcile(&storage).expect("reconcile");
+        assert_eq!(rep.checked_assets, 0, "sidecar 文件不应计入 checked_assets");
+        assert_eq!(rep.missing_assets_marked, 0, "sidecar 文件不应报 missing");
+        assert_eq!(rep.drifted_assets_refreshed, 0, "sidecar 文件不应报 drifted");
     }
 }

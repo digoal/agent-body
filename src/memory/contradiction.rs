@@ -50,6 +50,17 @@ pub fn detect_contradiction_match(text_a: &str, text_b: &str) -> Option<Contradi
         return None;
     }
 
+    // Sleep summaries aggregate heterogeneous logs across topics/sessions, so they
+    // are not declarative policy rules and must not trigger contradiction alarms.
+    if a.starts_with("[sleep_summary:") || b.starts_with("[sleep_summary:") {
+        return None;
+    }
+    // Episodic [Error->Fix] records capture historical debugging incidents rather
+    // than mutually exclusive global invariants.
+    if a.starts_with("[Error->Fix]") && b.starts_with("[Error->Fix]") {
+        return None;
+    }
+
     // Disjoint deployment scopes (e.g. prod vs dev/test) describe separate environments,
     // not mutually exclusive rules for the same scope.
     if has_disjoint_env_scope(a, b) {
@@ -624,7 +635,44 @@ fn extract_ascii_kv_at(text: &str, sep_idx: usize) -> Option<(String, String, us
 fn is_ignored_kv_key(norm_key: &str) -> bool {
     matches!(
         norm_key,
-        "http" | "https" | "ftp" | "ws" | "wss" | "file" | "id" | "note" | "warning" | "todo" | "tip"
+        "http"
+            | "https"
+            | "ftp"
+            | "ws"
+            | "wss"
+            | "file"
+            | "id"
+            | "note"
+            | "warning"
+            | "todo"
+            | "tip"
+            | "duration"
+            | "elapsed"
+            | "elapsed_ms"
+            | "elapsed_us"
+            | "latency"
+            | "exit_code"
+            | "code"
+            | "count"
+            | "total"
+            | "lines"
+            | "bytes"
+            | "size"
+            | "offset"
+            | "timestamp"
+            | "time"
+            | "date"
+            | "dry_run"
+            | "session"
+            | "pid"
+            | "preview"
+            | "command"
+            | "output"
+            | "result"
+            | "reason"
+            | "phase"
+            | "error"
+            | "err"
     ) || norm_key.starts_with("t") && norm_key.len() == 3 && norm_key[1..].chars().all(|c| c.is_ascii_digit())
 }
 
@@ -934,5 +982,40 @@ mod tests {
         let anchors = extract_search_anchors("禁止在 api-gateway 使用端口 8000 进行调试");
         assert!(anchors.iter().any(|a| a == "8000"));
         assert!(anchors.iter().any(|a| a == "api-gateway"));
+    }
+
+    #[test]
+    fn ignores_runtime_telemetry_kv_fields_like_duration() {
+        assert!(detect_contradiction_match("Duration: 2m2s", "Duration: 1m2s").is_none());
+        assert!(detect_contradiction_match(
+            "cargo test elapsed_ms=120 exit_code=0 lines=40",
+            "cargo test elapsed_ms=350 exit_code=1 lines=95",
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn skips_sleep_summary_and_pairwise_error_fix_records() {
+        assert!(detect_contradiction_match(
+            "[sleep_summary:daily] 禁止使用端口 8000 进行测试",
+            "[sleep_summary:weekly] 允许使用端口 8000 进行测试",
+        )
+        .is_none());
+        assert!(detect_contradiction_match(
+            "[sleep_summary:daily] api-gateway port=8080",
+            "api-gateway port=9090",
+        )
+        .is_none());
+        assert!(detect_contradiction_match(
+            "[Error->Fix] cargo clippy failed with port=8080 Duration: 2m2s",
+            "[Error->Fix] cargo clippy failed with port=9090 Duration: 1m2s",
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn still_detects_real_port_and_timeout_config_conflicts() {
+        assert!(detect_contradiction_match("api-gateway port=8080", "api-gateway port=9090").is_some());
+        assert!(detect_contradiction_match("rpc client timeout=5s", "rpc client timeout=30s").is_some());
     }
 }

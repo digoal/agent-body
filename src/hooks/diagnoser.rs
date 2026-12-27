@@ -536,78 +536,15 @@ impl OptimisticFailureDiagnoser {
             }
         }
 
-        // 模式 4：edit_file 目标文本失配或区间重叠
-        let tool_lower = tool_name.trim().to_ascii_lowercase();
-        let is_edit_tool = matches!(
-            tool_lower.as_str(),
-            "edit_file" | "replace_file_content" | "multi_replace_file_content"
-        );
-        let is_edit_mismatch = err_lower.contains("target content not found")
-            || err_lower.contains("target not found")
-            || err_lower.contains("overlapping")
-            || err_lower.contains("is inside edit")
-            || err_lower.contains("no edits were applied");
-        if is_edit_tool && is_edit_mismatch {
-            let path = args
-                .get("Path")
-                .or_else(|| args.get("path"))
-                .or_else(|| args.get("TargetFile"))
-                .or_else(|| args.get("file_path"))
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("");
-            let is_overlap = err_lower.contains("overlapping") || err_lower.contains("is inside edit");
-            let file_hint = if !path.is_empty() {
-                let p = std::path::Path::new(path);
-                if let Ok(meta) = std::fs::metadata(p) {
-                    let lines = std::fs::read_to_string(p)
-                        .map(|s| s.lines().count())
-                        .unwrap_or(0);
-                    let mtime_note = meta
-                        .modified()
-                        .ok()
-                        .map(|t| {
-                            let dt: chrono::DateTime<chrono::Utc> = t.into();
-                            format!(", mtime={}", dt.format("%H:%M:%S"))
-                        })
-                        .unwrap_or_default();
-                    format!("文件当前存在（{} 行{}）", lines, mtime_note)
-                } else {
-                    "目标文件当前不存在或路径已变更".to_string()
-                }
-            } else {
-                "未提供目标文件路径".to_string()
-            };
-            let root_cause = if is_overlap {
-                format!("提交的编辑区间存在重叠导致整批未应用（{}）", file_hint)
-            } else {
-                format!("目标文本与文件当前内容不一致导致替换未命中（{}）", file_hint)
-            };
-            let mut actions = vec![
-                "已自动失效 ReadLedger 该文件读缓存，请立即 read_file 读取目标行区间后再精确编辑"
-                    .to_string(),
-            ];
-            if is_overlap {
-                actions.push(
-                    "检测到重叠的 Edits 区间：请合并相邻编辑为单条 edit 或分两次调用".to_string(),
-                );
-            }
-            return Some(FailureRecoveryPrescription {
-                failure_kind: "EDIT_TARGET_MISMATCH".to_string(),
-                target: if path.is_empty() {
-                    "edit_file".to_string()
-                } else {
-                    format!("file:{}", path)
-                },
-                root_cause,
-                recovery_actions: actions,
-                lease_downgraded: false,
-                elapsed_us: t0.elapsed().as_micros(),
-            });
-        }
-
-        None
+        // 模式 6~10 (AOPCC 扩展规则): 编辑失配、路径缺失、Git SSH 鉴权、输出截断、超时/取消
+        super::diagnoser_rules::diagnose_extended_rules(
+            storage,
+            tool_name,
+            args,
+            &err_lower,
+            &combined_err,
+            t0,
+        )
     }
 }
 
@@ -832,8 +769,10 @@ mod tests {
             "run_command",
             &serde_json::json!({"command": "python3 -c \"open('foo.txt')\""}),
             "FileNotFoundError: [Errno 2] No such file or directory: 'foo.txt'",
-        );
-        assert!(py_file_err.is_none(), "expected None, got {:?}", py_file_err);
+        )
+        .expect("should diagnose PATH_NOT_FOUND instead of COMMAND_NOT_FOUND");
+        assert_eq!(py_file_err.failure_kind, "PATH_NOT_FOUND");
+        assert_eq!(py_file_err.target, "path:foo.txt");
 
         let py_stdout_kw = OptimisticFailureDiagnoser::diagnose(
             &storage,
@@ -855,6 +794,11 @@ mod tests {
         assert_eq!(rx_miss.failure_kind, "EDIT_TARGET_MISMATCH");
         assert!(!rx_miss.lease_downgraded);
         assert!(rx_miss.root_cause.contains("3 行"), "{}", rx_miss.root_cause);
+        assert!(rx_miss.root_cause.contains("18 字节"), "{}", rx_miss.root_cause);
+        assert!(rx_miss
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("18 字节") && a.contains("3 行")));
         assert!(rx_miss
             .recovery_actions
             .iter()
@@ -872,5 +816,127 @@ mod tests {
             .recovery_actions
             .iter()
             .any(|a| a.contains("重叠")));
+    }
+
+    #[test]
+    fn test_diagnoser_extended_rules_and_honest_none() {
+        let storage = Storage::open_in_memory().expect("in-memory");
+
+        // 1. EDIT_TARGET_MISMATCH: exact phrase on arbitrary tool + multiple occurrences
+        let tmp = tempfile::NamedTempFile::new().expect("tempfile");
+        std::fs::write(tmp.path(), "alpha\nbeta\ngamma\ndelta").expect("write");
+        let rx_edit = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "custom_patch",
+            &serde_json::json!({"file_path": tmp.path().to_string_lossy()}),
+            "multiple occurrences found, aborting edit",
+        )
+        .expect("expected EDIT_TARGET_MISMATCH");
+        assert_eq!(rx_edit.failure_kind, "EDIT_TARGET_MISMATCH");
+        assert!(rx_edit
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("22 字节") && a.contains("4 行")));
+        assert!(rx_edit
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("rg -n") && a.contains("StartLine")));
+
+        // 2. PATH_NOT_FOUND: recall real active asset from Storage
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let real_file = dir.path().join("deploy_notes_v2.md");
+        std::fs::write(&real_file, "hello").expect("write real file");
+        let real_path_str = real_file.to_string_lossy().to_string();
+        storage
+            .upsert_asset(&crate::storage::models::AssetRecord {
+                id: "asset-test-deploy-notes".to_string(),
+                path: real_path_str.clone(),
+                asset_type: "document".to_string(),
+                owner: "user".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "shallow".to_string(),
+                description: Some("deploy notes".to_string()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(5),
+                file_count: Some(1),
+                tags: vec!["deploy".to_string()],
+                status: "active".to_string(),
+            })
+            .expect("upsert asset");
+        let rx_path = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "read_file",
+            &serde_json::json!({"Path": "/nonexistent/old/deploy_notes_v2.md"}),
+            "ENOENT: no such file or directory",
+        )
+        .expect("expected PATH_NOT_FOUND");
+        assert_eq!(rx_path.failure_kind, "PATH_NOT_FOUND");
+        assert!(
+            rx_path.recovery_actions.iter().any(|a| a.contains(&real_path_str)),
+            "expected recalled real asset path in {:?}",
+            rx_path.recovery_actions
+        );
+
+        // 3. GIT_SSH_AUTH_FAILED
+        let rx_git = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "git push origin main"}),
+            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+        )
+        .expect("expected GIT_SSH_AUTH_FAILED");
+        assert_eq!(rx_git.failure_kind, "GIT_SSH_AUTH_FAILED");
+        assert!(rx_git.recovery_actions.iter().any(|a| a.contains("ssh-add -l")));
+        assert!(rx_git.recovery_actions.iter().any(|a| a.contains("git remote -v")));
+
+        // 4. OUTPUT_TRUNCATED
+        let rx_trunc = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "cargo test"}),
+            "warning: output was truncated due to being too long",
+        )
+        .expect("expected OUTPUT_TRUNCATED");
+        assert_eq!(rx_trunc.failure_kind, "OUTPUT_TRUNCATED");
+        assert!(rx_trunc
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("agent-body distill --kind build_test --max-lines 120")));
+        assert!(rx_trunc
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("tail -n 80")));
+
+        // 5. COMMAND_CANCELED_OR_TIMEOUT
+        let rx_timeout = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "cargo test --all"}),
+            "command failed: context deadline exceeded",
+        )
+        .expect("expected COMMAND_CANCELED_OR_TIMEOUT");
+        assert_eq!(rx_timeout.failure_kind, "COMMAND_CANCELED_OR_TIMEOUT");
+        assert!(rx_timeout
+            .recovery_actions
+            .iter()
+            .any(|a| a.contains("缩小测试或扫描范围")));
+
+        // 6. Honest negative cases: compile error & test assertion failure must return None
+        let rust_compile_err = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "cargo check"}),
+            "error[E0425]: cannot find value `foo` in this scope\n --> src/main.rs:12:5",
+        );
+        assert!(rust_compile_err.is_none(), "compile error must return None: {:?}", rust_compile_err);
+
+        let test_assert_err = OptimisticFailureDiagnoser::diagnose(
+            &storage,
+            "run_command",
+            &serde_json::json!({"command": "cargo test"}),
+            "thread 'tests::calc' panicked at 'assertion `left == right` failed\n  left: 2\n right: 3'",
+        );
+        assert!(test_assert_err.is_none(), "test assertion must return None: {:?}", test_assert_err);
     }
 }
