@@ -9,6 +9,7 @@
 
 pub mod agent_identity;
 pub mod approval;
+pub mod capsule_lease;
 pub mod continuity;
 mod continuity_scope;
 pub mod envelope;

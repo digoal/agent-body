@@ -28,30 +28,10 @@ pub(crate) struct PendingAutoCapsuleConsume {
     pub claimed_by_other: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct CapsuleClaimRecord {
-    pub session_id: String,
-    pub client: String,
-    pub claimed_at: String,
-}
+pub(crate) use crate::body::capsule_lease::CapsuleClaimRecord;
 
 fn sanitize_fs_token(raw: &str) -> String {
-    let safe_id: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect();
-    if safe_id.is_empty() {
-        "default".to_string()
-    } else {
-        safe_id
-    }
+    crate::body::capsule_lease::sanitize_capsule_fs_token(raw)
 }
 
 fn extract_session_key(payload: &Value) -> String {
@@ -73,71 +53,22 @@ fn pending_auto_capsule_path(cfg: &Config, payload: &Value) -> PathBuf {
         .join(format!("ab_pending_cp_{}.json", final_id))
 }
 
-fn capsule_claim_path(cfg: &Config, checkpoint_id: &str) -> PathBuf {
-    let safe_cp = sanitize_fs_token(checkpoint_id);
-    cfg.data_dir
-        .join("tmp")
-        .join(format!("ab_claim_cp_{}.json", safe_cp))
-}
-
 fn try_claim_auto_capsule(
     cfg: &Config,
     payload: &Value,
     checkpoint_id: &str,
     client_name: &str,
 ) -> std::result::Result<(), CapsuleClaimRecord> {
-    let path = capsule_claim_path(cfg, checkpoint_id);
-    if let Some(parent) = path.parent() {
-        if let Err(_err) = std::fs::create_dir_all(parent) {
-            return Ok(());
-        }
-    }
     let session_id = extract_session_key(payload);
-    let rec = CapsuleClaimRecord {
-        session_id: session_id.clone(),
-        client: client_name.trim().to_string(),
-        claimed_at: chrono::Utc::now().to_rfc3339(),
-    };
-    let json_str = serde_json::to_string(&rec).unwrap_or_else(|_| "{}".to_string());
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut f) => {
-            use std::io::Write;
-            if let Err(_err) = f.write_all(json_str.as_bytes()) {
-                return Ok(());
-            }
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if let Ok(raw) = std::fs::read_to_string(&path) {
-                if let Ok(existing) = serde_json::from_str::<CapsuleClaimRecord>(&raw) {
-                    let expired = chrono::DateTime::parse_from_rfc3339(&existing.claimed_at)
-                        .map(|dt| {
-                            chrono::Utc::now()
-                                .signed_duration_since(dt.with_timezone(&chrono::Utc))
-                                .num_hours()
-                                >= 24
-                        })
-                        .unwrap_or(false);
-                    if existing.session_id == session_id || expired {
-                        if let Err(_err) = std::fs::write(&path, &json_str) {
-                            return Ok(());
-                        }
-                        return Ok(());
-                    }
-                    return Err(existing);
-                }
-            }
-            if let Err(_err) = std::fs::write(&path, &json_str) {
-                return Ok(());
-            }
-            Ok(())
-        }
-        Err(_) => Ok(()),
-    }
+    let lease_secs = crate::body::capsule_lease::capsule_claim_lease_secs();
+    crate::body::capsule_lease::try_claim_capsule_in_dir(
+        &cfg.data_dir,
+        checkpoint_id,
+        &session_id,
+        client_name,
+        lease_secs,
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn release_capsule_claim_if_owner(
@@ -146,24 +77,13 @@ pub(crate) fn release_capsule_claim_if_owner(
     payload: &Value,
     force: bool,
 ) {
-    let path = capsule_claim_path(cfg, checkpoint_id);
-    if !path.exists() {
-        return;
-    }
-    if force {
-        if std::fs::remove_file(&path).is_err() {
-            return;
-        }
-        return;
-    }
     let session_id = extract_session_key(payload);
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(existing) = serde_json::from_str::<CapsuleClaimRecord>(&raw) {
-            if existing.session_id == session_id {
-                drop(std::fs::remove_file(&path));
-            }
-        }
-    }
+    crate::body::capsule_lease::release_capsule_claim_in_dir(
+        &cfg.data_dir,
+        checkpoint_id,
+        if force { None } else { Some(session_id.as_str()) },
+        force,
+    );
 }
 
 fn record_pending_auto_capsule_consume(
@@ -1548,5 +1468,120 @@ mod tests {
         let _ = take_pending_auto_capsule_consume(&cfg, &p_s2);
         let out2_retry = build_session_start_injection_with_config(Some(&cfg), &storage, &p_s2, None, "claude").unwrap();
         assert!(out2_retry.contains("POOL_LIMIT_10_TO_20"), "{}", out2_retry);
+    }
+
+    #[test]
+    fn test_cross_channel_lease_protects_hook_from_mcp_theft_and_completes_agy_to_claude_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("body.db");
+        let storage = Storage::open(&db_path).unwrap();
+        let cfg = Config {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db_path.clone(),
+            ..Default::default()
+        };
+        let ws = dir.path().join("relay-ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        // 1. Brain 1 (AGY Stop hook) persists an auto capsule
+        let saved = crate::body::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::ContinuityInput {
+                from_brain: "hook:agy:stop".to_string(),
+                session_id: "agy-conv-1".to_string(),
+                goal_summary: "RELAY_AGY_TO_CLAUDE_GOAL".to_string(),
+                active_files: vec!["src/body/capsule_lease.rs".to_string()],
+                active_locks: vec![],
+                verified_facts: vec!["lease uses atomic rename".to_string()],
+                open_blockers: vec![],
+                next_step_hint: "confirm in claude".to_string(),
+                token_budget: Some(220),
+                workspace_root: Some(ws_str.clone()),
+            },
+        )
+        .unwrap();
+        assert!(saved.checkpoint_id.starts_with("cp-auto-"));
+
+        // 2. Brain 2 (Claude SessionStart) receives injection and acquires atomic lease (DB stays active)
+        let p_claude = json!({ "session_id": "claude-sess-2", "cwd": ws_str });
+        let claude_inj = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &p_claude,
+            None,
+            "claude",
+        )
+        .expect("claude SessionStart must inject AGY auto capsule");
+        assert!(claude_inj.contains("RELAY_AGY_TO_CLAUDE_GOAL"), "{}", claude_inj);
+        let active_row = storage
+            .list_body_checkpoints(Some("active"), 10)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.checkpoint_id == saved.checkpoint_id)
+            .expect("SessionStart must leave DB row active");
+        assert_eq!(active_row.status, "active");
+
+        // 3. Concurrent Brain 3 (AGY SessionStart) sees conflict notice
+        let p_agy3 = json!({ "conversationId": "agy-conv-3", "cwd": ws_str });
+        let agy3_inj = build_session_start_injection_with_config(
+            Some(&cfg),
+            &storage,
+            &p_agy3,
+            None,
+            "antigravity",
+        )
+        .expect("agy3 SessionStart must return notice");
+        assert!(!agy3_inj.contains("RELAY_AGY_TO_CLAUDE_GOAL"));
+        assert!(agy3_inj.contains("已由会话 `claude-sess-2`"), "{}", agy3_inj);
+
+        // 4. Direct MCP/CLI auto-resume must NOT steal Claude's leased capsule
+        let stolen = crate::body::ContinuityManager::resume_for_brain_in_workspace(
+            &storage,
+            "mcp-brain",
+            None,
+            None,
+            Some(&ws_str),
+        )
+        .unwrap();
+        assert!(stolen.is_none(), "MCP auto-resume must respect active hook lease");
+
+        let miss = crate::body::ContinuityManager::build_resume_miss_payload(
+            &storage,
+            None,
+            Some(&ws_str),
+        )
+        .unwrap();
+        assert_eq!(miss["leased_checkpoint_id"], saved.checkpoint_id);
+        assert_eq!(miss["leased_by_session"], "claude-sess-2");
+        assert_eq!(miss["leased_by_client"], "claude");
+
+        // 5. Claude first UserPromptSubmit confirms handoff & clears lease file
+        let pending = take_pending_auto_capsule_consume(&cfg, &p_claude).expect("pending");
+        assert_eq!(pending.checkpoint_id, saved.checkpoint_id);
+        storage
+            .mark_body_checkpoint_resumed(
+                &pending.checkpoint_id,
+                "hook:claude:user_prompt",
+                &chrono::Utc::now().to_rfc3339(),
+            )
+            .unwrap();
+        release_capsule_claim_if_owner(&cfg, &pending.checkpoint_id, &p_claude, true);
+
+        let resumed = storage
+            .list_body_checkpoints(Some("resumed"), 10)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.checkpoint_id == saved.checkpoint_id)
+            .expect("capsule must transition to resumed");
+        assert_eq!(resumed.from_brain, "hook:agy:stop");
+        assert_eq!(resumed.resumed_by_brain.as_deref(), Some("hook:claude:user_prompt"));
+        assert!(crate::body::capsule_lease::inspect_active_claim_in_dir(
+            dir.path(),
+            &saved.checkpoint_id,
+            chrono::Utc::now(),
+            900,
+        )
+        .is_none());
     }
 }

@@ -599,6 +599,77 @@ fn append_record_signed_inner(
     Ok(Some(entry))
 }
 
+fn same_chain_record(a: &AuditEventRecord, b: &AuditEventRecord) -> bool {
+    a.created_at == b.created_at
+        && a.actor_id == b.actor_id
+        && a.session_id == b.session_id
+        && record_principal(a) == record_principal(b)
+        && a.category == b.category
+        && a.action == b.action
+        && a.target_id == b.target_id
+        && a.outcome == b.outcome
+        && a.evidence_sha256 == b.evidence_sha256
+}
+
+/// 顺序重建强防篡改审计链（仅写入 `should_record_in_chain` 事件并按 `event_id` 幂等去重，不触发中途轮转）。
+pub(crate) fn write_rebuilt_chain(path: &Path, records: &[&AuditEventRecord]) -> Result<usize> {
+    let key = if signing_enabled() { load_signing_key(&key_path(), true)? } else { None };
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open_opts.mode(0o600);
+    }
+    let file = open_opts.open(path)?;
+    let mut writer = std::io::BufWriter::new(file);
+    let mut seen: std::collections::BTreeMap<&str, &AuditEventRecord> =
+        std::collections::BTreeMap::new();
+    let mut prev = GENESIS.to_string();
+    let mut seq = 1u64;
+    for &rec in records {
+        if !should_record_in_chain(rec) {
+            continue;
+        }
+        if let Some(&existing) = seen.get(rec.event_id.as_str()) {
+            if same_chain_record(existing, rec) {
+                continue;
+            }
+            anyhow::bail!("审计链 event_id 内容冲突: {}", rec.event_id);
+        }
+        seen.insert(rec.event_id.as_str(), rec);
+        let mut entry = ChainEntry {
+            seq,
+            ts: rec.created_at.clone(),
+            event_id: rec.event_id.clone(),
+            agent_id: rec.actor_id.clone(),
+            session_id: rec.session_id.clone(),
+            principal: record_principal(rec),
+            action: format!("{}:{}", rec.category, rec.action),
+            target: rec.target_id.clone(),
+            outcome: rec.outcome.clone(),
+            evidence_sha256: rec.evidence_sha256.clone(),
+            prev: std::mem::take(&mut prev),
+            hash: String::new(),
+            sig: None,
+            pubkey: None,
+            rotated_from: None,
+        };
+        entry.hash = entry.compute_hash();
+        if let Some(ref k) = key {
+            use ed25519_dalek::Signer;
+            entry.sig = Some(hex_encode(&k.sign(entry.hash.as_bytes()).to_bytes()));
+            entry.pubkey = Some(pubkey_hex(k));
+        }
+        writeln!(writer, "{}", serde_json::to_string(&entry)?)?;
+        prev = entry.hash;
+        seq += 1;
+    }
+    writer.flush()?;
+    writer.get_ref().sync_all()?;
+    Ok((seq - 1) as usize)
+}
+
 /// 尽力追加到默认账本，失败只记 stderr，绝不中断主流程
 pub fn append_best_effort(rec: &AuditEventRecord) {
     if !should_record_in_chain(rec) {
@@ -616,7 +687,7 @@ pub fn verify(path: &Path) -> Result<VerifyReport> {
     verify_with(path, &VerifyOpts::default())
 }
 
-fn is_safe_archive_filename(name: &str) -> bool {
+pub(crate) fn is_safe_archive_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.contains('/')
         && !name.contains('\\')

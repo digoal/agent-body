@@ -572,23 +572,32 @@ pub fn home_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-/// 判断 URL 是否指向本机回环地址（127.x / localhost / ::1 / 0.0.0.0），
+/// 判断 URL 是否指向本机回环地址（`127.0.0.0/8` / `::1` / `::ffff:127.0.0.0/8` / `localhost` / `*.localhost`），
 /// 用于在宿主机启用了 HTTP_PROXY / ALL_PROXY 时显式绕过代理直连本机服务。
+/// 严格排除通配地址（`0.0.0.0` / `::`）与前缀仿冒域名（如 `127.attacker.com`）。
 pub fn is_loopback_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
         return false;
     };
-    match parsed.host_str() {
-        Some(host) => {
-            let h = host.trim_start_matches('[').trim_end_matches(']');
-            h.eq_ignore_ascii_case("localhost")
-                || h == "127.0.0.1"
-                || h == "::1"
-                || h == "0.0.0.0"
-                || h.starts_with("127.")
-        }
-        None => false,
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    if h.is_empty() {
+        return false;
     }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return ip.is_loopback()
+            || matches!(
+                ip,
+                std::net::IpAddr::V6(v6)
+                    if v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            );
+    }
+    h.eq_ignore_ascii_case("localhost") || h.to_ascii_lowercase().ends_with(".localhost")
 }
 
 /// 构造尊重回环直连的 blocking reqwest Client：目标为本机回环 URL 时自动禁用代理。
@@ -710,4 +719,47 @@ pub fn default_owner() -> String {
         }
     }
     "user:local".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_url;
+
+    #[test]
+    fn is_loopback_url_accepts_true_loopback_and_rfc6761_localhost() {
+        for url in [
+            "http://127.0.0.1:8756",
+            "http://127.0.1.1:11434/api",
+            "http://127.255.255.254:9000",
+            "http://[::1]:8756",
+            "http://[0:0:0:0:0:0:0:1]:8756",
+            "http://[::ffff:127.0.0.1]:8080",
+            "http://localhost:11434",
+            "http://LOCALHOST.:8080",
+            "http://ollama.localhost:8080",
+            "  http://127.0.0.1:8756/health  ",
+        ] {
+            assert!(is_loopback_url(url), "expected loopback: {url}");
+        }
+    }
+
+    #[test]
+    fn is_loopback_url_rejects_wildcard_spoofed_domains_and_remote_hosts() {
+        for url in [
+            "http://0.0.0.0:8756",
+            "http://[::]:8756",
+            "http://[::ffff:0.0.0.0]:8756",
+            "http://127.attacker.com:8080",
+            "http://127.0.0.1.attacker.com",
+            "http://evil-localhost:8080",
+            "http://localhost.attacker.com",
+            "http://192.168.1.1:8080",
+            "http://10.0.0.1:8080",
+            "https://api.openai.com/v1",
+            "not-a-url",
+            "",
+        ] {
+            assert!(!is_loopback_url(url), "expected non-loopback: {url}");
+        }
+    }
 }

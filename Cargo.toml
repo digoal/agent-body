@@ -30,7 +30,7 @@ sha2 = "0.11"
 # 复用微内核稳定契约中的规范事件类型，保持旗舰窄能力 SPI 与内核线协议一致
 agent-body-sdk = { path = "kernel/body-sdk" }
 agent-body-kernel = { path = "kernel/body-kernel", optional = true }
-agent-body-protocol = { path = "kernel/body-protocol", optional = true }
+agent-body-protocol = { path = "kernel/body-protocol" }
 
 # SQLite 嵌入式存储 (含 FTS5 全文检索)
 rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
@@ -60,7 +60,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast"] }
 flate2 = "1.1"
 
 [features]
-kernel-runtime = ["dep:agent-body-kernel", "dep:agent-body-protocol"]
+kernel-runtime = ["dep:agent-body-kernel"]
 
 [dev-dependencies]
 tempfile = "3.10"

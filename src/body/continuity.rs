@@ -317,6 +317,7 @@ impl ContinuityManager {
 
         // 同 session 的旧活跃胶囊幂等退位，防止冗余堆积（确定性同 ID upsert 除外）
         if !session_id.is_empty() {
+            let lease_dir = crate::body::capsule_lease::resolve_storage_data_dir(storage);
             if let Ok(existing) = storage.list_body_checkpoints(Some("active"), 20) {
                 for old in existing {
                     if old.session_id == session_id && old.checkpoint_id != rec.checkpoint_id {
@@ -326,6 +327,13 @@ impl ContinuityManager {
                             &now,
                         ) {
                             eprintln!("[Continuity][WARN] 标记旧胶囊 superseded 失败: {}", e);
+                        } else if let Some(ref dir) = lease_dir {
+                            crate::body::capsule_lease::release_capsule_claim_in_dir(
+                                dir,
+                                &old.checkpoint_id,
+                                None,
+                                true,
+                            );
                         }
                     }
                 }
@@ -381,18 +389,63 @@ impl ContinuityManager {
         let body_id = compute_body_id();
         let now_dt = Utc::now();
         let ttl_days = Self::auto_capsule_ttl_days();
+        let lease_dir = crate::body::capsule_lease::resolve_storage_data_dir(storage);
+        let lease_secs = crate::body::capsule_lease::capsule_claim_lease_secs();
+        let is_leased = |cid: &str| -> bool {
+            lease_dir
+                .as_deref()
+                .and_then(|dir| {
+                    crate::body::capsule_lease::inspect_active_claim_in_dir(
+                        dir, cid, now_dt, lease_secs,
+                    )
+                })
+                .is_some()
+        };
         let target = if let Some(cid) = checkpoint_id.map(str::trim).filter(|s| !s.is_empty()) {
             storage
                 .list_body_checkpoints(Some("active"), 500)?
                 .into_iter()
                 .find(|c| c.checkpoint_id == cid)
         } else if let Some(ws) = workspace_root.map(str::trim).filter(|s| !s.is_empty()) {
-            Self::find_latest_non_expired_for_workspace(storage, &body_id, ws, "active", ttl_days, now_dt)?
+            let fast = Self::find_latest_non_expired_for_workspace(
+                storage, &body_id, ws, "active", ttl_days, now_dt,
+            )?;
+            if let Some(cp) = fast.filter(|c| !is_leased(&c.checkpoint_id)) {
+                Some(cp)
+            } else {
+                let norm_ws = Self::resolve_workspace_root(ws);
+                let cps = storage.list_body_checkpoints(Some("active"), 100)?;
+                let candidates: Vec<BodyCheckpointRecord> = cps
+                    .into_iter()
+                    .filter(|cp| {
+                        norm_ws
+                            .as_deref()
+                            .is_some_and(|nws| Self::workspace_roots_match(cp.workspace_root.as_deref(), nws))
+                            && !Self::is_capsule_expired(cp, now_dt, ttl_days)
+                            && !is_leased(&cp.checkpoint_id)
+                    })
+                    .collect();
+                candidates
+                    .iter()
+                    .find(|cp| body_id.is_empty() || cp.body_id.is_empty() || cp.body_id == body_id)
+                    .cloned()
+                    .or_else(|| candidates.into_iter().next())
+            }
         } else {
             let fast = match storage.get_latest_active_body_checkpoint(&body_id)? {
-                Some(cp) if !Self::is_capsule_expired(&cp, now_dt, ttl_days) => Some(cp),
+                Some(cp)
+                    if !Self::is_capsule_expired(&cp, now_dt, ttl_days)
+                        && !is_leased(&cp.checkpoint_id) =>
+                {
+                    Some(cp)
+                }
                 _ => match storage.get_latest_active_body_checkpoint("")? {
-                    Some(cp) if !Self::is_capsule_expired(&cp, now_dt, ttl_days) => Some(cp),
+                    Some(cp)
+                        if !Self::is_capsule_expired(&cp, now_dt, ttl_days)
+                            && !is_leased(&cp.checkpoint_id) =>
+                    {
+                        Some(cp)
+                    }
                     _ => None,
                 },
             };
@@ -402,7 +455,10 @@ impl ContinuityManager {
                 let cps = storage.list_body_checkpoints(Some("active"), 100)?;
                 let non_expired: Vec<BodyCheckpointRecord> = cps
                     .into_iter()
-                    .filter(|cp| !Self::is_capsule_expired(cp, now_dt, ttl_days))
+                    .filter(|cp| {
+                        !Self::is_capsule_expired(cp, now_dt, ttl_days)
+                            && !is_leased(&cp.checkpoint_id)
+                    })
                     .collect();
                 non_expired
                     .iter()
@@ -427,6 +483,14 @@ impl ContinuityManager {
         let now = Utc::now().to_rfc3339();
         if !storage.mark_body_checkpoint_resumed(&cp.checkpoint_id, &clean_brain, &now)? {
             return Ok(None);
+        }
+        if let Some(ref dir) = lease_dir {
+            crate::body::capsule_lease::release_capsule_claim_in_dir(
+                dir,
+                &cp.checkpoint_id,
+                None,
+                true,
+            );
         }
         cp.status = "resumed".to_string();
         cp.resumed_by_brain = Some(clean_brain.clone());
@@ -601,6 +665,51 @@ impl ContinuityManager {
     ) -> Result<serde_json::Value> {
         let explicit_cid = checkpoint_id.map(str::trim).filter(|s| !s.is_empty());
         let effective_ws = workspace_root.map(str::trim).filter(|s| !s.is_empty());
+        if explicit_cid.is_none() {
+            if let Some(lease_dir) = crate::body::capsule_lease::resolve_storage_data_dir(storage) {
+                let now_dt = Utc::now();
+                let ttl_days = Self::auto_capsule_ttl_days();
+                let lease_secs = crate::body::capsule_lease::capsule_claim_lease_secs();
+                let cps = storage.list_body_checkpoints(Some("active"), 50)?;
+                if let Some((cp, claim)) = cps.into_iter().find_map(|cp| {
+                    if Self::is_capsule_expired(&cp, now_dt, ttl_days) {
+                        return None;
+                    }
+                    if let Some(ws) = effective_ws {
+                        if !Self::workspace_roots_match(cp.workspace_root.as_deref(), ws) {
+                            return None;
+                        }
+                    }
+                    let claim = crate::body::capsule_lease::inspect_active_claim_in_dir(
+                        &lease_dir,
+                        &cp.checkpoint_id,
+                        now_dt,
+                        lease_secs,
+                    )?;
+                    Some((cp, claim))
+                }) {
+                    let exp = claim.lease_expires_at.clone().unwrap_or_default();
+                    let reason = format!(
+                        "当前工作区的活跃接力胶囊 `{}` 正由会话 `{}` ({}) 持有有效租约（过期时间 {}），为避免跨通道抢占已跳过自动恢复；如需强制接管请显式传入 --checkpoint-id \"{}\"（MCP 参数 checkpoint_id=\"{}\"）。",
+                        cp.checkpoint_id, claim.session_id, claim.client, exp, cp.checkpoint_id, cp.checkpoint_id
+                    );
+                    return Ok(serde_json::json!({
+                        "resumed": false,
+                        "checkpoint": null,
+                        "attach_mode": null,
+                        "reason": reason,
+                        "brief_snippet": null,
+                        "leased_checkpoint_id": cp.checkpoint_id,
+                        "leased_by_session": claim.session_id,
+                        "leased_by_client": claim.client,
+                        "lease_expires_at": claim.lease_expires_at,
+                        "already_resumed_by": null,
+                        "last_resumed_checkpoint_id": null,
+                        "last_resumed_at": null,
+                    }));
+                }
+            }
+        }
         let other_hint = match (explicit_cid, effective_ws) {
             (None, Some(ws)) => Self::inspect_other_workspace_active_hint(storage, ws)?,
             _ => None,

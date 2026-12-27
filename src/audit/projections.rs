@@ -172,7 +172,7 @@ fn planned_count(kind: ProjectionKind, payloads: &[CanonicalAuditPayload]) -> us
     match kind {
         ProjectionKind::Chain => payloads
             .iter()
-            .filter(|payload| payload.audit_record.domain == "IN_AGENT")
+            .filter(|payload| chain::should_record_in_chain(&payload.audit_record))
             .count(),
         _ => payloads.len(),
     }

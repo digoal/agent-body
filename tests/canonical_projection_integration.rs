@@ -338,3 +338,85 @@ fn test_aud016_outbox_flush_locks_and_quarantines_corrupt_lines() {
     let q_content = std::fs::read_to_string(&quarantine).expect("read quarantine");
     assert!(q_content.contains("{not-json"));
 }
+
+#[test]
+fn canonical_projection_chain_filters_noisy_events_in_dry_run_rebuild_and_check() {
+    let env = common::IsolatedBodyEnv::new();
+    let storage = Storage::open_in_memory().expect("sqlite storage");
+    let chain_path = env.root().join("audit_chain.jsonl");
+    let duckdb_path = env.root().join("body.duckdb");
+    let selection = ProjectionSelection::parse("chain").expect("selection");
+
+    // 3 filtered noisy IN_AGENT success events
+    for (category, action) in [
+        ("hook_pre_guard", "read_file"),
+        ("perf", "perf_snapshot"),
+        ("memory_op", "pg_tx_append"),
+    ] {
+        AuditLogger::record(
+            &storage,
+            AuditEventInput::in_agent("hook", category, action)
+                .with_session("session-noise")
+                .with_outcome("success"),
+        )
+        .expect("record noisy event");
+    }
+
+    // 1 non-filtered IN_AGENT blocked event + 1 normal IN_AGENT success + 1 OUT_OF_AGENT
+    let blocked_read = AuditLogger::record(
+        &storage,
+        AuditEventInput::in_agent("hook", "hook_pre_guard", "read_file")
+            .with_session("session-noise")
+            .with_outcome("blocked"),
+    )
+    .expect("record blocked read")
+    .expect("not folded");
+    let normal_edit = AuditLogger::record(
+        &storage,
+        AuditEventInput::in_agent("cli", "tool", "edit_file")
+            .with_session("session-noise")
+            .with_outcome("success"),
+    )
+    .expect("record normal edit")
+    .expect("not folded");
+    AuditLogger::record(
+        &storage,
+        AuditEventInput::out_of_agent("daemon_scheduler", "test", "test", "out_event")
+            .with_outcome("failed"),
+    )
+    .expect("record out_of_agent event");
+
+    // Simulate live runtime chain writes directly (same filter as AuditLogger::record)
+    agent_body::audit::chain::append_record(&chain_path, &blocked_read).expect("append blocked");
+    agent_body::audit::chain::append_record(&chain_path, &normal_edit).expect("append edit");
+
+    // Live chain matches canonical projection check BEFORE any rebuild
+    let live_check = projections::check(&storage, selection, Some(&duckdb_path), Some(&chain_path))
+        .expect("live check");
+    assert!(live_check.ok, "{:?}", live_check);
+
+    // Dry-run planned_count must equal should_record_in_chain count (2), not total IN_AGENT (5)
+    let dry_run = projections::rebuild(
+        &storage,
+        selection,
+        false,
+        Some(&duckdb_path),
+        Some(&chain_path),
+    )
+    .expect("dry-run rebuild");
+    assert_eq!(dry_run.projections[0].count, 2);
+
+    let applied = projections::rebuild(
+        &storage,
+        selection,
+        true,
+        Some(&duckdb_path),
+        Some(&chain_path),
+    )
+    .expect("apply rebuild");
+    assert_eq!(applied.projections[0].count, 2);
+
+    let after = projections::check(&storage, selection, Some(&duckdb_path), Some(&chain_path))
+        .expect("post-rebuild check");
+    assert!(after.ok, "{:?}", after);
+}
