@@ -28,6 +28,7 @@ pub struct FileWatcher {
     ignore_patterns: Vec<String>,
     rescan_dirty: Arc<AtomicBool>,
     dropped_events: Arc<AtomicU64>,
+    watch_cap_hit: bool,
 }
 
 const MAX_WATCHED_DIRS: usize = 4096;
@@ -42,6 +43,14 @@ impl FileWatcher {
 
     /// 创建带显式忽略模式列表的文件监听器
     pub fn with_ignore_patterns(watch_paths: &[PathBuf], ignore_patterns: &[String]) -> Result<Self> {
+        Self::with_ignore_patterns_and_cap(watch_paths, ignore_patterns, MAX_WATCHED_DIRS)
+    }
+
+    fn with_ignore_patterns_and_cap(
+        watch_paths: &[PathBuf],
+        ignore_patterns: &[String],
+        max_dirs: usize,
+    ) -> Result<Self> {
         let (tx, rx) = sync_channel(WATCH_EVENT_QUEUE_CAP);
         let rescan_dirty = Arc::new(AtomicBool::new(false));
         let dropped_events = Arc::new(AtomicU64::new(0));
@@ -58,17 +67,7 @@ impl FileWatcher {
         let mut watcher = RecommendedWatcher::new(event_handler, NotifyConfig::default().with_poll_interval(Duration::from_millis(500)))
             .context("创建 inotify Watcher 失败")?;
 
-        let mut watched_count = 0usize;
-        for p in watch_paths {
-            if p.exists() && watched_count < MAX_WATCHED_DIRS {
-                let (added, hit_cap) =
-                    watch_dir_pruned(&mut watcher, p, ignore_patterns, MAX_WATCHED_DIRS - watched_count)?;
-                watched_count += added;
-                if hit_cap {
-                    rescan_dirty.store(true, Ordering::Release);
-                }
-            }
-        }
+        let watch_cap_hit = watch_initial_paths(&mut watcher, watch_paths, ignore_patterns, max_dirs)?;
 
         Ok(Self {
             watcher: std::sync::Mutex::new(watcher),
@@ -76,7 +75,13 @@ impl FileWatcher {
             ignore_patterns: ignore_patterns.to_vec(),
             rescan_dirty,
             dropped_events,
+            watch_cap_hit,
         })
+    }
+
+    /// 返回启动初始化时是否因达到监听目录上限而截断了部分子目录
+    pub fn watch_cap_hit(&self) -> bool {
+        self.watch_cap_hit
     }
 
     /// 消费并重置脏重扫标记（队列溢出或监听目录触顶时置位）
@@ -154,6 +159,32 @@ fn is_ignored_dir_with(path: &Path, name: &str, ignore_patterns: &[String]) -> b
         .any(|pat| crate::scanner::importance::path_matches_ignore_pattern(path, pat))
 }
 
+fn watch_initial_paths(
+    watcher: &mut RecommendedWatcher,
+    watch_paths: &[PathBuf],
+    ignore_patterns: &[String],
+    max_dirs: usize,
+) -> Result<bool> {
+    let mut watched_count = 0usize;
+    let mut watch_cap_hit = false;
+    for p in watch_paths {
+        if !p.exists() {
+            continue;
+        }
+        if watched_count >= max_dirs {
+            watch_cap_hit = true;
+            break;
+        }
+        let (added, hit_cap) =
+            watch_dir_pruned(watcher, p, ignore_patterns, max_dirs - watched_count)?;
+        watched_count += added;
+        if hit_cap {
+            watch_cap_hit = true;
+        }
+    }
+    Ok(watch_cap_hit)
+}
+
 fn watch_dir_pruned(
     watcher: &mut RecommendedWatcher,
     root: &Path,
@@ -166,7 +197,7 @@ fn watch_dir_pruned(
     while let Some(dir) = stack.pop() {
         if watched >= budget {
             hit_cap = true;
-            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已标记 rescan_dirty 并截断后续子目录", MAX_WATCHED_DIRS);
+            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已截断后续子目录（超出部分由周期性巡检覆盖）", MAX_WATCHED_DIRS);
             break;
         }
         if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
@@ -285,10 +316,30 @@ mod tests {
         assert!(hit_cap, "目录数量超过 budget 时必须标记 hit_cap");
 
         let watcher = FileWatcher::with_ignore_patterns(&[dir.path().to_path_buf()], &[]).unwrap();
+        assert!(!watcher.watch_cap_hit());
         assert!(!watcher.take_rescan_dirty());
         watcher.mark_rescan_dirty_for_test();
         assert!(watcher.take_rescan_dirty(), "首次消费应返回 true");
         assert!(!watcher.take_rescan_dirty(), "二次消费应已清零");
         assert_eq!(watcher.dropped_events_count(), 0);
+    }
+
+    #[test]
+    fn test_startup_watch_cap_sets_flag_without_rescan_dirty() {
+        let dir = tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("a")).unwrap();
+        std::fs::create_dir_all(dir.path().join("b")).unwrap();
+        std::fs::create_dir_all(dir.path().join("c")).unwrap();
+
+        let watcher =
+            FileWatcher::with_ignore_patterns_and_cap(&[dir.path().to_path_buf()], &[], 2).unwrap();
+        assert!(watcher.watch_cap_hit(), "启动触顶必须置位 watch_cap_hit");
+        assert!(
+            !watcher.take_rescan_dirty(),
+            "启动触顶不得触发 rescan_dirty 补偿重扫风暴"
+        );
+        watcher.mark_rescan_dirty_for_test();
+        assert!(watcher.take_rescan_dirty(), "运行时脏标记首次消费应返回 true");
+        assert!(!watcher.take_rescan_dirty(), "运行时脏标记二次消费应已清零");
     }
 }

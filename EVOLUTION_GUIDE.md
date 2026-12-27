@@ -232,6 +232,12 @@ flowchart LR
   - `src/cli_handlers/governance/audit.rs`（`355L`）：`audit verify --reconcile-projection` 在 `#[cfg(feature = "kernel-runtime")]` 下 fail-soft 接入 `KernelRuntimeBridge::pending_audit_intents`（JSON 增量字段 `pending_kernel_intents: Option<usize>`；默认构建未开启该 feature 时返回 `null`）。
   - `src/env/port.rs`（`179L`）→ `src/fact/process_net.rs`（`483L`）：`PortChecker::check_port` 单源委托给 `ProcessNetTopology::check_port`，后者补齐 `port == 0` 守卫（同时保留脱敏与 120 字符单行截断及 `PortChecker::find_next_free_ports` 公共方法）。
   - 预防性拆分 `src/web/parity_api/gov_body_endpoints.rs`（`476L`）+ `src/web/parity_api/gov_body_perf_evolution_endpoints.rs`（`465L`），经 `src/web/parity_api/mod.rs`（`112L`）统一导出，两文件均 `< 550L`。
+- **Wave N3e-2 现网复核加固与实测回填**：
+  - `src/daemon/mod.rs`（`682L`）：新增 `MAX_INSPECTION_DEFER_SECS = 60` 与 `should_defer_inspection` / `spawn_inspection_cycle`，避免启动阶段脏重扫与深度巡检并发互撞。
+  - `src/feedback/probes.rs`（`1738L`）：新增 `load_reconcile_assets` 与 `entry_needs_refresh_with_meta` 精简对账热路径；`src/daemon/scheduler.rs`（`603L`）在 `FreshnessReconciler::reconcile` 成功后调用 `AntiEntropyEngine::audit_after_reconcile`（`src/feedback/anti_entropy.rs`，`1186L`）跳过重复磁盘 `stat` 遍历，保留其余维度审计。
+  - `src/watcher/mod.rs`（`345L`）：新增 `with_ignore_patterns_and_cap` 与 `watch_cap_hit()`，区分监听目录上限截断与真实脏重扫标记。
+  - `src/fact/property_graph.rs`（`937L`）：`embed_fact_nodes` 扫描窗口自 `limit.max(500)` 提升至 `limit.max(5_000)`，消除 500 条截断尾盲区。
+  - 现网重启实测（`agent-body 1.4.3 (4e9a4c4)`，`DEPLOY_ENV=sandbox`，`2026-12-27T11:09:48Z`）：首轮 `run_inspection_cycle` `core_elapsed_ms=9579`（`< 10,000 ms` 门禁通过；部署前近 6 轮最高 `117,861 ms` / `78,902 ms`）、`enrichment_elapsed_ms=19335`、`total_ms=28915`、`anti_entropy_health_score=79.0`、`repairs_applied=0`、`canonical_projection_drifts=0`；启动无 Watcher 脏重扫警告（`0` 次）；`fact_nodes` `748/748` 全量具备向量且 `embedding_status='ready'`（`cron=7, file=454, port=11, project=236, service=21, tool=19`）；2 条活跃 WebUI 连接（sandbox WebUI 端口）下稳态采样瞬时 CPU `12.00%`（待进一步观察纯静默后台基线）；`body evolution --window 7d` `overall_readiness_score=60.15`，因历史 20 轮滑窗仍含部署前高耗时样本，`R1` `recent20_p50=55911ms` 暂未转绿，`C4` `env=31/86 (36.0%)`。
 
 ---
 

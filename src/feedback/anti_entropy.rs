@@ -16,7 +16,9 @@ use crate::scanner::asset_search::{
     refresh_asset_from_disk, DEFAULT_STAT_REFRESH_MAX_BYTES,
 };
 use crate::scanner::redactor::SecretRedactor;
-use crate::storage::models::{AssetRecord, LinkRecord, McpCatalogRecord, SkillCatalogRecord};
+#[cfg(test)]
+use crate::storage::models::AssetRecord;
+use crate::storage::models::{LinkRecord, McpCatalogRecord, SkillCatalogRecord};
 use super::anti_entropy_ops::build_report;
 use super::probes::is_ephemeral_db_sidecar_path;
 use crate::storage::Storage;
@@ -120,8 +122,17 @@ pub struct AntiEntropyEngine;
 impl AntiEntropyEngine {
     /// 执行 6 维抗熵增只读体检，返回 0..=100 综合健康分与各维度明细。
     pub fn audit(storage: &Storage) -> Result<AntiEntropyReport> {
+        Self::audit_with_options(storage, false)
+    }
+
+    /// 紧随 `FreshnessReconciler::reconcile` 后执行抗熵增审计，跳过重复的磁盘文件 stat 遍历。
+    pub fn audit_after_reconcile(storage: &Storage) -> Result<AntiEntropyReport> {
+        Self::audit_with_options(storage, true)
+    }
+
+    fn audit_with_options(storage: &Storage, skip_asset_fs_walk: bool) -> Result<AntiEntropyReport> {
         let t0 = Instant::now();
-        let findings = collect_findings(storage)?;
+        let findings = collect_findings_with_options(storage, skip_asset_fs_walk)?;
         let report = build_report(storage.provider_name(), &findings, t0.elapsed().as_micros());
         Ok(report)
     }
@@ -129,7 +140,7 @@ impl AntiEntropyEngine {
     /// 执行确定性自纠错闭环（`dry_run=true` 零写入；`dry_run=false` 绝不删除任何磁盘文件）。
     pub fn repair(storage: &Storage, dry_run: bool) -> Result<AntiEntropyRepairReport> {
         let t0 = Instant::now();
-        let findings = collect_findings(storage)?;
+        let findings = collect_findings_with_options(storage, false)?;
         let before = build_report(storage.provider_name(), &findings, 0);
 
         let mut rep = AntiEntropyRepairReport {
@@ -380,7 +391,7 @@ impl AntiEntropyEngine {
             rebuild_sqlite_fts(storage, &findings.mismatched_fts, &mut rep.fts_tables_rebuilt, &mut rep.warnings);
         }
 
-        let after_findings = collect_findings(storage)?;
+        let after_findings = collect_findings_with_options(storage, false)?;
         let after = build_report(storage.provider_name(), &after_findings, 0);
         rep.after_health_score = after.health_score;
         rep.delta_score = ((rep.after_health_score - rep.before_health_score) * 100.0).round() / 100.0;
@@ -441,6 +452,7 @@ pub(super) fn is_optionally_segmentable_media_ext(path: &str) -> bool {
     EXTS.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate))
 }
 
+#[cfg(test)]
 pub(super) fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
     if is_ephemeral_db_sidecar_path(&asset.path) {
         return false;
@@ -451,19 +463,42 @@ pub(super) fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
     if !meta.is_file() {
         return false;
     }
-    let disk_size = meta.len() as i64;
-    let size_drifted = asset.size_bytes.is_some_and(|s| s != disk_size);
-    let disk_mtime_pair = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| (d.as_secs(), d.subsec_nanos()));
     let db_mtime_secs = asset.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
     let db_mtime_nanos = asset
         .desc_kv
         .get("mtime_nanos")
         .and_then(|v| v.as_u64())
         .and_then(|n| u32::try_from(n).ok());
+    let db_sha256 = asset
+        .desc_kv
+        .get("content_sha256")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    entry_needs_refresh_with_meta(
+        asset.size_bytes,
+        db_mtime_secs,
+        db_mtime_nanos,
+        db_sha256,
+        path,
+        &meta,
+    )
+}
+
+fn entry_needs_refresh_with_meta(
+    size_bytes: Option<i64>,
+    db_mtime_secs: Option<u64>,
+    db_mtime_nanos: Option<u32>,
+    db_sha256: Option<&str>,
+    path: &Path,
+    meta: &std::fs::Metadata,
+) -> bool {
+    let disk_size = meta.len() as i64;
+    let size_drifted = size_bytes.is_some_and(|s| s != disk_size);
+    let disk_mtime_pair = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()));
     let mtime_drifted = match (db_mtime_secs, disk_mtime_pair) {
         (Some(old_s), Some((new_s, new_ns))) => {
             new_s != old_s || db_mtime_nanos.is_some_and(|old_ns| old_ns != new_ns)
@@ -473,11 +508,6 @@ pub(super) fn asset_needs_refresh(asset: &AssetRecord, path: &Path) -> bool {
     if size_drifted || mtime_drifted {
         return true;
     }
-    let db_sha256 = asset
-        .desc_kv
-        .get("content_sha256")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty());
     if db_mtime_secs.is_some() && db_sha256.is_some() {
         return false;
     }
@@ -519,25 +549,153 @@ pub(super) fn extract_missing_mcp_local_path(transport: &str, command_or_url: &s
     None
 }
 
-fn collect_findings(storage: &Storage) -> Result<AuditFindings> {
-    let mut f = AuditFindings::default();
-    let assets = storage.list_assets(25_000).unwrap_or_default();
-    let mut asset_status: HashMap<String, String> = HashMap::with_capacity(assets.len());
+struct AntiEntropyAssetEntry {
+    path: String,
+    status: String,
+    scan_tier: String,
+    size_bytes: Option<i64>,
+    mtime_secs: Option<u64>,
+    mtime_nanos: Option<u32>,
+    content_sha256: Option<String>,
+}
 
-    // 1. 文件与内容哈希新鲜度
-    for asset in &assets {
-        asset_status.insert(asset.path.clone(), asset.status.clone());
-        if asset.status != "active"
-            || is_skipped_virtual_path(&asset.path)
-            || is_ephemeral_db_sidecar_path(&asset.path)
-        {
-            continue;
+fn collect_findings_with_options(
+    storage: &Storage,
+    skip_asset_fs_walk: bool,
+) -> Result<AuditFindings> {
+    let mut f = AuditFindings::default();
+    let mut asset_status: HashMap<String, String> = HashMap::new();
+
+    // 1. 文件与内容哈希新鲜度（SQLite 轻量投影 + 单次 metadata syscall；reconcile 后可跳过重复磁盘 stat）
+    if let Some(sqlite) = storage.sqlite_provider() {
+        if skip_asset_fs_walk {
+            if let Ok(conn) = sqlite.conn().lock() {
+                if let Ok(mut stmt) = conn.prepare("SELECT path, status FROM assets LIMIT 25000") {
+                    if let Ok(rows) = stmt.query_map([], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    }) {
+                        for (path, status) in rows.flatten() {
+                            asset_status.insert(path, status);
+                        }
+                    }
+                }
+            }
+        } else {
+            let entries: Vec<AntiEntropyAssetEntry> = sqlite
+                .conn()
+                .lock()
+                .ok()
+                .and_then(|conn| {
+                    let mut stmt = conn
+                        .prepare(
+                            "SELECT path, status, scan_tier, size_bytes,
+                                    json_extract(desc_kv, '$.mtime_secs'),
+                                    json_extract(desc_kv, '$.mtime_nanos'),
+                                    json_extract(desc_kv, '$.content_sha256')
+                             FROM assets
+                             LIMIT 25000",
+                        )
+                        .ok()?;
+                    let rows = stmt
+                        .query_map([], |r| {
+                            Ok(AntiEntropyAssetEntry {
+                                path: r.get(0)?,
+                                status: r.get(1)?,
+                                scan_tier: r.get(2)?,
+                                size_bytes: r.get(3)?,
+                                mtime_secs: r
+                                    .get::<_, Option<i64>>(4)?
+                                    .and_then(|n| u64::try_from(n).ok()),
+                                mtime_nanos: r
+                                    .get::<_, Option<i64>>(5)?
+                                    .and_then(|n| u32::try_from(n).ok()),
+                                content_sha256: r
+                                    .get::<_, Option<String>>(6)?
+                                    .filter(|s| !s.is_empty()),
+                            })
+                        })
+                        .ok()?;
+                    Some(rows.flatten().collect())
+                })
+                .unwrap_or_default();
+            asset_status.reserve(entries.len());
+            for entry in entries {
+                asset_status.insert(entry.path.clone(), entry.status.clone());
+                if entry.status != "active"
+                    || is_skipped_virtual_path(&entry.path)
+                    || is_ephemeral_db_sidecar_path(&entry.path)
+                {
+                    continue;
+                }
+                let path = Path::new(&entry.path);
+                match std::fs::metadata(path) {
+                    Ok(meta) => {
+                        if entry.scan_tier == "deep"
+                            && meta.is_file()
+                            && entry_needs_refresh_with_meta(
+                                entry.size_bytes,
+                                entry.mtime_secs,
+                                entry.mtime_nanos,
+                                entry.content_sha256.as_deref(),
+                                path,
+                                &meta,
+                            )
+                        {
+                            f.drifted_assets.push(entry.path);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        f.missing_assets.push(entry.path);
+                    }
+                    Err(_) => continue,
+                }
+            }
         }
-        let path = Path::new(&asset.path);
-        if !path.exists() {
-            f.missing_assets.push(asset.path.clone());
-        } else if asset.scan_tier == "deep" && path.is_file() && asset_needs_refresh(asset, path) {
-            f.drifted_assets.push(asset.path.clone());
+    } else {
+        let assets = storage.list_assets(25_000).unwrap_or_default();
+        asset_status.reserve(assets.len());
+        for asset in &assets {
+            asset_status.insert(asset.path.clone(), asset.status.clone());
+            if skip_asset_fs_walk
+                || asset.status != "active"
+                || is_skipped_virtual_path(&asset.path)
+                || is_ephemeral_db_sidecar_path(&asset.path)
+            {
+                continue;
+            }
+            let path = Path::new(&asset.path);
+            match std::fs::metadata(path) {
+                Ok(meta) => {
+                    if asset.scan_tier == "deep" && meta.is_file() {
+                        let db_mtime_secs =
+                            asset.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
+                        let db_mtime_nanos = asset
+                            .desc_kv
+                            .get("mtime_nanos")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|n| u32::try_from(n).ok());
+                        let db_sha256 = asset
+                            .desc_kv
+                            .get("content_sha256")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty());
+                        if entry_needs_refresh_with_meta(
+                            asset.size_bytes,
+                            db_mtime_secs,
+                            db_mtime_nanos,
+                            db_sha256,
+                            path,
+                            &meta,
+                        ) {
+                            f.drifted_assets.push(asset.path.clone());
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    f.missing_assets.push(asset.path.clone());
+                }
+                Err(_) => continue,
+            }
         }
     }
 
@@ -854,5 +1012,175 @@ mod tests {
                 .any(|a| a.contains(&branch_id) && a.contains("CoW 状态分支快照")),
             "planned_actions should record snapshot creation"
         );
+    }
+
+    #[test]
+    fn audit_after_reconcile_skips_disk_walk_but_preserves_other_dimensions() {
+        use crate::storage::models::MemoryRecord;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+
+        let gone_active = dir
+            .path()
+            .join("gone_active.md")
+            .to_string_lossy()
+            .to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-ae-gone".into(),
+                path: gone_active.clone(),
+                asset_type: "document".into(),
+                owner: "user".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("active but deleted on disk".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(12),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert gone_active");
+
+        let missing_asset = dir
+            .path()
+            .join("marked_missing.md")
+            .to_string_lossy()
+            .to_string();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-ae-missing".into(),
+                path: missing_asset.clone(),
+                asset_type: "document".into(),
+                owner: "user".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("missing".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(12),
+                file_count: None,
+                tags: vec![],
+                status: "missing".into(),
+            })
+            .expect("upsert marked_missing");
+
+        storage
+            .add_link(&LinkRecord {
+                id: None,
+                source_type: "asset".into(),
+                source_id: missing_asset.clone(),
+                target_type: "asset".into(),
+                target_id: dir.path().join("nope.md").to_string_lossy().to_string(),
+                relation: "references".into(),
+                confidence: 0.9,
+                auto_discovered: true,
+                line_number: None,
+                snippet: None,
+                provenance: None,
+                created_at: None,
+            })
+            .expect("add link");
+
+        let orphan_path = dir.path().join("orphan.md").to_string_lossy().to_string();
+        storage
+            .replace_asset_segments(
+                &orphan_path,
+                &[AssetSegmentRecord {
+                    id: "seg-orphan-1".into(),
+                    asset_path: orphan_path.clone(),
+                    segment_index: 0,
+                    segment_kind: "paragraph".into(),
+                    locator: "L1-L1".into(),
+                    title: None,
+                    content_text: "orphan".into(),
+                    semantic_summary: "orphan".into(),
+                    entities_json: "[]".into(),
+                    modality: "text".into(),
+                    extraction_tier: "L1".into(),
+                    content_sha256: "sha-o1".into(),
+                    embedding: Vec::new(),
+                    updated_at: None,
+                }],
+            )
+            .expect("seed orphan segment");
+
+        storage
+            .upsert_skill_catalog(&SkillCatalogRecord {
+                id: "skill-ae-zombie".into(),
+                skill_name: "zombie-skill".into(),
+                root_source: dir.path().to_string_lossy().to_string(),
+                skill_path: dir.path().join("missing_skill/SKILL.md").to_string_lossy().to_string(),
+                description: "gone".into(),
+                triggers: vec![],
+                est_tokens: 100,
+                has_scripts: false,
+                has_references: false,
+                status: "active".into(),
+                last_scanned_at: None,
+            })
+            .expect("upsert zombie skill");
+
+        storage
+            .insert_memory(&MemoryRecord {
+                id: "mem-expired-ae".into(),
+                memory_type: "note".into(),
+                content: "expired memory".into(),
+                summary: None,
+                source_agent: Some("test".into()),
+                source_session: None,
+                tags: vec![],
+                weight: 1.0,
+                pinned: false,
+                status: "active".into(),
+                embedding: Vec::new(),
+                provenance: "test".into(),
+                confidence: 0.8,
+                trust_level: "medium".into(),
+                expires_at: Some((Utc::now() - Duration::days(2)).to_rfc3339()),
+                last_verified_at: None,
+                contradiction_refs: vec![],
+                access_count: 0,
+                last_accessed_at: None,
+                demote_count: 0,
+                demote_reason: None,
+                demoted_at: None,
+            })
+            .expect("insert expired memory");
+
+        let full = AntiEntropyEngine::audit(&storage).expect("full audit");
+        let after = AntiEntropyEngine::audit_after_reconcile(&storage).expect("audit_after_reconcile");
+
+        let dim = |r: &AntiEntropyReport, key: &str| {
+            r.dimensions.iter().find(|d| d.key == key).expect(key).clone()
+        };
+
+        assert!(!dim(&full, "file_hash_freshness").skipped);
+        assert_eq!(dim(&full, "file_hash_freshness").defect_count, 1);
+
+        assert!(!dim(&after, "file_hash_freshness").skipped);
+        assert_eq!(dim(&after, "file_hash_freshness").defect_count, 0);
+
+        for k in [
+            "segment_integrity",
+            "link_integrity",
+            "catalog_liveness",
+            "memory_health",
+            "fts_consistency",
+        ] {
+            let f_dim = dim(&full, k);
+            let a_dim = dim(&after, k);
+            assert_eq!(a_dim.skipped, f_dim.skipped, "skipped mismatch for {k}");
+            assert_eq!(
+                a_dim.defect_count, f_dim.defect_count,
+                "defect_count mismatch for {k}"
+            );
+        }
+        assert!(dim(&after, "link_integrity").defect_count >= 1);
+        assert!(dim(&after, "segment_integrity").defect_count >= 1);
+        assert!(dim(&after, "catalog_liveness").defect_count >= 1);
+        assert!(dim(&after, "memory_health").defect_count >= 1);
     }
 }

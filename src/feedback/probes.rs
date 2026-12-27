@@ -145,6 +145,73 @@ fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
 /// 每轮对账惰性回填缺失 content_sha256 的未漂移文件上限（真实漂移文件不受此配额限制）
 pub(crate) const MAX_SHA256_BACKFILL_PER_CYCLE: usize = 64;
 
+struct ReconcileAssetEntry {
+    path: String,
+    status: String,
+    scan_tier: String,
+    size_bytes: Option<i64>,
+    mtime_secs: Option<u64>,
+    mtime_nanos: Option<u32>,
+    content_sha256: Option<String>,
+}
+
+fn load_reconcile_assets(storage: &Storage, limit: usize) -> Result<Vec<ReconcileAssetEntry>> {
+    if let Some(sqlite) = storage.sqlite_provider() {
+        let conn_arc = sqlite.conn();
+        let conn = conn_arc
+            .lock()
+            .map_err(|_| anyhow::anyhow!("failed to lock sqlite connection for reconcile"))?;
+        let mut stmt = conn.prepare(
+            "SELECT path, status, scan_tier, size_bytes,
+                    json_extract(desc_kv, '$.mtime_secs'),
+                    json_extract(desc_kv, '$.mtime_nanos'),
+                    json_extract(desc_kv, '$.content_sha256')
+             FROM assets
+             WHERE status = 'active'
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit as i64], |r| {
+            Ok(ReconcileAssetEntry {
+                path: r.get(0)?,
+                status: r.get(1)?,
+                scan_tier: r.get(2)?,
+                size_bytes: r.get(3)?,
+                mtime_secs: r.get::<_, Option<i64>>(4)?.and_then(|n| u64::try_from(n).ok()),
+                mtime_nanos: r.get::<_, Option<i64>>(5)?.and_then(|n| u32::try_from(n).ok()),
+                content_sha256: r.get::<_, Option<String>>(6)?.filter(|s| !s.is_empty()),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        return Ok(out);
+    }
+    Ok(storage
+        .list_assets(limit)?
+        .into_iter()
+        .filter(|a| a.status == "active")
+        .map(|a| ReconcileAssetEntry {
+            path: a.path,
+            status: a.status,
+            scan_tier: a.scan_tier,
+            size_bytes: a.size_bytes,
+            mtime_secs: a.desc_kv.get("mtime_secs").and_then(|v| v.as_u64()),
+            mtime_nanos: a
+                .desc_kv
+                .get("mtime_nanos")
+                .and_then(|v| v.as_u64())
+                .and_then(|n| u32::try_from(n).ok()),
+            content_sha256: a
+                .desc_kv
+                .get("content_sha256")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        })
+        .collect())
+}
+
 impl FreshnessReconciler {
     /// 执行全生命周期信息新鲜度对账（资产改删写穿 + 幽灵节点剪枝 + 同路径记忆去重 + CodeGraph 时效检查）
     pub fn reconcile(storage: &Storage) -> Result<FreshnessReconcileReport> {
@@ -153,8 +220,8 @@ impl FreshnessReconciler {
         let mut rep = FreshnessReconcileReport::default();
         let mut sha256_backfilled = 0usize;
 
-        // 1. 磁盘物理状态 vs 库内 assets 对账
-        let assets = storage.list_assets(25_000)?;
+        // 1. 磁盘物理状态 vs 库内 assets 对账（轻量 SQLite 投影 + 单次 metadata syscall）
+        let assets = load_reconcile_assets(storage, 25_000)?;
         let links_engine = LinksEngine::new(Arc::new(storage.clone()));
         let active_memories = storage.list_all_active_memories(1000).unwrap_or_default();
         let mut archived_mem_ids: HashSet<String> = HashSet::new();
@@ -182,59 +249,55 @@ impl FreshnessReconciler {
             }
             rep.checked_assets += 1;
             let path = Path::new(&asset.path);
-
-            if !path.exists() {
-                let seg_deleted = storage
-                    .delete_asset_segments_for_path(&asset.path)
+            let meta = match std::fs::metadata(path) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let seg_deleted = storage
+                        .delete_asset_segments_for_path(&asset.path)
+                        .unwrap_or(0);
+                    rep.segments_cleaned += seg_deleted;
+                    let pruned = crate::fact::KnowledgeGraphBuilder::invalidate_source_path(
+                        storage.provider().as_ref(),
+                        &asset.path,
+                    )
                     .unwrap_or(0);
-                rep.segments_cleaned += seg_deleted;
-                let pruned = crate::fact::KnowledgeGraphBuilder::invalidate_source_path(
-                    storage.provider().as_ref(),
-                    &asset.path,
-                )
-                .unwrap_or(0);
-                rep.ghost_fact_nodes_pruned += pruned;
-                if let Err(e) = mark_asset_missing_and_clean(storage.provider().as_ref(), &asset.path) {
-                    eprintln!("[Reconcile][WARN] 标记失活资产失败 ({}): {}", asset.path, e);
-                }
+                    rep.ghost_fact_nodes_pruned += pruned;
+                    if let Err(e) = mark_asset_missing_and_clean(storage.provider().as_ref(), &asset.path) {
+                        eprintln!("[Reconcile][WARN] 标记失活资产失败 ({}): {}", asset.path, e);
+                    }
 
-                let marker = format!("产出文件 `{}` 摘要:", asset.path);
-                for m in &active_memories {
-                    if m.content.contains(&marker) && archived_mem_ids.insert(m.id.clone()) {
-                        if let Err(e) = storage.update_memory_status(&m.id, "archived") {
-                            eprintln!("[Reconcile][WARN] 归档失活资产记忆失败 ({}): {}", m.id, e);
-                        } else {
-                            rep.duplicate_memories_archived += 1;
+                    let marker = format!("产出文件 `{}` 摘要:", asset.path);
+                    for m in &active_memories {
+                        if m.content.contains(&marker) && archived_mem_ids.insert(m.id.clone()) {
+                            if let Err(e) = storage.update_memory_status(&m.id, "archived") {
+                                eprintln!("[Reconcile][WARN] 归档失活资产记忆失败 ({}): {}", m.id, e);
+                            } else {
+                                rep.duplicate_memories_archived += 1;
+                            }
                         }
                     }
-                }
-                if let Some(ref pg_tx) = pg_tx_opt {
-                    let fk = format!("file:{}", asset.path);
-                    if let Err(e) = pg_tx.tombstone_fact(&body_id_for_tomb, "", &fk, "asset_missing_reconcile") {
-                        eprintln!("[Reconcile][WARN] PG 事务记忆墓碑化失活文件 '{}' 失败: {}", fk, e);
+                    if let Some(ref pg_tx) = pg_tx_opt {
+                        let fk = format!("file:{}", asset.path);
+                        if let Err(e) = pg_tx.tombstone_fact(&body_id_for_tomb, "", &fk, "asset_missing_reconcile") {
+                            eprintln!("[Reconcile][WARN] PG 事务记忆墓碑化失活文件 '{}' 失败: {}", fk, e);
+                        }
                     }
-                }
-                missing_paths.insert(normalize_evidence_path(&asset.path));
-                rep.missing_assets_marked += 1;
-                continue;
-            }
-
-            if path.is_file() && asset.scan_tier == "deep" {
-                let Ok(meta) = std::fs::metadata(path) else {
+                    missing_paths.insert(normalize_evidence_path(&asset.path));
+                    rep.missing_assets_marked += 1;
                     continue;
-                };
+                }
+                Err(_) => continue,
+            };
+
+            if meta.is_file() && asset.scan_tier == "deep" {
                 let disk_size = meta.len() as i64;
                 let disk_mtime_pair = meta
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map(|d| (d.as_secs(), d.subsec_nanos()));
-                let db_mtime_secs = asset.desc_kv.get("mtime_secs").and_then(|v| v.as_u64());
-                let db_mtime_nanos = asset
-                    .desc_kv
-                    .get("mtime_nanos")
-                    .and_then(|v| v.as_u64())
-                    .and_then(|n| u32::try_from(n).ok());
+                let db_mtime_secs = asset.mtime_secs;
+                let db_mtime_nanos = asset.mtime_nanos;
                 let size_drifted = asset.size_bytes.map(|s| s != disk_size).unwrap_or(false);
                 let mtime_drifted = match (db_mtime_secs, disk_mtime_pair) {
                     (Some(old_s), Some((new_s, new_ns))) => {
@@ -243,11 +306,7 @@ impl FreshnessReconciler {
                     }
                     _ => false,
                 };
-                let db_sha256 = asset
-                    .desc_kv
-                    .get("content_sha256")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty());
+                let db_sha256 = asset.content_sha256.as_deref();
                 let has_full_stat = db_mtime_secs.is_some() && db_sha256.is_some();
                 if !size_drifted && !mtime_drifted && has_full_stat {
                     continue;
@@ -309,12 +368,13 @@ impl FreshnessReconciler {
                     }
                 } else if db_sha256.is_none() {
                     if let Some(sha) = disk_sha256 {
-                        let mut updated = asset.clone();
-                        if let Some(obj) = updated.desc_kv.as_object_mut() {
-                            obj.insert("content_sha256".to_string(), serde_json::json!(sha));
-                        }
-                        if let Err(e) = storage.upsert_asset(&updated) {
-                            eprintln!("[Reconcile][WARN] 回填资产 SHA-256 失败 ({}): {}", asset.path, e);
+                        if let Ok(Some(mut updated)) = storage.get_asset_by_path(&asset.path) {
+                            if let Some(obj) = updated.desc_kv.as_object_mut() {
+                                obj.insert("content_sha256".to_string(), serde_json::json!(sha));
+                            }
+                            if let Err(e) = storage.upsert_asset(&updated) {
+                                eprintln!("[Reconcile][WARN] 回填资产 SHA-256 失败 ({}): {}", asset.path, e);
+                            }
                         }
                     }
                 }
@@ -1568,5 +1628,111 @@ mod tests {
         let m_drifted2 = storage.get_memory_by_id("mem-drifted").expect("get").expect("some");
         assert!((m_drifted2.confidence - 0.48).abs() < 1e-4);
         assert_eq!(m_drifted2.tags.iter().filter(|t| *t == "evidence_drifted").count(), 1);
+    }
+
+    #[test]
+    fn test_load_reconcile_assets_projection_and_sha_backfill_preserves_metadata() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let keep_file = dir.path().join("keep.md");
+        std::fs::write(&keep_file, "stable content for backfill").expect("write keep");
+        let keep_str = keep_file.to_string_lossy().to_string();
+        let meta = std::fs::metadata(&keep_file).expect("meta");
+        let mtime = meta.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
+
+        let missing_file = dir.path().join("gone.md").to_string_lossy().to_string();
+
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-keep-proj".into(),
+                path: keep_str.clone(),
+                asset_type: "document".into(),
+                owner: "user".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("keep original description".into()),
+                desc_kv: serde_json::json!({
+                    "mtime_secs": mtime.as_secs(),
+                    "mtime_nanos": mtime.subsec_nanos(),
+                    "custom_key": "preserve_me",
+                    "content_sha256": "",
+                    "schema_version": "2.0",
+                    "mime_type": "text/markdown",
+                    "modality": "text"
+                }),
+                usage: None,
+                size_bytes: Some(meta.len() as i64),
+                file_count: None,
+                tags: vec!["important".into()],
+                status: "active".into(),
+            })
+            .expect("upsert keep");
+
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-missing-proj".into(),
+                path: missing_file.clone(),
+                asset_type: "document".into(),
+                owner: "user".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("gone".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert missing");
+
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "asset-inactive-proj".into(),
+                path: dir.path().join("inactive.md").to_string_lossy().to_string(),
+                asset_type: "document".into(),
+                owner: "user".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("inactive".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(1),
+                file_count: None,
+                tags: vec![],
+                status: "missing".into(),
+            })
+            .expect("upsert inactive");
+
+        let projected = load_reconcile_assets(&storage, 100).expect("projection");
+        assert_eq!(projected.len(), 2, "only active assets should be projected");
+        let keep_proj = projected.iter().find(|a| a.path == keep_str).expect("keep proj");
+        assert_eq!(keep_proj.mtime_secs, Some(mtime.as_secs()));
+        assert_eq!(keep_proj.mtime_nanos, Some(mtime.subsec_nanos()));
+        assert!(keep_proj.content_sha256.is_none(), "empty sha256 must be filtered out");
+
+        let rep = FreshnessReconciler::reconcile(&storage).expect("reconcile");
+        assert_eq!(rep.checked_assets, 2);
+        assert_eq!(rep.missing_assets_marked, 1);
+        assert_eq!(rep.drifted_assets_refreshed, 0);
+
+        let after = storage
+            .get_asset_by_path(&keep_str)
+            .expect("get keep")
+            .expect("keep exists");
+        assert_eq!(after.description.as_deref(), Some("keep original description"));
+        assert_eq!(after.tags, vec!["important".to_string()]);
+        assert_eq!(
+            after.desc_kv.get("custom_key").and_then(|v| v.as_str()),
+            Some("preserve_me")
+        );
+        assert!(
+            after
+                .desc_kv
+                .get("content_sha256")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty()),
+            "missing content_sha256 should be backfilled"
+        );
     }
 }

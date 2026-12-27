@@ -477,7 +477,7 @@ impl PropertyGraphOrganizer {
     pub fn embed_fact_nodes(&self, limit: usize) -> Result<usize> {
         let client = crate::memory::embedding::EmbeddingClient::default();
         let mut client_available: Option<bool> = None;
-        let nodes = self.storage.list_all_fact_nodes(limit.max(500))?;
+        let nodes = self.storage.list_all_fact_nodes(limit.max(5_000))?;
         let mut updated = 0usize;
         for mut n in nodes {
             if updated >= limit {
@@ -895,5 +895,43 @@ mod tests {
             Some("stale")
         );
         assert!(refreshed_changed.properties.get("embedding_model").is_none());
+    }
+
+    #[test]
+    fn test_embed_fact_nodes_backfills_ready_beyond_500_without_ollama() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let organizer = PropertyGraphOrganizer::new(storage.clone());
+        let total = 550usize;
+        let vec = vec![0.25_f32, 0.5_f32, 0.75_f32, 1.0_f32];
+        for i in 0..total {
+            let id = format!("domain_term:bulk-{i:04}");
+            storage
+                .upsert_fact_node(&FactNodeRecord {
+                    id: id.clone(),
+                    node_type: "domain_term".to_string(),
+                    name: format!("bulk-{i:04}"),
+                    label: format!("Bulk {i}"),
+                    properties: serde_json::json!({ "description": "existing vec" }),
+                    updated_at: None,
+                })
+                .expect("upsert node");
+            storage
+                .update_fact_node_embedding(&id, &vec)
+                .expect("set vec");
+        }
+
+        // Small limit must still widen scan window to max(5_000) and backfill all 550 existing-vec nodes
+        let embedded = organizer.embed_fact_nodes(10).expect("embed_fact_nodes");
+        assert_eq!(embedded, 0, "no Ollama call should be needed when vectors exist");
+
+        let nodes = storage.list_all_fact_nodes(1_000).expect("list nodes");
+        assert_eq!(nodes.len(), total);
+        let ready_count = nodes
+            .iter()
+            .filter(|n| {
+                n.properties.get("embedding_status").and_then(|v| v.as_str()) == Some("ready")
+            })
+            .count();
+        assert_eq!(ready_count, total, "all 550 nodes should converge to ready");
     }
 }

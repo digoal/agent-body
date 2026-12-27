@@ -21,6 +21,81 @@ impl Drop for RunningFlagGuard {
     }
 }
 
+const MAX_INSPECTION_DEFER_SECS: u64 = 60;
+
+fn should_defer_inspection(rescan_running: bool, deferred_for: Duration) -> bool {
+    rescan_running && deferred_for < Duration::from_secs(MAX_INSPECTION_DEFER_SECS)
+}
+
+fn spawn_inspection_cycle(
+    storage: &Storage,
+    sse_broadcaster: &Option<tokio::sync::broadcast::Sender<String>>,
+    inspection_running: &Arc<AtomicBool>,
+    inspection_handle: &mut Option<std::thread::JoinHandle<()>>,
+) {
+    if inspection_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        if let Some(prev) = inspection_handle.take() {
+            if let Err(panic_err) = prev.join() {
+                emit_obs_log(
+                    "WARN",
+                    "daemon",
+                    None,
+                    &format!("上一轮后台巡检线程异常退出: {:?}", panic_err),
+                    None,
+                    None,
+                );
+            }
+        }
+        let storage_for_cycle = storage.clone();
+        let sse_for_cycle = sse_broadcaster.clone();
+        let running_flag = Arc::clone(inspection_running);
+        *inspection_handle = Some(std::thread::spawn(move || {
+            let _running_guard = RunningFlagGuard(running_flag);
+            let scheduler = BackgroundScheduler::new(storage_for_cycle);
+            match scheduler.run_inspection_cycle() {
+                Ok(report) => {
+                    emit_obs_log(
+                        "INFO",
+                        "scheduler",
+                        None,
+                        &format!(
+                            "深度巡检完成: 同步进程 {}, 属性图节点更新 {}, 边更新 {}",
+                            report.synced_processes,
+                            report.graph_nodes_updated,
+                            report.graph_edges_updated
+                        ),
+                        None,
+                        None,
+                    );
+                    if let Some(ref tx) = sse_for_cycle {
+                        let msg = serde_json::json!({
+                            "type": "SchedulerCycle",
+                            "payload": {
+                                "synced_processes": report.synced_processes,
+                                "graph_nodes": report.graph_nodes_updated,
+                                "graph_edges": report.graph_edges_updated,
+                                "expired_locks_cleaned": report.expired_locks_cleaned,
+                                "perf_snapshot_captured": report.perf_snapshot_captured,
+                                "audit_outbox_flushed": report.audit_outbox_flushed,
+                                "timestamp": chrono::Local::now().to_rfc3339(),
+                            }
+                        });
+                        if tx.receiver_count() > 0 && tx.send(msg.to_string()).is_err() {
+                            emit_obs_log("WARN", "daemon", None, "SSE SchedulerCycle 广播失败", None, None);
+                        }
+                    }
+                }
+                Err(e) => {
+                    emit_obs_log("WARN", "daemon", None, &format!("后台深度巡检失败: {e}"), None, None);
+                }
+            }
+        }));
+    }
+}
+
 pub struct BodyDaemon {
     config: Config,
     storage: Storage,
@@ -181,6 +256,8 @@ impl BodyDaemon {
         );
         let inspection_running = Arc::new(AtomicBool::new(false));
         let mut inspection_handle: Option<std::thread::JoinHandle<()>> = None;
+        let mut pending_inspection = false;
+        let mut pending_inspection_since: Option<std::time::Instant> = None;
         let rescan_running = Arc::new(AtomicBool::new(false));
         let mut rescan_handle: Option<std::thread::JoinHandle<()>> = None;
         let _scheduler_ready = std::any::type_name::<BackgroundScheduler>(); // 每次巡检在独立 OS 线程构造调度器以隔离 reqwest::blocking
@@ -252,6 +329,7 @@ impl BodyDaemon {
                                 let flag_clone = Arc::clone(&rescan_running);
                                 rescan_handle = Some(std::thread::spawn(move || {
                                     let _guard = RunningFlagGuard(flag_clone);
+                                    let rescan_t0 = std::time::Instant::now();
                                     match crate::scanner::Scanner::new(storage_clone.clone()) {
                                         Ok(scanner) => {
                                             for root in &roots_clone {
@@ -291,8 +369,44 @@ impl BodyDaemon {
                                             );
                                         }
                                     }
+                                    emit_obs_log(
+                                        "INFO",
+                                        "watcher",
+                                        None,
+                                        &format!(
+                                            "异步补偿扫描与缺口剪枝完成 (elapsed={}ms)",
+                                            rescan_t0.elapsed().as_millis()
+                                        ),
+                                        None,
+                                        None,
+                                    );
                                 }));
                             }
+                        }
+                    }
+                    if pending_inspection {
+                        let deferred_for = pending_inspection_since
+                            .map(|t| t.elapsed())
+                            .unwrap_or_default();
+                        let still_rescanning = rescan_running.load(Ordering::SeqCst);
+                        if !should_defer_inspection(still_rescanning, deferred_for) {
+                            pending_inspection = false;
+                            pending_inspection_since = None;
+                            let msg = if still_rescanning {
+                                format!(
+                                    "脏重扫已超过延后上限 ({}s)，强制触发后台深度巡检",
+                                    MAX_INSPECTION_DEFER_SECS
+                                )
+                            } else {
+                                "脏重扫已完成，补发此前延后的后台深度巡检".to_string()
+                            };
+                            emit_obs_log("INFO", "daemon", None, &msg, None, None);
+                            spawn_inspection_cycle(
+                                &self.storage,
+                                &sse_broadcaster,
+                                &inspection_running,
+                                &mut inspection_handle,
+                            );
                         }
                     }
                 }
@@ -326,59 +440,28 @@ impl BodyDaemon {
                         crate::body::WaitEventId::IdleDaemonLoop,
                         idle_wait_start.elapsed().as_micros() as u64,
                     );
-                    if inspection_running
-                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok()
-                    {
-                        if let Some(prev) = inspection_handle.take() {
-                            if let Err(panic_err) = prev.join() {
-                                emit_obs_log("WARN", "daemon", None, &format!("上一轮后台巡检线程异常退出: {:?}", panic_err), None, None);
-                            }
+                    if should_defer_inspection(rescan_running.load(Ordering::SeqCst), Duration::ZERO) {
+                        if !pending_inspection {
+                            pending_inspection = true;
+                            pending_inspection_since.get_or_insert_with(std::time::Instant::now);
+                            emit_obs_log(
+                                "INFO",
+                                "daemon",
+                                None,
+                                "检测到脏重扫正在运行，后台深度巡检延后至重扫结束后执行",
+                                None,
+                                None,
+                            );
                         }
-                        let storage_for_cycle = self.storage.clone();
-                        let sse_for_cycle = sse_broadcaster.clone();
-                        let running_flag = Arc::clone(&inspection_running);
-                        inspection_handle = Some(std::thread::spawn(move || {
-                            let _running_guard = RunningFlagGuard(running_flag);
-                            let scheduler = BackgroundScheduler::new(storage_for_cycle);
-                            match scheduler.run_inspection_cycle() {
-                                Ok(report) => {
-                                    emit_obs_log(
-                                        "INFO",
-                                        "scheduler",
-                                        None,
-                                        &format!(
-                                            "深度巡检完成: 同步进程 {}, 属性图节点更新 {}, 边更新 {}",
-                                            report.synced_processes,
-                                            report.graph_nodes_updated,
-                                            report.graph_edges_updated
-                                        ),
-                                        None,
-                                        None,
-                                    );
-                                    if let Some(ref tx) = sse_for_cycle {
-                                        let msg = serde_json::json!({
-                                            "type": "SchedulerCycle",
-                                            "payload": {
-                                                "synced_processes": report.synced_processes,
-                                                "graph_nodes": report.graph_nodes_updated,
-                                                "graph_edges": report.graph_edges_updated,
-                                                "expired_locks_cleaned": report.expired_locks_cleaned,
-                                                "perf_snapshot_captured": report.perf_snapshot_captured,
-                                                "audit_outbox_flushed": report.audit_outbox_flushed,
-                                                "timestamp": chrono::Local::now().to_rfc3339(),
-                                            }
-                                        });
-                                        if tx.receiver_count() > 0 && tx.send(msg.to_string()).is_err() {
-                                            emit_obs_log("WARN", "daemon", None, "SSE SchedulerCycle 广播失败", None, None);
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    emit_obs_log("WARN", "daemon", None, &format!("后台深度巡检失败: {e}"), None, None);
-                                }
-                            }
-                        }));
+                    } else {
+                        pending_inspection = false;
+                        pending_inspection_since = None;
+                        spawn_inspection_cycle(
+                            &self.storage,
+                            &sse_broadcaster,
+                            &inspection_running,
+                            &mut inspection_handle,
+                        );
                     }
                 }
 
@@ -556,5 +639,44 @@ mod tests {
         assert!(joined_b.load(Ordering::SeqCst));
         assert_eq!(flushed, 1);
         assert!(!outbox_path.exists());
+    }
+
+    #[test]
+    fn test_should_defer_inspection_while_rescan_running() {
+        assert!(should_defer_inspection(true, Duration::from_secs(10)));
+        assert!(!should_defer_inspection(false, Duration::from_secs(10)));
+        assert!(!should_defer_inspection(
+            true,
+            Duration::from_secs(MAX_INSPECTION_DEFER_SECS)
+        ));
+
+        let rescan_running = AtomicBool::new(true);
+        let mut pending_inspection = false;
+
+        // Tick arrives while rescan is active -> defer and set pending flag
+        if should_defer_inspection(rescan_running.load(Ordering::SeqCst), Duration::ZERO) {
+            pending_inspection = true;
+        }
+        assert!(pending_inspection);
+
+        // Rescan still running within cap -> stay pending
+        assert!(
+            !(pending_inspection
+                && !should_defer_inspection(
+                    rescan_running.load(Ordering::SeqCst),
+                    Duration::from_secs(10),
+                ))
+        );
+
+        // Rescan finishes -> deferred inspection wakes up once
+        rescan_running.store(false, Ordering::SeqCst);
+        let should_fire = pending_inspection
+            && !should_defer_inspection(
+                rescan_running.load(Ordering::SeqCst),
+                Duration::from_secs(10),
+            );
+        assert!(should_fire);
+        pending_inspection = false;
+        assert!(!pending_inspection);
     }
 }

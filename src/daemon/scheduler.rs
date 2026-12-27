@@ -294,34 +294,41 @@ impl BackgroundScheduler {
         }
 
         // 7. 全生命周期信息新鲜度与现实对账 (规约 #21：清理漂移/失踪资产、幽灵端口节点与重复摘要记忆)
-        match crate::feedback::probes::FreshnessReconciler::reconcile(&self.storage) {
-            Ok(rep) => {
-                if rep.missing_assets_marked > 0
-                    || rep.drifted_assets_refreshed > 0
-                    || rep.ghost_fact_nodes_pruned > 0
-                    || rep.duplicate_memories_archived > 0
-                {
-                    println!(
-                        "[Scheduler][Reconcile] 对账完成: checked={}, missing={}, drifted={}, ghost_pruned={}, dup_mem_archived={}, elapsed={}μs",
-                        rep.checked_assets,
-                        rep.missing_assets_marked,
-                        rep.drifted_assets_refreshed,
-                        rep.ghost_fact_nodes_pruned,
-                        rep.duplicate_memories_archived,
-                        rep.elapsed_us
-                    );
+        let reconcile_succeeded =
+            match crate::feedback::probes::FreshnessReconciler::reconcile(&self.storage) {
+                Ok(rep) => {
+                    if rep.missing_assets_marked > 0
+                        || rep.drifted_assets_refreshed > 0
+                        || rep.ghost_fact_nodes_pruned > 0
+                        || rep.duplicate_memories_archived > 0
+                    {
+                        println!(
+                            "[Scheduler][Reconcile] 对账完成: checked={}, missing={}, drifted={}, ghost_pruned={}, dup_mem_archived={}, elapsed={}μs",
+                            rep.checked_assets,
+                            rep.missing_assets_marked,
+                            rep.drifted_assets_refreshed,
+                            rep.ghost_fact_nodes_pruned,
+                            rep.duplicate_memories_archived,
+                            rep.elapsed_us
+                        );
+                    }
+                    true
                 }
-            }
-            Err(e) => {
-                eprintln!("[Scheduler][Reconcile][WARN] 新鲜度对账失败: {}", e);
-            }
-        }
+                Err(e) => {
+                    eprintln!("[Scheduler][Reconcile][WARN] 新鲜度对账失败: {}", e);
+                    false
+                }
+            };
 
         // 7.5 抗熵增 6 维健康审计（默认严格只读；仅在 AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY=1/true/yes 且 score<95 & defects>0 时执行零破坏自愈，绝不自动删除磁盘文件）
         let auto_repair_env = std::env::var("AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY").ok();
         let auto_repair_enabled = should_auto_repair_anti_entropy(auto_repair_env.as_deref());
-        let (anti_entropy_health_score, anti_entropy_repairs_applied) =
-            match crate::feedback::anti_entropy::AntiEntropyEngine::audit(&self.storage) {
+        let ae_res = if reconcile_succeeded {
+            crate::feedback::anti_entropy::AntiEntropyEngine::audit_after_reconcile(&self.storage)
+        } else {
+            crate::feedback::anti_entropy::AntiEntropyEngine::audit(&self.storage)
+        };
+        let (anti_entropy_health_score, anti_entropy_repairs_applied) = match ae_res {
                 Ok(ae) => {
                     if ae.health_score < 80.0 {
                         eprintln!(
