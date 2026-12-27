@@ -238,7 +238,7 @@ fn injected_tokens_for(
 }
 
 fn ratio(num: usize, den: usize) -> Option<f64> {
-    (den > 0).then(|| num as f64 / den as f64)
+    (den > 0).then_some(num as f64 / den as f64)
 }
 
 fn eval_distill(inputs: &EvalInputs) -> RawScore {
@@ -278,7 +278,7 @@ fn eval_distill(inputs: &EvalInputs) -> RawScore {
     let n = evs.len();
     let saved_tokens = sum_saved_tokens(&evs);
     let injected_tokens = injected_tokens_for(&inputs.injections, &evs, &["distill"]);
-    let primary = (total_raw > 0).then(|| effective_saved as f64 / total_raw as f64);
+    let primary = (total_raw > 0).then_some(effective_saved as f64 / total_raw as f64);
     RawScore {
         telemetry_events: n,
         sample_size: n,
