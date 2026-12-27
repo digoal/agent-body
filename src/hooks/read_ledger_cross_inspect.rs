@@ -13,7 +13,7 @@ use crate::hooks::read_ledger_cross::{
     compute_file_hash64, index_path, infer_workspace_root, insert_unique_sorted,
     is_eligible_cross_session_probe, load_index, now_epoch_secs, save_index_atomic,
     CrossSessionDigestEntry, CROSS_SESSION_HEAD_MAX_LINES, CROSS_SESSION_HEAD_MIN_LINES,
-    CROSS_SESSION_HEAD_TARGET_BYTES, CROSS_SESSION_MIN_BYTES,
+    CROSS_SESSION_HEAD_TARGET_BYTES, CROSS_SESSION_MIN_BYTES, CROSS_SESSION_MIN_LINES,
     CROSS_SESSION_MIN_NET_SAVED_BYTES, CROSS_SESSION_TTL_SECS, EST_CROSS_SESSION_DIGEST_BYTES,
     MAX_CROSS_SESSION_ENTRIES,
 };
@@ -377,6 +377,7 @@ impl SimCrossSessionCache {
         raw_len: u64,
     ) -> Option<(usize, u64, u64)> {
         if raw_len < CROSS_SESSION_MIN_BYTES
+            || layout.end_line < CROSS_SESSION_MIN_LINES
             || !is_eligible_cross_session_probe(args, layout.start_line, layout.end_line)
         {
             return None;

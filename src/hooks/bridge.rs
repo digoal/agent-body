@@ -851,7 +851,7 @@ mod tests {
         )
         .expect("compact cmd");
         let cmd1 = r_compact_cmd["overwrite"]["CommandLine"].as_str().unwrap_or("");
-        assert!(cmd1.contains("--max-lines 78 --max-bytes 3993"), "cmd={}", cmd1);
+        assert!(cmd1.contains("--max-lines 104 --max-bytes 7987"), "cmd={}", cmd1);
 
         let inv1 = evaluate_cli_bridge_with_stores(
             "pre_invocation",
@@ -1006,7 +1006,7 @@ mod tests {
             .unwrap_or("")
             .contains("agent-body distill"));
 
-        // Hermes cargo test -> overwrite CommandLine --max-lines 78 + additional_context 水位提示
+        // Hermes cargo test -> overwrite CommandLine --max-lines 104 + additional_context 水位提示
         let hermes_cmd = evaluate_cli_bridge_for_client_with_stores(
             "pre_tool",
             BridgeClient::Hermes,
@@ -1026,7 +1026,7 @@ mod tests {
         assert!(hermes_cmd["overwrite"]["command"]
             .as_str()
             .unwrap_or("")
-            .contains("--max-lines 78"));
+            .contains("--max-lines 104"));
         assert!(hermes_cmd["additional_context"]
             .as_str()
             .unwrap_or("")

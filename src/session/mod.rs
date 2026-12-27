@@ -283,6 +283,8 @@ impl SessionManager {
                         .filter(|f| {
                             !f.ends_with("已完成归档结算")
                                 && !f.starts_with("自动捕获工作区变更文件")
+                                && !f.starts_with(crate::hooks::handoff_verify::GIT_HEAD_FACT_PREFIX)
+                                && !f.starts_with(crate::hooks::handoff_verify::GIT_DIRTY_FACT_PREFIX)
                         })
                         .count();
                     let existing_has_rich_findings =
@@ -317,11 +319,16 @@ impl SessionManager {
                 None
             } else {
                 let mut verified_facts = vec![format!("会话 {} 已完成归档结算", session_id)];
-                if is_hook_auto && !merged_active_files.is_empty() {
-                    verified_facts.push(format!(
-                        "自动捕获工作区变更文件 {} 个",
-                        merged_active_files.len()
+                if is_hook_auto {
+                    verified_facts.extend(crate::hooks::handoff_verify::capture_git_anchor(
+                        workspace_root,
                     ));
+                    if !merged_active_files.is_empty() && verified_facts.len() < 4 {
+                        verified_facts.push(format!(
+                            "自动捕获工作区变更文件 {} 个",
+                            merged_active_files.len()
+                        ));
+                    }
                 }
                 crate::body::ContinuityManager::save_capsule(
                     &self.storage,

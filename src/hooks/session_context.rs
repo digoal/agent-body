@@ -336,14 +336,32 @@ pub(crate) fn build_session_start_injection_with_config(
         }
     };
 
+    let mut capsule_likely_completed = false;
     let mut capsule_text = active_cp
         .as_ref()
-        .map(render_capsule_snippet)
+        .map(|cp| {
+            if !is_compact {
+                if let crate::hooks::handoff_verify::AutoCapsuleGitVerdict::LikelyCompleted {
+                    current_head,
+                    ..
+                } = crate::hooks::handoff_verify::verify_auto_capsule_git_state(
+                    cp,
+                    resolved_ws.as_deref(),
+                ) {
+                    capsule_likely_completed = true;
+                    return format!(
+                        "[历史接力已收口] 上一自动胶囊 `{}` 对应改动已随提交 `{}` 收口且工作区干净，默认不作为当前待办注入；如需回顾请调用 body_state(action=handoff_resume)。",
+                        cp.checkpoint_id, current_head
+                    );
+                }
+            }
+            render_capsule_snippet(cp)
+        })
         .filter(|s| !s.trim().is_empty());
 
     // #37 + #41: SessionStart 保持严格只读，先做原子 claim 仲裁再登记待消费标记；真正的消费推迟到首次 UserPromptSubmit（含手动/自动接力胶囊）
     if let Some(cfg_ref) = cfg {
-        if !is_compact && capsule_text.is_some() {
+        if !is_compact && !capsule_likely_completed && capsule_text.is_some() {
             if let Some(ref cp) = active_cp {
                 if cp.status == "active" {
                     match try_claim_auto_capsule(cfg_ref, payload, &cp.checkpoint_id, client_name) {
@@ -380,10 +398,18 @@ pub(crate) fn build_session_start_injection_with_config(
 
     let memories_text = hydrate_scoped_memories(
         storage,
-        active_cp.as_ref(),
+        if capsule_likely_completed {
+            None
+        } else {
+            active_cp.as_ref()
+        },
         resolved_ws.as_deref().or(cwd.as_deref()),
         workspace_slug.as_deref(),
-        capsule_text.as_deref().unwrap_or(""),
+        if capsule_likely_completed {
+            ""
+        } else {
+            capsule_text.as_deref().unwrap_or("")
+        },
     );
 
     let mut combined = match (capsule_text, memories_text) {
@@ -634,21 +660,36 @@ fn hydrate_scoped_memories(
 
     let sanitized: Vec<SanitizedCandidate> = scored
         .into_iter()
-        .map(|item| SanitizedCandidate {
-            id: item.record.id,
-            memory_type: item.record.memory_type,
-            content: sanitize_text(&item.record.content),
-            summary: item
+        .filter_map(|item| {
+            let clean_content = sanitize_text(&item.record.content);
+            let clean_summary = item
                 .record
                 .summary
                 .as_deref()
                 .map(sanitize_text)
-                .filter(|s| !s.is_empty()),
-            pinned: item.record.pinned,
-            trust_level: item.record.trust_level,
-            provenance: item.record.provenance,
+                .filter(|s| !s.is_empty() && !crate::memory::jit_pack::is_placeholder_summary(s));
+            // 信息熵门控：既无有效摘要又无实质性正文的低熵/占位记忆不占用 SessionStart 配额
+            let substantive = clean_summary
+                .clone()
+                .unwrap_or_else(|| crate::memory::jit_pack::extract_substantive_text(&clean_content));
+            if substantive.chars().count() < 12 {
+                return None;
+            }
+            Some(SanitizedCandidate {
+                id: item.record.id,
+                memory_type: item.record.memory_type,
+                content: clean_content,
+                summary: clean_summary,
+                pinned: item.record.pinned,
+                trust_level: item.record.trust_level,
+                provenance: item.record.provenance,
+            })
         })
         .collect();
+
+    if sanitized.is_empty() {
+        return None;
+    }
 
     let entries: Vec<JitMemoryEntry<'_>> = sanitized
         .iter()
@@ -1583,5 +1624,57 @@ mod tests {
             900,
         )
         .is_none());
+    }
+
+    #[test]
+    fn test_session_start_entropy_gate_filters_placeholder_memories() {
+        let storage = Storage::open_in_memory().unwrap();
+        let ws = "/tmp/ws-entropy-gate";
+        let slug = derive_workspace_slug(ws).unwrap_or_else(|| "default".to_string());
+        let mk = |id: &str, content: &str, summary: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "experience".to_string(),
+            content: content.to_string(),
+            summary: Some(summary.to_string()),
+            source_agent: Some("sleep_time_compactor".to_string()),
+            source_session: None,
+            tags: vec![format!("scope:workspace:{slug}")],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+            provenance: "sleep_compaction".to_string(),
+            confidence: 0.8,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        storage
+            .insert_memory(&mk(
+                "sleep-sum-empty",
+                "Sleep compacted summary (session)",
+                "Sleep compacted summary (session)",
+            ))
+            .unwrap();
+        storage
+            .insert_memory(&mk(
+                "sleep-sum-real",
+                "本机存储引擎默认开启 WAL 模式，调试环境需启用 hybrid_recall_index 校验",
+                "Sleep compacted summary (pg)",
+            ))
+            .unwrap();
+
+        let rendered = hydrate_scoped_memories(&storage, None, Some(ws), Some(&slug), "")
+            .expect("substantive memory should still be rendered");
+        assert!(!rendered.contains("sleep-sum-empty"), "empty placeholder should be filtered: {rendered}");
+        assert!(rendered.contains("sleep-sum-real"), "substantive memory should pass entropy gate: {rendered}");
+        assert!(!rendered.contains("Sleep compacted summary (pg)"), "placeholder summary must not be shown: {rendered}");
+        assert!(rendered.contains("hybrid_recall_index"), "content fallback should be shown: {rendered}");
     }
 }

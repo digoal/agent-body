@@ -581,6 +581,53 @@ impl McpToolRegistry {
             "sovereign_ledger" => {
                 crate::hooks::dispatch_body_state_sovereign_ledger(&self.storage, args)
             }
+            "undo_list" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let res = crate::hooks::undo_checkpoint::list_snapshots(
+                    &cfg,
+                    arg_str(args, "session_id"),
+                    arg_str_any(args, &["path", "target"]),
+                    arg_usize(args, "limit", 20),
+                )?;
+                pretty_json(&res)
+            }
+            "undo_rollback" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let Some(snapshot_id) =
+                    arg_str_any_trimmed(args, &["snapshot_id", "target_id", "checkpoint_id", "target"])
+                else {
+                    bail!("action=undo_rollback 必须提供 snapshot_id");
+                };
+                let dry_run = arg_bool(args, "dry_run", true);
+                let res = crate::hooks::undo_checkpoint::rollback_snapshot(&cfg, snapshot_id, dry_run)?;
+                pretty_json(&res)
+            }
+            "preflight_edit" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let Some(path) = arg_str_any_trimmed(args, &["path", "target"]) else {
+                    bail!("action=preflight_edit 必须提供 path（或别名 target）");
+                };
+                let cwd = std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string());
+                let res = crate::hooks::preflight_edit::run_preflight_edit(
+                    &cfg,
+                    &self.storage,
+                    path,
+                    cwd.as_deref(),
+                    arg_str(args, "session_id"),
+                    arg_usize(args, "limit", 2),
+                )?;
+                pretty_json(&res)
+            }
+            "taint_status" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let res = crate::hooks::session_taint::inspect_taint_status(
+                    &cfg,
+                    arg_str(args, "session_id"),
+                )?;
+                pretty_json(&res)
+            }
             _ => bail!("未知 body_state action: {}", action),
         }
     }

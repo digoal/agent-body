@@ -1035,10 +1035,10 @@ mod tests {
         let brain_dir = tmp.path().join("brain");
         let base_t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let guide_path = "/repo/docs/guide.md";
-        let doc_body = (1..=160)
+        let doc_body = (1..=260)
             .map(|i| format!("{i}: Detailed cross-session verification paragraph number {i:03} for realistic byte size.\n"))
             .collect::<String>();
-        assert!(doc_body.len() > 12_000);
+        assert!(doc_body.len() > 16_384);
 
         let write_sess = |id: &str, secs_offset: u64, also_edit: bool| {
             let sdir = brain_dir.join(id).join(".system_generated").join("logs");

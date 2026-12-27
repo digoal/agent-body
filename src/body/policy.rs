@@ -525,6 +525,12 @@ pub fn classify_mcp_action(
                 "perf_report" => Some(("perf_report".to_string(), default_target(), false)),
                 "perf_awr" => Some(("perf_awr".to_string(), default_target(), false)),
                 "ab_compare" => Some(("ab_compare".to_string(), default_target(), false)),
+                "undo_rollback" => Some((
+                    "undo_rollback".to_string(),
+                    pick_non_empty_str(args, &["snapshot_id", "target_id", "checkpoint_id", "target"]),
+                    args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true),
+                )),
+                "undo_list" | "preflight_edit" | "taint_status" => None,
                 other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args)
                     .or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args))
                     .or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args))
@@ -1162,12 +1168,51 @@ mod tests {
                 .allowed);
         }
 
-        // Read-only fact list actions remain unclassified
-        for ro in ["fact_nodes_list", "fact_edges_list"] {
+        // Read-only fact list & Wave 2 read-only actions remain unclassified
+        for ro in [
+            "fact_nodes_list",
+            "fact_edges_list",
+            "undo_list",
+            "preflight_edit",
+            "taint_status",
+        ] {
             assert!(
                 classify_mcp_action("body_state", &serde_json::json!({"action": ro})).is_none()
             );
         }
+
+        // undo_rollback classifies as L2_SUPERVISED (dry_run defaults true)
+        let undo_preview = classify_mcp_action(
+            "body_state",
+            &serde_json::json!({"action": "undo_rollback", "snapshot_id": "undo-1"}),
+        )
+        .expect("undo_rollback preview classified");
+        assert_eq!(undo_preview.0, "undo_rollback");
+        assert_eq!(undo_preview.1.as_deref(), Some("undo-1"));
+        assert!(undo_preview.2);
+        let undo_apply = classify_mcp_action(
+            "body_state",
+            &serde_json::json!({"action": "undo_rollback", "snapshot_id": "undo-1", "dry_run": false}),
+        )
+        .expect("undo_rollback apply classified");
+        assert!(!undo_apply.2);
+        let env_preview = AutonomyEnvelope::evaluate_with_confirmation(
+            &undo_preview.0,
+            undo_preview.1.as_deref(),
+            true,
+            false,
+        );
+        assert_eq!(env_preview.level_code, "L2_SUPERVISED");
+        assert!(env_preview.allowed);
+        let env_apply = AutonomyEnvelope::evaluate_with_confirmation(
+            &undo_apply.0,
+            undo_apply.1.as_deref(),
+            false,
+            false,
+        );
+        assert_eq!(env_apply.level_code, "L2_SUPERVISED");
+        assert!(!env_apply.allowed);
+        assert!(env_apply.requires_confirmation);
 
         // Shadow-field L3 bypasses in 3 delegate classifiers
         for (payload, expected_action, expected_target) in [

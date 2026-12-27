@@ -393,6 +393,47 @@ fn is_conversational_ack_or_status(raw: &str) -> bool {
     STATUS_MARKERS.iter().any(|m| lower.contains(m))
 }
 
+/// 识别错误日志、HTTP 4xx/5xx 状态行或编译/堆栈片段，避免将其误捕获为交接任务目标。
+fn looks_like_error_or_status_dump(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    // HTTP 4xx/5xx 状态行开头（如 "404 未找到演说文件..."、"502 Bad Gateway"）
+    let http_err_prefixes = [
+        "400 ", "401 ", "403 ", "404 ", "408 ", "409 ", "422 ", "429 ", "500 ", "502 ", "503 ",
+        "504 ", "http/1.", "http/2 ",
+    ];
+    if http_err_prefixes.iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+    // 典型异常/编译错误/命令失败首行特征
+    let error_markers = [
+        "traceback (most recent call last)",
+        "error[e",
+        "fatal:",
+        "error:",
+        "exception:",
+        "command exited with code",
+        "failed to compile",
+        "syntaxerror:",
+        "typeerror:",
+    ];
+    if error_markers.iter().any(|m| lower.starts_with(m))
+        || (lower.starts_with("thread '") && lower.contains("panicked"))
+    {
+        return true;
+    }
+    // 多行日志粘贴片段（>3 行且含路径:行号报错特征）
+    let line_count = trimmed.lines().count();
+    line_count > 3
+        && (lower.contains("error:") || lower.contains("failed") || lower.contains("exception"))
+        && trimmed
+            .lines()
+            .any(|l| l.contains(".rs:") || l.contains(".py:") || l.contains(".ts:"))
+}
+
 fn is_meaningful_user_intent(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -406,7 +447,9 @@ fn is_meaningful_user_intent(raw: &str) -> bool {
         "[Request interrupted",
         "## Context Usage",
     ];
-    if noise_prefixes.iter().any(|p| trimmed.starts_with(p)) {
+    if noise_prefixes.iter().any(|p| trimmed.starts_with(p))
+        || looks_like_error_or_status_dump(trimmed)
+    {
         return false;
     }
     if trimmed.starts_with('/')
@@ -1025,5 +1068,25 @@ mod tests {
             goal.as_deref(),
             Some("全面重构 PostgreSQL 事务记忆与边界保险库")
         );
+    }
+
+    #[test]
+    fn test_error_or_http_status_dump_not_captured_as_handoff_goal() {
+        for dump in [
+            "404 未找到演说文件，请先运行 make install",
+            "404 Not Found: /deck",
+            "502 Bad Gateway from upstream",
+            "error[E0308]: mismatched types",
+            "Traceback (most recent call last):\n  File \"a.py\", line 1",
+            "thread 'main' panicked at src/main.rs:12:5",
+            "Command exited with code 101",
+            "failed to compile `agent-body` (bin \"agent-body\")",
+        ] {
+            assert!(
+                !is_meaningful_user_intent(dump),
+                "error dump should be rejected as handoff goal: {dump}"
+            );
+        }
+        assert!(is_meaningful_user_intent("修复 /deck 404 未找到演说文件问题"));
     }
 }

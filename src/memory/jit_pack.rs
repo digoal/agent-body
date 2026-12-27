@@ -98,13 +98,56 @@ fn format_full_line(entry: &JitMemoryEntry<'_>) -> String {
     )
 }
 
+/// 判断摘要文本是否为历史睡眠压缩遗留的零熵占位符或无信息量短串。
+pub(crate) fn is_placeholder_summary(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("sleep compacted summary (")
+        || lower.starts_with("sleep summary snapshot (")
+        || lower.starts_with("[sleep_compaction")
+        || trimmed.ends_with("待补实质结论")
+        || trimmed == "无有效摘要条款"
+}
+
+/// 从记忆正文中剔除睡眠压缩装饰行/占位头，提取实质性可读文本。
+pub(crate) fn extract_substantive_text(raw: &str) -> String {
+    let mut kept = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "---" || is_placeholder_summary(trimmed) {
+            continue;
+        }
+        if trimmed.starts_with("[历史摘要已无损归档至快照") {
+            continue;
+        }
+        let cleaned = strip_decorative_noise(trimmed);
+        if !cleaned.is_empty() && !is_placeholder_summary(&cleaned) {
+            kept.push(cleaned);
+        }
+    }
+    if kept.is_empty() {
+        let fallback = strip_decorative_noise(raw);
+        if is_placeholder_summary(&fallback) {
+            String::new()
+        } else {
+            fallback
+        }
+    } else {
+        kept.join("；")
+    }
+}
+
 fn format_compact_line(entry: &JitMemoryEntry<'_>, max_chars: usize) -> String {
     let pin = if entry.pinned { "|★" } else { "" };
     let base = entry
         .summary
+        .filter(|s| !is_placeholder_summary(s))
         .map(strip_decorative_noise)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| strip_decorative_noise(entry.content));
+        .filter(|s| !s.is_empty() && !is_placeholder_summary(s))
+        .unwrap_or_else(|| extract_substantive_text(entry.content));
     let snippet = truncate_clean(&base, max_chars);
     format!(
         "  - [{}{}] {}{} (ID: {})\n",
@@ -694,5 +737,29 @@ mod tests {
             .omitted_items
             .iter()
             .all(|o| o.reason == "budget_exceeded"));
+    }
+
+    #[test]
+    fn test_placeholder_summary_falls_back_to_substantive_content() {
+        assert!(is_placeholder_summary("Sleep compacted summary (session)"));
+        assert!(is_placeholder_summary("Sleep summary snapshot (eagle_remedy)"));
+        assert!(!is_placeholder_summary("[pg] wal_level=replica reduces tail latency"));
+
+        let entry = JitMemoryEntry {
+            id: "sleep-sum-session",
+            memory_type: "experience",
+            content: "Sleep compacted summary (session)\n---\n本机 SQLite 启用 WAL 模式避免锁等待",
+            summary: Some("Sleep compacted summary (session)"),
+            pinned: false,
+            trust_level: "medium",
+            provenance: Some("sleep_compaction"),
+            meta_suffix: String::new(),
+        };
+        let line = format_compact_line(&entry, 120);
+        assert!(
+            !line.contains("Sleep compacted summary (session)"),
+            "placeholder summary leaked into compact line: {line}"
+        );
+        assert!(line.contains("SQLite 启用 WAL 模式"), "expected substantive fallback: {line}");
     }
 }

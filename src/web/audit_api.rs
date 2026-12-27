@@ -832,7 +832,7 @@ mod tests {
         std::fs::create_dir_all(ws.join(".git")).expect("mkdir .git");
         let doc = ws.join("ARCH.md");
         let mut content = String::from("# Architecture\n\nShared digest body.\n");
-        for i in 1..=160 {
+        for i in 1..=260 {
             content.push_str(&format!(
                 "Line {i:03}: Realistic cross-session digest observability line payload.\n"
             ));
@@ -929,8 +929,8 @@ mod tests {
         let make_doc = |name: &str| {
             let p = ws.join(name);
             let mut body = String::from("# Doc\n");
-            for i in 1..=160 {
-                body.push_str(&format!("Line {i:03}: Realistic prune test line content.\n"));
+            for i in 1..=280 {
+                body.push_str(&format!("Line {i:03}: Realistic prune test line content with extra padding payload.\n"));
             }
             std::fs::write(&p, body).expect("write doc");
             p

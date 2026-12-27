@@ -537,7 +537,19 @@ impl OptimisticFailureDiagnoser {
         }
 
         // 模式 6~10 (AOPCC 扩展规则): 编辑失配、路径缺失、Git SSH 鉴权、输出截断、超时/取消
-        super::diagnoser_rules::diagnose_extended_rules(
+        if let Some(rx) = super::diagnoser_rules::diagnose_extended_rules(
+            storage,
+            tool_name,
+            args,
+            &err_lower,
+            &combined_err,
+            t0,
+        ) {
+            return Some(rx);
+        }
+
+        // 动态程序性记忆兜底 (海马体 -> 小脑闭环): 命中未漂移/未过期的历史 Error->Fix 经验
+        super::procedural_playbook::lookup_dynamic_playbook(
             storage,
             tool_name,
             args,

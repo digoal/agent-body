@@ -404,7 +404,7 @@ pub(crate) fn has_matching_pending_failure(cfg: &Config, conv_id: &str, cmd: &st
     })
 }
 
-fn derive_workspace_slug(cwd: Option<&str>) -> String {
+pub(crate) fn derive_workspace_slug(cwd: Option<&str>) -> String {
     let raw = cwd
         .and_then(|p| Path::new(p).file_name())
         .and_then(|s| s.to_str())
@@ -472,6 +472,21 @@ pub(crate) fn distill_resolved_failure(
             let tag = format!("file:{}", sanitize_slug(&base.to_ascii_lowercase()));
             if !tags.contains(&tag) {
                 tags.push(tag);
+            }
+        }
+        // 绑定物理证据锚点 `evidence:<abs_path>`，供 FreshnessReconciler 自动检测失活/漂移
+        let candidate = Path::new(file);
+        let abs_path = if candidate.is_absolute() {
+            Some(candidate.to_path_buf())
+        } else {
+            cwd.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|root| Path::new(root).join(candidate))
+        };
+        if let Some(abs) = abs_path {
+            let ev_tag = format!("evidence:{}", abs.display());
+            if !tags.contains(&ev_tag) {
+                tags.push(ev_tag);
             }
         }
     }

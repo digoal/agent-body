@@ -37,6 +37,60 @@ use crate::storage::Storage;
 
 const PAUSE_MARKER_FILE: &str = "sleep_compaction.paused";
 
+/// 从压缩后的正文提取真实单行摘要，避免落盘零熵的 `"Sleep compacted summary (...)"` 占位符。
+fn synthesize_compacted_summary(topic: &str, content: &str) -> String {
+    let mut clauses: Vec<String> = Vec::new();
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed == "---" || trimmed.starts_with("===") {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches('#')
+            .trim_start_matches('-')
+            .trim_start_matches('*')
+            .trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let lower = cleaned.to_ascii_lowercase();
+        if lower.starts_with("[sleep_compaction")
+            || lower.starts_with("sleep compacted summary")
+            || lower.starts_with("sleep summary snapshot")
+            || cleaned.starts_with("[历史摘要已无损归档至快照")
+            || cleaned.starts_with("Topic:")
+        {
+            continue;
+        }
+        if !clauses.iter().any(|c| c == cleaned) {
+            clauses.push(cleaned.to_string());
+        }
+        if clauses.len() >= 3 {
+            break;
+        }
+    }
+    let clean_topic = topic.trim();
+    if clauses.is_empty() {
+        if clean_topic.is_empty() {
+            return "无有效摘要条款".to_string();
+        }
+        return format!("[{clean_topic}] 待补实质结论");
+    }
+    let joined = clauses.join("；");
+    let full = if clean_topic.is_empty() {
+        joined
+    } else {
+        format!("[{clean_topic}] {joined}")
+    };
+    const MAX_SUMMARY_CHARS: usize = 160;
+    if full.chars().count() <= MAX_SUMMARY_CHARS {
+        full
+    } else {
+        let truncated: String = full.chars().take(MAX_SUMMARY_CHARS.saturating_sub(1)).collect();
+        format!("{}…", truncated.trim_end())
+    }
+}
+
 /// 宿主机空闲窗口评估结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdleWindowStatus {
@@ -602,7 +656,7 @@ impl SleepCompactionOrchestrator {
                                     id: snap_id.clone(),
                                     memory_type: prev.memory_type.clone(),
                                     content: prev.content.clone(),
-                                    summary: Some(format!("Sleep summary snapshot ({topic})")),
+                                    summary: Some(synthesize_compacted_summary(&topic, &prev.content)),
                                     source_agent: Some("sleep_time_compactor".to_string()),
                                     source_session: Some(sc_cfg.audit_trace_id.clone()),
                                     tags: snap_tags,
@@ -637,6 +691,7 @@ impl SleepCompactionOrchestrator {
                     &mut merged_tags,
                     total_linked,
                 );
+                let computed_summary = synthesize_compacted_summary(&topic, &merged_content);
                 let rec = MemoryRecord {
                     provenance: "sleep_compaction".to_string(),
                     confidence: min_conf,
@@ -652,7 +707,7 @@ impl SleepCompactionOrchestrator {
                     id: summary_id.clone(),
                     memory_type: "experience".to_string(),
                     content: merged_content,
-                    summary: Some(format!("Sleep compacted summary ({})", topic)),
+                    summary: Some(computed_summary),
                     source_agent: Some("sleep_time_compactor".to_string()),
                     source_session: Some(sc_cfg.audit_trace_id.clone()),
                     tags: merged_tags,
@@ -862,6 +917,15 @@ mod tests {
         assert_eq!(
             active[0].trust_level, "medium",
             "medium sources must never be laundered into high trust"
+        );
+        let summary = active[0].summary.as_deref().unwrap_or("");
+        assert!(
+            !summary.starts_with("Sleep compacted summary ("),
+            "sleep compaction summary must not be a zero-entropy placeholder: {summary}"
+        );
+        assert!(
+            summary.contains("wal_level") || summary.contains("PostgreSQL") || summary.contains("pgbench"),
+            "sleep compaction summary should retain grounded facts: {summary}"
         );
     }
 

@@ -191,6 +191,9 @@ impl AutonomyEnvelope {
                 | "feedback_list"
                 | "peers"
                 | "checkpoints"
+                | "undo_list"
+                | "preflight_edit"
+                | "taint_status"
         );
         if act == "plaintext_secret_persist"
             || act == "blacklist_deep_scan"
@@ -227,6 +230,7 @@ impl AutonomyEnvelope {
                 | "skill_vault_park"
                 | "skill_vault_restore"
                 | "session_reclaim"
+                | "undo_rollback"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),

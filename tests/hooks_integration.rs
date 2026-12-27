@@ -409,7 +409,7 @@ fn test_phase83_token_audit_and_watermark_integration() {
     match cmd_dec {
         TokenGuardDecision::Overwrite { overwrite, .. } => {
             let cmd = overwrite["CommandLine"].as_str().unwrap_or("");
-            assert!(cmd.contains("--max-lines 78 --max-bytes 3993"), "{}", cmd);
+            assert!(cmd.contains("--max-lines 104 --max-bytes 7987"), "{}", cmd);
         }
         other => panic!("expected Overwrite, got {:?}", other),
     }

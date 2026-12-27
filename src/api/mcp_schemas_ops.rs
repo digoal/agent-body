@@ -499,7 +499,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
                         "vs_baseline": { "type": "boolean", "default": true },
                         "target_kind": { "type": "string", "enum": ["auto", "snapshot", "report"], "default": "auto" },
                         "target_id": { "type": "string" },
-                        "snapshot_id": { "type": "string", "description": "perf_delete 等动作可选目标 snapshot_id（target_id 别名）" },
+                        "snapshot_id": { "type": "string", "description": "perf_delete 或 undo_rollback 目标 snapshot_id（target_id 别名）" },
                         "fuzzy": { "type": "boolean", "description": "ab_compare 模糊对比模式开关" },
                         "ttl_secs": { "type": "integer", "default": 60 },
                         "window_secs": { "type": "integer", "default": 3600 },

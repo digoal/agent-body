@@ -291,8 +291,13 @@ pub fn distill_output(
     let out_lines = final_text.lines().count();
     let out_bytes = final_text.len();
 
-    // 若蒸馏后文本并未比原文更短且原文未超字节上限，或自适应模式未达到 ROI 门槛，直接透传原文
+    // 若蒸馏后文本并未比原文更短且原文未超字节上限，或净收益不足（避免低 ROI 落盘+footer 倒挂），直接透传原文
+    let saved_bytes = cleaned.len().saturating_sub(out_bytes);
+    let low_roi_near_cap = cleaned.len() >= 2048
+        && cleaned.len() <= max_bytes.saturating_mul(3) / 2
+        && (saved_bytes < 512 || saved_bytes.saturating_mul(100) < cleaned.len().saturating_mul(15));
     if (out_bytes >= cleaned.len() && cleaned.len() <= max_bytes)
+        || low_roi_near_cap
         || (!exceeds_hard_cap
             && !crate::hooks::distill_profiles::meets_adaptive_distill_roi(
                 cleaned.len(),
@@ -1181,5 +1186,20 @@ mod tests {
                 & 0o777;
             assert_eq!(dir_mode, 0o700);
         }
+    }
+
+    #[test]
+    fn test_distill_low_roi_near_cap_passes_through_without_wrapper() {
+        // ~12.8KB output just over 12KB max_bytes where savings < 15% should pass through untouched
+        let line = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\n";
+        let raw = line.repeat(175); // ~12,775 bytes
+        let res = distill_output(&raw, DistillKind::Generic, 0, 160, 12_288);
+        assert!(
+            !res.distilled,
+            "low-ROI output near cap should pass through untouched (raw={}, out={})",
+            res.raw_bytes,
+            res.out_bytes
+        );
+        assert_eq!(res.text, raw);
     }
 }

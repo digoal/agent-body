@@ -148,11 +148,11 @@ pub(super) fn default_token_guard_search_max_lines() -> usize {
 }
 
 pub(super) fn default_token_guard_distill_max_lines() -> usize {
-    120
+    160
 }
 
 pub(super) fn default_token_guard_distill_max_bytes() -> usize {
-    6144
+    12_288
 }
 
 pub(super) fn default_token_guard_read_ledger_window_steps() -> usize {

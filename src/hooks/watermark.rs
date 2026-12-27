@@ -611,22 +611,22 @@ mod tests {
 
         let normal = apply_watermark_to_policy(&base, ContextWatermarkTier::Normal);
         assert_eq!(normal.auto_slice_lines, 250);
-        assert_eq!(normal.distill_max_lines, 120);
-        assert_eq!(normal.distill_max_bytes, 6144);
+        assert_eq!(normal.distill_max_lines, 160);
+        assert_eq!(normal.distill_max_bytes, 12_288);
         assert_eq!(normal.outline_max_bytes, 1400);
         assert_eq!(normal.read_ledger_window_steps, 40);
 
         let compact = apply_watermark_to_policy(&base, ContextWatermarkTier::Compact);
         assert_eq!(compact.auto_slice_lines, 162);
-        assert_eq!(compact.distill_max_lines, 78);
-        assert_eq!(compact.distill_max_bytes, 3993);
+        assert_eq!(compact.distill_max_lines, 104);
+        assert_eq!(compact.distill_max_bytes, 7987);
         assert_eq!(compact.outline_max_bytes, 980);
         assert_eq!(compact.read_ledger_window_steps, 60);
 
         let emergency = apply_watermark_to_policy(&base, ContextWatermarkTier::Emergency);
         assert_eq!(emergency.auto_slice_lines, 100);
-        assert_eq!(emergency.distill_max_lines, 48);
-        assert_eq!(emergency.distill_max_bytes, 2457);
+        assert_eq!(emergency.distill_max_lines, 64);
+        assert_eq!(emergency.distill_max_bytes, 4915);
         assert_eq!(emergency.outline_max_bytes, 630);
         assert_eq!(emergency.read_ledger_window_steps, 80);
     }
