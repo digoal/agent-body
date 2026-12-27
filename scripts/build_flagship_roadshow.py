@@ -598,7 +598,7 @@ def build_roadshow_deck() -> None:
                         ],
                     },
                 ],
-                ("M0–M4 全部能力已并入主线并同步 37 张 SQLite 表与 13 个窄能力 SPI，随时可真机复现。", "M4 · M0 实证", "teal"),
+                ("M0–M4 全部能力已并入主线并同步 33 张 SQLite 表与 13 个窄能力 SPI，随时可真机复现。", "M4 · M0 实证", "teal"),
             ),
             "next": f"下一页展示 v{APP_VER} 的 RFC 24 脑体神经总线：MCP Gateway × Opt-In Shell Shim。",
             "script": (

@@ -22,7 +22,7 @@ fn sqlite_schema_fast_ready(conn: &rusqlite::Connection) -> bool {
     let max_migration: i64 = conn
         .query_row("SELECT COALESCE(MAX(version), 0) FROM migrations", [], |row| row.get(0))
         .unwrap_or(0);
-    if max_migration < 9 {
+    if max_migration < 10 {
         return false;
     }
     let critical_count: i64 = conn

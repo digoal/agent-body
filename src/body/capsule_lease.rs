@@ -377,4 +377,98 @@ mod tests {
         release_capsule_claim_in_dir(dir.path(), "cp-renew", Some("sess-a"), false);
         assert!(inspect_active_claim_in_dir(dir.path(), "cp-renew", Utc::now(), 60).is_none());
     }
+
+    #[test]
+    fn cross_brain_two_phase_handoff_agy_to_claude_to_agy() {
+        let tmp = tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open storage");
+
+        // 1. AGY saves active continuity checkpoint
+        let cp = crate::body::continuity::ContinuityManager::save_capsule(
+            &storage,
+            crate::body::continuity::ContinuityInput {
+                from_brain: "antigravity".to_string(),
+                session_id: "agy-sess-1".to_string(),
+                goal_summary: "Complete Wave N2-B handoff verification".to_string(),
+                active_files: vec!["src/body/capsule_lease.rs".to_string()],
+                active_locks: vec![],
+                verified_facts: vec!["v10 schema clean".to_string()],
+                open_blockers: vec![],
+                next_step_hint: "Run Claude bridge parity check".to_string(),
+                token_budget: Some(300),
+                workspace_root: Some(tmp.path().display().to_string()),
+            },
+        )
+        .expect("save AGY capsule");
+
+        let resolved_dir = resolve_storage_data_dir(&storage).expect("resolved data dir");
+        assert_eq!(resolved_dir, tmp.path());
+
+        // 2. Claude claims the active capsule lease (Phase 1)
+        let claude_claim = try_claim_capsule_in_dir(
+            &resolved_dir,
+            &cp.checkpoint_id,
+            "claude-sess-2",
+            "claude-code",
+            120,
+        )
+        .expect("claude claims capsule");
+        assert_eq!(claude_claim.client, "claude-code");
+
+        // 3. Competing third brain (Codex) is denied while Claude's lease is live
+        let codex_err = try_claim_capsule_in_dir(
+            &resolved_dir,
+            &cp.checkpoint_id,
+            "codex-sess-3",
+            "codex",
+            120,
+        )
+        .expect_err("codex must be denied while claude holds lease");
+        assert_eq!(codex_err.client, "claude-code");
+        assert_eq!(codex_err.session_id, "claude-sess-2");
+
+        // 4. Simulate lease expiry; AGY atomically takes over the lease and confirms/consumes checkpoint
+        let expired = CapsuleClaimRecord {
+            session_id: claude_claim.session_id,
+            client: claude_claim.client,
+            claimed_at: (Utc::now() - Duration::seconds(300)).to_rfc3339(),
+            lease_expires_at: Some((Utc::now() - Duration::seconds(10)).to_rfc3339()),
+        };
+        let claim_path = capsule_claim_path_in_dir(&resolved_dir, &cp.checkpoint_id);
+        fs::write(&claim_path, serde_json::to_vec(&expired).expect("json")).expect("write expired");
+
+        let agy_takeover = try_claim_capsule_in_dir(
+            &resolved_dir,
+            &cp.checkpoint_id,
+            "agy-sess-4",
+            "antigravity",
+            120,
+        )
+        .expect("AGY takes over expired lease");
+        assert_eq!(agy_takeover.client, "antigravity");
+
+        let resumed = crate::body::continuity::ContinuityManager::resume_for_brain_in_workspace(
+            &storage,
+            "antigravity",
+            Some(&cp.checkpoint_id),
+            None,
+            Some(&tmp.path().display().to_string()),
+        )
+        .expect("resume checkpoint")
+        .expect("checkpoint should be returned");
+        assert_eq!(resumed.checkpoint.checkpoint_id, cp.checkpoint_id);
+        release_capsule_claim_in_dir(&resolved_dir, &cp.checkpoint_id, Some("agy-sess-4"), false);
+        assert!(inspect_active_claim_in_dir(&resolved_dir, &cp.checkpoint_id, Utc::now(), 120).is_none());
+
+        // Subsequent active-only resume without explicit checkpoint_id must NOT re-inject consumed capsule
+        let again = crate::body::continuity::ContinuityManager::resume_latest_in_workspace(
+            &storage,
+            "claude-code",
+            None,
+            Some(&tmp.path().display().to_string()),
+        )
+        .expect("query latest active");
+        assert!(again.is_none(), "consumed capsule must not be re-injected");
+    }
 }

@@ -332,7 +332,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | `limit` | integer | 50 | 纳入统计的会话上限 |
 | `top_n` | integer | 5 | 每个维度榜单条数 |
 
-> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前 `v1.4.0` 全库为 **37 张**：`31` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
+> [!NOTE] 该仪表盘能力本身零新增 SQLite 表（Phase 89 历史基线为 28 张；当前全库为 **33 张**：`27` 张实表 + `6` 张 FTS5 虚表）、零新增 Cargo 依赖、MCP 工具数仍为 43；且仪表盘复用 SSE 已拉取的审计事件，**不新增 SQL 查询**。
 
 ---
 

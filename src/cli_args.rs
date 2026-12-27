@@ -55,7 +55,7 @@ pub(crate) enum Commands {
     #[command(about = "查看 Agent 本体运行状态与六器官统计")]
     Status,
 
-    #[command(about = "启动交互式终端全景实时看板")]
+    #[command(about = "启动交互式终端全景实时看板 (可选特性 --features tui，推荐改用 web 或 body vitals)")]
     Tui {
         #[arg(short, long, default_value_t = 2, help = "看板刷新间隔秒数")]
         interval: u64,

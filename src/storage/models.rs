@@ -709,7 +709,7 @@ pub struct BodyCheckpointRecord {
     pub workspace_root: Option<String>,
 }
 
-/// 需求 5：多 Agent 沉淀资产统一注册表记录 (`agent_artifacts` — 第 37 张表)
+/// 需求 5：多 Agent 沉淀资产统一注册表记录 (`agent_artifacts`)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentArtifactRecord {
     pub id: String,

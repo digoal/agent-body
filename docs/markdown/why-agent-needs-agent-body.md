@@ -35,7 +35,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 1. **接入与可观测面（黑白屏 1:1:1 同源）**：内置标准 MCP Stdio（**43 个原生 `body_*` 工具**，分为 `core`［别名 `minimal`，10 工具 / `3,589 B`］/`dev` 18/`ops` 20/`full` 43 四档，叠加 `agent-body mcp --gateway --gateway-profile minimal|full` 聚合代理——Gateway `minimal` 暴露 10 个核心前门工具并对上游启用 `defer_loading: true` 与确定性错误导航）、**34 组顶层 CLI 命令**（含 `body metrics` 与 `shim install|status|uninstall`）、自动化 Hook 与脑体神经总线（Antigravity / Claude / Cursor / Codex / Hermes / Git 声明式能力矩阵 + `SENSE`/`GUARD`/`COMMIT`/`GOVERN` 四原语 + 原生 PreToolUse `TokenGuardEngine` + opt-in Shell Shim）、单二进制内嵌 Web 控制台（默认 `8765` 端口，**10 大顶层视图 / 14 大功能工作台** + **7 幕真引擎路演剧场**），以及原生 `GET /metrics`（Prometheus / OpenMetrics 0.0.4）、全响应 W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 2. **六大核心本体器官**：覆盖 **宿主机感官图谱**（`/proc`/`libproc` 探测、纯 Rust 多模态 L1A、白黑灰分级扫描、Omni-RRF 知识网络）、**小脑反射**（AOPCC 乐观-悲观并发控制 + PreToolUse Token 守卫 + 多 Agent 协作锁与 WFG 死锁检测）、**海马体**（写穿失效保鲜 + `<=300 tok` 跨脑接力胶囊）、**规约脊柱**（放置规则自学习与 Context 防爆路由）、**内生性能与免疫**（6 类 18 种等待事件 `<100ns` 埋点、性能快照黄金基线差分、`DIAG` 一键自调优、Shadow A/B `H1~H5` 证伪自愈、全链路脱敏/抗投毒与双域审计）以及 **多体联邦 Mesh v1.0**（HMAC-SHA256 防重放与沙盒收件箱）；
-3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 37 张 SQLite 逻辑表（31 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
+3. **三后端存储 SPI（66 核心方法 + 13 窄能力 SPI）**：一套强类型语义接口无缝切换并热迁移 SQLite（默认 `~/.agent-body/body.db` 33 张 SQLite 逻辑表（27 基础 + 6 FTS5 虚拟） WAL+FTS5/Trigram）、PostgreSQL（`tsvector` + Advisory Lock）与 DuckDB（OLAP 列存与 Parquet 导出）。
 
 ---
 

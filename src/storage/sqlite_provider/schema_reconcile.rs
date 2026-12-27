@@ -2,6 +2,16 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection};
 
+/// 判断指定 SQLite 表是否存在
+fn table_exists(conn: &Connection, table: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1",
+        params![table],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
 /// 列出指定 SQLite 表当前所有列名（保持原始顺序）
 fn list_table_columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
     let sql = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
@@ -618,32 +628,39 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         )?;
     }
 
-    let v7_added = ensure_columns_present(
-        conn,
-        "fact_frames",
-        &[
-            ("literals_json", "TEXT NOT NULL DEFAULT '{}'"),
-            ("source_memory_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
-            ("source_span", "TEXT"),
-            ("evidence_count", "INTEGER NOT NULL DEFAULT 1"),
-            ("status", "TEXT NOT NULL DEFAULT 'active'"),
-            ("valid_from", "TEXT"),
-            ("valid_until", "TEXT"),
-            ("superseded_by", "TEXT"),
-            ("confidence", "REAL NOT NULL DEFAULT 0.8"),
-            ("salience_weight", "REAL NOT NULL DEFAULT 1.0"),
-            ("hit_count", "INTEGER NOT NULL DEFAULT 0"),
-            ("miss_count", "INTEGER NOT NULL DEFAULT 0"),
-            ("indexable", "INTEGER NOT NULL DEFAULT 1"),
-        ],
-    )?;
-    if v7_added > 0 {
-        migrated_any = true;
-    }
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_changes_session ON changes(source_session, created_at DESC)",
         [],
     )?;
+
+    // v10: 安全清理 4 张零消费者的退役超图表（仅当表为空时删除，非空历史数据原样保留并告警）
+    for retired_tbl in [
+        "fact_frames",
+        "fact_frame_roles",
+        "graph_merge_lineage",
+        "graph_neg_cache",
+    ] {
+        if table_exists(conn, retired_tbl) {
+            let row_count: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM \"{}\"", retired_tbl),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(-1);
+            if row_count == 0 {
+                conn.execute_batch(&format!("DROP TABLE IF EXISTS \"{}\";", retired_tbl))
+                    .with_context(|| format!("清理空退役超图表 {} 失败", retired_tbl))?;
+                eprintln!("[SQLite][MIGRATE] v10 已安全移除空退役超图表 {}", retired_tbl);
+                migrated_any = true;
+            } else if row_count > 0 {
+                eprintln!(
+                    "[SQLite][MIGRATE][WARN] 保留非空历史超图表 {} ({} 行)",
+                    retired_tbl, row_count
+                );
+            }
+        }
+    }
 
     // 升级旧库 audit_events 表的 outcome CHECK 约束以合法支持 write-ahead 'intent' 记录
     let audit_ddl: Option<String> = conn
@@ -724,6 +741,14 @@ fn reconcile_sqlite_schema_in_tx(conn: &Connection) -> Result<()> {
         params![
             9i64,
             "schema reconciler v9: agent_artifacts multi-agent artifact registry and collision governance"
+        ],
+    )?;
+
+    conn.execute(
+        "INSERT OR IGNORE INTO migrations(version, description) VALUES (?1, ?2)",
+        params![
+            10i64,
+            "schema reconciler v10: safely drop empty retired hypergraph tables (fact_frames/roles/merge_lineage/neg_cache)"
         ],
     )?;
 

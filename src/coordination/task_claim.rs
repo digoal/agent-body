@@ -4,9 +4,19 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use anyhow::Result;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use agent_body_sdk::{EventQueryFilter, KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+
+use crate::benchmark::provenance::sha256_hex;
+use crate::storage::canonical::CANONICAL_AUDIT_SOURCE;
+use crate::storage::Storage;
+
+/// `kernel_event_log` 中任务认领事件的规范流名称
+pub const TASK_CLAIM_EVENT_STREAM: &str = "task_claim";
 
 /// 基于规范化字段 SHA-256 生成抗碰撞短哈希任务 ID（格式：`ab-<8-hex>`）
 pub fn generate_short_task_id(
@@ -114,14 +124,150 @@ struct RegistryState {
 }
 
 /// 线程安全原子任务认领注册表（拒绝双认领与过期 fencing token，零脑裂，零新数据库表）
-#[derive(Clone, Debug, Default)]
+/// - `new()`：纯内存模式（零 I/O 延迟，适用于压测与瞬态调度）；
+/// - `open_persistent(storage)`：复用既有 `kernel_event_log` (`stream = "task_claim"`) 持久化与重启回放，保证跨进程重启 Fencing Token 严格单调递增。
+#[derive(Clone, Default)]
 pub struct AtomicTaskClaimRegistry {
     state: Arc<Mutex<RegistryState>>,
+    storage: Option<Arc<Storage>>,
+}
+
+impl fmt::Debug for AtomicTaskClaimRegistry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f.debug_struct("AtomicTaskClaimRegistry")
+            .field("active_count", &guard.active.len())
+            .field("persistent", &self.storage.is_some())
+            .finish()
+    }
 }
 
 impl AtomicTaskClaimRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 打开持久化任务认领注册表：从既有 `kernel_event_log` 的 `"task_claim"` 流按 `epoch_seq ASC` 重放活跃租约与单调 `highest_token`。
+    pub fn open_persistent(storage: Arc<Storage>) -> Result<Self> {
+        let events = storage
+            .provider()
+            .event_query(&EventQueryFilter {
+                stream: Some(TASK_CLAIM_EVENT_STREAM.to_string()),
+                limit: 100_000,
+                ..Default::default()
+            })
+            .unwrap_or_else(|err| {
+                eprintln!("[TaskClaim][WARN] 回放 task_claim 事件流失败，降级为空状态: {}", err);
+                Vec::new()
+            });
+
+        let mut state = RegistryState::default();
+        for ev in events {
+            let Some(task_id) = ev
+                .payload
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .or(ev.entity_id.as_deref())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let fencing_token = ev
+                .payload
+                .get("fencing_token")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if fencing_token == 0 {
+                continue;
+            }
+            let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
+            if fencing_token > *entry {
+                *entry = fencing_token;
+            }
+            match ev.event_type.as_str() {
+                "task_claim.claimed" | "task_claim.renewed" => {
+                    let agent_id = ev
+                        .payload
+                        .get("agent_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if agent_id.is_empty() {
+                        continue;
+                    }
+                    let claimed_at = ev
+                        .payload
+                        .get("claimed_at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&ev.occurred_at)
+                        .to_string();
+                    state.active.insert(
+                        task_id.clone(),
+                        TaskClaim {
+                            task_id,
+                            agent_id,
+                            fencing_token,
+                            claimed_at,
+                        },
+                    );
+                }
+                "task_claim.released" => {
+                    if let Some(existing) = state.active.get(&task_id) {
+                        if existing.fencing_token == fencing_token {
+                            state.active.remove(&task_id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Ok(Self {
+            state: Arc::new(Mutex::new(state)),
+            storage: Some(storage),
+        })
+    }
+
+    fn persist_event_best_effort(&self, event_type: &str, claim: &TaskClaim) {
+        let Some(ref storage) = self.storage else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "task_id": claim.task_id,
+            "agent_id": claim.agent_id,
+            "fencing_token": claim.fencing_token,
+            "claimed_at": claim.claimed_at,
+        });
+        let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+        let event = KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!(
+                "task_claim:{}:{}:{}",
+                event_type,
+                claim.task_id,
+                uuid::Uuid::new_v4()
+            ),
+            stream: TASK_CLAIM_EVENT_STREAM.to_string(),
+            event_type: event_type.to_string(),
+            source_ext: CANONICAL_AUDIT_SOURCE.to_string(),
+            entity_id: Some(claim.task_id.clone()),
+            occurred_at: Utc::now().to_rfc3339(),
+            payload,
+            evidence_sha256: sha256_hex(&payload_str),
+            action: None,
+        };
+        if let Err(err) = storage
+            .provider()
+            .event_append(TASK_CLAIM_EVENT_STREAM, &event)
+        {
+            eprintln!(
+                "[TaskClaim][WARN] 写入规范事件 {} (task={}) 失败: {}",
+                event_type, claim.task_id, err
+            );
+        }
     }
 
     fn validate_inputs(
@@ -187,6 +333,8 @@ impl AtomicTaskClaimRegistry {
             .highest_token
             .insert(task_id.to_string(), fencing_token);
         guard.active.insert(task_id.to_string(), claim.clone());
+        drop(guard);
+        self.persist_event_best_effort("task_claim.claimed", &claim);
         Ok(claim)
     }
 
@@ -235,6 +383,8 @@ impl AtomicTaskClaimRegistry {
             ..existing
         };
         guard.active.insert(task_id.to_string(), updated.clone());
+        drop(guard);
+        self.persist_event_best_effort("task_claim.renewed", &updated);
         Ok(updated)
     }
 
@@ -271,7 +421,11 @@ impl AtomicTaskClaimRegistry {
             });
         }
         match guard.active.remove(task_id) {
-            Some(removed) => Ok(removed),
+            Some(removed) => {
+                drop(guard);
+                self.persist_event_best_effort("task_claim.released", &removed);
+                Ok(removed)
+            }
             None => Err(ClaimError::NotFound {
                 task_id: task_id.to_string(),
             }),
@@ -351,5 +505,57 @@ mod tests {
         let c2 = reg.claim(&tid, "agent-b", 2).expect("higher token succeeds");
         assert_eq!(c2.agent_id, "agent-b");
         assert_eq!(c2.fencing_token, 2);
+    }
+
+    #[test]
+    fn test_persistent_task_claim_survives_restart_and_preserves_monotonic_fencing_token() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let tid = generate_short_task_id("ns", "persist", "agent-a", "restart-1");
+
+        // Phase 1: claim and renew, then drop registry
+        {
+            let storage = Arc::new(Storage::open(&db_path).expect("open db"));
+            let reg = AtomicTaskClaimRegistry::open_persistent(storage).expect("open persistent");
+            let c1 = reg.claim(&tid, "agent-a", 1).expect("claim 1");
+            assert_eq!(c1.fencing_token, 1);
+            let r1 = reg.renew(&tid, "agent-a", 1).expect("renew 1");
+            assert_eq!(r1.agent_id, "agent-a");
+        }
+
+        // Phase 2: reopen and verify active lease persists & competing claim rejected
+        {
+            let storage = Arc::new(Storage::open(&db_path).expect("reopen db"));
+            let reg = AtomicTaskClaimRegistry::open_persistent(storage).expect("reopen persistent");
+            let active = reg.get(&tid).expect("lease must survive restart");
+            assert_eq!(active.agent_id, "agent-a");
+            assert_eq!(active.fencing_token, 1);
+
+            let dup = reg.claim(&tid, "agent-b", 2).expect_err("competing claim rejected");
+            assert!(matches!(dup, ClaimError::AlreadyClaimed { .. }));
+
+            reg.release(&tid, "agent-a", 1).expect("release 1");
+        }
+
+        // Phase 3: reopen after release and verify fencing token stays strictly monotonic
+        {
+            let storage = Arc::new(Storage::open(&db_path).expect("reopen db 3"));
+            let reg = AtomicTaskClaimRegistry::open_persistent(storage).expect("reopen persistent 3");
+            assert!(reg.get(&tid).is_none());
+
+            let stale = reg.claim(&tid, "agent-b", 1).expect_err("stale token must stay rejected");
+            assert!(matches!(
+                stale,
+                ClaimError::StaleFencingToken {
+                    provided: 1,
+                    current: 1,
+                    ..
+                }
+            ));
+
+            let c2 = reg.claim(&tid, "agent-b", 2).expect("token 2 succeeds");
+            assert_eq!(c2.fencing_token, 2);
+            assert_eq!(c2.agent_id, "agent-b");
+        }
     }
 }

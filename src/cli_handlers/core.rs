@@ -28,12 +28,20 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
         }
 
         Commands::Tui { interval } => {
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async {
-                let arc_storage = std::sync::Arc::new(storage);
-                let dashboard = agent_body::tui::TuiDashboard::new(arc_storage);
-                dashboard.run_loop(interval, None).await
-            })?;
+            #[cfg(feature = "tui")]
+            {
+                let rt = tokio::runtime::Runtime::new()?;
+                rt.block_on(async {
+                    let arc_storage = std::sync::Arc::new(storage);
+                    let dashboard = agent_body::tui::TuiDashboard::new(arc_storage);
+                    dashboard.run_loop(interval, None).await
+                })?;
+            }
+            #[cfg(not(feature = "tui"))]
+            {
+                let _ = (interval, storage);
+                println!("[agent-body] tui 已降级为可选特性（需 --features tui 编译）；请改用 'agent-body web' 或 'agent-body body vitals'。");
+            }
         }
 
         Commands::Brief { query, session_id, budget_tokens, legacy, receipt } => {

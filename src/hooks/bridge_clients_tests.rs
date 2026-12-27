@@ -355,3 +355,71 @@ fn normalize_agy_tool_call_fills_name_from_inner_tool_name() {
     assert_eq!(norm["toolCall"]["name"], "read_file");
     assert_eq!(norm["toolCall"]["args"]["Path"], "/repo/node_modules/a/index.js");
 }
+
+#[cfg(test)]
+#[test]
+fn test_claude_active_enforced_pre_post_stop_parity() {
+    // PreToolUse deny renders exact Claude hookSpecificOutput schema
+    let raw_bash_deny = json!({
+        "session_id": "claude-enf-1",
+        "cwd": "/repo",
+        "tool_name": "Bash",
+        "tool_input": { "command": "rm -rf /important" }
+    });
+    let norm_deny = normalize_incoming_payload(BridgeClient::Claude, "pre_tool", &raw_bash_deny);
+    assert_eq!(norm_deny["toolCall"]["name"], "run_command");
+    let canonical_deny = json!({
+        "decision": "deny",
+        "reason": "[agent-body active_enforced] 高危命令已拦截"
+    });
+    let rendered_deny = render_outgoing_response(
+        BridgeClient::Claude,
+        "pre_tool",
+        &canonical_deny,
+        &norm_deny,
+        &raw_bash_deny,
+    );
+    assert_eq!(rendered_deny["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert_eq!(rendered_deny["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(
+        rendered_deny["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("active_enforced")
+    );
+
+    // PreToolUse Read rewrite maps StartLine/EndLine -> offset/limit cleanly
+    let raw_read = json!({
+        "session_id": "claude-enf-1",
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/repo/src/lib.rs" }
+    });
+    let norm_read = normalize_incoming_payload(BridgeClient::Claude, "pre_tool", &raw_read);
+    let rendered_read = render_outgoing_response(
+        BridgeClient::Claude,
+        "pre_tool",
+        &json!({ "decision": "allow", "overwrite": { "StartLine": 20, "EndLine": 80 } }),
+        &norm_read,
+        &raw_read,
+    );
+    assert_eq!(rendered_read["hookSpecificOutput"]["permissionDecision"], "allow");
+    assert_eq!(rendered_read["hookSpecificOutput"]["updatedInput"]["offset"], 20);
+    assert_eq!(rendered_read["hookSpecificOutput"]["updatedInput"]["limit"], 61);
+
+    // PostToolUse failure & Stop normalize cleanly with zero panic
+    let raw_post = json!({
+        "session_id": "claude-enf-1",
+        "tool_name": "Bash",
+        "tool_input": { "command": "cargo test" },
+        "tool_response": { "is_error": true, "stderr": "error[E0308]: mismatched types" }
+    });
+    let norm_post = normalize_incoming_payload(BridgeClient::Claude, "post_tool", &raw_post);
+    assert!(crate::hooks::bridge_helpers::extract_failure_text(&norm_post).is_some());
+
+    let raw_stop = json!({
+        "session_id": "claude-enf-1",
+        "stop_hook_active": true
+    });
+    let norm_stop = normalize_incoming_payload(BridgeClient::Claude, "stop", &raw_stop);
+    assert_eq!(norm_stop["terminationReason"], "STOP_HOOK_ACTIVE");
+}

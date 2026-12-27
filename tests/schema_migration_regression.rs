@@ -624,10 +624,6 @@ fn test_three_backend_schema_parity_contract() {
         "audit_events",
         "body_checkpoints",
         "kernel_event_log",
-        "fact_frames",
-        "fact_frame_roles",
-        "graph_merge_lineage",
-        "graph_neg_cache",
     ];
 
     for table in shared_domain_tables {
@@ -1192,27 +1188,31 @@ fn test_r4_gc_expired_lock_waits_purges_stale_terminal_rows() {
 }
 
 #[test]
-fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
-
+fn test_v10_legacy_sqlite_drops_empty_hypergraph_tables_and_preserves_nonempty() {
     let tmp_dir = std::env::temp_dir().join(format!(
-        "agent_body_legacy_v7_{}",
+        "agent_body_legacy_v10_{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&tmp_dir).expect("mkdir");
-    let db_path = tmp_dir.join("legacy.db");
 
+    // Case 1: 4 empty retired hypergraph tables are cleanly dropped by v10
+    let empty_db = tmp_dir.join("empty_hypergraph.db");
     {
-        let conn = rusqlite::Connection::open(&db_path).expect("open raw sqlite");
+        let conn = rusqlite::Connection::open(&empty_db).expect("open raw sqlite");
         conn.execute_batch(
             "CREATE TABLE migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
-             INSERT INTO migrations VALUES (6, 'legacy v6', '2026-12-01T00:00:00Z');",
+             INSERT INTO migrations VALUES (9, 'legacy v9', '2026-12-01T00:00:00Z');
+             CREATE TABLE fact_frames (frame_id TEXT PRIMARY KEY);
+             CREATE TABLE fact_frame_roles (frame_id TEXT, role_name TEXT, entity_id TEXT);
+             CREATE TABLE graph_merge_lineage (merge_id TEXT PRIMARY KEY);
+             CREATE TABLE graph_neg_cache (pair_hash TEXT PRIMARY KEY);",
         )
-        .expect("seed v6");
+        .expect("seed empty legacy tables");
     }
 
-    let provider = SqliteStorageProvider::open(&db_path).expect("reopen with reconciler");
-    let conn_arc = provider.conn();
+    let provider = SqliteStorageProvider::open(&empty_db).expect("reopen empty legacy");
     {
+        let conn_arc = provider.conn();
         let conn = conn_arc.lock().expect("lock");
         for tbl in [
             "fact_frames",
@@ -1226,17 +1226,57 @@ fn test_r8_legacy_sqlite_reconciles_fact_frames_v7() {
                     rusqlite::params![tbl],
                     |r| r.get(0),
                 )
-                .expect("check table exists");
-            assert_eq!(cnt, 1, "legacy sqlite reopen must create {}", tbl);
+                .expect("check table dropped");
+            assert_eq!(cnt, 0, "v10 must drop empty retired table {}", tbl);
         }
-        let v7: i64 = conn
+        let v10: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM migrations WHERE version = 7",
+                "SELECT COUNT(*) FROM migrations WHERE version = 10",
                 [],
                 |r| r.get(0),
             )
-            .expect("check v7 row");
-        assert_eq!(v7, 1, "v7 migration record must be inserted");
+            .expect("check v10 row");
+        assert_eq!(v10, 1, "v10 migration record must be inserted");
+    }
+
+    // Case 2: non-empty retired table is preserved untouched while empty siblings are dropped
+    let nonempty_db = tmp_dir.join("nonempty_hypergraph.db");
+    {
+        let conn = rusqlite::Connection::open(&nonempty_db).expect("open raw sqlite");
+        conn.execute_batch(
+            "CREATE TABLE migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')));
+             INSERT INTO migrations VALUES (9, 'legacy v9', '2026-12-01T00:00:00Z');
+             CREATE TABLE fact_frames (frame_id TEXT PRIMARY KEY);
+             INSERT INTO fact_frames VALUES ('legacy-row-1');
+             CREATE TABLE fact_frame_roles (frame_id TEXT, role_name TEXT, entity_id TEXT);
+             CREATE TABLE graph_merge_lineage (merge_id TEXT PRIMARY KEY);
+             CREATE TABLE graph_neg_cache (pair_hash TEXT PRIMARY KEY);",
+        )
+        .expect("seed nonempty legacy tables");
+    }
+
+    let provider2 = SqliteStorageProvider::open(&nonempty_db).expect("reopen nonempty legacy");
+    {
+        let conn_arc = provider2.conn();
+        let conn = conn_arc.lock().expect("lock");
+        let ff_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM fact_frames", [], |r| r.get(0))
+            .expect("fact_frames preserved");
+        assert_eq!(ff_rows, 1, "v10 must preserve non-empty fact_frames rows");
+        for tbl in [
+            "fact_frame_roles",
+            "graph_merge_lineage",
+            "graph_neg_cache",
+        ] {
+            let cnt: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    rusqlite::params![tbl],
+                    |r| r.get(0),
+                )
+                .expect("check sibling table dropped");
+            assert_eq!(cnt, 0, "v10 must drop empty sibling table {}", tbl);
+        }
     }
 
     let _clean = std::fs::remove_dir_all(&tmp_dir);

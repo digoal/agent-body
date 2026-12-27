@@ -27,11 +27,108 @@ pub struct SessionLifecycleManager {
 impl SessionLifecycleManager {
     pub fn new(storage: Arc<Storage>) -> Self {
         let session_manager = Arc::new(SessionManager::new(storage.clone()));
+        let hydrated = Self::hydrate_sessions_from_events(&storage);
         Self {
-            sessions: Arc::new(RwLock::new(HashMap::new())),
+            sessions: Arc::new(RwLock::new(hydrated)),
             session_manager,
             storage,
         }
+    }
+
+    fn hydrate_sessions_from_events(storage: &Storage) -> HashMap<String, SessionState> {
+        let mut sessions = HashMap::new();
+        let events = match storage.provider().event_query(
+            &agent_body_sdk::EventQueryFilter {
+                stream: Some("session".to_string()),
+                limit: 50_000,
+                ..Default::default()
+            },
+        ) {
+            Ok(ev) => ev,
+            Err(err) => {
+                eprintln!("[SessionLifecycle][WARN] 回放 session 事件流失败，降级为空状态: {}", err);
+                return sessions;
+            }
+        };
+
+        for ev in events {
+            let Some(session_id) = ev.entity_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            match ev.event_type.as_str() {
+                "session.started" => {
+                    let created_at = ev
+                        .payload
+                        .get("created_at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&ev.occurred_at)
+                        .to_string();
+                    let mut artifacts = Vec::new();
+                    if let Some(path) = ev.payload.get("artifact_path").and_then(|v| v.as_str()) {
+                        if !path.is_empty() {
+                            artifacts.push(path.to_string());
+                        }
+                    }
+                    sessions.insert(
+                        session_id.to_string(),
+                        SessionState {
+                            session_id: session_id.to_string(),
+                            created_at: created_at.clone(),
+                            last_active_at: created_at,
+                            tool_call_count: 1,
+                            artifacts_produced: artifacts,
+                            status: "active".to_string(),
+                        },
+                    );
+                }
+                "session.touched" => {
+                    let last_active_at = ev
+                        .payload
+                        .get("last_active_at")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&ev.occurred_at)
+                        .to_string();
+                    let entry = sessions
+                        .entry(session_id.to_string())
+                        .or_insert_with(|| SessionState {
+                            session_id: session_id.to_string(),
+                            created_at: last_active_at.clone(),
+                            last_active_at: last_active_at.clone(),
+                            tool_call_count: 0,
+                            artifacts_produced: Vec::new(),
+                            status: "active".to_string(),
+                        });
+                    entry.last_active_at = last_active_at;
+                    entry.tool_call_count = ev
+                        .payload
+                        .get("tool_call_count")
+                        .and_then(|v| v.as_u64())
+                        .map(|c| c as usize)
+                        .unwrap_or(entry.tool_call_count + 1);
+                    entry.status = "active".to_string();
+                    if let Some(path) = ev.payload.get("artifact_path").and_then(|v| v.as_str()) {
+                        if !path.is_empty() && !entry.artifacts_produced.contains(&path.to_string()) {
+                            entry.artifacts_produced.push(path.to_string());
+                        }
+                    }
+                }
+                "session.closed" => {
+                    let is_dry_run = ev
+                        .payload
+                        .get("dry_run")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if !is_dry_run {
+                        if let Some(entry) = sessions.get_mut(session_id) {
+                            entry.status = "closed".to_string();
+                            entry.last_active_at = ev.occurred_at;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        sessions
     }
 
     /// 会话交互触发 (Touch)：首次调用自动注册，已存在则刷新心跳与产出记录
@@ -81,6 +178,19 @@ impl SessionLifecycleManager {
                     "tool_name": tool_name,
                     "artifact_path": artifact_path,
                     "created_at": state.created_at,
+                }),
+            );
+        } else {
+            crate::session::events::append_best_effort(
+                &self.storage,
+                format!("session:touched:{}:{}", session_id, uuid::Uuid::new_v4()),
+                "session.touched",
+                session_id,
+                serde_json::json!({
+                    "tool_name": tool_name,
+                    "artifact_path": artifact_path,
+                    "last_active_at": state.last_active_at,
+                    "tool_call_count": state.tool_call_count,
                 }),
             );
         }
@@ -201,5 +311,36 @@ mod tests {
         let s = lifecycle.get_session("session-beta").unwrap();
         assert_eq!(s.status, "closed");
         assert!(lifecycle.list_active_sessions().is_empty());
+    }
+
+    #[test]
+    fn test_lifecycle_hydrates_active_and_closed_sessions_across_restart() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        {
+            let lm = SessionLifecycleManager::new(storage.clone());
+            lm.touch_session("s-active", Some("read_file"), Some("/repo/a.rs"));
+            lm.touch_session("s-active", Some("edit_file"), Some("/repo/b.rs"));
+            lm.touch_session("s-closed", Some("write_file"), None);
+            let _ = lm
+                .close_session("s-closed", false, false)
+                .expect("close s-closed");
+            // dry_run close must NOT persist closed status
+            lm.touch_session("s-dry", Some("read_file"), None);
+            let _ = lm
+                .close_session("s-dry", false, true)
+                .expect("dry_run close s-dry");
+        }
+
+        let lm2 = SessionLifecycleManager::new(storage);
+        let active = lm2.get_session("s-active").expect("s-active hydrated");
+        assert_eq!(active.status, "active");
+        assert_eq!(active.tool_call_count, 2);
+        assert_eq!(active.artifacts_produced.len(), 2);
+
+        let closed = lm2.get_session("s-closed").expect("s-closed hydrated");
+        assert_eq!(closed.status, "closed");
+
+        let dry = lm2.get_session("s-dry").expect("s-dry hydrated");
+        assert_eq!(dry.status, "active", "dry_run close must stay active after restart");
     }
 }

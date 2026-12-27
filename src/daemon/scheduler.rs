@@ -16,6 +16,8 @@ pub struct SchedulerCycleReport {
     pub memory_conflicts_found: usize,
     pub scan_job_resumed: bool,
     pub expired_locks_cleaned: usize,
+    #[serde(default)]
+    pub expired_branches_cleaned: usize,
     pub assets_enriched: usize,
     #[serde(default)]
     pub homeostasis_score: f64,
@@ -130,6 +132,32 @@ impl BackgroundScheduler {
         // 5. 过期协作锁自动回收 (Coordination GC)
         let coord = crate::coordination::CoordinationEngine::new(self.storage.provider().clone());
         let expired_locks_cleaned = coord.gc_expired_locks().unwrap_or(0);
+
+        // 5.5 过期 TTL 状态分支回收（仅在文件库 data_dir 解析成功且分支目录存在时执行，避免 `:memory:` 测试触碰宿主目录）
+        let expired_branches_cleaned =
+            match crate::body::capsule_lease::resolve_storage_data_dir(&self.storage) {
+                Some(data_dir) => {
+                    let branch_dir = crate::storage::state_branch::default_branch_dir(&data_dir);
+                    if branch_dir.exists() {
+                        match crate::storage::state_branch::StateBranchManager::gc_expired_branches(
+                            &branch_dir,
+                            chrono::Utc::now().timestamp(),
+                        ) {
+                            Ok(deleted) => deleted.len(),
+                            Err(err) => {
+                                eprintln!(
+                                    "[Scheduler][WARN] 回收过期状态分支 {:?} 失败: {}",
+                                    branch_dir, err
+                                );
+                                0
+                            }
+                        }
+                    } else {
+                        0
+                    }
+                }
+                None => 0,
+            };
 
         // 6. 自动刷新宿主机 MCP 与 SKILL 生态目录 (Phase 16)
         let mcp_scanner = crate::ecosystem::McpConfigScanner::new(self.storage.clone());
@@ -315,6 +343,7 @@ impl BackgroundScheduler {
             memory_conflicts_found: memory_conflicts,
             scan_job_resumed,
             expired_locks_cleaned,
+            expired_branches_cleaned,
             assets_enriched,
             homeostasis_score: vitals.overall_score,
             homeostasis_healed,
@@ -440,5 +469,35 @@ mod tests {
         let online_2 = vqueue.try_acquire(&scope, TrafficTrack::OnlineInteractive);
         assert!(online_1.is_ok(), "离线轨道打满不得阻塞在线轨道请求 1");
         assert!(online_2.is_ok(), "离线轨道打满不得阻塞在线轨道请求 2");
+    }
+
+    #[test]
+    fn test_scheduler_cleans_expired_state_branches_in_storage_data_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open file storage");
+        let branch_dir = crate::storage::state_branch::default_branch_dir(tmp.path());
+        let past_epoch = chrono::Utc::now().timestamp() - 10;
+        let meta = crate::storage::state_branch::StateBranchManager::create_branch(
+            &db_path,
+            &branch_dir,
+            "expired-test",
+            1,
+            past_epoch,
+        )
+        .expect("create expired branch");
+        assert!(meta.branch_db.exists());
+
+        let scheduler = BackgroundScheduler::new(storage);
+        let report = scheduler.run_inspection_cycle().expect("run cycle");
+        assert!(
+            report.expired_branches_cleaned >= 1,
+            "expected expired branch cleanup >= 1, got {}",
+            report.expired_branches_cleaned
+        );
+        assert!(
+            !meta.branch_db.exists(),
+            "expired branch db should be deleted by scheduler GC"
+        );
     }
 }

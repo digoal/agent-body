@@ -70,8 +70,8 @@ pub struct MigrationReport {
 /// 支撑在 SQLite、PostgreSQL 及 DuckDB 间无损双向迁移全量实体、向量、切片、图谱、注册表与规范事件数据。
 ///
 /// 刻意跳过的表及策略说明：
-/// - 4 张历史只读兼容图谱表（`fact_frames`、`fact_frame_roles`、`graph_merge_lineage`、`semantic_dictionary`）：无现役写入路径，刻意不迁移；
-/// - `graph_neg_cache`（瞬态负缓存）、`config`（本机配置表）及 `*_fts`（派生全文虚表）：按目标库本地重建或运行态生成，刻意不迁移。
+/// - `semantic_dictionary`（词典派生索引，按目标库重建）、`config`（本机配置表）及 `*_fts`（派生全文虚表）：按目标库本地重建或运行态生成，刻意不迁移；
+/// - 4 张历史退役超图表（`fact_frames`、`fact_frame_roles`、`graph_merge_lineage`、`graph_neg_cache`）已于 schema reconciler v10 中移除。
 pub struct StorageMigrator;
 
 impl StorageMigrator {

@@ -152,10 +152,20 @@ fn acquire_merge_lock(source_db: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// 计算指定数据目录下的默认状态分支存储目录（`<data_dir>/branches`）。
+pub fn default_branch_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("branches")
+}
+
 /// TTL CoW 本地状态分支管理器
 pub struct StateBranchManager;
 
 impl StateBranchManager {
+    /// 返回指定数据目录下的默认状态分支目录。
+    pub fn default_branch_dir(data_dir: &Path) -> PathBuf {
+        default_branch_dir(data_dir)
+    }
+
     /// 基于活跃 SQLite 数据库创建零停机一致的 TTL 本地状态分支
     pub fn create_branch(
         source_db: &Path,
