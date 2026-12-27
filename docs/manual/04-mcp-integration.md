@@ -157,7 +157,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `filter_action`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢（**68 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**产品自进化可观测性 (`evolution_obs`/`evolution_snapshot`，仅 `dev`/`ops`/`full` 开放)、记忆血缘/品质治理 (`memory_detail/quality/boost/downweight/govern`)、跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 68 action 分类字典 |
+| `body_state` | Agent 本体中枢（**68 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**终局罗盘 v2 (`evolution_obs`/`evolution_snapshot`，`v2_endgame` 模型，仅 `dev`/`ops`/`full` 开放)、记忆血缘/品质治理 (`memory_detail/quality/boost/downweight/govern`)、跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 68 action 分类字典 |
 
 > [!IMPORTANT] **`body_state` 全量 68 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
 >
@@ -173,7 +173,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 > | **多 Agent 资产 4D 防重** | 4 | `artifacts_sync`, `artifacts_collisions`, `artifact_check_create`, `artifact_promote_canonical` |
 > | **会话临时实证资源账本回收** | 3 | `session_resources`, `session_register_resource`, `session_reclaim` |
 > | **活元数据 6D 反熵增** | 2 | `anti_entropy_report`, `anti_entropy_repair` |
-> | **产品自进化可观测性（`dev`/`ops`/`full`）** | 2 | `evolution_obs`（`L0Observe` 只读评分卡，参数 `window`, `limit`）, `evolution_snapshot`（`L1Autonomic` 落盘快照至 `kernel_event_log` stream `"evolution_obs"`）；**不包含在 `core` 档**（维持 `core10 = 3,589 B`） |
+> | **终局罗盘 v2 (`dev`/`ops`/`full`)** | 2 | `evolution_obs`（`L0Observe` 只读 `v2_endgame` 评分卡：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 决策队列，参数 `window`, `limit`）, `evolution_snapshot`（`L1Autonomic` 落盘快照至 `kernel_event_log` stream `"evolution_obs"`）；**不包含在 `core` 档**（维持 `core10 = 3,589 B`） |
 > | **跨大脑主权效能与护城河账本** | 1 | `sovereign_ledger`（参数：`client`, `latest`；开放于 `dev`/`ops`/`full`） |
 > | **事实层统一手工收工录入与认识论反馈** | 10 | `fact_asset_upsert`, `fact_segment_upsert`, `fact_segment_delete`, `fact_node_upsert`, `fact_node_delete`, `fact_nodes_list`, `fact_edge_upsert`, `fact_edge_delete`, `fact_edge_feedback`, `fact_edges_list` |
 >

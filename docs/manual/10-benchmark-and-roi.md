@@ -115,24 +115,33 @@ agent-body bench reset
 
 ---
 
-## 七、离线合成基准 × 线上 Claim-vs-Reality 产品自进化可观测性（`evolution_obs`）
+## 七、离线合成基准 × 线上终局罗盘 v2（`evolution_obs` / `v2_endgame`）
 
-离线合成基准（`W1~W22`、`DQ1~DQ12`）验证的是受控条件下“机制本身是否按设计工作”，却无法回答一个更残酷的问题：**在真实宿主机上跑了一个月后，我们对外宣称的收益到底兑现了几成？** 为此，`agent-body` 在 **0 新增 SQLite 表 / 0 新增 SPI / 0 新增顶层 MCP 工具** 约束下，将运行时遥测持久化与产品自进化观测闭环接入 `kernel_event_log`：
+离线合成基准（`W1~W22`、`DQ1~DQ12`）验证的是受控条件下“机制本身是否按设计工作”，却无法回答一个更残酷的问题：**在真实宿主机上长期运行后，哪些护城河真正兑现、哪些反指标正在悄悄反噬？** 为此，`agent-body` 在 **0 新增 SQLite 表（33）/ 0 新增 SPI（66 核心）/ 0 新增顶层 MCP 工具（43）** 约束下，将运行时遥测持久化与 **终局罗盘 v2 (`v2_endgame`)** 观测闭环接入 `kernel_event_log`（旧版历史快照标记为 `v1_claims`，跨模型差分置 `model_changed: true` 并附 `comparison_note` 以抑制误报回归）：
 
-1. **遥测持久化（`hook_telemetry` stream）**：`src/hooks/telemetry_sink.rs` 将 `distill` / `read_ledger` / `token_guard` / `prescription` 运行时数据以 best-effort、测试隔离方式落库（绝不在 `SessionStart` 写 SQLite）；同时 `classify_injection_source` 扩展识别 `outline` / `watermark` / `aopcc_recovery` / `remedy` / `read_ledger` / `token_guard` / `handoff_capsule`，消除 `"unknown"` 注入税漏账。
-2. **8 项可证伪断言（`C1~C8`）**：`ProductEvolutionEngine`（`src/feedback/product_evolution.rs`）实时对比宣传断言与现网证据，并自动输出 `P0`/`P1`/`P2` 级 `EvolutionSignal`（`unmet_claim` / `optimization` / `missing_capability` / `dark_feature`）、失败聚类（`FailureCluster`）及 CLI/MCP 采纳度分解：
+1. **遥测持久化（`hook_telemetry` stream）**：`src/hooks/telemetry_sink.rs` 将 `distill` / `read_ledger` / `token_guard` / `prescription` 运行时数据以 best-effort、测试隔离方式落库（绝不在 `SessionStart` 写 SQLite）；同时 `classify_injection_source` 扩展识别 7 类注入来源，消除 `"unknown"` 注入税漏账。`backfill_multimodal_assets` 已升级为 SQLite path-only 快路径，避免 `feedback reconcile` 误加载大体积 `content_text` + `desc_kv`。
+2. **4 大加权支柱与 10 项终局护城河断言（`v2_endgame`）**：`ProductEvolutionEngine`（`src/feedback/product_evolution{,_moats,_ops}.rs`）输出 4 类战略演进决策队列（**`FIX_DEBT`** / **`ACTIVATE`** / **`INVEST`** / **`SUNSET`**；暗象限 B/C → `ACTIVATE`，暗或 `< 5%` ROI 象限 A → `SUNSET`）、失败聚类（`FailureCluster`）与 CLI/MCP 采纳度矩阵：
 
-| 断言 ID | 核验维度 | 判定目标 / 红线 |
+| 支柱 / 权重 | 断言 ID | 核验焦点 |
 |---|---|---|
-| `C1_TOKEN_NET_ROI` | 净 Token 节省 ROI | 节省量显著扣除 `prescription_injections.jsonl` 注入税 |
-| `C2_AOPCC_RECOVERY_RATE` | AOPCC 自愈恢复率 | `hook_post_recovery` 命中率 `>= 70%` |
-| `C3_CROSS_BRAIN_CONTINUITY` | 跨大脑接力连续性 | `body_checkpoints` 真实消费 vs `superseded` 比例及跨脑接力 |
-| `C4_MEMORY_REUSE_AND_HEALTH` | 记忆复用率与健康度 | 活跃记忆复用 `>= 30%` 且矛盾率 `<= 10%` |
-| `C5_HOMEOSTASIS_AND_ANTI_ENTROPY` | 本体稳态与抗熵增 | 五维体征与 6D 反熵增均分 `>= 85` |
-| `C6_BENCHMARK_SLA_INTEGRITY` | Benchmark SLA 完整性 | 最新 `full` 批次 SLA 全过且节省率 `>= 90%` |
-| `C7_SHADOW_AB_FALSIFICATION` | Shadow A/B 证伪护栏 | 需 `>= 20` 样本方下结论，避免小样本误自信 |
-| `C8_RUNTIME_LATENCY_AND_RELIABILITY` | 运行时延迟与可靠性 | `web_api` 失败率 `<= 2%` 且 `daemon_cycle` 均值 `<= 10s` |
+| **象限 B · 跨大脑主权与独立裁判 (`quadrant_b`, 35%)** | `B1_CROSS_BRAIN_SOVEREIGNTY` | 异构 AI 大脑间真实胶囊接力续传 |
+| | `B2_INDEPENDENT_EFF_LEDGER` | 跨客户端统一计量 `EFF_UNITS`、缓存命中与 SKILL 泄漏税 |
+| | `B3_MEMORY_AND_LIVE_FALSIFICATION` | 记忆复用/冲突率，并区分被动 live `ab_shadow` 与手动 `ab_compare` |
+| | `B4_LOCAL_PRIVACY_FIREWALL` | 记忆与审计增量零未脱敏高置信密钥泄漏 |
+| **象限 C · 跨进程物理控制面 (`quadrant_c`, 40%)** | `C1_OUT_OF_BAND_GUARD` | 带外 OS Hook/Shim 拦截风险与浪费动作（`G3` 未触发） |
+| | `C2_PHYSICAL_HOST_CAUSALITY` | `IN_AGENT`/`OUT_OF_AGENT` 物理因果与稳态/抗熵增分 |
+| | `C3_MULTI_AGENT_COORDINATION` | 跨进程互斥协作锁、GC 回收与 Mesh 协同通道 |
+| | `C4_AOPCC_TRUE_RECOVERY` | 剔除正常 TDD 编译/测试退出后的真实环境恢复与 120s 下一跳成功率 |
+| **象限 A · 过渡杠杆与减法罗盘 (`quadrant_a`, 15%)** | `A1_TRANSITIONAL_TOKEN_ROI` | 净省大于注入税；边际增益 `< 5%` 标记 `SUNSET` 减法候选 |
+| **底盘卫生与基准门槛 (`base_floor`, 10%)** | `R1_BENCHMARK_AND_RUNTIME_FLOOR` | `full` 基准 SLA 与 Web/Daemon 稳定；`Miss` 触发总分 **`-10.0`** 扣罚 |
 
-3. **纵向趋势与三端入口**：`BackgroundScheduler::run_inspection_cycle()` 步骤 `7.8` 每 6 小时自动将快照写入 `kernel_event_log`（stream `"evolution_obs"`、`event_type = "evolution.scorecard.snapshot"`），实时计算趋势差分（`regressions` / `improvements`）；对外保持 1:1:1 同源（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `GET /api/v1/body/evolution` & `POST /api/v1/body/evolution/snapshot`），并暴露 4 项 Prometheus 指标：`agent_body_product_evolution_readiness_score`、`agent_body_product_evolution_claims{status=...}`、`agent_body_product_evolution_recovery_hit_rate`、`agent_body_product_evolution_open_signals{priority=...}`。
+3. **Layer 0 反指标护栏（`G1..G3`）**：`G1_KV_CACHE_WRITE_SPIKE`（KV Cache 写入飙升）、`G2_OVER_DISTILL_FALLBACK`（过度蒸馏回退）、`G3_FALSE_BLOCK_OVERRIDE`（误拦绕过）。任一护栏触发（`guardrails_tripped > 0`）即把 `overall_verdict` 封顶为 `"degraded"` 并向决策队列插入 `P0 FIX_DEBT`。
+4. **纵向趋势与三端入口**：`BackgroundScheduler::run_inspection_cycle()` 步骤 `7.8` 每 6 小时自动将快照写入 `kernel_event_log`（stream `"evolution_obs"`、`event_type = "evolution.scorecard.snapshot"`）；对外保持 1:1:1 同源（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `GET /api/v1/body/evolution` & `POST /api/v1/body/evolution/snapshot`），并暴露 **6 项 Prometheus 指标**：
+   - `agent_body_product_evolution_readiness_score`
+   - `agent_body_product_evolution_claims{status="pass|partial|miss|insufficient_data"}`
+   - `agent_body_product_evolution_recovery_hit_rate`
+   - `agent_body_product_evolution_open_signals{priority="P0|P1|P2"}`
+   - `agent_body_product_evolution_pillar_score{pillar="quadrant_b|quadrant_c|quadrant_a|base_floor"}`
+   - `agent_body_product_evolution_guardrails_tripped`
 
-> **升级前现网基线证伪样例（`~/.agent-body/body.db`，2026-12-27）**：`hook_post_recovery` 为 `95` 恢复 / `175` 失败（**`35.2%`** 恢复率，其中 `70` 起未恢复 `edit_file` target 不匹配）；`memories` 活跃 `36` 条仅 `3` 条被复用（**`8.3%`**），`8` 条带 `contradiction_refs`（**`22.2%`** 冲突率）；`body_checkpoints` 共 `275` 条（`145` 同脑续接、`8` 跨脑 AGY↔Claude、`110` `superseded` = **`40.0%`**）；`ab_shadow` 仅 `9` 样本（诚实标 `insufficient_data`）；`effectiveness_ledger` 仅 `3` 行 `hook` 记录，而 `tmp/distill/` 留存 `200` 个临时文件（`3.63 MB`）、`prescription_injections.jsonl` 达 `849` 行且存在 `"unknown"` 漏标。这正是“合成满分不能代替线上实证”的直接证据。
+> **升级前 `v1_claims` 现网基线证伪样例（`~/.agent-body/body.db`，2026-12-27）**：旧 `v1_claims` 口径下 `hook_post_recovery` 为 `95` 恢复 / `175` 失败（**`35.2%`** 恢复率，其中 `70` 起未恢复 `edit_file` target 不匹配）；`memories` 活跃 `36` 条仅 `3` 条被复用（**`8.3%`**），`8` 条带 `contradiction_refs`（**`22.2%`** 冲突率）；`body_checkpoints` 共 `275` 条（`145` 同脑续接、`8` 跨脑 AGY↔Claude、`110` `superseded` = **`40.0%`**）；`ab_shadow` 仅 `9` 样本（诚实标 `insufficient_data`）；`effectiveness_ledger` 仅 `3` 行 `hook` 记录，而 `tmp/distill/` 留存 `200` 个临时文件（`3.63 MB`）、`prescription_injections.jsonl` 达 `849` 行且存在 `"unknown"` 漏标。这正是促使我们升级为 `v2_endgame`（去噪 TDD 退出、加权战略象限与 Layer 0 护栏）的直接证据。

@@ -1698,7 +1698,10 @@ mod tests {
         assert_eq!(get_resp.status, StatusCode::OK);
         let get_json: serde_json::Value =
             serde_json::from_slice(&get_resp.body).expect("evolution get json");
-        assert_eq!(get_json["data"]["claims"].as_array().map(|a| a.len()), Some(8));
+        assert_eq!(get_json["data"]["claims"].as_array().map(|a| a.len()), Some(10));
+        assert_eq!(get_json["data"]["scoring_model"].as_str(), Some("v2_endgame"));
+        assert_eq!(get_json["data"]["pillar_scores"].as_array().map(|a| a.len()), Some(4));
+        assert_eq!(get_json["data"]["guardrails"].as_array().map(|a| a.len()), Some(3));
         assert_eq!(get_json["data"]["window"].as_str(), Some("7d"));
 
         // Read-only GET must not write snapshots
@@ -1736,7 +1739,7 @@ mod tests {
             post_json["data"]["report"]["claims"]
                 .as_array()
                 .map(|a| a.len()),
-            Some(8)
+            Some(10)
         );
         let after = storage
             .event_query(&EventQueryFilter {

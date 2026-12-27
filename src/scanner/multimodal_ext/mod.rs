@@ -451,6 +451,72 @@ pub struct MultimodalBackfillReport {
     pub updated_at: String,
 }
 
+fn escape_like_prefix(prefix: &str) -> String {
+    let mut out = String::with_capacity(prefix.len() + 1);
+    for ch in prefix.chars() {
+        if matches!(ch, '\\' | '%' | '_') { out.push('\\'); }
+        out.push(ch);
+    }
+    out.push('%');
+    out
+}
+
+fn backfill_single_asset(
+    storage: &Storage,
+    existing: &crate::storage::models::AssetRecord,
+    prefix: Option<&str>,
+    report: &mut MultimodalBackfillReport,
+) {
+    if existing.status != "active" || matches!(existing.asset_type.as_str(), "directory" | "project") {
+        return;
+    }
+    if prefix.is_some_and(|p| !existing.path.starts_with(p)) { return; }
+    report.scanned += 1;
+    let p = Path::new(&existing.path);
+    if !p.exists() || !p.is_file() {
+        report.skipped_missing_on_disk += 1;
+        return;
+    }
+    let cls = classify_asset_path(p);
+    let version_ok = existing.desc_kv.get("schema_version").and_then(|v| v.as_str()) == Some("2.0")
+        && existing.desc_kv.get("mime_type").is_some()
+        && existing.desc_kv.get("modality").is_some();
+    if version_ok && existing.asset_type == cls.asset_type {
+        report.skipped_existing += 1;
+        return;
+    }
+    let size_opt = p.metadata().ok().map(|m| m.len() as i64).or(existing.size_bytes);
+    let extracted =
+        HeuristicMetadataExtractor::extract(p, cls.asset_type, &existing.scan_tier, None, size_opt);
+    let mut candidate = existing.clone();
+    candidate.asset_type = cls.asset_type.to_string();
+    candidate.description = Some(extracted.description);
+    candidate.usage = extracted.usage.or_else(|| existing.usage.clone());
+    candidate.desc_kv = extracted.desc_kv;
+    candidate.size_bytes = size_opt;
+    for t in cls.tags.iter().cloned().chain(extracted.extra_tags) {
+        if !candidate.tags.contains(&t) { candidate.tags.push(t); }
+    }
+    let mut merged = merge_with_existing_asset(candidate, Some(existing));
+    merged.asset_type = cls.asset_type.to_string();
+    if let Some(obj) = merged.desc_kv.as_object_mut() {
+        obj.insert("schema_version".into(), json!("2.0"));
+        obj.insert("mime_type".into(), json!(cls.mime_type));
+        obj.insert("modality".into(), json!(cls.modality));
+        if existing.asset_type != cls.asset_type && existing.asset_type == "other" {
+            obj.insert("embedding_status".into(), json!("stale"));
+        }
+    }
+    if let Err(e) = storage.upsert_asset(&merged) {
+        eprintln!("[Multimodal][WARN] 回填更新失败 ({}): {}", merged.path, e);
+        report.errors += 1;
+        return;
+    }
+    report.upgraded += 1;
+    *report.by_asset_type.entry(cls.asset_type.to_string()).or_insert(0) += 1;
+    *report.by_modality.entry(cls.modality.to_string()).or_insert(0) += 1;
+}
+
 /// 幂等升级存量 `other` 误判或旧版 `schema_version` 资产（无损保留已有 L2 Ollama 精炼语义与向量就绪态）
 pub fn backfill_multimodal_assets(
     storage: &Storage,
@@ -462,83 +528,66 @@ pub fn backfill_multimodal_assets(
         updated_at: Local::now().to_rfc3339(),
         ..Default::default()
     };
-    let fetch_cap = if limit == 0 { 100_000 } else { limit.max(50_000) };
+    let prefix = path_prefix.map(str::trim).filter(|s| !s.is_empty());
 
-    for existing in storage.list_assets(fetch_cap)? {
-        if existing.status != "active"
-            || existing.asset_type == "directory"
-            || existing.asset_type == "project"
-        {
-            continue;
-        }
-        if let Some(prefix) = path_prefix.map(str::trim).filter(|s| !s.is_empty()) {
-            if !existing.path.starts_with(prefix) {
+    if let Some(sqlite) = storage.sqlite_provider() {
+        let like_pattern = prefix.map(escape_like_prefix);
+        let candidate_limit = if limit == 0 {
+            100_000i64
+        } else {
+            (limit.saturating_mul(8).max(200)) as i64
+        };
+        let candidate_paths: Vec<String> = {
+            let conn_arc = sqlite.conn();
+            let conn = conn_arc
+                .lock()
+                .map_err(|e| anyhow::anyhow!("SQLite lock poisoned: {}", e))?;
+            let mut stmt = conn.prepare(
+                "SELECT path FROM assets
+                 WHERE status = 'active'
+                   AND type NOT IN ('directory', 'project')
+                   AND (
+                     CASE WHEN json_valid(desc_kv) = 0 THEN 1
+                          WHEN json_extract(desc_kv, '$.schema_version') IS NULL
+                            OR json_extract(desc_kv, '$.schema_version') != '2.0'
+                            OR json_extract(desc_kv, '$.mime_type') IS NULL
+                            OR json_extract(desc_kv, '$.modality') IS NULL
+                            OR type = 'other'
+                          THEN 1 ELSE 0 END = 1
+                   )
+                   AND (?1 IS NULL OR path LIKE ?1 ESCAPE '\\')
+                 ORDER BY
+                   CASE WHEN json_valid(desc_kv) = 0 THEN 0
+                        WHEN json_extract(desc_kv, '$.schema_version') IS NULL
+                          OR json_extract(desc_kv, '$.schema_version') != '2.0'
+                          OR json_extract(desc_kv, '$.mime_type') IS NULL
+                          OR json_extract(desc_kv, '$.modality') IS NULL
+                        THEN 0 ELSE 1 END,
+                   updated_at DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![like_pattern, candidate_limit], |r| {
+                r.get::<_, String>(0)
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for path in candidate_paths {
+            if limit > 0 && report.upgraded >= limit {
+                break;
+            }
+            let Some(existing) = storage.get_asset_by_path(&path)? else {
                 continue;
+            };
+            backfill_single_asset(storage, &existing, prefix, &mut report);
+        }
+    } else {
+        let fetch_cap = if limit == 0 { 100_000 } else { limit.max(50_000) };
+        for existing in storage.list_assets(fetch_cap)? {
+            if limit > 0 && report.upgraded >= limit {
+                break;
             }
+            backfill_single_asset(storage, &existing, prefix, &mut report);
         }
-        if limit > 0 && report.upgraded >= limit {
-            break;
-        }
-
-        report.scanned += 1;
-        let p = Path::new(&existing.path);
-        if !p.exists() || !p.is_file() {
-            report.skipped_missing_on_disk += 1;
-            continue;
-        }
-
-        let cls = classify_asset_path(p);
-        let version_ok = existing.desc_kv.get("schema_version").and_then(|v| v.as_str())
-            == Some("2.0")
-            && existing.desc_kv.get("mime_type").is_some()
-            && existing.desc_kv.get("modality").is_some();
-        if version_ok && existing.asset_type == cls.asset_type {
-            report.skipped_existing += 1;
-            continue;
-        }
-
-        let size_opt = p.metadata().ok().map(|m| m.len() as i64).or(existing.size_bytes);
-        let extracted = HeuristicMetadataExtractor::extract(
-            p,
-            cls.asset_type,
-            &existing.scan_tier,
-            None,
-            size_opt,
-        );
-
-        let mut candidate = existing.clone();
-        candidate.asset_type = cls.asset_type.to_string();
-        candidate.description = Some(extracted.description.clone());
-        candidate.usage = extracted.usage.clone().or_else(|| existing.usage.clone());
-        candidate.desc_kv = extracted.desc_kv.clone();
-        candidate.size_bytes = size_opt;
-        let mut merged_tags = existing.tags.clone();
-        for t in cls.tags.iter().cloned().chain(extracted.extra_tags) {
-            if !merged_tags.contains(&t) {
-                merged_tags.push(t);
-            }
-        }
-        candidate.tags = merged_tags;
-
-        let mut merged = merge_with_existing_asset(candidate, Some(&existing));
-        merged.asset_type = cls.asset_type.to_string();
-        if let Some(obj) = merged.desc_kv.as_object_mut() {
-            obj.insert("schema_version".into(), json!("2.0"));
-            obj.insert("mime_type".into(), json!(cls.mime_type));
-            obj.insert("modality".into(), json!(cls.modality));
-            if existing.asset_type != cls.asset_type && existing.asset_type == "other" {
-                obj.insert("embedding_status".into(), json!("stale"));
-            }
-        }
-
-        if let Err(e) = storage.upsert_asset(&merged) {
-            eprintln!("[Multimodal][WARN] 回填更新失败 ({}): {}", merged.path, e);
-            report.errors += 1;
-            continue;
-        }
-        report.upgraded += 1;
-        *report.by_asset_type.entry(cls.asset_type.to_string()).or_insert(0) += 1;
-        *report.by_modality.entry(cls.modality.to_string()).or_insert(0) += 1;
     }
 
     report.duration_ms = started.elapsed().as_millis() as u64;
@@ -878,5 +927,47 @@ mod tests {
         assert_eq!(after.desc_kv.get("schema_version").and_then(|v| v.as_str()), Some("2.0"));
         assert!(after.desc_kv.get("mime_type").is_some());
         assert!(after.desc_kv.get("modality").is_some());
+    }
+
+    #[test]
+    fn test_backfill_sqlite_fast_path_prioritizes_legacy_prefix_and_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (sub_a, sub_b) = (dir.path().join("scope_a"), dir.path().join("scope_b"));
+        std::fs::create_dir_all(&sub_a).expect("mkdir a");
+        std::fs::create_dir_all(&sub_b).expect("mkdir b");
+        let st = Storage::open_in_memory().expect("mem db");
+        let mk = |id: &str, p: &Path, ty: &str, desc_kv: serde_json::Value, desc: &str| AssetRecord {
+            id: id.into(), path: p.to_string_lossy().to_string(), asset_type: ty.into(),
+            owner: "u".into(), security_level: "internal".into(), scan_tier: "deep".into(),
+            description: Some(desc.into()), desc_kv, usage: None, size_bytes: Some(8),
+            file_count: None, tags: vec![], status: "active".into(),
+        };
+        let (v2_file, leg1, leg2) = (sub_a.join("v2.md"), sub_a.join("l1.md"), sub_a.join("l2.md"));
+        let (other_scope, bin_other) = (sub_b.join("lb.md"), sub_a.join("stays.unknownbinxyz"));
+        for f in [&v2_file, &leg1, &leg2, &other_scope, &bin_other] {
+            std::fs::write(f, "data").expect("write");
+        }
+        let v2_kv = json!({"schema_version":"2.0","mime_type":"text/markdown","modality":"document"});
+        let v1_kv = json!({"schema_version":"1.0"});
+        let other_v2 = json!({"schema_version":"2.0","mime_type":"application/octet-stream","modality":"binary"});
+        st.upsert_asset(&mk("v2-1", &v2_file, "document", v2_kv, "keep-me")).expect("seed v2");
+        st.upsert_asset(&mk("l1", &leg1, "document", v1_kv.clone(), "old1")).expect("seed l1");
+        st.upsert_asset(&mk("l2", &leg2, "document", v1_kv.clone(), "old2")).expect("seed l2");
+        st.upsert_asset(&mk("lb", &other_scope, "document", v1_kv, "oldb")).expect("seed lb");
+        st.upsert_asset(&mk("ob", &bin_other, "other", other_v2, "bin")).expect("seed ob");
+        if let Some(sqlite) = st.sqlite_provider() {
+            let conn_arc = sqlite.conn();
+            let conn = conn_arc.lock().expect("lock");
+            conn.execute("UPDATE assets SET updated_at = '2026-01-01T00:00:00Z' WHERE id IN ('l1','l2','lb')", []).expect("ts old");
+            conn.execute("UPDATE assets SET updated_at = '2026-12-31T00:00:00Z' WHERE id IN ('v2-1','ob')", []).expect("ts new");
+        }
+        let scope_a = sub_a.to_string_lossy().to_string();
+        let rep = backfill_multimodal_assets(&st, 1, Some(&scope_a)).expect("backfill");
+        assert_eq!((rep.upgraded, rep.scanned), (1, 1));
+        assert_eq!(st.get_asset_by_path(&v2_file.to_string_lossy()).expect("g").expect("s").description.as_deref(), Some("keep-me"));
+        assert_eq!(st.get_asset_by_path(&other_scope.to_string_lossy()).expect("g").expect("s").desc_kv.get("schema_version").and_then(|v| v.as_str()), Some("1.0"));
+        let upgraded = [&leg1, &leg2].iter().filter(|p| st.get_asset_by_path(&p.to_string_lossy()).expect("g").expect("s").desc_kv.get("schema_version").and_then(|v| v.as_str()) == Some("2.0")).count();
+        assert_eq!(upgraded, 1);
+        assert_eq!(backfill_multimodal_assets(&st, 0, Some(&scope_a)).expect("backfill2").upgraded, 1);
     }
 }

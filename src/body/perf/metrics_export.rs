@@ -86,6 +86,17 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("agent_body_product_evolution_open_signals{{priority=\"P1\"}} {}", evo.p1_signals));
     append_line(&mut out, format_args!("agent_body_product_evolution_open_signals{{priority=\"P2\"}} {}", evo.p2_signals));
 
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_pillar_score Product self-evolution v2 pillar score (0-100) by strategic quadrant."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_pillar_score gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_pillar_score{{pillar=\"quadrant_b\"}} {:.2}", evo.quadrant_b_score));
+    append_line(&mut out, format_args!("agent_body_product_evolution_pillar_score{{pillar=\"quadrant_c\"}} {:.2}", evo.quadrant_c_score));
+    append_line(&mut out, format_args!("agent_body_product_evolution_pillar_score{{pillar=\"quadrant_a\"}} {:.2}", evo.quadrant_a_score));
+    append_line(&mut out, format_args!("agent_body_product_evolution_pillar_score{{pillar=\"base_floor\"}} {:.2}", evo.base_floor_score));
+
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_guardrails_tripped Number of tripped Layer-0 counter-metric guardrails."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_guardrails_tripped gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_guardrails_tripped {}", evo.guardrails_tripped));
+
     let audit_sum = storage.audit_domain_summary("24h").unwrap_or_default();
     let mut by_domain_outcome: BTreeMap<(String, String), usize> = BTreeMap::new();
     for item in &audit_sum.breakdown {
@@ -214,6 +225,11 @@ mod tests {
         assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P0\"} "));
         assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P1\"} "));
         assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P2\"} "));
+        assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"quadrant_b\"} "));
+        assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"quadrant_c\"} "));
+        assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"quadrant_a\"} "));
+        assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"base_floor\"} "));
+        assert!(txt.contains("agent_body_product_evolution_guardrails_tripped "));
 
         for ev in WaitEventId::ALL {
             assert!(

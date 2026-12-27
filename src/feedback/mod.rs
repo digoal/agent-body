@@ -11,6 +11,7 @@ pub mod anti_entropy;
 pub mod anti_entropy_ops;
 pub mod probes;
 pub mod product_evolution;
+pub mod product_evolution_moats;
 pub mod product_evolution_ops;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

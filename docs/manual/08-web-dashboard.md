@@ -129,7 +129,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/audit/events` / `summary` / `trace/:id` / `olap` | 双域审计流水查询、时间窗统计、因果链钻取与 DuckDB OLAP 聚合 | 开放 |
 | `POST` | `/api/v1/audit/evolve` / `export` | 手动触发审计驱动自进化飞轮与 Parquet/CSV 安全导出 | Bearer Token |
 | `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
-| `GET` | `/api/v1/body/evolution?window=7d&history=10` | 产品自进化可观测性只读体检报告：8 项 Claim-vs-Reality 断言、`P0/P1/P2` 进化信号、失败聚类与趋势差分 | 开放 |
+| `GET` | `/api/v1/body/evolution?window=7d&history=10` | **终局罗盘 v2 (`v2_endgame`)** 只读体检报告：B/C/A/R1 10 项护城河断言、Layer 0 `G1~G3` 反指标护栏、`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列与跨模型趋势差分 | 开放 |
 | `POST` | `/api/v1/body/evolution/snapshot` | 手动保存 `evolution_obs` 纵向快照至 `kernel_event_log`（受 `L1Autonomic` 包络保护） | Bearer Token |
 | `GET` | `/api/v1/body/runtime-mode` / `ab-report?window=7d` | 读取当前三态运行模式（`mode`/`mcp_profile`/`shadow_primary`）与 Shadow A/B 证伪/自愈统计 | 开放 |
 | `POST` | `/api/v1/body/runtime-mode` / `ab-compare` | 切换三态运行模式与 MCP 减税档位；实时跑一次 Shadow A/B 对比并返回 `H1~H5` 自愈计数 | Bearer Token |
@@ -340,7 +340,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**产品自进化可观测性体检台（`evolution_obs`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **68 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**产品自进化可观测性体检台**（`05_body.js` · `🧬 产品自进化可观测性 · Claim-vs-Reality 体检台`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**终局罗盘 v2 产品自进化可观测性体检台（`evolution_obs` / `v2_endgame`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **68 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**终局罗盘 v2 体检台**（`05_body.js` · `🧭 终局罗盘 v2 · 产品自进化可观测性（B/C/A 护城河 + Layer 0 护栏）`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|
@@ -353,7 +353,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 | **多 Agent 沉淀资产 4D 碰撞防重** | REST-only | `GET /api/v1/ecosystem/{artifacts,collisions}` · `POST /api/v1/ecosystem/{artifacts/sync,check-create,promote}` | `agent-body skill {artifacts,collisions,check-create,promote-canonical}` | `artifacts_sync` / `artifacts_collisions` / `artifact_check_create` / `artifact_promote_canonical` |
 | **任务后临时实证环境回收账本** | REST-only | `GET/POST /api/v1/sessions/:id/resources` · `POST /api/v1/sessions/:id/reclaim` | `agent-body body session {resources,register-resource,reclaim}` | `session_resources` / `session_register_resource` / `session_reclaim` |
 | **6D 反熵增巡检与自纠错** | REST-only | `GET /api/v1/feedback/anti-entropy` · `POST /api/v1/feedback/anti-entropy/repair` | `agent-body feedback anti-entropy [--repair]` | `anti_entropy_report` / `anti_entropy_repair` |
-| **产品自进化可观测性 (`evolution_obs`)** | **WebUI + REST** (`05_body.js`) | `GET /api/v1/body/evolution?window=7d&history=10` · `POST /api/v1/body/evolution/snapshot` (`L1Autonomic`) | `agent-body body evolution [--window 7d] [--snapshot] [--history 10] [--json]` | `evolution_obs` / `evolution_snapshot`（`dev`/`ops`/`full`） |
+| **终局罗盘 v2 (`evolution_obs` / `v2_endgame`)** | **WebUI + REST** (`05_body.js`) | `GET /api/v1/body/evolution?window=7d&history=10` · `POST /api/v1/body/evolution/snapshot` (`L1Autonomic`) | `agent-body body evolution [--window 7d] [--snapshot] [--history 10] [--json]` | `evolution_obs` / `evolution_snapshot`（`dev`/`ops`/`full`） |
 | **跨大脑主权效能与护城河账本** | **WebUI + REST** (`03_locks_eco_gov.js`) | `GET /api/v1/body/sovereign-ledger?client=&latest=` · `GET /api/v1/hooks/token-audit?client=&sovereign=1` | `agent-body hooks token-audit --client all --latest 12 --sovereign` | `sovereign_ledger` |
 
 > [!TIP] WebServer 在 `feedback/anti-entropy` 路由上直连 `Storage` 实例执行 6D 全量扫描与修复，避免跨进程重复建连；所有写操作均强制执行统一 `[web].auth_token` Bearer 鉴权、`policy_guard` PDP `L1/L2/L3` 策略门禁、`X-Trace-Id` 审计留痕与 `application/json` 契约。写副作用接口推荐使用幂等清晰的 `POST /api/v1/ecosystem/artifacts/sync` 与 `POST /api/v1/links/mermaid`（`{"discover_semantic":true}`）；遗留 `GET /api/v1/ecosystem/artifacts?sync=true|1|yes` 与 `GET /api/v1/links/mermaid?discover_semantic=true|1|yes` 暂保留向后兼容（同样强制 Bearer 鉴权与 PDP 门禁）并附加 `Deprecation: true` / `Warning` / `Link` 响应头。此外 `POST /api/v1/sessions/:id/reclaim` 会拒绝相互矛盾的 `{"apply":true,"dry_run":true}`（返回 `400 Bad Request`），`POST /api/v1/benchmark/run` 在 SLA/质量门禁未通过时返回 `422 Unprocessable Entity`。

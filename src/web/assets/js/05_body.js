@@ -516,13 +516,37 @@ async function triggerBodyPerfTune() {
   }
 }
 
-/* ─── 产品自进化可观测性 · Claim-vs-Reality 体检台 ───────────────────── */
+/* ─── 产品自进化可观测性 · 终局罗盘 v2 体检台 ───────────────────────── */
 function evoStatusBadgeHtml(status) {
   const s = String(status || "").toLowerCase();
-  if (s === "pass") return `<span class="badge badge-ok">PASS</span>`;
-  if (s === "partial") return `<span class="badge badge-warn">PARTIAL</span>`;
-  if (s === "miss") return `<span class="badge badge-err">MISS</span>`;
+  if (s === "pass" || s === "healthy" || s === "ok") return `<span class="badge badge-ok">${esc(s.toUpperCase())}</span>`;
+  if (s === "partial" || s === "evolving") return `<span class="badge badge-warn">${esc(s.toUpperCase())}</span>`;
+  if (s === "miss" || s === "degraded" || s === "needs_attention" || s === "tripped") return `<span class="badge badge-err">${esc(s.toUpperCase())}</span>`;
   return `<span class="badge">NO_DATA</span>`;
+}
+
+function evoPillarMeta(pillar) {
+  const p = String(pillar || "");
+  if (p === "quadrant_b" || p === "B") return { tag: "B", color: "var(--blue)", bg: "var(--blue-soft)", border: "var(--blue-border)" };
+  if (p === "quadrant_c" || p === "C") return { tag: "C", color: "var(--green)", bg: "var(--green-soft)", border: "var(--green-border)" };
+  if (p === "quadrant_a" || p === "A") return { tag: "A", color: "var(--orange)", bg: "var(--orange-soft)", border: "var(--orange-border)" };
+  if (p === "base_floor" || p === "FLOOR") return { tag: "FLOOR", color: "var(--muted)", bg: "var(--panel-2)", border: "var(--border-hi)" };
+  return { tag: "-", color: "var(--muted)", bg: "var(--panel-2)", border: "var(--border)" };
+}
+
+function evoPillarBadgeHtml(pillar) {
+  const m = evoPillarMeta(pillar);
+  return `<span class="badge mono" style="color:${m.color};background:${m.bg};border-color:${m.border};font-size:10px;padding:1px 6px;">${esc(m.tag)}</span>`;
+}
+
+function evoActionBadgeHtml(action) {
+  const a = String(action || "").toUpperCase();
+  if (a === "FIX_DEBT") return `<span class="badge badge-err mono" style="font-size:10px;">FIX_DEBT</span>`;
+  if (a === "ACTIVATE") return `<span class="badge badge-warn mono" style="font-size:10px;">ACTIVATE</span>`;
+  if (a === "INVEST") return `<span class="badge mono" style="color:var(--blue);background:var(--blue-soft);border-color:var(--blue-border);font-size:10px;">INVEST</span>`;
+  if (a === "SUNSET") return `<span class="badge mono" style="color:var(--purple);background:var(--purple-soft);border-color:var(--border-hi);font-size:10px;">SUNSET</span>`;
+  if (a === "KEEP") return `<span class="badge badge-ok mono" style="font-size:10px;">KEEP</span>`;
+  return `<span class="badge mono" style="font-size:10px;">${esc(a || "-")}</span>`;
 }
 
 function evoCategoryLabel(cat) {
@@ -535,6 +559,13 @@ function evoCategoryLabel(cat) {
   }
 }
 
+function evoCompactPillarSummary(pillarMap) {
+  if (!pillarMap || typeof pillarMap !== "object") return "-";
+  const keys = ["quadrant_b", "quadrant_c", "quadrant_a", "base_floor"];
+  if (!keys.some((k) => pillarMap[k] !== undefined && pillarMap[k] !== null)) return "-";
+  return keys.map((k) => (pillarMap[k] !== undefined && pillarMap[k] !== null ? Number(pillarMap[k]).toFixed(0) : "-")).join("/");
+}
+
 function renderBodyEvolutionReport(rep) {
   const sumBox = document.getElementById("body-evo-summary-box");
   const claimsBox = document.getElementById("body-evo-claims-box");
@@ -542,24 +573,69 @@ function renderBodyEvolutionReport(rep) {
   const histBox = document.getElementById("body-evo-history-box");
 
   const counts = rep.claim_counts || {};
+  const scoringModel = String(rep.scoring_model || "v1_claims");
   const score = Number(rep.overall_readiness_score || 0);
   const verdict = String(rep.overall_verdict || "-");
-  const verdictCls = verdict.includes("READY") || verdict.includes("PASS") || score >= 80
-    ? "badge-ok"
-    : (score >= 55 ? "badge-warn" : "badge-err");
+  const verdictLow = verdict.toLowerCase();
+  const guardrails = Array.isArray(rep.guardrails) ? rep.guardrails : [];
+  const grTripped = Number(rep.guardrails_tripped ?? guardrails.filter((g) => g && g.tripped).length);
+  const verdictCls = (verdictLow === "degraded" || verdictLow === "needs_attention" || grTripped > 0)
+    ? "badge-err"
+    : (verdictLow.includes("ready") || verdictLow.includes("pass") || verdictLow === "healthy" || score >= 80
+      ? "badge-ok"
+      : (score >= 55 ? "badge-warn" : "badge-err"));
+  const grBadgeHtml = grTripped > 0
+    ? `<span class="badge badge-err">⚠️ ${grTripped} 项护栏触发 · 结论已降级</span>`
+    : `<span class="badge badge-ok">护栏正常</span>`;
   const trend = rep.trend || null;
   const trendHtml = trend
-    ? `<span class="badge ${trend.readiness_score_delta >= 0 ? "badge-ok" : "badge-warn"}">Δ ${trend.readiness_score_delta >= 0 ? "+" : ""}${Number(trend.readiness_score_delta || 0).toFixed(1)} (vs ${esc(String(trend.previous_snapshot_at || "").slice(0, 19))})</span>`
+    ? `<span class="badge ${Number(trend.readiness_score_delta || 0) >= 0 ? "badge-ok" : "badge-warn"}">Δ ${Number(trend.readiness_score_delta || 0) >= 0 ? "+" : ""}${Number(trend.readiness_score_delta || 0).toFixed(1)} (vs ${esc(String(trend.previous_snapshot_at || "").slice(0, 19))})</span>`
     : `<span class="muted-text" style="font-size:12px;">暂无历史快照基线</span>`;
+  const modelChangedHtml = (trend && trend.model_changed)
+    ? `<div class="mt-8" style="padding:6px 10px;background:var(--orange-soft);border:1px solid var(--orange-border);border-radius:6px;font-size:12px;color:var(--orange);">⚠️ ${esc(trend.comparison_note || "评分模型已变更，分数不可直接按同口径作回归判定")}</div>`
+    : "";
+
+  const pillars = Array.isArray(rep.pillar_scores) ? rep.pillar_scores : [];
+  const pillarsHtml = pillars.length ? `
+    <div class="mt-8" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">
+      ${pillars.map((p) => {
+        const meta = evoPillarMeta(p.pillar_id);
+        const pScore = Math.max(0, Math.min(100, Number(p.score || 0)));
+        const wt = Math.round(Number(p.weight || 0) * 100);
+        return `<div style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+          <div class="item-top" style="gap:6px;align-items:center;">
+            <span style="font-size:12px;font-weight:600;">${evoPillarBadgeHtml(p.pillar_id)} ${esc(p.title || p.pillar_id)}</span>
+            <span class="muted-text mono" style="font-size:10px;">${wt}%</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+            <div style="flex:1;height:6px;background:var(--panel);border:1px solid var(--border);border-radius:999px;overflow:hidden;">
+              <div style="height:100%;width:${pScore.toFixed(1)}%;background:${meta.color};border-radius:999px;"></div>
+            </div>
+            <span class="mono" style="font-size:12px;font-weight:600;min-width:36px;text-align:right;">${pScore.toFixed(1)}</span>
+          </div>
+          <div class="muted-text" style="font-size:10px;margin-top:4px;">${esc(p.summary || "")}</div>
+        </div>`;
+      }).join("")}
+    </div>` : "";
+
+  const guardrailsHtml = guardrails.length ? `
+    <div class="mt-8" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+      <strong style="font-size:11px;">🛡️ Layer 0 反指标护栏:</strong>
+      ${guardrails.map((g) => {
+        const cls = g.tripped ? "badge-err" : (String(g.status || "").toLowerCase() === "ok" ? "badge-ok" : "");
+        const shortId = String(g.id || "").split("_")[0] || g.id;
+        return `<span class="badge ${cls}" title="${esc(`${g.title || ""} | ${g.value_summary || ""} | 阈值 ${g.threshold || ""} | ${g.detail || ""}`)}" style="font-size:11px;">${esc(shortId)} · ${esc(g.tripped ? "TRIPPED" : String(g.status || "observing").toUpperCase())} (${esc(g.value_summary || "-")})</span>`;
+      }).join("")}
+    </div>` : "";
 
   if (sumBox) {
     sumBox.innerHTML = `
       <div class="summary-kpi-row">
-        <div class="summary-kpi"><span class="sk-label">综合就绪分</span><span class="sk-val">${score.toFixed(1)} / 100</span></div>
-        <div class="summary-kpi"><span class="sk-label">总评状态</span><span class="sk-val"><span class="badge ${verdictCls}">${esc(verdict)}</span></span></div>
+        <div class="summary-kpi"><span class="sk-label">综合就绪分</span><span class="sk-val">${score.toFixed(1)} / 100 <span class="badge mono" style="font-size:10px;margin-left:4px;">${esc(scoringModel)}</span></span></div>
+        <div class="summary-kpi"><span class="sk-label">总评状态</span><span class="sk-val" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;"><span class="badge ${verdictCls}">${esc(verdict)}</span>${grBadgeHtml}</span></div>
         <div class="summary-kpi"><span class="sk-label">断言分布</span><span class="sk-val" style="font-size:13px;">PASS ${counts.pass ?? 0} · PARTIAL ${counts.partial ?? 0} · MISS ${counts.miss ?? 0} · NO_DATA ${counts.insufficient_data ?? 0}</span></div>
         <div class="summary-kpi"><span class="sk-label">趋势差分</span><span class="sk-val" style="font-size:12px;">${trendHtml}</span></div>
-      </div>`;
+      </div>${modelChangedHtml}${pillarsHtml}${guardrailsHtml}`;
   }
 
   if (claimsBox) {
@@ -569,7 +645,7 @@ function renderBodyEvolutionReport(rep) {
         <table class="data-table" style="width:100%;font-size:12px;">
           <thead>
             <tr>
-              <th>断言承诺 (Promise)</th>
+              <th>象限 / 断言承诺 (Promise)</th>
               <th>目标阈值 (Target)</th>
               <th>实测摘要 (Observed)</th>
               <th style="text-align:right;">样本</th>
@@ -580,7 +656,7 @@ function renderBodyEvolutionReport(rep) {
           <tbody>
             ${claims.map((c) => `
               <tr>
-                <td><strong class="mono" style="font-size:11px;">${esc(c.id)}</strong><div>${esc(c.name || "")}</div><div class="muted-text" style="font-size:11px;">${esc(c.advertised_claim || "")}</div></td>
+                <td><div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${c.pillar ? evoPillarBadgeHtml(c.pillar) : ""}<strong class="mono" style="font-size:11px;">${esc(c.id)}</strong></div><div>${esc(c.name || "")}</div><div class="muted-text" style="font-size:11px;">${esc(c.advertised_claim || "")}</div></td>
                 <td class="mono" style="font-size:11px;">${esc(c.target_threshold || "-")}</td>
                 <td>${esc(c.observed_summary || "-")}</td>
                 <td style="text-align:right;" class="mono">${c.sample_size ?? 0}</td>
@@ -594,8 +670,39 @@ function renderBodyEvolutionReport(rep) {
   }
 
   if (sigBox) {
+    const decisionQueue = Array.isArray(rep.decision_queue) ? rep.decision_queue : [];
     const signals = Array.isArray(rep.signals) ? rep.signals : [];
     const clusters = Array.isArray(rep.missing_capability_clusters) ? rep.missing_capability_clusters : [];
+    const adoptionItems = Array.isArray(rep.adoption?.items) ? rep.adoption.items : [];
+
+    let dqHtml = "";
+    if (decisionQueue.length) {
+      const dqCounts = { FIX_DEBT: 0, ACTIVATE: 0, INVEST: 0, SUNSET: 0 };
+      decisionQueue.forEach((d) => { if (dqCounts[d.action] !== undefined) dqCounts[d.action] += 1; });
+      const shownDq = decisionQueue.slice(0, 16);
+      dqHtml = `<div class="mt-4">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <strong style="font-size:12px;">🧭 4 类战略演进决策队列 (${decisionQueue.length})</strong>
+          ${evoActionBadgeHtml("FIX_DEBT")} <span class="mono" style="font-size:11px;">${dqCounts.FIX_DEBT}</span>
+          ${evoActionBadgeHtml("ACTIVATE")} <span class="mono" style="font-size:11px;">${dqCounts.ACTIVATE}</span>
+          ${evoActionBadgeHtml("INVEST")} <span class="mono" style="font-size:11px;">${dqCounts.INVEST}</span>
+          ${evoActionBadgeHtml("SUNSET")} <span class="mono" style="font-size:11px;">${dqCounts.SUNSET}</span>
+        </div>
+        <div class="mt-4">${shownDq.map((d) => {
+          const pCls = d.priority === "P0" ? "badge-err" : (d.priority === "P1" ? "badge-warn" : "");
+          return `<div class="list-item">
+            <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${evoActionBadgeHtml(d.action)}<span class="badge ${pCls}">${esc(d.priority || "-")}</span>${evoPillarBadgeHtml(d.pillar)}<strong>${esc(d.title || "")}</strong></div>
+              <span class="muted-text mono" style="font-size:11px;">${esc(d.target_id || "")}</span>
+            </div>
+            <div class="muted-text" style="font-size:12px;">${esc(d.rationale || "")}</div>
+            <div style="font-size:11px;margin-top:2px;">建议: ${esc(d.suggested_action || "")}</div>
+          </div>`;
+        }).join("")}</div>
+        ${decisionQueue.length > shownDq.length ? `<div class="muted-text" style="font-size:11px;margin-top:4px;">其余 ${decisionQueue.length - shownDq.length} 项决策已折叠（完整清单见 CLI/JSON 输出）。</div>` : ""}
+      </div>`;
+    }
+
     const sigHtml = signals.length ? signals.map((s) => {
       const pCls = s.priority === "P0" ? "badge-err" : (s.priority === "P1" ? "badge-warn" : "");
       return `<div class="list-item">
@@ -625,22 +732,64 @@ function renderBodyEvolutionReport(rep) {
         </table>
       </div>` : "";
 
-    sigBox.innerHTML = `<div class="mt-4"><strong style="font-size:12px;">🚦 优先级进化信号队列 (${signals.length})</strong><div class="mt-4">${sigHtml}</div>${clHtml}</div>`;
+    let adoptHtml = "";
+    if (adoptionItems.length) {
+      const actionable = adoptionItems.filter((it) => String(it.recommended_action || "").toUpperCase() !== "KEEP");
+      const keepCnt = adoptionItems.length - actionable.length;
+      const actCnt = actionable.filter((it) => String(it.recommended_action || "").toUpperCase() === "ACTIVATE").length;
+      const sunCnt = actionable.filter((it) => String(it.recommended_action || "").toUpperCase() === "SUNSET").length;
+      const shown = actionable.slice(0, 24);
+      adoptHtml = `<div class="mt-8">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <strong style="font-size:12px;">📦 特性采纳矩阵 (${adoptionItems.length})</strong>
+          <span class="badge badge-ok">KEEP ${keepCnt}</span>
+          <span class="badge badge-warn">ACTIVATE ${actCnt}</span>
+          <span class="badge" style="color:var(--purple);background:var(--purple-soft);">SUNSET ${sunCnt}</span>
+        </div>
+        ${shown.length ? `<div class="mt-4" style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${shown.map((it) => `<span style="display:inline-flex;gap:4px;align-items:center;padding:3px 7px;background:var(--panel-2);border:1px solid var(--border);border-radius:6px;font-size:11px;">${evoPillarBadgeHtml(it.strategic_quadrant)}<span class="mono">${esc(it.kind)}:${esc(it.name)}</span>${evoActionBadgeHtml(it.recommended_action)}</span>`).join("")}
+          ${actionable.length > shown.length ? `<span class="muted-text" style="font-size:11px;align-self:center;">+${actionable.length - shown.length} 更多</span>` : ""}
+        </div>` : `<div class="muted-text" style="font-size:11px;margin-top:4px;">全部已采纳能力均处于 KEEP 状态。</div>`}
+      </div>`;
+    }
+
+    sigBox.innerHTML = `${dqHtml}<div class="mt-8"><strong style="font-size:12px;">🚦 优先级进化信号队列 (${signals.length})</strong><div class="mt-4">${sigHtml}</div>${clHtml}${adoptHtml}</div>`;
   }
 
   if (histBox) {
     const snaps = Array.isArray(rep.recent_snapshots) ? rep.recent_snapshots : [];
     histBox.innerHTML = snaps.length ? `
-      <div style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+      <div style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;overflow-x:auto;">
         <strong style="font-size:12px;">📈 纵向进化快照历史 (${snaps.length})</strong>
-        <div class="mt-4" style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${snaps.map((sn) => `
-            <div style="padding:6px 10px;background:var(--panel);border:1px solid var(--border);border-radius:6px;font-size:11px;min-width:170px;">
-              <div class="mono" style="font-weight:600;">${esc(String(sn.snapshot_id || "").slice(0, 18))}</div>
-              <div>评分 <strong>${Number(sn.overall_readiness_score || 0).toFixed(1)}</strong> · <span class="badge">${esc(sn.overall_verdict || "-")}</span></div>
-              <div class="muted-text">MISS ${sn.miss_count ?? 0} · 信号 ${sn.open_signals ?? 0} · ${esc(String(sn.captured_at || "").replace("T", " ").slice(0, 19))}</div>
-            </div>`).join("")}
-        </div>
+        <table class="data-table mt-4" style="width:100%;font-size:11px;">
+          <thead>
+            <tr>
+              <th>快照 ID</th>
+              <th>时间</th>
+              <th>评分模型</th>
+              <th style="text-align:right;">得分</th>
+              <th>结论</th>
+              <th style="text-align:right;">护栏触发</th>
+              <th>象限 (B/C/A/F)</th>
+              <th style="text-align:right;">MISS / 信号</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${snaps.map((sn) => {
+              const gt = Number(sn.guardrails_tripped ?? 0);
+              return `<tr>
+                <td class="mono">${esc(String(sn.snapshot_id || "").slice(0, 18))}</td>
+                <td class="mono muted-text">${esc(String(sn.captured_at || "").replace("T", " ").slice(0, 19))}</td>
+                <td><span class="badge mono" style="font-size:10px;">${esc(sn.scoring_model || "v1_claims")}</span></td>
+                <td style="text-align:right;" class="mono"><strong>${Number(sn.overall_readiness_score || 0).toFixed(1)}</strong></td>
+                <td>${evoStatusBadgeHtml(sn.overall_verdict || "-")}</td>
+                <td style="text-align:right;" class="mono">${gt > 0 ? `<span class="badge badge-err">${gt}</span>` : "0"}</td>
+                <td class="mono muted-text">${esc(evoCompactPillarSummary(sn.pillar_scores))}</td>
+                <td style="text-align:right;" class="mono">${sn.miss_count ?? 0} / ${sn.open_signals ?? 0}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
       </div>` : `<div class="muted-text" style="font-size:12px;">尚无已落盘的进化快照，点击「📸 落盘进化快照」建立纵向演进基线。</div>`;
   }
 }

@@ -428,7 +428,7 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
-    #[command(about = "产品自我进化可观测性体检（8 项 Claim-vs-Reality 可证伪断言与纵向趋势快照）")]
+    #[command(about = "终局罗盘 v2 产品自进化可观测性体检（v2_endgame：B/C/A/R1 10 项护城河断言、G1~G3 护栏与决策队列）")]
     Evolution {
         #[arg(long, default_value = "7d")]
         window: String,

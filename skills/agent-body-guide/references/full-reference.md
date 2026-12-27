@@ -160,7 +160,7 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 - **6D 反熵增 (2)**：`anti_entropy_report`、`anti_entropy_repair`
 - **事实手工录入与认识论反馈 (10)**：`fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`
 - **主权总账 (1)**：`sovereign_ledger`
-- **产品自进化可观测性 (2)**：`evolution_obs`、`evolution_snapshot`（仅 Dev/Ops/Full 档开放，不进 `core`）
+- **终局罗盘 v2 · 产品自进化可观测性 (2)**：`evolution_obs`、`evolution_snapshot`（`v2_endgame`：B/C/A/R1 10 项断言 + `G1~G3` 护栏 + 4 类决策队列；仅 Dev/Ops/Full 档开放，不进 `core`）
 
 > **PDP 安全闭环**：8 个 `fact_*` 写动作（含 `fact_edge_feedback`）、`memory_override`、`memory_boost`、`memory_downweight`、`memory_govern`（`apply=true`）、`body_asset_scan` 与 `session_close_clean` 均接入统一 PDP / L3 禁区多字段全量扫描；L2 写动作须提供带外一次性 `approval_token`。
 >

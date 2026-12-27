@@ -192,7 +192,7 @@ flowchart LR
 
 - **双轨调度与零脑裂联邦**：目录/端口互斥租约、WFG 死锁消解与联邦节点状态已接入 CLI/MCP/Web 默认运行时；双轨 `VQueue`（高压 **P99 抖动 `-8.87% < 15%` SLA**）、原子 CAS `task_claim`（双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）、Ed25519 联邦令牌校验与 TTL CoW `state_branch.rs` 沙盒分支当前作为内核 Rust SDK / 压测验证原语交付（供嵌入式编排器与演进接入，非默认 CLI 子命令）；
 - **内生性能与全栈可观测**：18 种 `<100ns` 等待事件直方图、性能快照黄金基线差分、Prometheus `/metrics`、W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
-- **双引擎自进化**：运行时由 `FreshnessReconciler` + [schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs)（老库无损迁移）+ `ShadowAbEngine` `H1~H5` 护航；工程态由 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) + `make citizen-impact` / `make citizen-audit` 驱动 16 类一等公民 O(1) 同步。
+- **双引擎自进化**：运行时由 `FreshnessReconciler` + [schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs)（老库无损迁移）+ `ShadowAbEngine` `H1~H5` + **终局罗盘 v2 (`evolution_obs` / `v2_endgame`)**（B/C/A/R1 10 项护城河断言 + Layer 0 `G1~G3` 反指标护栏 + `FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列 + 6 项 Prometheus 指标）护航；工程态由 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) + `make citizen-impact` / `make citizen-audit` 驱动 16 类一等公民 O(1) 同步。
 
 ### 4. 三象限护城河视角
 

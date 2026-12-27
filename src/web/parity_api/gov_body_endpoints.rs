@@ -797,7 +797,7 @@ pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvide
     }
 }
 
-/// GET /api/v1/body/evolution?window=7d&history=10 —— 严格只读：评估 8 项 Claim-vs-Reality 断言与进化信号
+/// GET /api/v1/body/evolution?window=7d&history=10 —— 严格只读：按 `v2_endgame` 模型评估 10 项终局护城河断言、Layer 0 反指标护栏与决策队列
 pub fn handle_body_evolution(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
     let window = query_str(req, "window", "7d");
     let history = query_str(req, "history", "10")

@@ -101,7 +101,7 @@ def build_tech_deck() -> None:
             ),
             "script": (
                 "各位技术同行好，这份 35 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、68 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、产品自进化可观测性 (`evolution_obs`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、68 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -674,64 +674,64 @@ def build_tech_deck() -> None:
                 "左边是 `agent_artifacts` 统一注册表，按同名异源、内容哈希、描述 Jaccard 相似度、端口路径四维检测碰撞；中间是 `session_resources/<session_id>.jsonl` 会话资源账本，支持 `dry-run` 与 `--apply` 白名单回收，如果标记为 `reusable_env`，系统先自动生成 `<workspace>/note/`（可通过 `--note-dir` 指定）备忘笔记交代物料和用法，再安全停服；右边是 `AntiEntropyEngine` 六维扫描与一键修复，且修复了 `FreshnessReconciler` 同步刷新正文与分段，达成 CLI/MCP/Web 三端 6D 全对等。"
             ),
         },
-        # 新增技术页 3.5 · 产品自进化可观测性 (evolution_obs)
+        # 新增技术页 3.5 · 终局罗盘 v2 (evolution_obs / v2_endgame)
         {
-            "eyebrow": "18.8 · PRODUCT SELF-EVOLUTION OBSERVABILITY (evolution_obs)",
-            "title": "产品自进化可观测性：8 断言评分卡 × 失败聚类 × 纵向快照",
-            "lead": "telemetry_sink.rs · <b>ProductEvolutionEngine (C1~C8)</b> · <b>kernel_event_log</b>",
+            "eyebrow": "18.8 · ENDGAME COMPASS V2 (evolution_obs / v2_endgame)",
+            "title": "终局罗盘 v2：4 支柱 10 断言 × G1~G3 护栏 × 决策队列",
+            "lead": "telemetry_sink.rs · <b>product_evolution_moats.rs (v2_endgame)</b> · <b>kernel_event_log</b>",
             "svg": svg_columns(
                 [
                     {
                         "tag": "SINK · hook_telemetry",
-                        "title": "运行时遥测零新表落盘",
+                        "title": "零新表遥测与快路径",
                         "icon": "database",
                         "metric": "0 新表",
                         "accent": C_TEAL_D,
                         "lines": [
                             "distill/read_ledger/guard 持久化",
-                            "SessionStart 零 SQLite 写入",
-                            ("7 类注入来源消除 unknown", True),
+                            "path-only 回填避免大文本加载",
+                            ("model_changed 跨模型防误报", True),
                         ],
                         "foot_val": "src/hooks/telemetry_sink.rs",
                     },
                     {
-                        "tag": "ENGINE · C1~C8",
-                        "title": "Claim-vs-Reality 评分卡",
+                        "tag": "ENGINE · v2_endgame",
+                        "title": "B/C/A/R1 护城河评分卡",
                         "icon": "audit",
-                        "metric": "8 断言",
+                        "metric": "10 断言",
                         "accent": C_CLAY,
                         "lines": [
-                            "P0/P1/P2 信号 + 失败聚类",
-                            "CLI/MCP 活跃 vs 暗功能统计",
-                            ("ab_shadow <20 标样本不足", True),
+                            "B(35%) · C(40%) · A(15%) · R1(10%)",
+                            "C4 剔除编译/测试失败噪音",
+                            ("G1~G3 触发封顶 degraded", True),
                         ],
-                        "foot_val": "feedback/product_evolution.rs",
+                        "foot_val": "product_evolution_moats.rs",
                     },
                     {
                         "tag": "SURFACE · 1:1:1 + 指标",
-                        "title": "6h 快照 + Prometheus",
+                        "title": "决策队列 + Prometheus",
                         "icon": "radar",
-                        "metric": "4 指标",
+                        "metric": "6 指标",
                         "accent": C_GREEN,
                         "lines": [
-                            "scheduler 步骤 7.8 自动落盘",
-                            "DEV=47 / ALL=68 action 暴露",
+                            "FIX_DEBT/ACTIVATE/INVEST/SUNSET",
+                            "scheduler 步骤 7.8 每 6h 快照",
                             ("core10 维持 3,589 B 零膨胀", True),
                         ],
                         "foot_val": "body evolution / /metrics",
                     },
                 ],
                 bottom_banner=(
-                    "升级前基线 (2026-12-27)：恢复 35.2% (70 edit_file) · 记忆复用 8.3% · superseded 40.0% · A/B 9 样本。",
-                    "EVOLUTION_OBS",
+                    "v1_claims 旧快照保留对比标签 · 新增 pillar_score 与 guardrails_tripped 共 6 项 Prometheus Gauge。",
+                    "V2_ENDGAME",
                     "teal",
                 ),
             ),
             "next": "业务与生态有了反熵增引擎，再看本体自身内核性能如何观测：数据库级 Wait Events。",
             "script": (
-                "为了防止离线 Benchmark 满分的虚假安全感，我们在零新表、零新 SPI、零新顶层 MCP 工具约束下建成产品自进化可观测性引擎：\n"
-                "`telemetry_sink.rs` 将 `distill`/`read_ledger`/`token_guard`/`prescription` 以 best-effort 方式落盘到 `kernel_event_log`（stream `hook_telemetry`），`classify_injection_source` 扩展 7 类来源彻底消灭 `unknown` 漏标；\n"
-                "`ProductEvolutionEngine` 核验 `C1~C8` 8 项可证伪断言，聚类 `edit_file` target-mismatch 等缺失能力并输出暗功能清单，每 6 小时由后台巡检步骤 `7.8` 自动保存纵向趋势快照到 `evolution_obs` 流，同时通过 CLI、WebUI 与 4 项 Prometheus Gauge 暴露。"
+                "为了避免离线 Benchmark 满分的虚假安全感，我们在零新表（33）、零新 SPI（66 核心）、零新顶层 MCP 工具（43）约束下将 `evolution_obs` 升级为终局罗盘 v2（`v2_endgame`）：\n"
+                "`product_evolution_moats.rs` 按四大支柱加权评估 10 项断言——象限 B（35%：`B1~B4`）、象限 C（40%：`C1~C4`，去噪 `C4_AOPCC_TRUE_RECOVERY` 剔除 TDD 编译/测试退出并验 120s 下一跳）、象限 A（15%：`A1` `<5%` 标 `SUNSET`）、底盘 `R1`（10%，`Miss` 扣 10 分）；\n"
+                "Layer 0 护栏 `G1~G3` 触发即封顶 `degraded` 并插入 `P0 FIX_DEBT`，与 `v1_claims` 历史快照比较时自动置 `model_changed: true` 并附 `comparison_note`；后台巡检 7.8 每 6 小时落盘快照并暴露 6 项 Prometheus 指标。"
             ),
         },
         # 18 内生性能工程① · 无锁 Wait Events 代码-机制联动图
