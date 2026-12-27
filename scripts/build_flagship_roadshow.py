@@ -48,6 +48,7 @@ from deck_engine import (
     vis_security_dual_audit,
     vis_strategic_moat_triad,
     vis_wave2_safety_loop,
+    vis_enterprise_digital_employee_loop,
 )
 
 from evolution_manifest import extract_manifest
@@ -93,7 +94,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (27 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (28 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -731,12 +732,32 @@ def build_roadshow_deck() -> None:
                 "Step 3/4：CaMeL 会话污点染色（untrusted_data / sensitive_context）遇到外发与远端写自动提级为 L2 人工确认",
                 f"Step 4/4：body_state 扩展至 {ACTION_CNT} 个原生 action，零新增依赖、零静默旁路",
             ],
-            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "next": "再往企业业务流程走一步：看 AI 数字员工上岗的 6 大确定性优势与 Wave 3 闭环。",
             "script": (
                 "如果把前面讲的脑体分离落到数字员工每天最频繁的三件事上，就是这页的 Wave 2 安全编辑闭环：\n"
                 "第一，动刀前不再反复敲 4 轮探查命令——一次 `preflight_edit` 直接告诉你有没有锁冲突、改坏会波及多少下游、以前踩过什么坑，高危文件在 `PreToolUse` 也会做每会话一次的轻提示；\n"
                 "第二，万一改坏了不用慌——`Write/Edit` 前自动把 `<=2MiB` 原文存进 `0700/0600` 微快照保险库，不污染 git，`undo_rollback` 默认先走 `dry_run=true` 给 diff，回滚前再做一次备份；\n"
                 "第三，防间接提示注入——一旦会话接触了外部网页或敏感凭证，后续外发与远端写命令（如 `curl -d`、`scp`、`git push`）自动提级 `decision=\"ask\"` 交人确认，而且严禁被 `auto_yield=all` 降级绕过。"
+            ),
+        },
+        # 17.12 企业业务流程与 AI 数字员工落地（Wave 3）
+        {
+            "eyebrow": f"17.12 · v{APP_VER} · ENTERPRISE · AI 数字员工闭环",
+            "title": "企业业务流程落地：AI 数字员工上岗的 6 大确定性优势",
+            "lead": "可交接 · 不泄密 · 可撤回 · 防跑飞 · 不撞车 · <b>14 特征零 Token 验收</b>",
+            "svg": vis_enterprise_digital_employee_loop(animated=True),
+            "anim_caps": [
+                "Step 1/4：经 mcp --gateway 与 [[gateway.secret_bindings]] 零明文接驳企业工具链，编排层留给既有 BPM/LangGraph",
+                "Step 2/4：preflight-edit + undo v2 成组回滚 + loop_breaker / verify_gate / budget_guard 防止误改与无人值守跑飞",
+                "Step 3/4：task_claim 原子领单（12 Agent 0 脑裂）+ 协作锁/WFG + L0~L3 PDP 与双域审计追责",
+                "Step 4/4：FEATURE_CATALOG 14 项特征边用边验（0 额外 LLM Token），严守递弱代偿边界",
+            ],
+            "next": "最后，一页看清终局愿景与 5 分钟三步上手路径。",
+            "script": (
+                "把镜头拉到企业业务流程：工单、CMDB、数据库巡检、CI/CD——为什么很多 AI 数字员工演示惊艳、上岗却总翻车？核心不是模型不够聪明，而是少了宿主机侧的确定性底座。\n"
+                "第一层接驳安全：第三方企业 MCP 走 `mcp --gateway` 钉扎防投毒，凭据通过 `[[gateway.secret_bindings]]` 句柄注入，明文不进模型上下文，再叠加会话污点 v2 守住外发与持久化路径；\n"
+                "第二层执勤护栏：动刀前 `preflight-edit`，改坏用 `undo v2` 按 `group_id` 整组回滚（兼容删除新建文件），无人值守还有 `loop_breaker`、`verify_gate`（默认 warn）、`budget_guard` 三道刹车；\n"
+                "第三层多体与验收：`task_claim` 避免多个数字员工抢单撞车，双域审计确保责任可溯，最后用 `body evolution --features` 跑 14 项特征零 Token 记分卡——有用没用、该修该砍，全部拿真实运行数据说话，而且绝不越界替代企业既有的 BPM、Vault、容器沙箱或 SIEM。"
             ),
         },
         # 17 终局与 5 分钟三步上手
@@ -752,7 +773,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (36 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (37 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

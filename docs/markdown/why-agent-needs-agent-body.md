@@ -122,6 +122,21 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ---
 
+## 从个人主力机到企业业务流程：AI 数字员工上岗的最后一公里
+
+个人开发机装上 Agent 本体解决的是“不踩坑、不失忆”；当企业要把 AI 真正接进工单、CMDB、数据库巡检、CI/CD 与研发运维流程，让它充当长期值守的**数字员工**时，瓶颈会立刻转向另外三件事：**接外部系统安不安全、无人值守会不会跑飞、装上去到底有没有真省钱/真避险**。
+
+基于同一套零新增外部依赖的单二进制底座，我们在 `v1.4.3`（Wave 1–3）把这最后一公里补成了一条确定性闭环：
+
+1. **接企业工具链的零明文前门（MCP Gateway + 会话污点 v2）**：外部企业 MCP 统一经由 `agent-body mcp --gateway` 接驳，做 SHA-256 能力钉扎 Fail-Closed 与递归防投毒扫描；敏感凭据通过 `[[gateway.secret_bindings]]` 以环境变量句柄绑定，明文不进 LLM 上下文。同时，`session_taint` v2 不仅拦截外发动作，还覆盖失败命令回显污点与持久化敏感路径写入提级，人工显式解除 `taint-clear` 必须双域审计留痕。
+2. **变更前哨与整组撤回（`preflight_edit` + `undo_checkpoint` v2）**：改核心配置前一次合成读即可拿到协作锁、影响面爆炸半径与历史经验；写前自动存盘 `<=2 MiB` 微快照（`0700/0600`），支持单文件或 `group_id` 多文件成组回滚（默认 `dry_run=true`，并记录 `existed_before` 兼容删新建文件），不污染 Git 历史。
+3. **防跑飞三道护栏与多体认领秩序**：`loop_breaker` 阻断同失败命令（3 次）或编辑震荡（4 次）死循环；`verify_gate` 在 `git commit`/`push` 或 Stop 检查点提醒未验证脏源码（默认 `warn`）；`budget_guard` 在 80% 预警、100% 请求人工确认；多数字员工并发则靠带单调 `fencing_token` 的原子 `task_claim`（双宿主 12 Agent 零脑裂）与协作锁/WFG 死锁雷达避免互相踩踏。
+4. **反纸上谈兵的零 Token 记分卡（Rule #16 + `FEATURE_CATALOG`）**：每项行为干预都必须在 `FEATURE_CATALOG`（14 项核心特征）登记主指标、反向指标与采集源，边用边采集（0 额外 LLM Token），确定性输出 `Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented` 六态裁决，配合最近 5 次 `v2_endgame` 快照慢漂移检测与 `CC-9_feature_scorecard_coverage` 门禁，让企业用实证而非口号决定留存、修复或淘汰。
+
+> **守住边界不越界**：Agent 本体只充当企业数字员工的宿主机与控制面底座，不替代企业既有的 BPM/LangGraph/Dify 编排引擎、Vault 密钥库、容器沙箱、OLTP 数据库或 SIEM（详情见 [25-digital-employee-wave3-anti-vaporware-spec.md](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md) 与 [01-for-architects.md](../arch/01-for-architects.md)）。
+
+---
+
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
 底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.3`（承接 `v1.3.0` / `v1.4.0` / `v1.4.1` / `v1.4.2`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 77 actions / WebUI 1:1:1 对等）：

@@ -96,7 +96,7 @@ agent-body close session-20261118-01 --clean-temp
 ### 方式 1：CLI 命令行终端操作（人类最爱）
 适合日常快速巡检、排障与脚本编写：
 ```bash
-agent-body status       # 查看 Agent 本体健康状态（v1.4.0，含记忆治理与 RFC 24 mcp --gateway / shim install|status|uninstall）
+agent-body status       # 查看 Agent 本体健康状态（v1.4.3，含记忆治理、RFC 24 mcp --gateway / shim 与 Wave 3 数字员工护栏）
 agent-body tui          # 启动全屏终端 ANSI 实时看板
 agent-body body metrics --format prometheus   # 导出 OpenMetrics 0.0.4 指标
 agent-body memory search "数据库连接池排障" --hybrid # 混合检索记忆
@@ -196,7 +196,40 @@ agent-body memory govern                                        # 默认 dry-run
 
 ---
 
-## 五、常见问题速查表 (FAQ)
+## 五、企业业务流程与 AI 数字员工执勤闭环（SOP v2）
+
+把 AI Agent 接入工单、CMDB、CI/CD、数据库巡检等企业业务流程时，推荐按以下 6 步标准化执勤闭环运行，实现“可交接、不撞车、可撤回、防跑飞、可追责、可验收”：
+
+```bash
+# 1. 上岗接班：拉取宿主机事实与 <=300 tok 跨脑/跨班次接力胶囊
+agent-body brief
+
+# 2. 原子领单：多数字员工并发接单防重做（带单调 fencing_token）
+agent-body body task-claim ticket-2026-042 --agent-id worker-a --fencing-token 1
+agent-body body task-list
+
+# 3. 变更前哨：1 次合并检查协作锁、影响面爆炸半径与历史避坑记忆
+agent-body body preflight-edit ./src/service.rs --session-id sess-042
+
+# 4. 护栏下执行：自动触发写前微快照 (undo_checkpoint v2)、CaMeL 污点 v2、loop_breaker 与 budget_guard
+agent-body body undo-list --session-id sess-042
+agent-body body undo-rollback --group-id grp-042              # 默认 dry-run 预览 diff；确认后加 --apply（单文件用 --snapshot-id）
+agent-body body taint-status --session-id sess-042            # 如有污点提级，人工核验后执行 taint-clear（写入双域审计）
+
+# 5. 提交前与收口：verify_gate 自动提醒未验证脏源码（默认 warn，文案 [agent-body 验证门禁]），完成后释放任务并生成交接胶囊
+agent-body body task-release ticket-2026-042 --agent-id worker-a --fencing-token 1
+agent-body close sess-042 --clean-temp
+
+# 6. 零 Token ROI 验收：查看 14 项核心特征记分卡与慢漂移告警（MCP: body_state dev/full；Web: /api/v1/body/feature-scorecard）
+agent-body body evolution --features
+```
+
+> [!IMPORTANT]
+> **边界与档位说明**：`core` 档位（默认 10 工具 / `7` action / `3,589 B`）保持冻结不膨胀；上述 `preflight_edit` / `undo_*` / `taint_*` / `task_*` / `feature_scorecard` 的 MCP `body_state` 接口开放于 `dev`（56 action）/ `ops`（77 action）/ `full`（77 action）档位，CLI 与只读 Web REST 端点同步对等。若接入外部企业 MCP，推荐通过 `agent-body mcp --gateway` 启用 SHA-256 钉扎与 `[[gateway.secret_bindings]]` 零明文句柄注入。
+
+---
+
+## 六、常见问题速查表 (FAQ)
 
 | 疑问 / 现象 | 根因解释 | 快速解决指引 |
 |:---|:---|:---|

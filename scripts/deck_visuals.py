@@ -2688,3 +2688,242 @@ def vis_wave2_safety_loop(animated: bool = True) -> str:
     parts.append("</svg>")
     return "".join(parts)
 
+
+def vis_enterprise_digital_employee_loop(animated: bool = True) -> str:
+    """Enterprise workflow & AI digital employee deterministic control plane (6 advantages)."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("ede"),
+    ]
+
+    # Step 1: Enterprise toolchain secure onboarding
+    parts.append(s(1))
+    parts.append(f'<rect x="16" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="2" filter="url(#ede_sh)"/>')
+    parts.append(f'<rect x="16" y="24" width="436" height="88" rx="18" fill="{C_TEAL_L}"/>')
+    parts.append(f'<rect x="16" y="90" width="436" height="22" fill="{C_TEAL_L}"/>')
+    parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("shield", 64, 68, 22, C_TEAL))
+    parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">企业工具链安全接驳</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">mcp --gateway · secret_bindings</text>')
+
+    c1_rows = [
+        ("编排层留给企业既有系统", "BPM / ITSM / LangGraph / Dify"),
+        ("SHA-256 钉扎 Fail-Closed", "第三方 MCP 递归防注入扫描"),
+        ("零明文凭据句柄注入", "[[gateway.secret_bindings]]"),
+        ("CaMeL 会话污点 v2", "失败回显 · 持久路径提级 ask"),
+    ]
+    for idx, (head, desc) in enumerate(c1_rows):
+        ry = 128 + idx * 76
+        parts.append(f'<rect x="36" y="{ry}" width="396" height="62" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+        parts.append(f'<rect x="36" y="{ry}" width="6" height="62" rx="3" fill="{C_TEAL}"/>')
+        parts.append(f'<text x="56" y="{ry + 25}" font-family="var(--f-r)" font-size="15.5" fill="{C_INK}" font-weight="700">{head}</text>')
+        parts.append(f'<text x="56" y="{ry + 48}" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">{desc}</text>')
+
+    parts.append(f'<rect x="36" y="446" width="396" height="68" rx="12" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.2"/>')
+    parts.append(f'<text x="234" y="475" font-family="var(--f-r)" font-size="15" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">对抗回归 42/42 拦截 (0% ASR)</text>')
+    parts.append(f'<text x="234" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" text-anchor="middle">回环额外延迟 P99 &lt; 2ms</text>')
+    parts.append("</g>")
+
+    parts.append(f'<line x1="452" y1="280" x2="514" y2="280" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#ede_t)"/>')
+
+    # Step 2: Duty guardrails against mistakes & runaways
+    parts.append(s(2))
+    parts.append(f'<rect x="518" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_GREEN}" stroke-width="2" filter="url(#ede_sh)"/>')
+    parts.append(f'<rect x="518" y="24" width="436" height="88" rx="18" fill="{C_GREEN_L}"/>')
+    parts.append(f'<rect x="518" y="90" width="436" height="22" fill="{C_GREEN_L}"/>')
+    parts.append(f'<line x1="518" y1="112" x2="954" y2="112" stroke="{C_GREEN}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("capsule", 566, 68, 22, C_GREEN))
+    parts.append(f'<text x="606" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">执勤护栏防误改与跑飞</text>')
+    parts.append(f'<text x="606" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_GREEN}" font-weight="700">Preflight · Undo v2 · 3 道护栏</text>')
+
+    c2_rows = [
+        ("变更前哨 preflight-edit", "锁冲突 + 爆炸半径 + 历史避坑"),
+        ("微快照成组回滚 undo v2", "group_id · existed_before 删新建"),
+        ("loop_breaker + verify_gate", "死循环熔断 · 提交前验证提醒"),
+        ("budget_guard 预算护栏", "80% warn 预警 · 100% ask 刹车"),
+    ]
+    for idx, (head, desc) in enumerate(c2_rows):
+        ry = 128 + idx * 76
+        parts.append(f'<rect x="538" y="{ry}" width="396" height="62" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+        parts.append(f'<rect x="538" y="{ry}" width="6" height="62" rx="3" fill="{C_GREEN}"/>')
+        parts.append(f'<text x="558" y="{ry + 25}" font-family="var(--f-r)" font-size="15.5" fill="{C_INK}" font-weight="700">{head}</text>')
+        parts.append(f'<text x="558" y="{ry + 48}" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">{desc}</text>')
+
+    parts.append(f'<rect x="538" y="446" width="396" height="68" rx="12" fill="{C_GREEN_L}" stroke="{C_GREEN}" stroke-width="1.2"/>')
+    parts.append(f'<text x="736" y="475" font-family="var(--f-r)" font-size="15" fill="{C_GREEN}" font-weight="700" text-anchor="middle">改前预警 · 改坏撤回 · 跑飞刹车</text>')
+    parts.append(f'<text x="736" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">默认 warn · 零新增 Cargo 依赖</text>')
+    parts.append("</g>")
+
+    parts.append(f'<line x1="954" y1="280" x2="1016" y2="280" stroke="{C_GREEN}" stroke-width="3" marker-end="url(#ede_g)"/>')
+
+    # Step 3: Multi-agent order, audit & ROI scorecard
+    parts.append(s(3))
+    parts.append(f'<rect x="1020" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_CLAY}" stroke-width="2" filter="url(#ede_sh)"/>')
+    parts.append(f'<rect x="1020" y="24" width="436" height="88" rx="18" fill="{C_CLAY_L}"/>')
+    parts.append(f'<rect x="1020" y="90" width="436" height="22" fill="{C_CLAY_L}"/>')
+    parts.append(f'<line x1="1020" y1="112" x2="1456" y2="112" stroke="{C_CLAY}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("radar", 1068, 68, 22, C_CLAY))
+    parts.append(f'<text x="1108" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">多体秩序、审计与验收</text>')
+    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">task_claim · 14 特征记分卡</text>')
+
+    c3_rows = [
+        ("原子领单 task_claim", "fencing_token · 12 Agent 0 脑裂"),
+        ("协作锁 / WFG / L0~L3 PDP", "debug P99=28µs · 双域审计"),
+        ("跨班次接力与记忆治理", "Track 3 跨会话 Token -47.28%"),
+        ("14 特征零 Token 记分卡", "body evolution --features"),
+    ]
+    for idx, (head, desc) in enumerate(c3_rows):
+        ry = 128 + idx * 76
+        parts.append(f'<rect x="1040" y="{ry}" width="396" height="62" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+        parts.append(f'<rect x="1040" y="{ry}" width="6" height="62" rx="3" fill="{C_CLAY}"/>')
+        parts.append(f'<text x="1060" y="{ry + 25}" font-family="var(--f-r)" font-size="15.5" fill="{C_INK}" font-weight="700">{head}</text>')
+        parts.append(f'<text x="1060" y="{ry + 48}" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}">{desc}</text>')
+
+    parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="15" fill="{C_CLAY}" font-weight="700" text-anchor="middle">装了有用没用 · 用数据说话</text>')
+    parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12.5" fill="{C_INK2}" text-anchor="middle">CC-9_feature_scorecard_coverage</text>')
+    parts.append("</g>")
+
+    # Step 4: Bottom boundary summary bar
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#ede_sh)"/>')
+    parts.append(
+        f'<text x="46" y="599" font-family="var(--f-r)" font-size="15.5" fill="{C_PAPER}" font-weight="700">'
+        f'递弱代偿边界：不替代 BPM/LangGraph、Vault、容器沙箱、OLTP 或 SIEM · 只做宿主机确定性控制面底座</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
+        f'0 新表 · 0 新 SPI · {_VIS_ACTION_CNT} actions</text>'
+    )
+    parts.append("</g>")
+
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def vis_wave3_anti_vaporware_scorecard(animated: bool = True) -> str:
+    """Wave 3 anti-vaporware 14-feature scorecard, 6 verdicts, slow-drift & runtime guardrails."""
+    cls = "fig anim" if animated else "fig"
+    s = lambda k: f'<g data-step="{k}">' if animated else "<g>"
+    parts = [
+        f'<svg class="{cls}" viewBox="0 0 1472 640" width="1472" height="640" xmlns="http://www.w3.org/2000/svg">',
+        _arrow_defs("w3"),
+    ]
+
+    # Step 1: Rule #16 zero-token telemetry collection
+    parts.append(s(1))
+    parts.append(f'<rect x="16" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_TEAL}" stroke-width="2" filter="url(#w3_sh)"/>')
+    parts.append(f'<rect x="16" y="24" width="436" height="88" rx="18" fill="{C_TEAL_L}"/>')
+    parts.append(f'<rect x="16" y="90" width="436" height="22" fill="{C_TEAL_L}"/>')
+    parts.append(f'<line x1="16" y1="112" x2="452" y2="112" stroke="{C_TEAL}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("radar", 64, 68, 22, C_TEAL))
+    parts.append(f'<text x="104" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">Rule #16 · 零 Token 采集</text>')
+    parts.append(f'<text x="104" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL}" font-weight="700">FEATURE_CATALOG · 14 项特征</text>')
+
+    parts.append(f'<rect x="36" y="128" width="190" height="106" rx="12" fill="{C_PAPER}" stroke="{C_TEAL}" stroke-width="1.3"/>')
+    parts.append(f'<text x="131" y="162" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">hook_telemetry</text>')
+    parts.append(f'<text x="131" y="191" font-family="var(--f-s)" font-size="13" fill="{C_INK2}" text-anchor="middle">&lt;= 1 KiB / 事件</text>')
+    parts.append(f'<text x="131" y="216" font-family="var(--f-m)" font-size="11.5" fill="{C_MUTE}" text-anchor="middle">仅存哈希与分类码</text>')
+
+    parts.append(f'<rect x="242" y="128" width="190" height="106" rx="12" fill="{C_PAPER}" stroke="{C_TEAL}" stroke-width="1.3"/>')
+    parts.append(f'<text x="337" y="162" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">evolution_obs</text>')
+    parts.append(f'<text x="337" y="191" font-family="var(--f-s)" font-size="13" fill="{C_INK2}" text-anchor="middle">5 快照中位数基线</text>')
+    parts.append(f'<text x="337" y="216" font-family="var(--f-m)" font-size="11.5" fill="{C_MUTE}" text-anchor="middle">v2_endgame 参照</text>')
+
+    parts.append(f'<rect x="36" y="252" width="396" height="176" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+    parts.append(f'<rect x="36" y="252" width="396" height="6" rx="3" fill="{C_TEAL}"/>')
+    parts.append(f'<text x="56" y="286" font-family="var(--f-m)" font-size="13.5" fill="{C_TEAL}" font-weight="700">复用既有数据面（0 新建表）</text>')
+    parts.append(f'<text x="56" y="318" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• task_claim 流：配对核算孤儿认领率</text>')
+    parts.append(f'<text x="56" y="348" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• audit_events：显式 taint-clear 留痕</text>')
+    parts.append(f'<text x="56" y="378" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• prescription_injections.jsonl 归因</text>')
+    parts.append(f'<text x="56" y="408" font-family="var(--f-m)" font-size="12.5" fill="{C_TEAL_D}">net = saved_tokens - injected_tokens</text>')
+
+    parts.append(f'<rect x="36" y="446" width="396" height="68" rx="12" fill="{C_TEAL_L}" stroke="{C_TEAL}" stroke-width="1.2"/>')
+    parts.append(f'<text x="234" y="475" font-family="var(--f-r)" font-size="15" fill="{C_TEAL_D}" font-weight="700" text-anchor="middle">边用边采集 · 0 额外 LLM Token</text>')
+    parts.append(f'<text x="234" y="500" font-family="var(--f-m)" font-size="12" fill="{C_TEAL}" text-anchor="middle">src/feedback/feature_scorecard.rs</text>')
+    parts.append("</g>")
+
+    parts.append(f'<line x1="452" y1="280" x2="514" y2="280" stroke="{C_TEAL}" stroke-width="3" marker-end="url(#w3_t)"/>')
+
+    # Step 2: 6-state deterministic verdicts & slow-drift detection
+    parts.append(s(2))
+    parts.append(f'<rect x="518" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_GREEN}" stroke-width="2" filter="url(#w3_sh)"/>')
+    parts.append(f'<rect x="518" y="24" width="436" height="88" rx="18" fill="{C_GREEN_L}"/>')
+    parts.append(f'<rect x="518" y="90" width="436" height="22" fill="{C_GREEN_L}"/>')
+    parts.append(f'<line x1="518" y1="112" x2="954" y2="112" stroke="{C_GREEN}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("trophy", 566, 68, 22, C_GREEN))
+    parts.append(f'<text x="606" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">6 态裁决与慢漂移检测</text>')
+    parts.append(f'<text x="606" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_GREEN}" font-weight="700">Anti-Vaporware Verdict</text>')
+
+    verdicts = [
+        (538, 128, C_GREEN_L, C_GREEN, "Proven", "主达标 · 净省流 &gt; 0"),
+        (744, 128, C_TEAL_L, C_TEAL, "Neutral", "中性或待复核"),
+        (538, 190, C_GOLD_L, C_GOLD, "Vaporware", "有触发无实质收益"),
+        (744, 190, C_RED_L, C_RED, "Harmful", "负收益 · 需止血"),
+        (538, 252, C_PAPER, C_INK2, "InsufficientData", "未满 n_min 样本"),
+        (744, 252, C_PAPER, C_MUTE, "Uninstrumented", "缺埋点严禁宣称"),
+    ]
+    for vx, vy, vbg, vfg, vname, vdesc in verdicts:
+        parts.append(f'<rect x="{vx}" y="{vy}" width="190" height="52" rx="10" fill="{vbg}" stroke="{vfg}" stroke-width="1.2"/>')
+        parts.append(f'<text x="{vx + 95}" y="{vy + 22}" font-family="var(--f-m)" font-size="13" fill="{vfg}" font-weight="700" text-anchor="middle">{vname}</text>')
+        parts.append(f'<text x="{vx + 95}" y="{vy + 42}" font-family="var(--f-s)" font-size="11.5" fill="{C_INK2}" text-anchor="middle">{vdesc}</text>')
+
+    parts.append(f'<rect x="538" y="320" width="396" height="108" rx="12" fill="{C_PAPER}" stroke="{C_GOLD}" stroke-width="1.4"/>')
+    parts.append(f'<rect x="538" y="320" width="396" height="6" rx="3" fill="{C_GOLD}"/>')
+    parts.append(f'<text x="558" y="352" font-family="var(--f-m)" font-size="13.5" fill="{C_GOLD}" font-weight="700">slow_drift 慢漂移告警</text>')
+    parts.append(f'<text x="558" y="382" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 总分较 5 快照中位数下跌 &gt;= 5.0</text>')
+    parts.append(f'<text x="558" y="410" font-family="var(--f-s)" font-size="13.5" fill="{C_INK2}">• 任一 KPI 下跌 &gt;= 10% → 暂降 Neutral</text>')
+
+    parts.append(f'<rect x="538" y="446" width="396" height="68" rx="12" fill="{C_GREEN_L}" stroke="{C_GREEN}" stroke-width="1.2"/>')
+    parts.append(f'<text x="736" y="475" font-family="var(--f-r)" font-size="15" fill="{C_GREEN}" font-weight="700" text-anchor="middle">拒绝虚荣触发数 · 净收益才算有效</text>')
+    parts.append(f'<text x="736" y="500" font-family="var(--f-m)" font-size="12" fill="{C_INK2}" text-anchor="middle">180s next-hop · 60s override 窗口</text>')
+    parts.append("</g>")
+
+    parts.append(f'<line x1="954" y1="280" x2="1016" y2="280" stroke="{C_GREEN}" stroke-width="3" marker-end="url(#w3_g)"/>')
+
+    # Step 3: Wave 3 runtime guardrails & CC-9 citizen gate
+    parts.append(s(3))
+    parts.append(f'<rect x="1020" y="24" width="436" height="512" rx="18" fill="{C_WHITE}" stroke="{C_CLAY}" stroke-width="2" filter="url(#w3_sh)"/>')
+    parts.append(f'<rect x="1020" y="24" width="436" height="88" rx="18" fill="{C_CLAY_L}"/>')
+    parts.append(f'<rect x="1020" y="90" width="436" height="22" fill="{C_CLAY_L}"/>')
+    parts.append(f'<line x1="1020" y1="112" x2="1456" y2="112" stroke="{C_CLAY}" stroke-width="1.3" opacity="0.45"/>')
+    parts.append(icon_badge("shield", 1068, 68, 22, C_CLAY))
+    parts.append(f'<text x="1108" y="64" font-family="var(--f-r)" font-size="20.5" fill="{C_INK}" font-weight="700">Wave 3 护栏与门禁接线</text>')
+    parts.append(f'<text x="1108" y="91" font-family="var(--f-m)" font-size="12.5" fill="{C_CLAY}" font-weight="700">src/hooks/ · citizen_sync CC-9</text>')
+
+    c3_rows = [
+        ("loop_breaker.rs", "同失败 3 次 / 震荡 4 次 → ask"),
+        ("verify_gate.rs", "未验证脏源码 · 默认 warn"),
+        ("budget_guard.rs", "80% warn · 100% ask 刹车"),
+        ("undo v2 + session_taint v2", "group_id · 审计解除 · 失败污点"),
+    ]
+    for idx, (head, desc) in enumerate(c3_rows):
+        ry = 128 + idx * 76
+        parts.append(f'<rect x="1040" y="{ry}" width="396" height="62" rx="12" fill="{C_PAPER}" stroke="{C_LINE}" stroke-width="1.2"/>')
+        parts.append(f'<rect x="1040" y="{ry}" width="6" height="62" rx="3" fill="{C_CLAY}"/>')
+        parts.append(f'<text x="1060" y="{ry + 25}" font-family="var(--f-m)" font-size="14" fill="{C_INK}" font-weight="700">{head}</text>')
+        parts.append(f'<text x="1060" y="{ry + 48}" font-family="var(--f-s)" font-size="13" fill="{C_INK2}">{desc}</text>')
+
+    parts.append(f'<rect x="1040" y="446" width="396" height="68" rx="12" fill="{C_CLAY_L}" stroke="{C_CLAY}" stroke-width="1.2"/>')
+    parts.append(f'<text x="1238" y="475" font-family="var(--f-r)" font-size="14.5" fill="{C_CLAY}" font-weight="700" text-anchor="middle">CC-9 校验 14 项特征定义全覆盖</text>')
+    parts.append(f'<text x="1238" y="500" font-family="var(--f-m)" font-size="12" fill="{C_INK2}" text-anchor="middle">agent-body body evolution --features</text>')
+    parts.append("</g>")
+
+    # Step 4: Bottom parity & Prometheus bar
+    parts.append(s(4))
+    parts.append(f'<rect x="16" y="564" width="1440" height="58" rx="14" fill="{C_TEAL_D}" filter="url(#w3_sh)"/>')
+    parts.append(
+        f'<text x="46" y="599" font-family="var(--f-r)" font-size="15" fill="{C_PAPER}" font-weight="700">'
+        f'三端对等：CLI body evolution --features · body_state dev/full ({_VIS_ACTION_CNT} actions) · /api/v1/body/feature-scorecard</text>'
+    )
+    parts.append(
+        f'<text x="1426" y="599" font-family="var(--f-m)" font-size="13" fill="#A6CFD5" font-weight="700" text-anchor="end">'
+        f'Prometheus 2 新指标 · 0 新表</text>'
+    )
+    parts.append("</g>")
+
+    parts.append("</svg>")
+    return "".join(parts)
+

@@ -53,6 +53,7 @@ from deck_engine import (
     vis_tiered_scan_doors,
     vis_vitals_radar_autonomy,
     vis_wave2_safety_loop,
+    vis_wave3_anti_vaporware_scorecard,
 )
 
 from evolution_manifest import extract_manifest
@@ -99,10 +100,10 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (36 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (37 页)",
             ),
             "script": (
-                "各位技术同行好，这份 36 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                "各位技术同行好，这份 37 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
                 f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、{ACTION_CNT} 个 `body_state` 原生治理 action（含 Wave 2 写前微快照 Undo / `preflight_edit` 复合编辑前哨 / CaMeL 会话污点动态提级）、AOPCC 期望代价数学边界、活体治理 9 大产品特色、终局罗盘 v2 (`evolution_obs` / `v2_endgame`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
@@ -1053,12 +1054,32 @@ def build_tech_deck() -> None:
                 "Step 3/4：src/hooks/session_taint.rs 在 PreToolUse 先走零 I/O 快路径，染污外发提级至 ask",
                 f"Step 4/4：policy.rs / envelope.rs 锁死 L2 监督不变量，body_state 达 {ACTION_CNT} 个原生 action",
             ],
-            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "next": "下一页拆解 Wave 3 反纸上谈兵记分卡、防跑飞三护栏与 CC-9 门禁。",
             "script": (
                 "把 Wave 2 映射回源码，一共新增 3 个独立 Hook 引擎模块，零新增 Cargo 依赖：\n"
                 "1) `src/hooks/preflight_edit.rs`：把文件锁冲突检查、`links::impact::ImpactAnalyzer` 爆炸半径、活跃文件记忆/Playbook 与 Undo 就绪态合并成单次 L0 `body_state(action=\"preflight_edit\")`；在 `PreToolUse` 对直接依赖 `>=3` 或命中 `auto_error_fix`/`experience` 的文件做每会话每文件仅 1 次的轻提示。\n"
                 "2) `src/hooks/undo_checkpoint.rs`：在 `Write`/`Edit` 落地前自动保存 `<=2 MiB` 微快照到 `0700`/`0600` 保险库（滚动 200 条 + 孤立 Blob GC），`undo_rollback` 在 `policy.rs`/`envelope.rs` 受 `L2_SUPERVISED` 约束，默认 `dry_run=true` 输出 unified diff，真正写回前再存 pre-rollback 备份并拒绝软链/越界路径。\n"
                 "3) `src/hooks/session_taint.rs`：`PostToolUse` 追踪 `untrusted_data` 与 `sensitive_context`（2h TTL、`0600`），`PreToolUse` 先走零 I/O 纯内存快路径，仅对非回环外发与远端写命令读取污点并强制提级为 `decision=\"ask\"`（不可被 `auto_yield=all` 旁路），只读状态通过 `taint_status` 暴露。"
+            ),
+        },
+        # 25.12 Wave 3 反纸上谈兵与防跑飞三护栏
+        {
+            "eyebrow": f"25.12 · v{APP_VER} · WAVE 3 · ANTI-VAPORWARE & GUARDRAILS",
+            "title": "Wave 3 工程闭环：防跑飞三护栏 × 14 特征反纸上谈兵记分卡",
+            "lead": "Rule #16 可观测先行 · <b>6 态裁决 · 5 快照慢漂移 · CC-9 CI 门禁</b>",
+            "svg": vis_wave3_anti_vaporware_scorecard(animated=True),
+            "anim_caps": [
+                "Step 1/4：FEATURE_CATALOG 登记 14 项核心特征，复用 hook_telemetry / evolution_obs / task_claim 零新表采集",
+                "Step 2/4：输出 Proven/Neutral/Vaporware/Harmful/InsufficientData/Uninstrumented 六态裁决与慢漂移降级",
+                "Step 3/4：独立模块 loop_breaker / verify_gate / budget_guard 与 undo v2 / session_taint v2 全面接线",
+                f"Step 4/4：CLI/MCP(dev/full {ACTION_CNT} actions)/Web 只读端点三端对等，并导出 2 项 Prometheus 新指标",
+            ],
+            "next": "最后一页，总结终局愿景与 6 讲 × 30 分钟专题系列入口。",
+            "script": (
+                "Wave 3 的工程主线不是堆功能，而是解决数字员工长期运行里最致命的「静默空转、半接通断链、无护栏跑飞」三件事：\n"
+                "1) `src/feedback/feature_scorecard.rs` 定义 Rule #16 与 14 项 `FEATURE_CATALOG`，严守 0 新建表、0 额外 LLM Token，基于 180s next-hop 与 60s override 窗口及 `net = saved - injected` 净收益输出 6 态确定性裁决；并取最近 5 次 `v2_endgame` 快照中位数做 `slow_drift` 慢漂移告警。\n"
+                "2) 运行期护栏模块化落地：`src/hooks/loop_breaker.rs`（同失败 3 次 / 编辑震荡 4 次 → ask）、`src/hooks/verify_gate.rs`（未验证脏源码，默认 warn）、`src/hooks/budget_guard.rs`（80% warn / 100% ask），叠加 `undo_checkpoint` v2（文件锁 + 原子 rename + `group_id` + `existed_before`）与 `session_taint` v2（显式审计解除 + 持久化路径升级 + 失败命令回显污点）。\n"
+                "3) 多端保持 `core` 档位冻结（10 工具 / 7 action），仅向 `dev`/`ops`/`full`、CLI `body evolution --features`、只读 Web API `/api/v1/body/feature-scorecard` 与 Prometheus 指标对齐，并由 `citizen_sync.py` 的 `CC-9_feature_scorecard_coverage` 锁死覆盖率。"
             ),
         },
         # 25 终局与专题系列入口
@@ -1078,7 +1099,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 36 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 37 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

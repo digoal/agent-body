@@ -3,6 +3,7 @@
 本目录统一收拢项目全部文档资产，保持根目录精简聚焦于代码、脚本、技能与演讲入口。按你的当前目标快速选路：
 
 - **3 分钟装好就用**：[INSTALL.md](../INSTALL.md) → [manual/01-getting-started.md](manual/01-getting-started.md)
+- **企业业务流程与 AI 数字员工落地**：[arch/01-for-architects.md](arch/01-for-architects.md) → [arch/03-for-users.md](arch/03-for-users.md) → [design_doc/25-digital-employee-wave3-anti-vaporware-spec.md](design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)
 - **接入 MCP / Gateway / Shell Shim**：[manual/04-mcp-integration.md](manual/04-mcp-integration.md) → [manual/09-hooks-integration.md](manual/09-hooks-integration.md)
 - **先看架构与实证数据**：[arch/01-for-architects.md](arch/01-for-architects.md) · [markdown/why-agent-needs-agent-body.md](markdown/why-agent-needs-agent-body.md) · [manual/10-benchmark-and-roi.md](manual/10-benchmark-and-roi.md)
 

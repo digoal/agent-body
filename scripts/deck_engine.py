@@ -82,6 +82,8 @@ from deck_visuals import (
     vis_tiered_scan_doors,
     vis_vitals_radar_autonomy,
     vis_wave2_safety_loop,
+    vis_enterprise_digital_employee_loop,
+    vis_wave3_anti_vaporware_scorecard,
 )
 
 __all__ = [
@@ -100,7 +102,8 @@ __all__ = [
     "vis_do_dont_wall", "vis_storage_tri_engine", "vis_parity_console",
     "vis_quality_gates", "vis_three_tier_pyramid", "vis_command_console",
     "vis_agent_usage_mcp_hook_skill", "vis_env_change_to_db_pipeline",
-    "vis_strategic_moat_triad", "vis_roadmap_journey", "vis_wave2_safety_loop", "render_deck",
+    "vis_strategic_moat_triad", "vis_roadmap_journey", "vis_wave2_safety_loop",
+    "vis_enterprise_digital_employee_loop", "vis_wave3_anti_vaporware_scorecard", "render_deck",
 ]
 
 

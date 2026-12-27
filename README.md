@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体（宿主机具身底座）
 
-> **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计的物理身体。**  
-> **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh。
+> **AI 模型是可随时切换的瞬态大脑，Agent Body 是宿主机上永不失忆、防误操作、可审计、可验收的物理身体。**  
+> **六大生理器官 × 单二进制交付**：感官与知识网络 · 小脑 AOPCC 反射 · 海马体与跨大脑连续性 · 规约脊柱与 `L0~L3` 包络 · 性能稳态与安全控制面 · 多体联邦 Mesh——让 AI 安全接入企业业务流程（工单 / CMDB / CI-CD / 数据库 / 研发运维），把对话模型变成**可上岗、可交接、可撤回、可追责、可验收**的 Agent 数字员工。
 
 [![Version](https://img.shields.io/badge/Version-v1.4.3-245A6B.svg)](docs/releases/v1.4.3.md)
 [![Rust](https://img.shields.io/badge/Rust-1.89%2B-BE653B.svg)](https://www.rust-lang.org/)
@@ -40,6 +40,32 @@
 | **微基准 · 单操作检索/防爆压缩（`Bench v4.1` `W1~W22`）** | 探索操作压缩 **`-99.23%`** · 放置 `~30 μs` · 3 跳图 `~120 μs` · FTS5 `~250 μs` | 📏 仅代表单次检索/防爆压缩，不等于整会话账单 |
 
 > 🚀 **正在招募 3–5 位外部开发者参与 30 天实测（`2027-01-08` 公开复盘）**：5 分钟无损接入，真实槽点直投 [Canary Feedback](.github/ISSUE_TEMPLATE/canary_feedback.yml)（详见 [CANARY-RECRUITMENT.md](docs/eval/CANARY-RECRUITMENT.md)）。
+
+---
+
+## 企业业务流程接入：AI Agent 数字员工落地的 6 大确定性优势
+
+当企业把 AI 从“聊天助手”推进到工单处理、CMDB 变更、数据库诊断、CI/CD 研发运维等真实业务流程时，瓶颈往往不是模型不够聪明，而是**缺乏宿主机侧的确定性执行底座**。Agent Body 以 0 新增外部依赖的单二进制形态，补齐数字员工上岗所需的 6 个硬约束：
+
+| 企业落地顽疾 | Agent Body 确定性机制 | 可核验入口与边界 |
+|---|---|---|
+| **跨班次、跨模型失忆与脏经验传导** | `<=300 tok` 脱敏接力胶囊（`session_close` / `handoff_verify` 核验）+ 混合检索 + Append-Only 冲突权威覆盖 + 记忆品质分级治理（`golden`/`healthy`/`cooling`/`low`） | `agent-body brief` · `memory quality\|govern\|override` · `Track 3` 跨会话总 Token **`-47.28%`** |
+| **接入企业工具链与三方 MCP 怕泄密、怕注入** | `mcp --gateway` 统一托管外部企业 MCP，SHA-256 能力钉扎 **Fail-Closed** + 递归注入扫描 + `[[gateway.secret_bindings]]` 零明文凭据句柄注入 + **CaMeL 会话污点 v2**（染污会话写持久化路径或外发强制提级 `ask`，显式 `taint-clear` 须审计留痕） | `agent-body mcp --gateway`（回环 **`P99 < 2ms`**）· `body taint-status\|taint-clear` · 对抗 **`42/42` (0% ASR)** |
+| **业务变更前盲操作、改坏难撤回** | `preflight-edit` 单次合成返回协作锁、影响面爆炸半径与历史踩坑记忆；`undo_checkpoint` v2 写前自动落盘 `<=2 MiB` 微快照（`0700/0600`），支持单文件与 `group_id` 多文件成组原子回滚（记录 `existed_before` 兼容删新建文件，默认 `dry_run=true`） | `agent-body body preflight-edit <path>` · `body undo-list` · `body undo-rollback --group-id <id> --apply` |
+| **无人值守跑飞（死循环 / 未验证提交 / 超预算）** | 三道运行期护栏独立于主模型：`loop_breaker` 阻断同失败命令（3 次）或编辑震荡（4 次）；`verify_gate` 在 `git commit`/`push` 或 Stop 时校验脏源码（默认 `warn`，文案 `[agent-body 验证门禁]`）；`budget_guard` 在 80% 预警、100% 请求人工确认（`[agent-body 预算护栏]`） | 自动随 Hook 生效 · `config.toml` 配置阈值与模式（`off\|warn\|strict`） |
+| **多数字员工并发撞车与责任无法追溯** | `task_claim` 原子任务认领（带单调 `fencing_token`，双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）+ 协作锁/WFG 死锁雷达 + 中央 PDP（`L0~L3`，`P99=28µs`）+ `L1/L2` 双域不可抵赖审计 + 可选 `shim` OS 命令快路径 | `agent-body body task-claim\|task-release\|task-list` · `agent-body shim install`（**`p50=1µs / p99=21µs`**） |
+| **装了不知道有没有用（ROI 难以向管理层证伪）** | **反纸上谈兵 14 项特征记分卡（`FEATURE_CATALOG`）**，边用边采集（**0 额外 LLM Token**），按主指标、反向指标与净省流（`saved - injected`）输出 6 态裁决（`Proven` / `Neutral` / `Vaporware` / `Harmful` / `InsufficientData` / `Uninstrumented`），叠加最近 5 次 `v2_endgame` 快照慢漂移告警 | `agent-body body evolution --features` · `GET /api/v1/body/feature-scorecard` · Prometheus `/metrics` |
+
+### 企业业务流程分层与边界声明（严守“递弱代偿”）
+
+| 层次 | 谁来负责 | 说明 |
+|---|---|---|
+| **业务编排与审批流** | 企业既有 **BPM / ITSM / LangGraph / Dify / CrewAI** | Agent Body **不替代** 业务工作流编排器或主战 ReAct 循环 |
+| **密钥托管与运行隔离** | 企业既有 **Vault / KMS / Docker / gVisor** | Agent Body 仅做句柄引用（`secret_ref` / `[[gateway.secret_bindings]]`）与命令门禁，**不替代** 密钥库或容器沙箱 |
+| **宿主机感知与数字员工控制面** | **Agent Body（本仓库）** | 负责感官事实图谱、跨脑连续性、MCP Gateway 守门、变更前哨/微快照撤回、防跑飞三护栏、并发锁/`task_claim`、双域审计与 14 特征 ROI 记分卡 |
+| **企业主数据与日志中心** | 企业既有 **OLTP 数据库 / SIEM** | `contrib/` 仅提供按需冻结参考桥接（如 `hook_auth_mtls_rbac` / `hook_gov_compliance` / `hook_audit_siem` / `fdw_cmdb_ticket`），不取代企业 SIEM 或 OLTP |
+
+> 注：以上机制均已在 `v1.4.3` 源码与自动化测试中核验；真实生产收益遵循“先观测、后裁决”原则，日常未分组观测样本在记分卡中诚实标注 `observational`（详见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)）。
 
 ---
 
