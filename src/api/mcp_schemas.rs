@@ -89,6 +89,8 @@ pub const DEV_BODY_STATE_ACTIONS: &[&str] = &[
     "session_reclaim",
     "anti_entropy_report",
     "anti_entropy_repair",
+    "evolution_obs",
+    "evolution_snapshot",
     "fact_asset_upsert",
     "fact_segment_upsert",
     "fact_segment_delete",
@@ -159,6 +161,8 @@ pub const ALL_BODY_STATE_ACTIONS: &[&str] = &[
     "session_reclaim",
     "anti_entropy_report",
     "anti_entropy_repair",
+    "evolution_obs",
+    "evolution_snapshot",
     "fact_asset_upsert",
     "fact_segment_upsert",
     "fact_segment_delete",
@@ -973,7 +977,7 @@ mod tests {
         let full_actions = full_body_state["inputSchema"]["properties"]["action"]["enum"]
             .as_array()
             .expect("full action enum");
-        assert_eq!(full_actions.len(), 66);
+        assert_eq!(full_actions.len(), 68);
         assert_eq!(full_actions.len(), ALL_BODY_STATE_ACTIONS.len());
         let full_set: std::collections::HashSet<&str> = full_actions
             .iter()
@@ -995,7 +999,7 @@ mod tests {
         for a in CORE_BODY_STATE_ACTIONS {
             assert!(body_state_action_allowed_in_profile(McpToolProfile::Core, a));
         }
-        for disallowed in ["runtime_mode", "audit_pending_intents", "perf_snapshot"] {
+        for disallowed in ["runtime_mode", "audit_pending_intents", "perf_snapshot", "evolution_obs", "evolution_snapshot"] {
             assert!(!body_state_action_allowed_in_profile(
                 McpToolProfile::Core,
                 disallowed
@@ -1008,6 +1012,9 @@ mod tests {
                 McpToolProfile::Full,
                 disallowed
             ));
+        }
+        for evo in ["evolution_obs", "evolution_snapshot"] {
+            assert!(body_state_action_allowed_in_profile(McpToolProfile::Dev, evo));
         }
 
         for a in DEV_BODY_STATE_ACTIONS {
@@ -1036,7 +1043,7 @@ mod tests {
             .as_array()
             .expect("dev action enum");
         assert_eq!(dev_actions.len(), DEV_BODY_STATE_ACTIONS.len());
-        assert_eq!(dev_actions.len(), 45);
+        assert_eq!(dev_actions.len(), 47);
 
         let full = tool_schemas_for_profile(McpToolProfile::Full);
         let full_body_state = full

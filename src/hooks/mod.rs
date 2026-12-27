@@ -40,6 +40,7 @@ pub mod replay_bench;
 pub(crate) mod replay_bench_helpers;
 pub(crate) mod session_context;
 pub mod sovereign_ledger;
+pub mod telemetry_sink;
 pub mod token_audit;
 pub(crate) mod token_audit_clients;
 pub(crate) mod token_audit_helpers;

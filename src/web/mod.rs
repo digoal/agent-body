@@ -1661,4 +1661,89 @@ mod tests {
         assert_eq!(a_json["data"]["applied_count"].as_u64(), Some(1));
         assert!(std::fs::read_to_string(&src_file).expect("read src").contains("new_utils.py"));
     }
+
+    #[test]
+    fn test_web_body_evolution_get_and_snapshot_post() {
+        use agent_body_sdk::EventQueryFilter;
+        use crate::storage::capabilities::EventLogStore;
+
+        let storage = std::sync::Arc::new(SqliteStorageProvider::open_in_memory().expect("sqlite"));
+        storage.init().expect("init");
+        let start_time = Instant::now();
+        let token = Some("evo-token".to_string());
+
+        let mut headers = std::collections::HashMap::new();
+        headers.insert("authorization".to_string(), "Bearer evo-token".to_string());
+        headers.insert("content-type".to_string(), "application/json".to_string());
+
+        let get_req = HttpRequest {
+            method: Method::Get,
+            path: "/api/v1/body/evolution".to_string(),
+            raw_query: "window=7d&history=5".to_string(),
+            query_params: [
+                ("window".to_string(), "7d".to_string()),
+                ("history".to_string(), "5".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            headers: headers.clone(),
+            body: Vec::new(),
+        };
+        let get_resp = server::WebServer::route_request_arc(
+            &get_req,
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(get_resp.status, StatusCode::OK);
+        let get_json: serde_json::Value =
+            serde_json::from_slice(&get_resp.body).expect("evolution get json");
+        assert_eq!(get_json["data"]["claims"].as_array().map(|a| a.len()), Some(8));
+        assert_eq!(get_json["data"]["window"].as_str(), Some("7d"));
+
+        // Read-only GET must not write snapshots
+        let before = storage
+            .event_query(&EventQueryFilter {
+                stream: Some("evolution_obs".to_string()),
+                ..Default::default()
+            })
+            .expect("query before");
+        assert!(before.is_empty());
+
+        // POST /api/v1/body/evolution/snapshot persists snapshot to kernel_event_log stream "evolution_obs"
+        let post_req = HttpRequest {
+            method: Method::Post,
+            path: "/api/v1/body/evolution/snapshot".to_string(),
+            raw_query: String::new(),
+            query_params: std::collections::HashMap::new(),
+            headers,
+            body: br#"{"window":"7d","history":5}"#.to_vec(),
+        };
+        let post_resp = server::WebServer::route_request_arc(
+            &post_req,
+            storage.clone(),
+            &start_time,
+            &token,
+        );
+        assert_eq!(post_resp.status, StatusCode::OK);
+        let post_json: serde_json::Value =
+            serde_json::from_slice(&post_resp.body).expect("evolution post json");
+        assert!(post_json["data"]["snapshot_id"]
+            .as_str()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false));
+        assert_eq!(
+            post_json["data"]["report"]["claims"]
+                .as_array()
+                .map(|a| a.len()),
+            Some(8)
+        );
+        let after = storage
+            .event_query(&EventQueryFilter {
+                stream: Some("evolution_obs".to_string()),
+                ..Default::default()
+            })
+            .expect("query after");
+        assert_eq!(after.len(), 1);
+    }
 }

@@ -1362,9 +1362,66 @@ def build_talk_06() -> None:
                 ],
                 (f"DQ1~DQ{DQ_CNT} 跑的不是假造的 Mock 数据，而是真实宿主机库表与 PG18 快权重血缘防线。", "真实生产宿主机直测", "green"),
             ),
-            "next": "再看轨道 C：把市面上热门开源竞品拉到同一台机器上实测，结果一目了然。",
+            "next": "除了离线 Benchmark 与生产账本，还要用线上 Claim-vs-Reality 体检台证伪产品断言。",
             "script": (
                 "这里我特别想强调 DQ2：今天下午刚跑完 Phase 45 时，因为我们新写了一批文件还没来得及向量化，DQ2 掉到了 82.5%，门禁毫不留情地亮了红灯；补跑完本地 Ollama 向量化，DQ2 立刻回到 99.5% 全绿。真正的门禁就是敢在自己身上亮红灯。"
+            ),
+        },
+        {
+            "eyebrow": "04.5 · 线上自进化可观测性",
+            "title": "Claim-vs-Reality 体检台：把离线跑分接入线上真实证据",
+            "lead": "复用 <b>kernel_event_log (hook_telemetry / evolution_obs)</b> · <b>8 项断言持续证伪</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "C1~C4 · 核心价值断言",
+                        "title": "ROI · 自愈 · 接力 · 记忆",
+                        "accent": C_TEAL_D,
+                        "bg": C_TEAL_L,
+                        "lines": [
+                            "C1 净省 Token 扣除注入税",
+                            "C2 AOPCC 恢复率目标 >=70%",
+                            "C3 胶囊消费 vs superseded",
+                            ("C4 复用 >=30% · 冲突 <=10%", True),
+                        ],
+                        "foot_lbl": "基线暴露",
+                        "foot_val": "35.2% / 8.3% / 40.0%",
+                    },
+                    {
+                        "tag": "C5~C8 · 稳态与可靠性",
+                        "title": "抗熵增 · SLA · A/B · 延迟",
+                        "accent": C_GREEN,
+                        "bg": C_GREEN_L,
+                        "lines": [
+                            "C5 稳态与 6D 反熵增 >=85",
+                            "C6 最新 full SLA >=90% 省流",
+                            "C7 Shadow A/B >=20 样本",
+                            ("C8 API 失败 <=2% · 巡检 <=10s", True),
+                        ],
+                        "foot_lbl": "诚实护栏",
+                        "foot_val": "ab_shadow=9 标样本不足",
+                    },
+                    {
+                        "tag": "1:1:1 · 纵向演进快照",
+                        "title": "6h 巡检快照与指标",
+                        "accent": C_CLAY,
+                        "bg": C_CLAY_L,
+                        "lines": [
+                            "CLI: body evolution --snapshot",
+                            "MCP: evolution_obs (Dev/Full)",
+                            "Web: /api/v1/body/evolution",
+                            ("Prometheus 4 项实时 Gauge", True),
+                        ],
+                        "foot_lbl": "反膨胀红线",
+                        "foot_val": "0 新表 · 0 新 SPI · 0 新工具",
+                    },
+                ],
+                ("合成满分只能证明机制可工作；evolution_obs 持续检验现网到底兑现了几成。", "Product Self-Evolution Observability", "teal"),
+            ),
+            "next": "再看轨道 C：把市面上热门开源竞品拉到同一台机器上实测，结果一目了然。",
+            "script": (
+                "离线合成基准 W1~W22 与 DQ1~DQ12 验证的是机制本身是否按设计工作，但真正的工程诚实在于追问：放到真实宿主机跑一个月后，到底兑现了几成？\n"
+                "因此我们在零新表、零新 SPI、零新 MCP 工具下接入 `evolution_obs`：升级前宿主机基线就抓出 AOPCC 恢复率 35.2%（含 70 起 `edit_file` target 不匹配）、记忆复用 8.3%（冲突 22.2%）、胶囊 `superseded` 40.0%、`ab_shadow` 仅 9 样本。所有问题化作 P0/P1/P2 信号，直接指导下一波优化。"
             ),
         },
         {
@@ -1477,7 +1534,7 @@ def build_talk_06() -> None:
                 ["架构切面", "精确规模与实测状态", "对应硬门禁", "状态"],
                 [
                     ["存储与基准", f"{TABLE_CNT} 表 · {SPI_CNT}+13 窄 SPI · Bench v{BENCH_VER} (W1~{WL_CNT}/M1~{MICRO_CNT}/DQ1~{DQ_CNT}) · ColdExportReport API", "M0–M4 压测套件 + bench", "PASS"],
-                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 14 工作台 · 66 actions · /metrics", "test_web_parity + body metrics", "PASS"],
+                    ["协议与可观测", f"{TOOL_CNT} 原生 MCP · {CLI_CNT} CLI · Web 14 工作台 · 68 actions · /metrics", "test_web_parity + body metrics", "PASS"],
                     ["微内核/扩展", f"{KERNEL_CNT} kernel · {CONTRIB_CNT} contrib 五件套 · {DIST_CNT} 精简版 3.9~6.7M", "make arch-check + self-check", "PASS"],
                     ["文档与演说", "EVOLUTION_GUIDE + 手册 + 4 SKILL + 17 份 HTML 演说 (9 旗舰/专题生成)", "evolution-check + Playwright", "PASS"],
                 ],
@@ -1592,8 +1649,8 @@ def build_index_hub() -> None:
          ["MemoryRecord v2", "品质治理/重编译", "150t 发光胶囊"]),
         ("05", "纵深安全、双域审计与多体联邦", "05-security-audit-evolution-mesh.html", "30 min · 17 页", "shield", C_TEAL_2,
          ["中央 PDP/IFC", "M3 供应链钉扎", "M4 联邦/CoW"]),
-        ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 13 页", "trophy", C_GOLD,
-         ["长任务 -47.3% · 微基准 -99.2%", "四赛道 VS 擂台", f"{TEST_CNT} 测 · 微内核"]),
+        ("06", f"三轨实证 Benchmark v{BENCH_VER} 与微内核工程", "06-empirical-benchmark-engineering.html", "30 min · 14 页", "trophy", C_GOLD,
+         ["长任务 -47.3% · 微基准 -99.2%", "线上 8 断言体检台", f"{TEST_CNT} 测 · 微内核"]),
     ]
 
     def _mini_icon_svg(ic_name: str, col: str) -> str:
@@ -1749,7 +1806,7 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card" href="presentation.html">
       <div class="dc-head">
         {_mini_icon_svg("rocket", C_TEAL)}
-        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">25 页 · 22~30 分钟 · 全定制视觉图解</span></div>
+        <div class="dc-top-col"><span>ROADSHOW · 对外路演版</span><span class="dc-meta">26 页 · 22~30 分钟 · 全定制视觉图解</span></div>
       </div>
       <h2>Agent 本体对外路演版（presentation.html）</h2>
       <div class="chips">
@@ -1761,11 +1818,11 @@ h1{{font-family:var(--f-r);font-size:40px;font-weight:700;margin-top:10px;letter
     <a class="hero-card clay" href="agent-body-deck.html">
       <div class="dc-head">
         {_mini_icon_svg("gear", C_CLAY)}
-        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">34 页 · 60~75 分钟 · 内核架构图谱</span></div>
+        <div class="dc-top-col"><span>TECHNICAL EXCHANGE · 深度交流版</span><span class="dc-meta">35 页 · 60~75 分钟 · 内核架构图谱</span></div>
       </div>
       <h2>Agent 本体深度技术交流版（agent-body-deck.html）</h2>
       <div class="chips">
-        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">66 body_state action</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
+        <span class="chip">{MOD_CNT} 模块 / {SPI_CNT} SPI</span><span class="chip">68 body_state action</span><span class="chip">evolution_obs 8断言</span><span class="chip">多模态切片+手工录入</span><span class="chip">Append-Only 覆盖DAG</span><span class="chip">冷库/4D防重/回收</span>
         <span class="chip">6D 反熵增引擎</span><span class="chip">600% CPU 压降曲线</span><span class="chip">{CONTRIB_CNT} Contrib 扩展</span><span class="chip">M0–M4 终局控制面</span><span class="chip">v1.4 Bus/Gateway/Shim</span>
       </div>
       <span class="dc-go">打开深度交流版 →</span>

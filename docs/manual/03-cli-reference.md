@@ -45,7 +45,7 @@ agent-body [OPTIONS] <COMMAND>
 | `bench` | 运行 `v4.1` 实证 Benchmark（`W1~W22` / `M1~M6` / `DQ1~DQ12` / `COMP-C1~C4`）与 `PR-01~16` 账本 | 实证效能评测与回归对比 |
 | `feedback` | `user_feedback.md` 双向管理、`reconcile` 对账、`P1~P5` 探针与 `anti-entropy` 6D 反熵增巡检修复 | 反馈闭环与自进化体检 |
 | `audit` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、DuckDB OLAP 与自进化 | 行为溯源与数据驱动进化 |
-| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` / `session` (临时实证资源账本与回收) | 跨大脑连续性、稳态治理、性能诊断与资源回收 |
+| `body` | Agent 本体中枢：`manifest` / `vitals` / `envelope` / `handoff` / `resume` / `heal` / `peers` / `perf-*` / `evolution` / `session` (临时实证资源账本与回收) | 跨大脑连续性、稳态治理、性能诊断、自进化体检与资源回收 |
 
 ---
 
@@ -719,6 +719,7 @@ agent-body [OPTIONS] <COMMAND>
   - `sessions [--ttl-secs 60] [--limit 50] [--json]`: 实时会话活动视图，逐会话列出 `agent_id` / `session_id` / 父会话 / 客户端 / 当前动作 / 事件与 MCP/Hook 计数 / 错误数 / 上下文水位 / P95 耗时 / 最慢工具（Phase 87）。
   - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
   - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
+  - `evolution [--window 24h|7d|30d|all] [--snapshot] [--history 10] [--json]`: 产品自进化可观测性 **Claim-vs-Reality 体检台**（0 新表 / 0 新 SPI / 0 新 MCP 工具）：评估 `C1~C8` 共 8 项可证伪断言（净 Token ROI、AOPCC 自愈率、跨大脑连续性、记忆复用与冲突率、稳态与抗熵增、Benchmark SLA、Shadow A/B 样本充分性、运行时延迟与可靠性），输出 `P0/P1/P2` 进化信号、失败聚类（`FailureCluster`）与 CLI/MCP 采纳度（活跃 vs 暗功能）；传 `--snapshot` 时将纵向快照写入 `kernel_event_log`（stream `"evolution_obs"`）并计算趋势差分（`regressions` / `improvements`）。
   - `approve --action <ACTION> [--target <TARGET>] [--issued-by <USER>] [--ttl-secs 300] [--json]`: 签发带外一次性 L2 审批令牌（用于 `lock_force_release` / `env_gc` / `link_repair_apply` / `runtime_mode_update` 等高风险操作，防 AI 自确认、原子防重放）。
 - **调用示例**:
   ```bash
@@ -738,6 +739,8 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body sessions --ttl-secs 60
   agent-body body tool-stats --window-secs 3600 --sort-by p95
   agent-body body dashboard --ttl-secs 60 --top-n 5
+  agent-body body evolution --window 7d --history 10
+  agent-body body evolution --window 7d --snapshot --json
   ```
 
 ---

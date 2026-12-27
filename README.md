@@ -208,7 +208,7 @@ flowchart LR
 
 | 维度 | 实测指标 | 校验入口 |
 |---|---|---|
-| **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `66` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `37` SQLite 表 · 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
+| **规模与纯度** | `27` 顶层模块 · `43` MCP（`body_state` `68` actions） / `34` CLI / Web `1:1:1` 对齐 · `66` 核心 SPI + `13` 窄 SPI / `37` SQLite 表 · 微内核 `3` crates + `11` `contrib/` | `make evolution-check` / `make arch-check` |
 | **测试与门禁** | **1190 项全工作区自动化测试**（`29` 套集成套件，`0 failed`）· `0` `unwrap`/`expect` · `0` `>1000L` 文件 · `18/18` `WaitEventId` | `make quality-gate && make test` |
 | **控制面 SLA（v1.3 / v1.4）** | PDP `P99=28µs` · 对抗 **`42/42` (0% ASR)** · 稀疏 PPR `P95=2.408ms` · `VQueue` 抖动 **`-8.87%`** · Gateway **`P99 < 2ms`** · Shim 快路径 **`p50=1µs / p99=21µs`** | `cargo test --test m1_security_adversarial` 等 |
 | **Bench `v4.1` & 视觉验真** | `W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` · Playwright WebUI **10 视图 / 14 工作台**与 17 份演说 HTML 零溢出/零重叠 | `make verify-webui` / `make verify-decks` |

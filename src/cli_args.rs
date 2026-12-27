@@ -428,6 +428,17 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "产品自我进化可观测性体检（8 项 Claim-vs-Reality 可证伪断言与纵向趋势快照）")]
+    Evolution {
+        #[arg(long, default_value = "7d")]
+        window: String,
+        #[arg(long, default_value_t = false)]
+        snapshot: bool,
+        #[arg(long, default_value_t = 10)]
+        history: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     #[command(about = "输出 Prometheus / OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件与进程遥测）")]
     Metrics {
         #[arg(long, default_value = "prometheus", help = "输出格式: prometheus | json")]

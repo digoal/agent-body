@@ -18,6 +18,9 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-runtime-save")?.addEventListener("click", saveBodyRuntimeMode);
   document.getElementById("btn-body-ab-compare")?.addEventListener("click", runBodyAbCompare);
   document.getElementById("btn-body-ab-refresh")?.addEventListener("click", loadBodyRuntimeAndAb);
+  document.getElementById("btn-body-evo-refresh")?.addEventListener("click", loadBodyEvolution);
+  document.getElementById("btn-body-evo-snapshot")?.addEventListener("click", triggerBodyEvolutionSnapshot);
+  document.getElementById("body-evo-window")?.addEventListener("change", loadBodyEvolution);
 });
 
 async function loadBodyWorkbench() {
@@ -96,6 +99,7 @@ async function loadBodyWorkbench() {
     }
     loadBodyPerfReport(true);
     loadBodyRuntimeAndAb();
+    loadBodyEvolution();
   } catch (e) {
     const orgBox = document.getElementById("body-organs-box");
     if (orgBox) orgBox.innerHTML = `<div class="empty">加载本体中枢失败: ${esc(e.message)}</div>`;
@@ -507,6 +511,173 @@ async function triggerBodyPerfTune() {
   } catch (e) {
     setPerfActionBanner(`❌ L1 性能自调优失败: ${e.message}`, true);
     showToast(`L1 性能自调优失败: ${e.message}`, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = oldText; }
+  }
+}
+
+/* ─── 产品自进化可观测性 · Claim-vs-Reality 体检台 ───────────────────── */
+function evoStatusBadgeHtml(status) {
+  const s = String(status || "").toLowerCase();
+  if (s === "pass") return `<span class="badge badge-ok">PASS</span>`;
+  if (s === "partial") return `<span class="badge badge-warn">PARTIAL</span>`;
+  if (s === "miss") return `<span class="badge badge-err">MISS</span>`;
+  return `<span class="badge">NO_DATA</span>`;
+}
+
+function evoCategoryLabel(cat) {
+  switch (String(cat || "")) {
+    case "unmet_claim": return "未达预期";
+    case "optimization": return "可优化";
+    case "missing_capability": return "疑似能力缺失";
+    case "dark_feature": return "低频/休眠能力";
+    default: return String(cat || "未知");
+  }
+}
+
+function renderBodyEvolutionReport(rep) {
+  const sumBox = document.getElementById("body-evo-summary-box");
+  const claimsBox = document.getElementById("body-evo-claims-box");
+  const sigBox = document.getElementById("body-evo-signals-box");
+  const histBox = document.getElementById("body-evo-history-box");
+
+  const counts = rep.claim_counts || {};
+  const score = Number(rep.overall_readiness_score || 0);
+  const verdict = String(rep.overall_verdict || "-");
+  const verdictCls = verdict.includes("READY") || verdict.includes("PASS") || score >= 80
+    ? "badge-ok"
+    : (score >= 55 ? "badge-warn" : "badge-err");
+  const trend = rep.trend || null;
+  const trendHtml = trend
+    ? `<span class="badge ${trend.readiness_score_delta >= 0 ? "badge-ok" : "badge-warn"}">Δ ${trend.readiness_score_delta >= 0 ? "+" : ""}${Number(trend.readiness_score_delta || 0).toFixed(1)} (vs ${esc(String(trend.previous_snapshot_at || "").slice(0, 19))})</span>`
+    : `<span class="muted-text" style="font-size:12px;">暂无历史快照基线</span>`;
+
+  if (sumBox) {
+    sumBox.innerHTML = `
+      <div class="summary-kpi-row">
+        <div class="summary-kpi"><span class="sk-label">综合就绪分</span><span class="sk-val">${score.toFixed(1)} / 100</span></div>
+        <div class="summary-kpi"><span class="sk-label">总评状态</span><span class="sk-val"><span class="badge ${verdictCls}">${esc(verdict)}</span></span></div>
+        <div class="summary-kpi"><span class="sk-label">断言分布</span><span class="sk-val" style="font-size:13px;">PASS ${counts.pass ?? 0} · PARTIAL ${counts.partial ?? 0} · MISS ${counts.miss ?? 0} · NO_DATA ${counts.insufficient_data ?? 0}</span></div>
+        <div class="summary-kpi"><span class="sk-label">趋势差分</span><span class="sk-val" style="font-size:12px;">${trendHtml}</span></div>
+      </div>`;
+  }
+
+  if (claimsBox) {
+    const claims = Array.isArray(rep.claims) ? rep.claims : [];
+    claimsBox.innerHTML = claims.length ? `
+      <div style="overflow-x:auto;">
+        <table class="data-table" style="width:100%;font-size:12px;">
+          <thead>
+            <tr>
+              <th>断言承诺 (Promise)</th>
+              <th>目标阈值 (Target)</th>
+              <th>实测摘要 (Observed)</th>
+              <th style="text-align:right;">样本</th>
+              <th>结论</th>
+              <th>差距与行动建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${claims.map((c) => `
+              <tr>
+                <td><strong class="mono" style="font-size:11px;">${esc(c.id)}</strong><div>${esc(c.name || "")}</div><div class="muted-text" style="font-size:11px;">${esc(c.advertised_claim || "")}</div></td>
+                <td class="mono" style="font-size:11px;">${esc(c.target_threshold || "-")}</td>
+                <td>${esc(c.observed_summary || "-")}</td>
+                <td style="text-align:right;" class="mono">${c.sample_size ?? 0}</td>
+                <td>${evoStatusBadgeHtml(c.status)}<div class="muted-text mono" style="font-size:10px;margin-top:2px;">${Number(c.score_pct || 0).toFixed(1)}</div></td>
+                <td><div>${esc(c.gap_summary || "-")}</div><div class="muted-text" style="font-size:11px;">${esc(c.recommended_action || "")}</div></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>` : `<div class="empty">暂无断言数据</div>`;
+  }
+
+  if (sigBox) {
+    const signals = Array.isArray(rep.signals) ? rep.signals : [];
+    const clusters = Array.isArray(rep.missing_capability_clusters) ? rep.missing_capability_clusters : [];
+    const sigHtml = signals.length ? signals.map((s) => {
+      const pCls = s.priority === "P0" ? "badge-err" : (s.priority === "P1" ? "badge-warn" : "");
+      return `<div class="list-item">
+        <div class="item-top" style="flex-wrap:wrap;gap:6px;">
+          <div><span class="badge ${pCls}" style="margin-right:6px;">${esc(s.priority)}</span><span class="badge" style="margin-right:6px;">${esc(evoCategoryLabel(s.category))}</span><strong>${esc(s.title)}</strong></div>
+          <span class="muted-text mono" style="font-size:11px;">${esc(s.signal_id)}</span>
+        </div>
+        <div class="muted-text" style="font-size:12px;">${esc(s.evidence || "")}</div>
+        <div style="font-size:11px;margin-top:2px;">建议: ${esc(s.suggested_fix || "")}</div>
+      </div>`;
+    }).join("") : `<div class="badge badge-ok">✅ 当前窗口暂无开放进化信号</div>`;
+
+    const clHtml = clusters.length ? `
+      <div class="mt-8">
+        <strong style="font-size:12px;">🧩 高频缺失能力聚类 (${clusters.length})</strong>
+        <table class="data-table mt-4" style="width:100%;font-size:12px;">
+          <thead><tr><th>动作</th><th>签名</th><th style="text-align:right;">次数</th><th>样本摘要</th><th>建议能力</th></tr></thead>
+          <tbody>${clusters.map((cl) => `
+            <tr>
+              <td class="mono">${esc(cl.action)}</td>
+              <td class="mono">${esc(cl.signature)}</td>
+              <td style="text-align:right;" class="mono">${cl.count ?? 0}</td>
+              <td class="muted-text">${esc(cl.sample_snippet || "")}</td>
+              <td>${esc(cl.suggested_capability || "")}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>` : "";
+
+    sigBox.innerHTML = `<div class="mt-4"><strong style="font-size:12px;">🚦 优先级进化信号队列 (${signals.length})</strong><div class="mt-4">${sigHtml}</div>${clHtml}</div>`;
+  }
+
+  if (histBox) {
+    const snaps = Array.isArray(rep.recent_snapshots) ? rep.recent_snapshots : [];
+    histBox.innerHTML = snaps.length ? `
+      <div style="padding:8px 10px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+        <strong style="font-size:12px;">📈 纵向进化快照历史 (${snaps.length})</strong>
+        <div class="mt-4" style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${snaps.map((sn) => `
+            <div style="padding:6px 10px;background:var(--panel);border:1px solid var(--border);border-radius:6px;font-size:11px;min-width:170px;">
+              <div class="mono" style="font-weight:600;">${esc(String(sn.snapshot_id || "").slice(0, 18))}</div>
+              <div>评分 <strong>${Number(sn.overall_readiness_score || 0).toFixed(1)}</strong> · <span class="badge">${esc(sn.overall_verdict || "-")}</span></div>
+              <div class="muted-text">MISS ${sn.miss_count ?? 0} · 信号 ${sn.open_signals ?? 0} · ${esc(String(sn.captured_at || "").replace("T", " ").slice(0, 19))}</div>
+            </div>`).join("")}
+        </div>
+      </div>` : `<div class="muted-text" style="font-size:12px;">尚无已落盘的进化快照，点击「📸 落盘进化快照」建立纵向演进基线。</div>`;
+  }
+}
+
+async function loadBodyEvolution() {
+  const win = document.getElementById("body-evo-window")?.value || "7d";
+  mirrorBlackScreen(
+    `agent-body body evolution --window ${win} --history 10`,
+    "body_state",
+    { action: "evolution_obs", window: win, limit: 10 }
+  );
+  try {
+    const rep = await apiGet(`/api/v1/body/evolution?window=${encodeURIComponent(win)}&history=10`);
+    renderBodyEvolutionReport(rep);
+  } catch (e) {
+    const sumBox = document.getElementById("body-evo-summary-box");
+    if (sumBox) sumBox.innerHTML = `<div class="empty">加载产品自进化体检失败: ${esc(e.message)}</div>`;
+  }
+}
+
+async function triggerBodyEvolutionSnapshot() {
+  const btn = document.getElementById("btn-body-evo-snapshot");
+  const oldText = btn ? btn.innerText : "";
+  const win = document.getElementById("body-evo-window")?.value || "7d";
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 落盘中..."; }
+  mirrorBlackScreen(
+    `agent-body body evolution --window ${win} --history 10 --snapshot`,
+    "body_state",
+    { action: "evolution_snapshot", window: win, limit: 10 }
+  );
+  try {
+    const res = await apiPost("/api/v1/body/evolution/snapshot", { window: win, history: 10 });
+    const sid = res.snapshot_id || "-";
+    showToast(`📸 已落盘进化快照: ${sid}`, false);
+    if (res.report) renderBodyEvolutionReport(res.report);
+  } catch (e) {
+    showToast(`落盘进化快照失败: ${e.message}`, true);
   } finally {
     if (btn) { btn.disabled = false; btn.innerText = oldText; }
   }

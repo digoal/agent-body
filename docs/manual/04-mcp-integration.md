@@ -65,9 +65,9 @@ sequenceDiagram
 | 档位 (`mcp_profile`) | 工具数 | `body_state` 可用 `action` | `include_receipt` (`body_brief` / `body_memory_search`) | 记忆退役 / 历史追溯 (`retire_id` / `history_id`) |
 |---|---|---|---|---|
 | **`core`（默认，别名 `minimal`）** | **10**（`tools` 数组 `3,589 B` / `result` `3,599 B`，较 `full` 省 **`92.6%`**） | `7` 个：`manifest`, `vitals`, `envelope`, `handoff_save`（必填 `goal_summary`，兼容别名 `goal`）, `handoff_resume`, `heal`, `locks`（配合 `lock_action`: `list`/`check`/`acquire`/`renew`/`release`；`core` 精简保留 `23` 个常用参数，含 `scope`, `holder_agent`, `fencing_token`, `approval_token`） | ✅ **已内置可用** | 请用 CLI：`agent-body memory audit --retire-id <ID>`（追溯用 `--history-id <ID>`） |
-| **`dev`** | **18**（`tools` 数组 `28,911 B`，较 `full` 省 **`40.7%`**） | `45` 个（`DEV_BODY_STATE_ACTIONS`）：在 `core` 基础上开放 `sovereign_ledger`、`fact_*`、`memory_{quarantine,demoted,conflicts,override,detail,quality,boost,downweight,govern}`、`skill_*`、`artifacts_*`/`artifact_*`、`session_*`、`anti_entropy_*`、`asset_segments`、`sessions`、`tool_stats`、`dashboard` 等（屏蔽 `memory_demote`, `memory_restore`, `runtime_mode`, `peers`, `perf_*`, `audit_pending_intents`, `memory_trust_update` 等运维动作） | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`ops`** | **20**（`tools` 数组 `30,623 B`，较 `full` 省 **`37.1%`**；非 `core10` 的 10 个工具默认标注 `defer_loading: true`） | `66` 个（与 `full` 共享 `ALL_BODY_STATE_ACTIONS`）：含 `sovereign_ledger`, `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `memory_trust_update`, `audit_pending_intents` 及全部 `fact_*`/`skill_*`/`session_*`/`anti_entropy_*`/`memory_*` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
-| **`full`** | **43**（`tools` 数组 `48,716 B`） | `66` 个（`ALL_BODY_STATE_ACTIONS`，同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
+| **`dev`** | **18**（`tools` 数组 `28,911 B`，较 `full` 省 **`40.7%`**） | `47` 个（`DEV_BODY_STATE_ACTIONS`）：在 `core` 基础上开放 `evolution_{obs,snapshot}`、`sovereign_ledger`、`fact_*`、`memory_{quarantine,demoted,conflicts,override,detail,quality,boost,downweight,govern}`、`skill_*`、`artifacts_*`/`artifact_*`、`session_*`、`anti_entropy_*`、`asset_segments`、`sessions`、`tool_stats`、`dashboard` 等（屏蔽 `memory_demote`, `memory_restore`, `runtime_mode`, `peers`, `perf_*`, `audit_pending_intents`, `memory_trust_update` 等运维动作） | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`ops`** | **20**（`tools` 数组 `30,623 B`，较 `full` 省 **`37.1%`**；非 `core10` 的 10 个工具默认标注 `defer_loading: true`） | `68` 个（与 `full` 共享 `ALL_BODY_STATE_ACTIONS`）：含 `evolution_{obs,snapshot}`, `sovereign_ledger`, `peers`, `runtime_mode`, `ab_report`, `ab_compare`, `metrics`, `perf_*`, `memory_trust_update`, `audit_pending_intents` 及全部 `fact_*`/`skill_*`/`session_*`/`anti_entropy_*`/`memory_*` | ✅ **可用** | 请用 CLI：`agent-body memory audit`（或切至 `full`） |
+| **`full`** | **43**（`tools` 数组 `48,716 B`） | `68` 个（`ALL_BODY_STATE_ACTIONS`，同 `ops`） | ✅ **可用** | ✅ **唯一暴露 `body_memory_audit` 工具**（参数含 `retire_id` / `history_id` / `expected_version` 等） |
 
 > **`core` 档位（别名 `minimal`）10 个核心工具清单**：`body_brief`、`body_placement_suggest`、`body_asset_search`、`body_memory_add`、`body_memory_search`、`body_port_check`、`body_links_impact`、`body_fact_query`、`body_hook_pre`、`body_state`。
 
@@ -157,9 +157,9 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 | `body_benchmark` | 实证 Benchmark v4.1 对照评测（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4`）与生产效能账本（`PR-01~16`） | `action`, `suite`, `track`, `save`, `run_id`, `run_a`, `run_b`, `window`, `tool_filter`, `format`, `limit` |
 | `body_feedback` | 使用反馈总账 (`user_feedback.md`) 读写沉淀、`reconcile` 信息新鲜度对账与 `P1~P5` 自进化对比探针 | `action`, `category`, `priority`, `title`, `evidence`, `target`, `auto_heal`, `auto_feedback` |
 | `body_audit_query` | 双域全链路行为审计 (`IN_AGENT` + `OUT_OF_AGENT`)、因果钻取、DuckDB OLAP 导出与租约滑窗自进化 | `action`, `domain`, `actor_kind`, `category`, `outcome`, `trace_id`, `session_id`, `target_contains`, `filter_action`, `window`, `days`, `limit`, `auto_feedback`, `output_path` |
-| `body_state` | Agent 本体中枢（**66 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**记忆血缘/品质治理 (`memory_detail/quality/boost/downweight/govern`)、跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 66 action 分类字典 |
+| `body_state` | Agent 本体中枢（**68 个原生 action**，不膨胀工具总数）：六器官自省、五维稳态、接力胶囊、自愈、协作锁、三态运行模式、性能剖析、会话观测、**产品自进化可观测性 (`evolution_obs`/`evolution_snapshot`，仅 `dev`/`ops`/`full` 开放)、记忆血缘/品质治理 (`memory_detail/quality/boost/downweight/govern`)、跨大脑主权效能账本 (`sovereign_ledger`)、记忆降级/冲突覆盖、多模态切片、SKILL 冷库、多 Agent 资产防重、实证环境回收、6D 反熵增、事实层 10 项手工录入与认识论反馈** | `action` 见下方 68 action 分类字典 |
 
-> [!IMPORTANT] **`body_state` 全量 66 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
+> [!IMPORTANT] **`body_state` 全量 68 个原生 Action 分类字典**（已严格对齐 `src/api/mcp_schemas.rs` 中 `ALL_BODY_STATE_ACTIONS`，工具总数维持 43）：
 >
 > | 领域 | 数量 | Action 清单 |
 > |---|---:|---|
@@ -173,6 +173,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 > | **多 Agent 资产 4D 防重** | 4 | `artifacts_sync`, `artifacts_collisions`, `artifact_check_create`, `artifact_promote_canonical` |
 > | **会话临时实证资源账本回收** | 3 | `session_resources`, `session_register_resource`, `session_reclaim` |
 > | **活元数据 6D 反熵增** | 2 | `anti_entropy_report`, `anti_entropy_repair` |
+> | **产品自进化可观测性（`dev`/`ops`/`full`）** | 2 | `evolution_obs`（`L0Observe` 只读评分卡，参数 `window`, `limit`）, `evolution_snapshot`（`L1Autonomic` 落盘快照至 `kernel_event_log` stream `"evolution_obs"`）；**不包含在 `core` 档**（维持 `core10 = 3,589 B`） |
 > | **跨大脑主权效能与护城河账本** | 1 | `sovereign_ledger`（参数：`client`, `latest`；开放于 `dev`/`ops`/`full`） |
 > | **事实层统一手工收工录入与认识论反馈** | 10 | `fact_asset_upsert`, `fact_segment_upsert`, `fact_segment_delete`, `fact_node_upsert`, `fact_node_delete`, `fact_nodes_list`, `fact_edge_upsert`, `fact_edge_delete`, `fact_edge_feedback`, `fact_edges_list` |
 >

@@ -185,6 +185,20 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
         "aopcc_recovery"
     } else if hint.contains("[agent-body 效能处方]") {
         "remedy"
+    } else if hint.contains("[agent-body 跨会话 ReadLedger")
+        || hint.contains("[agent-body ReadLedger")
+    {
+        "read_ledger"
+    } else if hint.contains("[agent-body Token 护栏")
+        || hint.contains("[agent-body 命令改写")
+        || hint.contains("[agent-body TokenGuard")
+    {
+        "token_guard"
+    } else if hint.contains("[agent-body 跨大脑接力")
+        || hint.contains("[agent-body 接力胶囊")
+        || hint.contains("[Agent Body 接力胶囊")
+    {
+        "handoff_capsule"
     } else {
         "unknown"
     }
@@ -318,6 +332,28 @@ mod tests {
             record_injection("test-iso-should-not-write", "[agent-body 效能处方] noop");
             let after = fs::metadata(&live_path).map(|m| m.len()).unwrap_or(0);
             assert_eq!(before, after, "cargo test must not mutate live injection ledger");
+        }
+    }
+
+    #[test]
+    fn test_classify_injection_source_all_markers() {
+        let cases = [
+            ("[agent-body 文件骨架导览] foo.rs", "outline"),
+            ("[agent-body 水位档位切换: compact (55.0%)]", "watermark"),
+            ("[agent-body AOPCC 自愈处方 | timeout]", "aopcc_recovery"),
+            ("[agent-body 效能处方] 减少整读", "remedy"),
+            ("[agent-body 跨会话 ReadLedger 摘要复用] a.rs", "read_ledger"),
+            ("[agent-body ReadLedger] 文件 a.rs 已读取", "read_ledger"),
+            ("[agent-body Token 护栏] 已裁剪", "token_guard"),
+            ("[agent-body 命令改写] 已注入上限", "token_guard"),
+            ("[agent-body TokenGuard] blocked", "token_guard"),
+            ("[agent-body 跨大脑接力] cp-1", "handoff_capsule"),
+            ("[agent-body 接力胶囊] cp-2", "handoff_capsule"),
+            ("[Agent Body 接力胶囊] cp-3", "handoff_capsule"),
+            ("完全未知的提示文本", "unknown"),
+        ];
+        for (hint, expected) in cases {
+            assert_eq!(classify_injection_source(hint), expected, "hint={hint}");
         }
     }
 }

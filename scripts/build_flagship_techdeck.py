@@ -97,11 +97,11 @@ def build_tech_deck() -> None:
                     (f"{TEST_CNT} 测", f"Bench v{BENCH_VER} 全绿", C_CLAY),
                 ],
                 theme="tech_arch",
-                right_tag=f"图解工程蓝图 · 深度技术交流版 (34 页)",
+                right_tag=f"图解工程蓝图 · 深度技术交流版 (35 页)",
             ),
             "script": (
-                "各位技术同行好，这份 34 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
-                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、66 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
+                "各位技术同行好，这份 35 页的 Deck 是 Agent Body 的完整架构深度交流版，大约 55 到 70 分钟。\n"
+                f"今天我们全部用工程原理图、网络拓扑和实测曲线直穿核心：{MOD_CNT} 个 Rust 模块、{SPI_CNT} 个核心存储 SPI + 13 个窄能力 SPI、{TABLE_CNT} 张 SQLite 表、68 个 `body_state` 原生治理 action、AOPCC 期望代价数学边界、活体治理 9 大产品特色、产品自进化可观测性 (`evolution_obs`)、跨大脑主权账本 `SovereignLedgerEngine`、内生 Wait Events / 性能体检差分 / Prometheus `/metrics` 与 W3C Trace 性能工程，以及 v1.3.0 M0–M4 终局控制面与 v{APP_VER} RFC 24 脑体神经总线（MCP Gateway × Opt-In Shell Shim）实践。"
             ),
         },
         # 02 第一性原理 · 蒙眼大脑为何注定撞墙
@@ -668,10 +668,70 @@ def build_tech_deck() -> None:
                     "teal",
                 ),
             ),
-            "next": "业务与生态有了反熵增引擎，再看本体自身内核性能如何观测：数据库级 Wait Events。",
+            "next": "反熵增之后，再看用现网证据持续证伪的产品自进化可观测性引擎。",
             "script": (
                 "多 Agent 并行工作一段时间后，三个工程隐患必然爆发：重复造脚本、临时测试环境忘了关、元数据慢慢漂移发霉。\n"
                 "左边是 `agent_artifacts` 统一注册表，按同名异源、内容哈希、描述 Jaccard 相似度、端口路径四维检测碰撞；中间是 `session_resources/<session_id>.jsonl` 会话资源账本，支持 `dry-run` 与 `--apply` 白名单回收，如果标记为 `reusable_env`，系统先自动生成 `<workspace>/note/`（可通过 `--note-dir` 指定）备忘笔记交代物料和用法，再安全停服；右边是 `AntiEntropyEngine` 六维扫描与一键修复，且修复了 `FreshnessReconciler` 同步刷新正文与分段，达成 CLI/MCP/Web 三端 6D 全对等。"
+            ),
+        },
+        # 新增技术页 3.5 · 产品自进化可观测性 (evolution_obs)
+        {
+            "eyebrow": "18.8 · PRODUCT SELF-EVOLUTION OBSERVABILITY (evolution_obs)",
+            "title": "产品自进化可观测性：8 断言评分卡 × 失败聚类 × 纵向快照",
+            "lead": "telemetry_sink.rs · <b>ProductEvolutionEngine (C1~C8)</b> · <b>kernel_event_log</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "SINK · hook_telemetry",
+                        "title": "运行时遥测零新表落盘",
+                        "icon": "database",
+                        "metric": "0 新表",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "distill/read_ledger/guard 持久化",
+                            "SessionStart 零 SQLite 写入",
+                            ("7 类注入来源消除 unknown", True),
+                        ],
+                        "foot_val": "src/hooks/telemetry_sink.rs",
+                    },
+                    {
+                        "tag": "ENGINE · C1~C8",
+                        "title": "Claim-vs-Reality 评分卡",
+                        "icon": "audit",
+                        "metric": "8 断言",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "P0/P1/P2 信号 + 失败聚类",
+                            "CLI/MCP 活跃 vs 暗功能统计",
+                            ("ab_shadow <20 标样本不足", True),
+                        ],
+                        "foot_val": "feedback/product_evolution.rs",
+                    },
+                    {
+                        "tag": "SURFACE · 1:1:1 + 指标",
+                        "title": "6h 快照 + Prometheus",
+                        "icon": "radar",
+                        "metric": "4 指标",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "scheduler 步骤 7.8 自动落盘",
+                            "DEV=47 / ALL=68 action 暴露",
+                            ("core10 维持 3,589 B 零膨胀", True),
+                        ],
+                        "foot_val": "body evolution / /metrics",
+                    },
+                ],
+                bottom_banner=(
+                    "升级前基线 (2026-12-27)：恢复 35.2% (70 edit_file) · 记忆复用 8.3% · superseded 40.0% · A/B 9 样本。",
+                    "EVOLUTION_OBS",
+                    "teal",
+                ),
+            ),
+            "next": "业务与生态有了反熵增引擎，再看本体自身内核性能如何观测：数据库级 Wait Events。",
+            "script": (
+                "为了防止离线 Benchmark 满分的虚假安全感，我们在零新表、零新 SPI、零新顶层 MCP 工具约束下建成产品自进化可观测性引擎：\n"
+                "`telemetry_sink.rs` 将 `distill`/`read_ledger`/`token_guard`/`prescription` 以 best-effort 方式落盘到 `kernel_event_log`（stream `hook_telemetry`），`classify_injection_source` 扩展 7 类来源彻底消灭 `unknown` 漏标；\n"
+                "`ProductEvolutionEngine` 核验 `C1~C8` 8 项可证伪断言，聚类 `edit_file` target-mismatch 等缺失能力并输出暗功能清单，每 6 小时由后台巡检步骤 `7.8` 自动保存纵向趋势快照到 `evolution_obs` 流，同时通过 CLI、WebUI 与 4 项 Prometheus Gauge 暴露。"
             ),
         },
         # 18 内生性能工程① · 无锁 Wait Events 代码-机制联动图
@@ -874,7 +934,7 @@ def build_tech_deck() -> None:
             "script": (
                 "把 M1–M3 映射回具体 Rust 模块：\n"
                 "M1 落在 `src/body/{pdp_engine,pdp_invariants,ifc_vault,trajectory_guard}.rs`，中央 PDP P50=7µs、P99=28µs、MAX=54µs，叠加总延迟 P99=59.83µs，42 项对抗用例 42/42 拦截；\n"
-                "M2 落在 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`，`body_state` 扩展至 66 个 action，存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
+                "M2 落在 `src/memory/{taxonomy,recompile,surprise,ppr}.rs`，`body_state` 在 M2 期扩展至 66 个 action（叠加 `evolution_obs`/`evolution_snapshot` 后当前为 68 个），存储层保持 66 核心方法 + 13 个窄能力 SPI，PPR 离线 P95=2.408ms；\n"
                 "M3 落在 `kernel/body-protocol/src/supply_chain.rs` 与 `kernel/body-kernel/src/conformance.rs`，确保供应链钉扎与 MCP `input_examples` (≤5) 严格受检。"
             ),
         },
@@ -995,7 +1055,7 @@ def build_tech_deck() -> None:
                 next_talk="返回总览导航：presentation/index.html · 对外路演版：presentation/presentation.html",
             ),
             "script": (
-                "非常感谢各位耐心听完这 34 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
+                "非常感谢各位耐心听完这 35 页全图解技术深度交流！如果对某个器官的源码实现感兴趣，可以点击底部导航回到 index.html，进入 6 讲 × 30 分钟专题逐一拆透。欢迎拍砖与共建！"
             ),
         },
     ]

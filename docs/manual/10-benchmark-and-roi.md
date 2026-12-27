@@ -112,3 +112,27 @@ agent-body bench reset
 - **M4 双轨控制面与多机联邦**：`vqueue` 在线 **`P99 jitter -8.87%`**（`< 15%` SLA）；双宿主 12 Agent **0 脑裂**（200/200 唯一 `ab-<8-hex>`）。
 - **B2 MCP Gateway（RFC 24）**：SHA-256 供应链钉扎 Fail-Closed + 递归注入扫描 + PDP/IFC + 蒸馏 + 双域审计，本地回环额外延迟 **`P99 < 2ms`**。
 - **B3 Opt-In Shell Shim（RFC 24）**：保守只读白名单快路径零 DB、实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA）。
+
+---
+
+## 七、离线合成基准 × 线上 Claim-vs-Reality 产品自进化可观测性（`evolution_obs`）
+
+离线合成基准（`W1~W22`、`DQ1~DQ12`）验证的是受控条件下“机制本身是否按设计工作”，却无法回答一个更残酷的问题：**在真实宿主机上跑了一个月后，我们对外宣称的收益到底兑现了几成？** 为此，`agent-body` 在 **0 新增 SQLite 表 / 0 新增 SPI / 0 新增顶层 MCP 工具** 约束下，将运行时遥测持久化与产品自进化观测闭环接入 `kernel_event_log`：
+
+1. **遥测持久化（`hook_telemetry` stream）**：`src/hooks/telemetry_sink.rs` 将 `distill` / `read_ledger` / `token_guard` / `prescription` 运行时数据以 best-effort、测试隔离方式落库（绝不在 `SessionStart` 写 SQLite）；同时 `classify_injection_source` 扩展识别 `outline` / `watermark` / `aopcc_recovery` / `remedy` / `read_ledger` / `token_guard` / `handoff_capsule`，消除 `"unknown"` 注入税漏账。
+2. **8 项可证伪断言（`C1~C8`）**：`ProductEvolutionEngine`（`src/feedback/product_evolution.rs`）实时对比宣传断言与现网证据，并自动输出 `P0`/`P1`/`P2` 级 `EvolutionSignal`（`unmet_claim` / `optimization` / `missing_capability` / `dark_feature`）、失败聚类（`FailureCluster`）及 CLI/MCP 采纳度分解：
+
+| 断言 ID | 核验维度 | 判定目标 / 红线 |
+|---|---|---|
+| `C1_TOKEN_NET_ROI` | 净 Token 节省 ROI | 节省量显著扣除 `prescription_injections.jsonl` 注入税 |
+| `C2_AOPCC_RECOVERY_RATE` | AOPCC 自愈恢复率 | `hook_post_recovery` 命中率 `>= 70%` |
+| `C3_CROSS_BRAIN_CONTINUITY` | 跨大脑接力连续性 | `body_checkpoints` 真实消费 vs `superseded` 比例及跨脑接力 |
+| `C4_MEMORY_REUSE_AND_HEALTH` | 记忆复用率与健康度 | 活跃记忆复用 `>= 30%` 且矛盾率 `<= 10%` |
+| `C5_HOMEOSTASIS_AND_ANTI_ENTROPY` | 本体稳态与抗熵增 | 五维体征与 6D 反熵增均分 `>= 85` |
+| `C6_BENCHMARK_SLA_INTEGRITY` | Benchmark SLA 完整性 | 最新 `full` 批次 SLA 全过且节省率 `>= 90%` |
+| `C7_SHADOW_AB_FALSIFICATION` | Shadow A/B 证伪护栏 | 需 `>= 20` 样本方下结论，避免小样本误自信 |
+| `C8_RUNTIME_LATENCY_AND_RELIABILITY` | 运行时延迟与可靠性 | `web_api` 失败率 `<= 2%` 且 `daemon_cycle` 均值 `<= 10s` |
+
+3. **纵向趋势与三端入口**：`BackgroundScheduler::run_inspection_cycle()` 步骤 `7.8` 每 6 小时自动将快照写入 `kernel_event_log`（stream `"evolution_obs"`、`event_type = "evolution.scorecard.snapshot"`），实时计算趋势差分（`regressions` / `improvements`）；对外保持 1:1:1 同源（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `GET /api/v1/body/evolution` & `POST /api/v1/body/evolution/snapshot`），并暴露 4 项 Prometheus 指标：`agent_body_product_evolution_readiness_score`、`agent_body_product_evolution_claims{status=...}`、`agent_body_product_evolution_recovery_hit_rate`、`agent_body_product_evolution_open_signals{priority=...}`。
+
+> **升级前现网基线证伪样例（`~/.agent-body/body.db`，2026-12-27）**：`hook_post_recovery` 为 `95` 恢复 / `175` 失败（**`35.2%`** 恢复率，其中 `70` 起未恢复 `edit_file` target 不匹配）；`memories` 活跃 `36` 条仅 `3` 条被复用（**`8.3%`**），`8` 条带 `contradiction_refs`（**`22.2%`** 冲突率）；`body_checkpoints` 共 `275` 条（`145` 同脑续接、`8` 跨脑 AGY↔Claude、`110` `superseded` = **`40.0%`**）；`ab_shadow` 仅 `9` 样本（诚实标 `insufficient_data`）；`effectiveness_ledger` 仅 `3` 行 `hook` 记录，而 `tmp/distill/` 留存 `200` 个临时文件（`3.63 MB`）、`prescription_injections.jsonl` 达 `849` 行且存在 `"unknown"` 漏标。这正是“合成满分不能代替线上实证”的直接证据。

@@ -64,6 +64,28 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# TYPE agent_body_homeostasis_score gauge"));
     append_line(&mut out, format_args!("agent_body_homeostasis_score {:.2}", vitals.overall_score));
 
+    let evo = crate::feedback::product_evolution::ProductEvolutionEngine::metrics_summary_provider(storage);
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_readiness_score Overall product self-evolution readiness score (0-100)."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_readiness_score gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_readiness_score {:.2}", evo.readiness_score));
+
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_claims Product self-evolution claim counts by status."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_claims gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_claims{{status=\"pass\"}} {}", evo.pass_claims));
+    append_line(&mut out, format_args!("agent_body_product_evolution_claims{{status=\"partial\"}} {}", evo.partial_claims));
+    append_line(&mut out, format_args!("agent_body_product_evolution_claims{{status=\"miss\"}} {}", evo.miss_claims));
+    append_line(&mut out, format_args!("agent_body_product_evolution_claims{{status=\"insufficient_data\"}} {}", evo.insufficient_claims));
+
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_recovery_hit_rate AOPCC hook recovery hit rate (0-1)."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_recovery_hit_rate gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_recovery_hit_rate {:.4}", evo.recovery_hit_rate));
+
+    append_line(&mut out, format_args!("# HELP agent_body_product_evolution_open_signals Open product self-evolution signals by priority."));
+    append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_open_signals gauge"));
+    append_line(&mut out, format_args!("agent_body_product_evolution_open_signals{{priority=\"P0\"}} {}", evo.p0_signals));
+    append_line(&mut out, format_args!("agent_body_product_evolution_open_signals{{priority=\"P1\"}} {}", evo.p1_signals));
+    append_line(&mut out, format_args!("agent_body_product_evolution_open_signals{{priority=\"P2\"}} {}", evo.p2_signals));
+
     let audit_sum = storage.audit_domain_summary("24h").unwrap_or_default();
     let mut by_domain_outcome: BTreeMap<(String, String), usize> = BTreeMap::new();
     for item in &audit_sum.breakdown {
@@ -149,6 +171,7 @@ pub fn flagship_metrics_json_value(storage: &dyn StorageProvider, uptime_secs: f
     let wait_events = WaitEventRegistry::snapshot_all();
     let active_locks = storage.list_coordination_locks(None).map(|v| v.len()).unwrap_or(0);
     let vitals = HomeostasisVitalsEngine::assess_provider(storage);
+    let evo = crate::feedback::product_evolution::ProductEvolutionEngine::metrics_summary_provider(storage);
     let audit_sum = storage.audit_domain_summary("24h").unwrap_or_default();
     serde_json::json!({
         "format": "json",
@@ -159,6 +182,7 @@ pub fn flagship_metrics_json_value(storage: &dyn StorageProvider, uptime_secs: f
         "audit_24h": audit_sum,
         "kernel_telemetry": telemetry,
         "wait_events": wait_events,
+        "product_evolution": evo,
     })
 }
 
@@ -181,6 +205,15 @@ mod tests {
         assert!(txt.contains("# TYPE agent_body_wait_event_duration_seconds histogram"));
         assert!(txt.contains("agent_body_uptime_seconds 12.500000"));
         assert!(txt.contains("agent_body_homeostasis_score "));
+        assert!(txt.contains("agent_body_product_evolution_readiness_score "));
+        assert!(txt.contains("agent_body_product_evolution_claims{status=\"pass\"} "));
+        assert!(txt.contains("agent_body_product_evolution_claims{status=\"partial\"} "));
+        assert!(txt.contains("agent_body_product_evolution_claims{status=\"miss\"} "));
+        assert!(txt.contains("agent_body_product_evolution_claims{status=\"insufficient_data\"} "));
+        assert!(txt.contains("agent_body_product_evolution_recovery_hit_rate "));
+        assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P0\"} "));
+        assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P1\"} "));
+        assert!(txt.contains("agent_body_product_evolution_open_signals{priority=\"P2\"} "));
 
         for ev in WaitEventId::ALL {
             assert!(

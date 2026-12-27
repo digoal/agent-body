@@ -537,6 +537,13 @@ impl McpToolRegistry {
                     args,
                 )
             }
+            "evolution_obs" | "evolution_snapshot" => {
+                crate::feedback::product_evolution_ops::dispatch_body_state_evolution_action(
+                    &self.storage,
+                    action,
+                    args,
+                )
+            }
             "fact_asset_upsert"
             | "fact_segment_upsert"
             | "fact_segment_delete"

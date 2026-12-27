@@ -211,6 +211,18 @@ impl BackgroundScheduler {
                 }
             };
 
+        // 7.8 产品自我进化可观测性周期快照（>= 6h 写入一次；跳过 `:memory:` 测试库）
+        if crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some() {
+            if let Err(e) =
+                crate::feedback::product_evolution::ProductEvolutionEngine::save_snapshot_if_stale(
+                    &self.storage,
+                    6 * 3600,
+                )
+            {
+                eprintln!("[Scheduler][EvolutionObs][WARN] 周期快照写入失败: {}", e);
+            }
+        }
+
         // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型)
         let cfg = crate::config::Config::load_effective_or_default();
         let assets_enriched = if cfg.annotation.enabled && cfg.annotation.auto_enrich_batch_size > 0 {

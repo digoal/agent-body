@@ -927,6 +927,14 @@ pub fn run_distill_cli(
         exit_code,
         log_path_disp
     );
+    crate::hooks::telemetry_sink::record_distill_best_effort(
+        res.kind.as_str(),
+        res.raw_bytes as u64,
+        res.out_bytes as u64,
+        Some(exit_code),
+        "compressed",
+        &cmd_label,
+    );
 
     Ok(exit_code)
 }

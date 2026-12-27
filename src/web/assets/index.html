@@ -970,6 +970,26 @@
               <div id="body-ab-report-box" class="mt-8"><div class="empty">正在加载 Shadow A/B 汇总统计...</div></div>
             </div>
 
+            <div class="card mt-12">
+              <div class="item-top" style="flex-wrap:wrap;gap:8px;">
+                <strong>🧬 产品自进化可观测性 · Claim-vs-Reality 体检台</strong>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                  <select id="body-evo-window" class="input input-xs" style="width:92px;" title="观测时间窗口">
+                    <option value="24h">24h</option>
+                    <option value="7d" selected>7d</option>
+                    <option value="30d">30d</option>
+                    <option value="all">all</option>
+                  </select>
+                  <button id="btn-body-evo-refresh" class="btn btn-ghost btn-xs">🔄 刷新进化体检</button>
+                  <button id="btn-body-evo-snapshot" class="btn btn-primary btn-xs">📸 落盘进化快照</button>
+                </div>
+              </div>
+              <div id="body-evo-summary-box" class="mt-8"><div class="empty">正在评估 8 项 Claim-vs-Reality 断言...</div></div>
+              <div id="body-evo-claims-box" class="mt-8"></div>
+              <div id="body-evo-signals-box" class="mt-8"></div>
+              <div id="body-evo-history-box" class="mt-8"></div>
+            </div>
+
             <div class="panel-grid-2 mt-12">
               <div class="card">
                 <div class="item-top"><strong>🫀 六大生理器官自省 (BodyManifest)</strong><span class="badge">零子进程索引</span></div>

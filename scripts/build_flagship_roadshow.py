@@ -91,7 +91,7 @@ def build_roadshow_deck() -> None:
                     (f"{TOOL_CNT} MCP", f"{MOD_CNT} 模块 · {TEST_CNT} 测", C_CLAY),
                 ],
                 theme="roadshow",
-                right_tag=f"图解蓝图 · 对外路演版 (25 页) · Bench v{BENCH_VER}",
+                right_tag=f"图解蓝图 · 对外路演版 (26 页) · Bench v{BENCH_VER}",
             ),
             "script": (
                 "各位好，今天用十五到二十分钟，向大家完整汇报一个从真实工程痛点里长出来的开源项目——Agent Body，中文我们叫它「Agent 本体」。\n"
@@ -398,10 +398,70 @@ def build_roadshow_deck() -> None:
                 f"Step 2/3：微基准检索压缩 -99.23%（质量 +64.2 分）；真实 Track 3 长任务省 -47.28%",
                 "Step 3/3：内核微秒 SLA——无锁探针 7μs、放置 33μs、3 跳图 139μs、FTS5 259μs",
             ],
-            "next": "跟裸奔的自己比完，再拉上四大开源热门赛道同机真跑对决！",
+            "next": "不止看实验室跑分，还要敢于用线上真实宿主机数据做 Claim-vs-Reality 证伪。",
             "script": (
                 "我们定下死规矩：严禁靠删信息刷压缩率。看左边这张二维帕累托象限图，右下角是「丢事实骗省钱」的红区，会被门禁直接熔断。\n"
                 f"真机跑出来的 Benchmark v{BENCH_VER} 成绩单上，Agent Body 从左下角 35.6 分一路跃迁到右上角黄金区 98.0 分，同时把 66.25 万 Token 压到 5,114，有效信息密度暴涨 94.5 倍，全部内核微基准跑在微秒级；PG 18.6 百万事件流检索 P99 稳定在 4.42 ms。同时我们也如实披露真实编码任务 A/B 实测：Track 3 cache_inclusive 省 -47.28%、uncached 省 -19.29%，单次轻量探索 Track 1 为 +1.11%，不把实验室微基准与端到端任务混为一谈。"
+            ),
+        },
+        # 11.5 产品自进化可观测性 · Claim-vs-Reality 体检台
+        {
+            "eyebrow": "12.5 · SELF-EVOLUTION OBSERVABILITY · CLAIM-VS-REALITY",
+            "title": "敢晒短板：8 断言线上体检台，用真数据证伪而非靠口号",
+            "lead": "0 新建表 / 0 新 SPI / 0 新 MCP 工具 · <b>每 6 小时自动快照追踪趋势差分</b>",
+            "svg": svg_columns(
+                [
+                    {
+                        "tag": "TELEMETRY · 零新表",
+                        "title": "hook_telemetry 持久化",
+                        "icon": "database",
+                        "metric": "0 新表",
+                        "accent": C_TEAL_D,
+                        "lines": [
+                            "复用 kernel_event_log 事件流",
+                            "distill/guard/read_ledger 落盘",
+                            ("消除 unknown 注入税漏账", True),
+                        ],
+                        "foot_val": "stream: hook_telemetry",
+                    },
+                    {
+                        "tag": "SCORECARD · 8 断言",
+                        "title": "Claim-vs-Reality 核验",
+                        "icon": "audit",
+                        "metric": "C1~C8",
+                        "accent": C_CLAY,
+                        "lines": [
+                            "净 ROI · 自愈率 · 跨脑接力",
+                            "记忆复用 · 稳态 · SLA · A/B",
+                            ("P0/P1/P2 信号 + 失败聚类", True),
+                        ],
+                        "foot_val": "agent-body body evolution",
+                    },
+                    {
+                        "tag": "TREND · 纵向演化",
+                        "title": "evolution_obs 趋势快照",
+                        "icon": "radar",
+                        "metric": "6h 自动",
+                        "accent": C_GREEN,
+                        "lines": [
+                            "后台巡检 7.8 自动落盘差分",
+                            "4 项 Prometheus 实时指标",
+                            ("诚实暴露 35.2% 自愈等短板", True),
+                        ],
+                        "foot_val": "GET /api/v1/body/evolution",
+                    },
+                ],
+                bottom_banner=(
+                    "升级前现网基线：AOPCC 恢复 35.2% (70 起 edit_file) · 记忆复用 8.3% · 胶囊 superseded 40.0% · A/B 样本 9。",
+                    "HONEST BASELINE",
+                    "teal",
+                ),
+            ),
+            "next": "跟裸奔的自己比完，再拉上四大开源热门赛道同机真跑对决！",
+            "script": (
+                "离线微基准全绿很容易让人产生幻觉，所以我们补上了产品自进化可观测性支线，严守零新表、零新 SPI、零新顶层 MCP 工具。\n"
+                "它把 `distill`、`read_ledger`、`token_guard` 和 `prescription` 运行时遥测持久写入 `kernel_event_log`，消除 `unknown` 注入税漏账，并持续评估 `C1~C8` 共 8 项可证伪断言。\n"
+                "升级前现网体检（2026-12-27）直接照出了真痛点：AOPCC 恢复率 35.2%（含 70 起 `edit_file` 匹配失败）、记忆复用 8.3%（冲突 22.2%）、接力胶囊 `superseded` 占 40.0%、Shadow A/B 仅 9 样本诚实标注 `insufficient_data`。敢把短板挂上仪表盘，下一轮进化才能打在七寸上。"
             ),
         },
         # 12 实证二 · 四大赛道同机 VS 擂台图
@@ -435,7 +495,7 @@ def build_roadshow_deck() -> None:
             ],
             "next": "面向政务云与轻量服务器，我们如何借鉴 PostgreSQL 拆出微内核与四大发行版？",
             "script": (
-                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 66 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增与跨大脑主权账本 `sovereign_ledger`）。\n"
+                "看这幅左右镜像图：左边黑屏是给 AI 大脑的高速神经接口，右边白屏是单二进制内嵌的 Web 指挥舱，中间由 Parity 校验锁死 43/43 完全同源（其中 `body_state` 扩展至 68 个原生 action，全面覆盖事实手工录入、认识论反馈、记忆品质治理与冲突覆盖、冷库唤醒、资产防重、实证回收、6D 反熵增、跨大脑主权账本 `sovereign_ledger` 与产品自进化可观测性 `evolution_obs` / `evolution_snapshot`）。\n"
                 "网页上每点一个按钮，旁边同步回显等价 CLI 和 MCP 请求；内置的 7 幕路演剧场全是真实引擎隔离真跑，演完一键无痕复原。"
             ),
         },
@@ -669,7 +729,7 @@ def build_roadshow_deck() -> None:
                     ("2. 按需加护栏 (2 分钟)", "mcp --gateway · shim install · skill audit/vault-park", "不改 ~/.zshrc · 上游 config.toml"),
                     ("3. 现网验真 (2 分钟)", "agent-body web  &&  agent-body bench run --suite full", "Web :8765 · 10 视图/14 工作台"),
                 ],
-                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (34 页)」或「6 讲专题 index.html」",
+                open_question="想深挖内核与源码？请移步「深度技术交流版 agent-body-deck.html (35 页)」或「6 讲专题 index.html」",
                 next_talk="开源仓库：github.com/digoal/agent-body · 完整手册见 docs/manual/01~10",
             ),
             "script": (

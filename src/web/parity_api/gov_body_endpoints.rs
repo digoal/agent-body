@@ -796,3 +796,66 @@ pub fn handle_body_ab_compare(req: &HttpRequest, storage: Arc<dyn StorageProvide
         Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
+
+/// GET /api/v1/body/evolution?window=7d&history=10 —— 严格只读：评估 8 项 Claim-vs-Reality 断言与进化信号
+pub fn handle_body_evolution(req: &HttpRequest, storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let window = query_str(req, "window", "7d");
+    let history = query_str(req, "history", "10")
+        .parse::<usize>()
+        .unwrap_or(10)
+        .clamp(1, 100);
+    let st = Storage::new(storage);
+    let report = crate::feedback::product_evolution::ProductEvolutionEngine::evaluate(
+        &st, &window, history,
+    );
+    WebResponse::success(report)
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct BodyEvolutionSnapshotBody {
+    pub window: Option<String>,
+    pub history: Option<usize>,
+}
+
+/// POST /api/v1/body/evolution/snapshot —— 受 policy_guard (L1Autonomic) 保护，落盘进化快照至 kernel_event_log
+pub fn handle_body_evolution_snapshot(
+    req: &HttpRequest,
+    storage: Arc<dyn StorageProvider>,
+) -> HttpResponse {
+    let t0 = std::time::Instant::now();
+    let body: BodyEvolutionSnapshotBody = match super::parse_optional_json_or(req, Default::default) {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let window = body
+        .window
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("7d");
+    let history = body.history.unwrap_or(10).clamp(1, 100);
+    let st = Storage::new(storage.clone());
+    let mut report = crate::feedback::product_evolution::ProductEvolutionEngine::evaluate(
+        &st, window, history,
+    );
+    match crate::feedback::product_evolution::ProductEvolutionEngine::save_snapshot(&st, &report) {
+        Ok(snapshot_id) => {
+            report.recent_snapshots =
+                crate::feedback::product_evolution::ProductEvolutionEngine::list_snapshots(
+                    &st, history,
+                );
+            crate::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                storage.as_ref(),
+                "web",
+                "body_state",
+                &snapshot_id,
+                t0.elapsed().as_micros() as i64,
+            );
+            WebResponse::success(serde_json::json!({
+                "snapshot_id": snapshot_id,
+                "report": report,
+            }))
+        }
+        Err(e) => WebResponse::error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}

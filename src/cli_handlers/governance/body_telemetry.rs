@@ -152,6 +152,48 @@ pub(super) fn handle_body_telemetry(
                 }
             }
         }
+        BodyCommands::Evolution { window, snapshot, history, json } => {
+            let history_limit = history.clamp(1, 100);
+            let mut report = agent_body::feedback::product_evolution::ProductEvolutionEngine::evaluate(
+                storage,
+                &window,
+                history_limit,
+            );
+            let snapshot_id = if snapshot {
+                let id = agent_body::feedback::product_evolution::ProductEvolutionEngine::save_snapshot(
+                    storage,
+                    &report,
+                )?;
+                report.recent_snapshots =
+                    agent_body::feedback::product_evolution::ProductEvolutionEngine::list_snapshots(
+                        storage,
+                        history_limit,
+                    );
+                Some(id)
+            } else {
+                None
+            };
+            let out = if let Some(ref sid) = snapshot_id {
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "snapshot_id": sid,
+                    "report": report,
+                }))?
+            } else {
+                serde_json::to_string_pretty(&report)?
+            };
+            super::body::record_cli_body_state(storage, &out, t0);
+            if json {
+                println!("{}", out);
+            } else {
+                if let Some(ref sid) = snapshot_id {
+                    println!("📸 已落盘进化快照: `{}`", sid);
+                }
+                println!(
+                    "{}",
+                    agent_body::feedback::product_evolution_ops::render_evolution_markdown(&report)
+                );
+            }
+        }
         BodyCommands::Sessions { ttl_secs, limit, json } => {
             let rows = agent_body::web::sessions::build_active_sessions(
                 storage.provider().as_ref(),

@@ -34,6 +34,8 @@ flowchart LR
     E4 ==>|"固化新探针/Schema/Benchmark v4.1"| R1
 ```
 
+> **产品自进化可观测性支线（`evolution_obs` · 2026-12-27）**：在零新增 SQLite 表、零新增 SPI、零新增 MCP 工具约束下，复用 `kernel_event_log`（stream `"hook_telemetry"` 与 `"evolution_obs"`）建成 `src/hooks/telemetry_sink.rs` + `src/feedback/product_evolution{,_ops}.rs`——实时核验 **8 项 Claim-vs-Reality 可证伪断言**（`C1_TOKEN_NET_ROI` ~ `C8_RUNTIME_LATENCY_AND_RELIABILITY`），提取 `P0/P1/P2` 进化信号、`FailureCluster`（缺失能力聚类）与 CLI/MCP 采纳度（活跃 vs 暗功能），由 `BackgroundScheduler::run_inspection_cycle()` 步骤 `7.8` 每 `6h` 自动快照并暴露 1:1:1 接口（`agent-body body evolution` / `body_state(action="evolution_obs"|"evolution_snapshot")` / `/api/v1/body/evolution`）及 4 项 Prometheus 指标。
+
 ---
 
 ## 二、零重扫 5 分钟开工协议（必读 SOP）
@@ -139,7 +141,7 @@ flowchart LR
 | `src/ecosystem/` | `McpConfigScanner`, `SkillCatalogScanner`, `ContextBudgetRouter` | MCP/SKILL 目录、外部服务通讯录与 Token 防爆路由 |
 | `src/env/` | `EnvCollector`, `PortChecker`, `HostGarbageCollector` | `/proc` 任务采集（脱敏+去噪）、端口防撞与白名单 `dry-run` GC |
 | `src/fact/` | `FactFacade`, `CapabilityEngine`, `ProcessNetTopology`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeGraphBuilder`, `KnowHowExtractor` | 宿主机客观事实图谱（工具/端口/Systemd/Cron/资料编目、`L1~L3` 属性图与 Know-How 知识网络） |
-| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine` | `user_feedback.md` 双向总账、新鲜度写穿对账与 `P1~P5` 五点对比自进化探针 |
+| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针与 8 断言 Claim-vs-Reality 产品自进化可观测性 (`evolution_obs`) |
 | `src/hooks/` | `EventBus`, `HookDispatcher`, `ClientHookGenerator`, `HookPipelineEngine`, `OptimisticFailureDiagnoser`, `TokenGuardEngine` | 事件总线、POSIX 转义防注入、客户端生成（含 `token_optimizer.py`+`.ripgreprc`）、PreToolUse Token 守卫与 `<2ms` 碰壁处方自愈 |
 | `src/links/` | `LinksEngine`, `ImpactAnalyzer`, `LinkAuditor`, `LinkRepairer`, `CodeGraphBridge` | 宏观依赖拓扑、加权 3 跳爆炸半径、假阳性免疫与 CodeGraph 桥接 |
 | `src/memory/` | `MemoryManager`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `MemoryFactory`, `MemoryIntakeFilter` | FTS5+CJK+Ollama RRF 混合检索、PG 事务级海马体 (`pg_tx` 透明降级)、SPI 与 Mem0/Letta/PowerContext 适配 |

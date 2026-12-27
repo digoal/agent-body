@@ -174,6 +174,9 @@ pub(crate) fn enforce_http_policy_with_policy(
         (Method::Post, "/api/v1/body/perf/tune") => {
             actions.push(("perf_tune", pick_str(&["target", "path"])));
         }
+        (Method::Post, "/api/v1/body/evolution/snapshot") => {
+            actions.push(("evolution_snapshot", pick_str(&["window", "target", "path"])));
+        }
         (Method::Post, "/api/v1/body/ab-compare") => {
             actions.push(("ab_compare", pick_str(&["target", "path"])));
         }

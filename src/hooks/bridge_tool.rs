@@ -56,10 +56,31 @@ fn deny_sensitive_path(path: &str, desc: &str, is_read: bool) -> Value {
     decision_deny(reason)
 }
 
-fn map_token_guard_fast(tname: &str, args: &Value, policy: &TokenGuardPolicy) -> Option<Value> {
+fn map_token_guard_fast(
+    client: BridgeClient,
+    tname: &str,
+    args: &Value,
+    policy: &TokenGuardPolicy,
+) -> Option<Value> {
     match TokenGuardEngine::evaluate(tname, args, policy) {
         TokenGuardDecision::Pass => Some(decision_allow(None)),
-        TokenGuardDecision::Overwrite { overwrite, .. } => Some(decision_allow(Some(overwrite))),
+        TokenGuardDecision::Overwrite {
+            overwrite,
+            suggestion,
+            mechanism,
+            estimated_saved_bytes,
+            ..
+        } => {
+            crate::hooks::telemetry_sink::record_token_guard_best_effort(
+                client.as_str(),
+                tname,
+                mechanism,
+                estimated_saved_bytes,
+                "rewritten",
+                &suggestion,
+            );
+            Some(decision_allow(Some(overwrite)))
+        }
         TokenGuardDecision::Deny { .. } => None,
     }
 }
@@ -127,7 +148,23 @@ pub(super) fn try_pre_tool_fast(
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
             let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
                 TokenGuardDecision::Deny { .. } => return None,
-                TokenGuardDecision::Overwrite { overwrite, .. } => Some(overwrite),
+                TokenGuardDecision::Overwrite {
+                    overwrite,
+                    suggestion,
+                    mechanism,
+                    estimated_saved_bytes,
+                    ..
+                } => {
+                    crate::hooks::telemetry_sink::record_token_guard_best_effort(
+                        client.as_str(),
+                        tname,
+                        mechanism,
+                        estimated_saved_bytes,
+                        "rewritten",
+                        &suggestion,
+                    );
+                    Some(overwrite)
+                }
                 TokenGuardDecision::Pass => None,
             };
 
@@ -152,18 +189,57 @@ pub(super) fn try_pre_tool_fast(
                 },
                 client,
             );
+            let bpl = crate::hooks::token_audit::ESTIMATED_BYTES_PER_LINE;
             match ledger_decision {
-                ReadLedgerDecision::DenyDuplicate { reason, .. } => Some(decision_deny(reason)),
-                ReadLedgerDecision::TrimOverlap { overwrite, .. } => {
+                ReadLedgerDecision::DenyDuplicate {
+                    reason,
+                    saved_lines,
+                    covered_summary,
+                } => {
+                    crate::hooks::telemetry_sink::record_read_ledger_best_effort(
+                        client.as_str(),
+                        tname,
+                        "deny_duplicate",
+                        (saved_lines as u64).saturating_mul(bpl),
+                        "denied",
+                        &covered_summary,
+                    );
+                    Some(decision_deny(reason))
+                }
+                ReadLedgerDecision::TrimOverlap {
+                    overwrite,
+                    saved_lines,
+                    orig_range,
+                    trimmed_range,
+                } => {
+                    crate::hooks::telemetry_sink::record_read_ledger_best_effort(
+                        client.as_str(),
+                        tname,
+                        "trim_overlap",
+                        (saved_lines as u64).saturating_mul(bpl),
+                        "hit",
+                        &format!(
+                            "L{}~{}->L{}~{}",
+                            orig_range.0, orig_range.1, trimmed_range.0, trimmed_range.1
+                        ),
+                    );
                     Some(decision_allow(Some(overwrite)))
                 }
                 ReadLedgerDecision::AllowRecord {
                     effective_overwrite,
                     outline_hint,
-                    ..
+                    range,
                 } => {
                     if let Some(hint) = outline_hint {
                         append_rx_cache(payload, &hint);
+                        crate::hooks::telemetry_sink::record_read_ledger_best_effort(
+                            client.as_str(),
+                            tname,
+                            "outline_hint",
+                            0,
+                            "injected",
+                            &format!("L{}~{}", range.0, range.1),
+                        );
                     }
                     Some(decision_allow(effective_overwrite.or(upstream_ow)))
                 }
@@ -172,7 +248,7 @@ pub(super) fn try_pre_tool_fast(
         }
         "grep_search" | "find_by_name" | "grep" | "glob" => {
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            map_token_guard_fast(tname, args, &policy)
+            map_token_guard_fast(client, tname, args, &policy)
         }
         "run_command" | "bash" | "exec" => {
             let cmd = extract_cmd_line(args);
@@ -189,7 +265,7 @@ pub(super) fn try_pre_tool_fast(
                 )));
             }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            map_token_guard_fast(tname, args, &policy)
+            map_token_guard_fast(client, tname, args, &policy)
         }
         _ => Some(decision_allow(None)),
     }
@@ -280,6 +356,24 @@ pub(super) fn handle_pre_tool_with_storage(
             .chain(res.suggestions)
             .collect::<Vec<_>>()
             .join(" ; ");
+        if res.concurrency_mode == "TOKEN_GUARD" {
+            let ev = crate::hooks::telemetry_sink::HookTelemetryEvent {
+                kind: "token_guard".to_string(),
+                brain_client: ident.client.clone(),
+                tool_name: tname.to_string(),
+                action_kind: "guard_deny".to_string(),
+                raw_bytes: 0,
+                out_bytes: 0,
+                saved_bytes: 0,
+                est_tokens_saved: 0,
+                exit_code: None,
+                outcome: "denied".to_string(),
+                detail: crate::hooks::prescription::truncate_utf8_bytes(&reason, 240),
+            };
+            crate::hooks::telemetry_sink::record_hook_telemetry_with_storage_best_effort(
+                storage, &ev,
+            );
+        }
         let msg = if reason.is_empty() {
             "[agent-body 阻断] 命中安全/协作锁策略".to_string()
         } else {
