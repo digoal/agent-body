@@ -190,6 +190,12 @@ flowchart LR
 - **Hooks A 层自动让位协议（fail-closed）**：`src/hooks/auto_yield.rs` 新增 `AGENT_BODY_YIELD_A_LAYER`（支持 `all`、单功能 `token_guard`/`read_ledger`/`distill`、客户端 `claude`/`agy`/`codex`/`cursor`/`hermes` 及 `客户端:功能` / `客户端:模型` / `客户端:模型:功能` 组合），在 `src/hooks/bridge_tool.rs` 中严格置于所有 B/C 层安全红线放行之后生效；无论该变量为何值，`shell_guard`、敏感路径（`~/.ssh/`、`.env` 等）与写入/审计/会话状态防护均绝对不可绕过。
 - **Windows 定时/手动 Smoke CI**：`.github/workflows/ci.yml` 新增 `windows-smoke` job（仅 `schedule` / `workflow_dispatch` 触发，`windows-latest`，`timeout-minutes: 30`），执行 `cargo check --locked --lib` 与 `cargo test --locked --lib platform::windows::`。
 
+### 4.6 Wave N3a 修复前快照、物理漂移冲突与回放让位推荐（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **反熵增修复前自动 CoW 状态分支快照**：`src/storage/state_branch.rs` 新增 `StateBranchManager::create_pre_mutation_branch`，并接入 `src/feedback/anti_entropy.rs` `AntiEntropyEngine::repair`（仅在 `!dry_run && before.total_defects > 0` 且为文件型 SQLite 时生成 TTL `24h` 的 CoW 快照分支，写入 `AntiEntropyRepairReport::pre_repair_branch_id`；非 SQLite 或 `:memory:` 返回 `Ok(None)`，建分支失败记入 `warnings` 且不阻断零破坏修复）。
+- **`OUT_OF_AGENT` 物理漂移冲突一等信号**：`src/watcher/handler.rs` 新增 `detect_out_of_agent_conflicts` 与 `record_drift_conflict_audit`，在 `fs_watch_sync` / `fs_watch_delete` 路径按路径边界匹配活跃协同锁（`file`/`dir`/`directory`/`workspace`/`path`，跳过已过期锁）及活跃 `BodyCheckpointRecord`（`status="active"`，校验 `workspace_root` 与 `active_files`）；命中冲突时在原事件 delta 补充 `drift_conflict: true`，并写入 `category="drift_conflict"`、`action="out_of_agent_drift_conflict"`、`outcome="warn"` 审计事件。
+- **回放实证驱动的 A 层自动让位推荐器**：`src/hooks/auto_yield.rs` 新增 `AutoYieldRecommendation`、`AUTO_YIELD_SAFETY_INVARIANT`、`recommend_auto_yield_from_replay` 与 `format_auto_yield_recommendation_lines`，并接入 `ReplayBenchBatchReport::auto_yield_recommendation`（`src/hooks/replay_bench.rs`）与 `format_replay_batch_table`（`src/hooks/replay_bench_helpers.rs`）。仅当单客户端样本充分（`sessions >= 2 && tool_executions >= 10 && baseline_bytes > 0`）且某项 A 层机制净省 `< 1%` 基线与 `< 4096 B` 或客户端原生覆盖 `>= 80%` 时输出推荐（三项全低收益时合并为客户端粒度），并始终附带安全不变量声明：**B/C 层安全红线（`shell_guard`、敏感路径拦截、写审计、交接胶囊）永不让位**。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

@@ -495,7 +495,11 @@ mod tests {
     #[test]
     fn test_background_scheduler_cycle() {
         let storage = Storage::open_in_memory().expect("open_in_memory");
-        let scheduler = BackgroundScheduler::new(storage);
+        let scheduler = BackgroundScheduler::with_vqueue(
+            storage,
+            Arc::new(VirtualQueueScheduler::with_defaults(8, 1)),
+            QuotaScope::new("test-host", "test-repo", "test_background_scheduler_cycle"),
+        );
 
         let report = scheduler.run_inspection_cycle().expect("run_cycle");
         // 验证巡检报告结构与指标
@@ -599,7 +603,15 @@ mod tests {
         .expect("create expired branch");
         assert!(meta.branch_db.exists());
 
-        let scheduler = BackgroundScheduler::new(storage);
+        let scheduler = BackgroundScheduler::with_vqueue(
+            storage,
+            Arc::new(VirtualQueueScheduler::with_defaults(8, 1)),
+            QuotaScope::new(
+                "test-host",
+                "test-repo",
+                "test_scheduler_cleans_expired_state_branches_in_storage_data_dir",
+            ),
+        );
         let report = scheduler.run_inspection_cycle().expect("run cycle");
         assert!(
             report.expired_branches_cleaned >= 1,
@@ -631,7 +643,15 @@ mod tests {
         assert_eq!(decoded.enrichment_elapsed_ms, 0);
 
         let storage = Storage::open_in_memory().expect("open_in_memory");
-        let scheduler = BackgroundScheduler::new(storage);
+        let scheduler = BackgroundScheduler::with_vqueue(
+            storage,
+            Arc::new(VirtualQueueScheduler::with_defaults(8, 1)),
+            QuotaScope::new(
+                "test-host",
+                "test-repo",
+                "test_scheduler_cycle_report_timing_and_serde_defaults",
+            ),
+        );
         let report = scheduler.run_inspection_cycle().expect("run cycle");
         let val = serde_json::to_value(&report).expect("serialize report");
         assert_eq!(

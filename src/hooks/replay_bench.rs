@@ -165,6 +165,7 @@ pub struct ReplayBenchBatchReport {
     #[serde(default)]
     pub cross_session: CrossSessionContinuityStats,
     pub sessions: Vec<ReplaySessionReport>,
+    #[serde(default)] pub auto_yield_recommendation: crate::hooks::auto_yield::AutoYieldRecommendation,
 }
 
 #[derive(Debug, Default)]
@@ -863,7 +864,7 @@ impl ReplayBenchEngine {
         };
         let extra_saved = (total_static as i64).saturating_sub(total_dynamic as i64);
 
-        Ok(ReplayBenchBatchReport {
+        let mut batch = ReplayBenchBatchReport {
             scanned_sessions: sessions.len(),
             context_window_tokens: window_tokens,
             prefix_cache_preserved: true,
@@ -876,10 +877,11 @@ impl ReplayBenchEngine {
             total_dynamic_saved_pct: dynamic_pct,
             total_watermark_extra_saved_bytes: extra_saved,
             overall_failure_stack_preservation_pct: overall_fail_pct,
-            by_client,
-            cross_session,
-            sessions,
-        })
+            by_client, cross_session, sessions,
+            auto_yield_recommendation: Default::default(),
+        };
+        batch.auto_yield_recommendation = crate::hooks::auto_yield::recommend_auto_yield_from_replay(&batch);
+        Ok(batch)
     }
 
     /// 离线回放单个指定 transcript 文件

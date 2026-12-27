@@ -788,10 +788,49 @@ mod tests {
             }
         }
 
+        fn normalize_brief_anchor(s: &str) -> String {
+            const PREFIX: &str = "_生成锚点: ";
+            const PLACEHOLDER: &str = "YYYY-MM-DDTHH:MM+00:00";
+            let Some(start) = s.find(PREFIX) else {
+                return s.to_string();
+            };
+            let ts_start = start + PREFIX.len();
+            let Some(rel_end) = s[ts_start..].find('_') else {
+                return s.to_string();
+            };
+            let ts_end = ts_start + rel_end;
+            let ts = &s[ts_start..ts_end];
+            let b = ts.as_bytes();
+            let is_minute_tz_stamp = b.len() == PLACEHOLDER.len()
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b[10] == b'T'
+                && b[13] == b':'
+                && (b[16] == b'+' || b[16] == b'-')
+                && b[19] == b':'
+                && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21]
+                    .into_iter()
+                    .all(|i| b[i].is_ascii_digit());
+            if !is_minute_tz_stamp {
+                return s.to_string();
+            }
+            let mut out = String::with_capacity(s.len());
+            out.push_str(&s[..ts_start]);
+            out.push_str(PLACEHOLDER);
+            out.push_str(&s[ts_end..]);
+            out
+        }
+
         assert_eq!(search_outs[0].as_bytes(), search_outs[1].as_bytes());
         assert_eq!(search_outs[1].as_bytes(), search_outs[2].as_bytes());
-        assert_eq!(brief_outs[0].as_bytes(), brief_outs[1].as_bytes());
-        assert_eq!(brief_outs[1].as_bytes(), brief_outs[2].as_bytes());
+        assert_eq!(brief_outs[0].len(), brief_outs[1].len());
+        assert_eq!(brief_outs[1].len(), brief_outs[2].len());
+        let brief_norm: Vec<String> = brief_outs
+            .iter()
+            .map(|s| normalize_brief_anchor(s))
+            .collect();
+        assert_eq!(brief_norm[0].as_bytes(), brief_norm[1].as_bytes());
+        assert_eq!(brief_norm[1].as_bytes(), brief_norm[2].as_bytes());
     }
 
     #[test]

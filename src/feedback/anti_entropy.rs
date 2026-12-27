@@ -92,6 +92,8 @@ pub struct AntiEntropyRepairReport {
     pub planned_actions: Vec<String>,
     pub warnings: Vec<String>,
     pub elapsed_us: u128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_repair_branch_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -148,6 +150,7 @@ impl AntiEntropyEngine {
             planned_actions: Vec::new(),
             warnings: Vec::new(),
             elapsed_us: 0,
+            pre_repair_branch_id: None,
         };
 
         if !findings.missing_assets.is_empty() {
@@ -220,6 +223,30 @@ impl AntiEntropyEngine {
         if dry_run {
             rep.elapsed_us = t0.elapsed().as_micros();
             return Ok(rep);
+        }
+
+        // 0. 正式写入前自动生成 CoW 状态分支快照（仅文件型 SQLite；fail-safe 不阻断零破坏修复）
+        if before.total_defects > 0 {
+            match crate::storage::state_branch::StateBranchManager::create_pre_mutation_branch(
+                storage,
+                "anti-entropy-repair",
+                24 * 3600,
+            ) {
+                Ok(Some(meta)) => {
+                    rep.pre_repair_branch_id = Some(meta.branch_id.clone());
+                    rep.planned_actions.push(format!(
+                        "已创建修复前 CoW 状态分支快照: {} (TTL 24h)",
+                        meta.branch_id
+                    ));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    rep.warnings.push(redact_msg(&format!(
+                        "创建修复前 CoW 状态分支失败（继续执行零破坏修复）: {}",
+                        e
+                    )));
+                }
+            }
         }
 
         let default_owner = crate::config::Config::load_effective_or_default().effective_default_owner();
@@ -762,5 +789,70 @@ fn rebuild_sqlite_fts(
             Ok(_) => rebuilt.push(tbl.clone()),
             Err(e) => warnings.push(redact_msg(&format!("重建 FTS5 虚表 {} 失败: {}", tbl, e))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::models::AssetSegmentRecord;
+
+    #[test]
+    fn repair_creates_pre_mutation_cow_branch_only_on_real_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open file storage");
+
+        let orphan_path = dir
+            .path()
+            .join("orphan_doc.md")
+            .to_string_lossy()
+            .to_string();
+        storage
+            .replace_asset_segments(
+                &orphan_path,
+                &[AssetSegmentRecord {
+                    id: "seg-ae-branch-1".into(),
+                    asset_path: orphan_path.clone(),
+                    segment_index: 0,
+                    segment_kind: "paragraph".into(),
+                    locator: "L1-L1".into(),
+                    title: Some("orphan".into()),
+                    content_text: "orphan segment for cow snapshot test".into(),
+                    semantic_summary: "orphan".into(),
+                    entities_json: "[]".into(),
+                    modality: "text".into(),
+                    extraction_tier: "L1".into(),
+                    content_sha256: "sha-ae-1".into(),
+                    embedding: Vec::new(),
+                    updated_at: None,
+                }],
+            )
+            .expect("seed orphan segment");
+
+        let branch_dir = crate::storage::state_branch::default_branch_dir(dir.path());
+
+        let preview = AntiEntropyEngine::repair(&storage, true).expect("dry-run repair");
+        assert!(preview.pre_repair_branch_id.is_none());
+        assert!(
+            !branch_dir.exists(),
+            "dry_run=true must not create branches directory"
+        );
+
+        let fixed = AntiEntropyEngine::repair(&storage, false).expect("real repair");
+        let branch_id = fixed
+            .pre_repair_branch_id
+            .expect("real repair with defects must create pre-repair branch");
+        let branch_db = branch_dir.join(format!("{}.sqlite", branch_id));
+        let branch_meta = branch_dir.join(format!("{}.meta.json", branch_id));
+        assert!(branch_db.exists(), "branch sqlite snapshot must exist");
+        assert!(branch_meta.exists(), "branch meta json must exist");
+        assert!(
+            fixed
+                .planned_actions
+                .iter()
+                .any(|a| a.contains(&branch_id) && a.contains("CoW 状态分支快照")),
+            "planned_actions should record snapshot creation"
+        );
     }
 }

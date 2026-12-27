@@ -354,3 +354,11 @@ flowchart LR
 - **证据锚点漂移幂等降级**：`src/feedback/probes.rs` `FreshnessReconciler` 零额外 DB 查询检测 `evidence:<path>` 缺失或漂移，幂等降级置信度至 `(confidence * 0.6).clamp(0.1, 0.5)` 并打标 `evidence_drifted`。
 - **Hooks A 层自动让位协议**：`AGENT_BODY_YIELD_A_LAYER`（`src/hooks/auto_yield.rs`）支持按 `all`、功能（`token_guard`/`read_ledger`/`distill`）、客户端（`claude`/`agy`/`codex`/`cursor`/`hermes`）及 `客户端:功能` / `客户端:模型` / `客户端:模型:功能` 粒度让出 A 层；`src/hooks/bridge_tool.rs` 确保 B/C 层安全红线（`shell_guard`、敏感路径 `~/.ssh/` / `.env`、写入/审计防护）永远最先执行且绝不可绕过。
 - **Windows CI Smoke**：`.github/workflows/ci.yml` 增加定时/手动 `windows-smoke` job（`windows-latest`，`timeout-minutes: 30`），执行 `cargo check --locked --lib` 与 `cargo test --locked --lib platform::windows::`。
+
+---
+
+## 23. Wave N3a 进阶收敛：修复前快照、物理漂移冲突与回放让位推荐
+
+- **反熵增修复前 CoW 状态分支快照**：`StateBranchManager::create_pre_mutation_branch`（`src/storage/state_branch.rs`）接入 `AntiEntropyEngine::repair`（`src/feedback/anti_entropy.rs`）：仅当 `dry_run=false`、`before.total_defects > 0` 且为文件型 SQLite 时，在正式写入前生成 TTL `24h` 的 CoW 状态分支快照并将 ID 填入 `pre_repair_branch_id`（非 SQLite 或 `:memory:` 返回 `Ok(None)`，失败仅记录 `warnings` 不阻断修复）。
+- **`OUT_OF_AGENT` 物理漂移冲突信号**：`detect_out_of_agent_conflicts` / `record_drift_conflict_audit`（`src/watcher/handler.rs`）在文件变更与删除事件上按路径边界匹配活跃路径锁与活跃 `BodyCheckpointRecord` 接力胶囊（检查 `workspace_root` 与 `active_files`）；命中冲突时原事件 `fs_watch_sync` / `fs_watch_delete` 的 delta 附带 `drift_conflict: true`，并额外记录 `category="drift_conflict"`、`action="out_of_agent_drift_conflict"`、`outcome="warn"` 审计事件。
+- **回放实证驱动的 A 层自动让位推荐器**：`recommend_auto_yield_from_replay`（`src/hooks/auto_yield.rs`）纯确定性聚合 `ReplayBenchBatchReport`（`+0` LLM Token），结果挂载于 `ReplayBenchBatchReport.auto_yield_recommendation`（`src/hooks/replay_bench.rs`）并由 `format_replay_batch_table`（`src/hooks/replay_bench_helpers.rs`）追加输出可直接粘贴的 `AGENT_BODY_YIELD_A_LAYER=...` 建议。仅在 `sessions >= 2 && tool_executions >= 10 && baseline_bytes > 0` 且净省 `< 1%` 基线与 `< 4096 B`（或客户端原生覆盖 `>= 80%`）时推荐；三项机制均低收益时合并为客户端粒度。`safety_invariant` 固定声明：`B/C 层安全红线（shell_guard、敏感路径拦截、写审计、交接胶囊）永不让位`。

@@ -807,6 +807,15 @@ pub fn format_replay_batch_table(batch: &ReplayBenchBatchReport) -> String {
         out.push_str("\n------------------------------------------------------------------------------------------\n");
         out.push_str(&format_session_block(rep));
     }
+    if !batch.auto_yield_recommendation.yield_targets.is_empty() {
+        out.push_str(&format!(
+            "\n{}\n",
+            crate::hooks::auto_yield::format_auto_yield_recommendation_lines(
+                &batch.auto_yield_recommendation
+            )
+            .join("\n")
+        ));
+    }
     out
 }
 

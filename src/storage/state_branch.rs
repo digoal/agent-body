@@ -406,6 +406,43 @@ impl StateBranchManager {
         deleted.sort();
         Ok(deleted)
     }
+
+    /// 基于活跃的 `Storage`（仅文件型 SQLite 后端）在变更前自动创建 CoW 状态分支快照。
+    /// 非 SQLite 后端或 `:memory:` 内存库直接返回 `Ok(None)`（零副作用，绝不触碰宿主目录）。
+    pub fn create_pre_mutation_branch(
+        storage: &crate::storage::Storage,
+        label: &str,
+        ttl_secs: i64,
+    ) -> Result<Option<BranchMetadata>> {
+        let Some(sp) = storage.sqlite_provider() else {
+            return Ok(None);
+        };
+        let conn = sp.conn();
+        let guard = conn
+            .lock()
+            .map_err(|_| anyhow::anyhow!("获取 SQLite 连接锁失败，无法解析数据库路径"))?;
+        let Some(raw_path) = guard.path().filter(|p| {
+            let trimmed = p.trim();
+            !trimmed.is_empty() && trimmed != ":memory:"
+        }) else {
+            return Ok(None);
+        };
+        let db_path = PathBuf::from(raw_path);
+        drop(guard);
+
+        let Some(parent_dir) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return Ok(None);
+        };
+        let branch_dir = default_branch_dir(parent_dir);
+        let meta = Self::create_branch(
+            &db_path,
+            &branch_dir,
+            label,
+            ttl_secs,
+            chrono::Utc::now().timestamp(),
+        )?;
+        Ok(Some(meta))
+    }
 }
 
 #[cfg(test)]
@@ -553,5 +590,31 @@ mod tests {
         let _backup = StateBranchManager::merge_branch(&br_meta, 1050).expect("merge");
         let lock_file = tmp.path().join("lock_main.sqlite.merge.lock");
         assert!(lock_file.exists(), "merge lock file must exist");
+    }
+
+    #[test]
+    fn create_pre_mutation_branch_file_and_in_memory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src_db = tmp.path().join("body.db");
+        let storage = crate::storage::Storage::open(&src_db).expect("open file storage");
+        storage
+            .insert_memory(&sample_memory("pm-1", "pre-mutation snapshot row"))
+            .expect("insert memory");
+
+        let meta = StateBranchManager::create_pre_mutation_branch(&storage, "pre-fix", 3600)
+            .expect("create_pre_mutation_branch file db")
+            .expect("file db must return Some(BranchMetadata)");
+        assert!(meta.branch_db.exists(), "branch db file must exist");
+        assert!(!meta.sha256.is_empty(), "branch sha256 must be non-empty");
+        let meta_path = default_branch_dir(tmp.path()).join(format!("{}.meta.json", meta.branch_id));
+        assert!(meta_path.exists(), "branch meta json must exist");
+        assert_eq!(meta.source_db, src_db);
+        assert_eq!(meta.expires_at - meta.created_at, 3600);
+
+        let mem_storage = crate::storage::Storage::open_in_memory().expect("open in-memory storage");
+        let mem_res =
+            StateBranchManager::create_pre_mutation_branch(&mem_storage, "pre-fix", 3600)
+                .expect("create_pre_mutation_branch in-memory");
+        assert!(mem_res.is_none(), ":memory: must return Ok(None)");
     }
 }
