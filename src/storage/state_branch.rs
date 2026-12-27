@@ -28,6 +28,24 @@ pub struct BranchMetadata {
     pub sha256: String,
 }
 
+/// 状态分支列表项（含过期与文件状态）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchListEntry {
+    pub metadata: BranchMetadata,
+    pub expired: bool,
+    pub branch_db_exists: bool,
+    pub branch_db_bytes: u64,
+}
+
+/// 状态分支只读预检结果
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchInspectStatus {
+    pub expired: bool,
+    pub branch_db_exists: bool,
+    pub sha256_valid: bool,
+    pub ready_to_restore: bool,
+}
+
 fn check_path_allowed(path: &Path, role: &str) -> Result<()> {
     let raw = path.to_string_lossy();
     if raw.trim().is_empty() {
@@ -343,6 +361,105 @@ impl StateBranchManager {
         Ok(backup_path)
     }
 
+    /// 列出指定分支目录下的所有状态分支元数据与状态（按创建时间倒序）。
+    pub fn list_branches(branch_dir: &Path, now_epoch_secs: i64) -> Result<Vec<BranchListEntry>> {
+        if !branch_dir.exists() {
+            return Ok(Vec::new());
+        }
+        check_path_allowed(branch_dir, "分支目录")?;
+
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(branch_dir)
+            .with_context(|| format!("读取状态分支目录 {:?} 失败", branch_dir))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".meta.json") {
+                continue;
+            }
+            let raw = match fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("[StateBranch][WARN] 读取分支元数据 {:?} 失败，跳过: {}", path, err);
+                    continue;
+                }
+            };
+            let meta: BranchMetadata = match serde_json::from_str(&raw) {
+                Ok(m) => m,
+                Err(err) => {
+                    eprintln!("[StateBranch][WARN] 解析分支元数据 {:?} 失败，跳过: {}", path, err);
+                    continue;
+                }
+            };
+            let expired = now_epoch_secs >= meta.expires_at;
+            let branch_db_exists = meta.branch_db.exists();
+            let branch_db_bytes = fs::metadata(&meta.branch_db)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            entries.push(BranchListEntry {
+                metadata: meta,
+                expired,
+                branch_db_exists,
+                branch_db_bytes,
+            });
+        }
+        entries.sort_by(|a, b| {
+            b.metadata
+                .created_at
+                .cmp(&a.metadata.created_at)
+                .then_with(|| a.metadata.branch_id.cmp(&b.metadata.branch_id))
+        });
+        Ok(entries)
+    }
+
+    /// 按 `branch_id` 读取并校验状态分支元数据（防路径穿越）。
+    pub fn load_branch_metadata(branch_dir: &Path, branch_id: &str) -> Result<BranchMetadata> {
+        let trimmed = branch_id.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.contains("..")
+        {
+            bail!("非法的 branch_id {:?}：不能为空且禁止包含路径分隔符或 '..'", branch_id);
+        }
+        check_path_allowed(branch_dir, "分支目录")?;
+        let meta_path = branch_dir.join(format!("{}.meta.json", trimmed));
+        check_path_allowed(&meta_path, "分支元数据")?;
+        let raw = fs::read_to_string(&meta_path)
+            .with_context(|| format!("读取状态分支 '{}' 元数据失败: {:?}", trimmed, meta_path))?;
+        let meta: BranchMetadata = serde_json::from_str(&raw)
+            .with_context(|| format!("解析状态分支 '{}' 元数据失败: {:?}", trimmed, meta_path))?;
+        if meta.branch_id != trimmed {
+            bail!(
+                "状态分支元数据 ID 不匹配: 期望 '{}', 实际 '{}'",
+                trimmed,
+                meta.branch_id
+            );
+        }
+        Ok(meta)
+    }
+
+    /// 对指定状态分支执行只读预检（不修改源库与分支文件）。
+    pub fn inspect_branch(meta: &BranchMetadata, now_epoch_secs: i64) -> Result<BranchInspectStatus> {
+        let expired = now_epoch_secs >= meta.expires_at;
+        let branch_db_exists = meta.branch_db.exists();
+        let sha256_valid = if branch_db_exists {
+            compute_file_sha256(&meta.branch_db)? == meta.sha256
+        } else {
+            false
+        };
+        let ready_to_restore = !expired && branch_db_exists && sha256_valid;
+        Ok(BranchInspectStatus {
+            expired,
+            branch_db_exists,
+            sha256_valid,
+            ready_to_restore,
+        })
+    }
+
     /// 回收已过期的分支 `.sqlite` 与 `.meta.json` 文件，返回已删除的 `branch_id` 列表
     pub fn gc_expired_branches(branch_dir: &Path, now_epoch_secs: i64) -> Result<Vec<String>> {
         if !branch_dir.exists() {
@@ -616,5 +733,95 @@ mod tests {
             StateBranchManager::create_pre_mutation_branch(&mem_storage, "pre-fix", 3600)
                 .expect("create_pre_mutation_branch in-memory");
         assert!(mem_res.is_none(), ":memory: must return Ok(None)");
+    }
+
+    #[test]
+    fn test_list_branches_ordering_and_load_metadata() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing_dir = tmp.path().join("nonexistent");
+        assert!(
+            StateBranchManager::list_branches(&missing_dir, 1000)
+                .expect("missing dir should be empty")
+                .is_empty()
+        );
+
+        let src_db = tmp.path().join("list_main.sqlite");
+        let branch_dir = tmp.path().join("branches");
+        let src = SqliteStorageProvider::open(&src_db).expect("open source");
+        src.insert_memory(&sample_memory("l1", "base")).expect("insert base");
+        drop(src);
+
+        let older = StateBranchManager::create_branch(&src_db, &branch_dir, "older", 60, 1000)
+            .expect("create older");
+        let newer = StateBranchManager::create_branch(&src_db, &branch_dir, "newer", 300, 1050)
+            .expect("create newer");
+
+        let entries = StateBranchManager::list_branches(&branch_dir, 1100).expect("list branches");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].metadata.branch_id, newer.branch_id);
+        assert!(!entries[0].expired);
+        assert!(entries[0].branch_db_exists);
+        assert!(entries[0].branch_db_bytes > 0);
+        assert_eq!(entries[1].metadata.branch_id, older.branch_id);
+        assert!(entries[1].expired);
+        assert!(entries[1].branch_db_exists);
+
+        // Corrupt metadata should warn and be skipped
+        fs::write(branch_dir.join("bad.meta.json"), "{broken").expect("write bad meta");
+        assert_eq!(
+            StateBranchManager::list_branches(&branch_dir, 1100)
+                .expect("list skips corrupt")
+                .len(),
+            2
+        );
+
+        let loaded = StateBranchManager::load_branch_metadata(&branch_dir, &newer.branch_id)
+            .expect("load newer");
+        assert_eq!(loaded, newer);
+        assert!(StateBranchManager::load_branch_metadata(&branch_dir, "../evil").is_err());
+        assert!(StateBranchManager::load_branch_metadata(&branch_dir, "a/b").is_err());
+        assert!(StateBranchManager::load_branch_metadata(&branch_dir, "  ").is_err());
+    }
+
+    #[test]
+    fn test_inspect_branch_detects_tampering_and_expiry() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src_db = tmp.path().join("inspect_main.sqlite");
+        let branch_dir = tmp.path().join("branches");
+        let src = SqliteStorageProvider::open(&src_db).expect("open source");
+        src.insert_memory(&sample_memory("i1", "base")).expect("insert base");
+        drop(src);
+
+        let meta = StateBranchManager::create_branch(&src_db, &branch_dir, "inspect", 120, 1000)
+            .expect("create branch");
+
+        let ok_status = StateBranchManager::inspect_branch(&meta, 1050).expect("inspect ok");
+        assert!(!ok_status.expired);
+        assert!(ok_status.branch_db_exists);
+        assert!(ok_status.sha256_valid);
+        assert!(ok_status.ready_to_restore);
+
+        let exp_status = StateBranchManager::inspect_branch(&meta, 1120).expect("inspect expired");
+        assert!(exp_status.expired);
+        assert!(exp_status.branch_db_exists);
+        assert!(exp_status.sha256_valid);
+        assert!(!exp_status.ready_to_restore);
+
+        // Tamper with branch DB bytes
+        fs::write(&meta.branch_db, b"tampered-content").expect("tamper");
+        let tamper_status =
+            StateBranchManager::inspect_branch(&meta, 1050).expect("inspect tampered");
+        assert!(!tamper_status.expired);
+        assert!(tamper_status.branch_db_exists);
+        assert!(!tamper_status.sha256_valid);
+        assert!(!tamper_status.ready_to_restore);
+
+        // Missing branch DB file
+        fs::remove_file(&meta.branch_db).expect("remove branch db");
+        let missing_status =
+            StateBranchManager::inspect_branch(&meta, 1050).expect("inspect missing");
+        assert!(!missing_status.branch_db_exists);
+        assert!(!missing_status.sha256_valid);
+        assert!(!missing_status.ready_to_restore);
     }
 }

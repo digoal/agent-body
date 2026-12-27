@@ -568,6 +568,19 @@ pub(crate) enum BodyCommands {
         #[command(subcommand)]
         action: SessionCommands,
     },
+    #[command(about = "查看、预览/回滚或回收 CoW 本地状态分支快照 (默认只读；--restore 需配 --confirm 才写入)")]
+    Branches {
+        #[arg(long, help = "指定待恢复的 branch_id（未带 --confirm 时仅做只读预检）")]
+        restore: Option<String>,
+        #[arg(long, default_value_t = false, help = "与 --restore 联用：确认执行原子分支回滚（回滚前自动生成 pre-merge 备份）")]
+        confirm: bool,
+        #[arg(long, default_value_t = false, help = "回收所有已过期的状态分支快照文件")]
+        gc: bool,
+        #[arg(long, help = "自定义分支目录（缺省为当前 SQLite 库同级 branches/ 目录）")]
+        branch_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -664,6 +677,10 @@ pub(crate) enum AuditCommands {
         require_signed: bool,
         #[arg(long, help = "钉扎受信公钥(hex)；给定即隐含要求签名")]
         pubkey: Option<String>,
+        #[arg(long, default_value_t = false, help = "附加执行 kernel_event_log 规范流与 audit_events 投影表多重集 SHA-256 只读对账")]
+        reconcile_projection: bool,
+        #[arg(long, default_value_t = 0, help = "投影对账样本上限（0 为全量对账，与 --reconcile-projection 联用）")]
+        projection_limit: usize,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

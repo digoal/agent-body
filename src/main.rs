@@ -549,6 +549,7 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "audit", "query", "--domain", "OUT_OF_AGENT"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "audit", "summary", "--window", "7d"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "audit", "evolve", "--auto-feedback"]).is_ok());
+        assert!(Cli::try_parse_from(["agent-body", "audit", "verify", "--reconcile-projection", "--projection-limit", "500"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-snapshot", "--label", "gold", "--set-baseline"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-report", "--vs-baseline", "true"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "body", "perf-awr", "--vs-baseline", "true"]).is_ok());
@@ -587,5 +588,27 @@ mod tests {
         assert!(Cli::try_parse_from(["agent-body", "shim", "install", "--commands", "git,docker", "--dry-run", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "shim", "status", "--json"]).is_ok());
         assert!(Cli::try_parse_from(["agent-body", "shim", "uninstall", "--dry-run", "--json"]).is_ok());
+
+        // Wave N3c Slice 1: body branches (list / --gc / --restore / --restore --confirm)
+        let b_list = Cli::try_parse_from(["agent-body", "body", "branches", "--json"]).expect("branches list");
+        assert!(matches!(
+            b_list.command,
+            Commands::Body { action: BodyCommands::Branches { restore: None, confirm: false, gc: false, json: true, .. } }
+        ));
+        let b_gc = Cli::try_parse_from(["agent-body", "body", "branches", "--gc"]).expect("branches gc");
+        assert!(matches!(
+            b_gc.command,
+            Commands::Body { action: BodyCommands::Branches { restore: None, confirm: false, gc: true, .. } }
+        ));
+        let b_preview = Cli::try_parse_from(["agent-body", "body", "branches", "--restore", "br-demo-1"]).expect("branches preview");
+        assert!(matches!(
+            b_preview.command,
+            Commands::Body { action: BodyCommands::Branches { restore: Some(ref id), confirm: false, gc: false, .. } } if id == "br-demo-1"
+        ));
+        let b_confirm = Cli::try_parse_from(["agent-body", "body", "branches", "--restore", "br-demo-1", "--confirm", "--branch-dir", "/tmp/br"]).expect("branches confirm");
+        assert!(matches!(
+            b_confirm.command,
+            Commands::Body { action: BodyCommands::Branches { restore: Some(ref id), confirm: true, gc: false, branch_dir: Some(_), .. } } if id == "br-demo-1"
+        ));
     }
 }

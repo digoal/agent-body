@@ -203,6 +203,13 @@ flowchart LR
 - **自治周期审计进化（60 分钟节流 + 同轮去重）**：`src/daemon/scheduler.rs` 新增 `audit_evolution_ran` 与 `audit_evolution_hotspots` 字段；在 `!homeostasis_healed`、非 `:memory:` 存储（`resolve_storage_data_dir(&self.storage).is_some()`）且满足 `should_run_periodic_audit_evolution(&self.storage, 60)` 时执行 `AuditEvolutionAnalyzer::run_evolution_cycle(&self.storage, None, false, 3)`（`+0` 额外 LLM Token）。
 - **规范事件流与投影表多重集 SHA-256 只读对账**：`src/storage/canonical.rs` 新增 `CanonicalProjectionDigestReport` 与 `reconcile_audit_projection_digest(provider, limit)`，复用既有 `load_canonical_audit_events` 与 `list_all_audit_events`（`limit == 0` 全量，规避 `query_audit_events` 默认 `50` / 上限 `100_000` 截断）/ `query_audit_events`（`limit > 0` 按 `created_at DESC, event_id DESC` 对称截取最近 `limit.min(100_000)` 条）；基于 7 个同源确定性字段（`evidence_sha256`、`domain`、`category`、`action`、`target_type`、`target_id`、`outcome`）经 `BTreeMap` 多重集与 `sha2::Sha256` 计算 64 位小写 hex 摘要，精准捕获漏写投影、漏写规范流及重复指纹数量漂移。
 
+### 4.8 Wave N3c 状态分支回滚闭环、审计投影对账 CLI 与守护进程低频巡检（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **状态分支列表、安全加载与只读预检**：`src/storage/state_branch.rs` 新增 `BranchListEntry`、`BranchInspectStatus` 及 `StateBranchManager::{list_branches, load_branch_metadata, inspect_branch}`；`list_branches` 按 `created_at DESC, branch_id ASC` 列出 `.meta.json`（目录不存在返回空列表，损坏元数据仅告警跳过），`load_branch_metadata` 拒绝空串、路径分隔符与 `..` 并校验 `meta.branch_id` 一致性，`inspect_branch` 只读核验 `expired`、`branch_db_exists`、`sha256_valid` 与 `ready_to_restore`。
+- **`agent-body body branches` 回滚与回收 CLI**：`src/cli_args.rs` 与 `src/cli_handlers/governance/body.rs` 新增 `BodyCommands::Branches`：默认只读列出分支（`active`/`expired`/`missing`）；`--restore <id>` 默认执行只读 `dry_run` 预检；`--restore <id> --confirm` 先 `drop(storage)` 释放自身 SQLite 连接（防止自阻塞 `PRAGMA wal_checkpoint(TRUNCATE)`）再调用 `StateBranchManager::merge_branch(&meta, now)` 执行原子回滚并输出 `pre_merge_backup`；`--gc` 回收过期分支（与 `--restore` 互斥）；支持 `--branch-dir`（非文件型 SQLite 后端必填）与 `--json`。
+- **`agent-body audit verify --reconcile-projection` 可选对账入口**：`src/cli_args.rs` 与 `src/cli_handlers/governance/audit.rs` 为 `AuditCommands::Verify` 新增严格 opt-in 的 `--reconcile-projection`（默认 `false`）与 `--projection-limit N`（默认 `0` 表示全量），缺省行为保持不变；启用后 `--json` 输出 `{ "chain", "canonical_projection", "ok" }`，退出码约定为：审计链断裂退出 `2`，链完好但投影摘要漂移退出 `3`。
+- **守护进程低频投影漂移巡检**：`src/daemon/scheduler.rs` 为 `SchedulerCycleReport` 新增 `#[serde(default)]` 字段 `canonical_projection_checked` 与 `canonical_projection_drifts`（兼容历史 JSON 反序列化），并在 Step 9.5（60 分钟节流、跳过 `:memory:` 且同轮未触发 `homeostasis_healed`）搭车调用只读 `check_canonical_projection_drift(&self.storage, 5_000)`，检出漂移时仅输出 `[Scheduler][Canonical][WARN]` 告警，不自动修改数据（`+0` 额外 LLM Token）。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

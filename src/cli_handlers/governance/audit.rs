@@ -52,7 +52,14 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     }
                 }
             }
-            AuditCommands::Verify { path, require_signed, pubkey, json } => {
+            AuditCommands::Verify {
+                path,
+                require_signed,
+                pubkey,
+                reconcile_projection,
+                projection_limit,
+                json,
+            } => {
                 let p = path
                     .map(std::path::PathBuf::from)
                     .or_else(agent_body::audit::chain::default_path)
@@ -61,20 +68,68 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     &p,
                     &agent_body::audit::chain::VerifyOpts { require_signed, trusted_pubkey: pubkey },
                 )?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&rep)?);
-                } else if rep.ok {
-                    println!("✅ 审计链完整: {} 条, 签名有效 {} 条 ({}) — {}", rep.total, rep.signed, rep.path, rep.reason);
+                if !reconcile_projection {
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else if rep.ok {
+                        println!("✅ 审计链完整: {} 条, 签名有效 {} 条 ({}) — {}", rep.total, rep.signed, rep.path, rep.reason);
+                    } else {
+                        println!(
+                            "❌ 审计链断裂于第 {} 行: {} ({})",
+                            rep.broken_at.unwrap_or(0),
+                            rep.reason,
+                            rep.path
+                        );
+                    }
+                    if !rep.ok {
+                        std::process::exit(2);
+                    }
                 } else {
-                    println!(
-                        "❌ 审计链断裂于第 {} 行: {} ({})",
-                        rep.broken_at.unwrap_or(0),
-                        rep.reason,
-                        rep.path
-                    );
-                }
-                if !rep.ok {
-                    std::process::exit(2);
+                    let digest = agent_body::storage::canonical::reconcile_audit_projection_digest(
+                        storage.provider().as_ref(),
+                        projection_limit,
+                    )?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "chain": rep,
+                                "canonical_projection": digest,
+                                "ok": rep.ok && digest.in_sync,
+                            }))?
+                        );
+                    } else {
+                        if rep.ok {
+                            println!("✅ 审计链完整: {} 条, 签名有效 {} 条 ({}) — {}", rep.total, rep.signed, rep.path, rep.reason);
+                        } else {
+                            println!(
+                                "❌ 审计链断裂于第 {} 行: {} ({})",
+                                rep.broken_at.unwrap_or(0),
+                                rep.reason,
+                                rep.path
+                            );
+                        }
+                        if digest.in_sync {
+                            let prefix = &digest.canonical_sha256[..12.min(digest.canonical_sha256.len())];
+                            println!(
+                                "✅ 规范流↔投影摘要一致: canonical={} / projection={} (sha256={}...)",
+                                digest.canonical_count, digest.projection_count, prefix
+                            );
+                        } else {
+                            println!(
+                                "⚠️ 规范流↔投影存在漂移: canonical={} / projection={} | 缺投影={} | 缺规范={} (建议运行 agent-body storage projections rebuild 检查修复)",
+                                digest.canonical_count,
+                                digest.projection_count,
+                                digest.missing_in_projection,
+                                digest.missing_in_canonical
+                            );
+                        }
+                    }
+                    if !rep.ok {
+                        std::process::exit(2);
+                    } else if !digest.in_sync {
+                        std::process::exit(3);
+                    }
                 }
             }
             AuditCommands::Agent { agent_id, path, limit, export, json } => {

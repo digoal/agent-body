@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use agent_body::config::Config;
 use agent_body::storage::Storage;
 use crate::cli_args::*;
@@ -496,6 +496,160 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                 println!("  - issued_by:  {}", issued.ticket.issued_by);
                 println!("  - expires_at: {}", issued.ticket.expires_at);
                 println!("  - token:      {}", payload["approval_token"].as_str().unwrap_or(""));
+            }
+        }
+        BodyCommands::Branches {
+            restore,
+            confirm,
+            gc,
+            branch_dir,
+            json,
+        } => {
+            use agent_body::storage::state_branch::{default_branch_dir, StateBranchManager};
+            if restore.is_some() && gc {
+                anyhow::bail!("--restore 与 --gc 不可同时指定");
+            }
+            let dir = if let Some(d) = branch_dir {
+                d
+            } else if let Some(data_dir) =
+                agent_body::body::capsule_lease::resolve_storage_data_dir(&storage)
+            {
+                default_branch_dir(&data_dir)
+            } else {
+                anyhow::bail!(
+                    "当前存储后端非文件型 SQLite，请通过 --branch-dir 指定状态分支目录"
+                );
+            };
+            let now = chrono::Utc::now().timestamp();
+            if gc {
+                let deleted = StateBranchManager::gc_expired_branches(&dir, now)?;
+                let deleted_count = deleted.len();
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "branch_dir": dir,
+                            "gc_deleted": deleted,
+                            "deleted_count": deleted_count,
+                        }))?
+                    );
+                } else if deleted.is_empty() {
+                    println!("🧹 无过期状态分支需要回收 ({})", dir.display());
+                } else {
+                    println!("🧹 已回收 {} 个过期状态分支 ({}):", deleted_count, dir.display());
+                    for id in &deleted {
+                        println!("  - {}", id);
+                    }
+                }
+            } else if let Some(branch_id) = restore {
+                let meta = StateBranchManager::load_branch_metadata(&dir, &branch_id)?;
+                if !confirm {
+                    let status = StateBranchManager::inspect_branch(&meta, now)?;
+                    let hint = format!(
+                        "agent-body body branches --restore {} --confirm",
+                        meta.branch_id
+                    );
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "mode": "dry_run",
+                                "branch_dir": dir,
+                                "metadata": meta,
+                                "expired": status.expired,
+                                "branch_db_exists": status.branch_db_exists,
+                                "sha256_valid": status.sha256_valid,
+                                "ready_to_restore": status.ready_to_restore,
+                                "confirm_command": hint,
+                            }))?
+                        );
+                    } else {
+                        println!("🔍 状态分支只读预检 (dry-run): {}", meta.branch_id);
+                        println!("  - label:            {}", meta.label);
+                        println!("  - source_db:        {}", meta.source_db.display());
+                        println!("  - branch_db:        {}", meta.branch_db.display());
+                        println!("  - created_at:       {}", meta.created_at);
+                        println!("  - expires_at:       {}", meta.expires_at);
+                        println!("  - expired:          {}", status.expired);
+                        println!("  - branch_db_exists: {}", status.branch_db_exists);
+                        println!("  - sha256_valid:     {}", status.sha256_valid);
+                        println!("  - ready_to_restore: {}", status.ready_to_restore);
+                        if status.ready_to_restore {
+                            println!("💡 确认执行原子回滚（自动生成 pre-merge 备份）:\n   {}", hint);
+                        } else {
+                            println!("⚠️ 当前分支不满足回滚前提，禁止执行恢复。");
+                        }
+                    }
+                } else {
+                    // 必须先释放 CLI 自身 SQLite 连接，防止自阻塞 PRAGMA wal_checkpoint(TRUNCATE)
+                    drop(storage);
+                    let pre_merge_backup = StateBranchManager::merge_branch(&meta, now)
+                        .with_context(|| {
+                            "状态分支回滚失败（若 agent-body daemon 正在运行，请先停止服务再重试）"
+                        })?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "mode": "restored",
+                                "branch_id": meta.branch_id,
+                                "source_db": meta.source_db,
+                                "pre_merge_backup": pre_merge_backup,
+                            }))?
+                        );
+                    } else {
+                        println!("✅ 已完成状态分支原子回滚: {}", meta.branch_id);
+                        println!("  - source_db:        {}", meta.source_db.display());
+                        println!("  - pre_merge_backup: {}", pre_merge_backup.display());
+                    }
+                }
+            } else {
+                let entries = StateBranchManager::list_branches(&dir, now)?;
+                let total = entries.len();
+                let expired = entries.iter().filter(|e| e.expired).count();
+                let active = total.saturating_sub(expired);
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "branch_dir": dir,
+                            "total": total,
+                            "active": active,
+                            "expired": expired,
+                            "branches": entries,
+                        }))?
+                    );
+                } else {
+                    println!(
+                        "🌿 状态分支列表 ({}): total={} active={} expired={}",
+                        dir.display(),
+                        total,
+                        active,
+                        expired
+                    );
+                    if entries.is_empty() {
+                        println!("  (暂无分支快照)");
+                    } else {
+                        for e in &entries {
+                            let state = if !e.branch_db_exists {
+                                "missing"
+                            } else if e.expired {
+                                "expired"
+                            } else {
+                                "active"
+                            };
+                            println!(
+                                "  - {:<28} [{:<7}] label={} size={}B created={} expires={}",
+                                e.metadata.branch_id,
+                                state,
+                                e.metadata.label,
+                                e.branch_db_bytes,
+                                e.metadata.created_at,
+                                e.metadata.expires_at
+                            );
+                        }
+                    }
+                }
             }
         }
         other => super::body_telemetry::handle_body_telemetry(other, &storage, t0)?,

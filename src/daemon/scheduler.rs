@@ -49,6 +49,39 @@ pub struct SchedulerCycleReport {
     pub audit_evolution_ran: bool,
     #[serde(default)]
     pub audit_evolution_hotspots: usize,
+    #[serde(default)]
+    pub canonical_projection_checked: bool,
+    #[serde(default)]
+    pub canonical_projection_drifts: usize,
+}
+
+fn check_canonical_projection_drift(storage: &Storage, limit: usize) -> (bool, usize) {
+    match crate::storage::canonical::reconcile_audit_projection_digest(
+        storage.provider().as_ref(),
+        limit,
+    ) {
+        Ok(rep) => {
+            let drifts = if rep.in_sync {
+                0
+            } else {
+                (rep.missing_in_projection + rep.missing_in_canonical).max(1)
+            };
+            if drifts > 0 {
+                eprintln!(
+                    "[Scheduler][Canonical][WARN] 规范流与 audit_events 投影存在摘要漂移: canonical={}, projection={}, missing_in_projection={}, missing_in_canonical={}",
+                    rep.canonical_count,
+                    rep.projection_count,
+                    rep.missing_in_projection,
+                    rep.missing_in_canonical
+                );
+            }
+            (true, drifts)
+        }
+        Err(e) => {
+            eprintln!("[Scheduler][Canonical][WARN] 规范流投影摘要对账失败: {}", e);
+            (false, 0)
+        }
+    }
 }
 
 fn should_run_periodic_audit_evolution(storage: &Storage, min_interval_mins: i64) -> bool {
@@ -442,6 +475,8 @@ impl BackgroundScheduler {
         // 9.5 周期审计进化（带 60 分钟节流保护、跳过 `:memory:`、同轮 homeostasis_healed 去重；0 额外 LLM Token）
         let mut audit_evolution_ran = false;
         let mut audit_evolution_hotspots = 0usize;
+        let mut canonical_projection_checked = false;
+        let mut canonical_projection_drifts = 0usize;
         if !homeostasis_healed
             && crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some()
             && should_run_periodic_audit_evolution(&self.storage, 60)
@@ -469,6 +504,9 @@ impl BackgroundScheduler {
                     eprintln!("[Scheduler][AuditEvolution][WARN] 周期审计进化失败: {}", e);
                 }
             }
+            let (checked, drifts) = check_canonical_projection_drift(&self.storage, 5_000);
+            canonical_projection_checked = checked;
+            canonical_projection_drifts = drifts;
         }
 
         // 10. 周期性性能快照采样 (>=60 分钟或尚无历史快照时自动留档；若尚无基线则自动设为黄金基线)
@@ -528,6 +566,8 @@ impl BackgroundScheduler {
             enrichment_elapsed_ms,
             audit_evolution_ran,
             audit_evolution_hotspots,
+            canonical_projection_checked,
+            canonical_projection_drifts,
         };
 
         crate::audit::AuditLogger::record_best_effort(
@@ -866,5 +906,66 @@ mod tests {
                 .is_empty(),
             "孤儿切片应被清理"
         );
+    }
+
+    #[test]
+    fn test_canonical_projection_drift_helper_in_sync_and_drifted() {
+        use crate::audit::{AuditEventInput, AuditLogger};
+        use crate::storage::models::AuditEventRecord;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let input = AuditEventInput::in_agent("cli", "asset_op", "scan_sync")
+            .with_session("sess-sched-canon")
+            .with_target("file", "/tmp/sched-canon.rs")
+            .with_outcome("success");
+        AuditLogger::record(&storage, input)
+            .expect("record audit")
+            .expect("emitted");
+
+        assert_eq!(check_canonical_projection_drift(&storage, 5_000), (true, 0));
+
+        let extra = AuditEventRecord {
+            event_id: "aud-sched-drift-1".to_string(),
+            trace_id: "trace-sched-drift-1".to_string(),
+            session_id: "sess-sched-canon".to_string(),
+            domain: "IN_AGENT".to_string(),
+            actor_kind: "cli_user".to_string(),
+            actor_id: "tester".to_string(),
+            source_channel: "cli".to_string(),
+            category: "asset_op".to_string(),
+            action: "scan".to_string(),
+            target_type: "file".to_string(),
+            target_id: "/tmp/sched-drift.rs".to_string(),
+            concurrency_mode: None,
+            outcome: "success".to_string(),
+            before_after_delta: serde_json::json!({}),
+            elapsed_us: 10,
+            evidence_sha256: "0".repeat(64),
+            created_at: "2026-12-27T09:00:00+00:00".to_string(),
+        };
+        storage
+            .insert_audit_event(&extra)
+            .expect("insert projection only");
+
+        let (checked, drifts) = check_canonical_projection_drift(&storage, 5_000);
+        assert!(checked);
+        assert!(drifts >= 1);
+    }
+
+    #[test]
+    fn test_scheduler_report_serde_compat_without_canonical_fields() {
+        let legacy_json = serde_json::json!({
+            "synced_processes": 1,
+            "graph_nodes_updated": 2,
+            "graph_edges_updated": 3,
+            "memory_conflicts_found": 0,
+            "scan_job_resumed": false,
+            "expired_locks_cleaned": 0,
+            "assets_enriched": 0
+        });
+        let decoded: SchedulerCycleReport =
+            serde_json::from_value(legacy_json).expect("deserialize legacy report");
+        assert!(!decoded.canonical_projection_checked);
+        assert_eq!(decoded.canonical_projection_drifts, 0);
     }
 }

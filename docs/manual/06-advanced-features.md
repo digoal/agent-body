@@ -371,3 +371,21 @@ flowchart LR
 - **`HomeostasisVitals` 漂移冲突感知与只读反熵增联动**：`src/body/vitals.rs` 零额外查询复用已加载审计记录统计 `drift_conflict` / `warn` 数量，写入 `recommended_l1_actions` 与 `immune_traceability` 维度详情（不影响 `immune_score` 权重）；`run_l1_autonomic_heal` 联动只读 `AntiEntropyEngine::audit`，发现缺陷时仅输出摘要并提示 `agent-body feedback anti-entropy --repair`，绝不自动执行 `repair`。
 - **自治周期审计进化**：`src/daemon/scheduler.rs` 新增 `audit_evolution_ran` / `audit_evolution_hotspots`，在 `60` 分钟节流保护、跳过 `:memory:` 且同轮未触发 `homeostasis_healed` 时自动运行 `AuditEvolutionAnalyzer::run_evolution_cycle(&self.storage, None, false, 3)`（`+0` 额外 LLM Token）。
 - **规范流 ↔ 投影表多重集 SHA-256 对账**：`reconcile_audit_projection_digest`（`src/storage/canonical.rs`）返回 `CanonicalProjectionDigestReport`，基于 `evidence_sha256`、`domain`、`category`、`action`、`target_type`、`target_id`、`outcome` 7 个同源字段构建 JSON 数组指纹与 `BTreeMap` 多重集，按 `"<fingerprint>\t<count>\n"` 计算 `sha2::Sha256`；`limit == 0` 走 `list_all_audit_events()` 全量对账（规避默认 `50` / 上限 `100_000` 截断），`limit > 0` 对称按 `created_at DESC, event_id DESC` 截取最近 `limit.min(100_000)` 条，0 新 SPI / 0 新表 / 0 新依赖。
+
+---
+
+## 25. Wave N3c 状态分支回滚闭环与规范投影对账入口
+
+- **CoW 状态分支管理与安全回滚（`agent-body body branches`）**：
+  - `agent-body body branches [--branch-dir <dir>] [--json]`：默认只读列出分支快照（`active`/`expired`/`missing`、字节数、创建与过期时间）。
+  - `agent-body body branches --restore <branch_id> [--branch-dir <dir>] [--json]`：只读 `dry_run` 预检，校验过期状态、文件存在性与 SHA-256（`ready_to_restore`），不修改任何数据。
+  - `agent-body body branches --restore <branch_id> --confirm [--branch-dir <dir>] [--json]`：释放 CLI 自身 SQLite 连接（`drop(storage)`）后调用 `StateBranchManager::merge_branch` 原子回滚，并自动生成 `pre_merge_backup`（若 daemon 正在运行需先停止服务）。
+  - `agent-body body branches --gc [--branch-dir <dir>] [--json]`：回收所有已过期分支快照文件（与 `--restore` 互斥）。
+  - 底层能力：`StateBranchManager::{list_branches, load_branch_metadata, inspect_branch}` 及 `BranchListEntry` / `BranchInspectStatus`（`src/storage/state_branch.rs`）。
+- **审计验证附加投影摘要对账（`agent-body audit verify`）**：
+  - 新增严格 opt-in 参数 `--reconcile-projection`（默认 `false`）与 `--projection-limit <N>`（默认 `0` 为全量对账）；不传参数时行为与既有版本完全一致。
+  - 启用且传 `--json` 时输出 `{ "chain": ..., "canonical_projection": ..., "ok": true|false }`。
+  - 退出码：`0` 全部通过；`2` 审计链校验失败；`3` 审计链完整但规范流与 `audit_events` 投影存在漂移（可进一步运行 `agent-body storage projections rebuild` 检查修复）。
+- **守护进程低频巡检字段（`SchedulerCycleReport`）**：
+  - `src/daemon/scheduler.rs` 新增 `#[serde(default)]` 字段 `canonical_projection_checked: bool` 与 `canonical_projection_drifts: usize`，兼容旧版 JSON 反序列化。
+  - 仅在 Step 9.5（60 分钟节流、非 `:memory:` 且同轮未触发 `homeostasis_healed`）搭车调用只读 `check_canonical_projection_drift(&self.storage, 5_000)`，检出漂移仅记告警日志，`+0` 额外 LLM Token。
