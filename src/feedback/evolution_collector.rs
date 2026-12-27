@@ -623,6 +623,13 @@ fn render_evolution_digest(
             lines.push(format!("- **`{}`** `{}` {} — {}", item.id, item.priority, item.title, item.status));
         }
     }
+    if !report.feature_scorecards.is_empty() {
+        lines.push(String::new());
+        lines.push(crate::feedback::feature_scorecard::render_feature_scorecards_markdown(
+            &report.feature_scorecards,
+            &report.slow_drift_alerts,
+        ));
+    }
     if !report.decision_queue.is_empty() {
         lines.extend(["", "## 优先级决策队列", "| 优先级 | 动作 | 目标 | 依据 |", "| --- | --- | --- | --- |"].into_iter().map(str::to_string));
         for d in report.decision_queue.iter().take(MAX_DIGEST_ITEMS) {

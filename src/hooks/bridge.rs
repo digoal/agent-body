@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::bridge_lifecycle::{extract_session_end_handoff_args, extract_stop_handoff_args};
 use super::bridge_lifecycle::{
     handle_pre_invocation, handle_pre_tool_storage_unavailable, handle_session_end,
-    handle_session_start_storage_unavailable, handle_stop,
+    handle_session_start_storage_unavailable, handle_stop_with_config,
 };
 use super::bridge_tool::{
     handle_post_tool_with_storage, handle_post_tool_with_storage_and_ledger,
@@ -201,7 +201,7 @@ pub fn handle_bridge_with_storage_for_client(
             };
             merge_pre_invocation_notice(handle_pre_invocation(&payload), combined_notice)
         }
-        "stop" => handle_stop(client, &payload),
+        "stop" => handle_stop_with_config(client, cfg, &payload),
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
             crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);
@@ -360,7 +360,7 @@ where
             };
             merge_pre_invocation_notice(handle_pre_invocation(&payload), combined_notice)
         }
-        "stop" => handle_stop(client, &payload),
+        "stop" => handle_stop_with_config(client, cfg, &payload),
         "session_end" => {
             crate::hooks::session_context::clear_pending_auto_capsule_consume(cfg, &payload);
             crate::hooks::cognitive_loop::clear_session_cognitive_state(cfg, &payload);

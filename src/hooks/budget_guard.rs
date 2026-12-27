@@ -1,0 +1,236 @@
+//! 会话预算护栏 (`budget_guard` · Runtime Guardrails Stage 2A)
+//!
+//! 零新 SQLite 表 / 零新 SPI / 零新顶层 MCP 工具：
+//! 状态原子落盘于 `cfg.effective_temp_dir()/budget_guard/`（与 `src/env/gc.rs` 对齐）。
+//! - 跟踪会话工具调用总数（默认上限 200）和连续失败次数（默认上限 8）
+//! - 达 80% → `Warn` / 达 100% → `Ask`（前缀 `[agent-body 预算护栏]`）
+//! - 工具成功时清零 `consecutive_failures`
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+
+use crate::config::Config;
+use crate::hooks::session_taint::{current_client_label, load_json_live, remove_session_json, save_json_atomic};
+use crate::hooks::telemetry_sink::record_feature_event_best_effort;
+
+pub const DEFAULT_MAX_TOOL_CALLS: u32 = 200;
+pub const DEFAULT_MAX_CONSECUTIVE_FAILURES: u32 = 8;
+pub const BUDGET_WARN_PERCENT: u32 = 80;
+pub const BUDGET_GUARD_TTL_SECS: i64 = 7200;
+pub const BUDGET_GUARD_PREFIX: &str = "[agent-body 预算护栏]";
+const SUBDIR: &str = "budget_guard";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BudgetGuardConfig {
+    pub enabled: bool,
+    pub max_tool_calls: u32,
+    pub max_consecutive_failures: u32,
+}
+
+impl Default for BudgetGuardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_tool_calls: DEFAULT_MAX_TOOL_CALLS,
+            max_consecutive_failures: DEFAULT_MAX_CONSECUTIVE_FAILURES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BudgetLevel {
+    Ok,
+    Warn,
+    Ask,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BudgetGuardDecision {
+    pub level: BudgetLevel,
+    pub tool_calls: u32,
+    pub max_tool_calls: u32,
+    pub consecutive_failures: u32,
+    pub max_consecutive_failures: u32,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SessionBudgetState {
+    pub session_id: String,
+    pub updated_at_epoch: i64,
+    pub tool_calls: u32,
+    pub consecutive_failures: u32,
+    pub total_failures: u32,
+    pub warned_tool_calls: bool,
+    pub warned_failures: bool,
+}
+
+fn load_state(cfg: &Config, sid: &str, now: i64) -> Option<SessionBudgetState> {
+    load_json_live(cfg, SUBDIR, sid, BUDGET_GUARD_TTL_SECS, now, |s: &SessionBudgetState| s.updated_at_epoch)
+}
+
+fn save_state(cfg: &Config, state: &SessionBudgetState) {
+    save_json_atomic(cfg, SUBDIR, &state.session_id, state, "BudgetGuard");
+}
+
+fn reached_ratio(value: u32, limit: u32, pct: u32) -> bool {
+    limit > 0 && (value as u64) * 100 >= (limit as u64) * (pct as u64)
+}
+
+fn ok_decision(bg_cfg: &BudgetGuardConfig) -> BudgetGuardDecision {
+    BudgetGuardDecision {
+        level: BudgetLevel::Ok,
+        tool_calls: 0,
+        max_tool_calls: bg_cfg.max_tool_calls,
+        consecutive_failures: 0,
+        max_consecutive_failures: bg_cfg.max_consecutive_failures,
+        message: None,
+    }
+}
+
+fn evaluate_state(state: &SessionBudgetState, bg_cfg: &BudgetGuardConfig) -> BudgetGuardDecision {
+    let (calls, max_calls) = (state.tool_calls, bg_cfg.max_tool_calls);
+    let (fails, max_fails) = (state.consecutive_failures, bg_cfg.max_consecutive_failures);
+    let calls_100 = max_calls > 0 && calls >= max_calls;
+    let fails_100 = max_fails > 0 && fails >= max_fails;
+    let calls_80 = reached_ratio(calls, max_calls, BUDGET_WARN_PERCENT);
+    let fails_80 = reached_ratio(fails, max_fails, BUDGET_WARN_PERCENT);
+
+    let (level, message) = if calls_100 || fails_100 {
+        let mut r = Vec::new();
+        if calls_100 { r.push(format!("工具调用已达上限 {calls}/{max_calls}")); }
+        if fails_100 { r.push(format!("连续失败已达上限 {fails}/{max_fails}")); }
+        (BudgetLevel::Ask, Some(format!("{BUDGET_GUARD_PREFIX} {}，已触发熔断确认；请先总结进度并由人工确认是否继续。", r.join("、"))))
+    } else if calls_80 || fails_80 {
+        let mut r = Vec::new();
+        if calls_80 { r.push(format!("工具调用已达 {calls}/{max_calls} (>=80%)")); }
+        if fails_80 { r.push(format!("连续失败已达 {fails}/{max_fails} (>=80%)")); }
+        (BudgetLevel::Warn, Some(format!("{BUDGET_GUARD_PREFIX} {}，建议收敛步骤、及时验证或拆分任务。", r.join("、"))))
+    } else {
+        (BudgetLevel::Ok, None)
+    };
+    BudgetGuardDecision {
+        level, tool_calls: calls, max_tool_calls: max_calls,
+        consecutive_failures: fails, max_consecutive_failures: max_fails, message,
+    }
+}
+
+/// 记录一次工具调用结果并返回当前预算等级；成功时清零 `consecutive_failures`。
+pub fn record_tool_outcome(
+    cfg: &Config, bg_cfg: &BudgetGuardConfig, session_id: &str, tool_name: &str, succeeded: bool,
+) -> BudgetGuardDecision {
+    if !bg_cfg.enabled || session_id.trim().is_empty() { return ok_decision(bg_cfg); }
+    let now = Utc::now().timestamp();
+    let mut state = load_state(cfg, session_id, now).unwrap_or_else(|| SessionBudgetState {
+        session_id: session_id.trim().to_string(), updated_at_epoch: now, ..Default::default()
+    });
+    state.tool_calls = state.tool_calls.saturating_add(1);
+    if succeeded {
+        state.consecutive_failures = 0;
+        state.warned_failures = false;
+    } else {
+        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+        state.total_failures = state.total_failures.saturating_add(1);
+    }
+    state.updated_at_epoch = now;
+    let decision = evaluate_state(&state, bg_cfg);
+    let detail = format!("calls={}/{} fails={}/{}", state.tool_calls, bg_cfg.max_tool_calls, state.consecutive_failures, bg_cfg.max_consecutive_failures);
+    match decision.level {
+        BudgetLevel::Ask => {
+            save_state(cfg, &state);
+            record_feature_event_best_effort("budget_guard", &current_client_label(), tool_name, "budget_ask", "exceeded", &detail);
+        }
+        BudgetLevel::Warn => {
+            let c80 = reached_ratio(state.tool_calls, bg_cfg.max_tool_calls, BUDGET_WARN_PERCENT);
+            let f80 = reached_ratio(state.consecutive_failures, bg_cfg.max_consecutive_failures, BUDGET_WARN_PERCENT);
+            let emit = (c80 && !state.warned_tool_calls) || (f80 && !state.warned_failures);
+            if c80 { state.warned_tool_calls = true; }
+            if f80 { state.warned_failures = true; }
+            save_state(cfg, &state);
+            if emit {
+                record_feature_event_best_effort("budget_guard", &current_client_label(), tool_name, "budget_warn", "warn", &detail);
+            }
+        }
+        BudgetLevel::Ok => save_state(cfg, &state),
+    }
+    decision
+}
+
+/// 只读检查当前会话预算状态（供 `PreToolUse` 调用，不累加计数）。
+pub fn check_budget(cfg: &Config, bg_cfg: &BudgetGuardConfig, session_id: &str) -> BudgetGuardDecision {
+    if !bg_cfg.enabled || session_id.trim().is_empty() { return ok_decision(bg_cfg); }
+    let state = load_state(cfg, session_id, Utc::now().timestamp()).unwrap_or_default();
+    evaluate_state(&state, bg_cfg)
+}
+
+/// 只读查看会话当前预算状态。
+pub fn inspect_budget_state(cfg: &Config, session_id: &str) -> Option<SessionBudgetState> {
+    load_state(cfg, session_id, Utc::now().timestamp())
+}
+
+/// 清理指定会话的预算状态文件。
+pub fn reset_budget_state(cfg: &Config, session_id: &str) -> bool {
+    remove_session_json(cfg, SUBDIR, session_id, "BudgetGuard")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn test_cfg(tmp: &TempDir) -> Config {
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        cfg
+    }
+
+    #[test]
+    fn tool_call_budget_warn_and_ask_thresholds() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: true, max_tool_calls: 10, max_consecutive_failures: 8 };
+        for _ in 0..7 {
+            assert_eq!(record_tool_outcome(&cfg, &bg, "b1", "read_file", true).level, BudgetLevel::Ok);
+        }
+        let warn = record_tool_outcome(&cfg, &bg, "b1", "read_file", true);
+        assert_eq!(warn.level, BudgetLevel::Warn);
+        assert!(warn.message.as_deref().unwrap_or("").starts_with(BUDGET_GUARD_PREFIX));
+        assert_eq!(record_tool_outcome(&cfg, &bg, "b1", "read_file", true).level, BudgetLevel::Warn);
+        let ask = record_tool_outcome(&cfg, &bg, "b1", "read_file", true);
+        assert_eq!(ask.level, BudgetLevel::Ask);
+        assert!(ask.message.as_deref().unwrap_or("").starts_with(BUDGET_GUARD_PREFIX));
+        assert_eq!(check_budget(&cfg, &bg, "b1").level, BudgetLevel::Ask);
+    }
+
+    #[test]
+    fn consecutive_failures_warn_ask_and_reset_on_success() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: true, max_tool_calls: 200, max_consecutive_failures: 5 };
+        for _ in 0..3 {
+            assert_eq!(record_tool_outcome(&cfg, &bg, "b2", "run_command", false).level, BudgetLevel::Ok);
+        }
+        let warn = record_tool_outcome(&cfg, &bg, "b2", "run_command", false);
+        assert_eq!(warn.level, BudgetLevel::Warn);
+        assert!(warn.message.as_deref().unwrap_or("").starts_with(BUDGET_GUARD_PREFIX));
+        let ok = record_tool_outcome(&cfg, &bg, "b2", "run_command", true);
+        assert_eq!(ok.level, BudgetLevel::Ok);
+        assert_eq!(ok.consecutive_failures, 0);
+        for _ in 0..4 { record_tool_outcome(&cfg, &bg, "b2", "run_command", false); }
+        let ask = record_tool_outcome(&cfg, &bg, "b2", "run_command", false);
+        assert_eq!(ask.level, BudgetLevel::Ask);
+        assert_eq!(ask.consecutive_failures, 5);
+        assert!(ask.message.as_deref().unwrap_or("").starts_with(BUDGET_GUARD_PREFIX));
+    }
+
+    #[test]
+    fn disabled_guard_always_allows() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: false, max_tool_calls: 1, max_consecutive_failures: 1 };
+        let d = record_tool_outcome(&cfg, &bg, "b3", "run_command", false);
+        assert_eq!(d.level, BudgetLevel::Ok);
+        assert!(d.message.is_none());
+    }
+}

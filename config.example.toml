@@ -447,6 +447,20 @@ token_guard_context_window_tokens = 1000000
 token_guard_watermark_compact_pct = 50
 # 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（范围 30..=95，默认 75，且须大于 compact 阈值）
 token_guard_watermark_emergency_pct = 75
+# Stage 2B: 是否启用会话循环熔断器（同失败命令 / 同文件震荡达阈值返回 ask）
+loop_breaker_enabled = true
+# 同一规范化命令连续失败触发熔断的阈值（范围 1..=100，默认 3）
+loop_breaker_cmd_threshold = 3
+# 同一文件短窗重复编辑或 A->B->A->B 震荡触发熔断的阈值（范围 1..=100，默认 4）
+loop_breaker_edit_threshold = 4
+# Stop 阶段验证门禁模式: "off" | "warn" (默认) | "strict"
+verify_gate_mode = "warn"
+# 是否启用会话预算护栏（达 80% 预警 / 达 100% 触发 ask）
+budget_guard_enabled = true
+# 单会话工具调用次数预算上限（范围 1..=100000，默认 200）
+budget_max_tool_calls = 200
+# 单会话连续失败次数预算上限（范围 1..=10000，默认 8）
+budget_max_consecutive_failures = 8
 
 # ==============================================================================
 # [evolution] 日常演进数据静默采集配置（红线：返回给 LLM 固定 +0 Token）

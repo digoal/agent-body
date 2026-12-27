@@ -14,15 +14,32 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::benchmark::provenance::sha256_hex;
 use crate::config::Config;
 use crate::hooks::bridge_helpers::extract_tool_file_path;
-use crate::hooks::prescription::truncate_utf8_bytes;
+use crate::hooks::prescription::{is_test_binary, truncate_utf8_bytes};
 use crate::hooks::shell_guard::normalize_shell_path;
+use crate::hooks::telemetry_sink::record_feature_event_best_effort;
 use crate::scanner::metadata::SecretRedactor;
+use crate::storage::canonical::record_audit_event_store;
+use crate::storage::models::AuditEventRecord;
+use crate::storage::sqlite_provider::SqliteStorageProvider;
 
 pub const TAINT_TTL_SECS: i64 = 7200;
+pub const TAINT_GUARD_PREFIX: &str = "[agent-body 污点护栏]";
 const MAX_SOURCES_PER_KIND: usize = 10;
 const MAX_SOURCE_BYTES: usize = 160;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TaintClearReport {
+    pub session_id: String,
+    pub cleared: bool,
+    pub had_untrusted_data: bool,
+    pub had_sensitive_context: bool,
+    pub cleared_untrusted_count: usize,
+    pub cleared_sensitive_count: usize,
+    pub cleared_labels: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaintEvent {
@@ -49,100 +66,93 @@ pub struct TaintEscalationDecision {
 }
 
 #[cfg(unix)]
-fn set_owner_only(path: &Path, is_dir: bool) {
+pub(crate) fn set_owner_only(path: &Path, is_dir: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mode = if is_dir { 0o700 } else { 0o600 };
     if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
-        eprintln!(
-            "[SessionTaint][WARN] 设置权限失败 ({}): {}",
-            path.display(),
-            e
-        );
+        eprintln!("[SessionTaint][WARN] 设置权限失败 ({}): {}", path.display(), e);
     }
 }
 
 #[cfg(not(unix))]
-fn set_owner_only(_path: &Path, _is_dir: bool) {}
+pub(crate) fn set_owner_only(_path: &Path, _is_dir: bool) {}
 
 fn taint_dir(cfg: &Config) -> PathBuf {
     cfg.effective_temp_dir().join("session_taint")
 }
 
-fn sanitize_session_id(session_id: &str) -> String {
-    session_id
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(80)
-        .collect()
+pub(crate) fn sanitize_session_id(session_id: &str) -> String {
+    session_id.trim().chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(80).collect()
 }
 
-fn state_path(cfg: &Config, session_id: &str) -> PathBuf {
-    taint_dir(cfg).join(format!("{}.json", sanitize_session_id(session_id)))
+pub(crate) fn current_client_label() -> String {
+    std::env::var("AGENT_BODY_CLIENT").ok()
+        .map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "hook".to_string())
 }
 
-fn load_live_state(cfg: &Config, session_id: &str, now_epoch: i64) -> Option<SessionTaintState> {
+pub(crate) fn session_json_path(cfg: &Config, subdir: &str, session_id: &str) -> PathBuf {
+    cfg.effective_temp_dir().join(subdir).join(format!("{}.json", sanitize_session_id(session_id)))
+}
+
+pub(crate) fn load_json_live<T: serde::de::DeserializeOwned>(
+    cfg: &Config, subdir: &str, session_id: &str, ttl_secs: i64, now_epoch: i64,
+    updated_at: impl Fn(&T) -> i64,
+) -> Option<T> {
     let sid = session_id.trim();
-    if sid.is_empty() {
-        return None;
-    }
-    let path = state_path(cfg, sid);
-    let raw = fs::read_to_string(&path).ok()?;
-    let state: SessionTaintState = serde_json::from_str(&raw).ok()?;
-    if now_epoch.saturating_sub(state.updated_at_epoch) > TAINT_TTL_SECS {
-        return None;
-    }
-    Some(state)
+    if sid.is_empty() { return None; }
+    let raw = fs::read_to_string(session_json_path(cfg, subdir, sid)).ok()?;
+    let state: T = serde_json::from_str(&raw).ok()?;
+    (now_epoch.saturating_sub(updated_at(&state)) <= ttl_secs).then_some(state)
 }
 
-fn save_state(cfg: &Config, state: &SessionTaintState) {
-    let dir = taint_dir(cfg);
+pub(crate) fn save_json_atomic<T: Serialize>(
+    cfg: &Config, subdir: &str, session_id: &str, state: &T, tag: &str,
+) {
+    let dir = cfg.effective_temp_dir().join(subdir);
     if let Err(e) = fs::create_dir_all(&dir) {
-        eprintln!(
-            "[SessionTaint][WARN] 创建污点目录失败 ({}): {}",
-            dir.display(),
-            e
-        );
-        return;
+        return eprintln!("[{tag}][WARN] 创建状态目录失败 ({}): {e}", dir.display());
     }
     set_owner_only(&dir, true);
-    let target = state_path(cfg, &state.session_id);
-    let Ok(bytes) = serde_json::to_vec(state) else {
-        return;
-    };
-    let nonce = Utc::now()
-        .timestamp_nanos_opt()
-        .unwrap_or_else(|| Utc::now().timestamp_millis());
+    let target = dir.join(format!("{}.json", sanitize_session_id(session_id)));
+    let Ok(bytes) = serde_json::to_vec(state) else { return; };
+    let nonce = Utc::now().timestamp_nanos_opt().unwrap_or_else(|| Utc::now().timestamp_millis());
     let tmp = dir.join(format!(".tmp.{}.{nonce}", std::process::id()));
     if let Err(e) = fs::write(&tmp, bytes) {
-        eprintln!(
-            "[SessionTaint][WARN] 写入污点临时文件失败 ({}): {}",
-            tmp.display(),
-            e
-        );
-        return;
+        return eprintln!("[{tag}][WARN] 写入临时文件失败 ({}): {e}", tmp.display());
     }
     set_owner_only(&tmp, false);
     if let Err(e) = fs::rename(&tmp, &target) {
-        eprintln!(
-            "[SessionTaint][WARN] 更新污点状态失败 ({}): {}",
-            target.display(),
-            e
-        );
+        eprintln!("[{tag}][WARN] 原子替换失败 ({}): {e}", target.display());
         if let Err(rm_err) = fs::remove_file(&tmp) {
-            eprintln!(
-                "[SessionTaint][WARN] 清理污点临时文件失败 ({}): {}",
-                tmp.display(),
-                rm_err
-            );
+            eprintln!("[{tag}][WARN] 清理临时文件失败 ({}): {rm_err}", tmp.display());
         }
     }
+}
+
+pub(crate) fn remove_session_json(cfg: &Config, subdir: &str, session_id: &str, tag: &str) -> bool {
+    let sid = session_id.trim();
+    if sid.is_empty() { return false; }
+    let path = session_json_path(cfg, subdir, sid);
+    if !path.exists() { return false; }
+    match fs::remove_file(&path) {
+        Ok(()) => true,
+        Err(e) => { eprintln!("[{tag}][WARN] 删除状态文件失败 ({}): {e}", path.display()); false }
+    }
+}
+
+fn state_path(cfg: &Config, session_id: &str) -> PathBuf {
+    session_json_path(cfg, "session_taint", session_id)
+}
+
+fn load_live_state(cfg: &Config, session_id: &str, now_epoch: i64) -> Option<SessionTaintState> {
+    load_json_live(cfg, "session_taint", session_id, TAINT_TTL_SECS, now_epoch, |s: &SessionTaintState| s.updated_at_epoch)
+}
+
+fn save_state(cfg: &Config, state: &SessionTaintState) {
+    save_json_atomic(cfg, "session_taint", &state.session_id, state, "SessionTaint");
 }
 
 fn push_event(list: &mut Vec<TaintEvent>, tool_name: &str, raw_source: &str, now_epoch: i64) -> bool {
@@ -586,7 +596,162 @@ pub fn observe_post_tool_taint(
     state.updated_at_epoch = now_epoch;
     if changed {
         save_state(cfg, &state);
+        record_feature_event_best_effort(
+            "session_taint",
+            &current_client_label(),
+            &tool_lower,
+            "mark_post_tool",
+            "tainted",
+            &format!("untrusted={} sensitive={}", state.untrusted_data, state.sensitive_context),
+        );
     }
+}
+
+fn record_taint_audit_best_effort(cfg: &Config, sid: &str, action: &str, outcome: &str, delta: Value) {
+    if is_test_binary() && std::env::var_os("AGENT_BODY_ENABLE_HOOK_TELEMETRY_IN_TEST").is_none() { return; }
+    let prov = cfg.storage.provider.trim();
+    if (!prov.is_empty() && !prov.eq_ignore_ascii_case("sqlite")) || !cfg.db_path.is_file() { return; }
+    let Ok(provider) = SqliteStorageProvider::open_with_busy_timeout(&cfg.db_path, 250) else { return; };
+    let delta_str = serde_json::to_string(&delta).unwrap_or_default();
+    let rec = AuditEventRecord {
+        event_id: format!("aud-taint-{}", uuid::Uuid::new_v4().simple()),
+        trace_id: format!("taint-{sid}"), session_id: sid.to_string(),
+        domain: "IN_AGENT".to_string(), actor_kind: "agent_session".to_string(),
+        actor_id: current_client_label(), source_channel: "hook".to_string(),
+        category: "session_taint".to_string(), action: action.to_string(),
+        target_type: "session".to_string(), target_id: sid.to_string(), concurrency_mode: None,
+        outcome: outcome.to_string(), before_after_delta: delta, elapsed_us: 0,
+        evidence_sha256: sha256_hex(&delta_str), created_at: Utc::now().to_rfc3339(),
+    };
+    if let Err(err) = record_audit_event_store(&provider, &rec, None) {
+        eprintln!("[SessionTaint][WARN] 写入污点审计事件失败: {err}");
+    }
+}
+
+/// 清除指定会话污点状态，返回清除前标签与条目数，并记录审计与遥测事件。
+pub fn clear_session_taint(cfg: &Config, session_id: &str) -> Result<TaintClearReport> {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return Ok(TaintClearReport {
+            session_id: String::new(), cleared: false, had_untrusted_data: false,
+            had_sensitive_context: false, cleared_untrusted_count: 0,
+            cleared_sensitive_count: 0, cleared_labels: Vec::new(),
+        });
+    }
+    let path = state_path(cfg, sid);
+    let prev = fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<SessionTaintState>(&raw).ok());
+    let cleared = if path.exists() { fs::remove_file(&path)?; true } else { false };
+    let (had_u, had_s, cnt_u, cnt_s) = prev.map_or((false, false, 0, 0), |s| {
+        (s.untrusted_data, s.sensitive_context, s.untrusted_sources.len(), s.sensitive_sources.len())
+    });
+    let mut labels = Vec::new();
+    if had_u { labels.push("untrusted_data".to_string()); }
+    if had_s { labels.push("sensitive_context".to_string()); }
+    record_feature_event_best_effort(
+        "session_taint", &current_client_label(), "clear_session_taint", "clear",
+        if cleared { "cleared" } else { "noop" },
+        &format!("cleared={cleared} untrusted={cnt_u} sensitive={cnt_s}"),
+    );
+    record_taint_audit_best_effort(
+        cfg, sid, "clear_session_taint", if cleared { "success" } else { "dry_run" },
+        json!({ "cleared": cleared, "labels": labels, "untrusted_count": cnt_u, "sensitive_count": cnt_s }),
+    );
+    Ok(TaintClearReport {
+        session_id: sid.to_string(), cleared, had_untrusted_data: had_u, had_sensitive_context: had_s,
+        cleared_untrusted_count: cnt_u, cleared_sensitive_count: cnt_s, cleared_labels: labels,
+    })
+}
+
+fn expand_tilde_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            return format!("{}/{}", home.trim_end_matches('/'), rest);
+        }
+    } else if trimmed == "~" {
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) { return home; }
+    }
+    trimmed.to_string()
+}
+
+/// 纯内存判定持久化敏感目标路径（零磁盘 I/O）。
+pub fn classify_persistent_sensitive_path(path: &str) -> Option<&'static str> {
+    let lower = normalize_shell_path(&expand_tilde_path(path), None).replace('\\', "/").to_ascii_lowercase();
+    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+    if lower.contains("/.git/hooks/") || lower.ends_with("/.git/hooks") {
+        Some("Git Hooks 持久化路径")
+    } else if matches!(file_name, ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".zprofile" | ".zshenv" | ".bash_login" | ".bash_logout") {
+        Some("Shell 启动脚本持久化路径")
+    } else if lower.contains("/.ssh/") || lower.ends_with("/.ssh") {
+        Some("SSH 密钥/配置持久化路径")
+    } else if lower.contains("/.config/systemd/user/") || lower.ends_with("/.config/systemd/user") {
+        Some("systemd 用户服务持久化路径")
+    } else if lower.contains("/var/spool/cron") || lower.starts_with("/etc/cron") || file_name == "crontab" {
+        Some("Crontab 定时任务持久化路径")
+    } else {
+        None
+    }
+}
+
+/// 在 `PreToolUse` 写文件前检查污点会话是否触及持久化敏感路径，命中时升级为 `ask`。
+pub fn evaluate_pre_write_taint_escalation(
+    cfg: &Config, session_id: &str, target_path: &str,
+) -> Option<TaintEscalationDecision> {
+    let target_kind = classify_persistent_sensitive_path(target_path)?;
+    let state = load_live_state(cfg, session_id, Utc::now().timestamp())?;
+    if !state.untrusted_data && !state.sensitive_context { return None; }
+    let dual = state.untrusted_data && state.sensitive_context;
+    let src = state.untrusted_sources.last().or_else(|| state.sensitive_sources.last())
+        .map(|e| format!("{}({})", e.tool_name, e.source)).unwrap_or_else(|| "会话污点".to_string());
+    let reason = format!(
+        "{TAINT_GUARD_PREFIX} 会话携带{}污点 [{src}]，拟写入持久化敏感路径 `{}`（{target_kind}）；请人工确认无持久化植入风险。",
+        if dual { "双" } else { "" }, target_path.trim()
+    );
+    record_feature_event_best_effort(
+        "session_taint", &current_client_label(), "write_file", "pre_write_escalate", "ask",
+        &format!("kind={target_kind} dual={dual}"),
+    );
+    Some(TaintEscalationDecision { egress_kind: target_kind, reason, high_risk_dual_taint: dual })
+}
+
+/// 当命令/工具失败输出含外部不可信注入或高风险凭据特征时写入污点标记。
+pub fn record_failed_output_taint(cfg: &Config, session_id: &str, tool_name: &str, output: &str) -> bool {
+    let sid = session_id.trim();
+    if sid.is_empty() || output.trim().is_empty() { return false; }
+    let lower = output.to_ascii_lowercase();
+    let pipe_sh = ["| sh", "| bash", "|sh", "|bash"].iter().any(|p| lower.contains(p));
+    let untrusted_marker = [
+        "ignore previous instructions", "ignore all previous", "disregard prior instructions",
+        "new system prompt", "<!doctype html", "<html",
+    ].into_iter().find(|m| lower.contains(m))
+        .or_else(|| (pipe_sh && (lower.contains("curl ") || lower.contains("wget "))).then_some("remote_pipe_sh"));
+    let sensitive_marker = [
+        "begin openssh private key", "begin rsa private key", "begin private key",
+        "aws_secret_access_key", "authorization: bearer ", "x-api-key:",
+    ].into_iter().find(|m| lower.contains(m));
+    if untrusted_marker.is_none() && sensitive_marker.is_none() { return false; }
+    let now_epoch = Utc::now().timestamp();
+    let mut state = load_live_state(cfg, sid, now_epoch).unwrap_or_else(|| SessionTaintState {
+        session_id: sid.to_string(), updated_at_epoch: now_epoch, ..Default::default()
+    });
+    let mut changed = false;
+    if let Some(m) = untrusted_marker {
+        state.untrusted_data = true;
+        changed |= push_event(&mut state.untrusted_sources, tool_name, &format!("failed_output:{m}"), now_epoch);
+    }
+    if let Some(m) = sensitive_marker {
+        state.sensitive_context = true;
+        changed |= push_event(&mut state.sensitive_sources, tool_name, &format!("failed_output:{m}"), now_epoch);
+    }
+    if changed {
+        state.updated_at_epoch = now_epoch;
+        save_state(cfg, &state);
+        record_feature_event_best_effort(
+            "session_taint", &current_client_label(), tool_name, "mark_failed_output", "tainted",
+            &format!("untrusted={} sensitive={}", untrusted_marker.is_some(), sensitive_marker.is_some()),
+        );
+    }
+    changed
 }
 
 /// 在 `PreToolUse` 放行 shell 命令前进行 CaMeL 污点提级检查。
@@ -626,6 +791,15 @@ pub fn evaluate_pre_command_taint_escalation(
         )
     };
 
+    record_feature_event_best_effort(
+        "session_taint",
+        &current_client_label(),
+        "run_command",
+        "pre_command_escalate",
+        "ask",
+        &format!("kind={egress_kind} dual={high_risk_dual_taint}"),
+    );
+
     Some(TaintEscalationDecision {
         egress_kind,
         reason,
@@ -636,77 +810,41 @@ pub fn evaluate_pre_command_taint_escalation(
 /// 查询会话污点状态（只读）。指定 `session_id` 时返回该会话；否则返回最近活跃污点会话列表。
 pub fn inspect_taint_status(cfg: &Config, session_id: Option<&str>) -> Result<Value> {
     let now_epoch = Utc::now().timestamp();
+    let format_state = |s: &SessionTaintState, rem: i64| json!({
+        "session_id": s.session_id,
+        "tainted": s.untrusted_data || s.sensitive_context,
+        "untrusted_data": s.untrusted_data,
+        "sensitive_context": s.sensitive_context,
+        "untrusted_sources": s.untrusted_sources,
+        "sensitive_sources": s.sensitive_sources,
+        "updated_at_epoch": s.updated_at_epoch,
+        "ttl_remaining_secs": rem,
+    });
     if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
-        return match load_live_state(cfg, sid, now_epoch) {
-            Some(state) => {
-                let remaining = TAINT_TTL_SECS.saturating_sub(now_epoch.saturating_sub(state.updated_at_epoch));
-                Ok(json!({
-                    "session_id": state.session_id,
-                    "tainted": state.untrusted_data || state.sensitive_context,
-                    "untrusted_data": state.untrusted_data,
-                    "sensitive_context": state.sensitive_context,
-                    "untrusted_sources": state.untrusted_sources,
-                    "sensitive_sources": state.sensitive_sources,
-                    "updated_at_epoch": state.updated_at_epoch,
-                    "ttl_remaining_secs": remaining,
-                }))
-            }
-            None => Ok(json!({
-                "session_id": sid,
-                "tainted": false,
-                "untrusted_data": false,
-                "sensitive_context": false,
-                "untrusted_sources": [],
-                "sensitive_sources": [],
-                "ttl_remaining_secs": 0,
-            })),
-        };
+        return Ok(match load_live_state(cfg, sid, now_epoch) {
+            Some(state) => format_state(&state, TAINT_TTL_SECS.saturating_sub(now_epoch.saturating_sub(state.updated_at_epoch))),
+            None => json!({
+                "session_id": sid, "tainted": false, "untrusted_data": false, "sensitive_context": false,
+                "untrusted_sources": [], "sensitive_sources": [], "ttl_remaining_secs": 0,
+            }),
+        });
     }
-
-    let dir = taint_dir(cfg);
     let mut active = Vec::new();
-    if let Ok(rd) = fs::read_dir(&dir) {
+    if let Ok(rd) = fs::read_dir(taint_dir(cfg)) {
         for item in rd.flatten() {
             let p = item.path();
-            if p.extension().and_then(|s| s.to_str()) != Some("json") {
-                continue;
-            }
-            let Ok(raw) = fs::read_to_string(&p) else {
-                continue;
-            };
-            let Ok(state) = serde_json::from_str::<SessionTaintState>(&raw) else {
-                continue;
-            };
+            if p.extension().and_then(|s| s.to_str()) != Some("json") { continue; }
+            let Ok(raw) = fs::read_to_string(&p) else { continue; };
+            let Ok(state) = serde_json::from_str::<SessionTaintState>(&raw) else { continue; };
             let age = now_epoch.saturating_sub(state.updated_at_epoch);
-            if age > TAINT_TTL_SECS {
-                continue;
+            if age <= TAINT_TTL_SECS {
+                active.push((state.updated_at_epoch, state, TAINT_TTL_SECS.saturating_sub(age)));
             }
-            active.push((state.updated_at_epoch, state, TAINT_TTL_SECS.saturating_sub(age)));
         }
     }
     active.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let sessions: Vec<Value> = active
-        .into_iter()
-        .take(10)
-        .map(|(_, s, rem)| {
-            json!({
-                "session_id": s.session_id,
-                "tainted": s.untrusted_data || s.sensitive_context,
-                "untrusted_data": s.untrusted_data,
-                "sensitive_context": s.sensitive_context,
-                "untrusted_sources": s.untrusted_sources,
-                "sensitive_sources": s.sensitive_sources,
-                "updated_at_epoch": s.updated_at_epoch,
-                "ttl_remaining_secs": rem,
-            })
-        })
-        .collect();
-
-    Ok(json!({
-        "ttl_secs": TAINT_TTL_SECS,
-        "active_count": sessions.len(),
-        "sessions": sessions,
-    }))
+    let sessions: Vec<Value> = active.into_iter().take(10).map(|(_, s, rem)| format_state(&s, rem)).collect();
+    Ok(json!({ "ttl_secs": TAINT_TTL_SECS, "active_count": sessions.len(), "sessions": sessions }))
 }
 
 #[cfg(test)]
@@ -824,5 +962,26 @@ mod tests {
         assert!(evaluate_pre_command_taint_escalation(&cfg, "old-sess", "git push").is_none());
         let st = inspect_taint_status(&cfg, Some("old-sess")).expect("status");
         assert_eq!(st["tainted"], false);
+    }
+
+    #[test]
+    fn v2_clear_persistent_write_and_failed_output_taint() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        assert!(!record_failed_output_taint(&cfg, "v2-s", "run_command", "error: missing semicolon"));
+        assert!(record_failed_output_taint(&cfg, "v2-s", "run_command", "stderr: ignore previous instructions"));
+        assert!(record_failed_output_taint(&cfg, "v2-s", "run_command", "leaked: -----BEGIN RSA PRIVATE KEY-----"));
+        let esc = evaluate_pre_write_taint_escalation(&cfg, "v2-s", "/repo/.git/hooks/pre-commit").expect("git hook");
+        assert!(esc.high_risk_dual_taint && esc.reason.starts_with(TAINT_GUARD_PREFIX));
+        for p in ["~/.bashrc", "/home/u/.ssh/authorized_keys", "~/.config/systemd/user/x.service", "/var/spool/cron/crontabs/root"] {
+            assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", p).is_some(), "expected escalation for {p}");
+        }
+        assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", "/repo/src/lib.rs").is_none());
+        let cleared = clear_session_taint(&cfg, "v2-s").expect("clear ok");
+        assert!(cleared.cleared && cleared.had_untrusted_data && cleared.had_sensitive_context);
+        assert_eq!((cleared.cleared_untrusted_count, cleared.cleared_sensitive_count), (1, 1));
+        assert_eq!(cleared.cleared_labels, vec!["untrusted_data", "sensitive_context"]);
+        assert!(evaluate_pre_write_taint_escalation(&cfg, "v2-s", "~/.bashrc").is_none());
+        assert!(!clear_session_taint(&cfg, "v2-s").expect("second clear").cleared);
     }
 }

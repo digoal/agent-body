@@ -400,6 +400,63 @@ pub struct RuntimeConfig {
     /// Phase 83: 进入 Emergency 紧急紧凑档位的上下文占用百分比阈值（默认 75%）
     #[serde(default = "default_token_guard_watermark_emergency_pct")]
     pub token_guard_watermark_emergency_pct: u8,
+
+    /// Stage 2B: 是否启用会话循环熔断器（同失败命令/同文件震荡达阈值返回 ask）
+    #[serde(default = "default_true_flag")]
+    pub loop_breaker_enabled: bool,
+
+    /// Stage 2B: 同一规范化命令连续失败触发熔断的阈值（默认 3）
+    #[serde(default = "default_loop_breaker_cmd_threshold")]
+    pub loop_breaker_cmd_threshold: usize,
+
+    /// Stage 2B: 同一文件短窗重复编辑或 A→B→A→B 震荡触发熔断的阈值（默认 4）
+    #[serde(default = "default_loop_breaker_edit_threshold")]
+    pub loop_breaker_edit_threshold: usize,
+
+    /// Stage 2B: Stop 阶段验证门禁模式: "off" | "warn" (默认) | "strict"
+    #[serde(default = "default_verify_gate_mode")]
+    pub verify_gate_mode: String,
+
+    /// Stage 2B: 是否启用会话预算护栏（80% 预警 / 100% 触发 ask）
+    #[serde(default = "default_true_flag")]
+    pub budget_guard_enabled: bool,
+
+    /// Stage 2B: 单会话工具调用次数预算上限（默认 200）
+    #[serde(default = "default_budget_max_tool_calls")]
+    pub budget_max_tool_calls: usize,
+
+    /// Stage 2B: 单会话连续失败次数预算上限（默认 8）
+    #[serde(default = "default_budget_max_consecutive_failures")]
+    pub budget_max_consecutive_failures: usize,
+}
+
+impl RuntimeConfig {
+    /// 构建循环熔断器运行时配置（阈值安全收敛至 `u32`）。
+    pub fn loop_breaker_config(&self) -> crate::hooks::loop_breaker::LoopBreakerConfig {
+        crate::hooks::loop_breaker::LoopBreakerConfig {
+            enabled: self.loop_breaker_enabled,
+            cmd_fail_threshold: self.loop_breaker_cmd_threshold.max(1).min(u32::MAX as usize) as u32,
+            file_osc_threshold: self.loop_breaker_edit_threshold.max(1).min(u32::MAX as usize) as u32,
+            ..crate::hooks::loop_breaker::LoopBreakerConfig::default()
+        }
+    }
+
+    /// 解析 Stop 阶段验证门禁档位（未知值宽松回落至 `Warn`）。
+    pub fn verify_gate_mode_parsed(&self) -> crate::hooks::verify_gate::VerifyGateMode {
+        crate::hooks::verify_gate::VerifyGateMode::parse_lossy(&self.verify_gate_mode)
+    }
+
+    /// 构建会话预算护栏运行时配置（上限安全收敛至 `u32`）。
+    pub fn budget_guard_config(&self) -> crate::hooks::budget_guard::BudgetGuardConfig {
+        crate::hooks::budget_guard::BudgetGuardConfig {
+            enabled: self.budget_guard_enabled,
+            max_tool_calls: self.budget_max_tool_calls.max(1).min(u32::MAX as usize) as u32,
+            max_consecutive_failures: self
+                .budget_max_consecutive_failures
+                .max(1)
+                .min(u32::MAX as usize) as u32,
+        }
+    }
 }
 
 /// 零额外 Token 日常演进数据采集档位 (`[evolution].collection_mode`)

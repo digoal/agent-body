@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use chrono::DateTime;
 
+use crate::hooks::telemetry_sink::record_feature_event_best_effort;
 use crate::storage::models::BodyCheckpointRecord;
 
 pub(crate) const GIT_HEAD_FACT_PREFIX: &str = "git_head:";
@@ -114,11 +115,28 @@ pub(crate) fn verify_auto_capsule_git_state(
         .filter(|s| !s.is_empty())
     {
         if recorded_head != current_head && (dirty_paths.is_empty() || !cp.active_files.is_empty()) {
+            let reason = format!("HEAD 已自 `{recorded_head}` 推进至 `{current_head}`");
+            record_feature_event_best_effort(
+                "handoff_verify",
+                "hooks",
+                "session_start",
+                "git_verify",
+                "likely_completed",
+                &format!("cp={};head={current_head}", cp.checkpoint_id),
+            );
             return AutoCapsuleGitVerdict::LikelyCompleted {
                 current_head: current_head.clone(),
-                reason: format!("HEAD 已自 `{recorded_head}` 推进至 `{current_head}`"),
+                reason,
             };
         }
+        record_feature_event_best_effort(
+            "handoff_verify",
+            "hooks",
+            "session_start",
+            "git_verify",
+            "active",
+            &format!("cp={};head={current_head}", cp.checkpoint_id),
+        );
         return AutoCapsuleGitVerdict::Active;
     }
 
@@ -131,14 +149,31 @@ pub(crate) fn verify_auto_capsule_git_state(
             .and_then(|s| s.trim().parse::<i64>().ok());
         if let (Some(c_ts), Some(h_ts)) = (cp_epoch, head_epoch) {
             if h_ts >= c_ts {
+                let reason = format!("工作区已干净且最新提交 `{current_head}` 覆盖胶囊时间");
+                record_feature_event_best_effort(
+                    "handoff_verify",
+                    "hooks",
+                    "session_start",
+                    "git_verify",
+                    "likely_completed",
+                    &format!("cp={};legacy=true;head={current_head}", cp.checkpoint_id),
+                );
                 return AutoCapsuleGitVerdict::LikelyCompleted {
                     current_head: current_head.clone(),
-                    reason: format!("工作区已干净且最新提交 `{current_head}` 覆盖胶囊时间"),
+                    reason,
                 };
             }
         }
     }
 
+    record_feature_event_best_effort(
+        "handoff_verify",
+        "hooks",
+        "session_start",
+        "git_verify",
+        "active",
+        &format!("cp={};head={current_head}", cp.checkpoint_id),
+    );
     AutoCapsuleGitVerdict::Active
 }
 

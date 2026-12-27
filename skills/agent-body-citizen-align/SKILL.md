@@ -1,6 +1,6 @@
 ---
 name: agent-body-citizen-align
-description: 以代码与门禁输出为唯一真相源，核查 README 与文档中 16 类一等公民（C01~C16，含 C06b）是否与实现一致；原地修复 A/B 类文档漂移，按规范向活跃 roadmap 追加 C 类待办。触发词：对齐 README 一等公民、citizen align、文档与代码对齐、一等公民审计、citizen audit、readme sync。
+description: 以代码与门禁输出为唯一真相源，核查 README 与文档中 16 类一等公民（C01~C16）是否与实现一致；原地修复 A/B 类文档漂移，按规范向活跃 roadmap 追加 C 类待办。触发词：对齐 README 一等公民、citizen align、文档与代码对齐、一等公民审计、citizen audit、readme sync。
 ---
 
 # Agent Body — README 一等公民对齐 Skill (`agent-body-citizen-align`)
@@ -16,7 +16,7 @@ description: 以代码与门禁输出为唯一真相源，核查 README 与文�
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 make evolution-check           # 动态架构计数与漂移告警
-make citizen-audit             # CC-1~CC-8 动态交叉审计
+make citizen-audit             # CC-1~CC-9 动态交叉审计
 make citizen-impact            # 若已有改动，列出受影响毛细血管
 ```
 
@@ -40,7 +40,7 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 
 ---
 
-## 三、一等公民 C01~C16 对齐矩阵（含 C06b）
+## 三、一等公民 C01~C16 对齐矩阵（含 CC-9 特性记分卡）
 
 > 下表所有**具体数字**均以当次 `make evolution-check` / `python3 scripts/evolution_manifest.py --json` 输出为唯一真相源，不在本技能中硬编码。
 
@@ -51,12 +51,11 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 | **C03** | CLI 命令树（R1） | `agent-body --help \| grep -E "^\s{2}[a-z]" \| grep -vE "^\s+help\b"` | Quick Start 示例命令名与子命令参数是否真实可用 | 幽灵/错名→改 README / `docs/manual/03-cli-reference.md` |
 | **C04** | MCP / Web / Parity（R1） | `python3 scripts/evolution_manifest.py --json \| python3 -c "import sys,json; print(json.load(sys.stdin)['counts']['mcp_tools'])"` | `body_demo_scenario(action="parity")` 矩阵是否无缺口 | 计数漂移→改 badge 与 MANIFEST；缺口→追加 roadmap |
 | **C05** | 配置模板（R1） | `make citizen-audit`（CC-2） | README 配置示例字段名、顶层归属、默认值是否与 `config.example.toml` 一致 | 字段过期→修正文档示例 |
-| **C06** | 存储 Schema（R1） | `grep -cE "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` + `make citizen-audit`（CC-1） | 实表与 FTS5 虚表分项统计是否匹配 | 计数漂移→改 README 与 MANIFEST |
-| **C06b** | 活体治理 9 特性与 PDP（R1） | 对照 `src/web/policy_guard.rs`、`src/web/assets/js/*.js` 与 `docs/manual/08-web-dashboard.md` | 诚实区分 WebUI+REST（`07_fact_manual.js`、`08_memory_override.js`）与 REST-only；副作用 GET 是否过 PDP 与 Bearer 鉴权；`is_edge_quarantined` 过滤与 `ab-report` Simpson 分层口径 | 口径混同→修正文档；缺口→追加 roadmap |
-| **C07** | Benchmark 与 PR 账本（R2） | `make evolution-check`（`W/M/DQ/COMP/PR`） | README 与手册中的 Benchmark 版本与负载范围是否一致 | 计数漂移→改文档与 MANIFEST |
-| **C08** | 质量门禁与 CI（R2） | `grep -E "^(quality-gate\|evolution-check\|citizen-audit\|arch-check\|lint-\|verify-tooling)" Makefile` | README 声称门禁项数与 `Makefile` 依赖是否一致 | 文档超前→追加 roadmap；文档缺失→补说明 |
+| **C06** | 存储 Schema（R1） | `grep -cE "^CREATE (VIRTUAL )?TABLE" src/storage/schema.sql` + `make citizen-audit`（CC-1） | 实表与 FTS5 虚表分项统计是否匹配（当前 33 = 27 + 6） | 计数漂移→改 README 与 MANIFEST |
+| **C07** | Benchmark、PDP 与特性记分卡（R2） | `make evolution-check`（`W/M/DQ/COMP/PR`）+ `make citizen-audit`（CC-9 `FEATURE_CATALOG` 覆盖率） | Benchmark 版本与负载范围一致；诚实区分 WebUI+REST（`07_fact_manual.js`、`08_memory_override.js`、`09_memory_governance.js`）与 REST-only；`body_state` action 计数与源码对齐；`FEATURE_CATALOG` 覆盖 14 项核心特性且 `primary_kpi` / `counter_metric` / `min_sample_size > 0` 齐全 | 计数/口径漂移→改文档与 MANIFEST；缺口→追加 roadmap |
+| **C08** | 质量门禁与 CI（R2） | `grep -E "^(quality-gate\|evolution-check\|citizen-audit\|arch-check\|lint-\|verify-tooling)" Makefile` | README 声称门禁项数与 `Makefile` 依赖是否一致；含 `CC-9_feature_scorecard_coverage` 校验说明 | 文档超前→追加 roadmap；文档缺失→补说明 |
 | **C09** | MANIFEST 活地图（R2） | `EVOLUTION_GUIDE.md` `<!-- MANIFEST: -->` vs `make evolution-check` | 全字段与源码零漂移 | 漂移→修 MANIFEST；脚本漏检→追加 roadmap |
-| **C10** | 架构规格书（R3） | `ls docs/design_doc/`（覆盖 `01~24`）+ `grep -oE 'docs/design_doc/[^)]+' README.md \| sort -u` | README 引用链接是否 100% 存在且编号连续 | 断链→修 README；内容缺口→低优 roadmap |
+| **C10** | 架构规格书（R3） | `ls docs/design_doc/`（覆盖 `01~25`）+ `grep -oE 'docs/design_doc/[^)]+' README.md \| sort -u` | README 引用链接是否 100% 存在且编号连续 | 断链→修 README；内容缺口→低优 roadmap |
 | **C11** | 活跃路线图（R3） | `test -f docs/src_doc/roadmap-endgame-m0-m4.md && grep -n "roadmap-endgame-m0-m4.md" README.md EVOLUTION_GUIDE.md docs/README.md` | 避免指向旧 `roadmap-phase*.md` | 指针过时→统一指向唯一活跃路线图 |
 | **C12** | 安装 / 开发指南（R3） | `make citizen-audit`（CC-7） | `INSTALL.md`、`docs/arch/`、`docs/src_doc/development.md` 命令与路径有效性 | 命令过期→修文档；缺失→按需追加 roadmap |
 | **C13** | 官方使用手册（R3） | `ls docs/manual/[0-9]*.md \| wc -l` | 卷数与 README 声明是否一致 | 计数漂移→改 README；缺卷→追加 roadmap |
@@ -69,7 +68,7 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 ## 四、标准五步工作流
 
 1. **采集基准事实**：运行 `make evolution-check` 与 `make citizen-audit`（如需留档请保存至 `~/new/tmp/`，禁止散落写入其他临时目录）。按需运行 `RUST_TEST_THREADS=1 make test` 获取实测测试数。
-2. **逐项比对**：按 C01→C16（含 C06b）填写下方对齐扫描表，标明 `A` / `B` / `C` / `OK`。
+2. **逐项比对**：按 C01→C16（含 `CC-9_feature_scorecard_coverage`）填写下方对齐扫描表，标明 `A` / `B` / `C` / `OK`。
 3. **执行 A/B 类修正**：原地修复 README、`EVOLUTION_GUIDE.md` MANIFEST、`docs/manual/`、`docs/releases/` 中的事实偏差，改完立即重跑 `make citizen-audit` 确认未引入新漂移。
 4. **C 类追加 Roadmap 条目**：严格按下方模板追加至 `docs/src_doc/roadmap-endgame-m0-m4.md` 末尾（严禁虚构 README / 设计文档未明确规划的功能）：
 
@@ -100,7 +99,7 @@ make citizen-impact            # 若已有改动，列出受影响毛细血管
 
 - **红线约束**：① 代码与门禁输出是唯一真相源；② 本技能**不修改源码**（代码实现须转交 `agent-body-developer`）；③ C 类条目估时 ≤ 30 min，只基于显式文字规划；④ 严禁通读历史 `roadmap-phase*.md` 与 `docs/src_doc/archive/`。
 - [ ] `make evolution-check` 无漂移报错
-- [ ] `make citizen-audit` 8 项（CC-1~CC-8）全 PASS
+- [ ] `make citizen-audit` 9 项（CC-1~CC-9）全 PASS（含 `CC-9_feature_scorecard_coverage` 校验 `FEATURE_CATALOG` 全量覆盖）
 - [ ] A/B 类修正仅改动文档，未触碰任何源码
 - [ ] C 类条目已按标准格式追加至 `docs/src_doc/roadmap-endgame-m0-m4.md`
 - [ ] 已输出三段式交付小结（文件路径 / 做了什么 / 下一步建议）

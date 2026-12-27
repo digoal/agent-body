@@ -205,6 +205,59 @@ pub fn format_outline_compact_for_client(
     Some(out)
 }
 
+/// 格式化单个骨架条目（避免 `fn fn` / `struct struct` / `impl impl` 等关键字重复）
+pub(crate) fn format_outline_item_compact(item: &OutlineItem) -> String {
+    if label_already_declares_kind(&item.kind, &item.label) {
+        format!("L{} {}", item.line, item.label)
+    } else {
+        format!("L{} {} {}", item.line, item.kind, item.label)
+    }
+}
+
+fn label_already_declares_kind(kind: &str, label: &str) -> bool {
+    let trimmed = label.trim_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+    match kind {
+        "test_mod" => return trimmed.starts_with("#[cfg(test)]"),
+        "ddl" => return trimmed.to_ascii_uppercase().starts_with("CREATE "),
+        "heading" => return trimmed.starts_with('#'),
+        "section" => return trimmed.starts_with('['),
+        "key" => return trimmed.ends_with(':'),
+        _ => {}
+    }
+    if starts_word(trimmed, kind) {
+        return true;
+    }
+    let rust_core = strip_rust_prefixes(trimmed);
+    if starts_word(rust_core, kind) {
+        return true;
+    }
+    let mut core = trimmed;
+    for kw in ["export", "default", "declare", "async"] {
+        if starts_word(core, kw) {
+            core = core[kw.len()..].trim_start();
+        }
+    }
+    if starts_word(core, kind) {
+        return true;
+    }
+    if kind == "fn" && (starts_word(core, "function") || trimmed.contains("()")) {
+        return true;
+    }
+    if kind == "type"
+        && (starts_word(rust_core, "const")
+            || starts_word(trimmed, "struct")
+            || starts_word(trimmed, "class")
+            || starts_word(trimmed, "enum")
+            || starts_word(trimmed, "namespace"))
+    {
+        return true;
+    }
+    false
+}
+
 fn clean_label(raw: &str) -> String {
     let trimmed = raw
         .trim()
@@ -711,6 +764,25 @@ mod tests {
 
         let compact = format_outline_compact(&out, None, 260).expect("compact");
         assert!(compact.len() <= 260);
+    }
+
+    #[test]
+    fn test_format_outline_item_compact_dedups_keywords() {
+        let cases = [
+            (OutlineItem { line: 10, kind: "fn".into(), label: "fn helper()".into() }, "L10 fn helper()"),
+            (OutlineItem { line: 12, kind: "fn".into(), label: "pub async fn run()".into() }, "L12 pub async fn run()"),
+            (OutlineItem { line: 14, kind: "struct".into(), label: "pub struct Box".into() }, "L14 pub struct Box"),
+            (OutlineItem { line: 16, kind: "impl".into(), label: "impl Box".into() }, "L16 impl Box"),
+            (OutlineItem { line: 18, kind: "enum".into(), label: "pub(crate) enum Mode".into() }, "L18 pub(crate) enum Mode"),
+            (OutlineItem { line: 20, kind: "func".into(), label: "func (s *S) Start()".into() }, "L20 func (s *S) Start()"),
+            (OutlineItem { line: 22, kind: "fn".into(), label: "export async function boot()".into() }, "L22 export async function boot()"),
+            (OutlineItem { line: 24, kind: "def".into(), label: "async def serve()".into() }, "L24 async def serve()"),
+            (OutlineItem { line: 26, kind: "test_mod".into(), label: "#[cfg(test)]".into() }, "L26 #[cfg(test)]"),
+            (OutlineItem { line: 28, kind: "sym".into(), label: "CUSTOM_ENTRY".into() }, "L28 sym CUSTOM_ENTRY"),
+        ];
+        for (item, expected) in cases {
+            assert_eq!(format_outline_item_compact(&item), expected);
+        }
     }
 
     #[test]

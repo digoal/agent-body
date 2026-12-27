@@ -317,3 +317,20 @@ python3 scripts/real_task_eval.py --tasks 20 --models 2 --clients 2 --repeat 3
 - 事件与 MemoryRecord schema 只做 additive 变更，先升级 reader 再 writer；
 - 发布只晋升已测试 artifact，不重建；资产不可覆盖；
 - 20 任务样本有限，只作 canary 基线，不把合成场景或相关关系表述为真实因果收益。
+
+
+---
+
+## 九、Wave 3：数字员工反纸上谈兵（`2026-12-27` 立项 · Stage 0 规格）
+
+> 规格全文：[`25-digital-employee-wave3-anti-vaporware-spec.md`](../design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)。
+> 硬约束：0 新表（33）、0 新 SPI（66 core + 13 narrow）、0 新顶层 MCP（43，`core` 10 工具 / 7 `body_state` actions / `<4KiB` 冻结）、0 新顶层 CLI（34）、`shell_guard*.rs` ≤3500L（现 3062L）、生产单文件 ≤1000L、0 `.unwrap`/`.expect`、`let _ =` ≤15（核心自治目录 0）、不改 HTML deck。
+
+| 里程碑 | 核心目标 | 关键交付与退出门 |
+|---|---|---|
+| **M0 基线** | 规格与门禁对齐 | 完成 REQ-DE-01..08、`FEATURE_CATALOG`（14 特征）与 6 态裁决公式；确立 Rule #16 可观测先行 |
+| **M1 闭环** | 修断链 + 埋点 + 新护栏接线 | 修 `lookup_pre_command_host_tip` fast path、`apply_patch` 映射、`fn fn`、`rx_cache` AGY 协议核查、`undo_checkpoint` 锁/新建回滚/GC、FTS 检索；落地 `session_taint` v2、`loop_breaker`、`verify_gate`、`budget_guard` 与 `task_claim` 三端接线 |
+| **M2 自适应** | 判决与慢漂移上线 | `agent-body body evolution --features` 输出 14 特征记分卡与 5 快照慢漂移检测；导出 `agent_body_feature_verdict_count{verdict}` 与 `agent_body_evolution_slow_drift_alerts`；`CC-9_feature_scorecard_coverage` 上线 |
+| **M3 淘汰/晋升** | 实证驱动留存与收敛 | `Harmful` → P0 `FIX_DEBT`、`Vaporware` → P2 `SUNSET`/`ACTIVATE`；基于 `n_min` 实测校准阈值，仅人工确认降级/淘汰 |
+
+回滚原则：全部仅 additive 变更；新护栏支持配置降级为 `warn`/`off`（`verify_gate` 默认 `warn`）；判决只读输出，不自动关停功能；遥测异常静默降级不阻断 Hook。

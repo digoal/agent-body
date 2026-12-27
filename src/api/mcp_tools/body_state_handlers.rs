@@ -593,13 +593,16 @@ impl McpToolRegistry {
             }
             "undo_rollback" => {
                 let cfg = crate::config::Config::load_effective_or_default();
-                let Some(snapshot_id) =
-                    arg_str_any_trimmed(args, &["snapshot_id", "target_id", "checkpoint_id", "target"])
-                else {
-                    bail!("action=undo_rollback 必须提供 snapshot_id");
-                };
                 let dry_run = arg_bool(args, "dry_run", true);
-                let res = crate::hooks::undo_checkpoint::rollback_snapshot(&cfg, snapshot_id, dry_run)?;
+                let res = if let Some(group_id) = arg_str_trimmed(args, "group_id") {
+                    crate::hooks::undo_checkpoint::rollback_group(&cfg, group_id, dry_run)?
+                } else if let Some(snapshot_id) =
+                    arg_str_any_trimmed(args, &["snapshot_id", "target_id", "checkpoint_id", "target"])
+                {
+                    crate::hooks::undo_checkpoint::rollback_snapshot(&cfg, snapshot_id, dry_run)?
+                } else {
+                    bail!("action=undo_rollback 必须提供 snapshot_id 或 group_id");
+                };
                 pretty_json(&res)
             }
             "preflight_edit" => {
@@ -627,6 +630,66 @@ impl McpToolRegistry {
                     arg_str(args, "session_id"),
                 )?;
                 pretty_json(&res)
+            }
+            "taint_clear" => {
+                let cfg = crate::config::Config::load_effective_or_default();
+                let Some(session_id) = arg_str_any_trimmed(args, &["session_id", "target"]) else {
+                    bail!("action=taint_clear 必须提供 session_id");
+                };
+                let res = crate::hooks::session_taint::clear_session_taint(&cfg, session_id)?;
+                pretty_json(&res)
+            }
+            "task_claim" => {
+                let Some(task_id) = arg_str_any_trimmed(args, &["task_id", "target"]) else {
+                    bail!("action=task_claim 必须提供 task_id");
+                };
+                let Some(agent_id) = arg_str_any_trimmed(args, &["agent_id", "holder_agent"]) else {
+                    bail!("action=task_claim 必须提供 agent_id");
+                };
+                let token = arg_u64(args, "fencing_token", 1);
+                let reg = crate::coordination::task_claim::AtomicTaskClaimRegistry::open_persistent(
+                    std::sync::Arc::new(self.storage.clone()),
+                )?;
+                let claim = reg.claim(task_id, agent_id, token)?;
+                pretty_json(&claim)
+            }
+            "task_release" => {
+                let Some(task_id) = arg_str_any_trimmed(args, &["task_id", "target"]) else {
+                    bail!("action=task_release 必须提供 task_id");
+                };
+                let Some(agent_id) = arg_str_any_trimmed(args, &["agent_id", "holder_agent"]) else {
+                    bail!("action=task_release 必须提供 agent_id");
+                };
+                let token = arg_u64(args, "fencing_token", 1);
+                let reg = crate::coordination::task_claim::AtomicTaskClaimRegistry::open_persistent(
+                    std::sync::Arc::new(self.storage.clone()),
+                )?;
+                let released = reg.release(task_id, agent_id, token)?;
+                pretty_json(&released)
+            }
+            "task_list" => {
+                let reg = crate::coordination::task_claim::AtomicTaskClaimRegistry::open_persistent(
+                    std::sync::Arc::new(self.storage.clone()),
+                )?;
+                let active = reg.list_active();
+                pretty_json(&json!({ "count": active.len(), "tasks": active }))
+            }
+            "feature_scorecard" => {
+                let window = arg_str_trimmed(args, "window").unwrap_or("7d");
+                let history = arg_usize(args, "history", 10).clamp(1, 100);
+                let report =
+                    crate::feedback::product_evolution::ProductEvolutionEngine::evaluate(
+                        &self.storage,
+                        window,
+                        history,
+                    );
+                pretty_json(&json!({
+                    "window": report.window,
+                    "generated_at": report.generated_at,
+                    "verdict_counts": crate::feedback::feature_scorecard::FeatureVerdictCounts::from_scorecards(&report.feature_scorecards),
+                    "feature_scorecards": report.feature_scorecards,
+                    "slow_drift_alerts": report.slow_drift_alerts,
+                }))
             }
             _ => bail!("未知 body_state action: {}", action),
         }

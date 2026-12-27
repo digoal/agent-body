@@ -436,6 +436,8 @@ pub(crate) enum BodyCommands {
         snapshot: bool,
         #[arg(long, default_value_t = 10)]
         history: usize,
+        #[arg(long, default_value_t = false, help = "输出 14 项反纸上谈兵特征记分卡与慢漂移告警")]
+        features: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },
@@ -578,6 +580,82 @@ pub(crate) enum BodyCommands {
         gc: bool,
         #[arg(long, help = "自定义分支目录（缺省为当前 SQLite 库同级 branches/ 目录）")]
         branch_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "undo-list", about = "列出写前自动微快照（含与磁盘实时差异状态）")]
+    UndoList {
+        #[arg(long, help = "按会话 ID 过滤")]
+        session_id: Option<String>,
+        #[arg(long, help = "按目标文件路径过滤")]
+        path: Option<String>,
+        #[arg(long, default_value_t = 20, help = "最多返回条数")]
+        limit: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "undo-rollback", about = "回滚单个微快照或按 group_id 批量回滚（默认 dry-run，传 --apply 实际写入）")]
+    UndoRollback {
+        #[arg(long, help = "目标 snapshot_id（与 --group-id 二选一）")]
+        snapshot_id: Option<String>,
+        #[arg(long, help = "成组批量回滚 group_id（与 --snapshot-id 二选一）")]
+        group_id: Option<String>,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set, help = "是否仅预览不写入（默认 true）")]
+        dry_run: bool,
+        #[arg(long, default_value_t = false, help = "实际执行回滚（等价 --dry-run=false）")]
+        apply: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "preflight-edit", about = "编辑前高风险感知与历史避坑预检")]
+    PreflightEdit {
+        #[arg(help = "待编辑文件路径")]
+        path: String,
+        #[arg(long, help = "可选会话 ID")]
+        session_id: Option<String>,
+        #[arg(long, default_value_t = 2, help = "返回风险提示上限")]
+        limit: usize,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "taint-status", about = "查看会话 CaMeL 污点状态")]
+    TaintStatus {
+        #[arg(long, help = "可选会话 ID（留空列出全部活跃污点会话）")]
+        session_id: Option<String>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "taint-clear", about = "清除指定会话的 CaMeL 污点状态并记录审计")]
+    TaintClear {
+        #[arg(help = "目标会话 ID")]
+        session_id: String,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "task-claim", about = "原子认领多 Agent 协同任务（带 fencing_token）")]
+    TaskClaim {
+        #[arg(help = "目标 task_id")]
+        task_id: String,
+        #[arg(long, help = "认领方 agent_id")]
+        agent_id: String,
+        #[arg(long, default_value_t = 1, help = "单调递增 fencing_token（>= 1）")]
+        fencing_token: u64,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "task-release", about = "释放多 Agent 协同任务认领（须匹配持有者与 fencing_token）")]
+    TaskRelease {
+        #[arg(help = "目标 task_id")]
+        task_id: String,
+        #[arg(long, help = "当前持有者 agent_id")]
+        agent_id: String,
+        #[arg(long, default_value_t = 1, help = "精确匹配当前 fencing_token")]
+        fencing_token: u64,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(name = "task-list", about = "列出当前活跃的多 Agent 协同任务认领")]
+    TaskList {
         #[arg(long, default_value_t = false)]
         json: bool,
     },

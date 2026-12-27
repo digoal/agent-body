@@ -199,6 +199,22 @@ pub fn classify_injection_source(hint: &str) -> &'static str {
         || hint.contains("[Agent Body 接力胶囊")
     {
         "handoff_capsule"
+    } else if hint.contains("[编辑前风险感知]")
+        || hint.contains("[agent-body 编辑前风险感知]")
+    {
+        "preflight_edit"
+    } else if hint.contains("[宿主经验提示 |")
+        || hint.contains("[agent-body 宿主经验提示")
+    {
+        "procedural_playbook"
+    } else if hint.contains("[agent-body 循环熔断]") {
+        "loop_breaker"
+    } else if hint.contains("[agent-body 验证门禁]") {
+        "verify_gate"
+    } else if hint.contains("[agent-body 预算护栏]") {
+        "budget_guard"
+    } else if hint.contains("[历史接力已收口]") {
+        "handoff_verify"
     } else {
         "unknown"
     }
@@ -350,6 +366,12 @@ mod tests {
             ("[agent-body 跨大脑接力] cp-1", "handoff_capsule"),
             ("[agent-body 接力胶囊] cp-2", "handoff_capsule"),
             ("[Agent Body 接力胶囊] cp-3", "handoff_capsule"),
+            ("🧭 [编辑前风险感知] hot_core.rs 下游直接引用 4 处", "preflight_edit"),
+            ("[宿主经验提示 | mem-tip-1] 曾解决 `cargo test` 类似故障", "procedural_playbook"),
+            ("[agent-body 循环熔断] 连续失败 3 次", "loop_breaker"),
+            ("[agent-body 验证门禁] 尚有未验证脏源码", "verify_gate"),
+            ("[agent-body 预算护栏] 已消耗 82% 预算", "budget_guard"),
+            ("[历史接力已收口] 上一自动胶囊 cp-auto-1 对应改动已收口", "handoff_verify"),
             ("完全未知的提示文本", "unknown"),
         ];
         for (hint, expected) in cases {

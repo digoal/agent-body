@@ -11,6 +11,11 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::feature_scorecard::{
+    detect_slow_drift, DriftSnapshotSample, FeatureScorecard, FeatureVerdict, FeatureVerdictCounts,
+    SlowDriftAlert,
+};
+use super::feature_scorecard_rules::evaluate_feature_scorecards;
 use super::product_evolution_moats::{
     build_decision_queue, classify_adoption_items, evaluate_endgame_v2, EvolutionDecisionItem,
     GuardrailStatus, PillarScore, PILLAR_BASE_FLOOR, PILLAR_QUADRANT_A, PILLAR_QUADRANT_B,
@@ -194,6 +199,10 @@ pub struct ProductEvolutionReport {
     pub missing_capability_clusters: Vec<FailureCluster>,
     pub adoption: AdoptionBreakdown,
     pub telemetry_coverage: TelemetryCoverage,
+    #[serde(default)]
+    pub feature_scorecards: Vec<FeatureScorecard>,
+    #[serde(default)]
+    pub slow_drift_alerts: Vec<SlowDriftAlert>,
     pub trend: Option<EvolutionTrendDelta>,
     pub recent_snapshots: Vec<EvolutionSnapshotMeta>,
 }
@@ -215,20 +224,28 @@ pub struct EvolutionMetricsSummary {
     pub quadrant_a_score: f64,
     pub base_floor_score: f64,
     pub guardrails_tripped: usize,
+    #[serde(default)]
+    pub feature_verdicts: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub slow_drift_alerts: usize,
     pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct EvolutionSnapshotPayload {
-    meta: EvolutionSnapshotMeta,
+pub(crate) struct EvolutionSnapshotPayload {
+    pub(crate) meta: EvolutionSnapshotMeta,
     #[serde(default)]
-    claim_counts: ClaimCounts,
+    pub(crate) claim_counts: ClaimCounts,
     #[serde(default)]
-    p0_signals: usize,
+    pub(crate) p0_signals: usize,
     #[serde(default)]
-    p1_signals: usize,
+    pub(crate) p1_signals: usize,
     #[serde(default)]
-    p2_signals: usize,
+    pub(crate) p2_signals: usize,
+    #[serde(default)]
+    pub(crate) feature_verdicts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) feature_primary_values: BTreeMap<String, f64>,
 }
 
 pub(super) struct EvalInputs {
@@ -237,6 +254,7 @@ pub(super) struct EvalInputs {
     pub eff: EffectivenessSummary,
     pub hook_telemetry: HookTelemetrySummary,
     pub hook_telemetry_events: Vec<KernelEventRecord>,
+    pub task_claim_events: Vec<KernelEventRecord>,
     pub coordination_events: Vec<KernelEventRecord>,
     pub audit_kernel_events: Vec<KernelEventRecord>,
     pub coordination_locks: Vec<CoordinationLock>,
@@ -277,7 +295,8 @@ impl ProductEvolutionEngine {
             ae,
             ledger.cloned(),
         );
-        build_report(inputs, Self::list_snapshots(storage, history_limit.max(1)))
+        let (recent, drift) = load_snapshots_and_drift_provider(storage.provider().as_ref(), history_limit.max(1));
+        build_report(inputs, recent, drift)
     }
 
     pub fn evaluate(storage: &Storage, window: &str, history_limit: usize) -> ProductEvolutionReport {
@@ -313,7 +332,8 @@ impl ProductEvolutionEngine {
             None,
             None,
         );
-        build_report(inputs, list_snapshots_provider(provider, history_limit.max(1)))
+        let (recent, drift) = load_snapshots_and_drift_provider(provider, history_limit.max(1));
+        build_report(inputs, recent, drift)
     }
 
     /// 供 Prometheus `/metrics` 与 JSON 遥测使用的轻量摘要（优先复用 24h 内 v2 快照，绝不扫描宿主 transcript）。
@@ -327,6 +347,12 @@ impl ProductEvolutionEngine {
                             < Duration::hours(24)
                     });
             if fresh_v2 {
+                let mut fv_counts = FeatureVerdictCounts::default().to_btree_map();
+                for v in p.feature_verdicts.values() {
+                    if let Some(slot) = fv_counts.get_mut(v) {
+                        *slot += 1;
+                    }
+                }
                 return EvolutionMetricsSummary {
                     readiness_score: p.meta.overall_readiness_score,
                     verdict: p.meta.overall_verdict,
@@ -343,6 +369,8 @@ impl ProductEvolutionEngine {
                     quadrant_a_score: *p.meta.pillar_scores.get(PILLAR_QUADRANT_A).unwrap_or(&0.0),
                     base_floor_score: *p.meta.pillar_scores.get(PILLAR_BASE_FLOOR).unwrap_or(&0.0),
                     guardrails_tripped: p.meta.guardrails_tripped,
+                    feature_verdicts: fv_counts,
+                    slow_drift_alerts: 0,
                     source: "snapshot".to_string(),
                 };
             }
@@ -351,6 +379,7 @@ impl ProductEvolutionEngine {
         let (p0_signals, p1_signals, p2_signals) = count_signal_priorities(&report.signals);
         let recovery_hit_rate = recovery_rate_observed(&report).unwrap_or(0.0) / 100.0;
         let pillar_map = pillar_score_map(&report);
+        let feature_verdicts = FeatureVerdictCounts::from_scorecards(&report.feature_scorecards).to_btree_map();
         EvolutionMetricsSummary {
             readiness_score: report.overall_readiness_score,
             verdict: report.overall_verdict,
@@ -367,6 +396,8 @@ impl ProductEvolutionEngine {
             quadrant_a_score: *pillar_map.get(PILLAR_QUADRANT_A).unwrap_or(&0.0),
             base_floor_score: *pillar_map.get(PILLAR_BASE_FLOOR).unwrap_or(&0.0),
             guardrails_tripped: report.guardrails_tripped,
+            feature_verdicts,
+            slow_drift_alerts: report.slow_drift_alerts.len(),
             source: "live_fast".to_string(),
         }
     }
@@ -390,12 +421,24 @@ impl ProductEvolutionEngine {
             partial_count: report.claim_counts.partial,
             open_signals: report.signals.len(),
         };
+        let feature_verdicts: BTreeMap<String, String> = report
+            .feature_scorecards
+            .iter()
+            .map(|c| (c.id.clone(), c.verdict.as_str().to_string()))
+            .collect();
+        let feature_primary_values: BTreeMap<String, f64> = report
+            .feature_scorecards
+            .iter()
+            .filter_map(|c| c.primary_value.map(|v| (c.id.clone(), v)))
+            .collect();
         let payload = serde_json::to_value(&EvolutionSnapshotPayload {
             meta,
             claim_counts: report.claim_counts.clone(),
             p0_signals,
             p1_signals,
             p2_signals,
+            feature_verdicts,
+            feature_primary_values,
         })
         .context("序列化进化快照失败")?;
         let payload_str = serde_json::to_string(&payload).context("编码进化快照载荷失败")?;
@@ -578,6 +621,11 @@ fn collect_inputs_provider(
         .unwrap_or_default();
     let eff = provider.query_effectiveness_ledger(window, None, 200).unwrap_or_default();
     let hook_telemetry_events = query_stream_window(provider, HOOK_TELEMETRY_STREAM, since_iso.as_deref());
+    let task_claim_events = query_stream_window(
+        provider,
+        crate::coordination::task_claim::TASK_CLAIM_EVENT_STREAM,
+        since_iso.as_deref(),
+    );
     let coordination_events = query_stream_window(provider, "coordination", since_iso.as_deref());
     let audit_kernel_events = query_stream_window(provider, "audit", since_iso.as_deref());
     let coordination_locks = provider.list_coordination_locks(None).unwrap_or_default();
@@ -597,6 +645,7 @@ fn collect_inputs_provider(
         eff,
         hook_telemetry,
         hook_telemetry_events,
+        task_claim_events,
         coordination_events,
         audit_kernel_events,
         coordination_locks,
@@ -639,26 +688,94 @@ fn latest_snapshot_payload_provider(provider: &dyn StorageProvider) -> Option<Ev
         .find_map(|rec| serde_json::from_value::<EvolutionSnapshotPayload>(rec.payload).ok())
 }
 
-fn list_snapshots_provider(provider: &dyn StorageProvider, limit: usize) -> Vec<EvolutionSnapshotMeta> {
+fn load_snapshots_and_drift_provider(
+    provider: &dyn StorageProvider,
+    limit: usize,
+) -> (Vec<EvolutionSnapshotMeta>, Vec<DriftSnapshotSample>) {
     let records = match provider.event_query(&snapshot_event_filter()) {
         Ok(list) => list,
         Err(err) => {
             eprintln!("[ProductEvolution][WARN] 查询历史快照失败: {}", err);
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
     };
-    let mut metas: Vec<_> = records
+    let mut payloads: Vec<EvolutionSnapshotPayload> = records
         .into_iter()
-        .filter_map(|r| serde_json::from_value::<EvolutionSnapshotPayload>(r.payload).ok().map(|p| p.meta))
+        .filter_map(|r| serde_json::from_value::<EvolutionSnapshotPayload>(r.payload).ok())
         .collect();
-    metas.sort_by(|a, b| b.captured_at.cmp(&a.captured_at));
+    payloads.sort_by(|a, b| b.meta.captured_at.cmp(&a.meta.captured_at));
+    let drift: Vec<DriftSnapshotSample> = payloads
+        .iter()
+        .filter(|p| p.meta.scoring_model == EVOLUTION_SCORING_MODEL_V2)
+        .take(5)
+        .map(|p| DriftSnapshotSample {
+            captured_at: p.meta.captured_at.clone(),
+            scoring_model: p.meta.scoring_model.clone(),
+            overall_readiness_score: p.meta.overall_readiness_score,
+            feature_primary_values: p.feature_primary_values.clone(),
+        })
+        .collect();
+    let mut metas: Vec<EvolutionSnapshotMeta> = payloads.into_iter().map(|p| p.meta).collect();
     if limit > 0 {
         metas.truncate(limit);
     }
-    metas
+    (metas, drift)
 }
 
-fn build_report(inputs: EvalInputs, recent_snapshots: Vec<EvolutionSnapshotMeta>) -> ProductEvolutionReport {
+fn list_snapshots_provider(provider: &dyn StorageProvider, limit: usize) -> Vec<EvolutionSnapshotMeta> {
+    load_snapshots_and_drift_provider(provider, limit).0
+}
+
+fn append_feature_decisions(queue: &mut Vec<EvolutionDecisionItem>, cards: &[FeatureScorecard]) {
+    for card in cards {
+        match card.verdict {
+            FeatureVerdict::Harmful => queue.push(EvolutionDecisionItem {
+                action: "FIX_DEBT".to_string(),
+                priority: "P0".to_string(),
+                pillar: PILLAR_BASE_FLOOR.to_string(),
+                target_id: format!("feature:{}", card.id),
+                title: format!("反指标/负收益特征: {}", card.id),
+                rationale: card.rationale.clone(),
+                suggested_action: "排查反指标越线或注入成本倒挂，人工确认后降级为 warn/off 或修复规则".to_string(),
+            }),
+            FeatureVerdict::Vaporware => {
+                let is_moat = matches!(
+                    card.id.as_str(),
+                    "aopcc_recovery" | "handoff_verify" | "session_taint" | "undo_checkpoint" | "task_claim"
+                );
+                let act = if is_moat { "ACTIVATE" } else { "SUNSET" };
+                queue.push(EvolutionDecisionItem {
+                    action: act.to_string(),
+                    priority: "P2".to_string(),
+                    pillar: PILLAR_BASE_FLOOR.to_string(),
+                    target_id: format!("feature:{}", card.id),
+                    title: format!("高触发低增益特征 ({}): {}", act, card.id),
+                    rationale: card.rationale.clone(),
+                    suggested_action: if is_moat {
+                        "补齐热路径接线与有效反馈闭环后复评".to_string()
+                    } else {
+                        "评估收敛触发面、重构规则或规划退役".to_string()
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+    let prio_rank = |p: &str| match p { "P0" => 0, "P1" => 1, _ => 2 };
+    let act_rank = |a: &str| match a { "FIX_DEBT" => 0, "ACTIVATE" => 1, "INVEST" => 2, _ => 3 };
+    queue.sort_by(|a, b| {
+        prio_rank(&a.priority)
+            .cmp(&prio_rank(&b.priority))
+            .then_with(|| act_rank(&a.action).cmp(&act_rank(&b.action)))
+            .then_with(|| a.target_id.cmp(&b.target_id))
+    });
+}
+
+fn build_report(
+    inputs: EvalInputs,
+    recent_snapshots: Vec<EvolutionSnapshotMeta>,
+    drift_samples: Vec<DriftSnapshotSample>,
+) -> ProductEvolutionReport {
     let unknown_inj = inputs.injections.iter().filter(|r| r.source == "unknown").count();
     let coverage = TelemetryCoverage {
         audit_events: inputs.audit_events.len(),
@@ -683,12 +800,16 @@ fn build_report(inputs: EvalInputs, recent_snapshots: Vec<EvolutionSnapshotMeta>
     let missing_capability_clusters = cluster_recovery_failures(&inputs.audit_events);
     let mut adoption = compute_adoption(&inputs.audit_events, &inputs.eff);
     classify_adoption_items(&mut adoption, eval.marginal_savings_pct);
-    let decision_queue = build_decision_queue(
+    let mut feature_scorecards = evaluate_feature_scorecards(&inputs);
+    let slow_drift_alerts =
+        detect_slow_drift(eval.overall_readiness_score, &mut feature_scorecards, &drift_samples);
+    let mut decision_queue = build_decision_queue(
         &eval.claims,
         &eval.guardrails,
         &adoption,
         missing_capability_clusters.len(),
     );
+    append_feature_decisions(&mut decision_queue, &feature_scorecards);
     let signals = collect_signals(&eval.claims, &missing_capability_clusters, &inputs, &adoption, unknown_inj);
     let mut report = ProductEvolutionReport {
         generated_at: Utc::now().to_rfc3339(),
@@ -706,6 +827,8 @@ fn build_report(inputs: EvalInputs, recent_snapshots: Vec<EvolutionSnapshotMeta>
         missing_capability_clusters,
         adoption,
         telemetry_coverage: coverage,
+        feature_scorecards,
+        slow_drift_alerts,
         trend: None,
         recent_snapshots,
     };
@@ -1068,6 +1191,65 @@ mod tests {
         assert!(!report.decision_queue.iter().any(|d| d.target_id.starts_with("cli:") || d.target_id.starts_with("mcp:")));
         // Adoption items themselves are completely preserved
         assert!(!report.adoption.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_old_snapshot_payload_without_feature_fields_deserializes_and_decisions_map() -> Result<()> {
+        let old_json = serde_json::json!({
+            "meta": {
+                "snapshot_id": "evo-snap-old-v2",
+                "captured_at": Utc::now().to_rfc3339(),
+                "window": "7d",
+                "scoring_model": EVOLUTION_SCORING_MODEL_V2,
+                "overall_readiness_score": 72.0,
+                "overall_verdict": "evolving",
+                "recovery_rate_pct": 60.0,
+                "memory_reuse_pct": 50.0,
+                "net_tokens_saved": 200,
+                "miss_count": 0,
+                "partial_count": 1,
+                "open_signals": 1
+            }
+        });
+        let payload: EvolutionSnapshotPayload = serde_json::from_value(old_json)?;
+        assert!(payload.feature_verdicts.is_empty());
+        assert!(payload.feature_primary_values.is_empty());
+
+        let mut cards = Vec::new();
+        let make = |id: &str, verdict: FeatureVerdict| FeatureScorecard {
+            id: id.to_string(),
+            owner_module: "m".to_string(),
+            verdict,
+            primary_kpi_name: "p".to_string(),
+            primary_value: Some(0.5),
+            baseline: 0.5,
+            target: 0.6,
+            counter_metric_name: "c".to_string(),
+            counter_value: Some(0.1),
+            counter_redline: 0.2,
+            sample_size: 50,
+            min_sample_size: 50,
+            trigger_count: 50,
+            telemetry_events: 50,
+            saved_tokens: 0,
+            injected_tokens: 0,
+            net_tokens: 0,
+            next_hop_window_secs: 180,
+            override_window_secs: 0,
+            attribution_mode: super::super::feature_scorecard::AttributionMode::Observational,
+            slow_drift: false,
+            rationale: "unit".to_string(),
+        };
+        cards.push(make("distill", FeatureVerdict::Harmful));
+        cards.push(make("token_guard", FeatureVerdict::Vaporware));
+        cards.push(make("aopcc_recovery", FeatureVerdict::Vaporware));
+
+        let mut queue = Vec::new();
+        append_feature_decisions(&mut queue, &cards);
+        assert!(queue.iter().any(|d| d.target_id == "feature:distill" && d.priority == "P0" && d.action == "FIX_DEBT"));
+        assert!(queue.iter().any(|d| d.target_id == "feature:token_guard" && d.priority == "P2" && d.action == "SUNSET"));
+        assert!(queue.iter().any(|d| d.target_id == "feature:aopcc_recovery" && d.priority == "P2" && d.action == "ACTIVATE"));
         Ok(())
     }
 }

@@ -15,6 +15,11 @@ pub fn render_outgoing_response(
     normalized_payload: &Value,
     raw_payload: &Value,
 ) -> Value {
+    // AGY 协议约束（见 docs/manual/09-hooks-integration.md 与 src/hooks/client_templates.rs:424）：
+    // AGY `PreToolUse` / `PostToolUse` 仅支持 `decision`/`overwrite`/`reason` 或 `{}`，
+    // 不消费 `additionalContext`；`rx_cache` 统一保留为 `deferred_inject`，
+    // 由紧随其后的 `PreInvocation`（src/hooks/bridge_lifecycle.rs:169）弹出并通过 `injectSteps` 注入。
+    // 若此处提前 `pop_rx_cache`，会导致 AGY 提示被静默吞噬。
     if client == BridgeClient::Agy {
         return canonical.clone();
     }
@@ -304,4 +309,40 @@ fn extract_inject_text(canonical: &Value) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::prescription::push_rx_hint;
+
+    #[test]
+    fn agy_pre_and_post_tool_preserve_rx_cache_for_deferred_pre_invocation() {
+        let conv = format!("agy-deferred-{}", uuid::Uuid::new_v4().simple());
+        assert!(push_rx_hint(&conv, "[agent-body 预算护栏] 已使用 82% 预算"));
+
+        let canonical_allow = json!({ "decision": "allow" });
+        let norm = json!({ "conversationId": conv });
+        let pre_out = render_outgoing_response(
+            BridgeClient::Agy,
+            "pre_tool",
+            &canonical_allow,
+            &norm,
+            &json!({}),
+        );
+        assert_eq!(pre_out, canonical_allow);
+
+        let post_out = render_outgoing_response(
+            BridgeClient::Agy,
+            "post_tool",
+            &json!({}),
+            &norm,
+            &json!({}),
+        );
+        assert_eq!(post_out, json!({}));
+
+        // Hint must still be present for PreInvocation to consume via injectSteps
+        let popped = pop_rx_cache(&norm);
+        assert!(popped.as_deref().is_some_and(|s| s.contains("预算护栏")));
+    }
 }

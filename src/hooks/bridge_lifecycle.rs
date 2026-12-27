@@ -239,9 +239,34 @@ fn audit_session_residue_hint(payload: &Value) -> Option<String> {
     Some(msg)
 }
 
-pub(crate) fn handle_stop(client: BridgeClient, payload: &Value) -> Value {
+pub(crate) fn handle_stop_with_config(
+    client: BridgeClient,
+    cfg: &crate::config::Config,
+    payload: &Value,
+) -> Value {
     if let Some(args) = extract_stop_handoff_args(client, payload) {
         run_close_from_args(args);
+    }
+    let session_id = payload
+        .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let vg_mode = cfg.runtime.verify_gate_mode_parsed();
+    let vg_decision = crate::hooks::verify_gate::evaluate_stop(cfg, vg_mode, session_id);
+    if let Some(mut decision_val) = vg_decision.to_hook_decision() {
+        if vg_decision.action == crate::hooks::verify_gate::VerifyGateAction::Warn {
+            if let Some(hint) = audit_session_residue_hint(payload) {
+                if let Some(obj) = decision_val.as_object_mut() {
+                    obj.insert(
+                        "injectSteps".to_string(),
+                        json!([{ "systemMessage": { "systemMessage": hint } }]),
+                    );
+                }
+            }
+        }
+        return decision_val;
     }
     if let Some(hint) = audit_session_residue_hint(payload) {
         return json!({

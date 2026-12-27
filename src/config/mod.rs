@@ -818,6 +818,38 @@ impl Config {
                 self.runtime.token_guard_watermark_compact_pct
             );
         }
+        if !(1..=100).contains(&self.runtime.loop_breaker_cmd_threshold) {
+            anyhow::bail!(
+                "runtime.loop_breaker_cmd_threshold ({}) 必须位于 1..=100 之间",
+                self.runtime.loop_breaker_cmd_threshold
+            );
+        }
+        if !(1..=100).contains(&self.runtime.loop_breaker_edit_threshold) {
+            anyhow::bail!(
+                "runtime.loop_breaker_edit_threshold ({}) 必须位于 1..=100 之间",
+                self.runtime.loop_breaker_edit_threshold
+            );
+        }
+        if crate::hooks::verify_gate::VerifyGateMode::parse_strict(&self.runtime.verify_gate_mode)
+            .is_none()
+        {
+            anyhow::bail!(
+                "未知 runtime.verify_gate_mode: '{}'，仅支持 'off' / 'warn' / 'strict'",
+                self.runtime.verify_gate_mode
+            );
+        }
+        if !(1..=100_000).contains(&self.runtime.budget_max_tool_calls) {
+            anyhow::bail!(
+                "runtime.budget_max_tool_calls ({}) 必须位于 1..=100000 之间",
+                self.runtime.budget_max_tool_calls
+            );
+        }
+        if !(1..=10_000).contains(&self.runtime.budget_max_consecutive_failures) {
+            anyhow::bail!(
+                "runtime.budget_max_consecutive_failures ({}) 必须位于 1..=10000 之间",
+                self.runtime.budget_max_consecutive_failures
+            );
+        }
         if self.knowledge_graph.max_section_chars < 200 || self.knowledge_graph.max_section_chars > 8000 {
             anyhow::bail!(
                 "knowledge_graph.max_section_chars ({}) 必须位于 200..=8000 之间",

@@ -377,6 +377,10 @@ pub(crate) fn map_tool_name(raw: &str) -> String {
         | "NotebookEdit"
         | "edit"
         | "edit_file"
+        | "apply_patch"
+        | "ApplyPatch"
+        | "applyPatch"
+        | "apply-patch"
         | "replace_file_content"
         | "multi_replace_file_content" => "edit_file".to_string(),
         "Bash" | "bash" | "exec" | "shell" | "run_command" => "run_command".to_string(),
@@ -462,3 +466,17 @@ fn copy_if_present(raw: &Value, out: &mut Map<String, Value>, key: &str) {
 #[cfg(test)]
 #[path = "bridge_clients_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod apply_patch_mapping_tests {
+    use super::map_tool_name;
+
+    #[test]
+    fn maps_apply_patch_variants_to_edit_file() {
+        for raw in ["apply_patch", "ApplyPatch", "applyPatch", "apply-patch", " apply_patch "] {
+            assert_eq!(map_tool_name(raw), "edit_file", "raw={raw}");
+        }
+        // Unknown tool casing remains untouched
+        assert_eq!(map_tool_name("CustomTool"), "CustomTool");
+    }
+}

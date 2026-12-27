@@ -19,6 +19,7 @@ use crate::config::Config;
 use crate::coordination::CoordinationEngine;
 use crate::hooks::bridge_helpers::canonicalize_with_existing_ancestor;
 use crate::hooks::shell_guard::normalize_shell_path;
+use crate::hooks::telemetry_sink::record_feature_event_with_storage_best_effort;
 use crate::hooks::undo_checkpoint::{self, MAX_SNAPSHOT_BYTES};
 use crate::links::impact::ImpactAnalyzer;
 use crate::storage::models::MemoryRecord;
@@ -118,16 +119,13 @@ fn match_file_memory_score(rec: &MemoryRecord, resolved: &str, basename: &str) -
     score
 }
 
-fn find_related_memories(
-    storage: &Storage,
+fn filter_and_rank_memories(
+    records: Vec<MemoryRecord>,
     resolved: &str,
     basename: &str,
     strict_tag_only: bool,
+    now: DateTime<Utc>,
 ) -> Vec<(u8, MemoryRecord)> {
-    let now = Utc::now();
-    let Ok(records) = storage.list_all_active_memories(MAX_ACTIVE_MEMORY_SCAN) else {
-        return Vec::new();
-    };
     let mut hits = Vec::new();
     for rec in records {
         if !is_live_memory(&rec, now) {
@@ -159,6 +157,37 @@ fn find_related_memories(
     });
     hits.truncate(MAX_RELATED_MEMORIES);
     hits
+}
+
+fn find_related_memories(
+    storage: &Storage,
+    resolved: &str,
+    basename: &str,
+    strict_tag_only: bool,
+) -> Vec<(u8, MemoryRecord)> {
+    let now = Utc::now();
+    // 优先走 FTS5 索引检索，失败或无命中时安全回退到有界活跃记忆扫描
+    if !basename.trim().is_empty() {
+        let stem = Path::new(basename)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(basename);
+        let fts_query = if stem != basename && !stem.is_empty() {
+            format!("{basename} {stem}")
+        } else {
+            basename.to_string()
+        };
+        if let Ok(fts_records) = storage.search_memories_fts(&fts_query, 32) {
+            let hits = filter_and_rank_memories(fts_records, resolved, basename, strict_tag_only, now);
+            if !hits.is_empty() {
+                return hits;
+            }
+        }
+    }
+    let Ok(records) = storage.list_all_active_memories(MAX_ACTIVE_MEMORY_SCAN) else {
+        return Vec::new();
+    };
+    filter_and_rank_memories(records, resolved, basename, strict_tag_only, now)
 }
 
 /// 一次性聚合编辑前 4 项关键上下文：锁状态、影响半径、相关记忆/剧本、Undo 快照就绪度。
@@ -284,6 +313,19 @@ pub fn run_preflight_edit(
     if undo_eligible {
         recommendations.push("支持自动 Pre-Write 微快照，出错可通过 body_state(action='undo_rollback') 撤回".to_string());
     }
+
+    record_feature_event_with_storage_best_effort(
+        storage,
+        "preflight_edit",
+        "mcp",
+        "preflight_edit",
+        "preflight_check",
+        overall_risk,
+        &format!(
+            "direct_deps={direct_count};memories={};undo_eligible={undo_eligible}",
+            related_memories.len()
+        ),
+    );
 
     Ok(json!({
         "path": resolved,
@@ -437,6 +479,15 @@ pub(crate) fn lookup_pre_edit_reactive_hint(
     if let Some(tip) = top_mem {
         parts.push(format!("历史避坑: {}", truncate_chars(&tip, 100)));
     }
+    record_feature_event_with_storage_best_effort(
+        storage,
+        "preflight_edit",
+        "hooks",
+        "edit_file",
+        "pre_edit_hint",
+        "hint_injected",
+        &format!("direct_deps={};has_mem={}", direct_deps.len(), !mem_hits.is_empty()),
+    );
     Some(format!("🧭 [编辑前风险感知] {} {}", basename, parts.join(" | ")))
 }
 

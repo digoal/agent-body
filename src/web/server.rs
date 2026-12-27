@@ -510,6 +510,10 @@ impl WebServer {
             (Method::Post, "/api/v1/body/ab-compare") => parity_api::handle_body_ab_compare(req, storage.clone()),
             (Method::Get, "/api/v1/body/evolution") => parity_api::handle_body_evolution(req, storage.clone()),
             (Method::Post, "/api/v1/body/evolution/snapshot") => parity_api::handle_body_evolution_snapshot(req, storage.clone()),
+            (Method::Get, "/api/v1/body/undo") => parity_api::handle_body_undo(req),
+            (Method::Get, "/api/v1/body/taint") => parity_api::handle_body_taint(req),
+            (Method::Get, "/api/v1/body/tasks") => parity_api::handle_body_tasks(storage.clone()),
+            (Method::Get, "/api/v1/body/feature-scorecard") => parity_api::handle_body_feature_scorecard(req, storage.clone()),
             (Method::Get, "/api/v1/body/sovereign-ledger") => audit_api::handle_body_sovereign_ledger(req, storage.clone()),
             (Method::Get, "/api/v1/audit/agent-trace") => audit_api::handle_audit_agent_trace(req),
             (Method::Get, "/api/v1/audit/chain/verify") => {

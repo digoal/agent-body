@@ -405,7 +405,7 @@ fn format_compact_outline_summary(path_obj: &Path, after_line: usize) -> (String
     };
     let mut parts = Vec::new();
     for item in chosen.into_iter().take(12) {
-        parts.push(format!("L{} {} {}", item.line, item.kind, item.label));
+        parts.push(crate::hooks::outline::format_outline_item_compact(item));
     }
     let compact = sanitize_digest_text(&parts.join(" ; "), MAX_OUTLINE_COMPACT_BYTES);
     (lang, compact)

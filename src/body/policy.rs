@@ -527,10 +527,23 @@ pub fn classify_mcp_action(
                 "ab_compare" => Some(("ab_compare".to_string(), default_target(), false)),
                 "undo_rollback" => Some((
                     "undo_rollback".to_string(),
-                    pick_non_empty_str(args, &["snapshot_id", "target_id", "checkpoint_id", "target"]),
+                    pick_non_empty_str(
+                        args,
+                        &["snapshot_id", "group_id", "target_id", "checkpoint_id", "target"],
+                    ),
                     args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true),
                 )),
-                "undo_list" | "preflight_edit" | "taint_status" => None,
+                "taint_clear" => Some((
+                    "taint_clear".to_string(),
+                    pick_non_empty_str(args, &["session_id", "target"]),
+                    args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false),
+                )),
+                act @ ("task_claim" | "task_release") => Some((
+                    act.to_string(),
+                    pick_non_empty_str(args, &["task_id", "target"]),
+                    false,
+                )),
+                "undo_list" | "preflight_edit" | "taint_status" | "task_list" | "feature_scorecard" => None,
                 other => crate::ecosystem::skill_vault::classify_body_state_skill_action(other, args)
                     .or_else(|| crate::ecosystem::governance::classify_body_state_artifact_action(other, args))
                     .or_else(|| crate::session::ephemeral_ledger::classify_body_state_ephemeral_action(other, args))

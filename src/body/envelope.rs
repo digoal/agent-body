@@ -194,6 +194,8 @@ impl AutonomyEnvelope {
                 | "undo_list"
                 | "preflight_edit"
                 | "taint_status"
+                | "task_list"
+                | "feature_scorecard"
         );
         if act == "plaintext_secret_persist"
             || act == "blacklist_deep_scan"
@@ -231,6 +233,7 @@ impl AutonomyEnvelope {
                 | "skill_vault_restore"
                 | "session_reclaim"
                 | "undo_rollback"
+                | "taint_clear"
         ) {
             return EnvelopeDecision {
                 action: action.to_string(),
@@ -279,6 +282,8 @@ impl AutonomyEnvelope {
                 | "memory_add"
                 | "lock_acquire"
                 | "lock_release"
+                | "task_claim"
+                | "task_release"
                 | "memory_quarantine"
                 | "memory_demote"
                 | "memory_override"

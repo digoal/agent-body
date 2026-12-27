@@ -97,6 +97,18 @@ pub fn render_flagship_prometheus_metrics(storage: &dyn StorageProvider, uptime_
     append_line(&mut out, format_args!("# TYPE agent_body_product_evolution_guardrails_tripped gauge"));
     append_line(&mut out, format_args!("agent_body_product_evolution_guardrails_tripped {}", evo.guardrails_tripped));
 
+    append_line(&mut out, format_args!("# HELP agent_body_feature_verdict_count Feature scorecard counts by anti-vaporware verdict."));
+    append_line(&mut out, format_args!("# TYPE agent_body_feature_verdict_count gauge"));
+    for verdict in crate::feedback::feature_scorecard::FeatureVerdict::ALL {
+        let key = verdict.as_str();
+        let count = evo.feature_verdicts.get(key).copied().unwrap_or(0);
+        append_line(&mut out, format_args!("agent_body_feature_verdict_count{{verdict=\"{key}\"}} {count}"));
+    }
+
+    append_line(&mut out, format_args!("# HELP agent_body_evolution_slow_drift_alerts Number of active slow-drift alerts against recent v2_endgame snapshots."));
+    append_line(&mut out, format_args!("# TYPE agent_body_evolution_slow_drift_alerts gauge"));
+    append_line(&mut out, format_args!("agent_body_evolution_slow_drift_alerts {}", evo.slow_drift_alerts));
+
     let audit_sum = storage.audit_domain_summary("24h").unwrap_or_default();
     let mut by_domain_outcome: BTreeMap<(String, String), usize> = BTreeMap::new();
     for item in &audit_sum.breakdown {
@@ -230,6 +242,13 @@ mod tests {
         assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"quadrant_a\"} "));
         assert!(txt.contains("agent_body_product_evolution_pillar_score{pillar=\"base_floor\"} "));
         assert!(txt.contains("agent_body_product_evolution_guardrails_tripped "));
+        for verdict in ["proven", "neutral", "vaporware", "harmful", "insufficient_data", "uninstrumented"] {
+            assert!(
+                txt.contains(&format!("agent_body_feature_verdict_count{{verdict=\"{verdict}\"}} ")),
+                "missing feature verdict metric {verdict}"
+            );
+        }
+        assert!(txt.contains("agent_body_evolution_slow_drift_alerts "));
 
         for ev in WaitEventId::ALL {
             assert!(

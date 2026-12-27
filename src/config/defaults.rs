@@ -175,6 +175,26 @@ pub(super) fn default_token_guard_watermark_emergency_pct() -> u8 {
     75
 }
 
+pub(super) fn default_loop_breaker_cmd_threshold() -> usize {
+    3
+}
+
+pub(super) fn default_loop_breaker_edit_threshold() -> usize {
+    4
+}
+
+pub(super) fn default_verify_gate_mode() -> String {
+    "warn".to_string()
+}
+
+pub(super) fn default_budget_max_tool_calls() -> usize {
+    200
+}
+
+pub(super) fn default_budget_max_consecutive_failures() -> usize {
+    8
+}
+
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
@@ -200,6 +220,13 @@ impl Default for RuntimeConfig {
             token_guard_context_window_tokens: default_token_guard_context_window_tokens(),
             token_guard_watermark_compact_pct: default_token_guard_watermark_compact_pct(),
             token_guard_watermark_emergency_pct: default_token_guard_watermark_emergency_pct(),
+            loop_breaker_enabled: default_true_flag(),
+            loop_breaker_cmd_threshold: default_loop_breaker_cmd_threshold(),
+            loop_breaker_edit_threshold: default_loop_breaker_edit_threshold(),
+            verify_gate_mode: default_verify_gate_mode(),
+            budget_guard_enabled: default_true_flag(),
+            budget_max_tool_calls: default_budget_max_tool_calls(),
+            budget_max_consecutive_failures: default_budget_max_consecutive_failures(),
         }
     }
 }

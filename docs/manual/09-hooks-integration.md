@@ -253,3 +253,39 @@ agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
 
 默认目录为 `~/.agent-body/shims/`（按 `argv[0]` 硬/软链分发至单二进制 `agent-body`）；保守只读白名单快路径零 DB、实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 裁决（拦截返回 exit `126`、`[SHIM_DENY]` + `Recovery:` 结构化提示、协调锁防撞与双域审计）。
 
+---
+
+## Wave 3 数字员工护栏与 AGY `rx_cache` 延迟注入
+
+### 1. 四类护栏注入前缀
+
+Hook 桥接器在检测到异常模式时，按模块注入以下标准化前缀提示（供 Agent 与排障日志统一识别）：
+
+| 护栏模块 | 源码位置 | 提示前缀 | 核心作用 |
+|---|---|---|---|
+| **会话污点 v2** | `src/hooks/session_taint.rs` | `[agent-body 污点护栏]` | 追踪外部不可信输入污染传播，拦截或提示高危越权操作；可通过 `body taint-status` / `body taint-clear` 查看或清除 |
+| **循环熔断** | `src/hooks/loop_breaker.rs` | `[agent-body 循环熔断]` | 识别相同命令或同一文件的重复无效重试，超过阈值触发熔断提醒 |
+| **验证门禁** | `src/hooks/verify_gate.rs` | `[agent-body 验证门禁]` | 在任务收尾/关键变更后检查是否执行验证动作，支持 `off` / `warn` / `strict` 三档 |
+| **预算护栏** | `src/hooks/budget_guard.rs` | `[agent-body 预算护栏]` | 限制单会话工具调用上限与连续失败次数，防失控烧钱与死循环 |
+
+### 2. 配置项（`config.toml` / `config.example.toml`）
+
+```toml
+loop_breaker_enabled = true
+loop_breaker_cmd_threshold = 3
+loop_breaker_edit_threshold = 4
+
+# 验证门禁模式：off | warn | strict
+verify_gate_mode = "warn"
+
+budget_guard_enabled = true
+budget_max_tool_calls = 200
+budget_max_consecutive_failures = 8
+```
+
+### 3. AGY `rx_cache` 延迟注入（`deferred_inject`）
+
+在 Antigravity (`agy`) 原生 Hook 协议中，`PreToolUse` / `PostToolUse` 阶段不消费 `additionalContext` 字段：
+- `src/hooks/connectors/native_render.rs` 对 AGY 的 `PreToolUse` / `PostToolUse` 直接返回 `canonical.clone()`，**不在工具钩子阶段调用 `pop_rx_cache`**；
+- 自愈处方与护栏提示保留在 `rx_cache`（状态为 `deferred_inject`），等待下一轮 `PreInvocation`（`src/hooks/bridge_lifecycle.rs`）弹出并通过 `injectSteps` 注入模型上下文，确保不丢失且不破坏工具调用返回值格式。
+

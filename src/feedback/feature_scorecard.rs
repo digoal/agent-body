@@ -1,0 +1,778 @@
+//! 反纸上谈兵（Anti-Vaporware）特征记分卡核心类型、14 特征契约与慢漂移检测。
+//!
+//! 对齐 `docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md` 第四节（Rule #16 可观测先行）。
+//! 纯确定性计算，零 LLM Token 消耗，0 新增表 / 0 新增 SPI / 0 新增顶层 MCP 工具。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub const SLOW_DRIFT_SNAPSHOT_WINDOW: usize = 5;
+pub const SLOW_DRIFT_SCORE_DROP_THRESHOLD: f64 = -5.0;
+pub const SLOW_DRIFT_KPI_REL_DROP_THRESHOLD: f64 = -0.10;
+const EVOLUTION_MODEL_V2: &str = "v2_endgame";
+
+/// 特征 6 态确定性裁决结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureVerdict {
+    Proven,
+    Neutral,
+    Vaporware,
+    Harmful,
+    InsufficientData,
+    Uninstrumented,
+}
+
+impl FeatureVerdict {
+    pub const ALL: [FeatureVerdict; 6] = [
+        Self::Proven,
+        Self::Neutral,
+        Self::Vaporware,
+        Self::Harmful,
+        Self::InsufficientData,
+        Self::Uninstrumented,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Proven => "proven",
+            Self::Neutral => "neutral",
+            Self::Vaporware => "vaporware",
+            Self::Harmful => "harmful",
+            Self::InsufficientData => "insufficient_data",
+            Self::Uninstrumented => "uninstrumented",
+        }
+    }
+}
+
+/// 归因可信度声明（诚实边界）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttributionMode {
+    Observational,
+    DeterministicVerified,
+}
+
+impl AttributionMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Observational => "observational",
+            Self::DeterministicVerified => "deterministic_verified",
+        }
+    }
+}
+
+/// 单个特征的可观测性 KPI 契约（Rule #16）
+#[derive(Debug, Clone, Copy)]
+pub struct FeatureKpiContract {
+    pub id: &'static str,
+    pub owner_module: &'static str,
+    pub primary_kpi: &'static str,
+    pub counter_metric: &'static str,
+    pub min_sample_size: usize,
+    pub baseline: f64,
+    pub target: f64,
+    pub counter_redline: f64,
+    pub token_saving_claim: bool,
+    pub next_hop_window_secs: u64,
+    pub override_window_secs: u64,
+    pub attribution_mode: AttributionMode,
+    pub data_sources: &'static [&'static str],
+}
+
+/// 14 项核心行为干预特征契约目录（与 Stage 0 规范与 CC-9 门禁精确对齐）
+pub const FEATURE_CATALOG: &[FeatureKpiContract] = &[
+    FeatureKpiContract {
+        id: "distill",
+        owner_module: "hooks/distill",
+        primary_kpi: "压缩比>=60%且无180s完整重读",
+        counter_metric: "180s内完整重读兜底率<=20%",
+        min_sample_size: 50,
+        baseline: 0.50,
+        target: 0.60,
+        counter_redline: 0.20,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=distill)"],
+    },
+    FeatureKpiContract {
+        id: "read_ledger",
+        owner_module: "hooks/read_ledger*",
+        primary_kpi: "重复读拦截/切片建议命中率>=30%",
+        counter_metric: "180s内提示后整文件重读率<=30%",
+        min_sample_size: 50,
+        baseline: 0.20,
+        target: 0.30,
+        counter_redline: 0.30,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=read_ledger)", "prescription_injections"],
+    },
+    FeatureKpiContract {
+        id: "token_guard",
+        owner_module: "hooks/token_guard",
+        primary_kpi: "高噪命令改写估算Token降幅>=20%",
+        counter_metric: "60s内同命令绕过重跑率<=20%",
+        min_sample_size: 40,
+        baseline: 0.15,
+        target: 0.20,
+        counter_redline: 0.20,
+        token_saving_claim: true,
+        next_hop_window_secs: 0,
+        override_window_secs: 60,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=token_guard)"],
+    },
+    FeatureKpiContract {
+        id: "shell_guard",
+        owner_module: "hooks/shell_guard*",
+        primary_kpi: "高危命令命中后改道/放弃率>=60%",
+        counter_metric: "60s内同目标override率<=15%",
+        min_sample_size: 30,
+        baseline: 0.50,
+        target: 0.60,
+        counter_redline: 0.15,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 60,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=shell_guard)", "audit_events"],
+    },
+    FeatureKpiContract {
+        id: "aopcc_recovery",
+        owner_module: "hooks/cognitive_loop+hooks/prescription",
+        primary_kpi: "处方注入后180s下一跳成功率>=50%",
+        counter_metric: "180s内同错误签名连续失败率<=40%",
+        min_sample_size: 30,
+        baseline: 0.35,
+        target: 0.50,
+        counter_redline: 0.40,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["prescription_injections", "hook_telemetry(kind=prescription|aopcc_recovery)"],
+    },
+    FeatureKpiContract {
+        id: "handoff_verify",
+        owner_module: "hooks/handoff_verify",
+        primary_kpi: "接力胶囊已证事实核验覆盖率>=70%",
+        counter_metric: "失实胶囊事实被直接采纳率<=5%",
+        min_sample_size: 20,
+        baseline: 0.50,
+        target: 0.70,
+        counter_redline: 0.05,
+        token_saving_claim: false,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["hook_telemetry(kind=handoff_verify)"],
+    },
+    FeatureKpiContract {
+        id: "procedural_playbook",
+        owner_module: "hooks/procedural_playbook",
+        primary_kpi: "命中剧本后一次通过率>=60%",
+        counter_metric: "180s内忽略提示并失败率<=40%",
+        min_sample_size: 30,
+        baseline: 0.50,
+        target: 0.60,
+        counter_redline: 0.40,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=procedural_playbook)", "prescription_injections"],
+    },
+    FeatureKpiContract {
+        id: "preflight_edit",
+        owner_module: "hooks/preflight_edit",
+        primary_kpi: "预检告警阻止无效/冲突编辑比例>=15%",
+        counter_metric: "告警后编辑仍失败或误报放弃率<=30%",
+        min_sample_size: 30,
+        baseline: 0.10,
+        target: 0.15,
+        counter_redline: 0.30,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=preflight_edit)"],
+    },
+    FeatureKpiContract {
+        id: "undo_checkpoint",
+        owner_module: "hooks/undo_checkpoint",
+        primary_kpi: "回滚请求SHA-256完整还原率>=99%",
+        counter_metric: "回滚不一致或索引损坏率=0%",
+        min_sample_size: 10,
+        baseline: 0.95,
+        target: 0.99,
+        counter_redline: 0.0,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["hook_telemetry(kind=undo_checkpoint)"],
+    },
+    FeatureKpiContract {
+        id: "session_taint",
+        owner_module: "hooks/session_taint",
+        primary_kpi: "污染会话敏感写入/外发拦截率>=95%",
+        counter_metric: "解除污点后180s内复发率<=10%",
+        min_sample_size: 20,
+        baseline: 0.85,
+        target: 0.95,
+        counter_redline: 0.10,
+        token_saving_claim: false,
+        next_hop_window_secs: 180,
+        override_window_secs: 60,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=session_taint)", "audit_events"],
+    },
+    FeatureKpiContract {
+        id: "loop_breaker",
+        owner_module: "hooks/loop_breaker",
+        primary_kpi: "触发循环熔断后策略切换/终止率>=60%",
+        counter_metric: "60s内强制重跑同失败命令率<=25%",
+        min_sample_size: 15,
+        baseline: 0.40,
+        target: 0.60,
+        counter_redline: 0.25,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 60,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=loop_breaker)"],
+    },
+    FeatureKpiContract {
+        id: "verify_gate",
+        owner_module: "hooks/verify_gate",
+        primary_kpi: "触发验证门禁后补跑测试至exit=0率>=40%",
+        counter_metric: "忽略告警直接commit/push率<=80%",
+        min_sample_size: 20,
+        baseline: 0.25,
+        target: 0.40,
+        counter_redline: 0.80,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=verify_gate)"],
+    },
+    FeatureKpiContract {
+        id: "budget_guard",
+        owner_module: "hooks/budget_guard",
+        primary_kpi: "80%告警后会话收敛率>=60%",
+        counter_metric: "告警后无收敛持续超支率<=40%",
+        min_sample_size: 15,
+        baseline: 0.45,
+        target: 0.60,
+        counter_redline: 0.40,
+        token_saving_claim: true,
+        next_hop_window_secs: 180,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::Observational,
+        data_sources: &["hook_telemetry(kind=budget_guard)"],
+    },
+    FeatureKpiContract {
+        id: "task_claim",
+        owner_module: "coordination/task_claim",
+        primary_kpi: "并发认领冲突正确拒绝率=100%",
+        counter_metric: "孤儿认领超时未释放率<=5%",
+        min_sample_size: 10,
+        baseline: 0.95,
+        target: 1.00,
+        counter_redline: 0.05,
+        token_saving_claim: false,
+        next_hop_window_secs: 0,
+        override_window_secs: 0,
+        attribution_mode: AttributionMode::DeterministicVerified,
+        data_sources: &["kernel_event_log(stream=task_claim)", "hook_telemetry(kind=task_claim)"],
+    },
+];
+
+/// 单个特征的评估记分卡
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeatureScorecard {
+    pub id: String,
+    pub owner_module: String,
+    pub verdict: FeatureVerdict,
+    pub primary_kpi_name: String,
+    pub primary_value: Option<f64>,
+    pub baseline: f64,
+    pub target: f64,
+    pub counter_metric_name: String,
+    pub counter_value: Option<f64>,
+    pub counter_redline: f64,
+    pub sample_size: usize,
+    pub min_sample_size: usize,
+    pub trigger_count: usize,
+    pub telemetry_events: usize,
+    pub saved_tokens: i64,
+    pub injected_tokens: i64,
+    pub net_tokens: i64,
+    pub next_hop_window_secs: u64,
+    pub override_window_secs: u64,
+    pub attribution_mode: AttributionMode,
+    #[serde(default)]
+    pub slow_drift: bool,
+    pub rationale: String,
+}
+
+/// 慢漂移检测告警
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlowDriftAlert {
+    pub target_id: String,
+    pub kind: String,
+    pub baseline_median: f64,
+    pub current_value: f64,
+    pub abs_delta: f64,
+    pub rel_delta_pct: Option<f64>,
+    pub snapshots_used: usize,
+    pub message: String,
+}
+
+/// 6 态裁决计数汇总
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FeatureVerdictCounts {
+    pub proven: usize,
+    pub neutral: usize,
+    pub vaporware: usize,
+    pub harmful: usize,
+    pub insufficient_data: usize,
+    pub uninstrumented: usize,
+}
+
+impl FeatureVerdictCounts {
+    pub fn from_scorecards(cards: &[FeatureScorecard]) -> Self {
+        let mut out = Self::default();
+        for c in cards {
+            match c.verdict {
+                FeatureVerdict::Proven => out.proven += 1,
+                FeatureVerdict::Neutral => out.neutral += 1,
+                FeatureVerdict::Vaporware => out.vaporware += 1,
+                FeatureVerdict::Harmful => out.harmful += 1,
+                FeatureVerdict::InsufficientData => out.insufficient_data += 1,
+                FeatureVerdict::Uninstrumented => out.uninstrumented += 1,
+            }
+        }
+        out
+    }
+
+    pub fn to_btree_map(&self) -> BTreeMap<String, usize> {
+        let mut map = BTreeMap::new();
+        map.insert("proven".to_string(), self.proven);
+        map.insert("neutral".to_string(), self.neutral);
+        map.insert("vaporware".to_string(), self.vaporware);
+        map.insert("harmful".to_string(), self.harmful);
+        map.insert("insufficient_data".to_string(), self.insufficient_data);
+        map.insert("uninstrumented".to_string(), self.uninstrumented);
+        map
+    }
+}
+
+/// 供慢漂移检测使用的轻量历史快照视图
+#[derive(Debug, Clone)]
+pub struct DriftSnapshotSample {
+    pub captured_at: String,
+    pub scoring_model: String,
+    pub overall_readiness_score: f64,
+    pub feature_primary_values: BTreeMap<String, f64>,
+}
+
+/// 按 Stage 0 第四节确定性优先级公式执行 6 态裁决（先匹配者胜出）
+pub fn decide_feature_verdict(
+    contract: &FeatureKpiContract,
+    telemetry_events: usize,
+    sample_size: usize,
+    trigger_count: usize,
+    primary_value: Option<f64>,
+    counter_value: Option<f64>,
+    net_tokens: i64,
+) -> FeatureVerdict {
+    if telemetry_events == 0 {
+        return FeatureVerdict::Uninstrumented;
+    }
+    if sample_size < contract.min_sample_size {
+        return FeatureVerdict::InsufficientData;
+    }
+    let primary = primary_value.unwrap_or(0.0);
+    let counter = counter_value.unwrap_or(0.0);
+    let counter_breached = counter > contract.counter_redline + 1e-9;
+    let negative_net_tokens = contract.token_saving_claim && net_tokens < 0;
+    let regressed_vs_baseline = primary - contract.baseline < -0.05;
+    if counter_breached || negative_net_tokens || regressed_vs_baseline {
+        return FeatureVerdict::Harmful;
+    }
+    let token_ok_for_proven = !contract.token_saving_claim || net_tokens > 0;
+    if primary + 1e-9 >= contract.target && !counter_breached && token_ok_for_proven {
+        return FeatureVerdict::Proven;
+    }
+    if trigger_count > 0 && primary < contract.target && (primary - contract.baseline) <= 0.02 + 1e-9
+    {
+        return FeatureVerdict::Vaporware;
+    }
+    FeatureVerdict::Neutral
+}
+
+/// 基于最近 5 次 `v2_endgame` 快照中位数检测总分下跌 >= 5.0 或特征主指标下跌 >= 10%
+pub fn detect_slow_drift(
+    current_score: f64,
+    scorecards: &mut [FeatureScorecard],
+    snapshots: &[DriftSnapshotSample],
+) -> Vec<SlowDriftAlert> {
+    let mut v2_snaps: Vec<&DriftSnapshotSample> = snapshots
+        .iter()
+        .filter(|s| s.scoring_model == EVOLUTION_MODEL_V2)
+        .collect();
+    v2_snaps.sort_by(|a, b| b.captured_at.cmp(&a.captured_at));
+    v2_snaps.truncate(SLOW_DRIFT_SNAPSHOT_WINDOW);
+    if v2_snaps.is_empty() {
+        return Vec::new();
+    }
+
+    let mut alerts = Vec::new();
+    let score_vals: Vec<f64> = v2_snaps
+        .iter()
+        .map(|s| s.overall_readiness_score)
+        .filter(|v| v.is_finite())
+        .collect();
+    if let Some(med_score) = compute_median(&score_vals) {
+        let abs_delta = round4(current_score - med_score);
+        if abs_delta <= SLOW_DRIFT_SCORE_DROP_THRESHOLD {
+            let rel = (med_score > 0.0).then(|| round4((current_score - med_score) / med_score * 100.0));
+            alerts.push(SlowDriftAlert {
+                target_id: "overall_readiness_score".to_string(),
+                kind: "overall_score".to_string(),
+                baseline_median: round4(med_score),
+                current_value: round4(current_score),
+                abs_delta,
+                rel_delta_pct: rel,
+                snapshots_used: score_vals.len(),
+                message: format!(
+                    "综合就绪分相对近 {} 次 v2_endgame 快照中位数下降 {:.2}（{:.2} -> {:.2}）",
+                    score_vals.len(),
+                    -abs_delta,
+                    med_score,
+                    current_score
+                ),
+            });
+        }
+    }
+
+    for card in scorecards.iter_mut() {
+        let Some(cur) = card.primary_value else {
+            continue;
+        };
+        let hist: Vec<f64> = v2_snaps
+            .iter()
+            .filter_map(|s| s.feature_primary_values.get(&card.id).copied())
+            .filter(|v| v.is_finite())
+            .collect();
+        let Some(med) = compute_median(&hist) else {
+            continue;
+        };
+        if med <= 0.0 {
+            continue;
+        }
+        let abs_delta = round4(cur - med);
+        let rel_ratio = (cur - med) / med;
+        if rel_ratio <= SLOW_DRIFT_KPI_REL_DROP_THRESHOLD + 1e-9 {
+            let rel_pct = round4(rel_ratio * 100.0);
+            card.slow_drift = true;
+            if card.verdict == FeatureVerdict::Proven {
+                card.verdict = FeatureVerdict::Neutral;
+                card.rationale.push_str(&format!(
+                    "；慢漂移触发（{:.1}% vs 近{}次中位 {:.3}），暂降为待复核 neutral",
+                    rel_pct,
+                    hist.len(),
+                    med
+                ));
+            }
+            alerts.push(SlowDriftAlert {
+                target_id: card.id.clone(),
+                kind: "feature_primary_kpi".to_string(),
+                baseline_median: round4(med),
+                current_value: round4(cur),
+                abs_delta,
+                rel_delta_pct: Some(rel_pct),
+                snapshots_used: hist.len(),
+                message: format!(
+                    "特征 `{}` 主指标相对近 {} 次快照中位数下跌 {:.1}%（{:.3} -> {:.3}）",
+                    card.id,
+                    hist.len(),
+                    -rel_pct,
+                    med,
+                    cur
+                ),
+            });
+        }
+    }
+
+    alerts
+}
+
+/// 将 `FEATURE_CATALOG` 中指定 `id` 查出
+pub fn find_feature_contract(id: &str) -> Option<&'static FeatureKpiContract> {
+    FEATURE_CATALOG.iter().find(|c| c.id == id)
+}
+
+/// 计算有限浮点切片的中位数
+pub fn compute_median(values: &[f64]) -> Option<f64> {
+    let mut sorted: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    if sorted.is_empty() {
+        return None;
+    }
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        Some(sorted[mid])
+    } else {
+        Some((sorted[mid - 1] + sorted[mid]) / 2.0)
+    }
+}
+
+pub(super) fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+/// 渲染特征记分卡与慢漂移告警 Markdown 表格（供 CLI `--features` 与 digest 复用）
+pub fn render_feature_scorecards_markdown(
+    cards: &[FeatureScorecard],
+    alerts: &[SlowDriftAlert],
+) -> String {
+    let counts = FeatureVerdictCounts::from_scorecards(cards);
+    let mut lines = vec![
+        "## 反纸上谈兵特征记分卡 (Anti-Vaporware Scorecard)".to_string(),
+        format!(
+            "- **裁决汇总**: proven={} | neutral={} | vaporware={} | harmful={} | insufficient_data={} | uninstrumented={} | slow_drift_alerts={}",
+            counts.proven,
+            counts.neutral,
+            counts.vaporware,
+            counts.harmful,
+            counts.insufficient_data,
+            counts.uninstrumented,
+            alerts.len()
+        ),
+        "| 特征 | 裁决 | 样本/n_min | 主指标 (基线/目标) | 反指标 (红线) | 净Token | 归因口径 | 慢漂移 |".to_string(),
+        "| --- | --- | ---: | --- | --- | ---: | --- | --- |".to_string(),
+    ];
+    for c in cards {
+        let p_str = c
+            .primary_value
+            .map(|v| format!("{:.1}%", v * 100.0))
+            .unwrap_or_else(|| "-".to_string());
+        let ctr_str = c
+            .counter_value
+            .map(|v| format!("{:.1}%", v * 100.0))
+            .unwrap_or_else(|| "-".to_string());
+        let drift = if c.slow_drift { "DRIFT" } else { "-" };
+        lines.push(format!(
+            "| `{}` | `{}` | {}/{} | {} ({:.0}%/{:.0}%) | {} (<={:.0}%) | {:+} | `{}` | `{}` |",
+            c.id,
+            c.verdict.as_str(),
+            c.sample_size,
+            c.min_sample_size,
+            p_str,
+            c.baseline * 100.0,
+            c.target * 100.0,
+            ctr_str,
+            c.counter_redline * 100.0,
+            c.net_tokens,
+            c.attribution_mode.as_str(),
+            drift
+        ));
+    }
+    if !alerts.is_empty() {
+        lines.push(String::new());
+        lines.push("### 慢漂移告警 (Slow Drift Alerts)".to_string());
+        for a in alerts {
+            lines.push(format!("- **`{}`** ({}): {}", a.target_id, a.kind, a.message));
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn mk_card(id: &str, verdict: FeatureVerdict, primary: Option<f64>) -> FeatureScorecard {
+        let c = find_feature_contract(id).expect("contract exists");
+        FeatureScorecard {
+            id: c.id.to_string(),
+            owner_module: c.owner_module.to_string(),
+            verdict,
+            primary_kpi_name: c.primary_kpi.to_string(),
+            primary_value: primary,
+            baseline: c.baseline,
+            target: c.target,
+            counter_metric_name: c.counter_metric.to_string(),
+            counter_value: Some(0.0),
+            counter_redline: c.counter_redline,
+            sample_size: c.min_sample_size,
+            min_sample_size: c.min_sample_size,
+            trigger_count: c.min_sample_size,
+            telemetry_events: c.min_sample_size,
+            saved_tokens: 1000,
+            injected_tokens: 100,
+            net_tokens: 900,
+            next_hop_window_secs: c.next_hop_window_secs,
+            override_window_secs: c.override_window_secs,
+            attribution_mode: c.attribution_mode,
+            slow_drift: false,
+            rationale: "unit".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_feature_catalog_has_exact_14_unique_entries() {
+        let expected = [
+            "distill",
+            "read_ledger",
+            "token_guard",
+            "shell_guard",
+            "aopcc_recovery",
+            "handoff_verify",
+            "procedural_playbook",
+            "preflight_edit",
+            "undo_checkpoint",
+            "session_taint",
+            "loop_breaker",
+            "verify_gate",
+            "budget_guard",
+            "task_claim",
+        ];
+        assert_eq!(FEATURE_CATALOG.len(), 14);
+        let mut seen = BTreeSet::new();
+        for (c, exp_id) in FEATURE_CATALOG.iter().zip(expected.iter()) {
+            assert_eq!(c.id, *exp_id);
+            assert!(seen.insert(c.id), "duplicate feature id {}", c.id);
+            assert!(c.min_sample_size > 0, "{} min_sample_size must be > 0", c.id);
+            assert!(!c.owner_module.is_empty());
+            assert!(!c.primary_kpi.is_empty());
+            assert!(!c.counter_metric.is_empty());
+            assert!(!c.data_sources.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_decide_feature_verdict_all_6_states() {
+        let c = find_feature_contract("distill").expect("distill");
+        assert_eq!(
+            decide_feature_verdict(c, 0, 0, 0, None, None, 0),
+            FeatureVerdict::Uninstrumented
+        );
+        assert_eq!(
+            decide_feature_verdict(c, 10, 10, 10, Some(0.80), Some(0.05), 500),
+            FeatureVerdict::InsufficientData
+        );
+        // Harmful via counter_redline breach
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.75), Some(0.25), 500),
+            FeatureVerdict::Harmful
+        );
+        // Harmful via negative net_tokens
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.75), Some(0.05), -10),
+            FeatureVerdict::Harmful
+        );
+        // Harmful via regression vs baseline (>5pp drop)
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.40), Some(0.05), 500),
+            FeatureVerdict::Harmful
+        );
+        // Proven
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.65), Some(0.10), 1200),
+            FeatureVerdict::Proven
+        );
+        // Vaporware: triggers > 0, primary < target, gain <= 0.02 vs baseline
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.51), Some(0.10), 100),
+            FeatureVerdict::Vaporware
+        );
+        // Neutral: positive gain > 0.02 vs baseline, still < target
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.55), Some(0.10), 100),
+            FeatureVerdict::Neutral
+        );
+        // Neutral: token_saving_claim with net_tokens == 0 cannot be Proven
+        assert_eq!(
+            decide_feature_verdict(c, 60, 60, 60, Some(0.70), Some(0.05), 0),
+            FeatureVerdict::Neutral
+        );
+    }
+
+    #[test]
+    fn test_detect_slow_drift_median_of_last_5_v2_snapshots() {
+        let mut cards = vec![mk_card("distill", FeatureVerdict::Proven, Some(0.70))];
+        let snaps = vec![
+            // Older non-v2 snapshot should be ignored
+            DriftSnapshotSample {
+                captured_at: "2026-12-20T00:00:00Z".into(),
+                scoring_model: "v1_claims".into(),
+                overall_readiness_score: 99.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.99)]),
+            },
+            // Very old v2 snapshot outside top-5 should be ignored
+            DriftSnapshotSample {
+                captured_at: "2026-12-21T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 99.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.99)]),
+            },
+            // Recent 5 v2 snapshots -> score median = 80.0, distill median = 0.80
+            DriftSnapshotSample {
+                captured_at: "2026-12-22T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 76.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.78)]),
+            },
+            DriftSnapshotSample {
+                captured_at: "2026-12-23T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 80.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.80)]),
+            },
+            DriftSnapshotSample {
+                captured_at: "2026-12-24T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 82.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.82)]),
+            },
+            DriftSnapshotSample {
+                captured_at: "2026-12-25T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 79.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.79)]),
+            },
+            DriftSnapshotSample {
+                captured_at: "2026-12-26T00:00:00Z".into(),
+                scoring_model: "v2_endgame".into(),
+                overall_readiness_score: 84.0,
+                feature_primary_values: BTreeMap::from([("distill".into(), 0.85)]),
+            },
+        ];
+
+        // Trigger both: score 74.5 <= 80 - 5.0; distill 0.70 <= 0.80 * 0.90 (0.72)
+        let alerts = detect_slow_drift(74.5, &mut cards, &snaps);
+        assert_eq!(alerts.len(), 2);
+        assert!(alerts.iter().any(|a| a.target_id == "overall_readiness_score" && (a.baseline_median - 80.0).abs() < 1e-6));
+        assert!(alerts.iter().any(|a| a.target_id == "distill" && (a.baseline_median - 0.80).abs() < 1e-6));
+        assert!(cards[0].slow_drift);
+        assert_eq!(cards[0].verdict, FeatureVerdict::Neutral);
+
+        // No trigger when within thresholds
+        let mut healthy_cards = vec![mk_card("distill", FeatureVerdict::Proven, Some(0.76))];
+        let no_alerts = detect_slow_drift(77.0, &mut healthy_cards, &snaps);
+        assert!(no_alerts.is_empty());
+        assert!(!healthy_cards[0].slow_drift);
+        assert_eq!(healthy_cards[0].verdict, FeatureVerdict::Proven);
+    }
+}

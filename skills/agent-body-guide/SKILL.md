@@ -54,7 +54,7 @@ agent-body preflight
 
 ### 2.3 配置要点（`~/.agent-body/config.toml`）
 
-首次启动自动初始化 `~/.agent-body/body.db`（SQLite WAL 模式，37 张表 = 31 实表 + 6 FTS5 虚表），并通过 `src/storage/sqlite_provider/schema_reconcile.rs` 执行事务式无损 Schema 自愈。支持通过 `AGENT_BODY_CONFIG` 指定自定义配置路径。
+首次启动自动初始化 `~/.agent-body/body.db`（SQLite WAL 模式，33 张表 = 27 实表 + 6 FTS5 虚表），并通过 `src/storage/sqlite_provider/schema_reconcile.rs` 执行事务式无损 Schema 自愈。支持通过 `AGENT_BODY_CONFIG` 指定自定义配置路径。
 
 - **`data_dir` 与 `db_path` 均为顶层字段**，切勿放入 `[storage]` 表下（否则会被静默忽略并回退至 `~/.agent-body/body.db`）。
 - **支持 `~` 自动展开**：配置加载阶段已通过 `normalize_paths()` / `expand_tilde_path()`（`src/config/defaults.rs`）自动展开 `data_dir`、`db_path`、`workspace.*` 及 `[assets]` 目录列表中的 `~` / `~/` / `~\`。
@@ -155,7 +155,7 @@ Antigravity CLI (`agy`) 的全局定制配置目录位于 **`~/.gemini/config/`*
 | `body_hook_pre` | 高危操作/写共享/端口绑定的悲观防撞门禁 |
 | `body_state` | 本体中枢（`core` 档开放 `manifest`/`vitals`/`envelope`/`handoff_save`/`handoff_resume`/`heal`/`locks`） |
 
-> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **72 个 action** 明细，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。`v1.4.3`（承接 `v1.3.0` ~ `v1.4.2`）支持 `core`（`minimal` 为其向后兼容别名，10 工具、`3,589 B`）认知档位、`agent-body mcp --gateway [--gateway-profile minimal|full]` 聚合代理（`minimal` 仅暴露 10 个前置工具并将上游标为 `defer_loading: true`；上游与 SHA-256 钉扎在 `config.toml` `[gateway]` 配置，落实 Fail-Closed + 注入扫描 + PDP/IFC + 蒸馏 + 审计）、第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}`（opt-in Shell Shim，零 DB 启停、只读快路径 `p50=1µs / p99=21µs`）与 `SovereignLedger` 3 级诚实分级；`v1.3.0` 新增 `memory detail|quality|boost|downweight|govern|recompile`（及 `body_state` 对应 5 项动作）、`ColdExportReport` 离线快照导出、非核心工具 `defer_loading`、M1~M4 控制面与演进雷达技能 [agent-body-evolution-radar](../agent-body-evolution-radar/SKILL.md)。
+> 切换 `dev` (18) / `ops` (20) / `full` (43) 档位后的全部 **43 个原生 MCP 工具**与 `body_state` 完整 **77 个 action** 明细（`core=7` / `dev=56` / `ops=77` / `full=77`），以及 Wave 3 新增 `body` 子命令与 4 类护栏前缀，见 [references/full-reference.md](references/full-reference.md#三43-个原生-mcp-工具全景矩阵) 与 [04-mcp-integration.md](../../docs/manual/04-mcp-integration.md)。`v1.4.3`（承接 `v1.3.0` ~ `v1.4.2`）支持 `core`（`minimal` 为其向后兼容别名，10 工具、`3,589 B`）认知档位、`agent-body mcp --gateway [--gateway-profile minimal|full]` 聚合代理（`minimal` 仅暴露 10 个前置工具并将上游标为 `defer_loading: true`；上游与 SHA-256 钉扎在 `config.toml` `[gateway]` 配置，落实 Fail-Closed + 注入扫描 + PDP/IFC + 蒸馏 + 审计）、第 **34** 组顶层 CLI `agent-body shim {install,status,uninstall}`（opt-in Shell Shim，零 DB 启停、只读快路径 `p50=1µs / p99=21µs`）与 `SovereignLedger` 3 级诚实分级；`v1.3.0` 新增 `memory detail|quality|boost|downweight|govern|recompile`（及 `body_state` 对应 5 项动作）、`ColdExportReport` 离线快照导出、非核心工具 `defer_loading`、M1~M4 控制面与演进雷达技能 [agent-body-evolution-radar](../agent-body-evolution-radar/SKILL.md)。
 
 ---
 

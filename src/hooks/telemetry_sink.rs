@@ -36,6 +36,13 @@ pub struct HookTelemetryEvent {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredHookTelemetryEvent {
+    pub event_id: String,
+    pub occurred_at: String,
+    pub event: HookTelemetryEvent,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HookTelemetrySummary {
     pub total_events: usize,
@@ -167,6 +174,83 @@ pub fn record_token_guard_best_effort(brain_client: &str, tool_name: &str, actio
     record_saving_best_effort("token_guard", brain_client, tool_name, action_kind, saved_bytes, outcome, detail);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_feature_event(kind: &str, brain_client: &str, tool_name: &str, action_kind: &str, raw_bytes: u64, out_bytes: u64, outcome: &str, detail: &str) -> HookTelemetryEvent {
+    let saved_bytes = raw_bytes.saturating_sub(out_bytes);
+    HookTelemetryEvent {
+        kind: kind.to_string(),
+        brain_client: brain_client.to_string(),
+        tool_name: tool_name.to_string(),
+        action_kind: action_kind.to_string(),
+        raw_bytes,
+        out_bytes,
+        saved_bytes,
+        est_tokens_saved: estimate_tokens(saved_bytes),
+        exit_code: None,
+        outcome: outcome.to_string(),
+        detail: truncate_utf8_bytes(detail.trim(), MAX_DETAIL_BYTES),
+    }
+}
+
+/// 尽力而为记录通用特征遥测事件（零新表、零额外 Token，测试二进制默认跳过）。
+pub fn record_feature_event_best_effort(kind: &str, brain_client: &str, tool_name: &str, action_kind: &str, outcome: &str, detail: &str) {
+    let ev = build_feature_event(kind, brain_client, tool_name, action_kind, 0, 0, outcome, detail);
+    record_hook_telemetry_best_effort(&ev);
+}
+
+/// 在已持有 `Storage` 的路径中尽力而为记录通用特征遥测事件。
+pub fn record_feature_event_with_storage_best_effort(storage: &Storage, kind: &str, brain_client: &str, tool_name: &str, action_kind: &str, outcome: &str, detail: &str) {
+    let ev = build_feature_event(kind, brain_client, tool_name, action_kind, 0, 0, outcome, detail);
+    record_hook_telemetry_with_storage_best_effort(storage, &ev);
+}
+
+/// 在已持有 `Storage` 的路径中记录携带字节统计的特征遥测事件。
+#[allow(clippy::too_many_arguments)]
+pub fn record_feature_event_bytes_with_storage_best_effort(storage: &Storage, kind: &str, brain_client: &str, tool_name: &str, action_kind: &str, raw_bytes: u64, out_bytes: u64, outcome: &str, detail: &str) {
+    let ev = build_feature_event(kind, brain_client, tool_name, action_kind, raw_bytes, out_bytes, outcome, detail);
+    record_hook_telemetry_with_storage_best_effort(storage, &ev);
+}
+
+/// 读取最近 `hook_telemetry` 原始事件列表（可选按 `kind` 与 `since_iso` 过滤，供记分卡/测试复用）。
+pub fn load_recent_hook_telemetry_events(storage: &Storage, kind: Option<&str>, since_iso: Option<&str>, limit: usize) -> Vec<StoredHookTelemetryEvent> {
+    let filter = EventQueryFilter {
+        stream: Some(HOOK_TELEMETRY_STREAM.to_string()),
+        since_iso: since_iso.map(str::to_string),
+        limit: 0,
+        ..Default::default()
+    };
+    let records = match storage.provider().event_query(&filter) {
+        Ok(list) => list,
+        Err(err) => {
+            eprintln!("[HookTelemetry][WARN] 加载遥测事件失败: {}", err);
+            return Vec::new();
+        }
+    };
+    let kind_filter = kind.map(str::trim).filter(|s| !s.is_empty());
+    let mut matched: Vec<StoredHookTelemetryEvent> = records
+        .into_iter()
+        .filter(|rec| since_iso.is_none_or(|since| matches_since(&rec.occurred_at, since)))
+        .filter_map(|rec| {
+            let ev = serde_json::from_value::<HookTelemetryEvent>(rec.payload).ok()?;
+            if let Some(k) = kind_filter {
+                if ev.kind != k {
+                    return None;
+                }
+            }
+            Some(StoredHookTelemetryEvent {
+                event_id: rec.event_id,
+                occurred_at: rec.occurred_at,
+                event: ev,
+            })
+        })
+        .collect();
+    if limit > 0 && matched.len() > limit {
+        let start = matched.len().saturating_sub(limit);
+        matched = matched.split_off(start);
+    }
+    matched
+}
+
 fn matches_since(occurred_at: &str, since_iso: &str) -> bool {
     match (
         chrono::DateTime::parse_from_rfc3339(occurred_at),
@@ -290,6 +374,57 @@ mod tests {
 
         let past_since = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
         assert_eq!(summarize_hook_telemetry(&storage, Some(&past_since), 0).total_events, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn test_feature_event_with_storage_and_loader() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        record_feature_event_with_storage_best_effort(
+            &storage,
+            "preflight_edit",
+            "agy",
+            "edit_file",
+            "pre_edit_hint",
+            "hint_injected",
+            "blast=4",
+        );
+        record_feature_event_bytes_with_storage_best_effort(
+            &storage,
+            "undo_checkpoint",
+            "claude",
+            "write_file",
+            "capture",
+            1024,
+            0,
+            "captured",
+            "existed_before=true",
+        );
+        record_feature_event_with_storage_best_effort(
+            &storage,
+            "handoff_verify",
+            "agy",
+            "session_start",
+            "git_verify",
+            "likely_completed",
+            "cp-auto-1",
+        );
+
+        let all = load_recent_hook_telemetry_events(&storage, None, None, 0);
+        assert_eq!(all.len(), 3);
+        let only_undo = load_recent_hook_telemetry_events(&storage, Some("undo_checkpoint"), None, 10);
+        assert_eq!(only_undo.len(), 1);
+        assert_eq!(only_undo[0].event.raw_bytes, 1024);
+        assert_eq!(only_undo[0].event.outcome, "captured");
+        assert!(only_undo[0].event_id.starts_with("ht-undo_checkpoint-"));
+
+        let limited = load_recent_hook_telemetry_events(&storage, None, None, 2);
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[0].event.kind, "undo_checkpoint");
+        assert_eq!(limited[1].event.kind, "handoff_verify");
+
+        let future_since = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+        assert!(load_recent_hook_telemetry_events(&storage, None, Some(&future_since), 0).is_empty());
         Ok(())
     }
 

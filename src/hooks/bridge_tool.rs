@@ -58,6 +58,116 @@ fn decision_deny(reason: impl Into<String>) -> Value {
     json!({ "decision": "deny", "reason": reason.into() })
 }
 
+fn decision_ask(reason: impl Into<String>) -> Value {
+    json!({ "decision": "ask", "reason": reason.into() })
+}
+
+fn is_write_tool(lower: &str) -> bool {
+    matches!(
+        lower,
+        "write_file"
+            | "edit_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "apply_patch"
+    )
+}
+
+fn is_shell_tool(lower: &str) -> bool {
+    matches!(
+        lower,
+        "run_command" | "bash" | "shell" | "exec" | "execute_command"
+    )
+}
+
+fn check_budget_guard(cfg: &Config, payload: &Value, sid: &str) -> Option<Value> {
+    let bg_cfg = cfg.runtime.budget_guard_config();
+    let d = crate::hooks::budget_guard::check_budget(cfg, &bg_cfg, sid);
+    match d.level {
+        crate::hooks::budget_guard::BudgetLevel::Ask => d.message.map(decision_ask),
+        crate::hooks::budget_guard::BudgetLevel::Warn => {
+            if let Some(ref msg) = d.message {
+                append_rx_cache(payload, msg);
+            }
+            None
+        }
+        crate::hooks::budget_guard::BudgetLevel::Ok => None,
+    }
+}
+
+fn record_guardrails_post_success(
+    cfg: &Config,
+    payload: &Value,
+    sid: &str,
+    mapped_lower: &str,
+    args: &Value,
+) {
+    let lb_cfg = cfg.runtime.loop_breaker_config();
+    let vg_mode = cfg.runtime.verify_gate_mode_parsed();
+    if is_write_tool(mapped_lower) {
+        let fpath = extract_tool_file_path(args);
+        if !fpath.is_empty() {
+            if let Some(d) = crate::hooks::loop_breaker::record_file_edit(cfg, &lb_cfg, sid, fpath)
+            {
+                append_rx_cache(payload, &d.reason);
+            }
+            crate::hooks::verify_gate::record_code_edit(cfg, vg_mode, sid, fpath);
+        }
+    } else if is_shell_tool(mapped_lower) {
+        let cmd = extract_cmd_line(args);
+        if !cmd.trim().is_empty() {
+            let is_v = crate::hooks::verify_gate::is_verification_command(cmd);
+            crate::hooks::loop_breaker::record_command_outcome(cfg, &lb_cfg, sid, cmd, true, is_v);
+            crate::hooks::verify_gate::record_command_result(cfg, vg_mode, sid, cmd, true);
+        }
+    }
+    let bg_cfg = cfg.runtime.budget_guard_config();
+    let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, true);
+    if matches!(
+        bd.level,
+        crate::hooks::budget_guard::BudgetLevel::Warn
+            | crate::hooks::budget_guard::BudgetLevel::Ask
+    ) {
+        if let Some(ref msg) = bd.message {
+            append_rx_cache(payload, msg);
+        }
+    }
+}
+
+fn record_guardrails_post_failure(
+    cfg: &Config,
+    payload: &Value,
+    sid: &str,
+    mapped_lower: &str,
+    args: &Value,
+    err_text: &str,
+) {
+    crate::hooks::session_taint::record_failed_output_taint(cfg, sid, mapped_lower, err_text);
+    if is_shell_tool(mapped_lower) {
+        let cmd = extract_cmd_line(args);
+        if !cmd.trim().is_empty() {
+            let lb_cfg = cfg.runtime.loop_breaker_config();
+            let is_v = crate::hooks::verify_gate::is_verification_command(cmd);
+            if let Some(d) = crate::hooks::loop_breaker::record_command_outcome(
+                cfg, &lb_cfg, sid, cmd, false, is_v,
+            ) {
+                append_rx_cache(payload, &d.reason);
+            }
+        }
+    }
+    let bg_cfg = cfg.runtime.budget_guard_config();
+    let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, false);
+    if matches!(
+        bd.level,
+        crate::hooks::budget_guard::BudgetLevel::Warn
+            | crate::hooks::budget_guard::BudgetLevel::Ask
+    ) {
+        if let Some(ref msg) = bd.message {
+            append_rx_cache(payload, msg);
+        }
+    }
+}
+
 fn deny_non_object_args() -> Value {
     decision_deny("[agent-body 阻断] 工具 args 非对象格式，已按 fail-closed 拦截")
 }
@@ -180,6 +290,26 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             if is_pre_tool_noise_path(path) {
                 return Some(decision_allow(None));
             }
+            let sid = extract_session_id(payload);
+            if let Some(esc) =
+                crate::hooks::session_taint::evaluate_pre_write_taint_escalation(cfg, sid, path)
+            {
+                return Some(decision_ask(esc.reason));
+            }
+            let lb_cfg = cfg.runtime.loop_breaker_config();
+            if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
+                cfg,
+                &lb_cfg,
+                sid,
+                &lower,
+                None,
+                Some(path),
+            ) {
+                return Some(decision_ask(d.reason));
+            }
+            if let Some(ask) = check_budget_guard(cfg, payload, sid) {
+                return Some(ask);
+            }
             None
         }
         "read_file" | "view_file" | "read" => {
@@ -187,6 +317,9 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             // B/C 安全红线：敏感凭据路径（~/.ssh、.env 等）绝不可受 A 层让位影响
             if let Some(desc) = check_resolved_path_policy(read_path, cwd, true) {
                 return Some(deny_sensitive_path(read_path, desc, true));
+            }
+            if let Some(ask) = check_budget_guard(cfg, payload, extract_session_id(payload)) {
+                return Some(ask);
             }
             if yield_decision.yield_token_guard && yield_decision.yield_read_ledger {
                 return Some(decision_allow(None));
@@ -316,18 +449,36 @@ pub(crate) fn try_pre_tool_fast_with_yield(
                 return None;
             }
             // B/C 安全红线：CaMeL 会话污点提级绝不可受 A 层让位影响
+            let sid = extract_session_id(payload);
             if let Some(esc) = crate::hooks::session_taint::evaluate_pre_command_taint_escalation(
-                cfg,
-                extract_session_id(payload),
-                cmd,
+                cfg, sid, cmd,
             ) {
-                return Some(json!({ "decision": "ask", "reason": esc.reason }));
+                return Some(decision_ask(esc.reason));
+            }
+            let lb_cfg = cfg.runtime.loop_breaker_config();
+            if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
+                cfg,
+                &lb_cfg,
+                sid,
+                &lower,
+                Some(cmd),
+                None,
+            ) {
+                return Some(decision_ask(d.reason));
+            }
+            if let Some(ask) = check_budget_guard(cfg, payload, sid) {
+                return Some(ask);
             }
             if let Some((bin, alt)) = detect_missing_curated_cli_in_command(cmd) {
                 return Some(decision_deny(format!(
                     "[agent-body 工具预检] 宿主机 PATH 未安装 `{}`，已拦截避免 exit=127 失败；请改用 `{}`。",
                     bin, alt
                 )));
+            }
+            if let Some(tip) = crate::hooks::procedural_playbook::lookup_pre_command_host_tip_cached(
+                cfg, sid, cmd, cwd,
+            ) {
+                append_rx_cache(payload, &tip);
             }
             if yield_decision.yield_token_guard && yield_decision.yield_distill {
                 return Some(decision_allow(None));
@@ -532,6 +683,27 @@ pub(super) fn handle_pre_tool_with_storage(
     if matches!(lower.as_str(), "write_file" | "edit_file") {
         let path = extract_tool_file_path(&args);
         let eff_session = caller_session.unwrap_or_else(|| extract_session_id(payload));
+        if let Some(esc) = crate::hooks::session_taint::evaluate_pre_write_taint_escalation(
+            cfg,
+            eff_session,
+            path,
+        ) {
+            return decision_ask(esc.reason);
+        }
+        let lb_cfg = cfg.runtime.loop_breaker_config();
+        if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
+            cfg,
+            &lb_cfg,
+            eff_session,
+            &lower,
+            None,
+            Some(path),
+        ) {
+            return decision_ask(d.reason);
+        }
+        if let Some(ask) = check_budget_guard(cfg, payload, eff_session) {
+            return ask;
+        }
         let _snap = crate::hooks::undo_checkpoint::capture_pre_write_snapshot(
             cfg,
             eff_session,
@@ -556,7 +728,21 @@ pub(super) fn handle_pre_tool_with_storage(
             eff_session,
             cmd,
         ) {
-            return json!({ "decision": "ask", "reason": esc.reason });
+            return decision_ask(esc.reason);
+        }
+        let lb_cfg = cfg.runtime.loop_breaker_config();
+        if let Some(d) = crate::hooks::loop_breaker::check_pre_tool(
+            cfg,
+            &lb_cfg,
+            eff_session,
+            &lower,
+            Some(cmd),
+            None,
+        ) {
+            return decision_ask(d.reason);
+        }
+        if let Some(ask) = check_budget_guard(cfg, payload, eff_session) {
+            return ask;
         }
         if let Some(tip) = crate::hooks::procedural_playbook::lookup_pre_command_host_tip(
             cfg,
@@ -613,14 +799,18 @@ pub(super) fn try_post_tool_fast(
             return None;
         }
     }
-    crate::hooks::write_through::try_post_tool_fast_dispatch(
+    let out = crate::hooks::write_through::try_post_tool_fast_dispatch(
         &tname,
         args,
         conv_id,
         cwd,
         extract_step_idx(payload),
         ledger_store,
-    )
+    );
+    if out.is_some() {
+        record_guardrails_post_success(cfg, payload, conv_id, &mapped_lower, args);
+    }
+    out
 }
 
 pub(super) fn handle_post_tool_with_storage(
@@ -661,6 +851,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
             }
         }
         let file_path = extract_tool_file_path(&raw_args);
+        record_guardrails_post_failure(cfg, payload, conv_id, &mapped_lower, &raw_args, &err_text);
         if !file_path.is_empty()
             && matches!(
                 mapped_lower.as_str(),
@@ -754,6 +945,7 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     let _captured =
         crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
     crate::hooks::session_taint::observe_post_tool_taint(cfg, conv_id, &mapped_lower, &raw_args, cwd);
+    record_guardrails_post_success(cfg, payload, conv_id, &mapped_lower, &raw_args);
     json!({})
 }
 

@@ -104,7 +104,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
   - 可复现微基准 **`Bench v4.1`**（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16`）：覆盖 22 大标准负载（含 `W20` PG 18 MVCC 防丢写、`W21` 睡眠压缩 `3.73×` 与低可预测自动旁路、`W22` 快权重三门禁/定向遗忘与 `ContinuityCapsule v2` 热挂），输出带 **SHA-256 防篡改存证指纹**；
   - `Shadow A/B` 真世界对照面板实时捕获 `H1~H5` 帮倒忙事件并自动写穿自愈；
   - **终局罗盘 v2 · 产品自进化可观测性（`evolution_obs` / `v2_endgame`）——用三象限护城河与现网证据自证**：离线合成跑分再漂亮，也替代不了宿主机长期运行的真实体检。我们在 **0 新建表（33）/ 0 新 SPI（66 核心）/ 0 新 MCP 工具（43）** 下建成 `ProductEvolutionEngine`，把 `distill`/`read_ledger`/`token_guard`/`prescription` 遥测写入 `kernel_event_log`（stream `"hook_telemetry"`），按 **`v2_endgame`** 四大支柱加权核验 **10 项终局断言**（象限 B `35%`：`B1~B4`；象限 C `40%`：`C1~C4` 含去噪 `C4_AOPCC_TRUE_RECOVERY` + 120s 下一跳验真；象限 A `15%`：`A1_TRANSITIONAL_TOKEN_ROI` `<5%` 标 `SUNSET`；底盘 `10%`：`R1` `Miss` 扣 `-10.0`），叠加 **Layer 0 反指标护栏**（`G1~G3`，触发即封顶 `"degraded"` 并插入 `P0 FIX_DEBT`）与 **4 类战略演进决策队列**（`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET`）；旧版快照标为 `v1_claims`，跨模型差分置 `model_changed: true` 附 `comparison_note` 抑制误报回归。后台每 6 小时落盘趋势快照（`agent-body body evolution` / `GET /api/v1/body/evolution` / **6 项 Prometheus Gauge**）；`backfill_multimodal_assets` 同步升级为 SQLite path-only 快路径以避免 `feedback reconcile` 误加载大体积文本列。升级前 `v1_claims` 基线（2026-12-27）曾第一时间照出真实短板（当时口径下 `hook_post_recovery` 恢复率 **`35.2%`** 含 `70` 起 `edit_file` 匹配失败、记忆复用 **`8.3%`** 冲突 **`22.2%`**、接力胶囊 `superseded` **`40.0%`**、`ab_shadow` 仅 `9` 样本标 `insufficient_data`），促使我们完成 `v2_endgame` 去噪与护栏升级。
-- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1190 项全工作区自动化测试基线**（33 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
+- **7 项确定性工程门禁与 O(1) 一等公民传导**：>1000 行生产文件清零（`0` 个）、核心自治路径 `let _ =` 严格受控（`2 / 15`）、全仓库零 `unwrap`/`expect` 与零 `CARGO_MANIFEST_DIR` 硬编码、微内核零业务词污染、**`make citizen-impact` + `make citizen-audit` 16 类一等公民增量交叉对齐**、**1388 项全工作区自动化测试基线**（34 套集成套件，含根包、微内核 `kernel`/`protocol`/`sdk`/`dba`、`contrib` 与 `distributions`）、Playwright WebUI 10 大顶层视图（14 大功能工作台）与全套演说无头全检。
 
 ---
 
@@ -124,7 +124,7 @@ Agent Body 不造重型 Agent Runtime、不接管大模型 ReAct 规划，而是
 
 ## 活体治理九大核心特色：让元数据和记忆“活起来”
 
-底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.3`（承接 `v1.3.0` / `v1.4.0` / `v1.4.1` / `v1.4.2`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 68 actions / WebUI 1:1:1 对等）：
+底座搭好只是第一步，真正拉开长期工程差距的是**抗熵增与自愈免疫**。`v1.4.3`（承接 `v1.3.0` / `v1.4.0` / `v1.4.1` / `v1.4.2`）围绕日常痛点补齐了九项活体治理能力及记忆血缘/品质治理（CLI / MCP `body_state` 77 actions / WebUI 1:1:1 对等）：
 
 1. **错误记忆分级降级与熔断**：误导召回可软降级或硬熔断，下次起全通道 0 召回，也可平反恢复；
 2. **内容级切片与多模态语义元数据**：新增 `asset_segments` + FTS5，纯 Rust 解析 `.docx/.xlsx/.pptx`/PDF/字幕/PNG `tEXt`，可选 Ollama L2 增强；

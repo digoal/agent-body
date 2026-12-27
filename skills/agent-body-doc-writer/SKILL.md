@@ -29,7 +29,8 @@ description: 指导 Agent 编写与同步 agent-body 使用手册（`docs/manual
    - 全局相对链接与文件引用必须 100% 真实有效，严禁出现断链或死链。
 5. **双轮驱动 × 16 类一等公民 O(1) 同步机制**：
    - 先运行 `make citizen-impact` 锁定本次代码变动真正波及的毛细血管（源码注释/Rustdoc、`tests/`、CLI `--help`、MCP/Web、`config.example.toml`、Schema、Benchmark、根目录 `README.md`、`docs/manual/`、`docs/releases/`、`docs/markdown/` 与 `presentation/`），**严禁盲目全仓扫描**；
-   - 收口强制通过 `make citizen-audit` 8 项动态交叉审计，确保每条战线 0 漂移、0 断链。
+   - 收口强制通过 `make citizen-audit` **9 项**动态交叉审计（`CC-1~CC-9`，含 `CC-9_feature_scorecard_coverage`），确保每条战线 0 漂移、0 断链。
+   - **事实优先 / 严禁编造数字**：SQLite 表数（当前 `33` = `27` 实表 + `6` FTS5 虚表）、集成测试套件数（当前 `34` 个 `tests/*.rs`）、`body_state` action 数（当前 `7/56/77`）与 `verified_tests` 一律以代码和实测输出为唯一真相源；未重跑的测试总数必须如实标注“待实跑回填”。
 6. **断点式增量推进**：
    - 当需要重构或批量撰写 `docs/manual/` 多章节长手册时，必须在 [docs/manual/README.md](../../docs/manual/README.md) 中维护章节目录进度清单，按章节串行步进。
 
@@ -74,8 +75,8 @@ flowchart TD
 
 ### 步骤 1: 提取代码事实
 在动笔前，Agent 必须快速查阅：
-- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 66 核心 SPI + 13 窄能力 SPI（另含 `AnalyticsProvider`）/ 37 表（31 实表 + 6 FTS5 虚表）+ 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源）；
-- `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划与四大发行版装配规格；
+- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 66 核心 SPI + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）/ 33 表（27 实表 + 6 FTS5 虚表）/ 34 套 `tests/*.rs` 集成测试 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源，严禁编造）；
+- `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) / [25-digital-employee-wave3-anti-vaporware-spec.md](../../docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划、四大发行版装配规格与 Wave 3 反纸上谈兵契约；
 - `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 34 个顶级子命令与 flags 参数；
 - `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；
 - `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf/*`）；
@@ -112,7 +113,7 @@ flowchart TD
   - 错误写法: `A[客户端(Agent)]`
   - 正确写法: `A["客户端 (Agent)"]`
 - **SVG 图表规范**：矢量图保存为独立 `.svg` 文件置于 `docs/markdown/svg/`，保证自适应与文字高对比度无遮挡；
-- **死链检查与防漂移门禁**：运行 `make quality-gate`（含 `make evolution-check` 动态校验模块/工具/SPI/表/微内核/周边/发行版/Benchmark 计数锚点与活跃 `.md` 0 死链、`make citizen-audit` 8 项交叉审计 + `make arch-check` 防腐边界门禁）；默认已解耦 `presentation/*.html`（需 `--include-decks` 显式纳入）且严禁擅改 `presentation/*.html` 或在无实证时篡改指标；涉及 Web UI 变更时追加 `make verify-webui`；并自检 URL 内无 `**bold**`、无未配对 `$...$` 冲突与 Mermaid 括号双引号包裹。
+- **死链检查与防漂移门禁**：运行 `make quality-gate`（含 `make evolution-check` 动态校验模块/工具/SPI/表/微内核/周边/发行版/Benchmark 计数锚点与活跃 `.md` 0 死链、`make citizen-audit` **9 项**交叉审计（含 `CC-9_feature_scorecard_coverage`）+ `make arch-check` 防腐边界门禁）；默认已解耦 `presentation/*.html`（需 `--include-decks` 显式纳入）且严禁擅改 `presentation/*.html` 或在无实证时篡改指标；涉及 Web UI 变更时追加 `make verify-webui`；并自检 URL 内无 `**bold**`、无未配对 `$...$` 冲突与 Mermaid 括号双引号包裹。
 
 ### 步骤 5: 交付检查与 Commit
 - 检查 `README.md`、`docs/manual/` 与 `docs/src_doc/` 是否无缝互引；
@@ -138,4 +139,5 @@ flowchart TD
 - [ ] 矢量 SVG 资源是否已独立落盘于 `docs/markdown/svg/` 并在 Markdown 中以标准语法正确引用？
 - [ ] `README.md` 是否已同步最新「Agent 本体」架构、全量 43 个 MCP 工具与演进路线？
 - [ ] `docs/manual/` 目录下的 10 卷分卷手册超链接是否全部有效无死链？
-- [ ] 是否已通过 `make quality-gate`（含 `evolution-check` 零漂移、0 断链与 `arch-check` 架构边界检查）并对齐四大发行版（旗舰版 + 3 精简发行版）口径？
+- [ ] 是否已通过 `make quality-gate`（含 `evolution-check` 零漂移、`citizen-audit` `CC-1~CC-9`、0 断链与 `arch-check` 架构边界检查）并对齐四大发行版（旗舰版 + 3 精简发行版）口径？
+- [ ] 文档中的 SQLite 表数（`33 = 27 + 6`）、集成测试套件数（`34`）、`body_state` action 数（`7/56/77`）是否均经源码核实且无编造数字？

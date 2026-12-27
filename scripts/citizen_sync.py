@@ -4,7 +4,7 @@
 设计目的（把战略/代码变更精确、低成本地传导至全仓毛细血管，杜绝高成本盲目全仓扫描）:
   1. --registry : 打印四圈层 16 类一等公民全景注册表
   2. --impact   : O(1) 基于 git diff / 指定文件，路由出受影响毛细血管清单、改动分级(L1/L2/L3)与最小验证命令
-  3. --audit    : 8 项全动态跨端交叉审计 (CC-1 ~ CC-8)，纳入 `make quality-gate` 自动拦截漏网之鱼
+  3. --audit    : 9 项全动态跨端交叉审计 (CC-1 ~ CC-9)，纳入 `make quality-gate` 自动拦截漏网之鱼
 """
 
 from __future__ import annotations
@@ -18,6 +18,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evolution_manifest import ROOT, extract_manifest  # noqa: E402
+
+_APP_VERSION = extract_manifest()["app_version"]
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +174,7 @@ CITIZEN_REGISTRY: list[dict] = [
         "id": "C14",
         "ring": "Ring 4 · 对外阵地与智能体认知",
         "name": "项目总门面 (`README.md`) 与版本发版说明 (`docs/releases/`)",
-        "paths": ["README.md", "docs/releases/README.md", "docs/releases/v1.4.3.md"],
+        "paths": ["README.md", "docs/releases/README.md", f"docs/releases/v{_APP_VERSION}.md"],
         "verify": "make evolution-check && make citizen-audit",
     },
     {
@@ -359,7 +361,7 @@ IMPACT_RULES: list[dict] = [
         "tier": "L3",
         "targets": [
             ("docs/releases/README.md", "C14 · 更新发版汇总表当前版本行"),
-            ("docs/releases/v1.4.3.md", "C14 · 补充当前版本增量交付章节"),
+            (f"docs/releases/v{_APP_VERSION}.md", "C14 · 补充当前版本增量交付章节"),
             ("docs/src_doc/progress.md", "C11 · 更新交付台账状态"),
             ("README.md", "C14 · 刷新演进路线表与规约"),
             ("docs/src_doc/product-manual.md", "C13 · 同步指向当前 Benchmark 版本"),
@@ -457,9 +459,18 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     dq_cnt = c["dq"]
     pr_cnt = c["pr_rules"]
     contrib_cnt = c["contrib_exts"]
+    tables_cnt = c["tables"]
     verified_tests = c["verified_tests"]
     actual_test_suites = sorted(p.name for p in (ROOT / "tests").glob("*.rs"))
     suite_cnt = len(actual_test_suites)
+
+    mcp_schemas_p = ROOT / "src/api/mcp_schemas.rs"
+    body_state_action_cnt: int | None = None
+    if mcp_schemas_p.exists():
+        ms_txt = mcp_schemas_p.read_text(encoding="utf-8")
+        m_act = re.search(r"ALL_BODY_STATE_ACTIONS[^=]*=\s*&\[(.*?)\];", ms_txt, re.S)
+        if m_act:
+            body_state_action_cnt = len(re.findall(r'"([^"]+)"', m_act.group(1)))
 
     checks: dict[str, list[str]] = {
         "CC-1_capillary_dynamic_parity": [],
@@ -470,6 +481,7 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
         "CC-6_release_article_boundary_sync": [],
         "CC-7_citizen_registry_paths": [],
         "CC-8_cross_platform_and_skills_guard": [],
+        "CC-9_feature_scorecard_coverage": [],
     }
 
     # --- CC-1: 全活跃毛细血管动态版本/计数检查 ---
@@ -519,7 +531,11 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
     )
     obsolete_suites = [str(n) for n in range(16, suite_cnt)]
     re_suites = re.compile(
-        r"\b(" + "|".join(obsolete_suites) + r")\s*(?:套|个)\s*(?:自动化)?(?:集成|测试)"
+        r"`?\b(" + "|".join(obsolete_suites) + r")\b`?\s*(?:套|个)\s*(?:Rust\s*)?(?:自动化)?(?:集成|测试)"
+    )
+    re_tables = re.compile(r"(?<!第\s)(?<!第)(?<!#)\b(\d+)\s*(?:个|张)?\s*(?:SQLite\s*)?(?:逻辑)?表")
+    re_action_count = re.compile(
+        r"body_state`?\s*(?:共|含|全量)?\s*[`*]{0,2}(\d+)[`*]{0,2}\s*(?:个|项)?\s*action"
     )
 
     def _is_hist(txt: str, start: int, end: int) -> bool:
@@ -606,6 +622,28 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                 checks["CC-1_capillary_dynamic_parity"].append(
                     f"{rel}:{ln} 发现过期集成套件数 {m.group(1)} (tests/*.rs 实测 {suite_cnt})"
                 )
+
+        if not is_html:
+            for m in re_tables.finditer(txt):
+                n_tbl = int(m.group(1))
+                if not (25 <= n_tbl <= 50) or n_tbl == tables_cnt:
+                    continue
+                if _is_hist(txt, m.start(), m.end()):
+                    continue
+                ln = txt[: m.start()].count("\n") + 1
+                checks["CC-1_capillary_dynamic_parity"].append(
+                    f"{rel}:{ln} 发现过期 SQLite 表数 {n_tbl} (schema.sql 实测 {tables_cnt})"
+                )
+
+        if rel == "README.md" and body_state_action_cnt is not None:
+            for m in re_action_count.finditer(txt):
+                if _is_hist(txt, m.start(), m.end()):
+                    continue
+                if int(m.group(1)) != body_state_action_cnt:
+                    ln = txt[: m.start()].count("\n") + 1
+                    checks["CC-1_capillary_dynamic_parity"].append(
+                        f"{rel}:{ln} body_state action 数漂移: 声明 {m.group(1)}，源码为 {body_state_action_cnt}"
+                    )
 
     # --- CC-2: src/config/types.rs 结构体字段 <-> config.example.toml 双向校验 ---
     types_p = ROOT / "src/config/types.rs"
@@ -769,13 +807,6 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                 f"skills 目录存在未登记到 C15 的技能包: {rel_sk}"
             )
     # Skills 专项动态防漂移校验（仅作用于 skills/**/*.md，防止测试数 / action 数 / 窄能力 SPI 假绿）
-    mcp_schemas_p = ROOT / "src/api/mcp_schemas.rs"
-    body_state_action_cnt: int | None = None
-    if mcp_schemas_p.exists():
-        ms_txt = mcp_schemas_p.read_text(encoding="utf-8")
-        m_act = re.search(r"ALL_BODY_STATE_ACTIONS[^=]*=\s*&\[(.*?)\];", ms_txt, re.S)
-        if m_act:
-            body_state_action_cnt = len(re.findall(r'"([^"]+)"', m_act.group(1)))
     caps_p = ROOT / "src/storage/capabilities.rs"
     cap_trait_cnt: int | None = None
     if caps_p.exists():
@@ -820,6 +851,80 @@ def run_cross_citizen_audit(include_decks: bool = False) -> dict:
                         f"{rel_md}:{ln} 窄能力 SPI trait 数漂移: 声明 {m.group(1)}，源码为 {cap_trait_cnt}"
                     )
 
+    # --- CC-9: Feature Scorecard 可观测契约覆盖率校验 (Rule #16) ---
+    scorecard_p = ROOT / "src/feedback/feature_scorecard.rs"
+    required_features = (
+        "distill",
+        "read_ledger",
+        "token_guard",
+        "shell_guard",
+        "aopcc_recovery",
+        "handoff_verify",
+        "procedural_playbook",
+        "preflight_edit",
+        "undo_checkpoint",
+        "session_taint",
+        "loop_breaker",
+        "verify_gate",
+        "budget_guard",
+        "task_claim",
+    )
+    if not scorecard_p.exists():
+        checks["CC-9_feature_scorecard_coverage"].append(
+            "缺少 src/feedback/feature_scorecard.rs（Rule #16 契约真相源）"
+        )
+    else:
+        sc_txt = scorecard_p.read_text(encoding="utf-8")
+        m_cat = re.search(
+            r"pub\s+const\s+FEATURE_CATALOG\s*:\s*&\[FeatureKpiContract\]\s*=\s*&\[(.*?)\];",
+            sc_txt,
+            re.S,
+        )
+        if not m_cat:
+            checks["CC-9_feature_scorecard_coverage"].append(
+                "src/feedback/feature_scorecard.rs 未找到 FEATURE_CATALOG 定义"
+            )
+        else:
+            blocks = re.findall(r"FeatureKpiContract\s*\{(.*?)\}", m_cat.group(1), re.S)
+            if not blocks:
+                checks["CC-9_feature_scorecard_coverage"].append(
+                    "FEATURE_CATALOG 为空"
+                )
+            seen_ids: set[str] = set()
+            for idx, blk in enumerate(blocks, 1):
+                m_id = re.search(r'\bid\s*:\s*"([^"]*)"', blk)
+                fid = m_id.group(1).strip() if m_id else ""
+                if not fid:
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG 第 {idx} 项缺少非空 id"
+                    )
+                    continue
+                if fid in seen_ids:
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG 存在重复 id: {fid}"
+                    )
+                seen_ids.add(fid)
+                m_kpi = re.search(r'\bprimary_kpi\s*:\s*"([^"]*)"', blk)
+                if not m_kpi or not m_kpi.group(1).strip():
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG[{fid}] 缺少非空 primary_kpi"
+                    )
+                m_ctr = re.search(r'\bcounter_metric\s*:\s*"([^"]*)"', blk)
+                if not m_ctr or not m_ctr.group(1).strip():
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG[{fid}] 缺少非空 counter_metric"
+                    )
+                m_ms = re.search(r"\bmin_sample_size\s*:\s*(\d+)", blk)
+                if not m_ms or int(m_ms.group(1)) <= 0:
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG[{fid}] min_sample_size 必须 > 0"
+                    )
+            for req_id in required_features:
+                if req_id not in seen_ids:
+                    checks["CC-9_feature_scorecard_coverage"].append(
+                        f"FEATURE_CATALOG 缺少核心 feature id: {req_id}"
+                    )
+
     total_errors = sum(len(v) for v in checks.values())
     return {
         "manifest_snapshot": {
@@ -842,7 +947,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Agent Body 16 类一等公民增量路由与交叉一致性审计")
     parser.add_argument("--registry", action="store_true", help="输出 16 类一等公民全景图谱")
     parser.add_argument("--impact", action="store_true", help="O(1) 计算当前改动影响的毛细血管与最小验证命令")
-    parser.add_argument("--audit", action="store_true", help="运行 8 项动态跨端交叉一致性审计 (CC-1~CC-8)")
+    parser.add_argument("--audit", action="store_true", help="运行 9 项动态跨端交叉一致性审计 (CC-1~CC-9)")
     parser.add_argument("--base", help="git diff 基准引用 (默认同时含工作区改动)")
     parser.add_argument("--files", nargs="*", default=[], help="显式指定变更文件路径")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")

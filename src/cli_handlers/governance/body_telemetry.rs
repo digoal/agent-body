@@ -152,7 +152,7 @@ pub(super) fn handle_body_telemetry(
                 }
             }
         }
-        BodyCommands::Evolution { window, snapshot, history, json } => {
+        BodyCommands::Evolution { window, snapshot, history, features, json } => {
             let history_limit = history.clamp(1, 100);
             let mut report = agent_body::feedback::product_evolution::ProductEvolutionEngine::evaluate(
                 storage,
@@ -188,10 +188,20 @@ pub(super) fn handle_body_telemetry(
                 if let Some(ref sid) = snapshot_id {
                     println!("📸 已落盘进化快照: `{}`", sid);
                 }
-                println!(
-                    "{}",
-                    agent_body::feedback::product_evolution_ops::render_evolution_markdown(&report)
-                );
+                if features {
+                    println!(
+                        "{}",
+                        agent_body::feedback::feature_scorecard::render_feature_scorecards_markdown(
+                            &report.feature_scorecards,
+                            &report.slow_drift_alerts,
+                        )
+                    );
+                } else {
+                    println!(
+                        "{}",
+                        agent_body::feedback::product_evolution_ops::render_evolution_markdown(&report)
+                    );
+                }
             }
         }
         BodyCommands::EvolutionCollect {

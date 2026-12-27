@@ -1,6 +1,6 @@
 # Agent Body — 自进化工程手册与零重扫演进活地图 (`EVOLUTION_GUIDE.md`)
 
-<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=1190 -->
+<!-- MANIFEST: modules=27 mcp_tools=43 spi_methods=66 tables=33 workloads=22 micro=6 dq=12 pr_rules=16 kernel_crates=3 contrib_exts=11 distributions=3 verified_tests=1388 -->
 
 > **核心定位（解决 ISSUE #17 / #22 / #26 / #52）**：同时统筹 Agent Body 的**运行时自进化飞轮**与**工程态零重扫演进闭环**——让任何新接手的 AI Agent 或开发者在不重复扫描全仓源码与 70+ 份历史阶段文档的前提下，**2 轮以内**完成需求定位、变更触点锁定、无损升级校验与高质量交付。
 
@@ -25,7 +25,7 @@ flowchart LR
         direction TB
         E1["Tier-0 零重扫开工<br/>(本文件 + 最新路线图 + evolution-check<br/>+ codegraph explore)"]
         E2["16 类一等公民 O(1) 传导<br/>(make citizen-impact 锁定毛细血管<br/>0 Panic / <1000L / kernel 防腐)"]
-        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1190 tests + verify-webui/decks)"]
+        E3["7 项门禁 + 全栈回归<br/>(make quality-gate [含 citizen-audit]<br/>+ 1388 tests + verify-webui/decks)"]
         E4["发版对账与一等公民齐平<br/>(make restart + git_hash 核验<br/>feedback reconcile DQ5>=98% + sync-mirror)"]
         E1 --> E2 --> E3 --> E4 --> E1
     end
@@ -141,8 +141,8 @@ flowchart LR
 | `src/ecosystem/` | `McpConfigScanner`, `SkillCatalogScanner`, `ContextBudgetRouter` | MCP/SKILL 目录、外部服务通讯录与 Token 防爆路由 |
 | `src/env/` | `EnvCollector`, `PortChecker`, `HostGarbageCollector` | `/proc` 任务采集（脱敏+去噪）、端口防撞与白名单 `dry-run` GC |
 | `src/fact/` | `FactFacade`, `CapabilityEngine`, `ProcessNetTopology`, `AutomationScanner`, `PropertyGraphOrganizer`, `KnowledgeGraphBuilder`, `KnowHowExtractor` | 宿主机客观事实图谱（工具/端口/Systemd/Cron/资料编目、`L1~L3` 属性图与 Know-How 知识网络） |
-| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针与 `v2_endgame` 终局罗盘（10 断言 B/C/A/R1 + Layer 0 `G1~G3` 护栏 + 4 类决策队列，`evolution_obs`） |
-| `src/hooks/` | `EventBus`, `HookDispatcher`, `ClientHookGenerator`, `HookPipelineEngine`, `OptimisticFailureDiagnoser`, `TokenGuardEngine` | 事件总线、POSIX 转义防注入、客户端生成（含 `token_optimizer.py`+`.ripgreprc`）、PreToolUse Token 守卫与 `<2ms` 碰壁处方自愈 |
+| `src/feedback/` | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine`, `ProductEvolutionEngine`, `FEATURE_CATALOG`, `FeatureScorecard`, `SlowDriftAlert` | `user_feedback.md` 双向总账、新鲜度写穿对账、`P1~P5` 五点对比探针、`v2_endgame` 终局罗盘与 14 项反纸上谈兵特征记分卡（`feature_scorecard{,_rules}.rs`） |
+| `src/hooks/` | `EventBus`, `HookDispatcher`, `ClientHookGenerator`, `HookPipelineEngine`, `OptimisticFailureDiagnoser`, `TokenGuardEngine`, `LoopBreaker`, `VerifyGate`, `BudgetGuard` | 事件总线、POSIX 转义防注入、客户端生成（含 `token_optimizer.py`+`.ripgreprc`）、PreToolUse Token 守卫、`<2ms` 碰壁处方自愈及 Wave 3 护栏（`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `undo_checkpoint` / `preflight_edit` / `session_taint`） |
 | `src/links/` | `LinksEngine`, `ImpactAnalyzer`, `LinkAuditor`, `LinkRepairer`, `CodeGraphBridge` | 宏观依赖拓扑、加权 3 跳爆炸半径、假阳性免疫与 CodeGraph 桥接 |
 | `src/memory/` | `MemoryManager`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `MemoryFactory`, `MemoryIntakeFilter` | FTS5+CJK+Ollama RRF 混合检索、PG 事务级海马体 (`pg_tx` 透明降级)、SPI 与 Mem0/Letta/PowerContext 适配 |
 | `src/mesh/` | `MeshClient`, `MeshNodeFacts`, `MeshEnvelope` | 轻量多机联邦 HTTP Peer Mesh、HMAC 防重放信封、跨机对话与 `<=10MB` 沙盒收件箱 |
@@ -151,7 +151,7 @@ flowchart LR
 | `src/preflight/` | `PreflightChecker`, `PreflightReport` | 依赖预检、磁盘水位预警与 `0600/0700` 安全基线检查 |
 | `src/scanner/` | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `OllamaAnnotator`, `AssetSearchEngine`, `multimodal`, `multimodal_ext` | 白黑灰分级扫描、纯 Rust 多模态 L1A & 魔数统一分类、Omni-RRF + `kv_filter` 检索及三层语义标注 |
 | `src/session/` | `SessionManager`, `SessionLifecycleManager` | 会话绑定、完工结清与临时垃圾回收 |
-| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `VitalsStatsStore`, `SessionChangesStore`, `AssetSegmentStore`, `ArtifactRegistryStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 66 方法核心 SPI + 13 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
+| `src/storage/` | `Storage`, `StorageProvider`, `EventLogStore`, `AuditStore`, `CoordinationStore`, `MemoryGovernanceStore`, `MemoryTouchStore`, `BenchmarkStore`, `MeshStore`, `ContinuityStore`, `VitalsStatsStore`, `SessionChangesStore`, `AssetSegmentStore`, `ArtifactRegistryStore`, `FactEdgeLookupStore`, `Sqlite/Pg/DuckDbStorageProvider`, `DuckDbAnalyticsEngine`, `schema_reconcile`, `canonical` | 66 方法核心 SPI + 13 个窄能力 SPI、三端规范事件日志、老库无损 Schema 自愈与 FTS5 重建、规范事件迁移与 Parquet/CSV 导出 |
 | `src/tui/` | `TuiDashboard` | 终端单屏实时看板 |
 | `src/watcher/` | `FileWatcher`, `ChangeHandler` | `inotify` 剪枝监听、300ms 防抖与 60s 审计防洪同步 |
 | `src/web/` | `WebServer`, `TopologyGraph`, `parity_api/*`, `assets/*` | 单二进制 HTTP/SSE、昼夜双主题 14 大工作台、`/metrics`、`X-Trace-Id`、`check_auth` 与 Parity 校验 |
@@ -164,14 +164,14 @@ flowchart LR
 | **周边 `contrib/` (11 五件套)** | 主仓活跃：`mem_pg_tx` · `graph_relate`；解耦保留（`Cargo.toml` `exclude` + `make check-extensions`）：`probe_linux_ops` · `idx_fts_fuzzy` · `obs_telemetry` · `probe_db_engines` · `probe_jvm_middleware` · `hook_audit_siem` · `fdw_cmdb_ticket` · `hook_auth_mtls_rbac` · `hook_gov_compliance` | `ext_<id>__*` 表前缀隔离 + `body_module_magic!()` + `contrib/<ext>/tests/regress.rs` |
 | **发行版 `distributions/` (3 精简版)** | 主 CI 收敛为单旗舰二进制 `agent-body`；3 套精简发行版（`kernel-minimal` · `aiops-probe` · `dba-sentinel`）已从默认 workspace 解耦，通过 `make check-extensions` 按需构建验证 | `agent-body --version` / `make check-extensions` |
 
-### 4.3 33 套 Rust 自动化集成与回归测试矩阵（全工作区 `1190` 项测试基线，含 Wave 1–4 回归套件）
+### 4.3 34 套 Rust 自动化集成与回归测试矩阵（当前 MANIFEST `verified_tests=1388`：`1382 passed / 0 failed / 6 ignored`）
 
 | 测试类别 | 覆盖文件（`tests/`） | 守护目标 |
 |---|---|---|
 | **存储契约、事务记忆与无损迁移** | `tests/schema_migration_regression.rs` · `tests/storage_spi_contract.rs` · `tests/duckdb_integration.rs` · `tests/canonical_projection_integration.rs` · `tests/pg_tx_memory_integration.rs` · `tests/sleep_compaction_integration.rs` · `tests/fast_weight_m3_integration.rs` · `tests/m2_memory_v2_eval.rs` | 老库列改名/补列无损自愈（含 `tx_epoch` 与 `Continuity v2` 快权重列）、重复排他锁收敛与部分唯一索引、FTS5 重建、WAL 控容、SQLite/DuckDB 12 域等价、三端规范事件 roundtrip/prune、投影删除后重建/幂等/首差定位、PG 18 MVCC 压测、M2 睡眠整理、M3 百万事件流与三门禁回滚、M2 `MemoryRecord v2` 认知分层/只读库守卫/`memory recompile` 零过期回声/惊喜门禁/字节预算/UTF-8 安全截断/本地稀疏 PPR 与 P95 `<15ms` 回归 |
 | **全端 E2E 与 Parity** | `tests/superset_search_regression.rs` · `tests/mcp_all_tools_e2e.rs` · `tests/web_full_e2e.rs` · `tests/test_web_dashboard.rs` · `tests/cli_e2e.rs` | 43/43 MCP 工具真调用与必填校验、Web 全工作台 API & 鉴权 & 错误透传、非回环敏感读/SSE 鉴权、CLI 端到端行为 |
 | **核心引擎与协同安全** | `tests/coordination_integration.rs` · `tests/deadlock_wait_integration.rs` · `tests/mesh_integration.rs` · `tests/ecosystem_integration.rs` · `tests/hooks_integration.rs` · `tests/shell_guard_regression.rs` · `tests/relate_graph_integration.rs` · `tests/m1_security_adversarial.rs` · `tests/m3_conformance_kit.rs` · `tests/m4_control_plane_stress.rs` · `tests/mcp_gateway_integration.rs` · `tests/shell_shim_integration.rs` | 跨连接排他锁原子竞争、目录祖先/后代互斥锁、WFG 死锁唤醒、Mesh Scope 强制来源与 HMAC 防重放、Hook L3 fail-closed/Token Guard `deny`+`overwrite`/`<2ms` 碰壁自愈、Shell Guard 高危路径(.ssh/.gnupg/.agent-body)与 rm -rf 逃逸拦截、Relate 图谱集成、M1 对抗安全矩阵（42 用例 IFC 双标签/Vault/PDP/轨迹守卫/PID 校验与 P99 `<500μs`）、M3 供应链投毒扫描/SHA-256 钉扎/零宽注入 Fail-Closed 隔离、`input_examples` 按需加载（`core10 < 12KB`）与 5 大标准化一致性套件、M4 双宿主 12 Agent 并发压测（VQueue 双轨隔离 P99 抖动 `<15%`/哈希短 ID 与原子认领防脑裂/Ed25519 联邦短周期令牌防重放/TTL CoW 状态分支隔离合并与过期回收）、B2 MCP Gateway 聚合代理（真实 stdio 上游、供应链 Fail-Closed 钉扎、PDP Enforce/LogOnly、IFC 污点与脱敏蒸馏、TrajectoryGuard、双域审计、`minimal`/`full` 认知面与本地回环 P99 `<2ms`）、B3 Shell Shim 边界垫片（opt-in `git`/`docker`/`psql`/`cargo`/`curl` 零残留启停、无 Hook 硬阻断与 `Recovery:` 提示、端口/资源锁冲突、双域审计、零 DB 只读快路径 `<5ms` 与 `SovereignLedger` 诚实分级 `enforced_via_shim`） |
-| **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_perf_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` · `tests/wave1_security_regressions.rs` · `tests/wave2_storage_lock_regressions.rs` · `tests/wave3_mcp_hooks_runtime_regressions.rs` · `tests/wave4_p3_governance_regressions.rs` | 双域审计脱敏与自进化、性能体检快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA、Wave 1–4 全仓审计回归（安全/锁与存储/MCP 与 Hook 运行时/P3 治理与边界） |
+| **自进化、多模态与基准** | `tests/audit_integration.rs` · `tests/body_perf_integration.rs` · `tests/multimodal_integration.rs` · `tests/benchmarks.rs` · `tests/wave1_security_regressions.rs` · `tests/wave2_storage_lock_regressions.rs` · `tests/wave3_mcp_hooks_runtime_regressions.rs` · `tests/wave4_p3_governance_regressions.rs` · `tests/wave3_digital_employee_integration.rs` | 双域审计脱敏与自进化、性能体检快照与 `L0~L3` 包络、纯 Rust 多模态解析、`v4.1` 基准与微基准 SLA、Wave 1–4 全仓审计回归（安全/锁与存储/MCP 与 Hook 运行时/P3 治理与边界）、Wave 3 反纸上谈兵特征记分卡/慢漂移/会话污点 v2/循环熔断/验证门禁/预算护栏集成回归 |
 
 ### 4.4 Wave N2c 工程收敛要点（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
 
@@ -248,6 +248,17 @@ flowchart LR
     - 巡检耗时与异步解耦：`2026-12-27T11:32:38Z` `run_inspection_cycle` `core_elapsed_ms=6944`、`enrichment_elapsed_ms=0`、`assets_enriched=0`、`elapsed_us=6944583`（较 Wave N3e-2 `28915ms` 及前高 `137055ms` 大幅回落）；`11:32:49Z` 异步触发 `async_ollama_enrich`（`assets_enriched=1, assets_embedded=0, elapsed_ms=12360`）。
     - 现网执行计划：`EXPLAIN QUERY PLAN SELECT event_id FROM audit_events WHERE created_at >= '2026-12-27T00:00:00Z' ORDER BY created_at DESC LIMIT 10000` → `SEARCH audit_events USING INDEX idx_audit_created_at (created_at>?)`。
 
+### 4.11 Wave 3 反纸上谈兵、护栏与 Rule #16（0 新表 / 0 新 SPI / 0 新顶层 MCP 工具 / +0 Token）
+
+- **Rule #16：可观测先行与反纸上谈兵（Observability-First & Anti-Vaporware）**：任何面向 Agent 行为干预的新功能上线前，必须先定义 `primary_kpi`、`counter_metric`、`baseline`、零额外 Token 采集源、最小样本量（`min_sample_size > 0`）与 6 态裁决契约（`proven` / `neutral` / `vaporware` / `harmful` / `insufficient_data` / `uninstrumented`），并登记进 `FEATURE_CATALOG`（`src/feedback/feature_scorecard.rs`），由 `scripts/citizen_sync.py` **`CC-9_feature_scorecard_coverage`** 自动门禁校验；规格书见 [25-digital-employee-wave3-anti-vaporware-spec.md](docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)。
+- **新增生产模块与集成测试**：`src/feedback/feature_scorecard.rs`、`src/feedback/feature_scorecard_rules.rs`、`src/hooks/loop_breaker.rs`、`src/hooks/verify_gate.rs`、`src/hooks/budget_guard.rs`、`src/cli_handlers/governance/body_guardrails.rs`、`src/web/parity_api/guardrails_endpoints.rs`、`tests/wave3_digital_employee_integration.rs`。
+- **多端对等入口（保持 `core` 档位冻结：10 工具 / 7 个 `body_state` action）**：
+  - CLI（`body` 下）：`body evolution --features`、`body undo-list`、`body undo-rollback`（`--snapshot-id`/`--group-id`/`--dry-run`/`--apply`）、`body preflight-edit`、`body taint-status`、`body taint-clear`、`body task-claim`、`body task-release`、`body task-list`。
+  - MCP `body_state`（`DEV=56` / `ALL=77`，不进 `CORE=7`）：新增 `taint_clear`、`task_claim`、`task_release`、`task_list`、`feature_scorecard`。
+  - Web 只读端点：`GET /api/v1/body/{undo,taint,tasks,feature-scorecard}`。
+  - Prometheus 指标：`agent_body_feature_verdict_count{verdict}`、`agent_body_evolution_slow_drift_alerts`。
+  - 配置项（`src/config/types.rs` 与 `config.example.toml`）：`loop_breaker_enabled` / `loop_breaker_cmd_threshold` / `loop_breaker_edit_threshold` / `verify_gate_mode` / `budget_guard_enabled` / `budget_max_tool_calls` / `budget_max_consecutive_failures`。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵
@@ -258,7 +269,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # 0. O(1) 锁定本次改动受影响的一等公民毛细血管（<100ms，禁止手工扫描全仓）
 make citizen-impact
 
-# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1190 项测试
+# 1. 必跑：7 项确定性门禁 (evolution + citizen-audit + arch + panic + hygiene + strict + tooling) + 全工作区 1388 项测试
 make quality-gate && RUST_TEST_THREADS=1 make test
 
 # 2. 改动 Web / 存储 Schema / API 时必跑：Playwright 14 大工作台 + 老库迁移 E2E

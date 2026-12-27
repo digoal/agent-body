@@ -1,10 +1,36 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use anyhow::{bail, Result};
 use sysinfo::{ProcessRefreshKind, RefreshKind, System};
 use walkdir::WalkDir;
+
+/// Wave 3 Hook 状态子目录默认保留期：7 天（168 小时）
+pub const DEFAULT_STATE_DIR_MAX_AGE_HOURS: u64 = 7 * 24;
+
+/// 受管 Hook 状态子目录清单（位于 `cfg.effective_temp_dir()` 下）
+pub const HOOK_STATE_SUBDIRS: &[&str] = &[
+    "undo_checkpoints",
+    "session_taint",
+    "pre_tip_seen",
+    "preflight_hints",
+    "loop_breaker",
+    "verify_gate",
+    "budget_guard",
+];
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StateDirGcReport {
+    pub dirs_scanned: Vec<String>,
+    pub candidate_files_count: usize,
+    pub candidate_bytes_reclaimed: u64,
+    pub deleted_files_count: usize,
+    pub deleted_bytes_reclaimed: u64,
+    pub pruned_undo_entries: usize,
+    pub dry_run: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TmpFileCandidate {
@@ -84,9 +110,244 @@ fn canonicalize_gc_target(path: &Path) -> Result<std::path::PathBuf> {
     Ok(canon)
 }
 
+fn validate_gc_target_dir(tmp_dir: &Path) -> Result<String> {
+    // 安全红线校验: 严禁将非临时目录或符号链接作为 GC 目标（按路径组件严格匹配并拒绝 '..'）
+    let tmp_str = tmp_dir.to_string_lossy().to_string();
+    if let Ok(meta) = std::fs::symlink_metadata(tmp_dir) {
+        if meta.file_type().is_symlink() {
+            bail!(
+                "安全红线阻断: GC 目标路径禁止为符号链接: {}",
+                tmp_str
+            );
+        }
+    }
+    let has_unsafe_parent = tmp_dir
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir));
+    let path_has_tmp_component = |p: &std::path::Path| {
+        p.components().any(|c| {
+            if let std::path::Component::Normal(os) = c {
+                let low = os.to_string_lossy().to_lowercase();
+                low == "tmp"
+                    || low == "temp"
+                    || low == "tmp_test"
+                    || low.starts_with("tmp-")
+                    || low.starts_with("tmp_")
+                    || low.starts_with(".tmp")
+            } else {
+                false
+            }
+        })
+    };
+    let is_valid_tmp_component = path_has_tmp_component(tmp_dir);
+    let os_tmp = std::env::temp_dir();
+    let os_tmp_canon = canonicalize_gc_target(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
+    let tmp_canon = canonicalize_gc_target(tmp_dir)?;
+    let is_system_temp_root = tmp_dir == os_tmp
+        || tmp_canon == os_tmp_canon
+        || matches!(
+            tmp_canon.to_string_lossy().as_ref(),
+            "/tmp" | "/var/tmp" | "/private/tmp" | "/private/var/tmp"
+        );
+    let is_under_os_temp_dir = (tmp_dir.starts_with(&os_tmp) && tmp_dir != os_tmp)
+        || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
+    let canon_valid = path_has_tmp_component(&tmp_canon)
+        || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
+    if has_unsafe_parent
+        || is_system_temp_root
+        || (!is_valid_tmp_component && !is_under_os_temp_dir)
+        || !canon_valid
+    {
+        bail!(
+            "安全红线阻断: GC 目标路径禁止指向系统全局临时根目录（/tmp、/var/tmp 等），必须位于独立受管临时子目录且禁止 '..': {}",
+            tmp_str
+        );
+    }
+    Ok(tmp_str)
+}
+
 pub struct HostGarbageCollector;
 
 impl HostGarbageCollector {
+    /// 清理 7 个 Hook 状态子目录中 `mtime` 超过 `max_age_hours`（默认 7 天 / 168h）的文件，
+    /// 并同步裁剪 `undo_checkpoints/index.json` 中过期或悬空记录。
+    pub fn gc_hook_state_dirs(
+        state_root: &Path,
+        max_age_hours: u64,
+        dry_run: bool,
+    ) -> Result<StateDirGcReport> {
+        Self::gc_hook_state_dirs_at(state_root, max_age_hours, dry_run, SystemTime::now())
+    }
+
+    pub(crate) fn gc_hook_state_dirs_at(
+        state_root: &Path,
+        max_age_hours: u64,
+        dry_run: bool,
+        now: SystemTime,
+    ) -> Result<StateDirGcReport> {
+        validate_gc_target_dir(state_root)?;
+        let max_age = Duration::from_secs(max_age_hours.saturating_mul(3600));
+        let now_epoch = now
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let max_age_secs = max_age.as_secs() as i64;
+        let mut report = StateDirGcReport {
+            dry_run,
+            ..Default::default()
+        };
+
+        for sub in HOOK_STATE_SUBDIRS {
+            let sub_dir = state_root.join(sub);
+            if !sub_dir.is_dir() {
+                continue;
+            }
+            if fs::symlink_metadata(&sub_dir)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            report.dirs_scanned.push((*sub).to_string());
+
+            if *sub == "undo_checkpoints" {
+                Self::gc_undo_checkpoints_dir(
+                    &sub_dir,
+                    max_age,
+                    max_age_secs,
+                    now,
+                    now_epoch,
+                    dry_run,
+                    &mut report,
+                );
+                continue;
+            }
+
+            for entry in WalkDir::new(&sub_dir)
+                .min_depth(1)
+                .into_iter()
+                .filter_map(|e| e.ok())
+            {
+                if entry.path_is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let mtime = meta.modified().unwrap_or(now);
+                let elapsed = now.duration_since(mtime).unwrap_or(Duration::ZERO);
+                if elapsed < max_age {
+                    continue;
+                }
+                let size = meta.len();
+                report.candidate_files_count += 1;
+                report.candidate_bytes_reclaimed += size;
+                if !dry_run && fs::remove_file(path).is_ok() {
+                    report.deleted_files_count += 1;
+                    report.deleted_bytes_reclaimed += size;
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    fn gc_undo_checkpoints_dir(
+        undo_dir: &Path,
+        max_age: Duration,
+        max_age_secs: i64,
+        now: SystemTime,
+        now_epoch: i64,
+        dry_run: bool,
+        report: &mut StateDirGcReport,
+    ) {
+        let index_file = undo_dir.join("index.json");
+        let blobs_dir = undo_dir.join("blobs");
+        let mut live_blobs = HashSet::new();
+        let mut entries_opt: Option<Vec<crate::hooks::undo_checkpoint::UndoSnapshotEntry>> =
+            fs::read_to_string(&index_file)
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok());
+
+        if let Some(entries) = &mut entries_opt {
+            let before = entries.len();
+            entries.retain(|e| {
+                let age_secs = now_epoch.saturating_sub(e.created_at_epoch);
+                if age_secs >= max_age_secs {
+                    return false;
+                }
+                if e.existed_before && !e.blob_sha256.is_empty() {
+                    let blob_path = blobs_dir.join(format!("{}.blob", e.blob_sha256));
+                    if !blob_path.is_file() {
+                        return false;
+                    }
+                    live_blobs.insert(e.blob_sha256.clone());
+                }
+                true
+            });
+            let pruned = before.saturating_sub(entries.len());
+            report.pruned_undo_entries += pruned;
+            if pruned > 0 && !dry_run {
+                if let Ok(payload) = serde_json::to_vec(entries) {
+                    let tmp = undo_dir.join(format!(".index.json.gc.tmp.{}", std::process::id()));
+                    if fs::write(&tmp, payload).is_ok() {
+                        if let Err(e) = fs::rename(&tmp, &index_file) {
+                            eprintln!("[GC][WARN] 原子更新 undo 索引失败: {}", e);
+                            if let Err(rm_err) = fs::remove_file(&tmp) {
+                                if rm_err.kind() != std::io::ErrorKind::NotFound {
+                                    eprintln!("[GC][WARN] 清理临时 undo 索引失败: {}", rm_err);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for entry in WalkDir::new(undo_dir)
+            .min_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            if entry.path_is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if path == index_file {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let is_live_blob = path.extension().and_then(|s| s.to_str()) == Some("blob")
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|stem| live_blobs.contains(stem));
+            if is_live_blob {
+                continue;
+            }
+            let mtime = meta.modified().unwrap_or(now);
+            let elapsed = now.duration_since(mtime).unwrap_or(Duration::ZERO);
+            if elapsed < max_age {
+                continue;
+            }
+            let size = meta.len();
+            report.candidate_files_count += 1;
+            report.candidate_bytes_reclaimed += size;
+            if !dry_run && fs::remove_file(path).is_ok() {
+                report.deleted_files_count += 1;
+                report.deleted_bytes_reclaimed += size;
+            }
+        }
+    }
+
     /// 执行宿主垃圾回收（安全清理 /root/new/tmp/ 超期文件与诊断孤儿进程）
     pub fn run_gc(
         tmp_dir: &Path,
@@ -104,58 +365,7 @@ impl HostGarbageCollector {
         dry_run: bool,
         cache_roots: Option<&[std::path::PathBuf]>,
     ) -> Result<HostGcReport> {
-        // 安全红线校验: 严禁将非临时目录或符号链接作为 GC 目标（按路径组件严格匹配并拒绝 '..'）
-        let tmp_str = tmp_dir.to_string_lossy().to_string();
-        if let Ok(meta) = std::fs::symlink_metadata(tmp_dir) {
-            if meta.file_type().is_symlink() {
-                bail!(
-                    "安全红线阻断: GC 目标路径禁止为符号链接: {}",
-                    tmp_str
-                );
-            }
-        }
-        let has_unsafe_parent = tmp_dir
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir));
-        let path_has_tmp_component = |p: &std::path::Path| {
-            p.components().any(|c| {
-                if let std::path::Component::Normal(os) = c {
-                    let low = os.to_string_lossy().to_lowercase();
-                    low == "tmp"
-                        || low == "temp"
-                        || low == "tmp_test"
-                        || low.starts_with("tmp-")
-                        || low.starts_with("tmp_")
-                        || low.starts_with(".tmp")
-                } else {
-                    false
-                }
-            })
-        };
-        let is_valid_tmp_component = path_has_tmp_component(tmp_dir);
-        let os_tmp = std::env::temp_dir();
-        let os_tmp_canon = canonicalize_gc_target(&os_tmp).unwrap_or_else(|_| os_tmp.clone());
-        let tmp_canon = canonicalize_gc_target(tmp_dir)?;
-        let is_system_temp_root = tmp_dir == os_tmp
-            || tmp_canon == os_tmp_canon
-            || matches!(
-                tmp_canon.to_string_lossy().as_ref(),
-                "/tmp" | "/var/tmp" | "/private/tmp" | "/private/var/tmp"
-            );
-        let is_under_os_temp_dir = (tmp_dir.starts_with(&os_tmp) && tmp_dir != os_tmp)
-            || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
-        let canon_valid = path_has_tmp_component(&tmp_canon)
-            || (tmp_canon.starts_with(&os_tmp_canon) && tmp_canon != os_tmp_canon);
-        if has_unsafe_parent
-            || is_system_temp_root
-            || (!is_valid_tmp_component && !is_under_os_temp_dir)
-            || !canon_valid
-        {
-            bail!(
-                "安全红线阻断: GC 目标路径禁止指向系统全局临时根目录（/tmp、/var/tmp 等），必须位于独立受管临时子目录且禁止 '..': {}",
-                tmp_str
-            );
-        }
+        let tmp_str = validate_gc_target_dir(tmp_dir)?;
 
         let now = SystemTime::now();
         let max_age = Duration::from_secs(max_age_hours.saturating_mul(3600));
@@ -459,6 +669,95 @@ pub mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn test_gc_hook_state_dirs_7d_dry_run_and_apply() -> Result<()> {
+        let dir = tempdir()?;
+        let state_root = dir.path().join("tmp_state_root");
+        for sub in HOOK_STATE_SUBDIRS {
+            fs::create_dir_all(state_root.join(sub))?;
+            fs::write(state_root.join(sub).join("state.json"), "{\"ok\":true}")?;
+        }
+        // Prepare undo_checkpoints with one expired entry + blob and one fresh entry + blob
+        let blobs = state_root.join("undo_checkpoints").join("blobs");
+        fs::create_dir_all(&blobs)?;
+        let old_sha = "11111111";
+        let fresh_sha = "22222222";
+        fs::write(blobs.join(format!("{old_sha}.blob")), b"old-content")?;
+        fs::write(blobs.join(format!("{fresh_sha}.blob")), b"fresh-content")?;
+        let now = SystemTime::now();
+        let now_epoch = now.duration_since(UNIX_EPOCH)?.as_secs() as i64;
+        let old_epoch = now_epoch - (8 * 24 * 3600);
+        let entries = vec![
+            crate::hooks::undo_checkpoint::UndoSnapshotEntry {
+                snapshot_id: "old-1".into(),
+                created_at_epoch: old_epoch,
+                created_at_ms: old_epoch * 1000,
+                session_id: "s1".into(),
+                tool_name: "edit_file".into(),
+                file_path: "/tmp/a.rs".into(),
+                blob_sha256: old_sha.into(),
+                size_bytes: 11,
+                existed_before: true,
+                group_id: None,
+            },
+            crate::hooks::undo_checkpoint::UndoSnapshotEntry {
+                snapshot_id: "fresh-1".into(),
+                created_at_epoch: now_epoch - 60,
+                created_at_ms: (now_epoch - 60) * 1000,
+                session_id: "s1".into(),
+                tool_name: "edit_file".into(),
+                file_path: "/tmp/b.rs".into(),
+                blob_sha256: fresh_sha.into(),
+                size_bytes: 13,
+                existed_before: true,
+                group_id: None,
+            },
+        ];
+        fs::write(
+            state_root.join("undo_checkpoints").join("index.json"),
+            serde_json::to_vec(&entries)?,
+        )?;
+
+        // Simulate 8 days elapsed using deterministic future clock (zero sleep)
+        let eight_days_later = now + Duration::from_secs(8 * 24 * 3600);
+        // Set fresh entry close to eight_days_later so it remains live
+        let mut adjusted = entries;
+        let future_epoch = eight_days_later.duration_since(UNIX_EPOCH)?.as_secs() as i64;
+        adjusted[1].created_at_epoch = future_epoch - 60;
+        fs::write(
+            state_root.join("undo_checkpoints").join("index.json"),
+            serde_json::to_vec(&adjusted)?,
+        )?;
+
+        let dry = HostGarbageCollector::gc_hook_state_dirs_at(
+            &state_root,
+            DEFAULT_STATE_DIR_MAX_AGE_HOURS,
+            true,
+            eight_days_later,
+        )?;
+        assert_eq!(dry.dirs_scanned.len(), 7);
+        assert!(dry.candidate_files_count >= 7);
+        assert_eq!(dry.deleted_files_count, 0);
+        assert_eq!(dry.pruned_undo_entries, 1);
+        assert!(blobs.join(format!("{old_sha}.blob")).exists());
+
+        let applied = HostGarbageCollector::gc_hook_state_dirs_at(
+            &state_root,
+            DEFAULT_STATE_DIR_MAX_AGE_HOURS,
+            false,
+            eight_days_later,
+        )?;
+        assert!(applied.deleted_files_count >= 7);
+        assert!(!blobs.join(format!("{old_sha}.blob")).exists());
+        assert!(blobs.join(format!("{fresh_sha}.blob")).exists());
+        let after_raw = fs::read_to_string(state_root.join("undo_checkpoints").join("index.json"))?;
+        let after_entries: Vec<crate::hooks::undo_checkpoint::UndoSnapshotEntry> =
+            serde_json::from_str(&after_raw)?;
+        assert_eq!(after_entries.len(), 1);
+        assert_eq!(after_entries[0].snapshot_id, "fresh-1");
+        Ok(())
+    }
+
     #[test]
     fn test_gc_blocks_nonexistent_subdir_under_symlink_escape() -> Result<()> {
         let dir = tempdir()?;
