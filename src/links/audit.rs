@@ -17,6 +17,12 @@ pub struct LinkAuditIssue {
     pub suggested_fix: String,
 }
 
+pub const LINK_AUDIT_SCAN_LIMIT: usize = 2000;
+
+fn default_link_audit_scan_limit() -> usize {
+    LINK_AUDIT_SCAN_LIMIT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LinkAuditReport {
     pub total_links: usize,
@@ -25,6 +31,10 @@ pub struct LinkAuditReport {
     pub fixed_count: usize,
     pub issues: Vec<LinkAuditIssue>,
     pub summary: String,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default = "default_link_audit_scan_limit")]
+    pub scan_limit: usize,
 }
 
 pub struct LinkAuditor {
@@ -59,7 +69,11 @@ impl LinkAuditor {
 
     /// 审计全局关联依赖的真实有效性（检测幽灵依赖、不存在文件、离线端口）
     pub fn audit_links(&self, fix_dangling: bool) -> Result<LinkAuditReport> {
-        let all_links = self.storage.list_all_links(2000)?;
+        let mut all_links = self.storage.list_all_links(LINK_AUDIT_SCAN_LIMIT + 1)?;
+        let truncated = all_links.len() > LINK_AUDIT_SCAN_LIMIT;
+        if truncated {
+            all_links.truncate(LINK_AUDIT_SCAN_LIMIT);
+        }
         let total_links = all_links.len();
 
         let mut issues = Vec::new();
@@ -177,7 +191,7 @@ impl LinkAuditor {
         }
         let health_score = 100_u32.saturating_sub(penalty);
 
-        let summary = if dangling_count == 0 {
+        let mut summary = if dangling_count == 0 {
             format!("✅ 全局依赖拓扑健康！共审计 {} 条关系，无任何悬空断链 (Health: 100/100)。", total_links)
         } else {
             format!(
@@ -188,6 +202,9 @@ impl LinkAuditor {
                 if fix_dangling { format!("已自动清理 {} 条死链。", fixed_count) } else { "建议使用 --fix 参数清理废弃链接。".to_string() }
             )
         };
+        if truncated {
+            summary.push_str(&format!(" [截断: 仅审计前 {} 条]", LINK_AUDIT_SCAN_LIMIT));
+        }
 
         Ok(LinkAuditReport {
             total_links,
@@ -196,6 +213,8 @@ impl LinkAuditor {
             fixed_count,
             issues,
             summary,
+            truncated,
+            scan_limit: LINK_AUDIT_SCAN_LIMIT,
         })
     }
 }
@@ -283,5 +302,40 @@ mod tests {
 
         let remaining = storage.query_links_for_node("asset", "/root/new/shared_proj/real_worker.py").unwrap();
         assert_eq!(remaining.len(), 1, "不应误删真实 .py 的 redis:6379 依赖边");
+    }
+
+    #[test]
+    fn test_audit_links_surfaces_truncation_marker() {
+        let storage = Arc::new(Storage::open_in_memory().expect("open_in_memory"));
+        let auditor = LinkAuditor::new(storage.clone());
+
+        for i in 0..=LINK_AUDIT_SCAN_LIMIT {
+            storage
+                .add_link(&LinkRecord {
+                    id: None,
+                    source_type: "asset".to_string(),
+                    source_id: format!("virtual/src_{i}.py"),
+                    target_type: "asset".to_string(),
+                    target_id: format!("virtual/dst_{i}.py"),
+                    relation: "depends_on".to_string(),
+                    confidence: 1.0,
+                    auto_discovered: true,
+                    line_number: Some(1),
+                    snippet: None,
+                    provenance: Some("test".to_string()),
+                    created_at: None,
+                })
+                .expect("add_link");
+        }
+
+        let report = auditor.audit_links(false).expect("audit_links");
+        assert!(report.truncated, "超过 scan_limit 时应显式标记 truncated=true");
+        assert_eq!(report.scan_limit, LINK_AUDIT_SCAN_LIMIT);
+        assert_eq!(report.total_links, LINK_AUDIT_SCAN_LIMIT);
+        assert!(
+            report.summary.contains(&format!("[截断: 仅审计前 {} 条]", LINK_AUDIT_SCAN_LIMIT)),
+            "summary 应包含截断标记: {}",
+            report.summary
+        );
     }
 }

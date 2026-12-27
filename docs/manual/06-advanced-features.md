@@ -134,6 +134,7 @@ Agent 本体吸收 CodeGraph 的图谱模型设计：
 
 ## 8. 轻量多机联邦 Peer Mesh (`MeshEnvelope v1.0`) 与跨机协同 (Phase 18 & 41)
 - **Peer Mesh (`body_mesh_query`)**：基于 **`MeshEnvelope v1.0`** 线协议（`HMAC-SHA256` 规范签名、`+-300s` 时间窗与 `NonceCache` 防重放、`Peer Scopes` 最小权限），支持跨节点只读查询 facts/locks/端口、跨机图谱联邦探查（`graph`）、双向脱敏抗投毒结构化对话（`dialogue_send` / `dialogue_inbox` / `dialogue_ack`）与限额 `<= 10MB` + SHA-256 校验的 `~/.agent-body/mesh_inbox/` 隔离沙盒文件投递（`transfer_send` / `transfer_inbox` / `transfer_accept` / `transfer_reject`）。
+- **跨机租约生命周期与双轨 Ed25519 鉴权 (`src/mesh/http_leases.rs`)**：除 `POST /api/v1/mesh/locks/acquire` 外，提供 `POST /api/v1/mesh/locks/renew` 与 `POST /api/v1/mesh/locks/release`（分别复用 `lock_acquire` / `lock_release` PDP 动作分类，强制 fencing token 校验且禁止 force）；携带 `X-Body-Federated-Token` 的 `/api/v1/mesh/*` 请求由对应 handler 执行 fail-closed Ed25519 联邦令牌鉴权，与 Bearer/HMAC 通道并行。
 
 ---
 
@@ -269,6 +270,7 @@ flowchart LR
 - **CLI**：`agent-body feedback anti-entropy`（预览加 `--dry-run`，执行修复加 `--repair`，结构化输出加 `--json`）；
 - **MCP**：`body_state(action="anti_entropy_report"|"anti_entropy_repair")`；
 - **Web API**：`GET /api/v1/feedback/anti-entropy` 与 `POST /api/v1/feedback/anti-entropy/repair`（WebServer 直连 `Storage`，与 CLI / MCP 达成 6D 全对等，且修复路径已同步刷新正文与分段）。
+- **守护进程 opt-in 零破坏自愈**：`BackgroundScheduler` Step 7.5 默认严格只读（`anti_entropy_repairs_applied = 0`）；仅在显式设置 `AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY=1|true|yes` 且 `health_score < 95.0 && total_defects > 0` 时调用 `AntiEntropyEngine::repair(storage, false)`（不删除磁盘文件）。当外部仓库不存在 `user_feedback.md` 时，`FeedbackEngine` 不再在 cwd 静默建文件，而自动回退至既有 `audit_events`（`category="feedback"`, `action="feedback_record"`, `source_channel="feedback"`）。
 
 ---
 
@@ -285,6 +287,7 @@ flowchart LR
 | `AGENT_BODY_AUDIT_OUTBOX_PATH` | 字符串路径 | `~/.agent-body/audit-outbox.jsonl` | 审计 Outbox 缓冲文件路径（`src/storage/canonical.rs`） |
 | `AGENT_BODY_AUDIT_SIGN` | 布尔真值（`1`/`true`/`on`/`yes`） | 读取 `[identity].sign`（单测默认 `false`） | 是否对 JSONL 审计链启用 Ed25519 签名（`src/audit/chain.rs`） |
 | `AGENT_BODY_AUTH_TOKEN` | 非空字符串 | 无（`AGENT_BODY_WEB_TOKEN` 优先于本变量） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`） |
+| `AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY` | 布尔真值（`1`/`true`/`yes`） | `false`（默认严格只读） | 守护进程 Step 7.5 仅在 `health_score < 95.0 && total_defects > 0` 时触发零破坏 `AntiEntropyEngine::repair`（不删磁盘文件）（`src/daemon/scheduler.rs`） |
 | `AGENT_BODY_CAPSULE_TTL_DAYS` | 正整数 `i64`（`> 0`） | `7` | 自动接力胶囊过期天数，手动胶囊永不过期（`src/body/continuity_scope.rs`） |
 | `AGENT_BODY_CLIENT` | 非空字符串 | `"codex"` | Shell Shim 构造 `AgentIdentity` 时的客户端标识（`src/hooks/connectors/shell_shim.rs`） |
 | `AGENT_BODY_CONFIG` | 非空字符串路径 | `~/.agent-body/config.toml` | 指定配置文件路径（优先级低于 `--config`，高于默认路径）（`src/config/mod.rs`、`src/main.rs`、`src/cli_handlers/init.rs`、`src/hooks/client_uninstall.rs`） |

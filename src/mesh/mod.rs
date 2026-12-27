@@ -11,9 +11,14 @@
 pub mod auth;
 pub mod dialogue;
 pub mod federation;
+pub mod http_leases;
 pub mod protocol;
 pub mod security;
 pub mod transfer;
+
+pub use http_leases::{
+    handle_mesh_lock_release, handle_mesh_lock_renew, MeshLockReleaseRequest, MeshLockRenewRequest,
+};
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -144,14 +149,60 @@ pub fn check_peer_read_scope_with_cfg(
     None
 }
 
-fn check_peer_read_scope(req: &HttpRequest, required_scope: &str) -> Option<HttpResponse> {
-    let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
-    check_peer_read_scope_with_cfg(req, required_scope, &cfg.mesh)
+/// 双轨 Mesh 请求鉴权（可注入 `MeshConfig` 与 `NonceReplayCache`）：
+/// 1. 若携带 `X-Body-Federated-Token`，严格走 Ed25519 验签与防重放，**fail-closed 绝不回退 Bearer**；
+/// 2. 否则回退至既有 Bearer Token 常量时间校验与可选 `peer_scopes` 白名单校验。
+pub(crate) fn authorize_mesh_request_with_cfg(
+    req: &HttpRequest,
+    auth_token: &Option<String>,
+    require_token: bool,
+    required_scope: &str,
+    enforce_bearer_peer_scopes: bool,
+    mesh_cfg: &MeshConfig,
+    replay_cache: &federation::NonceReplayCache,
+) -> Option<HttpResponse> {
+    if let Some(res) = federation::verify_mesh_federated_header_with_replay(
+        req,
+        mesh_cfg,
+        required_scope,
+        replay_cache,
+    ) {
+        return res.err();
+    }
+    if let Some(deny) = check_mesh_auth(req, auth_token, require_token) {
+        return Some(deny);
+    }
+    if enforce_bearer_peer_scopes {
+        return check_peer_read_scope_with_cfg(req, required_scope, mesh_cfg);
+    }
+    None
+}
+
+fn authorize_mesh_request(
+    req: &HttpRequest,
+    auth_token: &Option<String>,
+    require_token: bool,
+    required_scope: &str,
+    enforce_bearer_peer_scopes: bool,
+) -> Option<HttpResponse> {
+    if federation::has_federated_token_header(req) || enforce_bearer_peer_scopes {
+        let cfg = crate::config::Config::load_or_default(None).unwrap_or_default();
+        return authorize_mesh_request_with_cfg(
+            req,
+            auth_token,
+            require_token,
+            required_scope,
+            enforce_bearer_peer_scopes,
+            &cfg.mesh,
+            federation::global_replay_cache(),
+        );
+    }
+    check_mesh_auth(req, auth_token, require_token)
 }
 
 /// GET /api/v1/mesh/ping
 pub fn handle_mesh_ping(req: &HttpRequest, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", false) {
         return deny;
     }
     WebResponse::success(serde_json::json!({
@@ -164,7 +215,7 @@ pub fn handle_mesh_ping(req: &HttpRequest, auth_token: &Option<String>) -> HttpR
 
 /// GET /api/v1/mesh/facts
 pub fn handle_mesh_facts(req: &HttpRequest, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", false) {
         return deny;
     }
     WebResponse::success(build_local_facts())
@@ -176,10 +227,7 @@ pub fn handle_mesh_body_manifest(
     storage: &dyn StorageProvider,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, false) {
-        return deny;
-    }
-    if let Some(deny) = check_peer_read_scope(req, "read:facts") {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", true) {
         return deny;
     }
     let body_id = crate::body::manifest::compute_body_id();
@@ -212,7 +260,7 @@ pub fn handle_mesh_body_manifest(
 
 /// GET /api/v1/mesh/locks
 pub fn handle_mesh_locks(req: &HttpRequest, storage: &dyn StorageProvider, auth_token: &Option<String>) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, false) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:locks", false) {
         return deny;
     }
     match storage.list_coordination_locks(None) {
@@ -227,7 +275,7 @@ pub fn handle_mesh_lock_acquire(
     storage: Arc<dyn StorageProvider>,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, true) {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, true, "write:locks", false) {
         return deny;
     }
     let lock_req: LockRequest = match req.json() {
@@ -247,10 +295,7 @@ pub fn handle_mesh_graph(
     storage: &dyn StorageProvider,
     auth_token: &Option<String>,
 ) -> HttpResponse {
-    if let Some(deny) = check_mesh_auth(req, auth_token, false) {
-        return deny;
-    }
-    if let Some(deny) = check_peer_read_scope(req, "read:facts") {
+    if let Some(deny) = authorize_mesh_request(req, auth_token, false, "read:facts", true) {
         return deny;
     }
     let decoded_q = req
@@ -403,7 +448,7 @@ impl MeshClient {
         Err(anyhow!("未配置 [mesh].shared_secret 或 [web].auth_token，无法对 MeshEnvelope 签名"))
     }
 
-    fn request(&self, peer: &str, method: &str, path: &str, body: Option<Value>) -> PeerResult {
+    pub(super) fn request(&self, peer: &str, method: &str, path: &str, body: Option<Value>) -> PeerResult {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::NetMeshRpc);
         let peer_owned = peer.trim_end_matches('/').to_string();
         let peer_url = match crate::mesh::security::validate_peer_url(&peer_owned, &self.peers) {

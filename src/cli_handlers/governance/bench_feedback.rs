@@ -119,19 +119,33 @@ pub(super) fn handle_bench(action: BenchCommands, cfg: &Config, storage: Storage
 #[allow(unused_variables)]
 pub(super) fn handle_feedback(action: FeedbackCommands, cfg: &Config, storage: Storage) -> Result<()> {
         let t0 = std::time::Instant::now();
-        let fb_path = agent_body::feedback::FeedbackEngine::default_feedback_path();
+        let fb_opt = agent_body::feedback::FeedbackEngine::find_existing_feedback_path();
         match action {
             FeedbackCommands::List => {
-                let items = agent_body::feedback::FeedbackEngine::list_items(&fb_path)?;
-                println!("📋 反馈总账 ({}, 共 {} 条):", fb_path.display(), items.len());
+                let (label, items) = match fb_opt.as_deref() {
+                    Some(fb_path) => (
+                        fb_path.display().to_string(),
+                        agent_body::feedback::FeedbackEngine::list_items(fb_path)?,
+                    ),
+                    None => (
+                        "storage:audit_events".to_string(),
+                        agent_body::feedback::FeedbackEngine::list_items_from_storage(&storage, 200)?,
+                    ),
+                };
+                println!("📋 反馈总账 ({}, 共 {} 条):", label, items.len());
                 for it in &items {
                     println!("  - [{}][{}] {} ({})", it.id, it.priority, it.title, it.status);
                 }
             }
             FeedbackCommands::Add { category, priority, title, evidence, target } => {
-                let item = agent_body::feedback::FeedbackEngine::add_item(
-                    &fb_path, &category, &priority, &title, &evidence, &target,
-                )?;
+                let item = match fb_opt.as_deref() {
+                    Some(fb_path) => agent_body::feedback::FeedbackEngine::add_item(
+                        fb_path, &category, &priority, &title, &evidence, &target,
+                    )?,
+                    None => agent_body::feedback::FeedbackEngine::record_item_to_storage(
+                        &storage, &category, &priority, &title, &evidence, &target,
+                    )?,
+                };
                 println!("✅ 已写入反馈 {}: [{}] {}", item.id, item.priority, item.title);
                 agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
                     storage.provider().as_ref(),
@@ -143,9 +157,12 @@ pub(super) fn handle_feedback(action: FeedbackCommands, cfg: &Config, storage: S
             }
             FeedbackCommands::Sync => {
                 let provider_ref = storage.provider().clone();
-                let added = agent_body::feedback::FeedbackEngine::sync_verified_to_memories(
-                    &fb_path, &storage,
-                )?;
+                let added = match fb_opt.as_deref() {
+                    Some(fb_path) => agent_body::feedback::FeedbackEngine::sync_verified_to_memories(
+                        fb_path, &storage,
+                    )?,
+                    None => 0,
+                };
                 println!("✅ 已将 {} 条已验证反馈沉淀至长期记忆库 (memories)", added);
                 agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
                     provider_ref.as_ref(),
@@ -186,9 +203,11 @@ pub(super) fn handle_feedback(action: FeedbackCommands, cfg: &Config, storage: S
                 );
             }
             FeedbackCommands::Probes { auto_heal, auto_feedback, json } => {
+                let probe_fb_path = fb_opt
+                    .unwrap_or_else(agent_body::feedback::FeedbackEngine::default_feedback_path);
                 let rep = agent_body::feedback::probes::SelfEvolutionProbeEngine::run_probes(
                     &storage,
-                    &fb_path,
+                    &probe_fb_path,
                     auto_heal,
                     auto_feedback,
                 )?;

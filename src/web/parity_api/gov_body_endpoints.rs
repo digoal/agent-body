@@ -7,11 +7,16 @@ use crate::storage::{Storage, StorageProvider};
 use crate::web::api::WebResponse;
 use crate::web::http::{HttpRequest, HttpResponse, StatusCode};
 
-pub fn handle_feedback_list() -> HttpResponse {
-    let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
-    match crate::feedback::FeedbackEngine::list_items(&fb_path) {
-        Ok(items) => WebResponse::success(serde_json::json!({
-            "path": fb_path.to_string_lossy(),
+pub fn handle_feedback_list(storage: Arc<dyn StorageProvider>) -> HttpResponse {
+    let result = match crate::feedback::FeedbackEngine::find_existing_feedback_path() {
+        Some(fb_path) => crate::feedback::FeedbackEngine::list_items(&fb_path)
+            .map(|items| (fb_path.to_string_lossy().to_string(), items)),
+        None => crate::feedback::FeedbackEngine::list_items_from_storage(&Storage::new(storage), 200)
+            .map(|items| ("storage:audit_events".to_string(), items)),
+    };
+    match result {
+        Ok((path_label, items)) => WebResponse::success(serde_json::json!({
+            "path": path_label,
             "count": items.len(),
             "items": items,
         })),
@@ -37,7 +42,7 @@ pub fn handle_feedback_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>
         Ok(b) => b,
         Err(e) => return WebResponse::error(StatusCode::BAD_REQUEST, &format!("Invalid JSON: {}", e)),
     };
-    let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
+    let fb_opt = crate::feedback::FeedbackEngine::find_existing_feedback_path();
     let action = body.action.as_deref().unwrap_or("sync");
     match action {
         "add" => {
@@ -46,7 +51,18 @@ pub fn handle_feedback_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>
             let title = body.title.as_deref().unwrap_or("");
             let evidence = body.evidence.as_deref().unwrap_or("");
             let target = body.target.as_deref().unwrap_or("");
-            match crate::feedback::FeedbackEngine::add_item(&fb_path, cat, prio, title, evidence, target) {
+            let res = match fb_opt.as_deref() {
+                Some(fb_path) => {
+                    crate::feedback::FeedbackEngine::add_item(fb_path, cat, prio, title, evidence, target)
+                }
+                None => {
+                    let st = Storage::new(storage.clone());
+                    crate::feedback::FeedbackEngine::record_item_to_storage(
+                        &st, cat, prio, title, evidence, target,
+                    )
+                }
+            };
+            match res {
                 Ok(item) => {
                     crate::benchmark::ledger::EffectivenessLedger::record_channel_call(
                         storage.as_ref(),
@@ -71,9 +87,11 @@ pub fn handle_feedback_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>
             let st = Storage::new(storage.clone());
             let auto_heal = body.auto_heal.unwrap_or(true);
             let auto_feedback = body.auto_feedback.unwrap_or(false);
+            let probe_fb_path =
+                fb_opt.unwrap_or_else(crate::feedback::FeedbackEngine::default_feedback_path);
             match crate::feedback::probes::SelfEvolutionProbeEngine::run_probes(
                 &st,
-                &fb_path,
+                &probe_fb_path,
                 auto_heal,
                 auto_feedback,
             ) {
@@ -82,8 +100,14 @@ pub fn handle_feedback_post(req: &HttpRequest, storage: Arc<dyn StorageProvider>
             }
         }
         _ => {
-            let st = Storage::new(storage.clone());
-            match crate::feedback::FeedbackEngine::sync_verified_to_memories(&fb_path, &st) {
+            let res = match fb_opt.as_deref() {
+                Some(fb_path) => {
+                    let st = Storage::new(storage.clone());
+                    crate::feedback::FeedbackEngine::sync_verified_to_memories(fb_path, &st)
+                }
+                None => Ok(0),
+            };
+            match res {
                 Ok(added) => {
                     crate::benchmark::ledger::EffectivenessLedger::record_channel_call(
                         storage.as_ref(),
@@ -183,10 +207,10 @@ pub fn handle_audit_evolve(req: &HttpRequest, storage: Arc<dyn StorageProvider>)
         Err(resp) => return resp,
     };
     let st = Storage::new(storage);
-    let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
+    let fb_path = crate::feedback::FeedbackEngine::find_existing_feedback_path();
     match crate::audit::AuditEvolutionAnalyzer::run_evolution_cycle(
         &st,
-        Some(&fb_path),
+        fb_path.as_deref(),
         body.auto_feedback.unwrap_or(false),
         body.min_hits.unwrap_or(3),
     ) {

@@ -674,6 +674,27 @@ mod tests {
         let stale_resp = handle_assets_register(&stale_req, storage.as_ref());
         assert_eq!(stale_resp.status, StatusCode::CONFLICT);
 
+        let other_req = post_json_req(
+            "/api/v1/assets/register",
+            serde_json::json!({
+                "path": "/tmp/web-guarded-asset.rs",
+                "asset_type": "script",
+                "holder_agent": "other-agent"
+            }),
+        );
+        let other_resp = handle_assets_register(&other_req, storage.as_ref());
+        assert_eq!(other_resp.status, StatusCode::CONFLICT);
+
+        let omitted_req = post_json_req(
+            "/api/v1/assets/register",
+            serde_json::json!({
+                "path": "/tmp/web-guarded-asset.rs",
+                "asset_type": "script"
+            }),
+        );
+        let omitted_resp = handle_assets_register(&omitted_req, storage.as_ref());
+        assert_eq!(omitted_resp.status, StatusCode::CONFLICT);
+
         let ok_req = post_json_req(
             "/api/v1/assets/register",
             serde_json::json!({

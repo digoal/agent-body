@@ -15,21 +15,30 @@ use super::{
 };
 
 fn send_sigterm_safe(pid: u32) -> Result<String> {
-    #[cfg(unix)]
-    {
-        let status = Command::new("/bin/kill")
-            .args(["-TERM", &pid.to_string()])
-            .status()
-            .with_context(|| format!("调用 /bin/kill 失败 (pid={})", pid))?;
-        if status.success() {
-            Ok(format!("已发送 SIGTERM 至 pid={}", pid))
-        } else {
-            bail!("SIGTERM 失败 (pid={}, status={})", pid, status)
-        }
+    crate::platform::terminate_pid_graceful(pid)
+}
+
+fn is_valid_container_id(cid: &str) -> bool {
+    !cid.is_empty()
+        && !cid.starts_with('-')
+        && cid.len() <= 128
+        && cid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn stop_container_best_effort(cid: &str) -> String {
+    if !is_valid_container_id(cid) {
+        return format!("停容器跳过：非法 container_id `{}`", cid);
     }
-    #[cfg(not(unix))]
-    {
-        Ok(format!("非 Unix 平台安全降级：未自动终止 pid={}", pid))
+    match Command::new("docker").args(["stop", cid]).output() {
+        Ok(out) if out.status.success() => format!("已停止容器 {}", cid),
+        Ok(out) => format!(
+            "停容器降级跳过 ({}): {}",
+            cid,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(err) => format!("Docker 不可用（降级跳过 {}）: {}", cid, err),
     }
 }
 
@@ -243,7 +252,21 @@ pub fn reclaim_session_with_options(
             .unwrap_or_else(|| e.id.clone());
 
         if e.disposition == ResourceDisposition::ReusableEnv {
+            let trimmed_cid = e
+                .container_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             if dry_run {
+                let mut reason =
+                    "dry-run：将生成脱敏备忘笔记并优雅停止对应服务进程".to_string();
+                if let Some(cid) = trimmed_cid {
+                    if is_valid_container_id(cid) {
+                        reason.push_str(&format!("，并停止容器 `{}`", cid));
+                    } else {
+                        reason.push_str(&format!("（检测到非法容器 ID `{}`，将跳过停容器）", cid));
+                    }
+                }
                 items.push(ReclaimActionItem {
                     id: e.id,
                     kind: e.kind,
@@ -252,7 +275,7 @@ pub fn reclaim_session_with_options(
                     action: "would_park_with_note".to_string(),
                     outcome: "dry_run".to_string(),
                     note_path: Some(resolved_note_dir.to_string_lossy().to_string()),
-                    reason: "dry-run：将生成脱敏备忘笔记并优雅停止对应服务进程".to_string(),
+                    reason,
                 });
                 continue;
             }
@@ -268,6 +291,9 @@ pub fn reclaim_session_with_options(
                 } else if alive {
                     note_reason.push_str("; PID 复用保护：命令行不匹配，未发信号");
                 }
+            }
+            if let Some(cid) = trimmed_cid {
+                note_reason.push_str(&format!("; {}", stop_container_best_effort(cid)));
             }
             mark_status(ledger_dir, &e, ResourceStatus::ParkedWithNote)?;
             parked_count += 1;
@@ -442,8 +468,8 @@ pub fn reclaim_session_with_options(
                 }
             }
             ResourceKind::DockerContainer => {
-                let cid = e.container_id.as_deref().unwrap_or("");
-                if cid.is_empty() {
+                let cid = e.container_id.as_deref().map(str::trim).unwrap_or("");
+                if cid.is_empty() || !is_valid_container_id(cid) {
                     skipped_count += 1;
                     if !dry_run {
                         mark_status(ledger_dir, &e, ResourceStatus::Skipped)?;
@@ -453,10 +479,19 @@ pub fn reclaim_session_with_options(
                         kind: e.kind,
                         disposition: e.disposition,
                         target,
-                        action: "skip_no_container".to_string(),
+                        action: if cid.is_empty() {
+                            "skip_no_container"
+                        } else {
+                            "skip_invalid_container"
+                        }
+                        .to_string(),
                         outcome: "skipped".to_string(),
                         note_path: None,
-                        reason: "缺少 container_id，安全跳过".to_string(),
+                        reason: if cid.is_empty() {
+                            "缺少 container_id，安全跳过".to_string()
+                        } else {
+                            format!("非法 container_id `{}`，拒绝执行 docker stop", cid)
+                        },
                     });
                 } else if dry_run {
                     items.push(ReclaimActionItem {
@@ -969,5 +1004,66 @@ mod tests {
         assert!(c1.contains("54401") && !c1.contains("54402"));
         assert!(c2.contains("54402") && !c2.contains("54401"));
         Ok(())
+    }
+
+    #[test]
+    fn test_reusable_env_container_id_validation_and_dry_run() -> Result<()> {
+        assert!(is_valid_container_id("pg-demo_1.0"));
+        for bad in ["", "-f", "--all", "pg;rm", "pg id", "pg$(id)"] {
+            assert!(!is_valid_container_id(bad), "expected reject for {bad:?}");
+        }
+        let dir = tempdir()?;
+        let ledger_dir = dir.path().join("ledgers");
+        let note_dir = dir.path().join("notes");
+        let allowed_tmp = dir.path().join("allowed_tmp");
+        fs::create_dir_all(&allowed_tmp)?;
+        register_resource_in_dir(
+            &ledger_dir,
+            RegisterResourceInput {
+                session_id: "sess-cid".to_string(),
+                kind: ResourceKind::ReusableEnv,
+                disposition: Some(ResourceDisposition::ReusableEnv),
+                id: Some("cid-valid".to_string()),
+                path: None,
+                pid: None,
+                port: Some(15433),
+                command: None,
+                container_id: Some("ab-test-nonexistent-pg".to_string()),
+                purpose: "有效容器环境".to_string(),
+            },
+        )?;
+        register_resource_in_dir(
+            &ledger_dir,
+            RegisterResourceInput {
+                session_id: "sess-cid".to_string(),
+                kind: ResourceKind::ReusableEnv,
+                disposition: Some(ResourceDisposition::ReusableEnv),
+                id: Some("cid-bad".to_string()),
+                path: None,
+                pid: None,
+                port: Some(15434),
+                command: None,
+                container_id: Some("--help;id".to_string()),
+                purpose: "非法容器环境".to_string(),
+            },
+        )?;
+        let dry = reclaim_session_with_options(&ledger_dir, "sess-cid", true, Some(&note_dir), std::slice::from_ref(&allowed_tmp))?;
+        assert!(dry.items[0].reason.contains("ab-test-nonexistent-pg"));
+        assert!(dry.items[1].reason.contains("非法容器 ID"));
+        let applied = reclaim_session_with_options(&ledger_dir, "sess-cid", false, Some(&note_dir), &[allowed_tmp])?;
+        assert_eq!(applied.parked_count, 2);
+        assert!(applied.items[1].reason.contains("非法 container_id"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_check_pid_status_preserves_reuse_protection() {
+        let my_pid = std::process::id();
+        let (alive, matched) = check_pid_status(my_pid, Some("__unlikely_binary_name_999__"));
+        assert!(alive);
+        assert_eq!(matched, Some(false));
+        let (dead, dead_match) = check_pid_status(0, Some("anything"));
+        assert!(!dead);
+        assert_eq!(dead_match, None);
     }
 }

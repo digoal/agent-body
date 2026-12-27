@@ -385,6 +385,28 @@ pub fn capture_from_post_tool_in_dir(
 }
 
 pub(super) fn check_pid_status(pid: u32, expected_cmd: Option<&str>) -> (bool, Option<bool>) {
+    if pid == 0 {
+        return (false, None);
+    }
+    let expected_tok = expected_cmd
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|exp| {
+            exp.split_whitespace()
+                .next()
+                .unwrap_or("")
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        });
+    if let Some(cmdline) = crate::platform::process_cmdline(pid) {
+        let live_cmd = cmdline.to_ascii_lowercase();
+        let matches = expected_tok
+            .as_deref()
+            .map(|tok| tok.is_empty() || live_cmd.contains(tok));
+        return (true, matches);
+    }
     let mut sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::new()),
     );
@@ -395,24 +417,9 @@ pub(super) fn check_pid_status(pid: u32, expected_cmd: Option<&str>) -> (bool, O
     };
     let live_cmd = proc_info.cmd().join(" ").to_ascii_lowercase();
     let live_name = proc_info.name().to_ascii_lowercase();
-    let matches = expected_cmd
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|exp| {
-            let exp_tok = exp
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if exp_tok.is_empty() {
-                true
-            } else {
-                live_cmd.contains(&exp_tok) || live_name.contains(&exp_tok)
-            }
-        });
+    let matches = expected_tok
+        .as_deref()
+        .map(|tok| tok.is_empty() || live_cmd.contains(tok) || live_name.contains(tok));
     (true, matches)
 }
 

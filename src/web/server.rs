@@ -362,12 +362,14 @@ impl WebServer {
             || req.path.starts_with("/api/v1/mesh/");
         let is_mesh = req.path.starts_with("/api/v1/mesh/");
 
-        // /api/v1/mesh/dialogue 与 /api/v1/mesh/transfer 内置 MeshEnvelope v1.0 HMAC-SHA256 零信任签名校验
+        // /api/v1/mesh/dialogue 与 /api/v1/mesh/transfer 内置 MeshEnvelope v1.0 HMAC-SHA256 零信任签名校验；
+        // 携带 X-Body-Federated-Token 的 /api/v1/mesh/* 请求交由各 handler 执行 fail-closed Ed25519 双轨鉴权。
         let uses_envelope_auth = matches!(
             req.path.as_str(),
             "/api/v1/mesh/dialogue" | "/api/v1/mesh/transfer"
         );
-        if !uses_envelope_auth {
+        let uses_federated_auth = is_mesh && crate::mesh::federation::has_federated_token_header(req);
+        if !uses_envelope_auth && !uses_federated_auth {
             if let Some(mut err_resp) =
                 check_write_or_sensitive_auth(req, auth_token, enforce_token_for_writes)
             {
@@ -475,7 +477,7 @@ impl WebServer {
             (Method::Get, "/api/v1/benchmark/compare") => parity_api::handle_benchmark_compare(req, storage.as_ref()),
             (Method::Get, "/api/v1/benchmark/competitors") => parity_api::handle_benchmark_competitors(req, storage),
             (Method::Post, "/api/v1/benchmark/reset") => parity_api::handle_benchmark_reset(storage.as_ref()),
-            (Method::Get, "/api/v1/feedback") => parity_api::handle_feedback_list(),
+            (Method::Get, "/api/v1/feedback") => parity_api::handle_feedback_list(storage.clone()),
             (Method::Post, "/api/v1/feedback") => parity_api::handle_feedback_post(req, storage.clone()),
             (Method::Get, "/api/v1/audit/events") => parity_api::handle_audit_query(req, storage.clone()),
             (Method::Get, "/api/v1/audit/summary") => parity_api::handle_audit_summary(req, storage.clone()),
@@ -526,6 +528,8 @@ impl WebServer {
             (Method::Post, "/api/v1/scan-policies") => parity_api::handle_scan_policies_upsert(req, storage),
             (Method::Delete, "/api/v1/scan-policies") => parity_api::handle_scan_policies_delete(req, storage),
             (Method::Post, "/api/v1/mesh/locks/acquire") => crate::mesh::handle_mesh_lock_acquire(req, storage, auth_token),
+            (Method::Post, "/api/v1/mesh/locks/renew") => crate::mesh::http_leases::handle_mesh_lock_renew(req, storage, auth_token),
+            (Method::Post, "/api/v1/mesh/locks/release") => crate::mesh::http_leases::handle_mesh_lock_release(req, storage, auth_token),
             (Method::Get, "/metrics") | (Method::Get, "/api/v1/metrics") => {
                 let text = crate::body::perf::render_flagship_prometheus_metrics(
                     storage.as_ref(),

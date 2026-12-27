@@ -62,29 +62,47 @@ impl DeadlockDetector {
         wait_queue: &[LockWaitEntry],
         pending_request: Option<(&str, Option<&str>, &str, &str, &str)>,
     ) -> DeadlockReport {
+        // 预先归一化全部活跃锁（避免在 wait_queue × active_locks 双层循环内重复触发 canonicalize）
+        let normalized_locks: Vec<(String, &str, &str, String)> = active_locks
+            .iter()
+            .map(|lock| {
+                let holder_key = Self::owner_key(
+                    &lock.holder_agent,
+                    crate::storage::capabilities::extract_lock_session_id(lock.metadata.as_ref()),
+                );
+                let norm_rid = Self::normalize_for_conflict(&lock.resource_type, &lock.resource_id);
+                (
+                    holder_key,
+                    lock.resource_type.as_str(),
+                    lock.scope.as_str(),
+                    norm_rid,
+                )
+            })
+            .collect();
+
         // 邻接表: waiter_key -> Vec<(holder_key, resource_desc)>
         let mut adj: HashMap<String, Vec<(String, String)>> = HashMap::new();
         let mut edge_count = 0usize;
 
         let mut add_wait_edges = |waiter_key: &str, rt: &str, rid: &str, req_scope: &str| {
-            for lock in active_locks {
-                let holder_key = Self::owner_key(
-                    &lock.holder_agent,
-                    crate::storage::capabilities::extract_lock_session_id(lock.metadata.as_ref()),
-                );
+            let norm_rid = Self::normalize_for_conflict(rt, rid);
+            for (idx, (holder_key, lock_rt, lock_scope, lock_norm_id)) in
+                normalized_locks.iter().enumerate()
+            {
                 if holder_key == waiter_key {
                     continue;
                 }
                 if req_scope.eq_ignore_ascii_case("shared")
-                    && lock.scope.eq_ignore_ascii_case("shared")
+                    && lock_scope.eq_ignore_ascii_case("shared")
                 {
                     continue;
                 }
-                if Self::resources_conflict(rt, rid, &lock.resource_type, &lock.resource_id) {
+                if Self::resources_conflict_normalized(rt, &norm_rid, lock_rt, lock_norm_id) {
+                    let lock = &active_locks[idx];
                     let res_desc = format!("{}:{}", lock.resource_type, lock.resource_id);
                     adj.entry(waiter_key.to_string())
                         .or_default()
-                        .push((holder_key, res_desc));
+                        .push((holder_key.clone(), res_desc));
                     edge_count += 1;
                 }
             }
@@ -194,23 +212,27 @@ impl DeadlockDetector {
         state.insert(node.to_string(), 2);
     }
 
-    /// 判断两个资源是否存在互斥冲突（含目录祖先后代传递）
-    fn resources_conflict(rt_a: &str, rid_a: &str, rt_b: &str, rid_b: &str) -> bool {
-        if rt_a == rt_b && rid_a == rid_b {
+    /// 仅对目录/文件资源做一次路径归一化，其余资源类型原样保留
+    fn normalize_for_conflict(rt: &str, rid: &str) -> String {
+        if rt == "directory" || rt == "file" {
+            crate::coordination::lock_registry::LockRegistry::normalize_resource_id(
+                &crate::coordination::lock_registry::ResourceType::from_str_loose(rt),
+                rid,
+            )
+        } else {
+            rid.to_string()
+        }
+    }
+
+    /// 基于已归一化资源标识判断两个资源是否存在互斥冲突（纯内存比较，零文件系统 syscall）
+    fn resources_conflict_normalized(rt_a: &str, norm_a: &str, rt_b: &str, norm_b: &str) -> bool {
+        if rt_a == rt_b && norm_a == norm_b {
             return true;
         }
-        // 目录/文件层级互斥传递（统一归一化后再做祖先/后代比较，避免相对路径或符号链接漏检）
+        // 目录/文件层级互斥传递（调用方已完成归一化，直接做组件级祖先/后代比较）
         if (rt_a == "directory" || rt_a == "file") && (rt_b == "directory" || rt_b == "file") {
-            let norm_a = crate::coordination::lock_registry::LockRegistry::normalize_resource_id(
-                &crate::coordination::lock_registry::ResourceType::from_str_loose(rt_a),
-                rid_a,
-            );
-            let norm_b = crate::coordination::lock_registry::LockRegistry::normalize_resource_id(
-                &crate::coordination::lock_registry::ResourceType::from_str_loose(rt_b),
-                rid_b,
-            );
-            let pa = Path::new(&norm_a);
-            let pb = Path::new(&norm_b);
+            let pa = Path::new(norm_a);
+            let pb = Path::new(norm_b);
             if pa.starts_with(pb) || pb.starts_with(pa) {
                 return true;
             }
@@ -307,5 +329,45 @@ mod tests {
         assert_eq!(rep.cycles.len(), 1);
         assert!(rep.cycles[0].cycle_agents.contains(&"agent-x#s1".to_string()));
         assert!(rep.cycles[0].cycle_agents.contains(&"agent-x#s2".to_string()));
+    }
+
+    #[test]
+    fn test_symlink_and_dotdot_directory_ancestor_deadlock_equivalence() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real_dir = dir.path().join("real_work");
+        let sub_dir = real_dir.join("sub");
+        std::fs::create_dir_all(&sub_dir).expect("create_dir_all");
+        let real_file = real_dir.join("target.rs");
+        std::fs::write(&real_file, "fn ok() {}\n").expect("write");
+
+        let dotdot_file = sub_dir.join("..").join("target.rs");
+        let locks = vec![
+            make_lock("directory", &real_dir.to_string_lossy(), "agent-a"),
+            make_lock("port", "9100", "agent-b"),
+        ];
+        let waits = vec![make_wait("port", "9100", "agent-a")];
+
+        let rep_dotdot = DeadlockDetector::detect(
+            &locks,
+            &waits,
+            Some(("agent-b", "file", &dotdot_file.to_string_lossy())),
+        );
+        assert!(rep_dotdot.has_deadlock, "dot-dot 归一化路径应与真实祖先目录构成死锁");
+
+        #[cfg(unix)]
+        {
+            let link_dir = dir.path().join("link_work");
+            std::os::unix::fs::symlink(&real_dir, &link_dir).expect("symlink");
+            let linked_file = link_dir.join("target.rs");
+            let rep_symlink = DeadlockDetector::detect(
+                &locks,
+                &waits,
+                Some(("agent-b", "file", &linked_file.to_string_lossy())),
+            );
+            assert!(
+                rep_symlink.has_deadlock,
+                "符号链接目录路径应与真实祖先目录构成死锁"
+            );
+        }
     }
 }

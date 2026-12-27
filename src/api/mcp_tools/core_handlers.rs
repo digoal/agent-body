@@ -793,4 +793,92 @@ mod tests {
         assert_eq!(brief_outs[0].as_bytes(), brief_outs[1].as_bytes());
         assert_eq!(brief_outs[1].as_bytes(), brief_outs[2].as_bytes());
     }
+
+    #[test]
+    fn test_body_asset_register_enforces_lock_and_fencing_guard() {
+        use crate::coordination::{CoordinationEngine, LockRequest, LockResult, LockScope, ResourceType};
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked_dir = dir.path().join("guarded");
+        std::fs::create_dir_all(&locked_dir).unwrap();
+        let locked_file = locked_dir.join("asset.rs");
+        std::fs::write(&locked_file, "fn guarded() {}\n").unwrap();
+        let free_file = dir.path().join("free.rs");
+        std::fs::write(&free_file, "fn free() {}\n").unwrap();
+
+        let storage = Storage::open(&dir.path().join("body.db")).unwrap();
+        let reg = McpToolRegistry::new(storage.clone());
+
+        // Unlocked path succeeds
+        let ok_free = reg.call_core_tool_inner(
+            "body_asset_register",
+            &serde_json::json!({
+                "path": free_file.to_string_lossy(),
+                "type": "script"
+            }),
+        );
+        assert!(ok_free.is_ok(), "unlocked asset register should succeed: {ok_free:?}");
+
+        // Acquire exclusive lock on ancestor dir for agent-owner
+        let coord = CoordinationEngine::new(storage.provider().clone());
+        let token = match coord
+            .try_acquire(&LockRequest {
+                resource_type: ResourceType::Directory,
+                resource_id: locked_dir.to_string_lossy().to_string(),
+                scope: LockScope::Exclusive,
+                holder_agent: "agent-owner".to_string(),
+                holder_pid: None,
+                ttl_seconds: 120,
+                metadata: None,
+            })
+            .expect("acquire dir lock")
+        {
+            LockResult::Granted { fencing_token, .. } => fencing_token,
+            other => panic!("expected Granted lock, got {other:?}"),
+        };
+
+        // Other agent / omitted holder rejected fail-closed
+        let err_other = reg.call_core_tool_inner(
+            "body_asset_register",
+            &serde_json::json!({
+                "path": locked_file.to_string_lossy(),
+                "type": "script",
+                "holder_agent": "agent-other"
+            }),
+        );
+        assert!(err_other.is_err(), "other agent must be rejected under ancestor dir lock");
+
+        let err_omitted = reg.call_core_tool_inner(
+            "body_asset_register",
+            &serde_json::json!({
+                "path": locked_file.to_string_lossy(),
+                "type": "script"
+            }),
+        );
+        assert!(err_omitted.is_err(), "omitted holder must be rejected under exclusive lock");
+
+        // Stale fencing token rejected
+        let err_stale = reg.call_core_tool_inner(
+            "body_asset_register",
+            &serde_json::json!({
+                "path": locked_file.to_string_lossy(),
+                "type": "script",
+                "holder_agent": "agent-owner",
+                "fencing_token": token + 1
+            }),
+        );
+        assert!(err_stale.is_err(), "stale fencing_token must be rejected");
+
+        // Matching owner and active fencing token succeeds
+        let ok_owner = reg.call_core_tool_inner(
+            "body_asset_register",
+            &serde_json::json!({
+                "path": locked_file.to_string_lossy(),
+                "type": "script",
+                "holder_agent": "agent-owner",
+                "fencing_token": token
+            }),
+        );
+        assert!(ok_owner.is_ok(), "matching owner + token should succeed: {ok_owner:?}");
+    }
 }

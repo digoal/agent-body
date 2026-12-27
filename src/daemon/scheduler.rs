@@ -40,9 +40,65 @@ pub struct SchedulerCycleReport {
     #[serde(default)]
     pub anti_entropy_health_score: f64,
     #[serde(default)]
+    pub anti_entropy_repairs_applied: usize,
+    #[serde(default)]
     pub core_elapsed_ms: u64,
     #[serde(default)]
     pub enrichment_elapsed_ms: u64,
+}
+
+fn should_auto_repair_anti_entropy(raw: Option<&str>) -> bool {
+    raw.map(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes"
+        )
+    })
+    .unwrap_or(false)
+}
+
+fn count_anti_entropy_repairs(
+    rep: &crate::feedback::anti_entropy::AntiEntropyRepairReport,
+) -> usize {
+    rep.missing_assets_marked
+        + rep.drifted_assets_refreshed
+        + rep.missing_segment_assets_refreshed
+        + rep.orphan_segments_deleted
+        + rep.dangling_links_deleted
+        + rep.zombie_skills_marked
+        + rep.zombie_mcps_marked
+        + rep.zombie_artifacts_marked
+        + rep.expired_memories_archived
+        + rep.fts_tables_rebuilt.len()
+}
+
+fn maybe_auto_repair_anti_entropy(
+    storage: &Storage,
+    ae: &crate::feedback::anti_entropy::AntiEntropyReport,
+    auto_repair_enabled: bool,
+) -> (f64, usize) {
+    if !auto_repair_enabled || ae.health_score >= 95.0 || ae.total_defects == 0 {
+        return (ae.health_score, 0);
+    }
+    match crate::feedback::anti_entropy::AntiEntropyEngine::repair(storage, false) {
+        Ok(rep) => {
+            let applied = count_anti_entropy_repairs(&rep);
+            println!(
+                "[Scheduler][AntiEntropy] opt-in 零破坏自愈完成: repaired={}, score {:.1} -> {:.1} (Δ{:+.1}, warnings={}, elapsed={}μs)",
+                applied,
+                rep.before_health_score,
+                rep.after_health_score,
+                rep.delta_score,
+                rep.warnings.len(),
+                rep.elapsed_us
+            );
+            (rep.after_health_score, applied)
+        }
+        Err(e) => {
+            eprintln!("[Scheduler][AntiEntropy][WARN] opt-in 零破坏修复失败: {}", e);
+            (ae.health_score, 0)
+        }
+    }
 }
 
 fn default_scheduler_vqueue() -> Arc<VirtualQueueScheduler> {
@@ -199,8 +255,10 @@ impl BackgroundScheduler {
             }
         }
 
-        // 7.5 抗熵增 6 维只读健康审计（绝不自动删除磁盘文件）
-        let anti_entropy_health_score =
+        // 7.5 抗熵增 6 维健康审计（默认严格只读；仅在 AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY=1/true/yes 且 score<95 & defects>0 时执行零破坏自愈，绝不自动删除磁盘文件）
+        let auto_repair_env = std::env::var("AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY").ok();
+        let auto_repair_enabled = should_auto_repair_anti_entropy(auto_repair_env.as_deref());
+        let (anti_entropy_health_score, anti_entropy_repairs_applied) =
             match crate::feedback::anti_entropy::AntiEntropyEngine::audit(&self.storage) {
                 Ok(ae) => {
                     if ae.health_score < 80.0 {
@@ -209,11 +267,11 @@ impl BackgroundScheduler {
                             ae.health_score, ae.status, ae.total_defects
                         );
                     }
-                    ae.health_score
+                    maybe_auto_repair_anti_entropy(&self.storage, &ae, auto_repair_enabled)
                 }
                 Err(e) => {
                     eprintln!("[Scheduler][AntiEntropy][WARN] 抗熵增只读审计失败: {}", e);
-                    100.0
+                    (100.0, 0)
                 }
             };
 
@@ -404,6 +462,7 @@ impl BackgroundScheduler {
             audit_outbox_flushed,
             stale_session_ledgers,
             anti_entropy_health_score,
+            anti_entropy_repairs_applied,
             core_elapsed_ms,
             enrichment_elapsed_ms,
         };
@@ -582,6 +641,100 @@ mod tests {
         assert_eq!(
             val.get("enrichment_elapsed_ms").and_then(|v| v.as_u64()),
             Some(report.enrichment_elapsed_ms)
+        );
+        assert_eq!(decoded.anti_entropy_repairs_applied, 0);
+    }
+
+    #[test]
+    fn test_should_auto_repair_anti_entropy_parsing() {
+        assert!(!should_auto_repair_anti_entropy(None));
+        assert!(!should_auto_repair_anti_entropy(Some("")));
+        assert!(!should_auto_repair_anti_entropy(Some("0")));
+        assert!(!should_auto_repair_anti_entropy(Some("false")));
+        assert!(!should_auto_repair_anti_entropy(Some("no")));
+        assert!(!should_auto_repair_anti_entropy(Some("maybe")));
+
+        assert!(should_auto_repair_anti_entropy(Some("1")));
+        assert!(should_auto_repair_anti_entropy(Some("true")));
+        assert!(should_auto_repair_anti_entropy(Some("TRUE")));
+        assert!(should_auto_repair_anti_entropy(Some(" Yes ")));
+    }
+
+    #[test]
+    fn test_scheduler_anti_entropy_default_readonly_and_opt_in_zero_destruction() {
+        use crate::storage::models::AssetSegmentRecord;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("body.db");
+        let storage = Storage::open(&db_path).expect("open file storage");
+
+        let real_file = dir.path().join("keep_me.md");
+        std::fs::write(&real_file, "# Keep this file on disk\n").expect("write real_file");
+
+        // 注入 2 条孤儿 asset_segments，使健康分 <= 94.0 且 total_defects >= 2
+        for idx in 1..=2 {
+            let orphan_path = dir
+                .path()
+                .join(format!("orphan_{}.md", idx))
+                .to_string_lossy()
+                .to_string();
+            storage
+                .replace_asset_segments(
+                    &orphan_path,
+                    &[AssetSegmentRecord {
+                        id: format!("seg-orphan-{}", idx),
+                        asset_path: orphan_path.clone(),
+                        segment_index: 0,
+                        segment_kind: "paragraph".into(),
+                        locator: "L1-L1".into(),
+                        title: Some("orphan".into()),
+                        content_text: "orphan segment".into(),
+                        semantic_summary: "orphan".into(),
+                        entities_json: "[]".into(),
+                        modality: "text".into(),
+                        extraction_tier: "L1".into(),
+                        content_sha256: format!("sha-{}", idx),
+                        embedding: Vec::new(),
+                        updated_at: None,
+                    }],
+                )
+                .expect("seed orphan segment");
+        }
+
+        let ae_before = crate::feedback::anti_entropy::AntiEntropyEngine::audit(&storage)
+            .expect("audit before");
+        assert!(ae_before.total_defects >= 2);
+        assert!(ae_before.health_score < 95.0);
+
+        // 默认关闭：严格只读，0 写入
+        let (score_ro, applied_ro) = maybe_auto_repair_anti_entropy(&storage, &ae_before, false);
+        assert_eq!(applied_ro, 0);
+        assert_eq!(score_ro, ae_before.health_score);
+        let orphan_1 = dir.path().join("orphan_1.md").to_string_lossy().to_string();
+        assert_eq!(
+            storage
+                .list_asset_segments(&orphan_1, 10)
+                .expect("list orphan 1")
+                .len(),
+            1,
+            "默认只读模式下不得清理孤儿切片"
+        );
+
+        // opt-in 开启：零破坏修复清理孤儿切片，绝不删除磁盘文件
+        let (score_after, applied_after) =
+            maybe_auto_repair_anti_entropy(&storage, &ae_before, true);
+        assert!(applied_after >= 2, "expected >= 2 repairs, got {}", applied_after);
+        assert!(score_after > ae_before.health_score);
+        assert!(
+            real_file.exists(),
+            "opt-in 零破坏自愈绝不能删除磁盘文件"
+        );
+        assert!(
+            storage
+                .list_asset_segments(&orphan_1, 10)
+                .expect("list orphan 1 after")
+                .is_empty(),
+            "孤儿切片应被清理"
         );
     }
 }

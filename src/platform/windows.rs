@@ -4,6 +4,12 @@ use anyhow::{Context, Result};
 use crate::fact::process_net::ListeningPortFact;
 use super::{finalize_ports, make_port_fact, PlatformProbe, PlatformServiceFact};
 
+/// Windows 平台只读命令行探测安全降级（返回 `None`，由调用方回退 `sysinfo`）。
+#[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
+pub(crate) fn process_cmdline(_pid: u32) -> Option<String> {
+    None
+}
+
 /// Windows 探针：`netstat -ano` + `tasklist` + `schtasks`
 ///
 /// 支持英文与常见多语言本地化 Windows `netstat` 监听状态关键词（如 `LISTENING` / `侦听` / `ABHÖREN` / `ÉCOUTE` 等）。

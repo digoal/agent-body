@@ -287,7 +287,7 @@ impl EvolutionCollector {
         let ab_report = ShadowAbEngine::build_ab_report(storage, cfg, window, 200)
             .map_err(|err| eprintln!("[EvolutionCollector][WARN] 汇总 Shadow A/B 报告失败: {}", err))
             .ok();
-        let open_feedback = load_open_feedback_items();
+        let open_feedback = load_open_feedback_items(storage);
 
         let existing_daily = resolved_dir.as_ref().map(|d| load_harvest_jsonl(&Self::daily_harvest_path(d))).unwrap_or_default();
         let fresh = run_harvester(storage, resolved_dir.as_deref(), window, 10)?;
@@ -398,8 +398,12 @@ fn load_harvest_jsonl(path: &Path) -> Vec<HarvestedCase> {
         .unwrap_or_default()
 }
 
-fn load_open_feedback_items() -> Vec<FeedbackItem> {
-    FeedbackEngine::list_items(&FeedbackEngine::default_feedback_path())
+fn load_open_feedback_items(storage: &Storage) -> Vec<FeedbackItem> {
+    let items = match FeedbackEngine::find_existing_feedback_path() {
+        Some(path) => FeedbackEngine::list_items(&path),
+        None => FeedbackEngine::list_items_from_storage(storage, 200),
+    };
+    items
         .unwrap_or_default()
         .into_iter()
         .filter(|it| {

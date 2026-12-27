@@ -168,10 +168,10 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                 min_hits,
                 json,
             } => {
-                let fb_path = agent_body::feedback::FeedbackEngine::default_feedback_path();
+                let fb_path = agent_body::feedback::FeedbackEngine::find_existing_feedback_path();
                 let rep = AuditEvolutionAnalyzer::run_evolution_cycle(
                     &storage,
-                    Some(&fb_path),
+                    fb_path.as_deref(),
                     auto_feedback,
                     min_hits,
                 )?;

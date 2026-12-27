@@ -394,6 +394,19 @@ pub(crate) fn enforce_http_policy_with_policy(
                 pick_str(&["resource_id", "path", "target", "peer"]),
             ));
         }
+        (Method::Post, "/api/v1/mesh/locks/renew") => {
+            // 复用 src/body/policy.rs 中 `acquire | renew => lock_acquire` 的既有 PDP 动作分类
+            actions.push((
+                "lock_acquire",
+                pick_str(&["resource_id", "lock_id", "path", "target", "peer"]),
+            ));
+        }
+        (Method::Post, "/api/v1/mesh/locks/release") => {
+            actions.push((
+                "lock_release",
+                pick_str(&["resource_id", "lock_id", "path", "target", "peer"]),
+            ));
+        }
         (Method::Post, "/api/v1/demo/run") => {
             actions.push(("demo_run", pick_str(&["scenario", "target", "path"])));
         }
@@ -573,6 +586,8 @@ mod tests {
             (Method::Post, "/api/v1/locks/wait", serde_json::json!({"resource_id": "port:8080"})),
             (Method::Post, "/api/v1/locks/release", serde_json::json!({"resource_id": "port:8080", "force": false})),
             (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "port:9090"})),
+            (Method::Post, "/api/v1/mesh/locks/renew", serde_json::json!({"resource_id": "port:9090", "additional_seconds": 60})),
+            (Method::Post, "/api/v1/mesh/locks/release", serde_json::json!({"resource_id": "port:9090"})),
             (Method::Post, "/api/v1/demo/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/benchmark/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
@@ -640,6 +655,8 @@ mod tests {
             (Method::Post, "/api/v1/locks/wait", serde_json::json!({"resource_id": "port:8080"})),
             (Method::Post, "/api/v1/locks/release", serde_json::json!({"resource_id": "port:8080", "force": false})),
             (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "port:9090"})),
+            (Method::Post, "/api/v1/mesh/locks/renew", serde_json::json!({"resource_id": "port:9090", "additional_seconds": 60})),
+            (Method::Post, "/api/v1/mesh/locks/release", serde_json::json!({"resource_id": "port:9090"})),
             (Method::Post, "/api/v1/demo/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/benchmark/reset", serde_json::json!({})),
             (Method::Post, "/api/v1/audit/evolve", serde_json::json!({})),
@@ -661,6 +678,8 @@ mod tests {
             (Method::Post, "/api/v1/locks/wait", serde_json::json!({"path": "~/.ssh/id_rsa"})),
             (Method::Post, "/api/v1/locks/release", serde_json::json!({"path": "/etc/shadow", "force": false})),
             (Method::Post, "/api/v1/mesh/locks/acquire", serde_json::json!({"resource_id": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/mesh/locks/renew", serde_json::json!({"resource_id": "~/.ssh/id_rsa"})),
+            (Method::Post, "/api/v1/mesh/locks/release", serde_json::json!({"resource_id": "/etc/shadow"})),
             (Method::Post, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "/etc/shadow"})),
             (Method::Delete, "/api/v1/scan-policies", serde_json::json!({"path_pattern": "~/.ssh/id_rsa"})),
         ];

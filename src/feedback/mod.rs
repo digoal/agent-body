@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::audit::{AuditEventInput, AuditLogger};
 use crate::memory::MemoryManager;
+use crate::storage::models::AuditQueryFilter;
 use crate::storage::Storage;
 
 pub mod anti_entropy;
@@ -28,24 +30,119 @@ pub struct FeedbackItem {
 pub struct FeedbackEngine;
 
 impl FeedbackEngine {
-    /// 定位当前工作区或宿主规范下的 user_feedback.md
-    pub fn default_feedback_path() -> PathBuf {
-        let cwd_path = PathBuf::from("user_feedback.md");
-        if cwd_path.exists() {
-            return cwd_path;
-        }
+    /// 仅当仓库或工作区规范路径下已真实存在 `user_feedback.md` 时返回路径（绝不在外部仓库 cwd 静默创建）
+    pub fn find_existing_feedback_path() -> Option<PathBuf> {
         let cfg = crate::config::Config::load_effective_or_default();
+        Self::find_existing_feedback_path_in(Path::new("."), &cfg)
+    }
+
+    fn find_existing_feedback_path_in(cwd: &Path, cfg: &crate::config::Config) -> Option<PathBuf> {
+        let cwd_path = if cwd == Path::new(".") {
+            PathBuf::from("user_feedback.md")
+        } else {
+            cwd.join("user_feedback.md")
+        };
+        if cwd_path.exists() {
+            return Some(cwd_path);
+        }
         for root in cfg.effective_workspace_roots() {
             let candidate = root.join("agent-body").join("user_feedback.md");
             if candidate.exists() {
-                return candidate;
+                return Some(candidate);
             }
         }
-        let base_candidate = cfg.effective_workspace_base().join("work/agent-body/user_feedback.md");
+        let base_candidate = cfg
+            .effective_workspace_base()
+            .join("work/agent-body/user_feedback.md");
         if base_candidate.exists() {
-            return base_candidate;
+            return Some(base_candidate);
         }
-        cwd_path
+        None
+    }
+
+    /// 定位当前工作区或宿主规范下的 user_feedback.md（找不到时回退至 `data_dir/feedback/user_feedback.md`，避免污染外部仓库 cwd）
+    pub fn default_feedback_path() -> PathBuf {
+        let cfg = crate::config::Config::load_effective_or_default();
+        Self::find_existing_feedback_path_in(Path::new("."), &cfg)
+            .unwrap_or_else(|| cfg.data_dir.join("feedback").join("user_feedback.md"))
+    }
+
+    /// 将反馈记录持久化到既有 `audit_events` / `kernel_event_log`（0 新表、0 新 SPI、不污染外部仓库）
+    pub fn record_item_to_storage(
+        storage: &Storage,
+        category: &str,
+        priority: &str,
+        title: &str,
+        evidence: &str,
+        target: &str,
+    ) -> Result<FeedbackItem> {
+        let (cat_upper, prio, trimmed_title, status) =
+            validate_feedback_fields(category, priority, title)?;
+        let existing = Self::list_items_from_storage(storage, 1000)?;
+        let next_num = existing
+            .iter()
+            .filter(|it| it.category == cat_upper)
+            .filter_map(|it| it.id.split('-').nth(1)?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let id = format!("{}-{:02}", cat_upper, next_num);
+        let evidence_text = if evidence.trim().is_empty() {
+            "来自实时交互反馈"
+        } else {
+            evidence.trim()
+        };
+        let target_text = if target.trim().is_empty() {
+            "待评估排期并纳入回归测试"
+        } else {
+            target.trim()
+        };
+        let item = FeedbackItem {
+            id: id.clone(),
+            category: cat_upper.clone(),
+            priority: prio.clone(),
+            title: trimmed_title.clone(),
+            status: status.to_string(),
+            summary: evidence_text.to_string(),
+        };
+        let delta = serde_json::json!({
+            "id": item.id,
+            "category": item.category,
+            "priority": item.priority,
+            "title": item.title,
+            "status": item.status,
+            "summary": item.summary,
+            "evidence": evidence_text,
+            "target": target_text,
+        });
+        AuditLogger::record(
+            storage,
+            AuditEventInput::in_agent("feedback", "feedback", "feedback_record")
+                .with_target("feedback", &id)
+                .with_outcome("success")
+                .with_delta(delta),
+        )?;
+        Ok(item)
+    }
+
+    /// 从既有 `audit_events` 中读取结构化反馈条目（过滤 `category="feedback"`, `action="feedback_record"`, `source_channel="feedback"`）
+    pub fn list_items_from_storage(storage: &Storage, limit: usize) -> Result<Vec<FeedbackItem>> {
+        let rows = storage.query_audit_events(&AuditQueryFilter {
+            category: Some("feedback".to_string()),
+            action: Some("feedback_record".to_string()),
+            limit,
+            ..Default::default()
+        })?;
+        let mut items = Vec::new();
+        for ev in rows.into_iter().rev() {
+            if ev.source_channel != "feedback" {
+                continue;
+            }
+            if let Ok(item) = serde_json::from_value::<FeedbackItem>(ev.before_after_delta) {
+                items.push(item);
+            }
+        }
+        Ok(items)
     }
 
     /// 解析 user_feedback.md 中的 PRO / CON / BENCH / REQ 条目
@@ -110,13 +207,8 @@ impl FeedbackEngine {
         evidence: &str,
         target: &str,
     ) -> Result<FeedbackItem> {
-        let cat_upper = category.trim().to_uppercase();
-        if !matches!(cat_upper.as_str(), "PRO" | "CON" | "BENCH" | "REQ") {
-            bail!("不支持的反馈类别 '{}'（仅支持 PRO / CON / BENCH / REQ）", category);
-        }
-        if title.trim().is_empty() {
-            bail!("反馈标题不能为空");
-        }
+        let (cat_upper, prio, trimmed_title, status) =
+            validate_feedback_fields(category, priority, title)?;
 
         let existing = Self::list_items(path)?;
         let next_num = existing
@@ -127,17 +219,7 @@ impl FeedbackEngine {
             .unwrap_or(0)
             + 1;
         let id = format!("{}-{:02}", cat_upper, next_num);
-        let prio = if priority.trim().is_empty() {
-            "P1"
-        } else {
-            priority.trim()
-        };
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let status = if cat_upper == "PRO" {
-            "✅ Verified"
-        } else {
-            "📥 Open"
-        };
 
         let block = format!(
             "\n### `{id}` `[{prio} · {cat_upper}]` {title}\n\
@@ -147,7 +229,7 @@ impl FeedbackEngine {
             id = id,
             prio = prio,
             cat_upper = cat_upper,
-            title = title.trim(),
+            title = trimmed_title,
             status = status,
             today = today,
             evidence = if evidence.trim().is_empty() {
@@ -174,13 +256,18 @@ impl FeedbackEngine {
         } else {
             content.push_str(&block);
         }
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
         fs::write(path, content)?;
 
         Ok(FeedbackItem {
             id,
             category: cat_upper,
-            priority: prio.to_string(),
-            title: title.trim().to_string(),
+            priority: prio,
+            title: trimmed_title,
             status: status.to_string(),
             summary: evidence.trim().to_string(),
         })
@@ -247,6 +334,35 @@ impl FeedbackEngine {
     }
 }
 
+fn validate_feedback_fields(
+    category: &str,
+    priority: &str,
+    title: &str,
+) -> Result<(String, String, String, &'static str)> {
+    let cat_upper = category.trim().to_uppercase();
+    if !matches!(cat_upper.as_str(), "PRO" | "CON" | "BENCH" | "REQ") {
+        bail!(
+            "不支持的反馈类别 '{}'（仅支持 PRO / CON / BENCH / REQ）",
+            category
+        );
+    }
+    let trimmed_title = title.trim().to_string();
+    if trimmed_title.is_empty() {
+        bail!("反馈标题不能为空");
+    }
+    let prio = if priority.trim().is_empty() {
+        "P1".to_string()
+    } else {
+        priority.trim().to_string()
+    };
+    let status = if cat_upper == "PRO" {
+        "✅ Verified"
+    } else {
+        "📥 Open"
+    };
+    Ok((cat_upper, prio, trimmed_title, status))
+}
+
 fn parse_priority_and_title(raw: &str) -> (String, String) {
     let trimmed = raw.trim();
     if let Some(after_bt) = trimmed.strip_prefix('`') {
@@ -303,5 +419,108 @@ mod tests {
         assert_eq!(synced1, 1);
         let synced2 = FeedbackEngine::sync_verified_to_memories(&md, &storage).expect("sync 2");
         assert_eq!(synced2, 0, "重复同步应幂等去重");
+    }
+
+    #[test]
+    fn test_find_existing_feedback_path_none_in_empty_tempdir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = crate::config::Config {
+            data_dir: dir.path().join("data"),
+            workspace: crate::config::WorkspaceConfig {
+                base_dir: dir.path().join("ws-base"),
+                workspace_roots: vec![dir.path().join("ws-root")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let missing = FeedbackEngine::find_existing_feedback_path_in(dir.path(), &cfg);
+        assert!(missing.is_none(), "空目录不应返回或创建 user_feedback.md");
+        assert!(!dir.path().join("user_feedback.md").exists());
+
+        let expected = dir.path().join("ws-root").join("agent-body").join("user_feedback.md");
+        fs::create_dir_all(expected.parent().expect("parent")).expect("mkdir");
+        fs::write(&expected, "# feedback\n").expect("write");
+        assert_eq!(
+            FeedbackEngine::find_existing_feedback_path_in(dir.path(), &cfg),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn test_record_and_list_items_from_storage_round_trip() {
+        let storage = Storage::open_in_memory().expect("sqlite");
+        let count_tables = || -> i64 {
+            let sq = storage.sqlite_provider().expect("sqlite provider");
+            let conn_arc = sq.conn();
+            let conn = conn_arc.lock().expect("conn lock");
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("table count")
+        };
+        let tables_before = count_tables();
+
+        assert!(FeedbackEngine::record_item_to_storage(&storage, "BAD", "P1", "t", "e", "x").is_err());
+        assert!(FeedbackEngine::record_item_to_storage(&storage, "CON", "P1", "   ", "e", "x").is_err());
+
+        let first = FeedbackEngine::record_item_to_storage(
+            &storage,
+            "CON",
+            "P0",
+            "外部仓库不应污染 cwd",
+            "在空仓库执行反馈命令时曾回退到 ./user_feedback.md",
+            "无文件时写入既有 audit_events",
+        )
+        .expect("record CON-01");
+        assert_eq!(first.id, "CON-01");
+        assert_eq!(first.status, "📥 Open");
+
+        let second = FeedbackEngine::record_item_to_storage(
+            &storage,
+            "PRO",
+            "P2",
+            "DB 回退零新表",
+            "复用 audit_events",
+            "保持 schema 精简",
+        )
+        .expect("record PRO-01");
+        assert_eq!(second.id, "PRO-01");
+        assert_eq!(second.status, "✅ Verified");
+
+        let items = FeedbackEngine::list_items_from_storage(&storage, 50).expect("list storage");
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|i| i.id == "CON-01" && i.title == "外部仓库不应污染 cwd"));
+        assert!(items.iter().any(|i| i.id == "PRO-01" && i.priority == "P2"));
+        assert_eq!(count_tables(), tables_before, "不得新增任何 SQLite 表");
+    }
+
+    #[test]
+    fn test_add_item_appends_without_chinese_anchor() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let md = dir.path().join("nested").join("user_feedback.md");
+        fs::create_dir_all(md.parent().expect("parent")).expect("mkdir");
+        fs::write(&md, "# Feedback Ledger\n\nExisting notes.\n").expect("write");
+
+        let added = FeedbackEngine::add_item(
+            &md,
+            "REQ",
+            "P1",
+            "Support English ledger",
+            "No Chinese anchor present",
+            "Append cleanly at EOF",
+        )
+        .expect("add REQ-01");
+        assert_eq!(added.id, "REQ-01");
+
+        let content = fs::read_to_string(&md).expect("read");
+        assert!(content.starts_with("# Feedback Ledger\n\nExisting notes.\n"));
+        assert!(content.contains("### `REQ-01` `[P1 · REQ]` Support English ledger"));
+
+        let listed = FeedbackEngine::list_items(&md).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "REQ-01");
     }
 }

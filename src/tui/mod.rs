@@ -32,6 +32,8 @@ impl TuiDashboard {
             fixed_count: 0,
             issues: vec![],
             summary: "正常".to_string(),
+            truncated: false,
+            scan_limit: crate::links::audit::LINK_AUDIT_SCAN_LIMIT,
         });
         let changes = self.storage.list_changes(5).unwrap_or_default();
         let memories = self.storage.list_all_active_memories(3).unwrap_or_default();

@@ -149,7 +149,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/benchmark/compare` | 对比两个批次（`run_a` vs `run_b`）的回归差异 | 开放 |
 | `GET` | `/api/v1/benchmark/competitors` | 运行或查看 `COMP-C1~C4` 热门开源竞品横向对标与 12 维矩阵 | 开放 |
 | `POST` | `/api/v1/benchmark/reset` | 清理 `bench:*` 隔离沙盒记录 | Bearer Token |
-| `GET` | `/api/v1/feedback` | 列出 `user_feedback.md` 实际使用反馈总账条目 | 开放 |
+| `GET` | `/api/v1/feedback` | 列出反馈总账条目（存在 `user_feedback.md` 时读取文件，否则回退至 `audit_events` 中 `feedback_record` 事件） | 开放 |
 | `POST` | `/api/v1/feedback` | 触发反馈追加 (`add`)、同步入记忆 (`sync`)、对账 (`reconcile`) 与 `P1~P5` 探针 (`probes`) | Bearer Token |
 | `GET` | `/deck` / `/presentation` | 内嵌离线版路演与架构演示 PPT | 开放 |
 | `GET` | `/api/v1/analytics/heatmap` / `/api/v1/analytics/trend` | DuckDB 变更热力图与记忆/资产时序趋势统计 | 开放 |
@@ -161,7 +161,9 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/hooks/pre` / `/api/v1/hooks/post` | 触发 Pre/Post Hook 门禁与 `<2ms` 碰壁自愈处方 | Bearer Token |
 | `GET` | `/api/v1/hooks/generate` / `/api/v1/hooks/replay-bench` | 预览客户端 Hook 生成配置与离线 Transcript 回放 A/B Benchmark | 开放 |
 | `GET` | `/api/v1/links/audit` / `/api/v1/links/codegraph` | 拓扑断链体检报告与 CodeGraph 函数级符号桥接查询 | 开放 |
-| `POST` | `/api/v1/mesh/locks/acquire` | 对等节点跨机协作锁申请（含 HMAC/Bearer 鉴权） | Token / HMAC |
+| `POST` | `/api/v1/mesh/locks/acquire` | 对等节点跨机协作锁申请（含 Bearer/HMAC 或 Ed25519 联邦令牌鉴权） | Token / HMAC / Ed25519 |
+| `POST` | `/api/v1/mesh/locks/renew` | 对等节点跨机协作锁续租（复用 `lock_acquire` PDP 分类） | Token / HMAC / Ed25519 |
+| `POST` | `/api/v1/mesh/locks/release` | 对等节点跨机协作锁释放（复用 `lock_release` PDP 分类，强制 fencing token） | Token / HMAC / Ed25519 |
 | `POST` / `GET` | `/api/v1/placement/suggest` / `/api/v1/placement/learn` | `POST` 获取对象规范放置建议；`GET` 查询聚类挖掘的规则候选 | `POST` Bearer Token / `GET` 开放 |
 | `POST` | `/api/v1/policy/approve` | 签发带外 `approval_token` 供 `L2_SUPERVISED` 高危动作显式审批 | Bearer Token |
 | `GET` / `POST` / `DELETE` | `/api/v1/scan-policies` | 查询、新增/更新或删除分级扫描策略规则 | `GET` 开放 / 写 Bearer Token |

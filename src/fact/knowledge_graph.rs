@@ -41,7 +41,11 @@ impl KnowledgeGraphBuilder {
         drop(storage.delete_fact_edges_by_tier("L1_KNOWLEDGE"));
         drop(storage.delete_fact_edges_by_tier("L2_KNOWLEDGE_PMI"));
 
-        let assets = storage.list_assets(5000)?;
+        let mut assets = storage.list_assets(5001)?;
+        if assets.len() > 5000 {
+            eprintln!("[KnowledgeGraph][WARN] list_assets truncated at 5000; graph expansion may omit newer assets");
+            assets.truncate(5000);
+        }
         let memories: Vec<_> = storage
             .list_all_active_memories(1000)?
             .into_iter()

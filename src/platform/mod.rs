@@ -63,6 +63,48 @@ pub fn trim_glibc_heap() -> bool {
     }
 }
 
+/// 读取指定 PID 的完整命令行（去除尾部空字符并按空格拼接）；不存在或无权限时返回 `None`。
+pub fn process_cmdline(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::process_cmdline(pid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::process_cmdline(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        windows::process_cmdline(pid)
+    }
+}
+
+/// 优雅终止指定进程（Unix 发送 `SIGTERM` 并校验退出状态；非 Unix 显式返回错误）。
+pub fn terminate_pid_graceful(pid: u32) -> Result<String> {
+    if pid == 0 {
+        anyhow::bail!("拒绝向无效 pid=0 发送终止信号");
+    }
+    #[cfg(unix)]
+    {
+        let status = std::process::Command::new("/bin/kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map_err(|e| anyhow::anyhow!("调用 /bin/kill 失败 (pid={}): {}", pid, e))?;
+        if status.success() {
+            Ok(format!("已发送 SIGTERM 至 pid={}", pid))
+        } else {
+            anyhow::bail!("SIGTERM 失败 (pid={}, status={})", pid, status)
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        anyhow::bail!("非 Unix 平台不支持自动 SIGTERM 终止进程 (pid={})", pid)
+    }
+}
+
 /// 按 OS 标识构造探针（便于测试）
 pub fn probe_for_os(os: &str) -> Box<dyn PlatformProbe> {
     match os {
@@ -135,5 +177,18 @@ mod tests {
             _ => "linux",
         };
         assert_eq!(p.name(), expected);
+    }
+
+    #[test]
+    fn test_process_cmdline_and_terminate_pid_contract() {
+        assert!(process_cmdline(0).is_none());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let cmd = process_cmdline(std::process::id()).expect("current pid cmdline");
+            assert!(!cmd.trim().is_empty());
+        }
+        assert!(terminate_pid_graceful(0).is_err());
+        #[cfg(not(unix))]
+        assert!(terminate_pid_graceful(std::process::id()).is_err());
     }
 }

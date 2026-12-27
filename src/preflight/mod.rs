@@ -145,7 +145,7 @@ impl PreflightChecker {
         Self::check_disk_watermark(&mut report);
         Self::check_multimodal_tools(&mut report);
         Self::check_security_posture(&mut report, data_dir, config);
-        Self::check_agy_hooks_drift(&mut report);
+        Self::check_all_clients_hooks_drift(&mut report);
 
         if let Some(cfg) = config {
             Self::check_runtime_overhead_health(&mut report, data_dir, cfg);

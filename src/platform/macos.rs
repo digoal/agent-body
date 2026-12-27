@@ -4,6 +4,27 @@ use anyhow::{Context, Result};
 use crate::fact::process_net::ListeningPortFact;
 use super::{finalize_ports, make_port_fact, PlatformProbe, PlatformServiceFact};
 
+/// 读取 macOS 进程命令行（`ps -p <pid> -o args=`）。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn process_cmdline(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "args="])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
 /// macOS 探针：`lsof` 枚举监听端口 + launchd plist 解析
 pub struct MacosProbe;
 

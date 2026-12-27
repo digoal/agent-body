@@ -145,42 +145,73 @@ impl McpToolRegistry {
 
             "body_feedback" => {
                 let action = arg_str(args, "action").unwrap_or("list");
-                let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
+                let fb_opt = crate::feedback::FeedbackEngine::find_existing_feedback_path();
                 match action {
                     "list" => {
-                        let items = crate::feedback::FeedbackEngine::list_items(&fb_path)?;
+                        let (path_label, items) = match fb_opt.as_deref() {
+                            Some(fb_path) => (
+                                fb_path.to_string_lossy().to_string(),
+                                crate::feedback::FeedbackEngine::list_items(fb_path)?,
+                            ),
+                            None => (
+                                "storage:audit_events".to_string(),
+                                crate::feedback::FeedbackEngine::list_items_from_storage(
+                                    &self.storage,
+                                    200,
+                                )?,
+                            ),
+                        };
                         pretty_json(&json!({
-                            "path": fb_path.to_string_lossy(),
+                            "path": path_label,
                             "count": items.len(),
                             "items": items
                         }))
                     }
                     "add" => {
-                        let item = crate::feedback::FeedbackEngine::add_item(
-                            &fb_path,
-                            arg_str(args, "category").unwrap_or("CON"),
-                            arg_str(args, "priority").unwrap_or("P1"),
-                            arg_str(args, "title").unwrap_or(""),
-                            arg_str(args, "evidence").unwrap_or(""),
-                            arg_str(args, "target").unwrap_or(""),
-                        )?;
+                        let category = arg_str(args, "category").unwrap_or("CON");
+                        let priority = arg_str(args, "priority").unwrap_or("P1");
+                        let title = arg_str(args, "title").unwrap_or("");
+                        let evidence = arg_str(args, "evidence").unwrap_or("");
+                        let target = arg_str(args, "target").unwrap_or("");
+                        let item = match fb_opt.as_deref() {
+                            Some(fb_path) => crate::feedback::FeedbackEngine::add_item(
+                                fb_path, category, priority, title, evidence, target,
+                            )?,
+                            None => crate::feedback::FeedbackEngine::record_item_to_storage(
+                                &self.storage,
+                                category,
+                                priority,
+                                title,
+                                evidence,
+                                target,
+                            )?,
+                        };
                         pretty_json(&item)
                     }
                     "sync" => {
-                        let added = crate::feedback::FeedbackEngine::sync_verified_to_memories(
-                            &fb_path,
-                            &self.storage,
-                        )?;
+                        let (path_label, added) = match fb_opt.as_deref() {
+                            Some(fb_path) => (
+                                fb_path.to_string_lossy().to_string(),
+                                crate::feedback::FeedbackEngine::sync_verified_to_memories(
+                                    fb_path,
+                                    &self.storage,
+                                )?,
+                            ),
+                            None => ("storage:audit_events".to_string(), 0),
+                        };
                         pretty_json(&json!({
                             "synced_to_memories": added,
-                            "path": fb_path.to_string_lossy()
+                            "path": path_label
                         }))
                     }
                     "reconcile" => pretty_json(&crate::feedback::probes::FreshnessReconciler::reconcile(&self.storage)?),
                     "probes" => {
+                        let probe_fb_path = fb_opt.unwrap_or_else(
+                            crate::feedback::FeedbackEngine::default_feedback_path,
+                        );
                         let rep = crate::feedback::probes::SelfEvolutionProbeEngine::run_probes(
                             &self.storage,
-                            &fb_path,
+                            &probe_fb_path,
                             arg_bool(args, "auto_heal", true),
                             arg_bool(args, "auto_feedback", false),
                         )?;
@@ -222,10 +253,10 @@ impl McpToolRegistry {
                         }))
                     }
                     "evolve" => {
-                        let fb_path = crate::feedback::FeedbackEngine::default_feedback_path();
+                        let fb_path = crate::feedback::FeedbackEngine::find_existing_feedback_path();
                         pretty_json(&crate::audit::AuditEvolutionAnalyzer::run_evolution_cycle(
                             &self.storage,
-                            Some(&fb_path),
+                            fb_path.as_deref(),
                             arg_bool(args, "auto_feedback", false),
                             3,
                         )?)
