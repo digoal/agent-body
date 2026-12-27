@@ -462,3 +462,24 @@ jobs:
         run: |
           make check-extensions
           make test-extensions
+
+  windows-smoke:
+    name: Windows Smoke Check & Platform Tests (scheduled / manual)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check library compilation on Windows
+        run: cargo check --locked --lib
+
+      - name: Run Windows platform unit tests
+        run: "cargo test --locked --lib platform::windows::"

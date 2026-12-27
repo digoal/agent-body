@@ -182,6 +182,14 @@ flowchart LR
 - **反馈总账去仓库硬编码**：`src/feedback/mod.rs` 新增 `find_existing_feedback_path()`（不污染外部仓库 cwd）、`default_feedback_path()` 回退 `data_dir/feedback/user_feedback.md`，以及复用既有 `audit_events`（`category="feedback"`, `action="feedback_record"`, `source_channel="feedback"`）的 `record_item_to_storage()` / `list_items_from_storage()`；`add_item()` 无中文锚点时干净追加到 EOF。
 - **守护进程 opt-in 反熵增零破坏自愈**：`src/daemon/scheduler.rs` Step 7.5 默认保持严格只读；仅当环境变量 `AGENT_BODY_AUTO_REPAIR_ANTI_ENTROPY` 为 `1`/`true`/`yes` 且 `health_score < 95.0 && total_defects > 0` 时调用 `AntiEntropyEngine::repair(&self.storage, false)`（绝不删除磁盘文件），并在 `SchedulerCycleReport` 中上报 `anti_entropy_repairs_applied`。
 
+### 4.5 Wave N2d 审计锚定、证据防漂移与 A 层让位（零新表 / 零新 SPI / 零新 MCP 工具 / +0 Token）
+
+- **审计归档锚点、锁争用统计与可选异步扇出**：`src/audit/chain_anchor.rs` 在删除超限归档前流式计算整文件 SHA-256 与首尾条目元数据，持久化写入 `<stem>.anchors.jsonl` 并完成 `flush` / `sync_data` 后才允许删除原归档；`src/audit/chain.rs` 暴露 `AuditChainLockStats` / `chain_lock_stats()` 统计文件锁争用；`src/audit/mod.rs` 提供默认关闭（严格同步）的 `AGENT_BODY_AUDIT_ASYNC_FANOUT`（`1`/`true`/`yes` 开启），启用后次级扇出（`chain` / `siem`）经有界 `sync_channel(1024)` 异步投递，队满或断开时回退同步执行。
+- **知识图谱默认过滤未验证 `L3_SEMANTIC` 边**：`src/fact/epistemic.rs` 新增 `is_unverified_l3_semantic_edge()`，并在 `src/fact/knowledge_graph.rs` 默认召回路径跳过未验证的 `L3_SEMANTIC` 隐式语义边（仅保留 `epistemic_status` 为 `verified` / `corroborated` 的边与全部 `L1_*` / `L2_*` 边）。
+- **记忆证据锚点零额外查询漂移降级**：`src/feedback/probes.rs` `FreshnessReconciler` Step 3.5 直接复用已加载集合（零额外 DB 查询）检测绑定 `evidence:<path>` 的资产缺失或漂移，幂等将置信度收敛为 `(confidence * 0.6).clamp(0.1, 0.5)` 并打标 `evidence_drifted`（累加 `evidence_drifted_memories`）。
+- **Hooks A 层自动让位协议（fail-closed）**：`src/hooks/auto_yield.rs` 新增 `AGENT_BODY_YIELD_A_LAYER`（支持 `all`、单功能 `token_guard`/`read_ledger`/`distill`、客户端 `claude`/`agy`/`codex`/`cursor`/`hermes` 及 `客户端:功能` / `客户端:模型` / `客户端:模型:功能` 组合），在 `src/hooks/bridge_tool.rs` 中严格置于所有 B/C 层安全红线放行之后生效；无论该变量为何值，`shell_guard`、敏感路径（`~/.ssh/`、`.env` 等）与写入/审计/会话状态防护均绝对不可绕过。
+- **Windows 定时/手动 Smoke CI**：`.github/workflows/ci.yml` 新增 `windows-smoke` job（仅 `schedule` / `workflow_dispatch` 触发，`windows-latest`，`timeout-minutes: 30`），执行 `cargo check --locked --lib` 与 `cargo test --locked --lib platform::windows::`。
+
 ---
 
 ## 五、演进提交与发布前门禁矩阵

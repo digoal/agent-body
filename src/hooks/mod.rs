@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod auto_sync;
+pub mod auto_yield;
 pub mod bridge;
 pub(crate) mod bridge_cli;
 pub mod bridge_clients;

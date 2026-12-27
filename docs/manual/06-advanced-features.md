@@ -281,6 +281,7 @@ flowchart LR
 | 环境变量 | 解析/类型 | 默认值或回退逻辑 | 作用与源码位置 |
 |---|---|---|---|
 | `AGENT_BODY_ASYNC_POST_SYNC` | 布尔真值（`1`/`true`/`on`/`yes`） | `false`（默认同步写穿） | 显式开启 PostToolUse 异步写穿回退逃生门（`src/hooks/write_through.rs`） |
+| `AGENT_BODY_AUDIT_ASYNC_FANOUT` | 布尔真值（`1`/`true`/`yes`） | `false`（默认严格同步） | 启用后审计次级扇出（`chain`/`siem`）经有界 `sync_channel(1024)` 异步投递，队满/断开回退同步执行（`src/audit/mod.rs`） |
 | `AGENT_BODY_AUDIT_CHAIN` | 字符串路径或 `off`/空 | `~/.agent-body/audit_chain.jsonl`（单测默认禁用） | 审计哈希链 JSONL 账本路径；设为 `off` 或空禁用默认落盘（`src/audit/chain.rs`、`src/cli_handlers/governance/audit.rs`、`src/cli_handlers/projections.rs`） |
 | `AGENT_BODY_AUDIT_CHAIN_MAX_BYTES` | 正整数 `u64`（`> 0`） | `10485760`（10 MiB） | 审计哈希链滚动归档字节阈值（最多保留 5 份归档）（`src/audit/chain.rs`） |
 | `AGENT_BODY_AUDIT_KEY` | 字符串路径 | `~/.agent-body/audit_signing.key` | Ed25519 审计链签名密钥文件路径（0600 hex 种子）（`src/audit/chain.rs`） |
@@ -324,6 +325,7 @@ flowchart LR
 | `AGENT_BODY_WEB_TOKEN` | 非空字符串 | 无（优先于 `AGENT_BODY_AUTH_TOKEN`） | 当 `[web].auth_token` 为空时注入 Web Bearer Token（`src/config/defaults.rs`、`src/web/server.rs`） |
 | `AGENT_BODY_WORKSPACE_BASE` | 非空字符串路径 | `$HOME/new`（若存在）否则 `$HOME/agent-body-workspace` | 宿主机默认工作区基准目录（`src/config/defaults.rs`、`src/body/vitals.rs`、`src/env/gc.rs`） |
 | `AGENT_BODY_WRITE_THROUGH_MAX_BYTES` | 正整数 `u64`（`> 0`） | `4194304`（4 MiB） | 单文件同步 Write-Through 最大字节阈值，超限标记 `stale_pending` 并异步补齐（`src/hooks/write_through.rs`） |
+| `AGENT_BODY_YIELD_A_LAYER` | 逗号分隔规则（`all` / 功能 / 客户端 / `客户端:功能` / `客户端:模型` / `客户端:模型:功能`） | 空（不让位） | 仅让出 A 层（`token_guard`/`read_ledger`/`distill`）；B/C 层安全红线（`shell_guard`、敏感路径、写入/审计防护）绝对不可绕过（`src/hooks/auto_yield.rs`、`src/hooks/bridge_tool.rs`） |
 
 ---
 
@@ -342,3 +344,13 @@ flowchart LR
 - **B1 · 脑体神经总线**：`src/hooks/bus/{mod,pipeline,types}.rs` 统一 4 条正交原语（`SENSE`/`GUARD`/`COMMIT`/`GOVERN`）与 `ReflexPipeline`；声明式 `ClientCapabilityProfile` 与 3 级 `EnforcementTier` 覆盖 6 家客户端（`antigravity`/`claude`/`cursor`/`codex`/`hermes`/`git`）。
 - **B2 · MCP Gateway**：`agent-body mcp --gateway` 接管第三方 MCP 工具流量，执行 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环 P99 `< 2ms`）；支持 `--gateway-profile minimal|full`（`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`，`core` / 别名 `minimal` 的 `tools` 数组 `3,589 B`）。
 - **B3 · Opt-In Shell Shim**：第 34 组 CLI `agent-body shim {install,status,uninstall}` 在 `~/.agent-body/shims/` 安装单二进制 `argv[0]` 垫片（`git`/`docker`/`psql`/`cargo`/`curl`），零 DB 启停、零改写 shell rc、100% 无残留卸载；只读快路径 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 返回 exit `126` 与 `[SHIM_DENY]` + `Recovery:`。
+
+---
+
+## 22. Wave N2d 进阶收敛：审计归档锚点、证据漂移降级与 A 层自动让位
+
+- **审计链归档 SHA-256 锚点与锁统计**：超限归档删除前由 `src/audit/chain_anchor.rs` 流式计算 SHA-256 与首尾元数据写入 `<stem>.anchors.jsonl` 并 `flush`/`sync_data`；`src/audit/chain.rs` 暴露 `AuditChainLockStats` / `chain_lock_stats()`；`AGENT_BODY_AUDIT_ASYNC_FANOUT` 默认关闭（严格同步），开启后使用有界 `sync_channel(1024)` 异步扇出并在队满/断开时回退同步执行。
+- **知识图谱默认跳过未验证 `L3_SEMANTIC` 边**：`src/fact/epistemic.rs` `is_unverified_l3_semantic_edge()` 在 `src/fact/knowledge_graph.rs` 默认召回路径仅保留 `verified` / `corroborated` 的 `L3_SEMANTIC` 边与全部 `L1_*` / `L2_*` 边。
+- **证据锚点漂移幂等降级**：`src/feedback/probes.rs` `FreshnessReconciler` 零额外 DB 查询检测 `evidence:<path>` 缺失或漂移，幂等降级置信度至 `(confidence * 0.6).clamp(0.1, 0.5)` 并打标 `evidence_drifted`。
+- **Hooks A 层自动让位协议**：`AGENT_BODY_YIELD_A_LAYER`（`src/hooks/auto_yield.rs`）支持按 `all`、功能（`token_guard`/`read_ledger`/`distill`）、客户端（`claude`/`agy`/`codex`/`cursor`/`hermes`）及 `客户端:功能` / `客户端:模型` / `客户端:模型:功能` 粒度让出 A 层；`src/hooks/bridge_tool.rs` 确保 B/C 层安全红线（`shell_guard`、敏感路径 `~/.ssh/` / `.env`、写入/审计防护）永远最先执行且绝不可绕过。
+- **Windows CI Smoke**：`.github/workflows/ci.yml` 增加定时/手动 `windows-smoke` job（`windows-latest`，`timeout-minutes: 30`），执行 `cargo check --locked --lib` 与 `cargo test --locked --lib platform::windows::`。

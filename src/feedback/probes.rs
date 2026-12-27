@@ -33,6 +33,8 @@ pub struct FreshnessReconcileReport {
     pub fact_nodes_truncated: bool,
     pub duplicate_memories_archived: usize,
     #[serde(default)]
+    pub evidence_drifted_memories: usize,
+    #[serde(default)]
     pub multimodal_assets_backfilled: usize,
     pub stale_codegraph_repos: Vec<String>,
     pub elapsed_us: u128,
@@ -76,6 +78,70 @@ pub(crate) fn is_ephemeral_db_sidecar_path(path: &str) -> bool {
     ends_with_ci(b"-shm") || ends_with_ci(b"-wal") || ends_with_ci(b"-journal")
 }
 
+/// 纯词法规范化证据锚点路径（零文件系统 I/O）。
+fn normalize_evidence_path(raw: &str) -> String {
+    let s = raw.trim().replace('\\', "/");
+    if s.is_empty() {
+        return String::new();
+    }
+    let is_abs = s.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in s.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if let Some(last) = parts.last() {
+                if *last != ".." {
+                    parts.pop();
+                    continue;
+                }
+            }
+            if !is_abs {
+                parts.push(seg);
+            }
+            continue;
+        }
+        parts.push(seg);
+    }
+    if is_abs {
+        format!("/{}", parts.join("/"))
+    } else {
+        parts.join("/")
+    }
+}
+
+/// 从记忆标签中提取 `evidence:<path>` 指向的规范化本地路径；非路径锚点（URL / memory / service / change）返回 `None`。
+fn extract_evidence_anchor_path(tag: &str) -> Option<String> {
+    let rest = tag
+        .strip_prefix(crate::memory::revision::EVIDENCE_TAG_PREFIX)?
+        .trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let lower = rest.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mem-")
+    {
+        return None;
+    }
+    let path_part = if let Some((prefix, body)) = rest.split_once(':') {
+        match prefix.trim().to_ascii_lowercase().as_str() {
+            "file" | "path" | "asset" => body.trim(),
+            _ => return None,
+        }
+    } else {
+        rest
+    };
+    let norm = normalize_evidence_path(path_part);
+    if norm.is_empty() {
+        None
+    } else {
+        Some(norm)
+    }
+}
+
 impl FreshnessReconciler {
     /// 执行全生命周期信息新鲜度对账（资产改删写穿 + 幽灵节点剪枝 + 同路径记忆去重 + CodeGraph 时效检查）
     pub fn reconcile(storage: &Storage) -> Result<FreshnessReconcileReport> {
@@ -88,6 +154,8 @@ impl FreshnessReconciler {
         let links_engine = LinksEngine::new(Arc::new(storage.clone()));
         let active_memories = storage.list_all_active_memories(1000).unwrap_or_default();
         let mut archived_mem_ids: HashSet<String> = HashSet::new();
+        let mut missing_paths: HashSet<String> = HashSet::new();
+        let mut drifted_paths: HashSet<String> = HashSet::new();
         let cfg = crate::config::Config::load_effective_or_default();
         let default_owner = cfg.effective_default_owner();
         let pg_tx_opt = if cfg.memory.provider.trim().eq_ignore_ascii_case("pg_tx") {
@@ -142,6 +210,7 @@ impl FreshnessReconciler {
                         eprintln!("[Reconcile][WARN] PG 事务记忆墓碑化失活文件 '{}' 失败: {}", fk, e);
                     }
                 }
+                missing_paths.insert(normalize_evidence_path(&asset.path));
                 rep.missing_assets_marked += 1;
                 continue;
             }
@@ -214,6 +283,7 @@ impl FreshnessReconciler {
                                     .list_asset_segments(&asset.path, 500)
                                     .map(|v| v.len())
                                     .unwrap_or(0);
+                                drifted_paths.insert(normalize_evidence_path(&asset.path));
                                 rep.drifted_assets_refreshed += 1;
                             }
                         }
@@ -257,6 +327,32 @@ impl FreshnessReconciler {
             }
         }
 
+        // 3.5 绑定了失活/漂移资产证据锚点（evidence:<path>）的记忆幂等降级（零额外 DB 查询）
+        if !missing_paths.is_empty() || !drifted_paths.is_empty() {
+            for m in &active_memories {
+                if archived_mem_ids.contains(&m.id)
+                    || m.tags.iter().any(|t| t == "evidence_drifted")
+                {
+                    continue;
+                }
+                let hit_anchor = m.tags.iter().any(|t| {
+                    extract_evidence_anchor_path(t)
+                        .is_some_and(|p| missing_paths.contains(&p) || drifted_paths.contains(&p))
+                });
+                if !hit_anchor {
+                    continue;
+                }
+                let mut updated = m.clone();
+                updated.confidence = (m.confidence * 0.6).clamp(0.1, 0.5);
+                updated.tags.push("evidence_drifted".to_string());
+                if let Err(e) = storage.provider().insert_memory(&updated) {
+                    eprintln!("[Reconcile][WARN] 降级证据漂移记忆失败 ({}): {}", m.id, e);
+                } else {
+                    rep.evidence_drifted_memories += 1;
+                }
+            }
+        }
+
         drop(active_memories);
         if let Err(e) = storage.provider().get_benchmark_run("perf:pragma_optimize") {
             eprintln!("[Reconcile][WARN] 读取 pragma_optimize 状态失败: {}", e);
@@ -288,6 +384,7 @@ impl FreshnessReconciler {
                 "segments_cleaned": rep.segments_cleaned,
                 "ghost_fact_nodes_pruned": rep.ghost_fact_nodes_pruned,
                 "duplicate_memories_archived": rep.duplicate_memories_archived,
+                "evidence_drifted_memories": rep.evidence_drifted_memories,
                 "multimodal_assets_backfilled": rep.multimodal_assets_backfilled,
                 "stale_codegraph_repos": rep.stale_codegraph_repos,
             })),
@@ -1114,5 +1211,201 @@ mod tests {
         assert_eq!(rep.checked_assets, 0, "sidecar 文件不应计入 checked_assets");
         assert_eq!(rep.missing_assets_marked, 0, "sidecar 文件不应报 missing");
         assert_eq!(rep.drifted_assets_refreshed, 0, "sidecar 文件不应报 drifted");
+    }
+
+    #[test]
+    fn test_freshness_reconciler_downgrades_evidence_drifted_memories_idempotently() {
+        assert_eq!(
+            extract_evidence_anchor_path("evidence:file:///tmp/a/./b.md "),
+            Some("/tmp/a/b.md".to_string())
+        );
+        assert_eq!(
+            extract_evidence_anchor_path("evidence:path:/tmp/a/x/../b.md/"),
+            Some("/tmp/a/b.md".to_string())
+        );
+        assert_eq!(extract_evidence_anchor_path("evidence:https://example.com"), None);
+        assert_eq!(extract_evidence_anchor_path("evidence:memory:mem-123"), None);
+        assert_eq!(extract_evidence_anchor_path("evidence:mem-123"), None);
+        assert_eq!(extract_evidence_anchor_path("evidence:service:pg"), None);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let drifted_file = dir.path().join("drifted.md");
+        std::fs::write(&drifted_file, "v1 content").expect("write drifted");
+        let drifted_str = drifted_file.to_string_lossy().to_string();
+
+        let healthy_file = dir.path().join("healthy.md");
+        std::fs::write(&healthy_file, "stable content").expect("write healthy");
+        let healthy_str = healthy_file.to_string_lossy().to_string();
+        let healthy_sha = compute_bounded_file_sha256(&healthy_file, DEFAULT_STAT_REFRESH_MAX_BYTES)
+            .expect("healthy sha");
+        let healthy_meta = std::fs::metadata(&healthy_file).expect("healthy meta");
+        let healthy_mtime = healthy_meta
+            .modified()
+            .expect("mtime")
+            .duration_since(UNIX_EPOCH)
+            .expect("epoch");
+
+        let missing_str = dir.path().join("missing.md").to_string_lossy().to_string();
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "a-drifted".into(),
+                path: drifted_str.clone(),
+                asset_type: "document".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("drifted".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert drifted");
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "a-missing".into(),
+                path: missing_str.clone(),
+                asset_type: "document".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("missing".into()),
+                desc_kv: serde_json::json!({}),
+                usage: None,
+                size_bytes: Some(10),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert missing");
+        storage
+            .upsert_asset(&AssetRecord {
+                id: "a-healthy".into(),
+                path: healthy_str.clone(),
+                asset_type: "document".into(),
+                owner: "user:tester".into(),
+                security_level: "internal".into(),
+                scan_tier: "deep".into(),
+                description: Some("healthy".into()),
+                desc_kv: serde_json::json!({
+                    "mtime_secs": healthy_mtime.as_secs(),
+                    "mtime_nanos": healthy_mtime.subsec_nanos(),
+                    "content_sha256": healthy_sha,
+                }),
+                usage: None,
+                size_bytes: Some(healthy_meta.len() as i64),
+                file_count: None,
+                tags: vec![],
+                status: "active".into(),
+            })
+            .expect("upsert healthy");
+
+        let mk_mem = |id: &str, conf: f32, tags: Vec<String>, content: &str| MemoryRecord {
+            provenance: "observed".to_string(),
+            confidence: conf,
+            trust_level: "medium".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+            id: id.to_string(),
+            memory_type: "note".into(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: None,
+            source_session: None,
+            tags,
+            weight: 0.8,
+            pinned: false,
+            status: "active".into(),
+            embedding: vec![],
+        };
+
+        storage
+            .insert_memory(&mk_mem(
+                "mem-drifted",
+                0.8,
+                vec![format!("evidence:{}", drifted_str)],
+                "derived from drifted file",
+            ))
+            .expect("mem-drifted");
+        storage
+            .insert_memory(&mk_mem(
+                "mem-missing",
+                0.95,
+                vec![format!("evidence:file:{} ", missing_str)],
+                "derived from missing file",
+            ))
+            .expect("mem-missing");
+        storage
+            .insert_memory(&mk_mem(
+                "mem-healthy",
+                0.85,
+                vec![format!("evidence:{}", healthy_str)],
+                "derived from healthy file",
+            ))
+            .expect("mem-healthy");
+        storage
+            .insert_memory(&mk_mem(
+                "mem-rel-no-fp",
+                0.85,
+                vec!["evidence:missing.md".to_string()],
+                "relative path must not falsely match absolute missing path",
+            ))
+            .expect("mem-rel-no-fp");
+        storage
+            .insert_memory(&mk_mem(
+                "mem-zero-conf",
+                0.0,
+                vec![format!("evidence:{}", missing_str)],
+                "confidence floor clamp check",
+            ))
+            .expect("mem-zero-conf");
+
+        // Trigger size drift on drifted.md
+        std::fs::write(&drifted_file, "v2 significantly longer content").expect("rewrite drifted");
+
+        let rep1 = FreshnessReconciler::reconcile(&storage).expect("reconcile 1");
+        assert_eq!(rep1.drifted_assets_refreshed, 1);
+        assert_eq!(rep1.missing_assets_marked, 1);
+        assert_eq!(rep1.evidence_drifted_memories, 3);
+
+        let m_drifted = storage.get_memory_by_id("mem-drifted").expect("get").expect("some");
+        assert!((m_drifted.confidence - 0.48).abs() < 1e-4, "got {}", m_drifted.confidence);
+        assert_eq!(m_drifted.tags.iter().filter(|t| *t == "evidence_drifted").count(), 1);
+
+        let m_missing = storage.get_memory_by_id("mem-missing").expect("get").expect("some");
+        assert!((m_missing.confidence - 0.5).abs() < 1e-4, "got {}", m_missing.confidence);
+        assert_eq!(m_missing.tags.iter().filter(|t| *t == "evidence_drifted").count(), 1);
+
+        let m_zero = storage.get_memory_by_id("mem-zero-conf").expect("get").expect("some");
+        assert!((m_zero.confidence - 0.1).abs() < 1e-4, "got {}", m_zero.confidence);
+        assert_eq!(m_zero.tags.iter().filter(|t| *t == "evidence_drifted").count(), 1);
+
+        let m_healthy = storage.get_memory_by_id("mem-healthy").expect("get").expect("some");
+        assert!((m_healthy.confidence - 0.85).abs() < 1e-4);
+        assert!(!m_healthy.tags.iter().any(|t| t == "evidence_drifted"));
+
+        let m_rel = storage.get_memory_by_id("mem-rel-no-fp").expect("get").expect("some");
+        assert!((m_rel.confidence - 0.85).abs() < 1e-4);
+        assert!(!m_rel.tags.iter().any(|t| t == "evidence_drifted"));
+
+        // Second reconcile after another drift must be strictly idempotent
+        std::fs::write(&drifted_file, "v3 even longer content payload").expect("rewrite v3");
+        let rep2 = FreshnessReconciler::reconcile(&storage).expect("reconcile 2");
+        assert_eq!(rep2.drifted_assets_refreshed, 1);
+        assert_eq!(rep2.evidence_drifted_memories, 0);
+
+        let m_drifted2 = storage.get_memory_by_id("mem-drifted").expect("get").expect("some");
+        assert!((m_drifted2.confidence - 0.48).abs() < 1e-4);
+        assert_eq!(m_drifted2.tags.iter().filter(|t| *t == "evidence_drifted").count(), 1);
     }
 }

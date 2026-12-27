@@ -6,10 +6,13 @@
 //! - 全链路强制 `SecretRedactor` 脱敏、`before_after_delta <= 4KB` 截断与 `evidence_sha256` 存证指纹
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::path::PathBuf;
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod chain;
+pub(crate) mod chain_anchor;
 pub mod chain_projection;
 pub mod evolution;
 pub mod projections;
@@ -23,10 +26,120 @@ use serde_json::Value;
 use crate::benchmark::provenance::sha256_hex;
 use crate::scanner::metadata::SecretRedactor;
 use crate::storage::models::AuditEventRecord;
-use crate::storage::Storage;
+use crate::storage::{Storage, StorageProvider};
 
 const MAX_DELTA_BYTES: usize = 4096;
 const WATCHER_FOLD_WINDOW: Duration = Duration::from_secs(60);
+const ASYNC_FANOUT_QUEUE_CAP: usize = 1024;
+
+struct AsyncFanoutItem {
+    provider: Arc<dyn StorageProvider>,
+    rec: AuditEventRecord,
+    action: Option<ActionEnvelope>,
+    chain_override: Option<PathBuf>,
+}
+
+enum AsyncFanoutMsg {
+    Dispatch(Box<AsyncFanoutItem>),
+    Flush(SyncSender<()>),
+}
+
+static ASYNC_FANOUT_TX: OnceLock<Option<SyncSender<AsyncFanoutMsg>>> = OnceLock::new();
+
+fn parse_async_fanout_flag(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes")
+    )
+}
+
+/// 是否开启审计次级扇出（`chain` / `siem`）的异步投递；默认关闭，保持严格同步。
+pub fn is_async_fanout_enabled() -> bool {
+    let raw = std::env::var("AGENT_BODY_AUDIT_ASYNC_FANOUT").ok();
+    parse_async_fanout_flag(raw.as_deref())
+}
+
+fn execute_fanout(item: &AsyncFanoutItem) {
+    match item.chain_override.as_deref() {
+        Some(path) => {
+            if chain::should_record_in_chain(&item.rec) {
+                if let Err(err) = chain::append_record(path, &item.rec) {
+                    eprintln!("[AuditChain] 追加失败(已降级忽略): {}", err);
+                }
+            }
+        }
+        None => chain::append_best_effort(&item.rec),
+    }
+    siem::append_best_effort(item.provider.as_ref(), &item.rec, item.action.as_ref());
+}
+
+fn async_fanout_sender() -> Option<&'static SyncSender<AsyncFanoutMsg>> {
+    ASYNC_FANOUT_TX
+        .get_or_init(|| {
+            let (tx, rx) = sync_channel::<AsyncFanoutMsg>(ASYNC_FANOUT_QUEUE_CAP);
+            match std::thread::Builder::new()
+                .name("audit-async-fanout".to_string())
+                .spawn(move || {
+                    while let Ok(msg) = rx.recv() {
+                        match msg {
+                            AsyncFanoutMsg::Dispatch(item) => execute_fanout(&item),
+                            AsyncFanoutMsg::Flush(ack) => {
+                                if let Err(err) = ack.send(()) {
+                                    eprintln!("[AuditLogger] 异步扇出 flush ack 发送失败: {}", err);
+                                }
+                            }
+                        }
+                    }
+                }) {
+                Ok(_) => Some(tx),
+                Err(err) => {
+                    eprintln!("[AuditLogger] 启动异步审计扇出线程失败，回退同步: {}", err);
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+fn dispatch_fanout(item: AsyncFanoutItem, use_async: bool) {
+    if !use_async {
+        execute_fanout(&item);
+        return;
+    }
+    let Some(tx) = async_fanout_sender() else {
+        execute_fanout(&item);
+        return;
+    };
+    if let Err(err) = tx.try_send(AsyncFanoutMsg::Dispatch(Box::new(item))) {
+        match err {
+            TrySendError::Full(AsyncFanoutMsg::Dispatch(item)) => {
+                eprintln!("[AuditLogger] 异步审计扇出队列已满，回退同步执行");
+                execute_fanout(&item);
+            }
+            TrySendError::Disconnected(AsyncFanoutMsg::Dispatch(item)) => {
+                eprintln!("[AuditLogger] 异步审计扇出线程已断开，回退同步执行");
+                execute_fanout(&item);
+            }
+            TrySendError::Full(AsyncFanoutMsg::Flush(_))
+            | TrySendError::Disconnected(AsyncFanoutMsg::Flush(_)) => {}
+        }
+    }
+}
+
+/// 刷新已入队的异步审计扇出事件（等待后台 worker 处理完 barrier）；未启用时立即返回。
+pub fn flush_async_audit_fanout() {
+    let Some(Some(tx)) = ASYNC_FANOUT_TX.get() else {
+        return;
+    };
+    let (ack_tx, ack_rx) = sync_channel(1);
+    if let Err(err) = tx.send(AsyncFanoutMsg::Flush(ack_tx)) {
+        eprintln!("[AuditLogger] 异步扇出 flush 发送失败: {}", err);
+        return;
+    }
+    if let Err(err) = ack_rx.recv_timeout(Duration::from_secs(10)) {
+        eprintln!("[AuditLogger] 异步扇出 flush 等待超时或断开: {}", err);
+    }
+}
 
 /// 审计事件构建入参
 #[derive(Debug, Clone)]
@@ -290,8 +403,15 @@ impl AuditLogger {
             action.as_ref(),
         )?;
         storage.insert_audit_event(&rec)?;
-        chain::append_best_effort(&rec);
-        siem::append_best_effort(storage.provider().as_ref(), &rec, action.as_ref());
+        dispatch_fanout(
+            AsyncFanoutItem {
+                provider: Arc::clone(storage.provider()),
+                rec: rec.clone(),
+                action,
+                chain_override: None,
+            },
+            is_async_fanout_enabled(),
+        );
         Ok(Some(rec))
     }
 
@@ -641,5 +761,76 @@ mod identity_tests {
         let plain = AuditLogger::build_sanitized_record(AuditEventInput::in_agent("hook", "c", "a"));
         assert_eq!(plain.actor_id, "agent");
         assert!(plain.before_after_delta.get("agent_principal").is_none());
+    }
+}
+
+#[cfg(test)]
+mod async_fanout_tests {
+    use super::*;
+    use agent_body_sdk::EventQueryFilter;
+
+    #[test]
+    fn parse_async_fanout_flag_handles_truthy_and_default_values() {
+        assert!(!parse_async_fanout_flag(None));
+        assert!(!parse_async_fanout_flag(Some("")));
+        assert!(!parse_async_fanout_flag(Some("0")));
+        assert!(!parse_async_fanout_flag(Some("false")));
+        assert!(!parse_async_fanout_flag(Some("no")));
+        assert!(parse_async_fanout_flag(Some("1")));
+        assert!(parse_async_fanout_flag(Some("true")));
+        assert!(parse_async_fanout_flag(Some(" TRUE ")));
+        assert!(parse_async_fanout_flag(Some("\tYes\n")));
+    }
+
+    #[test]
+    fn async_fanout_env_var_defaults_off_and_accepts_truthy() {
+        // 读取当前进程 env 并确保无异常 panic；具体分支由纯函数测试覆盖，避免并行 env 竞争
+        let expected = parse_async_fanout_flag(std::env::var("AGENT_BODY_AUDIT_ASYNC_FANOUT").ok().as_deref());
+        assert_eq!(is_async_fanout_enabled(), expected);
+    }
+
+    #[test]
+    fn async_fanout_dispatch_and_flush_persists_chain_and_siem() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let chain_path = dir.path().join("async_chain.jsonl");
+
+        let rec = AuditLogger::build_sanitized_record(
+            AuditEventInput::in_agent("mcp", "policy", "async_fanout_check")
+                .with_target("file", "demo.rs")
+                .with_outcome("success"),
+        );
+        let action = ActionEnvelope::new(&rec.trace_id, "audit.in_agent.policy");
+
+        dispatch_fanout(
+            AsyncFanoutItem {
+                provider: Arc::clone(storage.provider()),
+                rec: rec.clone(),
+                action: Some(action),
+                chain_override: Some(chain_path.clone()),
+            },
+            true,
+        );
+        flush_async_audit_fanout();
+
+        let entries = chain::read_entries(&chain_path, None).expect("read chain");
+        assert_eq!(entries.len(), 1, "chain entry should be persisted after flush");
+        assert_eq!(entries[0].event_id, rec.event_id);
+        assert!(chain::verify(&chain_path).expect("verify").ok);
+
+        let siem_events = storage
+            .provider()
+            .event_query(&EventQueryFilter {
+                stream: Some("siem_outbox".to_string()),
+                limit: 20,
+                ..Default::default()
+            })
+            .expect("query siem_outbox");
+        let expected_id = format!("siem:{}", rec.event_id);
+        assert!(
+            siem_events.iter().any(|e| e.event_id == expected_id),
+            "siem event {} should be persisted after flush",
+            expected_id
+        );
     }
 }

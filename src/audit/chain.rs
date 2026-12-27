@@ -9,14 +9,18 @@
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::benchmark::provenance::sha256_hex;
 use crate::storage::models::AuditEventRecord;
+
+use super::chain_anchor::prune_old_chain_archives;
+pub use super::chain_anchor::ChainArchiveAnchor;
 
 pub const GENESIS: &str = "GENESIS";
 const DEFAULT_MAX_CHAIN_BYTES: u64 = 10 * 1024 * 1024;
@@ -39,43 +43,6 @@ fn max_chain_bytes() -> u64 {
         .unwrap_or(DEFAULT_MAX_CHAIN_BYTES)
 }
 
-fn prune_old_chain_archives(dir: &Path, stem: &str, ext: &str, max_archives: usize) {
-    let prefix = format!("{}.", stem);
-    let suffix = format!(".{}", ext);
-    let active_name = format!("{}.{}", stem, ext);
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut archives: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .filter_map(|ent| {
-            let p = ent.path();
-            if !p.is_file() {
-                return None;
-            }
-            let name = ent.file_name().to_string_lossy().to_string();
-            if name != active_name && name.starts_with(&prefix) && name.ends_with(&suffix) {
-                Some((name, p))
-            } else {
-                None
-            }
-        })
-        .collect();
-    if archives.len() <= max_archives {
-        return;
-    }
-    archives.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, old_path) in archives.into_iter().skip(max_archives) {
-        if let Err(err) = fs::remove_file(&old_path) {
-            eprintln!(
-                "[AuditChain] 清理超限历史账本归档失败 ({}): {}",
-                old_path.display(),
-                err
-            );
-        }
-    }
-}
-
 fn list_chain_archives(path: &Path) -> Vec<(String, PathBuf)> {
     let Some(parent) = path.parent() else {
         return Vec::new();
@@ -91,6 +58,7 @@ fn list_chain_archives(path: &Path) -> Vec<(String, PathBuf)> {
     let prefix = format!("{}.", stem);
     let suffix = format!(".{}", ext);
     let active_name = format!("{}.{}", stem, ext);
+    let anchors_name = super::chain_anchor::anchors_file_name(stem);
     let Ok(entries) = fs::read_dir(parent) else {
         return Vec::new();
     };
@@ -102,7 +70,11 @@ fn list_chain_archives(path: &Path) -> Vec<(String, PathBuf)> {
                 return None;
             }
             let name = ent.file_name().to_string_lossy().to_string();
-            if name != active_name && name.starts_with(&prefix) && name.ends_with(&suffix) {
+            if name != active_name
+                && name != anchors_name
+                && name.starts_with(&prefix)
+                && name.ends_with(&suffix)
+            {
                 Some((name, p))
             } else {
                 None
@@ -376,6 +348,30 @@ pub fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".agent-body").join("audit_chain.jsonl"))
 }
 
+/// 审计链文件锁争用原子统计快照。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditChainLockStats {
+    pub acquires: u64,
+    pub total_wait_us: u64,
+    pub max_wait_us: u64,
+    pub timeouts: u64,
+}
+
+static LOCK_ACQUIRES: AtomicU64 = AtomicU64::new(0);
+static LOCK_TOTAL_WAIT_US: AtomicU64 = AtomicU64::new(0);
+static LOCK_MAX_WAIT_US: AtomicU64 = AtomicU64::new(0);
+static LOCK_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
+
+/// 读取进程内累计的审计链文件锁争用统计。
+pub fn chain_lock_stats() -> AuditChainLockStats {
+    AuditChainLockStats {
+        acquires: LOCK_ACQUIRES.load(Ordering::Relaxed),
+        total_wait_us: LOCK_TOTAL_WAIT_US.load(Ordering::Relaxed),
+        max_wait_us: LOCK_MAX_WAIT_US.load(Ordering::Relaxed),
+        timeouts: LOCK_TIMEOUTS.load(Ordering::Relaxed),
+    }
+}
+
 struct LockGuard(fs::File);
 
 impl Drop for LockGuard {
@@ -396,15 +392,26 @@ fn acquire_lock(path: &Path) -> Result<LockGuard> {
         opts.mode(0o600);
     }
     let file = opts.open(&lock)?;
+    let wait_start = Instant::now();
     for _ in 0..500 {
         match file.try_lock() {
-            Ok(()) => return Ok(LockGuard(file)),
+            Ok(()) => {
+                let wait_us = wait_start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+                LOCK_ACQUIRES.fetch_add(1, Ordering::Relaxed);
+                LOCK_TOTAL_WAIT_US.fetch_add(wait_us, Ordering::Relaxed);
+                LOCK_MAX_WAIT_US.fetch_max(wait_us, Ordering::Relaxed);
+                return Ok(LockGuard(file));
+            }
             Err(std::fs::TryLockError::WouldBlock) => {
                 thread::sleep(Duration::from_millis(10));
             }
             Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
         }
     }
+    let wait_us = wait_start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+    LOCK_TOTAL_WAIT_US.fetch_add(wait_us, Ordering::Relaxed);
+    LOCK_MAX_WAIT_US.fetch_max(wait_us, Ordering::Relaxed);
+    LOCK_TIMEOUTS.fetch_add(1, Ordering::Relaxed);
     anyhow::bail!("审计链锁获取超时: {}", lock.display())
 }
 
@@ -1177,7 +1184,10 @@ mod tests {
             .map(|e| e.path())
             .filter(|fp| {
                 let name = fp.file_name().unwrap().to_string_lossy();
-                name.starts_with("audit_chain.") && name != "audit_chain.jsonl" && name.ends_with(".jsonl")
+                name.starts_with("audit_chain.")
+                    && name != "audit_chain.jsonl"
+                    && name != "audit_chain.anchors.jsonl"
+                    && name.ends_with(".jsonl")
             })
             .collect();
         assert!(!archives.is_empty(), "size limit should trigger chain rotation");
@@ -1232,5 +1242,137 @@ mod tests {
         append_record_fast(&p, &rec("perm-1", true)).unwrap();
         let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "audit_chain.jsonl must be created with 0600 permissions");
+    }
+
+    #[test]
+    fn test_prune_writes_sha256_anchor_before_delete_and_excludes_manifest() {
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::tempdir().unwrap();
+        let total_archives = MAX_CHAIN_ARCHIVES + 2;
+        let mut expected_snapshots: Vec<(String, String, u64, u64, String, u64)> = Vec::new();
+        let mut global_seq = 1u64;
+        let mut prev_hash = GENESIS.to_string();
+        let mut prev_arc_name: Option<String> = None;
+
+        for idx in 0..total_archives {
+            let name = format!("audit_chain.{:015}.0.jsonl", 1_700_000_000_000u64 + idx as u64);
+            let arc_path = dir.path().join(&name);
+            let mut content = String::new();
+            let first_seq = global_seq;
+            let count = 2u64;
+            for j in 0..count {
+                let mut e = ChainEntry {
+                    seq: global_seq,
+                    ts: "2026-12-27T07:00:00Z".to_string(),
+                    event_id: format!("ev-{}-{}", idx, j),
+                    agent_id: "agt-1".to_string(),
+                    session_id: "sess-1".to_string(),
+                    principal: String::new(),
+                    action: "cat:act".to_string(),
+                    target: format!("t-{}", global_seq),
+                    outcome: "success".to_string(),
+                    evidence_sha256: "deadbeef".to_string(),
+                    prev: prev_hash.clone(),
+                    hash: String::new(),
+                    sig: None,
+                    pubkey: None,
+                    rotated_from: if j == 0 { prev_arc_name.clone() } else { None },
+                };
+                e.hash = e.compute_hash();
+                prev_hash = e.hash.clone();
+                content.push_str(&serde_json::to_string(&e).unwrap());
+                content.push('\n');
+                global_seq += 1;
+            }
+            prev_arc_name = Some(name.clone());
+            fs::write(&arc_path, &content).unwrap();
+            let sha_hex: String = Sha256::digest(content.as_bytes())
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect();
+            if idx < 2 {
+                expected_snapshots.push((
+                    name,
+                    sha_hex,
+                    first_seq,
+                    global_seq - 1,
+                    prev_hash.clone(),
+                    count,
+                ));
+            }
+        }
+
+        prune_old_chain_archives(dir.path(), "audit_chain", "jsonl", MAX_CHAIN_ARCHIVES);
+
+        let anchors_file = dir.path().join("audit_chain.anchors.jsonl");
+        assert!(anchors_file.exists(), "anchors manifest must be created");
+        let anchors: Vec<ChainArchiveAnchor> = fs::read_to_string(&anchors_file)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(anchors.len(), 2);
+
+        for (name, sha, first_seq, last_seq, last_hash, count) in expected_snapshots {
+            assert!(!dir.path().join(&name).exists(), "pruned archive {} should be deleted", name);
+            let matched = anchors
+                .iter()
+                .find(|a| a.archive_file == name)
+                .expect("anchor entry for pruned archive");
+            assert_eq!(matched.sha256, sha);
+            assert_eq!(matched.first_seq, first_seq);
+            assert_eq!(matched.last_seq, last_seq);
+            assert_eq!(matched.last_hash, last_hash);
+            assert_eq!(matched.entry_count, count);
+            assert!(!matched.archived_at.is_empty());
+        }
+
+        let active = dir.path().join("audit_chain.jsonl");
+        let listed = list_chain_archives(&active);
+        assert_eq!(listed.len(), MAX_CHAIN_ARCHIVES);
+        assert!(listed.iter().all(|(name, _)| name != "audit_chain.anchors.jsonl"));
+
+        let vr = verify_with_archives(&active, &VerifyOpts::default()).unwrap();
+        assert!(vr.ok, "verify_with_archives must ignore .anchors.jsonl: {:?}", vr);
+    }
+
+    #[test]
+    fn test_prune_keeps_archive_when_anchor_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        // Create a directory at the anchors manifest path so opening it as a file fails deterministically.
+        fs::create_dir(dir.path().join("audit_chain.anchors.jsonl")).unwrap();
+
+        let total_archives = MAX_CHAIN_ARCHIVES + 1;
+        for idx in 0..total_archives {
+            let name = format!("audit_chain.{:015}.0.jsonl", 1_700_000_000_000u64 + idx as u64);
+            fs::write(dir.path().join(&name), "").unwrap();
+        }
+
+        prune_old_chain_archives(dir.path(), "audit_chain", "jsonl", MAX_CHAIN_ARCHIVES);
+
+        let oldest = format!("audit_chain.{:015}.0.jsonl", 1_700_000_000_000u64);
+        assert!(
+            dir.path().join(&oldest).exists(),
+            "oldest archive must be preserved when anchor write fails"
+        );
+    }
+
+    #[test]
+    fn test_chain_lock_stats_increments_on_append() {
+        let before = chain_lock_stats();
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("lock_stats.jsonl");
+        append_record(&p, &rec("lock-stat-1", true)).unwrap();
+        let after = chain_lock_stats();
+        assert!(
+            after.acquires > before.acquires,
+            "expected acquires to increase: before={:?}, after={:?}",
+            before,
+            after
+        );
+        assert!(after.total_wait_us >= before.total_wait_us);
+        assert!(after.max_wait_us >= before.max_wait_us);
     }
 }

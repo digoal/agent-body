@@ -577,7 +577,9 @@ pub fn expand_graph_for_query(
     let mut suppressed_targets: HashSet<String> = HashSet::new();
 
     for e in all_edges_map.values() {
-        if crate::fact::epistemic::is_edge_quarantined(e) {
+        if crate::fact::epistemic::is_edge_quarantined(e)
+            || crate::fact::epistemic::is_unverified_l3_semantic_edge(e)
+        {
             continue;
         }
         if e.relation == "supersedes" {
@@ -994,5 +996,68 @@ mod tests {
             paths.iter().any(|p| p.contains("[PPR:") || p.contains("->")),
             "expected PPR or multi-hop reasoning path, got: {paths:?}"
         );
+    }
+
+    #[test]
+    fn test_expand_graph_skips_unverified_l3_semantic_but_keeps_verified_and_l1_l2() {
+        let storage = Storage::open_in_memory().expect("in_memory");
+        let make_node = |id: &str, label: &str, node_type: &str, props: serde_json::Value| FactNodeRecord {
+            id: id.to_string(),
+            node_type: node_type.to_string(),
+            name: label.to_string(),
+            label: label.to_string(),
+            properties: props,
+            updated_at: None,
+        };
+        let make_edge = |src: &str, dst: &str, tier: &str, props: serde_json::Value| FactEdgeRecord {
+            id: None,
+            source_id: src.to_string(),
+            target_id: dst.to_string(),
+            relation: "semantically_related".to_string(),
+            properties: props,
+            confidence: 0.9,
+            evidence_tier: tier.to_string(),
+            weight: 0.85,
+            direction_kind: "symmetric_affinity".to_string(),
+            updated_at: None,
+        };
+
+        storage
+            .upsert_fact_node(&make_node("n-seed", "AlphaAnchor", "domain_term", serde_json::json!({})))
+            .expect("seed");
+        let targets = [
+            ("n-l3-raw", "/tmp/doc/l3_unverified.md", "L3_SEMANTIC", serde_json::json!({})),
+            ("n-l3-claimed", "/tmp/doc/l3_claimed.md", "L3_SEMANTIC", serde_json::json!({ "epistemic_status": "claimed" })),
+            ("n-l3-verified", "/tmp/doc/l3_verified.md", "L3_SEMANTIC", serde_json::json!({ "epistemic_status": "verified" })),
+            ("n-l3-corr", "/tmp/doc/l3_corroborated.md", "L3_SEMANTIC", serde_json::json!({ "epistemic_status": "corroborated" })),
+            ("n-l2", "/tmp/doc/l2_struct.md", "L2_STRUCTURAL", serde_json::json!({})),
+            ("n-l1", "/tmp/doc/l1_explicit.md", "L1_EXPLICIT", serde_json::json!({})),
+        ];
+        for (id, path, tier, props) in targets {
+            storage
+                .upsert_fact_node(&make_node(
+                    id,
+                    id,
+                    "file",
+                    serde_json::json!({ "source_path": path }),
+                ))
+                .expect(id);
+            storage
+                .upsert_fact_edge(&make_edge("n-seed", id, tier, props))
+                .expect(id);
+        }
+
+        let exp = expand_graph_for_query(
+            storage.provider().as_ref(),
+            "AlphaAnchor",
+            2,
+            &AliasCanonicalizer::default(),
+        );
+        assert!(!exp.doc_scores.contains_key("/tmp/doc/l3_unverified.md"));
+        assert!(!exp.doc_scores.contains_key("/tmp/doc/l3_claimed.md"));
+        assert!(exp.doc_scores.contains_key("/tmp/doc/l3_verified.md"));
+        assert!(exp.doc_scores.contains_key("/tmp/doc/l3_corroborated.md"));
+        assert!(exp.doc_scores.contains_key("/tmp/doc/l2_struct.md"));
+        assert!(exp.doc_scores.contains_key("/tmp/doc/l1_explicit.md"));
     }
 }

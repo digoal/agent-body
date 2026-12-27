@@ -132,6 +132,25 @@ pub fn is_edge_quarantined(edge: &FactEdgeRecord) -> bool {
     edge.is_quarantined()
 }
 
+/// 判断事实边是否为未经验证/佐证的 `L3_SEMANTIC` 隐式语义边（默认召回路径应跳过）。
+///
+/// 严格对齐 `epistemic_status` 既有状态机：仅 `verified` / `corroborated` 视作已验证；
+/// `L1_*` / `L2_*` 等非 `L3_SEMANTIC` 边绝不会被此规则过滤。
+pub fn is_unverified_l3_semantic_edge(edge: &FactEdgeRecord) -> bool {
+    if !edge.evidence_tier.trim().eq_ignore_ascii_case("L3_SEMANTIC") {
+        return false;
+    }
+    let verified = edge
+        .properties
+        .get("epistemic_status")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| {
+            s.eq_ignore_ascii_case("verified") || s.eq_ignore_ascii_case("corroborated")
+        });
+    !verified
+}
+
 /// 读取边当前的 Beta 先验参数；若尚未记录，则按 `evidence_tier` 构造弱先验。
 pub fn prior_for_edge(edge: &FactEdgeRecord) -> (f64, f64) {
     let existing_alpha = edge
@@ -1036,5 +1055,58 @@ mod tests {
         )
         .expect("edge >5000 lookup");
         assert_eq!(beyond_rep.hit_count, 1);
+    }
+
+    #[test]
+    fn unverified_l3_semantic_edge_filter_respects_tier_and_status() {
+        let mk = |tier: &str, props: Value| FactEdgeRecord {
+            id: None,
+            source_id: "term:a".to_string(),
+            target_id: "term:b".to_string(),
+            relation: "semantically_related".to_string(),
+            properties: props,
+            confidence: 0.6,
+            evidence_tier: tier.to_string(),
+            weight: 0.5,
+            direction_kind: "symmetric_affinity".to_string(),
+            updated_at: None,
+        };
+
+        // L3_SEMANTIC without verified/corroborated status -> filtered
+        assert!(is_unverified_l3_semantic_edge(&mk("L3_SEMANTIC", json!({}))));
+        assert!(is_unverified_l3_semantic_edge(&mk(
+            "l3_semantic",
+            json!({ "epistemic_status": "claimed" })
+        )));
+        assert!(is_unverified_l3_semantic_edge(&mk(
+            "L3_SEMANTIC",
+            json!({ "epistemic_status": "quarantined" })
+        )));
+
+        // L3_SEMANTIC verified / corroborated -> kept
+        assert!(!is_unverified_l3_semantic_edge(&mk(
+            "L3_SEMANTIC",
+            json!({ "epistemic_status": "verified" })
+        )));
+        assert!(!is_unverified_l3_semantic_edge(&mk(
+            "L3_SEMANTIC",
+            json!({ "epistemic_status": "corroborated" })
+        )));
+
+        // Non-L3 tiers -> never filtered regardless of epistemic_status
+        for tier in [
+            "L1_EXPLICIT",
+            "L1_INTERVENTIONAL",
+            "L1_KNOWLEDGE",
+            "L2_STRUCTURAL",
+            "L2_KNOWLEDGE_PMI",
+            "L2_KNOWHOW",
+        ] {
+            assert!(!is_unverified_l3_semantic_edge(&mk(tier, json!({}))));
+            assert!(!is_unverified_l3_semantic_edge(&mk(
+                tier,
+                json!({ "epistemic_status": "claimed" })
+            )));
+        }
     }
 }

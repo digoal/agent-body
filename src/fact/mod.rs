@@ -35,8 +35,8 @@ pub use manual_entry::{
     ManualSegmentDeleteRequest, ManualSegmentUpsertReport, ManualSegmentUpsertRequest,
 };
 pub use epistemic::{
-    apply_fact_edge_feedback, is_edge_quarantined, BetaPosterior, EpistemicOutcome,
-    FactEdgeFeedbackReport, FactEdgeFeedbackRequest,
+    apply_fact_edge_feedback, is_edge_quarantined, is_unverified_l3_semantic_edge, BetaPosterior,
+    EpistemicOutcome, FactEdgeFeedbackReport, FactEdgeFeedbackRequest,
 };
 
 use anyhow::Result;

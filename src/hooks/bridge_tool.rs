@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::api::hooks::AgentHookEngine;
 use crate::config::Config;
+use crate::hooks::auto_yield::{current_auto_yield, AutoYieldDecision};
 use crate::hooks::bridge::extract_step_idx;
 use crate::hooks::bridge_clients::BridgeClient;
 use crate::hooks::bridge_helpers::{
@@ -17,6 +18,16 @@ use crate::hooks::{
     TokenGuardDecision, TokenGuardEngine, TokenGuardPolicy, WatermarkStore,
 };
 use crate::storage::Storage;
+
+fn extract_payload_model(payload: &Value) -> Option<&str> {
+    payload
+        .get("model")
+        .or_else(|| payload.get("metadata").and_then(|m| m.get("model")))
+        .or_else(|| payload.get("payload").and_then(|p| p.get("model")))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
 
 fn extract_cmd_line(args: &Value) -> &str {
     args.get("CommandLine")
@@ -110,6 +121,26 @@ pub(super) fn try_pre_tool_fast(
     ledger_store: &ReadLedgerStore,
     watermark_store: &WatermarkStore,
 ) -> Option<Value> {
+    let model = extract_payload_model(payload);
+    let yield_decision = current_auto_yield(client.as_str(), model);
+    try_pre_tool_fast_with_yield(
+        client,
+        payload,
+        cfg,
+        ledger_store,
+        watermark_store,
+        &yield_decision,
+    )
+}
+
+pub(crate) fn try_pre_tool_fast_with_yield(
+    client: BridgeClient,
+    payload: &Value,
+    cfg: &Config,
+    ledger_store: &ReadLedgerStore,
+    watermark_store: &WatermarkStore,
+    yield_decision: &AutoYieldDecision,
+) -> Option<Value> {
     let tc = payload.get("toolCall")?;
     let tname = tc.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let mapped = crate::hooks::bridge_clients::map_tool_name(tname);
@@ -132,6 +163,7 @@ pub(super) fn try_pre_tool_fast(
             if path.is_empty() {
                 return None;
             }
+            // B/C 安全红线：敏感/高危写入路径绝不可受 A 层让位影响
             if let Some(desc) = check_resolved_path_policy(path, cwd, false) {
                 return Some(deny_sensitive_path(path, desc, false));
             }
@@ -142,31 +174,42 @@ pub(super) fn try_pre_tool_fast(
         }
         "read_file" | "view_file" | "read" => {
             let read_path = extract_tool_file_path(args);
+            // B/C 安全红线：敏感凭据路径（~/.ssh、.env 等）绝不可受 A 层让位影响
             if let Some(desc) = check_resolved_path_policy(read_path, cwd, true) {
                 return Some(deny_sensitive_path(read_path, desc, true));
             }
+            if yield_decision.yield_token_guard && yield_decision.yield_read_ledger {
+                return Some(decision_allow(None));
+            }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            let upstream_ow = match TokenGuardEngine::evaluate(tname, args, &policy) {
-                TokenGuardDecision::Deny { .. } => return None,
-                TokenGuardDecision::Overwrite {
-                    overwrite,
-                    suggestion,
-                    mechanism,
-                    estimated_saved_bytes,
-                    ..
-                } => {
-                    crate::hooks::telemetry_sink::record_token_guard_best_effort(
-                        client.as_str(),
-                        tname,
+            let upstream_ow = if yield_decision.yield_token_guard {
+                None
+            } else {
+                match TokenGuardEngine::evaluate(tname, args, &policy) {
+                    TokenGuardDecision::Deny { .. } => return None,
+                    TokenGuardDecision::Overwrite {
+                        overwrite,
+                        suggestion,
                         mechanism,
                         estimated_saved_bytes,
-                        "rewritten",
-                        &suggestion,
-                    );
-                    Some(overwrite)
+                        ..
+                    } => {
+                        crate::hooks::telemetry_sink::record_token_guard_best_effort(
+                            client.as_str(),
+                            tname,
+                            mechanism,
+                            estimated_saved_bytes,
+                            "rewritten",
+                            &suggestion,
+                        );
+                        Some(overwrite)
+                    }
+                    TokenGuardDecision::Pass => None,
                 }
-                TokenGuardDecision::Pass => None,
             };
+            if yield_decision.yield_read_ledger {
+                return Some(decision_allow(upstream_ow));
+            }
 
             let conv_id = payload
                 .get("conversationId")
@@ -247,6 +290,9 @@ pub(super) fn try_pre_tool_fast(
             }
         }
         "grep_search" | "find_by_name" | "grep" | "glob" => {
+            if yield_decision.yield_token_guard {
+                return Some(decision_allow(None));
+            }
             let policy = resolve_effective_policy(payload, cfg, watermark_store);
             map_token_guard_fast(client, tname, args, &policy)
         }
@@ -255,6 +301,7 @@ pub(super) fn try_pre_tool_fast(
             if cmd.trim().is_empty() {
                 return Some(decision_allow(None));
             }
+            // B/C 安全红线：shell_guard 危险命令拦截绝不可受 A 层让位影响
             if crate::hooks::shell_guard::analyze_shell_command(cmd, cwd).requires_guard() {
                 return None;
             }
@@ -264,8 +311,50 @@ pub(super) fn try_pre_tool_fast(
                     bin, alt
                 )));
             }
-            let policy = resolve_effective_policy(payload, cfg, watermark_store);
-            map_token_guard_fast(client, tname, args, &policy)
+            if yield_decision.yield_token_guard && yield_decision.yield_distill {
+                return Some(decision_allow(None));
+            }
+            let mut policy = resolve_effective_policy(payload, cfg, watermark_store);
+            if yield_decision.yield_distill {
+                policy.distill_enabled = false;
+            }
+            match TokenGuardEngine::evaluate(tname, args, &policy) {
+                TokenGuardDecision::Pass => Some(decision_allow(None)),
+                TokenGuardDecision::Overwrite {
+                    overwrite,
+                    suggestion,
+                    mechanism,
+                    estimated_saved_bytes,
+                    ..
+                } => {
+                    if yield_decision.yield_token_guard
+                        && mechanism != crate::hooks::token_guard::MECH_DISTILL
+                    {
+                        return Some(decision_allow(None));
+                    }
+                    if yield_decision.yield_distill
+                        && mechanism == crate::hooks::token_guard::MECH_DISTILL
+                    {
+                        return Some(decision_allow(None));
+                    }
+                    crate::hooks::telemetry_sink::record_token_guard_best_effort(
+                        client.as_str(),
+                        tname,
+                        mechanism,
+                        estimated_saved_bytes,
+                        "rewritten",
+                        &suggestion,
+                    );
+                    Some(decision_allow(Some(overwrite)))
+                }
+                TokenGuardDecision::Deny { .. } => {
+                    if yield_decision.yield_token_guard {
+                        Some(decision_allow(None))
+                    } else {
+                        None
+                    }
+                }
+            }
         }
         _ => Some(decision_allow(None)),
     }
@@ -604,4 +693,217 @@ pub(super) fn handle_post_tool_with_storage_and_ledger(
     let _captured =
         crate::session::ephemeral_ledger::capture_from_post_tool(tname, &raw_args, conv_id, cwd);
     json!({})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::auto_yield::evaluate_auto_yield;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn test_stores(dir: &TempDir) -> (ReadLedgerStore, WatermarkStore) {
+        (
+            ReadLedgerStore::with_dir(dir.path().join("ledger")),
+            WatermarkStore::with_dir(dir.path().join("watermark")),
+        )
+    }
+
+    fn write_large_file(dir: &TempDir, name: &str, lines: usize) -> String {
+        let path = dir.path().join(name);
+        let content = (1..=lines)
+            .map(|i| format!("line {i}: payload content for testing slicing\n"))
+            .collect::<String>();
+        fs::write(&path, content).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn yield_all_never_bypasses_sensitive_read_or_shell_guard() {
+        let tmp = TempDir::new().unwrap();
+        let (ledger, wm) = test_stores(&tmp);
+        let cfg = Config::default();
+        let yield_all = evaluate_auto_yield(Some("all"), "claude", Some("claude-sonnet-4-5"));
+        assert!(yield_all.yield_token_guard && yield_all.yield_read_ledger && yield_all.yield_distill);
+
+        // 敏感路径读取仍必须 fail-closed deny
+        for sensitive in ["~/.ssh/id_rsa", "/tmp/project/.env"] {
+            let payload = json!({
+                "toolCall": { "name": "read_file", "args": { "Path": sensitive } }
+            });
+            let res = try_pre_tool_fast_with_yield(
+                BridgeClient::Claude,
+                &payload,
+                &cfg,
+                &ledger,
+                &wm,
+                &yield_all,
+            )
+            .unwrap();
+            assert_eq!(res["decision"], "deny", "expected deny for {sensitive}");
+        }
+
+        // 危险命令仍必须路由给 shell_guard（快路径返回 None，慢路径返回 deny）
+        let rm_payload = json!({
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "rm -rf /" } }
+        });
+        assert!(try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &rm_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_all
+        )
+        .is_none());
+
+        let db_path = tmp.path().join("guard.db");
+        let storage = Storage::open(&db_path).unwrap();
+        let slow_res = handle_pre_tool_with_storage(&rm_payload, &cfg, &storage);
+        assert_eq!(slow_res["decision"], "deny");
+
+        let slow_ssh = json!({
+            "toolCall": { "name": "read_file", "args": { "Path": "~/.ssh/id_rsa" } }
+        });
+        let slow_ssh_res = handle_pre_tool_with_storage(&slow_ssh, &cfg, &storage);
+        assert_eq!(slow_ssh_res["decision"], "deny");
+    }
+
+    #[test]
+    fn yield_token_guard_skips_read_slice_and_keeps_read_ledger() {
+        let tmp = TempDir::new().unwrap();
+        let (ledger, wm) = test_stores(&tmp);
+        let cfg = Config::default();
+        let big = write_large_file(&tmp, "big.rs", 900);
+        let payload = json!({
+            "conversationId": "conv-yield-tg",
+            "toolCall": { "name": "read_file", "args": { "Path": big } }
+        });
+
+        // 未让位时应注入首屏切片 overwrite
+        let none_yield = AutoYieldDecision::default();
+        let normal = try_pre_tool_fast_with_yield(
+            BridgeClient::Agy,
+            &payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &none_yield,
+        )
+        .unwrap();
+        assert_eq!(normal["decision"], "allow");
+        assert!(normal.get("overwrite").is_some(), "expected slice overwrite");
+
+        // 让出 token_guard 但保留 read_ledger：使用独立 ledger 验证新文件首次读取不注入切片
+        let ledger2 = ReadLedgerStore::with_dir(tmp.path().join("ledger2"));
+        let yield_tg = evaluate_auto_yield(Some("agy:token_guard"), "agy", None);
+        let payload2 = json!({
+            "conversationId": "conv-yield-tg-2",
+            "toolCall": { "name": "read_file", "args": { "Path": big } }
+        });
+        let first = try_pre_tool_fast_with_yield(
+            BridgeClient::Agy,
+            &payload2,
+            &cfg,
+            &ledger2,
+            &wm,
+            &yield_tg,
+        )
+        .unwrap();
+        assert_eq!(first["decision"], "allow");
+        assert!(first.get("overwrite").is_none(), "token_guard rewrite must be skipped");
+
+        // 同一文件再次读取，因 read_ledger 未让位仍会被去重阻断
+        let second = try_pre_tool_fast_with_yield(
+            BridgeClient::Agy,
+            &payload2,
+            &cfg,
+            &ledger2,
+            &wm,
+            &yield_tg,
+        )
+        .unwrap();
+        assert_eq!(second["decision"], "deny");
+
+        // 让出 read_ledger 后，重复读取直接放行
+        let yield_all = evaluate_auto_yield(Some("all"), "agy", None);
+        let third = try_pre_tool_fast_with_yield(
+            BridgeClient::Agy,
+            &payload2,
+            &cfg,
+            &ledger2,
+            &wm,
+            &yield_all,
+        )
+        .unwrap();
+        assert_eq!(third["decision"], "allow");
+        assert!(third.get("overwrite").is_none());
+    }
+
+    #[test]
+    fn yield_distill_and_token_guard_are_independent_for_bash() {
+        let tmp = TempDir::new().unwrap();
+        let (ledger, wm) = test_stores(&tmp);
+        let cfg = Config::default();
+
+        let cargo_payload = json!({
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "cargo test --lib" } }
+        });
+        let find_payload = json!({
+            "toolCall": { "name": "run_command", "args": { "CommandLine": "find . -name '*.rs'" } }
+        });
+
+        // 仅让出 distill：cargo test 不再包装，find 仍受 token_guard 限制
+        let yield_distill = evaluate_auto_yield(Some("claude:distill"), "claude", None);
+        let r_cargo = try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &cargo_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_distill,
+        )
+        .unwrap();
+        assert_eq!(r_cargo["decision"], "allow");
+        assert!(r_cargo.get("overwrite").is_none());
+
+        let r_find = try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &find_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_distill,
+        )
+        .unwrap();
+        assert_eq!(r_find["decision"], "allow");
+        assert!(r_find.get("overwrite").is_some());
+
+        // 仅让出 token_guard：find 跳过 guard，cargo test 仍走 distill 包装
+        let yield_tg = evaluate_auto_yield(Some("claude:token_guard"), "claude", None);
+        let r_find2 = try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &find_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_tg,
+        )
+        .unwrap();
+        assert_eq!(r_find2["decision"], "allow");
+        assert!(r_find2.get("overwrite").is_none());
+
+        let r_cargo2 = try_pre_tool_fast_with_yield(
+            BridgeClient::Claude,
+            &cargo_payload,
+            &cfg,
+            &ledger,
+            &wm,
+            &yield_tg,
+        )
+        .unwrap();
+        assert_eq!(r_cargo2["decision"], "allow");
+        let wrapped = r_cargo2["overwrite"]["CommandLine"].as_str().unwrap_or("");
+        assert!(wrapped.contains("distill"), "expected distill wrap, got: {wrapped}");
+    }
 }
