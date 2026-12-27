@@ -212,8 +212,91 @@ impl Storage {
         self.provider.query_changes(ChangeQuery::BeforeIso(before_iso), limit)
     }
 
+    pub fn list_changes_since(&self, since_iso: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
+        self.provider.query_changes(ChangeQuery::SinceIso(since_iso), limit)
+    }
+
     pub fn prune_old_changes(&self, before_iso: &str) -> Result<usize> {
         self.provider.prune_old_changes(before_iso)
+    }
+
+    /// 跨 SQLite/PG/DuckDB 三端按精确路径或目录前缀注销资产（同步清理 asset_segments，不扩大 SPI 契约）
+    pub fn delete_assets_by_path_or_prefix(
+        &self,
+        target: &str,
+        prefix_mode: bool,
+    ) -> Result<usize> {
+        if let Some(sp) = self.sqlite.as_ref() {
+            return sp.delete_assets_by_path_or_prefix(target, prefix_mode);
+        }
+        let any_ref: &dyn std::any::Any = self.provider.as_ref();
+        if let Some(sp) = any_ref.downcast_ref::<SqliteStorageProvider>() {
+            return sp.delete_assets_by_path_or_prefix(target, prefix_mode);
+        }
+        if let Some(pg) = any_ref.downcast_ref::<PgStorageProvider>() {
+            return pg.delete_assets_by_path_or_prefix(target, prefix_mode);
+        }
+        if let Some(duck) = any_ref.downcast_ref::<DuckDbStorageProvider>() {
+            return duck.delete_assets_by_path_or_prefix(target, prefix_mode);
+        }
+        anyhow::bail!(
+            "delete_assets_by_path_or_prefix is not supported for storage provider '{}'",
+            self.provider_name()
+        )
+    }
+
+    /// 跨 SQLite/PG/DuckDB 三端剪枝指定根目录下磁盘已不存在的资产（同步清理 asset_segments，不扩大 SPI 契约）
+    pub fn prune_missing_assets_under_root(
+        &self,
+        root: &str,
+        keep_missing: bool,
+    ) -> Result<usize> {
+        if let Some(sp) = self.sqlite.as_ref() {
+            return sp.prune_missing_assets_under_root(root, keep_missing);
+        }
+        let any_ref: &dyn std::any::Any = self.provider.as_ref();
+        if let Some(sp) = any_ref.downcast_ref::<SqliteStorageProvider>() {
+            return sp.prune_missing_assets_under_root(root, keep_missing);
+        }
+        if let Some(pg) = any_ref.downcast_ref::<PgStorageProvider>() {
+            return pg.prune_missing_assets_under_root(root, keep_missing);
+        }
+        if let Some(duck) = any_ref.downcast_ref::<DuckDbStorageProvider>() {
+            return duck.prune_missing_assets_under_root(root, keep_missing);
+        }
+        anyhow::bail!(
+            "prune_missing_assets_under_root is not supported for storage provider '{}'",
+            self.provider_name()
+        )
+    }
+
+    /// 跨三端直接归档内容包含指定子串的 active 记忆（消除调用方全量 500 条缓存扫描盲区，不扩大 SPI 契约）
+    pub fn archive_active_memories_containing(&self, needle: &str) -> Result<usize> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Ok(0);
+        }
+        if let Some(sp) = self.sqlite.as_ref() {
+            return sp.archive_active_memories_containing(needle);
+        }
+        let any_ref: &dyn std::any::Any = self.provider.as_ref();
+        if let Some(sp) = any_ref.downcast_ref::<SqliteStorageProvider>() {
+            return sp.archive_active_memories_containing(needle);
+        }
+        if let Some(pg) = any_ref.downcast_ref::<PgStorageProvider>() {
+            return pg.archive_active_memories_containing(needle);
+        }
+        if let Some(duck) = any_ref.downcast_ref::<DuckDbStorageProvider>() {
+            return duck.archive_active_memories_containing(needle);
+        }
+        let memories = self.list_all_active_memories(100_000)?;
+        let mut archived = 0usize;
+        for mem in memories {
+            if mem.content.contains(needle) {
+                archived += self.update_memory_status(&mem.id, "archived")?;
+            }
+        }
+        Ok(archived)
     }
 
     // ─── Asset Segments (需求 2: 内容级切片与多模态语义元数据) ────────

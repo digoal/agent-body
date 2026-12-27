@@ -53,7 +53,7 @@ fn asset_prefix_like_pattern(norm: &str) -> String {
     if norm == "/" {
         "/%".to_string()
     } else {
-        format!("{}/%", norm)
+        format!("{}/%", super::assets_search::escape_sql_like(norm))
     }
 }
 
@@ -532,10 +532,18 @@ impl SqliteStorageProvider {
         let deleted = if prefix_mode {
             let like_pat = asset_prefix_like_pattern(&norm);
             conn.execute(
-                "DELETE FROM assets WHERE path = ?1 OR path LIKE ?2",
+                "DELETE FROM asset_segments WHERE asset_path = ?1 OR asset_path LIKE ?2 ESCAPE '\\'",
+                params![norm, like_pat],
+            )?;
+            conn.execute(
+                "DELETE FROM assets WHERE path = ?1 OR path LIKE ?2 ESCAPE '\\'",
                 params![norm, like_pat],
             )?
         } else {
+            conn.execute(
+                "DELETE FROM asset_segments WHERE asset_path = ?1",
+                params![norm],
+            )?;
             conn.execute("DELETE FROM assets WHERE path = ?1", params![norm])?
         };
         Ok(deleted)
@@ -560,7 +568,7 @@ impl SqliteStorageProvider {
         let mut stale_paths: Vec<String> = Vec::new();
         {
             let mut stmt = conn.prepare(
-                "SELECT path FROM assets WHERE path = ?1 OR path LIKE ?2",
+                "SELECT path FROM assets WHERE path = ?1 OR path LIKE ?2 ESCAPE '\\'",
             )?;
             let mut rows = stmt.query(params![norm, like_pat])?;
             while let Some(row) = rows.next()? {
@@ -576,17 +584,22 @@ impl SqliteStorageProvider {
 
         let tx = conn.transaction()?;
         let mut affected = 0usize;
-        if keep_missing {
-            let mut upd = tx.prepare(
-                "UPDATE assets SET status = 'missing', embedding = X'', content_text = '', updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE path = ?1",
-            )?;
-            for p in &stale_paths {
-                affected += upd.execute(params![p])?;
-            }
-        } else {
-            let mut del = tx.prepare("DELETE FROM assets WHERE path = ?1")?;
-            for p in &stale_paths {
-                affected += del.execute(params![p])?;
+        {
+            let mut del_seg = tx.prepare("DELETE FROM asset_segments WHERE asset_path = ?1")?;
+            if keep_missing {
+                let mut upd = tx.prepare(
+                    "UPDATE assets SET status = 'missing', embedding = X'', content_text = '', updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE path = ?1",
+                )?;
+                for p in &stale_paths {
+                    del_seg.execute(params![p])?;
+                    affected += upd.execute(params![p])?;
+                }
+            } else {
+                let mut del = tx.prepare("DELETE FROM assets WHERE path = ?1")?;
+                for p in &stale_paths {
+                    del_seg.execute(params![p])?;
+                    affected += del.execute(params![p])?;
+                }
             }
         }
         tx.commit()?;

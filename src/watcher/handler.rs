@@ -52,7 +52,6 @@ impl ChangeHandler {
     /// 处理一组防抖后的文件变更事件
     pub fn process_events(&self, events: &[FileChangeEvent]) -> Result<usize> {
         let mut processed = 0;
-        let mut cached_active_memories: Option<Vec<crate::storage::models::MemoryRecord>> = None;
 
         for event in events {
             let path_str = event.path.to_string_lossy().to_string();
@@ -221,17 +220,11 @@ impl ChangeHandler {
                     }
 
                     let marker = format!("产出文件 `{}` 摘要:", path_str);
-                    if cached_active_memories.is_none() {
-                        cached_active_memories = self.storage.list_all_active_memories(500).ok();
-                    }
-                    if let Some(mems) = cached_active_memories.as_deref() {
-                        for m in mems {
-                            if m.status == "active" && m.content.contains(&marker) {
-                                if let Err(e) = self.storage.update_memory_status(&m.id, "archived") {
-                                    eprintln!("[Watcher][WARN] 归档已删文件关联记忆失败 ({}): {}", m.id, e);
-                                }
-                            }
-                        }
+                    if let Err(e) = self.storage.archive_active_memories_containing(&marker) {
+                        eprintln!(
+                            "[Watcher][WARN] 归档已删文件关联记忆失败 ({}): {}",
+                            path_str, e
+                        );
                     }
 
                     self.storage.record_change(&ChangeRecord {
@@ -408,5 +401,70 @@ mod tests {
         );
         assert!(storage.get_fact_node(&format!("file:{}", path_str)).unwrap().is_none());
         assert!(storage.list_all_active_memories(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_change_handler_deleted_archives_memory_beyond_500_limit() {
+        use crate::storage::models::MemoryRecord;
+
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let handler = ChangeHandler::new(storage.clone()).expect("new handler");
+
+        let tmp = tempdir().expect("tempdir");
+        let file_path = tmp.path().join("old_report.md");
+        File::create(&file_path).unwrap().write_all(b"# old").unwrap();
+        let path_str = file_path.to_string_lossy().to_string();
+
+        // 先写入目标关联记忆，再写入 520 条更新记忆，验证不再受 500 条缓存盲区限制
+        let mk = |id: String, content: String| MemoryRecord {
+            provenance: "unknown".to_string(),
+            confidence: 0.0,
+            trust_level: "low".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: Vec::new(),
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+            id,
+            memory_type: "note".to_string(),
+            content,
+            summary: None,
+            source_agent: None,
+            source_session: None,
+            tags: vec![],
+            weight: 0.5,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        };
+        storage
+            .insert_memory(&mk(
+                "mem-oldest-target".to_string(),
+                format!("产出文件 `{}` 摘要:\nold report", path_str),
+            ))
+            .unwrap();
+        for i in 0..520usize {
+            storage
+                .insert_memory(&mk(format!("mem-filler-{}", i), format!("无关笔记 {}", i)))
+                .unwrap();
+        }
+
+        std::fs::remove_file(&file_path).unwrap();
+        handler
+            .process_events(&[FileChangeEvent {
+                path: file_path,
+                kind: FileChangeKind::Deleted,
+            }])
+            .unwrap();
+
+        let target_mem = storage
+            .get_memory_by_id("mem-oldest-target")
+            .unwrap()
+            .expect("target memory record should still exist");
+        assert_eq!(target_mem.status, "archived", "超出 500 条的最早关联记忆也必须被归档");
+        assert_eq!(storage.list_all_active_memories(1000).unwrap().len(), 520);
     }
 }

@@ -1,5 +1,7 @@
+use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use crate::coordination::vqueue::{QuotaScope, TrafficTrack, VirtualQueueScheduler};
 use crate::storage::Storage;
 use crate::env::EnvCollector;
 use crate::fact::property_graph::PropertyGraphOrganizer;
@@ -35,18 +37,51 @@ pub struct SchedulerCycleReport {
     pub anti_entropy_health_score: f64,
 }
 
+fn default_scheduler_vqueue() -> Arc<VirtualQueueScheduler> {
+    static DEFAULT_VQUEUE: OnceLock<Arc<VirtualQueueScheduler>> = OnceLock::new();
+    Arc::clone(DEFAULT_VQUEUE.get_or_init(|| Arc::new(VirtualQueueScheduler::with_defaults(8, 1))))
+}
+
 /// 后台巡查与增量调度引擎
 pub struct BackgroundScheduler {
     storage: Storage,
+    vqueue: Arc<VirtualQueueScheduler>,
+    quota_scope: QuotaScope,
 }
 
 impl BackgroundScheduler {
     pub fn new(storage: Storage) -> Self {
-        Self { storage }
+        Self::with_vqueue(
+            storage,
+            default_scheduler_vqueue(),
+            QuotaScope::new("local-host", "daemon", "background_scheduler"),
+        )
+    }
+
+    pub fn with_vqueue(
+        storage: Storage,
+        vqueue: Arc<VirtualQueueScheduler>,
+        quota_scope: QuotaScope,
+    ) -> Self {
+        Self {
+            storage,
+            vqueue,
+            quota_scope,
+        }
     }
 
     /// 执行一次Agent 本体深度环境巡检与事实图谱同步循环
     pub fn run_inspection_cycle(&self) -> Result<SchedulerCycleReport> {
+        let _offline_permit = self
+            .vqueue
+            .try_acquire(&self.quota_scope, TrafficTrack::OfflineConsolidation)
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "后台巡检被离线双轨配额拒绝 ({}): {}",
+                    self.quota_scope,
+                    e
+                )
+            })?;
         let t0 = std::time::Instant::now();
         // 1. 动态进程与端口采集
         let env_collector = EnvCollector::new(self.storage.clone());
@@ -384,5 +419,26 @@ mod tests {
             .len(),
             0
         );
+    }
+
+    #[test]
+    fn test_scheduler_vqueue_offline_saturation_never_blocks_online_track() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let vqueue = Arc::new(VirtualQueueScheduler::with_defaults(2, 1));
+        let scope = QuotaScope::new("test-host", "test-repo", "daemon");
+        let _held_offline = vqueue
+            .try_acquire(&scope, TrafficTrack::OfflineConsolidation)
+            .expect("acquire offline slot");
+
+        let scheduler = BackgroundScheduler::with_vqueue(storage, Arc::clone(&vqueue), scope.clone());
+        let err = scheduler
+            .run_inspection_cycle()
+            .expect_err("offline saturation should reject concurrent inspection");
+        assert!(err.to_string().contains("离线双轨配额"));
+
+        let online_1 = vqueue.try_acquire(&scope, TrafficTrack::OnlineInteractive);
+        let online_2 = vqueue.try_acquire(&scope, TrafficTrack::OnlineInteractive);
+        assert!(online_1.is_ok(), "离线轨道打满不得阻塞在线轨道请求 1");
+        assert!(online_2.is_ok(), "离线轨道打满不得阻塞在线轨道请求 2");
     }
 }

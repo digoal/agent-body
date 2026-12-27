@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * 0'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -57,11 +59,6 @@ jobs:
 
       - name: Verify optional kernel runtime bridge
         run: RUST_TEST_THREADS=1 cargo test --locked --features kernel-runtime --lib
-
-      - name: Verify standalone contrib extensions and slim distributions
-        run: |
-          make check-extensions
-          make test-extensions
 
       - name: Validate Dockerfile syntax (Ubuntu)
         if: runner.os == 'Linux'
@@ -321,11 +318,6 @@ jobs:
       - name: Verify optional kernel runtime bridge
         run: RUST_TEST_THREADS=1 cargo test --locked --features kernel-runtime --lib
 
-      - name: Verify standalone contrib extensions and slim distributions
-        run: |
-          make check-extensions
-          make test-extensions
-
       - name: Ensure x86_64 smoke support on Apple Silicon
         if: ${{ github.event_name != 'pull_request' && runner.arch == 'ARM64' }}
         run: sudo softwareupdate --install-rosetta --agree-to-license
@@ -449,3 +441,24 @@ jobs:
 
       - name: Audit Cargo.lock advisories
         run: cargo audit --file Cargo.lock
+
+  frozen-extensions-canary:
+    name: Frozen Contrib Extensions & Slim Dist Canary (opt-in / weekly)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify standalone contrib extensions and slim distributions
+        run: |
+          make check-extensions
+          make test-extensions

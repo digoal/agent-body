@@ -771,5 +771,88 @@ impl PgStorageProvider {
         }
     }
 
+    fn normalize_asset_prefix(raw: &str) -> String {
+        let trimmed = raw.trim();
+        if trimmed == "/" {
+            "/".to_string()
+        } else {
+            trimmed.trim_end_matches('/').to_string()
+        }
+    }
 
+    fn asset_dir_prefix(norm: &str) -> String {
+        if norm == "/" {
+            "/".to_string()
+        } else {
+            format!("{}/", norm)
+        }
+    }
+
+    /// 从 PostgreSQL 资产索引注销指定路径或目录前缀（同时清理关联 `asset_segments`）
+    pub fn delete_assets_by_path_or_prefix(&self, target: &str, prefix_mode: bool) -> Result<usize> {
+        let norm = Self::normalize_asset_prefix(target);
+        if norm.is_empty() {
+            return Ok(0);
+        }
+        let mut client = self.lock_client()?;
+        let deleted = if prefix_mode {
+            let dir_prefix = Self::asset_dir_prefix(&norm);
+            client.execute(
+                "DELETE FROM asset_segments WHERE asset_path = $1 OR starts_with(asset_path, $2)",
+                &[&norm, &dir_prefix],
+            )?;
+            client.execute(
+                "DELETE FROM assets WHERE path = $1 OR starts_with(path, $2)",
+                &[&norm, &dir_prefix],
+            )?
+        } else {
+            client.execute("DELETE FROM asset_segments WHERE asset_path = $1", &[&norm])?;
+            client.execute("DELETE FROM assets WHERE path = $1", &[&norm])?
+        };
+        Ok(deleted as usize)
+    }
+
+    /// 对指定扫描根下的库内资产做磁盘存在性差集清理（`keep_missing=false` 物理删除，否则标 `missing` 并清空向量与正文）
+    pub fn prune_missing_assets_under_root(&self, root: &str, keep_missing: bool) -> Result<usize> {
+        let root_path = std::path::Path::new(root);
+        if !root_path.exists() {
+            return Ok(0);
+        }
+        if root_path.is_dir() && std::fs::read_dir(root_path).is_err() {
+            return Ok(0);
+        }
+        let norm = Self::normalize_asset_prefix(root);
+        if norm.is_empty() {
+            return Ok(0);
+        }
+        let dir_prefix = Self::asset_dir_prefix(&norm);
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT path FROM assets WHERE path = $1 OR starts_with(path, $2)",
+            &[&norm, &dir_prefix],
+        )?;
+        let stale_paths: Vec<String> = rows
+            .into_iter()
+            .map(|r| r.get::<_, String>(0))
+            .filter(|p| !std::path::Path::new(p).exists())
+            .collect();
+        if stale_paths.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = client.transaction()?;
+        let mut affected = 0u64;
+        for p in &stale_paths {
+            tx.execute("DELETE FROM asset_segments WHERE asset_path = $1", &[p])?;
+            affected += if keep_missing {
+                tx.execute(
+                    "UPDATE assets SET status = 'missing', embedding = '[]', content_text = '', updated_at = NOW() WHERE path = $1",
+                    &[p],
+                )?
+            } else {
+                tx.execute("DELETE FROM assets WHERE path = $1", &[p])?
+            };
+        }
+        tx.commit()?;
+        Ok(affected as usize)
+    }
 }

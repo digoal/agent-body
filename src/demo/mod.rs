@@ -88,6 +88,8 @@ pub struct RoiReport {
     pub latest_benchmark_sha256: Option<String>,
     #[serde(default)]
     pub latest_benchmark_speedup: Option<f64>,
+    #[serde(default)]
+    pub sample_basis: String,
 }
 
 pub struct DemoEngine;
@@ -194,10 +196,15 @@ impl DemoEngine {
         } else {
             600usize.min(skills_full_tokens)
         };
-        let token_savings_pct = if skills_full_tokens > 0 {
-            ((skills_full_tokens.saturating_sub(typical_routed_tokens)) as f64 / skills_full_tokens as f64) * 100.0
+        let (token_savings_pct, sample_basis) = if skills_full_tokens > 0 {
+            (
+                ((skills_full_tokens.saturating_sub(typical_routed_tokens)) as f64
+                    / skills_full_tokens as f64)
+                    * 100.0,
+                format!("measured_catalog:{}skills/{}tok", skills_count, skills_full_tokens),
+            )
         } else {
-            95.0
+            (0.0, "insufficient_samples:0_skills".to_string())
         };
 
         let mcp_servers_count = storage.list_mcp_catalog().map(|v| v.len()).unwrap_or(0);
@@ -242,6 +249,7 @@ impl DemoEngine {
             latest_benchmark_run_id: latest_run.as_ref().map(|r| r.run_id.clone()),
             latest_benchmark_sha256: latest_run.as_ref().map(|r| r.report_sha256.clone()),
             latest_benchmark_speedup: latest_run.map(|r| r.overall_speedup_factor),
+            sample_basis,
         })
     }
 
@@ -528,11 +536,10 @@ impl DemoEngine {
             }
 
             "scene-4" => {
-                // 先清理历史 demo:* 残留，再在 demo:* 隔离命名空间内注入真实交叉持锁 + Wait-Queue
-                if let Err(e) = Self::reset_sandbox(storage.as_ref()) {
-                    eprintln!("[Demo][WARN] 重置 demo 沙盒失败: {}", e);
-                }
-                let engine = CoordinationEngine::new(storage.clone());
+                // 在独立内存 SQLite 沙盒中演练真实交叉持锁 + Wait-Queue，确保宿主机生产库零污染
+                let sandbox_storage: Arc<dyn StorageProvider> =
+                    Arc::new(crate::storage::sqlite_provider::SqliteStorageProvider::open_in_memory()?);
+                let engine = CoordinationEngine::new(sandbox_storage.clone());
                 let lock_a = engine.try_acquire(&LockRequest {
                     resource_type: ResourceType::Custom,
                     resource_id: "demo:port:19090".into(),
@@ -556,7 +563,7 @@ impl DemoEngine {
                 let now = chrono::Utc::now();
                 let enq_at = now.to_rfc3339();
                 let timeout_at = (now + chrono::Duration::seconds(120)).to_rfc3339();
-                if let Err(e) = storage.enqueue_lock_wait(&crate::storage::LockWaitEntry {
+                if let Err(e) = sandbox_storage.enqueue_lock_wait(&crate::storage::LockWaitEntry {
                     wait_id: uuid::Uuid::new_v4().to_string(),
                     resource_type: "directory".into(),
                     resource_id: "/work/demo_app".into(),
@@ -569,7 +576,7 @@ impl DemoEngine {
                 }) {
                     eprintln!("[Demo][WARN] 写入 demo 锁等待边 alpha 失败: {}", e);
                 }
-                if let Err(e) = storage.enqueue_lock_wait(&crate::storage::LockWaitEntry {
+                if let Err(e) = sandbox_storage.enqueue_lock_wait(&crate::storage::LockWaitEntry {
                     wait_id: uuid::Uuid::new_v4().to_string(),
                     resource_type: "custom".into(),
                     resource_id: "demo:port:19090".into(),
@@ -583,8 +590,8 @@ impl DemoEngine {
                     eprintln!("[Demo][WARN] 写入 demo 锁等待边 beta 失败: {}", e);
                 }
 
-                let locks = storage.list_coordination_locks(None).unwrap_or_default();
-                let waits = storage.list_lock_wait_queue(None, None).unwrap_or_default();
+                let locks = sandbox_storage.list_coordination_locks(None).unwrap_or_default();
+                let waits = sandbox_storage.list_lock_wait_queue(None, None).unwrap_or_default();
                 let deadlock_report = DeadlockDetector::detect(&locks, &waits, None);
                 let elapsed = t0.elapsed().as_micros();
 
@@ -848,9 +855,48 @@ mod tests {
             }
         }
 
-        // Scene 4 注入的沙盒锁与等待队列应能被 detect 发现，且 reset_sandbox 后无残留
-        let locks_before = provider.list_coordination_locks(None).expect("list locks");
-        assert!(locks_before.iter().any(|l| l.holder_agent.starts_with("demo-")));
+        // Scene 4 必须在独立内存沙盒中执行，调用方存储库必须零 demo-* 污染
+        let locks_on_caller = provider.list_coordination_locks(None).expect("list locks");
+        assert!(
+            !locks_on_caller.iter().any(|l| l.holder_agent.starts_with("demo-")),
+            "scene-4 must not pollute caller DB with demo-* locks"
+        );
+        let waits_on_caller = provider.list_lock_wait_queue(None, None).expect("list waits");
+        assert!(
+            !waits_on_caller.iter().any(|w| w.waiting_agent.starts_with("demo-")),
+            "scene-4 must not pollute caller DB with demo-* wait entries"
+        );
+
+        // 手动写入历史遗留 demo-* 锁与等待边后，reset_sandbox 仍应完整清理
+        let now = chrono::Utc::now();
+        let enq_at = now.to_rfc3339();
+        let exp_at = (now + chrono::Duration::seconds(120)).to_rfc3339();
+        provider
+            .insert_coordination_lock(&crate::storage::CoordinationLock {
+                lock_id: "legacy-demo-lock-1".into(),
+                resource_type: "custom".into(),
+                resource_id: "demo:port:19090".into(),
+                scope: "exclusive".into(),
+                holder_agent: "demo-agent-alpha".into(),
+                holder_pid: None,
+                acquired_at: enq_at.clone(),
+                expires_at: exp_at.clone(),
+                metadata: Some(serde_json::json!({"demo": true})),
+            })
+            .expect("insert legacy lock");
+        provider
+            .enqueue_lock_wait(&crate::storage::LockWaitEntry {
+                wait_id: "legacy-demo-wait-1".into(),
+                resource_type: "directory".into(),
+                resource_id: "/work/demo_app".into(),
+                scope: "exclusive".into(),
+                waiting_agent: "demo-agent-beta".into(),
+                priority: 100,
+                status: "waiting".into(),
+                enqueued_at: enq_at,
+                timeout_at: exp_at,
+            })
+            .expect("insert legacy wait");
         let cleaned = DemoEngine::reset_sandbox(provider.as_ref()).expect("reset sandbox");
         assert!(cleaned >= 2);
         let locks_after = provider.list_coordination_locks(None).expect("list locks after");
@@ -858,5 +904,8 @@ mod tests {
 
         let roi = DemoEngine::compute_roi(provider.as_ref()).expect("compute roi");
         assert!(roi.placement_rules_count >= 1);
+        assert_eq!(roi.skills_count, 0);
+        assert_eq!(roi.token_savings_pct, 0.0);
+        assert_eq!(roi.sample_basis, "insufficient_samples:0_skills");
     }
 }

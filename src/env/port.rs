@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::net::{TcpListener, SocketAddrV4, Ipv4Addr};
 use serde::{Deserialize, Serialize};
 use anyhow::Result;
@@ -29,29 +28,31 @@ impl PortChecker {
         if port == 0 {
             anyhow::bail!("端口号必须在 1..=65535 范围内（端口 0 仅用于 OS 临时分配）");
         }
-        // Phase 18：非 Linux 平台经 PlatformProbe 通用实现，不依赖 /proc
-        if std::env::consts::OS != "linux" {
-            let r = crate::fact::process_net::ProcessNetTopology::check_port(port, suggest_count)?;
-            let conflict = r.occupied_by.map(|f| ProcessConflict {
-                pid: f.pid.unwrap_or(0),
-                name: f.process_name.unwrap_or_default(),
-                command: f.command.unwrap_or_default(),
-                owner: f.user.unwrap_or_default(),
-            });
-            return Ok(PortCheckResult {
-                port: r.port,
-                status: r.status,
-                conflict,
-                recommended_free_ports: r.recommended_free_ports,
-                advice: r.advice,
-            });
+        // 全平台统一经 PlatformProbe 获取监听端口（Linux 下复用 ProcessNetTopology::scan_listening_ports_procfs）
+        let listening = crate::platform::current_probe().listening_ports()?;
+        let mut occupied_ports: HashMap<u16, (u32, u64)> = HashMap::with_capacity(listening.len());
+        let mut matched_fact = None;
+        for f in listening {
+            occupied_ports.insert(f.port, (f.pid.unwrap_or(0), f.inode));
+            if f.port == port && matched_fact.is_none() {
+                matched_fact = Some(f);
+            }
         }
 
-        let occupied_ports = Self::get_listening_ports_map()?;
-
-        if let Some((pid, inode)) = occupied_ports.get(&port) {
-            // 端口被占用，解析 pid 信息
-            let conflict_info = Self::resolve_process_info(*pid);
+        if let Some(fact) = matched_fact {
+            let conflict_info = fact.pid.filter(|&pid| pid > 0).map(|pid| {
+                let name = fact.process_name.clone().unwrap_or_else(|| "unknown".to_string());
+                let raw_cmd = fact.command.clone().unwrap_or_else(|| name.clone());
+                let redacted = crate::scanner::metadata::SecretRedactor::redact(&raw_cmd)
+                    .trim()
+                    .to_string();
+                ProcessConflict {
+                    pid,
+                    name: name.clone(),
+                    command: if redacted.is_empty() { name } else { redacted },
+                    owner: fact.user.clone().unwrap_or_else(|| "system".to_string()),
+                }
+            });
             let free_ports = Self::find_next_free_ports(port.saturating_add(1).max(1024), suggest_count, &occupied_ports);
 
             let advice = if let Some(ref p) = conflict_info {
@@ -63,7 +64,7 @@ impl PortChecker {
             } else {
                 format!(
                     "⚠️ 端口 {} 当前处于 LISTEN 状态 (inode: {})。建议改用推荐空闲端口: {:?}",
-                    port, inode, free_ports
+                    port, fact.inode, free_ports
                 )
             };
 
@@ -136,113 +137,6 @@ impl PortChecker {
         }
 
         result
-    }
-
-    /// 解析 Linux /proc/net/tcp 和 /proc/net/tcp6 获取当前所有处于 LISTEN 状态的端口及 inode
-    fn get_listening_ports_map() -> Result<HashMap<u16, (u32, u64)>> {
-        let mut inode_to_port: HashMap<u64, u16> = HashMap::new();
-        let mut port_map: HashMap<u16, (u32, u64)> = HashMap::new();
-
-        for path in &["/proc/net/tcp", "/proc/net/tcp6"] {
-            if let Ok(content) = fs::read_to_string(path) {
-                for line in content.lines().skip(1) {
-                    let fields: Vec<&str> = line.split_whitespace().collect();
-                    if fields.len() >= 10 {
-                        let local_addr = fields[1];
-                        let state = fields[3];
-
-                        // 0A 表示 TCP_LISTEN 状态
-                        if state == "0A" {
-                            if let Some(port_hex) = local_addr.split(':').nth(1) {
-                                if let Ok(port) = u16::from_str_radix(port_hex, 16) {
-                                    if let Ok(inode) = fields[9].parse::<u64>() {
-                                        inode_to_port.insert(inode, port);
-                                        port_map.insert(port, (0, inode));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 遍历 /proc/[pid]/fd 建立 inode -> pid 的映射
-        if let Ok(entries) = fs::read_dir("/proc") {
-            for entry in entries.flatten() {
-                let file_name = entry.file_name();
-                if let Some(name_str) = file_name.to_str() {
-                    if let Ok(pid) = name_str.parse::<u32>() {
-                        let fd_dir = entry.path().join("fd");
-                        if let Ok(fds) = fs::read_dir(fd_dir) {
-                            for fd in fds.flatten() {
-                                if let Ok(target) = fs::read_link(fd.path()) {
-                                    let target_str = target.to_string_lossy();
-                                    // 格式形如 "socket:[12345]"
-                                    if target_str.starts_with("socket:[") && target_str.ends_with(']') {
-                                        let inode_part = &target_str[8..target_str.len() - 1];
-                                        if let Ok(inode) = inode_part.parse::<u64>() {
-                                            if let Some(&port) = inode_to_port.get(&inode) {
-                                                port_map.insert(port, (pid, inode));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(port_map)
-    }
-
-    /// 解析指定 pid 的名称、命令行与启动者
-    fn resolve_process_info(pid: u32) -> Option<ProcessConflict> {
-        if pid == 0 {
-            return None;
-        }
-
-        let cmdline_path = format!("/proc/{}/cmdline", pid);
-        let comm_path = format!("/proc/{}/comm", pid);
-        let status_path = format!("/proc/{}/status", pid);
-
-        let name = fs::read_to_string(comm_path)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "unknown".to_string());
-
-        let command = fs::read_to_string(cmdline_path)
-            .map(|s| {
-                let raw = s.replace('\0', " ").trim().to_string();
-                crate::scanner::metadata::SecretRedactor::redact(&raw).trim().to_string()
-            })
-            .unwrap_or_else(|_| name.clone());
-
-        // 从 /proc/[pid]/status 解析 UID
-        let mut owner = "system".to_string();
-        if let Ok(status) = fs::read_to_string(status_path) {
-            for line in status.lines() {
-                if line.starts_with("Uid:") {
-                    let parts: Vec<&str> = line.split_whitespace().collect();
-                    if parts.len() >= 2 {
-                        if parts[1] == "0" {
-                            owner = "root".to_string();
-                        } else {
-                            owner = format!("uid:{}", parts[1]);
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-
-        Some(ProcessConflict {
-            pid,
-            name: name.clone(),
-            command: if command.is_empty() { name } else { command },
-            owner,
-        })
     }
 }
 

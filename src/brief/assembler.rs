@@ -8,8 +8,8 @@
 //! | 模块 | 预算占比 | 采样内容 |
 //! |---|:---:|---|
 //! | 事实图谱 (Fact) | 30% | 工具能力 / 活跃端口 / 相关仓库 |
-//! | 偏好规约 (Pref) | 30% | 放置规则 / 工程纪律摘要 |
-//! | 记忆经验 (Memory) | 40% | 历史决策 / 语义搜索命中经验 |
+//! | 偏好规约 (Pref) | 25% | 放置规则 / 工程纪律摘要 |
+//! | 记忆经验 (Memory) | 45% + 未用结转 | 历史决策 / 语义搜索命中经验 |
 //!
 //! ## Token 预算估算
 //!
@@ -231,9 +231,9 @@ impl BriefAssembler {
             req.session_id.chars().take(16).collect::<String>()
         };
 
-        let mut raw_markdown = format!(
+        let mut body_markdown = format!(
             "# 🧬 Agent 本体开工简报 (body_brief)\n\n\
-             **本体**: {body_id} | **会话**: {session_disp} | **质量分**: {overall}/100 (Fact {fact} · Mem {mem} · Pref {pref})\n\n\
+             **本体**: {body_id}\n\n\
              {fact_section}\n\
              {pref_section}\n\
              {lease_section}\
@@ -241,11 +241,6 @@ impl BriefAssembler {
              {mem_section}\
              {eco_section}",
             body_id = body_id,
-            session_disp = session_disp,
-            overall = quality.overall,
-            fact = quality.fact_coverage,
-            mem = quality.memory_relevance,
-            pref = quality.preference_compliance,
             fact_section = fact_section,
             pref_section = pref_section,
             lease_section = lease_section,
@@ -253,18 +248,29 @@ impl BriefAssembler {
             mem_section = mem_section,
             eco_section = eco_section,
         );
-        let tail_ts = format!("\n_生成锚点: {now}_\n");
-        if budget > 350
-            && estimate_tokens(&raw_markdown).saturating_add(estimate_tokens(&tail_ts)) <= budget
-        {
-            raw_markdown.push_str(&tail_ts);
-        }
-
-        let markdown = if estimate_tokens(&raw_markdown) > budget {
-            format::truncate_to_budget_clean(raw_markdown, budget)
+        let quality_footer = format!(
+            "\n**会话**: {session_disp} | **质量分**: {overall}/100 (Fact {fact} · Mem {mem} · Pref {pref})\n",
+            session_disp = session_disp,
+            overall = quality.overall,
+            fact = quality.fact_coverage,
+            mem = quality.memory_relevance,
+            pref = quality.preference_compliance,
+        );
+        let footer_block = if budget > 350 {
+            format!("{quality_footer}_生成锚点: {now}_\n")
         } else {
-            raw_markdown
+            quality_footer
         };
+        let footer_tokens = estimate_tokens(&footer_block);
+        let body_budget = budget.saturating_sub(footer_tokens).max(60);
+        if estimate_tokens(&body_markdown) > body_budget {
+            body_markdown = format::truncate_to_budget_clean(body_markdown, body_budget);
+            if !body_markdown.ends_with('\n') {
+                body_markdown.push('\n');
+            }
+        }
+        body_markdown.push_str(&footer_block);
+        let markdown = body_markdown;
         let tokens_used = estimate_tokens(&markdown);
         let leases_count = lease_report.leases.len();
 
@@ -1502,5 +1508,70 @@ mod tests {
             "unique memory must remain in brief:\n{}",
             output.markdown
         );
+    }
+
+    #[test]
+    fn test_brief_static_prefix_invariant_across_sessions_and_memory_scores() {
+        use crate::memory::builtin_provider::BuiltinMemoryProvider;
+        use crate::memory::spi::MemoryItem;
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let storage = Storage::open_in_memory().expect("in-memory");
+        let provider = Arc::new(BuiltinMemoryProvider::new(storage.clone()));
+        let assembler = BriefAssembler::new(storage, Some(provider.clone()));
+
+        let out_a = assembler
+            .assemble(&BriefRequest {
+                query: "kv-cache stability".to_string(),
+                session_id: "sess-alpha-111".to_string(),
+                budget_tokens: 1200,
+            })
+            .expect("assemble a");
+
+        provider
+            .store(&MemoryItem {
+                id: "mem-kv-hit-1".to_string(),
+                memory_type: "decision".to_string(),
+                content: "kv-cache stability requires immutable static prefix before volatile footer".to_string(),
+                summary: Some("kv-cache stability rule".to_string()),
+                tags: vec!["kv-cache".to_string()],
+                source_agent: Some("test".to_string()),
+                source_session: Some("sess-beta-222".to_string()),
+                created_at: "2026-12-27 10:00:00".to_string(),
+                score: Some(0.95),
+                extra: HashMap::new(),
+            })
+            .expect("store memory");
+
+        let out_b = assembler
+            .assemble(&BriefRequest {
+                query: "kv-cache stability".to_string(),
+                session_id: "sess-beta-222".to_string(),
+                budget_tokens: 1200,
+            })
+            .expect("assemble b");
+
+        let split_a = out_a.markdown.find("## 🧠").expect("mem heading a");
+        let split_b = out_b.markdown.find("## 🧠").expect("mem heading b");
+        assert_eq!(
+            &out_a.markdown[..split_a],
+            &out_b.markdown[..split_b],
+            "static prefix (header + fact + pref) must be byte-identical across sessions"
+        );
+
+        let footer_a = out_a
+            .markdown
+            .lines()
+            .find(|l| l.contains("**质量分**:"))
+            .expect("footer a");
+        let footer_b = out_b
+            .markdown
+            .lines()
+            .find(|l| l.contains("**质量分**:"))
+            .expect("footer b");
+        assert!(footer_a.contains("sess-alpha-111"));
+        assert!(footer_b.contains("sess-beta-222"));
+        assert_ne!(footer_a, footer_b);
     }
 }

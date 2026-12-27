@@ -148,6 +148,35 @@ pub enum LockSessionScope<'a> {
 pub enum ChangeQuery<'a> {
     BySession(&'a str),
     BeforeIso(&'a str),
+    SinceIso(&'a str),
+}
+
+/// 解析 RFC3339、无时区 ISO 8601 日期时间或纯日期字符串为 UTC 时间点。
+pub(crate) fn parse_flexible_iso_utc(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Some(dt.with_timezone(&chrono::Utc));
+    }
+    for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"] {
+        if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, fmt) {
+            return Some(ndt.and_utc());
+        }
+    }
+    if let Ok(nd) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return nd.and_hms_opt(0, 0, 0).map(|ndt| ndt.and_utc());
+    }
+    None
+}
+
+/// 跨时区/混合格式比较两条时间字符串，无法解析时回退字典序比较。
+pub(crate) fn compare_flexible_iso_or_str(a: &str, b: &str) -> std::cmp::Ordering {
+    match (parse_flexible_iso_utc(a), parse_flexible_iso_utc(b)) {
+        (Some(ta), Some(tb)) => ta.cmp(&tb),
+        _ => a.trim().cmp(b.trim()),
+    }
 }
 
 /// 多 Agent 协作锁与等待队列存储端口。

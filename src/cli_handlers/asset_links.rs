@@ -23,16 +23,12 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     let scanner = Scanner::new(storage.clone())?;
                     let report = scanner.scan_path(&path)?;
                     let mut pruned_missing = 0usize;
-                    if storage.provider_name() == "sqlite" && cfg.db_path.exists() {
-                        if let Ok(provider) = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path) {
-                            let raw_root = path.to_string_lossy().to_string();
-                            pruned_missing += provider.prune_missing_assets_under_root(&raw_root, keep_missing)?;
-                            if let Ok(canon) = std::fs::canonicalize(&path) {
-                                let canon_str = canon.to_string_lossy().to_string();
-                                if canon_str != raw_root {
-                                    pruned_missing += provider.prune_missing_assets_under_root(&canon_str, keep_missing)?;
-                                }
-                            }
+                    let raw_root = path.to_string_lossy().to_string();
+                    pruned_missing += storage.prune_missing_assets_under_root(&raw_root, keep_missing)?;
+                    if let Ok(canon) = std::fs::canonicalize(&path) {
+                        let canon_str = canon.to_string_lossy().to_string();
+                        if canon_str != raw_root {
+                            pruned_missing += storage.prune_missing_assets_under_root(&canon_str, keep_missing)?;
                         }
                     }
                     println!("扫描完成报告:");
@@ -251,10 +247,6 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     }
                 }
                 AssetCommands::Remove { path, prefix } => {
-                    if storage.provider_name() != "sqlite" {
-                        anyhow::bail!("当前仅 SQLite 后端支持资产注销");
-                    }
-                    let provider = agent_body::storage::SqliteStorageProvider::open(&cfg.db_path)?;
                     let raw = path.to_string_lossy().to_string();
                     let mut candidates: Vec<String> = Vec::new();
                     let mut push_candidate = |s: String| {
@@ -288,7 +280,7 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                     }
                     let mut removed = 0usize;
                     for cand in candidates {
-                        removed += provider.delete_assets_by_path_or_prefix(&cand, prefix)?;
+                        removed += storage.delete_assets_by_path_or_prefix(&cand, prefix)?;
                     }
                     if removed == 0 {
                         anyhow::bail!(

@@ -538,6 +538,9 @@ impl crate::storage::SessionChangesStore for PgStorageProvider {
             crate::storage::ChangeQuery::BeforeIso(before_iso) => {
                 self.impl_list_changes_before(before_iso, limit)
             }
+            crate::storage::ChangeQuery::SinceIso(since_iso) => {
+                self.impl_list_changes_since(since_iso, limit)
+            }
         }
     }
 

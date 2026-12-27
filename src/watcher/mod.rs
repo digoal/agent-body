@@ -1,7 +1,9 @@
 pub mod handler;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::Arc;
 use std::time::Duration;
 use anyhow::{Context, Result};
 use notify::{Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -23,6 +25,8 @@ pub struct FileWatcher {
     watcher: std::sync::Mutex<RecommendedWatcher>,
     rx: Receiver<notify::Result<Event>>,
     ignore_patterns: Vec<String>,
+    rescan_dirty: Arc<AtomicBool>,
+    dropped_events: Arc<AtomicU64>,
 }
 
 const MAX_WATCHED_DIRS: usize = 4096;
@@ -38,9 +42,15 @@ impl FileWatcher {
     /// 创建带显式忽略模式列表的文件监听器
     pub fn with_ignore_patterns(watch_paths: &[PathBuf], ignore_patterns: &[String]) -> Result<Self> {
         let (tx, rx) = sync_channel(WATCH_EVENT_QUEUE_CAP);
+        let rescan_dirty = Arc::new(AtomicBool::new(false));
+        let dropped_events = Arc::new(AtomicU64::new(0));
+        let dirty_cb = Arc::clone(&rescan_dirty);
+        let dropped_cb = Arc::clone(&dropped_events);
         let event_handler = move |res: notify::Result<Event>| {
             if let Err(std::sync::mpsc::TrySendError::Full(_)) = tx.try_send(res) {
-                eprintln!("[Watcher][WARN] 事件队列已满，丢弃文件系统事件");
+                dropped_cb.fetch_add(1, Ordering::Relaxed);
+                dirty_cb.store(true, Ordering::Release);
+                eprintln!("[Watcher][WARN] 事件队列已满，已标记 rescan_dirty 等待补偿重扫");
             }
         };
 
@@ -50,7 +60,12 @@ impl FileWatcher {
         let mut watched_count = 0usize;
         for p in watch_paths {
             if p.exists() && watched_count < MAX_WATCHED_DIRS {
-                watched_count += watch_dir_pruned(&mut watcher, p, ignore_patterns, MAX_WATCHED_DIRS - watched_count)?;
+                let (added, hit_cap) =
+                    watch_dir_pruned(&mut watcher, p, ignore_patterns, MAX_WATCHED_DIRS - watched_count)?;
+                watched_count += added;
+                if hit_cap {
+                    rescan_dirty.store(true, Ordering::Release);
+                }
             }
         }
 
@@ -58,7 +73,24 @@ impl FileWatcher {
             watcher: std::sync::Mutex::new(watcher),
             rx,
             ignore_patterns: ignore_patterns.to_vec(),
+            rescan_dirty,
+            dropped_events,
         })
+    }
+
+    /// 消费并重置脏重扫标记（队列溢出或监听目录触顶时置位）
+    pub fn take_rescan_dirty(&self) -> bool {
+        self.rescan_dirty.swap(false, Ordering::AcqRel)
+    }
+
+    /// 返回累计因队列满丢弃的事件数量
+    pub fn dropped_events_count(&self) -> u64 {
+        self.dropped_events.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_rescan_dirty_for_test(&self) {
+        self.rescan_dirty.store(true, Ordering::Release);
     }
 
     /// 尝试拉取一组防抖后的变更事件 (非阻塞)
@@ -83,8 +115,14 @@ impl FileWatcher {
                     // 若新创建了非黑名单子目录，动态补挂非递归监听；目录删除时卸载监听句柄
                     if kind == FileChangeKind::Created && path.is_dir() {
                         if let Ok(mut w) = self.watcher.lock() {
-                            if let Err(e) = watch_dir_pruned(&mut w, &path, &self.ignore_patterns, 256) {
-                                eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
+                            match watch_dir_pruned(&mut w, &path, &self.ignore_patterns, 256) {
+                                Ok((_, true)) => {
+                                    self.rescan_dirty.store(true, Ordering::Release);
+                                }
+                                Ok((_, false)) => {}
+                                Err(e) => {
+                                    eprintln!("[Watcher][WARN] 动态补挂子目录监听失败 ({:?}): {}", path, e);
+                                }
                             }
                         }
                     } else if kind == FileChangeKind::Deleted {
@@ -120,12 +158,14 @@ fn watch_dir_pruned(
     root: &Path,
     ignore_patterns: &[String],
     budget: usize,
-) -> Result<usize> {
+) -> Result<(usize, bool)> {
     let mut watched = 0usize;
+    let mut hit_cap = false;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         if watched >= budget {
-            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已截断后续子目录", MAX_WATCHED_DIRS);
+            hit_cap = true;
+            eprintln!("[Watcher][WARN] 达到监听目录上限 ({})，已标记 rescan_dirty 并截断后续子目录", MAX_WATCHED_DIRS);
             break;
         }
         if let Some(name) = dir.file_name().and_then(|s| s.to_str()) {
@@ -151,7 +191,7 @@ fn watch_dir_pruned(
             }
         }
     }
-    Ok(watched)
+    Ok((watched, hit_cap))
 }
 
 fn should_ignore_path_with(path: &Path, ignore_patterns: &[String]) -> bool {
@@ -222,5 +262,32 @@ mod tests {
             let ev_p = e.path.canonicalize().unwrap_or_else(|_| e.path.clone());
             ev_p == file_path || e.path == file_path
         }));
+    }
+
+    #[test]
+    fn test_watcher_rescan_dirty_flag_and_prune_cap() {
+        let dir = tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("a")).unwrap();
+        std::fs::create_dir_all(dir.path().join("b")).unwrap();
+        std::fs::create_dir_all(dir.path().join("c")).unwrap();
+
+        let (tx, _rx) = sync_channel(16);
+        let mut raw_watcher = RecommendedWatcher::new(
+            move |res| {
+                let _ = tx.try_send(res);
+            },
+            NotifyConfig::default().with_poll_interval(Duration::from_millis(500)),
+        )
+        .expect("raw watcher");
+        let (watched, hit_cap) = watch_dir_pruned(&mut raw_watcher, dir.path(), &[], 2).unwrap();
+        assert_eq!(watched, 2);
+        assert!(hit_cap, "目录数量超过 budget 时必须标记 hit_cap");
+
+        let watcher = FileWatcher::with_ignore_patterns(&[dir.path().to_path_buf()], &[]).unwrap();
+        assert!(!watcher.take_rescan_dirty());
+        watcher.mark_rescan_dirty_for_test();
+        assert!(watcher.take_rescan_dirty(), "首次消费应返回 true");
+        assert!(!watcher.take_rescan_dirty(), "二次消费应已清零");
+        assert_eq!(watcher.dropped_events_count(), 0);
     }
 }

@@ -297,6 +297,24 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
         Ok(rows)
     }
 
+    pub fn archive_active_memories_containing(&self, needle: &str) -> Result<usize> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Ok(0);
+        }
+        let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteWrite);
+        let conn = self.lock_conn()?;
+        let rows = conn.execute(
+            "UPDATE memories
+             SET status = 'archived',
+                 embedding = X'',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+             WHERE status = 'active' AND instr(content, ?1) > 0",
+            params![needle],
+        )?;
+        Ok(rows)
+    }
+
     pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
         let _wait = crate::body::WaitEventGuard::enter(crate::body::WaitEventId::IoSqliteWrite);
         let conn = self.lock_conn()?;
@@ -425,6 +443,59 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub(super) fn impl_list_changes_since(
+        &self,
+        since_iso: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let since_trimmed = since_iso.trim();
+        let since_wide = crate::storage::capabilities::parse_flexible_iso_utc(since_trimmed)
+            .map(|dt| (dt - chrono::Duration::hours(36)).format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| since_trimmed.to_string());
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE created_at >= ?1
+             ORDER BY created_at DESC, id DESC",
+        )?;
+        let mut rows: Vec<ChangeRecord> = stmt
+            .query_map(params![since_wide], |row| {
+                let details_str: String = row.get(4)?;
+                let details: serde_json::Value =
+                    serde_json::from_str(&details_str).unwrap_or(serde_json::json!({}));
+                Ok(ChangeRecord {
+                    id: Some(row.get(0)?),
+                    change_type: row.get(1)?,
+                    target: row.get(2)?,
+                    description: row.get(3)?,
+                    details,
+                    source: row.get(5)?,
+                    source_session: row.get(6)?,
+                    created_at: Some(row.get(7)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.retain(|rec| {
+            rec.created_at.as_deref().is_some_and(|ts| {
+                crate::storage::capabilities::compare_flexible_iso_or_str(ts, since_trimmed)
+                    != std::cmp::Ordering::Less
+            })
+        });
+        rows.sort_by(|a, b| {
+            crate::storage::capabilities::compare_flexible_iso_or_str(
+                b.created_at.as_deref().unwrap_or(""),
+                a.created_at.as_deref().unwrap_or(""),
+            )
+            .then_with(|| b.id.cmp(&a.id))
+        });
+        rows.truncate(limit);
         Ok(rows)
     }
 

@@ -11,24 +11,11 @@ impl ChangesEngine {
         Self { storage }
     }
 
-    /// 查询自某个时间戳 (ISO 8601，如 "2026-11-15T12:00:00") 以来的所有变更
+    /// 查询自某个时间戳 (ISO 8601，如 "2026-11-15T12:00:00") 以来的所有变更（下推存储层，避免 >limit*2 漏行与跨时区字典序错排）
     pub fn get_changes_since(&self, since: Option<&str>, limit: usize) -> Result<Vec<ChangeRecord>> {
-        let all_changes = self.storage.list_changes(limit * 2)?;
-        if let Some(since_ts) = since {
-            let filtered = all_changes
-                .into_iter()
-                .filter(|c| {
-                    if let Some(ref created_at) = c.created_at {
-                        created_at.as_str() >= since_ts
-                    } else {
-                        false
-                    }
-                })
-                .take(limit)
-                .collect();
-            Ok(filtered)
-        } else {
-            Ok(all_changes.into_iter().take(limit).collect())
+        match since.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(since_ts) => self.storage.list_changes_since(since_ts, limit),
+            None => self.storage.list_changes(limit),
         }
     }
 
@@ -113,5 +100,92 @@ mod tests {
 
         assert_eq!(engine.get_changes_for_session("sess-demo", 10).unwrap().len(), 1);
         assert!(engine.get_changes_for_session("sess-other", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_changes_since_mixed_timezone_offsets_and_burst_over_double_limit() {
+        fn verify_backend(storage: Arc<Storage>, label: &str) {
+            let engine = ChangesEngine::new(storage.clone());
+            let limit = 3usize;
+            // 写入 > limit * 2 条更新记录，确保旧记录会被早期 list_changes(limit*2) 截断逻辑漏掉
+            for i in 0..8usize {
+                storage
+                    .record_change(&ChangeRecord {
+                        id: None,
+                        change_type: "burst".to_string(),
+                        target: format!("/tmp/burst_{}.rs", i),
+                        description: None,
+                        details: serde_json::json!({}),
+                        source: "watcher".to_string(),
+                        source_session: None,
+                        created_at: Some(format!("2026-11-16T00:00:{:02}Z", i)),
+                    })
+                    .unwrap();
+            }
+            // 写入跨时区等价/临界点记录：
+            // 2026-11-15T18:00:00+08:00 == 2026-11-15T10:00:00Z（应命中 since=10:00:00Z）
+            // 2026-11-15T17:59:59+08:00 == 2026-11-15T09:59:59Z（不应命中 since=10:00:00Z）
+            storage
+                .record_change(&ChangeRecord {
+                    id: None,
+                    change_type: "tz_eq".to_string(),
+                    target: "/tmp/tz_match.rs".to_string(),
+                    description: None,
+                    details: serde_json::json!({}),
+                    source: "watcher".to_string(),
+                    source_session: None,
+                    created_at: Some("2026-11-15T18:00:00+08:00".to_string()),
+                })
+                .unwrap();
+            storage
+                .record_change(&ChangeRecord {
+                    id: None,
+                    change_type: "tz_before".to_string(),
+                    target: "/tmp/tz_before.rs".to_string(),
+                    description: None,
+                    details: serde_json::json!({}),
+                    source: "watcher".to_string(),
+                    source_session: None,
+                    created_at: Some("2026-11-15T17:59:59+08:00".to_string()),
+                })
+                .unwrap();
+
+            let all_since = engine
+                .get_changes_since(Some("2026-11-15T10:00:00Z"), 20)
+                .unwrap();
+            assert_eq!(all_since.len(), 9, "{label}: 应包含 8 条 burst + 1 条 tz_match");
+            assert!(
+                all_since.iter().any(|c| c.target == "/tmp/tz_match.rs"),
+                "{label}: +08:00 等价于 Z 的记录应命中"
+            );
+            assert!(
+                !all_since.iter().any(|c| c.target == "/tmp/tz_before.rs"),
+                "{label}: 早 1 秒的 +08:00 记录不应命中"
+            );
+            // 校验真正按时间倒序排列（最新 burst_7 在前，tz_match 在最后）
+            assert_eq!(all_since[0].target, "/tmp/burst_7.rs", "{label}: 首条应为最新记录");
+            assert_eq!(
+                all_since.last().map(|c| c.target.as_str()),
+                Some("/tmp/tz_match.rs"),
+                "{label}: 末条应为最早命中记录"
+            );
+
+            // limit 下推应精确返回最新 limit 条
+            let top = engine
+                .get_changes_since(Some("2026-11-15T10:00:00Z"), limit)
+                .unwrap();
+            assert_eq!(top.len(), limit, "{label}");
+            assert_eq!(top[0].target, "/tmp/burst_7.rs", "{label}");
+            assert_eq!(top[2].target, "/tmp/burst_5.rs", "{label}");
+        }
+
+        let sqlite = Arc::new(Storage::open_in_memory().expect("open sqlite in memory"));
+        verify_backend(sqlite, "sqlite");
+
+        let duck = Arc::new(Storage::new(Arc::new(
+            crate::storage::duckdb_provider::DuckDbStorageProvider::open_in_memory()
+                .expect("open duckdb in memory"),
+        )));
+        verify_backend(duck, "duckdb");
     }
 }

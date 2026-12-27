@@ -272,6 +272,23 @@ impl PgStorageProvider {
         Ok(count as usize)
     }
 
+    pub fn archive_active_memories_containing(&self, needle: &str) -> Result<usize> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Ok(0);
+        }
+        let mut client = self.lock_client()?;
+        let count = client.execute(
+            "UPDATE memories
+             SET status = 'archived',
+                 embedding = '[]',
+                 updated_at = NOW()
+             WHERE status = 'active' AND strpos(content, $1) > 0",
+            &[&needle],
+        )?;
+        Ok(count as usize)
+    }
+
     pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
         let mut client = self.lock_client()?;
         let count = client.execute(
@@ -389,6 +406,49 @@ impl PgStorageProvider {
              ORDER BY created_at ASC, id ASC
              LIMIT $2",
             &[&cutoff_dt, &(limit as i64)],
+        )?;
+        let mut results = Vec::new();
+        for row in rows {
+            let id_i64: i64 = row.get(0);
+            let created: Option<chrono::DateTime<chrono::Utc>> = row.get(7);
+            results.push(ChangeRecord {
+                id: Some(id_i64),
+                change_type: row.get(1),
+                target: row.get(2),
+                description: row.get(3),
+                details: row.get(4),
+                source: row.get(5),
+                source_session: row.get(6),
+                created_at: created.map(|c| c.to_rfc3339()),
+            });
+        }
+        Ok(results)
+    }
+
+    pub(super) fn impl_list_changes_since(
+        &self,
+        since_iso: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let since_trimmed = since_iso.trim();
+        let since_dt = crate::storage::capabilities::parse_flexible_iso_utc(since_trimmed)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "invalid ISO timestamp for list_changes_since: {}",
+                    since_trimmed
+                )
+            })?;
+        let mut client = self.lock_client()?;
+        let rows = client.query(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE created_at >= $1
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+            &[&since_dt, &(limit as i64)],
         )?;
         let mut results = Vec::new();
         for row in rows {

@@ -181,6 +181,8 @@ impl BodyDaemon {
         );
         let inspection_running = Arc::new(AtomicBool::new(false));
         let mut inspection_handle: Option<std::thread::JoinHandle<()>> = None;
+        let rescan_running = Arc::new(AtomicBool::new(false));
+        let mut rescan_handle: Option<std::thread::JoinHandle<()>> = None;
         let _scheduler_ready = std::any::type_name::<BackgroundScheduler>(); // 每次巡检在独立 OS 线程构造调度器以隔离 reqwest::blocking
 
         let proc_probe_kind = match std::env::consts::OS {
@@ -215,6 +217,81 @@ impl BodyDaemon {
                                         None,
                                     );
                                 }
+                            }
+                        }
+                        if w.take_rescan_dirty() {
+                            let dropped = w.dropped_events_count();
+                            emit_obs_log(
+                                "WARN",
+                                "watcher",
+                                None,
+                                &format!(
+                                    "检测到 Watcher 脏重扫标记 (累计丢弃事件 {dropped})，启动异步补偿扫描与缺口剪枝"
+                                ),
+                                None,
+                                None,
+                            );
+                            if rescan_running
+                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                                .is_ok()
+                            {
+                                if let Some(prev) = rescan_handle.take() {
+                                    if let Err(panic_err) = prev.join() {
+                                        emit_obs_log(
+                                            "WARN",
+                                            "watcher",
+                                            None,
+                                            &format!("上一轮补偿扫描线程异常退出: {:?}", panic_err),
+                                            None,
+                                            None,
+                                        );
+                                    }
+                                }
+                                let storage_clone = self.storage.clone();
+                                let roots_clone = watch_paths.clone();
+                                let flag_clone = Arc::clone(&rescan_running);
+                                rescan_handle = Some(std::thread::spawn(move || {
+                                    let _guard = RunningFlagGuard(flag_clone);
+                                    match crate::scanner::Scanner::new(storage_clone.clone()) {
+                                        Ok(scanner) => {
+                                            for root in &roots_clone {
+                                                if let Err(e) = scanner.scan_path(root) {
+                                                    emit_obs_log(
+                                                        "WARN",
+                                                        "watcher",
+                                                        None,
+                                                        &format!("补偿扫描目录失败 ({:?}): {e}", root),
+                                                        None,
+                                                        None,
+                                                    );
+                                                }
+                                                let root_str = root.to_string_lossy();
+                                                if let Err(e) = storage_clone
+                                                    .prune_missing_assets_under_root(&root_str, true)
+                                                {
+                                                    emit_obs_log(
+                                                        "WARN",
+                                                        "watcher",
+                                                        None,
+                                                        &format!("补偿剪枝缺失资产失败 ({}): {e}", root_str),
+                                                        None,
+                                                        None,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        Err(e) => {
+                                            emit_obs_log(
+                                                "WARN",
+                                                "watcher",
+                                                None,
+                                                &format!("初始化补偿扫描器失败: {e}"),
+                                                None,
+                                                None,
+                                            );
+                                        }
+                                    }
+                                }));
                             }
                         }
                     }
@@ -305,18 +382,28 @@ impl BodyDaemon {
                     }
                 }
 
-                // 捕捉退出信号
-                _ = tokio::signal::ctrl_c() => {
+                // 捕捉退出信号（Unix 同时响应 SIGINT 与 SIGTERM）
+                sig = wait_for_shutdown_signal() => {
                     crate::body::WaitEventRegistry::record_us(
                         crate::body::WaitEventId::IdleDaemonLoop,
                         idle_wait_start.elapsed().as_micros() as u64,
                     );
-                    println!("\n[Agent Body] 收到停机信号，正在保存状态并安全退出...");
-                    if let Some(handle) = inspection_handle.take() {
-                        if let Err(panic_err) = handle.join() {
-                            emit_obs_log("WARN", "daemon", None, &format!("停机等待后台巡检线程异常: {:?}", panic_err), None, None);
-                        }
-                    }
+                    println!("\n[Agent Body] 收到停机信号 ({sig})，正在排空后台任务并刷新审计 outbox...");
+                    let outbox_path = crate::storage::canonical::default_audit_outbox_path();
+                    let flushed = graceful_shutdown_drain(
+                        &self.storage,
+                        inspection_handle.take(),
+                        rescan_handle.take(),
+                        &outbox_path,
+                    );
+                    emit_obs_log(
+                        "INFO",
+                        "daemon",
+                        None,
+                        &format!("收到停机信号 {sig}，已完成优雅排空 (audit_outbox_flushed={flushed})"),
+                        None,
+                        None,
+                    );
                     break;
                 }
             }
@@ -324,5 +411,150 @@ impl BodyDaemon {
         }
 
         Ok(())
+    }
+}
+
+async fn wait_for_shutdown_signal() -> &'static str {
+    #[cfg(unix)]
+    {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => "SIGINT",
+                    _ = sigterm.recv() => "SIGTERM",
+                }
+            }
+            Err(e) => {
+                emit_obs_log(
+                    "WARN",
+                    "daemon",
+                    None,
+                    &format!("注册 SIGTERM 处理器失败，仅监听 SIGINT: {e}"),
+                    None,
+                    None,
+                );
+                if let Err(wait_err) = tokio::signal::ctrl_c().await {
+                    emit_obs_log(
+                        "WARN",
+                        "daemon",
+                        None,
+                        &format!("等待 SIGINT 信号异常: {wait_err}"),
+                        None,
+                        None,
+                    );
+                }
+                "SIGINT"
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(wait_err) = tokio::signal::ctrl_c().await {
+            emit_obs_log(
+                "WARN",
+                "daemon",
+                None,
+                &format!("等待 SIGINT 信号异常: {wait_err}"),
+                None,
+                None,
+            );
+        }
+        "SIGINT"
+    }
+}
+
+pub(crate) fn graceful_shutdown_drain(
+    storage: &Storage,
+    inspection_handle: Option<std::thread::JoinHandle<()>>,
+    rescan_handle: Option<std::thread::JoinHandle<()>>,
+    outbox_path: &std::path::Path,
+) -> usize {
+    if let Some(handle) = inspection_handle {
+        if let Err(panic_err) = handle.join() {
+            emit_obs_log(
+                "WARN",
+                "daemon",
+                None,
+                &format!("停机等待后台巡检线程异常: {:?}", panic_err),
+                None,
+                None,
+            );
+        }
+    }
+    if let Some(handle) = rescan_handle {
+        if let Err(panic_err) = handle.join() {
+            emit_obs_log(
+                "WARN",
+                "daemon",
+                None,
+                &format!("停机等待补偿扫描线程异常: {:?}", panic_err),
+                None,
+                None,
+            );
+        }
+    }
+    match crate::storage::canonical::flush_audit_outbox(storage.provider().as_ref(), outbox_path) {
+        Ok(n) => n,
+        Err(e) => {
+            emit_obs_log(
+                "WARN",
+                "daemon",
+                None,
+                &format!("停机刷新 audit_outbox 失败: {e}"),
+                None,
+                None,
+            );
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_graceful_shutdown_drain_joins_threads_and_flushes_outbox() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let outbox_path = tmp.path().join("audit-outbox.jsonl");
+
+        let trace_id = "trace-daemon-drain-1";
+        let action = agent_body_sdk::ActionEnvelope::new(trace_id, "daemon:test:drain");
+        let comp_rec = crate::audit::AuditLogger::build_sanitized_record(
+            crate::audit::AuditEventInput::out_of_agent("daemon", "shutdown", "audit", "drain_test")
+                .with_trace(trace_id)
+                .with_target("file", outbox_path.display().to_string())
+                .with_outcome("success")
+                .with_action(action.clone()),
+        );
+        let entry = crate::storage::canonical::AuditOutboxEntry {
+            record: comp_rec,
+            action,
+            failed_at: chrono::Utc::now().to_rfc3339(),
+            last_error: "simulated spill".to_string(),
+        };
+        std::fs::write(
+            &outbox_path,
+            format!("{}\n", serde_json::to_string(&entry).expect("json")),
+        )
+        .expect("write outbox");
+
+        let joined_a = Arc::new(AtomicBool::new(false));
+        let joined_b = Arc::new(AtomicBool::new(false));
+        let ja = Arc::clone(&joined_a);
+        let jb = Arc::clone(&joined_b);
+        let h1 = std::thread::spawn(move || {
+            ja.store(true, Ordering::SeqCst);
+        });
+        let h2 = std::thread::spawn(move || {
+            jb.store(true, Ordering::SeqCst);
+        });
+
+        let flushed = graceful_shutdown_drain(&storage, Some(h1), Some(h2), &outbox_path);
+        assert!(joined_a.load(Ordering::SeqCst));
+        assert!(joined_b.load(Ordering::SeqCst));
+        assert_eq!(flushed, 1);
+        assert!(!outbox_path.exists());
     }
 }

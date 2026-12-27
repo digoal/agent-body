@@ -189,6 +189,24 @@ impl DuckDbStorageProvider {
         Ok(rows)
     }
 
+    pub fn archive_active_memories_containing(&self, needle: &str) -> Result<usize> {
+        let needle = needle.trim();
+        if needle.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.lock_conn()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let rows = conn.execute(
+            "UPDATE memories
+             SET status = 'archived',
+                 embedding = '[]',
+                 updated_at = ?2
+             WHERE status = 'active' AND strpos(content, ?1) > 0",
+            params![needle, now],
+        )?;
+        Ok(rows)
+    }
+
     pub(super) fn impl_archive_expired_memories(&self) -> Result<usize> {
         let conn = self.lock_conn()?;
         let now = chrono::Utc::now().to_rfc3339();
@@ -309,6 +327,46 @@ impl DuckDbStorageProvider {
         )?;
         let rows = stmt
             .query_map(params![before_iso, limit as i64], |row| {
+                let details_str: String = row.get(4)?;
+                let details: serde_json::Value =
+                    serde_json::from_str(&details_str).unwrap_or(serde_json::json!({}));
+                Ok(ChangeRecord {
+                    id: row.get(0)?,
+                    change_type: row.get(1)?,
+                    target: row.get(2)?,
+                    description: row.get(3)?,
+                    details,
+                    source: row.get(5)?,
+                    source_session: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub(super) fn impl_list_changes_since(
+        &self,
+        since_iso: &str,
+        limit: usize,
+    ) -> Result<Vec<ChangeRecord>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let since_trimmed = since_iso.trim();
+        let since_norm = crate::storage::capabilities::parse_flexible_iso_utc(since_trimmed)
+            .map(|dt| dt.to_rfc3339())
+            .unwrap_or_else(|| since_trimmed.to_string());
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, type, target, description, details, source, source_session, created_at
+             FROM changes
+             WHERE COALESCE(try_cast(created_at AS TIMESTAMPTZ) >= try_cast(?1 AS TIMESTAMPTZ), created_at >= ?1)
+             ORDER BY COALESCE(try_cast(created_at AS TIMESTAMPTZ), TIMESTAMPTZ '1970-01-01 00:00:00+00') DESC, created_at DESC, id DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![since_norm, limit as i64], |row| {
                 let details_str: String = row.get(4)?;
                 let details: serde_json::Value =
                     serde_json::from_str(&details_str).unwrap_or(serde_json::json!({}));
