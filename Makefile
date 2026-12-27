@@ -115,6 +115,13 @@ endif
 	mkdir -p "$$(dirname "$(INSTALL_PATH)")"
 	install -m 755 $(TARGET) $(INSTALL_PATH)
 	@echo "✅ agent-body 已成功安装至 $(INSTALL_PATH)"
+	@if [ -d presentation ]; then \
+	  share_deck_dir="$$(dirname "$(INSTALL_PATH)")/../share/agent-body/presentation"; \
+	  mkdir -p "$${share_deck_dir}" "$(HOME)/.agent-body/presentation"; \
+	  install -m 644 presentation/*.html "$${share_deck_dir}/"; \
+	  install -m 644 presentation/*.html "$(HOME)/.agent-body/presentation/"; \
+	  echo "✅ 已同步演说 HTML 至 $${share_deck_dir} 与 $(HOME)/.agent-body/presentation"; \
+	fi
 	@if [ "$(DEPLOY_ENV)" = "sandbox" ] && [ "$(INSTALL_PATH)" != "$(HOME)/.local/bin/agent-body" ] && [ -f "$(HOME)/.local/bin/agent-body" ]; then \
 	  install -m 755 $(TARGET) "$(HOME)/.local/bin/agent-body"; \
 	  echo "✅ 已同步更新 $(HOME)/.local/bin/agent-body (sandbox 双路径防漂移)"; \
