@@ -402,6 +402,110 @@ pub struct RuntimeConfig {
     pub token_guard_watermark_emergency_pct: u8,
 }
 
+/// 零额外 Token 日常演进数据采集档位 (`[evolution].collection_mode`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvolutionCollectionMode {
+    Off,
+    #[default]
+    Standard,
+    Deep,
+}
+
+impl EvolutionCollectionMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Standard => "standard",
+            Self::Deep => "deep",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "disabled" | "none" => Some(Self::Off),
+            "standard" | "default" | "normal" => Some(Self::Standard),
+            "deep" | "shadow" | "full" => Some(Self::Deep),
+            _ => None,
+        }
+    }
+}
+
+/// 日常演进闭环静默采集配置 (`[evolution]`) — 红线：零额外 LLM Token 返回开销
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvolutionConfig {
+    /// 采集档位: "off" | "standard" (默认，零额外 Token) | "deep" (低频静默 Shadow A/B 采样，仍零额外 Token)
+    #[serde(default = "default_evolution_collection_mode")]
+    pub collection_mode: String,
+
+    /// daemon 周期性演进快照间隔（秒，>= 60，默认 21600 = 6h）
+    #[serde(default = "default_evolution_snapshot_interval_secs")]
+    pub snapshot_interval_secs: u64,
+
+    /// 是否启用本地审计失败样本静默收割
+    #[serde(default = "default_true_flag")]
+    pub harvest_enabled: bool,
+
+    /// 样本收割间隔（秒，>= 60，默认 21600 = 6h）
+    #[serde(default = "default_evolution_harvest_interval_secs")]
+    pub harvest_interval_secs: u64,
+
+    /// 单次/存量样本收割条数上限（>= 10，默认 200）
+    #[serde(default = "default_evolution_harvest_max_cases")]
+    pub harvest_max_cases: usize,
+
+    /// 样本收割体积上限（字节，>= 16384，默认 524288 = 512KB）
+    #[serde(default = "default_evolution_harvest_max_bytes")]
+    pub harvest_max_bytes: usize,
+
+    /// `deep` 档位下静默只读 Shadow A/B 采样率 (0.0..=1.0，默认 0.15)
+    #[serde(default = "default_evolution_shadow_sample_rate")]
+    pub shadow_sample_rate: f64,
+}
+
+impl EvolutionConfig {
+    /// 校验 `[evolution]` 采集档位与资源边界参数
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if EvolutionCollectionMode::parse_str(&self.collection_mode).is_none() {
+            anyhow::bail!(
+                "未知 evolution.collection_mode: '{}'，仅支持 'off' / 'standard' / 'deep'",
+                self.collection_mode
+            );
+        }
+        if self.snapshot_interval_secs < 60 {
+            anyhow::bail!(
+                "evolution.snapshot_interval_secs ({}) 不能小于 60",
+                self.snapshot_interval_secs
+            );
+        }
+        if self.harvest_interval_secs < 60 {
+            anyhow::bail!(
+                "evolution.harvest_interval_secs ({}) 不能小于 60",
+                self.harvest_interval_secs
+            );
+        }
+        if self.harvest_max_cases < 10 {
+            anyhow::bail!(
+                "evolution.harvest_max_cases ({}) 不能小于 10",
+                self.harvest_max_cases
+            );
+        }
+        if self.harvest_max_bytes < 16_384 {
+            anyhow::bail!(
+                "evolution.harvest_max_bytes ({}) 不能小于 16384",
+                self.harvest_max_bytes
+            );
+        }
+        if !self.shadow_sample_rate.is_finite() || !(0.0..=1.0).contains(&self.shadow_sample_rate) {
+            anyhow::bail!(
+                "evolution.shadow_sample_rate ({}) 必须为 0.0..=1.0 之间的有限浮点数",
+                self.shadow_sample_rate
+            );
+        }
+        Ok(())
+    }
+}
+
 /// 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (`[knowledge_graph]`, Phase 61 / ISSUE #44)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeGraphConfig {

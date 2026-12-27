@@ -571,7 +571,7 @@ fn cap_and_sanitize_output(raw: &str, counters: &mut SanitizeCounters) -> String
     format!("{}{}{}", &sanitized[..head_end], marker, &sanitized[tail_start..])
 }
 
-fn write_isomorphic_jsonl(out_path: &Path, cases: &[HarvestedCase]) -> Result<()> {
+pub(crate) fn write_isomorphic_jsonl(out_path: &Path, cases: &[HarvestedCase]) -> Result<()> {
     if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .with_context(|| format!("创建收割样本目录失败: {}", parent.display()))?;

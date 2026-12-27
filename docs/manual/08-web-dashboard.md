@@ -131,6 +131,9 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `GET` | `/api/v1/body/manifest` / `vitals` / `envelope` / `checkpoints` / `peers` / `perf/report` | 本体六器官自省、五维稳态分、L0~L3 权限矩阵、胶囊历史、对等节点名片与性能体检报告（兼容 `/perf/awr`） | 开放 |
 | `GET` | `/api/v1/body/evolution?window=7d&history=10` | **终局罗盘 v2 (`v2_endgame`)** 只读体检报告：B/C/A/R1 10 项护城河断言、Layer 0 `G1~G3` 反指标护栏、`FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列与跨模型趋势差分 | 开放 |
 | `POST` | `/api/v1/body/evolution/snapshot` | 手动保存 `evolution_obs` 纵向快照至 `kernel_event_log`（受 `L1Autonomic` 包络保护） | Bearer Token |
+| `GET` | `/api/v1/body/evolution/collect` | 只读查询日常零额外 Token 进化采集档位（`off`/`standard`/`deep`）、快照/摩擦样本/Shadow 样本统计与磁盘占用 | 开放 |
+| `POST` | `/api/v1/body/evolution/collect` | 更新并持久化 `[evolution]` 日常采集配置（受 `L1Autonomic` 包络保护，保持 `0600` 与零额外 Token 红线） | Bearer Token |
+| `POST` | `/api/v1/body/evolution/export` | 导出脱敏产品改进包（`evolution_digest.md` + `harvest_regression.jsonl` + `manifest.json`），校验 `out_dir` 限定于 `data_dir` 或 `default_temp_dir()` 并返回隐私审计与摘要预览 | Bearer Token |
 | `GET` | `/api/v1/body/runtime-mode` / `ab-report?window=7d` | 读取当前三态运行模式（`mode`/`mcp_profile`/`shadow_primary`）与 Shadow A/B 证伪/自愈统计 | 开放 |
 | `POST` | `/api/v1/body/runtime-mode` / `ab-compare` | 切换三态运行模式与 MCP 减税档位；实时跑一次 Shadow A/B 对比并返回 `H1~H5` 自愈计数 | Bearer Token |
 | `GET` | `/api/v1/assets/search?q=<kw>&kv_filter=...` | 全信号 Omni-RRF 检索纳管资产（支持 `modality`/`asset_type`/`kv_filter`/`graph_hops`/`fuzzy`/`include_links`） | 开放 |

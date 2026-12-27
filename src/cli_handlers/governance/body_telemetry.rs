@@ -194,6 +194,96 @@ pub(super) fn handle_body_telemetry(
                 );
             }
         }
+        BodyCommands::EvolutionCollect {
+            mode,
+            snapshot_interval_secs,
+            shadow_sample_rate,
+            harvest,
+            json,
+        } => {
+            use agent_body::config::{Config, EvolutionCollectionMode};
+            use agent_body::feedback::evolution_collector::EvolutionCollector;
+            let cfg = Config::load_effective_or_default();
+            let has_mutation = mode.is_some()
+                || snapshot_interval_secs.is_some()
+                || shadow_sample_rate.is_some()
+                || harvest.is_some();
+            let status = if has_mutation {
+                let next_mode = match mode.as_deref() {
+                    Some(m) => EvolutionCollectionMode::parse_str(m).ok_or_else(|| {
+                        anyhow::anyhow!("未知 mode '{}'，仅支持: off | standard | deep", m)
+                    })?,
+                    None => cfg.effective_evolution_mode(),
+                };
+                let (_, updated) = Config::update_evolution_config(
+                    None,
+                    next_mode,
+                    snapshot_interval_secs,
+                    shadow_sample_rate,
+                    harvest,
+                )?;
+                EvolutionCollector::status(storage, &updated)
+            } else {
+                EvolutionCollector::status(storage, &cfg)
+            };
+            let out = serde_json::to_string_pretty(&status)?;
+            super::body::record_cli_body_state(storage, &out, t0);
+            if json {
+                println!("{}", out);
+            } else {
+                println!("🧬 日常演进数据采集状态（零额外 Token 保证 (+0 tok) · 100% 本地脱敏）");
+                println!(
+                    "  - 档位: {} | harvest_enabled={} | snapshot_interval={}s | shadow_sample_rate={:.2}",
+                    status.mode,
+                    status.harvest_enabled,
+                    status.snapshot_interval_secs,
+                    status.shadow_sample_rate
+                );
+                println!(
+                    "  - 快照数: {} (最新: {}) | 摩擦样本: {} 条 / {} B",
+                    status.snapshot_count,
+                    status.latest_snapshot_at.as_deref().unwrap_or("-"),
+                    status.harvest_case_count,
+                    status.harvest_bytes
+                );
+                println!(
+                    "  - 近 30d 审计事件: {} | Shadow A/B 样本: {}",
+                    status.audit_events_30d, status.shadow_ab_samples_30d
+                );
+                println!("  - 样本文件: {}", status.harvest_file_path);
+                println!("  - 导出目录: {}", status.packs_dir);
+            }
+        }
+        BodyCommands::EvolutionExport { window, out, json } => {
+            use agent_body::config::Config;
+            use agent_body::feedback::evolution_collector::{
+                EvolutionCollector, EvolutionExportOptions,
+            };
+            let cfg = Config::load_effective_or_default();
+            let res = EvolutionCollector::export_pack(
+                storage,
+                &cfg,
+                &EvolutionExportOptions { window, out_dir: out },
+            )?;
+            let out_json = serde_json::to_string_pretty(&res)?;
+            super::body::record_cli_body_state(storage, &out_json, t0);
+            if json {
+                println!("{}", out_json);
+            } else {
+                println!("📦 已导出 100% 本地脱敏离线演进分析包: {}", res.output_dir);
+                println!("  - digest:    {}", res.digest_path);
+                println!("  - jsonl:     {}", res.harvest_jsonl_path);
+                println!("  - manifest:  {}", res.manifest_path);
+                println!(
+                    "  - 隐私复检: raw_secrets_verified_zero={} | raw_home_verified_zero={} (redactions={}, path_masks={})",
+                    res.privacy_audit.raw_secrets_verified_zero,
+                    res.privacy_audit.raw_home_verified_zero,
+                    res.privacy_audit.secret_redactions,
+                    res.privacy_audit.path_masks
+                );
+                println!("  - 复现命令: {}", res.replay_bench_command);
+            }
+        }
         BodyCommands::Sessions { ttl_secs, limit, json } => {
             let rows = agent_body::web::sessions::build_active_sessions(
                 storage.provider().as_ref(),

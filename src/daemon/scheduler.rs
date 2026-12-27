@@ -217,20 +217,41 @@ impl BackgroundScheduler {
                 }
             };
 
-        // 7.8 产品自我进化可观测性周期快照（>= 6h 写入一次；跳过 `:memory:` 测试库）
+        // 读取一次配置供 Step 7.8 与 Step 8+ 复用
+        let cfg = crate::config::Config::load_effective_or_default();
+
+        // 7.8 产品自我进化可观测性周期快照与日常失败样本静默收割（零额外 LLM Token；跳过 `:memory:` 测试库）
         if crate::body::capsule_lease::resolve_storage_data_dir(&self.storage).is_some() {
-            if let Err(e) =
-                crate::feedback::product_evolution::ProductEvolutionEngine::save_snapshot_if_stale(
-                    &self.storage,
-                    6 * 3600,
-                )
-            {
-                eprintln!("[Scheduler][EvolutionObs][WARN] 周期快照写入失败: {}", e);
+            match cfg.effective_evolution_mode() {
+                crate::config::EvolutionCollectionMode::Off => {}
+                crate::config::EvolutionCollectionMode::Standard
+                | crate::config::EvolutionCollectionMode::Deep => {
+                    let min_snap_secs =
+                        cfg.evolution.snapshot_interval_secs.min(i64::MAX as u64) as i64;
+                    if let Err(e) =
+                        crate::feedback::product_evolution::ProductEvolutionEngine::save_snapshot_if_stale(
+                            &self.storage,
+                            min_snap_secs,
+                        )
+                    {
+                        eprintln!("[Scheduler][EvolutionObs][WARN] 周期快照写入失败: {}", e);
+                    }
+                    if let Err(e) =
+                        crate::feedback::evolution_collector::EvolutionCollector::maybe_harvest_daily(
+                            &self.storage,
+                            &cfg,
+                        )
+                    {
+                        eprintln!(
+                            "[Scheduler][EvolutionCollect][WARN] 日常失败样本静默收割失败: {}",
+                            e
+                        );
+                    }
+                }
             }
         }
 
         // 8. 后台异步增量精炼待标注资产元数据 (Phase 23 Ollama 小模型)
-        let cfg = crate::config::Config::load_effective_or_default();
         let mut enrichment_elapsed_us: i64 = 0;
         let assets_enriched = if cfg.annotation.enabled && cfg.annotation.auto_enrich_batch_size > 0 {
             let t_enrich = std::time::Instant::now();

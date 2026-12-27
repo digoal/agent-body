@@ -984,6 +984,18 @@
                   <button id="btn-body-evo-snapshot" class="btn btn-primary btn-xs">📸 落盘进化快照</button>
                 </div>
               </div>
+              <div id="body-evo-collect-bar" class="mt-8" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel-2, rgba(0,0,0,0.03));">
+                <span id="body-evo-collect-badge" class="badge">+0 Token · 100% 本地</span>
+                <select id="body-evo-collect-mode" class="input input-xs" style="width:128px;" title="零额外 Token 演进采集档位">
+                  <option value="off">off · 关闭采集</option>
+                  <option value="standard" selected>standard · 默认</option>
+                  <option value="deep">deep · 深度采样</option>
+                </select>
+                <button id="btn-body-evo-collect-save" class="btn btn-ghost btn-xs">💾 应用采集档位</button>
+                <button id="btn-body-evo-export" class="btn btn-ghost btn-xs">📦 导出脱敏改进包</button>
+                <span id="body-evo-collect-meta" class="muted-text" style="font-size:12px;">正在加载采集状态...</span>
+              </div>
+              <div id="body-evo-export-box" class="mt-8" style="display:none;"></div>
               <div id="body-evo-summary-box" class="mt-8"><div class="empty">正在评估终局罗盘 v2（象限 B/C/A + 反指标护栏）...</div></div>
               <div id="body-evo-claims-box" class="mt-8"></div>
               <div id="body-evo-signals-box" class="mt-8"></div>

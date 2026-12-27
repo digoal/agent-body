@@ -20,6 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-body-ab-refresh")?.addEventListener("click", loadBodyRuntimeAndAb);
   document.getElementById("btn-body-evo-refresh")?.addEventListener("click", loadBodyEvolution);
   document.getElementById("btn-body-evo-snapshot")?.addEventListener("click", triggerBodyEvolutionSnapshot);
+  document.getElementById("btn-body-evo-collect-save")?.addEventListener("click", saveBodyEvolutionCollect);
+  document.getElementById("btn-body-evo-export")?.addEventListener("click", triggerBodyEvolutionExport);
   document.getElementById("body-evo-window")?.addEventListener("change", loadBodyEvolution);
 });
 
@@ -807,6 +809,101 @@ async function loadBodyEvolution() {
   } catch (e) {
     const sumBox = document.getElementById("body-evo-summary-box");
     if (sumBox) sumBox.innerHTML = `<div class="empty">加载产品自进化体检失败: ${esc(e.message)}</div>`;
+  }
+  loadBodyEvolutionCollect();
+}
+
+function renderBodyEvolutionCollect(st) {
+  const modeSel = document.getElementById("body-evo-collect-mode");
+  if (modeSel && st && st.mode) modeSel.value = st.mode;
+  const badge = document.getElementById("body-evo-collect-badge");
+  if (badge) {
+    badge.innerText = st && st.zero_token_guarantee && st.local_only
+      ? "+0 Token · 100% 本地"
+      : "采集状态未知";
+  }
+  const meta = document.getElementById("body-evo-collect-meta");
+  if (meta && st) {
+    meta.innerText = `档位=${st.mode || "-"} · 快照=${st.snapshot_count ?? 0} · 摩擦样本=${st.harvest_case_count ?? 0}条/${st.harvest_bytes ?? 0}B · Shadow=${st.shadow_ab_samples_30d ?? 0} · 零Token=${st.zero_token_guarantee ? "是" : "否"}`;
+  }
+}
+
+async function loadBodyEvolutionCollect() {
+  try {
+    const st = await apiGet("/api/v1/body/evolution/collect");
+    renderBodyEvolutionCollect(st);
+  } catch (e) {
+    const meta = document.getElementById("body-evo-collect-meta");
+    if (meta) meta.innerText = `加载采集状态失败: ${e.message}`;
+  }
+}
+
+async function saveBodyEvolutionCollect() {
+  const btn = document.getElementById("btn-body-evo-collect-save");
+  const mode = document.getElementById("body-evo-collect-mode")?.value || "standard";
+  const oldText = btn ? btn.innerText : "";
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 应用中..."; }
+  mirrorBlackScreen(
+    `agent-body body evolution-collect --mode ${mode}`,
+    "body_state",
+    { action: "evolution_collect_update", mode }
+  );
+  try {
+    const st = await apiPost("/api/v1/body/evolution/collect", { mode });
+    renderBodyEvolutionCollect(st);
+    showToast(`💾 已切换演进采集档位: ${st.mode || mode} (+0 Token)`, false);
+  } catch (e) {
+    showToast(`切换采集档位失败: ${e.message}`, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = oldText; }
+  }
+}
+
+async function triggerBodyEvolutionExport() {
+  const btn = document.getElementById("btn-body-evo-export");
+  const box = document.getElementById("body-evo-export-box");
+  const win = document.getElementById("body-evo-window")?.value || "14d";
+  const oldText = btn ? btn.innerText : "";
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 导出中..."; }
+  mirrorBlackScreen(
+    `agent-body body evolution-export --window ${win}`,
+    "body_state",
+    { action: "evolution_export", window: win }
+  );
+  try {
+    const res = await apiPost("/api/v1/body/evolution/export", { window: win });
+    const pa = res.privacy_audit || {};
+    const auditOk = pa.raw_secrets_verified_zero && pa.raw_home_verified_zero;
+    const auditText = auditOk ? "✅ 隐私复检通过（0 明文密钥 / 0 原始 HOME）" : "⚠️ 请检查隐私复检结果";
+    if (box) {
+      box.style.display = "block";
+      box.innerHTML = `
+        <div style="padding:10px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;">
+            <strong>📦 已导出脱敏改进包</strong>
+            <span class="badge">${esc(auditText)}</span>
+          </div>
+          <div class="muted-text mt-8">目录: <code>${esc(res.output_dir || "-")}</code></div>
+          <div class="muted-text">digest: <code>${esc(res.digest_path || "-")}</code></div>
+          <div class="muted-text">jsonl: <code>${esc(res.harvest_jsonl_path || "-")}</code></div>
+          <div class="muted-text">manifest: <code>${esc(res.manifest_path || "-")}</code></div>
+          <div class="muted-text">复现命令: <code>${esc(res.replay_bench_command || "-")}</code></div>
+          <details class="mt-8">
+            <summary style="cursor:pointer;">查看 digest 预览（前 4KB）</summary>
+            <pre style="white-space:pre-wrap;max-height:260px;overflow:auto;margin-top:6px;padding:8px;border-radius:6px;background:var(--panel-2, rgba(0,0,0,0.04));">${esc(res.digest_preview || "(空)")}</pre>
+          </details>
+        </div>
+      `;
+    }
+    showToast("📦 已导出脱敏改进包（+0 Token · 100% 本地）", false);
+  } catch (e) {
+    if (box) {
+      box.style.display = "block";
+      box.innerHTML = `<div class="empty">导出脱敏改进包失败: ${esc(e.message)}</div>`;
+    }
+    showToast(`导出脱敏改进包失败: ${e.message}`, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = oldText; }
   }
 }
 

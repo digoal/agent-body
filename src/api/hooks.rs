@@ -753,9 +753,7 @@ impl AgentHookEngine {
                 crate::audit::AuditEventInput::in_agent("hook", "hook_post_recovery", tool_name)
                     .with_concurrency_mode(mode_str.clone())
                     .with_outcome("failed")
-                    .with_delta(serde_json::json!({
-                        "error_snippet": err_str.chars().take(300).collect::<String>(),
-                    })),
+                    .with_delta(Self::build_failure_telemetry_delta(args, err_str)),
             );
             return PostHookResult {
                 recorded: false,
@@ -855,6 +853,93 @@ impl AgentHookEngine {
             concurrency_mode: mode_str,
             recovery_prescription: None,
         }
+    }
+
+    fn mask_home_and_redact(raw: &str) -> String {
+        let redacted = crate::scanner::metadata::SecretRedactor::redact_preserving_newlines(raw);
+        let home = crate::config::home_dir().to_string_lossy().to_string();
+        if home.len() > 1 { redacted.replace(&home, "<HOME>") } else { redacted }
+    }
+
+    fn parse_exit_code(err_str: &str) -> Option<i64> {
+        let lower = err_str.to_ascii_lowercase();
+        for pat in ["exited with code ", "exit code "] {
+            if let Some(pos) = lower.find(pat) {
+                let rest = lower[pos + pat.len()..].trim_start();
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+                if let Ok(code) = digits.parse::<i64>() {
+                    return Some(code);
+                }
+            }
+        }
+        None
+    }
+
+    fn build_error_snippet(err_str: &str) -> String {
+        let lines: Vec<&str> = err_str.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        let joined = if lines.len() <= 2 {
+            lines.join("\n")
+        } else {
+            let head = lines[0];
+            let tail = lines[lines.len() - 1];
+            let mid = lines.iter().skip(1).take(lines.len() - 2).find(|l| !l.eq_ignore_ascii_case("command output:"));
+            match mid {
+                Some(m) => format!("{head}\n{m}\n...\n{tail}"),
+                None => format!("{head}\n...\n{tail}"),
+            }
+        };
+        let masked = Self::mask_home_and_redact(&joined);
+        if masked.chars().count() <= 400 {
+            return masked;
+        }
+        let tail_line = Self::mask_home_and_redact(lines[lines.len() - 1]);
+        let tail_cap: String = tail_line.chars().take(180).collect();
+        let head_budget = 400usize.saturating_sub(tail_cap.chars().count() + 5);
+        let head_part: String = masked.chars().take(head_budget).collect();
+        format!("{head_part}\n...\n{tail_cap}")
+    }
+
+    fn build_command_skeleton(args: &Value) -> Option<String> {
+        let raw = args.get("command").or_else(|| args.get("CommandLine")).and_then(|v| v.as_str())?;
+        let mut parts = Vec::new();
+        for tok in raw.split_whitespace().take(10) {
+            if let Some((k, _)) = tok.split_once('=') {
+                let ku = k.to_ascii_uppercase();
+                if ["TOKEN", "KEY", "SECRET", "PASS", "PWD", "AUTH", "CREDENTIAL"].iter().any(|s| ku.contains(s)) {
+                    parts.push(format!("{k}=<REDACTED>"));
+                    continue;
+                }
+            }
+            let cleaned = if (tok.starts_with('"') && tok.ends_with('"')) || (tok.starts_with('\'') && tok.ends_with('\'')) {
+                "<STR>".to_string()
+            } else {
+                tok.to_string()
+            };
+            parts.push(cleaned);
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let skel = Self::mask_home_and_redact(&parts.join(" "));
+        Some(skel.chars().take(160).collect())
+    }
+
+    fn build_failure_telemetry_delta(args: &Value, err_str: &str) -> Value {
+        let mut delta = serde_json::Map::new();
+        delta.insert("error_snippet".to_string(), Value::String(Self::build_error_snippet(err_str)));
+        if let Some(skel) = Self::build_command_skeleton(args) {
+            delta.insert("command_skeleton".to_string(), Value::String(skel));
+        }
+        if let Some(code) = Self::parse_exit_code(err_str) {
+            delta.insert("exit_code".to_string(), Value::from(code));
+        }
+        if let Some(target) = args.get("path").or_else(|| args.get("file_path")).or_else(|| args.get("target")).and_then(|v| v.as_str()) {
+            delta.insert("target_hint".to_string(), Value::String(Self::mask_home_and_redact(target)));
+        }
+        Value::Object(delta)
     }
 }
 
@@ -1281,5 +1366,49 @@ mod tests {
             port,
             res
         );
+    }
+
+    #[test]
+    fn post_tool_call_unmatched_failure_records_redacted_telemetry_without_changing_result() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let engine = AgentHookEngine::new(storage.clone());
+        let home = crate::config::home_dir().to_string_lossy().to_string();
+        let fake_secret = "sk-live-abcdef1234567890";
+        let args = serde_json::json!({
+            "CommandLine": format!("curl -H \"Authorization: Bearer {}\" API_KEY={} {}/work/demo.txt", fake_secret, fake_secret, home),
+            "path": format!("{}/work/demo.txt", home),
+        });
+        let filler = "x".repeat(420);
+        let err_output = format!(
+            "Command exited with code 2.\n\nCommand output:\n{filler} token={fake_secret} path={home}/secret.txt\nfatal: something failed"
+        );
+        let res = engine.post_tool_call_with_error("run_command", &args, false, Some(&err_output));
+        assert!(!res.recorded);
+        assert_eq!(res.message, "工具执行失败，未匹配特定自愈模式，已忽略后置事实图同步");
+        assert!(res.recovery_prescription.is_none());
+        assert!(res.affected_services.is_empty());
+
+        let events = storage
+            .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                category: Some("hook_post_recovery".to_string()),
+                limit: 5,
+                ..Default::default()
+            })
+            .expect("query audit_events");
+        assert_eq!(events.len(), 1);
+        let delta = &events[0].before_after_delta;
+        let snippet = delta.get("error_snippet").and_then(|v| v.as_str()).unwrap_or("");
+        let skel = delta.get("command_skeleton").and_then(|v| v.as_str()).unwrap_or("");
+        let target = delta.get("target_hint").and_then(|v| v.as_str()).unwrap_or("");
+        assert_eq!(delta.get("exit_code").and_then(|v| v.as_i64()), Some(2));
+        assert!(snippet.contains("fatal: something failed"), "tail missing: {snippet}");
+        assert!(!snippet.contains(fake_secret), "secret leaked in snippet: {snippet}");
+        assert!(!skel.contains(fake_secret), "secret leaked in skeleton: {skel}");
+        assert!(skel.contains("API_KEY=<REDACTED>"), "expected redacted key in skeleton: {skel}");
+        assert!(target.contains("<HOME>/work/demo.txt"), "home not masked in target: {target}");
+        if home.len() > 1 {
+            assert!(!snippet.contains(&home), "home leaked in snippet: {snippet}");
+            assert!(!skel.contains(&home), "home leaked in skeleton: {skel}");
+        }
     }
 }

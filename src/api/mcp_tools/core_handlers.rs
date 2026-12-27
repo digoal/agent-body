@@ -282,6 +282,52 @@ impl McpToolRegistry {
                             }
                             rendered = crate::brief::truncate_to_budget_clean(rendered, budget_tokens);
                         }
+                        if cfg.effective_evolution_mode()
+                            == crate::config::EvolutionCollectionMode::Deep
+                        {
+                            let rate = cfg.effective_evolution_shadow_sample_rate();
+                            if rate > 0.0 {
+                                static DAILY_DEEP_SAMPLER: std::sync::atomic::AtomicU64 =
+                                    std::sync::atomic::AtomicU64::new(0);
+                                let should_sample = if rate >= 1.0 {
+                                    true
+                                } else {
+                                    let n = DAILY_DEEP_SAMPLER
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    (n % 1000) < (rate * 1000.0).round() as u64
+                                };
+                                if should_sample {
+                                    let ab_opts = crate::body::AbCompareOptions {
+                                        scope_path: search_opts.scope_path.clone(),
+                                        hybrid: search_opts.hybrid,
+                                        fuzzy: search_opts.fuzzy,
+                                        use_fuzzy_index: search_opts.use_fuzzy_index,
+                                        graph_hops: search_opts.graph_hops,
+                                        include_links: search_opts.include_links,
+                                        modality: search_opts.modality.clone(),
+                                        asset_type: search_opts.asset_type.clone(),
+                                        domain: search_opts.domain.clone(),
+                                        kv_filter: search_opts.kv_filter.clone(),
+                                        auto_heal: false,
+                                    };
+                                    if let Err(e) =
+                                        crate::body::ShadowAbEngine::compare_asset_search_detailed(
+                                            &self.storage,
+                                            &cfg,
+                                            query,
+                                            limit,
+                                            &ab_opts,
+                                            "mcp-daily-deep",
+                                        )
+                                    {
+                                        eprintln!(
+                                            "[Evolution][WARN] deep shadow_ab sample skipped: {}",
+                                            e
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         Ok(rendered)
                     }
                 }
@@ -650,5 +696,101 @@ mod tests {
             !out.contains("shadow_filter_probe.md"),
             "beta doc file should be filtered out by scope_path/asset_type in shadow_ab mode, got: {out}"
         );
+    }
+
+    #[test]
+    fn test_zero_extra_tokens_across_evolution_collection_modes() {
+        struct ModeGuard {
+            rt: Option<crate::config::RuntimeMode>,
+            evo: Option<crate::config::EvolutionCollectionMode>,
+            rate: Option<f64>,
+        }
+        impl Drop for ModeGuard {
+            fn drop(&mut self) {
+                crate::config::Config::set_test_runtime_mode_override(self.rt);
+                crate::config::Config::set_test_evolution_mode_override(self.evo);
+                crate::config::Config::set_test_evolution_sample_rate_override(self.rate);
+            }
+        }
+        let _guard = ModeGuard {
+            rt: crate::config::Config::set_test_runtime_mode_override(Some(
+                crate::config::RuntimeMode::BodyOnly,
+            )),
+            evo: crate::config::Config::set_test_evolution_mode_override(None),
+            rate: crate::config::Config::set_test_evolution_sample_rate_override(Some(1.0)),
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("zero_token_probe.rs");
+        std::fs::write(&file, "fn zero_token_probe_symbol() {}\n").unwrap();
+
+        let storage = Storage::open(&dir.path().join("body.db")).unwrap();
+        storage
+            .upsert_asset(&AssetRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                path: file.to_string_lossy().to_string(),
+                asset_type: "script".to_string(),
+                owner: "test".to_string(),
+                security_level: "internal".to_string(),
+                scan_tier: "deep".to_string(),
+                description: Some("zero_token_probe_symbol".to_string()),
+                desc_kv: serde_json::json!({ "symbols": ["zero_token_probe_symbol"] }),
+                usage: None,
+                size_bytes: None,
+                file_count: None,
+                tags: vec![],
+                status: "active".to_string(),
+            })
+            .unwrap();
+
+        let reg = McpToolRegistry::new(storage.clone());
+        let search_args = serde_json::json!({
+            "query": "zero_token_probe_symbol",
+            "scope_path": dir.path().to_string_lossy(),
+            "limit": 5
+        });
+        let brief_args = serde_json::json!({
+            "query": "zero_token_probe_symbol",
+            "session_id": "zero-token-sess",
+            "budget_tokens": 800
+        });
+
+        let mut search_outs = Vec::new();
+        let mut brief_outs = Vec::new();
+        for mode in [
+            crate::config::EvolutionCollectionMode::Off,
+            crate::config::EvolutionCollectionMode::Standard,
+            crate::config::EvolutionCollectionMode::Deep,
+        ] {
+            crate::config::Config::set_test_evolution_mode_override(Some(mode));
+            let s = reg
+                .call_core_tool_inner("body_asset_search", &search_args)
+                .expect("body_asset_search");
+            assert!(!s.contains("[shadow_ab:"), "deep mode must not leak shadow_ab trailer");
+            search_outs.push(s);
+
+            let b = reg
+                .call_core_tool_inner("body_brief", &brief_args)
+                .expect("body_brief");
+            brief_outs.push(b);
+
+            let ab_events = storage
+                .query_audit_events(&crate::storage::models::AuditQueryFilter {
+                    category: Some("ab_shadow".to_string()),
+                    limit: 10,
+                    ..Default::default()
+                })
+                .expect("query ab_shadow audit events");
+            let expected = usize::from(mode == crate::config::EvolutionCollectionMode::Deep);
+            assert_eq!(ab_events.len(), expected, "mode={mode:?} ab_shadow count mismatch");
+            if expected == 1 {
+                assert_eq!(ab_events[0].session_id, "mcp-daily-deep");
+            }
+        }
+
+        assert_eq!(search_outs[0].as_bytes(), search_outs[1].as_bytes());
+        assert_eq!(search_outs[1].as_bytes(), search_outs[2].as_bytes());
+        assert_eq!(brief_outs[0].as_bytes(), brief_outs[1].as_bytes());
+        assert_eq!(brief_outs[1].as_bytes(), brief_outs[2].as_bytes());
     }
 }

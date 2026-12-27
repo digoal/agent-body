@@ -449,6 +449,28 @@ token_guard_watermark_compact_pct = 50
 token_guard_watermark_emergency_pct = 75
 
 # ==============================================================================
+# [evolution] 日常演进数据静默采集配置（红线：返回给 LLM 固定 +0 Token）
+# ==============================================================================
+[evolution]
+# 采集档位 (亦可通过环境变量 AGENT_BODY_EVOLUTION_COLLECT 热覆盖):
+#   - "off":      完全关闭后台演进采样与收割
+#   - "standard": 默认，仅在本地静默采集失败遥测与低频快照（+0 Token）
+#   - "deep":     在 standard 基础上追加低频只读 Shadow A/B 采样（结果丢弃不返回，仍 +0 Token）
+collection_mode = "standard"
+# 守护进程演进快照间隔（秒，>= 60，默认 21600 = 6h）
+snapshot_interval_secs = 21600
+# 是否启用本地失败样本静默收割
+harvest_enabled = true
+# 失败样本收割间隔（秒，>= 60，默认 21600 = 6h）
+harvest_interval_secs = 21600
+# 样本收割条数上限（>= 10，默认 200）
+harvest_max_cases = 200
+# 样本收割体积上限（字节，>= 16384，默认 524288 = 512KB）
+harvest_max_bytes = 524288
+# deep 档位静默只读 Shadow A/B 采样率 (0.0..=1.0，默认 0.15)
+shadow_sample_rate = 0.15
+
+# ==============================================================================
 # 13. 行业 Know-How 知识网络与 Omni-RRF 多路融合检索配置 (Phase 61 - ISSUE #44)
 # ==============================================================================
 [knowledge_graph]

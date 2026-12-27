@@ -439,6 +439,28 @@ pub(crate) enum BodyCommands {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    #[command(about = "查看或切换零额外 Token 日常演进数据采集档位 (off / standard / deep)")]
+    EvolutionCollect {
+        #[arg(long, help = "采集档位: off | standard | deep")]
+        mode: Option<String>,
+        #[arg(long, help = "daemon 周期性演进快照间隔（秒，>= 60）")]
+        snapshot_interval_secs: Option<u64>,
+        #[arg(long, help = "deep 档位下静默只读 Shadow A/B 采样率 (0.0..=1.0)")]
+        shadow_sample_rate: Option<f64>,
+        #[arg(long, action = clap::ArgAction::Set, help = "是否启用本地失败样本静默收割: true | false")]
+        harvest: Option<bool>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+    #[command(about = "导出 100% 本地脱敏的离线演进分析包 (evolution_digest.md + harvest_regression.jsonl + manifest.json)")]
+    EvolutionExport {
+        #[arg(long, default_value = "14d")]
+        window: String,
+        #[arg(long, help = "自定义导出目录（默认 ~/.agent-body/evolution/packs/pack-<timestamp>）")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     #[command(about = "输出 Prometheus / OpenMetrics 0.0.4 或 JSON 格式实时本体指标（含 18 等待事件与进程遥测）")]
     Metrics {
         #[arg(long, default_value = "prometheus", help = "输出格式: prometheus | json")]

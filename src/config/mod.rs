@@ -42,6 +42,9 @@ pub struct Config {
     pub runtime: RuntimeConfig,
 
     #[serde(default)]
+    pub evolution: EvolutionConfig,
+
+    #[serde(default)]
     pub knowledge_graph: KnowledgeGraphConfig,
 
     #[serde(default)]
@@ -73,6 +76,10 @@ pub use types::*;
 #[cfg(test)]
 thread_local! {
     static TEST_RUNTIME_MODE_OVERRIDE: std::cell::RefCell<Option<RuntimeMode>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_EVOLUTION_MODE_OVERRIDE: std::cell::RefCell<Option<EvolutionCollectionMode>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_EVOLUTION_SAMPLE_RATE_OVERRIDE: std::cell::RefCell<Option<f64>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -133,6 +140,7 @@ impl Default for Config {
             mesh: MeshConfig::default(),
             annotation: AnnotationConfig::default(),
             runtime: RuntimeConfig::default(),
+            evolution: EvolutionConfig::default(),
             knowledge_graph: KnowledgeGraphConfig::default(),
             identity: crate::body::IdentityConfig::default(),
             policy: crate::body::PolicyConfig::default(),
@@ -302,6 +310,80 @@ impl Config {
         }
         if let Some(profile) = mcp_profile {
             cfg.runtime.mcp_profile = profile.as_str().to_string();
+        }
+        cfg.validate()?;
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("创建配置目录失败: {:?}", parent))?;
+            restrict_private_permissions(parent, true);
+        }
+        let toml_str = toml::to_string_pretty(&cfg).context("序列化配置失败")?;
+        std::fs::write(&config_path, toml_str)
+            .with_context(|| format!("写入配置文件失败: {:?}", config_path))?;
+        restrict_private_permissions(&config_path, false);
+        Ok((config_path, cfg))
+    }
+
+    /// 解析当前生效的演进数据采集档位（`AGENT_BODY_EVOLUTION_COLLECT` 优先于 `[evolution].collection_mode`）
+    pub fn effective_evolution_mode(&self) -> EvolutionCollectionMode {
+        #[cfg(test)]
+        if let Some(m) = TEST_EVOLUTION_MODE_OVERRIDE.with(|cell| *cell.borrow()) {
+            return m;
+        }
+        if let Ok(env_mode) = std::env::var("AGENT_BODY_EVOLUTION_COLLECT") {
+            if let Some(m) = EvolutionCollectionMode::parse_str(&env_mode) {
+                return m;
+            }
+        }
+        EvolutionCollectionMode::parse_str(&self.evolution.collection_mode)
+            .unwrap_or(EvolutionCollectionMode::Standard)
+    }
+
+    /// 解析当前生效的 `deep` 静默 Shadow A/B 采样率（测试态支持线程局部覆盖）
+    pub fn effective_evolution_shadow_sample_rate(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(r) = TEST_EVOLUTION_SAMPLE_RATE_OVERRIDE.with(|cell| *cell.borrow()) {
+            return r;
+        }
+        if self.evolution.shadow_sample_rate.is_finite() {
+            self.evolution.shadow_sample_rate.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_evolution_mode_override(
+        mode: Option<EvolutionCollectionMode>,
+    ) -> Option<EvolutionCollectionMode> {
+        TEST_EVOLUTION_MODE_OVERRIDE.with(|cell| cell.replace(mode))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_evolution_sample_rate_override(rate: Option<f64>) -> Option<f64> {
+        TEST_EVOLUTION_SAMPLE_RATE_OVERRIDE.with(|cell| cell.replace(rate))
+    }
+
+    /// 持久化更新 `[evolution]` 配置并写回配置文件（保持 0600 安全权限与其余字段完整）
+    pub fn update_evolution_config(
+        custom_path: Option<&Path>,
+        mode: EvolutionCollectionMode,
+        snapshot_interval_secs: Option<u64>,
+        shadow_sample_rate: Option<f64>,
+        harvest_enabled: Option<bool>,
+    ) -> Result<(PathBuf, Self)> {
+        let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
+        let config_path = resolve_config_path_with(custom_path, ab_env.as_deref());
+        let mut cfg = Self::load_or_default(custom_path)?;
+        cfg.evolution.collection_mode = mode.as_str().to_string();
+        if let Some(interval) = snapshot_interval_secs {
+            cfg.evolution.snapshot_interval_secs = interval;
+        }
+        if let Some(rate) = shadow_sample_rate {
+            cfg.evolution.shadow_sample_rate = rate;
+        }
+        if let Some(enabled) = harvest_enabled {
+            cfg.evolution.harvest_enabled = enabled;
         }
         cfg.validate()?;
         if let Some(parent) = config_path.parent() {
@@ -559,6 +641,7 @@ impl Config {
         self.memory.validate(self.storage.pg_url.as_deref())?;
         self.policy.validate()?;
         self.gateway.validate()?;
+        self.evolution.validate()?;
         for peer in &self.mesh.peers {
             if !(peer.starts_with("http://") || peer.starts_with("https://")) {
                 anyhow::bail!("mesh.peers 中的 '{}' 必须以 http:// 或 https:// 开头", peer);
@@ -1290,5 +1373,91 @@ timeout_ms = 1000
             env: Default::default(),
         });
         assert!(bad_pin.validate().is_err());
+    }
+
+    #[test]
+    fn test_evolution_config_defaults_validation_and_roundtrip() {
+        let cfg = Config::default();
+        assert_eq!(cfg.evolution.collection_mode, "standard");
+        assert_eq!(cfg.evolution.snapshot_interval_secs, 21_600);
+        assert!(cfg.evolution.harvest_enabled);
+        assert_eq!(cfg.evolution.harvest_interval_secs, 21_600);
+        assert_eq!(cfg.evolution.harvest_max_cases, 200);
+        assert_eq!(cfg.evolution.harvest_max_bytes, 524_288);
+        assert!((cfg.evolution.shadow_sample_rate - 0.15).abs() < f64::EPSILON);
+        assert_eq!(cfg.effective_evolution_mode(), EvolutionCollectionMode::Standard);
+        assert_eq!(EvolutionCollectionMode::parse_str(" DEEP "), Some(EvolutionCollectionMode::Deep));
+        assert_eq!(EvolutionCollectionMode::parse_str("Off"), Some(EvolutionCollectionMode::Off));
+        assert_eq!(EvolutionCollectionMode::parse_str("invalid"), None);
+        assert!(cfg.validate().is_ok());
+
+        let mut bad = cfg.clone();
+        bad.evolution.collection_mode = "turbo".to_string();
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.snapshot_interval_secs = 59;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.harvest_interval_secs = 30;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.harvest_max_cases = 9;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.harvest_max_bytes = 16_383;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.shadow_sample_rate = 1.01;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.shadow_sample_rate = f64::NAN;
+        assert!(bad.validate().is_err());
+
+        let mut bad = cfg.clone();
+        bad.evolution.shadow_sample_rate = -0.1;
+        assert!(bad.validate().is_err());
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg_path = tmp.path().join("config.toml");
+        let mut initial = Config::default();
+        initial.web.auth_token = Some("keep-me-secret-token".to_string());
+        std::fs::write(&cfg_path, toml::to_string_pretty(&initial).expect("serialize"))
+            .expect("write initial");
+
+        let (written, updated) = Config::update_evolution_config(
+            Some(&cfg_path),
+            EvolutionCollectionMode::Deep,
+            Some(3600),
+            Some(0.25),
+            Some(false),
+        )
+        .expect("update_evolution_config");
+        assert_eq!(written, cfg_path);
+        assert_eq!(updated.evolution.collection_mode, "deep");
+        assert_eq!(updated.evolution.snapshot_interval_secs, 3600);
+        assert!((updated.evolution.shadow_sample_rate - 0.25).abs() < f64::EPSILON);
+        assert!(!updated.evolution.harvest_enabled);
+        assert_eq!(updated.web.auth_token.as_deref(), Some("keep-me-secret-token"));
+
+        let reloaded = Config::load_or_default(Some(&cfg_path)).expect("reload");
+        assert_eq!(reloaded.evolution.collection_mode, "deep");
+        assert_eq!(reloaded.evolution.snapshot_interval_secs, 3600);
+        assert!((reloaded.evolution.shadow_sample_rate - 0.25).abs() < f64::EPSILON);
+        assert!(!reloaded.evolution.harvest_enabled);
+        assert_eq!(reloaded.evolution.harvest_max_cases, 200);
+        assert_eq!(reloaded.evolution.harvest_max_bytes, 524_288);
+        assert_eq!(reloaded.web.auth_token.as_deref(), Some("keep-me-secret-token"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&cfg_path).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
     }
 }

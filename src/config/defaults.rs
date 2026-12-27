@@ -204,6 +204,44 @@ impl Default for RuntimeConfig {
     }
 }
 
+pub(super) fn default_evolution_collection_mode() -> String {
+    "standard".to_string()
+}
+
+pub(super) fn default_evolution_snapshot_interval_secs() -> u64 {
+    21_600
+}
+
+pub(super) fn default_evolution_harvest_interval_secs() -> u64 {
+    21_600
+}
+
+pub(super) fn default_evolution_harvest_max_cases() -> usize {
+    200
+}
+
+pub(super) fn default_evolution_harvest_max_bytes() -> usize {
+    524_288
+}
+
+pub(super) fn default_evolution_shadow_sample_rate() -> f64 {
+    0.15
+}
+
+impl Default for EvolutionConfig {
+    fn default() -> Self {
+        Self {
+            collection_mode: default_evolution_collection_mode(),
+            snapshot_interval_secs: default_evolution_snapshot_interval_secs(),
+            harvest_enabled: default_true_flag(),
+            harvest_interval_secs: default_evolution_harvest_interval_secs(),
+            harvest_max_cases: default_evolution_harvest_max_cases(),
+            harvest_max_bytes: default_evolution_harvest_max_bytes(),
+            shadow_sample_rate: default_evolution_shadow_sample_rate(),
+        }
+    }
+}
+
 pub(super) fn default_kg_enabled() -> bool {
     true
 }

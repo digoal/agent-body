@@ -720,6 +720,8 @@ agent-body [OPTIONS] <COMMAND>
   - `tool-stats [--window-secs 3600] [--top-n 10] [--buckets 8] [--sort-by p95|total|calls|errors] [--json]`（兼容别名 `statements`）: 工具耗时画像 Top-N 与跨 Agent P95 时序趋势（Phase 88）。
   - `dashboard [--ttl-secs 60] [--top-n 5] [--json]`: 会话维度 **Top-N 排行 + 实时洞察 + 健康分**（Phase 89）：5 个维度榜单（最慢 P95 / 最忙调用量 / 错误失败数 / 停滞静默时长 / Token 消耗）+ S0~S8 确定性洞察（证据 + 处置处方）+ 可复算健康分（公式 + 扣分明细）。
   - `evolution [--window 24h|7d|30d|all] [--snapshot] [--history 10] [--json]`: **终局罗盘 v2 (`v2_endgame`)** 产品自进化可观测性体检台（0 新表 / 0 新 SPI / 0 新 MCP 工具）：按 4 大加权支柱评估 **10 项终局护城河断言**（象限 B `35%`: `B1~B4`、象限 C `40%`: `C1~C4` 含去噪 `C4_AOPCC_TRUE_RECOVERY`、象限 A `15%`: `A1_TRANSITIONAL_TOKEN_ROI`、底盘 `10%`: `R1_BENCHMARK_AND_RUNTIME_FLOOR`）与 **Layer 0 反指标护栏**（`G1~G3`），输出 `FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列、失败聚类（`FailureCluster`）与 CLI/MCP 采纳度；传 `--snapshot` 时写入 `kernel_event_log`（stream `"evolution_obs"`），跨模型比较（`v1_claims` → `v2_endgame`）置 `model_changed: true` 并附 `comparison_note`。
+  - `evolution-collect [--mode off|standard|deep] [--snapshot-interval-secs <N>] [--shadow-sample-rate <0..1>] [--harvest <true|false>] [--json]`: 查看或持久化日常零额外 Token 产品进化采集档位（`[evolution]`，默认 `standard`；**严格保证 `+0 tokens` / 100% 本地确定性 Rust / 0 新 MCP 工具**）。`deep` 模式仅在 `body_only` 下按采样率静音旁路运行只读 Shadow A/B 落库，绝不修改 LLM 返回正文。
+  - `evolution-export [--window 14d] [--out <DIR>] [--json]`: 一键导出脱敏产品改进包（`evolution_digest.md` + 可直接喂给 `hooks replay-bench` 的 `harvest_regression.jsonl` + 含 SHA-256 与隐私审计证明的 `manifest.json`），写盘后执行 fail-closed 零明文凭据/零裸 `$HOME` 复核。
   - `approve --action <ACTION> [--target <TARGET>] [--issued-by <USER>] [--ttl-secs 300] [--json]`: 签发带外一次性 L2 审批令牌（用于 `lock_force_release` / `env_gc` / `link_repair_apply` / `runtime_mode_update` 等高风险操作，防 AI 自确认、原子防重放）。
 - **调用示例**:
   ```bash
@@ -741,6 +743,9 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body dashboard --ttl-secs 60 --top-n 5
   agent-body body evolution --window 7d --history 10
   agent-body body evolution --window 7d --snapshot --json
+  agent-body body evolution-collect
+  agent-body body evolution-collect --mode deep --shadow-sample-rate 0.15
+  agent-body body evolution-export --window 14d --json
   ```
 
 ---

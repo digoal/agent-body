@@ -177,6 +177,12 @@ pub(crate) fn enforce_http_policy_with_policy(
         (Method::Post, "/api/v1/body/evolution/snapshot") => {
             actions.push(("evolution_snapshot", pick_str(&["window", "target", "path"])));
         }
+        (Method::Post, "/api/v1/body/evolution/collect") => {
+            actions.push(("evolution_collect_update", pick_str(&["mode", "target"])));
+        }
+        (Method::Post, "/api/v1/body/evolution/export") => {
+            actions.push(("evolution_export", pick_str(&["out_dir", "window", "target"])));
+        }
         (Method::Post, "/api/v1/body/ab-compare") => {
             actions.push(("ab_compare", pick_str(&["target", "path"])));
         }

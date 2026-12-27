@@ -297,6 +297,8 @@ impl AutonomyEnvelope {
                 | "session_register_resource"
                 | "anti_entropy_repair"
                 | "evolution_snapshot"
+                | "evolution_collect_update"
+                | "evolution_export"
                 | "demo_reset"
                 | "benchmark_reset"
                 | "audit_evolve"

@@ -36,6 +36,7 @@ pub(super) fn check_auth(req: &HttpRequest, auth_token: &Option<String>) -> Opti
 pub mod anti_entropy_endpoints;
 pub mod artifact_endpoints;
 pub mod core_endpoints;
+pub mod evolution_collect_endpoints;
 pub mod fact_manual_endpoints;
 pub mod gov_body_endpoints;
 pub mod memory_endpoints;
@@ -49,6 +50,7 @@ pub mod skill_vault_endpoints;
 pub use anti_entropy_endpoints::*;
 pub use artifact_endpoints::*;
 pub use core_endpoints::*;
+pub use evolution_collect_endpoints::*;
 pub use fact_manual_endpoints::*;
 pub use gov_body_endpoints::*;
 pub use memory_endpoints::*;
@@ -86,6 +88,9 @@ pub fn try_route_prefixed(
     }
     if path.starts_with("/api/v1/sessions/") {
         return try_route_session_resources(req, auth_token);
+    }
+    if path == "/api/v1/body/evolution/collect" || path == "/api/v1/body/evolution/export" {
+        return try_route_evolution_collect(req, storage, auth_token);
     }
     if path.starts_with("/api/v1/feedback/anti-entropy") {
         return try_route_anti_entropy(req, storage, auth_token);

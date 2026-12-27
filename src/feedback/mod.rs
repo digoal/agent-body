@@ -9,6 +9,7 @@ use crate::storage::Storage;
 
 pub mod anti_entropy;
 pub mod anti_entropy_ops;
+pub mod evolution_collector;
 pub mod probes;
 pub mod product_evolution;
 pub mod product_evolution_moats;
