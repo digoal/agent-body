@@ -38,6 +38,23 @@ fn audit_cursor_from_storage(storage: &dyn StorageProvider) -> Option<Option<(St
         .and_then(|sq| sq.latest_audit_event_cursor().ok())
 }
 
+/// v1.6 兼容信封：保留旧版顶层字段（Web UI / 旧客户端零改动），同时追加标准
+/// `{code, message, data, timestamp}` 信封（与 `/sessions/:id/resources` 等端点一致）。
+/// 新客户端应读取 `data`；顶层旧字段计划在 v1.7 移除（见 docs/design_doc/29-sessions-envelope-unification.md）。
+fn dual_envelope<T: serde::Serialize>(payload: &T) -> HttpResponse {
+    let data = serde_json::to_value(payload).unwrap_or(serde_json::Value::Null);
+    let mut out = match &data {
+        serde_json::Value::Object(m) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    out.insert("code".into(), serde_json::json!(200));
+    out.insert("message".into(), serde_json::json!("success"));
+    out.insert("timestamp".into(), serde_json::json!(chrono::Local::now().to_rfc3339()));
+    out.insert("data".into(), data);
+    out.insert("deprecated_top_level_fields".into(), serde_json::json!(true));
+    HttpResponse::json(StatusCode::OK, &serde_json::Value::Object(out))
+}
+
 /// Phase 89: GET /api/v1/sessions/dashboard — 会话排行 + 洞察 + 健康分（只读）
 pub fn handle_sessions_dashboard(req: &HttpRequest, storage: &dyn StorageProvider) -> HttpResponse {
     let window_secs = req
@@ -60,7 +77,7 @@ pub fn handle_sessions_dashboard(req: &HttpRequest, storage: &dyn StorageProvide
         .clamp(1, 100);
 
     let report = build_session_dashboard(storage, window_secs, limit, top_n);
-    HttpResponse::json(StatusCode::OK, &report)
+    dual_envelope(&report)
 }
 
 /// Phase 87: GET /api/v1/sessions/active — 活跃会话列表（只读）
@@ -84,7 +101,7 @@ pub fn handle_sessions_active(req: &HttpRequest, storage: &dyn StorageProvider) 
         "count": count,
         "ttl_secs": ttl_secs,
     });
-    HttpResponse::json(StatusCode::OK, &body)
+    dual_envelope(&body)
 }
 
 /// Phase 88: GET /api/v1/sessions/tool-stats (兼容 /api/v1/sessions/statements) — 工具耗时画像 Top-N 与跨 Agent P95 趋势（只读）
@@ -114,7 +131,7 @@ pub fn handle_sessions_tool_stats(req: &HttpRequest, storage: &dyn StorageProvid
         .unwrap_or("p95");
 
     let report = build_statements_report(storage, window_secs, top_n, buckets, sort_by);
-    HttpResponse::json(StatusCode::OK, &report)
+    dual_envelope(&report)
 }
 
 /// 兼容旧函数名
@@ -336,6 +353,23 @@ mod tests {
     use crate::storage::capabilities::AuditStore;
     use crate::storage::models::AuditEventRecord;
     use crate::storage::sqlite_provider::SqliteStorageProvider;
+
+    #[test]
+    fn test_dual_envelope_keeps_legacy_fields_and_adds_standard_envelope() {
+        let resp = dual_envelope(&serde_json::json!({"active_sessions": [], "count": 0, "ttl_secs": 60}));
+        let v: serde_json::Value = serde_json::from_slice(&resp.body).expect("json");
+        // 旧顶层字段保持不变（Web UI / 旧客户端零改动）
+        assert_eq!(v["count"], 0);
+        assert_eq!(v["ttl_secs"], 60);
+        assert!(v["active_sessions"].is_array());
+        // 标准信封
+        assert_eq!(v["code"], 200);
+        assert_eq!(v["message"], "success");
+        assert!(v["timestamp"].is_string());
+        assert_eq!(v["data"]["count"], 0);
+        assert_eq!(v["data"]["ttl_secs"], 60);
+        assert_eq!(v["deprecated_top_level_fields"], true);
+    }
 
     #[test]
     fn test_audit_cursor_from_storage_and_tick_constants() {
