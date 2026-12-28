@@ -535,8 +535,9 @@ pub fn format_install_report(rep: &ShimInstallReport) -> String {
     out.push_str(&format!("[agent-body shim install] {mode}\n"));
     out.push_str(&format!("  垫片目录: {}\n", rep.shim_dir));
     out.push_str(&format!("  绑定主体: {}\n", rep.binary_path));
+    let action_label = if rep.dry_run { "计划安装" } else { "已安装" };
     out.push_str(&format!(
-        "  已安装({}): {}\n",
+        "  {action_label}({}): {}\n",
         rep.installed.len(),
         if rep.installed.is_empty() {
             "-".to_string()

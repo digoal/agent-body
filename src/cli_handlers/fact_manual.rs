@@ -29,9 +29,65 @@ fn parse_json_object(raw: &str, field: &str) -> Result<serde_json::Value> {
     Ok(val)
 }
 
+pub fn run_fact_query_with_manual(fact_type: &str, query: &str, storage: &Storage) -> Result<String> {
+    let mut report = agent_body::fact::FactFacade::query_facts(fact_type, query)?;
+    let ft = fact_type.trim().to_ascii_lowercase();
+    if matches!(ft.as_str(), "auto" | "all" | "manual" | "node" | "graph") {
+        let q = query.trim();
+        let q_lower = q.to_ascii_lowercase();
+        let is_all = q.is_empty() || q_lower == "all";
+        if let Ok(nodes) = storage.list_all_fact_nodes(500) {
+            let matched: Vec<_> = nodes
+                .into_iter()
+                .filter(|n| {
+                    if is_all {
+                        return n.id.starts_with("manual:");
+                    }
+                    n.id.to_ascii_lowercase().contains(&q_lower)
+                        || n.name.to_ascii_lowercase().contains(&q_lower)
+                        || n.label.to_ascii_lowercase().contains(&q_lower)
+                        || n.node_type.to_ascii_lowercase().contains(&q_lower)
+                        || n.properties.to_string().to_ascii_lowercase().contains(&q_lower)
+                })
+                .take(20)
+                .collect();
+            if !matched.is_empty() {
+                report.push_str("\n\n=== 匹配的事实图谱节点 (含手工录入) ===\n");
+                for n in matched {
+                    let sum = n
+                        .properties
+                        .get("summary")
+                        .or_else(|| n.properties.get("description"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if sum.is_empty() {
+                        report.push_str(&format!("- [{}] {} (id={})\n", n.node_type, n.label, n.id));
+                    } else {
+                        report.push_str(&format!("- [{}] {} — {} (id={})\n", n.node_type, n.label, sum, n.id));
+                    }
+                }
+            }
+        }
+    }
+    Ok(report)
+}
+
 pub fn handle_fact_command(cmd: FactCommands, storage: &Storage) -> Result<()> {
     match cmd {
-        FactCommands::Manual { action } => handle_fact_manual(action, storage),
+        FactCommands::Query { query, fact_type } => {
+            let t0 = std::time::Instant::now();
+            let report = run_fact_query_with_manual(&fact_type, &query, storage)?;
+            println!("{}", report);
+            agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
+                storage.provider().as_ref(),
+                "cli",
+                "body_fact_query",
+                &report,
+                t0.elapsed().as_micros() as i64,
+            );
+            Ok(())
+        }
+        FactCommands::Manual { action } => handle_fact_manual(*action, storage),
     }
 }
 

@@ -68,7 +68,7 @@ Wave 4 借鉴以下成熟工程思想，但全部按 `agent-body`“脑体分离
 | 15 | `idempotency_guard` *(Wave 4)* | `hooks/idempotency_guard`（规划） | `hook_telemetry(kind=idempotency_guard)` + `kernel_event_log(stream=hook_telemetry)` | `DeterministicVerified` | 15 | 重复副作用写操作/命令拦截率 >= 99% | 合法新操作误判重复率 <= 1% | 基于 `session + tool + canonical_args_sha256` 幂等窗口去重上报 |
 | 16 | `approval_binding` *(Wave 4)* | `hooks/approval_binding`（规划） | `hook_telemetry(kind=approval_binding)` + `audit_events` | `DeterministicVerified` | 10 | 篡改参数/过期审批令牌拒绝率 = 100% | 合法已绑定审批误拒率 <= 1% | SHA-256 载荷+目标+时效绑定校验上报 |
 | 17 | `work_receipt` *(Wave 4)* | `hooks/work_receipt`（规划） | `hook_telemetry(kind=work_receipt)` + `kernel_event_log(stream=audit)` | `DeterministicVerified` | 20 | 关键写操作/任务执行回执完整性与哈希一致率 = 100% | 缺失回执或哈希链断裂率 = 0% | 仅存指纹与摘要的确定性链式回执上报 |
-| 18 | `failure_taxonomy` *(Wave 4)* | `hooks/failure_taxonomy`（规划） | `hook_telemetry(kind=failure_taxonomy)` + `kernel_event_log(stream=audit)` | `Observational` | 30 | 失败事件稳定归类覆盖率 >= 85%（`unknown` <= 15%） | 误分类导致处方无效/重失败率 <= 25% | 纯确定性规则/退出码映射上报，0 LLM Token |
+| 18 | `failure_taxonomy` *(Wave 4)* | `hooks/failure_taxonomy`（规划） | `hook_telemetry(kind=failure_taxonomy)` + `kernel_event_log(stream=audit)` | `Observational` | 20 | 失败事件稳定归类覆盖率 >= 75%（`unknown` <= 25%） | 误分类导致处方无效/重失败率 <= 25% | 纯确定性规则/退出码映射上报，0 LLM Token |
 
 ---
 

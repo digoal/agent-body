@@ -60,6 +60,45 @@ pub fn detect_destructive_command(cmd: &str) -> Option<&'static str> {
     analyze_shell_command(cmd, None).destructive_reason
 }
 
+/// Detects egress network commands (curl/wget/nc/scp/rsync/ssh/git push, etc.)
+/// carrying suspected plaintext secrets or credentials on the command line.
+pub fn is_egress_command_with_plaintext_secret(cmd_str: &str) -> bool {
+    if crate::hooks::session_taint::classify_egress_or_mutation(cmd_str).is_none() {
+        return false;
+    }
+    let lower = cmd_str.to_ascii_lowercase();
+    const HIGH_CONF_PREFIXES: &[&str] = &[
+        "akia", "asia", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xoxb-", "xoxp-", "xoxa-",
+        "xoxr-", "sk-proj-", "sk-ant-", "aiza",
+    ];
+    if HIGH_CONF_PREFIXES.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+    const SECRET_KEYS: &[&str] = &[
+        "aws_secret_access_key", "aws_access_key_id", "api_key", "apikey", "secret_key",
+        "private_key", "access_token", "auth_token", "password", "passwd", "client_secret",
+        "db_password", "database_url",
+    ];
+    for key in SECRET_KEYS {
+        if let Some(pos) = lower.find(key) {
+            let rest = lower[pos + key.len()..].trim_start();
+            if let Some(after_eq) = rest.strip_prefix('=').or_else(|| rest.strip_prefix(':')) {
+                let val = after_eq
+                    .trim_start()
+                    .trim_start_matches(['"', '\'', '\\']);
+                let val_tok = val
+                    .split(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | '"' | '\'' | ')'))
+                    .next()
+                    .unwrap_or("");
+                if val_tok.len() >= 6 && !val_tok.starts_with('$') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Extracts a listening TCP port if the command appears to bind a server socket.
 pub fn extract_listen_port(cmd: &str) -> Option<u16> {
     analyze_shell_command(cmd, None).listen_port

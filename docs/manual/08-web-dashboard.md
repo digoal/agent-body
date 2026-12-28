@@ -161,7 +161,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/assets/register` | 手动注册或合并纳管资产（支持 `merge` 与 `fencing_token`） | Bearer Token |
 | `GET` | `/api/v1/audit/agent-trace` / `/api/v1/audit/chain/verify` | Agent 调用链追踪快照与审计哈希链完整性核验 | 开放 |
 | `POST` | `/api/v1/audit/outbox/flush` | 立即排空待投递的规范审计 Outbox 队列 | Bearer Token |
-| `GET` / `POST` | `/api/v1/env/gc` | `GET` 预览宿主垃圾回收候选（`dry-run`）；`POST` 按策略执行清理 | `GET` 开放 / `POST` Bearer Token |
+| `GET` / `POST` | `/api/v1/env/gc` | `GET` 预览宿主垃圾回收候选（`dry-run`）；`POST` 按策略执行清理 | 非回环或受控模式需 `[web].auth_token`（否则返回 `403`）；`POST` 需 Bearer Token |
 | `POST` | `/api/v1/hooks/pre` / `/api/v1/hooks/post` | 触发 Pre/Post Hook 门禁与 `<2ms` 碰壁自愈处方 | Bearer Token |
 | `GET` | `/api/v1/hooks/generate` / `/api/v1/hooks/replay-bench` | 预览客户端 Hook 生成配置与离线 Transcript 回放 A/B Benchmark | 开放 |
 | `GET` | `/api/v1/links/audit` / `/api/v1/links/codegraph` | 拓扑断链体检报告与 CodeGraph 函数级符号桥接查询 | 开放 |
@@ -172,7 +172,7 @@ auth_token = "secret123" # 写端点必需；未配置时写请求返回 403，�
 | `POST` | `/api/v1/policy/approve` | 签发带外 `approval_token` 供 `L2_SUPERVISED` 高危动作显式审批（Wave 4 新增可选参数绑定字段：`payload_sha256`、`ticket_ref`、`risk_summary`、`bound_agent`，防批东干西） | Bearer Token |
 | `GET` / `POST` / `DELETE` | `/api/v1/scan-policies` | 查询、新增/更新或删除分级扫描策略规则 | `GET` 开放 / 写 Bearer Token |
 | `POST` | `/api/v1/session/close` | 会话完工结清与临时资产清理 | Bearer Token |
-| `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁、24h 审计，以及 4 项产品自进化指标：`agent_body_product_evolution_readiness_score`、`agent_body_product_evolution_claims{status=...}`、`agent_body_product_evolution_recovery_hit_rate`、`agent_body_product_evolution_open_signals{priority=...}`） | 开放 |
+| `GET` | `/metrics` / `/api/v1/metrics` | Prometheus / OpenMetrics 0.0.4 实时指标暴露（含 18 种 `WaitEventId` 单调累计直方图、RSS/FD/WAL、协作锁、24h 审计，6 项 `agent_body_product_evolution_*` 自进化指标，以及 Wave 3/4 指标 `agent_body_feature_verdict_count`、`agent_body_evolution_slow_drift_alerts`） | 开放 |
 | `GET` | `/api/v1/stream` | Server-Sent Events (SSE) 实时事件推流 | 开放 |
 
 > 💡 **安全与可观测说明**：所有写端点（包括回环地址）都必须配置 `[web].auth_token`（未配置返回 403）并携带 `Authorization: Bearer <token>`（未携带或 Token 无效返回 401）；不可信 Origin 返回 403；带 Body 的写请求必须使用 `application/json`，否则返回 415。所有 HTTP 响应头默认透传/生成 `X-Trace-Id` 与 W3C `traceparent`，设置 `AGENT_BODY_LOG_FORMAT=json` 可启用单行 JSONL 结构化日志输出。

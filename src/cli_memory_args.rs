@@ -146,7 +146,7 @@ pub(crate) struct MemoryDetailArgs {
     #[arg(short, long, default_value_t = 50, help = "关联原始明细展示上限")]
     pub limit: usize,
 
-    #[arg(long, default_value_t = false, help = "是否展开修订历史链")]
+    #[arg(long, default_value_t = true, help = "是否展开修订历史链（默认展开）")]
     pub revisions: bool,
 
     #[arg(long, default_value_t = false, help = "输出结构化 JSON")]

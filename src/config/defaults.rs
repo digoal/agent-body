@@ -720,7 +720,7 @@ pub fn default_workspace_base() -> PathBuf {
     }
 }
 
-/// 宿主机默认安全临时目录：优先 `$AGENT_BODY_TMP_DIR` -> `{base}/tmp` (若存在) -> OS temp_dir/agent-body
+/// 宿主机默认安全临时目录：优先 `$AGENT_BODY_TMP_DIR` -> `{base}/tmp`（按 HOME/工作区天然隔离）
 pub fn default_temp_dir() -> PathBuf {
     if let Ok(v) = std::env::var("AGENT_BODY_TMP_DIR") {
         let t = v.trim();
@@ -728,12 +728,7 @@ pub fn default_temp_dir() -> PathBuf {
             return PathBuf::from(t);
         }
     }
-    let base_tmp = default_workspace_base().join("tmp");
-    if base_tmp.is_dir() {
-        base_tmp
-    } else {
-        std::env::temp_dir().join("agent-body")
-    }
+    default_workspace_base().join("tmp")
 }
 
 pub fn default_workspace_roots() -> Vec<PathBuf> {

@@ -62,7 +62,10 @@ impl BodyManifestEngine {
 
         let fact_nodes = storage.list_all_fact_nodes(2000).unwrap_or_default();
         let fact_edges = storage.list_all_fact_edges(4000).unwrap_or_default();
-        let assets = storage.list_assets(20000).unwrap_or_default();
+        let assets_count = storage
+            .asset_vitals_stats()
+            .map(|s| s.total_assets)
+            .unwrap_or_else(|_| storage.list_assets(20000).map(|v| v.len()).unwrap_or(0));
         let projects_cnt = fact_nodes.iter().filter(|n| n.node_type == "project").count();
         let ports_cnt = fact_nodes.iter().filter(|n| n.node_type == "port").count();
         let tools_cnt = fact_nodes.iter().filter(|n| n.node_type == "tool").count();
@@ -79,7 +82,7 @@ impl BodyManifestEngine {
             OrganStatus {
                 name: "sensory".to_string(),
                 label: "感官与本体感觉 (Fact Graph & Assets)".to_string(),
-                status: if fact_nodes.is_empty() && assets.is_empty() {
+                status: if fact_nodes.is_empty() && assets_count == 0 {
                     "cold".to_string()
                 } else {
                     "ready".to_string()
@@ -87,7 +90,7 @@ impl BodyManifestEngine {
                 metrics: serde_json::json!({
                     "fact_nodes": fact_nodes.len(),
                     "fact_edges": fact_edges.len(),
-                    "assets": assets.len(),
+                    "assets": assets_count,
                     "tools": tools_cnt,
                     "ports": ports_cnt,
                     "projects": projects_cnt,

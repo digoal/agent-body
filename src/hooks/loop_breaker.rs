@@ -123,6 +123,7 @@ fn is_write_tool(tool_name: &str) -> bool {
 }
 
 fn build_cmd_decision(fp: &str, preview: &str, count: u32, threshold: u32) -> LoopBreakerDecision {
+    let preview = preview.trim();
     LoopBreakerDecision {
         decision: "ask".to_string(),
         kind: LoopBreakerKind::CommandFailureLoop,

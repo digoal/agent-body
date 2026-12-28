@@ -37,7 +37,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 bash scripts/install.sh   # 安装最新公开 Release（当前 v1.4.3）并默认隐式执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制可加 `--no-init`）
 agent-body init --client claude --profile core   # 可选：打印目标客户端 MCP 接入片段（追加 `--out-dir .` 可在当前仓库生成 Hook）
 ```
-> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.4.3` 特性），请继续看下面 2.1。
+> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes` / `git` / `none`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.4.3` 特性），请继续看下面 2.1。
 
 ### 2.1 编译 Release 生产二进制
 进入项目根目录，直接使用 Cargo 执行生产编译优化：
@@ -103,7 +103,7 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 ╔═══════════════════════════════════════════════════════╗
 ║      Agent Body (Rust 版) — 系统状态          ║
 ╚═══════════════════════════════════════════════════════╝
-版本:           v1.4.0 (<git-commit>, linux/x86_64)
+版本:           v1.4.3 (<git-commit>, linux/x86_64)
 数据目录:       "<user_home>/.agent-body"
 数据库文件:     "<user_home>/.agent-body/body.db"
 已纳管资产数:   26091
@@ -119,8 +119,10 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 
 ```
 ~/.agent-body/
-├── config.toml    # 主配置文件 (从内置模板自动生成)
-└── body.db     # SQLite 嵌入式数据库 (包含 WAL 日志与 FTS5 虚拟表)
+├── config.toml      # 主配置文件 (从内置模板自动生成)
+├── dictionary.toml  # 术语与分词词典配置文件
+├── body.db          # SQLite 嵌入式数据库 (包含 WAL 日志与 FTS5 虚拟表)
+└── body.duckdb      # DuckDB 列存分析池 (与 body.db 协同)
 ```
 
 ---
@@ -134,17 +136,15 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 ```
 
 **真实输出片段示例**:
-```text
-=== Agent Body Brief 上下文简报 ===
-系统: Linux 13 Debian GNU/Linux | 内核: 6.12.107+deb13-amd64 | 内存使用率: 20.3%
-活跃动态任务进程 (前 5):
-  - [PID 951] ollama (CPU 0.0%, 内存 53.9MB) -> /usr/local/bin/ollama serve
-  - [PID 420979] llama-server (CPU 0.0%, 内存 877.7MB) -> /usr/lib/ollama/llama-server ...
-  - [PID 2112] gateway-control (CPU 0.0%, 内存 703.4MB) -> python3 ...
-最近更新资产:
-  *(暂无已纳管资产，可通过 agent-body asset scan 扫描录入)*
-最近长期记忆:
-  - [decision] 决定选用 Rust 1.89+ 与 SQLite 编写 Agent Body 核心进程 (ID: mem-82ecbb7b...)
+```markdown
+# Agent Body Brief 上下文简报
+- **系统**: Linux 13 Debian GNU/Linux | **内核**: 6.12.107+deb13-amd64 | **内存使用率**: 20.3%
+- **活跃动态任务进程 (前 5)**:
+  - `[PID 951]` `ollama` (CPU 0.0%, 内存 53.9MB) -> `/usr/local/bin/ollama serve`
+- **最近更新资产**:
+  - *(暂无已纳管资产，可通过 `agent-body asset scan` 扫描录入)*
+- **最近长期记忆**:
+  - `[decision]` 决定选用 Rust 1.89+ 与 SQLite 编写 Agent Body 核心进程 (ID: `mem-82ecbb7b...`)
 ```
 
 至此，Agent Body 已在您的宿主环境中顺利就绪！

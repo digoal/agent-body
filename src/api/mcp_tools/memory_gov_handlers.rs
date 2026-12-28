@@ -38,7 +38,7 @@ pub(crate) fn dispatch_body_state_memory_governance(
                 memory_id,
                 arg_str(args, "query"),
                 arg_usize(args, "limit", 50),
-                arg_bool(args, "include_revisions", false),
+                arg_bool(args, "include_revisions", true),
             )?;
             pretty_json(&rep)
         }

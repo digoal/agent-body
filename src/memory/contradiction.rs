@@ -263,6 +263,16 @@ fn detect_polarity_conflict(
         let cb_strong = extract_strong_anchors(clause_b);
         let ca_bg = extract_cjk_content_bigrams(clause_a);
         let cb_bg = extract_cjk_content_bigrams(clause_b);
+        let ca_ports = extract_explicit_ports(clause_a);
+        let cb_ports = extract_explicit_ports(clause_b);
+        if !ca_ports.is_empty() && !cb_ports.is_empty() && ca_ports.is_disjoint(&cb_ports) {
+            return None;
+        }
+        // Reject when one clause explicitly targets a port while the other has no shared strong anchor
+        // (e.g. "禁止再连接 5432" vs "必须启用 TLS 加密连接").
+        if (ca_ports.is_empty() != cb_ports.is_empty()) && ca_strong.is_disjoint(&cb_strong) {
+            return None;
+        }
         let clause_overlap = !ca_strong.is_disjoint(&cb_strong) || !ca_bg.is_disjoint(&cb_bg);
         if !clause_overlap {
             return None;
@@ -441,14 +451,30 @@ fn extract_clause_at(text: &str, approx_byte_idx: usize) -> &str {
         safe_idx -= 1;
     }
     let is_sep = |c: char| matches!(c, '，' | ',' | '；' | ';' | '。' | '！' | '!' | '？' | '?' | '\n');
-    let start = text[..safe_idx]
+    let mut start = text[..safe_idx]
         .rfind(is_sep)
         .map(|i| i + text[i..].chars().next().map(char::len_utf8).unwrap_or(1))
         .unwrap_or(0);
-    let end = text[safe_idx..]
+    let mut end = text[safe_idx..]
         .find(is_sep)
         .map(|rel| safe_idx + rel)
         .unwrap_or(text.len());
+
+    // 进一步按中文/英文强转折/并列连词细分，避免“固定使用 PG 5433 且必须启用 TLS”被视作同一子句。
+    for conn in ["并且", "但是", "而且", "且", "但"] {
+        if let Some(rel) = text[start..safe_idx].rfind(conn) {
+            let cand = start + rel + conn.len();
+            if cand <= safe_idx && text.is_char_boundary(cand) {
+                start = cand;
+            }
+        }
+        if let Some(rel) = text[safe_idx..end].find(conn) {
+            let cand = safe_idx + rel;
+            if cand > safe_idx && text.is_char_boundary(cand) {
+                end = cand;
+            }
+        }
+    }
     text[start..end].trim()
 }
 
@@ -1092,6 +1118,16 @@ mod tests {
         assert!(
             detect_contradiction_match("必须开启 WAL 模式", "禁止开启 WAL 模式").is_some(),
             "same-topic WAL polarity conflict must still trigger"
+        );
+    }
+
+    #[test]
+    fn skips_port_ban_vs_tls_requirement_false_positive() {
+        let a = "生产主库不再连接端口 5432，禁止再连接 5432";
+        let b = "权威裁决：生产主库固定使用 PostgreSQL 17 端口 5433，且必须启用 TLS 加密连接。";
+        assert!(
+            detect_contradiction_match(a, b).is_none(),
+            "forbidding port 5432 and requiring TLS on port 5433 must not conflict"
         );
     }
 }

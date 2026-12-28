@@ -200,8 +200,16 @@ impl ShadowAbEngine {
         let env_mode = std::env::var("AGENT_BODY_MODE").ok().filter(|s| !s.trim().is_empty());
         let env_profile = std::env::var("AGENT_BODY_MCP_PROFILE").ok().filter(|s| !s.trim().is_empty());
 
-        let full_schemas = crate::api::mcp_schemas::tool_schemas_for_profile(McpToolProfile::Full);
-        let active_schemas = crate::api::mcp_schemas::tool_schemas_for_profile(profile);
+        let full_schemas = crate::api::mcp_schemas::tool_schemas_with_defer_loading(
+            McpToolProfile::Full,
+            true,
+        );
+        let should_defer_active = matches!(
+            profile,
+            McpToolProfile::Dev | McpToolProfile::Ops | McpToolProfile::Full
+        );
+        let active_schemas =
+            crate::api::mcp_schemas::tool_schemas_with_defer_loading(profile, should_defer_active);
         let full_bytes = serde_json::to_string(&full_schemas).map(|s| s.len()).unwrap_or(0);
         let active_bytes = serde_json::to_string(&active_schemas).map(|s| s.len()).unwrap_or(0);
         let reduction_pct = if full_bytes > 0 {

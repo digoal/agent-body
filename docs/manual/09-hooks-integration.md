@@ -195,7 +195,7 @@ flowchart LR
 3. **非阻塞异步机制**：所有总线广播与钩子分发均在独立 Tokio 任务中异步运行，保障毫秒级系统开销。
 4. **`hooks bridge pre_tool` 输入边界与客户端差异**：
    - 遇到**非空畸形 JSON** 时（非 `bypass` 模式）直接 Fail-Closed 返回 `deny` 阻断；
-   - 遇到**空 stdin** 时有意视为无输入 no-op，返回 `{}` 放行；
+   - 遇到**空 stdin** 时同样按 Fail-Closed 返回 `deny` 阻断；
    - Claude Code 的 `.claude/settings.local.json` 为写/执行 matcher 显式声明了 `onFailure: "block"`（进程异常崩溃时由客户端兜底拦截），而 AGY 的 `.gemini/config/hooks.json` 当前未包含该字段，Fail-Closed 主要由 `agent-body hooks bridge pre_tool` 进程内校验承担。
 
 ---
@@ -251,7 +251,7 @@ agent-body shim status [--dir <DIR>] [--json]
 agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
 ```
 
-默认目录为 `~/.agent-body/shims/`（按 `argv[0]` 硬/软链分发至单二进制 `agent-body`）；保守只读白名单快路径零 DB、实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA），慢路径经 `ReflexPipeline` 裁决（拦截返回 exit `126`、`[SHIM_DENY]` + `Recovery:` 结构化提示、协调锁防撞与双域审计）。
+默认目录为 `~/.agent-body/shims/`（按 `argv[0]` 硬/软链分发至单二进制 `agent-body`）；保守只读白名单快路径零 DB、进程内决策实测 **`p50=1µs / p99=21µs`**（`< 5ms` SLA，端到端含子进程拉起约 `~3.5ms`），慢路径经 `ReflexPipeline` 裁决（拦截返回 exit `126`、`[SHIM_DENY]` + `Recovery:` 结构化提示、协调锁防撞与双域审计）。
 
 ---
 

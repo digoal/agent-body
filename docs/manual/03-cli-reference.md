@@ -175,8 +175,8 @@ agent-body [OPTIONS] <COMMAND>
       "command": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
       "owner": "root"
     },
-    "recommended_free_ports": [23, 24, 25],
-    "advice": "⚠️ 端口 22 已被进程 'sshd' (PID: 957, 用户: root) 占用，命令行: sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups。为避免服务冲突与踩踏，建议改用推荐空闲端口: [23, 24, 25]"
+    "recommended_free_ports": [1024, 1025, 1026],
+    "advice": "⚠️ 端口 22 已被进程 'sshd' (PID: 957, 用户: root) 占用，命令行: sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups。为避免服务冲突与踩踏，建议改用推荐空闲端口: [1024, 1025, 1026]"
   }
   ```
 - **示例 2（空闲场景）**:
@@ -196,7 +196,7 @@ agent-body [OPTIONS] <COMMAND>
 ---
 
 ### 2.5 `memory` — 跨会话长期记忆
-提供 `add`、`search`、`audit` 与 `digest` 子命令。
+提供 `add`、`search`、`detail`、`supersede`、`revisions`、`conflicts`、`override`、`pin`、`unpin`、`archive`、`restore`、`forget`、`audit`、`digest`、`stats` 共 15 个子命令。
 
 #### (1) `memory add`
 - **参数**:
@@ -339,7 +339,7 @@ agent-body [OPTIONS] <COMMAND>
 ### 2.8 `close` — 会话完工结算与垃圾回收
 - **参数**:
   - `<SESSION_ID>`: 当前会话 ID
-  - `--clean-temp`: 是否清理 `temp_dir`（默认 `/tmp/agent-body`）下临时文件（默认 true）
+  - `--clean-temp`: 是否清理 `temp_dir`（默认 `~/agent-body-workspace/tmp`）下临时文件（默认 true）
 - **示例**:
   ```bash
   agent-body close session-20261115-demo

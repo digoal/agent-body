@@ -460,6 +460,14 @@ pub(crate) fn try_pre_tool_fast_with_yield(
             ) {
                 return Some(decision_ask(d.reason));
             }
+            let vg_mode = cfg.runtime.verify_gate_mode_parsed();
+            let vg_dec = crate::hooks::verify_gate::evaluate_pre_commit_or_push(cfg, vg_mode, sid, cmd);
+            if let Some(msg) = vg_dec.message {
+                if vg_dec.action == crate::hooks::verify_gate::VerifyGateAction::Block {
+                    return Some(decision_deny(msg));
+                }
+                append_rx_cache(payload, &msg);
+            }
             if let Some(ask) = check_budget_guard(cfg, payload, sid) {
                 return Some(ask);
             }
@@ -734,6 +742,14 @@ pub(super) fn handle_pre_tool_with_storage(
             None,
         ) {
             return decision_ask(d.reason);
+        }
+        let vg_mode = cfg.runtime.verify_gate_mode_parsed();
+        let vg_dec = crate::hooks::verify_gate::evaluate_pre_commit_or_push(cfg, vg_mode, eff_session, cmd);
+        if let Some(msg) = vg_dec.message {
+            if vg_dec.action == crate::hooks::verify_gate::VerifyGateAction::Block {
+                return decision_deny(msg);
+            }
+            append_rx_cache(payload, &msg);
         }
         if let Some(ask) = check_budget_guard(cfg, payload, eff_session) {
             return ask;

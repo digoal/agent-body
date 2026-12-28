@@ -234,6 +234,89 @@ fn format_dirty_message(files: &[String], mode: VerifyGateMode) -> String {
     format!("{VERIFY_GATE_PREFIX} 检测到未验证的代码改动（{}{suffix}）；{tail}", preview.join(", "))
 }
 
+/// 判断命令是否为 `git commit` 或 `git push`（用于 pre-tool 阶段触发验证门禁）。
+pub fn is_commit_or_push_command(cmd: &str) -> bool {
+    for seg in cmd.split([';', '\n', '|', '&']) {
+        let mut tokens = seg.split_whitespace().peekable();
+        while let Some(tok) = tokens.peek() {
+            if tok.contains('=') && !tok.starts_with('-') {
+                tokens.next();
+            } else {
+                break;
+            }
+        }
+        let Some(bin) = tokens.next() else {
+            continue;
+        };
+        let bin_name = bin.rsplit('/').next().unwrap_or(bin);
+        if bin_name != "git" {
+            continue;
+        }
+        while let Some(arg) = tokens.next() {
+            if arg == "-C" || arg == "-c" || arg == "--git-dir" || arg == "--work-tree" {
+                tokens.next();
+                continue;
+            }
+            if arg.starts_with('-') {
+                continue;
+            }
+            if matches!(arg, "commit" | "push") {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
+/// 在 `git commit` / `git push` 的 `PreToolUse` 阶段评估是否允许继续。
+pub fn evaluate_pre_commit_or_push(
+    cfg: &Config,
+    mode: VerifyGateMode,
+    session_id: &str,
+    cmd: &str,
+) -> VerifyGateDecision {
+    let allow = || VerifyGateDecision {
+        action: VerifyGateAction::Allow,
+        mode,
+        dirty_files: Vec::new(),
+        message: None,
+    };
+    if mode == VerifyGateMode::Off
+        || session_id.trim().is_empty()
+        || !is_commit_or_push_command(cmd)
+    {
+        return allow();
+    }
+    let Some(state) = load_state(cfg, session_id, Utc::now().timestamp()) else {
+        return allow();
+    };
+    if state.dirty_files.is_empty() {
+        return allow();
+    }
+    let files: Vec<String> = state.dirty_files.into_iter().collect();
+    let msg = format_dirty_message(&files, mode);
+    let (action, action_kind, outcome) = match mode {
+        VerifyGateMode::Strict => (VerifyGateAction::Block, "commit_block", "blocked"),
+        VerifyGateMode::Warn => (VerifyGateAction::Warn, "commit_warn", "warn"),
+        VerifyGateMode::Off => (VerifyGateAction::Allow, "commit_allow", "ok"),
+    };
+    record_feature_event_best_effort(
+        "verify_gate",
+        &current_client_label(),
+        "run_command",
+        action_kind,
+        outcome,
+        &format!("dirty_count={} mode={}", files.len(), mode.as_str()),
+    );
+    VerifyGateDecision {
+        action,
+        mode,
+        dirty_files: files,
+        message: Some(msg),
+    }
+}
+
 /// 在 Stop 阶段评估是否允许结束会话。
 pub fn evaluate_stop(cfg: &Config, mode: VerifyGateMode, session_id: &str) -> VerifyGateDecision {
     let allow = || VerifyGateDecision { action: VerifyGateAction::Allow, mode, dirty_files: Vec::new(), message: None };
@@ -320,5 +403,34 @@ mod tests {
         assert!(is_verification_command("make quality-gate"));
         assert!(!is_verification_command("ls -la src/"));
         assert!(!is_verification_command("git status"));
+    }
+
+    #[test]
+    fn pre_commit_and_push_gate_modes() {
+        assert!(is_commit_or_push_command("git commit -m 'msg'"));
+        assert!(is_commit_or_push_command("cd repo && git -C . push origin main"));
+        assert!(is_commit_or_push_command("FOO=bar /usr/bin/git commit --amend"));
+        assert!(!is_commit_or_push_command("git status"));
+        assert!(!is_commit_or_push_command("git log -n 5"));
+
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        assert!(record_code_edit(&cfg, VerifyGateMode::Warn, "v2", "src/lib.rs"));
+
+        assert_eq!(
+            evaluate_pre_commit_or_push(&cfg, VerifyGateMode::Off, "v2", "git commit -m x").action,
+            VerifyGateAction::Allow
+        );
+        assert_eq!(
+            evaluate_pre_commit_or_push(&cfg, VerifyGateMode::Strict, "v2", "git status").action,
+            VerifyGateAction::Allow
+        );
+        let warn = evaluate_pre_commit_or_push(&cfg, VerifyGateMode::Warn, "v2", "git commit -m x");
+        assert_eq!(warn.action, VerifyGateAction::Warn);
+        assert!(warn.message.as_deref().unwrap_or("").starts_with(VERIFY_GATE_PREFIX));
+
+        let strict = evaluate_pre_commit_or_push(&cfg, VerifyGateMode::Strict, "v2", "git push origin main");
+        assert_eq!(strict.action, VerifyGateAction::Block);
+        assert!(strict.message.as_deref().unwrap_or("").starts_with(VERIFY_GATE_PREFIX));
     }
 }

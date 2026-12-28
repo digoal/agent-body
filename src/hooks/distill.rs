@@ -918,7 +918,14 @@ pub fn run_distill_cli(
         .unwrap_or_else(|| "(persist_failed)".to_string());
     let saved_pct = (res.out_bytes * 100)
         .checked_div(res.raw_bytes)
-        .map_or(0, |pct| 100usize.saturating_sub(pct));
+        .map_or(0, |pct| {
+            let raw_saved = 100usize.saturating_sub(pct);
+            if res.out_bytes > 0 && raw_saved >= 100 {
+                99
+            } else {
+                raw_saved
+            }
+        });
 
     print!("{}", res.text);
     println!(

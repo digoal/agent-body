@@ -170,7 +170,12 @@ pub fn normalize_process_command(raw: &str) -> String {
     let char_count = collapsed.chars().count();
     if char_count > 180 || (has_inline_script && char_count > 120) {
         let head: String = collapsed.chars().take(180).collect();
-        format!("{} ... [inline-script-truncated]", head)
+        let tag = if has_inline_script {
+            "[inline-script-truncated]"
+        } else {
+            "[truncated]"
+        };
+        format!("{} ... {}", head, tag)
     } else {
         collapsed
     }

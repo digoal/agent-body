@@ -2,10 +2,17 @@ use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub(crate) enum FactCommands {
+    #[command(about = "查询宿主机客观事实图谱与已录入手工事实")]
+    Query {
+        #[arg(help = "查询意图或关键词 (如 'demo-eval', '8080', 'all')")]
+        query: String,
+        #[arg(short, long, default_value = "auto", help = "事实类型 (capability, port, automation, impact, repo, doc, all, auto)")]
+        fact_type: String,
+    },
     #[command(about = "事实层面元数据手工录入与维护 (asset/segment/node/edge)")]
     Manual {
         #[command(subcommand)]
-        action: FactManualCommands,
+        action: Box<FactManualCommands>,
     },
 }
 

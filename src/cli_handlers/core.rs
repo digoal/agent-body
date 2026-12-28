@@ -392,7 +392,9 @@ pub fn handle_core(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> 
         } => {
             let t0 = std::time::Instant::now();
             let q = query.unwrap_or_else(|| "all".to_string());
-            let report = agent_body::fact::FactFacade::query_facts(&fact_type, &q)?;
+            let report = crate::cli_handlers::fact_manual::run_fact_query_with_manual(
+                &fact_type, &q, &storage,
+            )?;
             println!("{}", report);
             agent_body::benchmark::ledger::EffectivenessLedger::record_channel_call(
                 storage.provider().as_ref(),
