@@ -171,7 +171,9 @@ fn main() -> Result<()> {
         action: SkillCommands::GeneValidate { path, json },
     } = &cli.command
     {
-        let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(path)?;
+        let manifest_path =
+            agent_body::ecosystem::gene_pack::GenePackManifest::resolve_manifest_path(path)?;
+        let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&manifest_path)?;
         let digest = pack.manifest_sha256()?;
         if *json {
             println!(
