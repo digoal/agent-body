@@ -3,6 +3,17 @@ use anyhow::{Result};
 use duckdb::params;
 use crate::storage::models::*;
 
+fn metadata_session_matches(metadata_raw: Option<&str>, expected_session_id: Option<&str>) -> bool {
+    let actual_sid = metadata_raw
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|v| v.get("session_id").and_then(|s| s.as_str()).map(str::to_string))
+        .unwrap_or_default();
+    match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sid) => actual_sid == sid,
+        None => actual_sid.is_empty(),
+    }
+}
+
 impl DuckDbStorageProvider {
     pub(super) fn impl_insert_coordination_lock(&self, lock: &CoordinationLock) -> Result<bool> {
         let conn = self.lock_conn()?;
@@ -214,22 +225,27 @@ impl DuckDbStorageProvider {
         let conn = self.lock_conn()?;
         let meta_str = metadata.map(serde_json::to_string).transpose()?;
         let now = chrono::Utc::now().to_rfc3339();
-        let affected = match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(sid) => conn.execute(
-                "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-                 WHERE lock_id = ?3 AND holder_agent = ?4
-                   AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
-                   AND json_extract_string(metadata, '$.session_id') = ?6",
-                params![expires_at, meta_str, lock_id, holder_agent, now, sid],
-            )?,
-            None => conn.execute(
-                "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
-                 WHERE lock_id = ?3 AND holder_agent = ?4
-                   AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)
-                   AND COALESCE(json_extract_string(metadata, '$.session_id'), '') = ''",
-                params![expires_at, meta_str, lock_id, holder_agent, now],
-            )?,
+        let current_meta: Option<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT metadata FROM coordination_locks
+                 WHERE lock_id = ?1 AND holder_agent = ?2
+                   AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?3 AS TIMESTAMPTZ), expires_at > ?3)",
+            )?;
+            let mut rows = stmt.query(params![lock_id, holder_agent, now])?;
+            match rows.next()? {
+                Some(row) => row.get(0)?,
+                None => return Ok(false),
+            }
         };
+        if !metadata_session_matches(current_meta.as_deref(), expected_session_id) {
+            return Ok(false);
+        }
+        let affected = conn.execute(
+            "UPDATE coordination_locks SET expires_at = ?1, metadata = COALESCE(?2, metadata)
+             WHERE lock_id = ?3 AND holder_agent = ?4
+               AND COALESCE(try_cast(expires_at AS TIMESTAMPTZ) > try_cast(?5 AS TIMESTAMPTZ), expires_at > ?5)",
+            params![expires_at, meta_str, lock_id, holder_agent, now],
+        )?;
         Ok(affected > 0)
     }
 
@@ -246,20 +262,24 @@ impl DuckDbStorageProvider {
                 params![lock_id, holder_agent],
             )?,
             crate::storage::LockSessionScope::Require(expected_session_id) => {
-                match expected_session_id.map(str::trim).filter(|s| !s.is_empty()) {
-                    Some(sid) => conn.execute(
-                        "DELETE FROM coordination_locks
-                         WHERE lock_id = ?1 AND holder_agent = ?2
-                           AND json_extract_string(metadata, '$.session_id') = ?3",
-                        params![lock_id, holder_agent, sid],
-                    )?,
-                    None => conn.execute(
-                        "DELETE FROM coordination_locks
-                         WHERE lock_id = ?1 AND holder_agent = ?2
-                           AND COALESCE(json_extract_string(metadata, '$.session_id'), '') = ''",
-                        params![lock_id, holder_agent],
-                    )?,
+                let current_meta: Option<String> = {
+                    let mut stmt = conn.prepare(
+                        "SELECT metadata FROM coordination_locks
+                         WHERE lock_id = ?1 AND holder_agent = ?2",
+                    )?;
+                    let mut rows = stmt.query(params![lock_id, holder_agent])?;
+                    match rows.next()? {
+                        Some(row) => row.get(0)?,
+                        None => return Ok(false),
+                    }
+                };
+                if !metadata_session_matches(current_meta.as_deref(), expected_session_id) {
+                    return Ok(false);
                 }
+                conn.execute(
+                    "DELETE FROM coordination_locks WHERE lock_id = ?1 AND holder_agent = ?2",
+                    params![lock_id, holder_agent],
+                )?
             }
         };
         Ok(affected > 0)

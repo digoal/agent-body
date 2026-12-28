@@ -199,6 +199,20 @@ impl DuckDbAnalyticsEngine {
     }
 }
 
+fn parse_timestamp_utc(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return Some(dt.with_timezone(&chrono::Utc));
+    }
+    chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f"))
+        .ok()
+        .map(|ndt| ndt.and_utc())
+}
+
 impl AnalyticsProvider for DuckDbAnalyticsEngine {
     fn changes_heatmap(&self, days: usize) -> Result<Vec<HeatmapCell>> {
         let conn = self.lock_conn()?;
@@ -285,29 +299,39 @@ impl AnalyticsProvider for DuckDbAnalyticsEngine {
 
     fn memory_decay_curve(&self) -> Result<Vec<DecayPoint>> {
         let conn = self.lock_conn()?;
-        let now_epoch = chrono::Utc::now().timestamp() as f64;
-        let mut stmt = conn.prepare(
-            "SELECT
-                CAST(GREATEST(0, COALESCE(FLOOR((?1 - epoch(try_cast(created_at AS TIMESTAMPTZ))) / 86400.0), 0)) AS BIGINT) as age_days,
-                sum(case when status = 'active' then 1 else 0 end) as active_cnt,
-                sum(case when status != 'active' then 1 else 0 end) as archived_cnt
-             FROM memories
-             GROUP BY 1
-             ORDER BY 1 ASC"
-        )?;
+        let now_ts = chrono::Utc::now().timestamp();
+        let mut stmt = conn.prepare("SELECT created_at, status FROM memories")?;
+        let mut buckets: std::collections::BTreeMap<usize, (usize, usize)> =
+            std::collections::BTreeMap::new();
 
-        let rows = stmt.query_map(params![now_epoch], |row| {
-            let age_days: i64 = row.get(0)?;
-            let active: Option<i64> = row.get(1)?;
-            let archived: Option<i64> = row.get(2)?;
-            Ok(DecayPoint {
-                age_days: age_days.max(0) as usize,
-                active_count: active.unwrap_or(0) as usize,
-                archived_count: archived.unwrap_or(0) as usize,
+        let rows = stmt.query_map([], |row| {
+            let created_at: Option<String> = row.get(0)?;
+            let status: Option<String> = row.get(1)?;
+            Ok((created_at, status))
+        })?;
+        for row in rows {
+            let (created_at, status) = row?;
+            let age_days = created_at
+                .as_deref()
+                .and_then(parse_timestamp_utc)
+                .map(|dt| (now_ts - dt.timestamp()).max(0) / 86_400)
+                .unwrap_or(0) as usize;
+            let entry = buckets.entry(age_days).or_insert((0, 0));
+            if status.as_deref() == Some("active") {
+                entry.0 += 1;
+            } else {
+                entry.1 += 1;
+            }
+        }
+
+        Ok(buckets
+            .into_iter()
+            .map(|(age_days, (active_count, archived_count))| DecayPoint {
+                age_days,
+                active_count,
+                archived_count,
             })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
-
-        Ok(rows)
+            .collect())
     }
 
     fn fact_graph_stats(&self) -> Result<GraphStats> {
@@ -653,5 +677,40 @@ mod tests {
         let err2 = validate_safe_export_path(&sym_target.to_string_lossy())
             .expect_err("must block symlink file target");
         assert!(err2.to_string().contains("符号链接"), "unexpected err: {}", err2);
+    }
+
+    #[test]
+    fn test_memory_decay_curve_offline_without_icu() {
+        let provider = DuckDbStorageProvider::open_in_memory().expect("open");
+        let now = chrono::Utc::now();
+        let active_ts = (now - chrono::Duration::days(2))
+            .with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).expect("offset"))
+            .to_rfc3339();
+        let archived_ts = (now - chrono::Duration::days(12)).to_rfc3339();
+        {
+            let conn_arc = provider.conn();
+            let conn = conn_arc.lock().expect("lock");
+            conn.execute(
+                "INSERT INTO memories (id, type, content, status, created_at, updated_at)
+                 VALUES (?1, 'note', 'recent active', 'active', ?2, ?2)",
+                params!["m-active", active_ts],
+            )
+            .expect("insert active");
+            conn.execute(
+                "INSERT INTO memories (id, type, content, status, created_at, updated_at)
+                 VALUES (?1, 'note', 'old archived', 'archived', ?2, ?2)",
+                params!["m-archived", archived_ts],
+            )
+            .expect("insert archived");
+        }
+        let engine = DuckDbAnalyticsEngine::new(provider.conn());
+        let decay = engine.memory_decay_curve().expect("decay curve without icu");
+        assert_eq!(decay.len(), 2);
+        assert_eq!(decay[0].age_days, 2);
+        assert_eq!(decay[0].active_count, 1);
+        assert_eq!(decay[0].archived_count, 0);
+        assert_eq!(decay[1].age_days, 12);
+        assert_eq!(decay[1].active_count, 0);
+        assert_eq!(decay[1].archived_count, 1);
     }
 }
