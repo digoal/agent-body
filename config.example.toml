@@ -577,6 +577,8 @@ timeout_ms = 15000
 distill_max_lines = 120
 # 上游工具返回文本自动蒸馏字节上限 (512..=1048576)
 distill_max_bytes = 16384
+# 挂载的零编译四槽位领域基因包路径列表 (gene_pack.toml · RFC 27)
+gene_pack_paths = []
 # upstreams = []
 # secret_bindings = []
 

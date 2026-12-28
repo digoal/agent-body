@@ -98,6 +98,8 @@ pin_policy = "fail_closed"   # "fail_closed" | "warn"
 timeout_ms = 15000
 distill_max_lines = 120
 distill_max_bytes = 16384
+# 可选挂载 RFC 27 零编译四槽位领域基因包（Reality FDW 因果图谱投影 + R0~R3 四级现实事务守卫 + 达尔文记分卡遥测）
+gene_pack_paths = []         # 例如 ["examples/gene_packs/pg-dba/gene_pack.toml"]
 
 [[gateway.upstreams]]
 name = "codegraph"

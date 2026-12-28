@@ -130,6 +130,7 @@ fn base_gateway_cfg() -> GatewayConfig {
         distill_max_bytes: 2_048,
         upstreams: Vec::new(),
         secret_bindings: Vec::new(),
+        gene_pack_paths: Vec::new(),
     }
 }
 

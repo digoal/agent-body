@@ -23,6 +23,8 @@ use crate::body::pdp_engine::{PolicyEngine, PolicyMode};
 use crate::body::trajectory_guard::{TrajectoryGuard, DEFAULT_TRAJECTORY_WINDOW};
 use crate::body::AgentIdentity;
 use crate::config::{Config, GatewayConfig, GatewayUpstreamConfig, McpToolProfile};
+use crate::ecosystem::gene_pack::GenePackManifest;
+use crate::ecosystem::gene_pack_tx::RealityTransactionEngine;
 use crate::hooks::bus::{BrainConnector, BusContext, BusVerdict};
 use crate::hooks::connectors::{
     evaluate_upstream_supply_chain, gateway_default_pdp_engine, namespace_tool_name,
@@ -78,17 +80,19 @@ pub(super) struct ManagedUpstream {
 pub struct McpGatewayServer {
     pub(super) native: McpServer,
     pub(super) storage: Storage,
+    pub(super) host_cfg: Config,
     pub(super) gateway_cfg: GatewayConfig,
     profile: GatewayProfile,
     identity_cfg: crate::body::IdentityConfig,
     client_name: Arc<Mutex<String>>,
-    session_id: String,
+    pub(super) session_id: String,
     pub(super) pdp_engine: Arc<dyn PolicyEngine>,
     pub(super) admin_frozen: bool,
     pub(super) max_autonomy: AutonomyLevel,
     admission_cache_ttl: Duration,
     pub(super) vault: Arc<BoundarySecretVault>,
     pub(super) trajectory: Arc<TrajectoryGuardMiddleware>,
+    pub(super) reality_tx: Arc<RealityTransactionEngine>,
     pub(super) audit_sink: Arc<Mutex<Vec<AuditObservation>>>,
     upstreams: Arc<BTreeMap<String, ManagedUpstream>>,
 }
@@ -102,6 +106,12 @@ impl McpGatewayServer {
         gateway_profile: GatewayProfile,
     ) -> Result<Self> {
         cfg.gateway.validate()?;
+        let mut loaded_packs = Vec::with_capacity(cfg.gateway.gene_pack_paths.len());
+        for raw_path in &cfg.gateway.gene_pack_paths {
+            let expanded = expand_tilde_path(raw_path.trim());
+            loaded_packs.push(GenePackManifest::from_path(&expanded)?);
+        }
+        let reality_tx = Arc::new(RealityTransactionEngine::new(loaded_packs)?);
         let upstreams = cfg
             .gateway
             .upstreams
@@ -121,8 +131,10 @@ impl McpGatewayServer {
             GatewayProfile::Minimal => McpToolProfile::Core,
             GatewayProfile::Full => native_profile,
         };
+        let host_cfg = cfg.clone();
         Ok(Self::build_server(
             storage,
+            host_cfg,
             cfg.gateway,
             effective_native,
             gateway_profile,
@@ -131,6 +143,7 @@ impl McpGatewayServer {
             cfg.policy.admin_frozen,
             max_autonomy,
             trajectory_window,
+            reality_tx,
             upstreams,
         ))
     }
@@ -148,6 +161,7 @@ impl McpGatewayServer {
         };
         Self::build_server(
             storage,
+            Config::default(),
             gateway_cfg,
             native_profile,
             gateway_profile,
@@ -156,6 +170,7 @@ impl McpGatewayServer {
             false,
             AutonomyLevel::L2Supervised,
             DEFAULT_TRAJECTORY_WINDOW,
+            Arc::new(RealityTransactionEngine::default()),
             upstreams,
         )
     }
@@ -163,6 +178,7 @@ impl McpGatewayServer {
     #[allow(clippy::too_many_arguments)]
     fn build_server(
         storage: Storage,
+        host_cfg: Config,
         gateway_cfg: GatewayConfig,
         native_profile: McpToolProfile,
         gateway_profile: GatewayProfile,
@@ -171,6 +187,7 @@ impl McpGatewayServer {
         admin_frozen: bool,
         max_autonomy: AutonomyLevel,
         trajectory_window: usize,
+        reality_tx: Arc<RealityTransactionEngine>,
         upstreams: Vec<(GatewayUpstreamConfig, Arc<dyn UpstreamTransport>)>,
     ) -> Self {
         let mut map = BTreeMap::new();
@@ -204,6 +221,7 @@ impl McpGatewayServer {
         Self {
             native: McpServer::with_profile(storage.clone(), native_profile),
             storage,
+            host_cfg,
             gateway_cfg,
             profile: gateway_profile,
             identity_cfg,
@@ -217,9 +235,33 @@ impl McpGatewayServer {
             trajectory: Arc::new(TrajectoryGuardMiddleware::new(TrajectoryGuard::new(
                 trajectory_window,
             ))),
+            reality_tx,
             audit_sink: Arc::new(Mutex::new(Vec::new())),
             upstreams: Arc::new(map),
         }
+    }
+
+    pub fn with_gene_packs(mut self, packs: Vec<GenePackManifest>) -> Result<Self> {
+        self.reality_tx = Arc::new(RealityTransactionEngine::new(packs)?);
+        Ok(self)
+    }
+
+    pub fn with_host_config(mut self, host_cfg: Config) -> Self {
+        self.host_cfg = host_cfg;
+        self
+    }
+
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = session_id.into();
+        self
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn reality_engine(&self) -> &RealityTransactionEngine {
+        &self.reality_tx
     }
 
     pub fn with_admin_frozen(mut self, frozen: bool) -> Self {
@@ -601,5 +643,14 @@ fn gateway_deny_payload(
 fn short_rand_id() -> String {
     let raw = uuid::Uuid::new_v4().simple().to_string();
     raw.get(..8).unwrap_or(&raw).to_string()
+}
+
+fn expand_tilde_path(raw: &str) -> std::path::PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return std::path::PathBuf::from(home).join(rest);
+        }
+    }
+    std::path::PathBuf::from(raw)
 }
 

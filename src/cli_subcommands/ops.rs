@@ -193,6 +193,33 @@ pub(crate) enum SkillCommands {
         #[arg(long, default_value_t = false, help = "输出 JSON")]
         json: bool,
     },
+    #[command(about = "静态校验零编译四槽位领域基因包 (gene_pack.toml · RFC 27) 并输出规范 SHA-256 指纹")]
+    GeneValidate {
+        #[arg(help = "gene_pack.toml 文件路径")]
+        path: PathBuf,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
+    #[command(about = "零 Token 评估领域基因包 6 态反纸上谈兵达尔文记分卡 (Proven/Neutral/Vaporware/Harmful/...)")]
+    GeneScorecard {
+        #[arg(help = "gene_pack.toml 文件路径")]
+        path: PathBuf,
+        #[arg(long, help = "可选起始时间 RFC3339 (如 2026-12-01T00:00:00Z)")]
+        since: Option<String>,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
+    #[command(about = "将已实证达标 (Proven) 的领域基因包结晶导出为带源指纹溯源的可复现 gene_pack.toml")]
+    GeneCrystallize {
+        #[arg(help = "源 gene_pack.toml 文件路径")]
+        path: PathBuf,
+        #[arg(short, long, help = "输出目标文件路径（留空则打印至标准输出）")]
+        out: Option<PathBuf>,
+        #[arg(long, default_value = "local-proven", help = "结晶来源标签")]
+        source: String,
+        #[arg(long, default_value_t = false, help = "允许在未满 Proven 样本前强制预览结晶导出")]
+        allow_unproven: bool,
+    },
 }
 
 #[derive(Subcommand)]

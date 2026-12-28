@@ -37,7 +37,7 @@ agent-body [OPTIONS] <COMMAND>
 | `distill` | 零 DB 确定性命令输出蒸馏器（保留退出码与失败栈，压缩长日志） | 节省大命令输出 Token |
 | `analytics` | 基于 DuckDB 列存统计变更热力图、趋势与 Parquet/CSV 导出 | 宿主时序聚合分析 |
 | `mcp-catalog` | 扫描与路由宿主机客户端已纳管 MCP Server（密钥脱敏） | 生态目录管理 |
-| `skill` | 扫描与按 Token 预算路由 SKILL；含冷库真唤醒 (`audit`/`vault-park`/`vault-restore`/`wake`/`unstage`) 与多 Agent 4D 资产防重 (`artifacts`/`collisions`/`check-create`/`promote-canonical`) | 防止上下文爆炸与多 Agent 重复建设 |
+| `skill` | 扫描与按 Token 预算路由 SKILL；含冷库真唤醒 (`audit`/`vault-park`/`vault-restore`/`wake`/`unstage`)、多 Agent 4D 资产防重 (`artifacts`/`collisions`/`check-create`/`promote-canonical`) 与零编译四槽位基因包治理 (`gene-validate`/`gene-scorecard`/`gene-crystallize`) | 防止上下文爆炸、多 Agent 防重与领域基因包演进 |
 | `service` | 管理外部可用服务通讯录与轻量健康探活 | 外部服务目录治理 |
 | `mesh` | 轻量多机联邦 `MeshEnvelope v1.0`：跨机图谱、HMAC 签名对话与沙盒文件投递 | 多机集群联动 |
 | `platform` | 跨平台原生探针查看本机硬件、端口与自动化任务 | Linux/macOS/Windows 探测 |
@@ -569,7 +569,7 @@ agent-body [OPTIONS] <COMMAND>
 
 ### 2.19 `mcp-catalog` / `skill` / `service` — 生态认知与 Context 防爆路由器 (Phase 16)
 - `agent-body mcp-catalog <scan|list|route>`: 扫描宿主机客户端 MCP 配置（强制脱敏密钥）、列清单与按意图检索（对应 `body_mcp_catalog`）。
-- `agent-body skill <scan|list|route|audit|vault-park|vault-restore|wake|unstage>`: 扫描宿主机与冷库 SKILL 目录（`scan`/`list`）、按 `--budget-tokens` 路由 Top-K 路径（`route`，对应 `body_skill_route`），并诚实审计原生目录常驻泄漏（`audit`）、将低频 Skill 迁入 `~/.agent-body/skill_vault/` 冷库（`vault-park` / `vault-restore`）以及按需唤醒（`wake --mode inject|stage` / `unstage`）。**注意**：只要 `SKILL.md` 仍留在宿主原生自动扫描目录（如 `~/.agents/skills/`、`~/.gemini/*/skills`、`~/.claude/skills`），宿主构造 System Prompt 时仍会全量加载其 `description`，Hook 无法剥离；真正降低常驻上下文开销须使用 Cold-Vault 停泊配合 `PreInvocation` 一次性注入或 TTL 临时软链。
+- `agent-body skill <scan|list|route|audit|vault-park|vault-restore|wake|unstage|gene-validate|gene-scorecard|gene-crystallize>`: 扫描宿主机与冷库 SKILL 目录（`scan`/`list`）、按 `--budget-tokens` 路由 Top-K 路径（`route`，对应 `body_skill_route`），并诚实审计原生目录常驻泄漏（`audit`）、将低频 Skill 迁入 `~/.agent-body/skill_vault/` 冷库（`vault-park` / `vault-restore`）、按需唤醒（`wake --mode inject|stage` / `unstage`），以及管理 RFC 27 零编译四槽位领域基因包（`gene-validate <PATH>` 离线零写盘契约与 SHA-256 指纹校验、`gene-scorecard <PATH> [--window 7d]` 零 Token 6 态达尔文记分卡评估、`gene-crystallize <PATH> [--out <FILE>] [--allow-unproven]` 实证结晶导出，默认拒绝未达 `Proven` 的基因包导出）。**注意**：只要 `SKILL.md` 仍留在宿主原生自动扫描目录（如 `~/.agents/skills/`、`~/.gemini/*/skills`、`~/.claude/skills`），宿主构造 System Prompt 时仍会全量加载其 `description`，Hook 无法剥离；真正降低常驻上下文开销须使用 Cold-Vault 停泊配合 `PreInvocation` 一次性注入或 TTL 临时软链。
 - `agent-body service <register|list|query|check|bootstrap>`: 管理外部可用服务通讯录与轻量健康探活（对应 `body_service_contact`）。
 
 ---
@@ -871,6 +871,11 @@ agent-body shim uninstall [--dir <DIR>] [--dry-run] [--json]
 
 # 11) v1.4 B2 MCP Gateway 聚合代理（上游与钉扎见 config.toml [gateway]）
 agent-body mcp --gateway --gateway-profile minimal
+
+# 12) RFC 27 零编译四槽位基因包校验、6 态达尔文记分卡与实证结晶导出
+agent-body skill gene-validate examples/gene_packs/pg-dba/gene_pack.toml --json
+agent-body skill gene-scorecard examples/gene_packs/pg-dba/gene_pack.toml --window 7d --json
+agent-body skill gene-crystallize examples/gene_packs/pg-dba/gene_pack.toml --source prod-cluster --out /tmp/pg-dba.crystallized.toml
 ```
 
 

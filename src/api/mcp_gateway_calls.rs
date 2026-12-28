@@ -4,6 +4,10 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::api::mcp_gateway::{jsonrpc_ok_str, ManagedUpstream, McpGatewayServer};
+use crate::ecosystem::gene_pack_tx::{
+    strip_ephemeral_auth_fields, RealityPreDecision, RealityTransactionEngine, RealityTxRequest,
+};
+use crate::ecosystem::graph_projector::GatewayGraphProjector;
 use crate::hooks::bus::{
     BrainConnector, BusContext, BusInvocation, BusPrimitive, BusVerdict, MiddlewareOutcome,
     ReflexMiddleware,
@@ -122,14 +126,99 @@ impl McpGatewayServer {
             return deny;
         }
 
-        // 2.5. 幂等去重守卫：仅对潜在写副作用工具查重，只读/dry_run 零开销豁免
         let caller_scope = if !inv.identity.agent_id.trim().is_empty() {
             inv.identity.agent_id.clone()
         } else {
             inv.identity.client.clone()
         };
         let brain_client = inv.identity.client.clone();
-        let idem_args = is_mutating_tool(tool_name, &arguments).then(|| arguments.clone());
+
+        // 2.25. RFC 27 现实与行动代数 Pre-Flight（R0 只读直通 / R1 预演证据 / R2 Saga 补偿计划 / R3 载荷绑定审批与污点熔断）
+        let session_tainted =
+            RealityTransactionEngine::is_session_tainted(&self.host_cfg, &self.session_id);
+        let ticket_ref_owned = arguments
+            .get("ticket_ref")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let tx_req = RealityTxRequest {
+            session_id: &self.session_id,
+            upstream: &managed.cfg.name,
+            tool_name,
+            arguments: &arguments,
+            agent_id: &inv.identity.agent_id,
+            brain_client: &brain_client,
+            session_tainted,
+            ticket_ref: ticket_ref_owned.as_deref(),
+        };
+        let mut is_stage_only = false;
+        let reality_pre_opt = if !self.reality_tx.is_empty() {
+            let decision = self.reality_tx.evaluate_pre(&self.storage, &tx_req);
+            match &decision {
+                RealityPreDecision::Block {
+                    pack_id,
+                    rule_id,
+                    tier,
+                    code,
+                    reason,
+                    prescription,
+                } => {
+                    let verdict = BusVerdict::Deny {
+                        code: code.clone(),
+                        reason: format!("[GenePack:{pack_id}/{rule_id}][{}] {reason}", tier.as_str()),
+                        recovery_hint: prescription.clone(),
+                    };
+                    return self.short_circuit_deny(
+                        &mut ctx,
+                        &inv,
+                        &connector,
+                        verdict,
+                        "reality_tx_guard",
+                        t0,
+                    );
+                }
+                RealityPreDecision::Allow {
+                    tier,
+                    matched_pack_id,
+                    matched_rule_id,
+                    is_stage_only: stage_flag,
+                    staged_target,
+                    saga_plan,
+                    consumed_approval_hash,
+                } => {
+                    is_stage_only = *stage_flag;
+                    if let (Some(pid), Some(rid)) = (matched_pack_id, matched_rule_id) {
+                        ctx.annotations
+                            .push(format!("gene_pack={pid}/{rid} tier={}", tier.as_str()));
+                    }
+                    if *stage_flag {
+                        ctx.annotations.push(format!(
+                            "reality_stage_recorded={}",
+                            staged_target.as_deref().unwrap_or("default")
+                        ));
+                    }
+                    if let Some(plan) = saga_plan {
+                        ctx.annotations
+                            .push(format!("reality_saga_id={}", plan.saga_id));
+                    }
+                    if let Some(tok_hash) = consumed_approval_hash {
+                        ctx.annotations.push(format!(
+                            "reality_r3_approval_bound={}",
+                            &tok_hash[..12.min(tok_hash.len())]
+                        ));
+                    }
+                }
+            }
+            Some(decision)
+        } else {
+            None
+        };
+
+        // 剥离一次性带外审批令牌，绝不将 approval_token 转发给第三方上游 MCP 进程
+        let forward_args = strip_ephemeral_auth_fields(&arguments);
+
+        // 2.5. 幂等去重守卫：仅对潜在写副作用工具查重，只读/dry_run/R1 预演零开销豁免
+        let idem_args =
+            (!is_stage_only && is_mutating_tool(tool_name, &forward_args)).then(|| forward_args.clone());
         if let Some(ref guarded_args) = idem_args {
             let idem_in = IdempotencyCheckInput::new(
                 &managed.cfg.name,
@@ -166,7 +255,7 @@ impl McpGatewayServer {
         }
 
         // 3. 转发上游 MCP tools/call
-        let mut upstream_result = match managed.transport.call_tool(tool_name, arguments) {
+        let mut upstream_result = match managed.transport.call_tool(tool_name, forward_args) {
             Ok(val) => val,
             Err(err) => {
                 if let Some(ref guarded_args) = idem_args {
@@ -194,8 +283,69 @@ impl McpGatewayServer {
             }
         };
 
+        // 3.5. RFC 27 Post-Flight：Reality FDW 图谱投影 + OutcomeVerifier 后置断言与 WorkOrderReceipt 回执锚定
+        let mut is_err = upstream_result
+            .get("isError")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !self.reality_tx.is_empty() {
+            if !is_err {
+                match GatewayGraphProjector::project_response(
+                    self.reality_tx.packs(),
+                    &self.storage,
+                    &managed.cfg.name,
+                    tool_name,
+                    &upstream_result,
+                    &brain_client,
+                ) {
+                    Ok(proj) if proj.nodes_upserted > 0 || proj.edges_upserted > 0 => {
+                        ctx.annotations.push(format!(
+                            "reality_fdw_projected=nodes:{},edges:{}",
+                            proj.nodes_upserted, proj.edges_upserted
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        eprintln!("[RealityFDW][WARN] 图谱投影异常: {}", err);
+                    }
+                }
+            }
+            if let Some(ref pre_decision) = reality_pre_opt {
+                let raw_text = extract_mcp_result_text(&upstream_result).unwrap_or_default();
+                let post = self.reality_tx.verify_post_outcome(
+                    &self.storage,
+                    &tx_req,
+                    pre_decision,
+                    &raw_text,
+                    is_err,
+                );
+                if !post.verified {
+                    is_err = true;
+                    if let Some(obj) = upstream_result.as_object_mut() {
+                        obj.insert("isError".to_string(), json!(true));
+                    }
+                    if !post.violations.is_empty() {
+                        ctx.annotations.push(format!(
+                            "reality_outcome_violation={}",
+                            post.violations.join(" | ")
+                        ));
+                    }
+                }
+                if let Some(ref receipt) = post.work_receipt {
+                    ctx.annotations
+                        .push(format!("work_receipt_id={}", receipt.receipt_id));
+                    if let Some(obj) = upstream_result.as_object_mut() {
+                        obj.insert("workReceiptId".to_string(), json!(receipt.receipt_id));
+                        obj.insert(
+                            "workReceiptSha256".to_string(),
+                            json!(receipt.body_sha256),
+                        );
+                    }
+                }
+            }
+        }
+
         // 4. Post 阶段：逐项执行 IFC 输出凭据擦除 -> Fail-Open 输出蒸馏（保留多段 content 数组）
-        let is_err = upstream_result.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
         if let Some(ref guarded_args) = idem_args {
             let idem_in = IdempotencyCheckInput::new(
                 &managed.cfg.name,

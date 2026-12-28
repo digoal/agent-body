@@ -494,6 +494,115 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         );
                     }
                 }
+                SkillCommands::GeneValidate { path, json } => {
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let digest = pack.manifest_sha256()?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "valid": true,
+                                "pack_id": pack.pack.id,
+                                "name": pack.pack.name,
+                                "version": pack.pack.version,
+                                "domain": pack.pack.domain,
+                                "manifest_sha256": digest,
+                                "sense_projectors": pack.sense_projectors.len(),
+                                "domain_guards": pack.domain_guards.len(),
+                                "compensators": pack.compensators.len(),
+                                "outcome_verifiers": pack.outcome_verifiers.len(),
+                            }))?
+                        );
+                    } else {
+                        println!(
+                            "✅ 基因包 `{}` (v{}, domain={}) 契约校验通过 | sha256={}\n   槽位统计: projectors={} | guards={} | compensators={} | verifiers={}",
+                            pack.pack.id,
+                            pack.pack.version,
+                            pack.pack.domain,
+                            digest,
+                            pack.sense_projectors.len(),
+                            pack.domain_guards.len(),
+                            pack.compensators.len(),
+                            pack.outcome_verifiers.len()
+                        );
+                    }
+                }
+                SkillCommands::GeneScorecard { path, since, json } => {
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let rep = agent_body::feedback::gene_pack_scorecard::GenePackScorecardEngine::evaluate_pack(
+                        &storage,
+                        &pack,
+                        since.as_deref(),
+                    );
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&rep)?);
+                    } else {
+                        let p_str = rep
+                            .primary_value
+                            .map(|v| format!("{:.1}%", v * 100.0))
+                            .unwrap_or_else(|| "-".to_string());
+                        let c_str = rep
+                            .counter_value
+                            .map(|v| format!("{:.1}%", v * 100.0))
+                            .unwrap_or_else(|| "-".to_string());
+                        println!(
+                            "🧬 基因包达尔文记分卡 `{}` (v{}) -> 裁决: `{}`\n   样本: {}/{} (观测事件={}) | 主指标 `{}`: {} (目标>={:.1}%, 基线={:.1}%) | 反指标 `{}`: {} (红线<={:.1}%)\n   建议: {}",
+                            rep.pack_id,
+                            rep.pack_version,
+                            rep.verdict.as_str(),
+                            rep.sample_size,
+                            rep.min_sample_size,
+                            rep.observational_events,
+                            rep.primary_kpi_name,
+                            p_str,
+                            rep.target * 100.0,
+                            rep.baseline * 100.0,
+                            rep.counter_metric_name,
+                            c_str,
+                            rep.counter_redline * 100.0,
+                            rep.recommendation
+                        );
+                    }
+                }
+                SkillCommands::GeneCrystallize {
+                    path,
+                    out,
+                    source,
+                    allow_unproven,
+                } => {
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let rep = agent_body::feedback::gene_pack_scorecard::GenePackScorecardEngine::evaluate_pack(
+                        &storage,
+                        &pack,
+                        None,
+                    );
+                    if !rep.eligible_for_crystallize && !allow_unproven {
+                        anyhow::bail!(
+                            "基因包 `{}` 当前达尔文记分卡裁决为 `{}`（样本 {}/{}），未达 `proven` 禁止结晶分发；若需本地调试导出请显式加 `--allow-unproven`",
+                            rep.pack_id,
+                            rep.verdict.as_str(),
+                            rep.sample_size,
+                            rep.min_sample_size
+                        );
+                    }
+                    let rendered = pack.to_crystallized_toml(&source)?;
+                    if let Some(out_path) = out {
+                        if let Some(parent) = out_path.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                std::fs::create_dir_all(parent)?;
+                            }
+                        }
+                        std::fs::write(&out_path, rendered)?;
+                        println!(
+                            "✅ 已结晶导出领域基因包 `{}` -> {} (verdict={})",
+                            pack.pack.id,
+                            out_path.display(),
+                            rep.verdict.as_str()
+                        );
+                    } else {
+                        print!("{}", rendered);
+                    }
+                }
             }
         }
 

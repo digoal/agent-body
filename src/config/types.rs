@@ -815,6 +815,10 @@ pub struct GatewayConfig {
 
     #[serde(default)]
     pub secret_bindings: Vec<GatewaySecretBindingConfig>,
+
+    /// 挂载的零编译四槽位领域基因包路径列表 (`gene_pack.toml` · RFC 27)
+    #[serde(default)]
+    pub gene_pack_paths: Vec<String>,
 }
 
 impl Default for GatewayConfig {
@@ -828,6 +832,7 @@ impl Default for GatewayConfig {
             distill_max_bytes: default_gateway_distill_max_bytes(),
             upstreams: Vec::new(),
             secret_bindings: Vec::new(),
+            gene_pack_paths: Vec::new(),
         }
     }
 }
@@ -936,6 +941,16 @@ impl GatewayConfig {
                     env_var,
                 ))
                 .map_err(|e| anyhow::anyhow!("gateway.secret_bindings['{}'] 校验失败: {}", key, e))?;
+        }
+        let mut seen_pack_paths = std::collections::BTreeSet::new();
+        for raw_path in &self.gene_pack_paths {
+            let trimmed = raw_path.trim();
+            if trimmed.is_empty() {
+                anyhow::bail!("gateway.gene_pack_paths[] 不能为空字符串");
+            }
+            if !seen_pack_paths.insert(trimmed.to_string()) {
+                anyhow::bail!("gateway.gene_pack_paths[] '{}' 存在重复配置", trimmed);
+            }
         }
         Ok(())
     }

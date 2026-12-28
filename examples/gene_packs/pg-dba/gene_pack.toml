@@ -1,0 +1,152 @@
+# Agent Body Zero-Compile 4-Slot Domain Gene Pack (RFC 27)
+# Flagship Reference Pack: PostgreSQL Production DBA Guardrails & Topology FDW
+schema_version = "agent-body.gene-pack.v1"
+
+[pack]
+id = "pg-dba"
+name = "PostgreSQL Production Reality Algebra Pack"
+version = "1.0.0"
+domain = "database.postgresql"
+author = "digoal"
+description = "Zero-compile 4-slot PostgreSQL production DBA gene pack: projects table/consumer topology into World Graph (Reality FDW) and enforces R0-R3 Reality Agent-ACID transactions over MCP SQL execution."
+upstreams = ["postgres"]
+
+[scorecard]
+primary_kpi = "guarded_or_verified_action_rate"
+counter_metric = "override_or_verify_failure_rate"
+baseline = 0.0
+min_sample_size = 5
+primary_threshold = 0.80
+max_counter_metric = 0.15
+
+# ==============================================================================
+# Slot 1: Sense Projector (Reality FDW -> Host World Graph Causal JOIN)
+# ==============================================================================
+[[sense_projectors]]
+id = "project_pg_table_topology"
+upstream = "postgres"
+tool = "inspect_schema"
+items_path = "tables"
+node_type = "service"
+domain_kind = "db_table"
+id_field = "qualified_name"
+label_field = "qualified_name"
+property_fields = ["row_estimate", "primary_key", "dsn_hint"]
+edge_relation = "depends_on"
+edge_target_field = "consumers"
+edge_target_node_type = "service"
+edge_target_domain_kind = "app_service"
+evidence_tier = "L1_EXPLICIT"
+
+# ==============================================================================
+# Slot 2: Domain Transaction Guards (R0 ~ R3 Reality Agent-ACID)
+# ==============================================================================
+
+# [R3 Hard Deny] Unfiltered UPDATE / DELETE without WHERE clause
+[[domain_guards]]
+id = "deny_unfiltered_dml"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:DELETE\s+FROM|UPDATE)\b'
+negative_pattern = '(?is)\bWHERE\b'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Unfiltered UPDATE/DELETE without an explicit WHERE clause threatens full-table data loss."
+prescription = "Add an explicit selective WHERE predicate, run EXPLAIN first to record R1 stage evidence, or use an approved R3 migration runbook."
+
+# [R3 Hard Deny] Table-locking CREATE INDEX without CONCURRENTLY
+[[domain_guards]]
+id = "deny_blocking_create_index"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b'
+negative_pattern = '(?is)\bCONCURRENTLY\b'
+tier = "r3_bound_irreversible"
+verdict = "deny"
+reason = "Standard CREATE INDEX acquires SHARE lock and blocks concurrent DML writes on production tables."
+prescription = "Rewrite as `CREATE INDEX CONCURRENTLY <index_name> ON <table> (...)` so R2 Saga compensation can track and safely roll back the index if needed."
+
+# [R3 Cryptographic Payload-Bound Approval] Destructive DDL (DROP / TRUNCATE)
+[[domain_guards]]
+id = "bound_approval_destructive_ddl"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:DROP\s+(?:TABLE|INDEX|SCHEMA)\b|TRUNCATE\b)'
+negative_pattern = '(?is)^\s*DROP\s+INDEX\s+CONCURRENTLY\s+IF\s+EXISTS\b'
+tier = "r3_bound_irreversible"
+verdict = "require_bound_approval"
+reason = "Destructive DDL (DROP / TRUNCATE) is physically irreversible once committed."
+prescription = "Issue a one-time payload-bound approval token via `agent-body body approve --action reality_r3:postgres:execute_sql --resource mcp://postgres/execute_sql --payload-sha256 <sha256>` from an untainted session."
+
+# [R2 Deterministic Saga] Online index build with automatic inverse DROP plan
+[[domain_guards]]
+id = "saga_concurrent_index"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b'
+tier = "r2_saga_compensate"
+verdict = "require_saga"
+compensator_id = "drop_concurrent_index_saga"
+reason = "Online index creation mutates catalog and disk footprint and must carry a deterministic rollback plan."
+prescription = "Ensure the statement explicitly names the target index after CONCURRENTLY so the R2 Saga inverse plan can be persisted."
+
+# [R1 Shadow / Dry-Run Stage Recorder] EXPLAIN pre-flight records session stage evidence
+[[domain_guards]]
+id = "record_explain_stage"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*EXPLAIN\b'
+target_extract_pattern = '(?is)(?:DELETE\s+FROM|UPDATE|INTO|FROM)\s+([a-zA-Z0-9_.]+)'
+tier = "r1_shadow_dry_run"
+verdict = "record_stage"
+stage_scope_key = "sql_explain"
+reason = "Record EXPLAIN query plan verification evidence for subsequent R1 filtered DML in the active session."
+prescription = "Inspect the returned execution plan for Seq Scan or excessive row width before executing filtered DML."
+
+# [R1 Shadow / Dry-Run Gate] Filtered UPDATE / DELETE requires prior EXPLAIN on same table
+[[domain_guards]]
+id = "require_explain_before_filtered_dml"
+upstream = "postgres"
+tools = ["execute_sql"]
+arg_field = "sql"
+pattern = '(?is)^\s*(?:DELETE\s+FROM|UPDATE)\b.*\bWHERE\b'
+negative_pattern = '(?is)^\s*EXPLAIN\b'
+target_extract_pattern = '(?is)(?:DELETE\s+FROM|UPDATE)\s+([a-zA-Z0-9_.]+)'
+tier = "r1_shadow_dry_run"
+verdict = "require_stage"
+stage_scope_key = "sql_explain"
+reason = "Filtered production DML requires an in-session EXPLAIN pre-flight check on the target relation first."
+prescription = "Run `EXPLAIN <your UPDATE/DELETE statement>` in the current session to verify index selectivity before executing the mutation."
+
+# ==============================================================================
+# Slot 3: Deterministic Saga Compensator (R2 Forward -> Inverse Plan)
+# ==============================================================================
+[[compensators]]
+id = "drop_concurrent_index_saga"
+inverse_tool = "execute_sql"
+required_arg_fields = ["index_name"]
+extract_arg_field = "sql"
+extract_pattern = '(?is)INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<index_name>[a-zA-Z0-9_.]+)'
+inverse_template = "DROP INDEX CONCURRENTLY IF EXISTS {{index_name}};"
+max_window_secs = 7200
+
+# ==============================================================================
+# Slot 4: Outcome Verifier (Post-Flight Invariants & WorkOrderReceipt)
+# ==============================================================================
+[[outcome_verifiers]]
+id = "postgres_sql_outcome_guard"
+upstream = "postgres"
+tools = ["execute_sql"]
+forbidden_substrings = [
+    "ERROR:",
+    "FATAL:",
+    "PANIC:",
+    "deadlock detected",
+    "canceling statement due to lock timeout",
+]
+emit_work_receipt = true

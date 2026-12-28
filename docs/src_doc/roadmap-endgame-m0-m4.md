@@ -334,3 +334,17 @@ python3 scripts/real_task_eval.py --tasks 20 --models 2 --clients 2 --repeat 3
 | **M3 淘汰/晋升** | 实证驱动留存与收敛 | `Harmful` → P0 `FIX_DEBT`、`Vaporware` → P2 `SUNSET`/`ACTIVATE`；基于 `n_min` 实测校准阈值，仅人工确认降级/淘汰 |
 
 回滚原则：全部仅 additive 变更；新护栏支持配置降级为 `warn`/`off`（`verify_gate` 默认 `warn`）；判决只读输出，不自动关停功能；遥测异常静默降级不阻断 Hook。
+
+---
+
+## 十、RFC 27：现实与行动代数及零编译四槽位基因包（`2026-12-28` 已完成）
+
+> 规格全文：[`27-reality-action-algebra-and-gene-packs-spec.md`](../design_doc/27-reality-action-algebra-and-gene-packs-spec.md)。
+> 硬约束达成：0 新表（33）、0 新 SPI（66 core + 13 narrow）、0 新顶层 MCP（43，`core` 10 工具 / 7 `body_state` actions / `<4KiB` 冻结）、0 新顶层 CLI（34）、0 新外部依赖、生产单文件 `<1000L`、0 `.unwrap`/`.expect`。
+
+| 里程碑 | 核心目标 | 交付产物与实测验收 | 状态 |
+|---|---|---|---|
+| **R27-1 规格定锚** | 确立三大核心价值与四槽位 `gene_pack.toml` 契约 | 交付 RFC 27 规格书（`World Graph Causal JOIN` × `R0~R3 Reality Agent-ACID` × `Brain-Body Sovereign Continuity`）与 `AC-1~AC-6` 验收红线 | ✅ **已完成** |
+| **R27-2 事务引擎** | 四槽位解析、指纹与 `R0~R3` 现实事务守卫 | `src/ecosystem/gene_pack.rs` + `src/ecosystem/gene_pack_tx.rs`：`R1` 预演存证（`reality_stage`）、`R2` 确定性逆命令 Saga 计划（`reality_saga`）、`R3` 会话污点熔断 + `canonical_payload_sha256` 载荷绑定审批消费、`OutcomeVerifier` + `WorkOrderReceipt` 回执锚定 | ✅ **已完成** |
+| **R27-3 投影与记分卡** | `Reality FDW` 因果图谱投影与达尔文 6 态记分卡 | `src/ecosystem/graph_projector.rs` + `src/feedback/gene_pack_scorecard.rs`；打通 `McpGatewayServer`（`[gateway].gene_pack_paths`）与 `agent-body skill gene-{validate,scorecard,crystallize}`（支持未初始化零写盘离线校验） | ✅ **已完成** |
+| **R27-4 标杆自举** | `pg-dba` 标杆基因包与全工作区回归 | 交付 `examples/gene_packs/pg-dba/` 与 `tests/gene_pack_reality_algebra_integration.rs`（`AC-1~AC-6` 全通），全工作区 **36 套集成套件 / 1416 项测试（`1410 passed / 0 failed / 6 ignored`）** 全绿 | ✅ **已完成** |

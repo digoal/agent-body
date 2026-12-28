@@ -167,6 +167,43 @@ fn main() -> Result<()> {
             *json,
         );
     }
+    if let Commands::Skill {
+        action: SkillCommands::GeneValidate { path, json },
+    } = &cli.command
+    {
+        let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(path)?;
+        let digest = pack.manifest_sha256()?;
+        if *json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "valid": true,
+                    "pack_id": pack.pack.id,
+                    "name": pack.pack.name,
+                    "version": pack.pack.version,
+                    "domain": pack.pack.domain,
+                    "manifest_sha256": digest,
+                    "sense_projectors": pack.sense_projectors.len(),
+                    "domain_guards": pack.domain_guards.len(),
+                    "compensators": pack.compensators.len(),
+                    "outcome_verifiers": pack.outcome_verifiers.len(),
+                }))?
+            );
+        } else {
+            println!(
+                "✅ 基因包 `{}` (v{}, domain={}) 契约校验通过 | sha256={}\n   槽位统计: projectors={} | guards={} | compensators={} | verifiers={}",
+                pack.pack.id,
+                pack.pack.version,
+                pack.pack.domain,
+                digest,
+                pack.sense_projectors.len(),
+                pack.domain_guards.len(),
+                pack.compensators.len(),
+                pack.outcome_verifiers.len()
+            );
+        }
+        return Ok(());
+    }
 
     // Issue #35：全局未初始化（或已 `uninstall --purge-data`）零写盘守卫。
     // 在 `Storage::from_config` 之前拦截，杜绝任何入口隐式重建 `~/.agent-body/`（含自定义 `AGENT_BODY_CONFIG` 但尚未 `init` 建库的场景）。
