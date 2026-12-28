@@ -285,9 +285,10 @@ impl AnalyticsProvider for DuckDbAnalyticsEngine {
 
     fn memory_decay_curve(&self) -> Result<Vec<DecayPoint>> {
         let conn = self.lock_conn()?;
+        let now_epoch = chrono::Utc::now().timestamp() as f64;
         let mut stmt = conn.prepare(
             "SELECT
-                CAST(GREATEST(0, COALESCE(date_diff('day', try_cast(created_at AS TIMESTAMPTZ), current_timestamp), 0)) AS BIGINT) as age_days,
+                CAST(GREATEST(0, COALESCE(FLOOR((?1 - epoch(try_cast(created_at AS TIMESTAMPTZ))) / 86400.0), 0)) AS BIGINT) as age_days,
                 sum(case when status = 'active' then 1 else 0 end) as active_cnt,
                 sum(case when status != 'active' then 1 else 0 end) as archived_cnt
              FROM memories
@@ -295,7 +296,7 @@ impl AnalyticsProvider for DuckDbAnalyticsEngine {
              ORDER BY 1 ASC"
         )?;
 
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map(params![now_epoch], |row| {
             let age_days: i64 = row.get(0)?;
             let active: Option<i64> = row.get(1)?;
             let archived: Option<i64> = row.get(2)?;

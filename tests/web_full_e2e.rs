@@ -554,6 +554,50 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
     assert!(b_js.contains("removed_by_reason"));
     assert!(b_js.contains("cross_session_net_saved_bytes"));
 
+    // 自包含回放样本，避免 CI 干净 $HOME 下因无宿主机 transcript 而返回 400
+    let replay_tmp = tempfile::tempdir().expect("replay tempdir");
+    let replay_brain = replay_tmp.path().join("replay_brain");
+    let replay_logs = replay_brain
+        .join("e2e-replay-sess")
+        .join(".system_generated")
+        .join("logs");
+    std::fs::create_dir_all(&replay_logs).expect("create replay log dir");
+    let replay_tp = replay_logs.join("transcript_full.jsonl");
+    let replay_jsonl = format!(
+        "{}\n{}\n",
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "input_tokens": 2000,
+            "tool_calls": [{ "name": "Read", "args": { "file_path": "/repo/src/lib.rs" } }]
+        }),
+        json!({
+            "step_index": 2,
+            "type": "GENERIC",
+            "content": "pub fn e2e_replay_sample() -> u32 { 42 }\n"
+        })
+    );
+    std::fs::write(&replay_tp, replay_jsonl).expect("write replay fixture");
+
+    struct EnvVarGuard {
+        key: &'static str,
+        prev: Option<std::ffi::OsString>,
+    }
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            if let Some(v) = &self.prev {
+                std::env::set_var(self.key, v);
+            } else {
+                std::env::remove_var(self.key);
+            }
+        }
+    }
+    let _brain_guard = EnvVarGuard {
+        key: "AGENT_BODY_TOKEN_AUDIT_BRAIN_DIR",
+        prev: std::env::var_os("AGENT_BODY_TOKEN_AUDIT_BRAIN_DIR"),
+    };
+    std::env::set_var("AGENT_BODY_TOKEN_AUDIT_BRAIN_DIR", &replay_brain);
+
     let (st_rb_cw, _, b_rb_cw) = http_call(
         port,
         "GET",
@@ -562,6 +606,7 @@ async fn test_web_all_demo_scenarios_and_parity_workflows_e2e() {
         None,
     )
     .await;
+    drop(_brain_guard);
     assert_eq!(st_rb_cw, 200, "replay-bench context_window body: {}", b_rb_cw);
     let rb_cw_json: Value = serde_json::from_str(&b_rb_cw).expect("replay-bench json");
     assert_eq!(

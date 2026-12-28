@@ -243,7 +243,22 @@ pub struct TokenAuditAnalyzer {
 
 impl TokenAuditAnalyzer {
     /// 使用宿主机默认路径构造分析器（原生发现 Antigravity / Claude Code / Codex 三大脑）
+    ///
+    /// 可通过 `AGENT_BODY_TOKEN_AUDIT_BRAIN_DIR` 覆盖为隔离测试目录（不触碰宿主机 `~/.agent-body`）。
     pub fn default_host() -> Self {
+        if let Ok(raw) = env::var("AGENT_BODY_TOKEN_AUDIT_BRAIN_DIR") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let base = PathBuf::from(trimmed);
+                return Self {
+                    cache_dir: base.join(".cache"),
+                    ledger_dir: base.join(".ledger"),
+                    brain_dirs: vec![base],
+                    claude_dirs: Vec::new(),
+                    codex_dirs: Vec::new(),
+                };
+            }
+        }
         let home = env::var("HOME")
             .or_else(|_| env::var("USERPROFILE"))
             .unwrap_or_else(|_| "/tmp".to_string());

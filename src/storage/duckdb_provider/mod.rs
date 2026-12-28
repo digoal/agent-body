@@ -22,7 +22,7 @@ impl DuckDbStorageProvider {
         let conn = Connection::open(path)
             .with_context(|| format!("打开 DuckDB 数据库文件失败: {:?}", path))?;
         crate::config::restrict_private_permissions(path, false);
-        if let Err(e) = conn.execute_batch("SET threads = 2; SET memory_limit = '256MB';") { eprintln!("[DuckDB][WARN] 设置内存限制失败: {}", e); }
+        if let Err(e) = conn.execute_batch("SET threads = 2; SET memory_limit = '256MB'; SET autoinstall_known_extensions = false; SET autoload_known_extensions = false;") { eprintln!("[DuckDB][WARN] 设置内存限制失败: {}", e); }
         let provider = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -43,7 +43,7 @@ impl DuckDbStorageProvider {
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()
             .context("打开 DuckDB 内存数据库失败")?;
-        if let Err(e) = conn.execute_batch("SET threads = 2; SET memory_limit = '256MB';") { eprintln!("[DuckDB][WARN] 设置内存限制失败: {}", e); }
+        if let Err(e) = conn.execute_batch("SET threads = 2; SET memory_limit = '256MB'; SET autoinstall_known_extensions = false; SET autoload_known_extensions = false;") { eprintln!("[DuckDB][WARN] 设置内存限制失败: {}", e); }
         let provider = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
