@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_body_sdk::{canonical_json_string, sha256_hex};
 use anyhow::{bail, Context, Result};
@@ -491,6 +491,21 @@ impl GenePackManifest {
         }
         Ok(rendered)
     }
+
+    /// 解析 CLI 传入的基因包路径：若为目录则自动探测 `<dir>/gene_pack.toml`，否则原样返回。
+    pub fn resolve_manifest_path(path: &Path) -> Result<PathBuf> {
+        if path.is_dir() {
+            let candidate = path.join("gene_pack.toml");
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+            bail!(
+                "目录 `{}` 中未找到 `gene_pack.toml`，请指定基因包清单文件路径",
+                path.display()
+            );
+        }
+        Ok(path.to_path_buf())
+    }
 }
 
 #[cfg(test)]
@@ -585,5 +600,21 @@ emit_work_receipt = true
             "compensator_id = \"non_existent\"",
         );
         assert!(GenePackManifest::from_toml_str(&bad_comp).is_err());
+    }
+
+    #[test]
+    fn test_resolve_manifest_path_supports_directory_and_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let missing_err = GenePackManifest::resolve_manifest_path(dir.path()).unwrap_err();
+        assert!(
+            missing_err.to_string().contains("gene_pack.toml"),
+            "unexpected err: {missing_err}"
+        );
+
+        let manifest = dir.path().join("gene_pack.toml");
+        fs::write(&manifest, SAMPLE_TOML)?;
+        assert_eq!(GenePackManifest::resolve_manifest_path(dir.path())?, manifest);
+        assert_eq!(GenePackManifest::resolve_manifest_path(&manifest)?, manifest);
+        Ok(())
     }
 }

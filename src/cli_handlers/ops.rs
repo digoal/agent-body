@@ -509,7 +509,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     }
                 }
                 SkillCommands::GeneValidate { path, json } => {
-                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let manifest_path = agent_body::ecosystem::gene_pack::GenePackManifest::resolve_manifest_path(&path)?;
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&manifest_path)?;
                     let digest = pack.manifest_sha256()?;
                     if json {
                         println!(
@@ -542,7 +543,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     }
                 }
                 SkillCommands::GeneScorecard { path, since, json } => {
-                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let manifest_path = agent_body::ecosystem::gene_pack::GenePackManifest::resolve_manifest_path(&path)?;
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&manifest_path)?;
                     let rep = agent_body::feedback::gene_pack_scorecard::GenePackScorecardEngine::evaluate_pack(
                         &storage,
                         &pack,
@@ -584,7 +586,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     source,
                     allow_unproven,
                 } => {
-                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let manifest_path = agent_body::ecosystem::gene_pack::GenePackManifest::resolve_manifest_path(&path)?;
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&manifest_path)?;
                     let rep = agent_body::feedback::gene_pack_scorecard::GenePackScorecardEngine::evaluate_pack(
                         &storage,
                         &pack,
@@ -622,8 +625,9 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                     enable_gateway,
                     json,
                 } => {
-                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
-                    let canon_path = std::fs::canonicalize(&path)?;
+                    let manifest_path = agent_body::ecosystem::gene_pack::GenePackManifest::resolve_manifest_path(&path)?;
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&manifest_path)?;
+                    let canon_path = std::fs::canonicalize(&manifest_path)?;
                     let canon_str = canon_path.to_string_lossy().to_string();
                     let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
                     let config_path = agent_body::config::resolve_config_path_with(
