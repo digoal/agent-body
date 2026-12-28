@@ -603,7 +603,7 @@ pub(crate) fn ops_tool_schemas() -> Vec<Value> {
             ("factor", serde_json::json!({ "type": "number", "description": "memory_downweight 软降权乘数因子（默认 0.65，范围 0.10~0.95）" })),
             ("pin", serde_json::json!({ "type": "boolean", "description": "memory_boost 是否置顶保护" })),
             ("tier", serde_json::json!({ "type": "string", "enum": ["golden", "healthy", "cooling", "low"], "description": "memory_quality 品质等级过滤" })),
-            ("include_revisions", serde_json::json!({ "type": "boolean", "default": false, "description": "memory_detail 是否包含修订链历史" })),
+            ("include_revisions", serde_json::json!({ "type": "boolean", "default": true, "description": "memory_detail 是否包含修订链历史" })),
             ("evict_threshold", serde_json::json!({ "type": "number", "default": 0.35, "description": "memory_govern 淘汰/归档品质阈值" })),
             ("decay_days", serde_json::json!({ "type": "number", "default": 30, "description": "memory_govern 冷置衰减触发天数" })),
             ("max_evict", serde_json::json!({ "type": "integer", "default": 20, "description": "memory_govern 单次最大归档/淘汰条数上限" })),

@@ -360,15 +360,41 @@ fn compact_core_schema(mut schema: Value) -> Value {
     schema
 }
 
+const DEV_EXCLUDED_BODY_STATE_PROPERTIES: &[&str] = &[
+    "format",
+    "mode",
+    "shadow_primary",
+    "mcp_profile",
+    "hybrid",
+    "use_fuzzy_index",
+    "fuzzy",
+    "auto_heal",
+    "hard",
+    "trust_level",
+    "contradiction_refs",
+    "label",
+    "set_baseline",
+    "snap_a",
+    "snap_b",
+    "report_id",
+    "vs_baseline",
+    "target_kind",
+    "target_id",
+];
+
 fn narrow_dev_body_state_schema(mut schema: Value) -> Value {
     if schema.get("name").and_then(|v| v.as_str()) == Some("body_state") {
-        if let Some(action_obj) = schema
+        if let Some(props) = schema
             .get_mut("inputSchema")
             .and_then(|s| s.get_mut("properties"))
-            .and_then(|p| p.get_mut("action"))
-            .and_then(|a| a.as_object_mut())
+            .and_then(|p| p.as_object_mut())
         {
-            action_obj.insert("enum".to_string(), serde_json::json!(DEV_BODY_STATE_ACTIONS));
+            if let Some(action_obj) = props.get_mut("action").and_then(|a| a.as_object_mut()) {
+                action_obj.insert("enum".to_string(), serde_json::json!(DEV_BODY_STATE_ACTIONS));
+            }
+            for key in DEV_EXCLUDED_BODY_STATE_PROPERTIES {
+                props.remove(*key);
+            }
         }
     }
     schema
@@ -1211,6 +1237,54 @@ mod tests {
                 .filter(|s| s.get("defer_loading") == Some(&Value::Bool(true)))
                 .count(),
             DEV_EXTRA_TOOL_NAMES.len()
+        );
+    }
+
+    #[test]
+    fn dev_body_state_strips_ops_only_properties_and_syncs_include_revisions_default() {
+        let dev = tool_schemas_for_profile(McpToolProfile::Dev);
+        let ops = tool_schemas_for_profile(McpToolProfile::Ops);
+        let full = tool_schemas_for_profile(McpToolProfile::Full);
+
+        let dev_bs = dev
+            .iter()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
+            .expect("dev body_state");
+        let ops_bs = ops
+            .iter()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
+            .expect("ops body_state");
+        let full_bs = full
+            .iter()
+            .find(|s| s.get("name").and_then(Value::as_str) == Some("body_state"))
+            .expect("full body_state");
+
+        let dev_props = dev_bs["inputSchema"]["properties"].as_object().expect("dev props");
+        let ops_props = ops_bs["inputSchema"]["properties"].as_object().expect("ops props");
+        let full_props = full_bs["inputSchema"]["properties"].as_object().expect("full props");
+
+        for key in DEV_EXCLUDED_BODY_STATE_PROPERTIES {
+            assert!(!dev_props.contains_key(*key), "dev body_state should omit {key}");
+            assert!(ops_props.contains_key(*key), "ops body_state must keep {key}");
+            assert!(full_props.contains_key(*key), "full body_state must keep {key}");
+        }
+        for keep in ["window", "snapshot_id", "receipt_id", "wake_mode", "include_revisions"] {
+            assert!(dev_props.contains_key(keep), "dev body_state must keep {keep}");
+        }
+        assert_eq!(
+            dev_props["include_revisions"].get("default"),
+            Some(&Value::Bool(true))
+        );
+        assert_eq!(
+            full_props["include_revisions"].get("default"),
+            Some(&Value::Bool(true))
+        );
+
+        let dev_bytes = serde_json::to_string(dev_bs).expect("ser dev").len();
+        let full_bytes = serde_json::to_string(full_bs).expect("ser full").len();
+        assert!(
+            dev_bytes < full_bytes,
+            "dev body_state ({dev_bytes}B) must be smaller than full ({full_bytes}B)"
         );
     }
 }
