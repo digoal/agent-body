@@ -713,4 +713,37 @@ mod tests {
         assert_eq!(decay[1].active_count, 0);
         assert_eq!(decay[1].archived_count, 1);
     }
+
+    #[test]
+    fn test_export_real_parquet_offline() {
+        let provider = DuckDbStorageProvider::open_in_memory().expect("open");
+        {
+            let conn_arc = provider.conn();
+            let conn = conn_arc.lock().expect("lock");
+            conn.execute_batch(
+                "INSERT INTO assets (id, path, type, owner, security_level, scan_tier, description, desc_kv, usage, size_bytes, file_count, tags, status, updated_at)
+                 VALUES
+                     ('asset-pq-1', '/root/new/work/a.rs', 'project', 'user:digoal', 'internal', 'deep', 'parquet test 1', '{}', NULL, 128, 1, '[]', 'active', '2026-12-28T00:00:00Z'),
+                     ('asset-pq-2', '/root/new/work/b.rs', 'project', 'user:digoal', 'internal', 'deep', 'parquet test 2', '{}', NULL, 256, 2, '[]', 'active', '2026-12-28T00:00:00Z');",
+            )
+            .expect("insert assets");
+        }
+        let engine = DuckDbAnalyticsEngine::new(provider.conn());
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let out_parquet = tmp.path().join("offline_assets.parquet");
+        let exp = engine
+            .export_to_parquet("assets", &out_parquet.to_string_lossy())
+            .expect("export real parquet offline");
+
+        assert_eq!(exp.format, "parquet");
+        assert!(exp.fallback_warning.is_none(), "unexpected fallback: {:?}", exp.fallback_warning);
+        assert_eq!(exp.row_count, 2);
+        assert!(out_parquet.exists());
+        assert!(exp.file_size_bytes >= 8);
+
+        let bytes = std::fs::read(&out_parquet).expect("read parquet bytes");
+        assert!(bytes.len() >= 8);
+        assert_eq!(&bytes[..4], b"PAR1");
+        assert_eq!(&bytes[bytes.len() - 4..], b"PAR1");
+    }
 }

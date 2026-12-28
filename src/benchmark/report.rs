@@ -277,12 +277,13 @@ pub fn render_markdown_report(report: &BenchmarkReportPayload) -> Result<String>
 
     if !report.micro_benchmarks.is_empty() {
         writeln!(md, "## 三、{} 大内核微基准 SLA (P50 / P95 / P99)\n", report.micro_benchmarks.len())?;
-        writeln!(md, "| ID | 基准项 | 迭代次数 | 平均耗时 (μs) | P50 (μs) | P95 (μs) | P99 (μs) | SLA 上限 (μs) | 状态 |")?;
-        writeln!(md, "|:---:|---|---:|---:|---:|---:|---:|---:|:---:|")?;
+        writeln!(md, "| ID | 基准项 | 迭代次数 | 平均耗时 (μs) | P50 (μs) | P95 (μs) | P99 (μs) | SLA 上限 (μs) | 状态 | 详情 |")?;
+        writeln!(md, "|:---:|---|---:|---:|---:|---:|---:|---:|:---:|---|")?;
         for m in &report.micro_benchmarks {
+            let safe_detail = m.detail.replace('|', "\\|");
             writeln!(
                 md,
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
                 m.id,
                 m.name,
                 m.iterations,
@@ -291,7 +292,8 @@ pub fn render_markdown_report(report: &BenchmarkReportPayload) -> Result<String>
                 m.p95_us,
                 m.p99_us,
                 m.sla_limit_us,
-                if m.passed { "✅" } else { "❌" }
+                if m.passed { "✅" } else { "❌" },
+                safe_detail
             )?;
         }
         writeln!(md)?;
