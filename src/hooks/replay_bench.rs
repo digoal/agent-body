@@ -1097,7 +1097,10 @@ mod tests {
         assert_eq!(batch.sessions[2].dynamic_watermark.cross_session_reuse_hits, 0);
         assert_eq!(batch.sessions[1].dynamic_watermark.cross_session_reuse_hits, 1);
         assert!(batch.sessions[1].dynamic_watermark.cross_session_saved_bytes > 8_000);
-        assert_eq!(batch.sessions[1].dynamic_watermark.cross_session_digest_overhead_bytes, 520);
+        assert_eq!(
+            batch.sessions[1].dynamic_watermark.cross_session_digest_overhead_bytes,
+            crate::hooks::read_ledger_cross::EST_CROSS_SESSION_DIGEST_BYTES
+        );
         assert_eq!(batch.sessions[0].dynamic_watermark.cross_session_reuse_hits, 0);
         assert_eq!(batch.cross_session.cross_session_reused_hits, 1);
         assert!(batch.cross_session.cross_session_digest_overhead_bytes > 0);
