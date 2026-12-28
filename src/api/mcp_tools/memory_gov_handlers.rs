@@ -446,6 +446,11 @@ impl McpToolRegistry {
                     } else {
                         ""
                     };
+                    let conflict_badge = if !r.memory.contradiction_refs.is_empty() {
+                        format!(" ⚠️ [CONFLICT: {} 条待核查]", r.memory.contradiction_refs.len())
+                    } else {
+                        String::new()
+                    };
                     crate::memory::JitMemoryEntry {
                         id: &r.memory.id,
                         memory_type: &r.memory.memory_type,
@@ -455,8 +460,8 @@ impl McpToolRegistry {
                         trust_level: &r.memory.trust_level,
                         provenance: Some(&r.memory.provenance),
                         meta_suffix: format!(
-                            " [RRF: {:.4}]{}{}{}",
-                            r.rrf_score, sim_str, lineage_note, detail_note
+                            " [RRF: {:.4}]{}{}{}{}",
+                            r.rrf_score, sim_str, lineage_note, detail_note, conflict_badge
                         ),
                     }
                 })

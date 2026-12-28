@@ -774,7 +774,13 @@ mod tests {
         let promoted = manager.update_trust("mem-trust-update", "high", Some(Vec::new()))?;
         assert_eq!(promoted.trust_level, "high");
         assert_eq!(manager.search("trust update", 5)?.len(), 1);
+        // High-trust authoritative memories stay visible with contradiction_refs so callers can surface a conflict badge.
         manager.update_trust("mem-trust-update", "high", Some(vec!["contra-1".to_string()]))?;
+        let high_hits = manager.search("trust update", 5)?;
+        assert_eq!(high_hits.len(), 1);
+        assert_eq!(high_hits[0].contradiction_refs, vec!["contra-1".to_string()]);
+        // Medium-trust contradicted memories stay quarantined.
+        manager.update_trust("mem-trust-update", "medium", Some(vec!["contra-1".to_string()]))?;
         assert!(manager.search("trust update", 5)?.is_empty());
         Ok(())
     }

@@ -142,7 +142,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
              WHERE memories_fts MATCH ?1 AND m.status = 'active'
                AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday('now'))
               AND m.trust_level IN ('medium', 'high')
-              AND m.contradiction_refs = '[]'
+              AND (m.contradiction_refs = '[]' OR m.trust_level = 'high')
               AND COALESCE(m.demote_count, 0) = 0
              ORDER BY bm25(memories_fts, 1.5, 3.0, 2.5), m.updated_at DESC, m.rowid DESC
              LIMIT ?2"
@@ -190,7 +190,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
                  WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
                    AND trust_level IN ('medium', 'high')
-                   AND contradiction_refs = '[]'
+                   AND (contradiction_refs = '[]' OR trust_level = 'high')
                    AND COALESCE(demote_count, 0) = 0
                    AND (lower(content) LIKE ?1 ESCAPE '\\' OR lower(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\' OR lower(tags) LIKE ?1 ESCAPE '\\')
                  ORDER BY updated_at DESC
@@ -230,7 +230,7 @@ fn matches_short_ascii_word_boundary(rec: &MemoryRecord, q_lower: &str) -> bool 
              WHERE status = 'active'
                    AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
                    AND trust_level IN ('medium', 'high')
-                   AND contradiction_refs = '[]'
+                   AND (contradiction_refs = '[]' OR trust_level = 'high')
                    AND COALESCE(demote_count, 0) = 0
                AND (LOWER(content) LIKE ?1 ESCAPE '\\'
                     OR LOWER(COALESCE(summary, '')) LIKE ?1 ESCAPE '\\'
@@ -741,5 +741,48 @@ mod tests {
             .expect("query evs");
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].event_id, "ev-1");
+    }
+
+    #[test]
+    fn high_trust_contradicted_memory_is_recalled_while_medium_stays_quarantined() {
+        let storage = crate::storage::Storage::open_in_memory().expect("open_in_memory");
+        let p = storage.sqlite_provider().expect("sqlite");
+        let base = |id: &str, trust_level: &str, content: &str| MemoryRecord {
+            id: id.to_string(),
+            memory_type: "decision".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("test".to_string()),
+            source_session: Some("s1".to_string()),
+            tags: vec!["port".to_string()],
+            weight: 1.0,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: Vec::new(),
+            provenance: "user".to_string(),
+            confidence: 0.9,
+            trust_level: trust_level.to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec!["c-1".to_string()],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+        };
+        p.impl_insert_memory(&base("mem-high", "high", "authoritative gateway port 9443"))
+            .expect("add high");
+        p.impl_insert_memory(&base("mem-med", "medium", "medium gateway port 9443"))
+            .expect("add med");
+
+        let fts_hits = p.impl_search_memories_fts("gateway port 9443", 10).expect("fts");
+        assert_eq!(fts_hits.len(), 1);
+        assert_eq!(fts_hits[0].id, "mem-high");
+        assert_eq!(fts_hits[0].contradiction_refs, vec!["c-1".to_string()]);
+
+        let fuzzy_hits = p.impl_search_memories_fuzzy_db("gateway port 9443", 10).expect("fuzzy");
+        assert_eq!(fuzzy_hits.len(), 1);
+        assert_eq!(fuzzy_hits[0].id, "mem-high");
     }
 }

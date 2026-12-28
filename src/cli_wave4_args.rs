@@ -12,6 +12,8 @@ pub(crate) struct ReceiptArgs {
     pub files: Vec<String>,
     #[arg(long, help = "离线校验指定 receipt_id 的 SHA-256 与哈希链完整性")]
     pub verify: Option<String>,
+    #[arg(long = "verify-file", help = "脱离数据库离线校验导出的工单回执 JSON 文件的 SHA-256 完整性")]
+    pub verify_file: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = false, help = "列出最近工单回执")]
     pub list: bool,
     #[arg(long, default_value_t = 20)]

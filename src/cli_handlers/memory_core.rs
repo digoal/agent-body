@@ -243,8 +243,13 @@ pub fn handle_memory(action: MemoryCommands, cfg: &Config, storage: Storage) -> 
                 let mut delivered = Vec::with_capacity(results.len());
                 for r in results {
                     let sim_str = r.cosine_similarity.map(|s| format!(" (语义相似度: {:.2})", s)).unwrap_or_default();
-                    let line = format!("  - [{}] {} [RRF: {:.4}]{} (ID: {})\n",
-                        r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, r.memory.id);
+                    let conflict_badge = if !r.memory.contradiction_refs.is_empty() {
+                        format!(" ⚠️ [CONFLICT: {} 条待核查]", r.memory.contradiction_refs.len())
+                    } else {
+                        String::new()
+                    };
+                    let line = format!("  - [{}] {} [RRF: {:.4}]{}{} (ID: {})\n",
+                        r.memory.memory_type, r.memory.content, r.rrf_score, sim_str, conflict_badge, r.memory.id);
                     delivered.push(agent_body::memory::RecallDeliveredItem {
                         id: r.memory.id,
                         kind: r.memory.memory_type,

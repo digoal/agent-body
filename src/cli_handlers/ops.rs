@@ -602,7 +602,8 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                             rep.min_sample_size
                         );
                     }
-                    let rendered = pack.to_crystallized_toml(&source)?;
+                    let eff_src = if !rep.eligible_for_crystallize && allow_unproven && (source.trim().is_empty() || source.trim() == "local-proven") { "local-unproven" } else { source.as_str() };
+                    let rendered = pack.to_crystallized_toml(eff_src)?;
                     if let Some(out_path) = out {
                         if let Some(parent) = out_path.parent() {
                             if !parent.as_os_str().is_empty() {

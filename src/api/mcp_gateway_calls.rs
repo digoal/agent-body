@@ -549,9 +549,27 @@ impl McpGatewayServer {
 }
 
 fn attach_gateway_annotations(result: &mut Value, ctx: &BusContext) {
-    if !ctx.annotations.is_empty() {
-        if let Some(obj) = result.as_object_mut() {
-            obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
+    if ctx.annotations.is_empty() {
+        return;
+    }
+    let Some(obj) = result.as_object_mut() else {
+        return;
+    };
+    obj.insert("gatewayAnnotations".to_string(), json!(ctx.annotations));
+    let prefix = ctx.annotations.join("\n");
+    if let Some(arr) = obj.get_mut("content").and_then(Value::as_array_mut) {
+        if let Some(first_text) = arr.iter_mut().find(|item| {
+            item.get("type").and_then(Value::as_str) == Some("text")
+                && item.get("text").and_then(Value::as_str).is_some()
+        }) {
+            if let Some(existing) = first_text.get("text").and_then(Value::as_str) {
+                if !existing.starts_with(&prefix) {
+                    let combined = format!("{prefix}\n\n{existing}");
+                    if let Some(item_obj) = first_text.as_object_mut() {
+                        item_obj.insert("text".to_string(), Value::String(combined));
+                    }
+                }
+            }
         }
     }
 }

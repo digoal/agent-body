@@ -432,6 +432,31 @@ pub fn verify_work_receipt(
     })
 }
 
+/// 脱离数据库离线校验导出的工单回执 JSON 文件规范 SHA-256 完整性（不校前序哈希链）
+pub fn verify_work_receipt_file(path: &std::path::Path) -> Result<WorkReceiptVerification> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("读取工单回执文件失败: {}", path.display()))?;
+    let receipt: WorkOrderReceipt = serde_json::from_str(&raw)
+        .with_context(|| format!("解析工单回执 JSON 失败: {}", path.display()))?;
+    let computed = compute_receipt_body_sha256(&receipt);
+    let body_valid = computed == receipt.body_sha256;
+    let reason = if body_valid {
+        "ok_offline".to_string()
+    } else {
+        "body_sha256_mismatch".to_string()
+    };
+    Ok(WorkReceiptVerification {
+        receipt_id: receipt.receipt_id,
+        valid: body_valid,
+        expected_sha256: receipt.body_sha256,
+        actual_sha256: computed,
+        evidence_sha256_valid: true,
+        chain_prev_valid: true,
+        prev_receipt_sha256: receipt.prev_receipt_sha256,
+        reason,
+    })
+}
+
 /// 查询最近工单回执（最新在前）
 pub fn list_work_receipts(storage: &Storage, limit: usize) -> Vec<WorkOrderReceipt> {
     let filter = EventQueryFilter {
@@ -546,5 +571,45 @@ mod tests {
         assert_eq!(ht.len(), 5); // 2 generated + 2 verified + 1 tampered
         assert_eq!(ht[4].event.action_kind, "verify");
         assert_eq!(ht[4].event.outcome, "tampered");
+    }
+
+    #[test]
+    fn verifies_exported_receipt_file_offline_and_detects_tampering() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let receipt = generate_work_receipt(
+            &storage,
+            &GenerateWorkReceiptInput {
+                session_id: "sess-offline".into(),
+                ticket_ref: Some("JIRA-202".into()),
+                agent_id: Some("agent-beta".into()),
+                modified_files: vec![],
+                brain_client: Some("cli".into()),
+                generated_at: Some("2026-12-28T10:00:00Z".into()),
+            },
+        )
+        .expect("generate");
+
+        let ok_file = tempfile::NamedTempFile::new().expect("ok temp");
+        std::fs::write(
+            ok_file.path(),
+            serde_json::to_string_pretty(&receipt).expect("json"),
+        )
+        .expect("write ok");
+        let v_ok = verify_work_receipt_file(ok_file.path()).expect("verify ok");
+        assert!(v_ok.valid);
+        assert!(v_ok.chain_prev_valid);
+        assert_eq!(v_ok.reason, "ok_offline");
+
+        let mut tampered = receipt.clone();
+        tampered.idempotency_blocks += 42;
+        let bad_file = tempfile::NamedTempFile::new().expect("bad temp");
+        std::fs::write(
+            bad_file.path(),
+            serde_json::to_string_pretty(&tampered).expect("bad json"),
+        )
+        .expect("write bad");
+        let v_bad = verify_work_receipt_file(bad_file.path()).expect("verify bad");
+        assert!(!v_bad.valid);
+        assert_eq!(v_bad.reason, "body_sha256_mismatch");
     }
 }

@@ -108,7 +108,10 @@ pub(super) fn try_handle_body_guardrails(
             Ok(None)
         }
         BodyCommands::Receipt(args) => {
-            if let Some(receipt_id) = args.verify.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(path) = args.verify_file.as_deref() {
+                let res = agent_body::body::work_receipt::verify_work_receipt_file(path)?;
+                print_value(&serde_json::to_value(res)?, args.json, "work receipt file verification")?;
+            } else if let Some(receipt_id) = args.verify.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 let res = agent_body::body::work_receipt::verify_work_receipt(storage, receipt_id)?;
                 print_value(&serde_json::to_value(res)?, args.json, "work receipt verification")?;
             } else if args.list || args.session_id.is_none() && args.ticket_ref.is_none() && args.files.is_empty() {

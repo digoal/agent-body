@@ -473,10 +473,20 @@ impl HomeostasisVitalsEngine {
             },
         ];
 
+        let status = if total_assets == 0
+            && total_nodes == 0
+            && memories.is_empty()
+            && reflex_samples == 0
+        {
+            "warming_up".to_string()
+        } else {
+            Self::status_from_score(overall_score)
+        };
+
         HomeostasisVitals {
             body_id,
             overall_score,
-            status: Self::status_from_score(overall_score),
+            status,
             dimensions,
             recommended_l1_actions,
             assessed_at,
@@ -693,6 +703,7 @@ mod tests {
             .expect("sensory_clarity");
         assert_eq!(empty_sensory.score, 70.0);
         assert_eq!(empty_sensory.status, "degraded");
+        assert_eq!(empty_rep.status, "warming_up");
     }
 
     #[test]

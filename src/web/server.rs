@@ -207,10 +207,21 @@ impl WebServer {
             .map(|a| a.to_string())
             .unwrap_or_else(|_| format!("{}:{}", self.config.host, self.config.port));
 
-        println!("╭────────────────────────────────────────────────────────────╮");
-        println!("│  🌐 Agent Body Web Dashboard                       │");
-        println!("│  URL: http://{:<45} │", addr);
-        println!("╰────────────────────────────────────────────────────────────╯");
+        if crate::body::obs_log::is_json_log_mode() {
+            emit_obs_log(
+                "INFO",
+                "web",
+                None,
+                &format!("Agent Body Web Dashboard listening on http://{addr}"),
+                None,
+                None,
+            );
+        } else {
+            println!("╭────────────────────────────────────────────────────────────╮");
+            println!("│  🌐 Agent Body Web Dashboard                       │");
+            println!("│  URL: http://{:<45} │", addr);
+            println!("╰────────────────────────────────────────────────────────────╯");
+        }
 
         let non_loopback = self.config.is_non_loopback();
         let has_token = self
