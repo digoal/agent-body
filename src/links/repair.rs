@@ -18,6 +18,10 @@ pub struct LinkRepairSuggestion {
     pub similarity: f64,
     pub confidence: String, // "HIGH" | "MEDIUM" | "LOW"
     pub patch_diff: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,8 +122,24 @@ impl LinkRepairer {
         1.0 - (dist as f64 / max_len as f64)
     }
 
-    /// 在已知有效资产库中寻找最匹配的替代候选
-    pub fn find_best_candidate(&self, missing_target: &str) -> Option<(String, f64, String)> {
+    fn is_same_path(a: &str, b: &str) -> bool {
+        let a_trim = a.trim();
+        let b_trim = b.trim();
+        if a_trim == b_trim {
+            return true;
+        }
+        if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a_trim), fs::canonicalize(b_trim)) {
+            return ca == cb;
+        }
+        false
+    }
+
+    /// 在已知有效资产库中寻找最匹配的替代候选（严格排除源文件自身，避免自指环）
+    pub fn find_best_candidate(
+        &self,
+        source_file: &str,
+        missing_target: &str,
+    ) -> Option<(String, f64, String)> {
         let missing_path = Path::new(missing_target);
         let missing_filename = missing_path.file_name()?.to_str()?;
 
@@ -128,6 +148,10 @@ impl LinkRepairer {
         let mut best_match: Option<(String, f64, String)> = None;
 
         for asset in assets {
+            // 严禁把引用源文件自身作为断链修复候选（避免 a.py -> a.py 自指环）
+            if Self::is_same_path(&asset.path, source_file) {
+                continue;
+            }
             // 候选资产在磁盘上必须真实存在
             if !Path::new(&asset.path).exists() {
                 continue;
@@ -140,7 +164,7 @@ impl LinkRepairer {
             };
 
             // 策略 1: 同名文件迁移（文件名完全相同，只是目录移动）
-            if candidate_filename == missing_filename && asset.path != missing_target {
+            if candidate_filename == missing_filename && !Self::is_same_path(&asset.path, missing_target) {
                 return Some((asset.path, 1.0, "HIGH".to_string()));
             }
 
@@ -270,7 +294,9 @@ impl LinkRepairer {
         let mut applied_count = 0;
 
         for issue in missing_issues {
-            if let Some((candidate, sim, confidence)) = self.find_best_candidate(&issue.target) {
+            if let Some((candidate, sim, confidence)) =
+                self.find_best_candidate(&issue.source, &issue.target)
+            {
                 let patch = format!(
                     "--- a/{}\n+++ b/{}\n@@ -{} @@\n- {}\n+ {}",
                     issue.source,
@@ -281,69 +307,111 @@ impl LinkRepairer {
                 );
 
                 let confidence_for_apply = confidence.clone();
-                suggestions.push(LinkRepairSuggestion {
-                    source_file: issue.source.clone(),
-                    missing_target: issue.target.clone(),
-                    line_number: issue.line_number,
-                    original_snippet: issue.snippet.clone(),
-                    candidate_target: candidate.clone(),
-                    similarity: sim,
-                    confidence,
-                    patch_diff: patch,
-                });
+                let mut apply_status: Option<String> = None;
+                let mut skip_reason: Option<String> = None;
 
                 if apply {
-                    if !Self::is_safe_repair_path(&issue.source, true)
-                        || !Self::is_safe_repair_path(&candidate, false)
-                    {
-                        continue;
-                    }
-                    // 若目标源文件正被并发协作锁持有，跳过自动覆盖以免踩踏其他 Agent 编辑
-                    if matches!(
+                    if !Self::is_safe_repair_path(&issue.source, true) {
+                        apply_status = Some("skipped".to_string());
+                        skip_reason = Some(
+                            "源文件路径不安全（符号链接/非常规文件或含路径穿越）".to_string(),
+                        );
+                    } else if !Self::is_safe_repair_path(&candidate, false) {
+                        apply_status = Some("skipped".to_string());
+                        skip_reason = Some("候选目标路径不安全".to_string());
+                    } else if matches!(
                         self.storage.get_coordination_lock("file", &issue.source),
                         Ok(Some(_))
                     ) {
-                        continue;
-                    }
-                    let source_path = Path::new(&issue.source);
-                    let before_meta = fs::metadata(source_path)
-                        .ok()
-                        .map(|m| (m.modified().ok(), m.len()));
-                    if let Ok(content) = fs::read_to_string(source_path) {
-                        if let Some(new_content) = Self::replace_reference_safely(
-                            &content,
-                            &issue.target,
-                            &candidate,
-                            issue.line_number,
-                            &confidence_for_apply,
-                        ) {
-                            // 写入前复检协作锁与文件元数据，降低并发 TOCTOU 覆盖风险
-                            if matches!(
-                                self.storage.get_coordination_lock("file", &issue.source),
-                                Ok(Some(_))
-                            ) {
-                                continue;
+                        // 若目标源文件正被并发协作锁持有，跳过自动覆盖以免踩踏其他 Agent 编辑
+                        apply_status = Some("skipped".to_string());
+                        skip_reason = Some("源文件正被并发协作锁持有".to_string());
+                    } else {
+                        let source_path = Path::new(&issue.source);
+                        let before_meta = fs::metadata(source_path)
+                            .ok()
+                            .map(|m| (m.modified().ok(), m.len()));
+                        match fs::read_to_string(source_path) {
+                            Err(_) => {
+                                apply_status = Some("skipped".to_string());
+                                skip_reason = Some("无法读取源文件内容".to_string());
                             }
-                            let after_meta = fs::metadata(source_path)
-                                .ok()
-                                .map(|m| (m.modified().ok(), m.len()));
-                            if before_meta.is_some() && before_meta != after_meta {
-                                continue;
-                            }
-                            if write_file_atomic(source_path, &new_content).is_ok() {
-                                applied_count += 1;
-                                // 同步更新 links 表
-                                if let Err(e) = self.storage.update_link_target(
-                                    &issue.source,
+                            Ok(content) => {
+                                match Self::replace_reference_safely(
+                                    &content,
                                     &issue.target,
                                     &candidate,
+                                    issue.line_number,
+                                    &confidence_for_apply,
                                 ) {
-                                    eprintln!("[Links][WARN] 同步更新 links 表失败: {}", e);
+                                    None => {
+                                        apply_status = Some("skipped".to_string());
+                                        skip_reason = Some(if confidence_for_apply == "MEDIUM" {
+                                            "置信度为 MEDIUM 且目标行不含完整失效路径（拒绝盲替换裸模块/文件名，请人工确认）".to_string()
+                                        } else {
+                                            "源文件目标行未匹配到可安全替换的失效引用".to_string()
+                                        });
+                                    }
+                                    Some(new_content) => {
+                                        // 写入前复检协作锁与文件元数据，降低并发 TOCTOU 覆盖风险
+                                        if matches!(
+                                            self.storage.get_coordination_lock("file", &issue.source),
+                                            Ok(Some(_))
+                                        ) {
+                                            apply_status = Some("skipped".to_string());
+                                            skip_reason =
+                                                Some("源文件正被并发协作锁持有".to_string());
+                                        } else {
+                                            let after_meta = fs::metadata(source_path)
+                                                .ok()
+                                                .map(|m| (m.modified().ok(), m.len()));
+                                            if before_meta.is_some() && before_meta != after_meta {
+                                                apply_status = Some("skipped".to_string());
+                                                skip_reason = Some(
+                                                    "源文件在替换期间发生并发变更（TOCTOU 保护已跳过）"
+                                                        .to_string(),
+                                                );
+                                            } else if write_file_atomic(source_path, &new_content)
+                                                .is_ok()
+                                            {
+                                                applied_count += 1;
+                                                apply_status = Some("applied".to_string());
+                                                // 同步更新 links 表
+                                                if let Err(e) = self.storage.update_link_target(
+                                                    &issue.source,
+                                                    &issue.target,
+                                                    &candidate,
+                                                ) {
+                                                    eprintln!(
+                                                        "[Links][WARN] 同步更新 links 表失败: {}",
+                                                        e
+                                                    );
+                                                }
+                                            } else {
+                                                apply_status = Some("skipped".to_string());
+                                                skip_reason =
+                                                    Some("原子写入源文件失败".to_string());
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                suggestions.push(LinkRepairSuggestion {
+                    source_file: issue.source.clone(),
+                    missing_target: issue.target.clone(),
+                    line_number: issue.line_number,
+                    original_snippet: issue.snippet.clone(),
+                    candidate_target: candidate,
+                    similarity: sim,
+                    confidence,
+                    patch_diff: patch,
+                    apply_status,
+                    skip_reason,
+                });
             }
         }
 
@@ -541,6 +609,124 @@ pub mod tests {
             fs::read_to_string(&doc_file)?,
             "header mentions old_helper.py\nline2 mentions old_helper.py\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_link_repair_never_suggests_source_file_self_loop() -> Result<()> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test_repair_self_loop.db");
+        let storage = Arc::new(Storage::open(&db_path)?);
+
+        let src_file = dir.path().join("app.py");
+        let missing_target = dir.path().join("app2.py");
+        fs::write(&src_file, "import app2\n")?;
+
+        storage.upsert_asset(&AssetRecord {
+            id: "asset_self_1".to_string(),
+            path: src_file.to_str().unwrap().to_string(),
+            asset_type: "script".to_string(),
+            owner: "test".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: None,
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: Some(1),
+            tags: vec![],
+            status: "active".to_string(),
+        })?;
+        storage.add_link(&LinkRecord {
+            id: None,
+            source_type: "asset".to_string(),
+            source_id: src_file.to_str().unwrap().to_string(),
+            target_type: "asset".to_string(),
+            target_id: missing_target.to_str().unwrap().to_string(),
+            relation: "depends_on".to_string(),
+            confidence: 0.9,
+            auto_discovered: true,
+            line_number: Some(1),
+            snippet: Some("import app2".to_string()),
+            provenance: Some("test".to_string()),
+            created_at: None,
+        })?;
+
+        let repairer = LinkRepairer::new(storage);
+        let rep = repairer.repair_links(false)?;
+        assert_eq!(rep.total_missing, 1);
+        assert_eq!(rep.reparable_count, 0, "must never recommend source_file -> source_file");
+        assert!(rep.suggestions.is_empty());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_link_repair_apply_reports_skip_reasons() -> Result<()> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test_repair_skip_reasons.db");
+        let storage = Arc::new(Storage::open(&db_path)?);
+
+        let real_file = dir.path().join("real.py");
+        let sym_source = dir.path().join("sym_caller.py");
+        let doc_file = dir.path().join("notes.md");
+        let missing = dir.path().join("old_helper.py");
+        let candidate = dir.path().join("new_helper.py");
+        fs::write(&real_file, format!("import {}\n", missing.to_str().unwrap()))?;
+        fs::write(&doc_file, "header mentions old_helper.py\nline2 mentions old_helper.py\n")?;
+        fs::write(&candidate, "# candidate\n")?;
+        std::os::unix::fs::symlink(&real_file, &sym_source)?;
+
+        storage.upsert_asset(&AssetRecord {
+            id: "asset_cand_skip".to_string(),
+            path: candidate.to_str().unwrap().to_string(),
+            asset_type: "script".to_string(),
+            owner: "test".to_string(),
+            security_level: "internal".to_string(),
+            scan_tier: "deep".to_string(),
+            description: None,
+            desc_kv: serde_json::json!({}),
+            usage: None,
+            size_bytes: Some(12),
+            file_count: Some(1),
+            tags: vec![],
+            status: "active".to_string(),
+        })?;
+        for (src, line) in [(sym_source.to_str().unwrap(), 1), (doc_file.to_str().unwrap(), 2)] {
+            storage.add_link(&LinkRecord {
+                id: None,
+                source_type: "asset".to_string(),
+                source_id: src.to_string(),
+                target_type: "asset".to_string(),
+                target_id: missing.to_str().unwrap().to_string(),
+                relation: "depends_on".to_string(),
+                confidence: 0.75,
+                auto_discovered: true,
+                line_number: Some(line),
+                snippet: None,
+                provenance: Some("test".to_string()),
+                created_at: None,
+            })?;
+        }
+
+        let repairer = LinkRepairer::new(storage);
+        let applied = repairer.repair_links(true)?;
+        assert_eq!(applied.applied_count, 0);
+        assert_eq!(applied.suggestions.len(), 2);
+        for sug in &applied.suggestions {
+            assert_eq!(sug.apply_status.as_deref(), Some("skipped"));
+            assert!(
+                sug.skip_reason.as_deref().is_some_and(|r| !r.is_empty()),
+                "expected non-empty skip_reason for {}",
+                sug.source_file
+            );
+        }
+        assert!(applied.suggestions.iter().any(|s| {
+            s.skip_reason.as_deref().unwrap_or("").contains("符号链接")
+        }));
+        assert!(applied.suggestions.iter().any(|s| {
+            s.skip_reason.as_deref().unwrap_or("").contains("MEDIUM")
+        }));
         Ok(())
     }
 }

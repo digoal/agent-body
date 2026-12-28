@@ -89,6 +89,26 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                         storage.provider().as_ref(),
                         projection_limit,
                     )?;
+                    let canonical_records: Vec<_> =
+                        agent_body::storage::canonical::load_canonical_audit_events(
+                            storage.provider().as_ref(),
+                        )?
+                        .into_iter()
+                        .map(|payload| payload.audit_record)
+                        .collect();
+                    let expected_chain_events = canonical_records
+                        .iter()
+                        .filter(|rec| agent_body::audit::chain::should_record_in_chain(rec))
+                        .count();
+                    let (actual_chain_events, chain_first_diff) =
+                        agent_body::audit::chain_projection::check(&p, &canonical_records)?;
+                    let chain_in_sync = chain_first_diff.is_none();
+                    let chain_coverage = serde_json::json!({
+                        "expected_chain_events": expected_chain_events,
+                        "actual_chain_events": actual_chain_events,
+                        "in_sync": chain_in_sync,
+                        "first_difference": chain_first_diff,
+                    });
                     let pending_kernel_intents: Option<usize> = {
                         #[cfg(feature = "kernel-runtime")]
                         {
@@ -135,8 +155,9 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                             serde_json::to_string_pretty(&serde_json::json!({
                                 "chain": rep,
                                 "canonical_projection": digest,
+                                "chain_coverage": chain_coverage,
                                 "pending_kernel_intents": pending_kernel_intents,
-                                "ok": rep.ok && digest.in_sync,
+                                "ok": rep.ok && digest.in_sync && chain_in_sync,
                             }))?
                         );
                     } else {
@@ -165,6 +186,19 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                                 digest.missing_in_canonical
                             );
                         }
+                        if chain_in_sync {
+                            println!(
+                                "✅ JSONL 链覆盖率一致: expected={} / actual={}",
+                                expected_chain_events, actual_chain_events
+                            );
+                        } else {
+                            println!(
+                                "⚠️ JSONL 链覆盖率漂移: expected={} / actual={} ({})",
+                                expected_chain_events,
+                                actual_chain_events,
+                                chain_first_diff.as_deref().unwrap_or("unknown")
+                            );
+                        }
                         match pending_kernel_intents {
                             Some(0) => println!("✅ 内核待决审计 intent: 0"),
                             Some(n) => println!(
@@ -181,7 +215,7 @@ pub(super) fn handle_audit(action: AuditCommands, cfg: &Config, storage: Storage
                     }
                     if !rep.ok {
                         std::process::exit(2);
-                    } else if !digest.in_sync {
+                    } else if !digest.in_sync || !chain_in_sync {
                         std::process::exit(3);
                     }
                 }

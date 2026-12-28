@@ -403,12 +403,19 @@ impl AuditLogger {
             action.as_ref(),
         )?;
         storage.insert_audit_event(&rec)?;
+        let chain_override = if std::env::var_os("AGENT_BODY_AUDIT_CHAIN").is_none() && !cfg!(test)
+        {
+            crate::body::capsule_lease::resolve_storage_data_dir(storage)
+                .map(|d| d.join("audit_chain.jsonl"))
+        } else {
+            None
+        };
         dispatch_fanout(
             AsyncFanoutItem {
                 provider: Arc::clone(storage.provider()),
                 rec: rec.clone(),
                 action,
-                chain_override: None,
+                chain_override,
             },
             is_async_fanout_enabled(),
         );

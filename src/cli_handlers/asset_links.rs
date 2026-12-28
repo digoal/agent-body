@@ -407,7 +407,21 @@ pub fn handle_asset_links(cmd: Commands, cfg: &Config, storage: Storage) -> Resu
                             println!("\n源文件: {} (行号: {:?})", sug.source_file, sug.line_number);
                             println!("失效目标: {}", sug.missing_target);
                             println!("推荐重定向: {} (相似度: {:.2}, 置信度: {})", sug.candidate_target, sug.similarity, sug.confidence);
+                            if let Some(status) = sug.apply_status.as_deref() {
+                                if status == "applied" {
+                                    println!("执行结果: ✅ 已应用");
+                                } else {
+                                    let reason = sug.skip_reason.as_deref().unwrap_or("未满足安全自动替换条件");
+                                    println!("执行结果: ⏭️ 已跳过: {}", reason);
+                                }
+                            }
                             println!("补丁预览:\n{}", sug.patch_diff);
+                        }
+                        if apply && rep.reparable_count > 0 && rep.applied_count == 0 {
+                            println!(
+                                "\n⚠️ 本次 --apply 未改写任何文件（0/{} 已应用，全部按安全策略跳过），请按上方跳过原因人工处理。",
+                                rep.reparable_count
+                            );
                         }
                         if !apply && rep.reparable_count > 0 {
                             println!("\n💡 提示: 添加 --apply 参数可自动应用补丁并更新关联表。");

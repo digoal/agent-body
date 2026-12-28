@@ -80,18 +80,14 @@ fn is_shell_tool(lower: &str) -> bool {
     )
 }
 
-fn check_budget_guard(cfg: &Config, payload: &Value, sid: &str) -> Option<Value> {
+fn check_budget_guard(cfg: &Config, _payload: &Value, sid: &str) -> Option<Value> {
     let bg_cfg = cfg.runtime.budget_guard_config();
     let d = crate::hooks::budget_guard::check_budget(cfg, &bg_cfg, sid);
     match d.level {
         crate::hooks::budget_guard::BudgetLevel::Ask => d.message.map(decision_ask),
-        crate::hooks::budget_guard::BudgetLevel::Warn => {
-            if let Some(ref msg) = d.message {
-                append_rx_cache(payload, msg);
-            }
-            None
-        }
-        crate::hooks::budget_guard::BudgetLevel::Ok => None,
+        // Warn 统一由 PostToolUse 按节流节奏写入 rx_cache，避免 PRE+POST 双重刷屏
+        crate::hooks::budget_guard::BudgetLevel::Warn
+        | crate::hooks::budget_guard::BudgetLevel::Ok => None,
     }
 }
 
@@ -123,11 +119,7 @@ fn record_guardrails_post_success(
     }
     let bg_cfg = cfg.runtime.budget_guard_config();
     let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, true);
-    if matches!(
-        bd.level,
-        crate::hooks::budget_guard::BudgetLevel::Warn
-            | crate::hooks::budget_guard::BudgetLevel::Ask
-    ) {
+    if bd.level == crate::hooks::budget_guard::BudgetLevel::Warn && bd.should_notify {
         if let Some(ref msg) = bd.message {
             append_rx_cache(payload, msg);
         }
@@ -157,11 +149,7 @@ fn record_guardrails_post_failure(
     }
     let bg_cfg = cfg.runtime.budget_guard_config();
     let bd = crate::hooks::budget_guard::record_tool_outcome(cfg, &bg_cfg, sid, mapped_lower, false);
-    if matches!(
-        bd.level,
-        crate::hooks::budget_guard::BudgetLevel::Warn
-            | crate::hooks::budget_guard::BudgetLevel::Ask
-    ) {
+    if bd.level == crate::hooks::budget_guard::BudgetLevel::Warn && bd.should_notify {
         if let Some(ref msg) = bd.message {
             append_rx_cache(payload, msg);
         }
@@ -1302,5 +1290,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list["returned"], 1);
+    }
+
+    #[test]
+    fn budget_guard_pre_and_post_do_not_double_inject_or_spam_ask_into_rx_cache() {
+        let tmp = TempDir::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        cfg.runtime.budget_max_tool_calls = 10;
+        let bg = cfg.runtime.budget_guard_config();
+        let sid = format!("sess-bg-nodup-{}", uuid::Uuid::new_v4().simple());
+        let payload = json!({ "conversationId": sid });
+
+        // 预置 7 次调用，第 8 次跨越 80% -> Warn
+        for _ in 0..7 {
+            crate::hooks::budget_guard::record_tool_outcome(&cfg, &bg, &sid, "read_file", true);
+        }
+        // PreToolUse at 7/10 (Ok) -> None; PostToolUse -> 8/10 (Warn, should_notify=true) -> 1 条 rx_cache
+        assert!(check_budget_guard(&cfg, &payload, &sid).is_none());
+        record_guardrails_post_success(&cfg, &payload, &sid, "read_file", &json!({}));
+        let first_hint = crate::hooks::prescription::pop_rx_cache(&payload);
+        assert!(first_hint.as_deref().is_some_and(|s| s.contains("预算护栏")));
+
+        // 第 9 次调用仍处 Warn，但 PreToolUse 不再写 rx_cache，PostToolUse 节流不再写 rx_cache
+        assert!(check_budget_guard(&cfg, &payload, &sid).is_none());
+        record_guardrails_post_success(&cfg, &payload, &sid, "read_file", &json!({}));
+        assert!(crate::hooks::prescription::pop_rx_cache(&payload).is_none());
+
+        // 第 10 次跨越 100% -> Ask 仅由 PreToolUse 承接，PostToolUse 不再重复写 rx_cache
+        record_guardrails_post_success(&cfg, &payload, &sid, "read_file", &json!({}));
+        assert!(crate::hooks::prescription::pop_rx_cache(&payload).is_none());
+        let ask = check_budget_guard(&cfg, &payload, &sid);
+        assert_eq!(ask.as_ref().and_then(|v| v["decision"].as_str()), Some("ask"));
     }
 }

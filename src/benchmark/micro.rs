@@ -284,6 +284,22 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
         let summary = engine.export_to_parquet("assets", &export_path.to_string_lossy())?;
         let elapsed_us = t.elapsed().as_micros();
         let sla = if is_debug { 1_000_000 } else { 150_000 };
+        let is_real_parquet = summary.format.eq_ignore_ascii_case("parquet")
+            && summary.fallback_warning.is_none();
+        let detail = if is_real_parquet {
+            format!("DuckDB 1000 条资产导出 Parquet ({} bytes)", summary.file_size_bytes)
+        } else {
+            let reason = summary
+                .fallback_warning
+                .as_deref()
+                .unwrap_or("non-parquet output");
+            format!(
+                "DuckDB 1000 条资产导出回退为 {} ({} bytes): {}",
+                summary.format.to_uppercase(),
+                summary.file_size_bytes,
+                reason
+            )
+        };
         results.push(MicroBenchResult {
             id: "M5".into(),
             name: "micro_duckdb_parquet".into(),
@@ -293,8 +309,8 @@ pub fn run_all_micro_benchmarks() -> Result<Vec<MicroBenchResult>> {
             p95_us: elapsed_us,
             p99_us: elapsed_us,
             sla_limit_us: sla,
-            passed: elapsed_us < sla && summary.row_count == 1000,
-            detail: format!("DuckDB 1000 条资产导出 Parquet ({} bytes)", summary.file_size_bytes),
+            passed: is_real_parquet && elapsed_us < sla && summary.row_count == 1000,
+            detail,
         });
     }
 

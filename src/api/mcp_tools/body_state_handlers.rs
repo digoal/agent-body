@@ -234,12 +234,13 @@ impl McpToolRegistry {
                     bail!("action=memory_restore 必须提供 memory_id");
                 };
                 let trust_level = arg_str(args, "trust_level");
-                let restored = crate::memory::MemoryDemoteEngine::restore_memory(
+                let mut restored = crate::memory::MemoryDemoteEngine::restore_memory(
                     &self.storage,
                     memory_id,
                     trust_level,
                     "mcp",
                 )?;
+                restored.embedding.clear();
                 pretty_json(&json!({ "restored": true, "memory": restored }))
             }
             "memory_demoted" => {

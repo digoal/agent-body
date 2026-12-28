@@ -62,20 +62,53 @@ pub(crate) fn handle_audit_chain_verify_at(
         .and_then(|s| s.trim().parse::<usize>().ok())
         .unwrap_or(500)
         .min(50_000);
-    match crate::storage::canonical::reconcile_audit_projection_digest(storage.as_ref(), limit) {
-        Ok(digest) => HttpResponse::json(
-            StatusCode::OK,
-            &serde_json::json!({
-                "ok": rep.ok && digest.in_sync,
-                "chain": rep,
-                "canonical_projection": digest,
-            }),
-        ),
-        Err(e) => api::WebResponse::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("canonical projection digest failed: {}", e),
-        ),
-    }
+    let digest = match crate::storage::canonical::reconcile_audit_projection_digest(storage.as_ref(), limit) {
+        Ok(d) => d,
+        Err(e) => {
+            return api::WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("canonical projection digest failed: {}", e),
+            );
+        }
+    };
+    let canonical_records: Vec<_> = match crate::storage::canonical::load_canonical_audit_events(storage.as_ref()) {
+        Ok(events) => events.into_iter().map(|payload| payload.audit_record).collect(),
+        Err(e) => {
+            return api::WebResponse::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("load canonical audit events failed: {}", e),
+            );
+        }
+    };
+    let expected_chain_events = canonical_records
+        .iter()
+        .filter(|rec| crate::audit::chain::should_record_in_chain(rec))
+        .count();
+    let (actual_chain_events, chain_first_diff) =
+        match crate::audit::chain_projection::check(path, &canonical_records) {
+            Ok(res) => res,
+            Err(e) => {
+                return api::WebResponse::error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("chain projection coverage check failed: {}", e),
+                );
+            }
+        };
+    let chain_in_sync = chain_first_diff.is_none();
+    HttpResponse::json(
+        StatusCode::OK,
+        &serde_json::json!({
+            "ok": rep.ok && digest.in_sync && chain_in_sync,
+            "chain": rep,
+            "canonical_projection": digest,
+            "chain_coverage": {
+                "expected_chain_events": expected_chain_events,
+                "actual_chain_events": actual_chain_events,
+                "in_sync": chain_in_sync,
+                "first_difference": chain_first_diff,
+            },
+        }),
+    )
 }
 
 /// 只读 Webhook/Transcript Token 归因端点 (`GET /api/v1/hooks/token-audit`)
@@ -1136,7 +1169,15 @@ mod tests {
         assert!(default_val.get("chain").is_none());
         assert!(default_val.get("canonical_projection").is_none());
 
-        // 2. reconcile_projection=1 in sync with dual-written canonical + projection
+        // 2. reconcile_projection=1 in sync after rebuilding chain projection from canonical events
+        let canonical_records: Vec<_> =
+            crate::storage::canonical::load_canonical_audit_events(provider.as_ref())
+                .expect("load canonical")
+                .into_iter()
+                .map(|payload| payload.audit_record)
+                .collect();
+        crate::audit::chain_projection::rebuild(&ledger_path, &canonical_records)
+            .expect("rebuild chain projection");
         let resp_sync = handle_audit_chain_verify_at(
             &make_get(vec![("reconcile_projection", "1")]),
             provider.clone(),
@@ -1150,6 +1191,7 @@ mod tests {
         assert_eq!(sync_val["canonical_projection"]["in_sync"], true);
         assert_eq!(sync_val["canonical_projection"]["canonical_count"], 3);
         assert_eq!(sync_val["canonical_projection"]["projection_count"], 3);
+        assert_eq!(sync_val["chain_coverage"]["in_sync"], true);
 
         // 3. reconcile_projection=true with limit=2 trims both sides symmetrically
         let resp_lim = handle_audit_chain_verify_at(
@@ -1187,5 +1229,25 @@ mod tests {
         assert_eq!(drift_val["chain"]["ok"], true);
         assert_eq!(drift_val["canonical_projection"]["in_sync"], false);
         assert_eq!(drift_val["canonical_projection"]["missing_in_canonical"], 1);
+
+        // 5. Truncated chain file keeps chain.ok=true but chain_coverage.in_sync=false => ok=false
+        let lines: Vec<String> = std::fs::read_to_string(&ledger_path)
+            .expect("read ledger")
+            .lines()
+            .take(1)
+            .map(str::to_string)
+            .collect();
+        std::fs::write(&ledger_path, format!("{}\n", lines.join("\n"))).expect("truncate ledger");
+        let resp_cov = handle_audit_chain_verify_at(
+            &make_get(vec![("reconcile_projection", "1"), ("limit", "0")]),
+            provider.clone(),
+            &ledger_path,
+        );
+        assert_eq!(resp_cov.status, StatusCode::OK);
+        let cov_val: serde_json::Value =
+            serde_json::from_slice(&resp_cov.body).expect("cov json");
+        assert_eq!(cov_val["chain"]["ok"], true);
+        assert_eq!(cov_val["chain_coverage"]["in_sync"], false);
+        assert_eq!(cov_val["ok"], false);
     }
 }

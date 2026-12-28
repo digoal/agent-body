@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs::{self, File, OpenOptions};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -145,6 +146,148 @@ impl fmt::Debug for AtomicTaskClaimRegistry {
     }
 }
 
+struct TaskClaimFsLock(File);
+
+impl Drop for TaskClaimFsLock {
+    fn drop(&mut self) {
+        if let Err(err) = self.0.unlock() {
+            eprintln!("[TaskClaim][WARN] 释放跨进程文件锁失败: {}", err);
+        }
+    }
+}
+
+fn acquire_cross_process_lock(storage: &Storage) -> Option<TaskClaimFsLock> {
+    let data_dir = crate::body::capsule_lease::resolve_storage_data_dir(storage)?;
+    let tmp_dir = data_dir.join("tmp");
+    if let Err(err) = fs::create_dir_all(&tmp_dir) {
+        eprintln!(
+            "[TaskClaim][WARN] 创建锁目录失败 ({}): {}",
+            tmp_dir.display(),
+            err
+        );
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700)) {
+            eprintln!(
+                "[TaskClaim][WARN] 设置锁目录权限失败 ({}): {}",
+                tmp_dir.display(),
+                err
+            );
+        }
+    }
+    let lock_path = tmp_dir.join("ab_task_claim.lock");
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = match opts.open(&lock_path) {
+        Ok(f) => f,
+        Err(err) => {
+            eprintln!(
+                "[TaskClaim][WARN] 打开跨进程锁文件失败 ({}): {}",
+                lock_path.display(),
+                err
+            );
+            return None;
+        }
+    };
+    if let Err(err) = file.lock() {
+        eprintln!(
+            "[TaskClaim][WARN] 获取跨进程独占文件锁失败 ({}): {}",
+            lock_path.display(),
+            err
+        );
+        return None;
+    }
+    Some(TaskClaimFsLock(file))
+}
+
+fn replay_state_from_storage(storage: &Storage) -> Result<RegistryState, String> {
+    let events = storage
+        .provider()
+        .event_query(&EventQueryFilter {
+            stream: Some(TASK_CLAIM_EVENT_STREAM.to_string()),
+            limit: 100_000,
+            ..Default::default()
+        })
+        .map_err(|err| err.to_string())?;
+
+    let mut state = RegistryState::default();
+    for ev in events {
+        let Some(task_id) = ev
+            .payload
+            .get("task_id")
+            .and_then(|v| v.as_str())
+            .or(ev.entity_id.as_deref())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if ev.event_type == "task_claim.conflict" {
+            continue;
+        }
+        let fencing_token = ev
+            .payload
+            .get("fencing_token")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if fencing_token == 0 {
+            continue;
+        }
+        match ev.event_type.as_str() {
+            "task_claim.claimed" | "task_claim.renewed" => {
+                let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
+                if fencing_token > *entry {
+                    *entry = fencing_token;
+                }
+                let agent_id = ev
+                    .payload
+                    .get("agent_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if agent_id.is_empty() {
+                    continue;
+                }
+                let claimed_at = ev
+                    .payload
+                    .get("claimed_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&ev.occurred_at)
+                    .to_string();
+                state.active.insert(
+                    task_id.clone(),
+                    TaskClaim {
+                        task_id,
+                        agent_id,
+                        fencing_token,
+                        claimed_at,
+                    },
+                );
+            }
+            "task_claim.released" => {
+                let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
+                if fencing_token > *entry {
+                    *entry = fencing_token;
+                }
+                if let Some(existing) = state.active.get(&task_id) {
+                    if existing.fencing_token == fencing_token {
+                        state.active.remove(&task_id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(state)
+}
+
 impl AtomicTaskClaimRegistry {
     pub fn new() -> Self {
         Self::default()
@@ -152,85 +295,10 @@ impl AtomicTaskClaimRegistry {
 
     /// 打开持久化任务认领注册表：从既有 `kernel_event_log` 的 `"task_claim"` 流按 `epoch_seq ASC` 重放活跃租约与单调 `highest_token`。
     pub fn open_persistent(storage: Arc<Storage>) -> Result<Self> {
-        let events = storage
-            .provider()
-            .event_query(&EventQueryFilter {
-                stream: Some(TASK_CLAIM_EVENT_STREAM.to_string()),
-                limit: 100_000,
-                ..Default::default()
-            })
-            .unwrap_or_else(|err| {
-                eprintln!("[TaskClaim][WARN] 回放 task_claim 事件流失败，降级为空状态: {}", err);
-                Vec::new()
-            });
-
-        let mut state = RegistryState::default();
-        for ev in events {
-            let Some(task_id) = ev
-                .payload
-                .get("task_id")
-                .and_then(|v| v.as_str())
-                .or(ev.entity_id.as_deref())
-                .map(str::to_string)
-            else {
-                continue;
-            };
-            if ev.event_type == "task_claim.conflict" {
-                continue;
-            }
-            let fencing_token = ev
-                .payload
-                .get("fencing_token")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            if fencing_token == 0 {
-                continue;
-            }
-            match ev.event_type.as_str() {
-                "task_claim.claimed" | "task_claim.renewed" => {
-                    let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
-                    if fencing_token > *entry {
-                        *entry = fencing_token;
-                    }
-                    let agent_id = ev
-                        .payload
-                        .get("agent_id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if agent_id.is_empty() {
-                        continue;
-                    }
-                    let claimed_at = ev
-                        .payload
-                        .get("claimed_at")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(&ev.occurred_at)
-                        .to_string();
-                    state.active.insert(
-                        task_id.clone(),
-                        TaskClaim {
-                            task_id,
-                            agent_id,
-                            fencing_token,
-                            claimed_at,
-                        },
-                    );
-                }
-                "task_claim.released" => {
-                    let entry = state.highest_token.entry(task_id.clone()).or_insert(0);
-                    if fencing_token > *entry {
-                        *entry = fencing_token;
-                    }
-                    if let Some(existing) = state.active.get(&task_id) {
-                        if existing.fencing_token == fencing_token {
-                            state.active.remove(&task_id);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
+        let state = replay_state_from_storage(&storage).unwrap_or_else(|err| {
+            eprintln!("[TaskClaim][WARN] 回放 task_claim 事件流失败，降级为空状态: {}", err);
+            RegistryState::default()
+        });
 
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
@@ -362,6 +430,12 @@ impl AtomicTaskClaimRegistry {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let fs_lock = self.storage.as_deref().and_then(acquire_cross_process_lock);
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
 
         if let Some(existing) = guard.active.get(task_id) {
             let err = ClaimError::AlreadyClaimed {
@@ -369,6 +443,7 @@ impl AtomicTaskClaimRegistry {
                 holder: existing.agent_id.clone(),
                 holder_token: existing.fencing_token,
             };
+            drop(fs_lock);
             drop(guard);
             self.persist_conflict_event_best_effort(task_id, agent_id, fencing_token, "already_claimed");
             self.record_telemetry_best_effort("claim_conflict", "conflict_rejected", &format!("task={task_id};reason=already_claimed"));
@@ -381,6 +456,7 @@ impl AtomicTaskClaimRegistry {
                     provided: fencing_token,
                     current: highest,
                 };
+                drop(fs_lock);
                 drop(guard);
                 self.persist_conflict_event_best_effort(task_id, agent_id, fencing_token, "stale_token");
                 self.record_telemetry_best_effort("claim_conflict", "conflict_rejected", &format!("task={task_id};reason=stale_token"));
@@ -398,8 +474,10 @@ impl AtomicTaskClaimRegistry {
             .highest_token
             .insert(task_id.to_string(), fencing_token);
         guard.active.insert(task_id.to_string(), claim.clone());
-        drop(guard);
+        // 持跨进程独占锁期间先提交 SQLite 事件，确保后续竞争者回放必然可见
         self.persist_event_best_effort("task_claim.claimed", &claim);
+        drop(fs_lock);
+        drop(guard);
         self.record_telemetry_best_effort("claim", "claimed", &format!("task={task_id};token={fencing_token}"));
         Ok(claim)
     }
@@ -416,6 +494,12 @@ impl AtomicTaskClaimRegistry {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let fs_lock = self.storage.as_deref().and_then(acquire_cross_process_lock);
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
 
         let Some(existing) = guard.active.get(task_id).cloned() else {
             return Err(ClaimError::NotFound {
@@ -449,8 +533,9 @@ impl AtomicTaskClaimRegistry {
             ..existing
         };
         guard.active.insert(task_id.to_string(), updated.clone());
-        drop(guard);
         self.persist_event_best_effort("task_claim.renewed", &updated);
+        drop(fs_lock);
+        drop(guard);
         self.record_telemetry_best_effort("renew", "ok", &format!("task={task_id};token={fencing_token}"));
         Ok(updated)
     }
@@ -467,6 +552,12 @@ impl AtomicTaskClaimRegistry {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let fs_lock = self.storage.as_deref().and_then(acquire_cross_process_lock);
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
 
         let Some(existing) = guard.active.get(task_id) else {
             return Err(ClaimError::NotFound {
@@ -479,6 +570,7 @@ impl AtomicTaskClaimRegistry {
                 holder: existing.agent_id.clone(),
                 caller: agent_id.to_string(),
             };
+            drop(fs_lock);
             drop(guard);
             self.record_telemetry_best_effort("release_conflict", "conflict_rejected", &format!("task={task_id};reason=not_holder"));
             return Err(err);
@@ -489,14 +581,16 @@ impl AtomicTaskClaimRegistry {
                 provided: fencing_token,
                 current: existing.fencing_token,
             };
+            drop(fs_lock);
             drop(guard);
             self.record_telemetry_best_effort("release_conflict", "conflict_rejected", &format!("task={task_id};reason=stale_token"));
             return Err(err);
         }
         match guard.active.remove(task_id) {
             Some(removed) => {
-                drop(guard);
                 self.persist_event_best_effort("task_claim.released", &removed);
+                drop(fs_lock);
+                drop(guard);
                 self.record_telemetry_best_effort("release", "released", &format!("task={task_id};token={fencing_token}"));
                 Ok(removed)
             }
@@ -508,19 +602,29 @@ impl AtomicTaskClaimRegistry {
 
     /// 查询当前活跃认领记录
     pub fn get(&self, task_id: &str) -> Option<TaskClaim> {
-        let guard = self
+        let mut guard = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
         guard.active.get(task_id).cloned()
     }
 
     /// 列出全部活跃认领记录
     pub fn list_active(&self) -> Vec<TaskClaim> {
-        let guard = self
+        let mut guard = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ref storage) = self.storage {
+            if let Ok(fresh) = replay_state_from_storage(storage) {
+                *guard = fresh;
+            }
+        }
         guard.active.values().cloned().collect()
     }
 }
@@ -652,5 +756,42 @@ mod tests {
             assert!(ht.iter().any(|e| e.event.outcome == "conflict_rejected"));
             assert!(ht.iter().any(|e| e.event.outcome == "released"));
         }
+    }
+
+    #[test]
+    fn test_persistent_task_claim_cross_instance_concurrent_race_single_winner() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("body.db");
+        {
+            let _init = Storage::open(&db_path).expect("init db");
+        }
+        let tid = generate_short_task_id("ns", "race", "multi", "1");
+        let workers = 8usize;
+        let barrier = Arc::new(std::sync::Barrier::new(workers));
+        let mut handles = Vec::with_capacity(workers);
+
+        for i in 0..workers {
+            let db = db_path.clone();
+            let b = Arc::clone(&barrier);
+            let task_id = tid.clone();
+            handles.push(std::thread::spawn(move || {
+                let storage = Arc::new(Storage::open(&db).expect("open worker db"));
+                let reg = AtomicTaskClaimRegistry::open_persistent(storage).expect("open reg");
+                b.wait();
+                reg.claim(&task_id, &format!("agent-{i}"), 1)
+            }));
+        }
+
+        let mut winners = 0usize;
+        let mut conflicts = 0usize;
+        for h in handles {
+            match h.join().expect("thread join") {
+                Ok(_) => winners += 1,
+                Err(ClaimError::AlreadyClaimed { .. }) => conflicts += 1,
+                Err(other) => panic!("unexpected error in concurrent claim race: {other}"),
+            }
+        }
+        assert_eq!(winners, 1, "strictly one winner allowed across independent instances");
+        assert_eq!(conflicts, workers - 1, "all losing instances must see AlreadyClaimed");
     }
 }

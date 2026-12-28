@@ -516,17 +516,27 @@ fn handle_session_start(
     payload: &Value,
     client_name: &str,
 ) -> Result<Value> {
-    if let Some(session_id) = payload
+    let session_id = payload
         .get("conversationId")
+        .or_else(|| payload.get("session_id"))
+        .or_else(|| payload.get("sessionId"))
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
+        .filter(|id| !id.is_empty());
+    let session_source = payload
+        .get("sessionSource")
+        .or_else(|| payload.get("source"))
+        .and_then(|v| v.as_str())
+        .map(str::trim);
+    if let Some(sid) = session_id {
+        if matches!(session_source, Some("compact" | "clear")) {
+            crate::hooks::budget_guard::reset_budget_state(cfg, sid);
+        }
         crate::session::events::append_best_effort(
             storage,
-            crate::session::events::started_event_id(session_id),
+            crate::session::events::started_event_id(sid),
             "session.started",
-            session_id,
+            sid,
             serde_json::json!({ "source": "hook_session_start" }),
         );
     }
@@ -1151,6 +1161,38 @@ mod tests {
         assert!(msg.contains("v1_legacy_billing 已废弃"), "{}", msg);
         assert!(msg.contains("续期排查可直接从 make test 切入验证"), "{}", msg);
         assert!(msg.chars().count() <= 1300, "chars={}", msg.chars().count());
+    }
+
+    #[test]
+    fn test_session_start_compact_resets_budget_guard_state() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let mut cfg = Config::default();
+        cfg.workspace.temp_dir = tmp.path().join("tmp");
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let bg = cfg.runtime.budget_guard_config();
+        let sid = "conv-compact-reset-test";
+
+        for _ in 0..5 {
+            crate::hooks::budget_guard::record_tool_outcome(&cfg, &bg, sid, "read_file", true);
+        }
+        assert_eq!(
+            crate::hooks::budget_guard::inspect_budget_state(&cfg, sid)
+                .expect("state exists")
+                .tool_calls,
+            5
+        );
+
+        let _ = handle_session_start(
+            &cfg,
+            &storage,
+            &json!({ "conversationId": sid, "sessionSource": "compact" }),
+            "claude",
+        )
+        .expect("session_start compact");
+        assert!(
+            crate::hooks::budget_guard::inspect_budget_state(&cfg, sid).is_none(),
+            "budget state must be reset on compact"
+        );
     }
 
     #[test]

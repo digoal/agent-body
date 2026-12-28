@@ -14,6 +14,7 @@ use crate::body::ifc_vault::{
 use crate::hooks::bus::{
     BusContext, BusInvocation, BusVerdict, MiddlewareOutcome, MiddlewarePhase, ReflexMiddleware,
 };
+use crate::scanner::redactor::SecretRedactor;
 
 /// `Pre` 阶段：IFC 双标签信息流与 `secret_ref://` Vault 出站守卫
 pub struct IfcGuardMiddleware {
@@ -557,7 +558,8 @@ impl ReflexMiddleware for IfcOutputScrubMiddleware {
         else {
             return MiddlewareOutcome::Continue;
         };
-        let scrubbed = self.vault.scrub_context_payload(&raw_text);
+        let vault_scrubbed = self.vault.scrub_context_payload(&raw_text);
+        let scrubbed = SecretRedactor::redact_preserving_newlines(&vault_scrubbed);
         if scrubbed != raw_text {
             ctx.metadata
                 .insert("response_text".to_string(), Value::String(scrubbed));

@@ -847,6 +847,27 @@ pub fn inspect_taint_status(cfg: &Config, session_id: Option<&str>) -> Result<Va
     Ok(json!({ "ttl_secs": TAINT_TTL_SECS, "active_count": sessions.len(), "sessions": sessions }))
 }
 
+/// 供 MCP Gateway Post 阶段等非 Hook 入口显式标记会话不可信外部输入污点。
+pub fn record_untrusted_source(cfg: &Config, session_id: &str, tool_name: &str, source: &str) {
+    let sid = session_id.trim();
+    if sid.is_empty() {
+        return;
+    }
+    let now_epoch = Utc::now().timestamp();
+    let mut state = load_live_state(cfg, sid, now_epoch).unwrap_or_else(|| SessionTaintState {
+        session_id: sid.to_string(),
+        updated_at_epoch: now_epoch,
+        ..Default::default()
+    });
+    let tool_lower = tool_name.trim().to_ascii_lowercase();
+    state.untrusted_data = true;
+    let changed = push_event(&mut state.untrusted_sources, &tool_lower, source, now_epoch);
+    state.updated_at_epoch = now_epoch;
+    if changed {
+        save_state(cfg, &state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

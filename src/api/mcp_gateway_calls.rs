@@ -216,9 +216,16 @@ impl McpGatewayServer {
         // 剥离一次性带外审批令牌，绝不将 approval_token 转发给第三方上游 MCP 进程
         let forward_args = strip_ephemeral_auth_fields(&arguments);
 
-        // 2.5. 幂等去重守卫：仅对潜在写副作用工具查重，只读/dry_run/R1 预演零开销豁免
-        let idem_args =
-            (!is_stage_only && is_mutating_tool(tool_name, &forward_args)).then(|| forward_args.clone());
+        // 2.5. 幂等去重守卫：仅对潜在写副作用工具查重，只读/readOnlyHint/dry_run/R1 预演零开销豁免
+        let tool_is_readonly_hint = tool_entry
+            .get("annotations")
+            .and_then(|a| a.get("readOnlyHint"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let idem_args = (!is_stage_only
+            && !tool_is_readonly_hint
+            && is_mutating_tool(tool_name, &forward_args))
+        .then(|| forward_args.clone());
         if let Some(ref guarded_args) = idem_args {
             let idem_in = IdempotencyCheckInput::new(
                 &managed.cfg.name,
@@ -358,7 +365,14 @@ impl McpGatewayServer {
                 eprintln!("[IdempotencyGuard][WARN] 提交幂等锁状态异常: {}", idem_err);
             }
         }
-        self.apply_post_middlewares_to_result(&mut upstream_result, &mut ctx, &inv, is_err);
+        let qualified_tool = format!("{}__{}", managed.cfg.name, tool_name);
+        self.apply_post_middlewares_to_result(
+            &mut upstream_result,
+            &mut ctx,
+            &inv,
+            is_err,
+            Some((&self.host_cfg, &self.session_id, &qualified_tool)),
+        );
         attach_gateway_annotations(&mut upstream_result, &ctx);
 
         // 5. Observe 阶段：记录轨迹 + 双域规范审计（上游返回 isError=true 计入失败/阻断轨迹）
@@ -404,11 +418,15 @@ impl McpGatewayServer {
         ctx: &mut BusContext,
         inv: &BusInvocation,
         is_err: bool,
+        prompt_guard: Option<(&crate::config::Config, &str, &str)>,
     ) {
         crate::api::mcp_gateway_post::apply_post_middlewares_to_result(
-            &self.vault,
-            self.gateway_cfg.distill_max_lines,
-            self.gateway_cfg.distill_max_bytes,
+            crate::api::mcp_gateway_post::PostMiddlewareConfig {
+                vault: &self.vault,
+                distill_max_lines: self.gateway_cfg.distill_max_lines,
+                distill_max_bytes: self.gateway_cfg.distill_max_bytes,
+                prompt_guard,
+            },
             result,
             ctx,
             inv,
@@ -439,7 +457,7 @@ impl McpGatewayServer {
         let mut is_err = false;
         if let Some(result_val) = resp_val.get_mut("result") {
             is_err = result_val.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
-            self.apply_post_middlewares_to_result(result_val, &mut ctx, &inv, is_err);
+            self.apply_post_middlewares_to_result(result_val, &mut ctx, &inv, is_err, None);
             attach_gateway_annotations(result_val, &ctx);
         } else if resp_val.get("error").is_some_and(|e| !e.is_null()) {
             is_err = true;
@@ -495,7 +513,9 @@ impl McpGatewayServer {
         stage: &str,
         t0: Instant,
     ) -> Value {
-        self.trajectory.record_outcome(inv, verdict.is_deny());
+        if stage != "idempotency_guard" {
+            self.trajectory.record_outcome(inv, verdict.is_deny());
+        }
         self.record_observe(ctx, inv, Some(&verdict), Some(stage), t0);
         connector.encode(&verdict).unwrap_or_else(|_| json!({ "isError": true }))
     }

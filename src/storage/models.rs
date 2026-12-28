@@ -127,7 +127,7 @@ pub struct MemoryRecord {
     pub weight: f32,
     pub pinned: bool,
     pub status: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub embedding: Vec<f32>,
     #[serde(default = "default_memory_provenance")]
     pub provenance: String,

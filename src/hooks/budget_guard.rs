@@ -53,6 +53,8 @@ pub struct BudgetGuardDecision {
     pub consecutive_failures: u32,
     pub max_consecutive_failures: u32,
     pub message: Option<String>,
+    #[serde(default)]
+    pub should_notify: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -64,6 +66,10 @@ pub struct SessionBudgetState {
     pub total_failures: u32,
     pub warned_tool_calls: bool,
     pub warned_failures: bool,
+    #[serde(default)]
+    pub last_warned_call: u32,
+    #[serde(default)]
+    pub last_asked_call: u32,
 }
 
 fn load_state(cfg: &Config, sid: &str, now: i64) -> Option<SessionBudgetState> {
@@ -86,6 +92,7 @@ fn ok_decision(bg_cfg: &BudgetGuardConfig) -> BudgetGuardDecision {
         consecutive_failures: 0,
         max_consecutive_failures: bg_cfg.max_consecutive_failures,
         message: None,
+        should_notify: false,
     }
 }
 
@@ -110,10 +117,18 @@ fn evaluate_state(state: &SessionBudgetState, bg_cfg: &BudgetGuardConfig) -> Bud
     } else {
         (BudgetLevel::Ok, None)
     };
+    let should_notify = level == BudgetLevel::Ask;
     BudgetGuardDecision {
         level, tool_calls: calls, max_tool_calls: max_calls,
-        consecutive_failures: fails, max_consecutive_failures: max_fails, message,
+        consecutive_failures: fails, max_consecutive_failures: max_fails, message, should_notify,
     }
+}
+
+fn warn_failure_threshold(max_consecutive_failures: u32) -> u32 {
+    if max_consecutive_failures == 0 {
+        return 0;
+    }
+    ((max_consecutive_failures as u64) * (BUDGET_WARN_PERCENT as u64)).div_ceil(100) as u32
 }
 
 /// 记录一次工具调用结果并返回当前预算等级；成功时清零 `consecutive_failures`。
@@ -134,25 +149,50 @@ pub fn record_tool_outcome(
         state.total_failures = state.total_failures.saturating_add(1);
     }
     state.updated_at_epoch = now;
-    let decision = evaluate_state(&state, bg_cfg);
+    let mut decision = evaluate_state(&state, bg_cfg);
+    let cadence = (bg_cfg.max_tool_calls / 10).max(5);
     let detail = format!("calls={}/{} fails={}/{}", state.tool_calls, bg_cfg.max_tool_calls, state.consecutive_failures, bg_cfg.max_consecutive_failures);
     match decision.level {
         BudgetLevel::Ask => {
+            let first_cross = state.last_asked_call == 0;
+            let fail_exact = bg_cfg.max_consecutive_failures > 0
+                && state.consecutive_failures == bg_cfg.max_consecutive_failures;
+            let cadence_hit = state.tool_calls.saturating_sub(state.last_asked_call) >= cadence;
+            let emit = first_cross || fail_exact || cadence_hit;
+            if emit {
+                state.last_asked_call = state.tool_calls;
+            }
+            decision.should_notify = emit;
             save_state(cfg, &state);
-            record_feature_event_best_effort("budget_guard", &current_client_label(), tool_name, "budget_ask", "exceeded", &detail);
+            if emit {
+                record_feature_event_best_effort("budget_guard", &current_client_label(), tool_name, "budget_ask", "exceeded", &detail);
+            }
         }
         BudgetLevel::Warn => {
             let c80 = reached_ratio(state.tool_calls, bg_cfg.max_tool_calls, BUDGET_WARN_PERCENT);
             let f80 = reached_ratio(state.consecutive_failures, bg_cfg.max_consecutive_failures, BUDGET_WARN_PERCENT);
-            let emit = (c80 && !state.warned_tool_calls) || (f80 && !state.warned_failures);
+            let fail_exact = f80
+                && state.consecutive_failures == warn_failure_threshold(bg_cfg.max_consecutive_failures);
+            let first_cross = state.last_warned_call == 0
+                || (c80 && !state.warned_tool_calls)
+                || (f80 && !state.warned_failures);
+            let cadence_hit = state.tool_calls.saturating_sub(state.last_warned_call) >= cadence;
+            let emit = first_cross || fail_exact || cadence_hit;
             if c80 { state.warned_tool_calls = true; }
             if f80 { state.warned_failures = true; }
+            if emit {
+                state.last_warned_call = state.tool_calls;
+            }
+            decision.should_notify = emit;
             save_state(cfg, &state);
             if emit {
                 record_feature_event_best_effort("budget_guard", &current_client_label(), tool_name, "budget_warn", "warn", &detail);
             }
         }
-        BudgetLevel::Ok => save_state(cfg, &state),
+        BudgetLevel::Ok => {
+            decision.should_notify = false;
+            save_state(cfg, &state);
+        }
     }
     decision
 }
@@ -232,5 +272,32 @@ mod tests {
         let d = record_tool_outcome(&cfg, &bg, "b3", "run_command", false);
         assert_eq!(d.level, BudgetLevel::Ok);
         assert!(d.message.is_none());
+        assert!(!d.should_notify);
+    }
+
+    #[test]
+    fn warn_and_ask_notifications_are_throttled_by_cadence() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_cfg(&tmp);
+        let bg = BudgetGuardConfig { enabled: true, max_tool_calls: 10, max_consecutive_failures: 8 };
+        for _ in 0..7 {
+            let d = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
+            assert!(!d.should_notify);
+        }
+        let w1 = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
+        assert_eq!(w1.level, BudgetLevel::Warn);
+        assert!(w1.should_notify);
+
+        let w2 = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
+        assert_eq!(w2.level, BudgetLevel::Warn);
+        assert!(!w2.should_notify, "consecutive warn must be throttled");
+
+        let a1 = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
+        assert_eq!(a1.level, BudgetLevel::Ask);
+        assert!(a1.should_notify);
+
+        let a2 = record_tool_outcome(&cfg, &bg, "b-throttle", "read_file", true);
+        assert_eq!(a2.level, BudgetLevel::Ask);
+        assert!(!a2.should_notify, "consecutive ask must be throttled");
     }
 }

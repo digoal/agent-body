@@ -139,6 +139,26 @@ fn render_claude_response(
                 }
             })
         }
+        "stop" => {
+            let (is_block, reason, combined_note) = extract_stop_messages(canonical);
+            if is_block {
+                json!({
+                    "decision": "block",
+                    "reason": reason.unwrap_or_else(|| "VerifyGate blocked stop".to_string()),
+                })
+            } else if let Some(note) = combined_note {
+                json!({ "systemMessage": note })
+            } else {
+                json!({})
+            }
+        }
+        "session_end" => {
+            if let Some(msg) = extract_inject_text(canonical) {
+                json!({ "systemMessage": msg })
+            } else {
+                json!({})
+            }
+        }
         _ => json!({}),
     }
 }
@@ -213,6 +233,29 @@ fn render_cursor_response(
                 json!({})
             }
         }
+        "stop" => {
+            let (is_block, reason, combined_note) = extract_stop_messages(canonical);
+            if is_block {
+                let msg = reason.unwrap_or_else(|| "VerifyGate blocked stop".to_string());
+                json!({
+                    "decision": "block",
+                    "reason": msg,
+                    "followup_message": msg,
+                    "agent_message": msg,
+                })
+            } else if let Some(note) = combined_note {
+                json!({ "agent_message": note })
+            } else {
+                json!({})
+            }
+        }
+        "session_end" => {
+            if let Some(msg) = extract_inject_text(canonical) {
+                json!({ "agent_message": msg })
+            } else {
+                json!({})
+            }
+        }
         _ => json!({}),
     }
 }
@@ -245,6 +288,26 @@ fn render_codex_hermes_response(
         "session_start" | "pre_invocation" | "user_prompt" | "user_prompt_submit" => {
             if let Some(msg) = extract_inject_text(canonical) {
                 json!({ "additional_context": msg })
+            } else {
+                json!({})
+            }
+        }
+        "stop" => {
+            let (is_block, reason, combined_note) = extract_stop_messages(canonical);
+            if is_block {
+                json!({
+                    "decision": "block",
+                    "reason": reason.unwrap_or_else(|| "VerifyGate blocked stop".to_string()),
+                })
+            } else if let Some(note) = combined_note {
+                json!({ "systemMessage": note })
+            } else {
+                json!({})
+            }
+        }
+        "session_end" => {
+            if let Some(msg) = extract_inject_text(canonical) {
+                json!({ "systemMessage": msg })
             } else {
                 json!({})
             }
@@ -298,6 +361,39 @@ fn build_claude_updated_input(raw_payload: &Value, overwrite: &Value) -> Value {
     Value::Object(updated)
 }
 
+fn extract_stop_messages(canonical: &Value) -> (bool, Option<String>, Option<String>) {
+    let is_block = canonical.get("decision").and_then(Value::as_str) == Some("block");
+    let reason = canonical
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut notes: Vec<String> = Vec::new();
+    let direct_note = canonical
+        .get("systemMessage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if !is_block { reason.clone() } else { None });
+    if let Some(n) = direct_note {
+        notes.push(n);
+    }
+    if let Some(injected) = extract_inject_text(canonical) {
+        if !notes.iter().any(|existing| existing == &injected) {
+            notes.push(injected);
+        }
+    }
+    let combined_note = if notes.is_empty() {
+        None
+    } else {
+        Some(notes.join("\n\n"))
+    };
+    (is_block, reason, combined_note)
+}
+
 fn extract_inject_text(canonical: &Value) -> Option<String> {
     canonical
         .get("injectSteps")
@@ -344,5 +440,77 @@ mod tests {
         // Hint must still be present for PreInvocation to consume via injectSteps
         let popped = pop_rx_cache(&norm);
         assert!(popped.as_deref().is_some_and(|s| s.contains("预算护栏")));
+    }
+
+    #[test]
+    fn stop_hook_renders_native_schemas_for_all_clients() {
+        let strict_block = json!({
+            "decision": "block",
+            "reason": "[agent-body 验证门禁] 存在未验证改动 src/lib.rs",
+        });
+        let warn_and_residue = json!({
+            "decision": "allow",
+            "reason": "[agent-body 验证门禁] 建议运行 cargo test",
+            "systemMessage": "[agent-body 验证门禁] 建议运行 cargo test",
+            "injectSteps": [{
+                "systemMessage": { "systemMessage": "[agent-body 临时残留] 检测到未清理目录" }
+            }]
+        });
+        let residue_only = json!({
+            "injectSteps": [{
+                "systemMessage": { "systemMessage": "[agent-body 临时残留] 检测到未清理目录" }
+            }]
+        });
+        let clean = json!({});
+
+        for client in [
+            BridgeClient::Agy,
+            BridgeClient::Claude,
+            BridgeClient::Cursor,
+            BridgeClient::Codex,
+            BridgeClient::Hermes,
+        ] {
+            let blocked = render_outgoing_response(client, "stop", &strict_block, &json!({}), &json!({}));
+            assert_eq!(blocked["decision"], "block", "client={client:?}");
+            assert!(
+                blocked["reason"].as_str().is_some_and(|s| s.contains("验证门禁")),
+                "client={client:?}"
+            );
+            if client == BridgeClient::Cursor {
+                assert!(blocked["followup_message"].as_str().is_some_and(|s| s.contains("验证门禁")));
+                assert!(blocked["agent_message"].as_str().is_some_and(|s| s.contains("验证门禁")));
+            }
+
+            let warned = render_outgoing_response(client, "stop", &warn_and_residue, &json!({}), &json!({}));
+            match client {
+                BridgeClient::Agy => {
+                    assert_eq!(warned, warn_and_residue);
+                }
+                BridgeClient::Cursor => {
+                    let msg = warned["agent_message"].as_str().expect("cursor agent_message");
+                    assert!(msg.contains("验证门禁"));
+                    assert!(msg.contains("临时残留"));
+                }
+                BridgeClient::Claude | BridgeClient::Codex | BridgeClient::Hermes => {
+                    let msg = warned["systemMessage"].as_str().expect("systemMessage");
+                    assert!(msg.contains("验证门禁"));
+                    assert!(msg.contains("临时残留"));
+                }
+            }
+
+            let res_out = render_outgoing_response(client, "stop", &residue_only, &json!({}), &json!({}));
+            match client {
+                BridgeClient::Agy => assert_eq!(res_out, residue_only),
+                BridgeClient::Cursor => {
+                    assert!(res_out["agent_message"].as_str().is_some_and(|s| s.contains("临时残留")));
+                }
+                BridgeClient::Claude | BridgeClient::Codex | BridgeClient::Hermes => {
+                    assert!(res_out["systemMessage"].as_str().is_some_and(|s| s.contains("临时残留")));
+                }
+            }
+
+            let empty = render_outgoing_response(client, "stop", &clean, &json!({}), &json!({}));
+            assert_eq!(empty, json!({}), "client={client:?}");
+        }
     }
 }

@@ -261,6 +261,9 @@ impl MemoryDemoteEngine {
                 .then_with(|| a.id.cmp(&b.id))
         });
         items.truncate(limit);
+        for rec in &mut items {
+            rec.embedding.clear();
+        }
         Ok(items)
     }
 }
@@ -458,5 +461,24 @@ mod tests {
                 "unexpected error for {status}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn list_demoted_strips_embedding_payload() {
+        let storage = Storage::open_in_memory().expect("open_in_memory");
+        let mem_id = "mem-demote-vec";
+        let vec768 = vec![0.123456_f32; 768];
+        let mem = make_recallable_mem(mem_id, "demoted vector payload regression", "active", vec768);
+        storage.insert_memory(&mem).expect("insert");
+
+        MemoryDemoteEngine::demote_memory(&storage, mem_id, "bad fact", true, "unit-test")
+            .expect("demote");
+
+        let demoted = MemoryDemoteEngine::list_demoted(&storage, 10).expect("list_demoted");
+        assert_eq!(demoted.len(), 1);
+        assert!(demoted[0].embedding.is_empty(), "list_demoted must clear embedding");
+        let json_str = serde_json::to_string(&demoted[0]).expect("serialize");
+        assert!(!json_str.contains("\"embedding\""), "JSON must omit empty embedding: {json_str}");
+        assert!(json_str.len() < 1024, "demoted JSON must stay compact (<1024B), got {}", json_str.len());
     }
 }
