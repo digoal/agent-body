@@ -1,6 +1,12 @@
 // Phase 87: 实时会话活动视图 — SSE 增量渲染 + 父子会话树 + 折叠调用流
 
 (function () {
+  // RFC 29：服务端返回「旧顶层字段 + 标准信封 {code,message,data}」双形态。
+  // 优先读 data（v1.7 起仅保留此形态）；旧服务端无 data 时回退顶层，前后端可独立升级。
+  function unwrapEnvelope(j) {
+    return j && typeof j === "object" && j.data && typeof j.data === "object" ? j.data : j;
+  }
+
   const sessionsState = {
     map: new Map(),
     es: null,
@@ -236,7 +242,7 @@
         headers: buildAuthHeaders(),
       });
       if (!resp.ok) return;
-      const data = await resp.json();
+      const data = unwrapEnvelope(await resp.json());
       sessionsState.map.clear();
       for (const row of data.active_sessions || []) {
         sessionsState.map.set(row.session_id, row);
@@ -418,7 +424,7 @@
       const url = `/api/v1/sessions/tool-stats?window_secs=${sessionsState.stmtWindowSecs}&top_n=10&buckets=8&sort_by=${encodeURIComponent(sessionsState.stmtSortBy)}`;
       const resp = await fetch(url, { headers: buildAuthHeaders() });
       if (!resp.ok) return;
-      const rep = await resp.json();
+      const rep = unwrapEnvelope(await resp.json());
       const badge = document.getElementById("statements-summary-badge");
       if (badge) {
         badge.textContent = `${rep.total_events || 0} 事件 · ${(rep.agent_p95_trends || []).length} Agent`;
@@ -617,7 +623,7 @@
       const url = `/api/v1/sessions/dashboard?ttl_secs=${sessionsState.ttlSecs}&limit=50&top_n=${sessionsState.dashTopN}`;
       const resp = await fetch(url, { headers: buildAuthHeaders() });
       if (!resp.ok) return;
-      applyDashboard(await resp.json());
+      applyDashboard(unwrapEnvelope(await resp.json()));
     } catch (e) {
       console.warn("[Dashboard] fetch failed:", e);
     }
