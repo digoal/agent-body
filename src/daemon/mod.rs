@@ -108,11 +108,14 @@ impl BodyDaemon {
 
     /// 启动常驻后台守护进程主循环
     pub async fn run(&self) -> Result<()> {
-        println!("╔═══════════════════════════════════════════════════════╗");
-        println!("║      Agent Body Daemon 已在后台启动运行       ║");
-        println!("╚═══════════════════════════════════════════════════════╝");
-        println!("数据目录:       {:?}", self.config.data_dir);
-        println!("数据库路径:     {:?}", self.config.db_path);
+        // JSON 日志模式下 stdout 保持纯结构化输出，Banner 仅在人类可读模式打印
+        if !crate::body::obs_log::is_json_log_mode() {
+            println!("╔═══════════════════════════════════════════════════════╗");
+            println!("║      Agent Body Daemon 已在后台启动运行       ║");
+            println!("╚═══════════════════════════════════════════════════════╝");
+            println!("数据目录:       {:?}", self.config.data_dir);
+            println!("数据库路径:     {:?}", self.config.db_path);
+        }
 
         // 0. 执行运行时环境依赖预检 (Preflight)
         // 在脱离 Tokio 上下文的独立 OS 线程中运行，避免内部 reqwest::blocking 与 Tokio 运行时死锁/忙等
