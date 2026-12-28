@@ -92,9 +92,15 @@ pub(crate) enum MeshCommands {
 #[derive(Subcommand)]
 pub(crate) enum SkillCommands {
     #[command(about = "扫描宿主机全局与本地 SKILL.md 摘要目录（含冷库停泊项）")]
-    Scan,
+    Scan {
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
     #[command(about = "列出已索引的 SKILL 清单")]
-    List,
+    List {
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
+    },
     #[command(about = "按 Token 预算按需路由推荐 Top-K SKILL（防止 Context 被打爆）")]
     Route {
         #[arg(help = "任务意图")]
@@ -219,6 +225,15 @@ pub(crate) enum SkillCommands {
         source: String,
         #[arg(long, default_value_t = false, help = "允许在未满 Proven 样本前强制预览结晶导出")]
         allow_unproven: bool,
+    },
+    #[command(about = "校验并将 gene_pack.toml 幂等挂载至当前 config.toml 的 [gateway].gene_pack_paths")]
+    GeneInstall {
+        #[arg(help = "gene_pack.toml 文件路径")]
+        path: PathBuf,
+        #[arg(long, default_value_t = false, help = "同时将 [gateway].enabled 设为 true")]
+        enable_gateway: bool,
+        #[arg(long, default_value_t = false, help = "输出 JSON")]
+        json: bool,
     },
 }
 

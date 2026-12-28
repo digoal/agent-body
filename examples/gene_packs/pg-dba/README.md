@@ -27,6 +27,14 @@ agent-body skill gene-validate examples/gene_packs/pg-dba/gene_pack.toml --json
 
 ### 2. 挂载至 `~/.agent-body/config.toml`
 
+推荐使用幂等安装命令自动校验并合并至既有 `[gateway]` 表（不会产生重复表头）：
+
+```bash
+agent-body skill gene-install examples/gene_packs/pg-dba/gene_pack.toml --enable-gateway
+```
+
+> 若选择手动编辑 `~/.agent-body/config.toml`，请**在既有 `[gateway]` 表内原地修改**（切勿在文件末尾重复追加第二个 `[gateway]` 表头，否则会导致 TOML 解析报错）：
+
 ```toml
 [gateway]
 enabled = true

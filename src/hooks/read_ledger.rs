@@ -459,7 +459,7 @@ impl ReadLedgerStore {
 
         let scope_key =
             read_ledger_cross::build_scope_key(req.conversation_id, norm_agent.as_deref(), state.epoch);
-        if !recently_denied && matching.is_empty() && !state.cross_session_reused.contains_key(&norm_path) && req.policy.outline_enabled {
+        if !recently_denied && matching.is_empty() && !state.cross_session_reused.contains_key(&norm_path) {
             let meta_v = (mtime_secs, mtime_nanos, size);
             let rng = (req_start, req_end, total_lines);
             if let Some(plan) = read_ledger_cross::try_plan_cross_session_reuse(
@@ -538,7 +538,7 @@ impl ReadLedgerStore {
             path_obj,
             (mtime_secs, mtime_nanos, size),
             (req_start, req_end, total_lines),
-            req.policy.outline_enabled,
+            true,
         );
 
         ReadLedgerDecision::AllowRecord {

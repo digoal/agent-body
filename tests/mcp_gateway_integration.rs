@@ -1549,3 +1549,52 @@ allowed_headers = ["Authorization"]
 
     std::env::remove_var(env_key);
 }
+
+#[test]
+fn test_gateway_from_config_honors_explicit_native_profile_under_minimal_gateway() {
+    let srv = McpGatewayServer::from_config(
+        Storage::open_in_memory().expect("storage"),
+        agent_body::config::Config::default(),
+        agent_body::config::McpToolProfile::Dev,
+        GatewayProfile::Minimal,
+    )
+    .expect("from_config should succeed");
+
+    let list_resp = rpc_call(&srv, 301, "tools/list", json!({}));
+    let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(
+        tools.len(),
+        18,
+        "explicit Dev native_profile must expose 18 tools even under GatewayProfile::Minimal"
+    );
+
+    // body_links_audit 属于 Dev 独有工具（不在 Core），不应被 MINIMAL_PROFILE_DEFERRED 拦截
+    let dev_call = rpc_call(
+        &srv,
+        302,
+        "tools/call",
+        json!({ "name": "body_links_audit", "arguments": {} }),
+    );
+    let dev_text = dev_call["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        !dev_text.contains("MINIMAL_PROFILE_DEFERRED"),
+        "Dev tool should not be blocked under explicit Dev profile: {dev_call}"
+    );
+
+    // body_memory_audit 属于 Full 独有工具（不在 Dev），仍应触发 MINIMAL_PROFILE_DEFERRED
+    let full_call = rpc_call(
+        &srv,
+        303,
+        "tools/call",
+        json!({ "name": "body_memory_audit", "arguments": {} }),
+    );
+    let full_text = full_call["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        full_text.contains("MINIMAL_PROFILE_DEFERRED"),
+        "Full-only tool should be blocked under explicit Dev profile: {full_call}"
+    );
+}

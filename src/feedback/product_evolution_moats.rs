@@ -519,6 +519,7 @@ fn eval_c2_physical_host_causality(inputs: &EvalInputs) -> ClaimVerdict {
     let fs_watch = inputs.audit_events.iter().filter(|e| matches!(e.category.as_str(), "fs_watch_sync" | "fs_watch_delete")).count();
     let (h, combined) = (inputs.homeostasis_score, match inputs.anti_entropy_score { Some(ae) => (inputs.homeostasis_score + ae) / 2.0, None => inputs.homeostasis_score });
     let (st, score, gap) = if combined >= 85.0 && inputs.anti_entropy_score.is_none_or(|ae| ae >= 85.0) { (ClaimStatus::Pass, combined, "稳态与宿主因果账本健康".to_string()) }
+        else if let Some(ae) = inputs.anti_entropy_score.filter(|&ae| combined >= 85.0 && ae < 85.0) { (ClaimStatus::Partial, combined, format!("抗熵增评分 {:.1} < 85（综合 {:.1}）", ae, combined)) }
         else if combined >= 70.0 { (ClaimStatus::Partial, combined, format!("稳态/抗熵增综合 {:.1} < 85", combined)) }
         else { (ClaimStatus::Miss, combined.clamp(0.0, 69.0), format!("宿主稳态偏低 ({:.1})", combined)) };
     mk_claim(PILLAR_QUADRANT_C, "C2_PHYSICAL_HOST_CAUSALITY", "宿主机物理因果与稳态", "统一追踪 IN_AGENT/OUT_OF_AGENT 因果并维持高稳态分", "稳态 >= 85 且抗熵增 >= 85",
@@ -740,4 +741,38 @@ fn contains_pem_private_key(text: &str) -> bool {
         idx = abs;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::telemetry_sink::HookTelemetrySummary;
+    use crate::storage::models::EffectivenessSummary;
+
+    #[test]
+    fn eval_c2_gap_reports_anti_entropy_when_combined_above_85() {
+        let inputs = EvalInputs {
+            window: "7d".into(),
+            audit_events: Vec::new(),
+            eff: EffectivenessSummary::default(),
+            hook_telemetry: HookTelemetrySummary::default(),
+            hook_telemetry_events: Vec::new(),
+            task_claim_events: Vec::new(),
+            coordination_events: Vec::new(),
+            audit_kernel_events: Vec::new(),
+            coordination_locks: Vec::new(),
+            injections: Vec::new(),
+            checkpoints: Vec::new(),
+            memories: Vec::new(),
+            benchmark_runs: Vec::new(),
+            homeostasis_score: 94.8,
+            anti_entropy_score: Some(79.0),
+            ledger: None,
+        };
+        let v = eval_c2_physical_host_causality(&inputs);
+        assert_eq!(v.status, ClaimStatus::Partial);
+        assert!(v.gap_summary.contains("抗熵增评分 79.0 < 85"), "unexpected gap: {}", v.gap_summary);
+        assert!(v.gap_summary.contains("86.9"), "unexpected gap: {}", v.gap_summary);
+        assert!(!v.gap_summary.contains("86.9 < 85"), "contradictory gap: {}", v.gap_summary);
+    }
 }

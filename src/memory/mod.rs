@@ -425,11 +425,25 @@ impl MemoryManager {
         record.validate_trust()?;
         record.embedding = Self::try_embed_memory(&record.content, record.summary.as_deref());
 
-        let (matched_candidates, contradiction_ids, reasons) = self.find_write_contradictions(
+        let (mut matched_candidates, mut contradiction_ids, mut reasons) = self.find_write_contradictions(
             &record.id,
             &record.content,
             clean_supersedes.as_deref(),
         );
+        let mut keep_idx = Vec::with_capacity(matched_candidates.len());
+        for (idx, cand) in matched_candidates.iter().enumerate() {
+            let skip = reasons.get(idx).is_some_and(|r| {
+                contradiction::should_skip_disjoint_fact_key_polarity(&record.tags, &cand.tags, r)
+            });
+            if !skip {
+                keep_idx.push(idx);
+            }
+        }
+        if keep_idx.len() != matched_candidates.len() {
+            matched_candidates = keep_idx.iter().map(|&i| matched_candidates[i].clone()).collect();
+            contradiction_ids = keep_idx.iter().map(|&i| contradiction_ids[i].clone()).collect();
+            reasons = keep_idx.iter().map(|&i| reasons[i].clone()).collect();
+        }
         record.contradiction_refs = contradiction_ids.clone();
 
         revision::commit_revision_record(
@@ -927,6 +941,32 @@ mod tests {
             "tags must be redacted, got {:?}",
             saved.tags
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_fact_key_disjoint_skips_polarity_contradiction() -> Result<()> {
+        let storage = Storage::open_in_memory()?;
+        let mm = MemoryManager::new(storage.clone());
+        let r1 = mm.add_with_options(
+            "fact",
+            "生产环境 PostgreSQL 连接池已启用 pgbouncer 事务模式",
+            None,
+            None,
+            vec!["fact_key:pg_pool_mode".to_string()],
+            MemoryAddOptions::default(),
+        )?;
+        let r2 = mm.add_with_options(
+            "fact",
+            "生产环境数据库慢查询审计日志未启用 slow_query_collector 采样",
+            None,
+            None,
+            vec!["fact_key:db_slow_log".to_string()],
+            MemoryAddOptions::default(),
+        )?;
+        assert!(r1.contradiction_ids.is_empty());
+        assert!(r2.contradiction_ids.is_empty());
+        assert!(mm.list_quarantined(10, None)?.is_empty());
         Ok(())
     }
 }

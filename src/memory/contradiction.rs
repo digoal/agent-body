@@ -25,6 +25,7 @@ enum PolaritySign {
 struct PolarityHit {
     sign: PolaritySign,
     term: String,
+    byte_idx: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +252,23 @@ fn detect_polarity_conflict(
         return None;
     }
 
+    // Clause-level grounding guard: when either statement spans multiple clauses,
+    // require the clauses containing the opposing polarity terms to share at least
+    // one strong anchor or CJK content bigram so unrelated obligations/rejections
+    // in long notes that happen to cite the same slogan do not false-quarantine.
+    let clause_a = extract_clause_at(a, pol_a.byte_idx);
+    let clause_b = extract_clause_at(b, pol_b.byte_idx);
+    if clause_a.len() < a.len() || clause_b.len() < b.len() {
+        let ca_strong = extract_strong_anchors(clause_a);
+        let cb_strong = extract_strong_anchors(clause_b);
+        let ca_bg = extract_cjk_content_bigrams(clause_a);
+        let cb_bg = extract_cjk_content_bigrams(clause_b);
+        let clause_overlap = !ca_strong.is_disjoint(&cb_strong) || !ca_bg.is_disjoint(&cb_bg);
+        if !clause_overlap {
+            return None;
+        }
+    }
+
     let mut anchors: Vec<String> = Vec::new();
     for item in shared_strong.iter().chain(shared_bigrams.iter()) {
         if !anchors.contains(item) {
@@ -384,13 +402,15 @@ fn extract_polarity(text: &str) -> Option<PolarityHit> {
     // If a prohibition modifier governs an action verb in the same clause (e.g. "禁止在...开启..."),
     // the clause's polarity is Negative; if separated by a clause boundary/contrast marker, treat as mixed.
     match (neg_hit, pos_hit) {
-        (Some((_, n)), None) => Some(PolarityHit {
+        (Some((idx, n)), None) => Some(PolarityHit {
             sign: PolaritySign::Negative,
             term: n,
+            byte_idx: idx,
         }),
-        (None, Some((_, p))) => Some(PolarityHit {
+        (None, Some((idx, p))) => Some(PolarityHit {
             sign: PolaritySign::Positive,
             term: p,
+            byte_idx: idx,
         }),
         (Some((neg_idx, n)), Some((pos_idx, _))) if neg_idx < pos_idx => {
             let span = lower.get(neg_idx..pos_idx).unwrap_or("");
@@ -406,11 +426,30 @@ fn extract_polarity(text: &str) -> Option<PolarityHit> {
                 Some(PolarityHit {
                     sign: PolaritySign::Negative,
                     term: n,
+                    byte_idx: neg_idx,
                 })
             }
         }
         (Some(_), Some(_)) | (None, None) => None,
     }
+}
+
+fn extract_clause_at(text: &str, approx_byte_idx: usize) -> &str {
+    let idx = approx_byte_idx.min(text.len());
+    let mut safe_idx = idx;
+    while safe_idx > 0 && !text.is_char_boundary(safe_idx) {
+        safe_idx -= 1;
+    }
+    let is_sep = |c: char| matches!(c, '，' | ',' | '；' | ';' | '。' | '！' | '!' | '？' | '?' | '\n');
+    let start = text[..safe_idx]
+        .rfind(is_sep)
+        .map(|i| i + text[i..].chars().next().map(char::len_utf8).unwrap_or(1))
+        .unwrap_or(0);
+    let end = text[safe_idx..]
+        .find(is_sep)
+        .map(|rel| safe_idx + rel)
+        .unwrap_or(text.len());
+    text[start..end].trim()
 }
 
 fn has_negation_prefix(text: &str, byte_idx: usize) -> bool {
@@ -883,6 +922,28 @@ fn is_cjk_stop_bigram(bg: &str) -> bool {
     )
 }
 
+pub(crate) fn extract_fact_key_tag(tags: &[String]) -> Option<&str> {
+    tags.iter().find_map(|t| {
+        t.strip_prefix("fact_key:")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+pub(crate) fn should_skip_disjoint_fact_key_polarity(
+    tags_a: &[String],
+    tags_b: &[String],
+    reason: &str,
+) -> bool {
+    if !reason.starts_with("语义对立冲突") {
+        return false;
+    }
+    match (extract_fact_key_tag(tags_a), extract_fact_key_tag(tags_b)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1017,5 +1078,20 @@ mod tests {
     fn still_detects_real_port_and_timeout_config_conflicts() {
         assert!(detect_contradiction_match("api-gateway port=8080", "api-gateway port=9090").is_some());
         assert!(detect_contradiction_match("rpc client timeout=5s", "rpc client timeout=30s").is_some());
+    }
+
+    #[test]
+    fn skips_multi_clause_cjk_false_positive_with_different_polarity_objects() {
+        let wave34 = "坚持 0 新顶层 MCP 工具膨胀，反纸上谈兵，必须先实测再写代码";
+        let rfc27 = "同样坚持 0 新顶层 MCP 工具膨胀，反纸上谈兵，拒绝把领域知识硬编码进内核";
+        assert!(
+            detect_contradiction_match(wave34, rfc27).is_none(),
+            "unrelated polarity objects sharing slogans must not trigger contradiction"
+        );
+        // True same-topic polarity conflict must still be caught.
+        assert!(
+            detect_contradiction_match("必须开启 WAL 模式", "禁止开启 WAL 模式").is_some(),
+            "same-topic WAL polarity conflict must still trigger"
+        );
     }
 }

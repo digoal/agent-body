@@ -82,6 +82,7 @@ pub struct McpGatewayServer {
     pub(super) storage: Storage,
     pub(super) host_cfg: Config,
     pub(super) gateway_cfg: GatewayConfig,
+    native_profile: McpToolProfile,
     profile: GatewayProfile,
     identity_cfg: crate::body::IdentityConfig,
     client_name: Arc<Mutex<String>>,
@@ -127,16 +128,12 @@ impl McpGatewayServer {
         let max_autonomy =
             AutonomyLevel::parse_str(&cfg.policy.max_autonomy).unwrap_or(AutonomyLevel::L2Supervised);
         let trajectory_window = cfg.policy.trajectory_window.clamp(1, 500);
-        let effective_native = match gateway_profile {
-            GatewayProfile::Minimal => McpToolProfile::Core,
-            GatewayProfile::Full => native_profile,
-        };
         let host_cfg = cfg.clone();
         Ok(Self::build_server(
             storage,
             host_cfg,
             cfg.gateway,
-            effective_native,
+            native_profile,
             gateway_profile,
             cfg.identity,
             mode,
@@ -223,6 +220,7 @@ impl McpGatewayServer {
             storage,
             host_cfg,
             gateway_cfg,
+            native_profile,
             profile: gateway_profile,
             identity_cfg,
             client_name: Arc::new(Mutex::new(String::new())),
@@ -548,9 +546,9 @@ impl McpGatewayServer {
                     return jsonrpc_ok_str(id, gateway_deny_payload("UNKNOWN_UPSTREAM", &reason, &recovery, None));
                 }
 
-                // 原生工具：minimal 模式下非 core 工具返回“错误即导航”
+                // 原生工具：minimal 模式下超出显式 native_profile 的工具返回“错误即导航”
                 if self.profile == GatewayProfile::Minimal
-                    && !tool_allowed_in_profile(McpToolProfile::Core, tool_name)
+                    && !tool_allowed_in_profile(self.native_profile, tool_name)
                 {
                     let reason = format!("Native tool `{tool_name}` is hidden under gateway profile `minimal` to reduce cognitive entropy.");
                     let recovery = "Prefer `body_brief` / `body_state` front-door tools, or restart with `agent-body mcp --gateway --gateway-profile full`.";

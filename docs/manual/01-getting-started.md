@@ -34,10 +34,10 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 ### 2.0 一键安装（推荐，免手动配环境）
 ```bash
-bash scripts/install.sh   # 安装最新公开 Release（当前 v1.2.9）并默认隐式执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制可加 `--no-init`）
+bash scripts/install.sh   # 安装最新公开 Release（当前 v1.4.3）并默认隐式执行 `agent-body init --profile core` 创建 `~/.agent-body/`（仅装二进制可加 `--no-init`）
 agent-body init --client claude --profile core   # 可选：打印目标客户端 MCP 接入片段（追加 `--out-dir .` 可在当前仓库生成 Hook）
 ```
-> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.4.0` 特性），请继续看下面 2.1。
+> `--client` 支持 `claude` / `codex` / `cursor` / `agy` / `hermes`，会打印对应客户端 MCP 接入片段并初始化默认 `core` 档位（10 个核心工具，`3,589 B`）。如需从源码构建（含最新 `v1.4.3` 特性），请继续看下面 2.1。
 
 ### 2.1 编译 Release 生产二进制
 进入项目根目录，直接使用 Cargo 执行生产编译优化：
@@ -153,7 +153,7 @@ Agent 本体采用 **显式冷启动（Explicit Bootstrap）** 机制（避免�
 
 ## 5. 下一步做什么
 - **聚合多 MCP Server 省 Schema Token**：在 `~/.agent-body/config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，运行 `agent-body mcp --gateway --gateway-profile minimal`（详见 [04-mcp-integration.md](04-mcp-integration.md)）。
-- **给高危 CLI 加可选安全垫片（不改 `~/.zshrc`）**：运行 `agent-body shim install --commands git,docker,psql,cargo,curl` 并按需前置 `~/.agent-body/shim/bin` 到单个会话 `PATH`。
+- **给高危 CLI 加可选安全垫片（不改 `~/.zshrc`）**：运行 `agent-body shim install --commands git,docker,psql,cargo,curl` 并按需前置 `~/.agent-body/shims` 到单个会话 `PATH`。
 - **瘦身常驻 SKILL 描述税**：运行 `agent-body skill audit` → `agent-body skill vault-park <SKILL>`，按需用 `skill wake` 唤醒（详见 [06-advanced-features.md](06-advanced-features.md)）。
 - 想要理解 Agent 本体的白名单深度递归与黑名单阻断原则？请阅读 [02-core-concepts.md](02-core-concepts.md)。
 - 想要查看完整的命令行参数与实操大全？请阅读 [03-cli-reference.md](03-cli-reference.md)。

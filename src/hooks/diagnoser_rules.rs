@@ -46,6 +46,9 @@ pub(super) fn diagnose_extended_rules(
     if let Some(rx) = diagnose_config_toml_parse_error(err_lower, t0) {
         return Some(rx);
     }
+    if let Some(rx) = diagnose_shell_quote_syntax_error(err_lower, t0) {
+        return Some(rx);
+    }
     if let Some(rx) = diagnose_cli_usage_error(err_lower, t0) {
         return Some(rx);
     }
@@ -361,14 +364,37 @@ fn diagnose_agent_body_not_initialized(
     })
 }
 
+fn contains_standalone_word(text: &str, word: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    while let Some(rel) = text[start..].find(word) {
+        let abs = start + rel;
+        let end = abs + word.len();
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + word.len();
+    }
+    false
+}
+
 fn diagnose_config_toml_parse_error(
     err_lower: &str,
     t0: Instant,
 ) -> Option<FailureRecoveryPrescription> {
-    if !(err_lower.contains("解析配置文件 toml 失败")
+    let explicit_toml_err = err_lower.contains("解析配置文件 toml 失败")
         || err_lower.contains("toml parse error")
-        || (err_lower.contains("expected") && err_lower.contains("toml")))
-    {
+        || err_lower.contains("invalid toml")
+        || err_lower.contains("toml deserializ")
+        || err_lower.contains("toml edit");
+    let structured_expected = contains_standalone_word(err_lower, "expected")
+        && (err_lower.contains("config.toml") || err_lower.contains(".toml"))
+        && !err_lower.contains("traceback (most recent call last)")
+        && !err_lower.contains("syntaxerror:")
+        && !err_lower.contains("unexpected eof while looking for matching");
+    if !(explicit_toml_err || structured_expected) {
         return None;
     }
 
@@ -379,6 +405,29 @@ fn diagnose_config_toml_parse_error(
         recovery_actions: vec![
             "检查报错指明的行号与配置文件路径下的 TOML 语法（引号、逗号、表头与类型匹配）".to_string(),
             "确认环境变量 `AGENT_BODY_CONFIG` 是否指向预期的 `config.toml` 文件".to_string(),
+        ],
+        lease_downgraded: false,
+        elapsed_us: t0.elapsed().as_micros(),
+    })
+}
+
+fn diagnose_shell_quote_syntax_error(
+    err_lower: &str,
+    t0: Instant,
+) -> Option<FailureRecoveryPrescription> {
+    if !(err_lower.contains("unexpected eof while looking for matching")
+        || err_lower.contains("unterminated quoted string")
+        || err_lower.contains("syntax error: unexpected end of file"))
+    {
+        return None;
+    }
+
+    Some(FailureRecoveryPrescription {
+        failure_kind: "SHELL_QUOTE_SYNTAX_ERROR".to_string(),
+        target: "shell:quoting".to_string(),
+        root_cause: "Shell 引号未闭合或转义冲突".to_string(),
+        recovery_actions: vec![
+            "改用单引号 heredoc `python3 - <<'PY' ... PY` 或临时脚本，避免多层引号转义".to_string(),
         ],
         lease_downgraded: false,
         elapsed_us: t0.elapsed().as_micros(),
@@ -776,6 +825,37 @@ mod tests {
             Instant::now(),
         )
         .is_none());
+    }
+
+    #[test]
+    fn test_config_toml_false_positive_guard_and_shell_quote_rule() {
+        // Python traceback mentioning config.toml with "unexpected" must NOT trigger CONFIG_TOML_PARSE_ERROR
+        let py_err = "File \"<string>\", line 1\nSyntaxError: unexpected character reading /tmp/config.toml";
+        let rx_py = run_ext(py_err);
+        assert!(
+            rx_py.as_ref().is_none_or(|r| r.failure_kind != "CONFIG_TOML_PARSE_ERROR"),
+            "unexpected CONFIG_TOML_PARSE_ERROR: {:?}",
+            rx_py
+        );
+
+        // Real TOML parse failure MUST still match
+        let real_toml = "解析配置文件 TOML 失败: expected '=' at line 12";
+        assert_eq!(
+            run_ext(real_toml).expect("real toml err").failure_kind,
+            "CONFIG_TOML_PARSE_ERROR"
+        );
+        let crate_toml = "TOML parse error at line 5, column 1\nexpected key";
+        assert_eq!(
+            run_ext(crate_toml).expect("crate toml err").failure_kind,
+            "CONFIG_TOML_PARSE_ERROR"
+        );
+
+        // Bash unmatched quote EOF must match SHELL_QUOTE_SYNTAX_ERROR concisely
+        let bash_err = "bash: -c: line 1: unexpected EOF while looking for matching `\"'";
+        let rx_sh = run_ext(bash_err).expect("shell quote err");
+        assert_eq!(rx_sh.failure_kind, "SHELL_QUOTE_SYNTAX_ERROR");
+        assert!(rx_sh.recovery_actions.iter().any(|a| a.contains("<<'PY'")));
+        assert!(rx_sh.recovery_actions.join(" ").len() < 200);
     }
 
     #[test]

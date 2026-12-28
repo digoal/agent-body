@@ -377,8 +377,8 @@ pub struct RuntimeConfig {
     #[serde(default = "default_token_guard_read_ledger_window_steps")]
     pub token_guard_read_ledger_window_steps: usize,
 
-    /// Phase 82: 大文件首屏自动切片时是否通过 PreInvocation 注入多语言结构骨架导览
-    #[serde(default = "default_true_flag")]
+    /// Phase 82: 大文件首屏自动切片时是否通过 PreInvocation 注入多语言结构骨架导览（默认关闭，按需开启）
+    #[serde(default = "default_false_flag")]
     pub token_guard_outline_enabled: bool,
 
     /// Phase 82: 注入结构骨架导览的最大字节预算（默认 1400）

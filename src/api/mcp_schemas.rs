@@ -2,7 +2,7 @@ use serde_json::Value;
 use crate::config::McpToolProfile;
 pub use crate::api::mcp_schemas_ops::tool_input_examples;
 
-/// Core 档位（10 个高频核心工具）：将 tools/list Schema 体积压减 92.6%（tools 数组 3,589 B vs full 48,716 B），大幅降低每轮上下文工具税
+/// Core 档位（10 个高频核心工具）：将 tools/list Schema 体积压减 92.8%（tools 数组 3,589 B vs full 49,865 B），大幅降低每轮上下文工具税
 pub const CORE_TOOL_NAMES: &[&str] = &[
     "body_brief",
     "body_fact_query",

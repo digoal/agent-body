@@ -49,9 +49,10 @@ pub fn default_wake_dir() -> PathBuf {
     home_dir().join(".agent-body").join("skill_wake")
 }
 
-/// 默认宿主原生 SKILL 自动扫描目录集合（去重）
+/// 默认宿主原生 SKILL 自动扫描目录集合（去重，合并配置中的 effective_skills_dirs）
 pub fn default_native_skill_dirs() -> Vec<PathBuf> {
     let home = home_dir();
+    let vault_root = default_vault_root();
     let candidates = [
         home.join(".agents/skills"),
         home.join(".gemini/config/skills"),
@@ -63,6 +64,14 @@ pub fn default_native_skill_dirs() -> Vec<PathBuf> {
     ];
     let mut out = Vec::new();
     for dir in candidates {
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    for dir in crate::config::Config::load_effective_or_default().effective_skills_dirs() {
+        if dir == vault_root || dir.starts_with(&vault_root) {
+            continue;
+        }
         if !out.contains(&dir) {
             out.push(dir);
         }
@@ -383,6 +392,13 @@ pub fn park_skill(
     let src_dir = find_native_skill_dir(skill_name_or_path, native_dirs)?;
     if is_symlink(&src_dir) {
         bail!("拒绝停泊符号链接: {}", src_dir.display());
+    }
+    let src_str = src_dir.to_string_lossy();
+    if src_str.contains("/builtin/skills") || src_str.contains("\\builtin\\skills") {
+        bail!(
+            "拒绝停泊只读内置 Skill 目录（builtin/skills 由宿主管理，不可迁移）: {}",
+            src_dir.display()
+        );
     }
     let dir_name = src_dir
         .file_name()
@@ -977,5 +993,16 @@ mod tests {
         assert!((8..=20).contains(&cjk), "cjk={}", cjk);
         assert!((8..=20).contains(&en), "en={}", en);
         assert_eq!(estimate_skill_tokens("   "), 0);
+    }
+
+    #[test]
+    fn park_skill_rejects_readonly_builtin_skills() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let builtin_root = tmp.path().join("builtin/skills");
+        let vault_root = tmp.path().join("vault");
+        create_fake_skill(&builtin_root, "core-guide", "builtin desc", "# Guide");
+        let err = park_skill("core-guide", &[builtin_root], &vault_root)
+            .expect_err("must reject builtin skill park");
+        assert!(err.to_string().contains("只读内置 Skill 目录"), "err={}", err);
     }
 }

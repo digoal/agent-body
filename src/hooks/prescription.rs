@@ -25,6 +25,9 @@ pub const MAX_RX_CACHE_BYTES: usize = 2600;
 /// 导航类提示（`read_ledger` / `outline`）单轮最大字节预算，避免并行读取叠加吞噬上下文
 const MAX_NAV_RX_BYTES: usize = 900;
 
+/// AOPCC 自愈处方单轮最大字节预算（同类仅保留最新 1 条，避免多条错误叠加挤占上下文）
+const MAX_AOPCC_RX_BYTES: usize = 600;
+
 /// 按会话 ID 计算处方缓存路径
 pub fn rx_cache_path_for_conv(conv_id: &str) -> PathBuf {
     let safe_id: String = conv_id
@@ -83,19 +86,38 @@ pub fn push_rx_hint(conv_id: &str, hint: &str) -> bool {
     if existing_trimmed.contains(trimmed) {
         return false;
     }
-    let is_nav = matches!(classify_injection_source(trimmed), "read_ledger" | "outline");
-    let has_nav = existing_trimmed.contains("[agent-body 文件骨架导览]")
-        || existing_trimmed.contains("[agent-body 跨会话 ReadLedger")
-        || existing_trimmed.contains("[agent-body ReadLedger");
-    if is_nav && has_nav && existing_trimmed.len() >= MAX_NAV_RX_BYTES {
+    let src_kind = classify_injection_source(trimmed);
+    let is_nav = matches!(src_kind, "read_ledger" | "outline");
+    let is_aopcc = src_kind == "aopcc_recovery";
+    let base_existing = if is_aopcc {
+        existing_trimmed
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|seg| !seg.is_empty() && classify_injection_source(seg) != "aopcc_recovery")
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        existing_trimmed.to_string()
+    };
+    let existing_ref = base_existing.as_str();
+    let incoming = if is_aopcc {
+        truncate_utf8_bytes(trimmed, MAX_AOPCC_RX_BYTES)
+    } else {
+        trimmed.to_string()
+    };
+    let incoming_ref = incoming.as_str();
+    let has_nav = existing_ref.contains("[agent-body 文件骨架导览]")
+        || existing_ref.contains("[agent-body 跨会话 ReadLedger")
+        || existing_ref.contains("[agent-body ReadLedger");
+    if is_nav && has_nav && existing_ref.len() >= MAX_NAV_RX_BYTES {
         return false;
     }
     let effective_limit = if is_nav {
         let nav_cap = MAX_NAV_RX_BYTES.min(MAX_RX_CACHE_BYTES);
-        if existing_trimmed.is_empty() || has_nav {
+        if existing_ref.is_empty() || has_nav {
             nav_cap
         } else {
-            existing_trimmed
+            existing_ref
                 .len()
                 .saturating_add(2)
                 .saturating_add(nav_cap)
@@ -104,15 +126,15 @@ pub fn push_rx_hint(conv_id: &str, hint: &str) -> bool {
     } else {
         MAX_RX_CACHE_BYTES
     };
-    let combined = if existing_trimmed.is_empty() {
-        truncate_utf8_bytes(trimmed, effective_limit)
+    let combined = if existing_ref.is_empty() {
+        truncate_utf8_bytes(incoming_ref, effective_limit)
     } else {
-        let remaining = effective_limit.saturating_sub(existing_trimmed.len() + 2);
+        let remaining = effective_limit.saturating_sub(existing_ref.len() + 2);
         if remaining < 120 {
             return false;
         }
-        let clipped = truncate_utf8_bytes(trimmed, remaining);
-        format!("{}\n\n{}", existing_trimmed, clipped)
+        let clipped = truncate_utf8_bytes(incoming_ref, remaining);
+        format!("{}\n\n{}", existing_ref, clipped)
     };
     if let Err(e) = fs::write(&path, combined) {
         eprintln!("[Prescription][WARN] 写入处方缓存失败 ({:?}): {}", path, e);
@@ -474,6 +496,34 @@ mod tests {
         assert!(push_rx_hint(&conv, guard), "guardrail hint must never be blocked by nav cap");
         let after_guard = fs::read_to_string(&path).expect("rx after guard");
         assert!(after_guard.contains(guard));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_push_rx_hint_replaces_and_caps_aopcc_recovery() {
+        let conv = format!("test-aopcc-cap-{}", std::process::id());
+        let path = rx_cache_path_for_conv(&conv);
+        let _ = fs::remove_file(&path);
+
+        let rx1 = format!("[agent-body AOPCC 自愈处方 | err1] {}", "detail_one_".repeat(80));
+        let rx2 = format!("[agent-body AOPCC 自愈处方 | err2] {}", "detail_two_".repeat(80));
+        let rx3 = format!("[agent-body AOPCC 自愈处方 | err3] {}", "detail_three_".repeat(80));
+        assert!(push_rx_hint(&conv, &rx1));
+        assert!(push_rx_hint(&conv, &rx2));
+        assert!(push_rx_hint(&conv, &rx3));
+
+        let final_txt = fs::read_to_string(&path).expect("rx after aopcc pushes");
+        assert!(
+            final_txt.len() <= MAX_AOPCC_RX_BYTES,
+            "aopcc hint must be capped at {}B, got {}B",
+            MAX_AOPCC_RX_BYTES,
+            final_txt.len()
+        );
+        assert!(final_txt.contains("err3"));
+        assert!(!final_txt.contains("err1"));
+        assert!(!final_txt.contains("err2"));
+        assert_eq!(final_txt.matches("[agent-body AOPCC 自愈处方").count(), 1);
 
         let _ = fs::remove_file(&path);
     }

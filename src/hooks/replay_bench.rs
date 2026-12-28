@@ -556,7 +556,7 @@ impl ReplayRunner {
         let scope_key = format!("{}#e{}", self.session_id, self.ledger.epoch);
         if !self.ledger.has_active_reads(&norm_path, step_index, policy.read_ledger_window_steps)
             && !self.ledger.cross_reused.contains(&norm_path)
-            && policy.read_ledger_enabled && policy.outline_enabled
+            && policy.read_ledger_enabled
         {
             if let Some((head_end, head_bytes, digest_oh)) = cross_cache
                 .as_deref()
@@ -946,7 +946,10 @@ mod tests {
             tmp.path().join("ledger"),
             tmp.path().join("brain"),
         );
-        let policy = TokenGuardPolicy::default();
+        let policy = TokenGuardPolicy {
+            outline_enabled: true,
+            ..TokenGuardPolicy::default()
+        };
 
         // 200k 窗口下 160k 上下文达到 80% (Emergency) -> 动态水位较 Static Normal 进一步收紧切片与蒸馏
         let batch = ReplayBenchEngine::run(

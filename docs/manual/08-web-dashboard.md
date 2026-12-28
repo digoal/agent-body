@@ -1,6 +1,6 @@
 # Agent Body — 官方使用手册：第 8 章 Web UI 2.0 全景交互指挥舱
 
-> 版本: v1.4.0 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24 · Agent 本体中枢版)  
+> 版本: v1.4.3 (Web UI 2.0 · Phase 64~100 + M0–M4 + RFC 24 · Agent 本体中枢版)  
 > 技术架构: Tokio 异步内嵌 HTTP 引擎 (`parity_api/*` + `assets/{index.html,style.css,js/*.js}`) · 原生 Canvas 力导向交互拓扑 · 10 大顶层视图（14 大功能工作台） · 白天工程蓝图 / 夜间深空双主题 · 单二进制 100% 离线自包含 · 零外部 CDN
 
 ---
@@ -349,7 +349,7 @@ agent-body body dashboard --ttl-secs 300 --top-n 10 --json
 
 ## 9. 活体治理交互工作台（Living Governance & Self-Healing · 2026-12）
 
-在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**终局罗盘 v2 产品自进化可观测性体检台（`evolution_obs` / `v2_endgame`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **77 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**终局罗盘 v2 体检台**（`05_body.js` · `🧭 终局罗盘 v2 · 产品自进化可观测性（B/C/A 护城河 + Layer 0 护栏）`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
+在既有 10 大顶层视图与 14 大工作台基础上，Web UI 2.0 全面暴露 **活体治理九大核心特色**、**记忆血缘与品质治理（`v1.3.0`）**、**终局罗盘 v2 产品自进化可观测性体检台（`evolution_obs` / `v2_endgame`）** 与 **跨大脑主权效能账本 (`sovereign_ledger`)**，与 CLI、`body_state` **81 个 action** 保持 1:1:1 语义对等；其中**手工事实录入**（`07_fact_manual.js`）、**冲突记忆覆盖/巡检**（`08_memory_override.js`）、**记忆血缘/品质治理**（`09_memory_governance.js`）、**终局罗盘 v2 体检台**（`05_body.js` · `🧭 终局罗盘 v2 · 产品自进化可观测性（B/C/A 护城河 + Layer 0 护栏）`）与**跨大脑主权护城河账本**（`03_locks_eco_gov.js` · 治理 → Hooks 运维）提供独立 WebUI 交互面板，**Shadow A/B** 面板（`05_body.js`）内置多维协变量分层切片表 (`by_stratum`) 与 Simpson 混杂反转告警横幅，其余治理能力当前通过 REST API 暴露（供脚本与自动化工作台调用）：
 
 | 治理能力 | 交互形态 | Web UI / API 入口 | 等价 CLI | 等价 MCP `body_state` action |
 |---|---|---|---|---|

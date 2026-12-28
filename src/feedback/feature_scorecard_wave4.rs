@@ -131,16 +131,20 @@ pub(super) fn eval_work_receipt(inputs: &EvalInputs) -> RawScore {
     let primary_value = if verify_total > 0 {
         ratio(verified, verify_total)
     } else {
-        ratio(generated, generated)
+        None
     };
-    let ctr_denom = verify_total.max(generated).max(1);
+    let counter_value = if verify_total > 0 {
+        ratio(tampered, verify_total)
+    } else {
+        None
+    };
     let total = evs.len();
     RawScore {
         telemetry_events: total,
-        sample_size: total,
+        sample_size: verify_total,
         trigger_count: total,
         primary_value,
-        counter_value: ratio(tampered, ctr_denom),
+        counter_value,
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!("generated={generated}, verified={verified}, tampered={tampered}"),
@@ -172,5 +176,79 @@ pub(super) fn eval_failure_taxonomy(inputs: &EvalInputs) -> RawScore {
         saved_tokens: 0,
         injected_tokens: 0,
         rationale: format!("classified={classified}/{total}, other={other_count}/{total}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feedback::feature_scorecard::FeatureVerdict;
+    use crate::feedback::feature_scorecard_rules::evaluate_feature_scorecards;
+    use crate::hooks::telemetry_sink::{HookTelemetrySummary, HOOK_TELEMETRY_STREAM};
+    use crate::storage::models::EffectivenessSummary;
+    use agent_body_sdk::{KernelEventRecord, KERNEL_EVENT_SCHEMA_VERSION};
+    use chrono::Utc;
+
+    fn mk_wr_event(action_kind: &str, outcome: &str) -> KernelEventRecord {
+        KernelEventRecord {
+            schema_version: KERNEL_EVENT_SCHEMA_VERSION,
+            event_id: format!("ht-wr-{}", uuid::Uuid::new_v4().simple()),
+            stream: HOOK_TELEMETRY_STREAM.into(),
+            event_type: "hook.telemetry.work_receipt".into(),
+            source_ext: "test".into(),
+            entity_id: Some("body".into()),
+            occurred_at: Utc::now().to_rfc3339(),
+            payload: serde_json::json!({
+                "kind": "work_receipt",
+                "brain_client": "antigravity",
+                "tool_name": "body",
+                "action_kind": action_kind,
+                "raw_bytes": 0,
+                "out_bytes": 0,
+                "saved_bytes": 0,
+                "est_tokens_saved": 0,
+                "exit_code": 0,
+                "outcome": outcome,
+                "detail": "r",
+            }),
+            evidence_sha256: "0".into(),
+            action: None,
+        }
+    }
+
+    #[test]
+    fn work_receipt_without_verifications_never_claims_proven() {
+        let mut inputs = EvalInputs {
+            window: "7d".into(),
+            audit_events: Vec::new(),
+            eff: EffectivenessSummary::default(),
+            hook_telemetry: HookTelemetrySummary::default(),
+            hook_telemetry_events: Vec::new(),
+            task_claim_events: Vec::new(),
+            coordination_events: Vec::new(),
+            audit_kernel_events: Vec::new(),
+            coordination_locks: Vec::new(),
+            injections: Vec::new(),
+            checkpoints: Vec::new(),
+            memories: Vec::new(),
+            benchmark_runs: Vec::new(),
+            homeostasis_score: 100.0,
+            anti_entropy_score: None,
+            ledger: None,
+        };
+        for _ in 0..15 {
+            inputs.hook_telemetry_events.push(mk_wr_event("generate", "generated"));
+        }
+        let raw = eval_work_receipt(&inputs);
+        assert_eq!(raw.telemetry_events, 15);
+        assert_eq!(raw.sample_size, 0);
+        assert_eq!(raw.primary_value, None);
+        assert_eq!(raw.counter_value, None);
+        assert_eq!(raw.rationale, "generated=15, verified=0, tampered=0");
+
+        let cards = evaluate_feature_scorecards(&inputs);
+        let card = cards.iter().find(|c| c.id == "work_receipt").expect("work_receipt card");
+        assert_ne!(card.verdict, FeatureVerdict::Proven);
+        assert_eq!(card.primary_value, None);
     }
 }

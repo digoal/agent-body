@@ -278,7 +278,10 @@ fn test_phase82_outline_and_read_ledger_integration() {
 
     // 2. 验证 ReadLedger 首读骨架注入、重复读拦截、Repeat-Confirm 与写入失效
     let store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
-    let policy = TokenGuardPolicy::default();
+    let policy = TokenGuardPolicy {
+        outline_enabled: true,
+        ..TokenGuardPolicy::default()
+    };
     let conv = "integration-phase82-conv";
     let ow = serde_json::json!({ "StartLine": 1, "EndLine": 250 });
     let req_args = serde_json::json!({ "Path": big_file });

@@ -97,10 +97,10 @@ agent-body init --client claude --profile core
 
 | 档位 | 原生工具数 | `tools/list` 体积 | `body_state` 可用 action | 适用场景 |
 |---|---:|---:|---:|---|
-| **`core`（默认；兼容别名 `minimal`）** | **10** | **`3,589 B`**（较 `full` 省 **`92.6%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
-| **`dev`** | **18** | `28,911 B`（省 `40.7%`） | **`60`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡 |
-| **`ops`** | **20** | `30,833 B`（省 `37.0%`） | **`81`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
-| **`full`** | **43** | `48.9 KB` | **`81`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
+| **`core`（默认；兼容别名 `minimal`）** | **10** | **`3,589 B`**（较 `full` 省 **`92.8%`**） | `7` | 日常编码首选，低上下文税 + 内置召回回执与修订链 |
+| **`dev`** | **18** | `29,844 B`（省 `40.2%`） | **`60`** | 重度研发：开放手工事实录入、SKILL 冷库、4D 防重、记忆品质治理、反熵增、主权账本与 Wave 3/4 护栏/回执/幂等/记分卡 |
+| **`ops`** | **20** | `31,766 B`（省 `36.3%`） | **`81`** | 平台运维：额外开放三态模式、Shadow A/B、性能体检、节点联邦与信任管理 |
+| **`full`** | **43** | `49.9 KB` (`49,865 B`) | **`81`** | 完整能力：额外暴露 `body_memory_audit` 等全量工具 |
 
 **跨客户端执行力三档诚实分级**（绝不虚报边界强度，`SovereignLedger` 实时审计）：
 
@@ -216,7 +216,7 @@ flowchart LR
 
 ### 3. 多 Agent 控制面与可观测性
 
-- **双轨调度与零脑裂联邦**：目录/端口互斥租约、WFG 死锁消解与联邦节点状态已接入 CLI/MCP/Web 默认运行时；双轨 `VQueue`（高压 **P99 抖动 `-8.87% < 15%` SLA**）、原子 CAS `task_claim`（双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）、Ed25519 联邦令牌校验与 TTL CoW `state_branch.rs` 沙盒分支当前作为内核 Rust SDK / 压测验证原语交付（供嵌入式编排器与演进接入，非默认 CLI 子命令）；
+- **双轨调度与零脑裂联邦**：目录/端口互斥租约、WFG 死锁消解、联邦节点状态、原子 CAS `task_claim`（`body task-claim|task-release|task-list`，双宿主 12 Agent **0 脑裂**、`200/200` 唯一 `ab-<8-hex>`）与 TTL CoW 状态分支（`body branches`）已接入默认运行时；双轨 `VQueue`（高压 **P99 抖动 `-8.87% < 15%` SLA**）与 Ed25519 联邦令牌校验当前作为内核 Rust SDK / 压测验证原语交付（供嵌入式编排器与演进接入）；
 - **内生性能与全栈可观测**：18 种 `<100ns` 等待事件直方图、性能快照黄金基线差分、Prometheus `/metrics`、W3C `traceparent` / `X-Trace-Id` 与 `AGENT_BODY_LOG_FORMAT=json`；
 - **双引擎自进化**：运行时由 `FreshnessReconciler` + [schema_reconcile.rs](src/storage/sqlite_provider/schema_reconcile.rs)（老库无损迁移）+ `ShadowAbEngine` `H1~H5` + **终局罗盘 v2 (`evolution_obs` / `v2_endgame`)**（B/C/A/R1 10 项护城河断言 + Layer 0 `G1~G3` 反指标护栏 + `FIX_DEBT`/`ACTIVATE`/`INVEST`/`SUNSET` 决策队列 + 6 项 Prometheus 指标）护航；工程态由 [EVOLUTION_GUIDE.md](EVOLUTION_GUIDE.md) + `make citizen-impact` / `make citizen-audit` 驱动 16 类一等公民 O(1) 同步。
 

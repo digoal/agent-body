@@ -105,7 +105,7 @@ impl Default for TokenGuardPolicy {
             distill_max_bytes: 12_288,
             read_ledger_enabled: true,
             read_ledger_window_steps: 40,
-            outline_enabled: true,
+            outline_enabled: false,
             outline_max_bytes: 1400,
             watermark_enabled: true,
             context_window_tokens: 1_000_000,

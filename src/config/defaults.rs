@@ -127,6 +127,10 @@ pub(super) fn default_true_flag() -> bool {
     true
 }
 
+pub(super) fn default_false_flag() -> bool {
+    false
+}
+
 pub(super) fn default_multimodal_tool_timeout_ms() -> u64 {
     500
 }
@@ -214,7 +218,7 @@ impl Default for RuntimeConfig {
             token_guard_distill_max_bytes: default_token_guard_distill_max_bytes(),
             token_guard_read_ledger_enabled: default_true_flag(),
             token_guard_read_ledger_window_steps: default_token_guard_read_ledger_window_steps(),
-            token_guard_outline_enabled: default_true_flag(),
+            token_guard_outline_enabled: default_false_flag(),
             token_guard_outline_max_bytes: default_token_guard_outline_max_bytes(),
             token_guard_watermark_enabled: default_true_flag(),
             token_guard_context_window_tokens: default_token_guard_context_window_tokens(),

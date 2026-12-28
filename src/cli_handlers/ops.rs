@@ -320,16 +320,30 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
         Commands::Skill { action } => {
             match action {
-                SkillCommands::Scan => {
+                SkillCommands::Scan { json } => {
                     let scanner = agent_body::ecosystem::SkillCatalogScanner::new(storage.clone());
                     let (cnt, tokens) = scanner.scan_default_roots()?;
-                    println!("✅ SKILL 目录扫描完成：已编目 {} 个 SKILL（若全量注入约消耗 {} tokens）", cnt, tokens);
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "indexed_count": cnt,
+                                "full_tokens": tokens
+                            }))?
+                        );
+                    } else {
+                        println!("✅ SKILL 目录扫描完成：已编目 {} 个 SKILL（若全量注入约消耗 {} tokens）", cnt, tokens);
+                    }
                 }
-                SkillCommands::List => {
+                SkillCommands::List { json } => {
                     let list = storage.list_skills_catalog()?;
-                    println!("已编目 SKILL 共 {} 个：", list.len());
-                    for s in list {
-                        println!("  - {} (~{} tok) -> {}", s.skill_name, s.est_tokens, s.skill_path);
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&list)?);
+                    } else {
+                        println!("已编目 SKILL 共 {} 个：", list.len());
+                        for s in list {
+                            println!("  - {} (~{} tok) -> {}", s.skill_name, s.est_tokens, s.skill_path);
+                        }
                     }
                 }
                 SkillCommands::Route { intent, budget_tokens, max_skills } => {
@@ -603,6 +617,67 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
                         print!("{}", rendered);
                     }
                 }
+                SkillCommands::GeneInstall {
+                    path,
+                    enable_gateway,
+                    json,
+                } => {
+                    let pack = agent_body::ecosystem::gene_pack::GenePackManifest::from_path(&path)?;
+                    let canon_path = std::fs::canonicalize(&path)?;
+                    let canon_str = canon_path.to_string_lossy().to_string();
+                    let ab_env = std::env::var("AGENT_BODY_CONFIG").ok();
+                    let config_path = agent_body::config::resolve_config_path_with(
+                        agent_body::config::process_config_path().as_deref(),
+                        ab_env.as_deref(),
+                    );
+                    let raw = if config_path.exists() {
+                        std::fs::read_to_string(&config_path)?
+                    } else {
+                        toml::to_string_pretty(cfg)?
+                    };
+                    let (updated, added, enabled_changed, gateway_enabled) =
+                        upsert_gateway_gene_pack_toml(&raw, &canon_str, enable_gateway)?;
+                    if added || enabled_changed || !config_path.exists() {
+                        if let Some(parent) = config_path.parent() {
+                            if !parent.as_os_str().is_empty() {
+                                std::fs::create_dir_all(parent)?;
+                            }
+                        }
+                        std::fs::write(&config_path, &updated)?;
+                        agent_body::config::restrict_private_permissions(&config_path, false);
+                    }
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "pack_id": pack.pack.id,
+                                "pack_version": pack.pack.version,
+                                "pack_path": canon_str,
+                                "config_path": config_path.to_string_lossy(),
+                                "added": added,
+                                "enabled_changed": enabled_changed,
+                                "gateway_enabled": gateway_enabled,
+                                "already_installed": !added
+                            }))?
+                        );
+                    } else if added || enabled_changed {
+                        println!(
+                            "✅ 基因包 `{}` ({}) 已挂载 -> {} (config={}, gateway.enabled={})",
+                            pack.pack.id,
+                            if added { "新增" } else { "已存在，仅更新网关开关" },
+                            canon_str,
+                            config_path.display(),
+                            gateway_enabled
+                        );
+                    } else {
+                        println!(
+                            "ℹ️ 基因包 `{}` 已存在于 {} (gateway.enabled={})，无需重复修改",
+                            pack.pack.id,
+                            config_path.display(),
+                            gateway_enabled
+                        );
+                    }
+                }
             }
         }
 
@@ -782,8 +857,141 @@ pub fn handle_ops(cmd: Commands, cfg: &Config, storage: Storage) -> Result<()> {
 
 pub(crate) use super::init::{InitOptions, handle_init};
 
+fn format_toml_string_array(items: &[String]) -> String {
+    let encoded: Vec<String> = items
+        .iter()
+        .map(|s| toml::Value::String(s.clone()).to_string())
+        .collect();
+    format!("[{}]", encoded.join(", "))
+}
+
+/// 幂等更新 TOML 文本中 `[gateway]` 表的 `gene_pack_paths`（与可选 `enabled = true`），保留原有注释与格式
+fn upsert_gateway_gene_pack_toml(
+    raw: &str,
+    pack_path: &str,
+    enable_gateway: bool,
+) -> Result<(String, bool, bool, bool)> {
+    let parsed: toml::Value = toml::from_str(raw)
+        .map_err(|e| anyhow::anyhow!("解析配置文件 TOML 失败: {}", e))?;
+    let gateway_tbl = parsed.get("gateway").and_then(toml::Value::as_table);
+    let current_enabled = gateway_tbl
+        .and_then(|t| t.get("enabled"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false);
+    let mut paths: Vec<String> = gateway_tbl
+        .and_then(|t| t.get("gene_pack_paths"))
+        .and_then(toml::Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let already = paths.iter().any(|p| p.trim() == pack_path.trim());
+    let added = !already;
+    if added {
+        paths.push(pack_path.to_string());
+    }
+    let enabled_changed = enable_gateway && !current_enabled;
+    let final_enabled = current_enabled || enable_gateway;
+
+    if !added && !enabled_changed {
+        return Ok((raw.to_string(), false, false, final_enabled));
+    }
+
+    let mut lines: Vec<String> = raw.lines().map(str::to_string).collect();
+    let had_trailing_newline = raw.ends_with('\n');
+    let gw_header = lines.iter().position(|l| l.trim() == "[gateway]");
+
+    if let Some(start) = gw_header {
+        let mut end = lines.len();
+        for (idx, line) in lines.iter().enumerate().skip(start + 1) {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                end = idx;
+                break;
+            }
+        }
+
+        if enabled_changed {
+            let mut found_enabled = false;
+            for line in &mut lines[start + 1..end] {
+                let trimmed = line.trim_start();
+                if let Some(rest) = trimmed.strip_prefix("enabled") {
+                    if rest.trim_start().starts_with('=') {
+                        *line = "enabled = true".to_string();
+                        found_enabled = true;
+                        break;
+                    }
+                }
+            }
+            if !found_enabled {
+                lines.insert(start + 1, "enabled = true".to_string());
+                end += 1;
+            }
+        }
+
+        if added {
+            let formatted_arr = format_toml_string_array(&paths);
+            let mut key_start = None;
+            let mut key_end = None;
+            for idx in start + 1..end {
+                let trimmed = lines[idx].trim_start();
+                if let Some(rest) = trimmed.strip_prefix("gene_pack_paths") {
+                    if rest.trim_start().starts_with('=') {
+                        key_start = Some(idx);
+                        let rhs = rest.trim_start().strip_prefix('=').unwrap_or("").trim();
+                        if rhs.contains(']') || !rhs.starts_with('[') {
+                            key_end = Some(idx);
+                        } else {
+                            let mut j = idx + 1;
+                            while j < end {
+                                if lines[j].contains(']') {
+                                    key_end = Some(j);
+                                    break;
+                                }
+                                j += 1;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            if let (Some(ks), Some(ke)) = (key_start, key_end) {
+                lines.splice(ks..=ke, std::iter::once(format!("gene_pack_paths = {}", formatted_arr)));
+            } else {
+                lines.insert(end, format!("gene_pack_paths = {}", formatted_arr));
+            }
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push("[gateway]".to_string());
+        if final_enabled {
+            lines.push("enabled = true".to_string());
+        }
+        lines.push(format!(
+            "gene_pack_paths = {}",
+            format_toml_string_array(&paths)
+        ));
+    }
+
+    let mut out = lines.join("\n");
+    if had_trailing_newline || !out.is_empty() {
+        out.push('\n');
+    }
+
+    let validated: Config = toml::from_str(&out)
+        .map_err(|e| anyhow::anyhow!("更新后的配置 TOML 校验失败: {}", e))?;
+    validated.gateway.validate()?;
+    Ok((out, added, enabled_changed, final_enabled))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
     use agent_body::coordination::format_local_rfc3339;
 
     #[test]
@@ -794,5 +1002,40 @@ mod tests {
         let parsed_out = chrono::DateTime::parse_from_rfc3339(&converted).expect("valid local");
         assert_eq!(parsed_in.timestamp(), parsed_out.timestamp());
         assert_eq!(format_local_rfc3339("not-a-timestamp"), "not-a-timestamp");
+    }
+
+    #[test]
+    fn test_upsert_gateway_gene_pack_toml_preserves_comments_and_is_idempotent() {
+        let base = "# keep comment\n[gateway]\nenabled = false\npin_policy = \"fail_closed\"\ngene_pack_paths = []\n\n[[gateway.upstreams]]\nname = \"pg\"\ncommand = \"pg-mcp\"\n";
+        let (out1, added1, en1, gw1) =
+            upsert_gateway_gene_pack_toml(base, "/opt/packs/pg-dba.toml", true).expect("first install");
+        assert!(added1 && en1 && gw1);
+        assert!(out1.contains("# keep comment"));
+        assert_eq!(out1.matches("[gateway]").count(), 1);
+        assert!(out1.contains("enabled = true"));
+        assert!(out1.contains("\"/opt/packs/pg-dba.toml\""));
+
+        // Repeat install must be a strict no-op
+        let (out2, added2, en2, gw2) =
+            upsert_gateway_gene_pack_toml(&out1, "/opt/packs/pg-dba.toml", true).expect("second install");
+        assert!(!added2 && !en2 && gw2);
+        assert_eq!(out1, out2);
+    }
+
+    #[test]
+    fn test_upsert_gateway_gene_pack_toml_appends_when_missing_and_handles_multiline() {
+        let no_gw = "# minimal config\n[runtime]\nmcp_profile = \"core\"\n";
+        let (out, added, en, gw) =
+            upsert_gateway_gene_pack_toml(no_gw, "/opt/a.toml", true).expect("append gw");
+        assert!(added && en && gw);
+        assert_eq!(out.matches("[gateway]").count(), 1);
+        assert!(out.contains("# minimal config"));
+
+        let multi = "[gateway]\nenabled = true\ngene_pack_paths = [\n  \"/opt/a.toml\",\n]\n";
+        let (out2, added2, en2, gw2) =
+            upsert_gateway_gene_pack_toml(multi, "/opt/b.toml", false).expect("multiline merge");
+        assert!(added2 && !en2 && gw2);
+        assert!(out2.contains("\"/opt/a.toml\""));
+        assert!(out2.contains("\"/opt/b.toml\""));
     }
 }

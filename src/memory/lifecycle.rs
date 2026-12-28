@@ -66,7 +66,13 @@ impl<'a> MemoryLifecycleManager<'a> {
                 let m1 = active_list[i];
                 let m2 = active_list[j];
 
-                if let Some(reason) = Self::detect_contradiction(&m1.content, &m2.content) {
+                if let Some(reason) = Self::detect_contradiction(&m1.content, &m2.content).filter(
+                    |r| {
+                        !crate::memory::contradiction::should_skip_disjoint_fact_key_polarity(
+                            &m1.tags, &m2.tags, r,
+                        )
+                    },
+                ) {
                     if m1.is_recallable() && m2.is_recallable() {
                         quarantine_links
                             .entry(m1.id.clone())
@@ -103,14 +109,25 @@ impl<'a> MemoryLifecycleManager<'a> {
             let now_iso = chrono::Utc::now().to_rfc3339();
             let mut quarantined_ids = Vec::new();
             let mut reconciled_ids = Vec::new();
-            let compute_refs = |content: &str, current: &[String], fresh: Option<&Vec<String>>| {
+            let compute_refs = |content: &str,
+                                tags: &[String],
+                                current: &[String],
+                                fresh: Option<&Vec<String>>| {
                 let mut next_refs: Vec<String> = Vec::new();
                 let mut removed = false;
                 let mut added = false;
                 for r in current {
                     let still_conflicting = active_map
                         .get(r.as_str())
-                        .and_then(|peer| Self::detect_contradiction(content, &peer.content))
+                        .and_then(|peer| {
+                            Self::detect_contradiction(content, &peer.content).filter(|reason| {
+                                !crate::memory::contradiction::should_skip_disjoint_fact_key_polarity(
+                                    tags,
+                                    &peer.tags,
+                                    reason,
+                                )
+                            })
+                        })
                         .is_some();
                     if still_conflicting {
                         if !next_refs.iter().any(|x| x == r) {
@@ -136,14 +153,22 @@ impl<'a> MemoryLifecycleManager<'a> {
                     continue;
                 };
                 let fresh_peers = quarantine_links.get(mem_id);
-                let (_, snap_removed, snap_added) =
-                    compute_refs(&snapshot.content, &snapshot.contradiction_refs, fresh_peers);
+                let (_, snap_removed, snap_added) = compute_refs(
+                    &snapshot.content,
+                    &snapshot.tags,
+                    &snapshot.contradiction_refs,
+                    fresh_peers,
+                );
                 if !snap_removed && !snap_added {
                     continue;
                 }
                 if let Some(mut rec) = self.storage.get_memory_by_id(mem_id)? {
-                    let (next_refs, removed, added) =
-                        compute_refs(&rec.content, &rec.contradiction_refs, fresh_peers);
+                    let (next_refs, removed, added) = compute_refs(
+                        &rec.content,
+                        &rec.tags,
+                        &rec.contradiction_refs,
+                        fresh_peers,
+                    );
                     if removed || added {
                         rec.contradiction_refs = next_refs;
                         // MemoryRecord::validate_trust() only allows "low" | "medium" | "high".
@@ -747,6 +772,65 @@ pub mod tests {
             !events.is_empty(),
             "expected memory.contradiction.reconciled audit event"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_audit_memories_skips_disjoint_fact_key_polarity_and_reconciles_stale_refs() -> Result<()>
+    {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test_disjoint_fk_audit.db");
+        let storage = Storage::open(&db_path)?;
+
+        let make_rec = |id: &str, content: &str, fk: &str, stale_ref: &str| MemoryRecord {
+            provenance: "user_explicit".to_string(),
+            confidence: 0.9,
+            trust_level: "high".to_string(),
+            expires_at: None,
+            last_verified_at: None,
+            contradiction_refs: vec![stale_ref.to_string()],
+            access_count: 0,
+            last_accessed_at: None,
+            demote_count: 0,
+            demote_reason: None,
+            demoted_at: None,
+            id: id.to_string(),
+            memory_type: "fact".to_string(),
+            content: content.to_string(),
+            summary: None,
+            source_agent: Some("tester".to_string()),
+            source_session: None,
+            tags: vec![format!("fact_key:{fk}")],
+            weight: 0.8,
+            pinned: false,
+            status: "active".to_string(),
+            embedding: vec![],
+        };
+
+        storage.insert_memory(&make_rec(
+            "mem-fk-1",
+            "生产环境数据库连接池已启用事务复用模式",
+            "pool_mode",
+            "mem-fk-2",
+        ))?;
+        storage.insert_memory(&make_rec(
+            "mem-fk-2",
+            "生产环境数据库慢查询审计日志未启用采样功能",
+            "slow_audit",
+            "mem-fk-1",
+        ))?;
+
+        let audit = MemoryLifecycleManager::new(&storage).audit_memories()?;
+        assert!(audit.conflicts.is_empty(), "expected 0 conflicts: {:?}", audit.conflicts);
+
+        let report = crate::memory::MemoryOverrideEngine::list_conflicts(&storage, 20, None)?;
+        assert!(report.conflicts.is_empty(), "expected 0 report conflicts");
+        assert!(report.quarantined.is_empty(), "expected 0 quarantined");
+
+        let rec1 = storage.get_memory_by_id("mem-fk-1")?.expect("mem-fk-1");
+        let rec2 = storage.get_memory_by_id("mem-fk-2")?.expect("mem-fk-2");
+        assert!(rec1.contradiction_refs.is_empty(), "stale ref should be cleared on mem-fk-1");
+        assert!(rec2.contradiction_refs.is_empty(), "stale ref should be cleared on mem-fk-2");
         Ok(())
     }
 }

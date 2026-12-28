@@ -671,7 +671,8 @@ mod tests {
 
     #[test]
     fn test_bridge_read_ledger_outline_and_repeat_cycle() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.runtime.token_guard_outline_enabled = true;
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
         let big_rs = tmp.path().join("big_mod.rs");
@@ -934,7 +935,8 @@ mod tests {
 
     #[test]
     fn test_bridge_multiclient_claude_cursor_hermes_zero_db() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.runtime.token_guard_outline_enabled = true;
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
         let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
@@ -1153,7 +1155,8 @@ mod tests {
 
     #[test]
     fn test_claude_read_hook_uses_claude_hints_and_omits_step_zero() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.runtime.token_guard_outline_enabled = true;
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let ledger_store = ReadLedgerStore::with_dir(tmp.path().join("ledger"));
         let wm_store = WatermarkStore::with_dir(tmp.path().join("wm"));
