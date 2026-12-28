@@ -725,7 +725,10 @@ mod tests {
         assert!(!meta.sha256.is_empty(), "branch sha256 must be non-empty");
         let meta_path = default_branch_dir(tmp.path()).join(format!("{}.meta.json", meta.branch_id));
         assert!(meta_path.exists(), "branch meta json must exist");
-        assert_eq!(meta.source_db, src_db);
+        assert_eq!(
+            std::fs::canonicalize(&meta.source_db).expect("canonicalize meta.source_db"),
+            std::fs::canonicalize(&src_db).expect("canonicalize src_db")
+        );
         assert_eq!(meta.expires_at - meta.created_at, 3600);
 
         let mem_storage = crate::storage::Storage::open_in_memory().expect("open in-memory storage");

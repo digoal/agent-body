@@ -2026,9 +2026,12 @@ async fn test_body_branches_endpoint_memory_and_file_backed() {
     let file_val: Value = serde_json::from_str(&b_file).expect("file json");
     assert_eq!(file_val["code"], 200);
     assert_eq!(file_val["data"]["supported"], true);
+    let actual_branch_dir = file_val["data"]["branch_dir"]
+        .as_str()
+        .expect("branch_dir str");
     assert_eq!(
-        file_val["data"]["branch_dir"].as_str(),
-        Some(branch_dir.to_string_lossy().as_ref())
+        std::fs::canonicalize(actual_branch_dir).expect("canonicalize actual branch_dir"),
+        std::fs::canonicalize(&branch_dir).expect("canonicalize expected branch_dir")
     );
     assert_eq!(file_val["data"]["total"], 1);
     assert_eq!(file_val["data"]["active"], 1);

@@ -403,7 +403,10 @@ mod tests {
         .expect("save AGY capsule");
 
         let resolved_dir = resolve_storage_data_dir(&storage).expect("resolved data dir");
-        assert_eq!(resolved_dir, tmp.path());
+        assert_eq!(
+            fs::canonicalize(&resolved_dir).expect("canonicalize resolved_dir"),
+            fs::canonicalize(tmp.path()).expect("canonicalize tmp dir")
+        );
 
         // 2. Claude claims the active capsule lease (Phase 1)
         let claude_claim = try_claim_capsule_in_dir(
