@@ -75,7 +75,7 @@ async fn test_web_dashboard_e2e_lifecycle() {
     assert!(resp_index.contains("data-theme"));
     assert!(resp_index.contains("btn-theme-toggle"));
     assert!(resp_index.contains(concat!("v", env!("CARGO_PKG_VERSION"))));
-    assert!(resp_index.contains("43/43 对齐"));
+    assert!(resp_index.contains("47/47 对齐"));
     assert!(resp_index.contains("view-audit"));
     assert!(resp_index.contains("view-body"));
     assert!(resp_index.contains("body-ab-query"));
@@ -202,10 +202,10 @@ Content-Length: 75\r\n\r\n\
         assert!(resp.contains("HTTP/1.1 200 OK"), "端点 {} 应返回 200 OK", ep);
     }
 
-    // 4.8.1 验证 43/43 黑白屏同步矩阵覆盖率 = 100% 且关键 CLI 映射准确
+    // 4.8.1 验证 47/47 黑白屏同步矩阵覆盖率 = 100% 且关键 CLI 映射准确
     let resp_parity = send_http_request("127.0.0.1", bound_port, "GET /api/v1/parity/matrix HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await;
-    assert!(resp_parity.contains("\"total_mcp_tools\":43"));
-    assert!(resp_parity.contains("\"synced_count\":43"));
+    assert!(resp_parity.contains("\"total_mcp_tools\":47"));
+    assert!(resp_parity.contains("\"synced_count\":47"));
     assert!(resp_parity.contains("\"coverage_pct\":100.0"));
     assert!(resp_parity.contains("agent-body links graph"));
     assert!(resp_parity.contains("agent-body coordination deadlock"));

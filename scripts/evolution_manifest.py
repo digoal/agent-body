@@ -486,7 +486,7 @@ def check_drift(manifest: dict, include_decks: bool = False) -> list[str]:
                 ln = ctxt[: m.start()].count("\n") + 1
                 errors.append(f"{cd.relative_to(ROOT)}:{ln} 引用了不存在的路径 `{ref}`")
 
-    # Check C: parity_api 43 工具与 src/web/server.rs 精确路由双向对齐校验
+    # Check C: parity_api 47 工具与 src/web/server.rs 精确路由双向对齐校验
     parity_ops = ROOT / "src/web/parity_api/ops_endpoints.rs"
     server_rs = ROOT / "src/web/server.rs"
     if parity_ops.exists() and server_rs.exists():

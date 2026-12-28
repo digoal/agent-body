@@ -659,8 +659,8 @@ fn test_cognitive_surface_minimal_vs_full_and_error_as_navigation() {
     let full_tools = full_list["result"]["tools"].as_array().expect("tools array");
     assert_eq!(
         full_tools.len(),
-        43 + tools.len(),
-        "full gateway must expose 43 native + upstream tools"
+        47 + tools.len(),
+        "full gateway must expose 47 native + upstream tools"
     );
 
     let mut min_cfg = base_gateway_cfg();
@@ -1564,8 +1564,8 @@ fn test_gateway_from_config_honors_explicit_native_profile_under_minimal_gateway
     let tools = list_resp["result"]["tools"].as_array().expect("tools array");
     assert_eq!(
         tools.len(),
-        18,
-        "explicit Dev native_profile must expose 18 tools even under GatewayProfile::Minimal"
+        21,
+        "explicit Dev native_profile must expose 21 tools even under GatewayProfile::Minimal"
     );
 
     // body_links_audit 属于 Dev 独有工具（不在 Core），不应被 MINIMAL_PROFILE_DEFERRED 拦截

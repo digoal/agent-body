@@ -12,10 +12,10 @@ use serde_json::json;
 fn test_ecosystem_end_to_end_and_35_mcp_tools() {
     let storage = Storage::open_in_memory().expect("open_in_memory");
 
-    // 1. 验证 MCP 工具注册总数已达 43 个
+    // 1. 验证 MCP 工具注册总数已达 47 个（43 legacy + 4 领域拆分工具）
     let registry = McpToolRegistry::new(storage.clone());
     let tools = registry.list_tools();
-    assert_eq!(tools.len(), 43, "Phase 44 后原生 MCP 工具应为 43 个");
+    assert_eq!(tools.len(), 47, "RFC 28 Phase 2 后原生 MCP 工具应为 47 个");
 
     // 2. 构造临时目录测试 SKILL 与 MCP 扫描
     let tmp = std::env::temp_dir().join(format!("agent_body_eco_e2e_{}", uuid::Uuid::new_v4()));
@@ -163,15 +163,15 @@ fn test_skill_vault_end_to_end_scan_route_and_policy() {
     assert_eq!(d_wake.level, AutonomyLevel::L1Autonomic);
     assert!(d_wake.allowed);
 
-    // Verify MCP tool count remains 43 and dev/full profile exposes skill_audit
+    // Verify MCP tool count is 47 and dev/full profile exposes skill_audit via body_ops_state
     let dev_reg = McpToolRegistry::with_profile(storage.clone(), McpToolProfile::Dev);
     let full_reg = McpToolRegistry::with_profile(storage, McpToolProfile::Full);
-    assert_eq!(full_reg.list_tools().len(), 43);
+    assert_eq!(full_reg.list_tools().len(), 47);
     let dev_state = dev_reg
         .list_tools()
         .into_iter()
-        .find(|t| t["name"] == "body_state")
-        .expect("dev body_state");
+        .find(|t| t["name"] == "body_ops_state")
+        .expect("dev body_ops_state");
     let dev_actions = dev_state["inputSchema"]["properties"]["action"]["enum"]
         .as_array()
         .expect("dev actions");

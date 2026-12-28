@@ -1,6 +1,6 @@
 # Agent Body 全量参考手册 (agent-body-guide Reference)
 
-> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、43 个原生 MCP 工具全表、`body_state` 81 个 action 明细、34 个顶层 CLI 子命令分组与活体治理速查。
+> **定位**: 本文档是 [SKILL.md](../SKILL.md) 的渐进披露参考卷，承接依赖矩阵、后台守护服务模板、47 个原生 MCP 工具全表、`body_state` 81 个 action 明细（含 `v1.5.0` RFC 28 Phase 2 拆分出的 4 个领域工具）、34 个顶层 CLI 子命令分组与活体治理速查。
 > 详细部署与参数口径另见 [INSTALL.md](../../../INSTALL.md)、[config.example.toml](../../../config.example.toml) 与 [04-mcp-integration.md](../../../docs/manual/04-mcp-integration.md)。
 
 ---
@@ -95,12 +95,16 @@ launchctl bootout "gui/$(id -u)/com.digoal.agent-body"
 
 ---
 
-## 三、43 个原生 MCP 工具全景矩阵
+## 三、47 个原生 MCP 工具全景矩阵
 
-默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，Schema 体积压减 `92.6%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (18) / `ops` (20) / `full` (43)。`v1.4.3` 支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
+默认 `core` 档（`minimal` 为其向后兼容别名）仅暴露 10 个高频工具（`tools` 数组 `3,589 B`，较 `full` `63,196 B` 立省 `94.3%`，详见 `src/api/mcp_schemas.rs`）；按需通过 `AGENT_BODY_MCP_PROFILE` 切换为 `core` (10) / `dev` (21) / `ops` (23) / `full` (47)。`v1.5.0` 新增 4 个高内聚领域拆分工具（`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，详见 `src/api/mcp_schemas_domains.rs`，紧凑 JSON 均 `<= 3,966 B`），在 `dev` / `ops` 中替代 `body_state` 暴露并保留 Thin Facade 兼容调用；支持聚合代理模式 `agent-body mcp --gateway [--gateway-profile minimal|full]`（上游、SHA-256 钉扎、零明文凭据绑定 `[[gateway.secret_bindings]]` 与脱敏蒸馏配置见 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]`）。
 
 | 分类 | 工具名称 | 核心功能说明 |
 |---|---|---|
+| **RFC 28 领域拆分** | `body_handoff` | 跨脑连续性交接、协作锁、任务认领与会话临时资源治理（9 actions） |
+| | `body_governance` | 记忆品质与冲突治理、撤销回滚、编辑预检、污点护栏、防篡改回执与幂等账本（22 actions，`dev` 18） |
+| | `body_fact_write` | 宿主机事实图谱手工录入与维护（11 actions） |
+| | `body_ops_state` | 本体状态与运维中枢：`manifest`/`vitals`/`envelope`/`heal`/运行模式/A-B/性能体检/技能冷库/资产治理/进化观测（39 actions，`dev` 22） |
 | **开工与全景** | `body_brief` | 一键获取宿主机全局上下文、自适应融合简报与 AOPCC 乐观直通租约 (`<=120 tok`)；全档位（含 `core` 档）支持 `include_receipt` 输出脱敏 `RecallReceipt` |
 | **规范放置** | `body_placement_suggest` | 咨询新文件/工程的规范存放路径与命名建议 |
 | | `body_placement_rules` | 查看生效的 8 大目录放置规则清单 |

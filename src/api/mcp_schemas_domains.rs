@@ -301,6 +301,37 @@ pub fn domain_tool_for_body_state_action(action: &str) -> &'static str {
     }
 }
 
+fn compact_domain_description(desc: &str) -> String {
+    if desc.chars().count() <= 24 {
+        return desc.to_string();
+    }
+    let prefix = desc
+        .split(['（', '(', '；', ';', '：', '，', ','])
+        .next()
+        .unwrap_or(desc)
+        .trim();
+    if prefix.is_empty() {
+        desc.chars().take(32).collect()
+    } else if prefix.chars().count() > 32 {
+        prefix.chars().take(32).collect()
+    } else {
+        prefix.to_string()
+    }
+}
+
+fn compact_domain_prop_schema(val: &Value) -> Value {
+    let mut out = val.clone();
+    if let Some(obj) = out.as_object_mut() {
+        if let Some(desc) = obj.get("description").and_then(|v| v.as_str()) {
+            let compacted = compact_domain_description(desc);
+            if compacted != desc {
+                obj.insert("description".to_string(), Value::String(compacted));
+            }
+        }
+    }
+    out
+}
+
 fn project_props(
     base_props: &Map<String, Value>,
     actions: &[&str],
@@ -319,7 +350,7 @@ fn project_props(
     );
     for key in keys {
         if let Some(val) = base_props.get(*key) {
-            props.insert((*key).to_string(), val.clone());
+            props.insert((*key).to_string(), compact_domain_prop_schema(val));
         }
     }
     Value::Object(props)
@@ -428,4 +459,58 @@ pub fn narrow_dev_domain_tool_schema(
         }
     }
     schema
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::mcp_schemas::tool_schemas_for_profile;
+    use crate::config::McpToolProfile;
+
+    #[test]
+    fn domain_tools_stay_within_4kib_in_dev_and_ops() {
+        for (label, profile) in [
+            ("core", McpToolProfile::Core),
+            ("dev", McpToolProfile::Dev),
+            ("ops", McpToolProfile::Ops),
+            ("full", McpToolProfile::Full),
+        ] {
+            let tools = tool_schemas_for_profile(profile);
+            let total_bytes: usize = serde_json::to_string(&tools).unwrap().len();
+            eprintln!("profile={label} tools={} total_bytes={total_bytes}", tools.len());
+            if matches!(profile, McpToolProfile::Core) {
+                assert!(
+                    total_bytes < 4096,
+                    "core tools/list must stay < 4096 B, got {total_bytes}"
+                );
+            }
+            for tool in &tools {
+                let name = tool.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if is_body_state_domain_tool(name) {
+                    let bytes = serde_json::to_string(tool).unwrap().len();
+                    let props = tool
+                        .get("inputSchema")
+                        .and_then(|s| s.get("properties"))
+                        .and_then(|p| p.as_object())
+                        .unwrap();
+                    let actions = props
+                        .get("action")
+                        .and_then(|a| a.get("enum"))
+                        .and_then(|e| e.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    eprintln!(
+                        "  domain={name} bytes={bytes} actions={actions} props={}",
+                        props.len()
+                    );
+                    if matches!(profile, McpToolProfile::Dev | McpToolProfile::Ops) {
+                        assert!(
+                            bytes <= 4096,
+                            "domain tool {name} in {label} exceeded 4096 B: {bytes}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

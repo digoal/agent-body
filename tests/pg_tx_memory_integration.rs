@@ -572,7 +572,7 @@ fn mcp_43_tools_zero_bloat_and_bitemporal_memory_contract() {
     let storage = Storage::open_in_memory().expect("open sqlite");
     let registry = McpToolRegistry::new(storage);
     let tools = registry.list_tools();
-    assert_eq!(tools.len(), 43, "43 原生 MCP 工具严格零膨胀");
+    assert_eq!(tools.len(), 47, "RFC 28 Phase 2 后原生 MCP 工具数应为 47");
 
     let add_schema = tools
         .iter()

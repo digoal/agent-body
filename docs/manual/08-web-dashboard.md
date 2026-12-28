@@ -29,7 +29,7 @@
 7. **📊 实证基准、竞品对标与自进化探针 (Empirical Benchmark v4.1 & Feedback · Phase 27~78)**：
    - **轨道 A — A/B 对照基准跑批**：支持一键运行 `full` / `competitors` / `macro` / `micro` / `dq` / 单项负载（`W1`~`W22`，含 `W19` 多模态与 Know-How 回填、`W20` PG 事务记忆、`W21` 睡眠整理与旁路帕累托、`W22` 旁路快权重三门禁/定向遗忘与回滚），同机实时比对 Without Agent Body 裸奔基线 vs With Agent Body 真引擎的 Token 节省率、延迟加速比、四维上下文质量净胜（$\Delta Q$）、有效信息密度倍数、6 大微基准 SLA（`M1`~`M6`）与 12 项质量、睡眠整理与快权重血缘门禁（`DQ1`~`DQ12`），每批生成 **SHA-256 防篡改指纹**；
    - **轨道 B — 生产效能存证账本**：按 `24h` / `7d` / `30d` / `all` 时间窗展示日常每一次 MCP/CLI/Web/Hook 调用自动记账的 `PR-01`~`PR-16` 归因收益与溯源流水；
-   - **轨道 C — 热门竞品对标 & 使用反馈/自进化面板 (`body_feedback`)**：同屏展示 `COMP-C1~C4` 竞品对比与 12 维源码能力矩阵，并直接驱动 `user_feedback.md` 列表、五点对比探针（`P1~P5`）、信息新鲜度对账（`reconcile`）与已验证反馈沉淀入记忆（`sync`），与 43 个原生 MCP 工具及 CLI 保持 **43/43 (100%)** 双向同步。
+   - **轨道 C — 热门竞品对标 & 使用反馈/自进化面板 (`body_feedback`)**：同屏展示 `COMP-C1~C4` 竞品对比与 12 维源码能力矩阵，并直接驱动 `user_feedback.md` 列表、五点对比探针（`P1~P5`）、信息新鲜度对账（`reconcile`）与已验证反馈沉淀入记忆（`sync`），与 47 个原生 MCP 工具及 CLI 保持 **47/47 (100%)** 双向同步。
 8. **📜 双域行为审计与自进化工作台 (Dual-Domain Audit & Self-Evolution · Phase 43)**：
    - 支持按 `IN_AGENT` / `OUT_OF_AGENT` 双域过滤审计流水、`trace_id` 因果链路钻取、DuckDB OLAP 聚合视图、一键触发审计自进化（AOPCC 租约滑窗升降级 + Placement/Feedback 反哺）与 Parquet/CSV 导出，同步回显等价 `agent-body audit` CLI 与 `body_audit_query` MCP 请求体。
 9. **🧬 本体中枢与稳态工作台 (Agent Embodiment Center · Phase 44~64)**：
@@ -188,7 +188,7 @@ Web 驾驶舱左侧导航「**⚡ 实时会话活动**」用于实时观测当�
 - **调用流与水位徽章**：每张会话卡片展示 `agent_id`、`session_id`、`client`、`elapsed_secs`、MCP/Hook 计数、上下文水位（`Normal`/`Compact`/`Emergency`/`Unknown`）以及可折叠的最近 20 条调用流日志。
 - **一等公民对齐**：
   - CLI：`agent-body body sessions [--ttl-secs 60] [--limit 50] [--json]`
-  - MCP：`body_state(action="sessions", ttl_secs=60, limit=50)`（不新增 MCP 工具数，保持 43 个）
+  - MCP：`body_ops_state(action="sessions", ttl_secs=60, limit=50)`（兼容 `body_state`，不额外增加 MCP 工具数，保持 47 个）
 
 
 ## Phase 88：工具耗时画像 Top-N 与跨 Agent P95 趋势

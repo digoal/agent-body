@@ -303,8 +303,8 @@ pub(super) fn handle_body(action: BodyCommands, cfg: &Config, storage: Storage) 
                         payload["mode"].as_str().unwrap_or("body_only"),
                         payload["shadow_primary"].as_str().unwrap_or("live"),
                         payload["mcp_profile"].as_str().unwrap_or("full"),
-                        payload["mcp_tools_active_count"].as_u64().unwrap_or(43),
-                        payload["mcp_tools_full_count"].as_u64().unwrap_or(43),
+                        payload["mcp_tools_active_count"].as_u64().unwrap_or(47),
+                        payload["mcp_tools_full_count"].as_u64().unwrap_or(47),
                         payload["schema_bytes_active"].as_u64().unwrap_or(0),
                         payload["schema_reduction_pct"].as_f64().unwrap_or(0.0),
                     );

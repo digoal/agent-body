@@ -207,9 +207,9 @@ fn bench_empirical_mcp_ledger_and_ab_suite() {
     let storage = Storage::new(provider.clone());
     let registry = McpToolRegistry::new(storage.clone());
 
-    // 1. 验证 MCP 工具已注册至 43 个且包含 body_benchmark、body_feedback、body_audit_query 与 body_state
+    // 1. 验证 MCP 工具已注册至 47 个（43 legacy + 4 领域拆分工具）且包含 body_benchmark、body_feedback、body_audit_query 与 body_state
     let tools = registry.list_tools();
-    assert_eq!(tools.len(), 43, "原生 MCP 工具数应为 43 个");
+    assert_eq!(tools.len(), 47, "原生 MCP 工具数应为 47 个");
     assert!(tools.iter().any(|t| t.get("name").and_then(|v| v.as_str()) == Some("body_benchmark")));
     assert!(tools.iter().any(|t| t.get("name").and_then(|v| v.as_str()) == Some("body_feedback")));
     assert!(tools.iter().any(|t| t.get("name").and_then(|v| v.as_str()) == Some("body_audit_query")));

@@ -94,7 +94,7 @@ description: 指导 Agent 持续迭代、维护与演化 agent-body 的闭环工
 | ├── `src/changes/` | 变更历史回溯与 Agent 会话简报 | 生成开工 markdown |
 | ├── `src/session/` | 会话绑定、完工结清与临时垃圾回收 | 会话生命周期自洁 |
 | ├── `src/hooks/` | 脑体神经总线 (`bus/{mod,pipeline,types}.rs`)、多面连接器 (`connectors/{native,native_render,mcp_gateway,shim_lifecycle,shell_shim,shell_shim_rules}.rs`)、Wave 3/4 护栏与原语 (`loop_breaker.rs` / `verify_gate.rs` / `budget_guard.rs` / `session_taint.rs` / `idempotency_guard.rs` / `failure_taxonomy.rs`)、中间件 (`middleware/*`)、事件总线、`AutoSyncEngine`、客户端生成器、`TokenGuardEngine` 与 `OptimisticFailureDiagnoser` | POSIX 转义防注入、Fail-Closed 门禁与零残留 Shim |
-| ├── `src/api/` | 43 个原生 MCP (JSON-RPC 2.0 stdio) 工具注册与 Hook 门禁 | 必须与 CLI/Web 1:1:1 映射 |
+| ├── `src/api/` | 47 个原生 MCP (JSON-RPC 2.0 stdio) 工具注册（含 4 领域拆分工具）与 Hook 门禁 | 必须与 CLI/Web 1:1:1 映射 |
 | ├── `src/benchmark/` | 双轨/三轨实证 Benchmark `v4.1` 引擎（`W1~W22` + `M1~M6` + `DQ1~DQ12` + `COMP-C1~C4` + `PR-01~16` 账本） | 必须真机实测与 SHA-256 存证 |
 | ├── `src/demo/` | 路演沙盒引擎（7 大黄金剧目、ROI 核算、`demo:*` 隔离） | 严禁假数据，必须真引擎实跑 |
 | ├── `src/feedback/` | `user_feedback.md` 双向总账、`FreshnessReconciler`、`P1~P5` 五点对比自进化探针、Wave 3/4 `FEATURE_CATALOG`（18 项）/ `FeatureScorecard` / 慢漂移告警 (`feature_scorecard{,_rules,_wave4}.rs`) | 探针自愈、反纸上谈兵裁决与反馈沉淀闭环 |

@@ -521,7 +521,7 @@ fn continuity_v2_hot_fast_weight_and_orchestrator_audit_pr16() {
 fn fast_weight_mcp_web_parity_and_auth_and_43_tools_zero_bloat() {
     let storage = Storage::open_in_memory().expect("open sqlite");
     let registry = McpToolRegistry::new(storage.clone());
-    assert_eq!(registry.list_tools().len(), 43, "严禁突破 43 个原生 MCP 工具红线");
+    assert_eq!(registry.list_tools().len(), 47, "RFC 28 Phase 2 后原生 MCP 工具数应为 47");
 
     let audit_schema = registry
         .list_tools()

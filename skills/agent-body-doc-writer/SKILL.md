@@ -14,7 +14,7 @@ description: 指导 Agent 编写与同步 agent-body 使用手册（`docs/manual
 写技术文档不是堆砌名词，更不是凭空编造。编写本项目的任何文档，必须严格遵守以下 **六大铁律**：
 
 1. **代码真实性第一（Zero Hallucination）**：
-   - 所有的命令参数、子命令名称、配置项键名、MCP 工具名称（共 43 个）、JSON 返回结构，必须直接源自 `src/` 源码（如 `src/cli_args.rs`, `src/cli_subcommands.rs`, `src/cli_subcommands/{data,ops}.rs`, `src/api/mcp_schemas*.rs`, `src/api/mcp_tools/mod.rs`, `src/config/mod.rs`, `src/body/`），绝不允许擅自发明不存在的命令或参数。
+   - 所有的命令参数、子命令名称、配置项键名、MCP 工具名称（共 47 个）、JSON 返回结构，必须直接源自 `src/` 源码（如 `src/cli_args.rs`, `src/cli_subcommands.rs`, `src/cli_subcommands/{data,ops}.rs`, `src/api/mcp_schemas*.rs`, `src/api/mcp_tools/mod.rs`, `src/config/mod.rs`, `src/body/`），绝不允许擅自发明不存在的命令或参数。
    - 遵循 **三层命名兼容纪律**：对外文档叙事统一围绕 **「脑体分离 · Agent 本体（宿主机具身底座）」**，同时工程标识（`agent-body`、`body_*`、`~/.agent-body/`）100% 保持原样不误导改动。
    - 凡涉及运行依赖、环境要求与部署配置，必须严格注明**“必选 (Required)”**与**“可选 (Optional)”**，并在 [INSTALL.md](../../INSTALL.md) 与 [config.example.toml](../../config.example.toml) 中保持事实对齐。
 2. **命令必须实跑验证（Execution-Verified）**：
@@ -52,7 +52,7 @@ docs/manual/
 ├── 01-getting-started.md          # 快速上手与编译部署
 ├── 02-core-concepts.md            # 核心理念与设计哲学（三位一体与分级扫描）
 ├── 03-cli-reference.md            # 全量 CLI 命令行实战字典
-├── 04-mcp-integration.md          # Agent 接入与 MCP 协议指南（43 个原生工具）
+├── 04-mcp-integration.md          # Agent 接入与 MCP 协议指南（47 个原生工具）
 ├── 05-daemon-and-watcher.md       # 守护进程与 inotify 实时监听
 ├── 06-advanced-features.md        # 进阶特性指南（断链修复、GC、记忆生命周期、TUI）
 ├── 07-troubleshooting.md          # 故障诊断与常见问题 (FAQ)
@@ -75,10 +75,10 @@ flowchart TD
 
 ### 步骤 1: 提取代码事实
 在动笔前，Agent 必须快速查阅：
-- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 43 工具 / 66 核心 SPI + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）/ 33 表（27 实表 + 6 FTS5 虚表）/ 34 套 `tests/*.rs` 集成测试 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源，严禁编造）；
+- `EVOLUTION_GUIDE.md` & `ISSUE.md`：双引擎自进化活地图、27 模块 / 47 工具 / 66 核心 SPI + 13 窄能力 SPI（含 `FactEdgeLookupStore`，另含 `AnalyticsProvider`）/ 33 表（27 实表 + 6 FTS5 虚表）/ 36 套 `tests/*.rs` 集成测试 + 3 微内核 Crate / 11 `contrib/` 扩展 / 3 精简发行版与 10 大演进场景触点矩阵（最新测试总数以 `make evolution-check` / `EVOLUTION_GUIDE.md` `verified_tests` 为唯一真相源，严禁编造）；
 - `kernel/`、`contrib/`、`distributions/` 与 [20-plugin-microkernel-architecture-spec.md](../../docs/design_doc/20-plugin-microkernel-architecture-spec.md) / [21-observability-and-telemetry-spec.md](../../docs/design_doc/21-observability-and-telemetry-spec.md) / [22-pg-tx-memory-spi-a-to-b-spec.md](../../docs/design_doc/22-pg-tx-memory-spi-a-to-b-spec.md) / [25-digital-employee-wave3-anti-vaporware-spec.md](../../docs/design_doc/25-digital-employee-wave3-anti-vaporware-spec.md)：纯微内核契约、标准五件套扩展、全栈可观测闭环、轨 B 沙盒、PostgreSQL 事务海马体规划、四大发行版装配规格与 Wave 3 反纸上谈兵契约；
 - `src/cli_args.rs` & `src/cli_handlers/*`：当前支持的所有 34 个顶级子命令与 flags 参数；
-- `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **43 个原生 MCP 工具** 名与 inputSchema；
+- `src/api/mcp_schemas.rs`、`src/api/mcp_schemas_ops.rs`、`src/api/mcp_schemas_domains.rs` & `src/api/mcp_tools/mod.rs`：当前注册的全部 **47 个原生 MCP 工具** 名与 inputSchema；
 - `src/body/`：Agent 本体中枢（`BodyManifest`、`ContinuityCapsule`、`HomeostasisVitals`、`AutonomyEnvelope`、`ShadowAbEngine`、`perf/*`）；
 - `src/config/mod.rs`：当前的 `config.toml` 配置项结构体（含 `AGENT_BODY_CONFIG`、`[workspace]` 与三态 `[runtime]`）；
 - `src/storage/schema.sql` & `src/storage/sqlite_provider/schema_reconcile.rs`：预置的 8 大放置规则、分级扫描策略与老库事务式无损自愈；
@@ -133,11 +133,11 @@ flowchart TD
 ## 五、自检 Checklist（发布文档前必对）
 
 - [ ] 文档中的 CLI 命令是否与 `src/cli_args.rs` / `src/cli_subcommands.rs` / `src/cli_subcommands/{data,ops}.rs`（34 个顶级子命令）中的定义 100% 吻合？
-- [ ] 文档中的 MCP 工具名是否与 `src/api/mcp_schemas.rs` / `src/api/mcp_tools/mod.rs`（共 43 个）100% 吻合？
+- [ ] 文档中的 MCP 工具名是否与 `src/api/mcp_schemas.rs` / `src/api/mcp_schemas_domains.rs` / `src/api/mcp_tools/mod.rs`（共 47 个）100% 吻合？
 - [ ] 文档中贴出的 JSON 输出是否经过实际命令运行捕获，而非凭空假想？
 - [ ] Mermaid 节点文字中的括号是否全部加了双引号（防渲染崩溃）？
 - [ ] 矢量 SVG 资源是否已独立落盘于 `docs/markdown/svg/` 并在 Markdown 中以标准语法正确引用？
-- [ ] `README.md` 是否已同步最新「Agent 本体」架构、全量 43 个 MCP 工具与演进路线？
+- [ ] `README.md` 是否已同步最新「Agent 本体」架构、全量 47 个 MCP 工具与演进路线？
 - [ ] `docs/manual/` 目录下的 10 卷分卷手册超链接是否全部有效无死链？
 - [ ] 是否已通过 `make quality-gate`（含 `evolution-check` 零漂移、`citizen-audit` `CC-1~CC-9`、0 断链与 `arch-check` 架构边界检查）并对齐四大发行版（旗舰版 + 3 精简发行版）口径？
 - [ ] 文档中的 SQLite 表数（`33 = 27 + 6`）、集成测试套件数（`34`）、`body_state` action 数（`7/56/77`）是否均经源码核实且无编造数字？

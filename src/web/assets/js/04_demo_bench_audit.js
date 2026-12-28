@@ -23,7 +23,7 @@ async function loadDemoTheater() {
       const speedupHint = roi.latest_benchmark_speedup
         ? ` · 实测 ${Number(roi.latest_benchmark_speedup).toFixed(2)}x`
         : "";
-      parityEl.innerText = `43/43 (100%)${speedupHint}${ledgerHint}`;
+      parityEl.innerText = `47/47 (100%)${speedupHint}${ledgerHint}`;
     }
 
     const btnWrap = document.getElementById("demo-scene-buttons");

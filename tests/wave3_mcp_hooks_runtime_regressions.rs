@@ -128,16 +128,16 @@ fn f021_f022_f023_mcp_schema_export_and_ops_defer_loading() {
     let desc = hook_gen_schema["description"].as_str().unwrap_or("");
     assert!(desc.contains(".claude/settings.local.json"));
 
-    // F-023: ops profile 默认标注 10 个 defer_loading=true 工具
+    // F-023: ops profile (23 tools) 默认标注 14 个 defer_loading=true 工具（9 个非 body_state 的 core 工具常驻）
     let ops_reg = McpToolRegistry::with_profile(storage, McpToolProfile::Ops);
     let ops_tools = ops_reg.list_tools_with_options(None);
-    assert_eq!(ops_tools.len(), 20);
+    assert_eq!(ops_tools.len(), 23);
     assert_eq!(
         ops_tools
             .iter()
             .filter(|t| t.get("defer_loading") == Some(&Value::Bool(true)))
             .count(),
-        10
+        14
     );
 }
 

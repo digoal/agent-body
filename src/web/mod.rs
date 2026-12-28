@@ -577,15 +577,15 @@ mod tests {
         assert_eq!(resp.status, StatusCode::OK);
         let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
         let data = &json["data"];
-        assert_eq!(data["total_mcp_tools"].as_u64(), Some(43));
-        assert_eq!(data["synced_count"].as_u64(), Some(43));
+        assert_eq!(data["total_mcp_tools"].as_u64(), Some(47));
+        assert_eq!(data["synced_count"].as_u64(), Some(47));
         assert_eq!(data["missing_count"].as_u64(), Some(0));
         assert_eq!(data["coverage_pct"].as_f64(), Some(100.0));
 
-        // 交叉契约守卫：43 个工具的 CLI 前缀、Web 精确路由（禁通配符 *）与 server.rs 注册路由 100% 对齐
+        // 交叉契约守卫：47 个工具的 CLI 前缀、Web 精确路由（禁通配符 *）与 server.rs 注册路由 100% 对齐
         let server_src = include_str!("server.rs");
         let items = data["items"].as_array().expect("items array");
-        assert_eq!(items.len(), 43);
+        assert_eq!(items.len(), 47);
         for item in items {
             let tool = item["mcp_tool"].as_str().unwrap_or("");
             let cli_cmd = item["cli_command"].as_str().unwrap_or("");

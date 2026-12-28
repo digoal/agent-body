@@ -402,7 +402,7 @@ fn sleep_compaction_mcp_web_parity_and_43_tools_zero_bloat() {
     let storage = Storage::open_in_memory().expect("open sqlite");
     let registry = McpToolRegistry::new(storage.clone());
     let tools = registry.list_tools();
-    assert_eq!(tools.len(), 43, "43 原生 MCP 工具严格零膨胀");
+    assert_eq!(tools.len(), 47, "RFC 28 Phase 2 后原生 MCP 工具数应为 47");
 
     let audit_schema = tools
         .iter()

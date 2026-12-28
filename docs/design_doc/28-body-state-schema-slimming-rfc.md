@@ -1,6 +1,6 @@
 # RFC 28：`body_state` 巨型多态 Schema 渐进式减税与领域拆分方案
 
-> **状态**：Phase 1 已在 `v1.4.3` 落地（零破坏减税，冻结 43 个 MCP 工具契约）；Phase 2 规划为 `v1.5.0` 独立变更  
+> **状态**：Phase 1 已在 `v1.4.3` 落地；**Phase 2 已在 `v1.5.0` 落地**（47 原生 MCP 工具，`dev=21` / `ops=23` / `full=47`，`core=10` 冻结 `< 4 KiB`）  
 > **关联审计**：数字员工体系化实测（2026-12-28）P1 项——拆解 `body_state` Schema 税与传参幻觉  
 > **契约红线**：`v1.4.x` 保持 43 个 MCP 工具契约与 `core10 < 4 KiB` 不变，任何拆分须经 `evolution_manifest`、`citizen_sync` 与 `m3_conformance_kit` 全量放行
 
@@ -38,16 +38,27 @@
    - `ops` 与 `full` 保留全部 143 个属性，确保零破坏兼容。
 2. **对齐 `include_revisions` 默认值**：将 `src/api/mcp_schemas_ops.rs` 中 `include_revisions` 的 `default` 从 `false` 同步为 `true`，与运行时行为一致。
 
-### Phase 2（`v1.5.0` 规划）：4 领域内聚拆分 + 兼容转发层
+### Phase 2（`v1.5.0` 已落地）：4 领域内聚拆分 + 兼容转发层
 
-在 `v1.5.0` 大/次版本窗口，将 `body_state` 的 81 个 action 按职责内聚拆分为 4 个领域工具（预期每个工具控制在 `15~32` 个 properties、`2~3.5 KB` 紧凑 JSON）：
+已在 `v1.5.0` 通过 `src/api/mcp_schemas_domains.rs` 将 `body_state` 的 81 个 action 按职责互斥拆分为 4 个领域工具，并在投影层对超过 24 字符的参数说明做前缀压缩（不改动 `src/api/mcp_schemas_ops.rs` 规范 Schema）。`tools/list` 紧凑 JSON 实测：
 
-| 新工具名 | 覆盖 `action` 范围（示例） | 预计属性数 | 预计 Schema 体积 |
+| Profile | `v1.4.3` 工具数 | `v1.4.3` 总字节 | `v1.5.0` 工具数 | `v1.5.0` 总字节 | 最大单工具（原 `body_state` → 领域工具） |
+|---|---:|---:|---:|---:|---:|
+| `core` | 10 | 3,589 B | 10 | **3,589 B** | `1,008 B` → **`1,008 B`**（冻结 `< 4 KiB`） |
+| `dev` | 18 | 29,844 B | 21 | **28,613 B** | `13,588 B` → **`3,936 B`**（`-71.0%`） |
+| `ops` | 20 | 31,766 B | 23 | **31,667 B** | `13,913 B` → **`3,966 B`**（`-71.5%`） |
+| `full` | 43 | 49,865 B | 47 | **63,196 B** | 43 历史 + 4 领域（每领域 `<= 3,966 B`） |
+
+各领域工具实测明细（`src/api/mcp_schemas_domains.rs::tests::domain_tools_stay_within_4kib_in_dev_and_ops` 实跑；所有领域工具紧凑 JSON 均 `<= 4,096 B`）：
+
+| 新工具名 | 覆盖 `action` 范围（示例） | `dev` 字节 / action / props | `ops` & `full` 字节 / action / props |
 |---|---|---:|---:|
-| `body_handoff` | `handoff_save`、`handoff_resume`、`locks`、`task_claim`、`task_release`、`task_list`、`session_resources`、`session_register_resource`、`session_reclaim` | ~24 | ~2.3 KB |
-| `body_governance` | `memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`、`memory_trust_update`、`audit_pending_intents`、`undo_list`、`undo_rollback`、`preflight_edit`、`taint_status`、`taint_clear`、`work_receipt_*`、`idempotency_list` | ~30 | ~3.1 KB |
-| `body_fact_write` | `fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`、`asset_segments` | ~30 | ~2.9 KB |
-| `body_ops_state` | `manifest`、`vitals`、`envelope`、`heal`、`peers`、`runtime_mode`、`runtime_status`、`ab_report`、`ab_compare`、`perf_*`、`metrics`、`sessions`、`tool_stats`、`statements`、`dashboard`、`skill_*`、`artifacts_*`、`artifact_*`、`anti_entropy_*`、`evolution_*`、`sovereign_ledger`、`feature_scorecard` | ~32 | ~3.3 KB |
+| `body_handoff` | `handoff_save`、`handoff_resume`、`locks`、`task_claim`、`task_release`、`task_list`、`session_resources`、`session_register_resource`、`session_reclaim` | `2,544 B` / 9a / 34p | `2,544 B` / 9a / 34p |
+| `body_governance` | `memory_quarantine`、`memory_demote`、`memory_restore`、`memory_demoted`、`memory_conflicts`、`memory_override`、`memory_detail`、`memory_quality`、`memory_boost`、`memory_downweight`、`memory_govern`、`memory_trust_update`、`audit_pending_intents`、`undo_list`、`undo_rollback`、`preflight_edit`、`taint_status`、`taint_clear`、`work_receipt_*`、`idempotency_list` | `3,268 B` / 18a / 31p | `3,595 B` / 22a / 34p |
+| `body_fact_write` | `fact_asset_upsert`、`fact_segment_upsert`、`fact_segment_delete`、`fact_node_upsert`、`fact_node_delete`、`fact_nodes_list`、`fact_edge_upsert`、`fact_edge_delete`、`fact_edge_feedback`、`fact_edges_list`、`asset_segments` | `3,936 B` / 11a / 40p | `3,966 B` / 11a / 41p |
+| `body_ops_state` | `manifest`、`vitals`、`envelope`、`heal`、`peers`、`runtime_mode`、`runtime_status`、`ab_report`、`ab_compare`、`perf_*`、`metrics`、`sessions`、`tool_stats`、`statements`、`dashboard`、`skill_*`、`artifacts_*`、`artifact_*`、`anti_entropy_*`、`evolution_*`、`sovereign_ledger`、`feature_scorecard` | `2,774 B` / 22a / 32p | `3,916 B` / 39a / 48p |
+
+> 诚实说明：按“零丢字段、全部 81 个 action 互斥完备覆盖”原则，4 个领域工具均已控制在 `<= 4,096 B` 以内；`body_fact_write`（11 个写操作共用字段）和 `ops` 下的 `body_ops_state`（39 个运维动作）的字段数为 `41p` / `48p`，后续如进一步细分可继续收敛至 `<= 35p`。
 
 **向后兼容与废弃窗口**：
 - `v1.5.x` 期间保留 `body_state` 作为 **Thin Facade**（隐藏在 `tools/list` 之外或仅在 `legacy` 开关下暴露），并在 `tools/call` 入口按 `action` 零拷贝转发到上述 4 个新工具，同时在响应头/注解追加 deprecation 提示。

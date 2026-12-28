@@ -112,9 +112,9 @@ env = {}
 
 ---
 
-## 3. 43 个原生 MCP 工具标准字典
+## 3. 47 个原生 MCP 工具标准字典
 
-Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与稳态协同工具：
+Agent 本体向瞬态大脑暴露 47 个原子级感官、反射、海马体与稳态协同工具（`v1.5.0` RFC 28 Phase 2 新增 4 个高内聚领域拆分工具：`body_handoff` / `body_governance` / `body_fact_write` / `body_ops_state`，全部紧凑 JSON `<= 3,966 B`；`dev` / `ops` 档位的 `tools/list` 隐藏巨型 `body_state` 并保留其 Thin Facade 兼容调用，仅在标准 MCP `result._meta.deprecated` 注入迁移提示而不修改 `content[0].text`）：
 
 | MCP 工具名 | 核心功能 | 核心参数说明 |
 |---|---|---|
@@ -290,7 +290,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 ```
 
 ### (5) 精简发行版 stdio MCP 与 `obs_telemetry` 算子（Phase 70~74）
-`agent-body-probe mcp` 与 `agent-body-dba mcp` 基于微内核 `KernelDispatcher` 暴露单点派发工具集（含第 10 个扩展 `contrib/obs_telemetry` 提供的 `body_obs_metrics` 与 `body_obs_diagnose`）；旗舰版可通过已有 `body_state` 的 `action="metrics"` 获取同等 OpenMetrics/JSON 遥测（维持 43 个原生工具零膨胀，第 11 扩展 `contrib/mem_pg_tx` 负责 M1~M3 事务记忆与旁路快权重控制面）：
+`agent-body-probe mcp` 与 `agent-body-dba mcp` 基于微内核 `KernelDispatcher` 暴露单点派发工具集（含第 10 个扩展 `contrib/obs_telemetry` 提供的 `body_obs_metrics` 与 `body_obs_diagnose`）；旗舰版可通过已有 `body_state` / `body_ops_state` 的 `action="metrics"` 获取同等 OpenMetrics/JSON 遥测（维持 47 个原生工具零额外膨胀，第 11 扩展 `contrib/mem_pg_tx` 负责 M1~M3 事务记忆与旁路快权重控制面）：
 
 ```json
 {
@@ -307,7 +307,7 @@ Agent 本体向瞬态大脑暴露 43 个原子级感官、反射、海马体与�
 }
 ```
 - 精简探针版 `agent-body-probe mcp` 内置 `body_obs_metrics`（`obs metrics`）、`body_obs_diagnose`（`obs diagnose`，输出 `OBS-01~05` 异常规则与 W3C `traceparent`）及 `body_aiops_evidence_pack`。
-- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3 / v1.4.0 B2）**：默认 `mcp_profile = "core"`（`"minimal"` 为其向后兼容别名）仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `49,865 B` 立省 **`92.8%`** Schema 上下文税）；可设 `"dev"` (18) / `"ops"` (20) / `"full"` (43)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。`v1.4.0` 新增 **`agent-body mcp --gateway`**（支持 `--gateway-profile minimal|full` 与 `--profile core|dev|ops|full`；上游列表、SHA-256 钉扎与脱敏蒸馏通过 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]` 配置），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **P99 `< 2ms`**；`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
+- **MCP Schema 减税、按需延迟加载、Gateway 聚合与 PreToolUse Token 守卫（Phase 58 / 80 / v1.3.0 M0 & M3 / v1.4.0 B2 / v1.5.0 RFC 28 Phase 2）**：默认 `mcp_profile = "core"`（`"minimal"` 为其向后兼容别名）仅暴露并允许调用 10 个核心工具（`tools` 数组 `3,589 B`，较 `full` `63,196 B` 立省 **`94.3%`** Schema 上下文税）；可设 `"dev"` (21，含 4 领域工具 / `28,613 B`) / `"ops"` (23，含 4 领域工具 / `31,667 B`) / `"full"` (47，43 历史 + 4 领域)。`v1.3.0` 新增 `tool_schemas_with_defer_loading`（非核心工具自动注入 `"defer_loading": true`，`core10 < 12KB`）与工具调用示例 `input_examples`（每工具 `<= 5` 条）。`v1.4.0` 新增 **`agent-body mcp --gateway`**（支持 `--gateway-profile minimal|full` 与 `--profile core|dev|ops|full`；上游列表、SHA-256 钉扎与脱敏蒸馏通过 `config.toml` 的 `[gateway]` / `[[gateway.upstreams]]` 配置），接管第三方 MCP 工具流量并统一落实 SHA-256 供应链钉扎 Fail-Closed、递归注入/不可见 Unicode 扫描、PDP/IFC、脱敏蒸馏、`TrajectoryGuard` 与双域审计（回环额外延迟 **P99 `< 2ms`**；`minimal` 仅暴露 10 个 `core` 前置工具并将上游标为 `defer_loading: true`）。Profile 同时约束 `tools/list` 与 `tools/call`，越权直调会被拒绝。`body_hook_pre` 原生集成 `TokenGuardEngine`，支持拦截噪音目录/锁文件/单行压缩文本并返回大文件切片及搜索截断 `overwrite`。
 
 ### (6) 事实层手工录入 (`fact_asset_upsert`) 与原子记忆权威覆盖 (`memory_override`)
 

@@ -232,7 +232,7 @@ def build_talk_01() -> None:
                 ],
                 "五大本体原语职责划分",
                 [
-                    ("1. BodyManifest（身体身份证）", "OnceLock 缓存确定性 body_id，实时汇报 6 大器官就绪态与 43/43 能力摘要", "agent-body body manifest"),
+                    ("1. BodyManifest（身体身份证）", "OnceLock 缓存确定性 body_id，实时汇报 6 大器官就绪态与 47/47 能力摘要", "agent-body body manifest"),
                     ("2. ContinuityCapsule（接力胶囊）", "落盘至第 27 表 body_checkpoints，经脱敏+防注入净化，严控 <=300 tok", "agent-body body handoff / body resume"),
                     ("3. HomeostasisVitals（五维稳态）", "感官/反射/海马体/代谢/免疫实时打分（实机 99.9/100），低分触发 L1 自愈", "agent-body body vitals"),
                     ("4. AutonomyEnvelope + Mesh 名片", "显式判定 L0 只读 / L1 自愈 / L2 需确认 / L3 禁区，支持跨机交换本体名片", "agent-body body envelope / peers"),

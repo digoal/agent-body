@@ -1,7 +1,7 @@
 # Agent Body — Agent 本体开发者全景开发指南 (面向开发者)
 
 > **目标受众**：Rust 研发工程师、开源贡献者、智能体插件与 MCP 工具生态开发者  
-> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，`v1.4.0` · 27 模块 / 43 MCP / 34 CLI / 66 核心 SPI + 13 窄能力 SPI / 33 SQLite 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
+> **定位准则**：**脑体分离架构下的 Agent 本体（宿主机具身底座，`v1.5.0` · 27 模块 / 47 MCP / 34 CLI / 66 核心 SPI + 13 窄能力 SPI / 33 SQLite 表 · 0 `>1000L` 文件 · 微内核 3 crates / contrib 11 扩展 / 3 精简发行版）**，严守三层命名兼容纪律（对外叙事为 Agent 本体，底层 `agent-body` / `body_*` / `~/.agent-body/` 100% 向后兼容）
 > **工程要求**：严格类型安全 · 零内存泄漏 · 100% 测试全绿门禁 · 工业级可调试性
 
 ---
@@ -40,7 +40,7 @@ graph TD
         STORAGE["src/storage/ (统一存储门面/66 核心+13 窄 SPI/SQLite/PG/DuckDB)"]
         PRE["src/preflight/ (环境依赖三级预检引擎)"]
         WEB["src/web/ (内嵌HTTP/REST API/SSE推流/14大工作台)"]
-        MCP["src/api/ (MCP stdio 服务端 43 Tools / AOPCC Hook门面)"]
+        MCP["src/api/ (MCP stdio 服务端 47 Tools / AOPCC Hook门面)"]
         DAEMON["src/daemon/ (常驻守护/inotify监听/后台自巡检)"]
         CFG["src/config/ (TOML配置管理与参数校验)"]
     end
@@ -63,7 +63,7 @@ graph TD
 | `src/memory/` | 跨会话长期记忆、PG 事务级海马体 (`PgTxMemoryAdapter` / `SleepCompactionOrchestrator` / `FastWeightOrchestrator`)、三方适配、轻量记忆修订链 (`revision`)、确定性睡眠准入门控 (`admission`)、脱敏召回回执 (`receipt`) 与 Omni-RRF 多路融合检索 | `MemoryManager`, `MemoryAddOptions`, `get_memory_history`, `retire_memory`, `TxMemoryProvider`, `PgTxMemoryAdapter`, `FastWeightOrchestrator`, `RecallReceipt`, `evaluate_sleep_summary_admission`, `BuiltinMemoryProvider`, `Mem0Adapter`, `LettaAdapter`, `PowerContextAdapter` |
 | `src/links/` | 分层加权依赖关系网与爆炸半径推演 | `LinksEngine`, `CodeGraphBridge`, `LinkRepairer` |
 | `src/scanner/` | 资产扫描、全链路脱敏、抗投毒、多模态深度解析（L1A+L2）、原子 Know-How 抽取与 Omni-RRF 检索 | `Scanner`, `SecretRedactor`, `PromptInjectionScanner`, `MultimodalExtractor`, `KnowHowExtractor`, `AssetSearchEngine`, `OllamaAnnotator` |
-| `src/api/` | 43 个原生 MCP 工具服务端（含 `core`/`dev`/`ops`/`full` Schema 减税档位） | `McpServer`, `AgentHookEngine`, `BodyResponse` |
+| `src/api/` | 47 个原生 MCP 工具服务端（含 `core`/`dev`/`ops`/`full` Schema 减税档位与 4 领域拆分工具） | `McpServer`, `AgentHookEngine`, `BodyResponse` |
 | `src/benchmark/` | 三轨实证 Benchmark v4.1 (`W1~W22`/`M1~M6`/`DQ1~DQ12`/`PR-01~16`) | `BenchmarkEngine`, `EffectivenessLedger`, `ProvenanceRule` |
 | `src/feedback/` | 使用反馈总账、新鲜度对账与五点对比自进化探针 | `FeedbackEngine`, `FreshnessReconciler`, `SelfEvolutionProbeEngine` |
 | `src/demo/` | 路演沙盒引擎与 ROI 核算 | `DemoEngine`, `DemoExecutionResult`, `RoiReport` |
@@ -135,7 +135,7 @@ cargo build --release
 
 ### How-To 1: 如何添加一个新的原生 MCP 工具？
 
-系统原生注册了 43 个 MCP 工具。若需新增一个例如 `body_system_clean` 工具：
+系统原生注册了 47 个 MCP 工具。若需新增一个例如 `body_system_clean` 工具：
 
 1. **在 `src/api/mcp_schemas.rs` & `src/api/mcp_tools/mod.rs` 中声明与分发工具**：
    ```rust

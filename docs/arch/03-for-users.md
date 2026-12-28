@@ -88,7 +88,7 @@ agent-body close session-20261118-01 --clean-temp
 
 | 发行版 | Release 二进制 | 运行依赖 | 定位与快速自检 |
 |---|---|---|---|
-| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（43 MCP 默认 `core`［别名 `minimal`］10 工具 `3,589 B`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
+| **个人旗舰版（活跃主线）** | `agent-body` | SQLite + DuckDB (`libstdc++6`) + Web UI | 开发者日常主力（47 MCP 默认 `core`［别名 `minimal`］10 工具 `3,589 B`、`dev=21` / `ops=23` / `full=47`、`mcp --gateway`、opt-in `shim`、Web 10 视图/14 工作台、`/metrics` + Benchmark v4.1） |
 | **政务云 AIOps 探针（冻结参考）** | `agent-body-probe` (`6.7 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | 服务器与政务云只读采集参考构建（`--manifest-path distributions/aiops-probe/Cargo.toml`） |
 | **DBA 专项哨兵（冻结参考）** | `agent-body-dba` (`6.4 MB`) | **纯 Rust（零 DuckDB / 零 C++）** | PG / 达梦 / 金仓配置诊断参考构建（`--manifest-path distributions/dba-sentinel/Cargo.toml`） |
 | **纯微内核验证版（冻结参考）** | `agent-body-kernel-minimal` (`3.9 MB`) | **纯 Rust（0 `contrib`）** | 微内核目录表与 Hooks 最小验证参考构建（`--manifest-path distributions/kernel-minimal/Cargo.toml`） |
@@ -96,14 +96,14 @@ agent-body close session-20261118-01 --clean-temp
 ### 方式 1：CLI 命令行终端操作（人类最爱）
 适合日常快速巡检、排障与脚本编写：
 ```bash
-agent-body status       # 查看 Agent 本体健康状态（v1.4.3，含记忆治理、RFC 24 mcp --gateway / shim 与 Wave 3 数字员工护栏）
+agent-body status       # 查看 Agent 本体健康状态（v1.5.0，含 RFC 28 Phase 2 四领域 MCP、记忆治理、RFC 24 mcp --gateway / shim 与 Wave 3/4 数字员工护栏）
 agent-body tui          # 启动全屏终端 ANSI 实时看板
 agent-body body metrics --format prometheus   # 导出 OpenMetrics 0.0.4 指标
 agent-body memory search "数据库连接池排障" --hybrid # 混合检索记忆
 ```
 
 ### 方式 2：AI Agent MCP 原生挂载（智能体首选）
-在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位［别名 `minimal`］暴露 10 个核心工具 `3,589 B`，支持切换至 `full` 43 个全量工具；如需聚合外部 MCP Server 可使用 `agent-body mcp --gateway --gateway-profile minimal|full` 并在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，详见 `docs/manual/04-mcp-integration.md`）：
+在 Claude Code、Claude Desktop、Codex、Cursor 或 Antigravity 的配置文件中添加（默认 `core` 档位［别名 `minimal`］暴露 10 个核心工具 `3,589 B`，支持切换至 `dev` 21 / `ops` 23 / `full` 47 个工具；如需聚合外部 MCP Server 可使用 `agent-body mcp --gateway --gateway-profile minimal|full` 并在 `config.toml` 配置 `[gateway]` / `[[gateway.upstreams]]`，详见 `docs/manual/04-mcp-integration.md`）：
 ```json
 {
   "mcpServers": {
