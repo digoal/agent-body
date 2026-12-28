@@ -633,7 +633,7 @@ agent-body [OPTIONS] <COMMAND>
   ```markdown
   # Agent Body 实证基准评测报告 (run-ef911f10-cb74-4733-8908-7744f190e75a)
 
-  - **版本 / Commit**: `v1.4.0`
+  - **版本 / Commit**: `v1.4.3`
   - **评测套件**: `full` · **总耗时**: `~2s`
   - **报告 SHA-256 存证指纹**: `19e4777aefde296b80bb36e2b1099905442c4f7d3bf797dd3630411113b8bbea`
   - **SLA 总检门禁**: ✅ PASS
@@ -768,6 +768,7 @@ agent-body [OPTIONS] <COMMAND>
   agent-body body approve --action env_gc --target /tmp/demo --ticket-ref INC-42 --bound-agent agy-1 --payload-sha256 <sha256> --risk-summary "清理过期测试目录"
   agent-body body receipt --session-id s-100 --ticket-ref INC-42 --agent-id agy-1 --file README.md --json
   agent-body body receipt --verify <RECEIPT_ID> --json
+  agent-body body receipt --verify-file <RECEIPT_JSON_PATH> --json
   agent-body body idempotency-list --limit 20 --json
   ```
 

@@ -345,6 +345,30 @@ pub(crate) fn truncate_to_budget_clean(text: String, budget_tokens: usize) -> St
         used_non_ascii += line_non_ascii;
     }
 
+    let mut dropped_dangling_heading = false;
+    loop {
+        let trimmed_end = out.trim_end_matches('\n');
+        let last_line = trimmed_end.rsplit('\n').next().unwrap_or(trimmed_end);
+        let last_trimmed = last_line.trim();
+        if last_trimmed.is_empty() && !trimmed_end.is_empty() {
+            out.truncate(trimmed_end.len());
+            continue;
+        }
+        if last_trimmed.starts_with('#') {
+            dropped_dangling_heading = true;
+            let cut_at = trimmed_end
+                .rfind('\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            out.truncate(cut_at);
+            continue;
+        }
+        break;
+    }
+    if out.trim().is_empty() && dropped_dangling_heading {
+        return String::new();
+    }
+
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
@@ -415,5 +439,22 @@ mod tests {
         let used = crate::brief::estimate_tokens(&out);
         assert!(used <= 40, "高密度中文截断后不应超预算 40，实际 {}", used);
         assert!(out.ends_with("…（已截断）\n"));
+    }
+
+    #[test]
+    fn test_truncate_to_budget_clean_drops_dangling_empty_heading() {
+        let kept = "## 第一节\n- 已保留的完整条目内容\n\n";
+        let dangling = "## 第二节\n";
+        let tail = "- 超出预算的正文内容 abcdefghijklmnopqrstuvwxyz1234567890\n";
+        let text = format!("{kept}{dangling}{tail}");
+        let budget = crate::brief::estimate_tokens(&format!("{kept}{dangling}…（已截断）\n")) + 1;
+        let out = truncate_to_budget_clean(text, budget);
+        assert!(out.contains("## 第一节\n- 已保留的完整条目内容\n"), "out={out}");
+        assert!(!out.contains("## 第二节"), "悬空空标题应被丢弃: {out}");
+        assert!(out.ends_with("…（已截断）\n"), "out={out}");
+
+        let only_heading = "## 标题\n- 这一行正文很长且超出了极小预算限制 abcdefghijklmnopqrstuvwxyz\n".to_string();
+        let tiny_out = truncate_to_budget_clean(only_heading, 12);
+        assert!(tiny_out.is_empty(), "仅有标题无正文时应返回空串: {tiny_out:?}");
     }
 }
