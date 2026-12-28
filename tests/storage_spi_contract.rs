@@ -275,14 +275,30 @@ fn run_shared_spi_contract(p: &dyn StorageProvider, expected_name: &str) {
 
     let mut contradicted = mem.clone();
     contradicted.id = "mem-contract-contradicted".to_string();
-    contradicted.content = "contradicted contract memory must stay quarantined".to_string();
+    contradicted.content = "contradicted contract memory high trust visible".to_string();
     contradicted.contradiction_refs = vec!["contra-1".to_string()];
     p.insert_memory(&contradicted).expect("insert contradicted memory");
+    let high_contra_hits = p
+        .search_memories_fts("contradicted contract memory high trust", 10)
+        .expect("search contradicted high trust memory");
+    assert!(
+        high_contra_hits
+            .iter()
+            .any(|m| m.id == contradicted.id && m.contradiction_refs == vec!["contra-1".to_string()]),
+        "high-trust contradicted memory must remain visible for conflict badge surfacing"
+    );
+
+    let mut contradicted_med = mem.clone();
+    contradicted_med.id = "mem-contract-contradicted-med".to_string();
+    contradicted_med.content = "contradicted medium contract memory quarantined".to_string();
+    contradicted_med.trust_level = "medium".to_string();
+    contradicted_med.contradiction_refs = vec!["contra-1".to_string()];
+    p.insert_memory(&contradicted_med).expect("insert contradicted medium memory");
     assert!(!p
-        .search_memories_fts("contradicted contract memory", 10)
-        .expect("search contradicted memory")
+        .search_memories_fts("contradicted medium contract memory", 10)
+        .expect("search contradicted medium memory")
         .iter()
-        .any(|m| m.id == contradicted.id));
+        .any(|m| m.id == contradicted_med.id));
 
     // R6-2 T6-1 / T6-2: 底层 FTS 纯读，MemoryTouchStore 带 1s 冷却，archive_expired_memories & update_memory_status('archived') 清空向量
     let mut emb_mem = mem.clone();
@@ -1272,14 +1288,30 @@ fn test_pg_memory_trust_contract() {
 
     let mut contradicted = memory.clone();
     contradicted.id = "pg-memory-contradicted".to_string();
-    contradicted.content = "contradicted PostgreSQL memory must stay quarantined".to_string();
+    contradicted.content = "contradicted PostgreSQL memory high trust visible".to_string();
     contradicted.contradiction_refs = vec!["contra-pg".to_string()];
     store.insert_memory(&contradicted).expect("insert contradicted pg memory");
+    let pg_high_contra = store
+        .search_memories_fts("contradicted PostgreSQL memory high trust", 10)
+        .expect("search contradicted high trust pg memory");
+    assert!(
+        pg_high_contra
+            .iter()
+            .any(|item| item.id == contradicted.id && item.contradiction_refs == vec!["contra-pg".to_string()]),
+        "high-trust contradicted PG memory must remain visible for conflict badge surfacing"
+    );
+
+    let mut contradicted_med = memory.clone();
+    contradicted_med.id = "pg-memory-contradicted-med".to_string();
+    contradicted_med.content = "contradicted medium PostgreSQL memory quarantined".to_string();
+    contradicted_med.trust_level = "medium".to_string();
+    contradicted_med.contradiction_refs = vec!["contra-pg".to_string()];
+    store.insert_memory(&contradicted_med).expect("insert contradicted medium pg memory");
     assert!(!store
-        .search_memories_fts("contradicted PostgreSQL memory", 10)
-        .expect("search contradicted pg memory")
+        .search_memories_fts("contradicted medium PostgreSQL memory", 10)
+        .expect("search contradicted medium pg memory")
         .iter()
-        .any(|item| item.id == contradicted.id));
+        .any(|item| item.id == contradicted_med.id));
     assert!(store
         .list_all_memories(50)
         .expect("list all pg memories")

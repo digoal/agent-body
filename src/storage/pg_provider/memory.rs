@@ -201,7 +201,7 @@ impl PgStorageProvider {
                AND status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')
-               AND contradiction_refs = '[]'::jsonb
+               AND (contradiction_refs = '[]'::jsonb OR trust_level = 'high')
                AND COALESCE(demote_count, 0) = 0
              ORDER BY 
                 CASE WHEN fts_doc @@ plainto_tsquery('simple', $1)
@@ -489,7 +489,7 @@ impl PgStorageProvider {
              WHERE status = 'active'
                AND (expires_at IS NULL OR expires_at > NOW())
                AND trust_level IN ('medium', 'high')
-               AND contradiction_refs = '[]'::jsonb
+               AND (contradiction_refs = '[]'::jsonb OR trust_level = 'high')
                AND COALESCE(demote_count, 0) = 0
                AND (content ILIKE $1 ESCAPE '\\' OR coalesce(summary, '') ILIKE $1 ESCAPE '\\' OR tags::text ILIKE $1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC

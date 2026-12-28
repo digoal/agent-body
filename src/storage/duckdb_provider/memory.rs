@@ -130,7 +130,7 @@ impl DuckDbStorageProvider {
              FROM memories
              WHERE (content ILIKE ?1 OR summary ILIKE ?1 OR tags ILIKE ?1) AND status = 'active' AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
                AND trust_level IN ('medium', 'high')
-               AND contradiction_refs = '[]'
+               AND (contradiction_refs = '[]' OR trust_level = 'high')
                AND COALESCE(demote_count, 0) = 0
              ORDER BY updated_at DESC
              LIMIT ?2"
@@ -409,7 +409,7 @@ impl DuckDbStorageProvider {
              WHERE status = 'active'
                AND (expires_at IS NULL OR TRY_CAST(expires_at AS TIMESTAMPTZ) > now())
                AND trust_level IN ('medium', 'high')
-               AND contradiction_refs = '[]'
+               AND (contradiction_refs = '[]' OR trust_level = 'high')
                AND COALESCE(demote_count, 0) = 0
                AND (content ILIKE ?1 ESCAPE '\\' OR COALESCE(summary, '') ILIKE ?1 ESCAPE '\\' OR tags ILIKE ?1 ESCAPE '\\')
              ORDER BY pinned DESC, weight DESC, updated_at DESC
